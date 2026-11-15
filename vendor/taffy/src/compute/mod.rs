@@ -258,6 +258,13 @@ pub fn compute_cached_layout<Tree: CacheTree + ?Sized, ComputeFunction>(
 where
     ComputeFunction: FnOnce(&mut Tree, NodeId, LayoutInput) -> LayoutOutput,
 {
+    let mut inputs = inputs;
+    inputs.known_dimensions = inputs.known_dimensions.map(|v| v.map(crate::layout_unit::q));
+    inputs.parent_size = inputs.parent_size.map(|v| v.map(crate::layout_unit::q));
+    inputs.available_space = inputs.available_space.map(|v| match v {
+        AvailableSpace::Definite(px) => AvailableSpace::Definite(crate::layout_unit::q(px)),
+        other => other,
+    });
     debug_push_node!(node);
 
     // First we check if we have a cached result for the given input
@@ -271,7 +278,12 @@ where
 
     debug_log_node!(inputs);
 
-    let computed_size_and_baselines = compute_uncached(tree, node, inputs);
+    let mut computed_size_and_baselines = compute_uncached(tree, node, inputs);
+    computed_size_and_baselines.size = computed_size_and_baselines.size.map(crate::layout_unit::q);
+    #[cfg(feature = "content_size")]
+    { computed_size_and_baselines.scrollable_overflow_rect = computed_size_and_baselines.scrollable_overflow_rect.map(crate::layout_unit::q); }
+    computed_size_and_baselines.baselines.first = computed_size_and_baselines.baselines.first.map(crate::layout_unit::q);
+    computed_size_and_baselines.baselines.last = computed_size_and_baselines.baselines.last.map(crate::layout_unit::q);
 
     // Cache result
     tree.cache_store(node, &inputs, computed_size_and_baselines);

@@ -498,7 +498,7 @@ pub(crate) fn container(
     let n = n as usize;
     let gap = m.gap;
     let left = |k: usize| {
-        let at = k as f32 * (w + gap);
+        let at = taffy::layout_unit::q(k as f32 * taffy::layout_unit::add(w, gap));
         if rtl {
             u - w - at
         } else {
@@ -585,7 +585,7 @@ pub(crate) fn container(
         }
         None => l.size.height,
     };
-    let free = height - inset_v - h;
+    let free = taffy::layout_unit::sub(taffy::layout_unit::sub(height, inset_v), h);
     let align = align(arena.effective_style(slot).align_content, free);
     let pitch = match (definite, s.column_fill) {
         (true, ColumnFill::Auto) => content,
@@ -708,8 +708,8 @@ fn publish(
     };
     let flow = &cutter.flow;
     let cols = walk.starts.len();
-    let aligned_y = g.y0 + g.align;
-    let shift = |k: usize| ((g.left)(k), aligned_y - walk.starts[k].1);
+    let aligned_y = taffy::layout_unit::add(g.y0, g.align);
+    let shift = |k: usize| ((g.left)(k), taffy::layout_unit::sub(aligned_y, walk.starts[k].1));
     let mut right = 0f32;
     let mut bottom = 0f32;
     let mut leftmost = 0f32;
@@ -823,8 +823,8 @@ fn publish(
                     width: b.width,
                     height: h,
                     lines: para.map_or((0, 0), |_| range(b.first, k)),
-                    dx: b.x + dx - ux,
-                    dy: b.top + dy - uy
+                    dx: taffy::layout_unit::sub(taffy::layout_unit::add(b.x, dx), ux),
+                    dy: taffy::layout_unit::sub(taffy::layout_unit::add(b.top, dy), uy)
                         + para.map_or(0.0, |p| {
                             flow.paras[p].line_offset
                                 + if walk.starts[k].0.atom == b.first {
@@ -839,8 +839,8 @@ fn publish(
         cut.placements.push((
             b.slot,
             Placement {
-                dx: ux - b.x,
-                dy: uy - b.top,
+                dx: taffy::layout_unit::sub(ux, b.x),
+                dy: taffy::layout_unit::sub(uy, b.top),
                 size: Some((ur - ux, ub - uy)),
             },
         ));

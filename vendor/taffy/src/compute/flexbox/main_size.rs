@@ -495,11 +495,15 @@ pub(super) fn collect_flex_lines<'a>(
                         .find(|&(idx, child)| {
                             // EXACT PATCH 47: sum items and gaps separately, as intrinsic sizing does.
                             // Interleaving fractional gaps can round a fitting line above its limit.
-                            line_length += child.hypothetical_outer_size.main(constants.dir);
+                            line_length = crate::layout_unit::add(line_length, child.hypothetical_outer_size.main(constants.dir));
                             let gap_sum = sum_axis_gaps(main_axis_gap, idx + 1);
                             // Allow 1/1024px of f32 roundoff at the fit boundary: sixteen times
                             // smaller than Chrome's 1/64px layout unit, independent of container size.
-                            line_length + gap_sum - main_axis_available_space > 1.0 / 1024.0 && idx != 0
+                            if cfg!(any(layout_unit_trial = "trunc", layout_unit_trial = "nearest")) {
+                                crate::layout_unit::add(line_length, gap_sum) > crate::layout_unit::q(main_axis_available_space) && idx != 0
+                            } else {
+                                line_length + gap_sum - main_axis_available_space > 1.0 / 1024.0 && idx != 0
+                            }
                         })
                         .map(|(idx, _)| idx)
                         .unwrap_or(flex_items.len());
@@ -674,7 +678,7 @@ pub(super) fn determine_container_main_size(
                     .iter()
                     .map(|line| {
                         let line_main_axis_gap = sum_axis_gaps(main_axis_gap, line.items.len());
-                        let total_target_size = line.items.iter().map(item_main_length).sum::<f32>();
+                        let total_target_size = line.items.iter().map(item_main_length).fold(0.0, crate::layout_unit::add);
                         total_target_size + line_main_axis_gap
                     })
                     .max_by(|a, b| a.total_cmp(b))
@@ -707,7 +711,7 @@ pub(super) fn determine_container_main_size(
                     let mut widest_line_length: f32 = 0.0;
                     let mut index = 0;
                     for count in item_counts {
-                        let line_length: f32 = item_lengths[index..index + count].iter().sum::<f32>()
+                        let line_length: f32 = item_lengths[index..index + count].iter().copied().fold(0.0, crate::layout_unit::add)
                             + sum_axis_gaps(main_axis_gap, count);
                         widest_line_length = widest_line_length.max(line_length);
                         index += count;
@@ -734,7 +738,7 @@ pub(super) fn determine_container_main_size(
                     .iter()
                     .map(|line| {
                         let line_main_axis_gap = sum_axis_gaps(constants.gap.main(constants.dir), line.items.len());
-                        let total_target_size = line.items.iter().map(item_main_length).sum::<f32>();
+                        let total_target_size = line.items.iter().map(item_main_length).fold(0.0, crate::layout_unit::add);
                         total_target_size + line_main_axis_gap
                     })
                     .max_by(|a, b| a.total_cmp(b))
@@ -968,7 +972,7 @@ pub(super) fn resolve_flexible_lengths(line: &mut FlexLine, constants: &AlgoCons
     //    flex shrink factor.
 
     let total_hypothetical_outer_main_size =
-        line.items.iter().map(|child| child.hypothetical_outer_size.main(constants.dir)).sum::<f32>();
+        line.items.iter().map(|child| child.hypothetical_outer_size.main(constants.dir)).fold(0.0, crate::layout_unit::add);
     let used_flex_factor: f32 = total_main_axis_gap + total_hypothetical_outer_main_size;
     let growing = used_flex_factor < constants.node_inner_size.main(constants.dir).unwrap_or(0.0);
     let shrinking = used_flex_factor > constants.node_inner_size.main(constants.dir).unwrap_or(0.0);
@@ -1015,7 +1019,7 @@ pub(super) fn resolve_flexible_lengths(line: &mut FlexLine, constants: &AlgoCons
                     child.flex_basis + child.margin.main_axis_sum(constants.dir)
                 }
             })
-            .sum::<f32>();
+            .fold(0.0, crate::layout_unit::add);
 
     let initial_free_space = constants.node_inner_size.main(constants.dir).maybe_sub(used_space).unwrap_or(0.0);
 
@@ -1046,7 +1050,7 @@ pub(super) fn resolve_flexible_lengths(line: &mut FlexLine, constants: &AlgoCons
                         child.flex_basis + child.margin.main_axis_sum(constants.dir)
                     }
                 })
-                .sum::<f32>();
+                .fold(0.0, crate::layout_unit::add);
 
         // EXACT PATCH 3: iterate the unfrozen set without allocating it.
 
@@ -1091,7 +1095,7 @@ pub(super) fn resolve_flexible_lengths(line: &mut FlexLine, constants: &AlgoCons
                 for child in line.items.iter_mut().filter(|child| !child.frozen) {
                     child
                         .target_size
-                        .set_main(constants.dir, child.flex_basis + free_space * (child.flex_grow / sum_flex_grow));
+                        .set_main(constants.dir, crate::layout_unit::add(child.flex_basis, crate::layout_unit::q(free_space * (child.flex_grow / sum_flex_grow))));
                 }
             } else if shrinking && sum_flex_shrink > 0.0 {
                 let sum_scaled_shrink_factor: f32 =
@@ -1102,7 +1106,7 @@ pub(super) fn resolve_flexible_lengths(line: &mut FlexLine, constants: &AlgoCons
                         let scaled_shrink_factor = child.inner_flex_basis * child.flex_shrink;
                         child.target_size.set_main(
                             constants.dir,
-                            child.flex_basis + free_space * (scaled_shrink_factor / sum_scaled_shrink_factor),
+                            crate::layout_unit::add(child.flex_basis, crate::layout_unit::q(free_space * (scaled_shrink_factor / sum_scaled_shrink_factor))),
                         )
                     }
                 }
@@ -1125,7 +1129,7 @@ pub(super) fn resolve_flexible_lengths(line: &mut FlexLine, constants: &AlgoCons
                 child.target_size.main(constants.dir) + child.margin.main_axis_sum(constants.dir),
             );
 
-            acc + child.violation
+            crate::layout_unit::add(acc, child.violation)
         });
 
         // e. Freeze over-flexed items. The total violation is the sum of the adjustments

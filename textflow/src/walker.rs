@@ -583,7 +583,8 @@ impl Prepared {
         if !self.options.white_space.wraps() {
             return f64::INFINITY;
         }
-        (if width.is_nan() { 0.0 } else { width.max(0.0) } as f64) + FIT_EPSILON
+        (if width.is_nan() { 0.0 } else { crate::layout_unit::q(width.max(0.0)) } as f64)
+            + if cfg!(any(layout_unit_trial = "trunc", layout_unit_trial = "nearest")) { 0.0 } else { FIT_EPSILON }
     }
     pub(crate) fn has_remaining(&self, cursor: Cursor) -> bool {
         cursor.segment < self.content_end && self.valid_cursor(cursor)
@@ -879,7 +880,7 @@ const WIDE: [(u32, u32); 128] = [
 ];
 fn advance(n: f32) -> f32 {
     if n.is_finite() {
-        n.max(0.0)
+        crate::layout_unit::q(n.max(0.0))
     } else {
         0.0
     }

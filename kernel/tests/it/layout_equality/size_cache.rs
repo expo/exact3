@@ -92,7 +92,7 @@ pub(super) fn compare(
     proofs
 }
 
-fn compare_with_check(
+pub(super) fn compare_with_check(
     seed: u64,
     rounds: usize,
     mut world: World,

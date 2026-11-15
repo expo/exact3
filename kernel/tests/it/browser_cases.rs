@@ -238,6 +238,7 @@ fn mismatches_with_tolerance(
             out.push(format!("{case} #{id}: kernel {got:?}, Chrome {want:?}"));
         }
     }
+    eprintln!("UNIT_PARITY {case:?} {}", out.is_empty());
     out
 }
 

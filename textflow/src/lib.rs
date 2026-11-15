@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod layout_unit;
 mod balance;
 pub use balance::{balanced_breaks, balanced_width, BALANCE_MAX_LINES};
 mod bands;

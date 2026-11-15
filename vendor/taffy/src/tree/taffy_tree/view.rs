@@ -536,6 +536,12 @@ where
 
     #[inline(always)]
     fn set_unrounded_layout(&mut self, node_id: NodeId, layout: &Layout) {
+        let mut snapped = *layout;
+        snapped.location = snapped.location.map(crate::layout_unit::q);
+        snapped.size = snapped.size.map(crate::layout_unit::q);
+        #[cfg(feature = "content_size")]
+        { snapped.scrollable_overflow_rect = snapped.scrollable_overflow_rect.map(crate::layout_unit::q); }
+        let layout = &snapped;
         if let Some(rec) = self.rec.as_mut() {
             if let Some(node) = rec.index(node_id) {
                 rec.wrote(node, layout);

@@ -46,9 +46,9 @@ impl MaybeMath<Option<f32>, Option<f32>> for Option<f32> {
 
     fn maybe_clamp(self, min: Option<f32>, max: Option<f32>) -> Option<f32> {
         match (self, min, max) {
-            (Some(base), Some(min), Some(max)) => Some(base.min(max).max(min)),
-            (Some(base), None, Some(max)) => Some(base.min(max)),
-            (Some(base), Some(min), None) => Some(base.max(min)),
+            (Some(base), Some(min), Some(max)) => Some(crate::layout_unit::q(base.min(max).max(min))),
+            (Some(base), None, Some(max)) => Some(crate::layout_unit::q(base.min(max))),
+            (Some(base), Some(min), None) => Some(crate::layout_unit::q(base.max(min))),
             (Some(_), None, None) => self,
             (None, _, _) => None,
         }
@@ -56,7 +56,7 @@ impl MaybeMath<Option<f32>, Option<f32>> for Option<f32> {
 
     fn maybe_add(self, rhs: Option<f32>) -> Option<f32> {
         match (self, rhs) {
-            (Some(l), Some(r)) => Some(l + r),
+            (Some(l), Some(r)) => Some(crate::layout_unit::add(l, r)),
             (Some(_l), None) => self,
             (None, Some(_r)) => None,
             (None, None) => None,
@@ -65,7 +65,7 @@ impl MaybeMath<Option<f32>, Option<f32>> for Option<f32> {
 
     fn maybe_sub(self, rhs: Option<f32>) -> Option<f32> {
         match (self, rhs) {
-            (Some(l), Some(r)) => Some(l - r),
+            (Some(l), Some(r)) => Some(crate::layout_unit::sub(l, r)),
             (Some(_l), None) => self,
             (None, Some(_r)) => None,
             (None, None) => None,
@@ -83,15 +83,15 @@ impl MaybeMath<f32, Option<f32>> for Option<f32> {
     }
 
     fn maybe_clamp(self, min: f32, max: f32) -> Option<f32> {
-        self.map(|val| val.min(max).max(min))
+        self.map(|val| crate::layout_unit::q(val.min(max).max(min)))
     }
 
     fn maybe_add(self, rhs: f32) -> Option<f32> {
-        self.map(|val| val + rhs)
+        self.map(|val| crate::layout_unit::add(val, rhs))
     }
 
     fn maybe_sub(self, rhs: f32) -> Option<f32> {
-        self.map(|val| val - rhs)
+        self.map(|val| crate::layout_unit::sub(val, rhs))
     }
 }
 
@@ -121,14 +121,14 @@ impl MaybeMath<Option<f32>, f32> for f32 {
 
     fn maybe_add(self, rhs: Option<f32>) -> f32 {
         match rhs {
-            Some(val) => self + val,
+            Some(val) => crate::layout_unit::add(self, val),
             None => self,
         }
     }
 
     fn maybe_sub(self, rhs: Option<f32>) -> f32 {
         match rhs {
-            Some(val) => self - val,
+            Some(val) => crate::layout_unit::sub(self, val),
             None => self,
         }
     }
@@ -160,14 +160,14 @@ impl MaybeMath<f32, AvailableSpace> for AvailableSpace {
 
     fn maybe_add(self, rhs: f32) -> AvailableSpace {
         match self {
-            AvailableSpace::Definite(val) => AvailableSpace::Definite(val + rhs),
+            AvailableSpace::Definite(val) => AvailableSpace::Definite(crate::layout_unit::add(val, rhs)),
             AvailableSpace::MinContent => AvailableSpace::MinContent,
             AvailableSpace::MaxContent => AvailableSpace::MaxContent,
         }
     }
     fn maybe_sub(self, rhs: f32) -> AvailableSpace {
         match self {
-            AvailableSpace::Definite(val) => AvailableSpace::Definite(val - rhs),
+            AvailableSpace::Definite(val) => AvailableSpace::Definite(crate::layout_unit::sub(val, rhs)),
             AvailableSpace::MinContent => AvailableSpace::MinContent,
             AvailableSpace::MaxContent => AvailableSpace::MaxContent,
         }
@@ -207,7 +207,7 @@ impl MaybeMath<Option<f32>, AvailableSpace> for AvailableSpace {
 
     fn maybe_add(self, rhs: Option<f32>) -> AvailableSpace {
         match (self, rhs) {
-            (AvailableSpace::Definite(val), Some(rhs)) => AvailableSpace::Definite(val + rhs),
+            (AvailableSpace::Definite(val), Some(rhs)) => AvailableSpace::Definite(crate::layout_unit::add(val, rhs)),
             (AvailableSpace::Definite(val), None) => AvailableSpace::Definite(val),
             (AvailableSpace::MinContent, _) => AvailableSpace::MinContent,
             (AvailableSpace::MaxContent, _) => AvailableSpace::MaxContent,
@@ -215,7 +215,7 @@ impl MaybeMath<Option<f32>, AvailableSpace> for AvailableSpace {
     }
     fn maybe_sub(self, rhs: Option<f32>) -> AvailableSpace {
         match (self, rhs) {
-            (AvailableSpace::Definite(val), Some(rhs)) => AvailableSpace::Definite(val - rhs),
+            (AvailableSpace::Definite(val), Some(rhs)) => AvailableSpace::Definite(crate::layout_unit::sub(val, rhs)),
             (AvailableSpace::Definite(val), None) => AvailableSpace::Definite(val),
             (AvailableSpace::MinContent, _) => AvailableSpace::MinContent,
             (AvailableSpace::MaxContent, _) => AvailableSpace::MaxContent,

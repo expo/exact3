@@ -392,7 +392,7 @@ enum IntrinsicContributionType {
 #[inline(always)]
 fn flush_planned_base_size_increases(tracks: &mut [GridTrack]) {
     for track in tracks {
-        track.base_size += track.base_size_planned_increase;
+        track.base_size = crate::layout_unit::add(track.base_size, track.base_size_planned_increase);
         track.base_size_planned_increase = 0.0;
     }
 }
@@ -877,7 +877,7 @@ fn resolve_intrinsic_track_sizes<Tree: LayoutPartialTree>(
                 if is_flex {
                     let spanned_tracks = &axis_tracks[item.track_range_excluding_lines(axis)];
                     let inflexible_sizes: f32 =
-                        spanned_tracks.iter().filter(|track| !track.is_flexible()).map(|track| track.base_size).sum();
+                        spanned_tracks.iter().filter(|track| !track.is_flexible()).map(|track| track.base_size).fold(0.0, crate::layout_unit::add);
                     let scale = f32_min(crossed_flex_factor_sum(spanned_tracks), 1.0);
                     space = inflexible_sizes + f32_max(space - inflexible_sizes, 0.0) * scale;
                 }
@@ -1092,7 +1092,7 @@ fn distribute_item_space_to_base_size(
         let get_base_size = |track: &GridTrack| track.base_size;
 
         // 1. Find the space to distribute
-        let track_sizes: f32 = tracks.iter().map(|track| track.base_size).sum();
+        let track_sizes: f32 = tracks.iter().map(|track| track.base_size).fold(0.0, crate::layout_unit::add);
         let extra_space: f32 = f32_max(0.0, space - track_sizes);
 
         // 2. Distribute space up to limits:
@@ -1236,7 +1236,7 @@ fn maximise_tracks(
     axis_inner_node_size: Option<f32>,
     axis_available_grid_space: AvailableSpace,
 ) {
-    let used_space: f32 = axis_tracks.iter().map(|track| track.base_size).sum();
+    let used_space: f32 = axis_tracks.iter().map(|track| track.base_size).fold(0.0, crate::layout_unit::add);
     let free_space = axis_available_grid_space.compute_free_space(used_space);
     if free_space == f32::INFINITY {
         axis_tracks.iter_mut().for_each(|track| track.base_size = track.growth_limit);
@@ -1250,7 +1250,7 @@ fn maximise_tracks(
             move |track: &GridTrack| track.fit_content_limited_growth_limit(axis_inner_node_size),
         );
         for track in axis_tracks.iter_mut() {
-            track.base_size += track.item_incurred_increase;
+            track.base_size = crate::layout_unit::add(track.base_size, track.item_incurred_increase);
             track.item_incurred_increase = 0.0;
         }
     }
@@ -1269,7 +1269,7 @@ fn stretch_auto_tracks(
 ) {
     let num_auto_tracks = axis_tracks.iter().filter(|track| track.max_track_sizing_function.is_auto()).count();
     if num_auto_tracks > 0 {
-        let used_space: f32 = axis_tracks.iter().map(|track| track.base_size).sum();
+        let used_space: f32 = axis_tracks.iter().map(|track| track.base_size).fold(0.0, crate::layout_unit::add);
 
         // If the free space is indefinite, but the grid container has a definite min-width/height
         // use that size to calculate the free space for this step instead.
@@ -1286,7 +1286,7 @@ fn stretch_auto_tracks(
             axis_tracks
                 .iter_mut()
                 .filter(|track| track.max_track_sizing_function.is_auto())
-                .for_each(|track| track.base_size += extra_space_per_auto_track);
+                .for_each(|track| track.base_size = crate::layout_unit::add(track.base_size, extra_space_per_auto_track));
         }
     }
 }

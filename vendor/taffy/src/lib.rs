@@ -83,6 +83,8 @@ extern crate alloc;
 extern crate serde;
 
 pub mod compute;
+#[path = "../../../textflow/src/layout_unit.rs"]
+pub mod layout_unit;
 pub mod geometry;
 pub mod prelude;
 pub mod style;

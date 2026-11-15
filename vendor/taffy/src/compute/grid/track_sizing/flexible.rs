@@ -21,7 +21,7 @@ pub(super) fn expand_flexible_tracks(
         //   The used flex fraction is the result of finding the size of an fr using all of the grid tracks and
         //   a space to fill of the available grid space.
         AvailableSpace::Definite(available_space) => {
-            let used_space: f32 = axis_tracks.iter().map(|track| track.base_size).sum();
+            let used_space: f32 = axis_tracks.iter().map(|track| track.base_size).fold(0.0, crate::layout_unit::add);
             let free_space = available_space - used_space;
             if free_space <= 0.0 {
                 0.0
@@ -97,7 +97,7 @@ pub(super) fn expand_flexible_tracks(
     // than the track’s base size, set its base size to that product.
     for track in axis_tracks.iter_mut().filter(|track| track.max_track_sizing_function.is_fr()) {
         let track_flex_factor = track.max_track_sizing_function.0.value();
-        track.base_size = f32_max(track.base_size, track_flex_factor * flex_fraction);
+        track.base_size = crate::layout_unit::q(f32_max(track.base_size, track_flex_factor * flex_fraction));
     }
 }
 

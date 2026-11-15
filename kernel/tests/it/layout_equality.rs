@@ -531,6 +531,11 @@ fn run_panes(seed: u64, rounds: usize) {
 }
 
 fn run_panes_counted(seed: u64, rounds: usize, mode: Comparison) -> ProofCounts {
+    let (world, ops) = panes_world(seed, mode);
+    compare("panes", seed, rounds, world, ops, mode)
+}
+
+fn panes_world(seed: u64, mode: Comparison) -> (World, Vec<Op>) {
     let mut world = World {
         rng: Rng::new(seed, mode),
         next_id: 1,
@@ -610,7 +615,7 @@ fn run_panes_counted(seed: u64, rounds: usize, mode: Comparison) -> ProofCounts 
         world.attach(&mut ops, parent, child);
     }
     world.log.push(ops.clone());
-    compare("panes", seed, rounds, world, ops, mode)
+    (world, ops)
 }
 
 /// Each seed's world and kernels are its own, so the seeds run on threads of their own; a
@@ -1344,3 +1349,5 @@ fn multicol_world(seed: u64, mode: Comparison) -> (World, Vec<Op>) {
     world.log.last_mut().unwrap().extend(patch);
     (world, first)
 }
+
+mod unit_trial;

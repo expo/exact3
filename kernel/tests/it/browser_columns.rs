@@ -202,6 +202,7 @@ fn mismatches(line: &str) -> Vec<String> {
             }
         }
     }
+    eprintln!("UNIT_COLUMNS {name:?} {}", wrong.is_empty());
     wrong
 }
 
