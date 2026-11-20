@@ -431,6 +431,14 @@ grow = [[561, "Typed optional field, dialog, appearance, link, chrome and viewpo
 ceiling = 2265 # Main plus 84 typography lines, including matching core and image catalogues.
 
 [[piece]]
+path = "android"
+check = "cargo test -p exact-android"
+seeded = "cargo test -p exact-android seeded_"
+interface = "android/src/lib.rs"
+ceiling = 349
+grow = []
+
+[[piece]]
 path = "apple"
 # Growth buys the ruled hit, scroll and bar projections; navigation, appearance and Heading are selected at build.
 check = "cargo test -p exact-apple-session -p exact-apple-tool"

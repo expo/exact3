@@ -1,0 +1,28 @@
+[package]
+name = "exact-android"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+exact-engine-api = { path = "../engine/api" }
+exact-engine-interim = { path = "../engine/interim" }
+exact-painted = { path = "../painted" }
+exact-scene = { path = "../scene" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "0.22.4", default-features = false }
+
+[dev-dependencies]
+contract = { path = "../contract/cli" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = [
+  'cfg(exact_native)',
+  'cfg(exact_scene_admission)',
+  'cfg(exact_canvas_measure)',
+] }

@@ -1,0 +1,10 @@
+# The Gradle bootstrap jar is retained verbatim; the Android product and emulator drive are its oracle.
+[[copy]]
+path = "android/gradle/wrapper/gradle-wrapper.jar"
+from = "exact2 6c5ac51590cb59d84a3968a8d440ad09698fdcd0:host/android/gradle/wrapper/gradle-wrapper.jar"
+oracle = "SHA-256 identity plus the generated Hello and counter APK builds and real Android emulator drive"
+check = "test \"$(shasum -a 256 android/gradle/wrapper/gradle-wrapper.jar | cut -d' ' -f1)\" = 238e777fcddd7e34f9708186085def2abd6e08e658505b38718d79d74c21abd5"
+gate = true
+budget_ms = 100
+paths = ["android/gradle/wrapper/gradle-wrapper.jar"]
+measured_ms = 17

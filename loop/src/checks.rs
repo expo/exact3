@@ -486,7 +486,7 @@ fn inspect_file(
 fn is_binary(name: &str) -> bool {
     let extension =
         Path::new(name).extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
-    "wav der heic heif png jpg jpeg gif webp ico avif ttf otf woff woff2 wasm pdf zip gz mp3 mp4"
+    "wav der heic heif png jpg jpeg gif webp ico avif ttf otf woff woff2 wasm pdf zip jar gz mp3 mp4"
         .split_whitespace()
         .any(|e| e == extension)
 }

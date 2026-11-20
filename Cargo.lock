@@ -529,6 +529,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-android"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-engine-api",
+ "exact-engine-interim",
+ "exact-painted",
+ "exact-scene",
+ "jni",
+]
+
+[[package]]
 name = "exact-apple-development"
 version = "0.1.0"
 dependencies = [

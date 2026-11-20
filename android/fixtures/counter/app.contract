@@ -1,0 +1,11 @@
+routes nav
+  home "/"
+component App
+  state count = 0
+  action increment
+    count = count + 1
+  view
+    column width="100%" height="100%"
+      text `Count ${count}` testId="count"
+      button press=increment testId="increment"
+        text "Increment"

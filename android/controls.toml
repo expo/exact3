@@ -1,0 +1,13 @@
+# The first Android surface composes these two native controls. The real Android 16 emulator
+# drive covers their stacking, accessibility shape, enabled input, reuse and system-bar insets.
+[[control]]
+kind = "text"
+presentation = "android.widget.TextView"
+reason = "Unstyled text keeps Android typography and accessibility semantics."
+measurement = "Shared scene frame with deterministic first-slice text metrics; Android TextPaint negotiation remains open."
+
+[[control]]
+kind = "button"
+presentation = "android.widget.Button"
+reason = "The platform owns the button face, enabled state, press gesture and accessibility semantics."
+measurement = "A two-control surface advances Count 0 to Count 2 through two native clicks while retaining its scene frame."

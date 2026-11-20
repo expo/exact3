@@ -419,3 +419,5 @@
 {"command":"env EXACT_CALTRAIN_CHECK_CENSUS=1 cargo test -p exact-session-ios --lib -- --ignored --nocapture --test-threads=1 --exact resident_tests::caltrain::resident_caltrain_home","seconds":419.7141625,"build_seconds":0.0,"evidence":"measured"}
 {"command":"cargo test -p exact-session-ios --test resident_canvas -- --ignored --nocapture --test-threads=1 --exact resident_call_answer_paints_canvas resident_gpu_surface_presents_its_children image_and_canvas_share_the_acknowledged_revision canvas_admission_names_both_argument_counts canvas_field_delivers_focus_and_blur","seconds":1813.10946775,"build_seconds":0.151024167,"evidence":"measured"}
 {"command":"cargo test -p exact-apple-tool --test product_paths device_products_reuse_checkout_catalogue -- --ignored --exact --nocapture","seconds":306.4,"build_seconds":0.4,"evidence":"measured"}
+{"command":"test \"$(shasum -a 256 android/gradle/wrapper/gradle-wrapper.jar | cut -d' ' -f1)\" = 238e777fcddd7e34f9708186085def2abd6e08e658505b38718d79d74c21abd5","seconds":0.017,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-android","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}

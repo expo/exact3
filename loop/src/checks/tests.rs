@@ -151,7 +151,7 @@ fn nul_cannot_hide_text_and_binary_skips_are_counted() {
     repo.write("leaf/src/nul.rs", &format!("\0// {address}"));
     repo.write("leaf/nul.md", &format!("\0{address}"));
     repo.write("leaf/unknown", &format!("\0{address}"));
-    repo.write("leaf/image.png", &format!("\0{address}"));
+    repo.write("leaf/archive.jar", &format!("\0{address}"));
     let report = check(&options(&repo)).unwrap();
     assert_eq!(report.by_category["email"], 3);
     assert_eq!(report.by_category["unrecognized-nul"], 1);

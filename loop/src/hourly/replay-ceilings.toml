@@ -46,6 +46,7 @@ grow = [
   [1, "The app-data hourly library check prepares the evaluator and builds its Rust publications in the shared build directory."],
   [1, "The resident Canvas row builds its selected archive in the shared build directory."],
   [2, "The Canvas composition and Caltrain Home rows build their staged drawer carriers with shared build-directory ownership."],
+  [1, "The Android product check builds its crate in the shared build directory."],
 ]
 
 [measured_seconds]
