@@ -19,6 +19,54 @@ fn image(r: &Realm) -> EncodedSnapshot {
     Realm::encode_snapshot(&r.snapshot().unwrap())
 }
 #[test]
+fn seeded_middle_delete_repackages_and_keeps_descriptors() {
+    let mut r = realm();
+    let obj = r.empty_object().unwrap();
+    for (key, value) in [(b"x", 1), (b"y", 2), (b"z", 3)] {
+        r.named(obj, key, V::int(value)).unwrap();
+    }
+    let shape = r.object_shape(obj).unwrap();
+    r.hide_property(obj, 6).unwrap();
+    r.delete_slot(obj, 4).unwrap();
+    assert_eq!(r.object_shape(obj).unwrap(), shape::DICTIONARY);
+    assert_eq!(
+        r.property(obj, seam::Key::Name(b"z")).unwrap(),
+        Some((4, V::int(3)))
+    );
+    let keys = r.own_keys(obj, false).unwrap();
+    assert_eq!(keys.len(), 1);
+    assert_eq!(r.state.heap.bytes(keys[0]).unwrap(), b"x");
+    assert_eq!(r.state.shapes.parent(shape::ShapeId(0)), shape::ShapeId(0));
+    assert_eq!(r.state.shapes.parent(shape::DICTIONARY), shape::ShapeId(0));
+    assert_eq!(
+        r.state.shapes.parent(shape::ShapeId(999)),
+        shape::ShapeId(0)
+    );
+    assert_ne!(r.state.shapes.parent(shape), shape::ShapeId(0));
+}
+
+#[test]
+fn seeded_host_buffer_copy_fuel_and_retry() {
+    let mut r = realm();
+    let original: HostBuffer = vec![42; 9000].into();
+    let buf = r.buffer(original.clone(), true).unwrap();
+    r.remaining = 8193;
+    assert!(matches!(
+        r.writable_buffer(buf),
+        Err(Failure::Limit(LimitKind::Fuel))
+    ));
+    assert_eq!(r.state.heap.copy_cost(buf), Ok(9000));
+    assert_eq!(r.buffer_bytes(buf).unwrap()[0], 42);
+    r.remaining = 9000;
+    r.writable_buffer(buf).unwrap()[0] = 17;
+    assert_eq!(r.remaining, 0);
+    assert_eq!(r.state.heap.copy_cost(buf), Ok(0));
+    r.writable_buffer(buf).unwrap()[0] = 23;
+    assert_eq!(r.buffer_bytes(buf).unwrap()[0], 23);
+    assert_eq!(original[0], 42);
+}
+
+#[test]
 fn seeded_deep_shape_encode() {
     let mut s = Shape::Unit;
     for _ in 0..64 {

@@ -24,6 +24,7 @@ impl Heap {
             w.push(e.detached as u8 | (e.host_backing as u8) << 1 | (e.elements as u8) << 2);
             match e.loc {
                 Location::Large(_) => w.push(1),
+                Location::PlanText(_) => w.push(2),
                 Location::Small { page, slot, .. } => {
                     w.push(0);
                     w.word(page);
@@ -167,6 +168,18 @@ impl Heap {
                         .checked_add(bytes.len())
                         .ok_or_else(|| invalid("committed bytes"))?;
                     Location::Large(Block::new(Arc::from(bytes), &h.budget))
+                }
+                2 => {
+                    let bytes = r.blob()?;
+                    require(
+                        kind == K::String
+                            && bytes.len() <= cap.saturating_sub(table_charge + h.committed),
+                        "shared text cap",
+                    )?;
+                    h.committed += bytes.len();
+                    Location::PlanText(exact_plan::Str::from(
+                        std::str::from_utf8(bytes).map_err(|_| invalid("plan text UTF-8"))?,
+                    ))
                 }
                 _ => return Err(invalid("location tag")),
             };

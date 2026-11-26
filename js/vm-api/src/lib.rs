@@ -3,8 +3,8 @@
 pub mod bytecode;
 #[cfg(feature = "test-fixtures")]
 pub mod test_fixtures;
-use exact_js_value::Shape;
-use exact_plan::Value;
+pub use exact_js_value::Shape;
+pub use exact_plan::Value;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug)]

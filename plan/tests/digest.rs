@@ -3,6 +3,10 @@
 #[path = "../build/digest.rs"]
 mod format_digest;
 
+fn declarations(v: &serde_json::Value) -> miniserde::json::Value {
+    miniserde::json::from_str(&v.to_string()).unwrap()
+}
+
 fn table() -> serde_json::Value {
     serde_json::from_str(include_str!("../tables/format.json")).unwrap()
 }
@@ -11,7 +15,7 @@ fn table() -> serde_json::Value {
 fn prose_edits_at_every_depth_preserve_the_generated_digest() {
     let mut value = table();
     assert_eq!(
-        format_digest::base_digest(value.clone()),
+        format_digest::base_digest(declarations(&value)),
         exact_plan::FORMAT_DIGEST
     );
     value["_about"] = serde_json::json!({"rewritten": ["prose"]});
@@ -22,11 +26,11 @@ fn prose_edits_at_every_depth_preserve_the_generated_digest() {
         .unwrap()
         .remove("_comment");
     assert_eq!(
-        format_digest::base_digest(value.clone()),
+        format_digest::base_digest(declarations(&value)),
         exact_plan::FORMAT_DIGEST
     );
     assert_eq!(
-        format_digest::digest(value),
+        format_digest::digest(declarations(&value)),
         exact_plan::EXTENDED_FORMAT_DIGEST
     );
 }
@@ -35,5 +39,8 @@ fn prose_edits_at_every_depth_preserve_the_generated_digest() {
 fn a_row_edit_changes_the_digest() {
     let mut value = table();
     value["tables"][0]["fields"][0]["codec"] = serde_json::json!("u16");
-    assert_ne!(format_digest::base_digest(value), exact_plan::FORMAT_DIGEST);
+    assert_ne!(
+        format_digest::base_digest(declarations(&value)),
+        exact_plan::FORMAT_DIGEST
+    );
 }

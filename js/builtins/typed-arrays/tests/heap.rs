@@ -135,6 +135,14 @@ fn seeded_host_buffer_raw_bytes_charge_transfer_and_detach() {
         call(&mut r, "get", &[0.], &Shape::Unit, &mut door),
         Ok(Value::Unit)
     );
+    assert_eq!(
+        call(&mut r, "set", &[0., 99.], &Shape::Number, &mut door),
+        Ok(Value::Number(99.))
+    );
+    assert_eq!(
+        call(&mut r, "get", &[0.], &Shape::Unit, &mut door),
+        Ok(Value::Unit)
+    );
     assert!(
         matches!(call(&mut r,"float",&[0.],&Shape::Number,&mut door),Err(Failure::Thrown(s)) if s.contains("TypeError"))
     );
@@ -327,7 +335,7 @@ fn seeded_ephemeron_fixpoint_and_ordered_cleanup_replay() {
     assert!(observations.windows(2).all(|pair| pair[0] == pair[1]));
     assert_eq!(
         format!("{:x}", Sha256::digest(&observations[0].2)),
-        "abe0cdc9882187ac42f463ad0e75f261fd4ad7b563bffbcf4aabcf81494511fc"
+        "91e3c03bb6d1d4664561a3712021f0872e182a9518898799b0027d330f10df56"
     );
 }
 

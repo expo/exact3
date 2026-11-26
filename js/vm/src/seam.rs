@@ -87,93 +87,24 @@ impl Realm {
             };
             debit(&mut self.remaining, &mut self.state.fuel, cost)?;
             if bytes == key {
+                if val == V::UNDEFINED && self.state.views.contains_key(&obj.reference().unwrap().1)
+                {
+                    drop(words);
+                    return Ok(Some((i, self.read_view_slot(obj, i)?)));
+                }
                 return Ok(Some((i, val)));
             }
             i += 2;
         }
         Ok(None)
     }
-    pub(crate) fn import(&mut self, v: &Value, shape: &Shape, depth: u32) -> Run<V> {
-        if depth > 64 {
-            return Err(mismatch());
-        }
-        self.spend(1)?;
-        let base = self.roots.len();
-        let value = match (v, shape) {
-            (Value::Number(n), Shape::Number) if n.is_finite() => V::number(*n),
-            (Value::Bool(b), Shape::Bool) => V::bool(*b),
-            (v, Shape::String) if v.is_str() => self.text(v.text().as_bytes())?,
-            (Value::Unit, Shape::Unit) | (Value::Option(None), Shape::Option(_)) => V::NULL,
-            (Value::Option(Some(v)), Shape::Option(s)) => self.import(v, s, depth + 1)?,
-            (Value::List(items), Shape::List(s)) => {
-                for item in items.iter() {
-                    let val = self.import(item, s, depth + 1)?;
-                    self.root(val)?
-                }
-                self.record_roots(K::Array, base)?
-            }
-            (Value::Record(items), Shape::Record(fields)) if items.len() == fields.len() => {
-                for (item, (name, s)) in items.iter().zip(fields) {
-                    let key = self.text(name.as_bytes())?;
-                    self.root(key)?;
-                    let val = self.import(item, s, depth + 1)?;
-                    self.root(val)?
-                }
-                self.object_from_fields(base)?
-            }
-            _ => return Err(mismatch()),
-        };
-        self.roots.truncate(base);
-        Ok(value)
+    pub(crate) fn import(&mut self, v: &Value, s: &Shape, _depth: u32) -> Run<V> {
+        let layout = self.declared_layout(s)?;
+        self.import_layout(v, &layout)
     }
-    pub(crate) fn export(&mut self, v: V, s: &Shape, depth: u32) -> Run<Value> {
-        if depth > 64 {
-            return Err(mismatch());
-        }
-        self.spend(1)?;
-        Ok(match s {
-            Shape::Number => Value::Number(
-                v.as_number()
-                    .filter(|v| v.is_finite())
-                    .ok_or_else(mismatch)?,
-            ),
-            Shape::Bool => Value::Bool(v.as_bool().ok_or_else(mismatch)?),
-            Shape::Unit if v == V::NULL || v == V::UNDEFINED => Value::Unit,
-            Shape::Option(_) if v == V::NULL || v == V::UNDEFINED => Value::Option(None),
-            Shape::Option(s) => Value::Option(Some(Rc::new(self.export(v, s, depth + 1)?))),
-            Shape::String if self.kind(v, K::String).is_ok() => {
-                self.spend(self.state.heap.bytes(v)?.len() as u64)?;
-                let b = self.state.heap.bytes(v)?;
-                Value::str(std::str::from_utf8(b).map_err(|_| mismatch())?)
-            }
-            Shape::List(s) if self.kind(v, K::Array).is_ok() => {
-                let n = self.array_length(v)?;
-                let mut out = Vec::new();
-                for i in 0..n {
-                    out.push(self.export(self.array_element(v, i)?, s, depth + 1)?)
-                }
-                Value::list(out)
-            }
-            Shape::Record(fields)
-                if self.kind(v, K::Object).is_ok() && self.field_count(v)? == fields.len() =>
-            {
-                let mut out = Vec::new();
-                for (name, s) in fields {
-                    let (_, val) = self
-                        .property(v, Key::Name(name.as_bytes()))?
-                        .ok_or_else(mismatch)?;
-                    out.push(self.export(val, s, depth + 1).map_err(|e| match e {
-                        Failure::Refused(r) => Failure::Refused(Refusal::new(
-                            &r.code,
-                            format!("field {name}: {}", r.message),
-                        )),
-                        other => other,
-                    })?)
-                }
-                Value::record(out)
-            }
-            _ => return Err(mismatch()),
-        })
+    pub(crate) fn export(&mut self, v: V, s: &Shape, _depth: u32) -> Run<Value> {
+        let layout = self.declared_layout(s)?;
+        self.export_layout(v, &layout, &mut String::new())
     }
     pub(crate) fn host_value(&mut self, value: HostValue) -> Run<V> {
         Ok(match value {
@@ -208,7 +139,9 @@ impl Realm {
         Ok(match e.kind {
             K::String => HostArg::String(
                 std::str::from_utf8(self.state.heap.bytes(v)?)
-                    .map_err(|_| mismatch())?
+                    .map_err(|_| {
+                        Refusal::new("LoneSurrogate", "host string contains a lone surrogate")
+                    })?
                     .into(),
             ),
             K::Array | K::Object => {
@@ -267,7 +200,8 @@ impl Realm {
                 let mut fields = Vec::new();
                 for (i, key) in self.keys_in_order(v)?.into_iter().enumerate() {
                     let name = self.export(key, &Shape::String, depth)?;
-                    let (val, s) = self.plan_arg(self.slot_value(v, 2 * i + 2)?, depth + 1)?;
+                    let val = self.slot_value(v, 2 * i + 2)?;
+                    let (val, s) = self.plan_arg(val, depth + 1)?;
                     fields.push((name.text().into(), s));
                     values.push(val)
                 }

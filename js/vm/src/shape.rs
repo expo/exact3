@@ -7,6 +7,9 @@ pub(crate) struct ShapeId(pub u32);
 pub(crate) const DICTIONARY: ShapeId = ShapeId(u32::MAX);
 pub(super) const INLINE: usize = 4;
 const CAP: usize = 16384;
+fn node_charge(name_len: usize) -> Option<usize> {
+    96usize.checked_add(name_len)
+}
 #[derive(Clone)]
 struct Node {
     parent: ShapeId,
@@ -20,15 +23,19 @@ pub(crate) struct Shapes {
     pub charge: usize,
 }
 impl Shapes {
+    fn node(&self, id: ShapeId) -> Option<&Node> {
+        self.nodes.get((id.0 as usize).checked_sub(1)?)
+    }
+
     pub(super) fn count(&self, id: ShapeId) -> Option<usize> {
         if id.0 == 0 {
             return Some(0);
         }
-        self.nodes.get(id.0 as usize - 1).map(|n| n.count as usize)
+        self.node(id).map(|n| n.count as usize)
     }
     pub fn slot(&self, mut id: ShapeId, name: &[u8]) -> Option<usize> {
         while id.0 != 0 {
-            let n = self.nodes.get(id.0 as usize - 1)?;
+            let n = self.node(id)?;
             if &*n.name == name {
                 return Some(n.count as usize * 2);
             }
@@ -37,18 +44,32 @@ impl Shapes {
         None
     }
     pub fn parent(&self, id: ShapeId) -> ShapeId {
-        self.nodes[id.0 as usize - 1].parent
+        self.node(id).map_or(ShapeId(0), |node| node.parent)
     }
-    fn insert(&mut self, parent: ShapeId, name: Arc<[u8]>, count: usize) -> ShapeId {
+    fn insert(&mut self, parent: ShapeId, name: Arc<[u8]>, count: usize) -> Run<ShapeId> {
         let id = ShapeId(self.nodes.len() as u32 + 1);
-        self.charge += 96 + name.len();
+        self.charge = node_charge(name.len())
+            .and_then(|charge| self.charge.checked_add(charge))
+            .ok_or_else(oom)?;
         self.edges.insert((parent, name.clone()), id);
         self.nodes.push(Node {
             parent,
             name,
             count: count as u8 + 1,
         });
-        id
+        Ok(id)
+    }
+    pub(crate) fn declared_edge(&self, parent: ShapeId, key: &[u8]) -> Checked<ShapeId> {
+        if parent == DICTIONARY {
+            return Ok(parent);
+        }
+        if let Some(id) = self.edges.get(&(parent, Arc::from(key))) {
+            return Ok(*id);
+        }
+        if self.full() || self.count(parent) == Some(64) {
+            return Ok(DICTIONARY);
+        }
+        Err(invalid("missing declared shape"))
     }
     pub fn full(&self) -> bool {
         self.nodes.len() + 1 >= CAP
@@ -68,7 +89,8 @@ impl Shapes {
             let parent = ShapeId(r.word()?);
             let bytes = r.blob()?;
             require(
-                cap.saturating_sub(t.charge) >= 96usize.saturating_add(bytes.len()),
+                node_charge(bytes.len())
+                    .is_some_and(|charge| charge <= cap.saturating_sub(t.charge)),
                 "shape cap",
             )?;
             string::Index::measure(bytes)?;
@@ -80,7 +102,8 @@ impl Shapes {
                     && t.slot(parent, &name).is_none(),
                 "shape transition",
             )?;
-            t.insert(parent, name, count);
+            t.insert(parent, name, count)
+                .map_err(|_| invalid("shape cap"))?;
         }
         Ok(t)
     }
@@ -111,8 +134,7 @@ impl Shapes {
     }
     fn names(&self, mut id: ShapeId) -> Vec<Arc<[u8]>> {
         let mut out = Vec::new();
-        while id.0 != 0 {
-            let node = &self.nodes[id.0 as usize - 1];
+        while let Some(node) = self.node(id) {
             out.push(node.name.clone());
             id = node.parent
         }
@@ -125,6 +147,7 @@ impl Realm {
         let Some(count) = self.state.shapes.count(parent) else {
             return Ok(DICTIONARY);
         };
+        let charge = node_charge(name.len()).ok_or_else(oom)?;
         let key: Arc<[u8]> = name.into();
         if let Some(&id) = self.state.shapes.edges.get(&(parent, key.clone())) {
             return Ok(id);
@@ -132,8 +155,8 @@ impl Realm {
         if count >= 64 || self.state.shapes.nodes.len() + 1 >= CAP {
             return Ok(DICTIONARY);
         }
-        self.reserve(96 + name.len())?;
-        Ok(self.state.shapes.insert(parent, key, count))
+        self.reserve(charge)?;
+        self.state.shapes.insert(parent, key, count)
     }
     pub(crate) fn object_shape(&self, obj: V) -> Run<ShapeId> {
         let id = self
@@ -189,15 +212,25 @@ impl Realm {
             Ok((self.word(obj, K::Object, INLINE + 1)?, index - INLINE - 1))
         }
     }
-    pub(super) fn slot_value(&self, obj: V, slot: usize) -> Run<V> {
+    pub(super) fn slot_value(&mut self, obj: V, slot: usize) -> Run<V> {
         let (owner, i) = self.slot_location(obj, slot)?;
-        self.state
+        let v = self
+            .state
             .heap
             .words(owner)?
             .nth(i)
-            .ok_or_else(heap::type_error)
+            .ok_or_else(heap::type_error)?;
+        if v == V::UNDEFINED && self.state.views.contains_key(&obj.reference().unwrap().1) {
+            self.read_view_slot(obj, slot)
+        } else {
+            Ok(v)
+        }
     }
     pub(super) fn put_slot(&mut self, obj: V, slot: usize, value: V) -> Run<()> {
+        self.materialize_record(obj)?;
+        self.write_slot(obj, slot, value)
+    }
+    pub(super) fn write_slot(&mut self, obj: V, slot: usize, value: V) -> Run<()> {
         let (owner, i) = self.slot_location(obj, slot)?;
         self.state.heap.set_word(owner, i, value)
     }
@@ -237,5 +270,27 @@ impl Realm {
             pairs.extend([key, self.slot_value(obj, 2 * i + 2)?]);
         }
         Ok(pairs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seeded_shape_lookup_and_charge_bounds() {
+        let mut shapes = Shapes {
+            charge: usize::MAX,
+            ..Shapes::default()
+        };
+        for id in [ShapeId(0), DICTIONARY, ShapeId(1)] {
+            assert!(shapes.names(id).is_empty());
+        }
+        assert_eq!(node_charge(usize::MAX), None);
+        assert_eq!(
+            shapes.insert(ShapeId(0), Arc::from(&b"x"[..]), 0),
+            Err(oom())
+        );
+        assert!(shapes.nodes.is_empty() && shapes.edges.is_empty());
     }
 }

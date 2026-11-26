@@ -196,6 +196,8 @@ impl JsRealm for Realm {
                 typed: None,
                 attributes: Default::default(),
                 attr_bytes: 0,
+                views: BTreeMap::new(),
+                view_bytes: 0,
                 shapes: Default::default(),
                 layouts: Vec::new(),
                 object_proto: V::NULL,
@@ -273,43 +275,16 @@ impl JsRealm for Realm {
         answer: &Shape,
         host: &mut dyn Host,
     ) -> CallOutcome {
-        let res = (|| {
-            self.begin(self.state.limits.call_fuel)?;
-            let func = *self
-                .program()?
-                .exports
-                .get(export)
-                .ok_or_else(|| Refusal::new("Export", "unknown export"))?;
+        self.call_with(export, answer, host, |r| {
             if args.len() != shapes.len() {
                 return Err(Refusal::new("Arguments", "argument and shape counts differ").into());
             }
-            let charge = shape_bytes(answer, 0)?;
-            for (value, s) in args.iter().zip(shapes) {
-                let v = self.import(value, s, 0)?;
-                self.root(v)?
+            for (v, s) in args.iter().zip(shapes) {
+                let arg = r.import(v, s, 0)?;
+                r.root(arg)?;
             }
-            let result = self.run(func, V::UNDEFINED, &self.roots.clone(), host);
-            self.roots.clear();
-            if let Ok(v) = result {
-                self.root(v)?
-            }
-            if !matches!(result, Err(Failure::Limit(_) | Failure::Refused(_))) {
-                self.drain(host)?
-            }
-            let v = result?;
-            if let Some(answer) = self.answer(v, answer)? {
-                return Ok(CallOutcome::Settled(Ok(answer)));
-            }
-            self.reserve(96 + charge)?;
-            let id = CallId(self.state.next_call);
-            self.state.next_call = id.0.checked_add(1).ok_or_else(heap::oom)?;
-            self.state.calls.insert(id, (v, answer.clone()));
-            self.state.call_shapes += charge;
-            Ok(CallOutcome::Pending(id))
-        })();
-        self.posted.clear();
-        self.finish(res)
-            .unwrap_or_else(|e| CallOutcome::Settled(Err(e)))
+            Ok(())
+        })
     }
     fn deliver(
         &mut self,
@@ -449,5 +424,93 @@ impl JsRealm for Realm {
     }
     fn fuel_spent(&self) -> u64 {
         self.state.fuel
+    }
+}
+
+impl Realm {
+    pub fn start_cursor_call(
+        &mut self,
+        export: &str,
+        rows: exact_plan::Items,
+        row: &Shape,
+        answer: &Shape,
+        host: &mut dyn Host,
+    ) -> CallOutcome {
+        self.call_with(export, answer, host, |r| {
+            let cursor = r.cursor(rows, row)?;
+            r.root(cursor)
+        })
+    }
+    fn call_with(
+        &mut self,
+        export: &str,
+        answer: &Shape,
+        host: &mut dyn Host,
+        arguments: impl FnOnce(&mut Realm) -> Run<()>,
+    ) -> CallOutcome {
+        let res = (|| {
+            self.begin(self.state.limits.call_fuel)?;
+            let func = *self
+                .program()?
+                .exports
+                .get(export)
+                .ok_or_else(|| Refusal::new("Export", "unknown export"))?;
+            let charge = shape_bytes(answer, 0)?;
+            arguments(self)?;
+            let result = self.run(func, V::UNDEFINED, &self.roots.clone(), host);
+            self.roots.clear();
+            if let Ok(v) = result {
+                self.root(v)?
+            }
+            if !matches!(result, Err(Failure::Limit(_) | Failure::Refused(_))) {
+                self.drain(host)?
+            }
+            let v = result?;
+            if let Some(answer) = self.answer(v, answer)? {
+                return Ok(CallOutcome::Settled(Ok(answer)));
+            }
+            self.reserve(96 + charge)?;
+            let id = CallId(self.state.next_call);
+            self.state.next_call = id.0.checked_add(1).ok_or_else(heap::oom)?;
+            self.state.calls.insert(id, (v, answer.clone()));
+            self.state.call_shapes += charge;
+            Ok(CallOutcome::Pending(id))
+        })();
+        self.posted.clear();
+        self.finish(res)
+            .unwrap_or_else(|e| CallOutcome::Settled(Err(e)))
+    }
+}
+
+impl Realm {
+    pub(super) fn allow_session_access(&self) -> Run<()> {
+        if self.launch_evaluation {
+            return Err(Refusal::new(
+                "LaunchEffect",
+                "module initialization needs the live session",
+            )
+            .into());
+        }
+        Ok(())
+    }
+    /// Evaluate the compiler's initializer in an isolated realm. An effect
+    /// bypasses JS handlers and drops the entire partially initialized heap.
+    pub fn build_launch_snapshot(code: VerifiedBytecode, limits: Limits) -> Run<EncodedSnapshot> {
+        struct BuildHost;
+        impl Host for BuildHost {
+            fn post(&mut self, _: RequestId, _: u32, _: Vec<HostArg>) {
+                unreachable!("launch guard precedes host dispatch")
+            }
+        }
+        let mut r = Self::new(limits, Default::default());
+        r.load(code)?;
+        r.launch_evaluation = true;
+        match r.start_call("__init__", &[], &[], &Shape::Unit, &mut BuildHost) {
+            CallOutcome::Settled(Ok(_)) => Ok(Self::encode_snapshot(&r.snapshot()?)),
+            CallOutcome::Settled(Err(e)) => Err(e),
+            CallOutcome::Pending(_) => {
+                Err(Refusal::new("LaunchEffect", "pending initializer").into())
+            }
+        }
     }
 }

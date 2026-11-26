@@ -355,6 +355,7 @@ impl Realm {
                 return Ok(Control::Next);
             }
             HostCall | CallBuiltin => {
+                self.allow_session_access()?;
                 let mut args = Vec::new();
                 for i in c..c + d {
                     let v = self.regs[base + i as usize];

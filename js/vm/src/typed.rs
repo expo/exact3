@@ -67,7 +67,10 @@ impl Realm {
         self.state.heap.bytes(buf)
     }
     pub fn writable_buffer(&mut self, buf: V) -> Run<&mut [u8]> {
-        self.spend(self.state.heap.copy_cost(buf)?)?;
+        let cost = self.state.heap.copy_cost(buf)?;
+        for start in (0..cost).step_by(4096) {
+            self.spend((cost - start).min(4096))?;
+        }
         self.state.heap.buffer_mut(buf)
     }
     pub fn allocate_buffer(&mut self, len: usize) -> Run<V> {
@@ -95,16 +98,26 @@ impl Realm {
     }
     pub fn view(&self, v: V) -> Run<BufferView> {
         let word = |i| {
-            self.word(v, K::TypedArray, i)?
-                .as_number()
+            Self::index(self.word(v, K::TypedArray, i)?)
+                .map(|n| n as u32)
                 .ok_or_else(heap::type_error)
         };
-        Ok(BufferView {
+        let view = BufferView {
             buffer: self.word(v, K::TypedArray, 0)?,
-            kind: word(1)? as u8,
-            offset: word(2)? as u32,
-            length: word(3)? as u32,
-        })
+            kind: word(1)?.try_into().map_err(|_| heap::type_error())?,
+            offset: word(2)?,
+            length: word(3)?,
+        };
+        self.kind(view.buffer, K::ArrayBuffer)?;
+        let backing = self.state.heap.get(view.buffer)?;
+        if !self.typed()?.valid(
+            view,
+            self.state.heap.bytes(view.buffer)?.len(),
+            backing.detached,
+        ) {
+            return Err(heap::type_error());
+        }
+        Ok(view)
     }
     pub fn array_length(&self, v: V) -> Run<usize> {
         self.kind(v, K::Array)?;

@@ -2336,8 +2336,11 @@ grow = []
 
 [[piece]]
 path = "js/conformance"
-exception = "trial"
-reason = "Pinned SDK admission inputs and the observed build diagnostics for the Phase 2 experiment."
+check = "cargo test -p exact-js-conformance"
+seeded = "cargo test -p exact-js-conformance seeded_"
+interface = "js/vm-api/src/lib.rs"
+ceiling = 1200
+grow = []
 
 [[piece]]
 path = "js/builtins/core"
@@ -2353,4 +2356,20 @@ check = "cargo test -p exact-js-typed-arrays"
 seeded = "cargo test -p exact-js-typed-arrays seeded_"
 interface = "js/vm/src/typed.rs"
 ceiling = 2000
+grow = []
+
+[[piece]]
+path = "js/bridge"
+check = "cargo test -p exact-js-bridge"
+seeded = "cargo test -p exact-js-bridge seeded_"
+interface = "js/vm-api/src/lib.rs"
+ceiling = 1200
+grow = []
+
+[[piece]]
+path = "js/bench"
+check = "cargo test -p exact-js-bench"
+seeded = "cargo test -p exact-js-bench seeded_"
+interface = "js/vm-api/src/lib.rs"
+ceiling = 800
 grow = []

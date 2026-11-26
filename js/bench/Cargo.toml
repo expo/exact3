@@ -1,0 +1,19 @@
+[package]
+name = "exact-js-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+default-run = "exact-js-bench"
+
+[dependencies]
+exact-plan = { path = "../../plan" }
+exact-js-value = { path = "../value" }
+exact-js-vm-api = { path = "../vm-api" }
+exact-js-vm = { path = "../vm" }
+exact-js-compile = { path = "../compile" }
+exact-js-syntax = { path = "../syntax" }
+exact-js-typed-arrays = { path = "../builtins/typed-arrays" }
+exact-js-bridge = { path = "../bridge" }
+exact-js-builtins-core = { path = "../builtins/core" }
+serde_json = "1"

@@ -16,7 +16,9 @@ mod snapshot;
 mod string;
 mod typed;
 mod value;
+mod views;
 pub use arrays::ElementKind;
+pub use views::SeamStats;
 mod collections;
 mod iter;
 mod json;
@@ -73,6 +75,8 @@ struct State {
     object_proto: V,
     attributes: BTreeMap<u32, properties::Attributes>,
     attr_bytes: usize,
+    views: BTreeMap<u32, views::View>,
+    view_bytes: usize,
     limits: Limits,
     inputs: SessionInputs,
     random: [u8; 32],
@@ -102,6 +106,7 @@ struct Frame {
 }
 pub struct Realm {
     feedback: ic::Feedback,
+    seam_stats: SeamStats,
     callback_depth: u32,
     state: State,
     generation: Generation,
@@ -118,6 +123,7 @@ pub struct Realm {
     posted: Vec<RequestId>,
     mark_stack: Vec<u32>,
     active: bool,
+    launch_evaluation: bool,
 }
 impl State {
     fn charge(&self) -> usize {
@@ -125,6 +131,7 @@ impl State {
             .charge()
             .saturating_add(self.program.as_ref().map_or(0, |p| p.0.feedback_charge()))
             .saturating_add(self.attr_bytes)
+            .saturating_add(self.view_bytes)
             .saturating_add(self.shapes.charge)
             .saturating_add(self.layouts.len().saturating_mul(4))
             .saturating_add(self.index_bytes)
@@ -158,7 +165,8 @@ impl Realm {
         generations.set(generation);
         let reserve = (state.limits.heap_bytes / 64 / 4).min(16384);
         Ok(Self {
-            feedback: Default::default(),
+            feedback: ic::Feedback::for_shapes(generation),
+            seam_stats: Default::default(),
             callback_depth: 0,
             remaining: state.limits.call_fuel,
             state,
@@ -175,6 +183,7 @@ impl Realm {
             posted: vec![],
             mark_stack: Vec::with_capacity(reserve),
             active: false,
+            launch_evaluation: false,
         })
     }
     fn charged(&self) -> usize {
@@ -232,9 +241,15 @@ impl Realm {
         self.state.heap.entry_mut(v)?.host_backing = host_backing;
         Ok(v)
     }
+    fn plan_text(&mut self, v: &exact_plan::Value) -> Run<V> {
+        self.make_text(v.text().as_bytes(), Some(v))
+    }
     fn text(&mut self, bytes: &[u8]) -> Run<V> {
+        self.make_text(bytes, None)
+    }
+    fn make_text(&mut self, bytes: &[u8], plan: Option<&exact_plan::Value>) -> Run<V> {
         self.spend(bytes.len() as u64)?;
-        self.ensure(|r| r.state.heap.additional(bytes.len(), false, None))?;
+        self.ensure(|r| r.state.heap.additional(bytes.len(), plan.is_some(), None))?;
         let count = string::Index::measure(bytes)?;
         let charge = count
             .checked_mul(4)
@@ -243,14 +258,17 @@ impl Realm {
         self.ensure(|r| {
             r.state
                 .heap
-                .additional(bytes.len(), false, None)
+                .additional(bytes.len(), plan.is_some(), None)
                 .saturating_add(charge)
         })?;
         let idx = string::Index::build(bytes, count)?;
-        let v = self
-            .state
-            .heap
-            .put(K::String, Payload::Bytes(bytes), None)?;
+        let v = self.state.heap.put(
+            K::String,
+            plan.map_or(Payload::Bytes(bytes), |v| {
+                Payload::PlanText(v.to_shared_str().unwrap())
+            }),
+            None,
+        )?;
         self.state.strings.insert(v.reference().unwrap().1, idx);
         self.state.index_bytes += charge;
         Ok(v)

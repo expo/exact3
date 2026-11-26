@@ -105,6 +105,7 @@ pub(crate) struct Page {
 pub(crate) enum Location {
     Small { page: u32, slot: u16, len: u16 },
     Large(Block<[u8]>),
+    PlanText(exact_plan::Str),
 }
 #[derive(Clone)]
 pub(crate) struct Entry {
@@ -129,6 +130,7 @@ pub(crate) struct Heap {
 }
 pub(crate) enum Payload<'a> {
     Bytes(&'a [u8]),
+    PlanText(exact_plan::Str),
     Words(&'a [V]),
     Buffer(Arc<[u8]>),
 }
@@ -136,6 +138,7 @@ impl Payload<'_> {
     fn len(&self) -> usize {
         match self {
             Self::Bytes(b) => b.len(),
+            Self::PlanText(s) => s.len(),
             Self::Words(w) => w.len().saturating_mul(8),
             Self::Buffer(b) => b.len(),
         }
@@ -148,6 +151,7 @@ impl Payload<'_> {
                 }
             }
             Self::Bytes(bytes) => out.copy_from_slice(bytes),
+            Self::PlanText(_) => unreachable!("shared text is external"),
             Self::Buffer(bytes) => out.copy_from_slice(bytes),
         }
     }
@@ -155,6 +159,7 @@ impl Payload<'_> {
         match self {
             Self::Buffer(b) => b,
             Self::Bytes(b) => Arc::from(b),
+            Self::PlanText(_) => unreachable!("shared text has its own location"),
             Self::Words(w) => w.iter().flat_map(|v| v.bits().to_le_bytes()).collect(),
         }
     }
@@ -212,6 +217,7 @@ impl Heap {
     pub fn bytes(&self, v: V) -> Run<&[u8]> {
         Ok(match &self.get(v)?.loc {
             Location::Large(b) => &b.data,
+            Location::PlanText(s) => s.as_bytes(),
             Location::Small { page, slot, len } => {
                 let p = self.page(*page)?;
                 let width = CLASSES.get(p.class as usize).ok_or_else(type_error)?;
@@ -270,6 +276,10 @@ impl Heap {
     }
     fn location(&mut self, payload: Payload<'_>, old: Option<V>) -> Run<Location> {
         let len = payload.len();
+        if let Payload::PlanText(s) = payload {
+            self.committed = self.committed.checked_add(len).ok_or_else(oom)?;
+            return Ok(Location::PlanText(s));
+        }
         let Some(c) = class(len, matches!(payload, Payload::Buffer(_))) else {
             let committed = self.committed.checked_add(len).ok_or_else(oom)?;
             let data = || payload.into_large();
@@ -359,7 +369,7 @@ impl Heap {
     }
     pub fn pool(&self, loc: &Location) -> Run<usize> {
         Ok(match loc {
-            Location::Large(_) => 14,
+            Location::Large(_) | Location::PlanText(_) => 14,
             Location::Small { page, .. } => {
                 let c = self.page(*page)?.class as usize;
                 if c >= CLASSES.len() {
@@ -428,6 +438,7 @@ impl Heap {
     }
     fn release(&mut self, loc: Location, sweeping: bool) -> Run<()> {
         match loc {
+            Location::PlanText(s) => self.committed -= s.len(),
             Location::Large(b) => {
                 self.committed = self.committed.checked_sub(b.data.len()).ok_or_else(oom)?
             }
@@ -457,10 +468,15 @@ impl Heap {
         Ok(())
     }
     pub fn copy_cost(&self, v: V) -> Run<u64> {
-        let Location::Large(b) = &self.get(v)?.loc else {
+        let entry = self.get(v)?;
+        let Location::Large(b) = &entry.loc else {
             return Err(type_error());
         };
-        Ok(if self.get(v)?.host_backing {
+        if entry.kind != K::ArrayBuffer || entry.detached {
+            return Err(type_error());
+        }
+        // The encoded host-backing flag keeps the first write's cost after restore.
+        Ok(if entry.host_backing {
             b.data.len() as u64
         } else {
             0
@@ -471,6 +487,7 @@ impl Heap {
         let at = offset.checked_mul(8).ok_or_else(type_error)?;
         let end = at.checked_add(8).ok_or_else(type_error)?;
         let bytes: &mut [u8] = match *loc {
+            Location::PlanText(_) => return Err(type_error()),
             Location::Large(_) => {
                 let Location::Large(b) = &mut self.entry_mut(v)?.loc else {
                     return Err(type_error());
@@ -511,8 +528,9 @@ impl Heap {
             // realm version needs a second ticket when the backing splits.
             b.prepare(b.data.len())?;
         }
+        let data = Arc::make_mut(&mut b.data);
         e.host_backing = false;
-        Ok(Arc::make_mut(&mut b.data))
+        Ok(data)
     }
     pub fn detach(&mut self, v: V) -> Run<()> {
         if self.get(v)?.kind != K::ArrayBuffer {

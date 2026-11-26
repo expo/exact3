@@ -1182,6 +1182,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-js-bench"
+version = "0.1.0"
+dependencies = [
+ "exact-js-bridge",
+ "exact-js-builtins-core",
+ "exact-js-compile",
+ "exact-js-syntax",
+ "exact-js-typed-arrays",
+ "exact-js-value",
+ "exact-js-vm",
+ "exact-js-vm-api",
+ "exact-plan",
+ "serde_json",
+]
+
+[[package]]
+name = "exact-js-bridge"
+version = "0.1.0"
+dependencies = [
+ "exact-js-compile",
+ "exact-js-syntax",
+ "exact-js-value",
+ "exact-js-vm",
+ "exact-js-vm-api",
+ "exact-plan",
+]
+
+[[package]]
 name = "exact-js-builtins-core"
 version = "0.1.0"
 dependencies = [
@@ -1194,6 +1222,20 @@ name = "exact-js-compile"
 version = "0.1.0"
 dependencies = [
  "exact-js-syntax",
+ "exact-js-value",
+ "exact-js-vm",
+ "exact-js-vm-api",
+ "exact-plan",
+]
+
+[[package]]
+name = "exact-js-conformance"
+version = "0.1.0"
+dependencies = [
+ "exact-js-bridge",
+ "exact-js-compile",
+ "exact-js-syntax",
+ "exact-js-typed-arrays",
  "exact-js-value",
  "exact-js-vm",
  "exact-js-vm-api",
@@ -1386,7 +1428,7 @@ version = "0.1.0"
 dependencies = [
  "arcstr",
  "exact-num",
- "serde",
+ "miniserde",
  "serde_json",
  "sha2 0.10.9",
  "triomphe",
@@ -2477,6 +2519,28 @@ name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+
+[[package]]
+name = "mini-internal"
+version = "0.1.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "34dea53b00d87f21b1535cbef93765c75f159dbbfeef16152f0b6b3bf28f3bb6"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.4",
+]
+
+[[package]]
+name = "miniserde"
+version = "0.1.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8f82621301d3b99a1542736de96e5df69865b235987d6470b28c7aa670cfeb1"
+dependencies = [
+ "itoa",
+ "mini-internal",
+ "zmij",
+]
 
 [[package]]
 name = "miniz_oxide"

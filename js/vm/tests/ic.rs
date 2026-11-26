@@ -78,11 +78,18 @@ fn seeded_register_ic() {
             }
         );
         eprintln!("shapes={count} warm_hits={hits} additional_walks=0 dictionary_lookups=0");
-        let image = Realm::encode_snapshot(&r.snapshot().unwrap());
-        let mut restored = Realm::from_checkpoint(&image, Default::default()).unwrap();
-        assert_eq!(restored.ic_stats(), IcStats::default());
-        call(&mut restored, "read", count - 1);
-        assert_eq!(restored.ic_stats().misses, 1);
+        let snapshot = r.snapshot().unwrap();
+        let image = Realm::encode_snapshot(&snapshot);
+        for mut restored in [
+            Realm::from_checkpoint(&image, Default::default()).unwrap(),
+            r.restore_in_session(&image, Default::default(), None)
+                .unwrap(),
+            Realm::fork(&snapshot).unwrap(),
+        ] {
+            assert_eq!(restored.ic_stats(), IcStats::default());
+            call(&mut restored, "read", count - 1);
+            assert_eq!(restored.ic_stats().misses, 1);
+        }
     }
 }
 #[test]

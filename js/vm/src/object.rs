@@ -22,6 +22,11 @@ impl Realm {
     pub(super) fn proto_of(&self, obj: V) -> Run<V> {
         if self.kind(obj, K::Instance).is_ok() {
             self.word(obj, K::Instance, 1)
+        } else if let Some(p) = obj
+            .reference()
+            .and_then(|(_, id)| self.state.attributes.get(&id)?.prototype)
+        {
+            Ok(p)
         } else if obj == self.state.object_proto {
             Ok(V::NULL)
         } else {
@@ -114,6 +119,7 @@ impl Realm {
                             Ok(None)
                         };
                     }
+                    self.spend(1)?;
                     obj = proto;
                 }
                 kind => {

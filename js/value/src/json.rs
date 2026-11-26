@@ -519,6 +519,7 @@ impl From<Object> for Json {
 }
 
 /// The serde_json form, for native callers that hold one.
+#[cfg(feature = "native-json")]
 impl From<Json> for serde_json::Value {
     fn from(json: Json) -> Self {
         match json {
@@ -544,6 +545,7 @@ impl From<Json> for serde_json::Value {
 }
 
 /// From serde_json's form, for native callers that hold one.
+#[cfg(feature = "native-json")]
 impl From<&serde_json::Value> for Json {
     fn from(json: &serde_json::Value) -> Self {
         match json {

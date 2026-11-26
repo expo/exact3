@@ -221,6 +221,7 @@ impl Realm {
             "JSON" => self.json_builtin(name, args, host),
             "Math" => {
                 if name == "random" {
+                    self.allow_session_access()?;
                     let v = exact_js_builtins_core::random(
                         &self.state.random,
                         self.state.random_position,

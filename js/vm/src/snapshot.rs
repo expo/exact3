@@ -68,10 +68,15 @@ fn shape(r: &mut Reader<'_>, depth: u32, room: &mut usize) -> Checked<Shape> {
         6 => {
             let mut fields = Vec::new();
             for _ in 0..r.word()? {
-                let k = r.text()?;
+                let k = r.blob()?;
                 require(k.len() <= *room, "field name length")?;
                 *room -= k.len();
-                fields.push((k, shape(r, depth + 1, room)?))
+                fields.push((
+                    std::str::from_utf8(k)
+                        .map_err(|_| invalid("field name UTF-8"))?
+                        .into(),
+                    shape(r, depth + 1, room)?,
+                ))
             }
             Shape::Record(fields)
         }
@@ -82,7 +87,7 @@ pub(crate) fn encode(s: &Snapshot) -> EncodedSnapshot {
     let calls = &s.call_records;
     let s = &s.state;
     let mut w = b"EXSN".to_vec();
-    w.word(2);
+    w.word(3);
     w.word(2);
     let code = s.program.as_ref().map_or(&[][..], |p| p.0.wire.as_slice());
     w.extend(Sha256::digest(code));
@@ -129,6 +134,12 @@ pub(crate) fn encode(s: &Snapshot) -> EncodedSnapshot {
             row.key.bits()
         });
         w.long(row.value.bits());
+    }
+    w.word(s.views.len() as u32);
+    for (&id, view) in &s.views {
+        w.word(id);
+        write_shape(&mut w, &view.layout.shape(), 0).expect("admitted layout");
+        w.blob(&view.value.to_bytes());
     }
     EncodedSnapshot {
         digest: Sha256::digest(&w).into(),
@@ -318,9 +329,11 @@ fn records(s: &mut State) -> Checked<()> {
             }
             K::Iterator => {
                 n == 3
-                    && words()
-                        .next()
-                        .is_some_and(|v| has(v, K::Map) || has(v, K::Set))
+                    && words().next().is_some_and(|v| {
+                        has(v, K::Map)
+                            || has(v, K::Set)
+                            || (v == V::UNDEFINED && s.views.contains_key(&(id as u32)))
+                    })
                     && words().nth(1).and_then(Realm::index).is_some_and(|n| n < 3)
                     && words().nth(2).and_then(Realm::index).is_some()
             }
@@ -370,7 +383,7 @@ pub(crate) fn restore(
     require(r.take(4)? == b"EXSN", "snapshot magic")?;
     let version = r.word()?;
     require(
-        version == 2 && r.word()? == 2,
+        matches!(version, 2 | 3) && r.word()? == 2,
         "snapshot format or page ABI",
     )?;
     let digest = r.array::<32>()?;
@@ -433,6 +446,8 @@ pub(crate) fn restore(
         shapes,
         attributes: Default::default(),
         attr_bytes: 0,
+        views: BTreeMap::new(),
+        view_bytes: 0,
         limits,
         inputs: recorded,
         random,
@@ -490,6 +505,10 @@ pub(crate) fn restore(
             size,
             limits.heap_bytes.saturating_sub(s.charge()),
         )?;
+        if let Some(p) = row.prototype {
+            s.heap.valid(p)?;
+            require(p == V::NULL || p.is_object(), "prototype object")?;
+        }
         s.attr_bytes = s
             .attr_bytes
             .checked_add(row.charge())
@@ -499,7 +518,7 @@ pub(crate) fn restore(
             "duplicate attribute row",
         )?;
     }
-    records(&mut s)?;
+
     let room = |s: &State| {
         limits
             .heap_bytes
@@ -599,6 +618,78 @@ pub(crate) fn restore(
             .all(|(i, b)| b == i as u64 + 1),
         "cleanup batch order",
     )?;
+    if version >= 3 {
+        for _ in 0..r.word()? {
+            let id = r.word()?;
+            let room = room(&s)?;
+            let mut left = room.checked_sub(64).ok_or_else(|| invalid("view cap"))?;
+            let shape = shape(&mut r, 0, &mut left)?;
+            let layout =
+                views::Layout::build(&shape, &mut |id, key| s.shapes.declared_edge(id, key))?;
+            let bytes = r.blob()?;
+            let mut preflight = Reader(bytes);
+            scan_plan(&mut preflight, 0, &mut left)?;
+            preflight.end()?;
+            let v =
+                exact_plan::Value::from_bytes(bytes).map_err(|_| invalid("invalid plan view"))?;
+            views::retained(&v, &layout, &mut || Ok(())).map_err(|_| invalid("view field type"))?;
+            let kind = s
+                .heap
+                .entries
+                .get(id as usize)
+                .and_then(Option::as_ref)
+                .ok_or_else(|| invalid("view owner"))?
+                .kind;
+            let handle = V::handle(kind, id);
+            let words = s
+                .heap
+                .words(handle)
+                .map_err(|_| invalid("view owner layout"))?;
+            match (&*layout, kind) {
+                (views::Layout::Record(shape, fields), K::Object) => {
+                    require(
+                        words.clone().next().and_then(Realm::index) == Some(shape.0 as usize),
+                        "record view shape",
+                    )?;
+                    if *shape == shape::DICTIONARY {
+                        let keys = words.clone().skip(1).step_by(2);
+                        require(keys.clone().count() == fields.len(), "dictionary view size")?;
+                        for (k, (name, _)) in keys.zip(fields) {
+                            require(
+                                k.reference().is_some_and(|(t, _)| t == K::String)
+                                    && s.heap.bytes(k).is_ok_and(|b| b == name.as_bytes()),
+                                "dictionary view key",
+                            )?;
+                        }
+                    }
+                }
+                (views::Layout::List(row), K::Iterator) => require(
+                    matches!(&**row, views::Layout::Record(..))
+                        && words.clone().next() == Some(V::UNDEFINED),
+                    "cursor layout",
+                )?,
+                _ => return Err(invalid("plan view kind")),
+            }
+            let charge = room - left;
+            require(
+                charge <= room
+                    && s.views
+                        .insert(
+                            id,
+                            views::View {
+                                value: v,
+                                layout,
+                                charge,
+                            },
+                        )
+                        .is_none(),
+                "view cap or duplicate",
+            )?;
+            s.view_bytes += charge;
+        }
+    }
+    records(&mut s)?;
+    validate_prototypes(&s)?;
     r.end()?;
     if let Some(i) = inputs {
         s.random = i.random_seed;
@@ -606,5 +697,79 @@ pub(crate) fn restore(
         s.inputs = i
     }
     room(&s)?;
+    // Opening the decoded shape table starts a new generation with empty feedback.
     Realm::open(s, generations)
+}
+
+// Only an encoded override can introduce a new edge from an ordinary object.
+fn validate_prototypes(s: &State) -> Checked<()> {
+    if !s.attributes.values().any(|row| row.prototype.is_some()) {
+        return Ok(());
+    }
+    let mut verified = BTreeSet::new();
+    for (&owner, row) in &s.attributes {
+        if row.prototype.is_none() {
+            continue;
+        }
+        let mut path = BTreeSet::new();
+        let entry = s.heap.entries[owner as usize]
+            .as_ref()
+            .ok_or_else(|| invalid("prototype owner"))?;
+        let mut obj = V::handle(entry.kind, owner);
+        while let Some((kind, id)) = obj.reference() {
+            if verified.contains(&id) {
+                break;
+            }
+            require(path.insert(id), "prototype cycle")?;
+            obj = if kind == K::Instance {
+                s.heap
+                    .words(obj)
+                    .map_err(|_| invalid("instance"))?
+                    .nth(1)
+                    .ok_or_else(|| invalid("instance prototype"))?
+            } else if let Some(p) = s.attributes.get(&id).and_then(|row| row.prototype) {
+                p
+            } else if obj == s.object_proto {
+                V::NULL
+            } else {
+                s.object_proto
+            };
+        }
+        verified.append(&mut path);
+    }
+    Ok(())
+}
+
+// Bound each decoded value cell before asking the plan codec to allocate it.
+fn scan_plan(r: &mut Reader<'_>, depth: u32, left: &mut usize) -> Checked<()> {
+    require(depth <= 64 && *left >= 32, "view depth or cap")?;
+    *left -= 32;
+    match r.byte()? {
+        0 => {
+            r.long()?;
+        }
+        1 => {
+            require(r.byte()? < 2, "plan boolean")?;
+        }
+        2 => {
+            let n = r.blob()?.len();
+            *left = left
+                .checked_sub(n)
+                .ok_or_else(|| invalid("view text cap"))?;
+        }
+        3 | 4 => {}
+        5 => scan_plan(r, depth + 1, left)?,
+        6 | 7 => {
+            *left = left
+                .checked_sub(16)
+                .ok_or_else(|| invalid("view collection cap"))?;
+            let n = r.word()? as usize;
+            require(n <= *left / 32, "view count")?;
+            for _ in 0..n {
+                scan_plan(r, depth + 1, left)?;
+            }
+        }
+        _ => return Err(invalid("plan value tag")),
+    }
+    Ok(())
 }

@@ -25,6 +25,7 @@ pub fn from_json_text(text: &str, shape: &Shape) -> Result<Value, String> {
 /// An executor's envelope, with its `value` decoded separately. Metadata keeps
 /// its JSON representation; shape errors do not hide errors or effects
 /// carried by the envelope. The metadata object omits `value`.
+#[cfg(feature = "native-json")]
 pub struct Reply {
     /// The envelope's fields other than the answer value.
     pub fields: serde_json::Value,
@@ -33,11 +34,13 @@ pub struct Reply {
 }
 
 /// Decode a native executor reply; syntax errors are serde_json's.
+#[cfg(feature = "native-json")]
 pub fn reply_from_json_text(text: &str, shape: &Shape) -> Result<Reply, Error> {
     reply_from_json_slice(text.as_bytes(), shape)
 }
 
 /// Decode an executor reply from UTF-8 bytes.
+#[cfg(feature = "native-json")]
 pub fn reply_from_json_slice(bytes: &[u8], shape: &Shape) -> Result<Reply, Error> {
     let json::Reply { fields, value } = json::reply(bytes, shape)?;
     Ok(Reply {
@@ -51,6 +54,7 @@ pub fn reply_from_json_slice(bytes: &[u8], shape: &Shape) -> Result<Reply, Error
 /// the records a module answers again unchanged (a transcript's window
 /// holds its last page's rows). The same bytes under the same shape decode
 /// to the same value, so the answer is exactly a full decode's.
+#[cfg(feature = "native-json")]
 pub fn reply_reusing(text: &str, shape: &Shape, rows: &RefCell<Rows>) -> Result<Reply, Error> {
     let bytes = text.as_bytes();
     let mut parser = Parser::new(bytes);
@@ -148,6 +152,7 @@ impl Rows {
 
     /// The reply decoded: what it kept replaces the last reply's (a failed
     /// decode keeps nothing of its own and drops the last reply's too).
+    #[cfg(feature = "native-json")]
     fn settle(&mut self, ok: bool) {
         self.held = std::mem::take(&mut self.next);
         if !ok {

@@ -476,7 +476,23 @@ fn seeded_snapshot_digest_and_rehashed_corruption() {
     );
     assert_eq!(
         format!("{:x}", Sha256::digest(&encoded.bytes)),
+        "74df070d48e0f433745c9037ccb0b53a7691cbd757c784f5a49ada3be42e8fb7"
+    );
+    // The preceding format ends after the weak table. This fixture has no views.
+    let mut previous = encoded.bytes.clone();
+    previous[4..8].copy_from_slice(&2u32.to_le_bytes());
+    previous.truncate(previous.len() - 4);
+    assert_eq!(
+        format!("{:x}", Sha256::digest(&previous)),
         "fcb9ac11322cb2877ef2d1c5f17a5f234e30ccfd61cbca7ed6ce377bd89bf505"
+    );
+    let old = EncodedSnapshot {
+        digest: Sha256::digest(&previous).into(),
+        bytes: previous,
+    };
+    assert_eq!(
+        image(&Realm::from_checkpoint(&old, Limits::default()).unwrap()).bytes,
+        encoded.bytes
     );
     let mut bad = encoded.clone();
     bad.digest[0] ^= 1;

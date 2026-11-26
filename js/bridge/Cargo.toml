@@ -1,0 +1,16 @@
+[package]
+name = "exact-js-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+exact-plan = { path = "../../plan" }
+exact-js-value = { path = "../value", default-features = false }
+exact-js-vm-api = { path = "../vm-api" }
+exact-js-vm = { path = "../vm" }
+
+[dev-dependencies]
+exact-js-compile = { path = "../compile" }
+exact-js-syntax = { path = "../syntax" }

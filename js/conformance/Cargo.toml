@@ -1,0 +1,19 @@
+[package]
+name = "exact-js-conformance"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+exact-plan = { path = "../../plan" }
+exact-js-value = { path = "../value", default-features = false }
+exact-js-vm-api = { path = "../vm-api" }
+exact-js-vm = { path = "../vm" }
+exact-js-compile = { path = "../compile" }
+exact-js-syntax = { path = "../syntax" }
+exact-js-typed-arrays = { path = "../builtins/typed-arrays" }
+
+[dev-dependencies]
+exact-js-bridge = { path = "../bridge" }
+exact-js-vm-api = { path = "../vm-api", features = ["test-fixtures"] }

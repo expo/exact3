@@ -6,6 +6,8 @@ use wire::{require, Checked, Reader, WriteWire};
 #[derive(Clone, Default)]
 pub(super) struct Attributes {
     frozen: bool,
+    sealed_extensions: bool,
+    pub(super) prototype: Option<V>,
     // Bit zero is writable, bit one enumerable and bit two configurable.
     flags: BTreeMap<usize, u8>,
     cell: Option<u32>,
@@ -13,9 +15,17 @@ pub(super) struct Attributes {
 }
 impl Attributes {
     pub(super) fn encode(&self, w: &mut Vec<u8>) {
-        w.push(self.frozen as u8 | (self.cell.is_some() as u8) << 1);
+        w.push(
+            self.frozen as u8
+                | (self.cell.is_some() as u8) << 1
+                | (self.sealed_extensions as u8) << 2
+                | (self.prototype.is_some() as u8) << 3,
+        );
         if let Some(id) = self.cell {
             w.word(id)
+        }
+        if let Some(p) = self.prototype {
+            w.long(p.bits());
         }
         w.word(self.epoch);
         w.word(self.flags.len() as u32);
@@ -26,8 +36,13 @@ impl Attributes {
     }
     pub(super) fn decode(r: &mut Reader<'_>, size: usize, room: usize) -> Checked<Self> {
         let bits = r.byte()?;
-        require(bits < 4, "object flags")?;
+        require(bits < 16, "object flags")?;
         let cell = if bits & 2 != 0 { Some(r.word()?) } else { None };
+        let prototype = if bits & 8 != 0 {
+            Some(V::word(r.long()?))
+        } else {
+            None
+        };
         let epoch = r.word()?;
         let n = r.word()? as usize;
         require(n <= room / 24, "descriptor table")?;
@@ -46,6 +61,8 @@ impl Attributes {
         }
         Ok(Self {
             frozen: bits & 1 != 0,
+            sealed_extensions: bits & 4 != 0,
+            prototype,
             cell,
             epoch,
             flags,
@@ -112,18 +129,23 @@ impl Realm {
         let id = self.own_object(proto).ok()?.reference()?.1;
         let cell = self.state.attributes.get(&id)?.cell?;
         let epoch = self.state.attributes.get(&cell)?.epoch;
-        (epoch < u32::MAX).then_some((u64::from(self.feedback.epoch) << 32) | u64::from(epoch))
+        Some((u64::from(self.feedback.epoch) << 32) | u64::from(epoch))
     }
     pub(super) fn changed(&mut self, obj: V) {
-        if obj == self.state.object_proto {
+        let Ok(own) = self.own_object(obj) else {
+            return;
+        };
+        let cell = own
+            .reference()
+            .and_then(|(_, id)| self.state.attributes.get(&id)?.cell);
+        if own == self.state.object_proto || cell.is_some() {
             self.invalidate_prototypes()
         }
-        if let Some(cell) = obj
-            .reference()
-            .and_then(|(_, id)| self.state.attributes.get(&id)?.cell)
-        {
-            if let Some(row) = self.state.attributes.get_mut(&cell) {
-                row.epoch = row.epoch.saturating_add(1)
+        if let Some(row) = cell.and_then(|id| self.state.attributes.get_mut(&id)) {
+            let (epoch, wrapped) = row.epoch.overflowing_add(1);
+            row.epoch = epoch;
+            if wrapped {
+                self.feedback.clear_prototype_slots();
             }
         }
     }
@@ -132,20 +154,36 @@ impl Realm {
             .reference()
             .and_then(|(_, id)| self.state.attributes.get(&id))
         {
-            if row.frozen || slot.is_some_and(|i| row.flags.get(&i).unwrap_or(&7) & 1 == 0) {
+            if row.frozen
+                || (row.sealed_extensions && slot.is_none())
+                || slot.is_some_and(|i| row.flags.get(&i).unwrap_or(&7) & 1 == 0)
+            {
                 return Err(type_error());
             }
         }
         Ok(())
     }
-    pub(super) fn delete_flags(&mut self, obj: V, slot: usize) -> Run<()> {
-        if let Some(row) = obj
-            .reference()
-            .and_then(|(_, id)| self.state.attributes.get_mut(&id))
+    pub(super) fn delete_slot(&mut self, obj: V, slot: usize) -> Run<()> {
+        let (_, id) = obj.reference().ok_or_else(type_error)?;
+        if self
+            .state
+            .attributes
+            .get(&id)
+            .is_some_and(|row| row.frozen || row.flags.get(&slot).unwrap_or(&7) & 4 == 0)
         {
-            if row.frozen || row.flags.get(&slot).unwrap_or(&7) & 4 == 0 {
-                return Err(type_error());
-            }
+            return Err(type_error());
+        }
+        self.materialize_record(obj)?;
+        let mut pairs = self.pairs(obj)?;
+        let shape = self.object_shape(obj)?;
+        let next = if shape != shape::DICTIONARY && slot == pairs.len() {
+            self.state.shapes.parent(shape)
+        } else {
+            shape::DICTIONARY
+        };
+        pairs.drain(slot - 2..slot);
+        self.pack_object(next, &pairs, Some(obj))?;
+        if let Some(row) = self.state.attributes.get_mut(&id) {
             if row.flags.contains_key(&slot) {
                 self.state.attr_bytes -= 24;
             }
@@ -155,6 +193,7 @@ impl Realm {
                 .map(|(s, f)| (if s > slot { s - 2 } else { s }, f))
                 .collect()
         }
+        self.changed(obj);
         Ok(())
     }
     pub(super) fn own_keys(&mut self, obj: V, include_symbols: bool) -> Run<Vec<V>> {
@@ -259,9 +298,60 @@ impl Realm {
                 self.standard_prototype()?;
                 self.proto_of(x)
             }
+            "setPrototypeOf" => {
+                if x == V::UNDEFINED || x == V::NULL || (y != V::NULL && !y.is_object()) {
+                    return Err(type_error());
+                }
+                if !x.is_object() {
+                    return Ok(x);
+                }
+                self.standard_prototype()?;
+                let own = self.own_object(x)?;
+                self.materialize_record(own)?;
+                if self.proto_of(x)? == y {
+                    return Ok(x);
+                }
+                if x == self.state.object_proto {
+                    return Err(type_error());
+                }
+                self.writable(own, None)?;
+                let mut p = y;
+                while p != V::NULL {
+                    self.spend(1)?;
+                    if p == x {
+                        return Err(type_error());
+                    }
+                    p = self.proto_of(p)?;
+                }
+                self.mark_proto(y)?;
+                if self.kind(x, K::Instance).is_ok() {
+                    self.state.heap.set_word(x, 1, y)?
+                } else {
+                    self.attrs(x)?.prototype = Some(y);
+                }
+                self.invalidate_prototypes();
+                Ok(x)
+            }
+            "preventExtensions" => {
+                if x.is_object() {
+                    let own = self.own_object(x)?;
+                    self.materialize_record(own)?;
+                    self.attrs(own)?.sealed_extensions = true;
+                }
+                Ok(x)
+            }
+            "isExtensible" => Ok(V::bool(
+                x.is_object()
+                    && !self
+                        .own_object(x)?
+                        .reference()
+                        .and_then(|(_, id)| self.state.attributes.get(&id))
+                        .is_some_and(|a| a.frozen || a.sealed_extensions),
+            )),
             "freeze" => {
                 if x.is_object() {
                     let own = self.own_object(x)?;
+                    self.materialize_record(own)?;
                     self.attrs(own)?.frozen = true;
                     self.changed(own)
                 }
@@ -334,6 +424,7 @@ impl Realm {
             }
             "defineProperty" => {
                 let obj = self.own_object(x)?;
+                self.materialize_record(obj)?;
                 let desc = arg(args, 2);
                 let Key::Word(key) = self.property_key(Key::Word(y))? else {
                     return Err(type_error());
@@ -408,5 +499,45 @@ impl Realm {
             }
             _ => Err(type_error()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exact_js_vm_api::bytecode::{BytecodeArtifact, Constant, Function, Op};
+
+    #[test]
+    fn seeded_instance_prototype_delete_and_epoch_wrap() {
+        let mut r = Realm::new(Default::default(), Default::default());
+        let mut read = Function::new("read", 2);
+        read.sites = 1;
+        read.emit(Op::GetProp, &[1, 0, 0, 0]);
+        read.emit(Op::Return, &[1]);
+        let mut p = BytecodeArtifact::new(vec![read]);
+        p.constants.push(Constant::String(b"x".to_vec()));
+        r.load(Realm::verify_bytecode(&p.encode()).unwrap())
+            .unwrap();
+        let proto = r.instance(V::NULL).unwrap();
+        let own = r.own_object(proto).unwrap();
+        r.named(proto, b"x", V::int(11)).unwrap();
+        let child = r.instance(proto).unwrap();
+        let id = own.reference().unwrap().1;
+        r.state.attributes.get_mut(&id).unwrap().epoch = u32::MAX - 1;
+        r.changed(proto);
+        assert_eq!(r.prototype_epoch(proto).unwrap() as u32, u32::MAX);
+        r.frame(0, V::UNDEFINED, &[child], 0).unwrap();
+        assert_eq!(r.named_slot(child, 0, 0, true).unwrap(), Some((own, 2)));
+        assert_eq!(r.named_slot(child, 0, 0, true).unwrap(), Some((own, 2)));
+        assert_eq!(r.ic_stats().monomorphic_hits, 1);
+
+        r.delete_slot(own, 2).unwrap();
+        assert_eq!(r.object_shape(own).unwrap(), shape::ShapeId(0));
+        assert_eq!(r.prototype_epoch(proto).unwrap() as u32, 0);
+        assert_eq!(r.named_slot(child, 0, 0, true).unwrap(), None);
+        r.named(proto, b"x", V::int(22)).unwrap();
+        assert_eq!(r.named_slot(child, 0, 0, true).unwrap(), Some((own, 2)));
+        assert_eq!(r.named_slot(child, 0, 0, true).unwrap(), Some((own, 2)));
+        assert_eq!(r.ic_stats().monomorphic_hits, 2);
     }
 }

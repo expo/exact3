@@ -137,6 +137,9 @@ impl Realm {
                 let target = self.word(obj, K::Iterator, 0)?;
                 let mode = Self::index(self.word(obj, K::Iterator, 1)?).ok_or_else(type_error)?;
                 let cursor = Self::index(self.word(obj, K::Iterator, 2)?).ok_or_else(type_error)?;
+                if target == V::UNDEFINED {
+                    return Ok((self.next_plan_row(obj, cursor)?, i.saturating_add(1)));
+                }
                 let (val, next) = self.next_row(target, cursor, mode as u32)?;
                 self.state.heap.set_word(
                     obj,

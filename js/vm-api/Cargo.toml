@@ -7,7 +7,7 @@ publish = false
 
 [dependencies]
 exact-plan = { path = "../../plan" }
-exact-js-value = { path = "../value" }
+exact-js-value = { path = "../value", default-features = false }
 
 [features]
 test-fixtures = []

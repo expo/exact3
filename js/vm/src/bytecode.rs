@@ -62,6 +62,7 @@ impl Realm {
             self.kind(key, K::String)?;
         }
         let obj = self.own_object(obj)?;
+        self.materialize_record(obj)?;
         let existing = self.property(obj, Key::Word(key))?;
         if let Some((i, _)) = existing {
             self.writable(obj, Some(i))?;
@@ -80,20 +81,6 @@ impl Realm {
         };
         let mut words = self.pairs(obj)?;
         words.extend([key, value]);
-        self.changed(obj);
-        self.pack_object(next, &words, Some(obj))?;
-        Ok(())
-    }
-    pub(super) fn delete_slot(&mut self, obj: V, i: usize) -> Run<()> {
-        let mut words = self.pairs(obj)?;
-        let parent = self.object_shape(obj)?;
-        let next = if parent != shape::DICTIONARY && i == words.len() {
-            self.state.shapes.parent(parent)
-        } else {
-            shape::DICTIONARY
-        };
-        words.drain(i - 2..i);
-        self.delete_flags(obj, i)?;
         self.changed(obj);
         self.pack_object(next, &words, Some(obj))?;
         Ok(())
@@ -249,7 +236,8 @@ impl Realm {
                     return Ok(Control::Next);
                 }
                 if let Some((own, offset)) = self.named_slot(obj, b, d, false)? {
-                    if self.kind(self.slot_value(own, offset)?, K::Getter).is_ok() {
+                    let current = self.slot_value(own, offset)?;
+                    if self.kind(current, K::Getter).is_ok() {
                         return Err(type_error());
                     }
                     self.writable(own, Some(offset))?;
@@ -269,6 +257,7 @@ impl Realm {
                 } else {
                     Key::Word(reg(c))
                 };
+                self.materialize_record(obj)?;
                 if self.kind(obj, K::Array).is_ok() {
                     if let Key::Word(k) = k {
                         if let Some(i) = self.element_index(k) {
