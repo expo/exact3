@@ -5,6 +5,17 @@
 //! receiver. NewClosure stores the window as its indexed upvalues.
 //! PushTry and PopTry mark lexical regions for the assembler. The handler
 //! table determines unwinding, including throws from a called function.
+//! S2 compiled calls use CallMethod with an explicit receiver (undefined for
+//! a bare call). RestArgs copies the original arguments from its immediate
+//! index. CallExport forwards a host export's original arguments, prepending
+//! undefined. LoadClosure names the function expression itself.
+//! NewClass takes a constructor and base class. NewInstance allocates from
+//! its prototype. Constructor resolves an inherited default constructor and
+//! ConstructorResult selects its object result or the allocated receiver.
+//! GetSuper reads from a base prototype with a separate getter receiver.
+//! IteratorStep writes the element, advances the index and writes the done
+//! flag. CheckBinding compares a value against the private uninitialized
+//! sentinel global and throws an instance of the supplied ReferenceError class.
 use crate::BuiltinUnit;
 pub const MAGIC: &[u8; 4] = b"EXJS";
 pub const VERSION: u32 = 1;
@@ -64,6 +75,12 @@ isa! {
     NewWeakMap(Reg), WeakMapSet(Reg,Reg,Reg), WeakMapGet(Reg,Reg,Reg), NewWeakSet(Reg), WeakSetAdd(Reg,Reg),
     NewWeakRef(Reg,Reg), WeakRefDeref(Reg,Reg), NewFinalizationRegistry(Reg,Reg), FinalizationRegister(Reg,Reg,Reg),
     StrConcat(Reg,Reg,Reg), StrCharCodeAt(Reg,Reg,Reg), StrSlice(Reg,Reg,Reg,Reg), StrLen(Reg,Reg), CheckFuel(),
+    ToNumber(Reg,Reg), HasProperty(Reg,Reg,Reg), DeleteElem(Reg,Reg,Reg),
+    RestArgs(Reg,Imm), CallExport(Reg,Reg), LoadClosure(Reg),
+    NewClass(Reg,Reg,Reg), NewInstance(Reg,Reg), Constructor(Reg,Reg),
+    ConstructorResult(Reg,Reg,Reg), Getter(Reg,Reg), InstanceOf(Reg,Reg,Reg),
+    RegistrySymbol(Reg,Reg,Reg), IteratorStep(Reg,Reg,Reg,Reg), CheckBinding(Reg,Global,Global), GetSuper(Reg,Reg,Reg,Reg), IsObject(Reg,Reg),
+
 }
 #[derive(Clone, Debug)]
 pub enum Constant {

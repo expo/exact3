@@ -17,6 +17,7 @@ pub(crate) fn shape_bytes(s: &Shape, depth: u32) -> Run<usize> {
             _ => 0,
         })
 }
+#[derive(Clone, Copy)]
 pub(crate) enum Key<'a> {
     Name(&'a [u8]),
     Word(V),
@@ -25,6 +26,21 @@ impl Realm {
     pub(crate) fn property(&mut self, obj: V, key: Key<'_>) -> Run<Option<(usize, V)>> {
         self.kind(obj, K::Object)?;
         let heap = &self.state.heap;
+        if let Key::Word(symbol) = key {
+            if self.kind(symbol, K::Symbol).is_ok() {
+                let mut words = heap.words(obj)?;
+                let mut index = 0;
+                while let Some(name) = words.next() {
+                    let value = words.next().ok_or_else(heap::type_error)?;
+                    debit(&mut self.remaining, &mut self.state.fuel, 1)?;
+                    if name == symbol {
+                        return Ok(Some((index, value)));
+                    }
+                    index += 2;
+                }
+                return Ok(None);
+            }
+        }
         let key = match key {
             Key::Name(s) => s,
             Key::Word(v) => {
@@ -36,6 +52,11 @@ impl Realm {
         let mut i = 0;
         while let Some(name) = words.next() {
             let val = words.next().ok_or_else(heap::type_error)?;
+            if name.reference().is_some_and(|(k, _)| k == K::Symbol) {
+                debit(&mut self.remaining, &mut self.state.fuel, 1)?;
+                i += 2;
+                continue;
+            }
             let bytes = heap.bytes(name)?;
             let cost = if bytes.len() == key.len() {
                 key.len() as u64 + 1

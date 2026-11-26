@@ -1,0 +1,453 @@
+use super::*;
+impl<'a> Compiler<'a> {
+    pub(super) fn bind(&mut self, p: &'a Pattern, v: Reg) -> Result<()> {
+        match &p.kind {
+            PatternKind::Id(id) => self.write(*id, v),
+            PatternKind::Object(fields) => {
+                for (n, p) in fields {
+                    let val = self.get(v, n);
+                    self.bind(p, val)?
+                }
+            }
+            PatternKind::Array(items) => {
+                for (i, p) in items.iter().enumerate() {
+                    if let Some(p) = p {
+                        let key = self.number(i as f64);
+                        let val = self.value(Op::GetElem, &[v, key]);
+                        self.bind(p, val)?
+                    }
+                }
+            }
+            PatternKind::Default(p, x) => {
+                let u = self.value(Op::LoadUndef, &[]);
+                let missing = self.value(Op::StrictEq, &[v, u]);
+                let r = self.value(Op::Move, &[v]);
+                let skip = self.jump(Op::JumpIfFalse, &[missing]);
+                let default = self.expr(x)?;
+                self.emit(Op::Move, &[r, default]);
+                self.here(skip);
+                self.bind(p, r)?
+            }
+        }
+        Ok(())
+    }
+    fn fresh_id(&mut self, id: Id, copy: bool) {
+        if self.m.symbols[id].captured && !self.m.symbols[id].global {
+            let value = if copy {
+                self.read(id)
+            } else if self.m.symbols[id].lexical {
+                self.value(Op::LoadGlobal, &[SYMBOL_REGISTRY])
+            } else {
+                self.value(Op::LoadUndef, &[])
+            };
+            let r = self.frame().locals[&id];
+            self.emit(Op::NewCell, &[r, value]);
+        } else if !copy && self.m.symbols[id].lexical {
+            let empty = self.value(Op::LoadGlobal, &[SYMBOL_REGISTRY]);
+            self.write(id, empty);
+        }
+    }
+    fn fresh(&mut self, p: &Pattern, copy: bool) {
+        match &p.kind {
+            PatternKind::Id(i) => self.fresh_id(*i, copy),
+            PatternKind::Default(p, _) => self.fresh(p, copy),
+            PatternKind::Array(ps) => {
+                for p in ps.iter().flatten() {
+                    self.fresh(p, copy)
+                }
+            }
+            PatternKind::Object(ps) => {
+                for (_, p) in ps {
+                    self.fresh(p, copy)
+                }
+            }
+        }
+    }
+    fn scope(&mut self, statements: impl Iterator<Item = &'a Stmt> + Clone) -> Result<()> {
+        for s in statements.clone() {
+            match &s.kind {
+                StmtKind::Decl(ds, false) => {
+                    for (p, _) in ds {
+                        self.fresh(p, false)
+                    }
+                }
+                StmtKind::Function(id, _) => self.fresh_id(*id, false),
+                _ => {}
+            }
+        }
+        for s in statements {
+            if let StmtKind::Function(i, f) = &s.kind {
+                let r = self.closure(f)?;
+                self.write(*i, r);
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn block(&mut self, ss: &'a [Stmt]) -> Result<()> {
+        let base = self.frame().next;
+        self.scope(ss.iter())?;
+        self.frame().next = base;
+        for s in ss {
+            self.stmt(s, vec![])?;
+            self.frame().next = base;
+        }
+        Ok(())
+    }
+    fn target(&mut self, labels: Vec<String>, is_loop: bool, unlabelled: bool) {
+        let depth = self.frame().finalizers.len();
+        self.frame().targets.push(Target {
+            labels,
+            is_loop,
+            unlabelled,
+            depth,
+            continue_depth: depth,
+            breaks: vec![],
+            continues: vec![],
+        });
+    }
+    fn continues(&mut self) {
+        let target = self.frame().targets.last_mut().unwrap();
+        for p in std::mem::take(&mut target.continues) {
+            self.here(p)
+        }
+    }
+    fn close(&mut self) {
+        let target = self.frame().targets.pop().unwrap();
+        for p in target.breaks {
+            self.here(p)
+        }
+    }
+    fn exit(&mut self, mut exit: Exit) {
+        let depth = match exit {
+            Exit::Return(_) => 0,
+            Exit::Break(i) => self.frame().targets[i].depth,
+            Exit::Continue(i) => self.frame().targets[i].continue_depth,
+        };
+        if self.frame().finalizers.len() > depth {
+            if let Exit::Return(src) = exit {
+                let saved = self.frame().finalizers.last().unwrap().0;
+                self.emit(Op::Move, &[saved, src]);
+                exit = Exit::Return(saved);
+            }
+            let p = self.jump(Op::Jump, &[]);
+            self.frame()
+                .finalizers
+                .last_mut()
+                .unwrap()
+                .1
+                .push((p, exit));
+            return;
+        }
+        match exit {
+            Exit::Return(r) => self.emit(Op::Return, &[r]),
+            Exit::Break(i) => {
+                let p = self.jump(Op::Jump, &[]);
+                self.frame().targets[i].breaks.push(p)
+            }
+            Exit::Continue(i) => {
+                let p = self.jump(Op::Jump, &[]);
+                self.frame().targets[i].continues.push(p)
+            }
+        }
+    }
+    fn stmt(&mut self, s: &'a Stmt, mut labels: Vec<String>) -> Result<()> {
+        if !labels.is_empty()
+            && !matches!(
+                &s.kind,
+                StmtKind::Loop { .. }
+                    | StmtKind::ForOf(..)
+                    | StmtKind::Switch(..)
+                    | StmtKind::Label(..)
+            )
+        {
+            self.target(labels, false, false);
+            self.stmt(s, vec![])?;
+            self.close();
+            return Ok(());
+        }
+        match &s.kind {
+            StmtKind::Empty | StmtKind::Function(..) => {}
+            StmtKind::Block(ss) => self.block(ss)?,
+            StmtKind::Expr(x) => {
+                self.expr(x)?;
+            }
+            StmtKind::Decl(ds, var) => {
+                for (p, x) in ds {
+                    if *var && x.is_none() {
+                        continue;
+                    }
+                    let v = if let Some(x) = x {
+                        self.expr(x)?
+                    } else {
+                        self.value(Op::LoadUndef, &[])
+                    };
+                    self.bind(p, v)?
+                }
+            }
+            StmtKind::Return(x) => {
+                let v = if let Some(x) = x {
+                    self.expr(x)?
+                } else {
+                    self.value(Op::LoadUndef, &[])
+                };
+                self.exit(Exit::Return(v))
+            }
+            StmtKind::Throw(x) => {
+                let r = self.expr(x)?;
+                self.emit(Op::Throw, &[r]);
+            }
+            StmtKind::If(c, yes, no) => {
+                let r = self.expr(c)?;
+                let alt = self.jump(Op::JumpIfFalse, &[r]);
+                self.stmt(yes, vec![])?;
+                if let Some(no) = no {
+                    let end = self.jump(Op::Jump, &[]);
+                    self.here(alt);
+                    self.stmt(no, vec![])?;
+                    self.here(end)
+                } else {
+                    self.here(alt)
+                }
+            }
+            StmtKind::Label(l, s) => {
+                labels.push(l.clone());
+                self.stmt(s, labels)?
+            }
+            StmtKind::Break(label) | StmtKind::Continue(label) => {
+                let cont = matches!(s.kind, StmtKind::Continue(_));
+                let Some(i) = self.frame().targets.iter().rposition(|t| {
+                    (!cont || t.is_loop)
+                        && label
+                            .as_ref()
+                            .map_or(t.unlabelled, |l| t.labels.contains(l))
+                }) else {
+                    return self.err(s.span, "Unresolved control-flow target");
+                };
+                self.exit(if cont {
+                    Exit::Continue(i)
+                } else {
+                    Exit::Break(i)
+                })
+            }
+            StmtKind::Loop {
+                init,
+                test,
+                update,
+                body,
+                post,
+            } => {
+                self.target(labels, true, true);
+                if let Some(init) = init {
+                    if let StmtKind::Decl(ds, false) = &init.kind {
+                        for (p, _) in ds {
+                            self.fresh(p, false)
+                        }
+                    }
+                    self.stmt(init, vec![])?
+                }
+                let head = self.pc();
+                let mut end = None;
+                if !post {
+                    if let Some(c) = test {
+                        let c = self.expr(c)?;
+                        end = Some(self.jump(Op::JumpIfFalse, &[c]))
+                    }
+                }
+                self.stmt(body, vec![])?;
+                self.continues();
+                if let Some(init) = init {
+                    if let StmtKind::Decl(ds, false) = &init.kind {
+                        for (p, _) in ds {
+                            self.fresh(p, true)
+                        }
+                    }
+                }
+                if let Some(u) = update {
+                    self.expr(u)?;
+                }
+                if *post {
+                    if let Some(c) = test {
+                        let c = self.expr(c)?;
+                        end = Some(self.jump(Op::JumpIfFalse, &[c]))
+                    }
+                }
+                self.back(head);
+                if let Some(p) = end {
+                    self.here(p)
+                }
+                self.close();
+            }
+            StmtKind::ForOf(p, x, body, fresh) => {
+                self.target(labels, true, true);
+                let obj = self.expr(x)?;
+                let registry = self.value(Op::LoadGlobal, &[WELL_KNOWN]);
+                let name = self.text(b"iterator");
+                let sym = self.value(Op::RegistrySymbol, &[registry, name]);
+                let method = self.value(Op::GetElem, &[obj, sym]);
+                let iter = self.reg();
+                let get_next = self.reg();
+                let basic = self.jump(Op::JumpIfFalse, &[method]);
+                self.emit(Op::CallMethod, &[iter, method, obj, 0, 0]);
+                self.iterator_object(iter);
+                let next = self.get(iter, "next");
+                self.emit(Op::Move, &[get_next, next]);
+                self.here(basic);
+                let index = self.number(0.);
+                let head = self.pc();
+                let val = self.reg();
+                let done = self.reg();
+                let fast = self.jump(Op::JumpIfFalse, &[method]);
+                let result = self.value(Op::CallMethod, &[get_next, iter, 0, 0]);
+                self.iterator_object(result);
+                let d = self.get(result, "done");
+                let stop = self.jump(Op::JumpIfTrue, &[d]);
+                let v = self.get(result, "value");
+                self.emit(Op::Move, &[val, v]);
+                let body_pc = self.jump(Op::Jump, &[]);
+                self.here(fast);
+                self.emit(Op::IteratorStep, &[val, obj, index, done]);
+                let end = self.jump(Op::JumpIfTrue, &[done]);
+                self.here(body_pc);
+                let saved = self.reg();
+                self.frame().finalizers.push((saved, vec![]));
+                self.frame().targets.last_mut().unwrap().continue_depth += 1;
+                let protected = self.pc();
+                self.emit(Op::CheckFuel, &[]);
+                if *fresh {
+                    self.fresh(p, false)
+                }
+                self.bind(p, val)?;
+                self.stmt(body, vec![])?;
+                let body_end = self.pc();
+                self.continues();
+                self.back(head);
+                let (_, transfers) = self.frame().finalizers.pop().unwrap();
+                let thrown = self.reg();
+                self.handler(protected, body_end, thrown);
+                let close_start = self.pc();
+                self.close_iterator(method, iter, false);
+                let close_end = self.pc();
+                let ignored = self.reg();
+                self.handler(close_start, close_end, ignored);
+                self.emit(Op::Throw, &[thrown]);
+                for (p, exit) in transfers {
+                    self.here(p);
+                    self.close_iterator(method, iter, true);
+                    self.exit(exit);
+                }
+                self.here(end);
+                self.here(stop);
+                self.close();
+            }
+            StmtKind::Switch(x, cases) => {
+                self.target(labels, false, true);
+                let disc = self.expr(x)?;
+                self.scope(cases.iter().flat_map(|(_, ss)| ss.iter()))?;
+                let mut jumps = vec![];
+                for (c, _) in cases {
+                    jumps.push(if let Some(c) = c {
+                        let r = self.expr(c)?;
+                        let eq = self.value(Op::StrictEq, &[disc, r]);
+                        Some(self.jump(Op::JumpIfTrue, &[eq]))
+                    } else {
+                        None
+                    })
+                }
+                let fallback = self.jump(Op::Jump, &[]);
+                let mut default = false;
+                for ((_, ss), p) in cases.iter().zip(jumps) {
+                    if let Some(p) = p {
+                        self.here(p)
+                    } else {
+                        default = true;
+                        self.here(fallback)
+                    }
+                    for s in ss {
+                        self.stmt(s, vec![])?
+                    }
+                }
+                if !default {
+                    self.here(fallback)
+                }
+                self.close();
+            }
+            StmtKind::Try(body, catch, finally) => {
+                self.try_stmt(body, catch.as_ref(), finally.as_deref())?
+            }
+        }
+        Ok(())
+    }
+    fn close_iterator(&mut self, method: Reg, iter: Reg, check_result: bool) {
+        let builtin = self.jump(Op::JumpIfFalse, &[method]);
+        let close = self.get(iter, "return");
+        let null = self.value(Op::LoadNull, &[]);
+        let missing = self.value(Op::Eq, &[close, null]);
+        let skip = self.jump(Op::JumpIfTrue, &[missing]);
+        let result = self.value(Op::CallMethod, &[close, iter, 0, 0]);
+        if check_result {
+            self.iterator_object(result);
+        }
+        self.here(skip);
+        self.here(builtin);
+    }
+    fn iterator_object(&mut self, r: Reg) {
+        let object = self.value(Op::IsObject, &[r]);
+        let yes = self.jump(Op::JumpIfTrue, &[object]);
+        let e = self.error("TypeError", "Iterator method must return an object");
+        self.emit(Op::Throw, &[e]);
+        self.here(yes)
+    }
+    fn handler(&mut self, start: u32, end: u32, r: Reg) {
+        let handler_pc = self.pc();
+        self.frame().body.handlers.push(HandlerRange {
+            start,
+            end,
+            handler_pc,
+            catch_reg: r,
+        });
+    }
+    fn try_stmt(
+        &mut self,
+        body: &'a [Stmt],
+        catch: Option<&'a (Option<Pattern>, Vec<Stmt>)>,
+        finally: Option<&'a [Stmt]>,
+    ) -> Result<()> {
+        let error = self.reg();
+        if finally.is_some() {
+            let saved = self.reg();
+            self.frame().finalizers.push((saved, vec![]));
+        }
+        let start = self.pc();
+        self.emit(Op::CheckFuel, &[]);
+        self.block(body)?;
+        let end = self.pc();
+        if let Some((pat, ss)) = catch {
+            let normal = self.jump(Op::Jump, &[]);
+            self.handler(start, end, error);
+            if let Some(pat) = pat {
+                self.fresh(pat, false);
+                self.bind(pat, error)?
+            }
+            self.block(ss)?;
+            self.here(normal);
+        }
+        if let Some(cleanup) = finally {
+            let end = self.pc();
+            let normal = self.jump(Op::Jump, &[]);
+            self.handler(start, end, error);
+            let (_, transfers) = self.frame().finalizers.pop().unwrap();
+            self.block(cleanup)?;
+            self.emit(Op::Throw, &[error]);
+            // Each abrupt path starts outside the protected range, so a throw in
+            // finally is handled only by an enclosing handler.
+            for (p, exit) in transfers {
+                self.here(p);
+                self.block(cleanup)?;
+                self.exit(exit);
+            }
+            self.here(normal);
+            self.block(cleanup)?;
+        }
+        Ok(())
+    }
+}

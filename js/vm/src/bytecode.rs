@@ -34,8 +34,11 @@ impl Realm {
         let (b, bi) = self.str_parts(y)?;
         self.text(&string::encode(ai.units(a, 0).chain(bi.units(b, 0))))
     }
-    fn store_property(&mut self, obj: V, key: V, value: V) -> Run<()> {
-        self.kind(key, K::String)?;
+    pub(super) fn store_property(&mut self, obj: V, key: V, value: V) -> Run<()> {
+        if self.kind(key, K::Symbol).is_err() {
+            self.kind(key, K::String)?;
+        }
+        let obj = self.own_object(obj)?;
         let existing = self.property(obj, Key::Word(key))?;
         let len = self.state.heap.bytes(obj)?.len() + if existing.is_none() { 16 } else { 0 };
         self.spend((len / 8) as u64)?;
@@ -49,7 +52,7 @@ impl Realm {
         self.record(K::Object, &words, Some(obj))?;
         Ok(())
     }
-    fn index(v: V) -> Option<usize> {
+    pub(super) fn index(v: V) -> Option<usize> {
         let n = v.as_number()?;
         (n >= 0. && n <= u32::MAX as f64 && n.fract() == 0.).then_some(n as usize)
     }
@@ -66,6 +69,26 @@ impl Realm {
         words.resize(n / 8, V::UNDEFINED);
         words[idx] = value;
         self.record(K::Array, &words, Some(array))?;
+        Ok(())
+    }
+    pub(super) fn push(&mut self, arr: V, v: V) -> Run<()> {
+        self.array_set(arr, self.state.heap.bytes(arr)?.len() / 8, v)
+    }
+    pub(super) fn char_code_at(&self, v: V, index: V) -> Run<V> {
+        let (bytes, idx) = self.str_parts(v)?;
+        Ok(Self::index(index)
+            .and_then(|i| idx.units(bytes, i as u32).next())
+            .map_or(V::number(f64::NAN), |v| V::int(v as i32)))
+    }
+    fn typed_set(&mut self, view: V, key: V, value: V) -> Run<()> {
+        let buf = self.word(view, K::TypedArray, 0)?;
+        if let Some(i) =
+            Self::index(key).filter(|&i| i < self.state.heap.bytes(buf).map_or(0, |b| b.len()))
+        {
+            let n = self.numeric(value);
+            self.spend(self.state.heap.copy_cost(buf)?)?;
+            self.state.heap.buffer_mut(buf)?[i] = (n.trunc() % 256.) as i32 as u8;
+        }
         Ok(())
     }
     fn keep(&mut self, v: V) -> Run<()> {
@@ -113,38 +136,43 @@ impl Realm {
                 }
                 self.record_roots(K::Object, start)?
             }
-            GetProp => self
-                .property(reg(b), Key::Name(key(c)))?
-                .map_or(V::UNDEFINED, |p| p.1),
+            GetProp | GetElem | GetSuper => {
+                let obj = reg(b);
+                let k = if op == GetProp {
+                    Key::Name(key(c))
+                } else {
+                    Key::Word(reg(c))
+                };
+                let receiver = if op == GetSuper { reg(d) } else { obj };
+                let v = self.lookup(obj, k)?.unwrap_or(V::UNDEFINED);
+                if self.kind(v, K::Getter).is_ok() {
+                    let getter = self.word(v, K::Getter, 0)?;
+                    self.frame(self.function(getter)?, getter, &[receiver], a)?;
+                    return Ok(Control::Next);
+                }
+                v
+            }
             SetProp => {
-                let obj = reg(a);
-                let value = reg(c);
+                let (obj, value) = (reg(a), reg(c));
                 let k = self.text(key(b))?;
                 self.root(k)?;
                 self.store_property(obj, k, value)?;
                 return Ok(Control::Next);
             }
-            DeleteProp => {
-                let obj = reg(b);
-                if let Some((i, _)) = self.property(obj, Key::Name(key(c)))? {
+            DeleteProp | DeleteElem => {
+                let obj = self.own_object(reg(b))?;
+                let k = if op == DeleteProp {
+                    Key::Name(key(c))
+                } else {
+                    Key::Word(reg(c))
+                };
+                let k = self.property_key(k)?;
+                if let Some((i, _)) = self.property(obj, k)? {
                     let mut words = self.state.heap.words(obj)?.collect::<Vec<_>>();
                     words.drain(i..i + 2);
                     self.record(K::Object, &words, Some(obj))?;
                 }
                 V::bool(true)
-            }
-            GetElem => {
-                let obj = reg(b);
-                let k = reg(c);
-                if self.kind(obj, K::Array).is_ok() {
-                    Self::index(k)
-                        .and_then(|i| self.state.heap.words(obj).ok()?.nth(i))
-                        .unwrap_or(V::UNDEFINED)
-                } else {
-                    self.kind(k, K::String)?;
-                    self.property(obj, Key::Word(k))?
-                        .map_or(V::UNDEFINED, |p| p.1)
-                }
             }
             SetElem => {
                 let obj = reg(a);
@@ -152,7 +180,12 @@ impl Realm {
                 let v = reg(c);
                 if self.kind(obj, K::Array).is_ok() {
                     self.array_set(obj, Self::index(k).ok_or_else(type_error)?, v)?
+                } else if self.kind(obj, K::TypedArray).is_ok() {
+                    self.typed_set(obj, k, v)?
                 } else {
+                    let Key::Word(k) = self.property_key(Key::Word(k))? else {
+                        unreachable!()
+                    };
                     self.store_property(obj, k, v)?
                 }
                 return Ok(Control::Next);
@@ -161,7 +194,7 @@ impl Realm {
             ArrayPush => {
                 let arr = reg(a);
                 let v = reg(b);
-                self.array_set(arr, self.state.heap.bytes(arr)?.len() / 8, v)?;
+                self.push(arr, v)?;
                 return Ok(Control::Next);
             }
             ArrayLen => {
@@ -170,12 +203,7 @@ impl Realm {
                 V::number((self.state.heap.bytes(arr)?.len() / 8) as f64)
             }
             StrLen => V::number(self.str_parts(reg(b))?.1.len as f64),
-            StrCharCodeAt => {
-                let (bytes, idx) = self.str_parts(reg(b))?;
-                Self::index(reg(c))
-                    .and_then(|i| idx.units(bytes, i as u32).next())
-                    .map_or(V::number(f64::NAN), |v| V::int(v as i32))
-            }
+            StrCharCodeAt => self.char_code_at(reg(b), reg(c))?,
             StrSlice => {
                 let v = reg(b);
                 let (x, y) = (reg(c), reg(d));
@@ -223,13 +251,7 @@ impl Realm {
                     .map_or(V::UNDEFINED, |&n| V::int(n as i32))
             }
             TypedArraySet => {
-                let buf = self.word(reg(a), K::TypedArray, 0)?;
-                let i = Self::index(reg(b));
-                let n = reg(c).as_number().unwrap_or(0.);
-                if let Some(i) = i.filter(|&i| i < self.state.heap.bytes(buf).unwrap().len()) {
-                    self.spend(self.state.heap.copy_cost(buf)?)?;
-                    self.state.heap.buffer_mut(buf)?[i] = (n.trunc() % 256.) as i32 as u8;
-                }
+                self.typed_set(reg(a), reg(b), reg(c))?;
                 return Ok(Control::Next);
             }
             DataViewGetF64 => {
@@ -367,6 +389,122 @@ impl Realm {
                     value,
                 });
                 return Ok(Control::Next);
+            }
+            CheckBinding => {
+                if reg(a) == self.state.globals[b as usize] {
+                    let cls = self.state.globals[c as usize];
+                    let proto = self.word(cls, K::Class, 2)?;
+                    let error = self.instance(proto)?;
+                    return Ok(Control::Throw(error));
+                }
+                return Ok(Control::Next);
+            }
+            HasProperty => V::bool(self.lookup(reg(c), Key::Word(reg(b)))?.is_some()),
+            Getter => {
+                let cb = reg(b);
+                self.kind(cb, K::Closure)?;
+                self.record(K::Getter, &[cb], None)?
+            }
+            NewClass => {
+                let (ctor, parent) = (reg(b), reg(c));
+                if ctor != V::UNDEFINED {
+                    self.kind(ctor, K::Closure)?;
+                }
+                let proto = if parent == V::NULL {
+                    V::NULL
+                } else {
+                    self.word(parent, K::Class, 2)?
+                };
+                let proto = self.instance(proto)?;
+                self.root(proto)?;
+                self.record(K::Class, &[ctor, parent, proto], None)?
+            }
+            NewInstance => {
+                let cls = reg(b);
+                if self.kind(cls, K::Closure).is_ok() {
+                    self.record(K::Object, &[], None)?
+                } else {
+                    let proto = self.word(cls, K::Class, 2)?;
+                    self.instance(proto)?
+                }
+            }
+            Constructor => self.constructor(reg(b))?,
+            IsObject => V::bool(reg(b).is_object()),
+            ConstructorResult => {
+                let val = reg(b);
+                if val.is_object() {
+                    val
+                } else {
+                    reg(c)
+                }
+            }
+            InstanceOf => {
+                let (obj, cls) = (reg(b), reg(c));
+                let proto = self.word(cls, K::Class, 2)?;
+                let mut current = obj;
+                while self.kind(current, K::Instance).is_ok() {
+                    self.spend(1)?;
+                    current = self.word(current, K::Instance, 1)?;
+                    if current == proto {
+                        break;
+                    }
+                }
+                V::bool(current == proto && obj != proto)
+            }
+            IteratorStep => {
+                let src = reg(b);
+                let i = Self::index(reg(c)).ok_or_else(type_error)?;
+                let (v, step) = match src.reference().map(|(k, _)| k) {
+                    Some(K::Array) => (self.state.heap.words(src)?.nth(i), 1),
+                    Some(K::String) => {
+                        let (bytes, index) = self.str_parts(src)?;
+                        let mut units = index.units(bytes, i as u32);
+                        let first = units.next();
+                        let second = units.next();
+                        drop(units);
+                        let pair = matches!(
+                            (first, second),
+                            (Some(0xd800..=0xdbff), Some(0xdc00..=0xdfff))
+                        );
+                        let bytes =
+                            string::encode(first.into_iter().chain(second.filter(|_| pair)));
+                        (
+                            if first.is_some() {
+                                Some(self.text(&bytes)?)
+                            } else {
+                                None
+                            },
+                            if pair { 2 } else { 1 },
+                        )
+                    }
+                    Some(K::TypedArray) => {
+                        let buf = self.word(src, K::TypedArray, 0)?;
+                        (
+                            self.state
+                                .heap
+                                .bytes(buf)?
+                                .get(i)
+                                .map(|&b| V::int(b as i32)),
+                            1,
+                        )
+                    }
+                    _ => return Err(type_error()),
+                };
+                self.regs[base + c as usize] = V::number(i as f64 + step as f64);
+                self.regs[base + d as usize] = V::bool(v.is_none());
+                v.unwrap_or(V::UNDEFINED)
+            }
+            RegistrySymbol => {
+                let (registry, name) = (reg(b), reg(c));
+                self.kind(name, K::String)?;
+                if let Some((_, v)) = self.property(registry, Key::Word(name))? {
+                    v
+                } else {
+                    let symbol = self.record(K::Symbol, &[name], None)?;
+                    self.root(symbol)?;
+                    self.store_property(registry, name, symbol)?;
+                    symbol
+                }
             }
             _ => unreachable!("control or arithmetic opcode in data dispatch"),
         };

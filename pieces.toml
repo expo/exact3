@@ -2317,3 +2317,24 @@ seeded = "cargo test -p exact-js-vm seeded_"
 interface = "js/vm-api/src/lib.rs"
 ceiling = 9500
 grow = []
+
+[[piece]]
+path = "js/syntax"
+check = "cargo test -p exact-js-syntax"
+seeded = "cargo test -p exact-js-syntax seeded_"
+interface = "js/syntax/src/lib.rs"
+ceiling = 2500
+grow = []
+
+[[piece]]
+path = "js/compile"
+check = "cargo test -p exact-js-compile"
+seeded = "cargo test -p exact-js-compile seeded_"
+interface = "js/syntax/src/lib.rs"
+ceiling = 6000
+grow = []
+
+[[piece]]
+path = "js/conformance"
+exception = "trial"
+reason = "Pinned SDK admission inputs and the observed build diagnostics for the Phase 2 experiment."

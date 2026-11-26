@@ -14,21 +14,27 @@ impl Realm {
             .map(|p| p.0.clone())
             .ok_or_else(|| Refusal::new("NoModule", "load verified bytecode").into())
     }
-    fn frame(&mut self, func: u32, closure: V, args: &[V], dest: u32) -> Run<()> {
+    pub(super) fn frame(&mut self, func: u32, closure: V, args: &[V], dest: u32) -> Run<()> {
         if self.frames.len() >= 10_000 {
             return Err(Failure::Thrown("RangeError: call stack depth".into()));
         }
         let count = self.program()?.functions[func as usize].registers as usize;
+        let keep = self.program()?.functions[func as usize].preserve_args;
+        let saved = if keep { args.len() } else { 0 };
         self.spend((count / 4096) as u64)?;
-        self.reserve(count * 8 + 48)?;
+        self.reserve((count + saved) * 8 + 48)?;
         let base = self.regs.len();
         self.regs.resize(base + count, V::UNDEFINED);
         let n = args.len().min(count);
         self.regs[base..base + n].copy_from_slice(&args[..n]);
+        if keep {
+            self.regs.extend_from_slice(args)
+        }
         self.frames.push(Frame {
             func,
             closure,
             base,
+            argc: args.len(),
             pc: 0,
             dest,
         });
@@ -124,7 +130,7 @@ impl Realm {
             v != V::NULL && v != V::UNDEFINED && v != V::bool(false)
         }
     }
-    fn numeric(&self, v: V) -> f64 {
+    pub(super) fn numeric(&self, v: V) -> f64 {
         if let Some(n) = v.as_number() {
             return n;
         }
@@ -202,8 +208,37 @@ impl Realm {
             LoadUpvalue => self.word(closure, K::Closure, 1 + b as usize)?,
             Call | CallMethod => {
                 let target = reg(b);
-                let func = self.function(target)?;
                 let (start, len) = if op == Call { (c, d) } else { (d, e) };
+                if let Some(method) = target.native() {
+                    let receiver = if op == CallMethod {
+                        reg(c)
+                    } else {
+                        V::UNDEFINED
+                    };
+                    let val = match method {
+                        value::Native::ArrayPush => {
+                            self.kind(receiver, K::Array)?;
+                            for i in start..start + len {
+                                self.push(receiver, self.regs[base + i as usize])?;
+                            }
+                            V::number((self.state.heap.bytes(receiver)?.len() / 8) as f64)
+                        }
+                        value::Native::StringCharCodeAt => {
+                            let n = if len == 0 {
+                                0.
+                            } else {
+                                self.numeric(reg(start))
+                            };
+                            self.char_code_at(
+                                receiver,
+                                V::number(if n.is_nan() { 0. } else { n.trunc() }),
+                            )?
+                        }
+                    };
+                    self.regs[base + a as usize] = val;
+                    return Ok(Control::Next);
+                }
+                let func = self.function(target)?;
                 let mut args = Vec::new();
                 if op == CallMethod {
                     args.push(reg(c))
@@ -238,10 +273,34 @@ impl Realm {
                 }
             }
             Not => V::bool(!self.truthy(reg(b))),
+            ToNumber => V::number(self.numeric(reg(b))),
+            LoadClosure => closure,
+            RestArgs => {
+                let saved = base + self.program()?.functions[f.func as usize].registers as usize;
+                let end = saved + f.argc;
+                let start = saved + (b as usize).min(f.argc);
+                self.spend((end - start) as u64)?;
+                self.reserve((end - start) * 8)?;
+                let words = self.regs[start..end].to_vec();
+                self.record(K::Array, &words, None)?
+            }
+            CallExport => {
+                let target = reg(b);
+                let func = self.function(target)?;
+                let saved = base + self.program()?.functions[f.func as usize].registers as usize;
+                let n = f.argc;
+                self.reserve((n + 1) * 8)?;
+                let mut args = vec![V::UNDEFINED];
+                args.extend_from_slice(&self.regs[saved..saved + n]);
+                self.frame(func, target, &args, a)?;
+                return Ok(Control::Next);
+            }
             Neg => V::number(-self.numeric(reg(b))),
             TypeOf => {
                 let v = reg(b);
-                let name = if v.as_bool().is_some() {
+                let name = if v.native().is_some() {
+                    "function"
+                } else if v.as_bool().is_some() {
                     "boolean"
                 } else if v.as_number().is_some() {
                     "number"
@@ -250,7 +309,8 @@ impl Realm {
                 } else {
                     match v.reference() {
                         Some((K::String, _)) => "string",
-                        Some((K::Closure, _)) => "function",
+                        Some((K::Closure | K::Class, _)) => "function",
+                        Some((K::Symbol, _)) => "symbol",
                         _ => "object",
                     }
                 };

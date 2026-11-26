@@ -613,3 +613,7 @@
 {"command":"cargo test --release -p exact-store-file-host --features observe --test files native::","seconds":0.729,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test --release -p exact-store-file-host --features observe --test files -- native:: pace::native_","seconds":0.708,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-core -- --skip repeated_pending_content_is_resolved_once_per_digest --skip seeded_repeated_decodes_exceed_the_content_bound --skip accepted_content_above_the_old_load_budget_loads --skip content_at_the_ceiling_refuses_an_edit_without_changing_the_save --skip seeded_unbounded_content_door_is_refused --skip several_resources_count_the_same_source_bytes_once --skip scope_laws_and_their_seeded_failures","seconds":5.523,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-js-compile","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-js-syntax","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-js-vm","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-js-vm-api","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}

@@ -14,6 +14,7 @@ pub(crate) struct Instruction {
 }
 pub(crate) struct Body {
     pub registers: u32,
+    pub preserve_args: bool,
     pub captures: u32,
     pub code: Vec<Instruction>,
     pub handlers: Vec<HandlerRange>,
@@ -229,6 +230,9 @@ pub fn verify_with_units(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode>
             stack.push((start, end));
         }
         functions.push(Body {
+            preserve_args: code
+                .iter()
+                .any(|i| matches!(i.op, Op::RestArgs | Op::CallExport)),
             registers,
             captures,
             code,

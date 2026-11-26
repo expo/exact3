@@ -5,6 +5,7 @@ mod door;
 mod gc;
 mod heap;
 mod heap_image;
+mod object;
 mod seam;
 mod snapshot;
 mod string;
@@ -70,6 +71,7 @@ struct State {
     fuel: u64,
 }
 struct Frame {
+    argc: usize,
     func: u32,
     pc: u32,
     base: usize,

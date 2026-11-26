@@ -158,11 +158,32 @@ fn records(s: &mut State) -> Checked<()> {
             K::Array => true,
             K::Object => {
                 let mut names = BTreeSet::new();
+                let mut symbols = BTreeSet::new();
                 n.is_multiple_of(2)
-                    && words()
-                        .step_by(2)
-                        .all(|w| has(w, K::String) && names.insert(h.bytes(w).unwrap()))
+                    && words().step_by(2).all(|w| {
+                        (has(w, K::String) && names.insert(h.bytes(w).unwrap()))
+                            || (has(w, K::Symbol) && symbols.insert(w.bits()))
+                    })
             }
+            K::Class => {
+                n == 3
+                    && words()
+                        .next()
+                        .is_some_and(|v| v == V::UNDEFINED || has(v, K::Closure))
+                    && words()
+                        .nth(1)
+                        .is_some_and(|v| v == V::NULL || has(v, K::Class))
+                    && has(words().nth(2).unwrap(), K::Instance)
+            }
+            K::Instance => {
+                n == 2
+                    && has(words().next().unwrap(), K::Object)
+                    && words()
+                        .nth(1)
+                        .is_some_and(|v| v == V::NULL || has(v, K::Instance))
+            }
+            K::Getter => n == 1 && has(words().next().unwrap(), K::Closure),
+            K::Symbol => n == 1 && has(words().next().unwrap(), K::String),
             K::Cell => n == 1,
             K::TypedArray => n == 1 && has(words().next().unwrap(), K::ArrayBuffer),
             K::Closure => {

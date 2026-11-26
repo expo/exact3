@@ -327,3 +327,15 @@ owner = "runner"
 [[owner]]
 path = "js/vm"
 owner = "runner"
+
+[[owner]]
+path = "js/syntax"
+owner = "runner"
+
+[[owner]]
+path = "js/compile"
+owner = "runner"
+
+[[owner]]
+path = "js/conformance"
+owner = "runner"

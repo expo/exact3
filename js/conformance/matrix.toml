@@ -1,0 +1,223 @@
+# LLP 1189 §6. Admission uses the whole public namespace of each SDK.
+# Package and transitive versions are fixed by package.json and bun.lock.
+# Run bun install --frozen-lockfile --ignore-scripts in this directory,
+# then bun bundle.mjs <output-directory>. Set S2_BUNDLES to that directory
+# for cargo test -p exact-js-syntax --test bundles -- --ignored.
+platform = "browser"
+format = "esm"
+external = ["@fixture/bell"]
+
+[[bundle]]
+name = "zod4"
+sha256 = "6bfbd541259d94110effb33ea3663e0b767ba29b33fbeafcb97015894eaa882f"
+required_units = 175
+eval_sites = 1
+entry = "zod"
+fixture = "Parse {n:2} with a number field"
+answer = "{n:2}"
+host_trace = []
+
+[[bundle]]
+name = "zod3"
+sha256 = "465e7dba0969d121ce1ed6bf69099005f3e4b8f8be66defface0eaff65b59299"
+required_units = 43
+eval_sites = 0
+entry = "zod3"
+fixture = "Parse {n:2} with a number field"
+answer = "{n:2}"
+host_trace = []
+
+[[bundle]]
+name = "effect"
+sha256 = "c6f0de13e29e4bab7b19f6fd713fde09682c1a6be4998a2904500781d3a8a626"
+required_units = 511
+eval_sites = 0
+entry = "effect"
+fixture = "Run a successful effect mapping 2 to 3"
+answer = "3"
+host_trace = []
+
+[[bundle]]
+name = "rpc"
+sha256 = "f3910b1a8b024f97276410f1895ca047ada8d5c234b71364db7c4a5b4cc71a7c"
+refusals = [
+  "e6.unguarded-host-global 931997..932003",
+]
+entry = "@effect/rpc"
+fixture = "Decode the recorded successful request and match its id"
+answer = "1"
+host_trace = []
+
+[[bundle]]
+name = "rest"
+sha256 = "07e11c6a055da24a3f5e850f30d2eaeb028893413cd6ac41a182c4c74895b954"
+required_units = 3
+eval_sites = 0
+entry = "@supabase/postgrest-js"
+fixture = "Read widgets using the recorded fetch response"
+answer = "[{id:1}]"
+host_trace = ["fetch GET /widgets -> 200 [{id:1}]"]
+
+[[bundle]]
+name = "realtime"
+sha256 = "ba17694d097da93a4e01f82aee037df7638fc3d91e833c1dc4744358838236c4"
+refusals = [
+  "e6.unguarded-host-global 177191..177199",
+  "e6.unguarded-host-global 179437..179445",
+  "e6.unguarded-host-global 179812..179820",
+  "e6.unguarded-host-global 256301..256307",
+  "e6.unguarded-host-global 407829..407852",
+  "e6.unguarded-host-global 407886..407909",
+  "e6.unguarded-host-global 468288..468308",
+  "e6.unguarded-host-global 469147..469167",
+  "e6.unguarded-host-global 470334..470354",
+  "e6.unguarded-host-global 481548..481554",
+  "e6.unguarded-host-global 481655..481661",
+  "e6.unguarded-host-global 484011..484017",
+  "e6.unguarded-host-global 484118..484124",
+  "e6.unguarded-host-global 494119..494125",
+  "e6.unguarded-host-global 494129..494135",
+  "e6.unguarded-host-global 494176..494185",
+  "e6.unguarded-host-global 494203..494212",
+  "e6.unguarded-host-global 494225..494234",
+  "e6.unguarded-host-global 494257..494266",
+  "e6.unguarded-host-global 494360..494369",
+  "e6.unguarded-host-global 494382..494391",
+  "e6.unguarded-host-global 494414..494423",
+  "e6.unguarded-host-global 495126..495135",
+  "e6.unguarded-host-global 496312..496321",
+  "e6.unguarded-host-global 520229..520252",
+  "e6.unguarded-host-global 524085..524091",
+  "e6.unguarded-host-global 559564..559570",
+  "e6.unguarded-host-global 560246..560252",
+  "e6.unguarded-host-global 563982..563988",
+  "e6.unguarded-host-global 564739..564745",
+  "e6.unguarded-host-global 570144..570150",
+  "e6.unguarded-host-global 592105..592111",
+  "e6.unguarded-host-global 631086..631092",
+  "e6.unguarded-host-global 631199..631205",
+  "e6.unguarded-host-global 631227..631233",
+  "e6.unguarded-host-global 632836..632842",
+  "e6.unguarded-host-global 633812..633818",
+  "e6.unguarded-host-global 656262..656268",
+  "e6.unguarded-host-global 661541..661547",
+  "e6.unguarded-host-global 670918..670924",
+  "e6.unguarded-host-global 670937..670943",
+  "e6.unguarded-host-global 670966..670972",
+  "e6.unguarded-host-global 670995..671001",
+  "e6.unguarded-host-global 679907..679913",
+  "e6.unguarded-host-global 679926..679932",
+  "e6.unguarded-host-global 679955..679961",
+  "e6.unguarded-host-global 680273..680279",
+  "e6.unguarded-host-global 680292..680298",
+  "e6.unguarded-host-global 680313..680319",
+  "e6.unguarded-host-global 680763..680771",
+  "e6.unguarded-host-global 680796..680804",
+  "e6.unguarded-host-global 681059..681067",
+  "e6.unguarded-host-global 681327..681335",
+  "e6.unguarded-host-global 681542..681550",
+  "e6.unguarded-host-global 700237..700243",
+  "e6.unguarded-host-global 701412..701418",
+]
+entry = "@supabase/supabase-js"
+fixture = "Construct a client with persistence disabled and subscribe to a channel"
+answer = "subscribe"
+host_trace = ["WebSocket subscribe"]
+
+[[bundle]]
+name = "convex"
+sha256 = "584e8079cb433f899ee46e963b6224542db903dc4e7e58698e64c418378bf633"
+refusals = [
+  "e6.unguarded-host-global 49812..49818",
+]
+entry = "convex/browser"
+fixture = "Subscribe to a query using the recorded socket"
+answer = "subscribe"
+host_trace = ["WebSocket subscribe"]
+
+[[bundle]]
+name = "graphql"
+sha256 = "91f10dc1b1a7ff3e9bc8e8319be8a38c5da56e975ab68cdb5007cab15e8b94ec"
+required_units = 131
+eval_sites = 0
+entry = "urql"
+fixture = "Read {widget{id}} using the recorded fetch response"
+answer = "{widget:{id:1}}"
+host_trace = ["fetch POST /graphql -> 200 {data:{widget:{id:1}}}"]
+
+[[bundle]]
+name = "protobuf"
+sha256 = "6dfdebf4f0271f36afda6cd2f65e20e1b1c1b91170e2fb7225cead34318f3613"
+refusals = [
+  "e6.unguarded-host-global 27991..27997",
+  "e6.unguarded-host-global 75059..75073",
+]
+entry = "protobufjs"
+fixture = "Encode and decode field 1 as uint32 with value 7"
+answer = "[8,7]"
+host_trace = []
+
+[[bundle]]
+name = "dates"
+sha256 = "c5a5816f4c527fd3746d2c2a00f8ca661a24375e50513ddc427d43b27f5f686a"
+required_units = 19
+eval_sites = 0
+entry = "date-fns"
+fixture = "Add one day to 2000-01-01T00:00:00Z in UTC"
+answer = "2000-01-02T00:00:00Z"
+host_trace = []
+
+[[bundle]]
+name = "markdown"
+sha256 = "2f0a9906513e6cf3f23f548af877f5a23c8247e49587c066d78f4247a043ac2d"
+required_units = 3
+eval_sites = 0
+entry = "marked"
+fixture = "Render the heading # One"
+answer = "<h1>One</h1>\n"
+host_trace = []
+
+[[bundle]]
+name = "query"
+sha256 = "528545dbc82dc0e4087aa41520dc4b705c58202315c657f9fa788e6622870b2f"
+refusals = [
+  "e6.strict-member 48297..48313",
+  "e6.shared-memory 49435..49442",
+  "e6.shared-memory 49473..49480",
+  "e6.shared-memory 51831..51848",
+  "e6.shared-memory 51879..51896",
+]
+entry = "qs"
+fixture = "Parse the query a[b]=1"
+answer = "{a:{b:\"1\"}}"
+host_trace = []
+
+[[bundle]]
+name = "count"
+sha256 = "44a00744283afb7fbcd0b460f8cb8ac7582dc217603e4f514847792ccf6cea36"
+required_units = 1
+eval_sites = 0
+entry = "apps/web-fixture/data/app.ts"
+fixture = "Call countLetters(\"banana\")"
+answer = "3"
+host_trace = []
+
+[[bundle]]
+name = "bell"
+sha256 = "a2792f7d4b541bca149fb9659cdf3ecd0cfa91fcfbd4143bacb3e5fe37a3bd3e"
+required_units = 131
+eval_sites = 0
+entry = "contract/cli/tests/bell/app/app.ts"
+fixture = "Call quiet with silence resolving undefined"
+answer = "{done:true}"
+host_trace = ["silence({tag:t1}) -> undefined"]
+
+[[bundle]]
+name = "tide"
+sha256 = "49da7cd4eac1bc441470855b453391e5527295dd559d642dc10ffef9d5d3e74f"
+required_units = 131
+eval_sites = 0
+entry = "contract/cli/tests/tide/app/app.ts"
+fixture = "Call pull with tag t1 and recorded response 7"
+answer = "{n:7}"
+host_trace = ["fetch GET /pull?tag=t1 -> 200 7"]

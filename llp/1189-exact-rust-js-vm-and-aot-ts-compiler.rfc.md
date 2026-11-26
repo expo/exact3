@@ -3,7 +3,7 @@
 **Type:** RFC
 **Status:** Draft, 2026-11-26
 **Systems:** a new engine under `js/` (`js/vm-api`, `js/syntax`, `js/compile`, `js/vm`, `js/builtins/`, `js/bridge`, `js/conformance`, `js/bench`); the value seam (`js/value`); the native engine and its host services today (`vendor/ibex/`); data modules (`data/`); the carrier (`engine/carrier`); the toolchain's bundler and bake (`toolchain/`)
-**Governs:** `js/vm-api/`, `js/vm/`
+**Governs:** `js/vm-api/`, `js/vm/`, `js/syntax/`, `js/compile/`, `js/conformance/`
 **Related:** LLP 1172.005 (E7, E11, E12, E14, E17, E19, E20, step 9, §5.1); LLP 1172.006 (E8, E12, step 13); LLP 1172.009 E12; LLP 1172.014 E7; LLP 1172.000 E19; LLP 1172.004; LLP 1172.024; LLP 1172.025 (A1, A2, A3); LLP 1177.010 (W1 to W10); LLP 1177.023 (D1, D5, §5.1, §5.2, §5.8); LLP 1185.002 (D4, Q3); LLP 1027.000; LLP 1027.002 D2; LLP 1027.008; LLP 1029; LLP 1115; P9, P11, P12, P13, P14, P15, P18, P19
 
 ## Properties
@@ -17,7 +17,7 @@
 | `1189/byte-cap` | The bytes charged to a realm are the sum of its committed 16 KiB heap pages, its large records, its tables and its retained host buffers under one canonical size table that is the same on every host, and an allocation past the cap stops the call, retires the realm, and leaves other realms and the process running (E4, E5a). | — | unmeasured |
 | `1189/overhead-bound` | The real memory a realm holds stays within 1.15 times its charge plus 256 KiB (E4). | — | unmeasured |
 | `1189/fuel` | The fuel a call spends is the same on every host for the same bytecode and inputs, no built-in runs more than 4,096 units of work between fuel checks, and a call past its fuel stops the call and retires the realm (E5, E5a). | — | unmeasured |
-| `1189/refused-forms` | A module that uses `with`, sloppy-mode code or a computed dynamic `import()` is refused at build, naming the use, and `eval` and the `Function` constructors throw `EvalError` when called (E6). | — | unmeasured |
+| `1189/refused-forms` | A module that uses `with`, sloppy-mode code or a computed dynamic `import()` is refused at build, naming the use, and `eval` and the `Function` constructors throw `EvalError` when called (E6). | `cargo test -p exact-js-syntax -p exact-js-compile refused_forms` | holds |
 | `1189/builtins-by-use` | A module whose bytecode and manifest reach no `RegExp`, `Intl`, `Proxy` or typed array links none of their code or data, and an update reaching a unit the installed binary lacks is refused by name (E7). | — | unmeasured |
 | `1189/verified-bytecode` | Bytecode that fails the loader's verification of operands, jumps, exception tables, registers, constant indices and WTF-8 strings is refused before any of it runs (D2). | `cargo test -p exact-js-vm seeded_verifier_rejects` | holds |
 | `1189/no-parser-in-release` | A release binary links no JavaScript parser or compiler (D2). | — | unmeasured |
@@ -299,6 +299,8 @@ The slice is written under LLP 1177.010, its rows in `pieces.toml`. It is bounde
   7. **S7, one pinned SDK operation.** `zod@4` parsing a pinned nested record/number/string schema without string formats, compared with QuickJS-NG and Hermes.
   8. **S8, the readings.** J1, J2, J3, J7 and J8 (both clean launch snapshot and caught-refusal discard fixtures) against QuickJS-NG and Hermes; the pinned Test262 run on the core-slice directories; the empty realm's charge; `1189/overhead-bound` under the counting allocator; the core profile's linked size.
 The S1 wire interface is in `js/vm-api`. Operand widths are one byte or four little-endian bytes after a wide prefix. Branch and exception-table offsets address bytes within one function. The loader converts verified offsets to instruction indices. Capture spans copy registers into a closure. A mutable captured binding occupies a cell. Named sites and declared object layouts are carried in the artifact for S3.
+
+The S2 front end resolves bindings before erasing type syntax. The owned compiler input carries byte ranges. Export entries call `__init__` on first use. The realm retains either the initialized bindings or the exception from initialization. Compiled calls pass the receiver before the arguments. Rest parameters read the actual argument tail, and each named property instruction owns one feedback site. An abrupt transfer through a finally block runs its cleanup outside the protected range.
 
 A host passes its door into each turn. Generations belong to that session, outside the canonical image. Forks draw from its counter. Restoring onto the same door uses `restore_in_session` to draw from the same counter, including after retirement. The standalone checkpoint and launch constructors open independent sessions. Version 1 encodes page frontiers, occupied slot prefixes and per-class free-list order. It omits free-slot contents. A checkpoint retains the call and task fuel budgets and requires the restoring host to admit both. A backing store records whether its first host-buffer write is due, so restoring it by content preserves that write's fuel cost.
 

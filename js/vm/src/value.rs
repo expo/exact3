@@ -19,6 +19,10 @@ pub enum HandleKind {
     RecordView,
     Iterator,
     NativeFn,
+    Class,
+    Instance,
+    Getter,
+    Symbol,
 }
 impl HandleKind {
     pub(crate) fn decode(n: u8) -> Option<Self> {
@@ -41,6 +45,10 @@ impl HandleKind {
             RecordView,
             Iterator,
             NativeFn,
+            Class,
+            Instance,
+            Getter,
+            Symbol,
         ]
         .get(n as usize)
         .copied()
@@ -49,6 +57,13 @@ impl HandleKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(transparent)]
 pub struct JsValue(u64);
+/// Frozen methods without captures have a stable identity and need no heap record.
+#[derive(Clone, Copy)]
+pub(super) enum Native {
+    ArrayPush,
+    StringCharCodeAt,
+}
+const NATIVE: u64 = 0x7ffe_0000_0000_0000;
 const NAN: u64 = 0x7ff8_0000_0000_0000;
 const HANDLE: u64 = 0x7ffd_0000_0000_0000;
 impl JsValue {
@@ -62,6 +77,16 @@ impl JsValue {
     }
     pub fn number(n: f64) -> Self {
         Self(if n.is_nan() { NAN } else { n.to_bits() })
+    }
+    pub(super) fn builtin(method: Native) -> Self {
+        Self(NATIVE + method as u64)
+    }
+    pub(super) fn native(self) -> Option<Native> {
+        match self.0.checked_sub(NATIVE)? {
+            0 => Some(Native::ArrayPush),
+            1 => Some(Native::StringCharCodeAt),
+            _ => None,
+        }
     }
     pub fn bits(self) -> u64 {
         self.0
@@ -94,9 +119,16 @@ impl JsValue {
             None
         }
     }
+    pub(crate) fn is_object(self) -> bool {
+        self.native().is_some()
+            || self
+                .reference()
+                .is_some_and(|(k, _)| !matches!(k, HandleKind::String | HandleKind::Symbol))
+    }
     pub(crate) fn valid_immediate(self) -> bool {
         self.as_number().is_some()
             || self.as_bool().is_some()
+            || self.native().is_some()
             || self == Self::NULL
             || self == Self::UNDEFINED
     }

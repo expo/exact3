@@ -1,0 +1,11 @@
+check = "cargo test -p exact-js-syntax"
+measured_ms = 195
+budget_ms = 400
+readings_ms = [194, 192, 192, 192, 195]
+
+gate = true
+
+package = "exact-js-syntax"
+paths = ["js/conformance"]
+
+reason = "Profile tests share the pinned SDK admission inventory with the bundle replay."
