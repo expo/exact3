@@ -6,7 +6,7 @@ impl Realm {
     pub(crate) fn promise(&mut self) -> Run<V> {
         self.record(K::Promise, &[V::int(0), V::UNDEFINED], None)
     }
-    fn status(&self, p: V) -> Run<(i32, V)> {
+    pub(super) fn status(&self, p: V) -> Run<(i32, V)> {
         Ok((
             self.word(p, K::Promise, 0)?.as_number().unwrap() as i32,
             self.word(p, K::Promise, 1)?,
@@ -53,7 +53,7 @@ impl Realm {
         }
         self.spend((self.state.heap.bytes(p)?.len() / 8) as u64)?;
         let jobs = self.state.heap.words(p)?.skip(2).collect::<Vec<_>>();
-        self.reserve(32 * (jobs.len() / 2))?;
+        self.reserve((jobs.len() / 2).checked_mul(32).ok_or_else(oom)?)?;
         self.record(
             K::Promise,
             &[V::int(if reject { 2 } else { 1 }), value],
@@ -78,7 +78,26 @@ impl Realm {
             }
             self.jobs.pop_front();
             let mut reject = job.reject;
-            let val = if reject || job.callback == V::UNDEFINED {
+            let internal = self.kind(job.callback, K::NativeFn).is_ok()
+                && self
+                    .word(job.callback, K::NativeFn, 0)?
+                    .as_number()
+                    .is_some_and(|tag| tag >= 2.);
+            let val = if job.target == V::UNDEFINED && !internal {
+                self.callback(job.callback, V::UNDEFINED, &[], host)?
+            } else if internal {
+                match self.reaction(job.callback, job.arg, reject, host) {
+                    Ok((v, err)) => {
+                        reject = err;
+                        v
+                    }
+                    Err(Failure::Thrown(s)) => {
+                        reject = true;
+                        self.thrown_value(&s)?
+                    }
+                    Err(e) => return Err(e),
+                }
+            } else if reject || job.callback == V::UNDEFINED {
                 job.arg
             } else {
                 match self.run(self.function(job.callback)?, job.callback, &[job.arg], host) {
@@ -95,7 +114,7 @@ impl Realm {
                 if job.callback == V::UNDEFINED {
                     self.resolve(job.target, val, reject)?
                 } else {
-                    self.settle(job.target, val, reject)?
+                    self.settle_js(job.target, val, reject, host)?
                 }
             }
             self.roots.truncate(base);
@@ -174,9 +193,16 @@ impl JsRealm for Realm {
         let random = inputs.random_seed;
         let mut realm = Self::open(
             State {
+                typed: None,
+                attributes: Default::default(),
+                attr_bytes: 0,
+                shapes: Default::default(),
+                layouts: Vec::new(),
+                object_proto: V::NULL,
                 limits,
                 inputs,
                 random,
+                random_position: 0,
                 heap: Heap::new(limits.snapshot_holder_bytes),
                 program: None,
                 globals: vec![],
@@ -210,8 +236,30 @@ impl JsRealm for Realm {
         if self.state.program.is_some() {
             return Err(Refusal::new("AlreadyLoaded", "use a fresh realm").into());
         }
+        if code.0.units & BuiltinUnit::TypedArrays as u32 != 0 {
+            self.typed()?;
+        }
         let n = code.0.globals as usize;
-        let result = self.reserve(n * 8);
+        let result = (|| {
+            for fields in &code.0.shapes {
+                let mut shape = shape::ShapeId(0);
+                for &k in fields {
+                    let exact_js_vm_api::bytecode::Constant::String(bytes) =
+                        &code.0.constants[k as usize]
+                    else {
+                        return Err(heap::type_error());
+                    };
+                    shape = self.transition(shape, bytes)?;
+                }
+                self.reserve(4)?;
+                self.state.layouts.push(shape);
+            }
+            self.reserve(
+                (n * 8)
+                    .checked_add(code.0.feedback_charge())
+                    .ok_or_else(oom)?,
+            )
+        })();
         self.finish(result)?;
         self.state.globals.resize(n, V::UNDEFINED);
         self.state.program = Some(code);
@@ -305,8 +353,15 @@ impl JsRealm for Realm {
             r.spend(r.state.weak.len() as u64)?;
             // Reserve all temporary roots together. Collection during this
             // preflight can itself turn more registrations into cleanup work.
-            let first = |row: &WeakRow| row.kind == WeakKind::Cleanup && row.key == V::number(1.);
-            r.ensure(|r| 16 * r.state.weak.iter().filter(|row| first(row)).count())?;
+            let first = |row: &WeakRow| row.kind == WeakKind::Cleanup && row.batch == 1;
+            r.ensure(|r| {
+                r.state
+                    .weak
+                    .iter()
+                    .filter(|row| first(row))
+                    .count()
+                    .saturating_mul(16)
+            })?;
             for row in &r.state.weak {
                 if first(row) {
                     r.roots.extend([row.owner, row.value])
@@ -317,7 +372,7 @@ impl JsRealm for Realm {
                     return false;
                 }
                 if row.kind == WeakKind::Cleanup {
-                    row.key = V::number(row.key.as_number().unwrap() - 1.)
+                    row.batch -= 1
                 }
                 true
             });
@@ -371,17 +426,17 @@ impl JsRealm for Realm {
         l: Limits,
         i: Option<SessionInputs>,
     ) -> Result<Self, Refusal> {
-        snapshot::restore(s, l, i, self.generations.clone())
+        snapshot::restore(s, l, i, self.generations.clone(), self.state.typed)
     }
     fn from_checkpoint(s: &EncodedSnapshot, l: Limits) -> Result<Self, Refusal> {
-        snapshot::restore(s, l, None, Rc::default())
+        snapshot::restore(s, l, None, Rc::default(), None)
     }
     fn from_launch_snapshot(
         s: &EncodedSnapshot,
         l: Limits,
         i: SessionInputs,
     ) -> Result<Self, Refusal> {
-        snapshot::restore(s, l, Some(i), Rc::default())
+        snapshot::restore(s, l, Some(i), Rc::default(), None)
     }
     fn charged_bytes(&self) -> usize {
         self.charged()

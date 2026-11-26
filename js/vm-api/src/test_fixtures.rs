@@ -1,4 +1,4 @@
-use exact_js_vm_api::bytecode::*;
+use crate::bytecode::*;
 /// Every register holds its own closure until return. Keep the first slot
 /// on every page in a global, in both the 96- and 128-byte classes.
 pub fn sparse(pages: u32) -> BytecodeArtifact {
@@ -40,6 +40,6 @@ pub fn sparse(pages: u32) -> BytecodeArtifact {
     functions.push(clear);
     let mut p = BytecodeArtifact::new(functions);
     p.globals = pages * 2;
-    p.required_units |= exact_js_vm_api::BuiltinUnit::TypedArrays as u32;
+    p.required_units |= crate::BuiltinUnit::TypedArrays as u32;
     p
 }

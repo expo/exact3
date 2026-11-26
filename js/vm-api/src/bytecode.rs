@@ -19,7 +19,7 @@
 use crate::BuiltinUnit;
 pub const MAGIC: &[u8; 4] = b"EXJS";
 pub const VERSION: u32 = 1;
-pub const FUEL_VERSION: u32 = 1;
+pub const FUEL_VERSION: u32 = 2;
 pub const WIDE: u8 = 255;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,7 +79,7 @@ isa! {
     RestArgs(Reg,Imm), CallExport(Reg,Reg), LoadClosure(Reg),
     NewClass(Reg,Reg,Reg), NewInstance(Reg,Reg), Constructor(Reg,Reg),
     ConstructorResult(Reg,Reg,Reg), Getter(Reg,Reg), InstanceOf(Reg,Reg,Reg),
-    RegistrySymbol(Reg,Reg,Reg), IteratorStep(Reg,Reg,Reg,Reg), CheckBinding(Reg,Global,Global), GetSuper(Reg,Reg,Reg,Reg), IsObject(Reg,Reg),
+    RegistrySymbol(Reg,Reg,Reg), IteratorStep(Reg,Reg,Reg,Reg), CheckBinding(Reg,Global,Global), GetSuper(Reg,Reg,Reg,Reg), IsObject(Reg,Reg), TypedGlobal(Reg,Key), CoreGlobal(Reg,Key), CallConstructor(Reg,Reg,Reg,Span,Count), ArrayHole(Reg), ErrorConstructor(Reg,Key),
 
 }
 #[derive(Clone, Debug)]

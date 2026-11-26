@@ -34,45 +34,76 @@ impl Realm {
         let (b, bi) = self.str_parts(y)?;
         self.text(&string::encode(ai.units(a, 0).chain(bi.units(b, 0))))
     }
+    pub(super) fn assign_property(&mut self, receiver: V, key: V, value: V) -> Run<()> {
+        if self.kind(receiver, K::Array).is_ok() {
+            if let Some(i) = self.element_index(key) {
+                return self.array_set(receiver, i, value);
+            }
+        }
+        let mut current = receiver;
+        while current != V::NULL {
+            let owner = self.own_object(current)?;
+            if let Some((slot, stored)) = self.property(owner, Key::Word(key))? {
+                if self.kind(stored, K::Getter).is_ok() {
+                    return Err(type_error());
+                }
+                self.writable(owner, Some(slot))?;
+                break;
+            }
+            current = self.proto_of(current)?;
+            if current != V::NULL {
+                self.spend(1)?;
+            }
+        }
+        self.store_property(receiver, key, value)
+    }
     pub(super) fn store_property(&mut self, obj: V, key: V, value: V) -> Run<()> {
         if self.kind(key, K::Symbol).is_err() {
             self.kind(key, K::String)?;
         }
         let obj = self.own_object(obj)?;
         let existing = self.property(obj, Key::Word(key))?;
+        if let Some((i, _)) = existing {
+            self.writable(obj, Some(i))?;
+            self.changed(obj);
+            return self.put_slot(obj, i, value);
+        }
         let len = self.state.heap.bytes(obj)?.len() + if existing.is_none() { 16 } else { 0 };
         self.spend((len / 8) as u64)?;
         self.ensure(|r| r.state.heap.additional(len, false, Some(obj)))?;
-        let mut words = self.state.heap.words(obj)?.collect::<Vec<_>>();
-        if let Some((idx, _)) = existing {
-            words[idx + 1] = value
+        let parent = self.object_shape(obj)?;
+        self.writable(obj, None)?;
+        let next = if self.kind(key, K::String).is_ok() {
+            self.transition(parent, &self.state.heap.bytes(key)?.to_vec())?
         } else {
-            words.extend([key, value])
-        }
-        self.record(K::Object, &words, Some(obj))?;
+            shape::DICTIONARY
+        };
+        let mut words = self.pairs(obj)?;
+        words.extend([key, value]);
+        self.changed(obj);
+        self.pack_object(next, &words, Some(obj))?;
+        Ok(())
+    }
+    pub(super) fn delete_slot(&mut self, obj: V, i: usize) -> Run<()> {
+        let mut words = self.pairs(obj)?;
+        let parent = self.object_shape(obj)?;
+        let next = if parent != shape::DICTIONARY && i == words.len() {
+            self.state.shapes.parent(parent)
+        } else {
+            shape::DICTIONARY
+        };
+        words.drain(i - 2..i);
+        self.delete_flags(obj, i)?;
+        self.changed(obj);
+        self.pack_object(next, &words, Some(obj))?;
         Ok(())
     }
     pub(super) fn index(v: V) -> Option<usize> {
         let n = v.as_number()?;
         (n >= 0. && n <= u32::MAX as f64 && n.fract() == 0.).then_some(n as usize)
     }
-    fn array_set(&mut self, array: V, idx: usize, value: V) -> Run<()> {
-        self.kind(array, K::Array)?;
-        let n = (idx
-            .checked_add(1)
-            .and_then(|n| n.checked_mul(8))
-            .ok_or_else(heap::oom)?)
-        .max(self.state.heap.bytes(array)?.len());
-        self.ensure(|r| r.state.heap.additional(n, false, Some(array)))?;
-        self.spend((n / 8) as u64)?;
-        let mut words = self.state.heap.words(array)?.collect::<Vec<_>>();
-        words.resize(n / 8, V::UNDEFINED);
-        words[idx] = value;
-        self.record(K::Array, &words, Some(array))?;
-        Ok(())
-    }
     pub(super) fn push(&mut self, arr: V, v: V) -> Run<()> {
-        self.array_set(arr, self.state.heap.bytes(arr)?.len() / 8, v)
+        self.array_set(arr, self.array_length(arr)?, v)
     }
     pub(super) fn char_code_at(&self, v: V, index: V) -> Run<V> {
         let (bytes, idx) = self.str_parts(v)?;
@@ -80,14 +111,29 @@ impl Realm {
             .and_then(|i| idx.units(bytes, i as u32).next())
             .map_or(V::number(f64::NAN), |v| V::int(v as i32)))
     }
-    fn typed_set(&mut self, view: V, key: V, value: V) -> Run<()> {
-        let buf = self.word(view, K::TypedArray, 0)?;
-        if let Some(i) =
-            Self::index(key).filter(|&i| i < self.state.heap.bytes(buf).map_or(0, |b| b.len()))
+    pub(super) fn element_index(&self, key: V) -> Option<usize> {
+        if let Some(i) = Self::index(key) {
+            return Some(i);
+        }
+        if self.kind(key, K::String).is_err() {
+            return None;
+        }
+        let bytes = self.state.heap.bytes(key).ok()?;
+        if bytes.len() > 1 && bytes.first() == Some(&b'0')
+            || bytes.is_empty()
+            || !bytes.iter().all(u8::is_ascii_digit)
         {
-            let n = self.numeric(value);
-            self.spend(self.state.heap.copy_cost(buf)?)?;
-            self.state.heap.buffer_mut(buf)?[i] = (n.trunc() % 256.) as i32 as u8;
+            return None;
+        }
+        std::str::from_utf8(bytes)
+            .ok()?
+            .parse::<u32>()
+            .ok()
+            .map(|n| n as usize)
+    }
+    fn typed_set(&mut self, view: V, key: V, value: V) -> Run<()> {
+        if let Some(i) = self.element_index(key) {
+            self.typed()?.write(self, view, i, value)?;
         }
         Ok(())
     }
@@ -99,9 +145,26 @@ impl Realm {
         }
         Ok(())
     }
-    fn weak_key(&self, v: V) -> Run<()> {
-        let e = self.state.heap.get(v)?;
-        if e.kind == K::String {
+    pub(super) fn weak_key(&mut self, v: V) -> Run<()> {
+        if self.kind(v, K::Symbol).is_ok() {
+            if let Some(registry) = self
+                .state
+                .globals
+                .get(3)
+                .copied()
+                .filter(|&r| self.kind(r, K::Object).is_ok())
+            {
+                let key = self.word(v, K::Symbol, 0)?;
+                if self
+                    .property(registry, Key::Word(key))?
+                    .is_some_and(|(_, registered)| registered == v)
+                {
+                    return Err(type_error());
+                }
+            }
+            return Ok(());
+        }
+        if !v.is_object() {
             Err(type_error())
         } else {
             Ok(())
@@ -127,6 +190,14 @@ impl Realm {
             s
         };
         let value = match op {
+            NewObject
+                if !self.state.shapes.full()
+                    && self.state.layouts[b as usize] != shape::DICTIONARY =>
+            {
+                let shape = self.state.layouts[b as usize];
+                let n = program.shapes[b as usize].len();
+                self.pack_object(shape, &vec![V::UNDEFINED; n * 2], None)?
+            }
             NewObject => {
                 let start = self.roots.len();
                 for &id in &program.shapes[b as usize] {
@@ -134,7 +205,7 @@ impl Realm {
                     self.root(k)?;
                     self.root(V::UNDEFINED)?
                 }
-                self.record_roots(K::Object, start)?
+                self.object_from_fields(start)?
             }
             GetProp | GetElem | GetSuper => {
                 let obj = reg(b);
@@ -144,7 +215,22 @@ impl Realm {
                     Key::Word(reg(c))
                 };
                 let receiver = if op == GetSuper { reg(d) } else { obj };
-                let v = self.lookup(obj, k)?.unwrap_or(V::UNDEFINED);
+                let v = if op == GetProp
+                    && matches!(obj.reference(), Some((K::Object | K::Instance, _)))
+                {
+                    match self.named_slot(obj, c, d, true)? {
+                        Some((owner, offset)) => Some(self.slot_value(owner, offset)?),
+                        None if self.state.object_proto == V::NULL
+                            && self.kind(obj, K::Object).is_ok() =>
+                        {
+                            self.object_method(k)?
+                        }
+                        None => None,
+                    }
+                } else {
+                    self.lookup(obj, k)?
+                }
+                .unwrap_or(V::UNDEFINED);
                 if self.kind(v, K::Getter).is_ok() {
                     let getter = self.word(v, K::Getter, 0)?;
                     self.frame(self.function(getter)?, getter, &[receiver], a)?;
@@ -154,9 +240,26 @@ impl Realm {
             }
             SetProp => {
                 let (obj, value) = (reg(a), reg(c));
-                let k = self.text(key(b))?;
-                self.root(k)?;
-                self.store_property(obj, k, value)?;
+                if self.kind(obj, K::Array).is_ok() && key(b) == b"length" {
+                    self.resize_array(
+                        obj,
+                        Self::index(V::number(self.numeric(value)))
+                            .ok_or_else(core_builtin::range)?,
+                    )?;
+                    return Ok(Control::Next);
+                }
+                if let Some((own, offset)) = self.named_slot(obj, b, d, false)? {
+                    if self.kind(self.slot_value(own, offset)?, K::Getter).is_ok() {
+                        return Err(type_error());
+                    }
+                    self.writable(own, Some(offset))?;
+                    self.changed(own);
+                    self.put_slot(own, offset, value)?;
+                } else {
+                    let k = self.text(key(b))?;
+                    self.root(k)?;
+                    self.assign_property(obj, k, value)?;
+                }
                 return Ok(Control::Next);
             }
             DeleteProp | DeleteElem => {
@@ -166,11 +269,20 @@ impl Realm {
                 } else {
                     Key::Word(reg(c))
                 };
+                if self.kind(obj, K::Array).is_ok() {
+                    if let Key::Word(k) = k {
+                        if let Some(i) = self.element_index(k) {
+                            if self.element(obj, i)?.is_some() {
+                                self.array_set(obj, i, V::HOLE)?
+                            }
+                        }
+                    }
+                    self.regs[base + a as usize] = V::bool(true);
+                    return Ok(Control::Next);
+                }
                 let k = self.property_key(k)?;
                 if let Some((i, _)) = self.property(obj, k)? {
-                    let mut words = self.state.heap.words(obj)?.collect::<Vec<_>>();
-                    words.drain(i..i + 2);
-                    self.record(K::Object, &words, Some(obj))?;
+                    self.delete_slot(obj, i)?;
                 }
                 V::bool(true)
             }
@@ -179,18 +291,23 @@ impl Realm {
                 let k = reg(b);
                 let v = reg(c);
                 if self.kind(obj, K::Array).is_ok() {
-                    self.array_set(obj, Self::index(k).ok_or_else(type_error)?, v)?
+                    self.array_set(obj, self.element_index(k).ok_or_else(type_error)?, v)?
                 } else if self.kind(obj, K::TypedArray).is_ok() {
                     self.typed_set(obj, k, v)?
                 } else {
                     let Key::Word(k) = self.property_key(Key::Word(k))? else {
                         unreachable!()
                     };
-                    self.store_property(obj, k, v)?
+                    self.assign_property(obj, k, v)?
                 }
                 return Ok(Control::Next);
             }
             NewArray => self.record(K::Array, &[], None)?,
+            ArrayHole => {
+                let arr = reg(a);
+                self.push(arr, V::HOLE)?;
+                return Ok(Control::Next);
+            }
             ArrayPush => {
                 let arr = reg(a);
                 let v = reg(b);
@@ -200,7 +317,7 @@ impl Realm {
             ArrayLen => {
                 let arr = reg(b);
                 self.kind(arr, K::Array)?;
-                V::number((self.state.heap.bytes(arr)?.len() / 8) as f64)
+                V::number(self.array_length(arr)? as f64)
             }
             StrLen => V::number(self.str_parts(reg(b))?.1.len as f64),
             StrCharCodeAt => self.char_code_at(reg(b), reg(c))?,
@@ -225,45 +342,38 @@ impl Realm {
                 self.text(&out)?
             }
             StrConcat => self.concat(reg(b), reg(c))?,
-            NewArrayBuffer => {
-                let n = Self::index(reg(b)).ok_or_else(|| Failure::Thrown("RangeError".into()))?;
-                self.ensure(|r| r.state.heap.additional(n, true, None))?;
-                self.spend(n as u64)?;
-                self.buffer(std::iter::repeat_n(0, n).collect(), false)?
-            }
-            NewUint8Array => {
-                let buf = reg(b);
-                self.kind(buf, K::ArrayBuffer)?;
-                if self.state.heap.get(buf)?.detached {
-                    return Err(type_error());
-                }
-                self.record(K::TypedArray, &[buf], None)?
-            }
+            TypedGlobal => V::typed_method(self.typed()?.global(key(b)).ok_or_else(type_error)?),
+            ErrorConstructor => V::builtin("errors", key(b)).ok_or_else(type_error)?,
+            CoreGlobal => V::builtin("global", key(b)).unwrap_or(V::UNDEFINED),
+            NewArrayBuffer => self.typed_constructor(b"ArrayBuffer", &[reg(b)])?,
+            NewUint8Array => self.typed_constructor(b"Uint8Array", &[reg(b)])?,
             BufferByteLen => {
                 let buf = reg(b);
                 self.kind(buf, K::ArrayBuffer)?;
                 V::number(self.state.heap.bytes(buf)?.len() as f64)
             }
             TypedArrayGet => {
-                let buf = self.word(reg(b), K::TypedArray, 0)?;
-                Self::index(reg(c))
-                    .and_then(|i| self.state.heap.bytes(buf).ok()?.get(i))
-                    .map_or(V::UNDEFINED, |&n| V::int(n as i32))
+                if let Some(i) = Self::index(reg(c)) {
+                    self.typed()?.read(self, reg(b), i)?.unwrap_or(V::UNDEFINED)
+                } else {
+                    V::UNDEFINED
+                }
             }
             TypedArraySet => {
                 self.typed_set(reg(a), reg(b), reg(c))?;
                 return Ok(Control::Next);
             }
             DataViewGetF64 => {
-                let buf = reg(b);
-                self.kind(buf, K::ArrayBuffer)?;
-                if self.state.heap.get(buf)?.detached {
-                    return Err(type_error());
-                }
-                let bytes = Self::index(reg(c))
-                    .and_then(|i| self.state.heap.bytes(buf).ok()?.get(i..)?.get(..8))
-                    .ok_or_else(|| Failure::Thrown("RangeError".into()))?;
-                V::number(f64::from_le_bytes(bytes.try_into().unwrap()))
+                let (buf, index) = (reg(b), reg(c));
+                let args = [index, V::bool(true)];
+                let provider = self.typed()?;
+                let view = self.typed_constructor(b"DataView", &[buf])?;
+                self.root(view)?;
+                let method = provider
+                    .property(self, view, b"getFloat64")?
+                    .and_then(V::typed_id)
+                    .ok_or_else(type_error)?;
+                provider.call(self, method, view, &args)?
             }
             NewPromise => self.promise()?,
             ResolvePromise | RejectPromise => {
@@ -321,8 +431,9 @@ impl Realm {
                 {
                     row.value = value
                 } else {
-                    self.reserve(32)?;
+                    self.reserve(40)?;
                     self.state.weak.push(WeakRow {
+                        batch: 0,
                         kind,
                         owner,
                         key,
@@ -346,8 +457,9 @@ impl Realm {
                 let owner = self.record(K::WeakRef, &[], None)?;
                 self.root(owner)?;
                 self.keep(key)?;
-                self.reserve(32)?;
+                self.reserve(40)?;
                 self.state.weak.push(WeakRow {
+                    batch: 0,
                     kind: WeakKind::Ref,
                     owner,
                     key,
@@ -381,8 +493,9 @@ impl Realm {
                 if key == value {
                     return Err(type_error());
                 }
-                self.reserve(32)?;
+                self.reserve(40)?;
                 self.state.weak.push(WeakRow {
+                    batch: 0,
                     kind: WeakKind::Registration,
                     owner,
                     key,
@@ -407,11 +520,11 @@ impl Realm {
             }
             NewClass => {
                 let (ctor, parent) = (reg(b), reg(c));
-                if ctor != V::UNDEFINED {
+                if ctor != V::UNDEFINED && !matches!(ctor.native(), Some(("errors", _))) {
                     self.kind(ctor, K::Closure)?;
                 }
                 let proto = if parent == V::NULL {
-                    V::NULL
+                    self.standard_prototype()?
                 } else {
                     self.word(parent, K::Class, 2)?
                 };
@@ -421,8 +534,10 @@ impl Realm {
             }
             NewInstance => {
                 let cls = reg(b);
-                if self.kind(cls, K::Closure).is_ok() {
-                    self.record(K::Object, &[], None)?
+                if cls.native().is_some() || cls.typed_id().is_some() {
+                    V::UNDEFINED
+                } else if self.kind(cls, K::Closure).is_ok() {
+                    self.empty_object()?
                 } else {
                     let proto = self.word(cls, K::Class, 2)?;
                     self.instance(proto)?
@@ -454,43 +569,8 @@ impl Realm {
             IteratorStep => {
                 let src = reg(b);
                 let i = Self::index(reg(c)).ok_or_else(type_error)?;
-                let (v, step) = match src.reference().map(|(k, _)| k) {
-                    Some(K::Array) => (self.state.heap.words(src)?.nth(i), 1),
-                    Some(K::String) => {
-                        let (bytes, index) = self.str_parts(src)?;
-                        let mut units = index.units(bytes, i as u32);
-                        let first = units.next();
-                        let second = units.next();
-                        drop(units);
-                        let pair = matches!(
-                            (first, second),
-                            (Some(0xd800..=0xdbff), Some(0xdc00..=0xdfff))
-                        );
-                        let bytes =
-                            string::encode(first.into_iter().chain(second.filter(|_| pair)));
-                        (
-                            if first.is_some() {
-                                Some(self.text(&bytes)?)
-                            } else {
-                                None
-                            },
-                            if pair { 2 } else { 1 },
-                        )
-                    }
-                    Some(K::TypedArray) => {
-                        let buf = self.word(src, K::TypedArray, 0)?;
-                        (
-                            self.state
-                                .heap
-                                .bytes(buf)?
-                                .get(i)
-                                .map(|&b| V::int(b as i32)),
-                            1,
-                        )
-                    }
-                    _ => return Err(type_error()),
-                };
-                self.regs[base + c as usize] = V::number(i as f64 + step as f64);
+                let (v, next) = self.iterator_step(src, i)?;
+                self.regs[base + c as usize] = V::number(next as f64);
                 self.regs[base + d as usize] = V::bool(v.is_none());
                 v.unwrap_or(V::UNDEFINED)
             }

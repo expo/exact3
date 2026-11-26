@@ -339,3 +339,11 @@ owner = "runner"
 [[owner]]
 path = "js/conformance"
 owner = "runner"
+
+[[owner]]
+path = "js/builtins/core"
+owner = "runner"
+
+[[owner]]
+path = "js/builtins/typed-arrays"
+owner = "runner"

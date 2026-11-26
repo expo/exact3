@@ -1,12 +1,45 @@
 //! Realm-local identities used by language operations and feature probes.
 use super::*;
 use exact_js_syntax::DYNAMIC_FUNCTIONS;
-const ERRORS: [&str; 5] = [
+const CORE: &[&str] = &[
+    "Object",
+    "Array",
+    "String",
+    "Number",
+    "Math",
+    "JSON",
+    "Map",
+    "Set",
+    "WeakMap",
+    "WeakSet",
+    "Promise",
+    "Symbol",
+    "isNaN",
+    "isFinite",
+    "parseInt",
+    "parseFloat",
+    "queueMicrotask",
+];
+const TYPED: &[&str] = &[
+    "ArrayBuffer",
+    "DataView",
+    "Int8Array",
+    "Uint8Array",
+    "Int16Array",
+    "Uint16Array",
+    "Int32Array",
+    "Uint32Array",
+    "Float32Array",
+    "Float64Array",
+];
+const ERRORS: [&str; 7] = [
     "Error",
     "EvalError",
     "ReferenceError",
     "TypeError",
     "RangeError",
+    "SyntaxError",
+    "AggregateError",
 ];
 impl Compiler<'_> {
     pub(super) fn error_slot(&mut self, name: &str) -> u32 {
@@ -48,6 +81,11 @@ impl Compiler<'_> {
                 self.expose_globals = true;
                 self.value(Op::LoadGlobal, &[GLOBAL_OBJECT])
             }
+            n if CORE.contains(&n) || TYPED.contains(&n) => {
+                self.core_globals.insert(n.to_owned());
+                let obj = self.value(Op::LoadGlobal, &[GLOBAL_OBJECT]);
+                self.get(obj, n)
+            }
             n if ERRORS.contains(&n) => {
                 let g = self.error_slot(n);
                 self.value(Op::LoadGlobal, &[g])
@@ -81,17 +119,37 @@ impl Compiler<'_> {
                 self.error_slot(name);
             }
         }
+        if self.expose_globals {
+            self.core_globals.extend(CORE.iter().map(|n| n.to_string()));
+            if self.p.required_units & exact_js_vm_api::BuiltinUnit::TypedArrays as u32 != 0 {
+                self.core_globals
+                    .extend(TYPED.iter().map(|s| s.to_string()))
+            }
+        }
+        for name in std::mem::take(&mut self.core_globals) {
+            let key = self.string(name.as_bytes());
+            let v = self.value(
+                if TYPED.contains(&name.as_str()) {
+                    Op::TypedGlobal
+                } else {
+                    Op::CoreGlobal
+                },
+                &[key],
+            );
+            self.set(obj, &name, v)
+        }
         for name in std::mem::take(&mut self.dynamics) {
             let f = self.disabled_function()?;
             self.set(obj, &name, f);
         }
         if !self.errors.is_empty() {
             self.error_slot("Error");
-            let empty = self.value(Op::LoadUndef, &[]);
             let mut base = self.value(Op::LoadNull, &[]);
             for name in ERRORS {
                 if let Some(&slot) = self.errors.get(name) {
-                    let class = self.value(Op::NewClass, &[empty, base]);
+                    let key = self.string(name.as_bytes());
+                    let ctor = self.value(Op::ErrorConstructor, &[key]);
+                    let class = self.value(Op::NewClass, &[ctor, base]);
                     self.emit(Op::StoreGlobal, &[slot, class]);
                     self.set(obj, name, class);
                     let proto = self.get(class, "prototype");

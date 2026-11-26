@@ -57,6 +57,8 @@ members = [
     "js/value",
     "js/vm-api",
     "js/vm",
+    "js/builtins/core",
+    "js/builtins/typed-arrays",
     "js/syntax",
     "js/compile",
     "kernel",

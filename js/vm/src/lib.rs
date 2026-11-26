@@ -3,13 +3,27 @@
 mod bytecode;
 mod door;
 mod gc;
+mod ic;
+mod shape;
+pub use ic::IcStats;
+mod arrays;
+mod core_builtin;
 mod heap;
 mod heap_image;
 mod object;
 mod seam;
 mod snapshot;
 mod string;
+mod typed;
 mod value;
+pub use arrays::ElementKind;
+mod collections;
+mod iter;
+mod json;
+mod promises;
+mod properties;
+mod strings;
+pub use typed::{BufferView, BuiltinResult, TypedArrayProvider};
 mod verify;
 mod vm;
 mod wire;
@@ -38,6 +52,7 @@ pub(crate) enum WeakKind {
 }
 #[derive(Clone, Copy)]
 struct WeakRow {
+    batch: u64,
     kind: WeakKind,
     owner: V,
     key: V,
@@ -52,9 +67,16 @@ struct Job {
 }
 #[derive(Clone)]
 struct State {
+    typed: Option<&'static dyn TypedArrayProvider>,
+    shapes: shape::Shapes,
+    layouts: Vec<shape::ShapeId>,
+    object_proto: V,
+    attributes: BTreeMap<u32, properties::Attributes>,
+    attr_bytes: usize,
     limits: Limits,
     inputs: SessionInputs,
     random: [u8; 32],
+    random_position: u64,
     program: Option<VerifiedBytecode>,
     heap: Heap,
     globals: Vec<V>,
@@ -79,6 +101,8 @@ struct Frame {
     dest: u32,
 }
 pub struct Realm {
+    feedback: ic::Feedback,
+    callback_depth: u32,
     state: State,
     generation: Generation,
     generations: Rc<Cell<u64>>,
@@ -88,6 +112,7 @@ pub struct Realm {
     regs: Vec<V>,
     roots: Vec<V>,
     incoming: V,
+    thrown: Option<V>,
     kept: Vec<V>,
     jobs: VecDeque<Job>,
     posted: Vec<RequestId>,
@@ -98,11 +123,27 @@ impl State {
     fn charge(&self) -> usize {
         self.heap
             .charge()
+            .saturating_add(self.program.as_ref().map_or(0, |p| p.0.feedback_charge()))
+            .saturating_add(self.attr_bytes)
+            .saturating_add(self.shapes.charge)
+            .saturating_add(self.layouts.len().saturating_mul(4))
             .saturating_add(self.index_bytes)
-            .saturating_add(8 * (self.globals.len() + self.shared.len()))
-            .saturating_add(32 * self.weak.len() + 64 * self.pending.len() + 96 * self.calls.len())
+            .saturating_add(
+                self.globals
+                    .len()
+                    .saturating_add(self.shared.len())
+                    .saturating_mul(8),
+            )
+            .saturating_add(self.weak.len().saturating_mul(40))
+            .saturating_add(self.pending.len().saturating_mul(64))
+            .saturating_add(self.calls.len().saturating_mul(96))
             .saturating_add(self.call_shapes)
-            .saturating_add(self.inputs.locale.len() + self.inputs.time_zone.len())
+            .saturating_add(
+                self.inputs
+                    .locale
+                    .len()
+                    .saturating_add(self.inputs.time_zone.len()),
+            )
     }
 }
 impl Realm {
@@ -117,6 +158,8 @@ impl Realm {
         generations.set(generation);
         let reserve = (state.limits.heap_bytes / 64 / 4).min(16384);
         Ok(Self {
+            feedback: Default::default(),
+            callback_depth: 0,
             remaining: state.limits.call_fuel,
             state,
             generations,
@@ -126,6 +169,7 @@ impl Realm {
             regs: vec![],
             roots: vec![],
             incoming: V::UNDEFINED,
+            thrown: None,
             kept: vec![],
             jobs: VecDeque::new(),
             posted: vec![],
@@ -144,11 +188,20 @@ impl Realm {
         debit(&mut self.remaining, &mut self.state.fuel, amount)
     }
     fn ensure(&mut self, additional: impl Fn(&Self) -> usize) -> Run<()> {
-        let wanted = |r: &Self| r.charged().saturating_add(additional(r));
-        if wanted(self) > self.state.limits.heap_bytes || wanted(self) as u64 > self.state.threshold
+        self.ensure_roots(&[], None, additional)
+    }
+    fn ensure_roots(
+        &mut self,
+        extra: &[V],
+        old: Option<V>,
+        additional: impl Fn(&Self) -> usize,
+    ) -> Run<()> {
+        let wanted = |r: &Self| r.charged().checked_add(additional(r));
+        if wanted(self)
+            .is_none_or(|v| v > self.state.limits.heap_bytes || v as u64 > self.state.threshold)
         {
-            self.collect()?;
-            if wanted(self) > self.state.limits.heap_bytes {
+            self.collect_roots(extra, old)?;
+            if wanted(self).is_none_or(|v| v > self.state.limits.heap_bytes) {
                 return Err(oom());
             }
         }
@@ -159,7 +212,8 @@ impl Realm {
     }
     fn record(&mut self, kind: K, words: &[V], old: Option<V>) -> Run<V> {
         self.spend((words.len() / 4096) as u64)?;
-        self.ensure(|r| r.state.heap.additional(words.len() * 8, false, old))?;
+        let bytes = words.len().checked_mul(8).ok_or_else(oom)?;
+        self.ensure_roots(words, old, |r| r.state.heap.additional(bytes, false, old))?;
         self.state.heap.put(kind, Payload::Words(words), old)
     }
     fn record_roots(&mut self, kind: K, start: usize) -> Run<V> {
@@ -175,19 +229,23 @@ impl Realm {
             .state
             .heap
             .put(K::ArrayBuffer, Payload::Buffer(bytes), None)?;
-        let id = v.reference().unwrap().1;
-        self.state.heap.entries[id as usize]
-            .as_mut()
-            .unwrap()
-            .host_backing = host_backing;
+        self.state.heap.entry_mut(v)?.host_backing = host_backing;
         Ok(v)
     }
     fn text(&mut self, bytes: &[u8]) -> Run<V> {
         self.spend(bytes.len() as u64)?;
         self.ensure(|r| r.state.heap.additional(bytes.len(), false, None))?;
         let count = string::Index::measure(bytes)?;
-        let charge = 64 + 4 * count;
-        self.ensure(|r| r.state.heap.additional(bytes.len(), false, None) + charge)?;
+        let charge = count
+            .checked_mul(4)
+            .and_then(|n| n.checked_add(64))
+            .ok_or_else(oom)?;
+        self.ensure(|r| {
+            r.state
+                .heap
+                .additional(bytes.len(), false, None)
+                .saturating_add(charge)
+        })?;
         let idx = string::Index::build(bytes, count)?;
         let v = self
             .state
@@ -243,6 +301,7 @@ impl Realm {
         self.kept = Vec::new();
         self.jobs = VecDeque::new();
         self.active = false;
+        self.thrown = None;
         result
     }
 }
@@ -257,3 +316,6 @@ fn debit(remaining: &mut u64, spent: &mut u64, amount: u64) -> Run<()> {
         Err(Failure::Limit(LimitKind::Fuel))
     }
 }
+
+#[cfg(test)]
+mod hardening_tests;

@@ -1,0 +1,10 @@
+[package]
+name = "exact-js-builtins-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+libm = "=0.2.16"
+exact-num = { path = "../../../num" }

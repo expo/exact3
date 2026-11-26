@@ -1,0 +1,102 @@
+use super::*;
+use exact_js_vm_api::bytecode::{BytecodeArtifact, Function, Op};
+struct Door;
+impl Host for Door {
+    fn post(&mut self, _: RequestId, _: u32, _: Vec<HostArg>) {
+        panic!("unexpected post")
+    }
+}
+fn realm() -> Realm {
+    let mut f = Function::new("noop", 1);
+    f.emit(Op::Return, &[0]);
+    let p = BytecodeArtifact::new(vec![f]);
+    let mut r = Realm::new(Default::default(), Default::default());
+    r.load(Realm::verify_bytecode(&p.encode()).unwrap())
+        .unwrap();
+    r
+}
+fn image(r: &Realm) -> EncodedSnapshot {
+    Realm::encode_snapshot(&r.snapshot().unwrap())
+}
+#[test]
+fn seeded_deep_shape_encode() {
+    let mut s = Shape::Unit;
+    for _ in 0..64 {
+        s = Shape::Option(Box::new(s))
+    }
+    let mut r = realm();
+    let promise = r.promise().unwrap();
+    r.state.calls.insert(CallId(1), (promise, s.clone()));
+    r.state.next_call = 2;
+    assert!(Realm::from_checkpoint(&image(&r), Default::default()).is_ok());
+    r.state
+        .calls
+        .insert(CallId(1), (promise, Shape::List(Box::new(s))));
+    assert!(matches!(r.snapshot(),Err(e) if e.code=="InvalidEncoding"));
+}
+#[test]
+fn seeded_closure_and_cleanup_indices() {
+    let mut r = realm();
+    for n in [-1., 0.5, 4294967296., f64::INFINITY, f64::NAN] {
+        let c = r.record(K::Closure, &[V::number(n)], None).unwrap();
+        assert!(Realm::from_checkpoint(&image(&r), Default::default()).is_err());
+        r.state.heap.remove(c.reference().unwrap().1).unwrap();
+    }
+    let cb = r.record(K::Closure, &[V::int(0)], None).unwrap();
+    r.state.weak.push(WeakRow {
+        kind: WeakKind::Cleanup,
+        batch: u64::MAX,
+        owner: cb,
+        key: V::UNDEFINED,
+        value: V::int(1),
+    });
+    assert!(Realm::from_checkpoint(&image(&r), Default::default()).is_err());
+}
+#[test]
+fn seeded_cleanup_releases_callback_and_holdings() {
+    let mut r = realm();
+    let cb = r.record(K::Closure, &[V::int(0)], None).unwrap();
+    let hold = r.empty_object().unwrap();
+    r.state.weak.push(WeakRow {
+        kind: WeakKind::Cleanup,
+        batch: 1,
+        owner: cb,
+        key: V::UNDEFINED,
+        value: hold,
+    });
+    r.collect().unwrap();
+    assert!(r.state.heap.get(hold).is_ok());
+    assert_eq!(r.step_task(&mut Door).failed, None);
+    assert!(r.state.weak.is_empty());
+    r.collect().unwrap();
+    assert!(r.state.heap.get(cb).is_err() && r.state.heap.get(hold).is_err());
+}
+#[test]
+fn seeded_partial_record_and_invalid_handles() {
+    let mut r = realm();
+    let bad = V::handle(K::ArrayBuffer, u32::MAX);
+    assert!(r.state.heap.buffer_mut(bad).is_err());
+    assert!(r
+        .state
+        .heap
+        .put(K::ArrayBuffer, Payload::Buffer(vec![0].into()), Some(bad))
+        .is_err());
+    let mut bytes = bad.bits().to_le_bytes().to_vec();
+    bytes.push(1);
+    let malformed = r
+        .state
+        .heap
+        .put(K::Cell, Payload::Bytes(&bytes), None)
+        .unwrap();
+    r.root(malformed).unwrap();
+    r.collect().unwrap();
+    assert!(r.state.heap.get(malformed).is_ok());
+    assert!(Realm::from_checkpoint(&image(&r), Default::default()).is_err());
+    r.state.heap.committed = usize::MAX;
+    assert_eq!(
+        r.state
+            .heap
+            .put(K::ArrayBuffer, Payload::Buffer(vec![1].into()), None),
+        Err(oom())
+    );
+}

@@ -192,8 +192,9 @@ impl Lower<'_> {
                 a.elements
                     .iter()
                     .map(|e| match e.as_expression() {
-                        Some(x) => self.expr(x),
-                        None => unsupported(e, "array hole or spread"),
+                        Some(x) => self.expr(x).map(Some),
+                        None if matches!(e, ArrayExpressionElement::Elision(_)) => Ok(None),
+                        None => unsupported(e, "array spread"),
                     })
                     .collect::<R<_>>()?,
             ),

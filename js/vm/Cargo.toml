@@ -10,3 +10,7 @@ exact-plan = { path = "../../plan" }
 exact-js-value = { path = "../value" }
 exact-js-vm-api = { path = "../vm-api" }
 sha2 = "0.10"
+exact-js-builtins-core = { path = "../builtins/core" }
+
+[dev-dependencies]
+exact-js-vm-api = { path = "../vm-api", features = ["test-fixtures"] }

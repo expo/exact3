@@ -1,0 +1,18 @@
+[package]
+name = "exact-js-typed-arrays"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+exact-js-vm = { path = "../../vm" }
+exact-js-vm-api = { path = "../../vm-api" }
+
+[dev-dependencies]
+exact-js-vm-api = { path = "../../vm-api", features = ["test-fixtures"] }
+exact-js-compile = { path = "../../compile" }
+exact-js-syntax = { path = "../../syntax" }
+exact-js-value = { path = "../../value" }
+exact-plan = { path = "../../../plan" }
+sha2 = "0.10"

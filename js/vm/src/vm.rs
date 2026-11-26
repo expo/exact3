@@ -7,6 +7,74 @@ pub(crate) enum Control {
     Throw(V),
 }
 impl Realm {
+    pub(super) fn thrown_value(&mut self, message: &str) -> Run<V> {
+        if let Some(v) = self.thrown.take() {
+            return Ok(v);
+        }
+        let name = message.split(':').next().unwrap_or(message);
+        if matches!(name, "TypeError" | "RangeError" | "SyntaxError") {
+            if let Some(global) = self
+                .state
+                .globals
+                .get(2)
+                .copied()
+                .filter(|v| self.kind(*v, K::Object).is_ok())
+            {
+                if let Some((_, cls)) = self.property(global, seam::Key::Name(name.as_bytes()))? {
+                    let proto = self.word(cls, K::Class, 2)?;
+                    let obj = self.instance(proto)?;
+                    self.root(obj)?;
+                    let msg = self.text(
+                        message
+                            .split_once(':')
+                            .map_or("", |(_, s)| s.trim())
+                            .as_bytes(),
+                    )?;
+                    self.named(obj, b"message", msg)?;
+                    let stack = self.stack_text(message.as_bytes())?;
+                    self.named(obj, b"stack", stack)?;
+                    return Ok(obj);
+                }
+            }
+        }
+        if matches!(name, "TypeError" | "RangeError" | "SyntaxError")
+            && self
+                .state
+                .globals
+                .get(2)
+                .is_some_and(|v| self.kind(*v, K::Object).is_ok())
+        {
+            let obj = self.empty_object()?;
+            self.root(obj)?;
+            let label = self.text(name.as_bytes())?;
+            self.named(obj, b"name", label)?;
+            let msg = self.text(
+                message
+                    .split_once(':')
+                    .map_or("", |(_, s)| s.trim())
+                    .as_bytes(),
+            )?;
+            self.named(obj, b"message", msg)?;
+            let stack = self.stack_text(message.as_bytes())?;
+            self.named(obj, b"stack", stack)?;
+            return Ok(obj);
+        }
+        self.text(message.as_bytes())
+    }
+    pub(super) fn stack_text(&mut self, header: &[u8]) -> Run<V> {
+        let mut bytes = header.to_vec();
+        for f in self.frames.iter().rev().take(32) {
+            bytes.extend(
+                format!(
+                    "\n    at function {} (pc {})",
+                    f.func,
+                    f.pc.saturating_sub(1)
+                )
+                .bytes(),
+            )
+        }
+        self.text(&bytes)
+    }
     pub(crate) fn program(&self) -> Run<Rc<verify::Program>> {
         self.state
             .program
@@ -53,6 +121,7 @@ impl Realm {
     }
     pub(crate) fn run(&mut self, func: u32, closure: V, args: &[V], host: &mut dyn Host) -> Run<V> {
         let p = self.program()?;
+        let boundary = self.frames.len();
         self.frame(func, closure, args, 0)?;
         loop {
             self.spend(1)?;
@@ -66,14 +135,15 @@ impl Realm {
                 Ok(Control::Next) => continue,
                 Ok(Control::Return(value)) => {
                     let frame = self.pop();
-                    if let Some(caller) = self.frames.last() {
+                    if self.frames.len() > boundary {
+                        let caller = self.frames.last().unwrap();
                         self.regs[caller.base + frame.dest as usize] = value;
                         continue;
                     }
                     return Ok(value);
                 }
                 Ok(Control::Throw(value)) => value,
-                Err(Failure::Thrown(message)) => self.text(message.as_bytes())?,
+                Err(Failure::Thrown(message)) => self.thrown_value(&message)?,
                 Err(failure) => return Err(failure),
             };
             loop {
@@ -94,13 +164,16 @@ impl Realm {
                     self.regs[f.base + h.catch_reg as usize] = thrown;
                     break;
                 }
-                let message = if self.frames.len() == 1 {
+                let message = if self.frames.len() == boundary + 1 {
                     Some(self.describe(thrown))
                 } else {
                     None
                 };
                 self.pop();
                 if let Some(message) = message {
+                    if boundary != 0 || self.callback_depth > 0 {
+                        self.thrown = Some(thrown)
+                    }
                     return Err(Failure::Thrown(message));
                 }
             }
@@ -110,7 +183,7 @@ impl Realm {
         if self.kind(v, K::String).is_ok() {
             String::from_utf8_lossy(self.state.heap.bytes(v).unwrap()).into_owned()
         } else if let Some(n) = v.as_number() {
-            n.to_string()
+            exact_js_builtins_core::number_to_string(n)
         } else if let Some(b) = v.as_bool() {
             b.to_string()
         } else if v == V::NULL {
@@ -121,7 +194,7 @@ impl Realm {
             "[object Object]".into()
         }
     }
-    fn truthy(&self, v: V) -> bool {
+    pub fn builtin_truthy(&self, v: V) -> bool {
         if let Some(n) = v.as_number() {
             n != 0. && !n.is_nan()
         } else if self.kind(v, K::String).is_ok() {
@@ -141,13 +214,9 @@ impl Realm {
             return 0.;
         }
         let s = self.describe(v);
-        if s.trim().is_empty() {
-            0.
-        } else {
-            s.trim().parse().unwrap_or(f64::NAN)
-        }
+        exact_js_builtins_core::string_number(&s)
     }
-    fn equal(&self, x: V, y: V) -> bool {
+    pub(super) fn equal(&self, x: V, y: V) -> bool {
         if let (Some(a), Some(b)) = (x.as_number(), y.as_number()) {
             a == b
         } else if self.kind(x, K::String).is_ok() && self.kind(y, K::String).is_ok() {
@@ -180,7 +249,7 @@ impl Realm {
             Jump | JumpIfFalse | JumpIfTrue => {
                 if op == Jump {
                     self.frames.last_mut().unwrap().pc = a
-                } else if self.truthy(reg(a)) == (op == JumpIfTrue) {
+                } else if self.builtin_truthy(reg(a)) == (op == JumpIfTrue) {
                     self.frames.last_mut().unwrap().pc = b
                 }
                 return Ok(Control::Next);
@@ -206,42 +275,78 @@ impl Realm {
                 self.record(K::Closure, &words, None)?
             }
             LoadUpvalue => self.word(closure, K::Closure, 1 + b as usize)?,
-            Call | CallMethod => {
-                let target = reg(b);
+            Call | CallMethod | CallConstructor => {
+                let mut target = reg(b);
                 let (start, len) = if op == Call { (c, d) } else { (d, e) };
-                if let Some(method) = target.native() {
-                    let receiver = if op == CallMethod {
-                        reg(c)
+                let mut allocated = None;
+                if self.kind(target, K::Class).is_ok() {
+                    let ctor = self.word(target, K::Class, 0)?;
+                    if !matches!(ctor.native(), Some(("errors", _))) {
+                        return Err(type_error());
+                    }
+                    let obj = self.instance(self.word(target, K::Class, 2)?)?;
+                    self.root(obj)?;
+                    allocated = Some(obj);
+                    target = ctor;
+                }
+                if self.kind(target, K::NativeFn).is_ok() {
+                    let arg = if len > 0 {
+                        self.regs[base + start as usize]
                     } else {
                         V::UNDEFINED
                     };
-                    let val = match method {
-                        value::Native::ArrayPush => {
-                            self.kind(receiver, K::Array)?;
-                            for i in start..start + len {
-                                self.push(receiver, self.regs[base + i as usize])?;
-                            }
-                            V::number((self.state.heap.bytes(receiver)?.len() / 8) as f64)
+                    self.regs[base + a as usize] = self.call_resolver(target, arg, host)?;
+                    return Ok(Control::Next);
+                }
+                if let Some(id) = target.typed_id() {
+                    if (op == CallConstructor) != self.typed()?.is_constructor(id) {
+                        return Err(type_error());
+                    }
+                    let receiver = allocated.unwrap_or_else(|| {
+                        if op != Call {
+                            self.regs[base + c as usize]
+                        } else {
+                            V::UNDEFINED
                         }
-                        value::Native::StringCharCodeAt => {
-                            let n = if len == 0 {
-                                0.
-                            } else {
-                                self.numeric(reg(start))
-                            };
-                            self.char_code_at(
-                                receiver,
-                                V::number(if n.is_nan() { 0. } else { n.trunc() }),
-                            )?
+                    });
+                    let args =
+                        self.regs[base + start as usize..base + (start + len) as usize].to_vec();
+                    self.regs[base + a as usize] = self.typed()?.call(self, id, receiver, &args)?;
+                    return Ok(Control::Next);
+                }
+                if let Some(method) = target.native() {
+                    let requires_new = matches!(
+                        method,
+                        ("global", "Map" | "Set" | "WeakMap" | "WeakSet" | "Promise")
+                    );
+                    if requires_new && op != CallConstructor
+                        || op == CallConstructor
+                            && !requires_new
+                            && !matches!(
+                                method,
+                                ("global", "Object" | "Array" | "String" | "Number")
+                                    | ("errors", _)
+                            )
+                    {
+                        return Err(type_error());
+                    }
+                    let receiver = allocated.unwrap_or_else(|| {
+                        if op != Call {
+                            self.regs[base + c as usize]
+                        } else {
+                            V::UNDEFINED
                         }
-                    };
+                    });
+                    let args =
+                        self.regs[base + start as usize..base + (start + len) as usize].to_vec();
+                    let val = self.core_call(method, receiver, &args, host)?;
                     self.regs[base + a as usize] = val;
                     return Ok(Control::Next);
                 }
                 let func = self.function(target)?;
                 let mut args = Vec::new();
-                if op == CallMethod {
-                    args.push(reg(c))
+                if op != Call {
+                    args.push(self.regs[base + c as usize])
                 }
                 args.extend_from_slice(
                     &self.regs[base + start as usize..base + (start + len) as usize],
@@ -272,7 +377,7 @@ impl Realm {
                     promise
                 }
             }
-            Not => V::bool(!self.truthy(reg(b))),
+            Not => V::bool(!self.builtin_truthy(reg(b))),
             ToNumber => V::number(self.numeric(reg(b))),
             LoadClosure => closure,
             RestArgs => {
@@ -298,7 +403,7 @@ impl Realm {
             Neg => V::number(-self.numeric(reg(b))),
             TypeOf => {
                 let v = reg(b);
-                let name = if v.native().is_some() {
+                let name = if v.native().is_some() || v.typed_id().is_some() {
                     "function"
                 } else if v.as_bool().is_some() {
                     "boolean"
@@ -309,7 +414,7 @@ impl Realm {
                 } else {
                     match v.reference() {
                         Some((K::String, _)) => "string",
-                        Some((K::Closure | K::Class, _)) => "function",
+                        Some((K::Closure | K::Class | K::NativeFn, _)) => "function",
                         Some((K::Symbol, _)) => "symbol",
                         _ => "object",
                     }

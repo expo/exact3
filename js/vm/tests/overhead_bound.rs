@@ -1,7 +1,7 @@
 //! One test per process so the counting allocator sees only this workload.
-mod common;
 use exact_js_value::Shape;
 use exact_js_vm::Realm;
+use exact_js_vm_api::test_fixtures;
 use exact_js_vm_api::*;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -51,7 +51,10 @@ impl Host for NoEffects {
 fn overhead_bound_under_sparse_pages() {
     for scale in [1, 8] {
         // The verified program is immutable and shared by every realm running it.
-        let code = Realm::verify_bytecode(&common::sparse(4 * scale).encode()).unwrap();
+        let mut program = test_fixtures::sparse(4 * scale);
+        program.functions.retain(|f| f.name != "buffer");
+        program.required_units = BuiltinUnit::Core as u32;
+        let code = Realm::verify_bytecode(&program.encode()).unwrap();
         let baseline = LIVE.load(Relaxed);
         PEAK.store(baseline, Relaxed);
         let limits = Limits {

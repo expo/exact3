@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 //! The data module door and the compiler's portable bytecode (LLP 1189).
 pub mod bytecode;
+#[cfg(feature = "test-fixtures")]
+pub mod test_fixtures;
 use exact_js_value::Shape;
 use exact_plan::Value;
 use std::sync::Arc;

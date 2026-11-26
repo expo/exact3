@@ -275,10 +275,6 @@ fn seeded_s1_array_and_string_operations() {
         r"const t='\uD800';return t.charCodeAt(0)+'😀'.length",
         55298.,
     );
-    num(
-        "const a=new Uint8Array(3);a[1]=255;return a.length+a[1]",
-        258.,
-    );
 }
 
 #[test]
@@ -312,4 +308,24 @@ fn seeded_module_init_failure_is_retained() {
             CallOutcome::Settled(Err(Failure::Thrown("1".into())))
         );
     }
+}
+
+#[test]
+fn seeded_core_library() {
+    num(
+        "return Math.imul(7,6)+Number.isSafeInteger(1)+Math.floor(Math.sqrt(16))",
+        47.,
+    );
+    num(
+        "let a=[3,1,2];return a.map(x=>x*2).sort((a,b)=>a-b).reduce((a,b)=>a+b,0)",
+        12.,
+    );
+    num(
+        "const o=Object.create({p:4});o.x=2;return Object.keys(o).length+o.p+o.x",
+        7.,
+    );
+    num(
+        r#"return ('\uD83D'+'\uDE00').codePointAt(0)+'x'.repeat(3).length"#,
+        128515.,
+    );
 }

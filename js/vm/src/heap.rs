@@ -108,6 +108,7 @@ pub(crate) enum Location {
 }
 #[derive(Clone)]
 pub(crate) struct Entry {
+    pub elements: crate::ElementKind,
     pub kind: K,
     pub loc: Location,
     pub detached: bool,
@@ -135,7 +136,7 @@ impl Payload<'_> {
     fn len(&self) -> usize {
         match self {
             Self::Bytes(b) => b.len(),
-            Self::Words(w) => w.len() * 8,
+            Self::Words(w) => w.len().saturating_mul(8),
             Self::Buffer(b) => b.len(),
         }
     }
@@ -183,8 +184,8 @@ impl Heap {
     }
     pub fn charge(&self) -> usize {
         self.committed
-            .saturating_add(self.entries.len() * 64)
-            .saturating_add(self.pages.len() * 320)
+            .saturating_add(self.entries.len().saturating_mul(64))
+            .saturating_add(self.pages.len().saturating_mul(320))
     }
     pub fn get(&self, v: V) -> Run<&Entry> {
         let (k, id) = v.reference().ok_or_else(type_error)?;
@@ -194,17 +195,35 @@ impl Heap {
             .filter(|e| e.kind == k)
             .ok_or_else(type_error)
     }
+    fn page(&self, id: u32) -> Run<&Page> {
+        self.pages
+            .get(id as usize)
+            .and_then(Option::as_ref)
+            .ok_or_else(type_error)
+    }
+    pub(crate) fn entry_mut(&mut self, v: V) -> Run<&mut Entry> {
+        let (kind, id) = v.reference().ok_or_else(type_error)?;
+        self.entries
+            .get_mut(id as usize)
+            .and_then(Option::as_mut)
+            .filter(|e| e.kind == kind)
+            .ok_or_else(type_error)
+    }
     pub fn bytes(&self, v: V) -> Run<&[u8]> {
         Ok(match &self.get(v)?.loc {
             Location::Large(b) => &b.data,
             Location::Small { page, slot, len } => {
-                let p = self.pages[*page as usize].as_ref().unwrap();
-                let start = *slot as usize * CLASSES[p.class as usize];
-                &p.block.data[start..start + *len as usize]
+                let p = self.page(*page)?;
+                let width = CLASSES.get(p.class as usize).ok_or_else(type_error)?;
+                let start = *slot as usize * width;
+                p.block
+                    .data
+                    .get(start..start + *len as usize)
+                    .ok_or_else(type_error)?
             }
         })
     }
-    pub fn words(&self, v: V) -> Run<impl Iterator<Item = V> + '_> {
+    pub fn words(&self, v: V) -> Run<impl Iterator<Item = V> + Clone + '_> {
         Ok(self
             .bytes(v)?
             .chunks_exact(8)
@@ -214,7 +233,7 @@ impl Heap {
         old.and_then(|v| self.get(v).ok())
             .is_some_and(|e| match e.loc {
                 Location::Small { page, .. } => {
-                    self.pages[page as usize].as_ref().unwrap().class as usize == class
+                    self.page(page).is_ok_and(|p| p.class as usize == class)
                 }
                 _ => false,
             })
@@ -247,15 +266,16 @@ impl Heap {
             }
             None => len,
         };
-        ids + bytes.saturating_sub(credit)
+        bytes.saturating_sub(credit).saturating_add(ids)
     }
     fn location(&mut self, payload: Payload<'_>, old: Option<V>) -> Run<Location> {
         let len = payload.len();
         let Some(c) = class(len, matches!(payload, Payload::Buffer(_))) else {
+            let committed = self.committed.checked_add(len).ok_or_else(oom)?;
             let data = || payload.into_large();
             let block = match old
                 .and_then(|v| v.reference())
-                .and_then(|(_, id)| self.entries[id as usize].as_mut())
+                .and_then(|(_, id)| self.entries.get_mut(id as usize).and_then(Option::as_mut))
             {
                 Some(Entry {
                     loc: Location::Large(b),
@@ -269,12 +289,13 @@ impl Heap {
                 }
                 _ => Block::new(data(), &self.budget),
             };
-            self.committed += block.data.len();
+            self.committed = committed;
             return Ok(Location::Large(block));
         };
         let same = self.same_slot(old, c);
         let (id, slot) = if same {
-            let Location::Small { page, slot, .. } = self.get(old.unwrap())?.loc else {
+            let Location::Small { page, slot, .. } = self.get(old.ok_or_else(type_error)?)?.loc
+            else {
                 unreachable!()
             };
             (page, slot)
@@ -284,6 +305,7 @@ impl Heap {
             let id = match self.open[c] {
                 Some(id) => id,
                 None => {
+                    let committed = self.committed.checked_add(PAGE).ok_or_else(oom)?;
                     let p = Page {
                         block: Block::new(Arc::new([0; PAGE]), &self.budget),
                         class: c as u8,
@@ -296,17 +318,24 @@ impl Heap {
                         self.pages[i] = Some(p);
                         i
                     } else {
+                        if self.pages.len() >= u32::MAX as usize {
+                            return Err(oom());
+                        }
                         self.pages.push(Some(p));
                         self.pages.len() - 1
                     } as u32;
                     self.open[c] = Some(id);
-                    self.committed += PAGE;
+                    self.committed = committed;
                     id
                 }
             };
-            (id, self.pages[id as usize].as_ref().unwrap().next)
+            (id, self.page(id)?.next)
         };
-        let p = self.pages[id as usize].as_mut().unwrap();
+        let p = self
+            .pages
+            .get_mut(id as usize)
+            .and_then(Option::as_mut)
+            .ok_or_else(type_error)?;
         p.block.prepare(PAGE)?;
         let start = slot as usize * CLASSES[c];
         payload.write(&mut Arc::make_mut(&mut p.block.data)[start..start + len]);
@@ -328,13 +357,17 @@ impl Heap {
             len: len as u16,
         })
     }
-    pub fn pool(&self, loc: &Location) -> usize {
-        match loc {
+    pub fn pool(&self, loc: &Location) -> Run<usize> {
+        Ok(match loc {
             Location::Large(_) => 14,
             Location::Small { page, .. } => {
-                self.pages[*page as usize].as_ref().unwrap().class as usize
+                let c = self.page(*page)?.class as usize;
+                if c >= CLASSES.len() {
+                    return Err(type_error());
+                }
+                c
             }
-        }
+        })
     }
     // Reserve the worst sweep before publishing a slot. Sweeping never grows
     // either list, including the first collection after a fork or decode.
@@ -345,11 +378,28 @@ impl Heap {
         }
     }
     pub fn put(&mut self, kind: K, payload: Payload<'_>, old: Option<V>) -> Run<V> {
+        if let Some(v) = old {
+            if self.get(v)?.kind != kind {
+                return Err(type_error());
+            }
+        } else if self.entries.len() > u32::MAX as usize {
+            return Err(oom());
+        }
+        let elements = match &payload {
+            Payload::Words(w) if kind == K::Array => w
+                .iter()
+                .copied()
+                .map(crate::ElementKind::of)
+                .max()
+                .unwrap_or_default(),
+            _ => Default::default(),
+        };
         let loc = self.location(payload, old)?;
-        let c = self.pool(&loc);
+        let c = self.pool(&loc)?;
         self.live[c] += 1;
         self.reserve_sweep(c);
         let entry = Entry {
+            elements,
             kind,
             loc,
             detached: false,
@@ -358,17 +408,17 @@ impl Heap {
             scanned: false,
         };
         let id = if let Some(v) = old {
-            let (_, id) = v.reference().unwrap();
-            let old = self.entries[id as usize].replace(entry).unwrap();
-            self.live[self.pool(&old.loc)] -= 1;
-            let same = matches!((&old.loc,&self.entries[id as usize].as_ref().unwrap().loc),
+            let (_, id) = v.reference().ok_or_else(type_error)?;
+            let old = std::mem::replace(self.entry_mut(v)?, entry);
+            self.live[self.pool(&old.loc)?] -= 1;
+            let same = matches!((&old.loc,&self.get(v)?.loc),
                 (Location::Small{page:a,slot:b,..},Location::Small{page:c,slot:d,..}) if a==c&&b==d);
             if !same {
-                self.release(old.loc, false)
+                self.release(old.loc, false)?
             }
             id
         } else if let Some(id) = self.free_ids[c].pop() {
-            self.entries[id as usize] = Some(entry);
+            *self.entries.get_mut(id as usize).ok_or_else(type_error)? = Some(entry);
             id
         } else {
             self.entries.push(Some(entry));
@@ -376,17 +426,23 @@ impl Heap {
         };
         Ok(V::handle(kind, id))
     }
-    fn release(&mut self, loc: Location, sweeping: bool) {
+    fn release(&mut self, loc: Location, sweeping: bool) -> Run<()> {
         match loc {
-            Location::Large(b) => self.committed -= b.data.len(),
+            Location::Large(b) => {
+                self.committed = self.committed.checked_sub(b.data.len()).ok_or_else(oom)?
+            }
             Location::Small { page, slot, .. } => {
-                let p = self.pages[page as usize].as_mut().unwrap();
+                let p = self
+                    .pages
+                    .get_mut(page as usize)
+                    .and_then(Option::as_mut)
+                    .ok_or_else(type_error)?;
                 let c = p.class as usize;
                 p.live -= 1;
                 p.occupied[slot as usize / 64] &= !(1 << (slot % 64));
                 if p.live == 0 {
                     self.pages[page as usize] = None;
-                    self.committed -= PAGE;
+                    self.committed = self.committed.checked_sub(PAGE).ok_or_else(oom)?;
                     if !sweeping {
                         self.free[c].retain(|&(id, _)| id != page);
                     }
@@ -398,6 +454,7 @@ impl Heap {
                 }
             }
         }
+        Ok(())
     }
     pub fn copy_cost(&self, v: V) -> Run<u64> {
         let Location::Large(b) = &self.get(v)?.loc else {
@@ -409,41 +466,84 @@ impl Heap {
             0
         })
     }
+    pub fn set_word(&mut self, v: V, offset: usize, value: V) -> Run<()> {
+        let loc = &self.get(v)?.loc;
+        let at = offset.checked_mul(8).ok_or_else(type_error)?;
+        let end = at.checked_add(8).ok_or_else(type_error)?;
+        let bytes: &mut [u8] = match *loc {
+            Location::Large(_) => {
+                let Location::Large(b) = &mut self.entry_mut(v)?.loc else {
+                    return Err(type_error());
+                };
+                b.prepare(b.data.len())?;
+                Arc::make_mut(&mut b.data)
+            }
+            Location::Small { page, slot, len } => {
+                let p = self
+                    .pages
+                    .get_mut(page as usize)
+                    .and_then(Option::as_mut)
+                    .ok_or_else(type_error)?;
+                p.block.prepare(PAGE)?;
+                let base = slot as usize * CLASSES[p.class as usize];
+                &mut Arc::make_mut(&mut p.block.data)[base..base + len as usize]
+            }
+        };
+        bytes
+            .get_mut(at..end)
+            .ok_or_else(type_error)?
+            .copy_from_slice(&value.bits().to_le_bytes());
+        Ok(())
+    }
     pub fn buffer_mut(&mut self, v: V) -> Run<&mut [u8]> {
-        let (K::ArrayBuffer, id) = v.reference().ok_or_else(type_error)? else {
+        let (K::ArrayBuffer, _) = v.reference().ok_or_else(type_error)? else {
             return Err(type_error());
         };
-        let e = self.entries[id as usize].as_mut().ok_or_else(type_error)?;
+        let e = self.entry_mut(v)?;
         if e.detached {
             return Err(type_error());
         }
         let Location::Large(b) = &mut e.loc else {
             return Err(type_error());
         };
-        b.prepare(b.data.len())?;
+        if Arc::strong_count(&b.data) > 1 {
+            // The realm already owns the full backing charge. Only a pinned
+            // realm version needs a second ticket when the backing splits.
+            b.prepare(b.data.len())?;
+        }
         e.host_backing = false;
         Ok(Arc::make_mut(&mut b.data))
     }
     pub fn detach(&mut self, v: V) -> Run<()> {
-        self.get(v)?;
-        let (_, id) = v.reference().unwrap();
-        let e = self.entries[id as usize].as_mut().unwrap();
+        if self.get(v)?.kind != K::ArrayBuffer {
+            return Err(type_error());
+        }
+        let committed = self
+            .committed
+            .checked_sub(self.bytes(v)?.len())
+            .ok_or_else(oom)?;
+        let e = self.entry_mut(v)?;
         let Location::Large(b) = &mut e.loc else {
             return Err(type_error());
         };
         b.prepare(b.data.len())?;
-        self.committed -= b.data.len();
         b.data = Arc::from([]);
         e.detached = true;
         e.host_backing = false;
+        self.committed = committed;
         Ok(())
     }
-    pub fn remove(&mut self, id: u32) {
-        let e = self.entries[id as usize].take().unwrap();
-        let c = self.pool(&e.loc);
+    pub fn remove(&mut self, id: u32) -> Run<()> {
+        let e = self
+            .entries
+            .get_mut(id as usize)
+            .and_then(Option::take)
+            .ok_or_else(type_error)?;
+        let c = self.pool(&e.loc)?;
         self.live[c] -= 1;
-        self.release(e.loc, true);
+        self.release(e.loc, true)?;
         self.free_ids[c].push(id);
+        Ok(())
     }
     pub fn valid(&self, v: V) -> Checked<()> {
         if v.valid_immediate() || self.get(v).is_ok() {

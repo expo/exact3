@@ -47,6 +47,7 @@ struct Compiler<'a> {
     errors: BTreeMap<String, u32>,
     dynamics: std::collections::BTreeSet<String>,
     expose_globals: bool,
+    core_globals: std::collections::BTreeSet<String>,
 }
 #[derive(Clone, Copy)]
 enum Exit {
@@ -109,6 +110,7 @@ impl<'a> Compiler<'a> {
             errors: BTreeMap::new(),
             dynamics: Default::default(),
             expose_globals: false,
+            core_globals: Default::default(),
         }
     }
     fn err<T>(&self, span: Span, message: impl Into<String>) -> Result<T> {

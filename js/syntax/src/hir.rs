@@ -70,7 +70,7 @@ pub enum ExprKind {
     Function(Box<Function>),
     Class(Vec<Method>, Option<(Id, Box<Expr>)>),
     Object(Vec<(Key, Expr)>),
-    Array(Vec<Expr>),
+    Array(Vec<Option<Expr>>),
     SuperMember(Box<Expr>, Box<Expr>, Key),
     SuperCall(Box<Expr>, Box<Expr>, Vec<Expr>),
     Member(Box<Expr>, Key),

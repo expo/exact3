@@ -1,7 +1,33 @@
 use super::*;
 use seam::Key;
-use value::Native;
+
 impl Realm {
+    pub(super) fn standard_prototype(&mut self) -> Run<V> {
+        if self.state.object_proto == V::NULL {
+            let obj = self.empty_object()?;
+            self.root(obj)?;
+            let key = self.text(b"hasOwnProperty")?;
+            self.root(key)?;
+            self.store_property(
+                obj,
+                key,
+                V::builtin("object", b"hasOwnProperty").ok_or_else(heap::type_error)?,
+            )?;
+            self.hide_property(obj, 2)?;
+            self.mark_proto(obj)?;
+            self.state.object_proto = obj;
+        }
+        Ok(self.state.object_proto)
+    }
+    pub(super) fn proto_of(&self, obj: V) -> Run<V> {
+        if self.kind(obj, K::Instance).is_ok() {
+            self.word(obj, K::Instance, 1)
+        } else if obj == self.state.object_proto {
+            Ok(V::NULL)
+        } else {
+            Ok(self.state.object_proto)
+        }
+    }
     pub(super) fn own_object(&self, obj: V) -> Run<V> {
         if self.kind(obj, K::Instance).is_ok() {
             self.word(obj, K::Instance, 0)
@@ -10,12 +36,14 @@ impl Realm {
         }
     }
     pub(super) fn instance(&mut self, proto: V) -> Run<V> {
-        let own = self.record(K::Object, &[], None)?;
+        self.mark_proto(proto)?;
+        let own = self.empty_object()?;
         self.root(own)?;
         self.record(K::Instance, &[own, proto], None)
     }
     pub(super) fn constructor(&mut self, mut cls: V) -> Run<V> {
-        if self.kind(cls, K::Closure).is_ok() {
+        if cls.native().is_some() || cls.typed_id().is_some() || self.kind(cls, K::Closure).is_ok()
+        {
             return Ok(cls);
         }
         while cls != V::NULL {
@@ -40,23 +68,24 @@ impl Realm {
     }
     pub(super) fn lookup(&mut self, mut obj: V, key: Key<'_>) -> Run<Option<V>> {
         if let Key::Word(k) = key {
-            if let Some(i) = Self::index(k) {
+            if let Some(i) = self.element_index(k) {
                 match obj.reference().map(|(k, _)| k) {
-                    Some(K::Array) => return Ok(self.state.heap.words(obj)?.nth(i)),
-                    Some(K::TypedArray) => {
-                        let buf = self.word(obj, K::TypedArray, 0)?;
-                        return Ok(self
-                            .state
-                            .heap
-                            .bytes(buf)?
-                            .get(i)
-                            .map(|&byte| V::int(byte as i32)));
-                    }
+                    Some(K::Array) => return self.element(obj, i),
+                    Some(K::TypedArray) => return self.typed()?.read(self, obj, i),
                     _ => {}
                 }
             }
         }
         let key = self.property_key(key)?;
+        if obj.native() == Some(("global", "Object")) {
+            let proto = match key {
+                Key::Name(n) => n == b"prototype",
+                Key::Word(v) => self.state.heap.bytes(v)? == b"prototype",
+            };
+            if proto {
+                return Ok(Some(self.standard_prototype()?));
+            }
+        }
         if obj == V::NULL || obj == V::UNDEFINED {
             return Err(heap::type_error());
         }
@@ -73,7 +102,20 @@ impl Realm {
                         return Ok(None);
                     }
                 }
-                Some(K::Object) => return Ok(self.property(obj, key)?.map(|(_, v)| v)),
+                Some(K::Object) => {
+                    if let Some((_, v)) = self.property(obj, key)? {
+                        return Ok(Some(v));
+                    }
+                    let proto = self.proto_of(obj)?;
+                    if proto == V::NULL {
+                        return if self.state.object_proto == V::NULL {
+                            self.object_method(key)
+                        } else {
+                            Ok(None)
+                        };
+                    }
+                    obj = proto;
+                }
                 kind => {
                     let bytes = match key {
                         Key::Name(n) => n,
@@ -82,18 +124,19 @@ impl Realm {
                         }
                         _ => return Ok(None),
                     };
+                    if bytes == b"hasOwnProperty" {
+                        return self.object_method(key);
+                    }
+                    if let Some(v) = self.core_member(obj, bytes)? {
+                        return Ok(Some(v));
+                    }
                     let val = match (kind, bytes) {
-                        (Some(K::Array), b"push") => Some(V::builtin(Native::ArrayPush)),
-                        (Some(K::String), b"charCodeAt") => {
-                            Some(V::builtin(Native::StringCharCodeAt))
-                        }
-                        (Some(K::TypedArray), b"length" | b"byteLength") => {
-                            let buf = self.word(obj, K::TypedArray, 0)?;
-                            Some(V::number(self.state.heap.bytes(buf)?.len() as f64))
+                        (Some(K::TypedArray | K::ArrayBuffer), _) => {
+                            return self.typed()?.property(self, obj, bytes)
                         }
                         (Some(K::Class), b"prototype") => Some(self.word(obj, K::Class, 2)?),
                         (Some(K::Array), b"length") => {
-                            Some(V::number((self.state.heap.bytes(obj)?.len() / 8) as f64))
+                            Some(V::number(self.array_length(obj)? as f64))
                         }
                         (Some(K::String), b"length") => {
                             Some(V::number(self.str_parts(obj)?.1.len as f64))
@@ -107,7 +150,7 @@ impl Realm {
                                 return Ok(None);
                             };
                             if kind == Some(K::Array) {
-                                self.state.heap.words(obj)?.nth(i as usize)
+                                self.element(obj, i as usize)?
                             } else {
                                 let unit = self
                                     .str_parts(obj)?

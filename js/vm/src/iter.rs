@@ -1,0 +1,155 @@
+use super::*;
+use heap::type_error;
+use seam::Key;
+pub(super) enum Iter {
+    Custom {
+        iterator: V,
+        next: V,
+    },
+    Indexed {
+        value: V,
+        index: usize,
+        len: Option<usize>,
+    },
+}
+impl Realm {
+    pub(super) fn is_callable(&self, v: V) -> bool {
+        v.native().is_some()
+            || v.typed_id().is_some()
+            || matches!(v.reference(), Some((K::Closure | K::NativeFn, _)))
+    }
+    pub(super) fn get_value(&mut self, obj: V, key: Key<'_>, host: &mut dyn Host) -> Run<V> {
+        let v = self.lookup(obj, key)?.unwrap_or(V::UNDEFINED);
+        if self.kind(v, K::Getter).is_ok() {
+            let f = self.word(v, K::Getter, 0)?;
+            self.callback(f, obj, &[], host)
+        } else {
+            Ok(v)
+        }
+    }
+    pub(super) fn iterator(
+        &mut self,
+        value: V,
+        array_like: bool,
+        host: &mut dyn Host,
+    ) -> Run<Iter> {
+        if value == V::NULL || value == V::UNDEFINED {
+            return Err(type_error());
+        }
+        if let Some(registry) = self
+            .state
+            .globals
+            .get(4)
+            .copied()
+            .filter(|v| self.kind(*v, K::Object).is_ok())
+        {
+            if let Some((_, symbol)) = self.property(registry, Key::Name(b"iterator"))? {
+                let method = self.get_value(value, Key::Word(symbol), host)?;
+                if method != V::UNDEFINED && method != V::NULL {
+                    let iterator = self.callback(method, value, &[], host)?;
+                    self.root(iterator)?;
+                    let next = self.get_value(iterator, Key::Name(b"next"), host)?;
+                    self.root(next)?;
+                    return Ok(Iter::Custom { iterator, next });
+                }
+            }
+        }
+        let len = match value.reference().map(|(k, _)| k) {
+            Some(K::Array | K::String | K::Map | K::Set | K::Iterator | K::TypedArray) => None,
+            _ if array_like => {
+                let v = self.get_value(value, Key::Name(b"length"), host)?;
+                Some(self.numeric(v) as usize)
+            }
+            _ => return Err(type_error()),
+        };
+        Ok(Iter::Indexed {
+            value,
+            index: 0,
+            len,
+        })
+    }
+    pub(super) fn next_value(&mut self, iter: &mut Iter, host: &mut dyn Host) -> Run<Option<V>> {
+        self.spend(1)?;
+        match iter {
+            Iter::Custom { iterator, next } => {
+                let result = self.callback(*next, *iterator, &[], host)?;
+                self.root(result)?;
+                if !result.is_object() {
+                    return Err(type_error());
+                }
+                let done = self.get_value(result, Key::Name(b"done"), host)?;
+                if self.builtin_truthy(done) {
+                    Ok(None)
+                } else {
+                    Ok(Some(self.get_value(result, Key::Name(b"value"), host)?))
+                }
+            }
+            Iter::Indexed { value, index, len } => {
+                let i = *index;
+                let obj = *value;
+                let (v, next) = if let Some(n) = len {
+                    if i >= *n {
+                        return Ok(None);
+                    }
+                    (
+                        Some(self.get_value(obj, Key::Word(V::number(i as f64)), host)?),
+                        i + 1,
+                    )
+                } else {
+                    self.iterator_step(obj, i)?
+                };
+                *index = next;
+                Ok(v)
+            }
+        }
+    }
+    pub(super) fn iterator_step(&mut self, obj: V, i: usize) -> Run<(Option<V>, usize)> {
+        match self.state.heap.get(obj)?.kind {
+            K::Array => Ok((
+                if i < self.array_length(obj)? {
+                    Some(self.array_element(obj, i)?)
+                } else {
+                    None
+                },
+                i.saturating_add(1),
+            )),
+            K::String => {
+                let (bytes, index) = self.str_parts(obj)?;
+                let mut units = index.units(bytes, i as u32);
+                let Some(first) = units.next() else {
+                    return Ok((None, i));
+                };
+                let second = units.next().filter(|v| {
+                    (0xd800..=0xdbff).contains(&first) && (0xdc00..=0xdfff).contains(v)
+                });
+                let text = string::encode(std::iter::once(first).chain(second));
+                drop(units);
+                Ok((
+                    Some(self.text(&text)?),
+                    i + 1 + usize::from(second.is_some()),
+                ))
+            }
+            K::TypedArray => Ok((self.typed()?.read(self, obj, i)?, i.saturating_add(1))),
+            K::Map | K::Set => {
+                self.next_row(obj, i, if self.kind(obj, K::Set).is_ok() { 1 } else { 2 })
+            }
+            K::Iterator => {
+                let target = self.word(obj, K::Iterator, 0)?;
+                let mode = Self::index(self.word(obj, K::Iterator, 1)?).ok_or_else(type_error)?;
+                let cursor = Self::index(self.word(obj, K::Iterator, 2)?).ok_or_else(type_error)?;
+                let (val, next) = self.next_row(target, cursor, mode as u32)?;
+                self.state.heap.set_word(
+                    obj,
+                    2,
+                    V::number(if val.is_some() {
+                        next as f64
+                    } else {
+                        u32::MAX as f64
+                    }),
+                )?;
+                Ok((val, i.saturating_add(1)))
+            }
+            _ => Err(type_error()),
+        }
+    }
+}

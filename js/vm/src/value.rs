@@ -23,6 +23,7 @@ pub enum HandleKind {
     Instance,
     Getter,
     Symbol,
+    Slots,
 }
 impl HandleKind {
     pub(crate) fn decode(n: u8) -> Option<Self> {
@@ -49,6 +50,7 @@ impl HandleKind {
             Instance,
             Getter,
             Symbol,
+            Slots,
         ]
         .get(n as usize)
         .copied()
@@ -57,16 +59,11 @@ impl HandleKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(transparent)]
 pub struct JsValue(u64);
-/// Frozen methods without captures have a stable identity and need no heap record.
-#[derive(Clone, Copy)]
-pub(super) enum Native {
-    ArrayPush,
-    StringCharCodeAt,
-}
 const NATIVE: u64 = 0x7ffe_0000_0000_0000;
 const NAN: u64 = 0x7ff8_0000_0000_0000;
 const HANDLE: u64 = 0x7ffd_0000_0000_0000;
 impl JsValue {
+    pub(crate) const HOLE: Self = Self(0x7fff000000000000);
     pub const UNDEFINED: Self = Self(0x7ff9_0000_0000_0000);
     pub const NULL: Self = Self(0x7ffa_0000_0000_0000);
     pub fn bool(b: bool) -> Self {
@@ -78,15 +75,17 @@ impl JsValue {
     pub fn number(n: f64) -> Self {
         Self(if n.is_nan() { NAN } else { n.to_bits() })
     }
-    pub(super) fn builtin(method: Native) -> Self {
-        Self(NATIVE + method as u64)
+    pub(super) fn builtin(group: &str, name: &[u8]) -> Option<Self> {
+        exact_js_builtins_core::resolve(group, name).map(|id| Self(NATIVE + u64::from(id)))
     }
-    pub(super) fn native(self) -> Option<Native> {
-        match self.0.checked_sub(NATIVE)? {
-            0 => Some(Native::ArrayPush),
-            1 => Some(Native::StringCharCodeAt),
-            _ => None,
-        }
+    pub(super) fn native(self) -> Option<(&'static str, &'static str)> {
+        exact_js_builtins_core::method(self.0.checked_sub(NATIVE)?.try_into().ok()?)
+    }
+    pub fn typed_method(id: u16) -> Self {
+        Self(NATIVE + 0x10000 + u64::from(id))
+    }
+    pub(crate) fn typed_id(self) -> Option<u16> {
+        self.0.checked_sub(NATIVE + 0x10000)?.try_into().ok()
     }
     pub fn bits(self) -> u64 {
         self.0
@@ -121,6 +120,7 @@ impl JsValue {
     }
     pub(crate) fn is_object(self) -> bool {
         self.native().is_some()
+            || self.typed_id().is_some()
             || self
                 .reference()
                 .is_some_and(|(k, _)| !matches!(k, HandleKind::String | HandleKind::Symbol))
@@ -129,6 +129,7 @@ impl JsValue {
         self.as_number().is_some()
             || self.as_bool().is_some()
             || self.native().is_some()
+            || self.typed_id().is_some()
             || self == Self::NULL
             || self == Self::UNDEFINED
     }

@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use wire::*;
 
 pub struct Snapshot {
+    call_records: Vec<u8>,
     state: State,
     generations: Rc<Cell<u64>>,
 }
@@ -12,7 +13,14 @@ pub(crate) fn take(r: &Realm) -> Checked<Snapshot> {
         !r.retired && !r.active && r.frames.is_empty() && r.jobs.is_empty(),
         "snapshot requires a live turn boundary",
     )?;
+    let mut call_records = Vec::new();
+    for (id, (v, sh)) in &r.state.calls {
+        call_records.long(id.0);
+        call_records.long(v.bits());
+        write_shape(&mut call_records, sh, 0)?;
+    }
     Ok(Snapshot {
+        call_records,
         state: r.state.clone(),
         generations: r.generations.clone(),
     })
@@ -21,7 +29,8 @@ pub(crate) fn fork(s: &Snapshot) -> Checked<Realm> {
     Realm::open(s.state.clone(), s.generations.clone())
 }
 
-fn write_shape(w: &mut Vec<u8>, s: &Shape) {
+fn write_shape(w: &mut Vec<u8>, s: &Shape, depth: u32) -> Checked<()> {
+    require(depth <= 64, "shape depth")?;
     match s {
         Shape::Number => w.push(0),
         Shape::Bool => w.push(1),
@@ -29,21 +38,22 @@ fn write_shape(w: &mut Vec<u8>, s: &Shape) {
         Shape::Unit => w.push(3),
         Shape::Option(s) => {
             w.push(4);
-            write_shape(w, s)
+            write_shape(w, s, depth + 1)?
         }
         Shape::List(s) => {
             w.push(5);
-            write_shape(w, s)
+            write_shape(w, s, depth + 1)?
         }
         Shape::Record(fields) => {
             w.push(6);
             w.word(fields.len() as u32);
             for (k, s) in fields {
                 w.blob(k.as_bytes());
-                write_shape(w, s)
+                write_shape(w, s, depth + 1)?
             }
         }
     }
+    Ok(())
 }
 fn shape(r: &mut Reader<'_>, depth: u32, room: &mut usize) -> Checked<Shape> {
     require(depth <= 64 && *room >= 32, "shape depth or size")?;
@@ -69,10 +79,11 @@ fn shape(r: &mut Reader<'_>, depth: u32, room: &mut usize) -> Checked<Shape> {
     })
 }
 pub(crate) fn encode(s: &Snapshot) -> EncodedSnapshot {
+    let calls = &s.call_records;
     let s = &s.state;
     let mut w = b"EXSN".to_vec();
-    w.word(1);
-    w.word(1);
+    w.word(2);
+    w.word(2);
     let code = s.program.as_ref().map_or(&[][..], |p| p.0.wire.as_slice());
     w.extend(Sha256::digest(code));
     w.blob(code);
@@ -81,12 +92,20 @@ pub(crate) fn encode(s: &Snapshot) -> EncodedSnapshot {
     w.blob(s.inputs.locale.as_bytes());
     w.blob(s.inputs.time_zone.as_bytes());
     w.extend(s.random);
+    w.long(s.random_position);
     w.long(s.limits.call_fuel);
     w.long(s.limits.task_fuel);
     for n in [s.threshold, s.fuel, s.next_request, s.next_call] {
         w.long(n)
     }
+    s.shapes.encode(&mut w);
     s.heap.encode(&mut w);
+    w.long(s.object_proto.bits());
+    w.word(s.attributes.len() as u32);
+    for (&id, row) in &s.attributes {
+        w.word(id);
+        row.encode(&mut w)
+    }
     for table in [&s.globals, &s.shared] {
         w.word(table.len() as u32);
         for v in table {
@@ -99,17 +118,17 @@ pub(crate) fn encode(s: &Snapshot) -> EncodedSnapshot {
         w.long(v.bits())
     }
     w.word(s.calls.len() as u32);
-    for (id, (v, sh)) in &s.calls {
-        w.long(id.0);
-        w.long(v.bits());
-        write_shape(&mut w, sh)
-    }
+    w.extend(calls);
     w.word(s.weak.len() as u32);
     for row in &s.weak {
         w.push(row.kind as u8);
-        for v in [row.owner, row.key, row.value] {
-            w.long(v.bits())
-        }
+        w.long(row.owner.bits());
+        w.long(if row.kind == WeakKind::Cleanup {
+            row.batch
+        } else {
+            row.key.bits()
+        });
+        w.long(row.value.bits());
     }
     EncodedSnapshot {
         digest: Sha256::digest(&w).into(),
@@ -132,15 +151,20 @@ fn records(s: &mut State) -> Checked<()> {
     for (id, e) in h.entries.iter().enumerate() {
         let Some(e) = e else { continue };
         let v = V::handle(e.kind, id as u32);
-        let b = h.bytes(v).unwrap();
+        let b = h.bytes(v).map_err(|_| invalid("record location"))?;
         if e.kind == K::String {
             let count = string::Index::measure(b)?;
             require(
-                s.charge().saturating_add(64 + 4 * count) <= s.limits.heap_bytes,
+                s.charge()
+                    .saturating_add(64usize.saturating_add(count.saturating_mul(4)))
+                    <= s.limits.heap_bytes,
                 "string index cap",
             )?;
             let idx = string::Index::build(b, count)?;
-            s.index_bytes += 64 + idx.offsets.len() * 4;
+            s.index_bytes = s
+                .index_bytes
+                .checked_add(64usize.saturating_add(count.saturating_mul(4)))
+                .ok_or_else(|| invalid("string index cap"))?;
             s.strings.insert(id as u32, idx);
             continue;
         }
@@ -148,52 +172,161 @@ fn records(s: &mut State) -> Checked<()> {
             continue;
         }
         require(b.len().is_multiple_of(8), "partial value word")?;
-        let words = || h.words(v).unwrap();
+        let record = h.words(v).map_err(|_| invalid("record words"))?;
+        let words = || record.clone();
         for word in words() {
-            h.valid(word)?
+            if !matches!(e.kind, K::Array | K::Map | K::Set) || word != V::HOLE {
+                h.valid(word)?
+            }
         }
         let n = b.len() / 8;
         let has = |w: V, k| w.reference().is_some_and(|(t, _)| t == k);
         let valid = match e.kind {
-            K::Array => true,
+            K::Array if e.elements == ElementKind::Dictionary => {
+                let mut it = words();
+                let len = it
+                    .next()
+                    .and_then(Realm::index)
+                    .ok_or_else(|| invalid("array length"))?;
+                let mut seen = BTreeSet::new();
+                let mut ok = true;
+                while let Some(key) = it.next() {
+                    ok &= Realm::index(key).is_some_and(|i| i < len && seen.insert(i))
+                        && it.next().is_some_and(|v| v != V::HOLE);
+                }
+                ok
+            }
+            K::Array => words().all(|v| ElementKind::of(v) <= e.elements),
             K::Object => {
                 let mut names = BTreeSet::new();
                 let mut symbols = BTreeSet::new();
-                n.is_multiple_of(2)
-                    && words().step_by(2).all(|w| {
-                        (has(w, K::String) && names.insert(h.bytes(w).unwrap()))
-                            || (has(w, K::Symbol) && symbols.insert(w.bits()))
-                    })
+                let mut fields = words();
+                let tag = fields
+                    .next()
+                    .and_then(V::as_number)
+                    .ok_or_else(|| invalid("shape id"))?;
+                require(
+                    tag >= 0. && tag <= u32::MAX as f64 && tag.fract() == 0.,
+                    "shape id",
+                )?;
+                let id = shape::ShapeId(tag as u32);
+                if id != shape::DICTIONARY {
+                    let count = s.shapes.count(id).ok_or_else(|| invalid("unknown shape"))?;
+                    require(
+                        n == 1 + count.min(shape::INLINE) + usize::from(count > shape::INLINE),
+                        "inline slot count",
+                    )?;
+                    if count > shape::INLINE {
+                        let slots = words().last().ok_or_else(|| invalid("overflow slots"))?;
+                        require(
+                            has(slots, K::Slots)
+                                && h.bytes(slots).map_err(|_| invalid("overflow slots"))?.len() / 8
+                                    == count - shape::INLINE,
+                            "overflow layout",
+                        )?;
+                    }
+                    continue;
+                }
+                let mut valid = n % 2 == 1;
+                while let Some(w) = fields.next() {
+                    fields.next();
+                    valid &= (has(w, K::String)
+                        && names.insert(h.bytes(w).map_err(|_| invalid("property name"))?))
+                        || (has(w, K::Symbol) && symbols.insert(w.bits()));
+                }
+                valid
             }
             K::Class => {
                 n == 3
-                    && words()
-                        .next()
-                        .is_some_and(|v| v == V::UNDEFINED || has(v, K::Closure))
+                    && words().next().is_some_and(|v| {
+                        v == V::UNDEFINED
+                            || has(v, K::Closure)
+                            || matches!(v.native(), Some(("errors", _)))
+                    })
                     && words()
                         .nth(1)
                         .is_some_and(|v| v == V::NULL || has(v, K::Class))
-                    && has(words().nth(2).unwrap(), K::Instance)
+                    && words().nth(2).is_some_and(|v| has(v, K::Instance))
             }
             K::Instance => {
                 n == 2
-                    && has(words().next().unwrap(), K::Object)
+                    && words().next().is_some_and(|v| has(v, K::Object))
                     && words()
                         .nth(1)
-                        .is_some_and(|v| v == V::NULL || has(v, K::Instance))
+                        .is_some_and(|v| v == V::NULL || has(v, K::Instance) || has(v, K::Object))
             }
-            K::Getter => n == 1 && has(words().next().unwrap(), K::Closure),
-            K::Symbol => n == 1 && has(words().next().unwrap(), K::String),
+            K::Getter => n == 1 && words().next().is_some_and(|v| has(v, K::Closure)),
+            K::Symbol => n == 1 && words().next().is_some_and(|v| has(v, K::String)),
             K::Cell => n == 1,
-            K::TypedArray => n == 1 && has(words().next().unwrap(), K::ArrayBuffer),
+            K::Slots => n > 0 && n <= 64 - shape::INLINE,
+            K::TypedArray => {
+                let mut fields = words();
+                let buf = fields.next().ok_or_else(|| invalid("view buffer"))?;
+                let mut index = || {
+                    fields
+                        .next()
+                        .and_then(V::as_number)
+                        .filter(|&n| n >= 0. && n <= u32::MAX as f64 && n.fract() == 0.)
+                        .map(|x| x as u32)
+                        .ok_or_else(|| invalid("view index"))
+                };
+                let view = BufferView {
+                    buffer: buf,
+                    kind: index()?.try_into().map_err(|_| invalid("view kind"))?,
+                    offset: index()?,
+                    length: index()?,
+                };
+                let e = h.get(buf).map_err(|_| invalid("view backing"))?;
+                n == 4
+                    && e.kind == K::ArrayBuffer
+                    && s.typed.is_some_and(|p| {
+                        p.valid(view, h.bytes(buf).map_or(0, <[u8]>::len), e.detached)
+                    })
+            }
             K::Closure => {
                 let f = words().next().and_then(V::as_number);
-                f.filter(|&i| i >= 0. && i.fract() == 0.)
+                f.filter(|&i| i >= 0. && i <= u32::MAX as f64 && i.fract() == 0.)
                     .and_then(|i| s.program.as_ref()?.0.functions.get(i as usize))
                     .is_some_and(|f| n == 1 + f.captures as usize)
             }
+            K::Map | K::Set => {
+                let size = words()
+                    .next()
+                    .and_then(Realm::index)
+                    .ok_or_else(|| invalid("collection size"))?;
+                let cap = words()
+                    .nth(1)
+                    .and_then(Realm::index)
+                    .ok_or_else(|| invalid("bucket count"))?;
+                let end = cap.checked_add(2).ok_or_else(|| invalid("bucket count"))?;
+                if cap < 4 || !cap.is_power_of_two() || end > n || !(n - end).is_multiple_of(2) {
+                    false
+                } else {
+                    let rows = (n - end) / 2;
+                    let occupied = words()
+                        .skip(end)
+                        .step_by(2)
+                        .filter(|&v| v != V::HOLE)
+                        .count();
+                    size == occupied
+                        && rows <= cap / 2
+                        && words()
+                            .skip(2)
+                            .take(cap)
+                            .all(|v| v == V::UNDEFINED || Realm::index(v).is_some_and(|i| i < rows))
+                }
+            }
+            K::Iterator => {
+                n == 3
+                    && words()
+                        .next()
+                        .is_some_and(|v| has(v, K::Map) || has(v, K::Set))
+                    && words().nth(1).and_then(Realm::index).is_some_and(|n| n < 3)
+                    && words().nth(2).and_then(Realm::index).is_some()
+            }
+            K::NativeFn => crate::promises::valid_record(words().collect::<Vec<_>>().as_slice()),
             K::WeakMap | K::WeakSet | K::WeakRef => n == 0,
-            K::FinalizationRegistry => n == 1 && has(words().next().unwrap(), K::Closure),
+            K::FinalizationRegistry => n == 1 && words().next().is_some_and(|v| has(v, K::Closure)),
             K::Promise => {
                 let status = words().next().and_then(V::as_number);
                 n >= 2
@@ -203,10 +336,10 @@ fn records(s: &mut State) -> Checked<()> {
                             (if status == Some(0.) {
                                 words().nth(1) == Some(V::UNDEFINED)
                             } else {
-                                has(words().nth(1).unwrap(), K::Promise)
+                                words().nth(1).is_some_and(|v| has(v, K::Promise))
                             }) && words().skip(2).enumerate().all(|(i, w)| {
                                 if i % 2 == 0 {
-                                    w == V::UNDEFINED || has(w, K::Closure)
+                                    w == V::UNDEFINED || has(w, K::Closure) || has(w, K::NativeFn)
                                 } else {
                                     has(w, K::Promise)
                                 }
@@ -227,14 +360,17 @@ pub(crate) fn restore(
     mut limits: Limits,
     inputs: Option<SessionInputs>,
     generations: Rc<Cell<u64>>,
+    typed: Option<&'static dyn TypedArrayProvider>,
 ) -> Checked<Realm> {
     require(
         <[u8; 32]>::from(Sha256::digest(&encoded.bytes)) == encoded.digest,
         "snapshot digest",
     )?;
     let mut r = Reader(&encoded.bytes);
+    require(r.take(4)? == b"EXSN", "snapshot magic")?;
+    let version = r.word()?;
     require(
-        r.take(4)? == b"EXSN" && r.word()? == 1 && r.word()? == 1,
+        version == 2 && r.word()? == 2,
         "snapshot format or page ABI",
     )?;
     let digest = r.array::<32>()?;
@@ -246,7 +382,11 @@ pub(crate) fn restore(
     let program = if code.is_empty() {
         None
     } else {
-        Some(verify_bytecode(code)?)
+        let code = verify_bytecode(code)?;
+        if code.0.units & BuiltinUnit::TypedArrays as u32 != 0 && typed.is_none() {
+            return Err(typed::unlinked());
+        }
+        Some(code)
     };
     let recorded = SessionInputs {
         clock_ms: r.long()? as i64,
@@ -255,6 +395,7 @@ pub(crate) fn restore(
         time_zone: r.text()?,
     };
     let random = r.array()?;
+    let random_position = r.long()?;
     let (call, task) = (r.long()?, r.long()?);
     if inputs.is_none() {
         require(
@@ -275,11 +416,27 @@ pub(crate) fn restore(
             && next_call != 0,
         "collector or identity counters",
     )?;
+    let shapes = shape::Shapes::decode(&mut r, limits.heap_bytes)?;
     let heap = Heap::decode(&mut r, limits)?;
+    let object_proto = value(&mut r, &heap, None)?;
+    require(
+        object_proto == V::NULL
+            || object_proto
+                .reference()
+                .is_some_and(|(k, _)| k == K::Object),
+        "object prototype",
+    )?;
     let mut s = State {
+        object_proto,
+        typed,
+        layouts: shapes.layouts(program.as_ref())?,
+        shapes,
+        attributes: Default::default(),
+        attr_bytes: 0,
         limits,
         inputs: recorded,
         random,
+        random_position,
         threshold,
         fuel,
         next_request,
@@ -295,6 +452,53 @@ pub(crate) fn restore(
         calls: BTreeMap::new(),
         call_shapes: 0,
     };
+    for _ in 0..r.word()? {
+        let id = r.word()?;
+        let e = s
+            .heap
+            .entries
+            .get(id as usize)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| invalid("attribute owner"))?;
+        let record = V::handle(e.kind, id);
+        let bytes = s
+            .heap
+            .bytes(record)
+            .map_err(|_| invalid("attribute layout"))?;
+        let size = if e.kind == K::Object {
+            let shape = s
+                .heap
+                .words(record)
+                .map_err(|_| invalid("attribute owner"))?
+                .next()
+                .and_then(Realm::index)
+                .ok_or_else(|| invalid("shape"))?;
+            if shape as u32 == shape::DICTIONARY.0 {
+                bytes.len() / 8
+            } else {
+                s.shapes
+                    .count(shape::ShapeId(shape as u32))
+                    .ok_or_else(|| invalid("shape"))?
+                    * 2
+                    + 1
+            }
+        } else {
+            bytes.len() / 8
+        };
+        let row = properties::Attributes::decode(
+            &mut r,
+            size,
+            limits.heap_bytes.saturating_sub(s.charge()),
+        )?;
+        s.attr_bytes = s
+            .attr_bytes
+            .checked_add(row.charge())
+            .ok_or_else(|| invalid("descriptor charge"))?;
+        require(
+            s.attributes.insert(id, row).is_none(),
+            "duplicate attribute row",
+        )?;
+    }
     records(&mut s)?;
     let room = |s: &State| {
         limits
@@ -343,7 +547,7 @@ pub(crate) fn restore(
         s.calls.insert(CallId(id), (v, sh));
     }
     let n = r.word()? as usize;
-    require(n <= room(&s)? / 32, "weak table length")?;
+    require(n <= room(&s)? / 40, "weak table length")?;
     let mut batches = BTreeSet::new();
     let mut weak_keys = BTreeSet::new();
     for _ in 0..n {
@@ -356,19 +560,20 @@ pub(crate) fn restore(
             _ => return Err(invalid("weak entry kind")),
         };
         let owner = value(&mut r, &s.heap, Some(owner_kind))?;
-        let key = value(&mut r, &s.heap, None)?;
+        let (batch, key) = if kind == WeakKind::Cleanup {
+            let id = r.long()?;
+            require(id > 0 && id <= n as u64, "cleanup batch")?;
+            batches.insert(id);
+            (id, V::UNDEFINED)
+        } else {
+            let key = value(&mut r, &s.heap, None)?;
+            require(
+                key.is_object() || key.reference().is_some_and(|(k, _)| k == K::Symbol),
+                "weak key",
+            )?;
+            (0, key)
+        };
         let val = value(&mut r, &s.heap, None)?;
-        require(
-            if kind == WeakKind::Cleanup {
-                key.as_number().is_some_and(|v| {
-                    batches.insert(v as usize);
-                    v >= 1. && v <= n as f64 && v.fract() == 0. && key == V::number(v)
-                })
-            } else {
-                key.reference().is_some_and(|(k, _)| k != K::String)
-            },
-            "weak key",
-        )?;
         let fields = match kind {
             WeakKind::Map | WeakKind::Set => {
                 weak_keys.insert((owner.bits(), key.bits()))
@@ -380,6 +585,7 @@ pub(crate) fn restore(
         };
         require(fields, "invalid weak table entry")?;
         s.weak.push(WeakRow {
+            batch,
             kind,
             owner,
             key,
@@ -387,12 +593,16 @@ pub(crate) fn restore(
         })
     }
     require(
-        batches.into_iter().enumerate().all(|(i, b)| b == i + 1),
+        batches
+            .into_iter()
+            .enumerate()
+            .all(|(i, b)| b == i as u64 + 1),
         "cleanup batch order",
     )?;
     r.end()?;
     if let Some(i) = inputs {
         s.random = i.random_seed;
+        s.random_position = 0;
         s.inputs = i
     }
     room(&s)?;

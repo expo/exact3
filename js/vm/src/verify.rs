@@ -13,6 +13,7 @@ pub(crate) struct Instruction {
     pub args: [u32; 5],
 }
 pub(crate) struct Body {
+    pub sites: u32,
     pub registers: u32,
     pub preserve_args: bool,
     pub captures: u32,
@@ -20,6 +21,8 @@ pub(crate) struct Body {
     pub handlers: Vec<HandlerRange>,
 }
 pub(crate) struct Program {
+    pub feedback_sites: usize,
+    pub units: u32,
     pub wire: Vec<u8>,
     pub constants: Vec<Constant>,
     pub shapes: Vec<Vec<u32>>,
@@ -67,7 +70,15 @@ pub fn verify_with_units(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode>
     let mut constants = Vec::new();
     for _ in 0..r.word()? {
         constants.push(match r.byte()? {
-            0 => Constant::Number(f64::from_bits(r.long()?)),
+            0 => {
+                let bits = r.long()?;
+                let n = f64::from_bits(bits);
+                require(
+                    crate::JsValue::number(n).bits() == bits,
+                    "noncanonical numeric constant",
+                )?;
+                Constant::Number(n)
+            }
             1 => {
                 let b = r.blob()?;
                 Index::measure(b)?;
@@ -76,6 +87,17 @@ pub fn verify_with_units(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode>
             _ => return Err(invalid("constant tag")),
         });
     }
+    // Multiple constants may name the same property. Feedback at every
+    // site uses the first pool index for that spelling.
+    let mut first = BTreeMap::new();
+    let atoms = constants
+        .iter()
+        .enumerate()
+        .map(|(i, c)| match c {
+            Constant::String(s) => *first.entry(s.as_slice()).or_insert(i as u32),
+            Constant::Number(_) => 0,
+        })
+        .collect::<Vec<_>>();
     let key = |k: u32| matches!(constants.get(k as usize), Some(Constant::String(_)));
     let mut shapes = Vec::new();
     for _ in 0..r.word()? {
@@ -120,6 +142,8 @@ pub fn verify_with_units(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode>
             })
         }
         let raw = r.blob()?;
+        require(sites as usize <= raw.len(), "feedback vector length")?;
+        require(raw.len() <= u32::MAX as usize, "function body length")?;
         let mut stream = Reader(raw);
         let mut code = Vec::new();
         let mut offsets = BTreeMap::new();
@@ -130,7 +154,8 @@ pub fn verify_with_units(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode>
             let op = Op::decode(if wide { stream.byte()? } else { first })
                 .ok_or_else(|| invalid("unknown opcode"))?;
             let required = match op {
-                Op::NewArrayBuffer
+                Op::TypedGlobal
+                | Op::NewArrayBuffer
                 | Op::NewUint8Array
                 | Op::TypedArrayGet
                 | Op::TypedArraySet
@@ -157,7 +182,12 @@ pub fn verify_with_units(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode>
                     match operand {
                         Reg => a < registers,
                         Span => a <= registers,
-                        Count => a <= registers - args[i - 1],
+                        Count => {
+                            i > 0
+                                && registers
+                                    .checked_sub(args[i - 1])
+                                    .is_some_and(|rem| a <= rem)
+                        }
                         Const => (a as usize) < constants.len(),
                         Key => key(a),
                         Func => a < count,
@@ -171,7 +201,28 @@ pub fn verify_with_units(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode>
                     },
                     "invalid instruction operand",
                 )?;
-                args[i] = a;
+                args[i] = if matches!(operand, Key) {
+                    atoms[a as usize]
+                } else {
+                    a
+                };
+            }
+            if matches!(op, Op::CoreGlobal | Op::ErrorConstructor) {
+                let Constant::String(name) = &constants[args[1] as usize] else {
+                    return Err(invalid("builtin key"));
+                };
+                require(
+                    crate::JsValue::builtin(
+                        if op == Op::CoreGlobal {
+                            "global"
+                        } else {
+                            "errors"
+                        },
+                        name,
+                    )
+                    .is_some(),
+                    "unknown core global",
+                )?;
             }
             code.push(Instruction { op, args })
         }
@@ -230,6 +281,7 @@ pub fn verify_with_units(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode>
             stack.push((start, end));
         }
         functions.push(Body {
+            sites,
             preserve_args: code
                 .iter()
                 .any(|i| matches!(i.op, Op::RestArgs | Op::CallExport)),
@@ -250,7 +302,13 @@ pub fn verify_with_units(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode>
             }
         }
     }
+    let feedback_sites = functions
+        .iter()
+        .try_fold(0usize, |n, f| n.checked_add(f.sites as usize))
+        .ok_or_else(|| invalid("feedback site count"))?;
     Ok(VerifiedBytecode(Rc::new(Program {
+        feedback_sites,
+        units,
         wire: bytes.to_vec(),
         constants,
         shapes,

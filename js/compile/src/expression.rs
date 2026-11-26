@@ -97,7 +97,7 @@ impl<'a> Compiler<'a> {
         let ctor = self.value(Op::Constructor, &[cls]);
         let result = self.value(Op::Move, &[obj]);
         let skip = self.jump(Op::JumpIfFalse, &[ctor]);
-        let val = self.value(Op::CallMethod, &[ctor, obj, base, n]);
+        let val = self.value(Op::CallConstructor, &[ctor, obj, base, n]);
         self.emit(Op::ConstructorResult, &[result, val, obj]);
         self.here(skip);
         result
@@ -148,26 +148,6 @@ impl<'a> Compiler<'a> {
                             }
                         }
                     });
-                }
-                "ArrayBuffer" | "Uint8Array" if new => {
-                    let (base, n) = self.arguments(args)?;
-                    let len = if n > 0 { base } else { self.number(0.) };
-                    let buf = self.value(Op::NewArrayBuffer, &[len]);
-                    return Ok(if name == "ArrayBuffer" {
-                        buf
-                    } else {
-                        self.value(Op::NewUint8Array, &[buf])
-                    });
-                }
-                "Error" | "TypeError" | "RangeError" | "EvalError" | "ReferenceError" => {
-                    let (base, n) = self.arguments(args)?;
-                    let e = self.error(name, "");
-                    if n > 0 {
-                        let s = self.text(b"");
-                        let msg = self.value(Op::StrConcat, &[s, base]);
-                        self.set(e, "message", msg);
-                    }
-                    return Ok(e);
                 }
                 _ => {}
             }
@@ -240,8 +220,12 @@ impl<'a> Compiler<'a> {
             ExprKind::Array(xs) => {
                 let arr = self.value(Op::NewArray, &[]);
                 for x in xs {
-                    let v = self.expr(x)?;
-                    self.emit(Op::ArrayPush, &[arr, v]);
+                    if let Some(x) = x {
+                        let v = self.expr(x)?;
+                        self.emit(Op::ArrayPush, &[arr, v])
+                    } else {
+                        self.emit(Op::ArrayHole, &[arr])
+                    }
                 }
                 arr
             }
@@ -254,7 +238,9 @@ impl<'a> Compiler<'a> {
                 }
                 val
             }
-            ExprKind::Member(obj, Key::Named(key)) if matches!(&obj.kind,ExprKind::Global(n) if n=="Symbol") =>
+            ExprKind::Member(obj, Key::Named(key))
+                if matches!(&obj.kind,ExprKind::Global(n) if n=="Symbol")
+                    && matches!(key.as_str(), "iterator" | "toStringTag") =>
             {
                 let registry = self.value(Op::LoadGlobal, &[WELL_KNOWN]);
                 let s = self.text(key.as_bytes());

@@ -8,14 +8,20 @@ pub(crate) fn shape_bytes(s: &Shape, depth: u32) -> Run<usize> {
     if depth > 64 {
         return Err(mismatch());
     }
-    Ok(32
-        + match s {
+    32usize
+        .checked_add(match s {
             Shape::Option(inner) | Shape::List(inner) => shape_bytes(inner, depth + 1)?,
             Shape::Record(fields) => fields.iter().try_fold(0usize, |sum, (key, s)| {
-                Ok::<_, Failure>(sum.saturating_add(key.len() + shape_bytes(s, depth + 1)?))
+                let child = shape_bytes(s, depth + 1)?;
+                Ok::<_, Failure>(
+                    sum.checked_add(key.len())
+                        .and_then(|n| n.checked_add(child))
+                        .ok_or_else(oom)?,
+                )
             })?,
             _ => 0,
         })
+        .ok_or_else(oom)
 }
 #[derive(Clone, Copy)]
 pub(crate) enum Key<'a> {
@@ -25,11 +31,27 @@ pub(crate) enum Key<'a> {
 impl Realm {
     pub(crate) fn property(&mut self, obj: V, key: Key<'_>) -> Run<Option<(usize, V)>> {
         self.kind(obj, K::Object)?;
+        let id = self.object_shape(obj)?;
+        if id != shape::DICTIONARY {
+            self.feedback.stats.shape_tree_walks += 1;
+            let name = match key {
+                Key::Name(b) => b,
+                Key::Word(v) if self.kind(v, K::String).is_ok() => self.state.heap.bytes(v)?,
+                _ => return Ok(None),
+            };
+            return self
+                .state
+                .shapes
+                .slot(id, name)
+                .map(|i| Ok((i, self.slot_value(obj, i)?)))
+                .transpose();
+        }
+        self.feedback.stats.dictionary_lookups += 1;
         let heap = &self.state.heap;
         if let Key::Word(symbol) = key {
             if self.kind(symbol, K::Symbol).is_ok() {
-                let mut words = heap.words(obj)?;
-                let mut index = 0;
+                let mut words = heap.words(obj)?.skip(1);
+                let mut index = 2;
                 while let Some(name) = words.next() {
                     let value = words.next().ok_or_else(heap::type_error)?;
                     debit(&mut self.remaining, &mut self.state.fuel, 1)?;
@@ -48,8 +70,8 @@ impl Realm {
                 heap.bytes(v)?
             }
         };
-        let mut words = heap.words(obj)?;
-        let mut i = 0;
+        let mut words = heap.words(obj)?.skip(1);
+        let mut i = 2;
         while let Some(name) = words.next() {
             let val = words.next().ok_or_else(heap::type_error)?;
             if name.reference().is_some_and(|(k, _)| k == K::Symbol) {
@@ -97,7 +119,7 @@ impl Realm {
                     let val = self.import(item, s, depth + 1)?;
                     self.root(val)?
                 }
-                self.record_roots(K::Object, base)?
+                self.object_from_fields(base)?
             }
             _ => return Err(mismatch()),
         };
@@ -125,16 +147,15 @@ impl Realm {
                 Value::str(std::str::from_utf8(b).map_err(|_| mismatch())?)
             }
             Shape::List(s) if self.kind(v, K::Array).is_ok() => {
-                let n = self.state.heap.bytes(v)?.len() / 8;
+                let n = self.array_length(v)?;
                 let mut out = Vec::new();
                 for i in 0..n {
-                    out.push(self.export(self.word(v, K::Array, i)?, s, depth + 1)?)
+                    out.push(self.export(self.array_element(v, i)?, s, depth + 1)?)
                 }
                 Value::list(out)
             }
             Shape::Record(fields)
-                if self.kind(v, K::Object).is_ok()
-                    && self.state.heap.bytes(v)?.len() / 16 == fields.len() =>
+                if self.kind(v, K::Object).is_ok() && self.field_count(v)? == fields.len() =>
             {
                 let mut out = Vec::new();
                 for (name, s) in fields {
@@ -198,7 +219,9 @@ impl Realm {
                 let heap::Location::Large(b) = &e.loc else {
                     unreachable!()
                 };
-                HostArg::Bytes(b.data.clone())
+                let bytes = b.data.clone();
+                self.state.heap.entry_mut(v)?.host_backing = true;
+                HostArg::Bytes(bytes)
             }
             _ => return Err(heap::type_error()),
         })
@@ -221,13 +244,13 @@ impl Realm {
         if kind == K::String {
             return Ok((self.export(v, &Shape::String, depth)?, Shape::String));
         }
-        let n = self.state.heap.bytes(v)?.len() / 8;
         match kind {
             K::Array => {
+                let n = self.array_length(v)?;
                 let mut items = Vec::new();
                 let mut elem = None;
                 for i in 0..n {
-                    let (v, s) = self.plan_arg(self.word(v, K::Array, i)?, depth + 1)?;
+                    let (v, s) = self.plan_arg(self.array_element(v, i)?, depth + 1)?;
                     if elem.as_ref().is_some_and(|e| e != &s) {
                         return Err(mismatch());
                     }
@@ -242,10 +265,9 @@ impl Realm {
             K::Object => {
                 let mut values = Vec::new();
                 let mut fields = Vec::new();
-                for i in (0..n).step_by(2) {
-                    let key = self.word(v, K::Object, i)?;
+                for (i, key) in self.keys_in_order(v)?.into_iter().enumerate() {
                     let name = self.export(key, &Shape::String, depth)?;
-                    let (val, s) = self.plan_arg(self.word(v, K::Object, i + 1)?, depth + 1)?;
+                    let (val, s) = self.plan_arg(self.slot_value(v, 2 * i + 2)?, depth + 1)?;
                     fields.push((name.text().into(), s));
                     values.push(val)
                 }

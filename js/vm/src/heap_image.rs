@@ -21,7 +21,7 @@ impl Heap {
                 continue;
             };
             w.push(e.kind as u8);
-            w.push(e.detached as u8 | (e.host_backing as u8) << 1);
+            w.push(e.detached as u8 | (e.host_backing as u8) << 1 | (e.elements as u8) << 2);
             match e.loc {
                 Location::Large(_) => w.push(1),
                 Location::Small { page, slot, .. } => {
@@ -73,7 +73,10 @@ impl Heap {
                         "duplicate open page",
                     )?
                 }
-                h.committed += PAGE;
+                h.committed = h
+                    .committed
+                    .checked_add(PAGE)
+                    .ok_or_else(|| invalid("committed bytes"))?;
                 Some(Page {
                     class,
                     next: n as u16,
@@ -98,7 +101,20 @@ impl Heap {
                 continue;
             }
             let kind = K::decode(k).ok_or_else(|| invalid("handle kind"))?;
-            let flag = r.byte()?;
+            let flags = r.byte()?;
+            let elements = match flags >> 2 {
+                0 => ElementKind::PackedInt,
+                1 => ElementKind::PackedDouble,
+                2 => ElementKind::PackedValue,
+                3 => ElementKind::Holey,
+                4 => ElementKind::Dictionary,
+                _ => return Err(invalid("element kind")),
+            };
+            require(
+                kind == K::Array || flags >> 2 == 0,
+                "element kind on non-array",
+            )?;
+            let flag = flags & 3;
             require(
                 flag <= 2 && (flag == 0 || kind == K::ArrayBuffer),
                 "detached flag",
@@ -146,13 +162,17 @@ impl Heap {
                         bytes.len() <= cap.saturating_sub(table_charge + h.committed),
                         "large record cap",
                     )?;
-                    h.committed += bytes.len();
+                    h.committed = h
+                        .committed
+                        .checked_add(bytes.len())
+                        .ok_or_else(|| invalid("committed bytes"))?;
                     Location::Large(Block::new(Arc::from(bytes), &h.budget))
                 }
                 _ => return Err(invalid("location tag")),
             };
-            h.live[h.pool(&loc)] += 1;
+            h.live[h.pool(&loc).map_err(|_| invalid("slot pool"))?] += 1;
             h.entries.push(Some(Entry {
+                elements,
                 kind,
                 loc,
                 detached: flag == 1,

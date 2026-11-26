@@ -17,10 +17,18 @@ impl Marker<'_> {
         Ok(())
     }
     fn mark(&mut self, v: V) -> bool {
-        let Some((_, id)) = v.reference() else {
+        let Some((kind, id)) = v.reference() else {
             return false;
         };
-        let entry = self.heap.entries[id as usize].as_mut().unwrap();
+        let Some(entry) = self
+            .heap
+            .entries
+            .get_mut(id as usize)
+            .and_then(Option::as_mut)
+            .filter(|e| e.kind == kind)
+        else {
+            return false;
+        };
         if entry.marked {
             return false;
         }
@@ -37,10 +45,12 @@ impl Marker<'_> {
         true
     }
     fn alive(&self, v: V) -> bool {
-        v.reference().is_none_or(|(_, id)| {
-            self.heap.entries[id as usize]
-                .as_ref()
-                .is_some_and(|e| e.marked)
+        v.reference().is_none_or(|(kind, id)| {
+            self.heap
+                .entries
+                .get(id as usize)
+                .and_then(Option::as_ref)
+                .is_some_and(|e| e.kind == kind && e.marked)
         })
     }
     fn scan(&mut self, id: u32) -> Run<()> {
@@ -55,15 +65,19 @@ impl Marker<'_> {
             return Ok(());
         }
         let v = V::handle(kind, id);
-        let n = self.heap.bytes(v).unwrap().len();
-        for i in (0..n).step_by(8) {
-            if i != 0 && i % 32768 == 0 {
+        let count = self.heap.bytes(v)?.len() / 8;
+        for i in (0..count).step_by(64) {
+            if i != 0 && i % 4096 == 0 {
                 self.visit()?;
             }
-            let child = V::word(u64::from_le_bytes(
-                self.heap.bytes(v).unwrap()[i..i + 8].try_into().unwrap(),
-            ));
-            self.mark(child);
+            let mut batch = [V::UNDEFINED; 64];
+            let len = (count - i).min(batch.len());
+            for (out, child) in batch[..len].iter_mut().zip(self.heap.words(v)?.skip(i)) {
+                *out = child;
+            }
+            for &child in &batch[..len] {
+                self.mark(child);
+            }
         }
         Ok(())
     }
@@ -90,7 +104,12 @@ impl Marker<'_> {
     }
 }
 impl Realm {
+    #[cfg(test)]
     pub(crate) fn collect(&mut self) -> Run<()> {
+        self.collect_roots(&[], None)
+    }
+    pub(crate) fn collect_roots(&mut self, extra: &[V], old: Option<V>) -> Run<()> {
+        self.invalidate_prototypes();
         for e in self.state.heap.entries.iter_mut().flatten() {
             e.marked = false;
             e.scanned = false
@@ -107,6 +126,16 @@ impl Realm {
             spent: &mut self.state.fuel,
         };
         m.mark(self.incoming);
+        m.mark(self.state.object_proto);
+        for &v in extra {
+            m.mark(v);
+        }
+        if let Some(v) = old {
+            m.mark(v);
+        }
+        if let Some(v) = self.thrown {
+            m.mark(v);
+        }
         for &v in self
             .regs
             .iter()
@@ -156,18 +185,28 @@ impl Realm {
             .weak
             .iter()
             .filter(|r| r.kind == WeakKind::Cleanup)
-            .map(|r| r.key.as_number().unwrap() as usize)
+            .map(|r| r.batch)
             .max()
             .unwrap_or(0)
-            + 1;
+            .checked_add(1)
+            .ok_or_else(oom)?;
         self.state.weak.retain_mut(|row| {
             if !m.alive(row.owner) {
                 return false;
             }
             if row.kind == WeakKind::Registration && !m.alive(row.key) {
                 row.kind = WeakKind::Cleanup;
-                row.owner = m.heap.words(row.owner).unwrap().next().unwrap();
-                row.key = V::number(batch as f64);
+                let Some(callback) = m
+                    .heap
+                    .words(row.owner)
+                    .ok()
+                    .and_then(|mut words| words.next())
+                else {
+                    return false;
+                };
+                row.owner = callback;
+                row.batch = batch;
+                row.key = V::UNDEFINED;
             }
             m.alive(row.key)
         });
@@ -180,7 +219,10 @@ impl Realm {
                 if let Some(idx) = self.state.strings.remove(&(id as u32)) {
                     self.state.index_bytes -= 64 + 4 * idx.offsets.len()
                 }
-                self.state.heap.remove(id as u32)
+                if let Some(row) = self.state.attributes.remove(&(id as u32)) {
+                    self.state.attr_bytes -= row.charge()
+                }
+                self.state.heap.remove(id as u32)?
             }
         }
         let heap = &mut self.state.heap;

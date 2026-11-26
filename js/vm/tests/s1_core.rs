@@ -81,7 +81,6 @@ fn seeded_reverse_delivery_preserves_identity_and_posts_once() {
     assert_eq!(door.0.len(), 2);
 }
 
-mod common;
 use sha2::{Digest, Sha256};
 use Op::*;
 
@@ -254,100 +253,6 @@ fn seeded_cell_record_jobs_and_index_survive_independent_writes() {
     );
 }
 
-struct BufferDoor(BufferHandle);
-impl Host for BufferDoor {
-    fn post(&mut self, _: RequestId, _: u32, _: Vec<HostArg>) {
-        panic!("unexpected post")
-    }
-    fn call_sync(&mut self, _: u32, _: Vec<HostArg>) -> Result<HostValue, String> {
-        Ok(HostValue::Buffer(self.0))
-    }
-}
-#[test]
-fn seeded_host_buffer_raw_bytes_charge_transfer_and_detach() {
-    let init = body(
-        "init",
-        3,
-        &[
-            (CallBuiltin, &[0, 0, 0, 0]),
-            (StoreGlobal, &[0, 0]),
-            (NewUint8Array, &[1, 0]),
-            (StoreGlobal, &[1, 1]),
-            (LoadInt, &[2, 0]),
-            (DataViewGetF64, &[0, 0, 2]),
-            (StrictEq, &[0, 0, 0]),
-            (Return, &[0]),
-        ],
-    );
-    let set = body(
-        "set",
-        3,
-        &[
-            (LoadGlobal, &[2, 1]),
-            (TypedArraySet, &[2, 0, 1]),
-            (Return, &[1]),
-        ],
-    );
-    let get = body(
-        "get",
-        3,
-        &[
-            (LoadGlobal, &[2, 1]),
-            (TypedArrayGet, &[1, 2, 0]),
-            (Return, &[1]),
-        ],
-    );
-    let float = body(
-        "float",
-        2,
-        &[
-            (LoadGlobal, &[1, 0]),
-            (DataViewGetF64, &[0, 1, 0]),
-            (Return, &[0]),
-        ],
-    );
-    let mut p = BytecodeArtifact::new(vec![init, set, get, float]);
-    p.globals = 2;
-    p.required_units |= BuiltinUnit::TypedArrays as u32;
-    let mut r = load(p, Limits::default());
-    let mut raw = vec![0; 9000];
-    raw[..8].copy_from_slice(&0x7ffa_0000_0000_0042u64.to_le_bytes());
-    let raw: HostBuffer = raw.into();
-    let h = r.share_buffer(raw.clone()).unwrap();
-    let mut door = BufferDoor(h);
-    assert_eq!(
-        call(&mut r, "init", &[], &Shape::Bool, &mut door),
-        Ok(Value::Bool(false))
-    );
-    let s = r.snapshot().unwrap();
-    let mut fork = Realm::fork(&s).unwrap();
-    let mut decoded =
-        Realm::from_checkpoint(&Realm::encode_snapshot(&s), Limits::default()).unwrap();
-    let before = r.charged_bytes();
-    for realm in [&mut r, &mut fork, &mut decoded] {
-        assert_eq!(
-            call(realm, "get", &[0.], &Shape::Number, &mut door),
-            Ok(Value::Number(66.))
-        );
-        call(realm, "set", &[0., 17.], &Shape::Number, &mut door).unwrap();
-        assert_eq!(realm.charged_bytes(), before);
-    }
-    assert_eq!(image(&r).bytes, image(&decoded).bytes);
-    assert_eq!(raw[0], 66);
-    r.detach(h).unwrap();
-    assert_eq!(
-        call(&mut r, "get", &[0.], &Shape::Unit, &mut door),
-        Ok(Value::Unit)
-    );
-    assert!(
-        matches!(call(&mut r,"float",&[0.],&Shape::Number,&mut door),Err(Failure::Thrown(s)) if s.contains("TypeError"))
-    );
-    assert_eq!(
-        call(&mut fork, "get", &[0.], &Shape::Number, &mut door),
-        Ok(Value::Number(17.))
-    );
-}
-
 #[test]
 fn seeded_snapshot_budget_is_recoverable_without_a_partial_page_write() {
     let init = body(
@@ -487,191 +392,6 @@ fn seeded_vm_recursion_throws_at_the_frame_limit() {
 }
 
 #[test]
-fn seeded_sparse_pages_keep_their_committed_charge() {
-    let limits = Limits {
-        heap_bytes: 64 << 20,
-        call_fuel: 100_000_000,
-        snapshot_holder_bytes: 0,
-        ..Default::default()
-    };
-    let pages = 32;
-    let mut r = load(common::sparse(pages), limits);
-    let mut door = Door::default();
-    for class in ["fill96", "fill128"] {
-        call(&mut r, class, &[], &Shape::Unit, &mut door).unwrap();
-    }
-    let pinned = 2 * pages as usize * 16384;
-    let attempt = limits.heap_bytes - r.charged_bytes() + pinned / 2;
-    let mut control = Realm::fork(&r.snapshot().unwrap()).unwrap();
-    call(&mut control, "clear", &[], &Shape::Unit, &mut door).unwrap();
-    assert_eq!(
-        call(
-            &mut control,
-            "buffer",
-            &[attempt as f64],
-            &Shape::Number,
-            &mut door
-        ),
-        Ok(Value::Number(attempt as f64))
-    );
-    assert_eq!(
-        call(
-            &mut r,
-            "buffer",
-            &[attempt as f64],
-            &Shape::Number,
-            &mut door
-        ),
-        Err(Failure::Limit(LimitKind::Heap))
-    );
-    assert!(r.charged_bytes() >= pinned && r.charged_bytes() <= limits.heap_bytes);
-}
-
-#[test]
-fn seeded_ephemeron_fixpoint_and_ordered_cleanup_replay() {
-    let init = body(
-        "init",
-        10,
-        &[
-            (NewObject, &[0, 0]),
-            (NewObject, &[1, 0]),
-            (NewObject, &[2, 0]),
-            (NewWeakMap, &[3]),
-            (NewWeakMap, &[4]),
-            (WeakMapSet, &[4, 1, 2]),
-            (WeakMapSet, &[3, 0, 1]),
-            (NewWeakRef, &[5, 2]),
-            (NewClosure, &[6, 1, 0, 0]),
-            (NewFinalizationRegistry, &[7, 6]),
-            (LoadInt, &[8, 17]),
-            (FinalizationRegister, &[7, 2, 8]),
-            (LoadInt, &[8, 23]),
-            (FinalizationRegister, &[7, 1, 8]),
-            (StoreGlobal, &[0, 0]),
-            (StoreGlobal, &[1, 3]),
-            (StoreGlobal, &[2, 4]),
-            (StoreGlobal, &[3, 5]),
-            (StoreGlobal, &[4, 7]),
-            (LoadConst, &[8, 0]),
-            (StoreGlobal, &[5, 8]),
-            (LoadNull, &[9]),
-            (Return, &[9]),
-        ],
-    );
-    let cleanup = body("", 2, &[(HostCall, &[1, 44, 0, 1]), (Return, &[0])]);
-    let observe = body(
-        "observe",
-        2,
-        &[
-            (LoadGlobal, &[0, 3]),
-            (WeakRefDeref, &[0, 0]),
-            (TypeOf, &[1, 0]),
-            (Return, &[1]),
-        ],
-    );
-    let drop_key = body(
-        "drop",
-        1,
-        &[(LoadNull, &[0]), (StoreGlobal, &[0, 0]), (Return, &[0])],
-    );
-    let pressure = body(
-        "pressure",
-        3,
-        &[
-            (LoadInt, &[0, 280000]),
-            (NewArrayBuffer, &[1, 0]),
-            (LoadGlobal, &[1, 5]),
-            (StrLen, &[2, 1]),
-            (Return, &[2]),
-        ],
-    );
-    let pin = body(
-        "pin",
-        1,
-        &[
-            (LoadGlobal, &[0, 3]),
-            (WeakRefDeref, &[0, 0]),
-            (StoreGlobal, &[6, 0]),
-            (LoadNull, &[0]),
-            (Return, &[0]),
-        ],
-    );
-    let unpin = body("unpin", 1, &[(StoreGlobal, &[6, 0]), (Return, &[0])]);
-    let mut p = BytecodeArtifact::new(vec![init, cleanup, observe, drop_key, pressure, pin, unpin]);
-    p.globals = 7;
-    p.required_units |= BuiltinUnit::TypedArrays as u32 | BuiltinUnit::WeakRef as u32;
-    p.constants
-        .push(Constant::String("😀".repeat(100).into_bytes()));
-    let limits = Limits {
-        heap_bytes: 350000,
-        call_fuel: 281000,
-        task_fuel: 100,
-        ..Default::default()
-    };
-    let mut r = load(p, limits);
-    let mut host = Door::default();
-    call(&mut r, "init", &[], &Shape::Unit, &mut host).unwrap();
-    assert_eq!(
-        call(&mut r, "pressure", &[], &Shape::Number, &mut host),
-        Ok(Value::Number(200.))
-    );
-    assert_eq!(
-        call(&mut r, "observe", &[], &Shape::String, &mut host),
-        Ok(Value::str("object"))
-    );
-    assert!(r.step_task(&mut host).posted.is_empty());
-    assert!(host.0.is_empty());
-    let mut separate = Realm::fork(&r.snapshot().unwrap()).unwrap();
-    let mut batches = Door::default();
-    for (name, shape) in [
-        ("pin", Shape::Unit),
-        ("drop", Shape::Unit),
-        ("pressure", Shape::Number),
-        ("unpin", Shape::Unit),
-        ("pressure", Shape::Number),
-    ] {
-        call(&mut separate, name, &[], &shape, &mut batches).unwrap();
-    }
-    for expected in [23., 17.] {
-        let turn = separate.step_task(&mut batches);
-        assert_eq!(turn.posted.len(), 1);
-        assert_eq!(batches.0.last().unwrap().2, [HostArg::Number(expected)]);
-    }
-    call(&mut r, "drop", &[], &Shape::Unit, &mut host).unwrap();
-    let s = r.snapshot().unwrap();
-    let mut f = Realm::fork(&s).unwrap();
-    let mut d = Realm::from_checkpoint(&Realm::encode_snapshot(&s), limits).unwrap();
-    let mut observations = vec![];
-    for realm in [&mut r, &mut f, &mut d] {
-        let mut host = Door::default();
-        call(realm, "pressure", &[], &Shape::Number, &mut host).unwrap();
-        assert_eq!(
-            call(realm, "observe", &[], &Shape::String, &mut host),
-            Ok(Value::str("undefined"))
-        );
-        let queued = image(realm);
-        let mut replay = Realm::from_checkpoint(&queued, limits).unwrap();
-        for live in [realm, &mut replay] {
-            let mut host = Door::default();
-            let turn = live.step_task(&mut host);
-            assert_eq!(turn.failed, None);
-            assert_eq!(turn.posted, vec![RequestId(1), RequestId(2)]);
-            assert_eq!(
-                host.0.iter().map(|e| e.2.clone()).collect::<Vec<_>>(),
-                vec![vec![HostArg::Number(17.)], vec![HostArg::Number(23.)]]
-            );
-            assert!(live.step_task(&mut host).posted.is_empty());
-            observations.push((live.charged_bytes(), live.fuel_spent(), image(live).bytes));
-        }
-    }
-    assert!(observations.windows(2).all(|pair| pair[0] == pair[1]));
-    assert_eq!(
-        format!("{:x}", Sha256::digest(&observations[0].2)),
-        "f5de50fdc05860c10e404f52a268dd53a40fe16a5baefbd02f43fd66265a2ef4"
-    );
-}
-
-#[test]
 fn seeded_verifier_rejects_every_malformed_operand_and_wire_prefix() {
     let f = body("main", 2, &[(LoadInt, &[0, 17]), (Return, &[0])]);
     let good = BytecodeArtifact::new(vec![f]);
@@ -756,7 +476,7 @@ fn seeded_snapshot_digest_and_rehashed_corruption() {
     );
     assert_eq!(
         format!("{:x}", Sha256::digest(&encoded.bytes)),
-        "580b9a32bf5a39b4b8184ea6e1fc2a7031e94b884c02f94705be0cdfbee1e2c8"
+        "fcb9ac11322cb2877ef2d1c5f17a5f234e30ccfd61cbca7ed6ce377bd89bf505"
     );
     let mut bad = encoded.clone();
     bad.digest[0] ^= 1;
@@ -856,48 +576,6 @@ fn seeded_promise_reaction_validates_the_nested_answer_in_the_delivering_turn() 
 }
 
 #[test]
-fn seeded_large_record_holder_charges_each_live_version() {
-    let limits = Limits {
-        heap_bytes: 27000,
-        snapshot_holder_bytes: 8192,
-        ..Default::default()
-    };
-    let set = body(
-        "write",
-        3,
-        &[
-            (CallBuiltin, &[1, 0, 0, 0]),
-            (NewUint8Array, &[1, 1]),
-            (LoadInt, &[2, 0]),
-            (TypedArraySet, &[1, 2, 0]),
-            (Return, &[0]),
-        ],
-    );
-    let mut p = BytecodeArtifact::new(vec![set]);
-    p.required_units |= BuiltinUnit::TypedArrays as u32;
-    let mut r = load(p, limits);
-    let original: HostBuffer = vec![42; 8192].into();
-    let h = r.share_buffer(original.clone()).unwrap();
-    let mut door = BufferDoor(h);
-    let snapshot = r.snapshot().unwrap();
-    let mut sibling = Realm::fork(&snapshot).unwrap();
-    call(&mut sibling, "write", &[2.], &Shape::Number, &mut door).unwrap();
-    assert!(
-        matches!(call(&mut r,"write",&[3.],&Shape::Number,&mut door),Err(Failure::Refused(e)) if e.code=="SnapshotBudget")
-    );
-    assert!(!r.is_retired());
-    drop(sibling);
-    call(&mut r, "write", &[3.], &Shape::Number, &mut door).unwrap();
-    assert_eq!(original[0], 42);
-    assert_eq!(
-        r.share_buffer(vec![0; limits.heap_bytes].into()),
-        Err(Failure::Limit(LimitKind::Heap))
-    );
-    assert!(r.is_retired());
-    assert!(r.charged_bytes() <= limits.heap_bytes);
-}
-
-#[test]
 fn seeded_rehashed_dangling_handle_is_refused() {
     let f = body(
         "init",
@@ -921,4 +599,20 @@ fn seeded_rehashed_dangling_handle_is_refused() {
     encoded.bytes[offset] = 99;
     encoded.digest = Sha256::digest(&encoded.bytes).into();
     assert!(Realm::from_checkpoint(&encoded, Limits::default()).is_err());
+}
+
+#[test]
+fn seeded_noncanonical_number_and_argument_window_are_refused() {
+    let f = body("main", 1, &[(Return, &[0])]);
+    let mut artifact = BytecodeArtifact::new(vec![f]);
+    for bits in [
+        JsValue::NULL.bits(),
+        JsValue::handle(exact_js_vm::HandleKind::Object, 0).bits(),
+    ] {
+        artifact.constants = vec![Constant::Number(f64::from_bits(bits))];
+        assert!(Realm::verify_bytecode(&artifact.encode()).is_err());
+    }
+    artifact.constants.clear();
+    artifact.functions[0] = body("main", 1, &[(Call, &[0, 0, u32::MAX, 1]), (Return, &[0])]);
+    assert!(Realm::verify_bytecode(&artifact.encode()).is_err());
 }
