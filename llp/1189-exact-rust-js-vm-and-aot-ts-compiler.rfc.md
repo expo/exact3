@@ -1,0 +1,353 @@
+# LLP 1189: Exact's own JavaScript engine: a Rust register VM first, typed lowering onto the same bytecode later
+
+**Type:** RFC
+**Status:** Draft, 2026-11-26
+**Systems:** a new engine under `js/` (`js/vm-api`, `js/syntax`, `js/compile`, `js/vm`, `js/builtins/`, `js/bridge`, `js/conformance`, `js/bench`); the value seam (`js/value`); the native engine and its host services today (`vendor/ibex/`); data modules (`data/`); the carrier (`engine/carrier`); the toolchain's bundler and bake (`toolchain/`)
+**Related:** LLP 1172.005 (E7, E11, E12, E14, E17, E19, E20, step 9, §5.1); LLP 1172.006 (E8, E12, step 13); LLP 1172.009 E12; LLP 1172.014 E7; LLP 1172.000 E19; LLP 1172.004; LLP 1172.024; LLP 1172.025 (A1, A2, A3); LLP 1177.010 (W1 to W10); LLP 1177.023 (D1, D5, §5.1, §5.2, §5.8); LLP 1185.002 (D4, Q3); LLP 1027.000; LLP 1027.002 D2; LLP 1027.008; LLP 1029; LLP 1115; P9, P11, P12, P13, P14, P15, P18, P19
+
+## Properties
+
+| Id | Statement | Check | Status |
+|---|---|---|---|
+| `1189/register-ic` | A warmed, eligible named-property access on an ordinary object at a site that has seen at most four shapes completes with at most four shape comparisons (and one validity check for a prototype hit) and no walk of the shape tree or the object's property table (E1). | — | unmeasured |
+| `1189/no-json-seam` | A data-module call's arguments and answer cross between the plan's values and the engine's heap without producing or parsing JSON text, and every answer field is checked against its declared type (E2). | — | unmeasured |
+| `1189/snapshot-digest` | The same bytecode given the same session inputs and completions yields the same canonical snapshot encoding, byte for byte, on x86-64 Linux, arm64 macOS and wasm32 (E3). | — | unmeasured |
+| `1189/restore-equal` | A realm restored or forked from a snapshot answers every later call and completion identically to the original realm, with the same `charged_bytes()`, `fuel_spent()` and weak observations, and issues no external effect the original had already issued (E3, E9). | — | unmeasured |
+| `1189/byte-cap` | The bytes charged to a realm are the sum of its committed 16 KiB heap pages, its large records, its tables and its retained host buffers under one canonical size table that is the same on every host, and an allocation past the cap stops the call, retires the realm, and leaves other realms and the process running (E4, E5a). | — | unmeasured |
+| `1189/overhead-bound` | The real memory a realm holds stays within 1.15 times its charge plus 256 KiB (E4). | — | unmeasured |
+| `1189/fuel` | The fuel a call spends is the same on every host for the same bytecode and inputs, no built-in runs more than 4,096 units of work between fuel checks, and a call past its fuel stops the call and retires the realm (E5, E5a). | — | unmeasured |
+| `1189/refused-forms` | A module that uses `with`, sloppy-mode code or a computed dynamic `import()` is refused at build, naming the use, and `eval` and the `Function` constructors throw `EvalError` when called (E6). | — | unmeasured |
+| `1189/builtins-by-use` | A module whose bytecode and manifest reach no `RegExp`, `Intl`, `Proxy` or typed array links none of their code or data, and an update reaching a unit the installed binary lacks is refused by name (E7). | — | unmeasured |
+| `1189/verified-bytecode` | Bytecode that fails the loader's verification of operands, jumps, exception tables, registers, constant indices and WTF-8 strings is refused before any of it runs (D2). | — | unmeasured |
+| `1189/no-parser-in-release` | A release binary links no JavaScript parser or compiler (D2). | — | unmeasured |
+| `1189/no-c` | The engine and its built-ins compile from Rust alone, with no C or C++ compiler on any target (E8). | — | unmeasured |
+
+## Summary
+
+Native hosts run app data modules in Hermes, vendored through `vendor/ibex/`. It works, and it costs: a lean VM archive of about 5.9 MB before linking, whose linked share is unmeasured, 1.1 MB of heap on one ported app's first screen (LLP 1172.006), a C++ build with its own toolchain receipts, ICU tiers and per-platform bundles, a Linux build without `Intl.Collator` (LLP 1172.005 E14), limits stated in wall time (E17), and a heap that a checkpoint cannot hold (LLP 1172.009 E12). LLP 1172.006 step 13 asks whether a smaller engine of the QuickJS class should replace it; LLP 1185.002 Q3 asks the same for real backend SDKs. This RFC proposes a third option and the experiment that decides it:
+
+- **Direction (D1).** Build one engine, in Rust, for Exact's data modules: a register-bytecode VM with shapes and inline caches, compiled at build, with a deterministic heap that snapshots, restores and forks at turn boundaries, a hard memory cap over committed pages and large records, and deterministic fuel. It replaces Hermes on a host only when that host's gates pass (§9). The web keeps the browser's engine (LLP 1172.005 E14).
+- **The typed-TypeScript compiler is not a second engine (D4).** Types lower onto the same bytecode and value representation, as an optimisation the VM can always do without. Shapes the plan declares are used from the first slice; TypeScript's own annotations are used only once a bounded prototype with full value guards shows they pay.
+- **Phase 2 proves the risky claims first (§8).** It starts from hand-assembled bytecode: one closure, one mutable record, one backing store, one queued job and two pending host calls, forked, replayed, capped and out of fuel through the public interface. Only then the front end, the core built-ins, one pinned SDK operation and the measurements against QuickJS-NG and Hermes. An exit gate after Phase 2 continues, redesigns once within a fixed window, or stops (§9).
+- **What it must still earn.** JavaScript's long tail (§6) and the SDK matrix are most of the work, and §9 states the outcome for every result: replace, continue, or stop.
+
+Nothing here adds a byte to an app without a data module (LLP 1172.005 E19, P9).
+
+## 1. The question
+
+A data module is for logic and SDKs (LLP 1172.005 E19): a protocol client, a parser, a sync engine, a schema library. Exact needs four things of the engine that runs it.
+
+1. **Bounded failure (E17).** A module has a 64 MiB heap and a 100 ms turn, and reaching either stops that call and contains the failure to its realm. Wall time differs by device and load, so the same module passes on one phone and fails on another; and on the web TypeScript's enforcement profile is open (LLP 1177.023 §5.2).
+2. **Reproducible state (LLP 1172.009 E12).** A checkpoint holds every store and the ordered events, and names a data module's heap as outside it. The hostless explorer (LLP 1172.000 E19) re-runs a module from its start for each schedule, and a reopened checkpoint cannot show the module's state at the failure.
+3. **A cheap seam.** Values cross as JSON text through `serde_json` on native (`js/value`); encoding one 8.4M-unit argument took 4.6 ms on the page's main thread against a 2 ms budget (LLP 1177.023 step 2; LLP 1172.005 E7). Most of that cost is Exact's adapter, not the engine: Hermes's native interface can expose records as host objects without text. What only an engine of Exact's own can add is strings and buffers that share the plan's allocations and records whose shapes the engine's caches already know (E2). J2 measures both paths (§7).
+4. **Pay for what you use.** An app with `app.ts` pays for the whole engine (LLP 1172.006 E8).
+
+Of the four, the engine-only capabilities are the snapshot (2), deterministic limits (1), the Rust-only build, the size, and the seam's sharing (3). Hermes is a register-bytecode engine with bytecode compiled ahead of time; on throughput it is the stronger baseline, and this RFC sets a floor against it rather than claiming to outrun it. QuickJS-NG is smaller and also C; it is a stack-bytecode interpreter. Both are runtime baselines (§7), and neither is ruled out until §9's gates are read.
+
+## 2. What exists today
+
+- **The engine.** `vendor/ibex/crates/hermes-lean-sys` links Hermes per target from receipt-verified bundles (base, English and full ICU tiers; an Android bundle at API 29). The engine is linked only with `app.ts`.
+- **Host services are already engine-neutral.** `ibex2` is a Rust standard library reached through one host-call surface, `hostCall(op, args)` (`boundary_abi.rs`, `host_opcodes.rs`): primitives, strings and byte spans in, Rust-owned values out, nothing serialised. Console, text encoding, URL, crypto, timers, HTTP and WebSocket transport, key-value, SQLite and secrets sit behind it. The JSI adapter is the only Hermes-specific layer, so an engine in Rust calls the same operations as Rust functions.
+- **The bundler.** The toolchain bundles TypeScript with Rolldown (`package.json`), which strips types, lowers TypeScript-only constructs and converts CommonJS packages to ES modules.
+- **The value seam.** `exact-js-value` converts plan values by their declared shape (`js/value/src/lib.rs`). Its native adapters hold `serde_json` values.
+- **The rules a module already obeys.** Release builds remove `eval` and the `Function` constructors and freeze shared prototypes (E17). A module reads no ambient clock or randomness (LLP 1027.000). A VM never moves between threads (LLP 1027.002 D2), and a module's engine has a thread of its own (LLP 1172.005 step 9).
+- **A metered interpreter already ships in the toolchain.** `toolchain/web-bake` evaluates admitted WebAssembly with a finite instruction budget and a declared memory maximum (LLP 1177.023 §5.4).
+- **Known gaps.** `effect`, zod 4 and `effect/rpc` are refused (E17). Pure-JS backend SDKs failed admission with 83 banned-global errors behind guarded feature checks (LLP 1185.002 D4).
+
+## 3. The three bets
+
+| | Bet A: a Rust JavaScript VM | Bet B: an ahead-of-time typed-TypeScript compiler | Two tiers |
+|---|---|---|---|
+| What it is | A compiler to register bytecode, run by an interpreter with shapes and inline caches | A checker for a typed TypeScript subset that emits specialised code with unboxed numbers and fixed record layouts | Bet B for Exact's own typed modules, a VM for package code |
+| Runs `zod`, `effect` and SDKs | Yes, once the tail in §6 is built | No: packages ship JavaScript and declaration files, and their code is dynamic | Only in the VM tier |
+| Throughput on typed code | Inline caches recover much of what types know, after warm-up; how much is measured (D4) | Best, where its subset holds | Best in tier B |
+| Updates on iOS | Bytecode is data; an update ships it (LLP 1172.014 E7, LLP 1029) | Native code cannot ship in an update; bytecode output reduces to Bet A's compiler with types | Tier B's native output narrows update reach |
+| Soundness | The language's own semantics | TypeScript's types are unsound by design (`any`, casts, bivariance), so every boundary still needs a guard | A second tier can preserve the semantics through guards, runtime helpers and deoptimisation, at the cost of a second code generator and runtime (P11) |
+| What it costs | A compiler, a VM and the built-ins: the tail is most of it | A checker for a subset that moves with each TypeScript release, plus everything Bet A needs at the boundary | Both |
+| The niche it fills | Every module an app writes or imports | Heavy pure computation, which Rust already serves (LLP 1172.005 E20), and small bounded logic, which Contract serves (LLP 1177.023 D4) | |
+
+Bet B alone fails E17's own check (`effect`, zod 4 and `effect/rpc` build and run), and native output breaks updates without an interpreter (LLP 1172.005 §5.1 reaches the same conclusion for the plan). A separate second tier costs a second code generator and narrows update reach. Specialisation on the same bytecode is D4.
+
+## 4. Decisions
+
+- **D1. One engine, written in Rust, for data modules on native hosts.** `exact-js` runs every TypeScript and JavaScript data module, the app's and its packages', under one semantics. It replaces Hermes on a host only when that host's gates pass (§9). Until then Hermes stays the native engine and E14 is unchanged: the engine is a choice and not the contract.
+- **D2. Bytecode is compiled and verified at build; release binaries link no parser.** The toolchain, prebuilt like the rest of it (LLP 1172.025 A1), bundles the module, checks it (E6) and compiles it to versioned bytecode (P18). Each bytecode artifact carries its format version, its fuel-table version and the built-in units, Unicode table tiers and `Intl` locales it requires. The loader verifies every operand, jump target, exception-handler range, register index, constant index and WTF-8 string constant before any of it runs, and refuses what fails by name; a verified program cannot make the VM index out of bounds. A release binary links the VM and the built-ins its bytecode reaches, and no parser or compiler. Development builds link the compiler for the dev loop's reload. An update ships bytecode, which iOS permits as it permits the plan (LLP 1172.014 E7).
+- **D3. The language is a strict, module-only profile of ES2024 (ECMA-262 15th edition).** The profile is one table (P15): what is in, what is excluded (E6), E17's frozen shared intrinsics, and the answer Exact gives for each implementation-defined behaviour (§5.11). The compiler refuses what it excludes, the conformance filter reads the same table, and the differential harness scores implementation-defined results by it.
+- **D4. Typed lowering is a pass on the same bytecode, decided by a bounded prototype.**
+  1. *Shapes the plan declares.* A source's argument and answer shapes are in the plan's `sources` table. The bridge pre-builds one hidden class per declared record type, so record objects arriving from the plan share it and each site's cache hits from its second access. This is in the first slice.
+  2. *Shapes TypeScript declares.* TypeScript's annotations are unsound, and two objects with the same hidden class can still hold different value types in the same slot (e.g. `{x: 1}` and `{x: "1"}`), or a callback can mutate a field between reads. A later pass may compile a specialised bytecode path with unboxed numbers in registers only if every load of a typed field or return from a call guards the value's tag and deoptimises to the generic path at the current bytecode offset (never re-running a side effect that already happened) when the tag is wrong, and invalidates across any call or mutation that could alias the field. The frame's register map tells the collector which registers hold raw numbers. If built, the toolchain reads annotations from TypeScript before Rolldown strips them.
+  3. *How it is decided.* After Phase 2, a bounded prototype hand-specialises the bytecode of two workloads with identified opportunities (J1 and J7) with all value guards and deoptimisation points in place, and checks identical results under deliberately wrong annotations and under mutating callbacks. The pass is built only if both are more than 1.5 times faster; the reading and what reverses it are recorded under W9.
+- **D5. Values cross by shape, never by text.** A call's arguments and answer move between plan `Value`s and the heap by the declared shape (E2). Across a carrier's message they use the plan's value encoding (LLP 1177.023 D5). JSON remains the format of `JSON.parse` and of the wire, not of the seam.
+- **D6. Not chosen.**
+  - *Adopting QuickJS-NG.* It is smaller than Hermes and well tested, and §7 measures it. It keeps a C toolchain on every target, its heap is not snapshotable through its interface, and its limits are a malloc ceiling and an interrupt callback rather than a deterministic page charge and fuel count. It is §9's fallback.
+  - *Patching Hermes for snapshots, caps and fuel.* Each is a change deep in a C++ engine maintained elsewhere, carried in `EXACT-PATCHES.md` forever, and still leaves the C++ surface and the size.
+  - *A just-in-time compiler.* iOS gives an app no writable executable memory, it would be a second code generator (P11), and every app with a module would pay its bytes (P9).
+  - *A separate second execution tier* (§3).
+  - *The engine on the web by default.* The browser's engine is faster than any interpreter compiled to WebAssembly and costs no bytes (E14). §11 Q1 asks whether a worker should run `exact-js` in WebAssembly for TypeScript's enforcement profile.
+- **D7. `Intl` is deterministic: one pure-Rust implementation, its data sliced at build, the same on every host.** The locale and the time zone are session inputs, recorded in the causal record like the clock (LLP 1027.000). A module's formatted strings are therefore the same on every host, in the explorer and after a restore, which E3 requires; they may differ from the platform's own formatter. Formatting that the person sees as the platform's is Contract's and the platform's (LLP 1115; LLP 1172.004), not a data module's. The data covers the app's declared locales and carries a size bar (§7).
+- **D8. The front end reuses a parser; the compiler is Exact's.** The parser the bundler is built on is pure Rust, handles TypeScript and JavaScript, and keeps source ranges. `js/syntax` checks Rolldown's post-bundle ES module output (E6) over its tree and lowers it to the compiler's input, with a check that Rolldown does not silence any E6 refusal; `js/compile` is written here. Since the parser runs only in the toolchain (D2), reusing it costs no shipped byte. *Reversed if* its tree loses information the profile check or P19 needs, or its releases break the lowering more than once a quarter; then `js/syntax` grows its own parser under a new ceiling.
+- **D9. What this amends.** If adopted, LLP 1172.005 E17 changes in three ways: its 100 ms turn limit becomes a fuel budget calibrated per device class with a seconds-scale wall-time backstop (E5); its 64 MiB heap limit becomes the committed-page and large-record charge (E4); and a limit failure retires the realm, losing in-memory module state since its last start (E5a), matching LLP 1177.023 §5.1's stateful-actor retirement rule. E14's native engine changes per host as §9's gates pass. All amendments are made in LLP 1172.005 in the change that ships them, and not before.
+
+## 5. The engine's end state
+
+### 5.1 E1. Register bytecode, hidden classes and inline caches (P1)
+
+- Instructions are three-address over a frame's registers, with 8-bit operands and a wide prefix. Locals live in registers; a variable a closure captures lives in an environment cell, decided by the compiler's scope analysis.
+- An ordinary object holds a shape id, inline slots and an overflow array. Shapes form a transition tree per realm. An object becomes a dictionary after 64 named properties or a deletion other than its last property, and a realm's shape count is capped, past which new objects start as dictionaries; dictionaries, accessors, exotic objects and indexed elements have their own paths.
+- Arrays keep an element kind: packed integers, packed doubles, packed values, holey, dictionary.
+- Each named-property site has an inline cache in its function's feedback array: monomorphic, then up to four shapes, then a realm-wide cache keyed by shape and property. A read through the prototype chain caches against a validity cell that a prototype's change clears. Calls cache their target.
+- Frames live in a VM-owned stack, never on the native stack, so a JavaScript call is not a Rust call. A depth past the frame limit (10,000 by default) throws a catchable `RangeError`, as the language's engines do; fuel still bounds a loop that catches it. The stack's bytes are charged (E4).
+- The engine is safe Rust (`#![forbid(unsafe_code)]`). A `match` dispatch loop is slower than a C interpreter's computed jumps, so the throughput bet rests on fewer instructions and on caches, and is read at G1 (§9). Lifting the rule for named dispatch functions, with Miri tests, is a W9 fork taken only on that reading.
+
+### 5.2 E2. A seam without text (D5)
+
+- *Records in.* A plan record arriving as an argument becomes a record view: an object whose shape is its declared type's hidden class and whose slots read the plan's immutable `Items` in place. A nested record or list read twice from the same view returns the same object, cached in the view. Every mutating internal method (`[[Set]]`, `[[DefineOwnProperty]]`, `[[Delete]]`, `[[SetPrototypeOf]]`, `[[PreventExtensions]]` and private-field addition) first converts the view into an ordinary object in place, keeping its handle, so identity survives.
+- *Ownership.* A view holds a counted reference to the plan value, charged at its canonical size when made (E4), so it may escape into a closure, a queued job or a snapshot; an encoded snapshot carries the plan value by content (E3).
+- *Answers out.* An answer is read slot by slot into a `Value`. A matching shape gives the slot locations and nothing more: each field's value is checked against its declared type as it is read, recursively, and a mismatch fails the call by field path (LLP 1172.005 E20).
+- *Strings.* Strings are WTF-8 with an all-ASCII flag and their UTF-16 length stored when made. ASCII and pass-through text share the plan's allocation, charged when made and encoded by content in a snapshot like a record view (E3). Concatenating a string ending in a lead surrogate with one starting with a trail surrogate joins them into one four-byte sequence; slicing between the halves of a supplementary character yields the two surrogates. A non-ASCII string builds its UTF-16 offset index eagerly at creation (one 32-bit offset per 64 code units, charging its bytes and its creation fuel then, and rebuilt deterministically at snapshot decode at zero runtime fuel), so reading a string never changes `charged_bytes()` or spends different fuel after a restore. A string holding a lone surrogate cannot become a plan string and is refused by name at the seam (P13).
+- *Bytes.* An `ArrayBuffer` may start out sharing an immutable host buffer: a request body, a file read or a page of a windowed collection (LLP 1172.026). The host does not mutate bytes while a realm shares them. The language has no read-only buffer, so the first write through any view copies the bytes into a private backing store owned by that `ArrayBuffer`, transferring the existing charge rather than charging twice, and every view of it sees the copy. When the host takes a shared buffer back, the `ArrayBuffer` is detached by ECMA-262's rules: an indexed read through a typed array yields `undefined` and a `DataView` access throws.
+- *Collections.* A cursor over a window is an iterator yielding a fresh record view per row, so a row the module keeps stays valid after the cursor advances, and no row's fields are copied.
+
+### 5.3 E3. A deterministic heap that snapshots, restores and forks (P12, P16; closes LLP 1172.009 E12 for data modules)
+
+- **Values.** A value is a 64-bit word. A number is an IEEE double; every NaN is canonicalised to quiet NaN `0x7ff8_0000_0000_0000` when it becomes a value, and `-0` is kept. Other values are tagged in the quiet-NaN space above `0x7ff8`: `undefined`, `null`, booleans, 32-bit integers, and a 32-bit heap handle with its kind. Handles are freed and reused in deterministic LIFO order per size class. Bytes in an `ArrayBuffer` are not values: they keep exactly what was written, and a number read from them is canonicalised as it becomes a value.
+- **Pages and large records.** Small allocations live in 16 KiB pages of size-classed slots (16, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1,024, 2,048 and 4,096 bytes); anything over 4 KiB (long strings, large element arrays, backing stores) is a large record, its own unit of copy-on-write. Pages hold only fixed-width little-endian fields and handles, never a native pointer, `usize` or Rust enum layout, so a page means the same on every target. Empty pages are returned to the allocator on sweep.
+- **Collection.** Precise mark-sweep, non-moving, with both mark bitmaps and free-slot bitmaps stored outside the pages, so neither marking nor sweeping writes a page a snapshot shares. Every allocation site — in bytecode or in a built-in — may trigger collection before crossing the cap: Rust built-ins root live handles on an explicit VM root stack, and any built-in that re-enters JavaScript pushes a VM frame first, so no unrooted handle ever crosses a collection. Collection runs when live bytes pass the threshold (which starts at 256 KiB and doubles after each collection, halved when live bytes fall below a quarter of it), or when a new page or large record would pass the cap; it never runs on a timer or on process memory pressure. `WeakMap` and `WeakSet` are ephemerons, resolved by fixpoint during marking. `WeakRef` targets are kept until the end of the current job (ECMA-262's `ClearKeptObjects`), and `FinalizationRegistry` callbacks run as one queued host task after the turn's microtasks, in registration order.
+- **Realm state.** Shapes, atoms, interned strings, the module environment, the job queue, the pending host-call table and pending export-call table (§5.9), the collector threshold and free-list state, the fuel counter and the session inputs all belong to the realm and live in its pages or tables. Pure data Web API objects (`URL`, `URLSearchParams`, `Headers`, `Request`, `Response`, `EventTarget`, `AbortController`, `DOMException`) are ordinary realm objects and snapshot with the heap. Nothing is process-wide and mutable (P12). The core built-ins' intrinsics are an immutable image in the binary, shared by every realm and copied into a realm's pages only when written, so an empty realm is cheap (§7).
+- **Snapshots, legal only at a turn boundary.** A snapshot is taken only between turns: no frame is running and the microtask queue is empty; queued host tasks, pending host calls and pending export calls are part of the snapshot. It has two forms:
+  - *In memory,* for forks: the page table and large records, shared by count; a write after it copies the one page or record it touches. Copy-on-write duplicates are charged to a separate **snapshot-holder budget** owned by the caller (the explorer or checkpoint store), never to the realm's cap, so taking a snapshot is unobservable to the module. If the holder's budget is full, the snapshot operation or fork fails by name (`Refused(SnapshotBudget)`) before the realm mutates; a live realm never fails because an observer pinned a snapshot.
+  - *Encoded,* for checkpoints and launch: a versioned canonical serialisation of every live page, large record, free-list and collector threshold, realm table, pending call table, queued host task and session input in a fixed order, with the format version, the VM's page ABI version and the bytecode's digest in its header. Inline-cache feedback and the realm-wide property cache are not in it and are rebuilt on use; they affect neither `charged_bytes()` nor `fuel_spent()`. Plan values that record views reference, shared plan strings, and host buffers that `ArrayBuffer`s still share are encoded by content; UTF-16 offset indexes of non-ASCII strings are rebuilt deterministically on decode at zero runtime fuel. `1189/snapshot-digest` is SHA-256 over this encoding. Decoding validates every handle, length and table before the realm runs, so a corrupt or mismatched snapshot fails by name and never panics.
+- **Restore and fork.** Each realm instance has a monotonic **generation**.
+  - *Forking* creates a new realm with a fresh generation, copying the snapshot's pending-host-call and pending-export-call tables. Every pending request in that table is deliverable once to that fork under the fork's generation; "ended" is per realm. The explorer can therefore fork at a snapshot and deliver recorded completions to the fork in any order, while a late completion stamped with a retired realm's generation is refused and spent.
+  - *Restoring from a checkpoint* creates a fresh realm from the encoded snapshot (`from_checkpoint`), preserving its recorded session inputs (clock, PRNG state, locale, time zone) and pending-call tables, and replays the recorded completions against that realm's generation, never issuing an external effect a recorded completion already answers (LLP 1172.009 E12).
+- **Launch.** The toolchain may evaluate a module's top level at build under the same fuel and heap caps, with every host operation and every session-input read refused by an uncatchable build-only abort (so user `try`/`catch` cannot swallow it and leave a half-initialised heap). Any refusal discards the evaluation whole, and the module is evaluated at launch as today. A clean evaluation ships its encoded launch snapshot; launch opens it with `from_launch_snapshot(snapshot, limits, session_inputs)`, which supplies the live session's clock, seed, locale and time zone. A snapshot whose versions do not match the installed VM is refused and the module is evaluated at launch.
+- **Outside the snapshot.** Native handles (an open database, a socket, a platform grant) stay outside, as LLP 1172.009 E12 says: a snapshot names each one it holds, and a restore reopens or fails it by name.
+
+### 5.4 E4. A hard cap over committed pages and large records (E17)
+
+- **The charge.** A realm's `charged_bytes()` is the sum of:
+  1. 16 KiB for every non-empty heap page currently committed to the realm;
+  2. the canonical byte size of every large record (over 4 KiB) and every retained host buffer or plan allocation;
+  3. the canonical byte size of the VM stack, the realm tables (shapes, atoms, pending calls, job and task queues) and the eager UTF-16 offset indexes.
+  Because page size, size classes, handle reuse and GC thresholds are architecture-independent, `charged_bytes()` is identical on x86-64, arm64 and wasm32. Charging committed pages closes the fragmentation bypass: keeping one live object per 16 KiB page across size classes charges the full 16 KiB per page, so a module can never pin hundreds of megabytes under a 64 MiB cap. A small view that retains a large allocation is charged for the allocation.
+- **Real memory bound.** Out-of-band mark and free bitmaps (2 bits per slot, at most 1/64 of page bytes), page-table headers, the collector's mark stack and transient reallocations are outside the charge and bounded: a counting allocator in the test binary checks that a realm's live backing memory stays within `1.15 * charged_bytes() + 256 KiB` (`1189/overhead-bound`), including under sparse-page fragmentation and repeated allocations. Process RSS is measured separately from a stated baseline. The collector's mark stack is reserved at 1/64 of the cap; overflow falls back to a bounded-slice rescan, so collection never allocates past its reserve.
+- **Failing.** Before any allocation (a new page, a large record, a table growth or a shared buffer) would push `charged_bytes()` over the cap, the allocator collects; if still over, the allocation fails and the call terminates as `limit: heap`, naming the evaluation. Collection never overshoots the cap.
+- The default cap is E17's 64 MiB; the build may declare less per module.
+
+### 5.5 E5. Deterministic fuel (E17)
+
+- An instruction costs one unit. A built-in charges inside its loops in proportion to its work, by a published table: a sort per comparison and per element moved, a string operation per UTF-16 code unit, a regular expression per backtracking step, `JSON` per byte, a typed-array copy per element, a `BigInt` operation per limb, a map's rehash per entry, and collection per 64 objects marked or rescanned (so an allocating garbage loop cannot pause a turn without paying fuel). A built-in checks its fuel at least every 4,096 units. The compiler places a check at every back-edge and call, and at least every 1,024 instructions of straight-line code. Time spent waiting on an asynchronous host call costs no fuel; a synchronous host call charges a fixed table cost plus its input byte length.
+- The fuel table is versioned with the bytecode format. Each device class's fuel budget is calibrated on that version, with twice the corpus's p99 as headroom, and recorded with every checkpoint so a replay uses the exact budget the original ran under.
+- A call past its fuel fails as `limit: fuel`. E17's 100 ms becomes that budget (D9). A seconds-scale wall-time backstop remains in the host; hitting the wall-time backstop before fuel runs out is reported as a distinct failure (`limit: wall_backstop`) and treated as a fuel-table calibration bug, never conflated with `limit: fuel`.
+
+### 5.6 E5a. What a limit failure leaves behind
+
+- A `limit: heap` or `limit: fuel` failure unwinds every frame without running a `catch` or `finally` block, closing an iterator or calling a disposer; only engine-owned cleanup runs.
+- The realm is then retired: its generation advances and no further call or completion is accepted on it. The host starts a fresh realm from the launch snapshot or by evaluation; in-memory module state accumulated since launch is lost, and state that must survive lives in a store (LLP 1172.009). This amends E17's "fails that call alone" to match LLP 1177.023 §5.1's stateful-actor rule (D9): the failure is contained to the realm, never the process or other realms, and in-memory module state is not rolled back across committed turns unless the host explicitly kept a turn-boundary snapshot and restores it.
+- An external effect the failed call already posted stays issued: a sent request is not unsent. Its completion, arriving for the retired generation, is refused at the door and spent. A durable operation's outcome is recovered by its identity or reported `unknown` (LLP 1172.005 E12; LLP 1177.023 §5.1).
+
+### 5.7 E6. A strict profile, checked at build (P13)
+
+- **Refused at build, naming the use:** `with`; sloppy-mode scripts; a dynamic `import()` whose specifier is computed; a negative Test262-style early error. Module code is strict, and the bundler's output is one ES module per data module with its statically imported chunks.
+- **Present and throwing:** `eval` and the `Function`, `AsyncFunction`, `GeneratorFunction` and `AsyncGeneratorFunction` constructors exist and throw `EvalError` when called, as a browser page does under a content security policy without `unsafe-eval`. A release binary has no compiler to run them (D2), and a package that tests for them in a `try` and falls back (zod 4 does) runs unmodified. The build reports each call site.
+- **Excluded from the profile:** Annex B except the `__proto__` key in object literals; `Function.prototype.caller` and `arguments.callee`; `SharedArrayBuffer` and `Atomics`.
+- **Guarded host globals (E17).** Admitted feature-detection forms: `typeof X !== "undefined"`, `typeof X === "undefined"`, `"X" in globalThis`, `globalThis.X != null` and `Boolean(globalThis.X)` guarding a branch, where `X` is a global outside E14's set (such as `window`, `document`, `process`). An unguarded read of an absent host global is refused at build.
+- **Computed global access is allowed.** `globalThis[key]` reads and writes the global object like any other object (`effect` keeps its registry under a symbol key there).
+
+### 5.8 E7. Built-ins linked by use, with data pruned at build (P9)
+
+- **Units.** The core (objects, functions, arrays, strings, numbers, `Math`, `JSON`, errors including `AggregateError` and `cause`, `Symbol`, iterators, `Promise`, `Map`, `Set`, `WeakMap`, `WeakSet`, `queueMicrotask`) is one link unit. `RegExp`, typed arrays with `ArrayBuffer` and `DataView`, `Proxy` with `Reflect`, `Intl`, `BigInt`, `WeakRef` with `FinalizationRegistry`, `String.prototype.normalize`'s tables and `structuredClone` are each their own, reached only from the registry the build generates (LLP 1172.006 E8).
+- **Sound static reachability.** Release reachability never depends on development test coverage: a path unseen in development cannot fail in release. A unit is linked if any static witness in the bundled bytecode reaches it:
+  1. its global name or syntax (a regular-expression literal reaches `RegExp`; a `BigInt` literal reaches `BigInt`);
+  2. any intrinsic property name that constructs it (`match`, `matchAll` or `search` reaches `RegExp`; `normalize` reaches the normalisation tables; `toLocaleString` or `localeCompare` reaches `Intl` only if the app declares locales);
+  3. any host operation that returns it (a host call answering bytes reaches typed arrays);
+  4. any computed property read `obj[expr]` where `expr` is not statically a symbol (so `globalThis[Symbol.for(...)]` does not trigger every unit) and is not provably an integer index: a computed string-keyed method call on a value that could be a string reaches `RegExp` and `normalize`, and a computed non-symbol lookup on `globalThis` reaches all units, unless the app's manifest explicitly declares a smaller closed set of units (and accepts that reaching an omitted unit throws `TypeError` by name).
+- **Data.** `RegExp` links the Unicode property and case-folding tables only for the properties its literals name, in coarse tiers; a `RegExp` built from a computed pattern with the `u` or `v` flag links all of them, and the build reports the cost. `Intl` data covers the declared locales (D7). Without `Intl`, `toLocaleString` and `localeCompare` behave as ECMA-262 allows without ECMA-402, by the profile's table.
+- **Updates.** The units, table tiers and locales a binary links are part of its update envelope (LLP 1172.014 E7). The classifier compares each update's bytecode requirements (D2) with the installed binary and refuses an update that reaches something the binary lacks, naming it and saying that it needs a new binary. An author who wants update reach declares the units ahead in the manifest: size and reach are one choice.
+
+### 5.9 E9. One turn with the door (P14)
+
+- **Turns.** A turn is one of: starting an export call (`start_call`), delivering a host-call completion (`deliver`), or running one queued host task (`step_task`, such as a timer or a `FinalizationRegistry` batch). Each turn executes under its own fuel budget, then drains the microtask queue to empty within that budget; the VM drains it, never the host.
+- **Synchronous and asynchronous export calls.** `start_call(export, args, arg_shapes, answer_shape)` returns either `Settled(Result<Value, Failure>)` if the export returned a non-promise value or a promise that settled during the turn's microtask drain, or `Pending(CallId)` if the export returned an unresolved promise. The realm stores `(CallId, promise_handle, answer_shape)` in its pending-export-call table (part of the snapshot). Whenever a later `deliver` or `step_task` turn settles that promise, it validates the resolved value against `answer_shape` (E2) and returns the settled `(CallId, Result<Value, Failure>)` in that turn's outcome list. Two overlapping export calls may be pending at once and settle in any order.
+- **Host calls.** A host operation is posted with a `RequestId` that the realm mints: monotonic for the realm's life, never reused, stored in the pending-host-call table (part of the snapshot). Two requests made under one capability have two `RequestId`s and may complete in either order.
+- **Completions.** `deliver(generation, request, completion)` verifies that `generation` equals the realm's generation and that `request` is pending in this realm's table, removes it, and resolves or rejects its promise in a turn. A completion for an unknown request, an already-ended request or another generation is refused and spends nothing.
+- **Effects are counted.** The checks in §8 verify the resulting state, the settled export answers and the number of external effects, including two requests on one capability completing in reverse order, two overlapping export calls settling in reverse order, a limit failure after a request was posted, and a fork and a restore each replaying recorded completions.
+- **Timers, time, randomness, locale and time zone** are session inputs (LLP 1027.000), recorded in the causal record. `queueMicrotask` enqueues directly on the realm's microtask queue, never as a host task.
+
+### 5.10 E8 and E10
+
+- **E8. Rust only.** No C or C++ is compiled for the engine on any target, so a new target needs only the Rust target. Host services stay those of `ibex2`, called directly.
+- **E10. Errors carry their source (P19).** Bytecode maps to source ranges in a table only development builds link; a release error carries the function's index and offset, which the toolchain resolves.
+
+### 5.11 The implementation-defined table
+
+The profile (D3) gives one answer for each behaviour ECMA-262 leaves to the implementation, and the differential harness scores by it:
+
+| Behaviour | Exact's answer |
+|---|---|
+| `Array.prototype.sort` | A stable merge sort with a fixed comparator call order |
+| `Date.parse` | The ISO format and the format `Date.prototype.toString` and `toUTCString` produce; anything else is `NaN` |
+| Local time | The session's time zone (D7) |
+| `Math` functions | One pinned portable pure-Rust implementation; no floating-point contraction |
+| `Math.random` and `crypto.getRandomValues` | One pinned deterministic PRNG (ChaCha20) seeded by the session's random seed |
+| Number to string | `exact-num`'s shortest round trip |
+| `Function.prototype.toString` | Source text in development; the native-function form in release (§11 Q2) |
+| `Error.prototype.stack` | A stable text form of function names and source ranges (E10) |
+| `toLocaleString` without `Intl` | ECMA-262's fallback, as the profile states |
+| `WeakRef` and finalization timing | As §5.3 states |
+| `RegExp` resource limits | Fuel (E5) and the cap (E4); no separate backtracking limit |
+
+## 6. The compatibility tail
+
+What third-party code needs is most of the work.
+
+| Feature | Needed by | Approach | Risk |
+|---|---|---|---|
+| `Promise`, jobs, `async`/`await` | Every SDK; the door | Promise jobs in the realm's queue (E9); an async function is a resumable frame; thenable assimilation by the specification's jobs | Medium: replay and host completions interact with job order |
+| Generators, iterators, `for…of`, spread, destructuring | Schema and effect libraries | Frames that suspend by moving their registers to the heap; iterator fast paths for arrays, maps and sets | Medium: iterator-close rules |
+| Async generators, `for await…of` | Streaming `fetch`, subscriptions in realtime and GraphQL clients, `effect` | Generators over the promise machinery | Medium |
+| ES module semantics | Every bundle | The bundler hoists most modules into one; the VM implements module records for what remains: live bindings, cycles and their temporal dead zone, top-level `await`, `import.meta`, static `import()` of bundled chunks | Medium |
+| CommonJS and TypeScript-only constructs | Many packages | The bundler converts CommonJS and lowers `enum`, parameter properties and decorators before the engine sees the code; one CommonJS package is in the matrix | Low for the engine, owned by the bundler |
+| Classes, private fields and methods, `super`, accessors, `static` blocks | Most modern packages | Shapes; private names with brand checks, invisible to reflection over symbols | Medium |
+| `Map`, `Set`, `WeakMap`, `WeakSet`, `WeakRef`, `FinalizationRegistry` | Caches in SDKs | Ordered hash tables with a deterministic hash; weakness by §5.3's rules | Medium: weakness is observable and must replay |
+| Typed arrays, `DataView`, `ArrayBuffer` | Binary protocols, crypto, `fetch` bodies, `TextEncoder` | One element-kind table; host-shared buffers (E2); resizable buffers in the profile, built after the fixed-length ones | Medium: detach and out-of-bounds rules |
+| `RegExp` with `u`, `v`, `d`, `s`, `y`, named groups, lookbehind, property escapes | Validators, URL and date parsers, schema libraries | A backtracking matcher compiled to its own bytecode, fallible and metered per step (E4, E5), with tables pruned (E7); a pure-Rust ECMAScript-syntax matcher may be vendored under `vendor/` if it passes Test262's `RegExp` directories and accepts the fuel and charge hooks, otherwise written | High: the largest single built-in |
+| `Proxy`, `Reflect` | Some schema and effect libraries | Every object operation goes through internal methods from the first slice, with ordinary objects on a fast path | Medium: invariant checks |
+| `Intl` | Formatting in SDKs | D7; pruned to declared locales | High: data size |
+| `JSON` | Everywhere | Built-in parse and stringify, metered per byte, with `toJSON`, replacers, revivers, cycle detection and record views | Medium |
+| `Date` | Everywhere | Arithmetic and the parse formats of §5.11; now from the session's clock | Medium: time zones as session input |
+| `structuredClone` | Some SDKs | Its own unit, over the realm's object model | Medium to high: a large algorithm |
+| `BigInt` | Some protocol and ID libraries | Its own unit | Low |
+| Host globals | E14's named set | Owned by `ibex2` through its host calls (§2), with pure data objects living in the snapshotted heap (§5.3): `TextEncoder`, `TextDecoder`, `URL`, `URLSearchParams`, `atob`, `btoa`, `fetch` with `Headers`, `Request`, `Response` and `ReadableStream`, `WebSocket`, `AbortController` with `EventTarget` and `DOMException`, `console`, timers, `crypto.getRandomValues`, `crypto.randomUUID` and `crypto.subtle`, `performance.now`. `queueMicrotask` is in the core VM (§5.9). Randomness and time come from the session | Medium: wide, but already built in Rust |
+| `SharedArrayBuffer`, `Atomics`, Annex B, `with` | Little in the matrix | Excluded (E6) | The matrix proves the exclusion or reopens it |
+
+**The pinned SDK matrix.** The matrix manifest (`js/conformance/matrix.toml`, committed in S2 before any engine feature is claimed against it) pins exact package versions, Rolldown configuration, host shims, recorded network/storage fixtures, and expected outputs, errors and host-call traces for:
+
+1. `zod@4.x` (the S7 operation: nested record/number/string schema parse, plus refinements, unions and error trees in the tail);
+2. `effect@3.x` and `@effect/rpc` (pipeline with typed errors, `GlobalValue` symbol registry, scoped cancellation);
+3. `zod@3.x` (legacy schema corpus);
+4. a `fetch` REST client over `ibex2` with retry, `AbortController` cancellation trace, and `ReadableStream` response;
+5. two realtime backend client SDKs (`@supabase/supabase-js` and `convex/browser`, pinned to exact versions in `matrix.toml`, including the packages behind LLP 1185.002 D4's 83 banned-global errors);
+6. a GraphQL client (`urql`) with subscriptions over async iteration;
+7. `protobufjs` (exercising the `Function` fallback and `Uint8Array` codecs);
+8. `date-fns` and `marked` (dates and regular-expression-heavy Markdown);
+9. one CommonJS package (`qs`), verifying the bundler's conversion;
+10. the app corpus's own data modules.
+
+Each runs in `exact-js` and is compared with the same bundle in QuickJS-NG and Hermes on recorded inputs; where a baseline lacks a feature, the specification is the oracle. The matrix runs hourly and grows as apps import packages.
+
+## 7. Oracles and bars
+
+- **Test262, pinned to one revision,** run by `js/conformance` with every harness include the selected tests name and asynchronous completion by `$DONE` and the asynchronous helpers. Tests run in their strict variant with E17's frozen intrinsics applied as a separate profile pass beside the unfrozen pass (so intrinsic-mutating tests are distinguished from engine bugs); module tests run as modules; tests flagged `noStrict` are out of profile; tests flagged `raw` run as written and are in profile only if they are strict. A negative test expecting a parse or early error must be refused by the build; a resolution or runtime error, at run time. A test is excluded only by a feature the profile excludes or by a reviewed entry in the exclusion list, which states its reason. The denominator is the list of selected test ids, committed beside the harness.
+- **An in-tree Test262-format suite**, small enough for the 30-second gate, of the cases each landing claims, each with a seeded failure (W1).
+- **The SDK matrix** (§6), hourly.
+- **Differential runs.** Generated programs within the profile, run on `exact-js`, QuickJS-NG and Hermes, with outputs normalised by §5.11's table; a disagreement is settled by the specification and recorded as a test either way. Agreement with a baseline is evidence, never acceptance (W1).
+- **Benchmarks**, release builds of all three engines linked into one benchmark binary that no product links, so none is timed across a process boundary. Each workload's timing starts at `start_call` and ends at the checked answer; cold (a fresh realm) and warm (the eleventh call) are reported separately; median of eleven runs, inputs pinned, results checked.
+
+  | Id | Workload | What it stresses |
+  |---|---|---|
+  | J1 | Property-heavy object code: a ray tracer over class instances | Shapes, inline caches |
+  | J2 | A data module's call with 1 MiB of records (4,096 records of 6 fields) in and out, where the callee reads every field of every record and returns a transformed list of the same shape, so lazy views and Hermes host objects do equal work | The seam (E2) |
+  | J3 | `JSON.parse` and `JSON.stringify` of a 4 MiB reply | Strings, allocation |
+  | J4 | `zod@4` parsing 10,000 records against a nested schema | Closures, megamorphic sites |
+  | J5 | An `effect` pipeline of 10,000 steps | Generators, promises, jobs |
+  | J6 | `marked` parsing 200 KB of Markdown | `RegExp` |
+  | J7 | Typed-array checksum over 16 MiB | Element kinds, bounds checks |
+  | J8 | A pinned clean-top-level module of ~200 KB of bytecode (plus a second fixture that catches a refused host call in JS, verifying whole-evaluation discard): realm creation through first checked answer, from evaluation and from a launch snapshot, snapshot decode and first touch included | Launch (E3) |
+
+- **Bars, stated before measurement.** Each bar names its host and the gate (§9) that checks it:
+
+  | Measure | Machine and method | Bar |
+  |---|---|---|
+  | Throughput | Target host; J1, J3 to J7, warm | Geomean at least 1.3 times QuickJS-NG; each at least 0.9 times QuickJS-NG; each at least 0.6 times Hermes |
+  | Seam | Target host (and iPhone 12 at Apple G3); J2 seam time alone | Faster than both the current JSON path and Hermes with records as host objects on every host; at most 2 ms each way on the iPhone 12 (and at most 1 ms on the x86-64 Linux benchmark machine) |
+  | Launch | Target host (and iPhone 12 at Apple G3); J8 | From snapshot faster than Hermes evaluating the same module from bytecode; from evaluation at most 1.5 times Hermes |
+  | Snapshot size | J8's encoded launch snapshot, Brotli | At most the module's bytecode size plus 256 KiB, or it is not shipped |
+  | Size | Stripped arm64 release, size profile, linked share in a TypeScript app | Core profile at most 1.2 MB; with `RegExp`, typed arrays and `Proxy` at most 2.0 MB; `Intl` code plus one locale (`en`) at most 450 KB and each added locale reported; Hermes's and QuickJS-NG's linked shares measured the same way beside |
+  | Memory | Peak resident memory from a stated process baseline on J4 and J5; an empty realm's charge | At most Hermes's on J4 and J5; an empty realm at most 128 KiB |
+  | Containment | Per-realm counting allocator + process RSS on: objects, strings and `ArrayBuffer`s past the cap (including inside a built-in, under sparse-page fragmentation, and in a host-buffer CoW write), separate snapshot-holder budget exhaustion, unbounded recursion, infinite loop | Each realm limit fails by name and retires the realm with the process alive; real memory within `1189/overhead-bound`; snapshot-holder exhaustion fails without killing the live realm; baselines reported beside |
+  | Conformance | Test262's selected ids | Every failing selected test id classified: zero unexplained failures; every accepted deviation published in the profile. Progress thresholds: at least 98 % overall, and every selected directory at least 95 % (or failing only a subset of the better baseline's failing ids) |
+  | Matrix | The pinned SDK matrix | Every operation equal to its expected output, error and host-call trace |
+
+  The 0.6 floor against Hermes is chosen because a data module is off the frame path (LLP 1172.005 E8), so its throughput buys latency of answers and not frames, while the engine's size and memory wins apply to every app with a module.
+
+## 8. Phase 2: the thin slice
+
+The slice is written under LLP 1177.010, its rows in `pieces.toml`. It is bounded at eight calendar weeks from its first commit; missing G1 by then is a failed gate (§9).
+
+- **W3, the interface first.** `js/vm-api` (`exact-js-vm-api`), by one author before any engine:
+  - `Realm::new(Limits, SessionInputs)`, `Realm::from_launch_snapshot(&EncodedSnapshot, Limits, SessionInputs)` and `Realm::from_checkpoint(&EncodedSnapshot, Limits)`, where `Limits` holds `heap_bytes`, `call_fuel`, `task_fuel` and `snapshot_holder_bytes`, and `SessionInputs` holds the clock, the random seed, the locale and the time zone;
+  - `verify(&[u8]) -> Result<VerifiedBytecode, Refusal>` and `load(VerifiedBytecode)`;
+  - `start_call(export, &[Value], arg_shapes, answer_shape) -> CallOutcome` (`Settled(Result<Value, Failure>)` or `Pending(CallId)`);
+  - the door: a `Host` trait the realm posts `(request, op, args)` to; `deliver(generation, request, Completion) -> TurnOutcome` (returning any `CallId`s settled in that turn); and `step_task() -> TurnOutcome` for queued host tasks including finalisation;
+  - `share_buffer(HostBuffer) -> handle` and `detach(handle)`;
+  - `snapshot() -> Result<Snapshot, Refusal>`, `fork(&Snapshot) -> Result<Realm, Refusal>`, `encode(&Snapshot) -> EncodedSnapshot`;
+  - `charged_bytes()`, `fuel_spent()`, `generation()`;
+  - `Failure` is `Thrown(Value)`, `Limit(Heap | Fuel | WallBackstop)` or `Refused(Diagnostic)`.
+
+  The conformance runner, the bridge and the benchmarks compile against it before the VM exists. The benchmarks' baselines sit behind the same interface, in the benchmark binary only.
+- **W1, checks first, each seen failing.** `cargo test -p exact-js-conformance` runs the in-tree suite, the profile's refusals and the property checks of this document's table as they land. Seeds stay as tests: a VM that skips the microtask drain; a shape transition that reuses a slot; a snapshot that shares a page after a write; a marking or sweeping pass that writes a shared page; a non-canonical NaN reaching a page; a sparse-page workload that bypasses the cap; an allocation that is not charged; a built-in loop that checks no fuel; a completion accepted from a retired generation; a fork completion rejected on its own generation; a second external effect issued on replay; a restored realm whose `charged_bytes()` or `fuel_spent()` diverges on a non-ASCII string; an answer with a wrong-typed field accepted; a compiler that admits `with`; a verifier that admits an out-of-range jump or bad exception table.
+- **W2, ceilings before code.** Source lines, blanks and comments excluded: `js/vm-api` 700; `js/syntax` 2,500 (profile check and lowering over the reused parser, D8); `js/compile` 6,000; `js/vm` 9,500 (heap, collector, shapes, caches, snapshots, accounting, fuel, verifier); `js/builtins/` slice 7,000; `js/bridge` 1,200; `js/conformance` 1,200; `js/bench` 800. Every file stays under 1,500 lines. A ceiling reached is a point to review scope, under W2.
+- **W4, the risky claims first, then the front end, then breadth.**
+  1. **S1, the heap and the door, from hand-assembled bytecode.** The interface, the value word (`0x7ff8_0000_0000_0000` canonical NaN), 16 KiB pages, large records, the committed-page charge, precise collection at every allocation site, the verifier and an interpreter for the instructions S1's programs use, written as bytecode by hand: one closure over a mutable cell, one mutable record, one non-ASCII string, one `ArrayBuffer` sharing a host buffer, one queued promise job, one queued host task, and two overlapping asynchronous exports posting two host calls on one capability. Through the public interface: fork the realm and write the buffer and record in both; deliver the two completions to the fork in reverse order and assert both export answers and effect counts; exhaust the heap cap inside a built-in, under sparse-page fragmentation, and in a host-buffer copy; exhaust the snapshot-holder budget without killing the live realm; run out of fuel after posting an effect, retire the realm, deliver the late completion and assert it is refused and spent. Assert `charged_bytes()`, `fuel_spent()`, answers and weak observations match across original, fork and decoded checkpoint on a tight budget on x86-64 Linux, arm64 macOS and wasm32.
+  2. **S2, the front end and SDK admission audit.** The reused parser (D8), the profile check with its refusals (E6), and the compiler to register bytecode with scope analysis and closure cells. Commit `js/conformance/matrix.toml` and run the profile check over every bundled SDK in the matrix (including the packages behind the 83 banned-global errors) to list every refusal before writing built-ins. The first in-tree Test262-format cases run.
+  3. **S3, caches.** Shapes, monomorphic and polymorphic caches, prototype validity cells, element kinds; J1 measured.
+  4. **S4, the core unit.** `Object`, `Function`, `Array`, `String` (with eager UTF-16 offset index), `Number`, `Boolean`, `Math`, `JSON`, errors, `Symbol`, iterators, `Promise` with its job queue, `queueMicrotask`, `Map`, `Set`; the implementation-defined table's rows for these.
+  5. **S5, typed arrays,** `ArrayBuffer` and `DataView` as the first separate unit, with the registry the build generates; J7 measured.
+  6. **S6, the bridge.** Record views and answers by declared shape with recursive field checks, shared strings, shared buffers with copy on write (E2); J2 measured.
+  7. **S7, one pinned SDK operation.** `zod@4` parsing a pinned nested record/number/string schema without string formats, compared with QuickJS-NG and Hermes.
+  8. **S8, the readings.** J1, J2, J3, J7 and J8 (both clean launch snapshot and caught-refusal discard fixtures) against QuickJS-NG and Hermes; the pinned Test262 run on the core-slice directories; the empty realm's charge; `1189/overhead-bound` under the counting allocator; the core profile's linked size.
+- **W7, built twice.** Control flow (`try`/`finally`, labelled jumps, the iterator close in `for…of` and destructuring) has its second implementation in the differential runs against both baselines and in Test262's directories for it; generators join when they are built. No reference interpreter is written.
+- **W10, a cost law from the first slice.** Counted at sizes eightfold apart: seam visits per row in J2; instructions per warmed monomorphic property read; pages copied per page written after a snapshot; collector visits per live object.
+- **W9, forks recorded.** D4's pass, D8's parser, `unsafe` in dispatch, and §9's outcomes are each settled in this document with what would reverse them.
+
+Phase 2 builds no `RegExp`, `Intl`, `Proxy`, generators or `async` functions beyond what S4 and S7 need. They follow in the order the matrix needs them: `async` and generators, then `RegExp`, then `Proxy`, then `Intl`.
+
+## 9. Gates
+
+Every result has an outcome.
+
+- **G1, Phase 2's exit, after S8 (at most eight weeks from first commit).** Continue to the tail only if all hold on the Linux benchmark host (plus arm64 size build):
+  - J1 at least 1.0 times QuickJS-NG, J3 and J7 at least 0.8 times QuickJS-NG, and J1, J3 and J7 each at least 0.5 times Hermes;
+  - J2 faster than the current JSON path and within 1 ms each way on Linux, and J8 from snapshot faster than Hermes from bytecode on Linux;
+  - the encoded snapshot digest equal on all three targets and every S1 check passing;
+  - `1189/overhead-bound` holding under the counting allocator and an empty realm's charge at most 128 KiB;
+  - the core profile's stripped arm64 linked size at most 1.2 MB;
+  - S7's `zod@4` operation equal to both baselines and core-slice Test262 at least 95 % with zero unexplained failures in tested core features.
+  If any fails, at most one redesign pass of at most three calendar weeks may follow, with its dated re-measure recorded here; if the re-measure fails, the engine stops.
+- **G2, the tail's exit, after `async`, generators, `RegExp`, `Proxy` and `Intl`.** Every §7 bar applicable to Linux (plus the arm64 stripped size bars including `Intl`) is read on Linux. All met: G3 may start. Any missed: one dated re-measure within one milestone (at most four calendar weeks); still missed, the engine stops. A result between QuickJS-NG's 1.0 and the 1.3 bar is a miss.
+- **G3, a host's replacement.** `exact-js` replaces Hermes on a host when every §7 bar holds on that host (including the iPhone 12 J2 and J8 bars for Apple G3) and the smokes pass with the app corpus's data modules. Linux comes first (it lacks `Intl.Collator` today and has the cheapest device loop), then Android, then the Apple hosts. A host keeps Hermes until its gate passes, and the ledger shows both while it does.
+- **When the engine stops.** QuickJS-NG is then evaluated as the native engine under LLP 1172.006 step 13. Before it may replace Hermes on a host, it must show on that host: the SDK matrix passing; Test262 at least Hermes's on the selected ids; a linked size below Hermes's; the containment probes failing by name with the process alive; and `Intl.Collator` on Linux. This document's seam (E2), cap (E4) and profile (E6) are carried to it as far as its interface allows; the snapshot (E3) and deterministic fuel (E5) are given up and recorded as given up.
+- **What would reopen D4.** D4's guarded prototype showing both J1 and J7 more than 1.5 times faster with specialisation.
+
+## 10. Not proposed
+
+- **Running Contract on this engine.** The plan has its own interpreter and its own proofs (LLP 1172.005 §5.1).
+- **Compiling app code to native code at build.** It needs a native code generator on the build, it narrows what an update can reach, and Rust already serves heavy computation.
+- **A general-purpose JavaScript runtime.** The engine runs data modules under Exact's door, with E14's globals; it has no file system, process or package manager of its own.
+- **Replacing the browser's engine on the web** (D6).
+
+## 11. Open questions
+
+1. **`exact-js` in a web worker.** Compiled to WebAssembly, it would give TypeScript the stateless profile's fuel and memory bounds (LLP 1177.023 §5.2), at a cost in bytes and speed against the browser's engine. *Settled by:* the engine's WebAssembly size, Brotli, against the worker's per-module allowance, and J4 in the worker against the browser's engine. *Recommendation:* not until the size is known. *Confidence:* 50.
+2. **`Function.prototype.toString` in release.** ECMA-262 asks for source text; release bytecode carries none. *Recommendation:* the native-function form in release, declared in the profile, reopened if the matrix needs source. *Confidence:* 70.
+3. **How much of the matrix can be snapshotted at build.** A top level that reads configuration through a host call cannot be. *Settled by:* the share of the matrix's modules whose top level is clean under §5.3's rule. *Confidence:* unknown.
+
+## Measures
+
+| Property | Measure |
+|---|---|
+| E1 | J1 and J4 against QuickJS-NG and Hermes; instructions per warmed monomorphic property read, counted |
+| E2 | J2 with zero JSON bytes and against both other paths; a wrong-typed answer field refused by path; a row kept after its cursor advances; two aliased views across a write and a detach |
+| E3 | The encoded snapshot's digest equal on three targets; original, fork and decoded checkpoint matching in answers, `charged_bytes()`, `fuel_spent()`, weak observations and external effect count; a mismatched or corrupt snapshot refused by name; J8 clean-snapshot and caught-refusal discard fixtures |
+| E4 | The committed-page charge equal on three targets; the counting allocator within `1189/overhead-bound` under sparse pages; the containment probes and snapshot-holder exhaustion |
+| E5 | Fuel equal on three targets; an infinite loop, a quadratic sort, a garbage-allocating loop and a catastrophic regular expression each failing by name; wall-time backstop reported distinctly |
+| E5a | Call A sets state, call B posts an effect and hits a limit: realm retires, late completion refused and spent, one effect issued, fresh realm starts clean |
+| E6 | One fixture per refused form, each with its diagnostic; zod 4's `Function` probe falling back; S2 admission audit over the SDK matrix |
+| E7 | A module without `RegExp` against one with it: the difference is `RegExp`'s unit alone, in the ledger; an unseen computed-method path in release; an update reaching an unlinked unit refused by name |
+| E8 | A build of every target with no C compiler on the path |
+| E9 | Two overlapping async exports and two requests on one capability completing in reverse order; the door's explorer schedules (LLP 1172.005 E11) |
+| E10 | A thrown error in development naming its source range |
+| D2 | Symbols of a release binary: no parser or compiler; fuzzed bytecode refused by the verifier without a panic |
+| §6 | The pinned SDK matrix (`matrix.toml`), hourly |
+| §7 | Test262 per directory against both baselines, with frozen-intrinsic pass |
