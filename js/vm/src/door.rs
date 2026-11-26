@@ -1,0 +1,398 @@
+use super::*;
+use exact_plan::Value;
+use seam::shape_bytes;
+use snapshot::Snapshot;
+impl Realm {
+    pub(crate) fn promise(&mut self) -> Run<V> {
+        self.record(K::Promise, &[V::int(0), V::UNDEFINED], None)
+    }
+    fn status(&self, p: V) -> Run<(i32, V)> {
+        Ok((
+            self.word(p, K::Promise, 0)?.as_number().unwrap() as i32,
+            self.word(p, K::Promise, 1)?,
+        ))
+    }
+    pub(crate) fn react(&mut self, p: V, callback: V, target: V) -> Run<()> {
+        self.spend((self.state.heap.bytes(p)?.len() / 8) as u64)?;
+        let (status, arg) = self.status(p)?;
+        if matches!(status, 0 | 3) {
+            let mut words = self.state.heap.words(p)?.collect::<Vec<_>>();
+            words.extend([callback, target]);
+            self.record(K::Promise, &words, Some(p))?;
+        } else {
+            self.reserve(32)?;
+            self.jobs.push_back(Job {
+                callback,
+                arg,
+                target,
+                reject: status == 2,
+            });
+        }
+        Ok(())
+    }
+    pub(crate) fn settle(&mut self, p: V, value: V, reject: bool) -> Run<()> {
+        if self.status(p)?.0 != 0 {
+            return Ok(());
+        }
+        self.resolve(p, value, reject)
+    }
+    fn resolve(&mut self, p: V, mut value: V, mut reject: bool) -> Run<()> {
+        if !reject && self.kind(value, K::Promise).is_ok() {
+            if value == p {
+                value = self.text(b"TypeError: promise cycle")?;
+                self.root(value)?;
+                reject = true
+            } else {
+                self.react(value, V::UNDEFINED, p)?;
+                let mut words = self.state.heap.words(p)?.collect::<Vec<_>>();
+                words[0] = V::int(3);
+                words[1] = value;
+                self.record(K::Promise, &words, Some(p))?;
+                return Ok(());
+            }
+        }
+        self.spend((self.state.heap.bytes(p)?.len() / 8) as u64)?;
+        let jobs = self.state.heap.words(p)?.skip(2).collect::<Vec<_>>();
+        self.reserve(32 * (jobs.len() / 2))?;
+        self.record(
+            K::Promise,
+            &[V::int(if reject { 2 } else { 1 }), value],
+            Some(p),
+        )?;
+        for pair in jobs.chunks_exact(2) {
+            self.jobs.push_back(Job {
+                callback: pair[0],
+                target: pair[1],
+                arg: value,
+                reject,
+            })
+        }
+        Ok(())
+    }
+    fn drain(&mut self, host: &mut dyn Host) -> Run<()> {
+        while let Some(job) = self.jobs.front().copied() {
+            self.spend(1)?;
+            let base = self.roots.len();
+            for v in [job.callback, job.target, job.arg] {
+                self.root(v)?
+            }
+            self.jobs.pop_front();
+            let mut reject = job.reject;
+            let val = if reject || job.callback == V::UNDEFINED {
+                job.arg
+            } else {
+                match self.run(self.function(job.callback)?, job.callback, &[job.arg], host) {
+                    Ok(v) => v,
+                    Err(Failure::Thrown(s)) if job.target != V::UNDEFINED => {
+                        reject = true;
+                        self.text(s.as_bytes())?
+                    }
+                    Err(e) => return Err(e),
+                }
+            };
+            self.root(val)?;
+            if job.target != V::UNDEFINED {
+                if job.callback == V::UNDEFINED {
+                    self.resolve(job.target, val, reject)?
+                } else {
+                    self.settle(job.target, val, reject)?
+                }
+            }
+            self.roots.truncate(base);
+        }
+        Ok(())
+    }
+    fn answer(&mut self, value: V, shape: &Shape) -> Run<Option<Value>> {
+        if self.kind(value, K::Promise).is_ok() {
+            let (status, v) = self.status(value)?;
+            match status {
+                0 | 3 => Ok(None),
+                1 => Ok(Some(self.export(v, shape, 0)?)),
+                _ => Err(Failure::Thrown(self.describe(v))),
+            }
+        } else {
+            Ok(Some(self.export(value, shape, 0)?))
+        }
+    }
+    fn begin(&mut self, fuel: u64) -> Run<()> {
+        self.available()?;
+        self.active = true;
+        self.remaining = fuel;
+        self.posted.clear();
+        Ok(())
+    }
+    fn turn(
+        &mut self,
+        host: &mut dyn Host,
+        task: bool,
+        body: impl FnOnce(&mut Self, &mut dyn Host) -> Run<()>,
+    ) -> TurnOutcome {
+        let mut out = TurnOutcome::default();
+        let result = (|| {
+            self.begin(if task {
+                self.state.limits.task_fuel
+            } else {
+                self.state.limits.call_fuel
+            })?;
+            body(self, host)?;
+            self.drain(host)?;
+            let mut after = CallId(0);
+            while let Some((&id, (p, s))) = self
+                .state
+                .calls
+                .range((std::ops::Bound::Excluded(after), std::ops::Bound::Unbounded))
+                .next()
+            {
+                after = id;
+                let p = *p;
+                debit(&mut self.remaining, &mut self.state.fuel, 1)?;
+                if matches!(self.status(p)?.0, 0 | 3) {
+                    continue;
+                }
+                let s = s.clone();
+                let result = match self.answer(p, &s) {
+                    Ok(Some(v)) => Ok(v),
+                    Ok(None) => continue,
+                    Err(e @ Failure::Limit(_)) => return Err(e),
+                    Err(e) => Err(e),
+                };
+                self.state.calls.remove(&id);
+                self.state.call_shapes -= shape_bytes(&s, 0)?;
+                out.settled.push((id, result));
+            }
+            Ok(())
+        })();
+        out.failed = self.finish(result).err();
+        out.posted = std::mem::take(&mut self.posted);
+        out
+    }
+}
+impl JsRealm for Realm {
+    type Snapshot = Snapshot;
+    type VerifiedBytecode = VerifiedBytecode;
+    fn new(limits: Limits, inputs: SessionInputs) -> Self {
+        let random = inputs.random_seed;
+        let mut realm = Self::open(
+            State {
+                limits,
+                inputs,
+                random,
+                heap: Heap::new(limits.snapshot_holder_bytes),
+                program: None,
+                globals: vec![],
+                shared: vec![],
+                strings: BTreeMap::new(),
+                index_bytes: 0,
+                weak: vec![],
+                pending: BTreeMap::new(),
+                calls: BTreeMap::new(),
+                call_shapes: 0,
+                next_request: 1,
+                next_call: 1,
+                threshold: 256 << 10,
+                fuel: 0,
+            },
+            Rc::default(),
+        )
+        .unwrap();
+        if realm.charged() > limits.heap_bytes {
+            realm.state.inputs.locale = String::new();
+            realm.state.inputs.time_zone = String::new();
+            let _ = realm.finish::<()>(Err(heap::oom()));
+        }
+        realm
+    }
+    fn verify_bytecode(bytes: &[u8]) -> Result<VerifiedBytecode, Refusal> {
+        verify::verify_bytecode(bytes)
+    }
+    fn load(&mut self, code: VerifiedBytecode) -> Run<()> {
+        self.available()?;
+        if self.state.program.is_some() {
+            return Err(Refusal::new("AlreadyLoaded", "use a fresh realm").into());
+        }
+        let n = code.0.globals as usize;
+        let result = self.reserve(n * 8);
+        self.finish(result)?;
+        self.state.globals.resize(n, V::UNDEFINED);
+        self.state.program = Some(code);
+        Ok(())
+    }
+    fn start_call(
+        &mut self,
+        export: &str,
+        args: &[Value],
+        shapes: &[Shape],
+        answer: &Shape,
+        host: &mut dyn Host,
+    ) -> CallOutcome {
+        let res = (|| {
+            self.begin(self.state.limits.call_fuel)?;
+            let func = *self
+                .program()?
+                .exports
+                .get(export)
+                .ok_or_else(|| Refusal::new("Export", "unknown export"))?;
+            if args.len() != shapes.len() {
+                return Err(Refusal::new("Arguments", "argument and shape counts differ").into());
+            }
+            let charge = shape_bytes(answer, 0)?;
+            for (value, s) in args.iter().zip(shapes) {
+                let v = self.import(value, s, 0)?;
+                self.root(v)?
+            }
+            let result = self.run(func, V::UNDEFINED, &self.roots.clone(), host);
+            self.roots.clear();
+            if let Ok(v) = result {
+                self.root(v)?
+            }
+            if !matches!(result, Err(Failure::Limit(_) | Failure::Refused(_))) {
+                self.drain(host)?
+            }
+            let v = result?;
+            if let Some(answer) = self.answer(v, answer)? {
+                return Ok(CallOutcome::Settled(Ok(answer)));
+            }
+            self.reserve(96 + charge)?;
+            let id = CallId(self.state.next_call);
+            self.state.next_call = id.0.checked_add(1).ok_or_else(heap::oom)?;
+            self.state.calls.insert(id, (v, answer.clone()));
+            self.state.call_shapes += charge;
+            Ok(CallOutcome::Pending(id))
+        })();
+        self.posted.clear();
+        self.finish(res)
+            .unwrap_or_else(|e| CallOutcome::Settled(Err(e)))
+    }
+    fn deliver(
+        &mut self,
+        generation: Generation,
+        request: RequestId,
+        completion: Completion,
+        host: &mut dyn Host,
+    ) -> TurnOutcome {
+        if self.retired
+            || generation != self.generation
+            || !self.state.pending.contains_key(&request)
+        {
+            return TurnOutcome {
+                failed: Some(
+                    Refusal::new(
+                        "StaleCompletion",
+                        "request is outside this generation or already spent",
+                    )
+                    .into(),
+                ),
+                ..Default::default()
+            };
+        }
+        self.turn(host, false, |r, _| {
+            let p = r.state.pending[&request];
+            r.root(p)?;
+            let (v, reject) = match completion {
+                Completion::Ok(v) => (r.host_value(v)?, false),
+                Completion::Err { code, message } => {
+                    (r.text(format!("{code}: {message}").as_bytes())?, true)
+                }
+            };
+            r.root(v)?;
+            r.settle(p, v, reject)?;
+            r.state.pending.remove(&request);
+            Ok(())
+        })
+    }
+    fn step_task(&mut self, host: &mut dyn Host) -> TurnOutcome {
+        self.turn(host, true, |r, host| {
+            r.spend(r.state.weak.len() as u64)?;
+            // Reserve all temporary roots together. Collection during this
+            // preflight can itself turn more registrations into cleanup work.
+            let first = |row: &WeakRow| row.kind == WeakKind::Cleanup && row.key == V::number(1.);
+            r.ensure(|r| 16 * r.state.weak.iter().filter(|row| first(row)).count())?;
+            for row in &r.state.weak {
+                if first(row) {
+                    r.roots.extend([row.owner, row.value])
+                }
+            }
+            r.state.weak.retain_mut(|row| {
+                if first(row) {
+                    return false;
+                }
+                if row.kind == WeakKind::Cleanup {
+                    row.key = V::number(row.key.as_number().unwrap() - 1.)
+                }
+                true
+            });
+            let end = r.roots.len();
+            for at in (0..end).step_by(2) {
+                let cb = r.roots[at];
+                let arg = r.roots[at + 1];
+                r.run(r.function(cb)?, cb, &[arg], host)?;
+            }
+            Ok(())
+        })
+    }
+    fn share_buffer(&mut self, bytes: HostBuffer) -> Run<BufferHandle> {
+        self.begin(self.state.limits.call_fuel)?;
+        let res = (|| {
+            self.ensure(|r| 8 + r.state.heap.additional(bytes.len(), true, None))?;
+            let v = self.buffer(bytes, true)?;
+            let h = BufferHandle(
+                self.state
+                    .shared
+                    .len()
+                    .try_into()
+                    .map_err(|_| heap::oom())?,
+            );
+            self.state.shared.push(v);
+            Ok(h)
+        })();
+        self.finish(res)
+    }
+    fn detach(&mut self, handle: BufferHandle) -> Run<()> {
+        self.available()?;
+        let v = *self
+            .state
+            .shared
+            .get(handle.0 as usize)
+            .ok_or_else(heap::type_error)?;
+        self.state.heap.detach(v)
+    }
+    fn snapshot(&self) -> Result<Snapshot, Refusal> {
+        snapshot::take(self)
+    }
+    fn fork(s: &Snapshot) -> Result<Self, Refusal> {
+        snapshot::fork(s)
+    }
+    fn encode_snapshot(s: &Snapshot) -> EncodedSnapshot {
+        snapshot::encode(s)
+    }
+    fn restore_in_session(
+        &self,
+        s: &EncodedSnapshot,
+        l: Limits,
+        i: Option<SessionInputs>,
+    ) -> Result<Self, Refusal> {
+        snapshot::restore(s, l, i, self.generations.clone())
+    }
+    fn from_checkpoint(s: &EncodedSnapshot, l: Limits) -> Result<Self, Refusal> {
+        snapshot::restore(s, l, None, Rc::default())
+    }
+    fn from_launch_snapshot(
+        s: &EncodedSnapshot,
+        l: Limits,
+        i: SessionInputs,
+    ) -> Result<Self, Refusal> {
+        snapshot::restore(s, l, Some(i), Rc::default())
+    }
+    fn charged_bytes(&self) -> usize {
+        self.charged()
+    }
+    fn generation(&self) -> Generation {
+        self.generation
+    }
+    fn is_retired(&self) -> bool {
+        self.retired
+    }
+    fn fuel_spent(&self) -> u64 {
+        self.state.fuel
+    }
+}

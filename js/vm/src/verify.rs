@@ -1,0 +1,257 @@
+use crate::{string::Index, wire::*};
+use exact_js_vm_api::{bytecode::*, BuiltinUnit, Refusal};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
+
+pub(crate) const LINKED: u32 =
+    BuiltinUnit::Core as u32 | BuiltinUnit::TypedArrays as u32 | BuiltinUnit::WeakRef as u32;
+#[derive(Clone, Copy)]
+pub(crate) struct Instruction {
+    pub op: Op,
+    pub args: [u32; 5],
+}
+pub(crate) struct Body {
+    pub registers: u32,
+    pub captures: u32,
+    pub code: Vec<Instruction>,
+    pub handlers: Vec<HandlerRange>,
+}
+pub(crate) struct Program {
+    pub wire: Vec<u8>,
+    pub constants: Vec<Constant>,
+    pub shapes: Vec<Vec<u32>>,
+    pub functions: Vec<Body>,
+    pub exports: BTreeMap<String, u32>,
+    pub globals: u32,
+}
+#[derive(Clone)]
+pub struct VerifiedBytecode(pub(crate) Rc<Program>);
+
+pub fn verify_bytecode(bytes: &[u8]) -> Checked<VerifiedBytecode> {
+    verify_with_units(bytes, LINKED)
+}
+pub fn verify_with_units(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode> {
+    use Operand::*;
+    let mut r = Reader(bytes);
+    require(r.take(4)? == MAGIC, "bytecode magic")?;
+    require(r.word()? == VERSION, "bytecode version")?;
+    require(r.word()? == FUEL_VERSION, "fuel table version")?;
+    let units = r.word()?;
+    let missing = units & !(linked & LINKED);
+    if missing != 0 {
+        let names = [
+            BuiltinUnit::Core,
+            BuiltinUnit::RegExp,
+            BuiltinUnit::TypedArrays,
+            BuiltinUnit::Proxy,
+            BuiltinUnit::Intl,
+            BuiltinUnit::BigInt,
+            BuiltinUnit::WeakRef,
+            BuiltinUnit::Normalize,
+            BuiltinUnit::StructuredClone,
+        ];
+        let names = names
+            .iter()
+            .filter(|u| missing & **u as u32 != 0)
+            .collect::<Vec<_>>();
+        return Err(Refusal::new(
+            "MissingBuiltin",
+            format!("install units {names:?} (mask {missing:#x})"),
+        ));
+    }
+    let globals = r.word()?;
+    require(globals <= 65535, "global count")?;
+    let mut constants = Vec::new();
+    for _ in 0..r.word()? {
+        constants.push(match r.byte()? {
+            0 => Constant::Number(f64::from_bits(r.long()?)),
+            1 => {
+                let b = r.blob()?;
+                Index::measure(b)?;
+                Constant::String(b.to_vec())
+            }
+            _ => return Err(invalid("constant tag")),
+        });
+    }
+    let key = |k: u32| matches!(constants.get(k as usize), Some(Constant::String(_)));
+    let mut shapes = Vec::new();
+    for _ in 0..r.word()? {
+        let mut keys = Vec::new();
+        let mut seen = BTreeSet::new();
+        for _ in 0..r.word()? {
+            let k = r.word()?;
+            require(key(k), "shape property key")?;
+            let Constant::String(name) = &constants[k as usize] else {
+                unreachable!()
+            };
+            require(seen.insert(name), "duplicate shape field")?;
+            keys.push(k)
+        }
+        shapes.push(keys)
+    }
+    let mut functions = Vec::new();
+    let mut exports = BTreeMap::new();
+    let count = r.word()?;
+    for fi in 0..count {
+        let name = r.text()?;
+        let registers = r.word()?;
+        let captures = r.word()?;
+        let sites = r.word()?;
+        require(
+            (1..=65535).contains(&registers) && captures <= 65535,
+            "register or capture count",
+        )?;
+        if !name.is_empty() {
+            require(
+                captures == 0 && exports.insert(name, fi).is_none(),
+                "invalid export",
+            )?
+        }
+        let mut handlers = Vec::new();
+        for _ in 0..r.word()? {
+            handlers.push(HandlerRange {
+                start: r.word()?,
+                end: r.word()?,
+                handler_pc: r.word()?,
+                catch_reg: r.word()?,
+            })
+        }
+        let raw = r.blob()?;
+        let mut stream = Reader(raw);
+        let mut code = Vec::new();
+        let mut offsets = BTreeMap::new();
+        while !stream.0.is_empty() {
+            offsets.insert((raw.len() - stream.0.len()) as u32, code.len() as u32);
+            let first = stream.byte()?;
+            let wide = first == WIDE;
+            let op = Op::decode(if wide { stream.byte()? } else { first })
+                .ok_or_else(|| invalid("unknown opcode"))?;
+            let required = match op {
+                Op::NewArrayBuffer
+                | Op::NewUint8Array
+                | Op::TypedArrayGet
+                | Op::TypedArraySet
+                | Op::BufferByteLen
+                | Op::DataViewGetF64 => BuiltinUnit::TypedArrays,
+                Op::NewWeakRef
+                | Op::WeakRefDeref
+                | Op::NewFinalizationRegistry
+                | Op::FinalizationRegister => BuiltinUnit::WeakRef,
+                _ => BuiltinUnit::Core,
+            };
+            require(
+                units & required as u32 != 0,
+                "instruction requires undeclared unit",
+            )?;
+            let mut args = [0; 5];
+            for (i, &operand) in op.operands().iter().enumerate() {
+                let a = if wide {
+                    stream.word()?
+                } else {
+                    stream.byte()? as u32
+                };
+                require(
+                    match operand {
+                        Reg => a < registers,
+                        Span => a <= registers,
+                        Count => a <= registers - args[i - 1],
+                        Const => (a as usize) < constants.len(),
+                        Key => key(a),
+                        Func => a < count,
+                        Site => a < sites,
+                        Bool => a < 2,
+                        Global => a < globals,
+                        Upvalue => a < captures,
+                        Handler => (a as usize) < handlers.len(),
+                        Shape => (a as usize) < shapes.len(),
+                        Target | Imm => true,
+                    },
+                    "invalid instruction operand",
+                )?;
+                args[i] = a;
+            }
+            code.push(Instruction { op, args })
+        }
+        require(
+            matches!(
+                code.last().map(|i| i.op),
+                Some(Op::Return | Op::Throw | Op::Jump)
+            ),
+            "function falls through",
+        )?;
+        let boundary = |n: &u32| {
+            offsets
+                .get(n)
+                .copied()
+                .ok_or_else(|| invalid("target is not an instruction boundary"))
+        };
+        for inst in &mut code {
+            for (i, kind) in inst.op.operands().iter().enumerate() {
+                if *kind == Target {
+                    inst.args[i] = boundary(&inst.args[i])?
+                }
+            }
+        }
+        for h in &mut handlers {
+            h.start = boundary(&h.start)?;
+            h.end = if h.end as usize == raw.len() {
+                code.len() as u32
+            } else {
+                boundary(&h.end)?
+            };
+            h.handler_pc = boundary(&h.handler_pc)?;
+            require(
+                h.start < h.end
+                    && h.catch_reg < registers
+                    && !(h.start..h.end).contains(&h.handler_pc),
+                "invalid exception range",
+            )?;
+        }
+        // Handler numbers refer to table order. Check nesting using a sorted view.
+        let mut ranges = handlers
+            .iter()
+            .map(|h| (h.start, std::cmp::Reverse(h.end)))
+            .collect::<Vec<_>>();
+        ranges.sort_unstable();
+        let mut stack = Vec::new();
+        for (start, std::cmp::Reverse(end)) in ranges {
+            while stack.last().is_some_and(|&(_, e)| start >= e) {
+                stack.pop();
+            }
+            require(
+                stack
+                    .last()
+                    .is_none_or(|&(s, e)| end <= e && (start, end) != (s, e)),
+                "crossing exception ranges",
+            )?;
+            stack.push((start, end));
+        }
+        functions.push(Body {
+            registers,
+            captures,
+            code,
+            handlers,
+        })
+    }
+    r.end()?;
+    for body in &functions {
+        for inst in &body.code {
+            if inst.op == Op::NewClosure {
+                require(
+                    inst.args[3] == functions[inst.args[1] as usize].captures,
+                    "closure capture count",
+                )?
+            }
+        }
+    }
+    Ok(VerifiedBytecode(Rc::new(Program {
+        wire: bytes.to_vec(),
+        constants,
+        shapes,
+        functions,
+        exports,
+        globals,
+    })))
+}

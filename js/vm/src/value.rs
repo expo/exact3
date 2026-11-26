@@ -1,0 +1,103 @@
+//! The page ABI stores these words in little-endian order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum HandleKind {
+    Object,
+    Array,
+    String,
+    Closure,
+    Cell,
+    ArrayBuffer,
+    TypedArray,
+    Promise,
+    Map,
+    Set,
+    WeakMap,
+    WeakSet,
+    WeakRef,
+    FinalizationRegistry,
+    RecordView,
+    Iterator,
+    NativeFn,
+}
+impl HandleKind {
+    pub(crate) fn decode(n: u8) -> Option<Self> {
+        use HandleKind::*;
+        [
+            Object,
+            Array,
+            String,
+            Closure,
+            Cell,
+            ArrayBuffer,
+            TypedArray,
+            Promise,
+            Map,
+            Set,
+            WeakMap,
+            WeakSet,
+            WeakRef,
+            FinalizationRegistry,
+            RecordView,
+            Iterator,
+            NativeFn,
+        ]
+        .get(n as usize)
+        .copied()
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct JsValue(u64);
+const NAN: u64 = 0x7ff8_0000_0000_0000;
+const HANDLE: u64 = 0x7ffd_0000_0000_0000;
+impl JsValue {
+    pub const UNDEFINED: Self = Self(0x7ff9_0000_0000_0000);
+    pub const NULL: Self = Self(0x7ffa_0000_0000_0000);
+    pub fn bool(b: bool) -> Self {
+        Self(0x7ffb_0000_0000_0000 | b as u64)
+    }
+    pub fn int(n: i32) -> Self {
+        Self(0x7ffc_0000_0000_0000 | n as u32 as u64)
+    }
+    pub fn number(n: f64) -> Self {
+        Self(if n.is_nan() { NAN } else { n.to_bits() })
+    }
+    pub fn bits(self) -> u64 {
+        self.0
+    }
+    pub(crate) fn word(n: u64) -> Self {
+        Self(n)
+    }
+    pub fn handle(kind: HandleKind, id: u32) -> Self {
+        Self(HANDLE | (kind as u64) << 32 | id as u64)
+    }
+    pub fn reference(self) -> Option<(HandleKind, u32)> {
+        if self.0 >> 40 != HANDLE >> 40 {
+            return None;
+        }
+        Some((HandleKind::decode((self.0 >> 32) as u8)?, self.0 as u32))
+    }
+    pub fn as_number(self) -> Option<f64> {
+        if self.0 >> 32 == 0x7ffc_0000 {
+            return Some(self.0 as i32 as f64);
+        }
+        let n = f64::from_bits(self.0);
+        (!n.is_nan() || self.0 == NAN).then_some(n)
+    }
+    pub fn as_bool(self) -> Option<bool> {
+        if self == Self::bool(true) {
+            Some(true)
+        } else if self == Self::bool(false) {
+            Some(false)
+        } else {
+            None
+        }
+    }
+    pub(crate) fn valid_immediate(self) -> bool {
+        self.as_number().is_some()
+            || self.as_bool().is_some()
+            || self == Self::NULL
+            || self == Self::UNDEFINED
+    }
+}

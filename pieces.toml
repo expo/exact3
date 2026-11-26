@@ -2301,3 +2301,19 @@ seeded = "cargo test -p exact-store-file-host --lib cut_preserves_promised_prefi
 interface = "store/files/src/lib.rs"
 ceiling = 500
 grow = [[427, "Bind logical log offsets to fresh native files, refuse a missing selector over an incarnation, publish under exclusion, maintain four slots and account for the copies."], [225, "Stop the writer after a failed file operation, rebuild a rejected tail aside, resume an unfinished creation, reserve an owed seal, sync staged files through their writing descriptor, and record directory and truncate operations for the cut model."]]
+
+[[piece]]
+path = "js/vm-api"
+check = "cargo test -p exact-js-vm-api"
+seeded = "cargo test -p exact-js-vm-api seeded_"
+interface = "js/vm-api/src/lib.rs"
+ceiling = 700
+grow = []
+
+[[piece]]
+path = "js/vm"
+check = "cargo test -p exact-js-vm"
+seeded = "cargo test -p exact-js-vm seeded_"
+interface = "js/vm-api/src/lib.rs"
+ceiling = 9500
+grow = []

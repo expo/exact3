@@ -55,6 +55,8 @@ members = [
     "host/web-js",
     "host/web-js/motion",
     "js/value",
+    "js/vm-api",
+    "js/vm",
     "kernel",
     "location",
     "loader",

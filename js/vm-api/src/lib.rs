@@ -1,0 +1,181 @@
+#![forbid(unsafe_code)]
+//! The data module door and the compiler's portable bytecode (LLP 1189).
+pub mod bytecode;
+use exact_js_value::Shape;
+use exact_plan::Value;
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub heap_bytes: usize,
+    pub call_fuel: u64,
+    pub task_fuel: u64,
+    pub snapshot_holder_bytes: usize,
+}
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            heap_bytes: 64 << 20,
+            call_fuel: 1_000_000,
+            task_fuel: 1_000_000,
+            snapshot_holder_bytes: 64 << 20,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct SessionInputs {
+    pub clock_ms: i64,
+    pub random_seed: [u8; 32],
+    pub locale: String,
+    pub time_zone: String,
+}
+impl Default for SessionInputs {
+    fn default() -> Self {
+        Self {
+            clock_ms: 0,
+            random_seed: [0; 32],
+            locale: "en".into(),
+            time_zone: "UTC".into(),
+        }
+    }
+}
+macro_rules! id {
+    ($name:ident,$ty:ty) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub struct $name(pub $ty);
+    };
+}
+id!(Generation, u64);
+id!(RequestId, u64);
+id!(CallId, u64);
+id!(BufferHandle, u32);
+pub type HostBuffer = Arc<[u8]>;
+#[derive(Clone, Debug, PartialEq)]
+pub enum HostValue {
+    Undefined,
+    Null,
+    Bool(bool),
+    Number(f64),
+    String(String),
+    Bytes(HostBuffer),
+    Buffer(BufferHandle),
+    Plan(Value, Shape),
+}
+pub type HostArg = HostValue;
+#[derive(Clone, Debug, PartialEq)]
+pub enum Completion {
+    Ok(HostValue),
+    Err { code: String, message: String },
+}
+pub trait Host {
+    fn post(&mut self, request: RequestId, op: u32, args: Vec<HostArg>);
+    fn call_sync(&mut self, _op: u32, _args: Vec<HostArg>) -> Result<HostValue, String> {
+        Err("synchronous operation unavailable".into())
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LimitKind {
+    Heap,
+    Fuel,
+    WallBackstop,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub code: String,
+    pub message: String,
+}
+impl Refusal {
+    pub fn new(code: &str, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq)]
+pub enum Failure {
+    Thrown(String),
+    Limit(LimitKind),
+    Refused(Refusal),
+}
+impl From<Refusal> for Failure {
+    fn from(r: Refusal) -> Self {
+        Self::Refused(r)
+    }
+}
+#[derive(Debug, PartialEq)]
+pub enum CallOutcome {
+    Settled(Result<Value, Failure>),
+    Pending(CallId),
+}
+#[derive(Debug, Default, PartialEq)]
+pub struct TurnOutcome {
+    pub settled: Vec<(CallId, Result<Value, Failure>)>,
+    pub posted: Vec<RequestId>,
+    pub failed: Option<Failure>,
+}
+#[derive(Clone, Debug)]
+pub struct EncodedSnapshot {
+    pub bytes: Vec<u8>,
+    pub digest: [u8; 32],
+}
+#[derive(Clone, Copy, Debug)]
+#[repr(u32)]
+pub enum BuiltinUnit {
+    Core = 1,
+    RegExp = 2,
+    TypedArrays = 4,
+    Proxy = 8,
+    Intl = 16,
+    BigInt = 32,
+    WeakRef = 64,
+    Normalize = 128,
+    StructuredClone = 256,
+}
+pub trait JsRealm: Sized {
+    type VerifiedBytecode;
+    type Snapshot;
+    fn new(limits: Limits, inputs: SessionInputs) -> Self;
+    fn verify_bytecode(bytes: &[u8]) -> Result<Self::VerifiedBytecode, Refusal>;
+    fn load(&mut self, code: Self::VerifiedBytecode) -> Result<(), Failure>;
+    fn start_call(
+        &mut self,
+        export: &str,
+        args: &[Value],
+        shapes: &[Shape],
+        answer: &Shape,
+        host: &mut dyn Host,
+    ) -> CallOutcome;
+    fn deliver(
+        &mut self,
+        generation: Generation,
+        request: RequestId,
+        completion: Completion,
+        host: &mut dyn Host,
+    ) -> TurnOutcome;
+    fn step_task(&mut self, host: &mut dyn Host) -> TurnOutcome;
+    fn share_buffer(&mut self, bytes: HostBuffer) -> Result<BufferHandle, Failure>;
+    fn detach(&mut self, handle: BufferHandle) -> Result<(), Failure>;
+    fn snapshot(&self) -> Result<Self::Snapshot, Refusal>;
+    fn fork(snapshot: &Self::Snapshot) -> Result<Self, Refusal>;
+    fn encode_snapshot(snapshot: &Self::Snapshot) -> EncodedSnapshot;
+    /// Reopen on this host door, drawing a fresh generation from its session.
+    /// Supplying new inputs opens a launch image. None replays the checkpoint.
+    fn restore_in_session(
+        &self,
+        encoded: &EncodedSnapshot,
+        limits: Limits,
+        inputs: Option<SessionInputs>,
+    ) -> Result<Self, Refusal>;
+    /// Open a checkpoint in a new session with an independent host door.
+    fn from_checkpoint(encoded: &EncodedSnapshot, limits: Limits) -> Result<Self, Refusal>;
+    fn from_launch_snapshot(
+        encoded: &EncodedSnapshot,
+        limits: Limits,
+        inputs: SessionInputs,
+    ) -> Result<Self, Refusal>;
+    fn charged_bytes(&self) -> usize;
+    fn fuel_spent(&self) -> u64;
+    fn generation(&self) -> Generation;
+    fn is_retired(&self) -> bool;
+}

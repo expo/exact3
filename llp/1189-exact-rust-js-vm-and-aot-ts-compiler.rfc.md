@@ -3,6 +3,7 @@
 **Type:** RFC
 **Status:** Draft, 2026-11-26
 **Systems:** a new engine under `js/` (`js/vm-api`, `js/syntax`, `js/compile`, `js/vm`, `js/builtins/`, `js/bridge`, `js/conformance`, `js/bench`); the value seam (`js/value`); the native engine and its host services today (`vendor/ibex/`); data modules (`data/`); the carrier (`engine/carrier`); the toolchain's bundler and bake (`toolchain/`)
+**Governs:** `js/vm-api/`, `js/vm/`
 **Related:** LLP 1172.005 (E7, E11, E12, E14, E17, E19, E20, step 9, §5.1); LLP 1172.006 (E8, E12, step 13); LLP 1172.009 E12; LLP 1172.014 E7; LLP 1172.000 E19; LLP 1172.004; LLP 1172.024; LLP 1172.025 (A1, A2, A3); LLP 1177.010 (W1 to W10); LLP 1177.023 (D1, D5, §5.1, §5.2, §5.8); LLP 1185.002 (D4, Q3); LLP 1027.000; LLP 1027.002 D2; LLP 1027.008; LLP 1029; LLP 1115; P9, P11, P12, P13, P14, P15, P18, P19
 
 ## Properties
@@ -18,7 +19,7 @@
 | `1189/fuel` | The fuel a call spends is the same on every host for the same bytecode and inputs, no built-in runs more than 4,096 units of work between fuel checks, and a call past its fuel stops the call and retires the realm (E5, E5a). | — | unmeasured |
 | `1189/refused-forms` | A module that uses `with`, sloppy-mode code or a computed dynamic `import()` is refused at build, naming the use, and `eval` and the `Function` constructors throw `EvalError` when called (E6). | — | unmeasured |
 | `1189/builtins-by-use` | A module whose bytecode and manifest reach no `RegExp`, `Intl`, `Proxy` or typed array links none of their code or data, and an update reaching a unit the installed binary lacks is refused by name (E7). | — | unmeasured |
-| `1189/verified-bytecode` | Bytecode that fails the loader's verification of operands, jumps, exception tables, registers, constant indices and WTF-8 strings is refused before any of it runs (D2). | — | unmeasured |
+| `1189/verified-bytecode` | Bytecode that fails the loader's verification of operands, jumps, exception tables, registers, constant indices and WTF-8 strings is refused before any of it runs (D2). | `cargo test -p exact-js-vm seeded_verifier_rejects` | holds |
 | `1189/no-parser-in-release` | A release binary links no JavaScript parser or compiler (D2). | — | unmeasured |
 | `1189/no-c` | The engine and its built-ins compile from Rust alone, with no C or C++ compiler on any target (E8). | — | unmeasured |
 
@@ -297,6 +298,10 @@ The slice is written under LLP 1177.010, its rows in `pieces.toml`. It is bounde
   6. **S6, the bridge.** Record views and answers by declared shape with recursive field checks, shared strings, shared buffers with copy on write (E2); J2 measured.
   7. **S7, one pinned SDK operation.** `zod@4` parsing a pinned nested record/number/string schema without string formats, compared with QuickJS-NG and Hermes.
   8. **S8, the readings.** J1, J2, J3, J7 and J8 (both clean launch snapshot and caught-refusal discard fixtures) against QuickJS-NG and Hermes; the pinned Test262 run on the core-slice directories; the empty realm's charge; `1189/overhead-bound` under the counting allocator; the core profile's linked size.
+The S1 wire interface is in `js/vm-api`. Operand widths are one byte or four little-endian bytes after a wide prefix. Branch and exception-table offsets address bytes within one function. The loader converts verified offsets to instruction indices. Capture spans copy registers into a closure. A mutable captured binding occupies a cell. Named sites and declared object layouts are carried in the artifact for S3.
+
+A host passes its door into each turn. Generations belong to that session, outside the canonical image. Forks draw from its counter. Restoring onto the same door uses `restore_in_session` to draw from the same counter, including after retirement. The standalone checkpoint and launch constructors open independent sessions. Version 1 encodes page frontiers, occupied slot prefixes and per-class free-list order. It omits free-slot contents. A checkpoint retains the call and task fuel budgets and requires the restoring host to admit both. A backing store records whether its first host-buffer write is due, so restoring it by content preserves that write's fuel cost.
+
 - **W7, built twice.** Control flow (`try`/`finally`, labelled jumps, the iterator close in `for…of` and destructuring) has its second implementation in the differential runs against both baselines and in Test262's directories for it; generators join when they are built. No reference interpreter is written.
 - **W10, a cost law from the first slice.** Counted at sizes eightfold apart: seam visits per row in J2; instructions per warmed monomorphic property read; pages copied per page written after a snapshot; collector visits per live object.
 - **W9, forks recorded.** D4's pass, D8's parser, `unsafe` in dispatch, and §9's outcomes are each settled in this document with what would reverse them.

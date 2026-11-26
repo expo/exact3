@@ -319,3 +319,11 @@ prose = true
 path = "llp/1172.026.005-one-windowed-collection.spec.md"
 owner = "store"
 prose = true
+
+[[owner]]
+path = "js/vm-api"
+owner = "runner"
+
+[[owner]]
+path = "js/vm"
+owner = "runner"

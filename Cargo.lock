@@ -1139,6 +1139,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-js-vm"
+version = "0.1.0"
+dependencies = [
+ "exact-js-value",
+ "exact-js-vm-api",
+ "exact-plan",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "exact-js-vm-api"
+version = "0.1.0"
+dependencies = [
+ "exact-js-value",
+ "exact-plan",
+]
+
+[[package]]
 name = "exact-kernel"
 version = "0.1.0"
 dependencies = [
