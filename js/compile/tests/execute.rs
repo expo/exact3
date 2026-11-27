@@ -255,6 +255,10 @@ fn seeded_s1_array_and_string_operations() {
         r"const t='\uD800';return t.charCodeAt(0)+'😀'.length",
         55298.,
     );
+    num(
+        "const a=[];a.push(a);const b=[1];b.push(b);return a.join()==='' && b.join()==='1,' ? 1 : 0",
+        1.,
+    );
 }
 
 #[test]

@@ -1,8 +1,8 @@
-check = "cargo test -p exact-js-conformance --test containment --test hand_written --test link_by_use --test stand_in_fixtures"
+check = "cargo test -p exact-js-conformance --test awaited --test containment --test hand_written --test link_by_use --test stand_in_fixtures"
 
 gate = false
 
 package = "exact-js-conformance"
 paths = ["js/bridge", "js/compile", "js/syntax", "js/vm-api", "js/vm", "js/builtins/core", "js/builtins/typed-arrays", "js/value", "plan", "num"]
 
-reason = "The in-tree cases, containment, dependency and stand-in checks run hourly."
+reason = "The in-tree cases, containment, dependency and stand-in checks run hourly. Known behavioral gaps compile with the suite and have ignored reproductions."

@@ -633,9 +633,9 @@
 {"command":"prepare: cargo build --release -p exact-js-test262 --bin test262-rust-vm && target/release/test262-rust-vm verify\ncheck: target/release/test262-rust-vm run","seconds":1.64,"build_seconds":0.32,"evidence":"measured"}
 {"command":"cargo test -p exact-js-compile","seconds":0.247258,"build_seconds":0.407398,"evidence":"measured"}
 {"command":"cargo test -p exact-js-syntax","seconds":0.19427,"build_seconds":0.144007,"evidence":"measured"}
-{"command":"cargo test -p exact-js-conformance --test containment --test hand_written --test link_by_use --test stand_in_fixtures","seconds":0.784022,"build_seconds":0.139317,"evidence":"measured"}
 {"command":"cargo test -p exact-js-typed-arrays","seconds":3.366313,"build_seconds":0.364656,"evidence":"measured"}
 {"command":"cargo test -p exact-js-vm --lib --test ic --test s1_core","seconds":0.15338,"build_seconds":1.816873,"evidence":"measured"}
 {"command":"cargo test -p exact-js-vm --test overhead_bound","seconds":0.151634,"build_seconds":0.271209,"evidence":"measured"}
 {"command":"cargo test -p exact-js-vm-api","seconds":0.181926,"build_seconds":0.262159,"evidence":"measured"}
 {"command":"cargo test -p exact-js-bridge","seconds":1.923004,"build_seconds":1.917921,"evidence":"measured"}
+{"command":"cargo test -p exact-js-conformance --test awaited --test containment --test hand_written --test link_by_use --test stand_in_fixtures","seconds":0.813662,"build_seconds":0.459863,"evidence":"measured"}
