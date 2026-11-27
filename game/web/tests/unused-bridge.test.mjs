@@ -32,3 +32,13 @@ async function bundles(seed) {
 }
 test('a page with no bridge ships none of its script', () => bundles());
 test('seeded: a bridge left on in the host is refused', () => assert.rejects(bundles('on'), /ships none of its script/));
+
+async function unusedWasm(seed) {
+  const { assertNoPublicationCode } = await import('../build.mjs');
+  const ledger = JSON.parse(await readFile('game/web/dist/ledger.json', 'utf8'));
+  const names = ledger.functions.map(row => row.name);
+  if (seed) names.push('exact_game_core::publish::publication_limit');
+  assertNoPublicationCode(names);
+}
+test('a page without publications retains no limit or packet function in its wasm ledger', () => unusedWasm());
+test('seeded publication limit linked by an unused page is refused', () => assert.rejects(unusedWasm(true), /publication code/));

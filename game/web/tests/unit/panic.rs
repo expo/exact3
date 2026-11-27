@@ -106,6 +106,22 @@ fn f64_argument_encodes_exact_bits_with_tag_7() {
 
 #[test]
 fn panic_hook_keeps_shared_refusal_payload() {
+    if std::env::var_os("EXACT_PANIC_HOOK_CHILD").is_none() {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "panic::tests::panic_hook_keeps_shared_refusal_payload",
+            ])
+            .env("EXACT_PANIC_HOOK_CHILD", "1")
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success(),
+            "{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        return;
+    }
     let refusal = Refusal {
         code: "E0340",
         arguments: vec![Argument::Unsigned(0)],

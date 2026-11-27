@@ -5,6 +5,9 @@ use exact_game_render_core::Blend;
 
 pub(super) fn register(a: &mut Attached, solids: &mut Solids, r: &mut Registrar<'_>) {
     r.look::<ModelLook>();
+    // A move can turn an owner's handedness, and with it the winding it is drawn in.
+    r.poses();
+    a.turns_uncounted = solids.fault(SolidsFault::TurnsUncounted);
     solids.light = Some(r.payload_record(&[0; PAYLOAD]));
     let mut s = a.assets.0.borrow_mut();
     assert!(
@@ -143,7 +146,9 @@ pub(super) fn draw(a: &Attached, role: Role, pass: &mut Pass<'_>, sun: usize, li
                     (false, _) => a.pipelines[a.at[sun][1] + kind],
                 }
             };
-            for mirrored in [0, MIRRORED] {
+            // A winding no owner draws the model in is not submitted.
+            let windings = [0, MIRRORED].into_iter().zip(m.drawn);
+            for (mirrored, _) in windings.filter(|w| w.1 != 0) {
                 let (geometry, start, count, base) = if m.ready {
                     let p = m.parts[part];
                     (

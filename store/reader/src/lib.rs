@@ -857,4 +857,4 @@ fn run(
 }
 
 mod native;
-pub use native::{native_directory, native_head, read_native, NativeHead};
+pub use native::{native_directory, native_head, native_log_end, read_native, NativeHead};

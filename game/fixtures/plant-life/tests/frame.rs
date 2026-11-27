@@ -1,6 +1,7 @@
 //! What a frame of the drawn garden costs the CPU, natively: a tick, its present and
 //! the renderer's advance and frame, at 2,000 and 21,100 plants, at rest and with
-//! one plant in a hundred tended each tick; growth drawn smoothly and by stage.
+//! one plant in a hundred tended each tick; growth drawn smoothly and by stage;
+//! the garden drawn with its art, every group arrived.
 //! A reading, not a check:
 //!
 //! `cargo test --release -p exact-game-plant-life --test frame -- --ignored --nocapture`
@@ -14,7 +15,7 @@ use std::time::{Duration, Instant};
 use support::*;
 
 mod exact_game_gpu_target {
-    pub use exact_gpu_device::{Capabilities, Handle, PresentTarget};
+    pub use exact_gpu_device::{Capabilities, Command as Device, Handle, PresentTarget};
 }
 
 fn stats(times: &mut [Duration]) -> (f64, f64, f64) {
@@ -32,7 +33,8 @@ fn the_cost_of_a_frame_of_the_drawn_garden() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(60);
-    println!("plants smooth changing | tick µs | present µs | render advance µs | frame µs | total median/mean/worst µs | look rows | uploaded B");
+    let baked = support::art::baked();
+    println!("plants smooth changing | tick µs | present µs | render advance µs | frame µs | total median/mean/worst µs | look rows | uploaded B | draws (instances)");
     for plants in [2_000u32, 21_100] {
         for smooth in [false, true] {
             for changing in [false, true] {
@@ -56,6 +58,12 @@ fn the_cost_of_a_frame_of_the_drawn_garden() {
                 let mut renderer =
                     exact_game_render_core::Renderer::new(Capabilities::default(), 1, 1);
                 host::producers(&mut renderer);
+                exact_game_plant_life::art::arrive_all(
+                    &mut renderer,
+                    &baked.catalogue,
+                    &baked.records,
+                )
+                .unwrap();
                 renderer.advance(&mut g.sim, &mut [&mut view], 1, &settings);
                 let target = PresentTarget::SharedTexture(Handle::new(0, 1));
                 let _ = renderer.frame(&g.sim, &view, 1.0, target.clone());
@@ -68,7 +76,7 @@ fn the_cost_of_a_frame_of_the_drawn_garden() {
                     .collect();
                 let (mut ticks, mut presents, mut syncs, mut draws, mut totals) =
                     (vec![], vec![], vec![], vec![], vec![]);
-                let (mut rows, mut bytes) = (0u64, 0u64);
+                let (mut rows, mut bytes, mut calls, mut instances) = (0u64, 0u64, 0u64, 0u64);
                 for frame in 0..frames {
                     if changing {
                         let flip = frame % 2 == 0;
@@ -88,8 +96,14 @@ fn the_cost_of_a_frame_of_the_drawn_garden() {
                     g.sim.view(&mut view, &settings);
                     renderer.sync(&g.sim, &[&view]);
                     let synced = Instant::now();
-                    let _ = renderer.frame(&g.sim, &view, 1.0, target.clone());
+                    let f = renderer.frame(&g.sim, &view, 1.0, target.clone());
                     let drawn = Instant::now();
+                    for c in &f.commands {
+                        if let Device::Draw(_, n) | Device::DrawIndexed(_, _, n) = c {
+                            (calls, instances) =
+                                (calls + 1, instances + u64::from(n.end - n.start));
+                        }
+                    }
                     bytes += renderer.counters().bytes_uploaded - before;
                     rows += report.added + report.changed + report.removed;
                     ticks.push(ticked - start);
@@ -106,9 +120,11 @@ fn the_cost_of_a_frame_of_the_drawn_garden() {
                 );
                 let (median, mean, worst) = stats(&mut totals);
                 println!(
-                    "{plants} {smooth} {changing} | {tm:.0} | {pm:.0} | {sm:.0} | {dm:.0} | {median:.0}/{mean:.0}/{worst:.0} | {} | {}",
+                    "{plants} {smooth} {changing} | {tm:.0} | {pm:.0} | {sm:.0} | {dm:.0} | {median:.0}/{mean:.0}/{worst:.0} | {} | {} | {} ({})",
                     rows / u64::from(frames),
-                    bytes / u64::from(frames)
+                    bytes / u64::from(frames),
+                    calls / u64::from(frames),
+                    instances / u64::from(frames)
                 );
             }
         }

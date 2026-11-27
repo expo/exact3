@@ -160,6 +160,12 @@ pub enum RenderFault {
     OverlayKeepsHistory,
     /// Rebuilt buffers upload retired mirror tails.
     RetainedMirrorTails,
+    /// Every view writes the first view's storage.
+    FrameBufferShared,
+    /// Frame pose pairs contain only the current pose.
+    FramePoseNowOnly,
+    /// Producer motion does not keep the view awake.
+    FrameMotionIgnored,
     /// A lit view's statement the renderer cannot keep is dropped, not refused.
     UnlitDropped,
     /// A view asked lit on a renderer with no lit post producer is not refused,

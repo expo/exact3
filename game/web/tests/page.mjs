@@ -33,7 +33,7 @@ export async function checkPage(name, { check, agree = () => {}, summary = () =>
       const args = pageBuild(name, profile, seed);
       await steps.step(args.join(' '), 'command to exit successfully', limits.build, () => runCommand(owner, args, { GAME_WEB_DIST: directory }));
       const browser = await steps.launch(selected.executable, profile);
-      results[profile] = await steps.group(`${profile}.check`, () => check(browser, origin, profile));
+      results[profile] = await steps.group(`${profile}.check`, () => check(browser, origin, profile, directory));
       await steps.close(profile);
     }
     agree(results);

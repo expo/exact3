@@ -193,7 +193,7 @@ fn arriving_input(seed: Option<Seed>) {
         |_, arrival| arrival.step(&mut |_, _, _| {}),
     )
     .unwrap();
-    assert_eq!(s.wanted(), vec![digest]);
+    assert_eq!(s.wanted().unwrap(), vec![digest]);
     let before = s.save().unwrap();
     for n in 1..=8 {
         let turn = s.live(n * 1_000_000_000).unwrap();

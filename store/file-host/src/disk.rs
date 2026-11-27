@@ -425,12 +425,8 @@ impl FileLayer for Disk {
     fn write(&mut self, n: u32, at: u64, b: &[u8]) -> Result<(), FileError> {
         match self {
             Self::One(d) => d.write(n, at, b),
-            Self::Two(v) => {
-                let mut volume = v.borrow_mut();
-                // Seal the preceding strict group only after this write passed admission.
-                volume.seal().map_err(file_error)?;
-                volume.write(n, at, b)
-            }
+            // A commit writes no owed floor first: maintenance, a freeze or a close does.
+            Self::Two(v) => v.borrow_mut().write(n, at, b),
         }
     }
     fn truncate(&mut self, n: u32, len: u64) -> Result<(), FileError> {
@@ -498,6 +494,13 @@ impl Disk {
     pub fn head(&self) -> Result<(), Refusal> {
         if let Self::Two(v) = self {
             v.borrow_mut().head().map_err(host_error)?;
+        }
+        Ok(())
+    }
+    /// A root at the open's epoch where it is above the root's.
+    pub fn grant(&self) -> Result<(), Refusal> {
+        if let Self::Two(v) = self {
+            v.borrow_mut().grant().map_err(host_error)?;
         }
         Ok(())
     }

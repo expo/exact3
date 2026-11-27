@@ -158,6 +158,9 @@ pub enum SolidsFault {
     DeclinedCasts,
     /// A material that declines the sun's shadow receives it.
     DeclinedReceives,
+    /// A move that turns an owner's handedness leaves its model counted in the
+    /// winding it was drawn in.
+    TurnsUncounted,
 }
 
 /// A shape as it is drawn: where its indices, as given and reversed, and its
@@ -198,6 +201,7 @@ struct Fit {
 /// The producer that draws [`Solid`] looks under the world's [`Sun`], [`Fill`]
 /// and [`Environment`].
 pub struct Solids {
+    pub(crate) lamps: Option<(crate::lamps::Lamps, &'static crate::lamps::Hooks)>,
     models: Option<(models::Attached, &'static models::Hooks)>,
     shapes: Vec<(Shape, Held)>,
     materials: Vec<(Material, Option<PayloadId>)>,
@@ -228,6 +232,7 @@ impl Solids {
     /// A producer with no shape and no material.
     pub fn new() -> Solids {
         Solids {
+            lamps: None,
             models: None,
             shapes: Vec::new(),
             materials: Vec::new(),
@@ -464,7 +469,7 @@ impl Solids {
         cfg!(debug_assertions) && self.faults & 1 << fault as u64 != 0
     }
 
-    fn unregistered(&self, what: &str, id: u32) {
+    pub(crate) fn unregistered(&self, what: &str, id: u32) {
         assert!(
             self.drawn.is_none(),
             "{what} {id} is given to a producer a renderer has: give every {what} first"
@@ -482,6 +487,9 @@ impl Solids {
         }
         if let Some((models, hooks)) = &self.models {
             (hooks.text)(models, &mut text);
+        }
+        if let Some((lamps, hooks)) = &self.lamps {
+            (hooks.text)(lamps, &mut text);
         }
         #[cfg(all(exact_3d_seed_host, target_arch = "wasm32"))]
         {
@@ -876,6 +884,9 @@ impl Producer for Solids {
         r.look::<Environment>();
         r.shader(self.text());
         r.payload(PAYLOAD);
+        if let Some((_, hooks)) = &self.lamps {
+            (hooks.register)(r);
+        }
         if let Some((mut models, hooks)) = self.models.take() {
             (hooks.register)(&mut models, self, r);
             self.models = Some((models, hooks));
@@ -961,7 +972,17 @@ impl Producer for Solids {
         }
     }
 
+    fn frame(&mut self, at: &FrameAt, out: &mut exact_game_render_core::FrameData<'_>) {
+        let splits = self.shadows.map(|s| s.0);
+        if let Some((lamps, hooks)) = &mut self.lamps {
+            (hooks.frame)(lamps, at, out, splits);
+        }
+    }
+
     fn forget_view(&mut self, view: ViewId) {
+        if let Some((lamps, hooks)) = &mut self.lamps {
+            (hooks.forget)(lamps, view);
+        }
         if let Some((_, parts)) = self.shadows {
             (parts.forget)(self, view);
         }
@@ -983,6 +1004,9 @@ impl Producer for Solids {
             "a `Sun` casts shadows and the producer has no cascades: give it some \
              (`Solids::shadows`), or declare the sun with `shadows(false)`"
         );
+        if let Some((lamps, hooks)) = &mut self.lamps {
+            (hooks.sync)(lamps, changes, out);
+        }
         let light = *self.light.get_or_insert_with(|| out.payload(&[0; PAYLOAD]));
         assert_eq!(
             light.index(),
@@ -1127,6 +1151,11 @@ impl Producer for Solids {
             (hooks.report)(models, self, view, out);
         }
         out.each(|posed| {
+            if let Some((_, hooks)) = &self.lamps {
+                if let Some(placed) = (hooks.report)(posed, view) {
+                    return Some(placed);
+                }
+            }
             if posed.record.sort >> 56 >= SKY {
                 return None;
             }

@@ -65,6 +65,8 @@ pub trait Producer: 'static {
     }
     /// A view is gone (`Renderer::forget`): drops what is kept under it.
     fn forget_view(&mut self, _view: ViewId) {}
+    /// Writes registered view buffers and reports motion at this frame.
+    fn frame(&mut self, _at: &FrameAt, _out: &mut crate::FrameData<'_>) {}
     /// At each frame of a lit view, before its passes: fits the depth passes the
     /// producer declared ([`Registrar::depth_passes`]) to the camera the view
     /// draws with at that frame. A pass given no camera is not drawn; then none
@@ -342,9 +344,10 @@ pub(crate) struct Registered {
     pub pixel: Option<(PixelInit, PixelConfig)>,
     pub post: Option<&'static crate::post::PostHooks>,
     /// The depth passes it declared, and their size.
+    pub buffers: Option<Box<crate::gpu::buffers::Declaration>>,
     pub depth: Option<(&'static [&'static str], [u32; 2])>,
     /// What installs its depth passes and its blended phase, once declared.
-    pub admit: [Option<crate::phases::Admit>; 2],
+    pub admit: [Option<crate::phases::Admit>; 3],
 }
 
 /// An array texture a producer registered.

@@ -154,6 +154,9 @@ refusals! { pub,
     asset(handle: u64, code: &'static str, fix: &'static str) = "E0172": "the record of asset {handle:#018x} is refused ({code}), and the game does not start; fix: {fix}";
     catalogue(code: &'static str, fix: &'static str) = "E0173": "the asset catalogue is refused ({code}); fix: {fix}";
     unshelved() = "E0174": "no asset catalogue is shelved; fix: shelve the catalogue the bake wrote after make";
+    uncatalogued(path: &'static str, fix: &'static str) = "E0192": "the asset catalogue holds no model `{path}`, which the game draws, and the game does not start; fix: {fix}";
+    no_content() = "E0191": "the world supplies no content, so there is nothing to add bytes to; fix: supply content only to a world whose game registers a content resource";
+    shelved_with() = "E0190": "the catalogue was shelved with `shelve_with`, and the game arrives its records itself; fix: ask what it wants and give each record through `Session::arrives`";
     alloc_failed() = "E0101": "input allocation failed; fix: send fewer bytes";
     world_exists() = "E0102": "world exists; fix: use load or a new session";
     missing_seed() = "E0103": "missing seed; fix: append eight seed bytes";

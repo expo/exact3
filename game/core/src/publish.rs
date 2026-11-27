@@ -47,15 +47,18 @@ impl<T: Data> Publication<T> {
 pub struct Publish {
     name: &'static str,
     bytes: Rc<[u8]>,
+    refusal: Option<PublicationRefusal>,
     born: u64,
 }
 impl Publish {
     /// Encodes a record of the declaration's type. A scope that does not rerun
     /// calls none of this; byte equality decides whether a rerun changed it.
     pub fn new<T: Data>(name: Publication<T>, value: &T) -> Self {
+        let bytes = data::encode(value);
         Self {
             name: name.name,
-            bytes: data::encode(value).into(),
+            refusal: publication_limit(&T::shape(), &bytes),
+            bytes: bytes.into(),
             born: 0,
         }
     }
@@ -71,6 +74,103 @@ impl Publish {
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
+    /// The capacity this value exceeds before a page boundary.
+    pub fn refusal(&self) -> Option<&PublicationRefusal> {
+        self.refusal.as_ref()
+    }
+}
+
+/// A field over capacity: unit 0 is bytes, 1 is items, 2 is malformed data, and 3 is an integer outside the plain range.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PublicationRefusal(pub Rc<str>, pub u32, pub u32, pub u8);
+
+fn publication_limit(shape: &data::Shape, bytes: &[u8]) -> Option<PublicationRefusal> {
+    fn refused(path: &str, actual: u32, limit: u32, unit: u8) -> PublicationRefusal {
+        let path = if path.is_empty() { "<value>" } else { path };
+        PublicationRefusal(path.into(), actual, limit, unit)
+    }
+    fn below(
+        shape: &data::Shape,
+        r: &mut data::Reader,
+        path: &mut String,
+        field: &str,
+    ) -> Result<(), PublicationRefusal> {
+        let n = path.len();
+        if !path.is_empty() {
+            path.push('.');
+        }
+        path.push_str(field);
+        let done = read(shape, r, path);
+        path.truncate(n);
+        done
+    }
+    fn read(
+        shape: &data::Shape,
+        r: &mut data::Reader,
+        path: &mut String,
+    ) -> Result<(), PublicationRefusal> {
+        use data::Shape::*;
+        let take =
+            |r: &mut data::Reader, n| r.take(n).map(drop).map_err(|_| refused(path, 0, 0, 2));
+        match shape {
+            Bool => r.bool().map(drop).map_err(|_| refused(path, 0, 0, 2)),
+            U8 | I8 => take(r, 1),
+            U16 | I16 => take(r, 2),
+            U32 | I32 | F32 => take(r, 4),
+            F64 => take(r, 8),
+            U64 | I64 => {
+                let value = r.u64().map_err(|_| refused(path, 0, 0, 2))?;
+                let magnitude = if matches!(shape, I64) {
+                    (value as i64).unsigned_abs()
+                } else {
+                    value
+                };
+                (magnitude <= 9_007_199_254_740_991)
+                    .then_some(())
+                    .ok_or_else(|| refused(path, 0, 0, 3))
+            }
+            Str(cap) => {
+                let n = r.u32().map_err(|_| refused(path, 0, 0, 2))?;
+                let limit = if cap.0 == u32::MAX { 4096 } else { cap.0 };
+                (n <= limit)
+                    .then_some(())
+                    .ok_or_else(|| refused(path, n, limit, 0))?;
+                take(r, n as usize)
+            }
+            Seq(item, cap) => {
+                let n = r.u32().map_err(|_| refused(path, 0, 0, 2))?;
+                let limit = if cap.0 == u32::MAX { 256 } else { cap.0 };
+                (n <= limit)
+                    .then_some(())
+                    .ok_or_else(|| refused(path, n, limit, 1))?;
+                (0..n).try_for_each(|_| read(item, r, path))
+            }
+            Array(item, n) => (0..*n).try_for_each(|_| read(item, r, path)),
+            Option(item) => match r.bool().map_err(|_| refused(path, 0, 0, 2))? {
+                true => read(item, r, path),
+                false => Ok(()),
+            },
+            Record(record) => record
+                .fields
+                .iter()
+                .try_for_each(|field| below(&field.shape, r, path, field.name)),
+            Enum(e) => {
+                let tag = r.u32().map_err(|_| refused(path, 0, 0, 2))?;
+                e.variants
+                    .iter()
+                    .find(|variant| variant.tag == tag)
+                    .ok_or_else(|| refused(path, 0, 0, 2))?
+                    .fields
+                    .iter()
+                    .try_for_each(|field| below(&field.shape, r, path, field.name))
+            }
+        }
+    }
+    let mut reader = data::Reader::new(bytes);
+    let mut path = String::new();
+    read(shape, &mut reader, &mut path)
+        .and_then(|()| reader.finish().map_err(|_| refused(&path, 0, 0, 2)))
+        .err()
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Published(pub Publish);
@@ -225,5 +325,95 @@ impl crate::looks::Projection for Rows {
             self.record(serial, change);
         }
         self.pending.clear();
+    }
+}
+
+#[cfg(all(test, debug_assertions))]
+mod limit_tests {
+    use super::*;
+
+    #[derive(Clone, Data)]
+    struct Payload {
+        #[data(owned)]
+        items: Vec<u8>,
+        #[data(owned)]
+        text: String,
+    }
+
+    fn check(value: Payload, field: &str, unit: u8, seed_after_transfer: bool) {
+        let publication = Publish::new(Publication::named("hud"), &value);
+        let refusal = publication.refusal();
+        let transferred = if seed_after_transfer || refusal.is_none() {
+            publication.bytes().to_vec()
+        } else {
+            Vec::new()
+        };
+        assert!(
+            transferred.is_empty(),
+            "the value is refused before transfer"
+        );
+        let refusal = refusal.unwrap();
+        assert_eq!((&*refusal.0, refusal.3), (field, unit));
+    }
+
+    #[test]
+    fn integer_limits_name_the_field_before_transfer() {
+        #[derive(Clone, Copy, Data)]
+        struct Wallet {
+            coins: i64,
+        }
+        for value in [-9_007_199_254_740_991, 9_007_199_254_740_991] {
+            assert!(
+                Publish::new(Publication::named("wallet"), &Wallet { coins: value })
+                    .refusal()
+                    .is_none()
+            );
+        }
+        for value in [i64::MIN, -9_007_199_254_740_992, 9_007_199_254_740_992] {
+            let p = Publish::new(Publication::named("wallet"), &Wallet { coins: value });
+            assert_eq!(p.refusal().map(|r| (&*r.0, r.3)), Some(("coins", 3)));
+        }
+        assert!(Publish::new(Publication::named("unsigned"), &u64::MAX)
+            .refusal()
+            .is_some());
+    }
+
+    #[test]
+    fn default_publication_capacities_hold_nested_fields_at_their_limits() {
+        let publication = Publish::new(
+            Publication::named("hud"),
+            &Payload {
+                items: vec![0; 256],
+                text: "x".repeat(4096),
+            },
+        );
+        assert_eq!(publication.refusal(), None);
+        check(
+            Payload {
+                items: vec![0; 257],
+                text: String::new(),
+            },
+            "items",
+            1,
+            false,
+        );
+        check(
+            Payload {
+                items: Vec::new(),
+                text: "x".repeat(4097),
+            },
+            "text",
+            0,
+            false,
+        );
+    }
+
+    #[test]
+    fn seeded_limit_checked_after_transfer_is_refused() {
+        let value = Payload {
+            items: vec![0; 257],
+            text: String::new(),
+        };
+        assert!(std::panic::catch_unwind(|| check(value, "items", 1, true)).is_err());
     }
 }

@@ -4,14 +4,16 @@ use exact_store_faults::{NativeCut, NativeOp};
 use exact_store_reader::{read_native, Outcome};
 use std::{collections::BTreeSet, os::unix::fs::MetadataExt};
 
-struct Base {
-    root: PathBuf,
-    files: Vec<(PathBuf, u64, Vec<u8>)>,
+pub(super) struct Base {
+    pub(super) root: PathBuf,
+    pub(super) files: Vec<(PathBuf, u64, Vec<u8>)>,
     folders: Vec<PathBuf>,
     owner: Option<Vec<u8>>,
 }
 /// The selector and the store directory it names, from a cut's image of the partition.
-fn selected(image: &BTreeMap<String, Vec<u8>>) -> Option<(Vec<u8>, BTreeMap<String, Vec<u8>>)> {
+pub(super) fn selected(
+    image: &BTreeMap<String, Vec<u8>>,
+) -> Option<(Vec<u8>, BTreeMap<String, Vec<u8>>)> {
     let selector = image.get("selector")?.clone();
     let dir = exact_store_reader::native_directory(7, &selector)? + "/";
     let files = image
@@ -21,7 +23,7 @@ fn selected(image: &BTreeMap<String, Vec<u8>>) -> Option<(Vec<u8>, BTreeMap<Stri
     Some((selector, files))
 }
 impl Base {
-    fn take(root: PathBuf) -> Self {
+    pub(super) fn take(root: PathBuf) -> Self {
         let (mut files, mut folders) = (Vec::new(), Vec::new());
         let mut dirs = vec![root.clone()];
         while let Some(dir) = dirs.pop() {
@@ -43,7 +45,7 @@ impl Base {
             owner: None,
         }
     }
-    fn model(&self) -> NativeCut {
+    pub(super) fn model(&self) -> NativeCut {
         let mut m = NativeCut::default();
         if let Some(owner) = &self.owner {
             m.previous_owner(owner.clone());
@@ -325,12 +327,13 @@ fn flush_publication_pays_for_its_new_and_retired_names() {
                 _ => {}
             }
         }
-        // Freeze publishes a log and manifest, syncs one root and retires the old
-        // manifest. The flush creates its run file, syncs what it appended and then the
-        // root alone (LLP 1172.026.004.002.000 §2.6), and retires the frozen log.
+        // Freeze publishes a log and manifest, syncs one root and its first head, and
+        // retires the old manifest. The flush creates its run file, syncs what it appended
+        // and then the root alone and its first head (LLP 1172.026.004.002.000 §2.6), and
+        // retires the frozen log.
         assert_eq!(
             (syncs, renamed, directories, retired),
-            (6, 3, 5, 2),
+            (8, 3, 5, 2),
             "freeze and flush barriers"
         );
         println!("freeze and flush {size} entries: {syncs} file syncs, {renamed} renames, {directories} directory syncs, {retired} unlinks in {:?}",t.elapsed());
@@ -367,7 +370,7 @@ fn after_cut(image: &BTreeMap<String, Vec<u8>>, kept: Option<u128>) -> Result<()
         put(&mut h, 1, Durability::Strict);
         return Ok(());
     };
-    let commits = u64::from(Some(read_selector(&selector).unwrap().incarnation) == kept);
+    let commits = u64::from(Some(read_selector(&selector).unwrap().store) == kept);
     match read_native(7, &selector, &files) {
         Outcome::Store(s) if s.last_commit == commits => {}
         other => return Err(format!("the reader found {other:?}")),
@@ -393,6 +396,10 @@ fn creation_and_destroy_cuts_open_or_resume() {
             put(&mut h, 1, Durability::Strict);
         }
         let base = Base::take(root.path().to_owned());
+        let kept = destroy.then(|| {
+            let selector = fs::read(root.path().join("selector")).unwrap();
+            read_selector(&selector).unwrap().store
+        });
         host.events.take();
         if destroy {
             host.destroy(root.path()).unwrap();
@@ -408,7 +415,7 @@ fn creation_and_destroy_cuts_open_or_resume() {
                 if !seen.insert(digest(&image)) {
                     return;
                 }
-                if let Err(e) = after_cut(&image, destroy.then_some(11)) {
+                if let Err(e) = after_cut(&image, kept) {
                     failures.push(format!("destroy {destroy}, before {op:?}: {e}"));
                 }
             });
@@ -728,7 +735,8 @@ fn publications(seed: exact_store_web::native::runs::Seed) -> Result<String, Str
             }
             if slot && !appended.is_empty() && renames == 0 {
                 plain += 1;
-                if syncs != appended.len() + 1 || dirs != unlinks {
+                // Each appended file, the root, and the root's first head.
+                if syncs != appended.len() + 2 || dirs != unlinks {
                     return Err(format!(
                         "a publication appending to {} files made {syncs} barriers and {} directory syncs",
                         appended.len(),
