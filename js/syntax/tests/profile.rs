@@ -54,7 +54,7 @@ fn seeded_refused_forms() {
     analyze("'use strict'; let a=2", Mode::Script, &Options::default()).unwrap();
 }
 #[test]
-fn sdk_admission() {
+fn stand_in_admission_fixtures() {
     let r =
         report("let fast; try { fast = new Function('x', 'return x'); } catch { fast = x => x; }");
     assert_eq!(r.eval_sites.len(), 1);

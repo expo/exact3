@@ -290,7 +290,7 @@ fn seeded_corrupt_compiled_site_is_refused_before_load() {
     assert!(exact_js_vm::verify_bytecode(&a.encode()).is_err());
 }
 #[test]
-fn seeded_refused_forms_sdk_fallback() {
+fn seeded_refused_forms_stand_in_fallback() {
     let mut r=realm("export function main(){try{new Function('return 1')()}catch(e){return 'fallback:' + e.name}}",Mode::Module,Limits::default());
     assert_eq!(
         call(&mut r, &Shape::String),

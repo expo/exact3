@@ -16,7 +16,7 @@ fn list(s: Shape) -> Shape {
     Shape::List(Box::new(s))
 }
 #[test]
-fn seeded_schema_validator_paths() {
+fn seeded_stand_in_schema_validator_paths() {
     let src = r#"
         type Issue = {path:string,code:string};
         function issues(rows:any[]):Issue[] {
@@ -59,7 +59,7 @@ fn seeded_schema_validator_paths() {
     );
 }
 #[test]
-fn seeded_effect_registry_pipeline_and_scope() {
+fn seeded_stand_in_effect_registry_pipeline_and_scope() {
     let src = r#"
         type Fault={tag:string,cause:number};
         function registry(){return globalThis[Symbol.for("effect/GlobalValue")]??=new Map()}
@@ -81,7 +81,7 @@ fn seeded_effect_registry_pipeline_and_scope() {
     }
 }
 #[test]
-fn seeded_caltrain_station_departures() {
+fn seeded_stand_in_caltrain_station_departures() {
     let src = r#"
         type Station={name:string,minute:number,north:boolean};
         export function main(rows:Station[]){const upcoming=rows.filter(s=>s.north && s.minute>=600)

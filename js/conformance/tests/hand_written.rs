@@ -3,10 +3,10 @@ use exact_js_conformance::{Case, Expect, Report};
 use Expect::{Async, Parse, Runtime, Truth};
 
 #[test]
-fn seeded_es2024_core_directories() {
-    let dirs: &[(&str, &[(Expect<'_>, &str)])] = &[
+fn seeded_hand_written_core_cases() {
+    let groups: &[(&str, &[(Expect<'_>, &str)])] = &[
         (
-            "language/expressions",
+            "expressions",
             &[
                 (Truth, "return 1+2*3===7"),
                 (Truth, "return (1<<3 | 2)===10"),
@@ -17,7 +17,7 @@ fn seeded_es2024_core_directories() {
             ],
         ),
         (
-            "language/statements",
+            "statements",
             &[
                 (Truth, "let x=0;do{x++}while(x<3);return x===3"),
                 (Truth, "let s=0;for(let i=1;i<=4;i++)s+=i;return s===10"),
@@ -27,7 +27,7 @@ fn seeded_es2024_core_directories() {
             ],
         ),
         (
-            "language/closures",
+            "closures",
             &[
                 (Truth, "let x=1;const f=()=>++x;return f()===2 && f()===3"),
                 (Truth, "let a=[];for(let i=0;i<3;i++)a.push(()=>i);return a[0]()===0 && a[2]()===2"),
@@ -37,7 +37,7 @@ fn seeded_es2024_core_directories() {
             ],
         ),
         (
-            "language/classes",
+            "classes",
             &[
                 (Truth, "class A{constructor(n){this.n=n}}return new A(3).n===3"),
                 (Truth, "class A{get x(){return 9}}return new A().x===9"),
@@ -46,7 +46,7 @@ fn seeded_es2024_core_directories() {
             ],
         ),
         (
-            "language/destructuring",
+            "destructuring",
             &[
                 (Truth, "let [x,,z]=[3,4,5];return x+z===8"),
                 (Truth, "const {x:y}={x:7};return y===7"),
@@ -55,7 +55,7 @@ fn seeded_es2024_core_directories() {
             ],
         ),
         (
-            "language/exceptions",
+            "exceptions",
             &[
                 (Truth, "let x=0;try{throw 5}catch(e){x=e}finally{x++}return x===6"),
                 (Truth, "function f(){try{return 4}finally{return 2}}return f()===2"),
@@ -64,7 +64,7 @@ fn seeded_es2024_core_directories() {
             ],
         ),
         (
-            "built-ins/Object",
+            "Object",
             &[
                 (Truth, "return Object.is(NaN,NaN) && !Object.is(0,-0)"),
                 (Truth, "let p={x:3};return Object.create(p).x===3"),
@@ -74,7 +74,7 @@ fn seeded_es2024_core_directories() {
             ],
         ),
         (
-            "built-ins/Array",
+            "Array",
             &[
                 (Truth, "return [1,2,3].filter(x=>x%2).join(',')==='1,3'"),
                 (Truth, "return [1,2,3].reduce((a,b)=>a+b,0)===6"),
@@ -84,7 +84,7 @@ fn seeded_es2024_core_directories() {
             ],
         ),
         (
-            "built-ins/String",
+            "String",
             &[
                 (Truth, "return '😀'.length===2 && '😀'.codePointAt(0)===128512"),
                 (Truth, "return '  train  '.trim()==='train'"),
@@ -94,7 +94,7 @@ fn seeded_es2024_core_directories() {
             ],
         ),
         (
-            "built-ins/Number",
+            "Number",
             &[
                 (Truth, "return Number.isNaN(NaN) && !Number.isNaN('bad')"),
                 (Truth, "return Number.isSafeInteger(9007199254740991) && !Number.isSafeInteger(9007199254740992)"),
@@ -103,7 +103,7 @@ fn seeded_es2024_core_directories() {
             ],
         ),
         (
-            "built-ins/Math",
+            "Math",
             &[
                 (Truth, "return Math.imul(0xffffffff,5)===-5"),
                 (Truth, "return Math.clz32(1)===31"),
@@ -112,7 +112,7 @@ fn seeded_es2024_core_directories() {
             ],
         ),
         (
-            "built-ins/JSON",
+            "JSON",
             &[
                 (Truth, r#"return JSON.parse('{"x":[3]}').x[0]===3"#),
                 (Truth, "return JSON.stringify([undefined,NaN])==='[null,null]'"),
@@ -121,7 +121,7 @@ fn seeded_es2024_core_directories() {
             ],
         ),
         (
-            "built-ins/Map",
+            "Map",
             &[
                 (Truth, "let m=new Map();let x={};m.set(x,3);return m.get(x)===3 && !m.has({})"),
                 (Truth, "let m=new Map([[1,2]]);m.set(1,5);return m.size===1 && m.get(1)===5"),
@@ -130,7 +130,7 @@ fn seeded_es2024_core_directories() {
             ],
         ),
         (
-            "built-ins/Set",
+            "Set",
             &[
                 (Truth, "return new Set([1,2,1]).size===2"),
                 (Truth, "let s=new Set();return s.add('a')===s && s.has('a')"),
@@ -139,7 +139,7 @@ fn seeded_es2024_core_directories() {
             ],
         ),
         (
-            "built-ins/WeakMap",
+            "WeakMap",
             &[
                 (Truth, "let m=new WeakMap(),x={};m.set(x,0);return m.has(x) && m.get(x)===0"),
                 (Truth, "let m=new WeakMap(),x={};m.set(x,3);return m.delete(x) && m.get(x)===undefined"),
@@ -148,7 +148,7 @@ fn seeded_es2024_core_directories() {
             ],
         ),
         (
-            "built-ins/Promise",
+            "Promise",
             &[
                 (Async, "Promise.resolve(3).then(x=>$DONE(x===3?undefined:'value'))"),
                 (Async, "Promise.reject(4).catch(x=>$DONE(x===4?undefined:'reason'))"),
@@ -157,7 +157,7 @@ fn seeded_es2024_core_directories() {
             ],
         ),
         (
-            "built-ins/TypedArray",
+            "TypedArray",
             &[
                 (Truth, "const a=new Uint8Array(2);a[0]=257;return a[0]===1 && a[1]===0"),
                 (Truth, "let a=new Int8Array([255]);return a[0]===-1"),
@@ -166,7 +166,7 @@ fn seeded_es2024_core_directories() {
             ],
         ),
         (
-            "built-ins/DataView",
+            "DataView",
             &[
                 (Truth, "const v=new DataView(new ArrayBuffer(8));v.setUint32(0,0x01020304);return v.getUint8(0)===1"),
                 (Truth, "const v=new DataView(new ArrayBuffer(8));v.setInt32(0,-8,true);return v.getInt32(0,true)===-8"),
@@ -175,7 +175,7 @@ fn seeded_es2024_core_directories() {
             ],
         ),
         (
-            "profile/e6-strict-and-eval",
+            "strict profile and eval",
             &[
                 (Parse("e6.with-statement"), "with({}){}"),
                 (Parse("e6.computed-dynamic-import"), "import(x)"),
@@ -186,9 +186,9 @@ fn seeded_es2024_core_directories() {
         ),
     ];
     let mut report = Report::default();
-    for &(directory, cases) in dirs {
+    for &(topic, cases) in groups {
         for &(expect, body) in cases {
-            report.run(directory, Case { body, expect });
+            report.run(topic, Case { body, expect });
         }
     }
     println!("{report}");

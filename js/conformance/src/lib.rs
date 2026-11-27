@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! Strict module cases with phase-specific negative expectations (LLP 1189).
+//! Hand-written strict module cases with phase-specific negative expectations (LLP 1189).
 use exact_js_compile::compile;
 use exact_js_syntax::{parse, Mode};
 use exact_js_typed_arrays::TypedArrays;
@@ -94,29 +94,29 @@ impl Case<'_> {
 }
 #[derive(Default)]
 pub struct Report {
-    dirs: BTreeMap<String, (usize, usize)>,
+    topics: BTreeMap<String, (usize, usize)>,
     pub failures: Vec<String>,
 }
 impl Report {
-    pub fn run(&mut self, dir: &str, case: Case<'_>) {
-        let row = self.dirs.entry(dir.into()).or_default();
+    pub fn run(&mut self, topic: &str, case: Case<'_>) {
+        let row = self.topics.entry(topic.into()).or_default();
         match case.run() {
             Ok(()) => row.0 += 1,
             Err(e) => {
                 row.1 += 1;
-                self.failures.push(format!("{dir}: {}: {e}", case.body));
+                self.failures.push(format!("{topic}: {}: {e}", case.body));
             }
         }
     }
     pub fn passed(&self) -> usize {
-        self.dirs.values().map(|r| r.0).sum()
+        self.topics.values().map(|r| r.0).sum()
     }
 }
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "| Directory | Pass | Fail |\n|---|---:|---:|")?;
-        for (dir, (pass, fail)) in &self.dirs {
-            writeln!(f, "| {dir} | {pass} | {fail} |")?;
+        writeln!(f, "| Topic | Pass | Fail |\n|---|---:|---:|")?;
+        for (topic, (pass, fail)) in &self.topics {
+            writeln!(f, "| {topic} | {pass} | {fail} |")?;
         }
         for e in &self.failures {
             writeln!(f, "{e}")?;
