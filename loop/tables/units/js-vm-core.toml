@@ -1,0 +1,11 @@
+check = "cargo test -p exact-js-vm --lib --test ic --test s1_core"
+measured_ms = 169
+budget_ms = 400
+readings_ms = [169, 161, 161, 161, 160]
+
+gate = true
+
+package = "exact-js-vm"
+paths = ["js/vm-api", "js/builtins/core", "js/value", "plan", "num"]
+
+reason = "The VM library, inline caches, verifier, checkpoint and host door are exercised on the blocking path."

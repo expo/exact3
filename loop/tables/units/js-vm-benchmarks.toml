@@ -1,0 +1,8 @@
+prepare = "cargo build --locked --release -p exact-js-bench --bins"
+check = "target/release/exact-js-bench"
+
+gate = false
+
+package = "exact-js-bench"
+
+reason = "The release workloads include eleven cold and warm samples and a full 16 MiB typed-array traversal per sample."

@@ -1,0 +1,8 @@
+prepare = "cargo build --locked --release -p exact-js-bench --bins"
+check = "target/release/core_only && target/release/core_plus_typed && wc -c target/release/core_only target/release/core_plus_typed"
+
+gate = false
+
+package = "exact-js-bench"
+
+reason = "Run both stripped release probes and record linked bytes with and without the typed-array unit."

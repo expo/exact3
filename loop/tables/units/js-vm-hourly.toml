@@ -1,0 +1,7 @@
+check = "cargo test -p exact-js-vm"
+
+gate = false
+
+package = "exact-js-vm"
+
+reason = "The full VM suite includes the counting allocator and sparse-page fixture."

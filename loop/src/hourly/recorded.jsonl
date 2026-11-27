@@ -626,3 +626,17 @@
 {"command":"cargo test --release -p exact-store-file-host --features observe --lib -- native::cuts_tests::every_cut_of_a --ignored && cargo test --release -p exact-store-file-host --features observe --test files -- native::parts:: --ignored --skip bare_fills && cargo test --release -p exact-store-file-host --features observe --test collection -- sync_parts::first_syncs_at_512_000_rows sync_parts::page_replaces_at_ sync_parts::seeded_no_gap_cut --ignored --nocapture","seconds":700.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test --release -p exact-store-file-host --features observe --test conformance --test native_conformance -- --nocapture && cargo test --release -p exact-store-file-host --test process process_death -- --ignored --nocapture","seconds":271.51,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test --release -p exact-store-file-host --features observe --lib --test files --test collection --test native_collection --test comparison -- --nocapture","seconds":110.2,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-js-vm-api","seconds":0.144754,"build_seconds":3.150492}
+{"command":"cargo test -p exact-js-vm","seconds":0.266758,"build_seconds":0.272207}
+{"command":"cargo test -p exact-js-builtins-core","seconds":0.133165,"build_seconds":0.109178}
+{"command":"cargo test -p exact-js-typed-arrays","seconds":9.490762,"build_seconds":0.378284}
+{"command":"cargo test -p exact-js-bridge","seconds":2.326991,"build_seconds":0.478125}
+{"command":"cargo test -p exact-js-conformance","seconds":0.837002,"build_seconds":0.51993}
+{"command":"cargo test -p exact-js-bench","seconds":0.144559,"build_seconds":0.485787}
+{"command":"prepare: cargo build --locked --release -p exact-js-bench --bins\ncheck: target/release/core_only && target/release/core_plus_typed && wc -c target/release/core_only target/release/core_plus_typed","seconds":0.003995,"build_seconds":0.145639}
+{"command":"prepare: cd js/conformance && bun install --frozen-lockfile --ignore-scripts --cache-dir ../../target/js-sdk-cache && bun bundle.mjs ../../target/js-sdk-bundles\ncheck: S2_BUNDLES=\"$PWD/target/js-sdk-bundles\" cargo test -p exact-js-syntax --test bundles pinned_sdk_admission -- --ignored --exact","seconds":0.29,"build_seconds":1.48}
+{"command":"cargo test -p exact-js-compile","seconds":0.24866,"build_seconds":0.137583}
+{"command":"cargo test -p exact-js-syntax","seconds":0.188905,"build_seconds":0.391274}
+{"command":"cargo test -p exact-js-vm --lib --test ic --test s1_core","seconds":0.149081,"build_seconds":0.120134}
+{"command":"cargo test -p exact-js-typed-arrays --lib --test compiled -- --skip seeded_checksum_reads_sixteen_mib","seconds":0.145876,"build_seconds":0.135881}
+{"command":"prepare: cargo build --locked --release -p exact-js-bench --bins\ncheck: target/release/exact-js-bench","seconds":161.79,"build_seconds":0.145639}

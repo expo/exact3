@@ -1,0 +1,11 @@
+check = "cargo test -p exact-js-compile"
+measured_ms = 329
+budget_ms = 700
+readings_ms = [317, 318, 312, 313, 329]
+
+gate = true
+
+package = "exact-js-compile"
+paths = ["js/syntax", "js/vm-api", "js/vm", "js/builtins/core", "js/value", "plan", "num"]
+
+reason = "The compiler's execution tests exercise the emitted bytecode on the VM."
