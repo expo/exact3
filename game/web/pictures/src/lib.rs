@@ -33,11 +33,10 @@ pub fn shelve<G: Pictured>(s: &mut Session) -> u32 {
         shared.seed = Some(exact_game_web::Seed::RebuildLeavesGateOpen);
     }
     let done = shared.shelve(catalogue, G::pictures, exact_game_2d::arrive);
-    let wanted = shared.wanted();
-    if done.is_ok() {
+    let done = done.and_then(|()| shared.wanted()).map(|wanted| {
         s.output.clear();
         wanted.iter().for_each(|d| s.output.extend(d.to_le_bytes()));
-    }
+    });
     s.done(done)
 }
 

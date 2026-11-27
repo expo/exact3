@@ -9,7 +9,10 @@ pub(super) enum Contents {
 pub(super) struct Entry {
     file: File,
     pub(super) path: PathBuf,
-    pub(super) version: u64,
+    /// The file's identity, drawn when it was made.
+    pub(super) id: u64,
+    /// A recovery's log, named by its identity until it takes a file number of its own.
+    recovered: bool,
     staged: bool,
     length: u64,
     synced: bool,
@@ -29,97 +32,117 @@ pub(crate) struct Volume {
     lease: File,
     slots: File,
     selector: Selector,
+    /// The epoch the open was granted, which every root it writes carries.
+    epoch: u64,
+    /// This open's session, which every frame it writes carries.
+    session: u64,
     pub(super) root: Slot,
     /// The part layout the root names.
     pub(crate) layout: Layout,
+    /// What each slot holds as this writer last wrote or read it.
+    roots: [Option<Slot>; 3],
+    heads: [Option<Slot>; 2],
+    /// The root slot of the anchor, and the head slot holding its first head.
+    anchor: Option<usize>,
+    first_head: Option<usize>,
     head_generation: u64,
-    serial: u64,
     manifests: [Vec<u8>; 2],
     pub(super) files: BTreeMap<u32, Entry>,
     pub(super) names: Names,
     debris: Vec<PathBuf>,
 }
 pub(super) fn own_name(name: &str) -> bool {
-    let decimal = |n: &str| n.parse::<u64>().is_ok_and(|id| id.to_string() == n);
-    if let Some(stem) = name.strip_suffix(".stage") {
-        return stem == "0" || stem.strip_prefix('m').is_some_and(decimal);
+    let decimal = |n: &str| n.parse::<u32>().is_ok_and(|id| id.to_string() == n);
+    let hex = |n: &str| n.len() == 16 && n.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'));
+    match name.strip_suffix(".stage") {
+        Some(stem) => stem == "0" || stem.strip_prefix('m').is_some_and(decimal),
+        None => {
+            name.strip_prefix(['r', 'm', 't']).is_some_and(decimal)
+                || name
+                    .strip_prefix('l')
+                    .is_some_and(|n| match n.split_once('-') {
+                        Some((a, b)) => decimal(a) && hex(b),
+                        None => decimal(n),
+                    })
+        }
     }
-    if let Some(id) = name.strip_prefix(['r', 'm']) {
-        return decimal(id);
-    }
-    name.strip_prefix(['t', 'l'])
-        .and_then(|n| n.split_once('-'))
-        .is_some_and(|(a, b)| decimal(a) && decimal(b))
 }
 impl Volume {
     pub(super) fn blank(
         dir: PathBuf,
         selector: Selector,
         lease: File,
-        names: Names,
+        mut names: Names,
+        epoch: u64,
     ) -> Result<Self, Refusal> {
         let slots = OpenOptions::new()
             .read(true)
             .write(true)
             .open(dir.join("0"))
             .map_err(missing)?;
-        if slots.metadata().map_err(host_error)?.len() != 4 * UNIT as u64 {
+        if slots.metadata().map_err(host_error)?.len() != (SLOTS * UNIT) as u64 {
             return Err(damage("invalid slots file length"));
         }
+        let session = names.draw64().map_err(host_error)?;
         Ok(Self {
             dir,
             lease,
             slots,
             selector,
+            epoch,
+            session,
             root: Slot::default(),
             layout: Layout::default(),
+            roots: [None; 3],
+            heads: [None; 2],
+            anchor: None,
+            first_head: None,
             head_generation: 0,
-            serial: 0,
             manifests: Default::default(),
             files: BTreeMap::new(),
             names,
             debris: Vec::new(),
         })
     }
+    /// Reads the store the selector names, refusing an epoch below the root's before
+    /// anything is written.
     pub(super) fn load(
         dir: PathBuf,
         selector: Selector,
         lease: File,
         names: Names,
+        epoch: u64,
     ) -> Result<Self, Refusal> {
-        let mut v = Self::blank(dir, selector, lease, names)?;
-        let mut bytes = vec![0; 4 * UNIT];
+        let mut v = Self::blank(dir, selector, lease, names, epoch)?;
+        let mut bytes = vec![0; SLOTS * UNIT];
         v.names.read(&v.dir.join("0")).map_err(host_error)?;
         v.slots.read_exact_at(&mut bytes, 0).map_err(missing)?;
-        let mut roots = bytes[..2 * UNIT]
-            .chunks_exact(UNIT)
-            .zip(0..)
-            .filter_map(|(b, i)| Some((read_root(b, i)?, read_layout(b)?)))
-            .collect::<Vec<_>>();
-        roots.sort_by_key(|s| s.0.generation);
-        let (root, layout) = roots
-            .pop()
-            .ok_or_else(|| damage("no valid native root slot"))?;
-        let roots: Vec<Slot> = roots.into_iter().map(|r| r.0).collect();
-        if root.incarnation != selector.incarnation
-            || roots
-                .last()
-                .is_some_and(|r| r.generation == root.generation)
-        {
-            return Err(damage("root does not identify the selected incarnation"));
+        let slots = read_slots(&bytes, selector.store)?;
+        let root = slots.root;
+        if epoch < root.epoch {
+            return Err(Refusal::Superseded {
+                requested: epoch,
+                recorded: root.epoch,
+            });
         }
-        v.root = root;
-        v.layout = layout;
-        // Head generation is used only to replace the older advertisement.
-        v.head_generation = bytes[2 * UNIT..]
-            .chunks_exact(UNIT)
-            .filter_map(|b| read_slot(b, true))
-            .map(|s| s.generation)
+        (v.root, v.layout, v.roots, v.heads) = (root, slots.layout, slots.roots, slots.heads);
+        v.anchor = Some(slots.anchor);
+        // The anchor's first head is the older head under it: a later one never overwrites it.
+        let anchor = slots.roots[slots.anchor].map(|r| r.generation);
+        v.first_head = (0..2)
+            .filter(|&i| v.heads[i].is_some_and(|h| Some(h.root) == anchor))
+            .min_by_key(|&i| v.heads[i].map(|h| h.generation));
+        v.head_generation = v
+            .heads
+            .iter()
+            .flatten()
+            .map(|h| h.generation)
             .max()
             .unwrap_or(0);
         let name = v.dir.join(format!("m{}", root.manifest));
         v.names.read(&name).map_err(host_error)?;
-        let mut manifest = fs::read(&name).map_err(missing)?;
+        let file = fs::read(&name).map_err(missing)?;
+        let mut manifest = manifest_slot(&file, selector.store, root.manifest_id)?;
         let (generation, runs, logs, first) = manifest_files(&manifest)?;
         // A publication of runs writes the root alone: its logs stand, and the root's commit
         // field is the last commit the runs hold. Format 1's view of a manifest listing no
@@ -142,13 +165,16 @@ impl Volume {
         v.manifests[((generation - 1) % 2) as usize] = manifest;
         let mut named = vec![name, v.dir.join("0")];
         let parted: Vec<u32> = v.layout.files.iter().map(|f| f.number).collect();
-        for (n, version) in runs
+        let mut files: Vec<(u32, String, Option<u64>)> = runs
             .into_iter()
             .chain(parted)
-            .map(|n| (n, 0))
-            .chain(logs.into_iter().zip(root.versions).filter(|(n, _)| *n != 0))
-        {
-            let path = v.path(n, version);
+            .map(|n| (n, format!("r{n}"), None))
+            .collect();
+        for i in (0..2).filter(|&i| logs[i] != 0) {
+            files.push((logs[i], root.log_name(i), Some(root.ids[i])));
+        }
+        for (n, leaf, id) in files {
+            let path = v.dir.join(&leaf);
             named.push(path.clone());
             let file = OpenOptions::new()
                 .read(true)
@@ -158,12 +184,16 @@ impl Volume {
             let mut hdr = [0; 16];
             v.names.read(&path).map_err(host_error)?;
             file.read_exact_at(&mut hdr, 0).map_err(missing)?;
-            let contents = match change_header(&mut hdr, 2, 1)? {
-                3 if version == 0 => Contents::Run(hdr),
-                2 if version != 0 => Contents::Log(Log::load(
-                    &fs::read(&path).map_err(missing)?,
-                    identity(selector.incarnation, n, version),
-                )?),
+            let ids = |file| Ids {
+                store: selector.store,
+                file,
+                session: v.session,
+            };
+            let contents = match (change_header(&mut hdr, 2, 1)?, id) {
+                (3, None) => Contents::Run(hdr),
+                (2, Some(id)) => {
+                    Contents::Log(Log::load(&fs::read(&path).map_err(missing)?, ids(id))?)
+                }
                 _ => return Err(damage("manifest names a file of the wrong kind")),
             };
             v.files.insert(
@@ -173,7 +203,8 @@ impl Volume {
                     synced: true,
                     file,
                     path,
-                    version,
+                    id: id.unwrap_or(0),
+                    recovered: leaf.contains('-'),
                     staged: false,
                     contents,
                 },
@@ -189,15 +220,6 @@ impl Volume {
             if name == "0" {
                 continue;
             }
-            // A staging name's serial is spent: the next publication must not reuse it.
-            let stem = name.strip_suffix(".stage").unwrap_or(name);
-            if let Some(id) = stem
-                .strip_prefix('m')
-                .or_else(|| stem.rsplit_once('-').map(|v| v.1))
-                .and_then(|n| n.parse::<u64>().ok())
-            {
-                v.serial = v.serial.max(id);
-            }
             if !e.file_type().map_err(missing)?.is_file() || !own_name(name) {
                 return Err(damage("unrecognized file in the native store directory"));
             }
@@ -206,20 +228,6 @@ impl Volume {
             }
         }
         Ok(v)
-    }
-    fn path(&self, n: u32, v: u64) -> PathBuf {
-        self.dir.join(if v == 0 {
-            format!("r{n}")
-        } else {
-            format!("l{n}-{v}")
-        })
-    }
-    fn next(&mut self) -> io::Result<u64> {
-        self.serial = self
-            .serial
-            .checked_add(1)
-            .ok_or(io::ErrorKind::StorageFull)?;
-        Ok(self.serial)
     }
     pub fn present(&self) -> Vec<u32> {
         [0, 1]
@@ -234,17 +242,10 @@ impl Volume {
         // Free space on the volume already excludes replaced and pinned files.
         self.files.values().map(Entry::len).sum()
     }
-    pub fn admit(&self, batch: &Batch, mode: Durability) -> Result<(), Refusal> {
-        let Some(Entry {
-            contents: Contents::Log(log),
-            ..
-        }) = self.files.get(&self.root.logs[1])
-        else {
-            return Err(damage("root has no live log"));
-        };
-        let delta =
-            log.stream
-                .reservation(log.logical, log.physical, batch, mode == Durability::Strict);
+    /// Admits a commit: its group, its copy and two units kept for the next floor fit the
+    /// live log's allocation, which grows by whole steps before the first visible write.
+    pub fn admit(&mut self, batch: &Batch, mode: Durability) -> Result<(), Refusal> {
+        let live = self.root.logs[1];
         // Two units stay free for the next floor and its copy, owed or a close's.
         let kept = 2 * UNIT as u64;
         #[cfg(test)]
@@ -252,8 +253,26 @@ impl Volume {
             super::explore_tests::Defect::SpendsKeptUnits => 0,
             _ => kept,
         };
-        if delta.saturating_add(kept) > self.available().map_err(host_error)? {
-            return Err(Refusal::Full);
+        let available = self.available().map_err(host_error)?;
+        let Some(Entry {
+            contents: Contents::Log(log),
+            file,
+            ..
+        }) = self.files.get_mut(&live)
+        else {
+            return Err(damage("root has no live log"));
+        };
+        let delta =
+            log.stream
+                .reservation(log.logical, log.physical, batch, mode == Durability::Strict);
+        let need = (log.physical.next_multiple_of(UNIT as u64) + delta).saturating_add(kept);
+        if need > log.allocated {
+            let to = need.next_multiple_of(STEP);
+            if to - log.allocated > available {
+                return Err(Refusal::Full);
+            }
+            self.names.resize(file, to).map_err(host_error)?;
+            log.allocated = to;
         }
         Ok(())
     }
@@ -337,19 +356,26 @@ impl Volume {
     pub fn take_io(&mut self) -> Io {
         std::mem::take(&mut self.names.io)
     }
+    /// Makes file `n` at its staging name, which no root names; a leftover there from an
+    /// earlier session is removed first.
     pub fn create(&mut self, n: u32) -> Result<(), Refusal> {
         if self.has(n) {
             return Ok(());
         }
-        let version = self.next().map_err(host_error)?;
-        let path = self.dir.join(format!("t{n}-{version}"));
+        let path = self.dir.join(format!("t{n}"));
+        self.reuse(&path);
+        if self.names.exists(&path).map_err(host_error)? {
+            exact_store_files::NativeNames::unlink(&mut self.names, &path).map_err(host_error)?;
+        }
+        let id = self.names.draw64().map_err(host_error)?;
         let file = self.names.fresh(&path).map_err(host_error)?;
         self.files.insert(
             n,
             Entry {
                 file,
                 path,
-                version,
+                id,
+                recovered: false,
                 staged: true,
                 synced: false,
                 length: 0,
@@ -365,6 +391,65 @@ impl Volume {
         }
         Ok(())
     }
+    /// A root naming `logs`, the manifest `manifest` and the layout's commit, at the next
+    /// generation and the open's epoch.
+    fn next_root(&self, manifest: (u32, u64), logs: [u32; 2], commit: u64) -> io::Result<Slot> {
+        let mut root = Slot {
+            store: self.selector.store,
+            generation: (self.root.generation.checked_add(1)).ok_or(io::ErrorKind::StorageFull)?,
+            epoch: self.root.epoch.max(self.epoch),
+            manifest: manifest.0,
+            flags: self.root.flags & SELECTED,
+            manifest_id: manifest.1,
+            logs,
+            commit,
+            ..Slot::default()
+        };
+        for (i, n) in logs.into_iter().enumerate().filter(|(_, n)| *n != 0) {
+            let e = self.files.get(&n).ok_or(io::ErrorKind::NotFound)?;
+            if e.staged || !matches!(e.contents, Contents::Log(_)) {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            root.ids[i] = e.id;
+            if e.recovered {
+                root.flags |= RECOVERED[i];
+            }
+        }
+        Ok(root)
+    }
+    /// Writes `root` to the older of the two root slots not holding the anchor and syncs,
+    /// then its first head to the head slot not holding the anchor's first head and syncs:
+    /// the root is then the anchor (LLP 1172.026.004.002.001 §1).
+    fn write_root(&mut self, root: Slot, layout: &Layout) -> io::Result<()> {
+        let slot = (0..3)
+            .filter(|&i| Some(i) != self.anchor)
+            .min_by_key(|&i| self.roots[i].map(|r| r.generation))
+            .ok_or(io::ErrorKind::InvalidData)?;
+        #[cfg(test)]
+        let slot = match self.names.medium.borrow().defect {
+            super::explore_tests::Defect::RootOverAnchor => self.anchor.unwrap_or(slot),
+            _ => slot,
+        };
+        self.names.arm();
+        let bytes = layout_slot_bytes(root, false, layout);
+        self.names.put(&self.slots, (slot * UNIT) as u64, &bytes)?;
+        self.names.barrier(&self.slots)?;
+        self.roots[slot] = Some(root);
+        (self.root, self.layout) = (root, layout.clone());
+        let head = match self.first_head {
+            Some(f) => 1 - f,
+            None => self.older_head(),
+        };
+        self.write_head(head)?;
+        self.names.barrier(&self.slots)?;
+        (self.anchor, self.first_head) = (Some(slot), Some(head));
+        Ok(())
+    }
+    /// The head slot not holding the newer valid head.
+    fn older_head(&self) -> usize {
+        let generation = |i: usize| self.heads[i].map(|h| h.generation);
+        usize::from(generation(1) < generation(0))
+    }
     fn publish(&mut self, mut manifest: Vec<u8>) -> io::Result<()> {
         change_header(&mut manifest, 1, 2).map_err(data_error)?;
         let (_, runs, logs, first) = manifest_files(&manifest).map_err(data_error)?;
@@ -376,58 +461,49 @@ impl Volume {
             }
             if run.staged {
                 let path = self.dir.join(format!("r{n}"));
+                self.debris.retain(|p| *p != path);
                 self.names.name_synced(&run.path, &path)?;
                 run.path = path;
-                run.version = 0;
                 run.staged = false;
             }
         }
-        let id = self.next()?;
-        self.names
-            .bytes(&self.dir.join(format!("m{id}")), &manifest)?;
-        let mut root = Slot {
-            incarnation: self.selector.incarnation,
-            generation: self
-                .root
-                .generation
-                .checked_add(1)
-                .ok_or(io::ErrorKind::StorageFull)?,
-            manifest: id,
-            logs,
-            commit: if runs_named {
-                first.saturating_sub(1)
-            } else {
-                self.root.commit
-            },
-            ..Slot::default()
+        // A manifest takes the number of the root that first names it.
+        let number = (self.root.generation + 1)
+            .try_into()
+            .map_err(|_| io::ErrorKind::StorageFull)?;
+        let id = self.names.draw64()?;
+        let file = manifest_file(&manifest, self.selector.store, id);
+        let path = self.dir.join(format!("m{number}"));
+        self.reuse(&path);
+        self.names.bytes(&path, &file)?;
+        let commit = if runs_named {
+            first.saturating_sub(1)
+        } else {
+            self.root.commit
         };
-        for (i, n) in logs.into_iter().enumerate() {
-            if n != 0 {
-                let e = self.files.get(&n).ok_or(io::ErrorKind::NotFound)?;
-                if e.staged {
-                    return Err(io::ErrorKind::InvalidData.into());
-                }
-                root.versions[i] = e.version;
-            }
-        }
-        let offset = (root.generation - 1) % 2 * UNIT as u64;
-        let slot = layout_slot_bytes(root, false, &self.layout);
-        self.names.arm();
-        self.names.put(&self.slots, offset, &slot)?;
-        self.names.barrier(&self.slots)?;
+        let root = self.next_root((number, id), logs, commit)?;
         if self.root.manifest != 0 {
             self.debris
                 .push(self.dir.join(format!("m{}", self.root.manifest)));
         }
-        self.root = root;
-        if root.logs[1] != 0 {
-            self.head()?;
-        }
+        let layout = self.layout.clone();
+        self.write_root(root, &layout)?;
         self.cleanup()
     }
+    /// A root at the open's epoch, naming what the selected root names, before the open
+    /// returns at an epoch above the root's.
+    pub fn grant(&mut self) -> io::Result<()> {
+        if self.root.epoch >= self.epoch {
+            return Ok(());
+        }
+        let r = self.root;
+        let root = self.next_root((r.manifest, r.manifest_id), r.logs, r.commit)?;
+        let layout = self.layout.clone();
+        self.write_root(root, &layout)
+    }
     /// A publication of runs (LLP 1172.026.004.002.000 §2.6): every run file the layout
-    /// names is synced, then the older root slot is written and synced naming the layout
-    /// and the logs of the manifest last written to `slot`. No file is created or named.
+    /// names is synced, then a root is written and synced naming the layout and the logs of
+    /// the manifest last written to `slot`. No file is created or named.
     pub fn publish_layout(&mut self, layout: &Layout, slot: u32) -> io::Result<()> {
         let mut manifest = self.manifests[slot as usize & 1].clone();
         change_header(&mut manifest, 1, 2).map_err(data_error)?;
@@ -441,24 +517,9 @@ impl Volume {
                 return Err(io::ErrorKind::InvalidData.into());
             }
         }
-        let mut root = Slot {
-            generation: (self.root.generation.checked_add(1)).ok_or(io::ErrorKind::StorageFull)?,
-            logs,
-            commit: layout.commit,
-            versions: [0; 2],
-            ..self.root
-        };
-        for (i, n) in logs.into_iter().enumerate().filter(|(_, n)| *n != 0) {
-            let e = self.files.get(&n).ok_or(io::ErrorKind::NotFound)?;
-            root.versions[i] = e.version;
-        }
-        let offset = (root.generation - 1) % 2 * UNIT as u64;
-        let bytes = layout_slot_bytes(root, false, layout);
-        self.names.arm();
-        self.names.put(&self.slots, offset, &bytes)?;
-        self.names.barrier(&self.slots)?;
-        (self.root, self.layout) = (root, layout.clone());
-        self.head()?;
+        let r = self.root;
+        let root = self.next_root((r.manifest, r.manifest_id), logs, layout.commit)?;
+        self.write_root(root, layout)?;
         self.cleanup()
     }
     /// A run file made as a log is: created under a staging name, its header written and
@@ -475,47 +536,82 @@ impl Volume {
         let (two, one) = run_headers();
         self.names.put(&e.file, 0, &two)?;
         let path = self.dir.join(format!("r{n}"));
+        self.debris.retain(|p| *p != path);
         self.names.publish(&e.file, &e.path, &path)?;
-        (e.path, e.version, e.staged, e.synced) = (path, 0, false, true);
+        (e.path, e.staged, e.synced) = (path, false, true);
         (e.contents, e.length) = (Contents::Run(one), two.len() as u64);
         Ok(())
     }
+    /// A name a file is about to be made or renamed at is no longer a leftover to remove.
+    fn reuse(&mut self, path: &Path) {
+        self.debris.retain(|p| p != path);
+    }
+    /// Removes the files no root names; a staging name a later write reused is gone.
     fn cleanup(&mut self) -> io::Result<()> {
-        while let Some(p) = self.debris.last() {
-            self.names.retire(p)?;
+        while let Some(p) = self.debris.last().cloned() {
+            if self.names.exists(&p)? {
+                self.names.retire(&p)?;
+            }
             self.debris.pop();
         }
         Ok(())
     }
+    /// A head under the root naming each log's synced end, written where it changed: to
+    /// the slot not holding the anchor's first head.
     pub fn head(&mut self) -> io::Result<()> {
-        let generation = self
-            .head_generation
-            .checked_add(1)
-            .ok_or(io::ErrorKind::StorageFull)?;
-        let mut h = Slot {
-            generation,
-            ..self.root
+        let slot = match self.first_head {
+            Some(f) => 1 - f,
+            None => self.older_head(),
         };
-        for (i, n) in h.logs.into_iter().enumerate() {
-            if n == 0 {
-                continue;
-            }
+        let ends = self.ends()?;
+        let newer = self.heads.iter().flatten().max_by_key(|h| h.generation);
+        if newer.is_some_and(|h| h.root == self.root.generation && h.ends == ends) {
+            return Ok(());
+        }
+        self.write_head(slot)
+    }
+    fn ends(&self) -> io::Result<[u64; 2]> {
+        let mut ends = [0; 2];
+        for (i, n) in self
+            .root
+            .logs
+            .into_iter()
+            .enumerate()
+            .filter(|(_, n)| *n != 0)
+        {
             let e = self.files.get(&n).ok_or(io::ErrorKind::NotFound)?;
             let Contents::Log(l) = &e.contents else {
                 return Err(io::ErrorKind::InvalidData.into());
             };
-            h.ends[i] = l.physical;
-            h.commit = l.last;
+            ends[i] = l.synced;
+            #[cfg(test)]
+            if self.names.medium.borrow().defect == super::explore_tests::Defect::HeadAtChainEnd {
+                ends[i] = l.physical;
+            }
         }
+        Ok(ends)
+    }
+    fn write_head(&mut self, slot: usize) -> io::Result<()> {
+        let generation = self
+            .head_generation
+            .checked_add(1)
+            .ok_or(io::ErrorKind::StorageFull)?;
+        let h = Slot {
+            generation,
+            root: self.root.generation,
+            ends: self.ends()?,
+            ..self.root
+        };
         self.names.arm();
         self.names.put(
             &self.slots,
-            (2 + (generation - 1) % 2) * UNIT as u64,
+            ((3 + slot) * UNIT) as u64,
             &layout_slot_bytes(h, true, &self.layout),
         )?;
-        self.head_generation = generation;
+        (self.head_generation, self.heads[slot]) = (generation, Some(h));
         Ok(())
     }
+    /// The floor the live log owes, with its copy, under its own barrier.
     pub fn seal(&mut self) -> io::Result<()> {
         self.names.check()?;
         if let Some(e) = self.files.get_mut(&self.root.logs[1]) {
@@ -540,7 +636,8 @@ impl Volume {
             l.cover(&e.file, &mut self.names)?;
         }
         if e.staged && matches!(e.contents, Contents::Log(_)) {
-            let path = self.dir.join(format!("l{n}-{}", e.version));
+            let path = self.dir.join(format!("l{n}"));
+            self.debris.retain(|p| *p != path);
             self.names.publish(&e.file, &e.path, &path)?;
             e.staged = false;
             e.path = path;
@@ -549,13 +646,21 @@ impl Volume {
         }
         e.synced = true;
         if let Contents::Log(l) = &mut e.contents {
-            l.stream.settled();
+            l.settled();
         }
         Ok(())
     }
-    /// Recovery writes the kept prefix to a fresh log, adopted only once a root names it.
+    /// Recovery writes the kept prefix to a fresh log at a name its own identity makes,
+    /// allocated as the replaced log was, adopted only once a root names it.
     fn recover(&mut self, n: u32) -> io::Result<()> {
-        let version = self.next()?;
+        // A name taken by a file no root names is drawn again.
+        let (id, path) = loop {
+            let id = self.names.draw64()?;
+            let path = self.dir.join(format!("l{n}-{id:016x}"));
+            if !self.names.exists(&path)? {
+                break (id, path);
+            }
+        };
         let Some(Entry {
             contents: Contents::Log(l),
             ..
@@ -564,13 +669,14 @@ impl Volume {
             return Err(io::ErrorKind::InvalidData.into());
         };
         let mut log = l.aside();
-        let path = self.dir.join(format!("t{n}-{version}"));
         let file = self.names.fresh(&path)?;
-        let id = identity(self.selector.incarnation, n, version);
+        log.allocated = log.allocated.max(STEP).next_multiple_of(STEP);
+        self.names.resize(&file, log.allocated)?;
+        log.ids.session = self.session;
         log.rewrite(&file, &mut self.names, id)?;
-        let named = self.dir.join(format!("l{n}-{version}"));
-        self.names.publish(&file, &path, &named)?;
-        log.stream.settled();
+        self.names.barrier(&file)?;
+        self.names.directory(&self.dir)?;
+        log.settled();
         let manifest = self
             .manifests
             .iter()
@@ -579,8 +685,9 @@ impl Volume {
             .clone();
         let entry = Entry {
             file,
-            path: named,
-            version,
+            path,
+            id,
+            recovered: true,
             staged: false,
             length: 0,
             synced: true,
@@ -642,14 +749,26 @@ impl FileLayer for Volume {
             self.manifests[n as usize] = first_one(b);
             return Ok(());
         }
+        #[cfg(test)]
+        if self.names.medium.borrow().defect == super::explore_tests::Defect::FloorFirst {
+            self.seal().map_err(|e| FileError::Host(e.to_string()))?;
+        }
         let e = self.files.get_mut(&n).ok_or(FileError::NotFound)?;
         e.synced = false;
         if at == 0 && e.staged {
             let mut bytes = b.to_vec();
             match change_header(&mut bytes, 1, 2).map_err(|e| FileError::Host(e.to_string()))? {
                 2 if b.len() == UNIT => {
-                    let l = Log::new(b, identity(self.selector.incarnation, n, e.version));
+                    let ids = Ids {
+                        store: self.selector.store,
+                        file: e.id,
+                        session: self.session,
+                    };
+                    let mut l = Log::new(b, ids);
                     bytes = l.first().map_err(file_error)?;
+                    // A fresh log's extent reads zero: a commit's writes land inside it.
+                    self.names.resize(&e.file, STEP).map_err(file_error)?;
+                    l.allocated = STEP;
                     e.contents = Contents::Log(l);
                 }
                 3 => e.contents = Contents::Run(b[..16].try_into().unwrap()),

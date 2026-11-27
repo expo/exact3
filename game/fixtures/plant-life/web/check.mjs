@@ -1,15 +1,21 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { call } from '../../../web/tests/browser.mjs';
 import { assertPresented, checkPage } from '../../../web/tests/page.mjs';
+import { make } from '../art/pin.mjs';
 
 /**
  * Plant Life's browser check. It plays the hostless scenario's session through the page's
  * HUD, by its buttons and by keys, saves to the durable store and reloads in the middle, and
  * ends at the world hash the scenario pins (`tests/support/played.rs`). The reloaded page shows
  * the HUD of the kept garden before any tick. The opening garden's and the grown garden's frames
- * are pinned by digest, each is held to the canvas, and neither draws a caption.
+ * are pinned by digest, each is held to the canvas, and neither draws a caption. The page's first
+ * frame and its opening one are the frames a native session draws when it is driven as this held
+ * page drives its own (`examples/frame.rs`): made from the assets served, attached at the size the
+ * page attached its view at, arrived, drawn, resized to where the page's layout settled, and drawn.
  *
  * Then a garden restored from a save is told the time from that save's wall time, kept in the
  * save's own write: a paused garden saved three times; a reload between a telling and the next
@@ -22,13 +28,27 @@ import { assertPresented, checkPage } from '../../../web/tests/page.mjs';
  * then asks for; and over ripe fruit the prompt is on the page, at a desktop's width and a
  * phone's, saying what the world prompts.
  *
+ * The art (`art/art.mjs`, written and held to its pin before the build, as `build.mjs` does) arrives before the first frame: the opening
+ * garden draws no placeholder, and neither does the carrot the session plants, whose models are
+ * a group of their own. Built with `--seed crop-late`, whose carrots' models never arrive, the
+ * planted carrot draws the placeholder and the check refuses it.
+ *
  * Built with `--seed unlit-post`, whose garden asks for its lit view with no lit post, the check
  * is that the page shows the session's refusal of it (E0179), and nothing panics.
  */
 const PINNED = '0xc2647201266aabb3';
+make('game/fixtures/plant-life/assets/art');
 const SESSION = JSON.parse(execFileSync('cargo', ['run', '-q', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-plant-life', '--example', 'session'], { encoding: 'utf8' }));
+// The opening frame drawn natively, as this page draws it (`examples/frame.rs`), built before any browser runs.
+execFileSync('cargo', ['build', '-q', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-plant-life', '--example', 'frame'], { stdio: 'inherit' });
+/** The SHA-256 of the first and the opening frame a native session draws from the assets served in `directory`, attached at a view's CSS size and ratio and then resized to where the page settled. */
+function native(directory, attached, settled) {
+  const out = ['first', 'opening'].map(name => join(directory, `native-${name}.frame`));
+  execFileSync('game/target/debug/examples/frame', [join(directory, 'assets'), ...[...attached, ...settled].map(String), ...out], { stdio: 'inherit' });
+  return out.map(file => createHash('sha256').update(readFileSync(file)).digest('hex'));
+}
 /** The SHA-256 of each encoded frame: the opening garden and the grown one, the same on every build. */
-const PINS = { opening: '0ba353f992ad73d33b28a353d318c2487bdcdafe8bd7960c6c0b13e7df3638dd', grown: 'd551fb39b5ae71ecece8c13ff13cc366da101b31e00fc11568cdc666430256ad' };
+const PINS = { opening: '9586959d56aa0f85974315dd643e8d065d02b8ce6e7bb024887dfa4132f9e875', grown: 'f52cf428d505a8f25a8aed43b3cee8e6fac121eb5f86f45a7841dd7d70d9e4f6' };
 const KEPT = 'game.keep(undefined, { at: savedAt = Math.max(Date.now(), savedAt) })', LATER = 'savedAt = Math.max(Date.now(), savedAt)';
 const html = (...edits) => ({ 'index.html': edits });
 /**
@@ -50,6 +70,8 @@ const SEEDS = {
   'time-written-apart': html([KEPT, `(localStorage.setItem('at', ${LATER}), game.keep())`], ['const at = game.record?.at;', "const at = Number(localStorage.getItem('at')) || undefined;"]),
   // The keeper writes a page's record of any size.
   'record-unbounded': { 'store.mjs': [['256)', '1e9)']] },
+  // The page attaches its view a point narrower than its canvas: the native session, attached at the canvas's size, draws another frame.
+  'attached-narrower': { 'host.mjs': [['return { width: box.width, height: box.height', 'return { width: box.width - 1, height: box.height']] },
   // A save under a clock set back keeps that clock's time.
   'clock-back-kept': html([LATER, 'savedAt = Date.now()']),
   'prompt-hidden': html(['<p class="chip" id="prompt"', '<p class="visually-hidden" id="prompt"']),
@@ -64,6 +86,19 @@ const SEED = process.env.PLANT_LIFE_SEED ?? '';
 assert(!SEED || SEEDS[SEED], `unknown seed ${SEED}; fix: name one of ${Object.keys(SEEDS).join(', ')}`);
 /** The soil the gardener stands beside at the opening: the canvas shows it once a frame is presented. */
 const SOIL = { box: { x: 620, y: 220, width: 60, height: 60 }, rgb: [167, 128, 104] };
+/** The canvas's pixels of the placeholder a model not arrived draws: lit magenta, red and blue with little green. */
+async function placeholders(page) {
+  const png = await page.locator('canvas').screenshot();
+  return page.evaluate(async encoded => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(encoded), c => c.charCodeAt(0))], { type: 'image/png' }));
+    const canvas = new OffscreenCanvas(image.width, image.height), context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    const d = context.getImageData(0, 0, image.width, image.height).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) n += d[i] > 150 && d[i + 2] > 150 && d[i + 1] < 0.4 * Math.min(d[i], d[i + 2]) ? 1 : 0;
+    return n;
+  }, png.toString('base64'));
+}
 /** The colour of the window's caption glyphs, which no page frame draws. */
 const CAPTION = [255, 255, 240, 255];
 const KEYS = { act: 'KeyE', water: 'KeyQ', refill: 'KeyR', feed: 'KeyF', north: 'ArrowUp', south: 'ArrowDown', east: 'ArrowRight', west: 'KeyA' };
@@ -84,10 +119,15 @@ async function serveSeeded(page) {
   });
 }
 
-async function play(browser, origin, profile) {
+async function play(browser, origin, profile, directory) {
   const page = await browser.newPage({ viewport: DESKTOP });
   // A wall clock that stands still, so a reload is away for no time unless the check moves it.
   await page.addInitScript(now => { Date.now = () => now + Number(sessionStorage.getItem('clock') ?? 0); }, NOW);
+  // The size the page attaches its view at: the canvas's box as the host reads it, just before it hands the canvas to its worker.
+  await page.addInitScript(() => {
+    const hand = HTMLCanvasElement.prototype.transferControlToOffscreen;
+    HTMLCanvasElement.prototype.transferControlToOffscreen = function () { const b = this.getBoundingClientRect(); window.attachedAt = [b.width, b.height, devicePixelRatio]; return hand.call(this); };
+  });
   const clock = ms => page.evaluate(ms => sessionStorage.setItem('clock', String(ms)), ms);
   await serveSeeded(page);
   const hud = () => page.evaluate(() => Object.fromEntries(['#wallet', '#hand', '#tools', '#prompt', '#size', '#bag-total'].map(s => [s, document.querySelector(s).textContent])));
@@ -138,6 +178,14 @@ async function play(browser, origin, profile) {
     const found = { opening: await shot('opening', opening) };
     found.presented = await assertPresented(page, opening, SOIL, `${profile}: the opening garden's soil`);
     captionless(opening, 'opening');
+    found.placeholders = { opening: await placeholders(page) };
+    assert.equal(found.placeholders.opening, 0, `${profile}: the opening garden draws no placeholder`);
+    // The same frames on both hosts: a native session driven as this held page drives its own, attached where the page
+    // attached its view, the first frame drawn, resized to where the page's layout settled, and the next drawn.
+    const [attached, settled, firstShown] = await page.evaluate(() => { const c = document.querySelector('canvas'), b = c.getBoundingClientRect(); return [window.attachedAt, [b.width, b.height, devicePixelRatio], c.dataset.first]; });
+    found.native = native(directory, attached, settled);
+    found.sizes = { attached, settled };
+    assert.deepEqual(found.native, [firstShown, found.opening], `${profile}: the first and the opening frame drawn natively, attached at ${attached} and settled at ${settled}, and in the page`);
     let first = null, middle = false;
     for (const s of SESSION) {
       // The scenario's middle, before the walk to the barrel: keep the garden, reload it, and
@@ -155,6 +203,10 @@ async function play(browser, origin, profile) {
       }
       await step(s);
       first ??= (await notes())[0];
+      if (first === 'Planted Carrot.' && found.placeholders.carrot === undefined) {
+        found.placeholders.carrot = await placeholders(page);
+        assert.equal(found.placeholders.carrot, 0, `${profile}: the carrot bought and planted draws its models, not a placeholder`);
+      }
     }
     const world = await call(page, 'state');
     const grown = await call(page, 'draw', 1);
@@ -166,7 +218,8 @@ async function play(browser, origin, profile) {
     const end = await hud();
     assert.equal(end['#size'].split('.')[0], '8 by 8 plots', `${profile}: the garden expanded`);
     assert.equal(await page.locator('#orders li.done').count(), 5, `${profile}: every market request delivered`);
-    for (const name of ['opening', 'grown']) assert.equal(found[name], PINS[name], `${profile}: the ${name} garden's frame is ${found[name]}`);
+    const frames = { opening: found.opening, grown: found.grown };
+    assert.deepEqual(frames, PINS, `${profile}: the gardens' frames are ${JSON.stringify(frames)}`);
 
     // Time away, read from the note of the tick that takes it. The garden stands still unless the check advances it.
     const away = async () => { await advance(1); const said = (await notes()).filter(n => n.startsWith('While you were away')); return said.at(-1) ?? null; };

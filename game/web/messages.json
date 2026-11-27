@@ -12,8 +12,8 @@
   "barrier": { "id": "integer" },
   "sound": { "id": "integer", "value": "any", "@capability": "sound" },
   "inputTaken": { "through": "integer", "@capability": "bridge" },
-  "publishedAck": { "id": "integer", "@capability": "bridge" },
-  "published": { "bytes": "bytes", "@capability": "bridge" },
+  "publishedAck": { "id": "integer", "history": "integer", "@capability": "bridge" },
+  "published": { "bytes": "bytes", "history": "integer", "@capability": "bridge" },
   "stop": { "id": "integer" },
   "reply": { "id": "integer", "result": "any", "error": "string" },
   "failure": { "error": "string" }

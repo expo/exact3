@@ -12,6 +12,8 @@ import { NIGHTLY } from '../../web/build.mjs';
 export function assertNo3d(names, bytes, path) {
   const linked = names.filter(name => name.includes('exact_game_3d::'));
   if (bytes.includes(Buffer.from('fn lit_shade'))) linked.push('the lit shader');
+  linked.push(...names.filter(name => /::buffers::step|::refusal::frame_(buffer|write)/.test(name)));
+  for (const text of ['E0610', 'E0611', 'invalid frame buffer']) if (bytes.includes(Buffer.from(text))) linked.push(text);
   assert.deepEqual(linked.slice(0, 5), [], `${path} links lit 3D without a 3D producer`);
 }
 

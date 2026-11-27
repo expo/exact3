@@ -14,8 +14,9 @@ import { NIGHTLY, NIGHTLY_CARGO, NIGHTLY_RUSTC, assertNoRefusalSentences } from 
 const seed = process.argv.includes('--seed') ? process.argv[process.argv.indexOf('--seed') + 1] : '';
 assert(['', 'host-constant'].includes(seed), `unknown seed ${seed}; fix: name host-constant or none`);
 const models = process.argv.includes('--models');
-const example = models ? 'models_wasm' : 'lit3d_wasm';
-const dist = resolve(models ? 'game/target/models-page' : 'game/target/lit3d-page');
+const clusters = process.argv.includes('--clusters');
+const example = clusters ? 'clusters_wasm' : models ? 'models_wasm' : 'lit3d_wasm';
+const dist = resolve(clusters ? 'game/target/clusters-page' : models ? 'game/target/models-page' : 'game/target/lit3d-page');
 const base = { ...process.env, CARGO_BUILD_JOBS: '4', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0' };
 async function run(args, more = {}) {
   const child = Bun.spawn(args, { stdout: 'inherit', stderr: 'inherit', env: { ...base, ...more } });
@@ -23,7 +24,7 @@ async function run(args, more = {}) {
 }
 await rm(dist, { recursive: true, force: true });
 await mkdir(`${dist}/shared`, { recursive: true });
-await run(['cargo', 'test', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-3d', '--test', models ? 'models' : 'example', models ? 'three_lit_models_draw_and_an_override_changes_only_its_instance' : 'the_example_is_its_kept_picture'], { [models ? 'MODEL_RECORD' : 'LIT3D_RECORD']: `${dist}/native.json` });
+await run(['cargo', 'test', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-3d', '--test', clusters ? 'cluster_pixels' : models ? 'models' : 'example', clusters ? 'room_picture' : models ? 'three_lit_models_draw_and_an_override_changes_only_its_instance' : 'the_example_is_its_kept_picture'], { [clusters ? 'CLUSTER_RECORD' : models ? 'MODEL_RECORD' : 'LIT3D_RECORD']: `${dist}/native.json` });
 if (models) await run(['cargo', 'test', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-3d', '--test', 'sampling', 'repeating_and_clamped_mip_edges_draw_together'], { MODEL_SAMPLING_RECORD: `${dist}/sampling.json` });
 if (models) await run(['cargo', 'test', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-3d', '--test', 'sampling', 'model_shader_addresses_each_axis_at_each_mip'], { MODEL_MIP_RECORD: `${dist}/model-mips.json` });
 // Each page is the example's wasm as a delivery builds it: stable as is, and the
@@ -53,7 +54,7 @@ await run(['cargo', 'build', '--release', '--manifest-path', 'gpu/Cargo.toml', '
 await copyFile('gpu/target/lit-ring/wasm32-unknown-unknown/release/exact_gpu_ring_fixture.wasm', `${dist}/fixture.wasm`);
 for (const name of ['command-reader.mjs', 'reply-schema.mjs', 'page.mjs', 'ring.mjs']) await copyFile(`gpu/ring/${name}`, `${dist}/${name}`);
 await copyFile('gpu/web/shared/replies.mjs', `${dist}/shared/replies.mjs`);
-for (const name of models ? [] : ['example', 'shadowed']) {
+for (const name of clusters ? ['room'] : models ? [] : ['example', 'shadowed']) {
   const kept = (await readFile(`game/3d/tests/${name}.hex`, 'utf8')).replace(/\s/g, '');
   await writeFile(`${dist}/${name}.hex`, kept);
 }
@@ -118,11 +119,21 @@ export async function check(name) {
     const d = band(picture, hex(native[i].picture)); bands.push(d);
     if (d > 2) failures.push(name + ' picture ' + i + ' is ' + d + ' from native');
   }
-  for (const [i, file] of ${models ? '[]' : JSON.stringify([[0, 'example'], [2, 'shadowed']])}) {
+  for (const [i, file] of ${clusters ? JSON.stringify([[0, 'room']]) : models ? '[]' : JSON.stringify([[0, 'example'], [2, 'shadowed']])}) {
     const k = band(read[i], hex(await (await fetch('./' + file + '.hex')).text())); kept.push(k);
     if (k > 2) failures.push(name + ' picture ' + i + ' is ' + k + ' from the kept ' + file);
   }
-  return { digests, bands, kept, failures };
+  const cpu = [];
+  if (${clusters}) {
+    const bench = instance.exports.cluster_cpu;
+    for (const lamps of [16, 128, 256]) for (const moving of [0, 8]) {
+      bench(lamps, moving, 10);
+      const run = n => { const t = performance.now(); bench(lamps, moving, n); return performance.now() - t; };
+      const short = run(40), long = run(240);
+      cpu.push({ lamps, moving, microseconds: (long - short) * 5 });
+    }
+  }
+  return { digests, bands, kept, cpu, gpu: 'unread: device commands expose no timestamp query', failures };
 }
 `);
 const server = Bun.serve({ port: 0, hostname: '127.0.0.1', async fetch(request) {

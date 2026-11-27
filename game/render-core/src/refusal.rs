@@ -70,6 +70,8 @@ macro_rules! refusals {
 }
 
 refusals! {
+    frame_buffer() = "E0610": "invalid frame buffer declaration: use distinct nonzero bindings, aligned positive sizes and at most eight storage buffers per stage";
+    frame_write() = "E0611": "invalid frame buffer write: use a declared binding and an aligned range inside its size";
     payload_run() = "E0603": "a payload run needs a positive length and a declared payload size: register the size and request at least one record";
     payload_offset(at: u32, len: u32) = "E0604": "payload offset {at} is outside its run of {len}: write a slot of the run";
 

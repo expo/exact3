@@ -200,7 +200,7 @@ export function probing(host, worker, html, module) {
 }
 
 /** Seeds any game's browser check must refuse: the first key of its description's table does nothing, its start drops its last argument, or no frame reaches the canvas (`ringSeed`). */
-export const pageSeeds = ['key-does-nothing', 'start-dropped', 'unpresented', 'resume-always', 'publish-every-frame', 'publish-change-only', 'publish-unchecked-send', 'publish-canvas-keys'];
+export const pageSeeds = ['key-does-nothing', 'start-dropped', 'unpresented', 'resume-always', 'publish-every-frame', 'publish-change-only', 'publish-unchecked-send', 'publish-canvas-keys', 'embed-stale-values', 'embed-call-publication', 'embed-ack-early', 'embed-post-await', 'embed-ready-early', 'embed-close-await'];
 export function pageSeed(game, seed) {
   if (seed === 'resume-always') return { ...game, package: 'exact-game-web-fixture', entry: 'kept' };
   if (seed === 'key-does-nothing') { const [[code]] = Object.entries(game.keys); return { ...game, keys: { ...game.keys, [code]: 'seeded-nothing' } }; }
@@ -217,14 +217,22 @@ export function deliverySeed(sources, seed) {
   if (seed === 'rename-advance-field') sources['./worker.mjs'] = sources['./worker.mjs'].replaceAll('data.n', 'data.steps');
   // A host that takes any early worker, or that leaves the worker of a start that failed running (`tests/start.mjs`).
   const host = (from, to) => { if (!sources['./host.mjs'].includes(from)) throw Error(`seed source missing: ${seed}`); sources['./host.mjs'] = sources['./host.mjs'].replace(from, to); };
-  if (seed === 'publish-every-frame') sources['./worker.mjs'] = sources['./worker.mjs'].replace("invoke('bridge_take', bridge)", "bridge = wasm.bridge_new(pointer, true, true); invoke('bridge_take', bridge)");
+  const worker = (from, to) => { if (!sources['./worker.mjs'].includes(from)) throw Error(`seed source missing: ${seed}`); sources['./worker.mjs'] = sources['./worker.mjs'].replace(from, to); };
+  if (seed === 'publish-every-frame') worker("true && publish();", "if (bridge) bridge = wasm.bridge_new(pointer, true); true && publish();");
   if (seed === 'publish-canvas-keys') sources['./host.mjs'] = sources['./host.mjs'].replaceAll('options.keyTarget ?? canvas', 'canvas');
-  if (seed === 'publish-unchecked-send') host('encode(value, messagesIn[topic])', 'encode({ amount: 0 }, messagesIn[topic])');
+  if (seed === 'publish-unchecked-send') host('size = encodedSize(value,', "if (topic === 'add' && typeof value?.amount !== 'number') value = { amount: 0 }; size = encodedSize(value,");
   if (seed === 'publish-change-only') {
     sources['./host.mjs'] = 'const previous = new Map();\n' + sources['./host.mjs'];
-    host('callback?.(row.name, row.kind === 3 ? null : decode(Uint8Array.from(row.payload), shapes[row.name]))', 'row.kind || previous.get(row.name) !== String(row.payload) ? (callback?.(row.name, row.kind === 3 ? null : decode(Uint8Array.from(row.payload), shapes[row.name])), previous.set(row.name, String(row.payload))) : undefined');
+    host('else callback?.(row.name, value);', 'else if (row.kind || previous.get(row.name) !== String(row.payload)) { callback?.(row.name, value); previous.set(row.name, String(row.payload)); }');
   }
+  const embed = (from, to) => { if (!sources['./embed.mjs']?.includes(from)) throw Error(`seed source missing: ${seed}`); sources['./embed.mjs'] = sources['./embed.mjs'].replace(from, to); };
+  if (seed === 'embed-stale-values') embed('else candidate[name] = converters[name](value);', "else if (name === 'count' || !Object.hasOwn(candidate, name)) candidate[name] = converters[name](value);");
+  if (seed === 'embed-call-publication') embed('changed = true;', 'changed = true; options.onRecord?.({ [name]: candidate[name] }, ++sequence);');
+  if (seed === 'embed-ack-early') embed('    acknowledge = done;', '    done(); acknowledge = undefined;');
+  if (seed === 'embed-post-await') embed('const post = text => {', 'const post = async text => {');
+  if (seed === 'embed-ready-early') embed('const opening = open(', 'resolveReady(true); const opening = open(');
+  if (seed === 'embed-close-await') embed('const close = () => {', 'const close = async () => {');
   if (seed === 'early-any') host('if (worker?.url !== url) {', 'if (!worker) {');
   if (seed === 'start-kept') host('abort.abort(); worker.terminate(); throw error;', 'throw error;');
-  return ['publish-every-frame', 'publish-change-only', 'publish-unchecked-send', 'publish-canvas-keys', 'drop-barrier-case', 'rename-advance-field', 'early-any', 'start-kept'].includes(seed);
+  return ['publish-every-frame', 'publish-change-only', 'publish-unchecked-send', 'publish-canvas-keys', 'embed-stale-values', 'embed-call-publication', 'embed-ack-early', 'embed-post-await', 'embed-ready-early', 'embed-close-await', 'drop-barrier-case', 'rename-advance-field', 'early-any', 'start-kept'].includes(seed);
 }

@@ -16,6 +16,18 @@ pub struct ModelArrival {
     at: usize,
     models: Vec<usize>,
     done: bool,
+    fault: Option<ArrivalFault>,
+}
+
+/// A behaviour of a group's arrival broken on purpose, for a check to refuse.
+/// A release build breaks nothing.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArrivalFault {
+    /// The group's last record is written whole, whatever the bound.
+    LastWhole,
+    /// A picture is written a row a step, whatever the bound.
+    RowAStep,
 }
 
 impl ModelArrival {
@@ -36,7 +48,21 @@ impl ModelArrival {
             at: 0,
             models: Vec::new(),
             done: false,
+            fault: None,
         })
+    }
+    /// The bytes each step from the next writes, at most: what a host's
+    /// arrival has left of its own bound. A step under a row or a vertex
+    /// writes nothing.
+    pub fn bound(&mut self, bytes: u32) {
+        self.bound = bytes;
+    }
+    #[doc(hidden)]
+    pub fn inject(&mut self, fault: ArrivalFault) {
+        self.fault = Some(fault);
+    }
+    fn fault(&self, fault: ArrivalFault) -> bool {
+        cfg!(debug_assertions) && self.fault == Some(fault)
     }
     pub fn wanted(&self) -> impl Iterator<Item = u64> + '_ {
         self.arrival.wanted()
@@ -72,7 +98,10 @@ impl ModelArrival {
                 }
             }
             let (e, data) = self.pending.take().expect("pending record");
-            let room = self.bound - self.written;
+            let room = match self.fault(ArrivalFault::LastWhole) && self.arrival.is_complete() {
+                true => u32::MAX - self.written,
+                false => self.bound.saturating_sub(self.written),
+            };
             let complete = if e.kind == Kind::Model {
                 self.write_model(renderer, e, &data, room)?
             } else {
@@ -230,31 +259,36 @@ impl ModelArrival {
         renderer: &mut Renderer,
         e: Entry,
         data: &[u8],
-        room: u32,
+        mut room: u32,
     ) -> Result<bool, Refused> {
         let p = Mips::read(data)?;
-        let Some((side, bytes)) = p.level(self.stage) else {
-            return Ok(true);
-        };
-        let x = self.at as u32 % side;
-        let y = self.at as u32 / side;
-        let count = (room / 4).min(side - x);
-        if count == 0 {
-            return Ok(false);
+        // Rows and levels until the step's bound is spent: a picture takes the
+        // steps its bytes need, not one for each row.
+        while let Some((side, bytes)) = p.level(self.stage) {
+            let x = self.at as u32 % side;
+            let y = self.at as u32 / side;
+            let count = (room / 4).min(side - x);
+            if count == 0 {
+                return Ok(false);
+            }
+            renderer.write_layer_mip(
+                POOLS[pool(&e)],
+                e.layer,
+                self.stage,
+                [x, y, count, 1],
+                &bytes[self.at * 4..(self.at + count as usize) * 4],
+            );
+            self.at += count as usize;
+            self.written += count * 4;
+            room -= count * 4;
+            if self.at == side as usize * side as usize {
+                self.stage += 1;
+                self.at = 0;
+            }
+            if self.fault(ArrivalFault::RowAStep) {
+                room = 0;
+            }
         }
-        renderer.write_layer_mip(
-            POOLS[pool(&e)],
-            e.layer,
-            self.stage,
-            [x, y, count, 1],
-            &bytes[self.at * 4..(self.at + count as usize) * 4],
-        );
-        self.at += count as usize;
-        self.written += count * 4;
-        if self.at == side as usize * side as usize {
-            self.stage += 1;
-            self.at = 0;
-        }
-        Ok(self.stage == p.levels())
+        Ok(true)
     }
 }

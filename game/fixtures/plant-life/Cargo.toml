@@ -11,6 +11,7 @@ crate-type = ["rlib", "cdylib"]
 [dependencies]
 exact-game-2d = { workspace = true }
 exact-game-3d = { workspace = true }
+exact-game-asset = { workspace = true }
 exact-game-audio = { workspace = true }
 exact-game-core = { workspace = true }
 exact-game-input = { workspace = true }
@@ -29,8 +30,12 @@ exact-game-native-sound = { path = "../../native/sound" }
 exact-gpu-device = { workspace = true }
 exact-game-scenario = { workspace = true }
 
+# The bake is a native tool: a wasm example builds without it.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+exact-game-asset-bake = { workspace = true }
+
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(plant_life_seed_unlit)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(plant_life_seed_unlit)', 'cfg(plant_life_seed_crop_late)'] }
 
 [[example]]
 name = "wasm_drive"

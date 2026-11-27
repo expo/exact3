@@ -8,8 +8,9 @@ const serve = parseAst(source).body.find(n => n.type === 'ExportNamedDeclaration
 const declaration = serve.body.body.find(n => n.type === 'VariableDeclaration' && n.declarations.some(d => d.id.name === 'publish'));
 const publish = source.slice(declaration.start, declaration.end);
 function delivery(seed = false) {
-  const body = seed ? publish.replace(' || bridgeBusy', '') : publish;
-  return new Function(`let bridge = 1, bridgeBusy = false, BRIDGE = true, current = 0, taken = [], packets = [];
+  const body = seed ? publish.replace('if (bridgeBusy) return;', '') : publish;
+  return new Function(`let bridgeHistory = 1, stopped = false, pointer = 0, wasm = { bridge_history: () => 1n };
+    let bridge = 1, bridgeBusy = false, BRIDGE = true, current = 0, taken = [], packets = [];
     const invoke = () => taken.push(current), output = () => { const bytes = new Uint8Array(8), view = new DataView(bytes.buffer); view.setUint32(0, 1, true); view.setUint32(4, current, true); return bytes; };
     const record = (type, data) => ({ type, ...data }), postMessage = p => packets.push(p);
     ${body}
@@ -76,7 +77,7 @@ const keyboard = type => {
   return hostSource.slice(call.arguments[2].start, call.arguments[2].end);
 };
 function keys(seed = false) {
-  const down = seed ? keyboard('keydown').replace("if (BRIDGE && (event.target.isContentEditable || event.target.closest?.('input, textarea'))) return;", '') : keyboard('keydown');
+  const down = seed ? keyboard('keydown').replace('if (BRIDGE && (', 'if (false && (') : keyboard('keydown');
   return new Function(`const BRIDGE = true, keys = { KeyD: 'move' }, held = new Set(), buttons = new Set(), inputs = [];
     const postInput = input => inputs.push(input);
     return { down: ${down}, up: ${keyboard('keyup')}, held, inputs };

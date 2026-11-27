@@ -1148,7 +1148,15 @@ fn the_stop_record_refuses_its_seeds() {
         let sound = seeded(history, step, class, kind, Defect::None);
         assert!(sound.iter().all(|v| !v.starts_with(law)), "{sound:?}");
     }
-    let spent = edge(80_000, 20, Defect::SpendsKeptUnits).expect("spent units are refused");
+    // A commit that ends within two units of the log's first 1 MiB step: the two kept
+    // units decide whether the allocation grows, and with no free space it cannot.
+    let sizes = (0..16).map(|i| 1_000_000 + i * UNIT);
+    let spent = sizes
+        .clone()
+        .find_map(|size| edge(size, 0, Defect::SpendsKeptUnits))
+        .expect("spent units are refused");
     println!("SpendsKeptUnits: {}: {}", spent.law, spent.detail);
-    assert!(edge(80_000, 20, Defect::None).is_none());
+    assert!(sizes
+        .into_iter()
+        .all(|size| edge(size, 0, Defect::None).is_none()));
 }

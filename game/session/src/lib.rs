@@ -17,7 +17,7 @@ mod report;
 mod seed;
 pub use seed::Seed;
 
-pub use arrive::{Arrive, BOUND};
+pub use arrive::{Arrive, Arrives, BOUND};
 pub use clock::Clock;
 pub use deliver::Seed as DeliverySeed;
 pub use deliver::{Entry, Reader, Unread, KEPT};

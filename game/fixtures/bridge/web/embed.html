@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A mounted world and its app HUD</title>
+<style>
+body { color: #eee; background: #152329; font: 18px system-ui; }
+main { position: relative; max-width: 720px; margin: auto; }
+canvas { width: 100%; height: 420px; background: #10171d; }
+.hud { position: absolute; left: 24px; top: 18px; }
+</style>
+</head>
+<body>
+<main id="mounted" inert>
+<canvas tabindex="0" aria-label="Hold D to move the green circle"></canvas>
+<div class="hud">
+<output id="mounted-count">Connecting…</output>
+<button id="mounted-add">Add 7</button>
+<label>Page field <input id="mounted-field" value="type here"></label>
+</div>
+<p id="error" role="alert"></p>
+<p><code>embed.mjs</code> adds 2,976 raw bytes, 1,333 under Brotli.</p>
+</main>
+<script type="module">
+import { mount } from './embed.mjs';
+const node = document.querySelector('#mounted');
+const query = new URLSearchParams(location.search);
+const records = [], errors = [], refused = [];
+const game = mount(document.querySelector('canvas'), {
+  names: Number(query.get('names') ?? 1), every: Number(query.get('every') ?? 120), automatic: query.has('automatic'),
+  paused: query.has('paused'), large: Number(query.get('large') ?? 0), wide: BigInt(query.get('wide') ?? 0), held: query.has('held'),
+  keyTarget: node,
+  onRecord(record, sequence) {
+    if (query.has('slow')) { const until = performance.now() + 100; while (performance.now() < until) {} }
+    records.push([record, sequence]);
+    if (record.count) document.querySelector('#mounted-count').textContent = `Count: ${record.count.count}`;
+  },
+  onRefused(reason) { refused.push(String(reason)); document.querySelector('#error').textContent = reason; },
+  onError(reason) { errors.push(String(reason)); document.querySelector('#error').textContent = reason; },
+});
+window.mounted = { game, records, errors, refused };
+game.ready.then(started => { if (started) node.inert = false; });
+document.querySelector('#mounted-add').onclick = () => game.post('add 7');
+</script>
+</body>
+</html>

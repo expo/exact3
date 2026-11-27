@@ -151,3 +151,46 @@ fn a_reply_counts_retained_effects_and_a_refusal_only_its_trace() {
         assert_eq!(engine.at.reply_cost, [0; 3]);
     }
 }
+
+#[test]
+fn a_plan_without_requests_skips_ticket_collection() {
+    use std::fmt::Write;
+    use std::time::Instant;
+
+    for labels in [8, 64] {
+        let mut source = String::from("component App\n  view\n    column\n");
+        for label in 0..labels {
+            writeln!(source, "      text \"Label {label}\"").unwrap();
+        }
+        let bytes = contract::compile(&source).unwrap().encode();
+        let check = |seed| {
+            let mut engine = Interim::from_plan_inputs::<false>(
+                &bytes,
+                7,
+                Box::new(fields::Fixed),
+                DEFAULT_VIEWPORT,
+                Links::CORE,
+            )
+            .unwrap();
+            if seed {
+                engine.reply_links = Some(ReplyLinks::LINKED);
+            }
+            let start = Instant::now();
+            engine.open("/").unwrap();
+            let revision = engine.take_revision().unwrap().unwrap();
+            assert_eq!(revision.nodes.len(), labels + 1);
+            let collections = engine.at.request_collections;
+            println!(
+                "{labels} retained labels: {collections} request collections, {:?}",
+                start.elapsed()
+            );
+            if collections == 0 {
+                Ok(())
+            } else {
+                Err(collections)
+            }
+        };
+        assert_eq!(check(false), Ok(()));
+        assert_eq!(check(true), Err(2));
+    }
+}

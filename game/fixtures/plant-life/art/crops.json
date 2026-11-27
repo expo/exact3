@@ -1,0 +1,16 @@
+[
+  {"id": "carrot", "form": "fronds", "fruit_shape": "root", "height": 0.4, "leaf": [0.3, 0.7, 0.25], "fruit": [0.95, 0.5, 0.1], "fruit_size": 0.22},
+  {"id": "strawberry", "form": "bush", "fruit_shape": "berry", "height": 0.5, "leaf": [0.25, 0.6, 0.25], "fruit": [0.9, 0.12, 0.15], "fruit_size": 0.14},
+  {"id": "blueberry", "form": "bush", "fruit_shape": "blue", "height": 0.6, "leaf": [0.2, 0.5, 0.3], "fruit": [0.25, 0.3, 0.85], "fruit_size": 0.12},
+  {"id": "tomato", "form": "staked", "fruit_shape": "tomato", "height": 0.9, "leaf": [0.25, 0.55, 0.2], "fruit": [0.85, 0.15, 0.1], "fruit_size": 0.2},
+  {"id": "corn", "form": "stalk", "fruit_shape": "cob", "height": 1.4, "leaf": [0.45, 0.65, 0.2], "fruit": [0.95, 0.85, 0.25], "fruit_size": 0.18},
+  {"id": "watermelon", "form": "vine", "fruit_shape": "melon", "height": 0.5, "leaf": [0.2, 0.5, 0.2], "fruit": [0.2, 0.6, 0.25], "fruit_size": 0.55},
+  {"id": "pumpkin", "form": "vine", "fruit_shape": "pumpkin", "height": 0.5, "leaf": [0.3, 0.5, 0.2], "fruit": [0.95, 0.55, 0.1], "fruit_size": 0.5},
+  {"id": "apple", "form": "tree", "fruit_shape": "apple", "height": 2.4, "leaf": [0.2, 0.45, 0.2], "fruit": [0.8, 0.1, 0.12], "fruit_size": 0.2},
+  {"id": "bamboo", "form": "bamboo", "fruit_shape": "shoot", "height": 2.8, "leaf": [0.45, 0.75, 0.3], "fruit": [0.5, 0.8, 0.35], "fruit_size": 0.25},
+  {"id": "coconut", "form": "palm", "fruit_shape": "coconut", "height": 3.2, "leaf": [0.25, 0.5, 0.2], "fruit": [0.45, 0.3, 0.15], "fruit_size": 0.28},
+  {"id": "cactus", "form": "cactus", "fruit_shape": "pear", "height": 1.8, "leaf": [0.3, 0.6, 0.35], "fruit": [0.9, 0.4, 0.6], "fruit_size": 0.2},
+  {"id": "dragon", "form": "dragon", "fruit_shape": "dragon", "height": 1.6, "leaf": [0.35, 0.6, 0.3], "fruit": [0.95, 0.2, 0.55], "fruit_size": 0.24},
+  {"id": "mango", "form": "tree", "fruit_shape": "mango", "height": 2.6, "leaf": [0.2, 0.5, 0.2], "fruit": [1.0, 0.65, 0.15], "fruit_size": 0.24},
+  {"id": "grape", "form": "trellis", "fruit_shape": "grapes", "height": 1.4, "leaf": [0.25, 0.45, 0.25], "fruit": [0.45, 0.15, 0.55], "fruit_size": 0.16}
+]

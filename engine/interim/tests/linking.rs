@@ -1,3 +1,5 @@
+#[path = "linking/reply.rs"]
+mod reply;
 #[path = "linking/seek.rs"]
 mod seek;
 #[path = "../../../tools/browser/cargo.rs"]

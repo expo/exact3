@@ -1,44 +1,91 @@
-use super::{change_header, damage, u32_at, u64_at, Refusal, COPY_LIMIT, UNIT};
+use super::{change_header, crc32, damage, u32_at, u64_at, Refusal, COPY_LIMIT, UNIT};
 
 const FIRST: &[u8; 8] = b"ExGroup2";
 const MORE: &[u8; 8] = b"ExEntry2";
-const SEAL: &[u8; 8] = b"ExFloor2";
-const FRAME: usize = 32;
+const FLOOR: &[u8; 8] = b"ExFloor2";
+/// A frame's header: tag, store, file, session, origin, logical offset, length, CRC-32.
+pub const FRAME: usize = 64;
 const MAX_FRAME: usize = 5 * 1024 * 1024;
-/// A log's first unit names its file after format 1's fields: incarnation, number, version.
-pub const IDENTITY: std::ops::Range<usize> = 36..64;
-pub type Identity = [u8; 28];
+/// A copy lies at most this many units past its group's origin: 64 KiB of records, a
+/// header for each record of at least 24 bytes, and a unit.
+const PROBE: usize = 65;
 
-pub fn identity(incarnation: u128, number: u32, version: u64) -> Identity {
-    let mut b = [0; 28];
-    b[..16].copy_from_slice(&incarnation.to_le_bytes());
-    b[16..20].copy_from_slice(&number.to_le_bytes());
-    b[20..].copy_from_slice(&version.to_le_bytes());
-    b
+/// What a log's frames are read under (LLP 1172.026.004.002.001 §2, §5): the store's and
+/// the file's identities, and the session that writes them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ids {
+    pub store: u128,
+    pub file: u64,
+    pub session: u64,
+}
+
+/// A log's first unit: format 1's fields under version 2, the store and file identities
+/// at 36 and 52, and a CRC-32 of the unit in its last four bytes.
+pub fn log_first(engine: &[u8], store: u128, file: u64) -> Result<Vec<u8>, Refusal> {
+    let mut b = engine
+        .get(..UNIT)
+        .ok_or_else(|| damage("short log header"))?
+        .to_vec();
+    change_header(&mut b, 1, 2)?;
+    b[36..52].copy_from_slice(&store.to_le_bytes());
+    b[52..60].copy_from_slice(&file.to_le_bytes());
+    let sum = crc32(&[&b[..UNIT - 4]]);
+    b[UNIT - 4..].copy_from_slice(&sum.to_le_bytes());
+    Ok(b)
+}
+
+/// The engine's view of a log's first unit, where it is this store's file `file`.
+pub fn log_view(b: &[u8], store: u128, file: u64) -> Result<Vec<u8>, Refusal> {
+    let mut out = b
+        .get(..UNIT)
+        .ok_or_else(|| damage("missing initial log unit"))?
+        .to_vec();
+    if u32_at(&out, UNIT - 4) != Some(crc32(&[&out[..UNIT - 4]])) {
+        return Err(damage("invalid native log header"));
+    }
+    if change_header(&mut out, 2, 1)? != 2 {
+        return Err(damage("expected native log"));
+    }
+    if out[36..52] != store.to_le_bytes() || out[52..60] != file.to_le_bytes() {
+        return Err(damage("log header names another file"));
+    }
+    if out[60..UNIT - 4].iter().any(|&x| x != 0) {
+        return Err(damage("invalid native log header"));
+    }
+    out[36..].fill(0);
+    Ok(out)
 }
 
 #[derive(Debug)]
 pub struct Group {
-    id: Identity,
+    ids: Ids,
     start: u64,
     end: u64,
     payload: usize,
     copy: Vec<u8>,
-    /// An uncopied group owes its seal once its barrier has succeeded.
-    uncopied: bool,
-    needs_seal: bool,
+    /// Whether the group a barrier closed was uncopied, until that barrier succeeds.
+    closed: Option<bool>,
+    /// The last group whose barrier succeeded was uncopied: a floor is owed.
+    owes: bool,
 }
 impl Group {
-    pub fn new(id: Identity) -> Self {
+    pub fn new(ids: Ids) -> Self {
+        Self::at(ids, UNIT as u64)
+    }
+    /// A session that appends from `place`, unit 1 or directly after a floor's copy.
+    pub fn at(ids: Ids, place: u64) -> Self {
         Self {
-            id,
-            start: UNIT as u64,
-            end: UNIT as u64,
+            ids,
+            start: place,
+            end: place,
             payload: 0,
             copy: Vec::new(),
-            uncopied: false,
-            needs_seal: false,
+            closed: None,
+            owes: false,
         }
+    }
+    pub fn owes(&self) -> bool {
+        self.owes
     }
 }
 
@@ -54,36 +101,15 @@ fn part(at: &mut usize, count: usize, first: bool) -> (usize, usize) {
     *at += size;
     (pad, size)
 }
-/// CRC-32 under the reflected IEEE polynomial. A frame's data ends in records sealed by
-/// CRC-32C, and a CRC-32C over a record and its own checksum is the same for every record
-/// of that length, so the frame is summed under the other polynomial.
-const FRAME_TABLE: [u32; 256] = {
-    let mut table = [0; 256];
-    let mut i = 0;
-    while i < 256 {
-        let (mut c, mut bit) = (i as u32, 0);
-        while bit < 8 {
-            c = (c >> 1) ^ (0xEDB8_8320 & 0u32.wrapping_sub(c & 1));
-            bit += 1;
-        }
-        table[i] = c;
-        i += 1;
-    }
-    table
-};
-fn frame_sum(parts: &[&[u8]]) -> u32 {
-    !parts
-        .iter()
-        .flat_map(|p| p.iter())
-        .fold(!0, |c, &b| FRAME_TABLE[usize::from(c as u8 ^ b)] ^ (c >> 8))
-}
-// The checksum covers the file's identity, so no frame passes in another file.
-fn frame(id: &Identity, tag: &[u8; 8], origin: u64, logical: u64, data: &[u8], at: u64) -> Vec<u8> {
+fn frame(ids: &Ids, tag: &[u8; 8], origin: u64, logical: u64, data: &[u8], at: u64) -> Vec<u8> {
     let mut header = tag.to_vec();
+    header.extend(ids.store.to_le_bytes());
+    header.extend(ids.file.to_le_bytes());
+    header.extend(ids.session.to_le_bytes());
     header.extend(origin.to_le_bytes());
     header.extend(logical.to_le_bytes());
     header.extend((data.len() as u32).to_le_bytes());
-    header.extend(frame_sum(&[&header, id, data]).to_le_bytes());
+    header.extend(crc32(&[&header, data]).to_le_bytes());
     let mut out = Vec::with_capacity(header.len() + data.len());
     let mut pos = at as usize;
     for mut bytes in [&header[..], data] {
@@ -100,14 +126,8 @@ fn frame(id: &Identity, tag: &[u8; 8], origin: u64, logical: u64, data: &[u8], a
 impl Group {
     pub fn append(&mut self, logical: u64, data: &[u8]) -> (u64, Vec<u8>) {
         let at = self.end;
-        let bytes = frame(
-            &self.id,
-            if self.start == at { FIRST } else { MORE },
-            self.start,
-            logical,
-            data,
-            at,
-        );
+        let tag = if self.start == at { FIRST } else { MORE };
+        let bytes = frame(&self.ids, tag, self.start, logical, data, at);
         self.payload += data.len();
         if self.payload <= COPY_LIMIT {
             self.copy.extend(&bytes);
@@ -123,25 +143,33 @@ impl Group {
         }
         let at = self.end.next_multiple_of(UNIT as u64);
         let bytes = std::mem::take(&mut self.copy);
-        self.uncopied = bytes.is_empty();
+        self.closed = Some(bytes.is_empty());
         self.start = (at + bytes.len() as u64).next_multiple_of(UNIT as u64);
         self.end = self.start;
         self.payload = 0;
         (!bytes.is_empty()).then_some((at, bytes))
     }
-    /// The group's barrier succeeded.
+    /// The group's barrier succeeded: a copied group pays an owed floor, an uncopied one
+    /// owes it (LLP 1172.026.004.002.001 §2, groups after an uncopied group).
     pub fn settled(&mut self) {
-        self.needs_seal |= std::mem::take(&mut self.uncopied);
+        if let Some(uncopied) = self.closed.take() {
+            self.owes = uncopied;
+        }
     }
-    pub fn seal(&mut self, logical: u64) -> Option<(u64, Vec<u8>)> {
-        if !self.needs_seal {
+    /// The owed floor and its copy in the next unit, written under a barrier of their own;
+    /// none while a group is open.
+    pub fn floor(&mut self, logical: u64) -> Option<(u64, Vec<u8>)> {
+        if !self.owes || self.payload != 0 {
             return None;
         }
         let at = self.end;
-        let bytes = frame(&self.id, SEAL, at, logical, &[], at);
-        self.start = at + UNIT as u64;
+        let one = frame(&self.ids, FLOOR, at, logical, &[], at);
+        let mut bytes = one.clone();
+        bytes.resize(UNIT, 0);
+        bytes.extend(one);
+        self.start = at + 2 * UNIT as u64;
         self.end = self.start;
-        self.needs_seal = false;
+        self.owes = false;
         Some((at, bytes))
     }
 }
@@ -152,15 +180,19 @@ pub struct Replay {
     /// The logical offset and length of every whole engine record, for fresh-log repair.
     pub records: Vec<(usize, usize)>,
     pub group_starts: Vec<usize>,
+    /// Where the chain ended, and whether every byte from there to the file's end is zero.
+    pub end: usize,
+    pub zero: bool,
 }
 struct Packet {
     tag: [u8; 8],
+    session: u64,
     origin: usize,
     logical: usize,
     data: Vec<u8>,
     end: usize,
 }
-fn packet(b: &[u8], id: &Identity, start: usize) -> Option<Packet> {
+fn packet(b: &[u8], ids: &Ids, any: bool, start: usize) -> Option<Packet> {
     let mut pos = start;
     let mut take = |mut count| {
         let mut out = Vec::with_capacity(count);
@@ -175,142 +207,217 @@ fn packet(b: &[u8], id: &Identity, start: usize) -> Option<Packet> {
         }
         Some(out)
     };
+    // A tag can straddle a unit boundary: it is read through the continuation word.
     let header = take(FRAME)?;
-    let tag = header[..8].try_into().ok()?;
-    if ![FIRST, MORE, SEAL].contains(&&tag) {
+    let tag: [u8; 8] = header[..8].try_into().ok()?;
+    if ![FIRST, MORE, FLOOR].contains(&&tag) {
         return None;
     }
-    let n = u32_at(&header, 24)? as usize;
-    if n > MAX_FRAME || n > b.len() - start || (tag == *SEAL) != (n == 0) {
+    let named =
+        header[8..24] == ids.store.to_le_bytes() && header[24..32] == ids.file.to_le_bytes();
+    if !named && !any {
+        return None;
+    }
+    let n = u32_at(&header, 56)? as usize;
+    if n > MAX_FRAME || n > b.len() - start || (tag == *FLOOR) != (n == 0) {
         return None;
     }
     let data = take(n)?;
-    (u32_at(&header, 28)? == frame_sum(&[&header[..28], id, &data])).then_some(Packet {
+    (u32_at(&header, 60)? == crc32(&[&header[..60], &data])).then_some(Packet {
         tag,
-        origin: u64_at(&header, 8)?.try_into().ok()?,
-        logical: u64_at(&header, 16)?.try_into().ok()?,
+        session: u64_at(&header, 32)?,
+        origin: u64_at(&header, 40)?.try_into().ok()?,
+        logical: u64_at(&header, 48)?.try_into().ok()?,
         data,
         end: pos,
     })
 }
 
-/// Replays the log whose header must carry `id`.
-pub fn replay(b: &[u8], id: &Identity) -> Result<Replay, Refusal> {
-    use std::collections::BTreeMap;
-    let bad = || damage("a later group witnesses damage before its barrier");
-    let mut logical = b
-        .get(..UNIT)
-        .ok_or_else(|| damage("missing initial log unit"))?
-        .to_vec();
-    if change_header(&mut logical, 2, 1)? != 2 {
-        return Err(damage("expected native log"));
-    }
-    if logical[IDENTITY] != *id {
-        return Err(damage("log header names another file"));
-    }
-    logical[IDENTITY].fill(0);
-    let mut groups = BTreeMap::<usize, Vec<usize>>::new();
-    let mut seals = BTreeMap::new();
-    for at in (UNIT..b.len()).step_by(UNIT) {
-        let tag = b.get(at..at + 8);
-        if tag != Some(FIRST) && tag != Some(SEAL) {
-            continue;
-        }
-        let Some(p) = packet(b, id, at) else {
-            continue;
-        };
-        if p.tag == *SEAL {
-            if p.origin == at {
-                seals.insert(at, p.logical);
+/// The chain as the design reads it, or a seeded reading its checks refuse.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Chain {
+    Sound,
+    /// A session may begin at any place, not only at unit 1 or after a floor's copy.
+    #[cfg(any(test, feature = "observe"))]
+    SessionAnywhere,
+    /// Nothing past the chain's end witnesses damage before it.
+    #[cfg(any(test, feature = "observe"))]
+    NoWitness,
+    /// A frame is read whatever store and file it names.
+    #[cfg(any(test, feature = "observe"))]
+    ForeignFrames,
+}
+
+/// Replays the log `ids.file` of store `ids.store` by its chain (§2); the session is
+/// read from the frames.
+pub fn replay(b: &[u8], ids: &Ids) -> Result<Replay, Refusal> {
+    replay_by(b, ids, Chain::Sound)
+}
+
+/// A group read at a place: its records, where it continues, and whether it is whole.
+struct Read {
+    session: u64,
+    records: Vec<Packet>,
+    next: usize,
+    whole: bool,
+}
+
+fn group_at(
+    b: &[u8],
+    ids: &Ids,
+    any: bool,
+    place: usize,
+    session: Option<u64>,
+) -> Result<Option<Read>, Refusal> {
+    let bad = || damage("a group's copy disagrees with its primary");
+    let fits = |p: &Packet, tag: &[u8; 8], s: Option<u64>| {
+        p.tag == *tag && p.origin == place && s.is_none_or(|s| s == p.session)
+    };
+    let primary = packet(b, ids, any, place).filter(|p| fits(p, FIRST, session));
+    let known = primary.as_ref().map(|p| p.session).or(session);
+    // A copy is read only where its own frames place it: at their aligned end.
+    let copy = (1..=PROBE)
+        .map(|k| place + k * UNIT)
+        .take_while(|&c| c < b.len())
+        .find_map(|c| {
+            let p = packet(b, ids, any, c).filter(|p| fits(p, FIRST, known))?;
+            let mut end = p.end;
+            while let Some(q) = packet(b, ids, any, end).filter(|q| fits(q, MORE, Some(p.session)))
+            {
+                end = q.end;
             }
-        } else if p.origin <= at && p.origin >= UNIT && p.origin.is_multiple_of(UNIT) {
-            groups.entry(p.origin).or_default().push(at);
-        }
-    }
-    let mut records = Vec::new();
-    let mut next = UNIT;
-    let mut group_starts = Vec::new();
-    let mut witnessed = true;
-    for (origin, sides) in groups {
-        if let Some(floor) = seals.remove(&next) {
-            if floor != logical.len() {
+            ((place + end - c).next_multiple_of(UNIT) == c).then_some((c, p.session))
+        });
+    let Some(session) = primary.as_ref().map(|p| p.session).or(copy.map(|c| c.1)) else {
+        return Ok(None);
+    };
+    let copy = copy.map(|c| c.0);
+    let (mut records, mut offset, mut equal) = (Vec::new(), 0, true);
+    loop {
+        let tag = if offset == 0 { FIRST } else { MORE };
+        let read = |base: usize| {
+            packet(b, ids, any, base + offset).filter(|p| fits(p, tag, Some(session)))
+        };
+        let (one, two) = (read(place), copy.and_then(read));
+        if let (Some(a), Some(c)) = (&one, &two) {
+            if a.logical != c.logical || a.data != c.data {
                 return Err(bad());
             }
-            next += UNIT;
         }
-        if origin != next || !witnessed {
+        let both = one.is_some() && two.is_some();
+        let physical = if one.is_some() {
+            place
+        } else {
+            copy.unwrap_or(place)
+        };
+        let Some(p) = one.or(two) else {
+            break;
+        };
+        equal &= both;
+        offset = p.end - physical;
+        records.push(p);
+    }
+    let copy_at = (place + offset).next_multiple_of(UNIT);
+    let data: usize = records.iter().map(|p| p.data.len()).sum();
+    let (next, whole) = if data <= COPY_LIMIT {
+        // An incomplete final copy can begin beyond the last whole primary record.
+        if copy.is_some_and(|at| at < copy_at) {
             return Err(bad());
         }
-        // A copy is read only where its own records place it: at their aligned end.
-        let copy = sides.into_iter().find(|&at| {
-            let (mut end, mut tag) = (at, FIRST);
-            while let Some(p) = packet(b, id, end).filter(|p| p.tag == *tag && p.origin == origin) {
-                (end, tag) = (p.end, MORE);
-            }
-            at != origin && (origin + end - at).next_multiple_of(UNIT) == at
-        });
-        let logical_start = logical.len().next_multiple_of(UNIT);
-        let mut offset = 0;
-        let mut equal = true;
-        group_starts.push(logical_start);
-        loop {
-            let tag = if offset == 0 { FIRST } else { MORE };
-            let read = |base: usize| {
-                packet(b, id, base + offset).filter(|p| p.tag == *tag && p.origin == origin)
-            };
-            let primary = read(origin);
-            let twin = copy.and_then(read);
-            let physical = if primary.is_some() {
-                origin
-            } else {
-                copy.unwrap_or(origin)
-            };
-            if let (Some(a), Some(b)) = (&primary, &twin) {
-                if a.logical != b.logical || a.data != b.data {
-                    return Err(bad());
-                }
-            }
-            let both = primary.is_some() && twin.is_some();
-            let Some(p) = primary.or(twin) else {
-                break;
-            };
-            equal &= both;
-            let at = if offset == 0 {
-                logical_start
-            } else {
-                logical.len()
-            };
-            if p.logical != at {
-                return Err(bad());
-            }
-            logical.resize(at, 0);
-            records.push((at, p.data.len()));
-            logical.extend(p.data);
-            offset = p.end - physical;
+        let next = (copy_at + offset).next_multiple_of(UNIT);
+        (next, equal && copy == Some(copy_at))
+    } else {
+        if copy.is_some() {
+            return Err(bad());
         }
-        let copy_at = (origin + offset).next_multiple_of(UNIT);
-        if logical.len() - logical_start <= COPY_LIMIT {
-            // An incomplete final copy can begin beyond the last whole primary record.
-            if copy.is_some_and(|at| at < copy_at) {
-                return Err(bad());
-            }
-            witnessed = equal && copy == Some(copy_at);
-            next = (copy_at + offset).next_multiple_of(UNIT);
-        } else {
-            if copy.is_some() {
-                return Err(bad());
-            }
-            next = copy_at;
-            witnessed = true;
-        }
+        (copy_at, true)
+    };
+    Ok(Some(Read {
+        session,
+        records,
+        next,
+        whole,
+    }))
+}
+
+/// A floor of `session` at `place` naming `logical`, or its copy in the next unit where
+/// this unit holds no whole frame of the log.
+fn floor_at(b: &[u8], ids: &Ids, any: bool, place: usize, session: u64, logical: usize) -> bool {
+    let fits = |p: &Packet| {
+        p.tag == *FLOOR && p.origin == place && p.session == session && p.logical == logical
+    };
+    match packet(b, ids, any, place) {
+        Some(p) => fits(&p),
+        None => packet(b, ids, any, place + UNIT).is_some_and(|p| fits(&p)),
     }
-    if !seals.is_empty() && (seals.len() != 1 || seals.get(&next) != Some(&logical.len())) {
-        return Err(bad());
+}
+
+pub fn replay_by(b: &[u8], ids: &Ids, chain: Chain) -> Result<Replay, Refusal> {
+    #[cfg(any(test, feature = "observe"))]
+    let any = chain == Chain::ForeignFrames;
+    #[cfg(not(any(test, feature = "observe")))]
+    let any = false;
+    let witness = || damage("a later barrier witnesses damage before it");
+    let mut logical = log_view(b, ids.store, ids.file)?;
+    let (mut records, mut group_starts) = (Vec::new(), Vec::new());
+    let (mut place, mut session, mut fresh, mut since, mut whole) = (UNIT, None, true, false, true);
+    loop {
+        #[cfg(any(test, feature = "observe"))]
+        let open = fresh || chain == Chain::SessionAnywhere;
+        #[cfg(not(any(test, feature = "observe")))]
+        let (open, _) = (fresh, chain);
+        if let Some(g) = group_at(b, ids, any, place, if open { None } else { session })? {
+            if !whole {
+                return Err(witness());
+            }
+            let start = logical.len().next_multiple_of(UNIT);
+            group_starts.push(start);
+            for (i, p) in g.records.into_iter().enumerate() {
+                let at = if i == 0 { start } else { logical.len() };
+                if p.logical != at {
+                    return Err(damage("a frame's logical offset breaks the log"));
+                }
+                logical.resize(at, 0);
+                records.push((at, p.data.len()));
+                logical.extend(p.data);
+            }
+            (place, session, since, whole) = (g.next, Some(g.session), true, g.whole);
+            fresh = false;
+            continue;
+        }
+        if let Some(s) = session.filter(|_| since) {
+            if floor_at(b, ids, any, place, s, logical.len()) {
+                if !whole {
+                    return Err(witness());
+                }
+                (place, fresh, since) = (place + 2 * UNIT, true, false);
+                continue;
+            }
+        }
+        break;
+    }
+    // Beyond the end, a group's first frame or a floor at its own origin is a later
+    // barrier's witness, where its session could have continued the chain.
+    #[cfg(any(test, feature = "observe"))]
+    let place = if chain == Chain::NoWitness {
+        b.len()
+    } else {
+        place
+    };
+    for at in (place..b.len()).step_by(UNIT) {
+        if let Some(p) = packet(b, ids, any, at) {
+            let own = p.tag != *MORE && p.origin == at;
+            if own && (fresh || Some(p.session) == session) {
+                return Err(witness());
+            }
+        }
     }
     Ok(Replay {
         logical,
         records,
         group_starts,
+        end: place,
+        zero: b.get(place..).is_none_or(|t| t.iter().all(|&x| x == 0)),
     })
 }
 
@@ -329,8 +436,7 @@ impl Group {
             end
         };
         let payload = crate::log::framed_length(start, crate::log::measure(batch).0 as usize);
-        // An owed seal takes the next unit before this commit's group.
-        let at = self.end + if self.needs_seal { UNIT as u64 } else { 0 };
+        let at = self.end;
         let size = crate::log::framed_length(at, FRAME + payload) as u64;
         let written = at + size;
         let last = if strict && self.payload + payload <= COPY_LIMIT {
@@ -342,3 +448,7 @@ impl Group {
             .saturating_sub(extent.next_multiple_of(UNIT as u64))
     }
 }
+
+#[cfg(test)]
+#[path = "group_tests.rs"]
+mod tests;

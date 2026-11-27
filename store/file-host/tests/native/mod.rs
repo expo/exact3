@@ -125,7 +125,7 @@ fn missing_files_never_create_a_partition() {
     let active = host.active(root.path()).unwrap();
     let slots = active.join("0");
     let original = fs::read(&slots).unwrap();
-    assert_eq!(original.len(), 4 * 4096);
+    assert_eq!(original.len(), 5 * 4096);
     fs::remove_file(&slots).unwrap();
     let damaged = image(root.path());
     assert!(
@@ -155,8 +155,7 @@ fn fixed_records_detect_torn_fields() {
     use exact_store_web::native::*;
     let selector = Selector {
         partition: 7,
-        incarnation: 11,
-        epoch: 3,
+        store: 11,
     };
     let bytes = selector_bytes(selector);
     assert_eq!(
@@ -164,16 +163,26 @@ fn fixed_records_detect_torn_fields() {
         Ok(selector),
         "selector must carry its identity under checksum"
     );
-    let slot = Slot {
-        incarnation: 11,
+    let root = Slot {
+        store: 11,
         generation: 2,
+        epoch: 3,
         manifest: 7,
+        manifest_id: 5,
         logs: [0, 2],
-        versions: [0, 1],
-        ends: [0, 4132],
+        ids: [0, 9],
         commit: 1,
+        ..Slot::default()
     };
     for head in [false, true] {
+        let slot = match head {
+            false => root,
+            true => Slot {
+                root: 2,
+                ends: [0, 4132],
+                ..root
+            },
+        };
         let mut bytes = slot_bytes(slot, head);
         assert_eq!(
             bytes.len(),
@@ -227,13 +236,16 @@ fn barriers_count_only_the_changed_group() {
                 .entries()
                 .map(|(k, v)| 6 + k.len() + v.map_or(0, |v| v.len()))
                 .sum::<usize>();
-            // The inner and outer frames each add an eight-byte word per unit crossed.
-            let frame = (64 + entries + 16 * (1 + entries / 4000)) as u64;
+            // A 64-byte frame header and the engine's 32 bytes of record framing; the inner
+            // and outer frames each add an eight-byte word per unit crossed.
+            let frame = (96 + entries + 16 * (1 + entries / 4000)) as u64;
             let bound = 4096 + frame + syncs * (frame + prior);
             let accepts = |io: exact_store_file_host::Io| {
+                // A strict commit writes its group, its copy and a head; a relaxed one its
+                // records alone.
                 io.read_calls <= 2
                     && io.read_bytes <= 368
-                    && io.write_calls == 2 + syncs
+                    && io.write_calls == 1 + 2 * syncs
                     && io.write_bytes <= bound
                     && (io.sync_calls, io.renames, io.directory_syncs) == (syncs, 0, 0)
             };
@@ -406,7 +418,7 @@ fn newest_root_requires_its_predecessors_files_at_fallback() {
     drop(host.open(dir.path(), 2).unwrap());
     let p = host.active(dir.path()).unwrap().join("0");
     let mut b = fs::read(&p).unwrap();
-    let (i, _) = b[..2 * UNIT]
+    let (i, _) = b[..3 * UNIT]
         .chunks_exact(UNIT)
         .enumerate()
         .filter_map(|(i, b)| Some((i, read_slot(b, false)?.generation)))
@@ -508,31 +520,46 @@ fn unsealed_large_group_has_the_trailing_floor() {
 }
 
 #[test]
-fn complete_head_names_the_end_and_recovery_ignores_torn_heads() {
+fn complete_head_names_the_synced_end_and_recovery_ignores_torn_heads() {
     use exact_store_web::native::UNIT;
     let dir = tempfile::tempdir().unwrap();
     let host = NativeDirectory::new(7, Default::default());
     let mut h = host.create(dir.path(), 11, 1).unwrap();
     let selector = fs::read(dir.path().join("selector")).unwrap();
     let p = host.active(dir.path()).unwrap().join("0");
-    for (i, mode) in [Durability::Relaxed, Durability::Strict]
-        .into_iter()
-        .enumerate()
-    {
-        h.commit(&row(&format!("{i}"), 10), mode).unwrap();
-        let b = fs::read(&p).unwrap();
-        let head = exact_store_reader::native_head(&selector, &b).unwrap();
-        assert_eq!(head.commit, i as u64 + 1);
-        let log = p.with_file_name(format!("l{}-{}", head.logs[1], head.versions[1]));
-        assert_eq!(head.ends[1], fs::metadata(log).unwrap().len());
-        assert!(p.with_file_name(format!("m{}", head.manifest)).exists());
-    }
+    let head = || exact_store_reader::native_head(&selector, &fs::read(&p).unwrap()).unwrap();
+    let synced = head().ends[1];
+    // A relaxed commit issues no barrier, so no head names its record.
+    h.commit(&row("0", 10), Durability::Relaxed).unwrap();
+    assert_eq!(head().ends[1], synced);
+    h.commit(&row("1", 10), Durability::Strict).unwrap();
+    let after = head();
+    assert!(after.ends[1] > synced);
+    assert!(p.with_file_name(format!("m{}", after.manifest)).exists());
+    let log = live_log(dir.path());
+    assert_eq!(
+        fs::metadata(&log).unwrap().len() % (1 << 20),
+        0,
+        "a log is allocated in steps"
+    );
+    let b = fs::read(&log).unwrap();
+    assert!(b[after.ends[1] as usize..].iter().all(|&x| x == 0));
     drop(h);
     let mut b = fs::read(&p).unwrap();
-    b[2 * UNIT..].fill(0);
+    b[3 * UNIT..].fill(0);
     fs::write(p, b).unwrap();
     let reopened = host.open(dir.path(), 2).unwrap();
     agree(dir.path(), &reopened, 2);
+}
+
+/// The identities a log's frames carry: its store and file, and its first frame's session.
+fn log_ids(log: &[u8]) -> exact_store_web::native::Ids {
+    const UNIT: usize = 4096;
+    exact_store_web::native::Ids {
+        store: u128::from_le_bytes(log[36..52].try_into().unwrap()),
+        file: u64::from_le_bytes(log[52..60].try_into().unwrap()),
+        session: u64::from_le_bytes(log[UNIT + 32..UNIT + 40].try_into().unwrap()),
+    }
 }
 
 fn copied_fixture() -> BTreeMap<String, Vec<u8>> {
@@ -548,7 +575,8 @@ fn copied_fixture() -> BTreeMap<String, Vec<u8>> {
 #[test]
 fn both_decoders_read_the_frozen_format_two_bytes() {
     let dir = tempfile::tempdir().unwrap();
-    let host = NativeDirectory::new(7, Default::default());
+    // Identities from a stated sequence, so the bytes repeat.
+    let host = NativeDirectory::new(7, Default::default()).with_draws(0x5eed);
     let mut h = host.create(dir.path(), 11, 1).unwrap();
     h.commit(&row("relaxed", 20), Durability::Relaxed).unwrap();
     h.commit(&row("strict", 20), Durability::Strict).unwrap();
@@ -837,7 +865,7 @@ fn creation_cut_before_its_selector_can_be_created_again() {
 /// Replaces the last of `count` relaxed records with one whose frame holds but whose
 /// format 1 record does not, and returns the store's root.
 fn rejected_tail(count: u8) -> tempfile::TempDir {
-    use exact_store_web::native::{identity, Group, UNIT};
+    use exact_store_web::native::{Group, UNIT};
     let root = tempfile::tempdir().unwrap();
     let host = NativeDirectory::new(7, Default::default());
     let mut h = host.create(root.path(), 11, 1).unwrap();
@@ -847,20 +875,18 @@ fn rejected_tail(count: u8) -> tempfile::TempDir {
     }
     drop(h);
     let path = live_log(root.path());
-    let name = path.file_name().unwrap().to_str().unwrap().to_owned();
-    let (n, v) = name[1..].split_once('-').unwrap();
-    let mut g = Group::new(identity(11, n.parse().unwrap(), v.parse().unwrap()));
     let mut log = fs::read(&path).unwrap();
+    let mut g = Group::new(log_ids(&log));
     let (mut at, mut logical, mut frame) = (UNIT, UNIT as u64, (0, Vec::new()));
     for i in 1..=count {
-        let len = u32::from_le_bytes(log[at + 24..at + 28].try_into().unwrap()) as usize;
-        let mut data = log[at + 32..at + 32 + len].to_vec();
+        let len = u32::from_le_bytes(log[at + 56..at + 60].try_into().unwrap()) as usize;
+        let mut data = log[at + 64..at + 64 + len].to_vec();
         if i == count {
             // The record's own checksum no longer holds; the commit number still reads.
             *data.last_mut().unwrap() ^= 1;
         }
         frame = g.append(logical, &data);
-        (at, logical) = (at + 32 + len, logical + len as u64);
+        (at, logical) = (at + 64 + len, logical + len as u64);
     }
     log[frame.0 as usize..frame.0 as usize + frame.1.len()].copy_from_slice(&frame.1);
     fs::write(&path, log).unwrap();
@@ -878,9 +904,10 @@ fn a_rejected_record_never_returns_in_a_rewrite() {
             Ok(mut h) => {
                 let selector = fs::read(root.path().join("selector")).unwrap();
                 let slots = fs::read(host.active(root.path()).unwrap().join("0")).unwrap();
+                // The recovery's root is certified by its first head.
                 let head = exact_store_reader::native_head(&selector, &slots).unwrap();
-                if head.commit != kept {
-                    failures.push(format!("{count}: the head names commit {}", head.commit));
+                if head.logs[1] == 0 || head.ends[1] == 0 {
+                    failures.push(format!("{count}: the head names no live log: {head:?}"));
                 }
                 h.commit(&row("after", 40), Durability::Strict).unwrap();
             }
@@ -927,7 +954,7 @@ fn decoders(
 
 #[test]
 fn writer_and_reader_judge_each_slot_and_frame_alike() {
-    use exact_store_web::native::{identity, read_slot, slot_bytes, Group, UNIT};
+    use exact_store_web::native::{read_slot, slot_bytes, Group, UNIT};
     let host = NativeDirectory::new(7, Default::default());
     let mut failures = Vec::new();
     for case in [
@@ -935,7 +962,7 @@ fn writer_and_reader_judge_each_slot_and_frame_alike() {
         "a root whose log list has a zero entry",
         "a root whose commit is at maximum",
         "a final frame under 16 bytes",
-        "the newest root in the other slot",
+        "the newest root in another slot",
     ] {
         let root = tempfile::tempdir().unwrap();
         let mut h = host.create(root.path(), 11, 1).unwrap();
@@ -943,11 +970,13 @@ fn writer_and_reader_judge_each_slot_and_frame_alike() {
         drop(h);
         let slots = host.active(root.path()).unwrap().join("0");
         let mut b = fs::read(&slots).unwrap();
-        let (i, newest) = (0..2)
+        let roots: Vec<_> = (0..3)
             .filter_map(|i| Some((i, read_slot(&b[i * UNIT..(i + 1) * UNIT], false)?)))
-            .max_by_key(|(_, s)| s.generation)
-            .unwrap();
-        let other = (1 - i) * UNIT..(2 - i) * UNIT;
+            .collect();
+        let (i, newest) = *roots.iter().max_by_key(|(_, s)| s.generation).unwrap();
+        // A slot holding no valid root: never the anchor.
+        let free = (0..3).find(|j| roots.iter().all(|r| r.0 != *j)).unwrap();
+        let other = free * UNIT..(free + 1) * UNIT;
         let place = other.clone();
         let later = |s| slot_bytes(s, false);
         match case {
@@ -962,7 +991,7 @@ fn writer_and_reader_judge_each_slot_and_frame_alike() {
                 b[place].copy_from_slice(&later(exact_store_web::native::Slot {
                     generation: newest.generation + 1,
                     logs: [newest.logs[1], 0],
-                    versions: [newest.versions[1], 0],
+                    ids: [newest.ids[1], 0],
                     ..newest
                 }))
             }
@@ -973,21 +1002,21 @@ fn writer_and_reader_judge_each_slot_and_frame_alike() {
                     ..newest
                 }))
             }
-            "the newest root in the other slot" => {
+            "the newest root in another slot" => {
                 b.copy_within(i * UNIT..(i + 1) * UNIT, place.start);
                 b[i * UNIT..(i + 1) * UNIT].fill(0);
             }
             _ => {
                 let path = live_log(root.path());
                 let mut log = fs::read(&path).unwrap();
-                let id = identity(11, newest.logs[1], newest.versions[1]);
-                let mut g = Group::new(id);
-                let len = u32::from_le_bytes(log[UNIT + 24..UNIT + 28].try_into().unwrap());
-                let data = log[UNIT + 32..UNIT + 32 + len as usize].to_vec();
+                let mut g = Group::new(log_ids(&log));
+                let len = u32::from_le_bytes(log[UNIT + 56..UNIT + 60].try_into().unwrap());
+                let data = log[UNIT + 64..UNIT + 64 + len as usize].to_vec();
                 g.append(UNIT as u64, &data);
                 let (at, frame) = g.append((UNIT + data.len()) as u64, &[0x55; 10]);
-                log.resize(at as usize, 0);
-                log.extend(frame);
+                let end = at as usize + frame.len();
+                log[at as usize..end].copy_from_slice(&frame);
+                log[end..].fill(0);
                 fs::write(&path, log).unwrap();
             }
         }
@@ -1003,7 +1032,7 @@ fn writer_and_reader_judge_each_slot_and_frame_alike() {
         if read.is_none() && image(root.path()) != before {
             failures.push(format!("{case}: a refused open changed files"));
         }
-        let only = case == "the newest root in the other slot";
+        let only = case == "the newest root in another slot";
         if only && written.is_some() && fs::read(&slots).unwrap()[other.clone()] != b[other] {
             failures.push(format!(
                 "{case}: a publication overwrote the only valid root"

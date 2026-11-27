@@ -2,6 +2,26 @@
 use super::*;
 use exact_engine_api::reply_authority::ReplyEpoch;
 
+pub(super) type CollectReplies<S> =
+    fn(&mut Interim<S>, Option<Ticket>) -> (Vec<Ticket>, Vec<Ticket>);
+
+pub(super) struct ReplyLinks<S: Answering> {
+    pub(super) collect: CollectReplies<S>,
+}
+
+impl<S: Answering> ReplyLinks<S> {
+    pub(super) const LINKED: Self = Self {
+        collect: Interim::collect_replies,
+    };
+}
+
+impl<S: Answering> Copy for ReplyLinks<S> {}
+impl<S: Answering> Clone for ReplyLinks<S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
 impl Capability {
     pub(super) fn info(&self) -> CapabilityInfo {
         CapabilityInfo {
@@ -112,8 +132,82 @@ impl<C: ClockStorage> ReplyBook<C> {
 }
 
 impl<S: Answering> Interim<S> {
+    fn collect_replies(&mut self, delivered: Option<Ticket>) -> (Vec<Ticket>, Vec<Ticket>) {
+        #[cfg(test)]
+        {
+            self.at.request_collections += 1;
+        }
+        if S::CALLS {
+            if let (Some(ticket), Some(runner)) = (delivered, self.runner.as_mut()) {
+                if self.at.issued.get(&ticket) == Some(&Verdict::Consumed) {
+                    Self::retire_ticket(
+                        &mut self.at,
+                        &mut self.replies,
+                        runner,
+                        ticket,
+                        Verdict::Consumed,
+                    );
+                }
+            }
+        }
+        self.retain_routes();
+        let at = &mut self.at;
+        let (mut released, mut cancelled) = (Vec::new(), Vec::new());
+        if let Some(runner) = &mut self.runner {
+            for out in runner.take_requests() {
+                let ticket = out.ticket;
+                let mut capability = Capability {
+                    ticket,
+                    session: self.scene.session(),
+                    generation: 1,
+                    owner: 0,
+                    stamp: None,
+                };
+                at.issued.insert(ticket, Verdict::Queued);
+                released.push(ticket);
+                if S::CALLS {
+                    self.replies
+                        .get_or_insert_with(Default::default)
+                        .issue(&mut capability);
+                }
+                if record::call_issued!(self, runner, out, capability, S) {
+                    continue;
+                }
+                at.work.push(Work {
+                    capability,
+                    target: out.target,
+                    method: out.request.method,
+                    url: out.request.url,
+                    headers: out.request.headers,
+                    body: out.request.body,
+                    forced: out.forced,
+                });
+            }
+            for (ticket, status) in &mut at.issued {
+                #[cfg(test)]
+                {
+                    at.reply_cost[0] += 1;
+                }
+                if Self::ticket_cancelled(runner, *ticket, *status) {
+                    *status = Verdict::Cancelled;
+                    cancelled.push(*ticket);
+                }
+            }
+        }
+        Self::keep_cancelled(
+            at,
+            &mut self.replies,
+            self.runner.as_mut(),
+            record::settled!(self, cancelled),
+        );
+        (released, cancelled)
+    }
+
     #[inline(never)]
     pub(super) fn released_work(&mut self) -> Vec<Work<Capability>> {
+        if self.reply_links.is_none() {
+            return Vec::new();
+        }
         let mut work = std::mem::take(&mut self.at.work);
         if !S::CALLS && !work.is_empty() {
             let replies = self.replies.get_or_insert_with(Default::default);
@@ -163,24 +257,56 @@ impl<S: Answering> Interim<S> {
         recorded: Option<Arrival>,
         admitted: impl FnOnce(&Reply),
     ) -> Result<Verdict, Verdict> {
-        let ticket = capability.ticket;
+        if self.reply_links.is_none() {
+            return Err(self.unknown_reply(capability));
+        }
+        self.admit_reply(capability)?;
+        admitted(&reply);
+        Ok(self.land_observed_reply(capability.ticket, reply, recorded))
+    }
+
+    fn unknown_reply(&self, capability: &Capability) -> Verdict {
+        let session = self.scene.session();
+        if capability.session != session {
+            return Verdict::WrongSession;
+        }
+        if S::Clock::SELECTED || S::CAPTURES_SHOWN {
+            if let Some(book) = self.replies.as_deref() {
+                let stamp = capability
+                    .stamp
+                    .as_ref()
+                    .expect("take the work through the engine's carrier");
+                return book
+                    .epoch
+                    .admit(session, &capability.info(), stamp, |_| None);
+            }
+        }
+        Verdict::StaleGeneration
+    }
+
+    fn admit_reply(&self, capability: &Capability) -> Result<(), Verdict> {
         let verdict = match self.replies.as_deref() {
             Some(book) => book.admit(self.scene.session(), capability, &self.at.issued),
-            None if capability.session != self.scene.session() => Verdict::WrongSession,
-            None => Verdict::StaleGeneration,
+            None => self.unknown_reply(capability),
         };
         match verdict {
-            Verdict::Queued => {}
-            Verdict::UnknownCapability => return Err(self.past_ticket(ticket)),
-            verdict => return Err(verdict),
+            Verdict::Queued => Ok(()),
+            Verdict::UnknownCapability => Err(self.past_ticket(capability.ticket)),
+            verdict => Err(verdict),
         }
-        admitted(&reply);
-        let verdict = if S::Clock::SELECTED {
+    }
+
+    fn land_observed_reply(
+        &mut self,
+        ticket: Ticket,
+        reply: Reply,
+        recorded: Option<Arrival>,
+    ) -> Verdict {
+        if S::Clock::SELECTED {
             self.with_input_observation(recorded, |me| me.land_reply(ticket, reply))
         } else {
             self.land_reply(ticket, reply)
-        };
-        Ok(verdict)
+        }
     }
 
     #[inline(never)]
@@ -188,37 +314,41 @@ impl<S: Answering> Interim<S> {
         self.turn(Cause::Deliver(ticket), |me| {
             *me.at.issued.get_mut(&ticket).unwrap() = Verdict::Consumed;
             let runner = me.runner.as_mut().expect("issued work has a runner");
-            let outcome = match runner.data().land(&me.plan, ticket, reply) {
-                Ok(outcome) => outcome,
+            let (outcome, invalid) = match runner.data().land(&me.plan, ticket, reply) {
+                Ok(outcome) => (outcome, None),
                 Err(why) => {
                     // Spent, as a refused commit's completion is (LLP 1172.005 E12): the target
                     // fails with the cause and keeps its last value.
-                    let message = why.clone();
                     let failed = Outcome::Failed {
                         kind: RunnerFailure::Unsupported,
-                        message,
+                        message: why.clone(),
                     };
-                    let _ = runner.fulfill(ticket, failed).map(|_| runner.land_then());
-                    me.at.refusal = Some(why);
-                    return Verdict::CommitRefused;
+                    (failed, Some(why))
                 }
             };
-            // `land_then` advances the runner: it is called once, as before.
             let mut refusal = None;
-            let result = runner.fulfill_reporting_refusal(ticket, outcome, &mut refusal);
-            let settled = refusal.is_some();
-            match result {
-                Ok(landed) => match (refusal.or(runner.land_then().error), landed) {
-                    (Some(e), _) => {
-                        me.at.refusal = Some(format!("{e:?}"));
-                        // The failure settlement committed, so an arm from before it is stale.
-                        me.retire_after_commit(settled);
-                        Verdict::CommitRefused
-                    }
-                    (None, None) => Verdict::Cancelled,
-                    (None, Some(_)) => Verdict::Accepted,
-                },
-                result => committed(&mut me.at.refusal, refusal.map_or(result, Err)),
+            let (landed, error, settled) =
+                match runner.fulfill_reporting_refusal(ticket, outcome, &mut refusal) {
+                    Ok(landed) => (
+                        landed.is_some(),
+                        runner.land_then_for_reply().error,
+                        refusal.is_some(),
+                    ),
+                    Err(error) => (false, Some(error), false),
+                };
+            if let Some(why) = invalid {
+                me.at.refusal = Some(why);
+                return Verdict::CommitRefused;
+            }
+            match (refusal.or(error), landed) {
+                (Some(e), _) => {
+                    me.at.refusal = Some(format!("{e:?}"));
+                    // The failure settlement committed, so an arm from before it is stale.
+                    me.retire_after_commit(settled);
+                    Verdict::CommitRefused
+                }
+                (None, false) => Verdict::Cancelled,
+                (None, true) => Verdict::Accepted,
             }
         })
     }

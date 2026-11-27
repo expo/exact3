@@ -11,9 +11,10 @@ export async function open(canvas, options = {}) {
   const pending = new Map(), held = new Set(), contacts = new Map(), abort = new AbortController();
   const buttons = BRIDGE && new Set();
   const sends = BRIDGE && new Map();
-  PAGE_KEYS_SETUP
   let sequence = 0, failed = false, facts, media;
+  const mountClose = EMBED && { ready: false };
   const request = (type, data = {}, transfer = []) => new Promise((resolve, reject) => {
+    if (EMBED && options.signal?.aborted && !['stop', 'publishedAck'].includes(type)) return reject(Error('mount cancelled; fix: mount a world before posting'));
     const id = ++sequence, message = record(type, { id, ...data });
     pending.set(id, { resolve, reject, ...(BRIDGE ? { type, message: data.kind?.name === 'Message' } : {}) }); worker.postMessage(message, transfer);
   });
@@ -30,19 +31,24 @@ export async function open(canvas, options = {}) {
     if (BRIDGE && data.type === 'inputTaken') { for (const id of sends.keys()) if (id <= data.through) sends.delete(id); return; }
     if (BRIDGE && data.type === 'published') {
       try {
+        const packet = []; let complete = false;
         for (const row of decode(Uint8Array.from(data.bytes), bridgeWire)) {
+          if (row.kind === 5) { complete = true; continue; }
           if (row.kind === 2) { options.onError?.(`lost ${decode(Uint8Array.from(row.payload), 'U64')} message deliveries; fix: read messages every frame`); continue; }
+          if (row.kind === 4) { const payload = Uint8Array.from(row.payload), view = new DataView(payload.buffer, payload.byteOffset); const field = new TextDecoder().decode(payload.subarray(9)); if (payload[0] === 3) { options.onError?.(`${row.name}.${field} is outside ±(2^53 - 1); fix: publish a safe integer`); continue; } const units = ['bytes', 'items', 'valid bytes'][payload[0]]; options.onError?.(`${row.name}: field ${field} has ${view.getUint32(1, true)} ${units}, over its limit of ${view.getUint32(5, true)}; fix: publish a value within its declared capacity`); continue; }
           const shapes = row.kind === 1 ? messagesOut : publications, callback = row.kind === 1 ? options.onMessage : options.onPublish;
           if (!Object.hasOwn(shapes, row.name)) throw Error(`unknown ${row.name}; fix: export its shape`);
-          callback?.(row.name, row.kind === 3 ? null : decode(Uint8Array.from(row.payload), shapes[row.name]));
+          const value = row.kind === 3 ? null : decode(Uint8Array.from(row.payload), shapes[row.name]);
+          if (EMBED && options.onPacket && row.kind !== 1) packet.push([row.name, value, row.kind === 3]); else callback?.(row.name, value);
         }
-      } catch (error) { return failure(String(error), () => request('publishedAck').catch(failure)); }
-      return request('publishedAck').catch(failure);
+        if (EMBED && options.onPacket) return options.onPacket(packet, () => request('publishedAck', { history: data.history }).catch(failure), { history: data.history, complete });
+      } catch (error) { return failure(String(error), () => request('publishedAck', { history: data.history }).catch(failure)); }
+      return request('publishedAck', { history: data.history }).catch(failure);
     }
     if (data.type === 'failure') failure(data.error);
     const p = pending.get(data.id); if (!p) return;
     pending.delete(data.id); if (data.error) p.reject(Error(data.error)); else p.resolve(data.result);
-    if (BRIDGE && data.error && p.message) options.onError?.(data.error);
+    if (BRIDGE && !(EMBED && options.onPacket) && data.error && p.message) options.onError?.(data.error);
   };
   // The page reports a worker's error once, here: the browser's own report of it is prevented.
   worker.onerror = event => { event.preventDefault(); failure(`${event.message}; fix: reload the game`); };
@@ -51,11 +57,23 @@ export async function open(canvas, options = {}) {
   // context exists, and the gate's listeners end once it has served. `closed` and `heard` are the page's sound for `close`.
   const gate = SOUND && { gestured: !!navigator.userActivation?.hasBeenActive, wake: null, closed: false, heard: null }, served = SOUND && new AbortController();
   if (SOUND && !gate.gestured) for (const name of ['pointerdown', 'keydown']) window.addEventListener(name, () => (served.abort(), gate.gestured = true, gate.wake?.()), { signal: AbortSignal.any([abort.signal, served.signal]) });
+  if (EMBED) {
+    const cancelled = () => {
+      SOUND && (gate.closed = true); abort.abort();
+      SOUND && gate.heard?.close(); mountClose.storeClose?.();
+      if (mountClose.ready) { observer.disconnect(); media.removeEventListener('change', ratioChanged); }
+      const end = () => worker.terminate(), timer = setTimeout(end, 250);
+      request('stop').then(() => { clearTimeout(timer); end(); }, end);
+    };
+    options.signal?.addEventListener('abort', cancelled, { once: true });
+    if (options.signal?.aborted) { cancelled(); throw Error('mount cancelled'); }
+  }
+  PAGE_KEYS_SETUP
   const postInput = kind => request('input', { kind }).catch(failure);
   const cancel = id => { const pointer = contacts.get(id); if (!pointer) return; contacts.delete(id); postInput({ name: 'Pointer', 0: { ...pointer, phase: { name: 'Cancel' } } }); };
   const release = () => { for (const id of contacts.keys()) cancel(id); for (const action of new Set(BRIDGE ? [...held].map(code => keys[code]).concat([...buttons]) : [...held].map(code => keys[code]))) postInput({ name: 'Released', 0: action }); held.clear(); BRIDGE && buttons.clear(); };
   listen(BRIDGE ? options.keyTarget ?? canvas : canvas, 'keydown', event => {
-    if (BRIDGE && (event.target.isContentEditable || event.target.closest?.('input, textarea'))) return;
+    if (BRIDGE && (event.defaultPrevented || event.target.isContentEditable || event.target.closest?.('input, textarea, select') || (['Space', 'Enter'].includes(event.code) && event.target.closest?.('button, a[href]')))) return;
     const action = keys[event.code]; if (!action) return; event.preventDefault();
     if (!held.has(event.code)) { const already = [...held].some(code => keys[code] === action); held.add(event.code); if (BRIDGE) { if (buttons.has(action)) return; } if (!already) postInput({ name: 'Pressed', 0: action }); }
   });
@@ -78,13 +96,16 @@ export async function open(canvas, options = {}) {
   const size = () => { const box = canvas.getBoundingClientRect(); return { width: box.width, height: box.height, ratio: devicePixelRatio }; };
   facts = size(); const offscreen = canvas.transferControlToOffscreen();
   const { onError: _, ...workerOptions } = options;
-  if (BRIDGE) { delete workerOptions.onPublish; delete workerOptions.onMessage; delete workerOptions.keyTarget; workerOptions.bridge = [!!options.onPublish, !!options.onMessage]; }
+  if (BRIDGE) { delete workerOptions.onPublish; delete workerOptions.onMessage; delete workerOptions.keyTarget; workerOptions.bridge = [!!(options.onPublish || (EMBED && options.onPacket)), !!options.onMessage, !!(EMBED && options.onPacket)]; }
+  if (EMBED) { delete workerOptions.onPacket; delete workerOptions.signal; delete workerOptions.keyTarget; }
   /* PAGE_STORE_OPTIONS */
   const starting = request('start', { canvas: offscreen, facts, options: workerOptions }, [offscreen]);
   // An error before the page took the worker was kept by the script that started it.
   if (worker.failed) worker.onerror(worker.failed);
   // A start that fails leaves nothing running: its listeners and its worker, with the device the worker holds, end.
   const started = await starting.catch(error => { abort.abort(); worker.terminate(); throw error; });
+  if (EMBED && options.signal?.aborted) throw Error('mount cancelled');
+  if (EMBED && !BRIDGE) options.onPacket?.([], () => {}, { history: 1, complete: true });
   MARKS && performance.mark('start.started');
   /* PAGE_STORE_STARTED */
   if (ASSETS) Object.assign(canvas.dataset, { first: started.first, uploads: started.uploads });
@@ -100,7 +121,7 @@ export async function open(canvas, options = {}) {
   const ratioChanged = () => {
     media?.removeEventListener('change', ratioChanged); media = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
     media.addEventListener('change', ratioChanged); resized();
-  }; ratioChanged();
+  }; ratioChanged(); EMBED && (mountClose.ready = true);
   listen(document, 'visibilitychange', () => { if (document.hidden) release(); request('suspend', { value: document.hidden }).catch(failure); });
   if (document.hidden) await request('suspend', { value: true });
   const action = BRIDGE && ((name, down) => {
