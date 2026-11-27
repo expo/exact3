@@ -374,7 +374,7 @@ fn seeded_vm_recursion_throws_at_the_frame_limit() {
             (NewClosure, &[0, 0, 0, 0]),
             (Call, &[1, 0, 0, 0]),
             (Return, &[1]),
-            (Return, &[1]),
+            (Throw, &[1]),
         ],
     );
     f.handlers.push(HandlerRange {
@@ -386,7 +386,7 @@ fn seeded_vm_recursion_throws_at_the_frame_limit() {
     let mut r = load(BytecodeArtifact::new(vec![f]), Limits::default());
     assert_eq!(
         call(&mut r, "recurse", &[], &Shape::String, &mut Door::default()),
-        Ok(Value::str("RangeError: call stack depth"))
+        Err(Failure::Thrown("RangeError: call stack depth".into()))
     );
     assert!(!r.is_retired());
 }

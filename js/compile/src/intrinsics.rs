@@ -158,9 +158,6 @@ impl Compiler<'_> {
                     let class = self.value(Op::NewClass, &[ctor, base]);
                     self.emit(Op::StoreGlobal, &[slot, class]);
                     self.set(obj, name, class);
-                    let proto = self.get(class, "prototype");
-                    let n = self.text(name.as_bytes());
-                    self.set(proto, "name", n);
                     if name == "Error" {
                         base = class
                     }

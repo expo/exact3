@@ -74,6 +74,23 @@ impl Realm {
         self.root(own)?;
         self.record(K::Instance, &[own, proto], None)
     }
+    pub(super) fn new_class(&mut self, ctor: V, parent: V, name: &[u8], length: i32) -> Run<V> {
+        let proto = if parent == V::NULL {
+            self.standard_prototype()?
+        } else {
+            self.word(parent, K::Class, 2)?
+        };
+        let proto = self.instance(proto)?;
+        self.root(proto)?;
+        let class = self.record(K::Class, &[ctor, parent, proto], None)?;
+        self.root(class)?;
+        self.named_flags(class, b"prototype", proto, 0)?;
+        self.named_hidden(proto, b"constructor", class)?;
+        let name = self.text(name)?;
+        self.named_flags(class, b"name", name, 4)?;
+        self.named_flags(class, b"length", V::int(length), 4)?;
+        Ok(class)
+    }
     pub(super) fn constructor(&mut self, mut cls: V) -> Run<V> {
         if self.builtin_identity(cls)?.is_some()
             || matches!(cls.reference(), Some((K::Closure | K::BoundFn, _)))

@@ -87,6 +87,79 @@ fn seeded_errors_and_microtasks() {
     test("return Promise.race([Promise.reject(7),Promise.resolve(3)]).catch(v=>Promise.allSettled([Promise.reject(v),4])).then(xs=>xs[0].reason===7 && xs[0].status==='rejected' && xs[1].value===4)");
 }
 #[test]
+fn seeded_engine_error_uses_realm_intrinsic() {
+    test(
+        "const intrinsic = TypeError; globalThis.TypeError = function Replacement() {}; try { null.missing; } catch (e) { return e instanceof intrinsic && e.constructor === intrinsic && e.name === 'TypeError' && typeof e.message === 'string'; } return false",
+    );
+    test(
+        "const intrinsic = RangeError; globalThis.RangeError = 0; try { [].length = -1; } catch (e) { return e instanceof intrinsic && e.constructor === intrinsic && e.name === 'RangeError' && typeof e.message === 'string'; } return false",
+    );
+    test(
+        "const intrinsic = SyntaxError; globalThis.SyntaxError = 0; try { JSON.parse('{'); } catch (e) { return e instanceof intrinsic && e.constructor === intrinsic && e.name === 'SyntaxError' && typeof e.message === 'string'; } return false",
+    );
+    test(
+        "const intrinsic = ReferenceError; globalThis.ReferenceError = 0; try { return missing; } catch (e) { return e instanceof intrinsic && e.constructor === intrinsic && e.name === 'ReferenceError' && e.message === 'missing is not defined'; }",
+    );
+}
+
+#[test]
+fn seeded_host_observes_error_name_and_message() {
+    let source = r#"
+        export function sync() { JSON.parse('{'); }
+        export function explicit() { throw new TypeError('  details  '); }
+        export function rejected() { return Promise.reject(new RangeError('rejected')); }
+        export function reaction() { return Promise.resolve(0).then(() => { throw new TypeError('reaction'); }); }
+        export function raw() { throw 'TypeError: text'; }
+    "#;
+    let mut realm = load(source, Default::default());
+    for (export, expected) in [
+        ("sync", "SyntaxError: invalid JSON"),
+        ("explicit", "TypeError:   details  "),
+        ("rejected", "RangeError: rejected"),
+        ("reaction", "TypeError: reaction"),
+        ("raw", "TypeError: text"),
+    ] {
+        assert_eq!(
+            realm.start_call(export, &[], &[], &Shape::Unit, &mut NoHost),
+            CallOutcome::Settled(Err(Failure::Thrown(expected.into()))),
+            "{export}"
+        );
+    }
+}
+#[test]
+fn engine_error_intrinsics_survive_fork_and_checkpoint() {
+    let source = r#"
+        const intrinsic = TypeError;
+        export function replace() { globalThis.TypeError = null; }
+        export function main() {
+            try { null.x; } catch (e) { return e instanceof intrinsic && e.constructor === intrinsic; }
+            return false;
+        }
+    "#;
+    let mut realm = load(source, Default::default());
+    assert_eq!(
+        realm.start_call("replace", &[], &[], &Shape::Unit, &mut NoHost),
+        CallOutcome::Settled(Ok(Value::Unit))
+    );
+    let snapshot = realm.snapshot().unwrap();
+    let mut fork = Realm::fork(&snapshot).unwrap();
+    let encoded = Realm::encode_snapshot(&snapshot);
+    let mut restored = Realm::from_checkpoint(&encoded, Default::default()).unwrap();
+    let mut after = None;
+    for branch in [&mut realm, &mut fork, &mut restored] {
+        assert_eq!(
+            branch.start_call("main", &[], &[], &Shape::Bool, &mut NoHost),
+            CallOutcome::Settled(Ok(Value::Bool(true)))
+        );
+        let reading = (
+            branch.fuel_spent(),
+            branch.charged_bytes(),
+            Realm::encode_snapshot(&branch.snapshot().unwrap()).bytes,
+        );
+        assert_eq!(after.get_or_insert_with(|| reading.clone()), &reading);
+    }
+}
+#[test]
 fn seeded_prototype_and_delete_invalidate_slots() {
     test("let root={x:1},mid=Object.create(root),obj=Object.create(mid);function read(){return obj.x}let a=read()+read();mid.x=4;a+=read();delete mid.x;root.x=9;a+=read();const d={a:1,b:2,c:3};delete d.a;return a===15 && d.b+d.c===5");
 }

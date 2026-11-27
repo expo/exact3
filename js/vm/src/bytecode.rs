@@ -377,11 +377,7 @@ impl Realm {
                 let len = self.str_parts(v)?.1.len as i64;
                 let offset = |v: V| {
                     let i = v.as_number().unwrap_or(0.) as i64;
-                    if i < 0 {
-                        (len + i).max(0)
-                    } else {
-                        i.min(len)
-                    }
+                    if i < 0 { (len + i).max(0) } else { i.min(len) }
                 };
                 let start = offset(x);
                 let end = if y == V::UNDEFINED { len } else { offset(y) };
@@ -582,39 +578,19 @@ impl Realm {
             }
             NewClass => {
                 let (ctor, parent) = (reg(b), reg(c));
-                if ctor != V::UNDEFINED && !matches!(ctor.native(), Some(("errors", _))) {
-                    self.kind(ctor, K::Closure)?;
-                }
-                let proto = if parent == V::NULL {
-                    self.standard_prototype()?
-                } else {
-                    self.word(parent, K::Class, 2)?
-                };
-                let proto = self.instance(proto)?;
-                self.root(proto)?;
-                let cls = self.record(K::Class, &[ctor, parent, proto], None)?;
-                self.root(cls)?;
-                self.named_flags(cls, b"prototype", proto, 0)?;
-                self.named_hidden(proto, b"constructor", cls)?;
-                let error = ctor.native().filter(|(group, _)| *group == "errors");
-                let (name, length) = if let Some((_, name)) = error {
-                    (
-                        self.text(name.as_bytes())?,
-                        if name == "AggregateError" { 2 } else { 1 },
-                    )
+                if matches!(ctor.native(), Some(("errors", _))) {
+                    self.error_class(ctor)?
                 } else {
                     let length = if ctor == V::UNDEFINED {
                         0
                     } else {
+                        self.kind(ctor, K::Closure)?;
                         self.function_fields(ctor)?
                             .and_then(|f| Self::index(f[2]))
                             .unwrap_or(0) as i32
                     };
-                    (self.text(b"")?, length)
-                };
-                self.named_flags(cls, b"name", name, 4)?;
-                self.named_flags(cls, b"length", V::int(length), 4)?;
-                cls
+                    self.new_class(ctor, parent, b"", length)?
+                }
             }
             NewInstance => {
                 let cls = self.unbind_constructor(reg(b))?;
@@ -646,11 +622,7 @@ impl Realm {
             IsObject => V::bool(reg(b).is_object()),
             ConstructorResult => {
                 let val = reg(b);
-                if val.is_object() {
-                    val
-                } else {
-                    reg(c)
-                }
+                if val.is_object() { val } else { reg(c) }
             }
             InstanceOf => {
                 let obj = reg(b);

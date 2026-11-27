@@ -39,7 +39,7 @@ impl Realm {
     fn resolve(&mut self, p: V, mut value: V, mut reject: bool) -> Run<()> {
         if !reject && self.kind_matches(value, K::Promise) {
             if value == p {
-                value = self.text(b"TypeError: promise cycle")?;
+                value = self.thrown_value("TypeError: promise cycle")?;
                 self.root(value)?;
                 reject = true
             } else {
@@ -104,7 +104,7 @@ impl Realm {
                     Ok(v) => v,
                     Err(Failure::Thrown(s)) if job.target != V::UNDEFINED => {
                         reject = true;
-                        self.text(s.as_bytes())?
+                        self.thrown_value(&s)?
                     }
                     Err(e) => return Err(e),
                 }
@@ -127,7 +127,7 @@ impl Realm {
             match status {
                 0 | 3 => Ok(None),
                 1 => Ok(Some(self.export(v, shape, 0)?)),
-                _ => Err(Failure::Thrown(self.describe(v))),
+                _ => Err(Failure::Thrown(self.describe_thrown(v)?)),
             }
         } else {
             Ok(Some(self.export(value, shape, 0)?))

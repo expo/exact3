@@ -8,7 +8,7 @@ const PROTOTYPE: u32 = 1 << 17;
 const ITERATOR: u32 = 1 << 18;
 
 impl Realm {
-    fn remember_intrinsic(&mut self, key: u32, value: V) -> Run<()> {
+    pub(super) fn remember_intrinsic(&mut self, key: u32, value: V) -> Run<()> {
         self.root(value)?;
         self.reserve(24)?;
         self.state.intrinsics.insert(key, value);

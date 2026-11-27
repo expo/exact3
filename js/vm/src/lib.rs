@@ -5,6 +5,7 @@ mod descriptors;
 mod dispatch;
 mod door;
 mod enumeration;
+mod errors;
 mod functions;
 mod gc;
 mod ic;

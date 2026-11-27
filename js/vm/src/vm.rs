@@ -9,63 +9,6 @@ pub(crate) enum Control {
     Throw(V),
 }
 impl Realm {
-    pub(super) fn thrown_value(&mut self, message: &str) -> Run<V> {
-        if let Some(v) = self.thrown.take() {
-            return Ok(v);
-        }
-        let name = message.split(':').next().unwrap_or(message);
-        if matches!(
-            name,
-            "TypeError" | "RangeError" | "SyntaxError" | "EvalError"
-        ) {
-            if let Some(global) = self
-                .state
-                .globals
-                .get(2)
-                .copied()
-                .filter(|v| self.kind_matches(*v, K::Object))
-            {
-                if let Some((_, cls)) = self.property(global, seam::Key::Name(name.as_bytes()))? {
-                    let proto = self.word(cls, K::Class, 2)?;
-                    let obj = self.instance(proto)?;
-                    self.root(obj)?;
-                    let msg = self.text(
-                        message
-                            .split_once(':')
-                            .map_or("", |(_, s)| s.trim())
-                            .as_bytes(),
-                    )?;
-                    self.named(obj, b"message", msg)?;
-                    let stack = self.stack_text(message.as_bytes())?;
-                    self.named(obj, b"stack", stack)?;
-                    return Ok(obj);
-                }
-            }
-        }
-        if matches!(name, "TypeError" | "RangeError" | "SyntaxError")
-            && self
-                .state
-                .globals
-                .get(2)
-                .is_some_and(|v| self.kind_matches(*v, K::Object))
-        {
-            let obj = self.empty_object()?;
-            self.root(obj)?;
-            let label = self.text(name.as_bytes())?;
-            self.named(obj, b"name", label)?;
-            let msg = self.text(
-                message
-                    .split_once(':')
-                    .map_or("", |(_, s)| s.trim())
-                    .as_bytes(),
-            )?;
-            self.named(obj, b"message", msg)?;
-            let stack = self.stack_text(message.as_bytes())?;
-            self.named(obj, b"stack", stack)?;
-            return Ok(obj);
-        }
-        self.text(message.as_bytes())
-    }
     pub(super) fn stack_text(&mut self, header: &[u8]) -> Run<V> {
         let mut bytes = header.to_vec();
         for f in self.frames.iter().rev().take(32) {
@@ -208,37 +151,35 @@ impl Realm {
                 Err(Failure::Thrown(message)) => self.thrown_value(&message)?,
                 Err(failure) => return Err(failure),
             };
-            loop {
-                let f = self.frames.last_mut().unwrap();
-                let pc = f.pc - 1;
-                debit(
-                    &mut self.remaining,
-                    &mut self.state.fuel,
-                    1 + p.functions[f.func as usize].handlers.len() as u64,
-                )?;
-                if let Some(h) = p.functions[f.func as usize]
-                    .handlers
-                    .iter()
-                    .filter(|h| h.start <= pc && pc < h.end)
-                    .min_by_key(|h| h.end - h.start)
-                {
-                    f.pc = h.handler_pc;
-                    self.regs[f.base + h.catch_reg as usize] = thrown;
-                    break;
-                }
-                let message = if self.frames.len() == boundary + 1 {
-                    Some(self.describe(thrown))
-                } else {
-                    None
-                };
-                self.pop();
-                if let Some(message) = message {
-                    if boundary != 0 || self.callback_depth > 0 {
-                        self.thrown = Some(thrown)
-                    }
-                    return Err(Failure::Thrown(message));
-                }
+            self.unwind_throw(&p, boundary, thrown)?;
+        }
+    }
+    #[cold]
+    fn unwind_throw(&mut self, program: &verify::Program, boundary: usize, thrown: V) -> Run<()> {
+        loop {
+            let frame = self.frames.last_mut().unwrap();
+            let pc = frame.pc - 1;
+            let handlers = &program.functions[frame.func as usize].handlers;
+            self.spend(1 + handlers.len() as u64)?;
+            if let Some(handler) = handlers
+                .iter()
+                .filter(|h| h.start <= pc && pc < h.end)
+                .min_by_key(|h| h.end - h.start)
+            {
+                let frame = self.frames.last_mut().unwrap();
+                frame.pc = handler.handler_pc;
+                self.regs[frame.base + handler.catch_reg as usize] = thrown;
+                return Ok(());
             }
+            if self.frames.len() == boundary + 1 {
+                let message = self.describe_thrown(thrown)?;
+                self.pop();
+                if boundary != 0 || self.callback_depth > 0 {
+                    self.thrown = Some(thrown)
+                }
+                return Err(Failure::Thrown(message));
+            }
+            self.pop();
         }
     }
     pub(crate) fn describe(&self, v: V) -> String {
