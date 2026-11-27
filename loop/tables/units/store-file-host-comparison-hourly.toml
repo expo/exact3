@@ -1,11 +1,11 @@
-check = "cargo test --release -p exact-store-file-host --features observe --test comparison -- compare 1 1000"
+check = "cargo test --release -p exact-store-file-host --features profile-reads --test comparison -- compare 1 1000"
 
 gate = false
-hourly_seconds = 5.0
+hourly_seconds = 10.0
 requires = ["test \"$(uname -s)\" = Darwin || test \"$(uname -s)\" = Linux"]
 
 paths = ["store/file-host", "store/collection/tests/file_host", "store/collection/tests/reading", "store/sqlite", "store/web", "store/web-host/src/debt.rs"]
 
 package = "exact-store-file-host"
 
-reason = "Read and write real 1,000-row stores with both backends and validate the comparison's fresh-process and file-call measurements."
+reason = "Read and write real 1,000-row stores with all three backends and check that a permanently held commit reaches the retry bound."
