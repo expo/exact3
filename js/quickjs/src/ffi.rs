@@ -32,6 +32,7 @@ unsafe extern "C" {
     ) -> c_int;
     fn eq_dispatch(e: *mut c_void, wire: *const c_char, size: usize) -> c_int;
     fn eq_error(e: *mut c_void) -> c_int;
+    fn eq_clear_result(e: *mut c_void);
     fn eq_result(e: *mut c_void, size: *mut usize) -> *const u8;
     fn eq_job(e: *mut c_void) -> c_int;
     fn eq_charge(e: *mut c_void) -> usize;
@@ -43,8 +44,8 @@ unsafe extern "C" {
 pub struct Engine(NonNull<c_void>, #[cfg(test)] pub(crate) usize);
 #[derive(Clone)]
 pub struct Module {
-    installer: Vec<u8>,
-    module: Vec<u8>,
+    installer: std::sync::Arc<[u8]>,
+    module: std::sync::Arc<[u8]>,
 }
 impl Module {
     pub fn byte_len(&self) -> usize {
@@ -74,7 +75,7 @@ impl Engine {
         // SAFETY: exclusive access to a live runtime.
         unsafe { eq_begin(self.0.as_ptr(), fuel) }
     }
-    fn result(&self) -> String {
+    fn result(&mut self) -> String {
         let mut len = 0;
         // SAFETY: the native result remains valid until the next mutable call.
         unsafe {
@@ -82,7 +83,9 @@ impl Engine {
             if p.is_null() {
                 return String::new();
             }
-            String::from_utf8_lossy(slice::from_raw_parts(p, len)).into_owned()
+            let text = String::from_utf8_lossy(slice::from_raw_parts(p, len)).into_owned();
+            eq_clear_result(self.0.as_ptr());
+            text
         }
     }
     fn error(&mut self) -> Failure {
@@ -117,7 +120,7 @@ impl Engine {
                     if ptr.is_null() {
                         return Err(e.error());
                     }
-                    let bytes = slice::from_raw_parts(ptr, len).to_vec();
+                    let bytes = std::sync::Arc::from(slice::from_raw_parts(ptr, len));
                     eq_release(e.0.as_ptr(), ptr.cast());
                     Ok(bytes)
                 }
@@ -219,4 +222,22 @@ impl Engine {
 unsafe extern "C" fn eq_random_at(seed: *const [u8; 32], position: u64) -> f64 {
     // SAFETY: native.c supplies its live engine's inline 32-byte seed.
     exact_js_builtins_core::random(unsafe { &*seed }, position)
+}
+
+#[cfg(feature = "scoreboard")]
+impl Module {
+    /// The linked-size instrument uses one module baked by this build's compiler.
+    pub fn linked_fixture() -> Self {
+        Self {
+            installer: include_bytes!(concat!(env!("OUT_DIR"), "/door.bc"))
+                .as_slice()
+                .into(),
+            module: include_bytes!(concat!(env!("OUT_DIR"), "/minimal.bc"))
+                .as_slice()
+                .into(),
+        }
+    }
+    pub fn compile_linked_fixture() -> Self {
+        Engine::compile_module(include_bytes!("../build/minimal.mjs")).unwrap()
+    }
 }

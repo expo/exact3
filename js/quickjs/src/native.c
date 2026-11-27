@@ -162,6 +162,12 @@ static int capture(Engine *e, JSValue value) {
     return e->result ? 0 : -1;
 }
 
+void eq_clear_result(Engine *e) {
+    JS_FreeCString(e->ctx, e->result);
+    e->result = NULL;
+    e->size = 0;
+}
+
 const char *eq_result(Engine *e, size_t *size) {
     *size = e->size;
     return e->result;

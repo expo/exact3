@@ -19,3 +19,28 @@ cc = "1"
 exact-js-vm = { path = "../vm" }
 exact-js-compile = { path = "../compile" }
 exact-js-typed-arrays = { path = "../builtins/typed-arrays" }
+
+[features]
+scoreboard = ["dep:syn","dep:quote"]
+
+[build-dependencies.syn]
+version = "2"
+features = ["full","visit"]
+optional = true
+
+[build-dependencies.quote]
+version = "1"
+optional = true
+
+[[example]]
+name = "score"
+path = "examples/score/main.rs"
+required-features = ["scoreboard"]
+
+[[example]]
+name = "quick_minimal"
+required-features = ["scoreboard"]
+
+[[example]]
+name = "quick_compiler"
+required-features = ["scoreboard"]

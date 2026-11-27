@@ -1,3 +1,6 @@
+#[cfg(feature = "scoreboard")]
+#[path = "build/fixtures.rs"]
+mod fixtures;
 use std::path::Path;
 
 fn main() {
@@ -20,6 +23,8 @@ fn main() {
         build.file(vendor.join(file));
     }
     build.file("src/native.c").compile("exact_quickjs");
+    #[cfg(feature = "scoreboard")]
+    fixtures::generate(&build);
     if std::env::var("CARGO_CFG_TARGET_FAMILY").as_deref() == Ok("unix") {
         println!("cargo:rustc-link-lib=m");
     }

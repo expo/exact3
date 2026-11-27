@@ -1,5 +1,11 @@
 #![deny(unsafe_code)]
 //! A single-runtime native implementation of the data module door.
+//! `verify_bytecode` admits UTF-8 ES module source and returns private,
+//! shareable QuickJS bytecode. `load` evaluates it in a fresh context.
+//! The door exchanges declared JSON values and drains one engine job at a
+//! time to quiescence. Stack space is 256 KiB. The interrupt callback
+//! charges up to 10,000 fuel units per invocation, a polling estimate.
+//! Heap snapshots return `SnapshotUnavailable`.
 mod ffi;
 use exact_js_vm_api::*;
 pub use ffi::Module;
