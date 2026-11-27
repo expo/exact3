@@ -29,6 +29,8 @@ use transfer::Transfers;
 type Obj<T> = Retained<ProtocolObject<T>>;
 type Encoder = ProtocolObject<dyn MTLRenderCommandEncoder>;
 type Libraries = BTreeMap<(ShaderKey, [u8; 32]), (BakedMetalVariant, Obj<dyn MTLLibrary>)>;
+const SOURCE_SHADER_REFUSAL: &str =
+    "WGSL shader refused on native executor; fix: run exact-gpu-bake";
 
 macro_rules! counters {
     ($($field:ident),+ $(,)?) => {
@@ -53,6 +55,10 @@ counters!(
     command_buffers_committed,
     encoders_opened,
     draws,
+    bind_group_lookups,
+    pipeline_sets,
+    resource_binds,
+    size_uploads,
     allocations,
     staging_allocations,
     upload_bytes_logical,
@@ -331,23 +337,36 @@ impl MetalDevice {
         &self,
         frame: &Frame,
     ) -> Result<(ResourceChanges, BTreeMap<u32, validate::BindingSizes>), Refusal> {
-        if let Some(index) = frame
-            .commands
-            .iter()
-            .position(|c| matches!(c, Command::CreateShaderModule(..)))
-        {
+        if let Err(error) = self.preflight(frame) {
+            // Source shader refusals take precedence over other native diagnostics.
+            return Err(frame
+                .commands
+                .iter()
+                .position(|c| matches!(c, Command::CreateShaderModule(..)))
+                .map_or(error, |index| Refusal {
+                    command_index: index as u32,
+                    reason: SOURCE_SHADER_REFUSAL.into(),
+                }));
+        }
+        if self.lost {
             return Err(Refusal {
-                command_index: index as u32,
-                reason: "WGSL shader refused on native executor; fix: run exact-gpu-bake".into(),
+                command_index: 0,
+                reason: "device lost; fix: recover and rebuild resources".into(),
             });
         }
+        let mut checks =
+            validate::Checks::new(frame, &self.resources, |key| self.shader_reflection(key));
+        let changes = validate_native(frame, &self.table, |command, view| {
+            checks.command(command, view)
+        })?;
+        Ok((changes, checks.minimums))
+    }
+    fn preflight(&self, frame: &Frame) -> Result<(), Refusal> {
         let mut presented = std::collections::BTreeSet::new();
         let mut textures = BTreeMap::new();
+        let capabilities = self.capabilities();
         for (i, c) in frame.commands.iter().enumerate() {
-            if self
-                .capabilities()
-                .contains(Capabilities::TRANSIENT_ATTACHMENTS)
-            {
+            if capabilities.contains(Capabilities::TRANSIENT_ATTACHMENTS) {
                 let texture = match c {
                     Command::CreateTexture(_, d) => Some((d, 1)),
                     Command::CreateMipTexture(_, d, levels) => Some((d, *levels)),
@@ -361,12 +380,12 @@ impl MetalDevice {
                 }
             }
             let reason = match c {
+                Command::CreateShaderModule(..) => SOURCE_SHADER_REFUSAL,
                 Command::DrawIndexedIndirect(..) => {
                     "indexed indirect draw is ungranted on Metal; fix: use DrawIndexed or non-indexed DrawIndirect"
                 }
                 Command::Draw(_, s) | Command::DrawIndexed(_, _, s)
-                    if s.start > 0
-                        && !self.capabilities().contains(Capabilities::BASE_INSTANCE) =>
+                    if s.start > 0 && !capabilities.contains(Capabilities::BASE_INSTANCE) =>
                 {
                     "ungranted BaseInstance; fix: use first instance zero"
                 }
@@ -419,18 +438,7 @@ impl MetalDevice {
                 reason: reason.into(),
             });
         }
-        if self.lost {
-            return Err(Refusal {
-                command_index: 0,
-                reason: "device lost; fix: recover and rebuild resources".into(),
-            });
-        }
-        let mut checks =
-            validate::Checks::new(frame, &self.resources, |key| self.shader_reflection(key));
-        let changes = validate_native(frame, &self.table, |command, view| {
-            checks.command(command, view)
-        })?;
-        Ok((changes, checks.minimums))
+        Ok(())
     }
     fn run(
         &mut self,
@@ -438,7 +446,10 @@ impl MetalDevice {
         frame: &Frame,
         (changes, minimums): (ResourceChanges, BTreeMap<u32, validate::BindingSizes>),
     ) -> Result<(), Refusal> {
-        let staged = self.stage(frame, minimums)?;
+        let StagedResources {
+            objects: staged,
+            archive: descriptors,
+        } = self.stage(frame, minimums)?;
         let work = frame.commands.iter().any(|c| match c {
             Command::CreateTexture(_, d) | Command::CreateMipTexture(_, d, _) => {
                 !d.usage.contains(TextureUsage::TRANSIENT)
@@ -525,6 +536,9 @@ impl MetalDevice {
             tests::extra_buffer(self);
         }
         self.resources.extend(staged);
+        if let Some(archive::Archive::Collect(archive)) = &mut self.archive {
+            archive.extend(descriptors);
+        }
         for c in &frame.commands {
             if let Command::CreateRenderPipeline(h, _) = c {
                 self.reply(id, ReplyBody::PipelineReady(*h));

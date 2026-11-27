@@ -9,29 +9,101 @@ struct Reading {
     warm_metal: f64,
 }
 
-const RECORDED: [Reading; 3] = [
-    Reading {
-        heavy_cpu: [294.16004, 249.65328],
-        steady_cpu: [16.31836, 64.94412],
-        steady_wall: [46.92826, 67.23580],
-        cold: [204.367333, 383.585250],
-        warm_metal: 0.969584,
-    },
-    Reading {
-        heavy_cpu: [300.49914, 255.05002],
-        steady_cpu: [17.45846, 67.16664],
-        steady_wall: [56.80494, 69.95168],
-        cold: [201.372000, 379.896375],
-        warm_metal: 0.922708,
-    },
-    Reading {
-        heavy_cpu: [301.07248, 252.62828],
-        steady_cpu: [16.79592, 67.04676],
-        steady_wall: [57.44744, 72.45418],
-        cold: [211.910458, 365.428375],
-        warm_metal: 1.007291,
-    },
-];
+fn readings() -> [Reading; 3] {
+    let mut frames = [[[None; 2]; 2]; 3];
+    let mut launches = [[None; 3]; 3];
+    for line in include_str!("../admission.tsv").lines() {
+        if line.starts_with('#') || line.is_empty() {
+            continue;
+        }
+        let fields = line.split_whitespace().collect::<Vec<_>>();
+        let process = fields[1].parse::<usize>().unwrap() - 1;
+        for load in &fields[3..5] {
+            let load = triple(load);
+            assert!(
+                load[0] <= 40.,
+                "unqualified load in process {}",
+                process + 1
+            );
+        }
+        match fields.as_slice() {
+            [
+                "frame",
+                _,
+                workload,
+                _,
+                _,
+                ratio,
+                metal_cpu,
+                metal_wall,
+                metal_off,
+                wgpu_cpu,
+                wgpu_wall,
+                wgpu_off,
+            ] => {
+                for spread in [
+                    ratio, metal_cpu, metal_wall, metal_off, wgpu_cpu, wgpu_wall, wgpu_off,
+                ] {
+                    let [median, min, max] = triple(spread);
+                    assert!(min <= median && median <= max, "{spread}");
+                }
+                let slot = match *workload {
+                    "heavy" => 0,
+                    "steady" => 1,
+                    _ => panic!("unknown frame workload {workload}"),
+                };
+                let [cpu, wall] = [[metal_cpu, wgpu_cpu], [metal_wall, wgpu_wall]]
+                    .map(|pair| pair.map(|s| triple(s)[0]));
+                assert!(frames[process][slot][0].replace(cpu).is_none(), "{line}");
+                assert!(frames[process][slot][1].replace(wall).is_none(), "{line}");
+            }
+            ["launch", _, mode, _, _, time] => {
+                let slot = match *mode {
+                    "cold" => 0,
+                    "wgpu" => 1,
+                    "warm" => 2,
+                    _ => panic!("unknown launch mode {mode}"),
+                };
+                assert!(
+                    launches[process][slot].replace(number(time)).is_none(),
+                    "{line}"
+                );
+            }
+            _ => panic!("malformed admission record: {line}"),
+        }
+    }
+    std::array::from_fn(|i| Reading {
+        heavy_cpu: frames[i][0][0].expect("heavy CPU"),
+        steady_cpu: frames[i][1][0].expect("steady CPU"),
+        steady_wall: frames[i][1][1].expect("steady wall"),
+        cold: [
+            launches[i][0].expect("cold Metal"),
+            launches[i][1].expect("cold control"),
+        ],
+        warm_metal: launches[i][2].expect("warm Metal"),
+    })
+}
+
+fn number(text: &str) -> f64 {
+    let value = text.parse::<f64>().unwrap();
+    assert!(value.is_finite() && value >= 0.0, "{text}");
+    value
+}
+
+fn triple(text: &str) -> [f64; 3] {
+    text.split(',')
+        .map(number)
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap()
+}
+
+#[test]
+fn admission_record_has_three_complete_processes() {
+    for reading in readings() {
+        let _ = misses(reading);
+    }
+}
 
 fn misses(reading: Reading) -> Vec<(&'static str, f64, f64)> {
     [
@@ -60,7 +132,7 @@ fn misses(reading: Reading) -> Vec<(&'static str, f64, f64)> {
 #[test]
 #[ignore = "awaited in gpu/metal/awaited.toml"]
 fn admission_bars() {
-    let failures: Vec<_> = RECORDED
+    let failures: Vec<_> = readings()
         .into_iter()
         .enumerate()
         .flat_map(|(i, reading)| {

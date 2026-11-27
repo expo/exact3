@@ -74,14 +74,19 @@ pub(super) fn render(
     });
     let mut bindings_dirty = true;
     let mut pipeline = None;
+    let mut last_group = None;
     let mut groups = BTreeMap::new();
     let mut vertices = BTreeMap::new();
     let mut index_buffer = None;
     for c in commands {
         match c {
             Command::SetPipeline(h) => {
+                if pipeline.is_some_and(|(index, _, _)| index == h.index) {
+                    continue;
+                }
                 let p = r.pipeline(h.index);
                 enc.setRenderPipelineState(&p.state);
+                count.pipeline_sets(1);
                 enc.setFrontFacingWinding(match p.desc.front {
                     FrontFace::Ccw => MTLWinding::CounterClockwise,
                     FrontFace::Cw => MTLWinding::Clockwise,
@@ -98,10 +103,14 @@ pub(super) fn render(
                     .as_ref()
                     .map_or((0., 0.), |d| (d.bias_constant as f32, d.bias_slope.value()));
                 enc.setDepthBias_slopeScale_clamp(bias, slope, 0.);
-                pipeline = Some(p);
+                pipeline = Some((h.index, p, primitive(p.desc.topology)));
                 bindings_dirty = true;
             }
             Command::SetBindGroup(i, h) => {
+                if last_group.replace((*i, h.index)) == Some((*i, h.index)) {
+                    continue;
+                }
+                count.bind_group_lookups(1);
                 let group = r.group(h.index);
                 bindings_dirty |= groups
                     .insert(*i, group)
@@ -136,7 +145,7 @@ pub(super) fn render(
                 });
             }
             Command::Draw(..) | Command::DrawIndexed(..) | Command::DrawIndirect(..) => {
-                let p = pipeline.expect("validated pipeline");
+                let (_, p, topology) = pipeline.expect("validated pipeline");
                 if bindings_dirty {
                     for s in &p.stages {
                         let vertex = s.stage == Stages::Vertex;
@@ -146,6 +155,7 @@ pub(super) fn render(
                                 lengths[slot as usize] = *size;
                             }
                             ffi::bind(&enc, vertex, slot, b);
+                            count.resource_binds(1);
                         };
                         for b in &s.bindings {
                             let bound = &groups[&b.group][&b.binding];
@@ -167,11 +177,12 @@ pub(super) fn render(
                                 slot,
                                 &s.pack_sizes_buffer(|s| lengths[s as usize]),
                             );
+                            count.size_uploads(1);
                         }
                     }
                     bindings_dirty = false;
                 }
-                ffi::draw(&enc, primitive(p.desc.topology), c, index_buffer, r);
+                ffi::draw(&enc, topology, c, index_buffer, r);
                 count.draws(1);
             }
             _ => unreachable!("validated pass"),

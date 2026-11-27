@@ -34,7 +34,7 @@ fn bake(source: &str, stride: u64) -> BakedMetalVariant {
     .unwrap()
 }
 
-fn submit(device: &mut MetalDevice, key: ShaderKey, pipeline: bool) -> Vec<ReplyBody> {
+fn pipeline_frame(key: ShaderKey, pipeline: bool) -> Frame {
     let shader = Handle::new(0, 1);
     let layout_handle = Handle::new(0, 1);
     let mut frame = Frame {
@@ -77,8 +77,112 @@ fn submit(device: &mut MetalDevice, key: ShaderKey, pipeline: bool) -> Vec<Reply
             ),
         ]);
     }
-    device.submit(SubmissionId(1), &frame);
+    frame
+}
+
+fn submit(device: &mut MetalDevice, key: ShaderKey, pipeline: bool) -> Vec<ReplyBody> {
+    device.submit(SubmissionId(1), &pipeline_frame(key, pipeline));
     device.poll().into_iter().map(|r| r.body).collect()
+}
+
+#[test]
+fn archive_does_not_publish_a_pipeline_from_an_aborted_batch() {
+    let accepted = bake(WGSL, 4);
+    let earlier = bake(&WGSL.replace("vec4f(1.0)", "vec4f(0.5)"), 4);
+    let later = bake(&WGSL.replace("vec4f(1.0)", "vec4f(0.25)"), 4);
+    let mut stages = later.stages.clone();
+    stages[0].entry_msl = "not_in_the_library".into();
+    let broken = BakedMetalVariant::new(
+        later.vertex_layouts_hash,
+        later.abi.clone(),
+        later.reflection.clone(),
+        stages,
+        later.metallib.clone(),
+    );
+    broken.verify(MetalTarget::MacOs, 31, 31, 16).unwrap();
+    let mut device = MetalDevice::new(Default::default()).unwrap();
+    device.install_binary_archive(None).unwrap();
+    device
+        .register_shaders(vec![accepted.clone(), earlier.clone(), broken])
+        .unwrap();
+    assert_eq!(
+        submit(&mut device, accepted.key, true),
+        [
+            ReplyBody::PipelineReady(Handle::new(0, 1)),
+            ReplyBody::Committed
+        ]
+    );
+
+    #[cfg(debug_assertions)]
+    assert_eq!(device.counters().pipelines_created, 1);
+    let template = pipeline_frame(earlier.key, true);
+    let Command::CreateRenderPipeline(_, mut desc) = template.commands[2].clone() else {
+        unreachable!();
+    };
+    let mut frame = Frame {
+        bytes: template.bytes,
+        commands: vec![],
+    };
+    for (i, key) in [(1, earlier.key), (2, later.key)] {
+        desc.shader = Handle::new(i, 1);
+        frame.commands.extend([
+            Command::CreateBakedShaderModule(desc.shader, key, Capabilities::default()),
+            Command::CreateRenderPipeline(Handle::new(i, 1), desc.clone()),
+        ]);
+    }
+    let id = SubmissionId(2);
+    device.submit(id, &frame);
+    assert!(
+        matches!(device.poll().as_slice(), [Reply { submission, body: ReplyBody::Refused(r), .. }]
+            if *submission == id && r.command_index == 3 && r.reason == "missing function in Metal library")
+    );
+
+    let path = std::env::temp_dir().join(format!("exact-aborted-archive-{}", std::process::id()));
+    device.save_binary_archive(&path).unwrap();
+    let mut reader = MetalDevice::new(Default::default()).unwrap();
+    reader.install_binary_archive(Some(&path)).unwrap();
+    reader
+        .register_shaders(vec![accepted.clone(), earlier.clone()])
+        .unwrap();
+    let reply = submit(&mut reader, earlier.key, true);
+    assert!(
+        matches!(reply.as_slice(), [ReplyBody::Refused(r)] if r.command_index == 2),
+        "aborted pipeline unexpectedly hit the archive: {reply:?}"
+    );
+    assert_eq!(
+        submit(&mut reader, accepted.key, true),
+        [
+            ReplyBody::PipelineReady(Handle::new(0, 1)),
+            ReplyBody::Committed
+        ]
+    );
+    device.register_shaders(vec![later]).unwrap();
+    device.submit(SubmissionId(3), &frame);
+    assert_eq!(
+        device
+            .poll()
+            .into_iter()
+            .map(|r| r.body)
+            .collect::<Vec<_>>(),
+        [
+            ReplyBody::PipelineReady(Handle::new(1, 1)),
+            ReplyBody::PipelineReady(Handle::new(2, 1)),
+            ReplyBody::Committed,
+        ]
+    );
+
+    device.save_binary_archive(&path).unwrap();
+    let mut updated = MetalDevice::new(Default::default()).unwrap();
+    updated.install_binary_archive(Some(&path)).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    updated.register_shaders(vec![earlier.clone()]).unwrap();
+    assert_eq!(
+        submit(&mut updated, earlier.key, true),
+        [
+            ReplyBody::PipelineReady(Handle::new(0, 1)),
+            ReplyBody::Committed
+        ],
+    );
 }
 
 #[test]
@@ -184,4 +288,31 @@ fn seeded_baked_layout_mismatch_is_refused_then_repair_commits() {
             .any(|r| r.submission == SubmissionId(2) && r.body == ReplyBody::Committed),
         "{replies:?}"
     );
+}
+
+#[test]
+fn source_shader_refusal_keeps_priority_over_other_native_errors() {
+    let mut device = MetalDevice::new(Default::default()).unwrap();
+    let mut frame = Frame {
+        bytes: WGSL.as_bytes().to_vec(),
+        commands: vec![
+            Command::DrawIndexedIndirect(Handle::new(0, 1), 0),
+            Command::CreateShaderModule(
+                Handle::new(0, 1),
+                ByteRange {
+                    offset: 0,
+                    length: WGSL.len() as u32,
+                },
+                Capabilities::default(),
+            ),
+        ],
+    };
+    for (command_index, reason) in [(1, "WGSL shader refused"), (0, "indexed indirect draw")] {
+        device.submit(SubmissionId(1), &frame);
+        assert!(
+            matches!(device.poll().as_slice(), [Reply { body: ReplyBody::Refused(r), .. }]
+                if r.command_index == command_index && r.reason.starts_with(reason))
+        );
+        frame.commands.pop();
+    }
 }

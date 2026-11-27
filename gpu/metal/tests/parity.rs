@@ -30,6 +30,275 @@ fn seeded_dropped_draw_fails_the_pixel_oracle() {
         assert_eq!(count - frames[0].commands.len(), 1, "quad fixture draw");
     });
 }
+
+fn repeat_pipeline(frame: &mut Frame) {
+    let pipe = frame
+        .commands
+        .iter()
+        .find_map(|c| match c {
+            Command::SetPipeline(h) => Some(*h),
+            _ => None,
+        })
+        .unwrap();
+    let mut seen = false;
+    frame.commands = std::mem::take(&mut frame.commands)
+        .into_iter()
+        .flat_map(|c| {
+            let repeat = matches!(c, Command::Draw(..)) && std::mem::replace(&mut seen, true);
+            repeat
+                .then_some(Command::SetPipeline(pipe))
+                .into_iter()
+                .chain([c])
+        })
+        .collect();
+}
+
+fn rebind_scene() -> Frame {
+    use Command::*;
+    let mut frame = scene(1);
+    let (layout, entries) = frame
+        .commands
+        .iter()
+        .find_map(|c| match c {
+            CreateBindGroup(_, layout, entries) => Some((*layout, entries.clone())),
+            _ => None,
+        })
+        .unwrap();
+    let buffer = Handle::new(90, 1);
+    let inactive = Handle::new(90, 1);
+    let active = Handle::new(0, 1);
+    let mut binding = entries[0].clone();
+    binding.resource = BindingResource::Buffer(buffer, 0, 16);
+    let begin = frame
+        .commands
+        .iter()
+        .position(|c| matches!(c, BeginRenderPass(_)))
+        .unwrap();
+    frame.commands.splice(
+        begin..begin,
+        [
+            CreateBuffer(
+                buffer,
+                BufferDesc {
+                    size: 16,
+                    usage: BufferUsage::UNIFORM,
+                },
+            ),
+            CreateBindGroup(inactive, layout, vec![binding]),
+        ],
+    );
+    let draw = frame
+        .commands
+        .iter()
+        .position(|c| matches!(c, Draw(..)))
+        .unwrap();
+    let paint = frame.commands[draw].clone();
+    frame.commands.splice(
+        draw..draw,
+        [
+            SetBindGroup(0, inactive),
+            paint.clone(),
+            SetBindGroup(0, inactive),
+            paint,
+            SetBindGroup(0, active),
+        ],
+    );
+    repeat_pipeline(&mut frame);
+    frame
+}
+
+#[test]
+fn parity_repeated_bind_then_changed_bind() {
+    let pixels = assert_byte_equal_with_wgpu(&[rebind_scene()]);
+    assert_eq!(
+        pixels[0]
+            .chunks_exact(4)
+            .filter(|x| *x == [0, 255, 0, 255])
+            .count(),
+        3200
+    );
+}
+
+#[test]
+#[should_panic(expected = "differing bytes for")]
+fn seeded_elided_changed_bind_fails_pixel_oracle() {
+    parity_with_native_change(&[rebind_scene()], Capabilities::default(), |frames| {
+        let c = frames[0]
+            .commands
+            .iter_mut()
+            .rfind(|c| matches!(c, Command::SetBindGroup(..)))
+            .unwrap();
+        assert_eq!(*c, Command::SetBindGroup(0, Handle::new(0, 1)));
+        *c = Command::SetBindGroup(0, Handle::new(90, 1));
+    });
+}
+
+fn rebind_slot_scene() -> Frame {
+    let mut frame = rebind_scene();
+    let at = frame
+        .bytes
+        .windows(b"@group(0)".len())
+        .position(|p| p == b"@group(0)")
+        .unwrap();
+    frame.bytes[at + b"@group(".len()] = b'1';
+    for c in &mut frame.commands {
+        match c {
+            Command::CreatePipelineLayout(_, groups) => groups.push(groups[0]),
+            Command::SetBindGroup(slot, _) => *slot = 1,
+            _ => {}
+        }
+    }
+    let final_bind = frame
+        .commands
+        .iter()
+        .rposition(|c| matches!(c, Command::SetBindGroup(..)))
+        .unwrap();
+    let active = Handle::new(0, 1);
+    frame
+        .commands
+        .insert(final_bind, Command::SetBindGroup(0, active));
+    let begin = frame
+        .commands
+        .iter()
+        .position(|c| matches!(c, Command::BeginRenderPass(_)))
+        .unwrap();
+    frame
+        .commands
+        .insert(begin + 1, Command::SetBindGroup(0, active));
+    frame
+}
+
+#[test]
+fn parity_rebind_same_handle_in_different_slot() {
+    let pixels = assert_byte_equal_with_wgpu(&[rebind_slot_scene()]);
+    assert_eq!(
+        pixels[0]
+            .chunks_exact(4)
+            .filter(|p| *p == [0, 255, 0, 255])
+            .count(),
+        3200
+    );
+}
+
+#[test]
+#[should_panic(expected = "differing bytes for")]
+fn seeded_elided_changed_slot_fails_pixel_oracle() {
+    parity_with_native_change(&[rebind_slot_scene()], Capabilities::default(), |frames| {
+        let c = frames[0]
+            .commands
+            .iter_mut()
+            .rfind(|c| matches!(c, Command::SetBindGroup(..)))
+            .unwrap();
+        assert_eq!(*c, Command::SetBindGroup(1, Handle::new(0, 1)));
+        *c = Command::SetBindGroup(1, Handle::new(90, 1));
+    });
+}
+
+fn pipeline_change_scene() -> Frame {
+    let mut frame = scene(1);
+    let begin = frame
+        .commands
+        .iter()
+        .position(|c| matches!(c, Command::BeginRenderPass(_)))
+        .unwrap();
+    let Command::CreateRenderPipeline(active, mut silent) = frame.commands[begin - 1].clone()
+    else {
+        unreachable!()
+    };
+    silent.targets[0].write_mask = 0;
+    let silent_id = Handle::new(90, 1);
+    frame
+        .commands
+        .insert(begin, Command::CreateRenderPipeline(silent_id, silent));
+    frame.commands[begin + 2] = Command::SetPipeline(silent_id);
+    let draw = frame
+        .commands
+        .iter()
+        .position(|c| matches!(c, Command::Draw(..)))
+        .unwrap();
+    let paint = frame.commands[draw].clone();
+    frame.commands.splice(
+        draw..draw,
+        [
+            paint.clone(),
+            Command::SetPipeline(silent_id),
+            paint,
+            Command::SetPipeline(active),
+        ],
+    );
+    frame
+}
+
+#[test]
+fn parity_repeated_pipeline_then_changed_pipeline() {
+    let pixels = assert_byte_equal_with_wgpu(&[pipeline_change_scene()]);
+    assert_eq!(
+        pixels[0]
+            .chunks_exact(4)
+            .filter(|p| *p == [0, 255, 0, 255])
+            .count(),
+        3200
+    );
+}
+
+#[test]
+#[should_panic(expected = "differing bytes for")]
+fn seeded_elided_changed_pipeline_fails_pixel_oracle() {
+    parity_with_native_change(
+        &[pipeline_change_scene()],
+        Capabilities::default(),
+        |frames| {
+            let c = frames[0]
+                .commands
+                .iter_mut()
+                .rfind(|c| matches!(c, Command::SetPipeline(..)))
+                .unwrap();
+            assert_eq!(*c, Command::SetPipeline(Handle::new(0, 1)));
+            *c = Command::SetPipeline(Handle::new(90, 1));
+        },
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn repeated_native_binds_cost_one_pass_state_change() {
+    use exact_gpu_metal::MetalDevice;
+    use exact_gpu_ring_fixture::case;
+    let recording = bake(&[case(1, 15, 0)]);
+    let (binds, size_uploads) =
+        recording.metal_variants[0]
+            .stages
+            .iter()
+            .fold((0, 0), |(binds, sizes), s| {
+                (
+                    binds + (s.bindings.len() + s.vertex_buffer_slots.len()) as u64,
+                    sizes + u64::from(s.sizes_buffer_slot.is_some()),
+                )
+            });
+    assert!(binds > 0 && size_uploads > 0);
+    let mut device = MetalDevice::new(Default::default()).unwrap();
+    device.register_shaders(recording.metal_variants).unwrap();
+    replay(&mut device, &recording.frames);
+    for draws in [4, 32, 2000] {
+        device.reset_counters();
+        let start = std::time::Instant::now();
+        let mut frame = case(1, 16, draws);
+        repeat_pipeline(&mut frame);
+        replay(&mut device, &[frame]);
+        let c = device.frame_record().calls;
+        eprintln!(
+            "{draws} draws: {} group lookups, {} native binds, {} size uploads, {:?}",
+            c.bind_group_lookups,
+            c.resource_binds,
+            c.size_uploads,
+            start.elapsed()
+        );
+        assert_eq!(c.draws, u64::from(draws));
+        assert_eq!(c.bind_group_lookups, 1);
+        assert_eq!(c.pipeline_sets, 1, "repeated pipeline setter");
+        assert_eq!((c.resource_binds, c.size_uploads), (binds, size_uploads));
+    }
+}
 #[test]
 fn parity_four_sample_msaa_resolve() {
     assert_byte_equal_with_wgpu(&[modes::frame(SampleCount::Four, false, false)]);

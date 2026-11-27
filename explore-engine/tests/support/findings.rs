@@ -137,19 +137,42 @@ fn rows(key: &str) -> impl Iterator<Item = Finding> {
 // Exercise the model laws through the same subject that the differential check drives.
 #[allow(dead_code)]
 pub fn check(harness: &Harness, schedule: &Schedule) -> Result<Option<Failure>, CannotTake> {
-    checked_subject(harness, schedule).map(|(failure, _)| failure)
+    checked_subject(harness, schedule)
+        .map(|(failure, _)| failure)
+        .map_err(|(_, reason)| reason)
 }
 
+/// What a schedule `skips_shared_laws` exempts lacks, as the family table states it.
+#[allow(dead_code)] // Read by the family table only.
+pub const UNREPLAYED: &str =
+    "a replay of the shared laws: the barrier settles a press that a Posted-mode witness queues";
+
+/// The shared laws are not replayed on a schedule holding a press: the barrier
+/// settles a press that a Posted-mode witness queues. The host barrier is
+/// checked directly against sequential drains.
+pub fn skips_shared_laws(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Call {
+            call: Call::Sync(SyncCall::Press),
+            ..
+        }
+    )
+}
+
+/// A refusal carries the index of the step the adapter could not take.
 #[allow(dead_code)]
 pub fn checked_subject<'a>(
     harness: &'a Harness,
     schedule: &Schedule,
-) -> Result<(Option<Failure>, Subject<'a>), CannotTake> {
+) -> Result<(Option<Failure>, Subject<'a>), (usize, CannotTake)> {
     let mut subject = harness.subject(PressMode::Posted);
     let mut failure = None;
     for (index, command) in schedule.commands.iter().enumerate() {
         let before = subject.observe();
-        subject.try_step(command.clone())?;
+        subject
+            .try_step(command.clone())
+            .map_err(|reason| (index, reason))?;
         if failure.is_none()
             && let Some(detail) = subject.problems().first()
         {
@@ -170,18 +193,7 @@ pub fn checked_subject<'a>(
             });
         }
     }
-    // The shared press-equivalence helper injects Resume. The host barrier
-    // is checked directly against sequential drains.
-    let has_press_barrier = schedule.commands.iter().any(|command| {
-        matches!(
-            command,
-            Command::Call {
-                call: Call::Sync(SyncCall::Press),
-                ..
-            }
-        )
-    });
-    if failure.is_none() && !has_press_barrier {
+    if failure.is_none() && !schedule.commands.iter().any(skips_shared_laws) {
         failure = replay(&|mode| Laws(harness.subject(mode), vec![]), schedule);
     }
     Ok((failure, subject))

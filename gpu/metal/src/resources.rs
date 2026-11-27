@@ -32,6 +32,44 @@ pub(super) struct Pipeline {
     pub stages: Vec<MetalStageSlots>,
     pub minimums: validate::BindingSizes,
 }
+#[derive(Default)]
+pub(super) struct StagedResources {
+    pub objects: Map,
+    pub archive: Vec<archive::Entry>,
+}
+struct PreparedPipeline {
+    archive_key: Option<archive::PipelineKey>,
+    descriptor: Retained<MTLRenderPipelineDescriptor>,
+    depth: Option<Obj<dyn MTLDepthStencilState>>,
+    desc: PipelineDesc,
+    stages: Vec<MetalStageSlots>,
+    minimums: validate::BindingSizes,
+}
+type PipelineBatch = Vec<(u32, u32, Result<PreparedPipeline, String>)>;
+const PIPELINE_BATCH: usize = 8;
+
+impl StagedResources {
+    fn insert_pipeline(
+        &mut self,
+        id: u32,
+        prepared: PreparedPipeline,
+        state: Obj<dyn MTLRenderPipelineState>,
+    ) {
+        if let Some(key) = prepared.archive_key {
+            self.archive.push((key, prepared.descriptor));
+        }
+        self.objects.insert(
+            (Kind::RenderPipeline as u32, id),
+            Object::Pipeline(Box::new(Pipeline {
+                state,
+                depth: prepared.depth,
+                desc: prepared.desc,
+                stages: prepared.stages,
+                minimums: prepared.minimums,
+            })),
+        );
+    }
+}
 macro_rules! access {
     ($name:ident,$kind:ident,$variant:ident,$t:ty) => {
         pub fn $name(&self, index: u32) -> &$t {
@@ -58,16 +96,24 @@ impl MetalDevice {
         &mut self,
         frame: &Frame,
         mut minimums: BTreeMap<u32, validate::BindingSizes>,
-    ) -> Result<Map, Refusal> {
-        let mut staged = Map::new();
+    ) -> Result<StagedResources, Refusal> {
+        let mut staged = StagedResources::default();
+        let mut pending = PipelineBatch::new();
         for (index, cmd) in frame.commands.iter().enumerate() {
             let Some((kind, id)) = create_key(cmd) else {
                 continue;
             };
+            if !pending.is_empty() && !matches!(kind, Kind::RenderPipeline | Kind::ShaderModule) {
+                self.finish_pipelines(&mut pending, &mut staged)?;
+            }
             let fail = |reason: String| Refusal {
                 command_index: index as u32,
                 reason,
             };
+            #[cfg(debug_assertions)]
+            if self.fail_allocation.is_some() && !pending.is_empty() {
+                self.finish_pipelines(&mut pending, &mut staged)?;
+            }
             #[cfg(debug_assertions)]
             if matches!(
                 kind,
@@ -79,14 +125,14 @@ impl MetalDevice {
                     self.fail_allocation = None;
                     #[cfg(all(test, target_os = "macos"))]
                     if self.seed == tests::Seed::KeepStagedBuffer {
-                        self.resources.extend(staged);
+                        self.resources.extend(staged.objects);
                     }
                     return Err(fail("injected allocation failure".into()));
                 }
             }
             let r = Resources {
                 live: &self.resources,
-                staged: &staged,
+                staged: &staged.objects,
             };
             let object = match cmd {
                 Command::CreateBuffer(_, d) => {
@@ -165,29 +211,106 @@ impl MetalDevice {
                         *r.shader(d.shader.index),
                         vertex_layouts_digest(&d.vertices),
                     );
-                    let (variant, library) = self.shaders.get(&key).ok_or_else(|| {
-                        fail(format!(
-                            "missing Metal variant {key:?}; fix: bake this vertex layout"
-                        ))
-                    })?;
-                    let mut pipeline = pipeline(
-                        &self.raw,
-                        frame,
-                        d,
-                        variant,
-                        library,
-                        self.archive.as_ref(),
-                        &mut self.count,
-                    )
-                    .map_err(fail)?;
-                    pipeline.minimums = minimums.remove(&id).unwrap_or_default();
-                    Object::Pipeline(Box::new(pipeline))
+                    let prepared = self
+                        .shaders
+                        .get(&key)
+                        .ok_or_else(|| {
+                            format!("missing Metal variant {key:?}; fix: bake this vertex layout")
+                        })
+                        .and_then(|(variant, library)| {
+                            prepare_pipeline(
+                                &self.raw,
+                                frame,
+                                d,
+                                variant,
+                                library,
+                                minimums.remove(&id).unwrap_or_default(),
+                                &mut self.count,
+                            )
+                            .map(|mut prepared| {
+                                if matches!(self.archive, Some(archive::Archive::Collect(_))) {
+                                    prepared.archive_key = Some(archive::PipelineKey::new(
+                                        variant,
+                                        &prepared.stages,
+                                        d,
+                                    ));
+                                }
+                                prepared
+                            })
+                        });
+                    let failed = prepared.is_err();
+                    pending.push((index as u32, id, prepared));
+                    if failed || pending.len() == PIPELINE_BATCH {
+                        self.finish_pipelines(&mut pending, &mut staged)?;
+                    }
+                    continue;
                 }
                 _ => continue,
             };
-            staged.insert((kind as u32, id), object);
+            staged.objects.insert((kind as u32, id), object);
+        }
+        if !pending.is_empty() {
+            self.finish_pipelines(&mut pending, &mut staged)?;
         }
         Ok(staged)
+    }
+
+    fn finish_pipelines(
+        &mut self,
+        pending: &mut PipelineBatch,
+        staged: &mut StagedResources,
+    ) -> Result<(), Refusal> {
+        let archive = self.archive.as_ref();
+        let parallel = pending.len() > 1 && !matches!(archive, Some(archive::Archive::Loaded(..)));
+        let mut waiting = Vec::new();
+        let mut failure = None;
+        for (command_index, id, prepared) in pending.drain(..) {
+            let prepared = match prepared {
+                Ok(p) => p,
+                Err(reason) => {
+                    failure = Some(Refusal {
+                        command_index,
+                        reason,
+                    });
+                    break;
+                }
+            };
+            self.count.pipelines_created(1);
+            if parallel {
+                let result = ffi::start_pipeline(&self.raw, &prepared.descriptor);
+                waiting.push((command_index, id, prepared, result));
+            } else {
+                let state =
+                    archive::pipeline(archive, &self.raw, &prepared.descriptor).map_err(|e| {
+                        Refusal {
+                            command_index,
+                            reason: e.to_string(),
+                        }
+                    })?;
+                staged.insert_pipeline(id, prepared, state);
+            }
+        }
+        // Even on refusal, finish all issued requests and report the earliest command.
+        for (command_index, id, prepared, result) in waiting {
+            match result
+                .recv()
+                .unwrap_or_else(|_| Err("Metal pipeline completion abandoned".into()))
+            {
+                Ok(state) => staged.insert_pipeline(id, prepared, state),
+                Err(reason)
+                    if failure
+                        .as_ref()
+                        .is_none_or(|e| command_index < e.command_index) =>
+                {
+                    failure = Some(Refusal {
+                        command_index,
+                        reason,
+                    });
+                }
+                Err(_) => {}
+            }
+        }
+        failure.map_or(Ok(()), Err)
     }
 }
 fn sampler(
@@ -217,15 +340,15 @@ fn sampler(
     device.newSamplerStateWithDescriptor(&s)
 }
 
-fn pipeline(
+fn prepare_pipeline(
     device: &ProtocolObject<dyn MTLDevice>,
     frame: &Frame,
     d: &PipelineDesc,
     variant: &BakedMetalVariant,
     library: &ProtocolObject<dyn MTLLibrary>,
-    archive: Option<&archive::Archive>,
+    minimums: validate::BindingSizes,
     count: &mut MetalCounters,
-) -> Result<Pipeline, String> {
+) -> Result<PreparedPipeline, String> {
     let desc = MTLRenderPipelineDescriptor::new();
     let mut stages = Vec::new();
     for (stage, range) in [
@@ -293,19 +416,13 @@ fn pipeline(
     } else {
         None
     };
-    count.pipelines_created(1);
-    let state = if let Some(archive) = archive {
-        archive.pipeline(device, &desc)
-    } else {
-        device.newRenderPipelineStateWithDescriptor_error(&desc)
-    }
-    .map_err(|e| e.to_string())?;
-    Ok(Pipeline {
-        state,
+    Ok(PreparedPipeline {
+        archive_key: None,
+        descriptor: desc,
         depth,
         desc: d.clone(),
         stages,
-        minimums: Default::default(),
+        minimums,
     })
 }
 pub(super) fn samples(s: SampleCount) -> usize {

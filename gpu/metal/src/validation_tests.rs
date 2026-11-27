@@ -98,6 +98,47 @@ fn pipeline_desc() -> PipelineDesc {
     }
 }
 
+#[cfg(debug_assertions)]
+#[test]
+fn stable_draw_state_checks_once_per_pass() {
+    check_draw_work(false);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "repeated draw work")]
+fn seeded_uncached_draw_validation_exceeds_bound() {
+    check_draw_work(true);
+}
+
+#[cfg(debug_assertions)]
+fn check_draw_work(recheck: bool) {
+    for draws in [4, 32, 2000] {
+        let mut frame = exact_gpu_ring_fixture::case(1, 15, 0);
+        frame
+            .commands
+            .extend(exact_gpu_ring_fixture::case(1, 16, draws).commands);
+        let table = ResourceTable::new(1, Capabilities::default());
+        let objects = Map::new();
+        let mut checks = Checks::new(&frame, &objects, |_| None);
+        let start = std::time::Instant::now();
+        validate_native(&frame, &table, |c, view| {
+            if recheck && matches!(c, Command::Draw(..)) {
+                checks.draw_state_checked = false;
+                checks.draw_bounds_checked = None;
+            }
+            checks.command(c, view)
+        })
+        .unwrap();
+        eprintln!(
+            "{draws} draws: {:?}, {:?}",
+            checks.draw_checks,
+            start.elapsed()
+        );
+        assert_eq!(checks.draw_checks, [1, 1], "repeated draw work");
+    }
+}
+
 #[test]
 fn seeded_transient_texture_descriptor_and_pass_uses() {
     use Command::*;

@@ -9,11 +9,16 @@ pub(super) struct Checks<'a, F> {
     modules: BTreeMap<u32, ShaderKey>,
     pub minimums: BTreeMap<u32, BindingSizes>,
     pipeline: Option<u32>,
+    last_group: Option<(u32, u32)>,
+    draw_state_checked: bool,
+    draw_bounds_checked: Option<(bool, u32, u32)>,
     extent: Option<Size>,
     vertices: BTreeMap<u32, u64>,
     indexed: Option<(IndexFormat, u64)>,
     #[cfg(test)]
     skip_bounds: bool,
+    #[cfg(all(test, debug_assertions))]
+    draw_checks: [usize; 2],
 }
 
 fn require(yes: bool, reason: &str) -> Result<(), String> {
@@ -42,11 +47,16 @@ impl<'a, F: Fn(ShaderKey) -> Option<&'a ShaderReflection>> Checks<'a, F> {
             modules: BTreeMap::new(),
             minimums: BTreeMap::new(),
             pipeline: None,
+            last_group: None,
+            draw_state_checked: false,
+            draw_bounds_checked: None,
             extent: None,
             vertices: BTreeMap::new(),
             indexed: None,
             #[cfg(test)]
             skip_bounds: false,
+            #[cfg(all(test, debug_assertions))]
+            draw_checks: [0; 2],
         }
     }
 
@@ -85,7 +95,9 @@ impl<'a, F: Fn(ShaderKey) -> Option<&'a ShaderReflection>> Checks<'a, F> {
                 }
             }
             BeginRenderPass(p) => {
-                self.pipeline = None;
+                // The shared validator requires explicit bindings in the new pass.
+                // Only the attachment-dependent result needs a separate reset.
+                self.draw_state_checked = false;
                 self.vertices.clear();
                 self.indexed = None;
                 self.extent = None;
@@ -114,12 +126,26 @@ impl<'a, F: Fn(ShaderKey) -> Option<&'a ShaderReflection>> Checks<'a, F> {
                     )?;
                 }
             }
-            SetPipeline(h) => self.pipeline = Some(h.index),
+            SetPipeline(h) if self.pipeline != Some(h.index) => {
+                self.pipeline = Some(h.index);
+                self.draw_state_checked = false;
+                self.draw_bounds_checked = None;
+            }
+            SetBindGroup(slot, h) if self.last_group != Some((*slot, h.index)) => {
+                self.last_group = Some((*slot, h.index));
+                self.draw_state_checked = false;
+            }
             SetVertexBuffer(slot, _, _, size) => {
-                self.vertices.insert(*slot, *size);
+                if self.vertices.insert(*slot, *size) != Some(*size) {
+                    self.draw_bounds_checked = None;
+                }
             }
             SetIndexBuffer(_, format, _, size) => {
-                self.indexed = Some((*format, *size));
+                let next = Some((*format, *size));
+                if self.indexed != next {
+                    self.indexed = next;
+                    self.draw_bounds_checked = None;
+                }
             }
             SetScissor(r) => {
                 if let Some(size) = self.extent {
@@ -131,16 +157,19 @@ impl<'a, F: Fn(ShaderKey) -> Option<&'a ShaderReflection>> Checks<'a, F> {
                 }
             }
             Draw(a, b) | DrawIndexed(a, _, b) => {
-                let (pass, pipeline) = view.drawing();
-                self.draw(&view, pass, pipeline)?;
-                if a.start < a.end && b.start < b.end {
-                    self.draw_bounds(pipeline, matches!(c, DrawIndexed(..)), a.end, b.end)?;
+                self.check_draw_state(&view)?;
+                let indexed = matches!(c, DrawIndexed(..));
+                let bounds = Some((indexed, a.end, b.end));
+                if bounds != self.draw_bounds_checked && a.start < a.end && b.start < b.end {
+                    #[cfg(all(test, debug_assertions))]
+                    {
+                        self.draw_checks[1] += 1;
+                    }
+                    self.draw_bounds(view.drawing().1, indexed, a.end, b.end)?;
+                    self.draw_bounds_checked = bounds;
                 }
             }
-            DrawIndirect(..) | DrawIndexedIndirect(..) => {
-                let (pass, pipeline) = view.drawing();
-                self.draw(&view, pass, pipeline)?;
-            }
+            DrawIndirect(..) | DrawIndexedIndirect(..) => self.check_draw_state(&view)?,
             Present { target } => {
                 let texture = match target {
                     PresentTarget::Surface { texture, .. }
@@ -157,12 +186,16 @@ impl<'a, F: Fn(ShaderKey) -> Option<&'a ShaderReflection>> Checks<'a, F> {
         Ok(())
     }
 
-    fn draw(
-        &self,
-        view: &ValidationView<'_, '_>,
-        pass: &PassDesc,
-        pipeline: &PipelineDesc,
-    ) -> Result<(), String> {
+    fn check_draw_state(&mut self, view: &ValidationView<'_, '_>) -> Result<(), String> {
+        // Shared validation disallows resource mutations within a render pass.
+        if self.draw_state_checked {
+            return Ok(());
+        }
+        #[cfg(all(test, debug_assertions))]
+        {
+            self.draw_checks[0] += 1;
+        }
+        let (pass, pipeline) = view.drawing();
         if let (Some(attachment), Some(depth)) = (&pass.depth, &pipeline.depth) {
             let texture = view.attachment(&attachment.view)?;
             require(
@@ -190,6 +223,7 @@ impl<'a, F: Fn(ShaderKey) -> Option<&'a ShaderReflection>> Checks<'a, F> {
                     "shader binding too small; fix: bind the reflected minimum byte size")?;
             }
         }
+        self.draw_state_checked = true;
         Ok(())
     }
 
@@ -324,3 +358,7 @@ fn index_bytes(format: IndexFormat) -> u64 {
 #[cfg(all(test, target_os = "macos"))]
 #[path = "validation_tests.rs"]
 mod tests;
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "invalidation_tests.rs"]
+mod invalidation_tests;

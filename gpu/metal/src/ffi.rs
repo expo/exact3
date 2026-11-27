@@ -1,6 +1,92 @@
 //! Public SDK calls with pointer, range or slot preconditions (LLP 1187 D2).
 #![allow(unsafe_code)]
 use super::*;
+
+use std::sync::mpsc;
+
+type PipelineResult = Result<Obj<dyn MTLRenderPipelineState>, String>;
+
+pub(super) fn start_pipeline(
+    device: &ProtocolObject<dyn MTLDevice>,
+    descriptor: &MTLRenderPipelineDescriptor,
+) -> mpsc::Receiver<PipelineResult> {
+    let (send, receive) = mpsc::channel();
+    compile_pipeline(device, descriptor, move |result| {
+        send_pipeline_result(&send, result);
+    });
+    receive
+}
+
+fn send_pipeline_result(send: &mpsc::Sender<PipelineResult>, result: PipelineResult) -> bool {
+    // D7: when the receiver is gone this drops only the callback's retain.
+    send.send(result).is_ok()
+}
+
+fn compile_pipeline(
+    device: &ProtocolObject<dyn MTLDevice>,
+    descriptor: &MTLRenderPipelineDescriptor,
+    deliver: impl Fn(PipelineResult) + Send + Sync + 'static,
+) {
+    let complete = block2::RcBlock::new(
+        move |state: *mut ProtocolObject<dyn MTLRenderPipelineState>,
+              error: *mut objc2_foundation::NSError| {
+            // SAFETY: D2 staging owns no result until delivery; Metal lends live,
+            // nullable objects for this callback, so the handoff takes its own retain.
+            let result = unsafe {
+                Retained::retain(state).ok_or_else(|| {
+                    error.as_ref().map_or_else(
+                        || "Metal pipeline completed without a state or error".into(),
+                        ToString::to_string,
+                    )
+                })
+            };
+            deliver(result);
+        },
+    );
+    // SAFETY: D2 staging gives Metal a validated descriptor and a live block it
+    // copies. The block has no access to the session, its retire queue or its belt.
+    unsafe {
+        device.newRenderPipelineStateWithDescriptor_completionHandler(
+            descriptor,
+            block2::RcBlock::as_ptr(&complete),
+        )
+    };
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn pipeline_callback_releases_unclaimed_result() {
+    autoreleasepool(|_| {
+        let device = MTLCreateSystemDefaultDevice().expect("Metal device");
+        let source = objc2_foundation::NSString::from_str(
+            "#include <metal_stdlib>\nvertex float4 vert() { return float4(0.0); }",
+        );
+        let library = device
+            .newLibraryWithSource_options_error(&source, None)
+            .unwrap();
+        let vertex = library
+            .newFunctionWithName(&objc2_foundation::NSString::from_str("vert"))
+            .unwrap();
+        let desc = MTLRenderPipelineDescriptor::new();
+        desc.setVertexFunction(Some(&vertex));
+        desc.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
+        let (send, receive) = mpsc::channel();
+        drop(receive);
+        let (observed, report) = mpsc::channel();
+        compile_pipeline(&device, &desc, move |result| {
+            let compiled = result.is_ok();
+            let delivered = send_pipeline_result(&send, result);
+            let _ = observed.send((compiled, delivered));
+        });
+        assert_eq!(
+            report
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap(),
+            (true, false)
+        );
+    });
+}
+
 use std::ptr::NonNull;
 
 pub(super) fn texture(

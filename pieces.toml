@@ -2611,7 +2611,7 @@ grow = [
   [-2, "Construct the sealed native registration record through its manifest interface."],
 ]
 
-# LLP 1187 D7: 14 unsafe blocks in src/ffi.rs.
+# LLP 1187 D7: 16 unsafe blocks in src/ffi.rs.
 [[piece]]
 path = "gpu/metal"
 check = "cargo test --manifest-path gpu/metal/Cargo.toml"

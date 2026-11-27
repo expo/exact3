@@ -1,5 +1,5 @@
 [admission]
-admission_bars = "The recorded comparison misses the 15% heavy-draw CPU reduction (-17.83%, -17.82%, -19.18%) and the 50%-of-wgpu cold 24-pipeline limit (53.28%, 53.01%, 57.99%) in all three processes. Steady CPU, steady wall and warm pipelines pass in all three. The Metal/wgpu steady wall pairs are 46.92826/67.23580, 56.80494/69.95168, 57.44744/72.45418 us. Closes when one measured three-process comparison passes all five frame and pipeline bars in admission_bars."
+admission_bars = "Steady wall time exceeds the reference in processes 2 and 3 of admission.tsv. Closes when steady wall time is no higher than the reference in all three qualified processes without relaxing completion or the frame limit."
 
 [qualification]
 empty_frame_blocking = "The empty-frame law runs hourly on a Mac whose baseline Metal device probe passes. A Mac without a usable default Metal device is unqualified. Closes when the blocking gate can select a row using the same hardware prerequisite within the GPU family budget."
