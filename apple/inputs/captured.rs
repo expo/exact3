@@ -301,7 +301,7 @@ macro_rules! shown_entries {
         }
 
         #[export_name = concat!($prefix, "run_shown")]
-        unsafe extern "C" fn run_shown(raw: *mut c_void, ran: *mut bool) -> bool {
+        pub(crate) unsafe extern "C" fn run_shown(raw: *mut c_void, ran: *mut bool) -> bool {
             let session = &mut *raw.cast::<Session<$e>>();
             *ran = false;
             match run_captured(session, Engine::run) {
@@ -709,4 +709,69 @@ pub unsafe extern "C" fn exact_clock_shown_text_with_capture(
         ),
         Err(error) => session.record(Err(error)),
     }
+}
+
+/// # Safety
+/// The session must be live and exclusive and must have issued a shown identity.
+/// The target and identity must be readable, the arena must contain `len` readable
+/// bytes with the settled value at `offset`, and `queued` must be writable.
+#[cfg(exact_native)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_clock_shown_field_completed(
+    raw: *mut c_void,
+    target: *const Target,
+    shown: *const ShownIdentity,
+    generation: u32,
+    interaction: u32,
+    offset: u32,
+    bytes: *const u8,
+    len: usize,
+    secure_at_capture: bool,
+    queued: *mut bool,
+) -> bool {
+    let session = &mut *raw.cast::<FieldSession>();
+    *queued = false;
+    let result = session.engine().and_then(|e| {
+        let shown = *shown;
+        let current = e.engine.shown_identity();
+        if current.construction.session != shown.construction.session {
+            return Err("field completion WrongSession; use the issuing session".into());
+        }
+        if current != shown {
+            return Err("field completion StaleGeneration; use the issuing construction".into());
+        }
+        let text = read(bytes, len)?;
+        let settled = text
+            .get(offset as usize..)
+            .ok_or("field completion offset must separate the starting and settled UTF-8 values")?;
+        let value_count = u32::try_from(settled.len()).map_err(|_| {
+            "field value exceeds the observation arena; report a smaller editor value"
+        })?;
+        let target = *target;
+        let record = Observation {
+            session: shown.construction.session,
+            revision: target.revision,
+            generation,
+            node: target.node,
+            node_generation: target.generation,
+            interaction,
+            kind: exact_scene::Observed::Value as u32,
+            phase: exact_scene::Phase::Completed as u32,
+            value_offset: offset,
+            value_count,
+        };
+        let verdict = e.engine.post_observation(ShownInput::observation(
+            record,
+            text.as_bytes().to_vec(),
+            secure_at_capture,
+        ));
+        if verdict != Verdict::Queued {
+            return Err(format!(
+                "post field completion {verdict:?}; check the field and input queue"
+            ));
+        }
+        *queued = true;
+        Ok(())
+    });
+    session.record(result)
 }

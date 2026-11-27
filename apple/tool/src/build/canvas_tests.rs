@@ -53,12 +53,14 @@ fn canvas_input_only_registry_matches_the_product_capture_entries() {
             selected: None,
             companion: false,
             submit: selected.field_submit,
+            completion: true,
             image_queue_probe: false,
             secure: selected.secure_field,
             shown: selected.field_events,
         },
     );
     assert!(product_header.contains("exact_canvas_field_edit_queued"));
+    assert!(!product_header.contains("field_completed"));
     assert!(!product_swift.contains("var capture = FieldCapture()"));
     let (registry_header, registry_swift) = crate::selection::swift(&plan.encode()).unwrap();
     for (output, registry, product) in [

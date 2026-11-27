@@ -640,3 +640,4 @@
 {"command":"cargo test -p exact-js-vm --lib --test ic --test s1_core","seconds":0.150284,"build_seconds":0.114003}
 {"command":"cargo test -p exact-js-typed-arrays --lib --test compiled -- --skip seeded_checksum_reads_sixteen_mib","seconds":0.169809,"build_seconds":0.137651}
 {"command":"prepare: cargo build --locked --release -p exact-js-bench --bins\ncheck: target/release/exact-js-bench","seconds":7.341853,"build_seconds":0.144196}
+{"command":"cargo test -p exact-apple-tool --test fields -- --ignored --nocapture --test-threads=1","seconds":308.43,"build_seconds":0.87,"evidence":"measured"}

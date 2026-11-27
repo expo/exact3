@@ -2,8 +2,8 @@
 # apple/ledger.toml attributes these bytes by group. The shared list-maximum code
 # in 03bfc8d0 changes attribution within these totals.
 # Formatted with swift-format; applier_lines excludes host shell, image decoding, accessibility, reports and wake files.
-applier_lines = 5721 # Unposted buffers keep their capture and queued completions release theirs.
-swift_lines = 7667 # Unposted buffers keep their capture and queued completions release theirs.
+applier_lines = 6071 # UIKit settlement owns its draft, waits for publications, and keeps Return delivery ordered.
+swift_lines = 8017 # UIKit settlement owns its draft, waits for publications, and keeps Return delivery ordered.
 
 # Hello links copied plan boot, the interim adapter and the general presenter with ordered mounts, input gates and content geometry.
 # Link cuts on the runner path for the router, collection and Canvas bring the ceiling to the owed figure.

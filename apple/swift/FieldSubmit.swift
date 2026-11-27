@@ -55,7 +55,10 @@ extension SessionView {
   }
   @objc func textFieldShouldReturn(_ field: UITextField) -> Bool {
     let id = UInt32(clamping: field.tag)
-    guard views[id] === field, let session, let snapshot, let node = snapshot.node(id),
+    if fieldCompletion(field, .returnKey) {
+      return (snapshot?.node(id)?.flags ?? 0) & SceneFlag.fieldSubmit == 0
+    }
+    guard views[id] === field, session != nil, let snapshot, let node = snapshot.node(id),
       node.flags & SceneFlag.fieldSubmit != 0, !snapshot.inert(id),
       field.isEnabled, field.markedTextRange == nil,
       let shown = snapshot.shown(
@@ -63,33 +66,49 @@ extension SessionView {
           revision: snapshot.header.revision,
           node: id, generation: node.generation))
     else { return true }
-    let observed = objc_getAssociatedObject(field, SubmitObservation.key) as? String
-    let pending =
-      dirtyFields[id] != nil
-      || (composingFields[id] != nil && !seeded("field-replays-composition-on-return"))
-    let last = pending ? observed ?? fieldValues[id] : fieldValues[id] ?? observed
     let value = field.text ?? ""
-    let heldComposition = composingFields[id]?.candidate.map { _ in
-      compositionCapture(id, extending: FieldCapture())
-    }
-    func settles(_ capture: FieldCapture?) -> Bool {
-      node.flags & (SceneFlag.fieldInput | SceneFlag.fieldChange) == 0
-        || (last ?? "").utf8.elementsEqual(value.utf8)
-        || deliverText(
-          shown, value,
-          capture: capture ?? unpostedFieldCapture(field, matching: value)
-            ?? FieldCapture().extending(field))
-    }
     #if FIELD_CHANGE && (CAPTURED_SHOWN || CANVAS_FIELD_EVENTS)
-      guard settles(changeDrafts[id]?.heldCapture ?? heldComposition) else { return false }
+      guard
+        settleReturnFieldInput(
+          field, value, shown, flags: node.flags, capture: changeDrafts[id]?.heldCapture)
+      else { return false }
       if changeDrafts[id] != nil {
         changeDrafts[id] =
           seeded("field-forgets-return-value")
           ? nil : FieldChangeDraft(original: value, owner: nil)
       }
     #else
-      guard settles(heldComposition) else { return false }
+      guard settleReturnFieldInput(field, value, shown, flags: node.flags, capture: nil) else {
+        return false
+      }
     #endif
+    deliverFieldSubmit(shown)
+    return false
+  }
+
+  func settleReturnFieldInput(
+    _ field: UITextField, _ value: String, _ shown: ShownTarget, flags: UInt32,
+    capture: FieldCapture?
+  ) -> Bool {
+    let id = shown.target.node
+    let observed = objc_getAssociatedObject(field, SubmitObservation.key) as? String
+    let pending =
+      dirtyFields[id] != nil
+      || (composingFields[id] != nil && !seeded("field-replays-composition-on-return"))
+    let last = pending ? observed ?? fieldValues[id] : fieldValues[id] ?? observed
+    let heldComposition = composingFields[id]?.candidate.map { _ in
+      compositionCapture(id, extending: FieldCapture())
+    }
+    return flags & (SceneFlag.fieldInput | SceneFlag.fieldChange) == 0
+      || (last ?? "").utf8.elementsEqual(value.utf8)
+      || deliverText(
+        shown, value,
+        capture: capture ?? heldComposition ?? unpostedFieldCapture(field, matching: value)
+          ?? FieldCapture().extending(field))
+  }
+
+  func deliverFieldSubmit(_ shown: ShownTarget) {
+    guard let session else { return }
     if !seeded("field-drops-submit") {
       for _ in 0..<(seeded("field-repeats-submit") ? 2 : 1) {
         var target = shown.target
@@ -100,6 +119,5 @@ extension SessionView {
         if queued { runPosted(shown: true) }
       }
     }
-    return false
   }
 }

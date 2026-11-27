@@ -452,3 +452,130 @@ pub unsafe extern "C" fn exact_images_clock_shown_text_with_capture(
     *queued = session.post_pending(event, |event| Pending::Shown(shown, target, event, secure));
     *queued
 }
+
+#[cfg(all(test, exact_native))]
+mod field_completion_tests {
+    use super::*;
+
+    const SOURCE: &str = r#"component App
+  state during = ""
+  state after = ""
+  state edits = 0
+  state changes = 0
+  action edit(value: string)
+    during = value
+    edits = edits + 1
+  action finish(value: string)
+    after = value
+    changes = changes + 1
+  view
+    column
+      image "symbol:star"
+      input input=edit change=finish testId="field" aria-label="Field"
+"#;
+
+    struct Measured;
+    impl Platform for Measured {
+        fn measure(&self, _: &str, size: f32, _: f32) -> Metrics {
+            Metrics {
+                width: size,
+                height: size,
+                baseline: size,
+            }
+        }
+    }
+
+    fn field(source: &str) -> (FieldSession, Acknowledgement, Target, ShownIdentity) {
+        let plan = contract::compile(source).unwrap().encode();
+        let links = exact_engine_interim::Interim::required_links(&plan).unwrap();
+        let mut session = FieldSession::build::<true>(7, || {
+            let mut engine = Calling::from_plan_inputs::<false>(
+                &plan,
+                7,
+                Box::new(Measured),
+                exact_engine_interim::DEFAULT_VIEWPORT,
+                links,
+            )?;
+            engine.install_field_policy();
+            Ok(engine)
+        })
+        .unwrap();
+        let raw = (&mut session as *mut FieldSession).cast();
+        let revision =
+            unsafe { Box::from_raw(selected::exact_images_take(raw).cast::<Revision>()) };
+        let h = revision.header;
+        let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+        assert!(unsafe { selected::exact_images_acknowledge(raw, &ack) });
+        let shown = unsafe { *Box::from_raw(selected::exact_images_shown_identity(raw)) };
+        let Answered::Node(Some(node)) = session
+            .base
+            .engine()
+            .unwrap()
+            .sync(Question::Find {
+                test_id: "field".into(),
+            })
+            .unwrap()
+        else {
+            panic!("missing displayed field")
+        };
+        let item = session.images.producer.snapshot().item(node).unwrap();
+        let target = Target::new(h.revision, node, item.node.generation);
+        (session, ack, target, shown)
+    }
+
+    fn run_completion(claimed: bool) -> (Verdict, Verdict, Vec<String>) {
+        let (mut session, ack, target, _) = field(SOURCE);
+        let engine = &mut session.base.engine().unwrap().engine;
+        let _claim = claimed.then(|| {
+            engine
+                .claim_image_publication(ack.session, ack.generation)
+                .unwrap()
+        });
+        let value = b"settled".to_vec();
+        let record = exact_core_scene::Observation {
+            session: ack.session,
+            revision: ack.revision,
+            generation: ack.generation,
+            node: target.node,
+            node_generation: target.generation,
+            interaction: 1,
+            kind: exact_core_scene::Observed::Value as u32,
+            phase: exact_core_scene::Phase::Completed as u32,
+            value_offset: 0,
+            value_count: value.len() as u32,
+        };
+        let posted = engine.post_observation(ShownInput::observation(record, value, false));
+        let ran = engine.run_published_image_input(
+            &session.images,
+            |_, _, _| unreachable!(),
+            |_| unreachable!(),
+        );
+        let slots = engine.state(&["after".into(), "changes".into()]).unwrap();
+        (posted, ran, slots)
+    }
+
+    #[test]
+    fn image_field_completion_runs_when_the_engine_knows_its_publisher() {
+        assert_eq!(
+            run_completion(true),
+            (
+                Verdict::Queued,
+                Verdict::Accepted,
+                vec![r#""settled""#.into(), "1".into()]
+            )
+        );
+    }
+
+    #[test]
+    #[ignore = "the Apple image session has not claimed the engine's publication"]
+    fn image_field_completion_runs_through_the_issuing_publisher() {
+        assert_eq!(
+            run_completion(false),
+            (
+                Verdict::Queued,
+                Verdict::Accepted,
+                vec![r#""settled""#.into(), "1".into()]
+            )
+        );
+    }
+}

@@ -1,6 +1,11 @@
 import UIKit
 
 extension SessionView {
+  @inline(__always)
+  func fieldCompletionAcknowledged<T>(_ accepted: T) {}
+  @inline(__always)
+  func fieldCompletionDidRun<T>(_ accepted: T) {}
+
   #if RESIDENT
     func takeOpening(_ attempt: OpenPresentation) {
       guard acknowledgement == nil else {
@@ -58,6 +63,7 @@ extension SessionView {
       if error.isEmpty { syncTestIdentifiers(session) }
       #if FIELD
         settleFields(queuedEdits)
+        if error.isEmpty { fieldCompletionInputsDrained(postedRuns) }
       #endif
       return
     }
@@ -273,6 +279,7 @@ extension SessionView {
         if !accepted { self.refuse(self.sessionError()) }
       #endif
       self.acknowledgement = nil
+      self.fieldCompletionAcknowledged(accepted)
       #if DIALOG_COMMANDS
         let held = self.heldDialogPresses
         self.heldDialogPresses = []
@@ -414,11 +421,13 @@ extension SessionView {
         #if FIELD && DEVELOPMENT
           self.worked("input-turn", 0)
         #endif
+        self.fieldCompletionDidRun(accepted && publish)
         if publish { self.take() }
         if accepted && publish && observeClose { self.recordListCloseWake() }
         #if FIELD
           self.postedRuns -= 1
           if !publish { self.settleFields() }
+          self.fieldCompletionInputsDrained(self.postedRuns)
         #endif
         #if DEVELOPMENT
           if self.presentationIsSettled { self.afterPresentation?() }

@@ -1,4 +1,6 @@
 //! Field hints are compared with independently configured UIKit controls.
+#[path = "fields/completed.rs"]
+mod completed;
 #[path = "hourly/mod.rs"]
 mod hourly;
 #[path = "fields/xctest.rs"]
