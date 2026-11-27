@@ -100,13 +100,14 @@ pub(super) fn reduce(n: V, v: &mut [Witness]) -> Patch {
         turns.iter().all(|&t| t > 1e-12) || turns.iter().all(|&t| t < -1e-12)
     };
     let depth = |p: &Witness| (p.b - p.a).dot(n);
-    v.sort_unstable_by(|a, b| {
+    insertion_sort(v, |a, b| {
         a.feature
             .cmp(&b.feature)
             .then_with(|| norm_zero(depth(a)).total_cmp(&norm_zero(depth(b))))
             .then_with(|| norm_zero(a.a.x).total_cmp(&norm_zero(b.a.x)))
             .then_with(|| norm_zero(a.a.y).total_cmp(&norm_zero(b.a.y)))
             .then_with(|| norm_zero(a.a.z).total_cmp(&norm_zero(b.a.z)))
+            .is_lt()
     });
     let mut count = 0;
     for i in 0..v.len() {
@@ -163,6 +164,6 @@ pub(super) fn reduce(n: V, v: &mut [Witness]) -> Patch {
             p.count = 4;
         }
     }
-    p.points[..p.count].sort_unstable_by_key(|p| p.feature);
+    by_feature(&mut p.points[..p.count]);
     p
 }

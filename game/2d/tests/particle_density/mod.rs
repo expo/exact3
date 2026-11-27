@@ -48,15 +48,7 @@ pub(super) fn frames(seed: u8) -> Vec<Case> {
 }
 
 fn sequence(seed: u8, abrupt: bool) -> Vec<Case> {
-    let rows = [Named::new(
-        "stream",
-        Effect::rate(60.0)
-            .life(12)
-            .sphere(1.0)
-            .speed(0.5, 2.0)
-            .size(0.5, 0.25)
-            .definition(),
-    )];
+    let rows = [Named::new("stream", corpus::DENSITY.definition())];
     let table = Table::build(&rows, 60, 1).unwrap();
     let e = table.effect(Id(0)).unwrap();
     let mut ring = table.ring(Id(0)).unwrap();

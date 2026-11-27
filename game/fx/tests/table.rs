@@ -105,3 +105,28 @@ fn fractional_life_rounds_in_steps_before_allocating_slots() {
 fn seeded_whole_tick_slot_rounding_is_refused() {
     fractional_slots_check(512);
 }
+
+#[test]
+fn constant_tables_keep_their_declared_tick_rate_and_packed_payload() {
+    effects! { hz: 120;
+        pub STREAM = Effect::rate(200.0).life(36);
+        pub BURST = Effect::burst(24).life(1).jitter(0.5).picture(0, 1);
+        pub TRAIL = TrailEffect::points(3).life(6);
+    }
+    let (constant, payloads) = EFFECTS.compile(120, 1).unwrap().into_parts();
+    let dynamic = Table::build(EFFECTS, 120, 1).unwrap();
+    assert_eq!((STREAM.0, BURST.0, TRAIL.0), (0, 1, 2));
+    assert_eq!(constant.rows(), dynamic.rows());
+    assert_eq!(
+        payloads,
+        dynamic
+            .rows()
+            .iter()
+            .map(|(_, c)| c.payload())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        EFFECTS.compile(60, 1).unwrap_err().fix,
+        "declare effects at this tick rate"
+    );
+}

@@ -4,7 +4,7 @@ builds = "The fixture builds stripped release Wasm with and without physics."
 exclusive = ["build-directory"]
 
 gate = false
-awaited = { reason = "The exercised planar and spatial modules add about 85.6 kB and 99.5 kB Brotli against budgets of 35,840 B and 61,440 B; the record keeps each run's per-module deltas.", until = "Both exercised modules are within their Brotli budgets and pass the shipment checks.", diagnostic = "error: an exercised physics module exceeds its Brotli budget" }
+awaited = { reason = "The exercised planar and spatial modules exceed their Brotli budgets of 35,840 B and 61,440 B; their readings are in game/physics/awaited.toml, and the record keeps each run's per-module deltas.", until = "Both exercised modules are within their Brotli budgets and pass the shipment checks.", diagnostic = "error: an exercised physics module exceeds its Brotli budget" }
 
 requires = ["command -v bun", "command -v c++filt"]
 

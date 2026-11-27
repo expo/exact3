@@ -46,6 +46,7 @@ export function recordedRow(records, kind, command) {
   const row = records[kind];
   assert(row, `${RECORD} has no "${kind}" row; fix: run ${command}, which records this reading as its row`);
   assert(Number.isInteger(row.total) && row.total > 0 && Array.isArray(row.grow), `the ${kind} row of ${RECORD} needs a positive integer total and a grow list`);
+  assert(row.exception === undefined || (typeof row.exception === 'string' && row.exception.trim()), `the ${kind} tier exception needs a reason; fix: state what exceeds the tier`);
   for (const g of row.grow) assert(Number.isInteger(g.bytes) && g.bytes > 0 && typeof g.for === 'string' && g.for.trim(), `a ${kind} grow entry needs a positive integer of bytes and a sentence: ${JSON.stringify(g)}`);
   return row;
 }
@@ -57,7 +58,7 @@ export function assertRecorded(bytes, row, kind, ceiling = CEILING, allowance = 
   const room = allowance ? `${allowance} are allowed for the page's optional parts, and ${SLACK} for where the tree is checked out` : `${SLACK} are allowed for where the tree is checked out`;
   assert(bytes <= limit + allowance + SLACK, `the ${kind} delivery is ${bytes} bytes under brotli, ${bytes - limit} over its record of ${limit} (${room}); fix: remove the bytes, or add {"bytes": ${bytes - limit}, "for": "what they buy"} to ${kind}.grow in ${RECORD}`);
   assert(bytes >= limit - 1024, `the ${kind} delivery is ${bytes} bytes under brotli, ${limit - bytes} under its record of ${limit}; fix: write "total": ${bytes}, "grow": [] for ${kind} in ${RECORD}`);
-  if (row.total <= ceiling) assert(bytes <= ceiling, `the ${kind} delivery is ${bytes} bytes under brotli, over the ceiling of ${ceiling}; fix: remove the bytes`);
+  if (row.total <= ceiling && !row.exception) assert(bytes <= ceiling, `the ${kind} delivery is ${bytes} bytes under brotli, over the ceiling of ${ceiling}; fix: remove the bytes`);
 }
 export const deliveryRefusalMarkers = [
   ['unsupported save version', "the save's format is version"],
@@ -368,8 +369,8 @@ export async function build(argv = process.argv) {
   assert(publicationRust.reduce((a, b) => a + b, 0) <= 680, 'publication production Rust ceiling: 590 + 90 lines');
   const jsLines = shippedJsLines + buildJsLines;
   // Capability and build ceilings count their source even when a page omits them.
-  // The optional host bridge adds Rust 120, 86 script lines (typed input, callbacks, withdrawals, acknowledged packets, bounded sends, holds reconciled) and this file 11; a page's record kept with its save, 1; the bake's refusal naming what makes a page's assets, this file 1.
-  const ceilings = [946 + 685 + 120 + 120, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1, 511 + 9 + 5 + 4 + 5 + 6 + 1 + 45];
+  // The optional host bridge adds Rust 120, 86 script lines (typed input, callbacks, withdrawals, acknowledged packets, bounded sends, holds reconciled) and this file 11; a page's record kept with its save, 1; a tier exception's reason, 1; the bake's refusal naming what makes a page's assets, 1.
+  const ceilings = [946 + 685 + 120 + 120, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1];
   assert(rustLines <= ceilings[0] && shippedJsLines <= ceilings[1] && buildJsLines <= ceilings[2], `source ceiling: Rust ${rustLines}/${ceilings[0]}, shipped JS ${shippedJsLines}/${ceilings[1]}, build.mjs ${buildJsLines}/${ceilings[2]}`);
   assertToolchainsAgree(await readFile('loop/tables/units/engine-game-miri.toml', 'utf8'), await readFile('tools/browser/cargo-check.mjs', 'utf8'));
   const markers = [...deliveryRefusalMarkers, ...(game.refusals?.marker ? [[`${game.name} refusal`, game.refusals.marker]] : [])];

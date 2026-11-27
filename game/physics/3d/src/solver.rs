@@ -15,6 +15,8 @@ pub(crate) struct SolverScratch {
     pub gather_work: WorkCell,
     roots: Vec<usize>,
     minimum: Vec<u16>,
+    order: Vec<RowOrder>,
+    sequence: Vec<usize>,
     pub previous: Vec<ManifoldKey>,
     pub observations: Vec<(Pair, bool)>,
     pub maps: Vec<MapRow>,
@@ -27,6 +29,8 @@ pub(crate) struct SolverScratch {
     pub ccd: ccd::Drift,
 }
 pub(crate) type Sweep = (ManifoldKey, [usize; 2], f32);
+/// A row's island, kind, gravity bucket, manifold key and joint, then its index.
+type RowOrder = (usize, bool, i32, ManifoldKey, Option<Entity>, usize);
 fn root(roots: &mut [usize], mut i: usize) -> usize {
     while i != roots[i] {
         roots[i] = roots[roots[i]];
@@ -72,17 +76,23 @@ impl SolverScratch {
         for i in 0..b.len() {
             roots[i] = root(roots, i);
         }
-        self.rows.sort_unstable_by_key(|r| {
-            let [a, z] = r.ids;
-            let island = roots[if b[a].dynamic() { a } else { z }];
-            let order = (r.bucket, r.key, r.joint);
-            (island, r.joint.is_some(), order)
-        });
+        // Sort small keys; the passes visit rows through them.
+        self.order.clear();
+        self.order
+            .extend(self.rows.iter().enumerate().map(|(i, r)| {
+                let [a, z] = r.ids;
+                let island = roots[if b[a].dynamic() { a } else { z }];
+                (island, r.joint.is_some(), r.bucket, r.key, r.joint, i)
+            }));
+        self.order.sort_unstable();
+        self.sequence.clear();
+        self.sequence.extend(self.order.iter().map(|o| o.5));
+        let (rows, sequence) = (&mut self.rows, &self.sequence);
         let h = c.dt / c.substeps as f32;
-        self.rows.iter_mut().for_each(|r| {
-            r.prepare();
-            r.refresh(b)
-        });
+        for &i in sequence {
+            rows[i].prepare();
+            rows[i].refresh(b)
+        }
         let mut episodes = false;
         for sub in 0..c.substeps {
             for body in b.iter_mut() {
@@ -95,28 +105,34 @@ impl SolverScratch {
                 episodes |= 4. * speed >= c.restitution_threshold;
             }
             if episodes {
-                self.rows.iter_mut().for_each(|r| r.capture(b, h));
+                for &i in sequence {
+                    rows[i].capture(b, h);
+                }
             }
-            self.rows.iter_mut().for_each(|r| r.warm(b));
+            for &i in sequence {
+                rows[i].warm(b);
+            }
             for _ in 0..c.velocity_iterations {
-                for r in &mut self.rows {
-                    self.visits += r.solve::<false>(b, c, h);
+                for &i in sequence {
+                    self.visits += rows[i].solve::<false>(b, c, h);
                 }
             }
             self.ccd.drift(b, (w, d), sub, c, l)?;
-            for row in &mut self.rows {
-                row.refresh(b);
+            for &i in sequence {
+                rows[i].relax_refresh(b);
                 if c.relaxation_iterations != 0 {
-                    self.visits += row.solve::<true>(b, c, h);
+                    self.visits += rows[i].solve::<true>(b, c, h);
                 }
             }
             for _ in 1..c.relaxation_iterations {
-                for r in &mut self.rows {
-                    self.visits += r.solve::<true>(b, c, h);
+                for &i in sequence {
+                    self.visits += rows[i].solve::<true>(b, c, h);
                 }
             }
             if episodes {
-                self.rows.iter_mut().for_each(|r| r.bounce(b, c));
+                for &i in sequence {
+                    rows[i].bounce(b, c);
+                }
             }
         }
         let minimum = &mut self.minimum;

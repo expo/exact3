@@ -1,4 +1,4 @@
-check = "cargo test -p exact-apple-tool --lib -- --include-ignored --nocapture catalogue_keys_select_the_changed_archive_inputs catalogue_dispatcher_loader_keeps_the_manual_key catalogue_refuses_a_manifest_edit_after_resolution catalogue_keys_include_build_dependency_checksums catalogue_keys_include_resolved_features catalogue_compiler_observes_the_keyed_loader_path interrupted_catalogue_rebuilds_only_missing_archives guarded_catalogue_publishes_with_an_outside_loader"
+check = "cargo test -p exact-apple-tool --lib -- --include-ignored --nocapture catalogue_keys_select_the_changed_archive_inputs catalogue_dispatcher_loader_keeps_the_manual_key catalogue_refuses_a_manifest_edit_after_resolution catalogue_keys_include_build_dependency_checksums catalogue_keys_include_resolved_features catalogue_compiler_observes_the_keyed_loader_path interrupted_catalogue_rebuilds_only_missing_archives guarded_catalogue_publishes_with_an_outside_loader catalogue_keys_survive_an_unrelated_workspace_member catalogue_keys_include_root_profile_settings catalogue_keys_include_a_root_patch_for_a_reached_package catalogue_keys_include_the_inherited_workspace_dependency_version_requirement catalogue_keys_conservatively_include_features_requested_by_an_unrelated_member catalogue_keys_survive_an_edit_to_the_unrelated_members_manifest catalogue_audit_refuses_a_compiler_read_of_the_root_manifest catalogue_and_resident_keys_include_reached_workspace_membership"
 
 builds = "Compiles real archives for the interruption and private publisher checks."
 exclusive = ["cache:apple-catalogue-fixtures"]
@@ -8,7 +8,7 @@ platform = "macos"
 
 package = "exact-apple-tool"
 
-paths = ["apple", "engine", "scene", "Cargo.lock", "rust-toolchain.toml"]
+paths = ["apple", "engine", "scene", "Cargo.lock", "Cargo.toml", "rust-toolchain.toml"]
 
 requires = ["xcrun --sdk iphoneos --show-sdk-path"]
 

@@ -1,17 +1,67 @@
 //! The installed shader is compared with the table, through device readback.
 mod common;
+#[path = "../../fx/tests/corpus/mod.rs"]
+mod corpus;
 #[path = "particle_density/mod.rs"]
 mod density;
 #[path = "particle_quad/mod.rs"]
 mod quad;
+#[path = "particle_regions/mod.rs"]
+mod regions;
+#[path = "particle_surface/mod.rs"]
+mod surface;
 use common::*;
 use exact_game_2d::Sprites;
 use exact_game_core::{math::Pose, *};
-use exact_game_fx::{Effect, Emit, Id, Named, Particles, Ring, Table, Time};
+use exact_game_fx::{Emit, Id, Named, Particles, Ring, Table, Time};
 use exact_game_render_core::*;
 use exact_gpu_device::{Command, Frame};
 
 const WIDTH: u32 = 12;
+fn compact_surface(frame: &Frame) {
+    let mut found = false;
+    for command in &frame.commands {
+        if let Command::CreateShaderModule(_, bytes, _) = command {
+            let text = std::str::from_utf8(
+                &frame.bytes[bytes.offset as usize..(bytes.offset + bytes.length) as usize],
+            )
+            .unwrap();
+            if let Some(start) = text.find("fn fx_word") {
+                found = true;
+                assert!(
+                    !text[start..].contains("  "),
+                    "surface shader retains whitespace"
+                );
+            }
+        }
+    }
+    assert!(found, "installed frame has no particle shader");
+}
+#[test]
+fn installed_surface_is_compact() {
+    let (_, frame, _) = regions::frames(false).remove(0);
+    compact_surface(&frame);
+}
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_padded_surface_is_refused() {
+    let (_, mut frame, _) = regions::frames(false).remove(0);
+    for command in &mut frame.commands {
+        if let Command::CreateShaderModule(_, bytes, _) = command {
+            let text = std::str::from_utf8(
+                &frame.bytes[bytes.offset as usize..(bytes.offset + bytes.length) as usize],
+            )
+            .unwrap()
+            .replace("fn fx_word", "fn fx_word  ");
+            *bytes = exact_gpu_device::ByteRange {
+                offset: frame.bytes.len() as u32,
+                length: text.len() as u32,
+            };
+            frame.bytes.extend(text.bytes());
+        }
+    }
+    assert!(std::panic::catch_unwind(|| compact_surface(&frame)).is_err());
+}
 #[derive(Clone, Copy, Data)]
 struct Cause;
 components! { saved: [Cause], }
@@ -130,17 +180,17 @@ fn source(seed: u8) -> String {
     let mut shader = shader[start..].to_owned();
     let (from, to) = match seed {
         1 => ("2146121005u", "2146121007u"),
-        2 => ("time.x, time.y, time.z", "time.x, 0u, time.z"),
+        2 => ("time.x,time.y,time.z", "time.x,0u,time.z"),
         3 => (
-            "(draw >> 16u) < density",
-            "f32(draw) / 4294967296.0 < f32(density) / 65536.0",
+            "(draw>>16u)<density",
+            "(f32(draw) / 4294967296.0 < f32(density) / 65536.0)",
         ),
-        4 => ("if length != 0u", "if false"),
+        4 => ("if length!=0u", "if false"),
         5 => (
-            "let seconds = ticks / f32(fx_word(e, 4u));",
+            "let seconds=ticks/f32(fx_word(e,4u));",
             "let seconds = ticks / f32(fx_word(e, 4u)) * fx_float(g, 10u);",
         ),
-        6 => ("fx_frame(fx_word(e, 28u), fx_word(e, 29u), fraction)", "0u"),
+        6 => ("fx_frame(fx_word(e,28u),fx_word(e,29u),fraction)", "0u"),
         _ => ("", ""),
     };
     if seed != 0 {
@@ -225,22 +275,7 @@ fn law(seed: u8) -> Check {
     for case in 0..26 {
         let mut device =
             gpu::open("particle table readback").ok_or("no device for shader parity")?;
-        let effect = if case < 4 {
-            Effect::burst(64)
-        } else {
-            Effect::rate(200.0)
-        }
-        .life(12)
-        .jitter(3.0)
-        .sphere(1.0)
-        .speed(0.5, 2.0)
-        .spread(1.0)
-        .gravity([0.5, -2.0, 0.0])
-        .drag(0.3)
-        .size(0.75, 0.25)
-        .colour([251, 107, 53, 231], [11, 43, 151, 23])
-        .spin(0.2)
-        .picture(0, 4);
+        let effect = corpus::readback(case < 4);
         let rows = [Named::new("readback", effect.definition())];
         let table = Table::build(&rows, 60, 4).unwrap();
         let e = table.effect(Id(0)).unwrap();
@@ -383,6 +418,14 @@ fn law(seed: u8) -> Check {
         expectations.push(format!("{{\"quad\":{bounds:?}}}"));
         recordings.extend([target, frame]);
     }
+    for (target, frame, pixels) in surface::frames(0).into_iter().chain(regions::frames(false)) {
+        let mut device = gpu::open("particle surfaces").ok_or("no surface device")?;
+        gpu::submit(&mut device, &target)?;
+        let actual = gpu::submit(&mut device, &frame)?.ok_or("no surface readback")?;
+        surface::compare(&actual, &pixels)?;
+        expectations.push(format!("{{\"pixels\":{pixels:?}}}"));
+        recordings.extend([target, frame]);
+    }
     if seed == 0 {
         if let Ok(dir) = std::env::var("PARTICLE_RECORD") {
             std::fs::create_dir_all(&dir).unwrap();
@@ -472,4 +515,47 @@ fn seeded_quad_size_is_refused() {
         Ok(())
     };
     refused(check(), "quad corners");
+}
+
+fn surface_law(seed: u8) -> Check {
+    for (target, frame, expected) in surface::frames(seed) {
+        let mut device = gpu::open("particle surfaces").ok_or("no device")?;
+        gpu::submit(&mut device, &target)?;
+        let actual = gpu::submit(&mut device, &frame)?.ok_or("no surface readback")?;
+        surface::compare(&actual, &expected)?;
+    }
+    Ok(())
+}
+#[test]
+fn soft_dot_and_animated_atlas_cells_match_their_pixels() {
+    surface_law(0).unwrap();
+}
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_soft_dot_without_opaque_center_is_refused() {
+    refused(surface_law(1), "particle surface");
+}
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_picture_column_zero_is_refused() {
+    refused(surface_law(2), "particle surface");
+}
+
+fn regions_law(seed: bool) -> Check {
+    for (target, frame, expected) in regions::frames(seed) {
+        let mut device = gpu::open("particle regions").ok_or("no device")?;
+        gpu::submit(&mut device, &target)?;
+        let actual = gpu::submit(&mut device, &frame)?.ok_or("no region readback")?;
+        surface::compare(&actual, &expected)?;
+    }
+    Ok(())
+}
+#[test]
+fn kept_atlas_is_sampled_by_particle_and_sprite() {
+    regions_law(false).unwrap();
+}
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_lost_kept_atlas_anchor_is_refused() {
+    refused(regions_law(true), "particle surface");
 }

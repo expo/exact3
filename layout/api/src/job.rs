@@ -69,6 +69,7 @@ pub enum LayoutRefusal {
     UnsupportedWritingMode,
     GridTrackLimit { maximum: usize },
     InvalidLength(UnitDiagnostic),
+    Leaf(LeafFailure),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Solver {
@@ -88,6 +89,11 @@ pub struct Question {
     pub kind: QuestionKind,
 }
 pub type SolverFactory = fn(NodeKey, &QuestionKind) -> Result<Box<dyn SolverFrame>, LayoutRefusal>;
+type LeafFrameFactory = fn(&QuestionKind, Option<Rc<dyn MeasureLeaf>>) -> Box<dyn SolverFrame>;
+struct LeafFactory {
+    frame: LeafFrameFactory,
+    apply_offer: fn(&SimpleTree, NodeKey, &mut ConstraintSpace) -> Result<(), LayoutRefusal>,
+}
 type ConfiguredFactory = dyn Fn(&Question) -> Option<Result<Box<dyn SolverFrame>, LayoutRefusal>>;
 pub struct SolverRegistry {
     pub block: SolverFactory,
@@ -99,6 +105,7 @@ pub struct SolverRegistry {
     pub shapes: SolverFactory,
     pub balance: SolverFactory,
     configured: Option<Box<ConfiguredFactory>>,
+    leaf: Option<&'static LeafFactory>,
 }
 impl SolverRegistry {
     pub fn new(block: SolverFactory) -> Self {
@@ -112,6 +119,7 @@ impl SolverRegistry {
             shapes: |_, _| Err(LayoutRefusal::UnlinkedSolver("shapes")),
             balance: |_, _| Err(LayoutRefusal::UnlinkedSolver("balance")),
             configured: None,
+            leaf: None,
         }
     }
     /// Supply per-job options and services for the questions that need them.
@@ -123,7 +131,30 @@ impl SolverRegistry {
         self
     }
 
-    fn frame(&self, question: &Question) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
+    pub fn register_measured_leaves(&mut self) {
+        self.leaf = Some(&LeafFactory {
+            frame: crate::leaf::frame,
+            apply_offer: crate::leaf::apply_block_offer,
+        });
+    }
+
+    fn frame(
+        &self,
+        tree: &SimpleTree,
+        question: &Question,
+    ) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
+        // A tree that never held a measured leaf has no table to consult. A leaf
+        // answers block, flex and grid questions; any other goes to its solver.
+        if let Some(table) = &tree.leaves {
+            if matches!(question.solver, Solver::Block | Solver::Flex | Solver::Grid) {
+                if let Some(source) = table.get(question.node) {
+                    let create = self
+                        .leaf
+                        .ok_or(LayoutRefusal::UnlinkedSolver("measured leaf"))?;
+                    return Ok((create.frame)(&question.kind, source.cloned()));
+                }
+            }
+        }
         if let Some(result) = self
             .configured
             .as_ref()
@@ -145,6 +176,11 @@ impl SolverRegistry {
             Solver::Shapes => self.shapes,
             Solver::Balance => self.balance,
         }
+    }
+}
+impl From<UnitDiagnostic> for LayoutRefusal {
+    fn from(error: UnitDiagnostic) -> Self {
+        Self::InvalidLength(error)
     }
 }
 impl From<UnitDiagnostic> for FrameStep {
@@ -190,6 +226,7 @@ enum CacheInput {
     Intrinsic(IntrinsicInput),
 }
 struct ActiveFrame {
+    solver_id: Solver,
     node: NodeKey,
     input: CacheInput,
     solver: Box<dyn SolverFrame>,
@@ -261,7 +298,8 @@ pub struct LayoutJob {
     cancellations: u32,
     writes: VecDeque<Write>,
     pending: HashMap<ShapeTicket, (usize, ShapeInput)>,
-    shapes: HashMap<ShapeInput, Rc<ShapedRun>>,
+    shapes: HashMap<Rc<ShapeInput>, Rc<ShapedRun>>,
+    shape_order: VecDeque<Rc<ShapeInput>>,
 }
 impl LayoutJob {
     pub fn new(
@@ -287,6 +325,7 @@ impl LayoutJob {
             writes: VecDeque::new(),
             pending: HashMap::new(),
             shapes: HashMap::new(),
+            shape_order: VecDeque::new(),
         }
     }
     pub fn arena(&self) -> &FragmentArena {
@@ -339,9 +378,12 @@ impl LayoutJob {
         };
         let input = match &mut q.kind {
             QuestionKind::Layout(space) | QuestionKind::Measure(space) => {
+                if let Some(leaf) = self.registry.leaf.filter(|_| self.tree.leaves.is_some()) {
+                    (leaf.apply_offer)(&self.tree, q.node, space)?;
+                }
                 let id = self.arena.intern_space(space, self.tree.deps(q.node));
                 let epoch = self.tree.epoch(q.node);
-                if let Some((hit, _)) = cache.and_then(|c| c.lookup(kind, (id, epoch))) {
+                if let Some((hit, _)) = cache.and_then(|c| c.lookup(q.solver, kind, (id, epoch))) {
                     self.arena.release_space(id);
                     self.arena.retain(hit);
                     work.answer = Some(Ok(FrameAnswer::Layout(hit)));
@@ -351,19 +393,21 @@ impl LayoutJob {
                 CacheInput::Box(kind, id, epoch)
             }
             QuestionKind::Intrinsic(i) => {
-                if let Some(hit) = cache.and_then(|c| c.intrinsic(*i)) {
+                i.epoch = self.tree.epoch(q.node);
+                if let Some(hit) = cache.and_then(|c| c.intrinsic(q.solver, *i)) {
                     work.answer = Some(Ok(FrameAnswer::Intrinsic(hit)));
                     return Ok(());
                 }
                 CacheInput::Intrinsic(*i)
             }
         };
-        match self.registry.frame(&q) {
+        match self.registry.frame(&self.tree, &q) {
             Ok(solver) => {
                 self.caches
                     .entry(q.node)
                     .or_insert_with(|| NodeCache::new(&self.arena, q.node));
                 work.stack.push(ActiveFrame {
+                    solver_id: q.solver,
                     node: q.node,
                     input,
                     solver,
@@ -478,7 +522,16 @@ impl LayoutJob {
                 return Err(ShapeFailure::InvalidReply);
             }
             let run = Rc::new(run);
-            self.shapes.insert(input, run.clone());
+            if !self.shapes.contains_key(&input) {
+                const CAPACITY: usize = 256;
+                if self.shape_order.len() == CAPACITY {
+                    let oldest = self.shape_order.pop_front().unwrap();
+                    self.shapes.remove(&oldest);
+                }
+                let input = Rc::new(input);
+                self.shape_order.push_back(input.clone());
+                self.shapes.insert(input, run.clone());
+            }
             Ok(run)
         });
         if ticket.job_id != self.serial
@@ -610,12 +663,12 @@ impl LayoutJob {
                             } else {
                                 id
                             };
-                            cache.store(kind, id);
+                            cache.store(frame.solver_id, kind, id);
                             self.arena.release_space(space)
                         }
                         (FrameAnswer::Intrinsic(s), CacheInput::Intrinsic(k)) => {
                             if provisional.is_none() {
-                                cache.store_intrinsic(k, s)
+                                cache.store_intrinsic(frame.solver_id, k, s)
                             }
                         }
                         _ => panic!("solver answered a different question"),

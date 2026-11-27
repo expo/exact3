@@ -24,31 +24,13 @@
     ]
   },
   "lantern-field": {
-    "total": 209841,
-    "grow": [
-      {"bytes": 646, "for": "a live frame's wire and the ring's kept plans"},
-      {"bytes": 3339, "for": "touching pairs in pages, one collision source, a character's body and ground that carries"},
-      {"bytes": 980, "for": "a session's history: a held move is saved, hashed and consumed by one rule"},
-      {"bytes": 1671, "for": "a frame's hand-off to the device: pooled uploads"},
-      {"bytes": 1622, "for": "the three core lanes: a session awake for queued input, saved state at its edges, presents that finish their cleanup"},
-      {"bytes": 995, "for": "a page's start begun early, the renderer's fixes, a store's settings held to one rule, and clips, cameras and curves at their boundaries"},
-      {"bytes": 981, "for": "a world's publications and a page's controls, and the render core's seams for particles: what each leaves in a page that uses neither"}
-    ]
+    "total": 231903,
+    "grow": [],
+    "exception": "The installed local particle kind exceeds the capabilities tier; the recorded total is the delivery bound."
   },
   "lantern-field-stable": {
-    "total": 247553,
-    "grow": [
-      {"bytes": 611, "for": "a live frame's wire and the ring's kept plans"},
-      {"bytes": 3651, "for": "touching pairs in pages, one collision source, a character's body and ground that carries"},
-      {"bytes": 1341, "for": "a session's history: a held move is saved, hashed and consumed by one rule"},
-      {"bytes": 567, "for": "the sun's shadows and blended panes: a record store's revision and a forgotten view heard by every producer"},
-      {"bytes": 989, "for": "a frame's hand-off to the device: pooled uploads"},
-      {"bytes": 1395, "for": "the three core lanes: a session awake for queued input, saved state at its edges, presents that finish their cleanup"},
-      {"bytes": 1390, "for": "a page's start begun early, the renderer's fixes, a store's settings held to one rule, and clips, cameras and curves at their boundaries"},
-      {"bytes": 810, "for": "a world's publications and a page's controls, and the render core's seams for particles: what each leaves in a page that uses neither"},
-      {"bytes": 695, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"},
-      {"bytes": 193, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"}
-    ]
+    "total": 271973,
+    "grow": []
   },
   "sounding-nightly": {
     "total": 194580,

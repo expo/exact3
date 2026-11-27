@@ -179,7 +179,11 @@ impl Row {
                 } else {
                     h.recip()
                 };
-                return (s.mass_scale, s.impulse_scale, (gap * rate).clamp(-cap, cap));
+                return (
+                    s.mass_scale,
+                    s.impulse_scale,
+                    clamp_ordered(gap * rate, -cap, cap),
+                );
             }
             let bias = (s.bias_rate * (gap + c.slop).min(0.)).max(-cap);
             (s.mass_scale, s.impulse_scale, bias)
@@ -221,7 +225,7 @@ impl Row {
             if joint || gap > 0. || k <= 0. {
                 old
             } else {
-                (old - v / k).clamp(-limit, limit)
+                clamp_ordered(old - v / k, -limit, limit)
             }
         };
         let limit = j * self.mu;

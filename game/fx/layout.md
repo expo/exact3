@@ -1,8 +1,14 @@
 # Effects and their hostless payloads
 
 `effects! { pub SPARKS = Effect::burst(24).life(36); }` declares `SPARKS: Id`
-and `EFFECTS: &[Named]`. `Table::build(EFFECTS, hz, atlas_cells)` validates the
-whole table before a producer allocates anything. `Table::effect` and
+and `EFFECTS: &[Named]`, compiled when installed at the supplied tick rate.
+Stating the game's tick-rate constant in `effects! { hz: HZ; ... }` instead
+makes `EFFECTS: &Constants<N>`: a checked table and 192-byte payload per effect,
+constructed together with private caches. Invalid constant content is a compile
+error with its remedy. The producer checks the installation rate and atlas bounds
+without linking the runtime compiler or effect packer. `Content::compile` returns
+one checked `Prepared` object. `Table::build(EFFECTS, hz, atlas_cells)` recompiles
+named content when a dynamic table is wanted. `Table::effect` and
 `Table::trail` refuse absent handles and handles of the other kind. Refusals
 carry a code, effect name, field and static remedy; they format no delivery text.
 `Table::build_with(..., Build { restore_depth })` sets the game's restore depth
@@ -34,7 +40,8 @@ values retain their two's-complement bits. No Rust padding is transmitted.
 | 104, 108 | spin radians per second, stretch along velocity |
 | 112, 116 | first cell (0xffffffff means soft dot), frame count |
 | 120, 124, 128 | additive, world space, drawn births per second |
-| 132..192 | reserved zero words |
+| 132, 136 | 2D producer's atlas columns and rows; zero in the hostless payload |
+| 140..192 | reserved zero words |
 
 `Compiled::payload` is 192 bytes, four 48-byte producer records. Curves use the
 core's tags: Linear 0, EaseIn 1, EaseOut 2, EaseInOut 3, Step 4. Shapes are point 0,

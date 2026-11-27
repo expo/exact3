@@ -73,6 +73,7 @@ grow = [
   [254, "Measured GPU browser qualification, native conformance and release build rows bring the integrated cold replay to 12689.560 seconds."],
   [7, "The measured Android probe link and the three-backend comparison bring the cold replay to 12730.879 seconds."],
   [8, "The JavaScript family's hourly rows meet the rows main landed beside them: the cold replay reads 12738.323 seconds after the merge, and the same with the family's last row changes reverted."],
+  [6, "The spatial pile unit tests' hourly row, with its sixteen-thousand-box listing bound and every corrupt saved manifold value, adds its 5.36 s run to the cold replay."],
 ]
 
 [shared_writers]
@@ -135,6 +136,7 @@ grow = [
   [-1, "Consolidate the portable GPU checks and run the package-local Metal law hourly."],
   [7, "The three rigid-body suites and four hourly checks build in the game workspace."],
   [4, "The JavaScript family's Test262 suite, release benchmark, size probe and SDK admission rows each build what they run in the shared build directory."],
+  [1, "The spatial pile unit tests build their test executable in the shared build directory."],
 ]
 
 [measured_seconds]

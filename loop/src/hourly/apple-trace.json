@@ -18533,9 +18533,32 @@
   },
   {
     "id": "apple-tool-catalogue-inputs-ignored",
-    "command": "cargo test -p exact-apple-tool --lib -- --include-ignored --nocapture catalogue_keys_select_the_changed_archive_inputs catalogue_dispatcher_loader_keeps_the_manual_key catalogue_refuses_a_manifest_edit_after_resolution catalogue_keys_include_build_dependency_checksums catalogue_keys_include_resolved_features catalogue_compiler_observes_the_keyed_loader_path interrupted_catalogue_rebuilds_only_missing_archives guarded_catalogue_publishes_with_an_outside_loader",
-    "recording": "ad482b43ea2bd79874baf2b9f4762029709010859db5da349748616e564db4d2",
-    "writes": []
+    "command": "cargo test -p exact-apple-tool --lib -- --include-ignored --nocapture catalogue_keys_select_the_changed_archive_inputs catalogue_dispatcher_loader_keeps_the_manual_key catalogue_refuses_a_manifest_edit_after_resolution catalogue_keys_include_build_dependency_checksums catalogue_keys_include_resolved_features catalogue_compiler_observes_the_keyed_loader_path interrupted_catalogue_rebuilds_only_missing_archives guarded_catalogue_publishes_with_an_outside_loader catalogue_keys_survive_an_unrelated_workspace_member catalogue_keys_include_root_profile_settings catalogue_keys_include_a_root_patch_for_a_reached_package catalogue_keys_include_the_inherited_workspace_dependency_version_requirement catalogue_keys_conservatively_include_features_requested_by_an_unrelated_member catalogue_keys_survive_an_edit_to_the_unrelated_members_manifest catalogue_audit_refuses_a_compiler_read_of_the_root_manifest catalogue_and_resident_keys_include_reached_workspace_membership",
+    "recording": "c31824cb88022cad7b59e76c4d5d1948db39275e281eb2e7c497ea3229205041",
+    "writes": [
+      "target/hourly/4f6b798174da92a01d94bb492cb66f46f03c3378ec90281a61ed0292002edada/debug/.fingerprint/exact-apple-tool-63ab89387024bc5f/dep-test-lib-exact_apple_tool",
+      "target/hourly/4f6b798174da92a01d94bb492cb66f46f03c3378ec90281a61ed0292002edada/debug/.fingerprint/exact-apple-tool-63ab89387024bc5f/invoked.timestamp",
+      "target/hourly/4f6b798174da92a01d94bb492cb66f46f03c3378ec90281a61ed0292002edada/debug/.fingerprint/exact-apple-tool-63ab89387024bc5f/test-lib-exact_apple_tool",
+      "target/hourly/4f6b798174da92a01d94bb492cb66f46f03c3378ec90281a61ed0292002edada/debug/.fingerprint/exact-apple-tool-63ab89387024bc5f/test-lib-exact_apple_tool.json",
+      "target/hourly/4f6b798174da92a01d94bb492cb66f46f03c3378ec90281a61ed0292002edada/debug/deps/exact_apple_tool-63ab89387024bc5f",
+      "target/hourly/4f6b798174da92a01d94bb492cb66f46f03c3378ec90281a61ed0292002edada/debug/deps/exact_apple_tool-63ab89387024bc5f.d",
+      "target/hourly/4f6b798174da92a01d94bb492cb66f46f03c3378ec90281a61ed0292002edada/debug/deps/exact_apple_tool-63ab89387024bc5f.exact_apple_tool.727781e603bab334-cgu.00.rcgu.o",
+      "target/hourly/4f6b798174da92a01d94bb492cb66f46f03c3378ec90281a61ed0292002edada/debug/deps/exact_apple_tool-63ab89387024bc5f.exact_apple_tool.727781e603bab334-cgu.01.rcgu.o",
+      "target/hourly/4f6b798174da92a01d94bb492cb66f46f03c3378ec90281a61ed0292002edada/debug/deps/exact_apple_tool-63ab89387024bc5f.exact_apple_tool.727781e603bab334-cgu.02.rcgu.o",
+      "target/hourly/4f6b798174da92a01d94bb492cb66f46f03c3378ec90281a61ed0292002edada/debug/deps/exact_apple_tool-63ab89387024bc5f.exact_apple_tool.727781e603bab334-cgu.03.rcgu.o",
+      "target/hourly/4f6b798174da92a01d94bb492cb66f46f03c3378ec90281a61ed0292002edada/debug/deps/exact_apple_tool-63ab89387024bc5f.exact_apple_tool.727781e603bab334-cgu.04.rcgu.o",
+      "target/hourly/4f6b798174da92a01d94bb492cb66f46f03c3378ec90281a61ed0292002edada/debug/deps/exact_apple_tool-63ab89387024bc5f.exact_apple_tool.727781e603bab334-cgu.05.rcgu.o",
+      "target/hourly/4f6b798174da92a01d94bb492cb66f46f03c3378ec90281a61ed0292002edada/debug/deps/exact_apple_tool-63ab89387024bc5f.exact_apple_tool.727781e603bab334-cgu.06.rcgu.o",
+      "target/hourly/4f6b798174da92a01d94bb492cb66f46f03c3378ec90281a61ed0292002edada/debug/deps/exact_apple_tool-63ab89387024bc5f.exact_apple_tool.727781e603bab334-cgu.07.rcgu.o",
+      "target/hourly/4f6b798174da92a01d94bb492cb66f46f03c3378ec90281a61ed0292002edada/debug/deps/exact_apple_tool-63ab89387024bc5f.exact_apple_tool.727781e603bab334-cgu.08.rcgu.o",
+      "target/hourly/4f6b798174da92a01d94bb492cb66f46f03c3378ec90281a61ed0292002edada/debug/deps/exact_apple_tool-63ab89387024bc5f.exact_apple_tool.727781e603bab334-cgu.09.rcgu.o",
+      "target/hourly/4f6b798174da92a01d94bb492cb66f46f03c3378ec90281a61ed0292002edada/debug/deps/exact_apple_tool-63ab89387024bc5f.exact_apple_tool.727781e603bab334-cgu.10.rcgu.o",
+      "target/hourly/4f6b798174da92a01d94bb492cb66f46f03c3378ec90281a61ed0292002edada/debug/deps/exact_apple_tool-63ab89387024bc5f.exact_apple_tool.727781e603bab334-cgu.11.rcgu.o",
+      "target/hourly/4f6b798174da92a01d94bb492cb66f46f03c3378ec90281a61ed0292002edada/debug/deps/exact_apple_tool-63ab89387024bc5f.exact_apple_tool.727781e603bab334-cgu.12.rcgu.o",
+      "target/hourly/4f6b798174da92a01d94bb492cb66f46f03c3378ec90281a61ed0292002edada/debug/deps/exact_apple_tool-63ab89387024bc5f.exact_apple_tool.727781e603bab334-cgu.13.rcgu.o",
+      "target/hourly/4f6b798174da92a01d94bb492cb66f46f03c3378ec90281a61ed0292002edada/debug/deps/exact_apple_tool-63ab89387024bc5f.exact_apple_tool.727781e603bab334-cgu.14.rcgu.o",
+      "target/hourly/4f6b798174da92a01d94bb492cb66f46f03c3378ec90281a61ed0292002edada/debug/deps/exact_apple_tool-63ab89387024bc5f.exact_apple_tool.727781e603bab334-cgu.15.rcgu.o"
+    ]
   },
   {
     "id": "apple-native-control-sequences",

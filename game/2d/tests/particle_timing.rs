@@ -11,7 +11,7 @@ fn particle_frame_readings() {
     for slots in if sparse {
         vec![16_384]
     } else {
-        vec![2_880, 16_384]
+        vec![0, 16_384]
     } {
         let alive = if sparse {
             (0..slots)

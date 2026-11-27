@@ -1,0 +1,11 @@
+check = "cargo test -p exact-layout --test paid_by_use -- --ignored --nocapture"
+
+builds = "The symbol check builds and runs three release examples."
+exclusive = ["build-directory"]
+
+gate = false
+platform = "linux"
+
+package = "exact-layout"
+
+reason = "Hand-built examples check that measured-leaf code is linked only when an example registers and posts a leaf, and that a seeded leaf storage is seen."

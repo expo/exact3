@@ -10,6 +10,7 @@ use exact_game_camera::{Bounds, Follow};
 use exact_game_collide::{self as collide, Collider, Shape as ColliderShape};
 use exact_game_core::math::{Pose, Vec2, Vec3};
 use exact_game_core::*;
+use exact_game_fx::{effects, Effect, Emit};
 use exact_game_input::{AxisConfig, Bindings, Composite};
 use exact_game_physics_kinematic::{self as kinematic, touching, Character};
 use exact_game_post::{Post, ViewPost, Vignette};
@@ -37,6 +38,12 @@ const WALL_LAYER: u32 = 1;
 const KEEPER_LAYER: u32 = 2;
 const LANTERN_LAYER: u32 = 4;
 const MOTH_LAYER: u32 = 8;
+
+effects! { hz: HZ;
+    pub SPARKS = Effect::burst(24).life(36).speed(2.0, 5.0).spread(3.0)
+        .gravity([0.0, -4.0, 0.0]).size(0.18, 0.0)
+        .colour([255, 205, 75, 255], [255, 100, 25, 0]).additive();
+}
 
 /// A retained mutation that an acceptance scenario must refuse.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Data)]
@@ -182,6 +189,14 @@ pub fn sprites() -> Sprites {
     .shapes()
     .numbers()
     .text()
+    .particles_with(
+        EFFECTS,
+        exact_game_2d::ParticleOptions {
+            hz: HZ,
+            slots: 24,
+            ring_entries: 0,
+        },
+    )
 }
 
 /// Player-zero bindings for keyboard and pointer/touch targets.
@@ -214,6 +229,7 @@ impl Game for LanternField {
             .pause("paused")
             .list(list())
             .list(exact_game_2d::list())
+            .list(exact_game_fx::list())
             .list(exact_game_post::list())
             .list(exact_game_render_core::list());
         // The seed: sound registered, and no sound hook exported; the page build refuses it.
@@ -260,6 +276,11 @@ impl Game for LanternField {
     fn present(w: &Read, p: &mut Present, _: &Settings) {
         p.each::<Keeper>(w, |_, _, out| {
             out.look(Sprite::cell(0, Vec2::splat(1.1)).layer(3));
+            let round = out.resource::<Round>(w);
+            let rang_at = round.bell_at;
+            if rang_at.0 > 0 || round.bell_cooldown > 0 {
+                out.look(Emit::burst(SPARKS).at(rang_at).layer(5));
+            }
         });
         p.each::<Lantern>(w, |entity, lantern, out| {
             let lit = lantern.fuel > 0;
@@ -308,7 +329,9 @@ impl Game for LanternField {
                         .order(Order::Key(10)),
                 )
                 .look(Place(at(Vec2::new(-7.5, 5.6))));
-            if round.bell_at.0 > 0 && w.tick().0 <= round.bell_at.0 + 20 {
+            if (round.bell_at.0 > 0 || round.bell_cooldown > 0)
+                && w.tick().0 <= round.bell_at.0 + 20
+            {
                 let ring = Track {
                     value: 0.0,
                     target: BELL_RADIUS,

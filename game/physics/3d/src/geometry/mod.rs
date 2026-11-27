@@ -204,6 +204,19 @@ pub(crate) struct Witness {
     pub b: V,
     pub feature: [u32; 2],
 }
+/// Order a patch's few witnesses by insertion, without linking a general sort.
+fn insertion_sort(v: &mut [Witness], less: impl Fn(&Witness, &Witness) -> bool) {
+    for i in 1..v.len() {
+        let mut j = i;
+        while j > 0 && less(&v[j], &v[j - 1]) {
+            v.swap(j, j - 1);
+            j -= 1;
+        }
+    }
+}
+fn by_feature(points: &mut [Witness]) {
+    insertion_sort(points, |a, b| a.feature < b.feature);
+}
 #[derive(Default)]
 pub(crate) struct Patch {
     pub n: V,
@@ -228,7 +241,7 @@ impl Patch {
             std::mem::swap(&mut p.a, &mut p.b);
             p.feature.swap(0, 1)
         }
-        self.points[..self.count].sort_unstable_by_key(|p| p.feature);
+        by_feature(&mut self.points[..self.count]);
         self
     }
     pub fn nearest(&self) -> Option<(f32, Witness)> {
@@ -242,6 +255,9 @@ impl Patch {
 pub(crate) struct GeoScratch {
     #[cfg(test)]
     pub(crate) iteration_limit: Option<usize>,
+    /// Seed: hold a separating edge axis to the face preference too.
+    #[cfg(test)]
+    pub(crate) handicap_separating: bool,
     clip: Vec<V>,
     buffer: Vec<V>,
     points: Vec<Witness>,

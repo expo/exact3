@@ -13,8 +13,8 @@ export default {
   check: { example: 'capability_refusals', wasm: 'probes.wasm', module: 'web/browser-check.mjs', exports: ['driveTenSeconds'], seeds: ['post-picture'] },
   refusals: { file: 'src/refusal.rs', count: 2, marker: 'use 1 for the normal field' },
   namesHeld: {
-    nightly: ['Args', 'Entity', 'Number', 'Pose', 'Quat', 'Shape', 'Sprite', 'Text', 'Vec2', 'Vec3', 'Vignette', 'WorldPose'],
-    stable: ['Args', 'Entity', 'InHierarchy', 'Keeper', 'Lantern', 'Moth', 'None', 'Number', 'Pose', 'Quat', 'Round', 'Shape', 'Sprite', 'Text', 'Transform', 'Vec2', 'Vec3', 'Vignette', 'WorldMatrix', 'WorldPose'],
+    nightly: ['Args', 'Emit', 'Entity', 'Number', 'Pose', 'Quat', 'Shape', 'Sprite', 'Text', 'Vec2', 'Vec3', 'Vignette', 'WorldPose'],
+    stable: ['Args', 'Emit', 'Entity', 'InHierarchy', 'Keeper', 'Lantern', 'Moth', 'None', 'Number', 'Pose', 'Quat', 'Round', 'Shape', 'Sprite', 'Text', 'Transform', 'Vec2', 'Vec3', 'Vignette', 'WorldMatrix', 'WorldPose'],
   },
   // On stable the spatial index's sorts and float formatting are still linked; each only falls.
   allowances: { stable: { sort: 21_884, float: 20_694 } },

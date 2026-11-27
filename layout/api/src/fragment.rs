@@ -306,13 +306,13 @@ pub enum CacheKind {
     Measure,
 }
 type Key = (SpaceId, Epoch);
-type Entry = (Key, FragmentId);
+type Entry = ((crate::Solver, Key), FragmentId);
 pub struct NodeCache {
     arena: FragmentArena,
     node: NodeKey,
     layouts: [Option<Entry>; 2],
     measure: Option<Entry>,
-    intrinsics: [Option<(IntrinsicInput, MinMaxSizes)>; 2],
+    intrinsics: [Option<((crate::Solver, IntrinsicInput), MinMaxSizes)>; 2],
 }
 fn put<K: Copy + Eq, V: Copy>(slots: &mut [Option<(K, V)>], key: K, value: V) -> Option<V> {
     let end = slots
@@ -334,7 +334,7 @@ impl NodeCache {
             intrinsics: [None; 2],
         }
     }
-    pub fn store(&mut self, kind: CacheKind, id: FragmentId) {
+    pub fn store(&mut self, solver: crate::Solver, kind: CacheKind, id: FragmentId) {
         let f = self.arena.get(id);
         assert_eq!(f.node, self.node);
         if f.provisional.is_some() {
@@ -345,27 +345,37 @@ impl NodeCache {
             CacheKind::Measure => std::slice::from_mut(&mut self.measure),
         };
         self.arena.retain(id);
-        if let Some(old) = put(slots, f.key, id) {
+        if let Some(old) = put(slots, (solver, f.key), id) {
             self.arena.release(old)
         }
     }
     /// A borrowed cache answer. Retain the id when giving it to another owner.
-    pub fn lookup(&self, kind: CacheKind, key: Key) -> Option<(FragmentId, HeightProof)> {
+    pub fn lookup(
+        &self,
+        solver: crate::Solver,
+        kind: CacheKind,
+        key: Key,
+    ) -> Option<(FragmentId, HeightProof)> {
         let slots = match kind {
             CacheKind::Layout => &self.layouts[..],
             CacheKind::Measure => std::slice::from_ref(&self.measure),
         };
-        let (_, id) = slots.iter().flatten().find(|(k, _)| *k == key)?;
+        let (_, id) = slots.iter().flatten().find(|(k, _)| *k == (solver, key))?;
         Some((*id, self.arena.get(*id).proof))
     }
-    pub fn store_intrinsic(&mut self, key: IntrinsicInput, sizes: MinMaxSizes) {
-        put(&mut self.intrinsics, key, sizes);
+    pub fn store_intrinsic(
+        &mut self,
+        solver: crate::Solver,
+        key: IntrinsicInput,
+        sizes: MinMaxSizes,
+    ) {
+        put(&mut self.intrinsics, (solver, key), sizes);
     }
-    pub fn intrinsic(&self, key: IntrinsicInput) -> Option<MinMaxSizes> {
+    pub fn intrinsic(&self, solver: crate::Solver, key: IntrinsicInput) -> Option<MinMaxSizes> {
         self.intrinsics
             .iter()
             .flatten()
-            .find(|(k, _)| *k == key)
+            .find(|(k, _)| *k == (solver, key))
             .map(|(_, s)| *s)
     }
 }

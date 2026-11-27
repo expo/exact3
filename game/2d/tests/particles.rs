@@ -117,3 +117,34 @@ fn local_shader_carries_no_track_clock() {
         "local particles retain track clock text"
     );
 }
+
+#[test]
+fn rate_unspecified_content_installs_at_the_supplied_rate() {
+    use exact_game_2d::ParticleOptions;
+    use exact_game_fx::Content;
+    mod fast {
+        use super::*;
+        effects! { pub STREAM = Effect::rate(40000.0).life(1); }
+    }
+    for hz in [30, 60, 120, 144] {
+        let options = ParticleOptions {
+            hz,
+            ..ParticleOptions::default()
+        };
+        let burst = new_renderer(Sprites::without_atlas().particles_with(EFFECTS, options), 1);
+        assert!(!burst.shaders().is_empty());
+        let installed = std::panic::catch_unwind(|| {
+            new_renderer(
+                Sprites::without_atlas().particles_with(fast::EFFECTS, options),
+                1,
+            )
+        });
+        if hz < 120 {
+            assert!(installed.is_err(), "sub-step stream rate must be refused");
+        } else {
+            assert!(!installed.unwrap().shaders().is_empty());
+            let (table, _) = fast::EFFECTS.compile(hz, 1).unwrap().into_parts();
+            assert_eq!(table.effect(fast::STREAM).unwrap().hz, hz);
+        }
+    }
+}

@@ -254,7 +254,7 @@ struct PortNode(
     String,
     String,
     String,
-    #[serde(default)] Option<IgnoredAny>,
+    #[serde(default)] Option<Native>,
 );
 #[derive(Deserialize)]
 struct Port(
@@ -273,17 +273,44 @@ struct Options {
     #[serde(default)]
     rule: ComparisonRule,
 }
-pub fn rust_case(line: &str) -> Case {
+#[path = "native.rs"]
+pub mod native;
+use native::Native;
+
+#[derive(Default)]
+pub(crate) struct RecordedCase {
+    pub case: Case,
+    pub native: BTreeMap<u32, Native>,
+}
+impl std::ops::Deref for RecordedCase {
+    type Target = Case;
+    fn deref(&self) -> &Case {
+        &self.case
+    }
+}
+impl std::ops::DerefMut for RecordedCase {
+    fn deref_mut(&mut self) -> &mut Case {
+        &mut self.case
+    }
+}
+
+pub fn rust_case(line: &str) -> RecordedCase {
     let Port(_id, nodes, expected, extra, options) = serde_json::from_str(line).unwrap();
+    let mut native = BTreeMap::new();
     let mut c = Case {
         nodes: nodes
             .into_iter()
-            .map(|PortNode(id, parent, kind, css, text, _native)| Node {
-                id,
-                parent,
-                kind,
-                css,
-                text,
+            .map(|PortNode(id, parent, kind, css, text, data)| {
+                if let Some(data) = data {
+                    native.insert(id, data);
+                }
+                Node {
+                    id,
+                    parent,
+                    kind,
+                    css,
+                    text,
+                }
             })
             .collect(),
         expected: expected
@@ -303,7 +330,7 @@ pub fn rust_case(line: &str) -> Case {
         });
     }
     c.relative_pair = options.relative;
-    c
+    RecordedCase { case: c, native }
 }
 
 fn geometry(values: Vec<Option<f64>>) -> [Option<f64>; 6] {
@@ -325,7 +352,7 @@ fn frames(field: &str) -> Expected {
         .collect()
 }
 
-pub fn fixture(file: &str, line: &str, variant: Variant) -> Case {
+pub fn fixture(file: &str, line: &str, variant: Variant) -> RecordedCase {
     let f: Vec<_> = line.split('\t').collect();
     let mut case = Case::default();
     let is_position = file == "browser_position.tsv";
@@ -393,5 +420,8 @@ pub fn fixture(file: &str, line: &str, variant: Variant) -> Case {
             case.expected.retain(|(id, _)| *id != 1);
         }
     }
-    case
+    RecordedCase {
+        case,
+        ..Default::default()
+    }
 }

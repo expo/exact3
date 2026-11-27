@@ -412,6 +412,12 @@ describe('the recorded reading', () => {
     assert.throws(() => assertRecorded(TIERS.capabilities.ceiling + 1, { total: TIERS.capabilities.ceiling, grow: [{ bytes: 10, for: 'a seeded entry' }] }, 'lantern-field', TIERS.capabilities.ceiling), new RegExp(`over the ceiling of ${TIERS.capabilities.ceiling}`));
     assertRecorded(TIERS.capabilities.ceiling, { total: TIERS.capabilities.ceiling, grow: [] }, 'lantern-field', TIERS.capabilities.ceiling);
   });
+  test('a stated tier exception retains the recorded byte bound', () => {
+    const row = { total: CEILING, grow: [{ bytes: 20, for: 'an installed kind' }], exception: 'the installed kind exceeds the tier' };
+    assertRecorded(CEILING + 20, row, 'nightly');
+    assert.throws(() => assertRecorded(CEILING + 533, row, 'nightly'), /over its record/);
+    assert.throws(() => recordedRow({ nightly: { ...row, exception: ' ' } }, 'nightly', 'build'), /exception needs a reason/);
+  });
 });
 
 describe('game selection and allowances', () => {

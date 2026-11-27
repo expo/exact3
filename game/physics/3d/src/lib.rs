@@ -76,6 +76,11 @@ pub struct StepReport {
     pub active_bodies: u64,
     pub manifolds: u64,
     pub points: u64,
+    /// Contact manifolds with a point carrying support, and those points: a point
+    /// qualifies when its final normal impulse is positive, so an open speculative
+    /// gap counts in `manifolds` and `points` but not here.
+    pub support_manifolds: u64,
+    pub support_points: u64,
     pub scalar_visits: u64,
     pub changed_manifold_rows: u64,
     pub work: Work,
@@ -114,3 +119,6 @@ fn valid(condition: bool, reason: &'static str) -> Result<(), StepError> {
 #[cfg(test)]
 #[path = "../tests/unit/fallback.rs"]
 mod fallback_tests;
+#[cfg(test)]
+#[path = "../tests/unit/saved_rows.rs"]
+mod saved_row_tests;

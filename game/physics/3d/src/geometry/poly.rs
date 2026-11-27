@@ -56,7 +56,8 @@ impl ConvexHull3D {
                     "convex face winding",
                 )?;
                 let (a, b) = (f[j], f[(j + 1) % f.len()]);
-                directed.push((a.min(b), a.max(b), a < b, i as u32));
+                // The tuple matches mesh sealing's, so both share one sort.
+                directed.push((a.min(b), a.max(b), a < b, i, 0usize));
             }
             normals.push(n);
         }
@@ -67,7 +68,7 @@ impl ConvexHull3D {
                 e.len() == 2 && e[0].0 == e[1].0 && e[0].1 == e[1].1 && e[0].2 != e[1].2,
                 "hull edge incidence",
             )?;
-            edges.push([e[0].0, e[0].1, e[0].3, e[1].3]);
+            edges.push([e[0].0, e[0].1, e[0].3 as u32, e[1].3 as u32]);
         }
         Ok(Self {
             vertices,
@@ -152,6 +153,15 @@ impl Geometry {
             _ => unreachable!(),
         }
     }
+    /// Half the largest extent of a box or hull's local bounds.
+    fn extent(&self) -> f32 {
+        let h = match &self.kind {
+            Kind::Box(h) => *h,
+            Kind::Hull(h) => (h.hi - h.lo) * 0.5,
+            _ => unreachable!(),
+        };
+        h.x.max(h.y).max(h.z)
+    }
     fn radius_on(&self, n: V, h: V) -> f32 {
         (n.dot(self.axes[0]).abs() * h.x + n.dot(self.axes[1]).abs() * h.y)
             + n.dot(self.axes[2]).abs() * h.z
@@ -183,13 +193,58 @@ enum Winner {
     Face(usize, usize),
     Edge(usize, usize),
 }
+/// Among overlapping axes, an edge axis must beat the best face axis by this fraction
+/// of the two shapes' extents. Nearly parallel edges give an axis within rounding of
+/// a face normal; letting it win turns a resting face contact into a single point. A
+/// separating edge axis competes unhandicapped, so the sign of the best separation
+/// is the sign of the true one.
+const EDGE_PREFERENCE: f32 = 1e-3;
+/// A box edge axis is normalised only when its unnormalised gap could still beat the
+/// best axis: the squared test below rejects only axes it rules out by this
+/// relative margin, far above its rounding, so the exact test sees every axis that
+/// can win and the chosen axis is the same as testing them all.
+const EDGE_SCREEN: f32 = 1e-4;
 pub(super) fn sat(a: &Geometry, b: &Geometry, s: &mut GeoScratch) -> Patch {
+    sat_preferring(a, b, s, EDGE_PREFERENCE, Some(EDGE_SCREEN))
+}
+/// Whether an edge axis of squared length `l` whose gap along the unnormalised axis
+/// is `g`, with rounding at most `e`, certainly scores at most `c` once normalised.
+fn ruled_out(g: f32, e: f32, l: f32, c: f32, screen: f32) -> bool {
+    let high = g + e;
+    if c >= 0. {
+        high <= 0. || high * high < c * c * l * (1. - screen)
+    } else {
+        high < 0. && high * high > c * c * l * (1. + screen)
+    }
+}
+fn sat_preferring(
+    a: &Geometry,
+    b: &Geometry,
+    s: &mut GeoScratch,
+    preference: f32,
+    screen: Option<f32>,
+) -> Patch {
+    let tol = preference * (a.extent() + b.extent());
+    // An edge axis's score: its separation, less the preference while it overlaps.
+    #[cfg(not(test))]
+    let separating = |gap: f32| gap > 0.;
+    #[cfg(test)]
+    let separating = |gap: f32| gap > 0. && !s.handicap_separating;
+    let edge_score = |gap: f32| if separating(gap) { gap } else { gap - tol };
+    // The separation an edge axis must exceed to score above `best`.
+    let edge_bar = |best: f32| {
+        if best >= 0. {
+            best
+        } else {
+            (best + tol).min(0.)
+        }
+    };
     let mut n = V::X;
-    let mut best = f32::NEG_INFINITY;
+    let best = std::cell::Cell::new(f32::NEG_INFINITY);
     let mut winner = Winner::Face(0, 0);
     let mut select = |v: V, gap: f32, id: Winner| {
-        if gap > best {
-            best = gap;
+        if gap > best.get() {
+            best.set(gap);
             n = v;
             winner = id;
         }
@@ -214,9 +269,21 @@ pub(super) fn sat(a: &Geometry, b: &Geometry, s: &mut GeoScratch) -> Patch {
                 if l <= 1e-12 {
                     continue;
                 }
+                // The gap is positively homogeneous in the axis.
+                let terms = [
+                    delta.dot(axis).abs(),
+                    a.radius_on(axis, *ha),
+                    b.radius_on(axis, *hb),
+                ];
+                let rounding = 1e-5 * (terms[0] + terms[1] + terms[2]);
+                let gap_scaled = terms[0] - terms[1] - terms[2];
+                let bar = edge_bar(best.get());
+                if screen.is_some_and(|f| ruled_out(gap_scaled, rounding, l, bar, f)) {
+                    continue;
+                }
                 let axis = axis / exact_game_math::sqrt(l);
                 let axis = if axis.dot(delta) >= 0. { axis } else { -axis };
-                select(axis, gap(axis), Winner::Edge(i * 4, j * 4));
+                select(axis, edge_score(gap(axis)), Winner::Edge(i * 4, j * 4));
             }
         }
         if let Winner::Edge(i, j) = winner {
@@ -255,7 +322,7 @@ pub(super) fn sat(a: &Geometry, b: &Geometry, s: &mut GeoScratch) -> Patch {
                     if a.admits(ae, v) && b.admits(be, -v) {
                         select(
                             v,
-                            (b.point(be[0]) - a.point(ae[0])).dot(v),
+                            edge_score((b.point(be[0]) - a.point(ae[0])).dot(v)),
                             Winner::Edge(i, j),
                         );
                     }
@@ -274,3 +341,7 @@ pub(super) fn sat(a: &Geometry, b: &Geometry, s: &mut GeoScratch) -> Patch {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/face_preference.rs"]
+mod face_preference_tests;

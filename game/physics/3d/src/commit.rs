@@ -22,6 +22,9 @@ pub(crate) fn finalize(
             s.maps[r.locator].2 = impulse;
             report.points += r.count as u64;
             report.manifolds += 1;
+            let support = r.j[..r.count].iter().filter(|&&j| j > 0.).count() as u64;
+            report.support_points += support;
+            report.support_manifolds += u64::from(support > 0);
         }
     }
     let remove = &mut s.previous;

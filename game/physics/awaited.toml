@@ -1,9 +1,9 @@
 [runtime]
-spatial_active_p95 = "The 2,000-body spatial benchmark measured 38.430 ms at p95, and 28.2 ms to 40.9 ms on a shared x86-64 Linux host. Close when the same release workload with at least 4,500 manifolds and 16,000 points per measured tick meets 12.0 ms p95."
+spatial_active_p95 = "The 2,000-body alternating diagonal pile (6,807 support manifolds and 26,615 support points per measured tick) measured 22.12 ms to 23.47 ms at p95 in five runs on a shared x86-64 Linux host at load 12 to 15. Close when the same release workload with at least 4,500 support manifolds and 16,000 support points per measured tick meets 12.0 ms p95."
 
 [web_bytes]
-planar_brotli_delta = "The exercised planar module with swept CCD adds 87,708 B. Close when that module adds at most 35,840 B Brotli over the core fixture and passes the shipment checks."
-spatial_brotli_delta = "The exercised spatial module with hull, mesh and swept CCD adds 102,030 B. Close when that module adds at most 61,440 B Brotli over the core fixture and passes the shipment checks."
+planar_brotli_delta = "The exercised planar module with swept CCD adds 80,267 B. Close when that module adds at most 35,840 B Brotli over the core fixture and passes the shipment checks."
+spatial_brotli_delta = "The exercised spatial module with hull, mesh and swept CCD adds 93,998 B. Close when that module adds at most 61,440 B Brotli over the core fixture and passes the shipment checks."
 
 [continuation]
 joint_anchors_asleep = "Changing a sleeping joint's bob anchor to Y=0.25 diverges in both tiers. Close when its edit wake survives a save and the next digests match."
@@ -21,9 +21,6 @@ add_body_asleep = "Adding a static sphere overlapping a sleeper diverges in both
 remove_body_asleep = "Despawning a sleeper's touching static support diverges in both tiers. Close when retirement of the saved incident contact wakes the same island and the next digests match."
 add_joint_asleep = "Adding a 1.5-unit distance joint to a sleeping bob diverges in both tiers. Close when the new joint wakes the same island and the next digests match."
 remove_joint_asleep = "Despawning a sleeping bob's distance joint diverges in both tiers. Close when retirement of the joint edge wakes the same island and the next digests match."
-
-[density]
-spatial_four_layer_points = "The four-layer spatial pile (X stagger every layer, Z stagger every second layer) keeps at least 5,201 manifolds but only 14,286 points per measured tick, under the 16,000-point bar that the D8 alternating diagonal pile meets with 17,280. Close when the four-layer pile reaches 16,000 points per measured tick, or when it is retired as an acceptance case because D8 names only the alternating pile."
 
 [support]
 planar_heavy_top_default_cap = "At the default max_push_out_speed of 3, the top-heavy planar 100:1 stack under gravity 9 settles 0.670 units deep at its deepest contact against the 8% bar of 0.08; it sleeps and holds for 600 ticks. Close when the default configuration keeps per-contact penetration at rest at most 8% of width, with zero loss of support and the full 600-tick sleep witness after at most 1,200 settling ticks."

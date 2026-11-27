@@ -20,14 +20,7 @@ impl Game for Quad {
     }
 }
 pub(super) fn frames(seed: u8) -> Vec<(Frame, Frame, [u32; 4])> {
-    let rows = [Named::new(
-        "quad",
-        Effect::burst(1)
-            .life(12)
-            .size(2.0, 1.0)
-            .colour([255, 0, 0, 255], [255, 0, 0, 255])
-            .definition(),
-    )];
+    let rows = [Named::new("quad", corpus::QUAD.definition())];
     let mut s = Sim::new::<Quad>((), 1, Identity::default()).unwrap();
     let mut r = new_renderer(Sprites::without_atlas().particles(&rows), 1);
     let mut v = view(64, 64, 1.0);
@@ -43,7 +36,7 @@ pub(super) fn frames(seed: u8) -> Vec<(Frame, Frame, [u32; 4])> {
                         &frame.bytes[bytes.offset as usize..(bytes.offset + bytes.length) as usize],
                     )
                     .unwrap();
-                    let text = text.replace("* particle.size *", "* (particle.size * 2.0) *");
+                    let text = text.replace("*particle.size*", "* (particle.size * 2.0) *");
                     *bytes = ByteRange {
                         offset: frame.bytes.len() as u32,
                         length: text.len() as u32,

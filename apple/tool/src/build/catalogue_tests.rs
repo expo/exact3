@@ -190,44 +190,22 @@ fn catalogue_snapshot_clones_only_committed_entries_and_keeps_writes_private() {
     );
 }
 
-#[cfg(target_os = "macos")]
 #[test]
-#[ignore = "computes the pre-store key with the real SDK"]
 fn catalogue_refuses_a_pre_store_stamp() {
+    const LEGACY_STAMP: &str = "65e2a31b843fe7a916d4c9027b4edc39c188fe7fba3536a97a4dee228ef18ce6";
     let directory = root()
         .join("target")
         .join(format!("catalogue-legacy-test-{}", std::process::id()));
     fs::create_dir_all(&directory).unwrap();
     let _cleanup = prebuilt::Building(directory.clone());
-    let old = old_stamp(false).unwrap();
-    let legacy = directory.join(&old);
-    fs::create_dir(&legacy).unwrap();
-    fs::write(legacy.join("stamp"), &old).unwrap();
+    let stamp = directory.join("stamp");
+    fs::write(&stamp, LEGACY_STAMP).unwrap();
 
-    assert!(verify(&directory.join("current-key"), false, "current-key")
+    assert!(verify(&directory, false, "current-key")
         .unwrap_err()
         .to_string()
         .contains("current-key was not published"));
-    assert_eq!(fs::read_to_string(legacy.join("stamp")).unwrap(), old);
-}
-
-#[cfg(target_os = "macos")]
-fn old_stamp(simulator: bool) -> Result<String> {
-    prebuilt::input_key(
-        &[
-            "exact-apple-tool",
-            "exact-apple-session",
-            "exact-apple-inputs",
-            "exact-apple-transport",
-            "exact-apple-images",
-            "exact-apple-image-reports",
-            "exact-apple-vectors",
-        ],
-        names(simulator).1,
-        target(simulator),
-        |path| fs::read(path),
-    )
-    .map(|identity| identity.key)
+    assert_eq!(fs::read_to_string(stamp).unwrap(), LEGACY_STAMP);
 }
 
 #[test]

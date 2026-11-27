@@ -395,6 +395,7 @@ pub fn compute(
             "break-before" | "break-after" | "break-inside" | "widows" | "orphans" => (),
             "line-clamp" if v == "0" => (),
             "line-clamp" => return Err("line-clamp"),
+            "appearance" if matches!(v, "auto" | "none") => (),
             "zoom" => return Err("zoom"),
             _ => panic!("unmapped CSS declaration {declaration}"),
         }

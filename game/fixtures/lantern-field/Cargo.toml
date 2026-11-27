@@ -20,6 +20,7 @@ exact-game-camera.workspace = true
 exact-game-clips.workspace = true
 exact-game-collide.workspace = true
 exact-game-core.workspace = true
+exact-game-fx.workspace = true
 exact-game-input.workspace = true
 exact-game-physics-kinematic.workspace = true
 exact-game-post.workspace = true

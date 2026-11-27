@@ -106,11 +106,18 @@ impl Body {
     pub fn accelerate(&mut self, g: V, h: f32) {
         if self.dynamic() {
             let r = self.rigid;
-            self.v = (self.v
-                + (g * r.gravity_scale + vec3(self.force.force) * self.mass.inv_mass) * h)
-                / (1. + h * r.linear_damping);
-            self.spin = (self.spin + mul_vec(self.inertia, vec3(self.force.torque)) * h)
-                / (1. + h * r.angular_damping);
+            // Division by an undamped body's exact one is skipped; it changes no bit.
+            let damp = |v: V, damping: f32| {
+                if damping == 0. {
+                    v
+                } else {
+                    v / (1. + h * damping)
+                }
+            };
+            let force = g * r.gravity_scale + vec3(self.force.force) * self.mass.inv_mass;
+            self.v = damp(self.v + force * h, r.linear_damping);
+            let torque = mul_vec(self.inertia, vec3(self.force.torque));
+            self.spin = damp(self.spin + torque * h, r.angular_damping);
         }
     }
     pub fn origin(&self) -> V {

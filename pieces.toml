@@ -643,6 +643,7 @@ grow = [
   [340, "Select ordinary UIKit value settlement by its field readers and send its held starting text after composition and acknowledgement."],
   [50, "Retain UIKit settlements by editing session, wait for authoritative publications, and recover stale draft owners."],
   [186, "Keep each UIKit completion's capture and owner, read its own verdict, and let other fields settle while its edit waits."],
+  [104, "Reduce the Apple build keys to relevant workspace inputs, key reached package membership, and keep archives with raw root manifest reads local."],
 ]
 # +21 buys shared Swift source/debug/object remapping and a strict generated-path ledger; Rust catalogue paths use the release wrapper.
 # +318 buys the accessibility presenter, linked only by use: Accessibility.swift and its
@@ -2351,7 +2352,6 @@ grow = [
     [97, "Publish a layout to the root slot after syncing the appended run files, keep format 1's view of a manifest with no runs at first commit 1, and pass the parts' families, seed and seal to the engine; the cut explorer and the publication counts run over the layout."],
     [152, "Route every sync, directory sync and read through one seam the instruments replace, set free space at open and charge it as files grow, and keep one stop record per call: a refusal before the first visible write leaves the files unchanged, a failure after it answers every later call until reopen, files a failed call made are unlinked before it returns, and admission keeps two units for the close's floor."],
     [9, "The host passes a check's scaled part limits and slice bound to the engine, and the cut explorer runs a history whose merges are sliced."],
-    [147, "Native format 2's bytes of slice 2 (LLP 1172.026.004.002.001 §2, §4, §5): random store, file and session identities, the log allocated in 1 MiB steps before a call's first visible write, a root to the older slot not holding the anchor and its synced first head, a head only where a synced end changed, the owed floor left to maintenance and the close, a recovery log named by its identity until the open is reordered, and the raised epoch's root. 1,412 to 1,559 counted lines."],
     [1, "A run file made at the number of a file no root names replaces it by its rename, and the cleanup of unnamed files no longer unlinks the new one."],
     [147, "Native format 2's bytes of slice 2 (LLP 1172.026.004.002.001 §2, §4, §5): random store, file and session identities, the log allocated in 1 MiB steps before a call's first visible write, a root to the older slot not holding the anchor and its synced first head, a head only where a synced end changed, the owed floor left to maintenance and the close, a recovery log named by its identity until the open is reordered, and the raised epoch's root. 1,412 to 1,559 counted lines."],
     [20, "A run file is created with its own identity and read at its first use, not at open, and a failed staged or appended write to it stops the writer (LLP 1172.026.004.002.001 §4, §5). 1,559 to 1,579 counted lines."],
@@ -2369,7 +2369,6 @@ ceiling = 260
 grow = [
     [1258, "The document's estimate (LLP 1172.026.004.002.000 §5) is 50 lines for the root slot, 90 for reads and 120 for streams, sealing, appends and retirement. Counted: the engine over format 1's log, memtable and freeze, with the layout, the open, the counts and nine seeds, 320; reads, with part search for get and range, a part's blocks through a window on its run file and the table's pages, 454; writes, with the walk of the planner for flush, join, level merge and the oldest merge, the merge of rows into the cutter, a part's encoder, placement under the floor, the rewrite of each family's table on every job, publication and retirement by reachability, 688; level rules read from table sums, 56."],
     [445, "Merges stream and publish in slices (LLP 1172.026.004.002.000 §3, the second slice): a component's rows read through one cursor an input and written as they come, so a job holds the cutter's three parts; a merge, and a flush into a full list's leading runs, that stops at a part's end once three sixteenths of the seal are appended and lists its output in its oldest input's table while the newer inputs lose the range, a straddling part listed again with its interval narrowed; reads kept to a part's listed interval; the level rules continuing the merge in progress; and the counts and four seeds its checks refuse. 1,518 to 1,963 counted lines."],
-    [10, "Release the file borrow before a range visitor reads through the same handle, and check the root commit before opening its logs."],
     [402, "Three run-file streams, spares made ahead of need and cleaning (LLP 1172.026.004.002.000 §2.5, §2.6): each stream's open file and spare, the early seal of a file a third dead, the call that makes a spare and publishes the root naming it, and an open's reading of the spares from the layout (about 120); cleaning's owed rule, the sparsest sealed file, the byte-for-byte copy of its live parts in slices with the rewrite of the table paths that named them, the end of cleaning that frees nothing, and retirement by the root that drops the file (about 200); and the counts by stream, of cleaning and of files at rest with the four seeds the checks refuse (about 80). 1,963 to 2,365 counted lines."],
     [10, "Release the file borrow before a range visitor reads through the same handle, and check the root commit before opening its logs."],
     [11, "Cleaning by the 1.5 rule waits for 4 MiB dead and takes only a file a quarter dead or more, and a maintenance call freezes an owed log before it makes a missing spare (LLP 1172.026.004.002.000 §2.5, §2.6). 2,375 to 2,386 counted lines."],
@@ -2396,7 +2395,7 @@ ceiling = 600
 [[piece]]
 path = "layout/api"
 check = "cargo test -p exact-layout"
-seeded = "cargo test -p exact-layout cached_root_return_removal_and_same_offset_reorder_refuse_seeded_receipts"
+seeded = "cargo test -p exact-layout -- --exact cached_root_return_removal_and_same_offset_reorder_refuse_seeded_receipts cache_hits_require_the_solver_that_answered_each_question editing_a_paragraph_evicts_old_shapes measured_leaf_rejects_a_malformed_or_refused_snapshot_before_publication constrained_snapshot_reads_are_independent_of_retained_nodes cached_leaf_follows_its_current_formatting_context a_leaf_answers_intrinsic_offers_on_both_axes a_snapshot_describes_only_the_epoch_it_was_measured_at reposting_the_installed_snapshot_keeps_every_cache a_leaf_answers_no_question_for_a_solver_that_is_not_linked a_min_content_width_is_measured_for_its_own_height"
 interface = "layout/api/src/lib.rs"
 ceiling = 2600
 grow = [
@@ -2493,7 +2492,7 @@ ceiling = 300
 [[piece]]
 path = "layout/parity"
 check = "cargo test --release -p exact-layout-parity --test parity recorded_geometry_full"
-seeded = "cargo test --release -p exact-layout-parity --test parity -- --exact comparison_refuses_an_offset engine::tests::cross_axis_seed_exposes_missing_capture"
+seeded = "cargo test --release -p exact-layout-parity --test parity -- --exact comparison_refuses_an_offset engine::tests::cross_axis_seed_exposes_missing_capture engine::measured_checkbox_uses_the_reported_content_size engine::two_sizes_of_one_face_reach_the_shaping_host_separately engine::a_native_fields_baseline_follows_the_height_it_is_given engine::a_measured_block_after_a_float_is_laid_out"
 interface = "layout/api/src/style.rs"
 ceiling = 75
 grow = []
@@ -2708,11 +2707,6 @@ ceiling = 800
 grow = []
 
 [[piece]]
-path = "js/quickjs"
-check = "cargo test -p exact-js-quickjs --lib --test realm"
-seeded = "cargo test -p exact-js-quickjs --lib --test realm seeded_"
-interface = "js/vm-api/src/lib.rs"
-ceiling = 2400
 path = "js/test262"
 check = "cargo test -p exact-js-test262"
 seeded = "cargo test -p exact-js-test262 seeded_"
@@ -2729,3 +2723,9 @@ seeded = "cargo test -p exact-js-conformance --test containment seeded_byte_cap_
 interface = "js/vm-api/src/bytecode.rs"
 ceiling = 50
 grow = []
+
+[[piece]]
+path = "js/quickjs"
+interface = "js/vm-api/src/lib.rs"
+exception = "trial"
+reason = "Compare a candidate engine behind the same realm interface."

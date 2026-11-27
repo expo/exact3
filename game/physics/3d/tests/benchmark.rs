@@ -73,9 +73,8 @@ fn benchmark() {
         capture <= 5000 && idle < 200_000,
         "checkpoint and idle p95 budgets"
     );
-    // Its point minimum is awaited (`spatial_four_layer_points`); the manifold bar holds.
     let (_, original) = pile("active 20x10x10 four-layer offsets", false);
-    assert!(original[0] >= 4500, "original active manifold density");
+    check_density(original[0], original[1]);
 
     let (active, diagonal) = pile("active 20x10x10 diagonal offsets", true);
     check_density(diagonal[0], diagonal[1]);
@@ -122,8 +121,8 @@ fn pile(label: &str, diagonal: bool) -> (u128, [u64; 4]) {
             let r = sim.edit(|w| w.capability::<Physics3D>().last_report());
             assert_eq!(r.active_bodies, 2000);
             let observed = [
-                r.manifolds,
-                r.points,
+                r.support_manifolds,
+                r.support_points,
                 r.scalar_visits,
                 r.work.written_rows + r.changed_manifold_rows,
             ];
@@ -140,7 +139,7 @@ fn pile(label: &str, diagonal: bool) -> (u128, [u64; 4]) {
     }
     let active = timings(label, sample);
     println!(
-        "{label} minimum manifolds={} points={} scalar visits={} changed body and manifold rows={}",
+        "{label} minimum support manifolds={} support points={} scalar visits={} changed body and manifold rows={}",
         minimum[0], minimum[1], minimum[2], minimum[3]
     );
     (active, minimum)
@@ -157,4 +156,34 @@ fn check_density(manifolds: u64, points: u64) {
 #[should_panic(expected = "active contact density")]
 fn seeded_density_shortfall_is_refused() {
     check_density(4500, 15999);
+}
+
+/// A box `gap` above a floor, with or without gravity: its report after ten steps.
+fn hovering(gap: f32, gravity: bool) -> (u64, u64, u64, u64) {
+    let mut sim = scene();
+    sim.edit(|w| {
+        if !gravity {
+            no_gravity(w);
+        }
+        floor(w);
+        body(w, 0., 0.5 + gap, 2, block(0.5, 0.5));
+    });
+    sim.step(10);
+    let r = sim.edit(|w| w.capability::<Physics3D>().last_report());
+    (r.manifolds, r.points, r.support_manifolds, r.support_points)
+}
+#[test]
+fn benchmark_density_counts_only_supporting_points() {
+    let (manifolds, points, support, _) = hovering(0.01, false);
+    assert!(
+        manifolds == 1 && points > 0,
+        "the open gap keeps a speculative row"
+    );
+    assert_eq!(support, 0, "an open gap supports nothing");
+    let (_, _, support, points) = hovering(0., true);
+    assert_eq!(
+        (support, points),
+        (1, 4),
+        "a resting box is supported at four points"
+    );
 }

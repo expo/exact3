@@ -15,6 +15,7 @@ exact-game-render-core.workspace = true
 [dev-dependencies]
 exact-game-replay.workspace = true
 exact-game-lantern-field.workspace = true
+exact-game-web.workspace = true
 exact-gpu-device.workspace = true
 exact-gpu-wgpu.workspace = true
 naga.workspace = true
@@ -33,4 +34,8 @@ crate-type = ["cdylib"]
 
 [[example]]
 name = "particles_wasm"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "lantern_sparks_wasm"
 crate-type = ["cdylib"]

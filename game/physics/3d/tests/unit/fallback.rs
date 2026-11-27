@@ -1,5 +1,5 @@
 #[path = "../common/mod.rs"]
-mod common;
+pub(crate) mod common;
 use common::*;
 #[test]
 fn refusal_invalidates_partial_refresh_before_retry() {

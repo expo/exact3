@@ -23,12 +23,30 @@ struct Node {
     first: u32,
 }
 
+/// The pairs of overlapping leaves a listing may hold for each slot of the tree. A
+/// settled pile of boxes lists about eight.
+const PAIRS_PER_SLOT: usize = 16;
 #[derive(Clone)]
 pub(crate) struct Tree {
     root: usize,
     nodes: Vec<Node>,
     free: Vec<usize>,
     leaves: Vec<usize>,
+    /// Every pair of overlapping leaves once listed, but for the leaves inserted or
+    /// removed since; at most `PAIRS_PER_SLOT` pairs a slot.
+    overlaps: Vec<(u32, u32)>,
+    listed: bool,
+    /// The leaves inserted or removed since the listing, kept only while the listing
+    /// is, and at most an eighth of the slots.
+    moved: Vec<u32>,
+    /// Seed: ignore the leaves that moved since the pairs were listed.
+    #[cfg(test)]
+    pub(crate) stale: bool,
+    /// A bound on the pairs listed in place of `PAIRS_PER_SLOT` slots' worth.
+    #[cfg(test)]
+    pub(crate) pair_bound: Option<usize>,
+    #[cfg(test)]
+    pub(crate) partial_listings: u32,
 }
 impl Default for Tree {
     fn default() -> Self {
@@ -37,6 +55,15 @@ impl Default for Tree {
             nodes: Vec::new(),
             free: Vec::new(),
             leaves: Vec::new(),
+            overlaps: Vec::new(),
+            listed: false,
+            moved: Vec::new(),
+            #[cfg(test)]
+            stale: false,
+            #[cfg(test)]
+            pair_bound: None,
+            #[cfg(test)]
+            partial_listings: 0,
         }
     }
 }
@@ -107,6 +134,7 @@ impl Tree {
         if i == NONE {
             return;
         }
+        self.mark(id);
         self.free.push(i);
         let p = self.nodes[i].parent;
         if p == NONE {
@@ -128,6 +156,7 @@ impl Tree {
             return;
         }
         self.remove(id);
+        self.mark(id);
         let margin = V::splat(0.05);
         let aabb = Aabb {
             min: bound.min - margin,
@@ -167,8 +196,87 @@ impl Tree {
         self.nodes[sibling].parent = branch;
         self.refit(branch);
     }
-    /// Descend two subtrees together when a batch covers most leaves.
-    pub fn pairs(&self, mut hit: impl FnMut(u32, u32)) {
+    /// Record a leaf inserted or removed. Past an eighth of the slots the listing is
+    /// dropped instead, so the record never outgrows the tree.
+    fn mark(&mut self, id: u32) {
+        #[cfg(test)]
+        if self.stale {
+            return;
+        }
+        if !self.listed {
+            return;
+        }
+        if self.moved.len() * 8 >= self.leaves.len() {
+            self.listed = false;
+            self.moved.clear();
+            self.overlaps.clear();
+            return;
+        }
+        self.moved.push(id);
+    }
+    fn pair_bound(&self) -> usize {
+        #[cfg(test)]
+        if let Some(bound) = self.pair_bound {
+            return bound;
+        }
+        PAIRS_PER_SLOT * self.leaves.len() + 64
+    }
+    /// Visit every pair of overlapping leaves, for a batch that covers most leaves. A
+    /// listing is kept between batches while it holds at most `pair_bound` pairs: a
+    /// later batch drops the pairs of the leaves that moved since and queries those
+    /// leaves again. Otherwise the batch descends two subtrees together, as it does
+    /// when the listing would outgrow its bound. The pairs visited are the same set
+    /// either way; their order is not.
+    pub fn overlapping(&mut self, mut hit: impl FnMut(u32, u32)) {
+        let bound = self.pair_bound();
+        let mut list = std::mem::take(&mut self.overlaps);
+        let mut moved = std::mem::take(&mut self.moved);
+        if self.listed && !moved.is_empty() {
+            #[cfg(test)]
+            {
+                self.partial_listings += 1;
+            }
+            moved.sort_unstable();
+            moved.dedup();
+            let gone = |k: u32| moved.binary_search(&k).is_ok();
+            list.retain(|&(i, j)| !gone(i) && !gone(j));
+            for &id in &moved {
+                let Some(&leaf) = self.leaves.get(id as usize).filter(|&&l| l != NONE) else {
+                    continue;
+                };
+                self.query(self.nodes[leaf].aabb, |j| {
+                    if j != id && (j > id || !gone(j)) && list.len() <= bound {
+                        list.push((id, j))
+                    }
+                });
+            }
+            self.listed = list.len() <= bound;
+        }
+        if self.listed {
+            list.iter().for_each(|&(i, j)| hit(i, j));
+        } else {
+            list.clear();
+            self.list(|i, j| {
+                hit(i, j);
+                if list.len() <= bound {
+                    list.push((i, j))
+                }
+            });
+            self.listed = list.len() <= bound;
+            if !self.listed {
+                list = Vec::new();
+            }
+        }
+        moved.clear();
+        self.moved = moved;
+        self.overlaps = list;
+    }
+    /// The entries the listing and its record of moves hold.
+    #[cfg(test)]
+    pub(crate) fn held(&self) -> (usize, usize, bool) {
+        (self.overlaps.capacity(), self.moved.capacity(), self.listed)
+    }
+    fn list(&self, mut hit: impl FnMut(u32, u32)) {
         fn visit(tree: &Tree, i: usize, j: usize, hit: &mut impl FnMut(u32, u32)) {
             let a = &tree.nodes[i];
             let b = &tree.nodes[j];
@@ -220,3 +328,7 @@ impl Tree {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/overlaps.rs"]
+mod overlap_tests;

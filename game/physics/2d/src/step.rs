@@ -322,7 +322,7 @@ fn attempt(
                             let impulse = check_vec2(old * v.jn[j] + tangent_2d(old) * v.jt[j])?;
                             jn[i] = impulse.dot(p.n).max(0.);
                             let limit = mu * jn[i];
-                            jt[i] = impulse.dot(tangent_2d(p.n)).clamp(-limit, limit);
+                            jt[i] = clamp_ordered(impulse.dot(tangent_2d(p.n)), -limit, limit);
                         }
                     }
                 }

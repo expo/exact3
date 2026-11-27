@@ -2,6 +2,7 @@
 #![allow(unexpected_cfgs)]
 use exact_game_2d::Sprites;
 use exact_game_core::{math::Pose, *};
+#[allow(unused_imports)]
 use exact_game_fx::{Effect, Emit, Id, Named};
 use exact_game_render_core::{Renderer, TARGET_FORMAT};
 use exact_gpu_device::*;
@@ -9,16 +10,22 @@ use exact_gpu_device::*;
 #[derive(Clone, Copy, Data)]
 struct Cause;
 components! { saved: [Cause], }
+const HZ: u32 = 60;
 struct Scene;
 impl Game for Scene {
-    type Args = ();
+    type Args = bool;
     fn registration() -> Registration {
-        Registration::new().list(list()).list(exact_game_fx::list())
+        Registration::new()
+            .hz(HZ)
+            .list(list())
+            .list(exact_game_fx::list())
     }
-    fn setup(w: &mut World, _: &()) {
-        w.spawn((Cause, Transform(Pose::IDENTITY)));
+    fn setup(w: &mut World, active: &bool) {
+        if *active {
+            w.spawn((Cause, Transform(Pose::IDENTITY)));
+        }
     }
-    fn tick(_: &mut World, _: &Input, _: &()) {}
+    fn tick(_: &mut World, _: &Input, _: &bool) {}
     fn present(w: &Read, p: &mut Present, _: &Settings) {
         p.each::<Cause>(w, |_, _, out| {
             #[cfg(exact_particles_sparse)]
@@ -33,23 +40,41 @@ impl Game for Scene {
     }
 }
 pub fn prepared(slots: u32) -> (Renderer, Sim, View) {
-    let effect = Named::new(
-        "reading",
-        Effect::burst(slots)
-            .life(60)
-            .sphere(4.0)
-            .size(0.03, 0.03)
-            .definition(),
-    );
+    #[cfg(not(exact_particles_small))]
+    exact_game_fx::effects! { hz: HZ; pub READING = Effect::burst(16_384).life(60).sphere(4.0).size(0.03, 0.03); }
     let mut r = Renderer::new(Capabilities::default(), 1, 1);
-    #[cfg(not(exact_particles_unused))]
-    r.add(Sprites::without_atlas().particles(&[effect]));
+    #[cfg(all(not(exact_particles_unused), not(exact_particles_small)))]
+    {
+        let _ = READING;
+        assert!(matches!(slots, 0 | 16_384));
+        r.add(Sprites::without_atlas().particles(EFFECTS));
+    }
+    #[cfg(all(not(exact_particles_unused), exact_particles_small))]
+    {
+        exact_game_fx::effects! { hz: HZ; pub SPARKS = Effect::burst(24).life(36).speed(2.0, 5.0).size(0.08, 0.0).additive(); }
+        r.add(Sprites::without_atlas().particles_with(
+            {
+                #[cfg(exact_particles_runtime)]
+                let content: &[Named] = EFFECTS;
+                #[cfg(not(exact_particles_runtime))]
+                let content = EFFECTS;
+                let _ = SPARKS;
+                content
+            },
+            exact_game_2d::ParticleOptions {
+                hz: HZ,
+                slots: 24,
+                ring_entries: if cfg!(exact_particles_ring) { 64 } else { 0 },
+            },
+        ));
+    }
     #[cfg(exact_particles_unused)]
     {
-        let _ = effect;
+        #[cfg(not(exact_particles_small))]
+        let _ = READING;
         r.add(Sprites::without_atlas());
     }
-    let mut s = Sim::new::<Scene>((), 1, Identity::default()).unwrap();
+    let mut s = Sim::new::<Scene>(slots != 0, 1, Identity::default()).unwrap();
     let mut v = View::new(
         ViewId(0),
         exact_game_core::Size {

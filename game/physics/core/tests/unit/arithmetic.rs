@@ -24,6 +24,8 @@ fn zero_is_positive_at_numeric_boundaries() {
             det_min(a, b),
             det_max(a, b),
             det_clamp(a, b, b),
+            clamp_ordered(a, -1., 1.),
+            clamp_ordered(a, a, b),
             check_finite(a).unwrap(),
             combine_friction(a, 1.),
             combine_restitution(a, b),
@@ -184,6 +186,12 @@ fn coupled_friction_and_singular_fallbacks() {
     assert_eq!(solve_2x2_friction(2., 2., 2., -4., 6.), (-2., 0.));
     assert_eq!(solve_2x2_friction(1., 2., 4., -4., 6.), (0., 1.5));
     assert_eq!(solve_2x2_friction(0., 0., 0., 1., 1.), (0., 0.));
+    // Numerator first: the reciprocal of this block's determinant, 2^132, is not finite.
+    let k = f32::from_bits(61 << 23);
+    assert_eq!(solve_2x2_friction(k, 0., k, k, 2. * k), (1., 2.));
+    // Seed: the reciprocal-first form gives a NaN coefficient on the same block.
+    let r = std::hint::black_box(k * k).recip();
+    assert!(r.is_infinite() && (-0f32 * r).is_nan());
     assert_eq!(
         solve_2x2_friction(1., f32::from_bits(1f32.to_bits() - 1), 1., 1., 2.),
         (1., 0.)

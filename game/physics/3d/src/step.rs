@@ -189,12 +189,15 @@ fn attempt(
         let first = b.tested.len();
         let batch = b.frontier.len() > 32 && b.frontier.len() > d.colliders / 2;
         if batch {
-            d.tree.pairs(|i, j| {
+            // The tree is taken out so the visit can read the other proxies.
+            let mut tree = std::mem::take(&mut d.tree);
+            tree.overlapping(|i, j| {
                 if marked(&b.visiting, i) || marked(&b.visiting, j) {
                     let p = d.get(i).unwrap();
                     b.tested.extend(d.candidate(p, j, p.bound));
                 }
-            })
+            });
+            d.tree = tree;
         }
         b.newly.clear();
         for &id in b.frontier.iter() {
@@ -275,9 +278,13 @@ fn attempt(
         let mut touch = false;
         let swept_candidate = b.extra.contains(&pair);
         let ends = d.body(pair.low).zip(d.body(pair.high));
-        let Some((a, b)) =
-            ends.filter(|(a, b)| a.allows(b) && (a.bound.intersects(&b.bound) || swept_candidate))
-        else {
+        // A saved pair whose parts now share a root (a reparent) is retired like a
+        // separated one: a row needs two distinct bodies.
+        let Some((a, b)) = ends.filter(|(a, b)| {
+            a.body.id != b.body.id
+                && a.allows(b)
+                && (a.bound.intersects(&b.bound) || swept_candidate)
+        }) else {
             scratch.observations.push((pair, false));
             continue;
         };

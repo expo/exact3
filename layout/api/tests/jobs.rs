@@ -352,3 +352,19 @@ fn unordered_clusters_are_provisional_and_never_cached() {
     let accepted = run(&mut job);
     assert!(job.arena().get(accepted.root).provisional.is_none());
 }
+
+#[test]
+fn editing_a_paragraph_evicts_old_shapes() {
+    let (mut job, node) = session(1, "initial", 1.);
+    start(&mut job, node);
+    run(&mut job);
+    for i in 0..256 {
+        job.write(move |tree| tree.set_text(node, i.to_string()));
+        start(&mut job, node);
+        run(&mut job);
+    }
+    job.write(move |tree| tree.set_text(node, "initial".into()));
+    start(&mut job, node);
+    let (_, request) = wait_shape(&mut job);
+    assert_eq!(&*request.paragraph, "initial");
+}

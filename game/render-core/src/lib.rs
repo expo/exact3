@@ -74,6 +74,7 @@ mod producer;
 mod records;
 pub mod refusal;
 mod renderer;
+mod report;
 mod rows;
 mod shader;
 mod snippet;

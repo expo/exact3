@@ -237,6 +237,7 @@ pub struct BoxStyle {
     pub display: Display,
     pub writing: Writing,
     pub box_sizing: BoxSizing,
+    pub leaf_sizing: crate::LeafSizing,
     pub position: Position,
     pub size: [LengthValue; 2],
     pub min_size: [LengthValue; 2],
@@ -272,6 +273,7 @@ impl Default for BoxStyle {
             display: Display::default(),
             writing: Writing::default(),
             box_sizing: BoxSizing::default(),
+            leaf_sizing: Default::default(),
             position: Position::default(),
             size: [LengthValue::Auto; 2],
             min_size: [LengthValue::Auto; 2],
@@ -426,6 +428,7 @@ struct TreeNode {
 }
 #[derive(Default)]
 pub struct SimpleTree {
+    pub(crate) leaves: Option<Box<dyn crate::leaf::LeafTable>>,
     slots: Vec<(u32, Option<TreeNode>)>,
     free: Vec<u32>,
     pub(crate) removed: Option<Vec<NodeKey>>,
@@ -464,7 +467,7 @@ impl SimpleTree {
             next = n.parent;
         }
     }
-    fn adjust(&mut self, mut next: Option<NodeKey>, old: SubtreeDeps, new: SubtreeDeps) {
+    pub(crate) fn adjust(&mut self, mut next: Option<NodeKey>, old: SubtreeDeps, new: SubtreeDeps) {
         if old == new {
             return;
         }
@@ -517,7 +520,8 @@ impl SimpleTree {
         self.node_mut(k).text = text;
         self.touch(k)
     }
-    pub fn set_text_style(&mut self, k: NodeKey, style: TextStyle) {
+    pub fn set_text_style(&mut self, k: NodeKey, mut style: TextStyle) {
+        style.font.font = style.font.font.at_size(style.font.size);
         let with_length = |s: &TextStyle| SubtreeDeps {
             nan_lengths: u64::from(
                 matches!(s.vertical_align, VerticalAlign::Length(l) if l.has_nan(&self.calc)),
@@ -526,6 +530,14 @@ impl SimpleTree {
         };
         let old = with_length(self.text_style(k));
         let new = with_length(&style);
+        // A measurement taken against the old text style describes nothing now:
+        // the leaf awaits a post for the new one.
+        let restyled = *self.text_style(k) != style;
+        if let Some(table) = self.leaves.as_mut().filter(|_| restyled) {
+            if matches!(table.get(k), Some(Some(_))) {
+                table.set(k, Some(None));
+            }
+        }
         self.node_mut(k).text_style = style;
         self.adjust(Some(k), old, new);
         self.touch(k)
@@ -556,6 +568,9 @@ impl SimpleTree {
         self.detach(k);
         let mut pending = vec![k];
         while let Some(key) = pending.pop() {
+            if let Some(table) = &mut self.leaves {
+                table.set(key, None);
+            }
             let slot = &mut self.slots[key.index as usize];
             pending.extend(slot.1.take().unwrap().children);
             slot.0 = slot.0.checked_add(1).expect("node generation exhausted");

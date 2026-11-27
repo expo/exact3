@@ -7,6 +7,7 @@ import { chromium } from 'playwright-core';
 import { optimizeWasm } from '../../scripts/optimizer.mjs';
 import { brotliCompressSync } from 'node:zlib';
 import { ledger, stripNames } from '../../web/build-ledger.mjs';
+import { canvasPixels } from '../../web/tests/page.mjs';
 
 const dir = resolve('game/target/particle-page');
 const env = { ...process.env, CARGO_BUILD_JOBS: '4', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0' };
@@ -28,6 +29,8 @@ const installed = await optimizeWasm(modulePath, false);
 await writeFile(`${dir}/particles.wasm`, installed);
 await run(build, { RUSTFLAGS: '--cfg exact_particles_unused' });
 const absent = await optimizeWasm(modulePath, false);
+const kindBytes = brotliCompressSync(stripNames(installed)).length - brotliCompressSync(stripNames(absent)).length;
+assert(kindBytes <= 17_218, `particle kind is ${kindBytes} compressed bytes; bar is 17218`);
 for (const [name, module] of [['installed', installed], ['absent', absent]]) {
   const accounting = ledger(module), shipped = stripNames(module);
   await writeFile(`${dir}/${name}-ledger.json`, JSON.stringify(accounting));
@@ -48,18 +51,23 @@ const ring = await readFile('gpu/ring/ring.mjs', 'utf8');
 const seeds = [
   ['', ''],
   ['2146121005u', '2146121007u'],
-  ['time.x, time.y, time.z', 'time.x, 0u, time.z'],
-  ['(draw >> 16u) < density', 'f32(draw) / 4294967296.0 < f32(density) / 65536.0'],
-  ['if length != 0u', 'if false'],
-  ['let seconds = ticks / f32(fx_word(e, 4u));', 'let seconds = ticks / f32(fx_word(e, 4u)) * fx_float(g, 10u);'],
-  ['fx_frame(fx_word(e, 28u), fx_word(e, 29u), fraction)', '0u'],
-  ['* particle.size *', '* (particle.size * 2.0) *'],
+  ['time.x,time.y,time.z', 'time.x,0u,time.z'],
+  ['(draw>>16u)<density', '(f32(draw) / 4294967296.0 < f32(density) / 65536.0)'],
+  ['if length!=0u', 'if false'],
+  ['let seconds=ticks/f32(fx_word(e,4u));', 'let seconds = ticks / f32(fx_word(e, 4u)) * fx_float(g, 10u);'],
+  ['fx_frame(fx_word(e,28u),fx_word(e,29u),fraction)', '0u'],
+  ['*particle.size*', '* (particle.size * 2.0) *'],
+  ['smoothstep(0.35,1.0', 'smoothstep(0.0, 1.0'],
+  ['particle.frame%columns', '0u'],
+  ['fn particle_picture(in:VertexOut)->vec4f{return textureSampleLevel(sprite_atlas_kept, sprite_sampler, in.uv_or_local, 0, 0.0)', 'fn particle_picture(in:VertexOut)->vec4f{return textureSampleLevel(sprite_atlas, sprite_sampler, in.uv_or_local, 0.0)'],
 ];
 const marker = 'code:text(c.source)';
 assert(ring.includes(marker));
 await writeFile(`${dir}/ring.mjs`, ring.replace(marker, `code:globalThis.particleMutation(text(c.source))`));
 await writeFile(`${dir}/index.html`, '<!doctype html><meta charset="utf-8"><canvas id="target" width="12" height="64"></canvas>');
 await writeFile(`${dir}/check.mjs`, `import { make, decodeReplies } from './page.mjs';
+import { RingDevice } from './ring.mjs';
+class TimedDevice extends RingDevice { constructor(raw, options) { super(raw, options); this.raw = raw; } }
 export async function read(caseIndex, seed) {
   globalThis.particleMutation = text => seed[0] ? text.replaceAll(seed[0], seed[1]) : text;
   const binary = new Uint8Array(await (await fetch('./frames.bin')).arrayBuffer());
@@ -74,7 +82,7 @@ export async function read(caseIndex, seed) {
     let committed = false, read = false;
     while (!(committed && (index === 0 || read))) {
       if (performance.now() > deadline) throw Error('device watchdog');
-      await new Promise(requestAnimationFrame);
+      await new Promise(resolve => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); c.port2.close(); resolve(); }; c.port2.postMessage(0); });
       for (const reply of decodeReplies(device.poll())) {
         if (reply.submission !== id) continue;
         const b = reply.body;
@@ -94,29 +102,56 @@ export async function measure(slots, sparse) {
   const cpu = (performance.now() - start) / 10000;
   const data = new DataView(instance.exports.memory.buffer), end = at + 4 + data.getUint32(at, true), frames = [];
   for (let p = at + 4; p < end;) { const n = data.getUint32(p, true); frames.push(new Uint8Array(data.buffer, p+4, n).slice()); p += 4+n; }
-  const device = await make(document.querySelector('canvas'));
+  const device = await make(document.querySelector('canvas'), TimedDevice);
+  const raw = device.raw, canvas = document.querySelector('canvas'), context = canvas.getContext('webgpu');
+  canvas.width = canvas.height = 256; document.body.style.margin = '0';
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  context.configure({ device: raw, format, alphaMode: 'opaque' });
+  let target, show;
+  const createTexture = raw.createTexture.bind(raw);
+  raw.createTexture = descriptor => { const texture = createTexture(descriptor); target ??= texture; return texture; };
+  const adapter = await navigator.gpu.requestAdapter(), info = adapter.info;
   async function submit(bytes, id) {
     device.submit(BigInt(id), bytes);
     const deadline = performance.now() + 60000;
     while (performance.now() < deadline) {
-      await new Promise(requestAnimationFrame);
+      await new Promise(resolve => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); c.port2.close(); resolve(); }; c.port2.postMessage(0); });
       for (const reply of decodeReplies(device.poll())) {
         if (reply.submission !== BigInt(id)) continue;
         const b = reply.body;
         if (b.name === 'Fault' || b.name === 'Refused') throw Error(JSON.stringify(b));
-        if (b.name === 'Committed') return;
+        if (b.name === 'Committed') { if (show) show(); await raw.queue.onSubmittedWorkDone(); return; }
       }
     }
     throw Error('device watchdog');
   }
-  await submit(frames[0], 1); await submit(frames[1], 2);
+  // The first packet creates only the measured target. Present it with the same copy pass in every case.
+  await submit(frames[0], 1); raw.createTexture = createTexture;
+  const module = raw.createShaderModule({ code: [
+    '@group(0) @binding(0) var source: texture_2d<f32>;',
+    '@vertex fn show_vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {',
+    'let p = array(vec2f(-1,-1),vec2f(3,-1),vec2f(-1,3)); return vec4f(p[i],0,1); }',
+    '@fragment fn show_fragment(@builtin(position) p: vec4f) -> @location(0) vec4f { return textureLoad(source,vec2i(p.xy),0); }',
+  ].join(' ') });
+  const pipeline = raw.createRenderPipeline({ layout: 'auto', vertex: { module, entryPoint: 'show_vertex' }, fragment: { module, entryPoint: 'show_fragment', targets: [{ format }] } });
+  const group = raw.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: target.createView() }] });
+  show = () => {
+    const encoder = raw.createCommandEncoder(), pass = encoder.beginRenderPass({ colorAttachments: [{ view: context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] });
+    pass.setPipeline(pipeline); pass.setBindGroup(0, group); pass.draw(3); pass.end(); raw.queue.submit([encoder.finish()]);
+  };
+  await submit(frames[1], 2);
   const gpu = performance.now();
   for (let i = 0; i < 30; i++) await submit(frames[2], i+3);
-  return { slots, alive: sparse ? 100 : slots, verticalSync: false, cpuMsIncludingSetup: cpu, submittedFrameMsIncludingAnimationFrame: (performance.now()-gpu)/30, gpuTimestamp: null };
+  return { slots, alive: sparse ? 100 : slots, adapter: { vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description }, verticalSync: false, cpuMsIncludingSetup: cpu, submittedAndCompletedFrameMs: (performance.now()-gpu)/30, gpuTimestamp: null };
 }`);
 const expected = JSON.parse(await readFile(`${dir}/expected.json`, 'utf8'));
 const float = word => new DataView(Uint32Array.of(word).buffer).getFloat32(0, true);
 function compare(bytes, expected) {
+  if (expected.pixels) {
+    assert.equal(bytes.length, expected.pixels.length);
+    for (let i = 0; i < bytes.length; i++) assert(Math.abs(bytes[i] - expected.pixels[i]) <= 2, `particle surface byte ${i}`);
+    return;
+  }
   if (expected.quad) {
     assert.equal(bytes.length, 64 * 64 * 4);
     const [left, top, right, bottom] = expected.quad;
@@ -150,9 +185,9 @@ const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch(request) {
 } });
 const selected = choose({ needs: ['gpu'] });
 assert(!selected.unavailable, selected.unavailable);
-const browser = await chromium.launch({ executablePath: selected.executable, headless: true, args: ['--enable-unsafe-webgpu', '--disable-gpu-vsync', '--disable-frame-rate-limit'] });
+const browser = await chromium.launch({ executablePath: selected.executable, headless: process.env.PARTICLE_HEADED !== '1', args: ['--enable-unsafe-webgpu', '--disable-gpu-vsync', '--disable-frame-rate-limit'] });
 try {
-  for (const [seed, mutation] of seeds.entries()) {
+  for (const [seed, mutation] of (process.env.PARTICLE_MEASURE_ONLY ? [] : seeds.entries())) {
     let refused;
     for (let c = 0; c < expected.length; c++) {
       const page = await browser.newPage();
@@ -165,11 +200,17 @@ try {
     if (seed === 0) { assert(!refused, refused); console.log(JSON.stringify({ particles: 'PASS', cases: expected.length, chromium: browser.version() })); }
     else { assert(refused, `seed ${seed} escaped the comparator`); console.log(JSON.stringify({ seed, refused })); }
   }
-  for (const [slots, sparse] of [[2880, false], [16384, false], [16384, true]]) {
+  let emptyPicture;
+  const visible = (picture, empty) => assert(picture.some((value, i) => value !== empty[i]), 'live slots were never presented');
+  for (const [slots, sparse] of [[0, false], [16384, false], [16384, true]]) {
     const page = await browser.newPage();
     try {
       await page.goto(`http://127.0.0.1:${server.port}/`);
-      console.log(JSON.stringify(await page.evaluate(async ({ slots, sparse }) => (await import('./check.mjs')).measure(slots, sparse), { slots, sparse })));
+      const reading = await page.evaluate(async ({ slots, sparse }) => (await import('./check.mjs')).measure(slots, sparse), { slots, sparse });
+      const shown = await canvasPixels(page, { x: 0, y: 0, width: 256, height: 256 });
+      if (slots === 0) emptyPicture = shown.pixels;
+      else { visible(shown.pixels, emptyPicture); assert.throws(() => visible(emptyPicture, emptyPicture), /never presented/); }
+      console.log(JSON.stringify({ ...reading, presented: true, missingPresentation: slots ? 'refused' : null }));
     } finally { await page.close(); }
   }
 } finally { await browser.close(); server.stop(true); }

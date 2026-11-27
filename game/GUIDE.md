@@ -222,8 +222,6 @@ What goes wrong: a conflict names both sites, for example: “`Actor` of entity 
 
 ## 3. Chance, time, and determinism
 
-The one thing to know is that a tick gets chance and time from its world, never from its host.
-
 Use `world.tick()`, `world.hz()`, and keyed `roll` or `roll_n`. A roll key is a stable description of the decision, and the entity plus ordinal distinguishes uses. A roll is addressed by the world's seed, its purpose, its key, its ordinal and a tick: `roll` and `roll_n` take the world's tick, and `roll_at(tick, key, purpose)` and `roll_n_at` the tick an event is due, so a game that processes an event late draws what its own tick would have. The simulation hash covers tick, rate, seed, chance mix, arguments, entity allocation, saved components and resources, pending input, emitted-output digest, and saved capability state. Looks, cameras, settings, derived caches, wall time, addresses, threads, and host math do not belong in it. State wrapping deliberately must use an operation such as `wrapping_add`; release builds check accidental overflow too.
 
 A tick must not read a clock, random source, filesystem, network, thread schedule, address, `TypeId`, or padding. There is no fallback API for those inputs: make them stamped input, arguments, or saved state. Time away is not played: the host keeps the wall time beside the save and, after a load, tells the world the gap as a duration, a message or an argument, which the tick simulates (LLP 1183.000 F8).
@@ -330,7 +328,7 @@ Pixel-art grids are attached by `ViewId` and are off by default. `PixelArt::new(
 
 A view declares full-screen effects with `view.post` in the order they run. Register only the effect types the game uses: `exact_game_post::list()` and `Post::new().effect::<Vignette>()` install `Vignette`; `grade_list`, `tone_map_list`, and `outline_list` register the other built-ins when used. An effect receives and returns linear-light colour. The post wrapper performs the piecewise sRGB conversion once into the chain and once out, so an identity chain returns every colour byte exactly. `Outline` reads geometry that supplies a depth-only pipeline; a sprite-only view has no such depth and remains unchanged.
 
-Write a `Track` once when its cause happens instead of rewriting a look every tick. Today the only built-in look fields that directly take tracks are `audio::Voice.gain` and `audio::Voice.pitch`; `gain_track` and `pitch_track` set them. Built-in `Sprite`, `Shape`, and `Number` have no tracked fields. A custom look may hold tracks, but its producer must evaluate them. Declare its track fields with `tracks: [Flash(alpha, scale), Glow(0)]` instead of `looks:`. The macro generates the development-only `Look::until` as their latest finite deadline; it returns `None` for an empty field list or an end beyond the tick range. Name every field: tracks before a semicolon and ordinary fields after it, for example `tracks: [Flash(alpha, scale; tint)]`. An omitted field fails compilation by name; track types are checked in both profiles. Full type paths match, and a type listed in both sections is emitted once. Ordinary `looks: [Still]` declarations retain their empty implementation and `None` deadline.
+Write a `Track` once when its cause happens instead of rewriting a look every tick. Today the only built-in look fields that directly take tracks are `audio::Voice.gain` and `audio::Voice.pitch`; `gain_track` and `pitch_track` set them. Built-in `Sprite`, `Shape`, and `Number` have no tracked fields. A custom look may hold tracks, but its producer must evaluate them. Declare its track fields with `tracks: [Flash(alpha, scale), Glow(0)]` instead of `looks:`. The macro generates `Look::until` in every build as their latest finite deadline; it returns `None` for an empty field list or an end beyond the tick range. Name every field: tracks before a semicolon and ordinary fields after it, for example `tracks: [Flash(alpha, scale; tint)]`. An omitted field fails compilation by name; track types are checked in both profiles. Full type paths match, and a type listed in both sections is emitted once. Ordinary `looks: [Still]` declarations retain their empty implementation and `None` deadline.
 
 A scope call is identified by its turn. Call every scope in every present, in one order; put conditions inside scopes, and use `each` for a scope per entity. Development builds refuse a changed place or component; all builds refuse a changed component or call count. Restore and load start the sequence over. `each::<C>` reruns for an owner when its supplied row, membership, settings, or a recorded read changes. `out.resource` records a resource read. `global` likewise reruns when one of its recorded reads or the settings changes. Only `each_always` reruns every present. A read made while no scope is running belongs to the whole present, so a change reruns every scope. One scope owns all looks it declares for that owner; do not declare the same look of one owner from two scopes.
 
@@ -430,6 +428,12 @@ fn guide_present(read: &Read, present: &mut Present, _: &Settings) {
 ```
 
 What goes wrong: opaque translucent colour says “Shape fill has alpha below 255 with Blend::Opaque: choose Blend::Alpha”. An undeclared scope read says “the look `NAME` of OWNER differs when every scope runs: its scope reads something it does not declare; read a resource through `out.resource`, or use `each_always`”.
+
+### Particles
+
+Register `exact_game_fx::list()` and install `Sprites::new(atlas).particles_with(EFFECTS, options)`. Stating the game’s tick-rate constant with `effects! { hz: HZ; ... }` checks and packs content at compile time, removing the runtime compiler and packer; omitting `hz` compiles at installation at its supplied rate. Declare content with `effects! { pub SPARKS = Effect::burst(24).life(36).speed(2.0, 5.0).size(0.18, 0.0).additive(); }`. In the owner's presentation scope, read the saved cause and declare `Emit::burst(SPARKS).at(bell.rang_at).layer(5)`. Never use the tick when presentation happened as the cause. Lantern Field's bell shows this path in its page and window. `Effect::picture(first_cell, frames)` spreads atlas cells over the life; no picture gives a round dot, opaque through 0.35 of its radius and fading to its rim. Rectangles and file pictures are not yet accepted by the effect interface. A zero ring-entry budget excludes the history implementation; a density change is then rejected and its owner reported.
+
+For a local stream use `Effect::rate(72.0).life(90).sphere(1.0)` and `Emit::stream(EMBERS).density(fire.fuel).extent(fire.radius)`. Density is in 0..1; a birth keeps the density of its own tick. Extent scales the origin's volume, not speed or size. State a slot budget that fits all simultaneous generations: Lantern Field uses 24 slots and zero ring entries; changing density needs ring entries. Admission keeps a whole owner or names it as omitted. Every effect slot runs six vertices, including dead slots. The default admission limit is 16,384; the limit allocates no vertices itself. Choose the smaller budget your game needs. A restore presents before the renderer reads. Bursts and constant-density local streams reproduce from their declarations; retained density history reproduces within its restore depth. A load or a fork starts another history, giving older births its initial density. The renderer does not yet report individual particles. The kind is linked only by installation; its shaders are compacted at compile time. Section 3 of LLP 1183.010 records the kind’s byte ceilings and what they buy.
 
 ## 6. Cameras
 
@@ -689,8 +693,6 @@ What goes wrong: a recorder refuses speculative observation as “observe requir
 
 ## 12. Saves, checkpoints, and replays
 
-The one thing to know is that these preserve different boundaries.
-
 A save is canonical durable bytes and may be loaded by a compatible build. A checkpoint shares pages with one live history and is for cheap rollback; it is not a save. `restore` stays in the same history, while `checkpoint.open()` starts a new one. A replay capsule starts from a save or arguments and records confirmed input plus periodic hashes; `Replay` validates identity, schema, input shapes, chance mix, and tick rate before playback.
 
 `Registration::continues(current, old, steps)` lists a direct route from a saved identity to this build. Each old identity is listed once, and every list targets the same current identity. Lists never chain: if release A changes a `u32` from seconds to ticks in B, and B changes ticks to milliseconds in C, C's list for A must include both conversions. C's separate list for B contains only the second. Registering A to B beside B to C is refused, as are duplicate sources and an identity continuing itself.
@@ -885,8 +887,6 @@ pub fn window() -> Options<GuideGame> {
 What goes wrong: a script given without `--held` is refused as “a script needs a held clock; fix: add --held”.
 
 ## 16. When it is slow or large
-
-The one thing to know is to measure the stage that owns the work before changing architecture.
 
 First inspect scenario budgets and core counters for rows written, rows propagated, and pages copied; renderer measurement separates `sync` from `frame`; the delivery build reports code, data, and compressed bytes. Then check the common expensive mistakes:
 

@@ -255,7 +255,7 @@
 ["1198/1",[[1,null,"View","width:400px;align-items:flex-start;display:flex",""],[2,1,"Control","","",{"props":["type=Str(\"checkbox\")"]}]],[[2,[null,null,13,13]]],"",{"offer":["400","600"]}]
 ["1198/2",[[1,null,"View","width:400px;align-items:flex-start;display:flex",""],[2,1,"Control","","",{"props":["type=Str(\"checkbox\")"],"intrinsic":[22.0,22.0]}]],[[2,[null,null,22,22]]],"",{"offer":["400","600"]}]
 ["1198/3",[[1,null,"View","width:400px;align-items:flex-start;display:flex",""],[2,1,"Control","","",{"props":["type=Str(\"checkbox\")"],"intrinsic":[22.0,22.0]}],[3,1,"Control","","",{"props":["type=Str(\"checkbox\")"]}]],[[3,[null,null,22,22]]],"",{"offer":["400","600"]}]
-["1198/4",[[1,null,"View","width:400px;align-items:flex-start;display:flex",""],[2,1,"Control","","",{"props":["type=Str(\"checkbox\")"],"intrinsic":[22.0,22.0]}],[3,1,"Control","","",{"props":["type=Str(\"checkbox\")"],"intrinsic":[22.0,22.0]}]],[[3,[null,null,22,22]]],"",{"offer":["400","600"]}]
+["1198/4",[[1,null,"View","width:400px;align-items:flex-start;display:flex",""],[2,1,"Control","","",{"props":["type=Str(\"checkbox\")"],"intrinsic":[22.0,22.0]}],[3,1,"Control","","",{"props":["type=Str(\"checkbox\")"],"intrinsic":[22.0,22.0]}]],[[3,[null,null,22,22]]],"source asserts an unchanged receipt after an equal report, not geometry",{"offer":["400","600"]}]
 ["1198/5",[[1,null,"View","width:400px;align-items:flex-start;display:flex",""],[2,1,"Control","","",{"props":["type=Str(\"checkbox\")"],"intrinsic":[22.0,22.0]}],[3,1,"Control","","",{"props":["type=Str(\"checkbox\")"],"intrinsic":[30.0,30.0]}],[4,1,"Control","","",{"props":["type=Str(\"checkbox\")"]}]],[[2,[null,null,22,22]],[3,[null,null,30,30]],[4,[null,null,30,30]]],"",{"offer":["400","600"]}]
 # kernel/tests/it/browser_controls.rs:528 a_progress_bar_follows_its_font_size_and_its_value
 ["528/1",[[1,null,"View","width:400px",""],[2,1,"Control","","",{"props":["type=Str(\"progress\")"]}]],[[2,[null,null,20,20]]],""]
@@ -1363,7 +1363,7 @@
 # kernel/tests/it/browser_controls.rs:1134 textarea_rows_scale_intrinsic_lines_and_explicit_height_still_wins
 ["1134/1",[[1,null,"View","width:400px",""],[2,1,"TextInput","","",{"props":["type=Str(\"textarea\")","semanticTag=Str(\"textarea\")"]}]],[],""]
 ["1134/2",[[1,null,"View","width:400px",""],[2,1,"TextInput","","",{"props":["type=Str(\"textarea\")","semanticTag=Str(\"textarea\")","rows=Int(3)"]}]],[],""]
-["1134/3",[[1,null,"View","width:400px",""],[2,1,"TextInput","height:45px","",{"props":["type=Str(\"textarea\")","semanticTag=Str(\"textarea\")","rows=Int(3)"]}]],[],""]
+["1134/3",[[1,null,"View","width:400px",""],[2,1,"TextInput","height:45px","",{"props":["type=Str(\"textarea\")","semanticTag=Str(\"textarea\")","rows=Int(3)"]}]],[[2,[null,null,null,45]]],""]
 # kernel/tests/it/browser_controls.rs:911 the_block_sizing_marker_follows_a_pressables_href_from_its_initial_props
 ["911/1",[[1,null,"View","width:400px",""],[2,1,"Pressable","","",{"props":["href=Str(\"/initial-link\")"]}],[3,2,"View","width:40px;height:18px",""]],[[2,[null,null,400,null]]],""]
 ["911/2",[[1,null,"View","width:400px",""],[2,1,"Pressable","",""],[3,2,"View","width:40px;height:18px",""]],[[2,[null,null,40,null]]],""]

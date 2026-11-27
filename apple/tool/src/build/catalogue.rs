@@ -16,6 +16,25 @@ const SKELIOS: &str = "target/skelios";
 const RELEASE_CONFIG: &str = "apple/tool/release.toml";
 const PRIVATE_STAMP: &str = "private";
 
+pub(super) fn root_manifest_input(bytes: &[u8]) -> Result<String> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|error| format!("read root Cargo.toml as UTF-8: {error}; fix Cargo.toml"))?;
+    let mut manifest: toml::Table = text
+        .parse()
+        .map_err(|error| format!("parse root Cargo.toml: {error}; fix Cargo.toml"))?;
+    if let Some(workspace) = manifest
+        .get_mut("workspace")
+        .and_then(toml::Value::as_table_mut)
+    {
+        for key in ["members", "exclude", "default-members"] {
+            workspace.remove(key);
+        }
+    }
+    toml::to_string(&manifest).map_err(|error| {
+        format!("serialize root Cargo.toml for the Apple build key: {error}").into()
+    })
+}
+
 #[cfg(test)]
 fn fixture_directory(name: &str) -> PathBuf {
     let target = std::env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into());

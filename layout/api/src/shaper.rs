@@ -2,7 +2,33 @@
 use crate::{Epoch, FontStyle, NodeKey};
 use std::ops::Range;
 crate::types::id_types! {
-    FontId: u32, FeatureSetId: u32, Script: u32, Lang: u32, BidiLevel: u8,
+    FeatureSetId: u32, Script: u32, Lang: u32, BidiLevel: u8,
+}
+
+/// A face in the catalogue and its CSS pixel size. The face index alone is
+/// serialized in glyph records; size participates in every measurement key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FontInstance(pub u32, u32);
+
+pub type FontId = FontInstance;
+
+/// Construct a catalogue face at the initial CSS size.
+#[allow(non_snake_case)]
+pub const fn FontId(index: u32) -> FontId {
+    FontInstance(index, 16_f32.to_bits())
+}
+impl Default for FontInstance {
+    fn default() -> Self {
+        FontId(0)
+    }
+}
+impl FontInstance {
+    pub fn at_size(self, px: f32) -> Self {
+        Self(self.0, px.to_bits())
+    }
+    pub fn size(self) -> f32 {
+        f32::from_bits(self.1)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -93,7 +119,9 @@ impl ShapeInput {
 }
 impl ShapeRequest<'_> {
     pub fn is_valid(&self) -> bool {
-        self.target.end <= u32::MAX as usize
+        self.font.size().is_finite()
+            && self.font.size() >= 0.
+            && self.target.end <= u32::MAX as usize
             && self.context.start <= self.target.start
             && self.target.end <= self.context.end
             && self.paragraph.get(self.context.clone()).is_some()
@@ -102,7 +130,9 @@ impl ShapeRequest<'_> {
 
     pub fn accepts(&self, run: &ShapedRun) -> bool {
         let mut previous = None;
+        // A substituted face is shaped at the requested size.
         self.is_valid()
+            && run.font.size().to_bits() == self.font.size().to_bits()
             && run.glyphs.iter().all(|glyph| {
                 let accepted = self.accepts_glyph(glyph, previous);
                 previous = Some(glyph.cluster);
@@ -196,7 +226,7 @@ impl Shaper for DeterministicShaper {
         if text.is_empty() {
             vec![]
         } else {
-            vec![(0..text.len(), style.font)]
+            vec![(0..text.len(), style.font.at_size(style.size))]
         }
     }
     fn word_boundaries(&mut self, _: &str, _: Lang) -> Option<Segmentation> {

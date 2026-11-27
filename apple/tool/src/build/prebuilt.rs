@@ -150,7 +150,13 @@ impl Recipe {
             ResidentKind::Canvas => "resident-canvas-draw-v1",
             ResidentKind::CanvasCalls => "resident-canvas-calls-v1",
         };
-        input_key(self.packages(), SDK, &format!("{TRIPLE};{version}"), read)
+        input_key(
+            &root(),
+            self.packages(),
+            SDK,
+            &format!("{TRIPLE};{version}"),
+            read,
+        )
     }
 
     pub(super) fn rust_flags(&self, measure: bool) -> String {
@@ -313,15 +319,26 @@ pub(super) struct Identity {
 }
 
 pub(super) fn input_key(
+    workspace: &Path,
     names: &[&str],
     sdk_name: &str,
     recipe: &str,
     read: impl Fn(&Path) -> std::io::Result<Vec<u8>>,
 ) -> Result<Identity> {
-    let workspace = root();
+    let manifest = workspace.join("Cargo.toml");
     let metadata: serde_json::Value = serde_json::from_str(&run(
         "cargo",
-        &strings(&["metadata", "--locked", "--offline", "--format-version", "1"]),
+        &strings(&[
+            "metadata",
+            "--locked",
+            "--offline",
+            "--format-version",
+            "1",
+            "--manifest-path",
+            manifest
+                .to_str()
+                .ok_or("Cargo manifest path is not UTF-8")?,
+        ]),
     )?)
     .map_err(|e| e.to_string())?;
     let packages = metadata["packages"]
@@ -330,6 +347,15 @@ pub(super) fn input_key(
     let nodes = metadata["resolve"]["nodes"]
         .as_array()
         .ok_or("cargo metadata lacks resolved dependencies")?;
+    let workspace_members = metadata["workspace_members"]
+        .as_array()
+        .ok_or("cargo metadata lacks workspace members")?
+        .iter()
+        .map(|id| {
+            id.as_str()
+                .ok_or("cargo metadata has an invalid workspace member")
+        })
+        .collect::<std::result::Result<BTreeSet<_>, _>>()?;
     let mut pending = names
         .iter()
         .map(|name| {
@@ -342,6 +368,7 @@ pub(super) fn input_key(
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let mut selected = BTreeSet::new();
     let mut roots = BTreeSet::new();
+    let mut membership = BTreeMap::new();
     while let Some(id) = pending.pop() {
         if !selected.insert(id) {
             continue;
@@ -350,20 +377,21 @@ pub(super) fn input_key(
             .iter()
             .find(|p| p["id"] == id)
             .ok_or("resolved package is missing")?;
-        if package["source"].is_null() {
+        let identity = if package["source"].is_null() {
             let manifest = Path::new(
                 package["manifest_path"]
                     .as_str()
                     .ok_or("package lacks manifest")?,
             );
-            roots.insert(
-                manifest
-                    .parent()
-                    .ok_or("manifest lacks directory")?
-                    .strip_prefix(&workspace)
-                    .map_err(|e| e.to_string())?,
-            );
-        }
+            let relative = manifest
+                .strip_prefix(workspace)
+                .map_err(|e| e.to_string())?;
+            roots.insert(relative.parent().ok_or("manifest lacks directory")?);
+            (0, relative.as_os_str().as_encoded_bytes())
+        } else {
+            (1, id.as_bytes())
+        };
+        membership.insert(identity, workspace_members.contains(id));
         let node = nodes
             .iter()
             .find(|n| n["id"] == id)
@@ -388,6 +416,10 @@ pub(super) fn input_key(
         }
     }
     let mut args = strings(&[
+        "-C",
+        workspace
+            .to_str()
+            .ok_or("Cargo workspace path is not UTF-8")?,
         "ls-files",
         "--cached",
         "--others",
@@ -404,8 +436,14 @@ pub(super) fn input_key(
         ".cargo/config.toml",
     ]));
     let mut hash = Sha256::new();
+    hash.update((membership.len() as u64).to_le_bytes());
+    for ((origin, id), member) in membership {
+        hash.update([origin, u8::from(member)]);
+        hash.update((id.len() as u64).to_le_bytes());
+        hash.update(id);
+    }
     let files = run("git", &args)?;
-    hash_files(&mut hash, &workspace, &files, read)?;
+    hash_files(&mut hash, workspace, &files, read)?;
     for name in [
         "RUSTFLAGS",
         "CARGO_ENCODED_RUSTFLAGS",
@@ -469,10 +507,52 @@ fn hash_files(
         hash.update(file.as_bytes());
         let bytes = read(&workspace.join(path))
             .map_err(|e| format!("host input {file}: {e}; restore the input before rebuilding"))?;
+        let bytes = if file == "Cargo.toml" {
+            catalogue::root_manifest_input(&bytes)?.into_bytes()
+        } else {
+            bytes
+        };
         hash.update((bytes.len() as u64).to_le_bytes());
         hash.update(bytes);
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn resident_key_excludes_root_member_lists_and_keeps_the_whole_lockfile() {
+    let digest = |manifest: &str, lock: &str| {
+        let mut hash = Sha256::new();
+        hash_files(
+            &mut hash,
+            Path::new(""),
+            "Cargo.toml\0Cargo.lock\0",
+            |file| {
+                let text = match file.to_str().unwrap() {
+                    "Cargo.toml" => manifest,
+                    "Cargo.lock" => lock,
+                    _ => panic!("unexpected resident input {file:?}"),
+                };
+                Ok(text.as_bytes().to_vec())
+            },
+        )
+        .unwrap();
+        hash.finalize()
+    };
+    let baseline = "[workspace]\nmembers=['reached']\n";
+    let added = "[workspace]\nmembers=['reached','unrelated']\n";
+    let lock = "version = 4\n[[package]]\nname='reached'\nversion='0.1.0'\n";
+    let expanded_lock = format!("{lock}[[package]]\nname='unrelated'\nversion='0.1.0'\n");
+    assert_eq!(
+        digest(baseline, lock),
+        digest(added, lock),
+        "adding a member changed the root manifest contribution"
+    );
+    assert_ne!(
+        digest(added, lock),
+        digest(added, &expanded_lock),
+        "adding an unrelated record did not change the lockfile contribution"
+    );
 }
 
 fn cache() -> Result<PathBuf> {

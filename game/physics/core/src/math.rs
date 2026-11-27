@@ -24,6 +24,20 @@ pub fn det_max(a: f32, b: f32) -> f32 {
     norm_zero(if a > b { a } else { b })
 }
 
+/// `f32::clamp` for bounds known ordered, without its bound check, whose message
+/// formats floats and would link float formatting into a module. Either zero
+/// result is `+0.0` (D3).
+#[inline]
+pub fn clamp_ordered(x: f32, low: f32, high: f32) -> f32 {
+    norm_zero(if x < low {
+        low
+    } else if x > high {
+        high
+    } else {
+        x
+    })
+}
+
 pub fn det_clamp(x: f32, low: f32, high: f32) -> f32 {
     assert!(low <= high);
     det_min(det_max(x, low), high)

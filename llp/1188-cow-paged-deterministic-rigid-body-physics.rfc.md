@@ -228,7 +228,9 @@ dy   = ((a12 * x) - (a11 * y)) / det
 
 Perform the divisions only if `a11 > 0`, `a22 > 0` and `det > (1e-6 * prod)`. Otherwise choose the larger positive diagonal, first tangent on a tie, solve that coordinate alone, set the other accumulated coordinate to zero and count `degenerate_rows`. With neither diagonal positive set both coordinates to zero. Project the candidate accumulated vector onto the isotropic disk of radius `mu*j`. For squared length above the squared radius, multiply both coordinates by `radius / sqrt(length_squared)`. Apply only the difference from the old vector. Use the same projection whenever relaxation reduces the support impulse. Open speculative gaps transmit no dry friction.
 
-**Relaxation.** After biased drift, refresh lever arms, masses and `s`. Run exactly `relaxation_iterations` velocity-only sweeps. A contact qualifies only with updated `s <= slop`, and a speculative gap is skipped for as long as `s > 0`. Use hard scales `(1, 0)`, zero bias and the *existing* biased `j`, clamped nonnegative. A negative increment can remove excess push-out velocity. Reproject or solve the tangent block against the updated `j`. Hard distance joints use zero bias and their existing signed `j`. Soft distance joints receive **no hard relaxation**. Keep the integrated poses.
+**Relaxation.** After biased drift, refresh `s`; in 2D, and for joints in both dimensions, also refresh lever arms and masses. Run exactly `relaxation_iterations` velocity-only sweeps. A contact qualifies only with updated `s <= slop`, and a speculative gap is skipped for as long as `s > 0`. Use hard scales `(1, 0)`, zero bias and the *existing* biased `j`, clamped nonnegative. A negative increment can remove excess push-out velocity. Reproject or solve the tangent block against the updated `j`. Hard distance joints use zero bias and their existing signed `j`. Soft distance joints receive **no hard relaxation**. Keep the integrated poses.
+
+**Held 3D contact terms.** A 3D contact row computes its lever arms, effective masses `K`, the friction block and the angular responses `A_low(r_low × d)` and `A_high(r_high × d)` for `d` in `normal, t1, t2` once, from the gathered tick-start poses, and holds them through every substep and relaxation sweep. Each refresh measures a point's `s` from its two root-local anchors along the normal turned into each root's frame. An impulse reaches angular velocity as `(w_n * jn + w_t1 * jt1) + w_t2 * jt2` from the held responses, not as `A(r × P)`. The rows' divisions keep the order stated above. Holding the terms is admissible: they are fixed functions of the saved tick-start state, so restore, fork and reload continue bit for bit, and within one tick a turn moves an arm by at most the body's angular travel, which the soft row's compliance absorbs.
 
 **Restitution.** Per point and closing episode, capture `v_approach = dot(n,v_rel)` after forces and before warm start or speculative braking. For a gap whose free motion reaches contact this substep, carry that incoming speed through the gap solve and drift. Retain it in tick scratch while the predicted encounter is pending. Mark an actual closure on overlap or certified TOI. Keep a per-point flag for a positive normal response this tick, excluding mere reapplication of a seed. After relaxation, an actual closure with that flag and `v_approach < -restitution_threshold` uses `e = max(e_low,e_high)`, `v_target = (-e) * v_approach`, and `j_bounce = max(0, (v_target - dot(n,v_rel)) / k_n)`. Apply once for the episode. Consume the episode even when the target is already attained. A later separation followed by a distinct approach can start another episode. A gap alone cannot bounce. **Never add `j_bounce` to the persisted normal impulse or friction radius.** The D4 time-local impact pass uses the same incoming-speed and restitution rule before continuing its drift.
 
@@ -407,26 +409,8 @@ The remaining time covers candidate generation, gather, force integration, drift
 
 ### Qualification readings
 
-The x86-64 release benchmarks measure 600 ticks after 120 warm-up ticks for each active pile. Checkpoint and idle tests hold 8,000 bodies.
+The x86-64 release benchmarks measure 600 ticks after 120 warm-up ticks for each active pile. Checkpoint and idle tests hold 8,000 bodies. The density bars count support manifolds and support points: a contact point supports when its final normal impulse is positive, so an open speculative gap does not count. The shipment fixtures execute three ticks with size optimization, fat LTO, stripped custom sections and identical Brotli settings. Core alone and core with unused physics must be byte-identical after stripping, and all four modules must have zero ordered-map symbols.
 
-| Fixture | 2D | 3D | Target |
-|---|---:|---:|---:|
-| Checkpoint p95 | 0.661 µs | 0.662 µs | ≤5 µs each |
-| Idle tick p95 | 1.042 µs | 0.722 µs | <200 µs each |
-| Active pile p50 | 3.645 ms | 26.732 ms | — |
-| Active pile p95 | 3.755 ms | 38.430 ms | ≤4.0 ms in 2D, ≤12.0 ms in 3D |
-| Minimum active manifolds | 3,880 | 6,843 | 3,500 in 2D, 4,500 in 3D |
-| Minimum active points | 7,760 | 17,280 | 6,500 in 2D, 16,000 in 3D |
+The readings live in one record: each hourly run's line in `loop/src/hourly/recorded.jsonl`, and, for a bar not yet met, its entry in `game/physics/awaited.toml` with the reading that keeps it open and the condition that closes it. The hourly commands enforce density, checkpoint, idle and shipment correctness. The spatial timing and byte rows fail on their unmet bars and are awaited, so each hourly record keeps their readings.
 
-The shipment fixtures execute three ticks with size optimization, fat LTO, stripped custom sections and identical Brotli settings. Core alone and core with unused physics are byte-identical after stripping. All four modules have zero ordered-map symbols.
-
-| Fixture | Stripped bytes | Brotli bytes | Delta in bytes | Budget in bytes |
-|---|---:|---:|---:|---:|
-| Core | 139,240 | 49,592 | 0 | — |
-| Core with unused physics | 139,240 | 49,592 | 0 | 0 |
-| 2D with swept CCD | 420,622 | 137,300 | 87,708 | 35,840 |
-| 3D with hull, mesh and swept CCD | 466,483 | 151,622 | 102,030 | 61,440 |
-
-The unmet bars and their closure conditions are in `game/physics/awaited.toml`. The hourly commands enforce density, checkpoint, idle and shipment correctness. The spatial timing and byte rows fail on their unmet bars and are awaited, so each hourly record keeps their readings.
-
-The 300-tick x86-64 and wasm32 traces match the pinned digests `0xbf4b86a01913c5c4` in 2D and `0x6b33fde06eeabad6` in 3D. Each trace samples the saved state at ticks 10 through 300, including boxes, spheres, capsules, convex geometry, a joint and a sleeping body woken by impact. The arm64 leg remains pending, and the replay timing is apportioned from the two measured architecture legs.
+The 300-tick x86-64 and wasm32 traces match the digests pinned in `game/physics/scripts/digests.txt`. Each trace samples the saved state at ticks 10 through 300, including boxes, spheres, capsules, convex geometry, a joint and a sleeping body woken by impact. The arm64 leg remains pending, and the replay timing is apportioned from the two measured architecture legs.

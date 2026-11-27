@@ -1,5 +1,5 @@
 use crate::Curve;
-use exact_game_math::{ceil, round};
+use std::borrow::Cow;
 
 /// Index in the game's effects table; a table refuses the wrong kind or an absent id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,7 +13,7 @@ pub struct Refusal {
     pub fix: &'static str,
 }
 impl Refusal {
-    pub(crate) fn new(
+    pub(crate) const fn new(
         code: &'static str,
         effect: &'static str,
         field: &'static str,
@@ -204,7 +204,7 @@ pub enum Definition {
     Particle(Effect),
     Trail(TrailEffect),
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Named {
     pub name: &'static str,
     pub definition: Definition,
@@ -217,10 +217,20 @@ impl Named {
 /// Declares handles and `EFFECTS`, in declaration order; no constructor registers it.
 #[macro_export]
 macro_rules! effects {
-    ($($vis:vis $name:ident = $value:expr;)*) => {
-        const _: () = { #[allow(non_camel_case_types, dead_code)] enum Index { $($name),* } };
+    (hz: $hz:expr; $($vis:vis $name:ident = $value:expr;)*) => {
         $crate::effects!(@ids [] $($vis $name = $value;)*);
-        pub const EFFECTS: &[$crate::Named] = &[$($crate::Named::new(stringify!($name), ($value).definition())),*];
+        pub const EFFECTS: &$crate::Constants<{ <[&str]>::len(&[$(stringify!($name)),*]) }> =
+            &match $crate::Constants::new(
+                [$($crate::Named::new(stringify!($name), ($value).definition())),*], $hz,
+            ) {
+                Ok(content) => content,
+                Err(refusal) => panic!("{}", refusal.fix),
+            };
+    };
+    ($($vis:vis $name:ident = $value:expr;)*) => {
+        $crate::effects!(@ids [] $($vis $name = $value;)*);
+        pub const EFFECTS: &[$crate::Named] =
+            &[$($crate::Named::new(stringify!($name), ($value).definition())),*];
     };
     (@ids [$($seen:ident),*]) => {};
     (@ids [$($seen:ident),*] $vis:vis $name:ident = $value:expr; $($rest:tt)*) => {
@@ -229,7 +239,7 @@ macro_rules! effects {
     };
 }
 /// Validated interval: `m` births spread over `q` steps. Period and offsets fit 24 bits.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Compiled {
     pub name: &'static str,
     pub effect: Effect,
@@ -244,23 +254,30 @@ pub struct Compiled {
 impl Compiled {
     /// Drag-free envelope, including the quad and velocity stretch.
     /// Culling stays conservative; heavy drag can make this 240 times the travel.
-    pub fn reach(&self, extent: f32) -> [f32; 3] {
+    pub const fn reach(&self, extent: f32) -> [f32; 3] {
         let e = self.effect;
         let t = (e.life + e.jitter) / self.hz as f32;
         let speed = e.speed[0].abs().max(e.speed[1].abs());
-        std::array::from_fn(|axis| {
-            e.shape.extents[axis] * extent.abs()
+        let mut result = [0.0; 3];
+        let mut axis = 0;
+        while axis < 3 {
+            result[axis] = e.shape.extents[axis] * extent.abs()
                 + speed * t
                 + e.gravity[axis].abs() * (t * t * 0.5)
-                + e.size[0].max(e.size[1]) * (1.0 + e.stretch * (speed + e.gravity[axis].abs() * t))
-        })
+                + e.size[0].max(e.size[1])
+                    * (1.0 + e.stretch * (speed + e.gravity[axis].abs() * t));
+            axis += 1;
+        }
+        result
     }
     /// 192 bytes, little endian words. See `layout.md` for every offset.
-    pub fn payload(&self) -> [u8; 192] {
+    pub const fn payload(&self) -> [u8; 192] {
         let e = self.effect;
-        let (cell, frames) = e.picture.unwrap_or((u32::MAX, 1));
-        let mut w = [0u32; 48];
-        w[..36].copy_from_slice(&[
+        let (cell, frames) = match e.picture {
+            Some(pair) => pair,
+            None => (u32::MAX, 1),
+        };
+        let w = [
             self.q,
             self.m,
             self.slots,
@@ -291,26 +308,28 @@ impl Compiled {
             e.stretch.to_bits(),
             cell,
             frames,
-            u32::from(e.additive),
-            u32::from(e.world),
+            e.additive as u32,
+            e.world as u32,
             self.drawn_rate.to_bits(),
             0,
             0,
             0,
-        ]);
+        ];
         words(w)
     }
 }
-pub(crate) fn words<const N: usize, const B: usize>(words: [u32; N]) -> [u8; B] {
+pub(crate) const fn words<const N: usize, const B: usize>(words: [u32; N]) -> [u8; B] {
     let mut bytes = [0; B];
-    for (to, word) in bytes.chunks_exact_mut(4).zip(words) {
-        to.copy_from_slice(&word.to_le_bytes());
+    let mut i = 0;
+    while i < N * 4 {
+        bytes[i] = (words[i / 4] >> (i % 4 * 8)) as u8;
+        i += 1;
     }
     bytes
 }
 #[derive(Debug)]
 pub struct Table {
-    rows: Vec<(Named, Compiled)>,
+    rows: Cow<'static, [(Named, Compiled)]>,
     pub build: Build,
 }
 /// Game-wide history retention, independent of any effect's lifetime.
@@ -329,169 +348,18 @@ impl Table {
         Self::build_with(rows, hz, cells, Build::default())
     }
     pub fn build_with(rows: &[Named], hz: u32, cells: u32, build: Build) -> Result<Self, Refusal> {
-        let mut compiled = Vec::with_capacity(rows.len());
-        for row in rows {
-            let e = match row.definition {
-                Definition::Particle(e) => e,
-                Definition::Trail(t) => t.style,
-            };
-            let refuse = |code, field, fix| Refusal::new(code, row.name, field, fix);
-            if hz == 0 {
-                return Err(refuse("FX00", "hz", "use a positive tick rate"));
-            }
-            let Effect {
-                count,
-                rate,
-                shape,
-                life,
-                jitter,
-                speed,
-                spread,
-                gravity,
-                drag,
-                size,
-                size_curve: _,
-                colour: _,
-                colour_curve: _,
-                spin,
-                stretch,
-                picture,
-                additive: _,
-                world: _,
-            } = e;
-            for (field, value) in [
-                ("rate", rate),
-                ("life", life),
-                ("jitter", jitter),
-                ("speed", speed[0]),
-                ("speed", speed[1]),
-                ("spread", spread),
-                ("drag", drag),
-                ("size", size[0]),
-                ("size", size[1]),
-                ("spin", spin),
-                ("stretch", stretch),
-            ]
-            .into_iter()
-            .chain(shape.extents.map(|v| ("shape", v)))
-            .chain(gravity.map(|v| ("gravity", v)))
-            {
-                if !value.is_finite() {
-                    return Err(refuse("FX07", field, "use a finite value"));
-                }
-            }
-            if life < 1.0 {
-                return Err(refuse("FX02", "life", "use at least one tick"));
-            }
-            if jitter < 0.0 {
-                return Err(refuse("FX03", "jitter", "use nonnegative jitter"));
-            }
-            if life + jitter > 3600.0 {
-                return Err(refuse(
-                    "FX04",
-                    "life",
-                    "keep life plus jitter at most 3600 ticks",
-                ));
-            }
-            if drag < 0.0
-                || stretch < 0.0
-                || !(0.0..=std::f32::consts::PI).contains(&spread)
-                || speed[0] > speed[1]
-                || size.iter().chain(shape.extents.iter()).any(|v| *v < 0.0)
-                || shape.kind > 3
-            {
-                return Err(refuse(
-                    "FX09",
-                    "shape/motion",
-                    "use nonnegative dimensions and drag, ordered speed and spread in 0..pi",
-                ));
-            }
-            if let Some((cell, frames)) = picture {
-                if frames == 0 || cell >= cells || frames > cells - cell {
-                    return Err(refuse("FX08", "picture", "use cells inside the atlas"));
-                }
-            }
-            if let Definition::Trail(t) = row.definition {
-                if !(2..=256).contains(&t.points) || !t.spacing.is_finite() || t.spacing <= 0.0 {
-                    return Err(refuse(
-                        "FX10",
-                        "points/spacing",
-                        "use 2..256 points and positive finite spacing",
-                    ));
-                }
-            }
-            let longest = ceil(life + jitter) as u32;
-            let steps = ceil((life + jitter) * 256.0) as u32;
-            let (mut q, mut m, mut slots, mut period) = (1, 1, count, steps);
-            if count == 0 {
-                let interval = 256.0 * hz as f32 / rate;
-                if rate <= 0.0 || round(interval) < 1.0 {
-                    return Err(refuse(
-                        "FX01",
-                        "rate",
-                        "use a positive rate at most 512 births per tick",
-                    ));
-                }
-                if interval >= 16777216.0 {
-                    return Err(refuse(
-                        "FX06",
-                        "period",
-                        "use a repeated burst or a shorter interval",
-                    ));
-                }
-                let mut error = f32::MAX;
-                for births in 1..=256 {
-                    let steps = round(interval * births as f32) as u32;
-                    if steps >= 1 << 24 {
-                        break;
-                    }
-                    let difference =
-                        (256.0 * hz as f32 * births as f32 / steps as f32 / rate - 1.0).abs();
-                    if difference < error {
-                        (q, m, error) = (steps, births, difference);
-                    }
-                    if error < 0.00001 {
-                        break;
-                    }
-                }
-                let groups = steps.div_ceil(q);
-                slots = groups * m;
-                period = groups * q;
-            }
-            if slots == 0 || slots > 16384 {
-                return Err(refuse("FX05", "slots", "use at most 16384 live slots"));
-            }
-            if period >= 1 << 24 {
-                return Err(refuse("FX06", "period", "keep the period below 2^24 steps"));
-            }
-            let result = Compiled {
-                name: row.name,
-                effect: e,
-                hz,
-                q,
-                m,
-                slots,
-                period,
-                longest,
-                drawn_rate: if count == 0 {
-                    256.0 * hz as f32 * m as f32 / q as f32
-                } else {
-                    0.0
-                },
-            };
-            if result.reach(1.0).iter().any(|v| !v.is_finite()) {
-                return Err(refuse(
-                    "FX07",
-                    "reach",
-                    "reduce motion or dimensions to a finite reach",
-                ));
-            }
-            compiled.push((*row, result));
-        }
+        let rows = rows
+            .iter()
+            .map(|row| compile(*row, hz, cells).map(|c| (*row, c)))
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
-            rows: compiled,
+            rows: Cow::Owned(rows),
             build,
         })
+    }
+    /// The checked rows in declaration order.
+    pub fn rows(&self) -> &[(Named, Compiled)] {
+        &self.rows
     }
     /// Allocates a particle history using the game's declared restore depth.
     pub fn ring(&self, id: Id) -> Result<crate::Ring, Refusal> {
@@ -536,5 +404,301 @@ impl Table {
                     "use a trail handle from this table",
                 )
             })
+    }
+}
+
+const fn compile(row: Named, hz: u32, cells: u32) -> Result<Compiled, Refusal> {
+    let e = match row.definition {
+        Definition::Particle(e) => e,
+        Definition::Trail(t) => t.style,
+    };
+    macro_rules! refuse {
+        ($code:expr, $field:expr, $fix:expr $(,)?) => {
+            Refusal::new($code, row.name, $field, $fix)
+        };
+    }
+    if hz == 0 {
+        return Err(refuse!("FX00", "hz", "use a positive tick rate"));
+    }
+    let Effect {
+        count,
+        rate,
+        shape,
+        life,
+        jitter,
+        speed,
+        spread,
+        gravity,
+        drag,
+        size,
+        size_curve: _,
+        colour: _,
+        colour_curve: _,
+        spin,
+        stretch,
+        picture,
+        additive: _,
+        world: _,
+    } = e;
+    let values = [
+        ("rate", rate),
+        ("life", life),
+        ("jitter", jitter),
+        ("speed", speed[0]),
+        ("speed", speed[1]),
+        ("spread", spread),
+        ("drag", drag),
+        ("size", size[0]),
+        ("size", size[1]),
+        ("spin", spin),
+        ("stretch", stretch),
+        ("shape", shape.extents[0]),
+        ("shape", shape.extents[1]),
+        ("shape", shape.extents[2]),
+        ("gravity", gravity[0]),
+        ("gravity", gravity[1]),
+        ("gravity", gravity[2]),
+    ];
+    let mut i = 0;
+    while i < values.len() {
+        let (field, value) = values[i];
+        i += 1;
+        if !value.is_finite() {
+            return Err(refuse!("FX07", field, "use a finite value"));
+        }
+    }
+    if life < 1.0 {
+        return Err(refuse!("FX02", "life", "use at least one tick"));
+    }
+    if jitter < 0.0 {
+        return Err(refuse!("FX03", "jitter", "use nonnegative jitter"));
+    }
+    if life + jitter > 3600.0 {
+        return Err(refuse!(
+            "FX04",
+            "life",
+            "keep life plus jitter at most 3600 ticks",
+        ));
+    }
+    if drag < 0.0
+        || stretch < 0.0
+        || (spread < 0.0 || spread > std::f32::consts::PI)
+        || speed[0] > speed[1]
+        || (size[0] < 0.0
+            || size[1] < 0.0
+            || shape.extents[0] < 0.0
+            || shape.extents[1] < 0.0
+            || shape.extents[2] < 0.0)
+        || shape.kind > 3
+    {
+        return Err(refuse!(
+            "FX09",
+            "shape/motion",
+            "use nonnegative dimensions and drag, ordered speed and spread in 0..pi",
+        ));
+    }
+    if let Some((cell, frames)) = picture {
+        if frames == 0 || cell >= cells || frames > cells - cell {
+            return Err(refuse!("FX08", "picture", "use cells inside the atlas"));
+        }
+    }
+    if let Definition::Trail(t) = row.definition {
+        if (t.points < 2 || t.points > 256) || !t.spacing.is_finite() || t.spacing <= 0.0 {
+            return Err(refuse!(
+                "FX10",
+                "points/spacing",
+                "use 2..256 points and positive finite spacing",
+            ));
+        }
+    }
+    let longest = (life + jitter).ceil() as u32;
+    let steps = ((life + jitter) * 256.0).ceil() as u32;
+    let (mut q, mut m, mut slots, mut period) = (1, 1, count, steps);
+    if count == 0 {
+        let interval = 256.0 * hz as f32 / rate;
+        if rate <= 0.0 || interval.round() < 1.0 {
+            return Err(refuse!(
+                "FX01",
+                "rate",
+                "use a positive rate at most 512 births per tick",
+            ));
+        }
+        if interval >= 16777216.0 {
+            return Err(refuse!(
+                "FX06",
+                "period",
+                "use a repeated burst or a shorter interval",
+            ));
+        }
+        let mut error = f32::MAX;
+        let mut births = 1;
+        while births <= 256 {
+            let steps = (interval * births as f32).round() as u32;
+            if steps >= 1 << 24 {
+                break;
+            }
+            let difference = (256.0 * hz as f32 * births as f32 / steps as f32 / rate - 1.0).abs();
+            if difference < error {
+                (q, m, error) = (steps, births, difference);
+            }
+            if error < 0.00001 {
+                break;
+            }
+            births += 1;
+        }
+        let groups = steps.div_ceil(q);
+        slots = groups * m;
+        period = groups * q;
+    }
+    if slots == 0 || slots > 16384 {
+        return Err(refuse!("FX05", "slots", "use at most 16384 live slots"));
+    }
+    if period >= 1 << 24 {
+        return Err(refuse!(
+            "FX06",
+            "period",
+            "keep the period below 2^24 steps"
+        ));
+    }
+    let result = Compiled {
+        name: row.name,
+        effect: e,
+        hz,
+        q,
+        m,
+        slots,
+        period,
+        longest,
+        drawn_rate: if count == 0 {
+            256.0 * hz as f32 * m as f32 / q as f32
+        } else {
+            0.0
+        },
+    };
+    let reach = result.reach(1.0);
+    if !reach[0].is_finite() || !reach[1].is_finite() || !reach[2].is_finite() {
+        return Err(refuse!(
+            "FX07",
+            "reach",
+            "reduce motion or dimensions to a finite reach",
+        ));
+    }
+    Ok(result)
+}
+
+/// Content checked and packed together at its declared tick rate.
+///
+/// Cached rows and payloads cannot be supplied independently.
+/// ```compile_fail
+/// use exact_game_fx::{Constants, Effect, Named};
+/// const ROW: Named = Named::new("burst", Effect::burst(1).definition());
+/// let broken = Constants { named: [ROW], rows: [(ROW, ROW.checked(60))], packed: [[0; 192]] };
+/// ```
+#[derive(Debug)]
+pub struct Constants<const N: usize> {
+    named: [Named; N],
+    rows: [(Named, Compiled); N],
+    packed: [[u8; 192]; N],
+}
+impl<const N: usize> Constants<N> {
+    /// Checks every definition and packs its payload; refuses invalid content or tick rate.
+    pub const fn new(named: [Named; N], hz: u32) -> Result<Self, Refusal> {
+        const EMPTY: Named = Named::new("", Effect::burst(1).definition());
+        let mut rows = [(EMPTY, EMPTY.checked(1)); N];
+        let mut packed = [[0; 192]; N];
+        let mut at = 0;
+        while at < N {
+            let compiled = match compile(named[at], hz, u32::MAX) {
+                Ok(compiled) => compiled,
+                Err(refusal) => return Err(refusal),
+            };
+            packed[at] = compiled.payload();
+            rows[at] = (named[at], compiled);
+            at += 1;
+        }
+        Ok(Self {
+            named,
+            rows,
+            packed,
+        })
+    }
+}
+impl<const N: usize> std::ops::Deref for Constants<N> {
+    type Target = [Named];
+    fn deref(&self) -> &Self::Target {
+        &self.named
+    }
+}
+impl Named {
+    /// Compiles a constant row; panics with its remedy when the definition is invalid.
+    pub const fn checked(self, hz: u32) -> Compiled {
+        match compile(self, hz, u32::MAX) {
+            Ok(c) => c,
+            Err(r) => panic!("{}", r.fix),
+        }
+    }
+}
+/// A checked table and the payloads compiled from exactly its rows.
+/// ```compile_fail
+/// use exact_game_fx::{Prepared, Table};
+/// let broken = Prepared { table: Table::build(&[], 60, 1).unwrap(), packed: vec![] };
+/// ```
+#[derive(Debug)]
+pub struct Prepared {
+    table: Table,
+    packed: Vec<[u8; 192]>,
+}
+impl Prepared {
+    /// Transfers the checked table and its corresponding payloads to a producer.
+    pub fn into_parts(self) -> (Table, Vec<[u8; 192]>) {
+        (self.table, self.packed)
+    }
+}
+/// Supplies checked content and its effect payloads; constant sources run no compiler.
+pub trait Content {
+    /// Refuses invalid content, atlas bounds or an incompatible installation tick rate.
+    fn compile(self, hz: u32, cells: u32) -> Result<Prepared, Refusal>;
+}
+impl Content for &[Named] {
+    fn compile(self, hz: u32, cells: u32) -> Result<Prepared, Refusal> {
+        let table = Table::build(self, hz, cells)?;
+        let packed = table.rows.iter().map(|(_, c)| c.payload()).collect();
+        Ok(Prepared { table, packed })
+    }
+}
+impl<const N: usize> Content for &[Named; N] {
+    fn compile(self, hz: u32, cells: u32) -> Result<Prepared, Refusal> {
+        self.as_slice().compile(hz, cells)
+    }
+}
+impl<const N: usize> Content for &'static Constants<N> {
+    fn compile(self, hz: u32, cells: u32) -> Result<Prepared, Refusal> {
+        for (row, c) in &self.rows {
+            if c.hz != hz {
+                return Err(Refusal::new(
+                    "FX00",
+                    row.name,
+                    "hz",
+                    "declare effects at this tick rate",
+                ));
+            }
+            if let Some((cell, frames)) = c.effect.picture {
+                if cell >= cells || frames > cells - cell {
+                    return Err(Refusal::new(
+                        "FX08",
+                        row.name,
+                        "picture",
+                        "use cells inside the atlas",
+                    ));
+                }
+            }
+        }
+        Ok(Prepared {
+            table: Table {
+                rows: Cow::Borrowed(&self.rows),
+                build: Build::default(),
+            },
+            packed: self.packed.to_vec(),
+        })
     }
 }

@@ -50,6 +50,31 @@ fn release_metadata_refuses_resolution_overrides() {
 }
 
 #[test]
+fn root_manifest_input_excludes_only_workspace_member_lists() {
+    let text = fs::read_to_string(root().join("Cargo.toml")).unwrap();
+    let project = |manifest: &toml::Table| {
+        root_manifest_input(toml::to_string(manifest).unwrap().as_bytes()).unwrap()
+    };
+    let manifest: toml::Table = text.parse().unwrap();
+    let baseline = root_manifest_input(text.as_bytes()).unwrap();
+    for key in ["members", "exclude", "default-members"] {
+        let mut edited = manifest.clone();
+        let workspace = edited["workspace"].as_table_mut().unwrap();
+        let old = workspace.insert(key.into(), vec!["fixture-member"].into());
+        assert_ne!(old.as_ref(), workspace.get(key));
+        assert_eq!(project(&edited), baseline, "workspace.{key}");
+    }
+    let mut edited = manifest;
+    let workspace = edited["workspace"].as_table_mut().unwrap();
+    let resolver = workspace["resolver"].as_str().unwrap();
+    workspace.insert(
+        "resolver".into(),
+        if resolver == "3" { "2" } else { "3" }.into(),
+    );
+    assert_ne!(project(&edited), baseline);
+}
+
+#[test]
 fn metadata_follows_recipe_override_and_classifies_its_local_source() {
     let directory = root()
         .join("target")
@@ -200,9 +225,10 @@ struct ResolutionFixture {
 #[cfg(target_os = "macos")]
 impl ResolutionFixture {
     fn new(name: &str) -> Self {
-        let workspace = root()
-            .join("target")
-            .join(format!("catalogue-{name}-{}", std::process::id()));
+        let target = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| root().join("target"));
+        let workspace = target.join(format!("catalogue-{name}-{}", std::process::id()));
         fs::create_dir(&workspace).unwrap();
         let cleanup = prebuilt::Building(workspace.clone());
         for path in [
@@ -237,11 +263,11 @@ impl ResolutionFixture {
         .unwrap();
     }
 
-    fn lock(&self, members: &[&str]) -> Vec<String> {
+    fn lock(&self, members: &[&str], root_settings: &str) -> Vec<String> {
         let manifest = self.workspace.join("Cargo.toml");
         fs::write(
             &manifest,
-            format!("[workspace]\nresolver='2'\nmembers={members:?}\n"),
+            format!("[workspace]\nresolver='2'\nmembers={members:?}\n{root_settings}"),
         )
         .unwrap();
         let recipe = strings(&["--manifest-path", manifest.to_str().unwrap()]);
@@ -249,6 +275,28 @@ impl ResolutionFixture {
         lock.extend(recipe.clone());
         run_catalogue_tool("cargo", &lock, &compiler_loader()).unwrap();
         recipe
+    }
+
+    fn reached_keys(&self, recipe: &[String]) -> [String; 2] {
+        let recipes = [recipe.to_vec()];
+        [
+            ("iphonesimulator", "aarch64-apple-ios-sim"),
+            ("iphoneos", "aarch64-apple-ios"),
+        ]
+        .map(|(sdk, target)| {
+            let inputs = Inputs::load_from(
+                &self.workspace,
+                sdk,
+                &BTreeSet::from(["reached"]),
+                &BTreeSet::from([target]),
+                &recipes,
+                |path| fs::read(path),
+                cargo_metadata,
+            )
+            .unwrap();
+            assert_eq!(inputs.bypass, None);
+            inputs.key("reached", target, recipe)
+        })
     }
 
     fn load(
@@ -272,6 +320,337 @@ impl ResolutionFixture {
 
 #[cfg(target_os = "macos")]
 #[test]
+#[ignore = "reads the SDK and Rust target identities without compiling an archive"]
+fn catalogue_keys_survive_an_unrelated_workspace_member() {
+    let fixture = ResolutionFixture::new("unrelated-member");
+    fixture.package("reached", "[dependencies]\nshared={path='../shared'}\n");
+    fixture.package("shared", "");
+    let recipe = fixture.lock(&["reached", "shared"], "");
+    let lock = fixture.workspace.join("Cargo.lock");
+    let before_lock = fs::read_to_string(&lock).unwrap();
+    let before = fixture.reached_keys(&recipe);
+    fixture.package("unrelated", "[dependencies]\nitoa='=1.0.18'\n");
+    assert_eq!(
+        fixture.lock(&["reached", "shared", "unrelated"], ""),
+        recipe
+    );
+    let after_lock = fs::read_to_string(&lock).unwrap();
+    for name in ["unrelated", "itoa"] {
+        let record = format!("name = \"{name}\"");
+        assert!(!before_lock.contains(&record));
+        assert!(after_lock.contains(&record));
+    }
+    let after = fixture.reached_keys(&recipe);
+    eprintln!("simulator: {} -> {}", before[0], after[0]);
+    eprintln!("device:    {} -> {}", before[1], after[1]);
+    assert_eq!(before, after);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compiles a fixture and audits its real Cargo dependency records"]
+fn catalogue_audit_refuses_a_compiler_read_of_the_root_manifest() {
+    let fixture = ResolutionFixture::new("root-manifest-read");
+    fixture.package("reached", "");
+    fixture.package("unrelated", "");
+    let source = fixture.workspace.join("reached/src/lib.rs");
+    let mut recipe = fixture.lock(&["reached"], "");
+    let target = "aarch64-apple-ios";
+    let build = fixture.workspace.join("target/archive");
+    recipe.extend(strings(&[
+        "--offline",
+        "--locked",
+        "--lib",
+        "--release",
+        "--crate-type",
+        "staticlib",
+        "-p",
+        "reached",
+        "--target",
+        target,
+        "--target-dir",
+        build.to_str().unwrap(),
+    ]));
+    recipe.insert(0, "rustc".into());
+    let load = || {
+        let inputs = fixture
+            .load(
+                &[recipe.clone()],
+                &["reached"],
+                |path| fs::read(path),
+                cargo_metadata,
+            )
+            .unwrap();
+        assert_eq!(inputs.bypass, None);
+        inputs
+    };
+    let compile_and_audit = |inputs: &Inputs| {
+        let mut args = recipe.clone();
+        force_build_directory(&mut args, build.to_str().unwrap());
+        let output = compile_archive(&mut args, &inputs.loader).unwrap();
+        check_compiler_inputs(&output, &fixture.workspace, &build, |path| {
+            inputs.covers("reached", path)
+        })
+    };
+    compile_and_audit(&load()).unwrap();
+    let manifest = fixture.workspace.join("Cargo.toml");
+    let embed = |inputs: &Inputs| {
+        let audit = compile_and_audit(inputs);
+        let archive = fs::read(archive_path(&recipe).unwrap()).unwrap();
+        let bytes = fs::read(&manifest).unwrap();
+        assert!(archive.windows(bytes.len()).any(|window| window == bytes));
+        (bytes, audit)
+    };
+    fs::write(
+        source,
+        "#[no_mangle]\npub static MANIFEST: &[u8] = include_bytes!(\"../../Cargo.toml\");\n",
+    )
+    .unwrap();
+    let before = load();
+    let (original, audit) = embed(&before);
+    fs::write(
+        &manifest,
+        "[workspace]\nresolver='2'\nmembers=['reached','unrelated']\n",
+    )
+    .unwrap();
+    let race = before
+        .verify_archive("reached", target)
+        .unwrap_err()
+        .to_string();
+    assert!(race.contains("Cargo.toml"), "{race}");
+    fixture.lock(&["reached", "unrelated"], "");
+    let after = load();
+    assert_eq!(
+        before.key("reached", target, &recipe),
+        after.key("reached", target, &recipe)
+    );
+    let (edited, next_audit) = embed(&after);
+    assert_ne!(original, edited);
+    for verdict in [audit, next_audit] {
+        let error = verdict
+            .expect_err("expected the compiler audit to refuse the root Cargo.toml read")
+            .to_string();
+        assert_eq!(
+            error,
+            format!("Cargo read unkeyed input {}", manifest.display())
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compiles the same reached dependency with and without Cargo workspace membership"]
+fn catalogue_and_resident_keys_include_reached_workspace_membership() {
+    let fixture = ResolutionFixture::new("reached-membership");
+    fixture.package("reached", "[dependencies]\nshared={path='../shared'}\n");
+    fixture.package("shared", "");
+    fixture.package("other", "[dependencies]\nlocal={path='../local'}\n");
+    fixture.package("local", "");
+    fs::write(
+        fixture.workspace.join("shared/src/lib.rs"),
+        "pub const CHECKED: bool = cfg!(debug_assertions);\n",
+    )
+    .unwrap();
+    fs::write(
+        fixture.workspace.join("reached/src/main.rs"),
+        "fn main() { println!(\"{}\", shared::CHECKED); }\n",
+    )
+    .unwrap();
+    let profile = "[profile.release.package.\"*\"]\ndebug-assertions=true\n";
+    let states = [
+        (
+            vec!["reached", "shared", "other"],
+            "exclude=['local']\n",
+            "false",
+        ),
+        (vec!["reached", "shared", "other", "local"], "", "false"),
+        (
+            vec!["reached", "other", "local"],
+            "exclude=['shared']\n",
+            "true",
+        ),
+    ];
+    let lock = fixture.workspace.join("Cargo.lock");
+    let mut original_lock = None;
+    let [(archive, resident), unchanged, (new_archive, new_resident)] =
+        states.map(|(members, exclusion, debug_assertions)| {
+            let recipe = fixture.lock(&members, &format!("{exclusion}{profile}"));
+            let bytes = fs::read(&lock).unwrap();
+            assert_eq!(original_lock.get_or_insert_with(|| bytes.clone()), &bytes);
+            let mut command = strings(&[
+                "run",
+                "--release",
+                "--offline",
+                "--locked",
+                "-p",
+                "reached",
+                "--target-dir",
+                fixture.workspace.join("target/profile").to_str().unwrap(),
+            ]);
+            command.extend(recipe.clone());
+            assert_eq!(
+                run_catalogue_tool("cargo", &command, &compiler_loader()).unwrap(),
+                debug_assertions
+            );
+            let resident = prebuilt::input_key(
+                &fixture.workspace,
+                &["reached"],
+                "iphonesimulator",
+                "fixture",
+                |path| fs::read(path),
+            )
+            .unwrap();
+            (fixture.reached_keys(&recipe), resident.key)
+        });
+    assert_eq!((&archive, &resident), (&unchanged.0, &unchanged.1));
+    let changed = [
+        archive[0] != new_archive[0],
+        archive[1] != new_archive[1],
+        resident != new_resident,
+    ];
+    assert_eq!(
+        changed, [true; 3],
+        "excluding the reached dependency must change the simulator, device and resident keys"
+    );
+}
+
+#[cfg(target_os = "macos")]
+fn assert_both_keys_change(before: [String; 2], after: [String; 2]) {
+    for (target, (before, after)) in ["simulator", "device"]
+        .into_iter()
+        .zip(before.into_iter().zip(after))
+    {
+        assert_ne!(before, after, "{target} key did not change");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "reads the SDK and Rust target identities without compiling an archive"]
+fn catalogue_keys_include_root_profile_settings() {
+    let fixture = ResolutionFixture::new("root-profile");
+    fixture.package("reached", "");
+    let members = ["reached"];
+    let recipe = fixture.lock(&members, "[profile.release]\ncodegen-units=1\n");
+    let before = fixture.reached_keys(&recipe);
+    let lock = fixture.workspace.join("Cargo.lock");
+    let before_lock = fs::read(&lock).unwrap();
+    assert_eq!(
+        fixture.lock(&members, "[profile.release]\ncodegen-units=2\n"),
+        recipe
+    );
+    assert_eq!(fs::read(&lock).unwrap(), before_lock);
+    assert_both_keys_change(before, fixture.reached_keys(&recipe));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "reads the SDK and Rust target identities without compiling an archive"]
+fn catalogue_keys_include_a_root_patch_for_a_reached_package() {
+    let fixture = ResolutionFixture::new("root-patch");
+    fixture.package("reached", "[dependencies]\nitoa='=1.0.18'\n");
+    let members = ["reached"];
+    let recipe = fixture.lock(&members, "");
+    let before = fixture.reached_keys(&recipe);
+    let patch = fixture.workspace.join("patch-itoa");
+    fs::create_dir_all(patch.join("src")).unwrap();
+    fs::write(patch.join("src/lib.rs"), "").unwrap();
+    fs::write(
+        patch.join("Cargo.toml"),
+        "[package]\nname='itoa'\nversion='1.0.18'\nedition='2021'\n",
+    )
+    .unwrap();
+    assert_eq!(
+        fixture.lock(&members, "[patch.crates-io]\nitoa={path='patch-itoa'}\n"),
+        recipe
+    );
+    let metadata = cargo_metadata(&recipe, &compiler_loader()).unwrap();
+    assert!(metadata.packages.iter().any(|package| {
+        package.name == "itoa" && package.manifest_path == patch.join("Cargo.toml")
+    }));
+    let patched = fixture.reached_keys(&recipe);
+    assert_both_keys_change(before, patched.clone());
+
+    // A matching requirement changes the patch entry while resolving to the same package.
+    let lock = fixture.workspace.join("Cargo.lock");
+    let before_lock = fs::read(&lock).unwrap();
+    assert_eq!(
+        fixture.lock(
+            &members,
+            "[patch.crates-io]\nitoa={path='patch-itoa',version='=1.0.18'}\n"
+        ),
+        recipe
+    );
+    assert_eq!(fs::read(&lock).unwrap(), before_lock);
+    assert_both_keys_change(patched, fixture.reached_keys(&recipe));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "reads the SDK and Rust target identities without compiling an archive"]
+fn catalogue_keys_include_the_inherited_workspace_dependency_version_requirement() {
+    let fixture = ResolutionFixture::new("inherited-version");
+    fixture.package("reached", "[dependencies]\nshared.workspace=true\n");
+    fixture.package("shared", "");
+    let members = ["reached", "shared"];
+    let recipe = fixture.lock(
+        &members,
+        "[workspace.dependencies]\nshared={path='shared',version='0.1'}\n",
+    );
+    let before = fixture.reached_keys(&recipe);
+    let lock = fixture.workspace.join("Cargo.lock");
+    let before_lock = fs::read(&lock).unwrap();
+    assert_eq!(
+        fixture.lock(
+            &members,
+            "[workspace.dependencies]\nshared={path='shared',version='=0.1.0'}\n"
+        ),
+        recipe
+    );
+    assert_eq!(fs::read(&lock).unwrap(), before_lock);
+    assert_both_keys_change(before, fixture.reached_keys(&recipe));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "reads the SDK and Rust target identities without compiling an archive"]
+fn catalogue_keys_conservatively_include_features_requested_by_an_unrelated_member() {
+    let fixture = ResolutionFixture::new("unrelated-feature");
+    let dependency = "[dependencies]\nshared={path='../shared'}\n";
+    fixture.package("reached", dependency);
+    fixture.package("unrelated", dependency);
+    fixture.package("shared", "[features]\nextra=[]\n");
+    let recipe = fixture.lock(&["reached", "shared", "unrelated"], "");
+    let before = fixture.reached_keys(&recipe);
+    let lock = fixture.workspace.join("Cargo.lock");
+    let before_lock = fs::read(&lock).unwrap();
+    fixture.package(
+        "unrelated",
+        "[dependencies]\nshared={path='../shared',features=['extra']}\n",
+    );
+    assert_both_keys_change(before, fixture.reached_keys(&recipe));
+    assert_eq!(fs::read(&lock).unwrap(), before_lock);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "reads the SDK and Rust target identities without compiling an archive"]
+fn catalogue_keys_survive_an_edit_to_the_unrelated_members_manifest() {
+    let fixture = ResolutionFixture::new("unrelated-member-edit");
+    fixture.package("reached", "[dependencies]\nshared={path='../shared'}\n");
+    fixture.package("shared", "");
+    fixture.package("unrelated", "[dependencies]\nitoa='=1.0.18'\n");
+    let recipe = fixture.lock(&["reached", "shared", "unrelated"], "");
+    let before = fixture.reached_keys(&recipe);
+    fixture.package(
+        "unrelated",
+        "description='Unrelated member edit'\n[dependencies]\nitoa='=1.0.18'\n",
+    );
+    assert_eq!(before, fixture.reached_keys(&recipe));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 #[ignore = "resolves a real locked Cargo workspace with the iPhone SDK and Apple Rust target"]
 fn catalogue_refuses_a_manifest_edit_after_resolution() {
     let fixture = ResolutionFixture::new("resolution-race");
@@ -279,7 +658,7 @@ fn catalogue_refuses_a_manifest_edit_after_resolution() {
     let normal = "[dependencies]\nitoa='=1.0.18'\n";
     fixture.package("reached", dev);
     fixture.package("unreached", "");
-    let recipes = [fixture.lock(&["reached", "unreached"])];
+    let recipes = [fixture.lock(&["reached", "unreached"], "")];
     let load = |resolve: fn(&[String], &[PathBuf]) -> Result<Metadata>| {
         fixture.load(&recipes, &["reached"], |p| fs::read(p), resolve)
     };
@@ -334,7 +713,7 @@ fn catalogue_keys_include_build_dependency_checksums() {
     )
     .unwrap();
     fixture.package("independent", "");
-    let recipes = [fixture.lock(&["builder", "independent"])];
+    let recipes = [fixture.lock(&["builder", "independent"], "")];
     let selected = ["builder", "independent"];
     let before = fixture
         .load(&recipes, &selected, |p| fs::read(p), cargo_metadata)
@@ -377,7 +756,7 @@ fn catalogue_keys_include_resolved_features() {
         fixture.package(name, "[dependencies]\nshared={path='../shared'}\n");
     }
     fixture.package("independent", "");
-    let recipes = [fixture.lock(&["first", "second", "independent", "shared"])];
+    let recipes = [fixture.lock(&["first", "second", "independent", "shared"], "")];
     let selected = ["first", "second", "independent"];
     let before = fixture
         .load(&recipes, &selected, |p| fs::read(p), cargo_metadata)

@@ -1,7 +1,7 @@
 //! Local particle generations in the producer's existing blend and pose order.
 use super::*;
 use exact_game_core::{Tick, ViewId};
-use exact_game_fx::{Emit, Generation, Id, Named, Ring, Table};
+use exact_game_fx::{Content, Emit, Generation, Ring, Table};
 
 /// The world's tick rate and the whole-look admission budget.
 #[derive(Clone, Copy)]
@@ -21,14 +21,15 @@ impl Default for ParticleOptions {
 }
 impl Sprites {
     /// Adds bursts and local streams; refuses invalid effects before allocating device data.
-    pub fn particles(self, effects: &[Named]) -> Self {
+    pub fn particles(self, effects: impl Content) -> Self {
         self.particles_with(effects, ParticleOptions::default())
     }
     /// Adds particles at the game's tick rate and slot budget. World space needs the next lane.
-    pub fn particles_with(mut self, effects: &[Named], options: ParticleOptions) -> Self {
-        let table = checked(Table::build(effects, options.hz, self.atlas.cells()));
+    #[inline]
+    pub fn particles_with(self, effects: impl Content, options: ParticleOptions) -> Self {
+        let (table, packed) = checked(effects.compile(options.hz, self.atlas.cells())).into_parts();
         let mut payloads = Vec::new();
-        for (id, row) in effects.iter().enumerate() {
+        for ((row, _), mut bytes) in table.rows().iter().zip(packed) {
             match row.definition {
                 exact_game_fx::Definition::Particle(e) => {
                     if e.world {
@@ -39,9 +40,11 @@ impl Sprites {
                             "the next particle lane draws it; use local space here",
                         );
                     }
+                    for (at, value) in self.atlas.grid.into_iter().enumerate() {
+                        bytes[132 + at * 4..136 + at * 4].copy_from_slice(&value.to_le_bytes());
+                    }
                     payloads.extend(
-                        checked(table.effect(Id(id as u32)))
-                            .payload()
+                        bytes
                             .chunks_exact(48)
                             .map(|p| <[u8; 48]>::try_from(p).unwrap()),
                     );
@@ -49,7 +52,19 @@ impl Sprites {
                 exact_game_fx::Definition::Trail(_) => payloads.extend([[0; 48]; 4]),
             }
         }
-        self.extras = Some(Box::new(Particles {
+        if options.ring_entries == 0 {
+            self.install_particles::<false>(table, payloads, options)
+        } else {
+            self.install_particles::<true>(table, payloads, options)
+        }
+    }
+    fn install_particles<const HISTORY: bool>(
+        mut self,
+        table: Table,
+        payloads: Vec<[u8; 48]>,
+        options: ParticleOptions,
+    ) -> Self {
+        self.extras = Some(Box::new(Particles::<HISTORY> {
             other: self
                 .extras
                 .take()
@@ -87,6 +102,7 @@ struct Held {
     history: Option<Ring>,
     allocation: Option<(PayloadId, Vec<[u8; 48]>)>,
     first: Tick,
+    blocked: bool,
     y: f32,
     #[cfg(debug_assertions)]
     warned: bool,
@@ -96,7 +112,7 @@ struct Scope {
     rows: Vec<Held>,
     deadline: Option<Tick>,
 }
-struct Particles {
+struct Particles<const HISTORY: bool> {
     other: Box<dyn Extras>,
     table: Table,
     payloads: Vec<[u8; 48]>,
@@ -126,9 +142,9 @@ impl Held {
     fn entries(&self) -> u32 {
         self.history
             .as_ref()
-            .map_or(0, |ring| ring.capacity() as u32 + 1)
+            .map_or(u32::from(self.blocked), |ring| ring.capacity() as u32 + 1)
     }
-    fn update(
+    fn update<const HISTORY: bool>(
         &mut self,
         look: Generation,
         c: &Changes<'_>,
@@ -139,27 +155,32 @@ impl Held {
         if !self.same_generation(&look) {
             self.remove(out);
             self.history = None;
+            self.blocked = false;
             self.first = c.tick();
             self.look = look;
         }
-        if let (Some(ring), Some(restart)) = (&mut self.history, restart) {
-            ring.restore(match restart {
-                exact_game_core::Restart::Restore(tick) => Some(tick),
-                exact_game_core::Restart::AnotherHistory => None,
-            });
-        }
-        if self.history.is_none() && self.look.density != look.density {
-            let mut ring = checked(table.ring(look.effect));
-            ring.sample_density(self.first, checked(self.look.density_word()));
-            self.history = Some(ring);
-        }
-        if let Some(ring) = &mut self.history {
-            if restart.is_none() {
-                if let Some(tick) = c.previous_tick() {
-                    ring.sample_density(tick, checked(self.look.density_word()));
-                }
+        if !HISTORY {
+            self.blocked |= self.look.density != look.density;
+        } else {
+            if let (Some(ring), Some(restart)) = (&mut self.history, restart) {
+                ring.restore(match restart {
+                    exact_game_core::Restart::Restore(tick) => Some(tick),
+                    exact_game_core::Restart::AnotherHistory => None,
+                });
             }
-            ring.sample_density(c.tick(), checked(look.density_word()));
+            if self.history.is_none() && self.look.density != look.density {
+                let mut ring = checked(table.ring(look.effect));
+                ring.sample_density(self.first, checked(self.look.density_word()));
+                self.history = Some(ring);
+            }
+            if let Some(ring) = &mut self.history {
+                if restart.is_none() {
+                    if let Some(tick) = c.previous_tick() {
+                        ring.sample_density(tick, checked(self.look.density_word()));
+                    }
+                }
+                ring.sample_density(c.tick(), checked(look.density_word()));
+            }
         }
         self.look = look;
         if look.order_y {
@@ -167,7 +188,7 @@ impl Held {
         }
     }
 }
-impl Extras for Particles {
+impl<const HISTORY: bool> Extras for Particles<HISTORY> {
     fn register(&mut self, r: &mut Registrar<'_>, parts: &mut shader::Parts, faults: u32) {
         self.other.register(r, parts, faults);
         r.look::<Emit>();
@@ -188,6 +209,7 @@ impl Extras for Particles {
         let mut source = self.other.patch_shader(wgsl, faults);
         source.push_str(exact_game_fx::LOCAL_WGSL);
         source.push_str(SHADER);
+        source.push_str(PICTURE);
         source
     }
     fn sync(&mut self, sprites: &mut SyncState<'_>, c: &Changes<'_>, out: &mut Records<'_>) {
@@ -274,6 +296,7 @@ impl Extras for Particles {
                                 history: None,
                                 allocation: None,
                                 first: c.tick(),
+                                blocked: false,
                                 y: if look.order_y {
                                     c.pose(owner).translation.y
                                 } else {
@@ -292,7 +315,7 @@ impl Extras for Particles {
         let (mut remaining, mut rings, mut fits) = (self.budget, self.ring_budget, true);
         for held in &mut scope.rows {
             if let Some(look) = held.pending {
-                held.update(look, c, out, &self.table, restart);
+                held.update::<HISTORY>(look, c, out, &self.table, restart);
             }
         }
         let mut at = 0;
@@ -328,7 +351,7 @@ impl Extras for Particles {
                 if let Some(ring) = held
                     .history
                     .as_ref()
-                    .filter(|_| changed || held.allocation.is_none())
+                    .filter(|_| HISTORY && (changed || held.allocation.is_none()))
                 {
                     let bytes = ring.payload();
                     let fresh = held.allocation.is_none();
@@ -344,7 +367,7 @@ impl Extras for Particles {
                 }
                 let end = checked(look.deadline(&self.table));
                 scope.deadline = Some(scope.deadline.map_or(end, |old| old.max(end)));
-                let ring = held.history.as_ref().map(|ring| {
+                let ring = held.history.as_ref().filter(|_| HISTORY).map(|ring| {
                     (
                         held.allocation.as_ref().unwrap().0.index(),
                         ring.capacity() as u32,
@@ -446,7 +469,16 @@ impl Extras for Particles {
     }
 }
 
-const SHADER: &str = r#"
+// The kept-atlas rewrite consumes the spaces in this sampling expression.
+const PICTURE: &str = "fn particle_picture(in:VertexOut)->vec4f{return textureSampleLevel(sprite_atlas, sprite_sampler, in.uv_or_local, 0.0)*in.colour;}";
+const SHADER: &str = {
+    const TEXT: ([u8; SOURCE.len()], usize) = exact_game_fx::minify::compact(SOURCE, false);
+    match std::str::from_utf8(TEXT.0.split_at(TEXT.1).0) {
+        Ok(text) => text,
+        Err(_) => panic!("particle shader is UTF-8"),
+    }
+};
+const SOURCE: &str = r#"
 fn fx_word(base: u32, offset: u32) -> u32 {
     let p = payloads_2d[base + offset / 12u];
     let i = offset % 12u;
@@ -525,7 +557,20 @@ fn fx_read(record: ExactRecord, slot: u32, time: vec3u) -> FxRead {
     let local = vec2f(corner.x * cos(angle) - corner.y * sin(angle), corner.x * sin(angle) + corner.y * cos(angle));
     out.position = depth_2d(exact_clip(center + vec3f(local, 0.0)), record.word1);
     out.colour = unpack4x8unorm(particle.colour);
+    out.meta_word = 14u;
+    out.uv_or_local = corners[vertex % 6u] * 2.0;
+    if particle.frame != 0xffffffffu {
+        let columns = fx_word(record.word0, 33u);
+        let rows = fx_word(record.word0, 34u);
+        let corner = corners[vertex % 6u] + vec2f(0.5);
+        out.uv_or_local = (vec2f(f32(particle.frame % columns), f32(particle.frame / columns)) + vec2f(corner.x, 1.0 - corner.y)) / vec2f(f32(columns), f32(rows));
+        out.meta_word = 0u;
+    }
     return out;
 }
-@fragment fn particle_fragment(in: VertexOut) -> @location(0) vec4f { return in.colour; }
+@fragment fn particle_fragment(in: VertexOut) -> @location(0) vec4f {
+    if in.meta_word == 0u { return particle_picture(in); }
+    let alpha = 1.0 - smoothstep(0.35, 1.0, length(in.uv_or_local));
+    return vec4f(in.colour.rgb, in.colour.a * alpha);
+}
 "#;

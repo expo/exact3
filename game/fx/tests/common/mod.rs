@@ -5,6 +5,8 @@ use exact_game_core::{
 };
 use exact_game_fx::*;
 
+#[path = "../corpus/mod.rs"]
+mod corpus;
 #[path = "../retention_cases/mod.rs"]
 mod retention_cases;
 
@@ -16,21 +18,7 @@ pub fn owner() -> Owner {
 }
 pub fn table(count: u32) -> Table {
     Table::build(
-        &[Named::new(
-            "fixture",
-            Effect::burst(count)
-                .life(36)
-                .jitter(8.0)
-                .sphere(2.0)
-                .speed(1.0, 4.0)
-                .spread(2.5)
-                .gravity([0.0, -9.8, 0.5])
-                .drag(0.000001)
-                .colour([255, 180, 30, 255], [80, 20, 0, 0])
-                .size(0.2, 0.01)
-                .picture(0, 8)
-                .definition(),
-        )],
+        &[Named::new("fixture", corpus::fixture(count).definition())],
         60,
         8,
     )
@@ -86,20 +74,7 @@ pub fn digest() -> u64 {
             Curve::EaseInOut,
             Curve::Step,
         ] {
-            let mut e = Effect::rate(520.0)
-                .life(36)
-                .jitter(9.0)
-                .sphere(2.0)
-                .speed(1.0, 4.0)
-                .spread(2.1)
-                .drag(0.3)
-                .gravity([0.5, -9.8, 0.2])
-                .size(0.2, 0.0)
-                .size_curve(curve)
-                .colour([255, 128, 64, 255], [40, 60, 20, 0])
-                .colour_curve(curve)
-                .picture(0, 8);
-            e.shape.kind = shape;
+            let e = corpus::digest(shape, curve);
             let table = Table::build(&[Named::new("fixture", e.definition())], 60, 8).unwrap();
             let look = Emit::stream(Id(0))
                 .since(Tick((1 << 32) - 5))

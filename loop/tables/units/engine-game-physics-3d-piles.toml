@@ -1,0 +1,7 @@
+check = "cargo test -j 4 --manifest-path game/physics/3d/Cargo.toml --lib -- --ignored"
+
+gate = false
+
+paths = ["game/physics/3d", "game/physics/core"]
+
+reason = "The overlap-listing unit tests that settle a pile or stream sixteen thousand colocated masked boxes, and every corrupt value of a saved manifold row, with their seeds."

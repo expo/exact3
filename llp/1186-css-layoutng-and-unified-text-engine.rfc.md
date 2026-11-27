@@ -146,12 +146,48 @@ pub struct Fragment {
 
 Grid alignment carries the safe-overflow modifier through resolution of physical and self-relative keywords.
 
+### Host-measured content
+
+A measured leaf carries an immutable host measurement source for its epoch. The
+host posts a source citing the node's epoch it measured against; a post citing an
+older epoch is refused, so a late write cannot replace newer metrics, and reposting
+the installed source, or absence, changes nothing. A change of the node's text style
+withdraws its source, and a question about the leaf is refused as unavailable until
+the host posts again. A tree that never posts a leaf holds no table of them and its
+layout consults none. The registered leaf frame answers block, flex and grid layout,
+measure and intrinsic questions through the ordinary child registry; any other
+question goes to its own solver. Its query supplies the known content-box axes in logical
+order. With neither axis fixed the source returns its natural or default object
+size. With one fixed it returns the corresponding size on the other axis. The
+reply distinguishes natural size from default object size and includes both
+axes’ min-content and max-content contributions, the optional inline-to-block
+ratio and the optional baseline from content block-start.
+The solver applies CSS sizes, box edges and bounds. One uncached question reads
+the snapshot at most three times, independently of tree size: once for the
+initial constraints, once if the used inline size differs from the one the block
+size was measured at or a bound changes the block size, and once if the final size
+requires a different baseline. Reading it does no UI
+work. The host posts a new snapshot on a metric change, so a resumable job needs
+no platform call or outstanding measurement ticket. Refused or invalid replies
+end the job before publication and never enter the answer cache.
+
+The box style distinguishes a control’s intrinsic inline size, a font-relative
+block and a replaced element. A font-relative block’s content size is a stated
+number of ems of its own font whatever its host reports, and its automatic inline
+size fills a block container (a determinate progress: 10 by 1). A replaced element
+with a ratio and no natural size fills a definite inline offer; its inline
+contributions are zero, except that a percentage inline size that cannot resolve
+keeps the default object width at max-content. A natural ratio relates the
+content box even under border-box sizing. A parent using
+the computed style can read a natural ratio there when its representation
+preserves both the value and the box it relates.
+
 ### 2.2 Reuse
 
-- **The key is (node, `SpaceId`, `Epoch`).** Each turn that writes anything whose schema row has `affects_layout` or `affects_text` takes the session's next epoch, a strictly increasing counter, and sets it on each written box and on each ancestor's subtree epoch, stopping at the first ancestor already at that epoch, so a turn's writes share their ancestor walks. Jobs run only between turns, and each turn's epoch exceeds every earlier one, an ancestor's subtree epoch rises on every descendant write, so a hit cannot hide one. The trial's digest stood in for this at 647.6 M instructions on 10,001 boxes (LLP 1177.018 §3).
+- **The key is (node, solver, `SpaceId`, `Epoch`).** Each turn that writes anything whose schema row has `affects_layout` or `affects_text` takes the session's next epoch, a strictly increasing counter, and sets it on each written box and on each ancestor's subtree epoch, stopping at the first ancestor already at that epoch, so a turn's writes share their ancestor walks. Jobs run only between turns, and each turn's epoch exceeds every earlier one, an ancestor's subtree epoch rises on every descendant write, so a hit cannot hide one. The trial's digest stood in for this at 647.6 M instructions on 10,001 boxes (LLP 1177.018 §3).
 - **What takes an epoch.** A write to a box's own inputs; an insertion, removal, reorder or reparenting, as a write to each parent whose children changed; a change of an inherited computed value, as a write to each box whose computed values changed, which style recalculation already finds; a font arriving or a measured size (an image's, a control's) changing, as a write to each box that read it.
 - **Each node keeps two layout slots, one measure slot and two intrinsic slots** (so min-content and max-content do not evict each other). Measure questions (a flex item's hypothetical size, a grid item's contribution) go to their own slot so they never evict a final layout. The two layout slots serve the one case the trial found a space-keyed cache adds: a size that returns (1 question against 4,002 on the notes list of 1,000; LLP 1177.018 §4.2). A slot answers only its exact key and evicts the older entry. A provisional fragment is never stored in a slot; if an accepted root holds provisional geometry, settling the estimate raises the box's epoch and triggers relayout like any layout write. The store's bytes count in LLP 1172.006's totals.
-- **Intrinsic sizes are a separate question** whose input is the writing mode, the subtree epoch, the environment revision and, when a descendant's contribution depends on them, the percentage bases and a definite block size (for `aspect-ratio` and column flex). The question distinguishes the box's intrinsic contribution from a content-size suggestion that ignores its preferred inline size. It runs as a job frame like layout, so a paragraph's min-content and max-content are as resumable as its lines.
+- **Intrinsic sizes are a separate question** whose key includes the solver, the writing mode, the subtree epoch, the environment revision and, when a descendant's contribution depends on them, the percentage bases and a definite block size (for `aspect-ratio` and column flex). The question distinguishes the box's intrinsic contribution from a content-size suggestion that ignores its preferred inline size. It runs as a job frame like layout, so a paragraph's min-content and max-content are as resumable as its lines.
 - **Few questions.** Each algorithm states what it asks a child: a flex item's automatic minimum (CSS Flexbox 1 §4.5) is deferred only when its flex base size is its definite specified main size, since the minimum is then at most that size and cannot clamp it, and is computed when its line shrinks; every other item's is computed when line collection or flexible-length resolution reads it. Otherwise a flex item is asked for its intrinsic sizes at most once and laid out at most twice, LLP 1172.004 E5's floor of 3 or 4. A text leaf's size question for a definite inline offer at least its max-content width is answered by its max-content size, since no line breaks; its final fragment, which alignment and indentation place, is still laid out at the offer.
 
 ### 2.3 The environment
@@ -306,7 +342,7 @@ LLP 1185.001 E1 found that Core Text's `CTRun` and Android's `TextRunShaper` rep
 - **Long paragraphs** are shaped in chunks split at hard breaks, then at boundaries the shaper reports or the spike certifies safe to concatenate (`unsafe_to_concat` where present). A chunk's advances serve only to choose breaks; a line spanning a chunk join is reshaped whole like any other, so the join is never shaped as a line edge. A paragraph with no such boundary is one call, reported as §3.2 says.
 - **Fit and equality are different predicates.** The 0.005 px allowance decides whether a width fits; glyph equality decides whether a line is the reference. Neither stands in for the other.
 
-The engine shapes once per metric identity (text, the style fields that move glyphs, the font catalogue's revision, level, script, language) and keeps shaped runs per paragraph. A font arriving raises the catalogue's revision and gives every box that shaped against the old one a new epoch (LLP 1172.004 E7).
+A font instance carries the catalogue face and its CSS pixel size through fallback, shaping requests and metrics. A substituted face takes the requested size. The engine shapes once per metric identity (text, the style fields that move glyphs, the font catalogue's revision, level, script, language) and retains the last 256 distinct validated metric identities in a session, evicting the oldest on insertion. A font arriving raises the catalogue's revision and gives every box that shaped against the old one a new epoch (LLP 1172.004 E7).
 
 ### 5.5 Lines: greedy, balanced, around shapes
 
@@ -367,7 +403,7 @@ The `layout-unit`, `layout-api`, `layout-block`, `layout-flex-captures`, `layout
 - **Where Chrome and a specification disagree,** Chrome is the oracle for authored layout (LLP 1172.004 E1): the case is recorded in the corpus's retained list with the specification's text, and a difference a platform user would notice is decided by LLP 1115's test.
 - **`layout_equality`** with zero retained differences: incremental, fresh, cache-off and rehydrated layouts equal bit for bit in every fragment field, compared through a canonical serialization in which each id is replaced by what it names and shared subtrees stay shared; id identity serves only pruning within a session. In integer geometry this is attainable: both boundary modes already reduced the multi-column drifts to zero (LLP 1177.005 §3.2). The generator gains masked sibling edits, a second equal-height fragmentainer, a paragraph moved beside a float, cancellations at random checkpoints, and two sessions interleaved.
 - **Differential against the copied kernel** over the 512-seed generators: each difference is captured in Chrome and decided by it, never by the copied kernel's answer.
-- **The geometry ledger** in `layout/parity/ledger.tsv` records each case from the kernel's browser captures and generated equality worlds. A match requires all four frame edges for every laid-out node to agree. A partial entry reports how many frame edges were compared and names each unrecorded node or edge. A difference reports the first recorded disagreement. An unsupported entry names the feature. Browser rows use their source comparison rule. Generated worlds compare frame and content extents and record a digest of the ordered turn outcomes. The `layout-parity` hourly row runs `cargo test --release -p exact-layout-parity --test parity -- --skip recorded_geometry_full` to compare every twentieth entry and exercise the comparator's offset seeds. The `layout-parity-full` hourly row runs `cargo test --release -p exact-layout-parity --test parity recorded_geometry_full` to compare all 7,703 entries: 1,040 matched, 1,347 differs, 4,406 unsupported and 910 partial.
+- **The geometry ledger** in `layout/parity/ledger.tsv` records each case from the kernel's browser captures and generated equality worlds. A match requires all four frame edges for every laid-out node to agree. A partial entry reports how many frame edges were compared and names each unrecorded node or edge. A difference reports the first recorded disagreement. An unsupported entry names the feature. Browser rows use their source comparison rule. Generated worlds compare frame and content extents and record a digest of the ordered turn outcomes. The `layout-parity` hourly row runs `cargo test --release -p exact-layout-parity --test parity -- --skip recorded_geometry_full` to compare every twentieth entry and exercise the comparator's offset seeds. The `layout-parity-full` hourly row runs `cargo test --release -p exact-layout-parity --test parity recorded_geometry_full` to compare all 7,703 entries; the ledger's first line states the four totals.
 - **The layout contract trial's corpus and seeds** (LLP 1177.018 §3.1): 1,545 trees, seven changes and its four seeded failures, over the new engine's fragments without the moved-box condition.
 - **web-platform-tests:** geometry-asserting tests (`check-layout-th.js` with `data-expected-*`) in `css-flexbox`, `css-grid`, `css-text` and the bidi subset of `css-writing-modes`, converted by the compiler's CSS parser; and `css-text` reference tests that use the Ahem font, run against a deterministic Ahem measurer. Each feature reports selected, converted, run, passed and unsupported counts; an unconverted test is never counted as passing, and each feature step sets a non-zero minimum converted-and-passed floor (at least 100 cases each for block, flex, grid and `css-text`) so an empty converted set cannot pass.
 - **The Unicode test files** at the pinned version, untailored; CSS tailoring cases separately; the stored break corpus (`textflow/tests/corpus/breaks.txt`); the 3,000 random East_Asian_Width strings.

@@ -157,3 +157,54 @@ fn a_write_at_each_checkpoint_restarts_to_the_same_final_tree() {
         assert_eq!(expected, canonicalize_fragment_tree(j.arena(), r));
     }
 }
+
+#[test]
+fn cache_hits_require_the_solver_that_answered_each_question() {
+    struct Probe {
+        child: NodeKey,
+        kind: QuestionKind,
+        stage: usize,
+    }
+    impl SolverFrame for Probe {
+        fn step(&mut self, _: &mut StepContext<'_>, _: &mut Budget) -> FrameStep {
+            self.stage += 1;
+            let solver = match self.stage {
+                1 => Solver::Flex,
+                2 => Solver::Grid,
+                _ => panic!("grid reused the flex answer for {:?}", self.kind),
+            };
+            FrameStep::Ask(Question {
+                node: self.child,
+                solver,
+                kind: self.kind.clone(),
+            })
+        }
+    }
+    for kind in [
+        QuestionKind::Layout(Default::default()),
+        QuestionKind::Measure(Default::default()),
+        QuestionKind::Intrinsic(Default::default()),
+    ] {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, Default::default());
+        let child = tree.insert(Some(root), Default::default());
+        tree.set_text(child, "x".into());
+        let mut registry = SolverRegistry::new(factory).with_configured_factory(move |q| {
+            (q.node == root).then(|| {
+                Ok(Box::new(Probe {
+                    child,
+                    kind: kind.clone(),
+                    stage: 0,
+                }) as Box<dyn SolverFrame>)
+            })
+        });
+        registry.flex = factory;
+        let mut job = LayoutJob::new(1, 1, tree, registry);
+        job.start(root, Default::default(), Solver::Block).unwrap();
+        assert!(matches!(
+            job.step(&mut Budget::new(64)),
+            Poll::Refused(LayoutRefusal::UnlinkedSolver("grid"))
+        ));
+        assert!(job.accepted_root().is_none());
+    }
+}

@@ -48,6 +48,7 @@ fn declared_sources(package: &str) -> &'static [&'static str] {
 struct Metadata {
     packages: Vec<Package>,
     resolve: Resolve,
+    workspace_members: BTreeSet<String>,
 }
 
 #[derive(Deserialize)]
@@ -157,6 +158,7 @@ fn locked_packages(
         })?;
         let mut hash = Sha256::new();
         frame(&mut hash, record.as_bytes());
+        hash.update([u8::from(metadata.workspace_members.contains(&package.id))]);
         if package.source.is_none() {
             let path = package
                 .manifest_path
@@ -434,11 +436,13 @@ impl Inputs {
             sysroot,
             host,
         } = settings(workspace, sdk, &read_file, cargo_home.clone(), &loader)?;
+        // The resolver watches the root manifest, but the key only includes its projection.
+        let root_manifest = workspace.join("Cargo.toml");
         let common_files = snapshot
             .borrow()
             .files
             .iter()
-            .filter(|(_, state)| state.is_some())
+            .filter(|(path, state)| *path != &root_manifest && state.is_some())
             .map(|(path, _)| path.clone())
             .collect();
         let exempt = std::iter::once(sysroot.clone())
@@ -988,7 +992,7 @@ pub(super) fn settings(
     loader: &[PathBuf],
 ) -> Result<Settings> {
     let mut hash = Sha256::new();
-    frame(&mut hash, b"apple-archive-v5");
+    frame(&mut hash, b"apple-archive-v6");
     let mut release = Vec::new();
     for file in [
         "Cargo.toml",
@@ -998,7 +1002,13 @@ pub(super) fn settings(
     ] {
         frame(&mut hash, file.as_bytes());
         let bytes = read(&workspace.join(file)).map_err(|e| format!("read {file}: {e}"))?;
-        frame(&mut hash, &bytes);
+        if file == "Cargo.toml" {
+            // Key Cargo's root settings here. The reached package records carry the
+            // resolved effects of the workspace member lists.
+            frame(&mut hash, root_manifest_input(&bytes)?.as_bytes());
+        } else {
+            frame(&mut hash, &bytes);
+        }
         if file == RELEASE_CONFIG {
             release = bytes;
         }

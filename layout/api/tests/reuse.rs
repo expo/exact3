@@ -24,12 +24,16 @@ fn a_new_turn_raises_ancestors_even_when_a_sibling_had_the_largest_epoch() {
         key: (SpaceId(0), tree.epoch(root)),
         ..Default::default()
     });
-    cache.store(CacheKind::Layout, id);
+    cache.store(Solver::Block, CacheKind::Layout, id);
     tree.begin_turn();
     tree.set_text(right, "edited".into());
     assert_eq!(tree.epoch(root), Epoch(10));
     assert!(cache
-        .lookup(CacheKind::Layout, (SpaceId(0), tree.epoch(root)))
+        .lookup(
+            Solver::Block,
+            CacheKind::Layout,
+            (SpaceId(0), tree.epoch(root))
+        )
         .is_none());
     let sibling_epoch = tree.epoch(left);
     tree.touch(right);
@@ -123,28 +127,42 @@ fn independent_cache_slots_replay_proof_and_refuse_provisional_geometry() {
         })
     };
     let first = make(1, None);
-    cache.store(CacheKind::Layout, first);
-    cache.store(CacheKind::Layout, make(2, None));
+    cache.store(Solver::Block, CacheKind::Layout, first);
+    cache.store(Solver::Block, CacheKind::Layout, make(2, None));
     let measure = make(3, None);
-    cache.store(CacheKind::Measure, measure);
-    cache.store(CacheKind::Layout, make(4, Some(EstimateRevision(1))));
-    assert_eq!(cache.lookup(CacheKind::Layout, key(4)), None);
-    let hit = cache.lookup(CacheKind::Layout, key(1)).unwrap();
+    cache.store(Solver::Block, CacheKind::Measure, measure);
+    cache.store(
+        Solver::Block,
+        CacheKind::Layout,
+        make(4, Some(EstimateRevision(1))),
+    );
+    assert_eq!(cache.lookup(Solver::Block, CacheKind::Layout, key(4)), None);
+    let hit = cache
+        .lookup(Solver::Block, CacheKind::Layout, key(1))
+        .unwrap();
     let replays = |(id, proof)| id == first && proof == a.get(id).proof;
     assert!(replays(hit));
     assert!(!replays((hit.0, HeightProof::Unproved)));
-    cache.store(CacheKind::Measure, make(5, None));
-    assert_eq!(cache.lookup(CacheKind::Measure, key(3)), None);
-    assert!(cache.lookup(CacheKind::Layout, key(1)).is_some());
-    cache.store(CacheKind::Layout, make(6, None));
-    assert_eq!(cache.lookup(CacheKind::Layout, key(1)), None);
-    assert!(cache.lookup(CacheKind::Layout, key(2)).is_some());
+    cache.store(Solver::Block, CacheKind::Measure, make(5, None));
+    assert_eq!(
+        cache.lookup(Solver::Block, CacheKind::Measure, key(3)),
+        None
+    );
+    assert!(cache
+        .lookup(Solver::Block, CacheKind::Layout, key(1))
+        .is_some());
+    cache.store(Solver::Block, CacheKind::Layout, make(6, None));
+    assert_eq!(cache.lookup(Solver::Block, CacheKind::Layout, key(1)), None);
+    assert!(cache
+        .lookup(Solver::Block, CacheKind::Layout, key(2))
+        .is_some());
     let intrinsic = |i| IntrinsicInput {
         epoch: Epoch(i),
         ..Default::default()
     };
     for i in 0..3 {
         cache.store_intrinsic(
+            Solver::Block,
             intrinsic(i),
             MinMaxSizes {
                 min_content: u(i as i32),
@@ -152,10 +170,13 @@ fn independent_cache_slots_replay_proof_and_refuse_provisional_geometry() {
             },
         );
     }
-    assert_eq!(cache.intrinsic(intrinsic(0)), None);
+    assert_eq!(cache.intrinsic(Solver::Block, intrinsic(0)), None);
     for i in 1..3 {
         assert_eq!(
-            cache.intrinsic(intrinsic(i)).unwrap().min_content,
+            cache
+                .intrinsic(Solver::Block, intrinsic(i))
+                .unwrap()
+                .min_content,
             u(i as i32)
         );
     }

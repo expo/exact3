@@ -1,4 +1,4 @@
-//! Geometry ledger: 1,040 matched, 1,347 differs, 4,406 unsupported and 910 partial.
+//! The geometry ledger. Its first line states the four totals of the full comparison.
 #[path = "suite/corpus.rs"]
 mod corpus;
 #[path = "suite/engine.rs"]
@@ -119,6 +119,13 @@ impl Digest {
 const DENOMINATOR: usize = 7703;
 const LEDGER: &str = include_str!("../ledger.tsv");
 
+fn ledger_header(totals: [usize; 4]) -> String {
+    format!(
+        "# {} matched, {} differs, {} unsupported, {} partial",
+        totals[0], totals[1], totals[2], totals[3]
+    )
+}
+
 fn ledger_record(id: &str, outcome: &Outcome, digest: Option<&Digest>) -> String {
     let (state, detail, _) = outcome.fields();
     let mut line = format!("{id}\t{state}\t{detail}");
@@ -136,7 +143,8 @@ fn check(stride: usize) {
         *inventory.entry(&e.file).or_insert(0) += 1;
     }
     println!("denominator {DENOMINATOR}; files {inventory:?}");
-    let expected: Vec<_> = LEDGER.lines().collect();
+    let (header, rows) = LEDGER.split_once('\n').unwrap();
+    let expected: Vec<_> = rows.lines().collect();
     let mut file: BTreeMap<String, [usize; 4]> = BTreeMap::new();
     let mut contexts: BTreeMap<String, [usize; 4]> = BTreeMap::new();
     let mut changes = vec![];
@@ -191,6 +199,13 @@ fn check(stride: usize) {
     println!(
         "total {totals:?}; generated accepted {accepted}/{turns} turns; matched {matched_turns}"
     );
+    if stride == 1 {
+        let stated = ledger_header(totals);
+        println!("{stated}");
+        if header != stated {
+            changes.push(format!("{header} => {stated}"));
+        }
+    }
     let acceptance_floor = if stride == 1 { 11_768 } else { 509 };
     assert!(
         accepted >= acceptance_floor,
@@ -336,6 +351,10 @@ fn safe_grid_alignment_reaches_the_solver() {
                 ],
                 ..Default::default()
             };
+            let case = corpus::RecordedCase {
+                case,
+                ..Default::default()
+            };
             assert_eq!(
                 engine::evaluate(&case, 0.),
                 Outcome::Matched,
@@ -353,6 +372,10 @@ fn adapter_names_unsupported_fit_content_tracks() {
             None,
             "display:grid;grid-template-columns:fit-content(50px)".into(),
         )],
+        ..Default::default()
+    };
+    let case = corpus::RecordedCase {
+        case,
         ..Default::default()
     };
     assert_eq!(
