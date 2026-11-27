@@ -1,9 +1,123 @@
-//! Open-addressed buckets contain row numbers. Rows keep insertion order;
-//! a deleted row keeps its position so active iterators retain their cursor.
+//! Open-addressed buckets contain row offsets. Iterators use insertion indices
+//! so rebuilding the table can drop deleted rows and move the live ones.
 use super::*;
 use core_builtin::arg;
 use exact_js_builtins_core::Operation as Op;
 use heap::type_error;
+
+const HEADER: usize = 4;
+const END: usize = u32::MAX as usize;
+
+#[derive(Clone, Copy)]
+pub(super) struct Layout {
+    pub cap: usize,
+    pub rows: usize,
+    pub next: usize,
+    pub historical: bool,
+}
+impl Layout {
+    pub fn read(words: &[[u8; 8]]) -> Option<Self> {
+        let word = |i| words.get(i).map(decode_word);
+        let size = word(1)?.as_number()?;
+        let cap = Realm::index(V::number(size.abs()))?;
+        if cap < 4 || !cap.is_power_of_two() {
+            return None;
+        }
+        if size > 0. {
+            let count = words.len().checked_sub(2 + cap)?;
+            let rows = count / 2;
+            return (count.is_multiple_of(2) && rows <= cap / 2).then_some(Self {
+                cap,
+                rows,
+                next: rows,
+                historical: true,
+            });
+        }
+        let rows = Realm::index(word(2)?)?;
+        let next = Realm::index(word(3)?)?;
+        (words.len() == Self::length(cap)? && rows <= cap / 2 && rows <= next).then_some(Self {
+            cap,
+            rows,
+            next,
+            historical: false,
+        })
+    }
+    fn length(cap: usize) -> Option<usize> {
+        (cap / 2)
+            .checked_mul(3)?
+            .checked_add(cap)?
+            .checked_add(HEADER)
+    }
+    pub fn bucket_base(self) -> usize {
+        if self.historical {
+            2
+        } else {
+            HEADER
+        }
+    }
+    pub fn key(self, row: usize) -> usize {
+        self.bucket_base()
+            + self.cap
+            + if self.historical {
+                2 * row
+            } else {
+                3 * row + 1
+            }
+    }
+    pub fn valid(self, words: &[[u8; 8]]) -> bool {
+        let occupied = (0..self.rows)
+            .filter(|&row| decode_word(&words[self.key(row)]) != V::HOLE)
+            .count();
+        if Realm::index(decode_word(&words[0])) != Some(occupied) {
+            return false;
+        }
+        let base = self.bucket_base();
+        if !words[base..base + self.cap]
+            .iter()
+            .map(decode_word)
+            .all(|v| v == V::UNDEFINED || Realm::index(v).is_some_and(|i| i < self.rows))
+        {
+            return false;
+        }
+        if self.historical {
+            return true;
+        }
+        let mut next = 0;
+        for row in 0..self.rows {
+            let Some(seq) = self.insertion_index(row, words) else {
+                return false;
+            };
+            if seq < next || seq >= self.next {
+                return false;
+            }
+            next = seq + 1;
+        }
+        words[self.key(self.rows) - 1..]
+            .iter()
+            .map(decode_word)
+            .all(|v| v == V::UNDEFINED)
+    }
+    fn insertion_index(self, row: usize, words: &[[u8; 8]]) -> Option<usize> {
+        if self.historical {
+            Some(row)
+        } else {
+            Realm::index(decode_word(words.get(self.key(row) - 1)?))
+        }
+    }
+}
+fn decode_word(bytes: &[u8; 8]) -> V {
+    V::word(u64::from_le_bytes(*bytes))
+}
+fn empty_table(cap: usize, next: usize) -> Run<Vec<V>> {
+    let mut words = vec![V::UNDEFINED; Layout::length(cap).ok_or_else(oom)?];
+    words[..HEADER].copy_from_slice(&[
+        V::int(0),
+        V::number(-(cap as f64)),
+        V::int(0),
+        V::number(next as f64),
+    ]);
+    Ok(words)
+}
 fn hash(bytes: &[u8]) -> usize {
     let mut h = 2166136261u32;
     for &b in bytes {
@@ -12,7 +126,7 @@ fn hash(bytes: &[u8]) -> usize {
     h as usize
 }
 impl Realm {
-    fn hash_key(&mut self, key: V) -> Run<usize> {
+    fn hash_key(&mut self, key: V, historical: bool) -> Run<usize> {
         if key.handle_id(K::BigInt).is_some() {
             let size = self.state.heap.bytes(key)?.len();
             self.spend((size / 4) as u64)?;
@@ -31,7 +145,12 @@ impl Realm {
             } else {
                 key.bits()
             };
-            Ok(hash(&bits.to_le_bytes()))
+            if historical {
+                return Ok(hash(&bits.to_le_bytes()));
+            }
+            // Numeric keys differ mostly in the high bits of their double.
+            let mixed = (bits ^ (bits >> 33)).wrapping_mul(0xff51afd7ed558ccd);
+            Ok((mixed ^ (mixed >> 33)) as usize)
         }
     }
     pub(super) fn collection_size(&self, obj: V) -> Run<usize> {
@@ -42,25 +161,16 @@ impl Realm {
             .and_then(Self::index)
             .ok_or_else(type_error)
     }
-    fn layout(&self, obj: V) -> Run<(usize, usize)> {
-        let buckets = self
-            .state
-            .heap
-            .words(obj)?
-            .nth(1)
-            .and_then(Self::index)
-            .ok_or_else(type_error)?;
-        let rows = (self.state.heap.bytes(obj)?.len() / 8)
-            .checked_sub(2 + buckets)
-            .ok_or_else(type_error)?;
-        Ok((buckets, rows / 2))
+    fn layout(&self, obj: V) -> Run<Layout> {
+        Layout::read(self.state.heap.bytes(obj)?.as_chunks::<8>().0).ok_or_else(type_error)
     }
-    pub(super) fn probe(&mut self, obj: V, key: V) -> Run<(usize, Option<usize>)> {
-        let (cap, _) = self.layout(obj)?;
-        let hash = self.hash_key(key)?;
+    fn probe_row(&mut self, obj: V, key: V, layout: Layout) -> Run<(usize, Option<usize>)> {
+        let cap = layout.cap;
+        let base = layout.bucket_base();
+        let hash = self.hash_key(key, layout.historical)?;
         for i in 0..cap {
             self.spend(1)?;
-            let bucket = 2 + (hash.wrapping_add(i) & (cap - 1));
+            let bucket = base + (hash.wrapping_add(i) & (cap - 1));
             let Some(row) = self
                 .state
                 .heap
@@ -70,65 +180,123 @@ impl Realm {
             else {
                 return Ok((bucket, None));
             };
-            let slot = 2 + cap + 2 * row;
+            let slot = layout.key(row);
             let other = self
                 .state
                 .heap
                 .words(obj)?
                 .nth(slot)
                 .ok_or_else(type_error)?;
+            if other == V::HOLE {
+                continue;
+            }
             let equal = self.equal(key, other)?
                 || key.as_number().is_some_and(f64::is_nan)
                     && other.as_number().is_some_and(f64::is_nan);
             if equal {
-                return Ok((bucket, Some(slot)));
+                return Ok((bucket, Some(row)));
             }
         }
         Err(type_error())
     }
+    pub(super) fn probe(&mut self, obj: V, key: V) -> Run<(usize, Option<usize>)> {
+        let layout = self.layout(obj)?;
+        let (bucket, row) = self.probe_row(obj, key, layout)?;
+        Ok((bucket, row.map(|r| layout.key(r))))
+    }
     pub(super) fn insert_row(&mut self, obj: V, key: V, val: V) -> Run<()> {
-        let (bucket, existing) = self.probe(obj, key)?;
+        let layout = self.layout(obj)?;
+        let (bucket, existing) = self.probe_row(obj, key, layout)?;
         let k = self.state.heap.get(obj)?.kind;
-        if let Some(slot) = existing {
+        if let Some(row) = existing {
             if k == K::Set {
                 return Ok(());
             }
-            return self.state.heap.set_word(obj, slot + 1, val);
+            return self.state.heap.set_word(obj, layout.key(row) + 1, val);
         }
-        let (cap, rows) = self.layout(obj)?;
+        if layout.next == END {
+            return Err(oom());
+        }
         let key = if key.as_number() == Some(0.) {
             V::number(0.)
         } else {
             key
         };
-        let len = (2 + cap * 2 + 2 * (rows + 1))
-            .checked_mul(8)
-            .ok_or_else(oom)?;
-        self.reserve(len)?;
-        self.spend(rows as u64)?;
-        let mut words = self.state.heap.words(obj)?.collect::<Vec<_>>();
-        words[0] = V::number((self.collection_size(obj)? + 1) as f64);
-        words.extend([key, if k == K::Set { key } else { val }]);
-        if 2 * (rows + 1) > cap {
-            let cap2 = cap.checked_mul(2).ok_or_else(oom)?;
-            words.splice(2..2 + cap, std::iter::repeat_n(V::UNDEFINED, cap2));
-            words[1] = V::number(cap2 as f64);
-            for i in 0..=rows {
-                let key = words[2 + cap2 + 2 * i];
-                if key == V::HOLE {
-                    continue;
-                }
-                let mut j = self.hash_key(key)? & (cap2 - 1);
-                while words[2 + j] != V::UNDEFINED {
-                    self.spend(1)?;
-                    j = (j + 1) & (cap2 - 1)
-                }
-                words[2 + j] = V::number(i as f64)
-            }
-        } else {
-            words[bucket] = V::number(rows as f64)
+        let value = if k == K::Set { key } else { val };
+        let count = self.collection_size(obj)?;
+        if layout.historical || layout.rows == layout.cap / 2 {
+            let cap = if count == layout.cap / 2 {
+                layout.cap.checked_mul(2).ok_or_else(oom)?
+            } else {
+                layout.cap
+            };
+            return self.rebuild_collection(obj, layout, cap, None, Some([key, value]));
         }
-        self.record(k, &words, Some(obj))?;
+        self.spend(7)?;
+        let heap = &mut self.state.heap;
+        let slot = layout.key(layout.rows);
+        for (offset, word) in [
+            (slot - 1, V::number(layout.next as f64)),
+            (slot, key),
+            (slot + 1, value),
+            (bucket, V::number(layout.rows as f64)),
+            (2, V::number((layout.rows + 1) as f64)),
+            (3, V::number((layout.next + 1) as f64)),
+            (0, V::number((count + 1) as f64)),
+        ] {
+            heap.set_word(obj, offset, word)?;
+        }
+        Ok(())
+    }
+    fn rebuild_collection(
+        &mut self,
+        obj: V,
+        layout: Layout,
+        capacity: usize,
+        delete: Option<usize>,
+        append: Option<[V; 2]>,
+    ) -> Run<()> {
+        let kind = self.state.heap.get(obj)?.kind;
+        let words = Layout::length(capacity).ok_or_else(oom)?;
+        let bytes = words.checked_mul(8).ok_or_else(oom)?;
+        let added = append.as_ref().map_or(&[][..], |pair| &pair[..]);
+        self.ensure_roots(added, Some(obj), |r| {
+            bytes.saturating_add(r.state.heap.additional(bytes, false, Some(obj)))
+        })?;
+        self.pay_work(words)?;
+        self.pay_work(layout.rows * 3)?;
+        let mut table = empty_table(capacity, layout.next + added.len() / 2)?;
+        let (mut count, row_base) = (0, HEADER + capacity);
+        for row in 0..layout.rows + added.len() / 2 {
+            if Some(row) == delete {
+                continue;
+            }
+            let (seq, [key, val]) = if row == layout.rows {
+                (layout.next, append.unwrap())
+            } else {
+                let words = self.state.heap.bytes(obj)?.as_chunks::<8>().0;
+                let slot = layout.key(row);
+                (
+                    layout.insertion_index(row, words).ok_or_else(type_error)?,
+                    [decode_word(&words[slot]), decode_word(&words[slot + 1])],
+                )
+            };
+            if key == V::HOLE {
+                continue;
+            }
+            let mut bucket = self.hash_key(key, false)? & (capacity - 1);
+            while table[HEADER + bucket] != V::UNDEFINED {
+                self.spend(1)?;
+                bucket = (bucket + 1) & (capacity - 1);
+            }
+            table[HEADER + bucket] = V::number(count as f64);
+            let at = row_base + count * 3;
+            table[at..at + 3].copy_from_slice(&[V::number(seq as f64), key, val]);
+            count += 1;
+        }
+        table[0] = V::number(count as f64);
+        table[2] = table[0];
+        self.record(kind, &table, Some(obj))?;
         Ok(())
     }
     fn weak_operation(&mut self, name: Op, obj: V, key: V, val: V) -> Run<V> {
@@ -175,11 +343,7 @@ impl Realm {
         };
         let weak = matches!(k, K::WeakMap | K::WeakSet);
         let set = matches!(k, K::Set | K::WeakSet);
-        let mut words = Vec::new();
-        if !weak {
-            words.extend([V::int(0), V::int(4)]);
-            words.resize(6, V::UNDEFINED)
-        }
+        let words = if weak { Vec::new() } else { empty_table(4, 0)? };
         let obj = self.record(k, &words, None)?;
         self.root(obj)?;
         if input != V::UNDEFINED && input != V::NULL {
@@ -200,12 +364,47 @@ impl Realm {
         }
         Ok(obj)
     }
-    pub(super) fn next_row(&mut self, obj: V, mut i: usize, mode: u32) -> Run<(Option<V>, usize)> {
-        let (cap, n) = self.layout(obj)?;
-        while i < n {
+    pub(super) fn next_row(&mut self, obj: V, index: usize, mode: u32) -> Run<(Option<V>, usize)> {
+        let layout = self.layout(obj)?;
+        if index >= layout.next {
+            return Ok((None, index));
+        }
+        let packed = || {
+            let words = self.state.heap.bytes(obj).ok()?.as_chunks::<8>().0;
+            let first = layout.insertion_index(0, words)?;
+            let row = index.checked_sub(first)?;
+            (row < layout.rows && layout.insertion_index(row, words) == Some(index)).then_some(row)
+        };
+        let mut row = if layout.historical {
+            index
+        } else if let Some(row) = packed() {
+            row
+        } else {
+            let (mut start, mut end) = (0, layout.rows);
+            while start < end {
+                self.spend(1)?;
+                let mid = start + (end - start) / 2;
+                let seq = self
+                    .state
+                    .heap
+                    .words(obj)?
+                    .nth(layout.key(mid) - 1)
+                    .and_then(Self::index)
+                    .ok_or_else(type_error)?;
+                if seq < index {
+                    start = mid + 1;
+                } else {
+                    end = mid;
+                }
+            }
+            start
+        };
+        while row < layout.rows {
             self.spend(1)?;
-            let at = 2 + cap + 2 * i;
-            i += 1;
+            let at = layout.key(row);
+            let words = self.state.heap.bytes(obj)?.as_chunks::<8>().0;
+            let index = layout.insertion_index(row, words).ok_or_else(type_error)?;
+            row += 1;
             let mut pair = self.state.heap.words(obj)?.skip(at);
             let key = pair.next().ok_or_else(type_error)?;
             let val = pair.next().ok_or_else(type_error)?;
@@ -217,11 +416,11 @@ impl Realm {
                         1 => val,
                         _ => self.record(K::Array, &[key, val], None)?,
                     }),
-                    i,
+                    index + 1,
                 ));
             }
         }
-        Ok((None, i))
+        Ok((None, index))
     }
     pub(super) fn collection_method(
         &mut self,
@@ -257,31 +456,41 @@ impl Realm {
                 Ok(obj)
             }
             Op::Get | Op::Has | Op::Delete => {
-                let (_, slot) = self.probe(obj, key)?;
+                let layout = self.layout(obj)?;
+                let (_, row) = self.probe_row(obj, key, layout)?;
                 if name == Op::Get {
-                    return Ok(slot
-                        .and_then(|i| self.state.heap.words(obj).ok()?.nth(i + 1))
+                    return Ok(row
+                        .and_then(|i| self.state.heap.words(obj).ok()?.nth(layout.key(i) + 1))
                         .unwrap_or(V::UNDEFINED));
                 }
                 if name == Op::Delete {
-                    if let Some(i) = slot {
+                    if let Some(row) = row {
                         let n = self.collection_size(obj)? - 1;
-                        self.state.heap.set_word(obj, i, V::HOLE)?;
-                        self.state.heap.set_word(obj, i + 1, V::UNDEFINED)?;
-                        self.state.heap.set_word(obj, 0, V::number(n as f64))?
+                        if layout.rows > n * 2 {
+                            let cap = n
+                                .checked_mul(4)
+                                .and_then(usize::checked_next_power_of_two)
+                                .ok_or_else(oom)?
+                                .max(4);
+                            self.rebuild_collection(obj, layout, cap, Some(row), None)?;
+                        } else {
+                            self.spend(3)?;
+                            let i = layout.key(row);
+                            self.state.heap.set_word(obj, i, V::HOLE)?;
+                            self.state.heap.set_word(obj, i + 1, V::UNDEFINED)?;
+                            self.state.heap.set_word(obj, 0, V::number(n as f64))?;
+                        }
                     }
                 }
-                Ok(V::bool(slot.is_some()))
+                Ok(V::bool(row.is_some()))
             }
             Op::Clear => {
-                let (cap, n) = self.layout(obj)?;
-                for row in 0..n {
-                    self.spend(1)?;
-                    let at = 2 + cap + 2 * row;
-                    self.state.heap.set_word(obj, at, V::HOLE)?;
-                    self.state.heap.set_word(obj, at + 1, V::UNDEFINED)?
+                let layout = self.layout(obj)?;
+                if layout.rows != 0 {
+                    let words = empty_table(4, layout.next)?;
+                    self.spend(words.len() as u64)?;
+                    self.record(k, &words, Some(obj))?;
                 }
-                self.state.heap.set_word(obj, 0, V::int(0))?;
                 Ok(V::UNDEFINED)
             }
             Op::ForEach => {

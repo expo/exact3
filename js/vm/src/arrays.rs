@@ -188,13 +188,13 @@ impl Realm {
             self.state.heap.set_word(a, i, value)?;
             self.state.heap.entry_mut(a)?.elements = kind.max(ElementKind::of(value));
         } else {
-            let bytes = len.checked_mul(8).ok_or_else(oom)?;
-            self.ensure(|r| r.state.heap.additional(bytes, false, Some(a)))?;
-            self.spend(len as u64)?;
-            let mut words = self.state.heap.words(a)?.collect::<Vec<_>>();
-            words.resize(i, V::HOLE);
-            words.push(value);
-            self.record(K::Array, &words, Some(a))?;
+            self.append_words(a, i - old, &[value])?;
+            let new = if i > old {
+                ElementKind::Holey
+            } else {
+                ElementKind::of(value)
+            };
+            self.state.heap.entry_mut(a)?.elements = kind.max(new);
         }
         Ok(())
     }

@@ -32,6 +32,10 @@ impl Heap {
                 w.word(max);
             }
             match e.loc {
+                Location::Spare(ref block) => {
+                    w.push(3);
+                    w.word((block.len() - heap::SPARE_HEADER) as u32);
+                }
                 Location::Large(_) => w.push(1),
                 Location::PlanText(_) => w.push(2),
                 Location::Small { page, slot, .. } => {
@@ -91,7 +95,7 @@ impl Heap {
                     class,
                     next: n as u16,
                     live: 0,
-                    block: Box::new([0; PAGE]),
+                    block: Arc::new([0; PAGE]),
                     occupied: [0; 16],
                     marked: [0; 16],
                 })
@@ -164,7 +168,8 @@ impl Heap {
                     *map |= bit;
                     p.live += 1;
                     let at = slot as usize * CLASSES[c];
-                    p.block[at..at + bytes.len()].copy_from_slice(bytes);
+                    Arc::get_mut(&mut p.block).unwrap()[at..at + bytes.len()]
+                        .copy_from_slice(bytes);
                     Location::Small {
                         page,
                         slot: slot as u16,
@@ -206,6 +211,26 @@ impl Heap {
                     Location::PlanText(exact_plan::Str::from(
                         std::str::from_utf8(bytes).map_err(|_| invalid("plan text UTF-8"))?,
                     ))
+                }
+                3 => {
+                    let capacity = r.word()? as usize;
+                    let bytes = r.blob()?;
+                    let physical = capacity
+                        .checked_add(heap::SPARE_HEADER)
+                        .ok_or_else(|| invalid("reserved word capacity"))?;
+                    require(
+                        version >= 18
+                            && matches!(kind, K::Array | K::Object)
+                            && bytes.len() > 4096
+                            && bytes.len() <= capacity
+                            && bytes.len().is_multiple_of(8)
+                            && capacity.is_power_of_two()
+                            && bytes.len() > capacity / 2
+                            && physical <= cap.saturating_sub(table_charge + h.committed),
+                        "reserved word capacity",
+                    )?;
+                    h.committed += physical;
+                    Location::Spare(heap::spare_block(capacity, bytes))
                 }
                 _ => return Err(invalid("location tag")),
             };

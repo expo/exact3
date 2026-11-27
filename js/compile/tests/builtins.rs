@@ -149,11 +149,12 @@ fn seeded_host_observes_error_name_and_message() {
         ("reaction", "TypeError: reaction"),
         ("raw", "TypeError: text"),
     ] {
-        assert_eq!(
-            realm.start_call(export, &[], &[], &Shape::Unit, &mut NoHost),
-            CallOutcome::Settled(Err(Failure::Thrown(expected.into()))),
-            "{export}"
-        );
+        let result = realm.start_call(export, &[], &[], &Shape::Unit, &mut NoHost);
+        let CallOutcome::Settled(Err(Failure::Thrown(thrown))) = result else {
+            panic!("{export} should throw: {result:?}");
+        };
+        assert_eq!(thrown.text, expected, "{export}");
+        realm.release_thrown(&thrown.handle.unwrap()).unwrap();
     }
 }
 #[test]

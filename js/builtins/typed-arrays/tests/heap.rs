@@ -218,9 +218,9 @@ fn seeded_ephemeron_fixpoint_and_ordered_cleanup_replay() {
             (FinalizationRegister, &[7, 1, 8]),
             (StoreGlobal, &[0, 0]),
             (StoreGlobal, &[1, 3]),
-            (StoreGlobal, &[2, 4]),
-            (StoreGlobal, &[3, 5]),
-            (StoreGlobal, &[4, 7]),
+            (StoreGlobal, &[7, 4]),
+            (StoreGlobal, &[8, 5]),
+            (StoreGlobal, &[9, 7]),
             (LoadConst, &[8, 0]),
             (StoreGlobal, &[5, 8]),
             (LoadNull, &[9]),
@@ -232,7 +232,7 @@ fn seeded_ephemeron_fixpoint_and_ordered_cleanup_replay() {
         "observe",
         2,
         &[
-            (LoadGlobal, &[0, 3]),
+            (LoadGlobal, &[0, 8]),
             (WeakRefDeref, &[0, 0]),
             (TypeOf, &[1, 0]),
             (Return, &[1]),
@@ -258,7 +258,7 @@ fn seeded_ephemeron_fixpoint_and_ordered_cleanup_replay() {
         "pin",
         1,
         &[
-            (LoadGlobal, &[0, 3]),
+            (LoadGlobal, &[0, 8]),
             (WeakRefDeref, &[0, 0]),
             (StoreGlobal, &[6, 0]),
             (LoadNull, &[0]),
@@ -267,7 +267,7 @@ fn seeded_ephemeron_fixpoint_and_ordered_cleanup_replay() {
     );
     let unpin = body("unpin", 1, &[(StoreGlobal, &[6, 0]), (Return, &[0])]);
     let mut p = BytecodeArtifact::new(vec![init, cleanup, observe, drop_key, pressure, pin, unpin]);
-    p.globals = 7;
+    p.globals = 10;
     p.required_units |= BuiltinUnit::TypedArrays as u32 | BuiltinUnit::WeakRef as u32;
     p.constants
         .push(Constant::String("😀".repeat(100).into_bytes()));
@@ -338,9 +338,9 @@ fn seeded_ephemeron_fixpoint_and_ordered_cleanup_replay() {
     assert!(observations.windows(2).all(|pair| pair[0] == pair[1]));
     let expected_digest =
         if cfg!(debug_assertions) && std::env::var_os("EXACT_JS_GC_STRESS").is_some() {
-            "4305634e762a9826733c0d46a1113cd3bb109f1b9efd4d7fb639ec59f72f3948"
+            "b5278d1f0f71e00b60d8d3f6e47a70cd6ba2153d2302245a4b319fb5f8db94f7"
         } else {
-            "3939a8c29b750046130f1f6d33fab6a6dd1a562561854ec717f8e561e61f697a"
+            "b02f2b02fa539b76456a65e4afd5e2d3d7b0d4c031b470ad9026c2b269cdeb2e"
         };
     assert_eq!(
         format!("{:x}", Sha256::digest(&observations[0].2)),

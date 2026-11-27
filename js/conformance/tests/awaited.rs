@@ -101,6 +101,75 @@ fn seeded_error_stack_survives_rethrow_and_checkpoint() {
 }
 
 #[test]
+fn seeded_thrown_values_cross_the_door() {
+    let source = "
+        function fail(){
+            const error = new TypeError('details');
+            error.answer = 7;
+            Object.defineProperty(error, 'accessor', {get: () => { throw 42 }});
+            throw error;
+        }
+        export function run(){ fail() }
+        export async function reject(){ fail() }
+        export function primitive(){ throw 42 }
+        export function abort(){ while(true){} }
+    ";
+    let make = || module(source, Mode::Module, Limits::default()).unwrap();
+    let mut realm = make();
+    let mut other = make();
+    for export in ["run", "reject"] {
+        let result = call(&mut realm, export, &Shape::Unit);
+        let CallOutcome::Settled(Err(Failure::Thrown(Thrown {
+            text,
+            handle: Some(handle),
+        }))) = result
+        else {
+            panic!("the door discarded the value: {result:?}");
+        };
+        assert_eq!(text, "TypeError: details");
+        assert!(other
+            .read_thrown(&handle, Some("answer"), &Shape::Number)
+            .is_err());
+        assert!(other.release_thrown(&handle).is_err());
+        assert!(realm.snapshot().is_err());
+        realm.share_buffer(Arc::from(vec![0; 512 * 1024])).unwrap();
+        assert_eq!(
+            realm.read_thrown(&handle, Some("answer"), &Shape::Number),
+            Ok(Some(Value::Number(7.)))
+        );
+        assert_eq!(
+            realm.read_thrown(&handle, Some("absent"), &Shape::Number),
+            Ok(None)
+        );
+        assert!(
+            matches!(realm.read_thrown(&handle, Some("accessor"), &Shape::Unit), Err(Failure::Refused(e)) if e.code == "ThrownAccessor")
+        );
+        realm.release_thrown(&handle).unwrap();
+        assert!(realm
+            .read_thrown(&handle, Some("answer"), &Shape::Number)
+            .is_err());
+        assert!(realm.snapshot().is_ok());
+    }
+    let CallOutcome::Settled(Err(Failure::Thrown(Thrown {
+        text,
+        handle: Some(handle),
+    }))) = call(&mut realm, "primitive", &Shape::Unit)
+    else {
+        panic!("primitive throw did not retain its value");
+    };
+    assert_eq!(text, "42");
+    assert_eq!(
+        realm.read_thrown(&handle, None, &Shape::Number),
+        Ok(Some(Value::Number(42.)))
+    );
+    assert_eq!(
+        call(&mut realm, "abort", &Shape::Unit),
+        CallOutcome::Settled(Err(Failure::Limit(LimitKind::Fuel)))
+    );
+    assert!(realm.release_thrown(&handle).is_err());
+}
+
+#[test]
 fn seeded_error_stack_accessor_reads_its_receivers_private_stack() {
     let source = r#"
         export function run(depth, seed) {
@@ -144,16 +213,27 @@ fn seeded_error_stack_accessor_reads_its_receivers_private_stack() {
 }
 
 #[test]
-#[ignore = "bounded append fuel is awaited"]
-fn awaited_append_fuel() {
+fn seeded_dense_and_collection_append_fuel() {
     let cases = [
         "const a=[];for(let i=0;i<1415;i++)a.push(i);return a.length",
         "const a=new Map();for(let i=0;i<1415;i++)a.set(i,i);return a.size",
         "const a=new Set();for(let i=0;i<1415;i++)a.add(i);return a.size",
-        "const a={};for(let i=0;i<1415;i++)a['k'+i]=i;return 1+a.k1414",
     ];
     let observed = cases.map(|body| js(body, &Shape::Number, Limits::default()));
     assert_eq!(observed, cases.map(|_| settled(Value::Number(1415.))));
+}
+
+#[test]
+#[ignore = "indexed dictionary lookup is awaited"]
+fn awaited_dictionary_append_fuel() {
+    assert_eq!(
+        js(
+            "const a={};for(let i=0;i<1415;i++)a['k'+i]=i;return 1+a.k1414",
+            &Shape::Number,
+            Limits::default()
+        ),
+        settled(Value::Number(1415.))
+    );
 }
 
 #[test]
@@ -265,14 +345,14 @@ fn cleanup_realm(callbacks: Vec<Function>) -> Realm {
         init.emit(StoreGlobal, &[i, 2]);
     }
     init.emit(LoadInt, &[4, 0]);
-    init.emit(StoreGlobal, &[2, 4]);
+    init.emit(StoreGlobal, &[5, 4]);
     init.emit(LoadUndef, &[3]);
     init.emit(Return, &[3]);
-    let read = function("read", 1, &[(LoadGlobal, &[0, 2]), (Return, &[0])]);
+    let read = function("read", 1, &[(LoadGlobal, &[0, 5]), (Return, &[0])]);
     let mut functions = vec![init, read];
     functions.extend(callbacks);
     let mut artifact = BytecodeArtifact::new(functions);
-    artifact.globals = 3;
+    artifact.globals = 6;
     artifact.required_units |= BuiltinUnit::WeakRef as u32;
     let mut realm = load(artifact, Limits::default());
     assert_eq!(call(&mut realm, "init", &Shape::Unit), settled(Value::Unit));
@@ -288,7 +368,7 @@ fn awaited_cleanup_failure_keeps_later_callbacks() {
         function(
             "",
             2,
-            &[(LoadInt, &[0, 7]), (StoreGlobal, &[2, 0]), (Return, &[0])],
+            &[(LoadInt, &[0, 7]), (StoreGlobal, &[5, 0]), (Return, &[0])],
         ),
     ]);
     let reported = drain(&mut realm);
@@ -302,8 +382,7 @@ fn awaited_cleanup_failure_keeps_later_callbacks() {
 }
 
 #[test]
-#[ignore = "collection compaction under churn is awaited"]
-fn awaited_collection_charge_tracks_live_rows() {
+fn seeded_collection_charge_tracks_live_rows() {
     let source = "
         const map=new Map(), set=new Set(); let i=0;
         export function churn(){
@@ -330,10 +409,41 @@ fn awaited_collection_charge_tracks_live_rows() {
         );
         charge.push(realm.charged_bytes());
     }
+    eprintln!("charged bytes at 1–8 batches: {charge:?}");
     assert!(
         charge[7] <= charge[0] + 16 * 1024,
         "charged bytes at 1–8 batches: {charge:?}"
     );
+}
+
+#[test]
+fn seeded_collection_cursors_survive_deletion_clear_and_reinsertion() {
+    for size in [8, 64] {
+        let body = format!(
+            "const map = new Map(), set = new Set();
+             for (let i=0; i<{size}; i++) {{ map.set(i, i); set.add(i); }}
+             const keys = map.keys(), values = set.values();
+             if (keys.next().value !== 0 || values.next().value !== 0) return false;
+             for (let i=0; i<{size} - 1; i++) {{ map.delete(i); set.delete(i); }}
+             if (keys.next().value !== {size} - 1 || values.next().value !== {size} - 1) return false;
+             const seen=[];
+             map.forEach((value) => {{
+                seen.push(value);
+                if (value === {size} - 1) {{ map.clear(); map.set(0, 0); }}
+             }});
+             set.clear(); set.add(0);
+             if (seen.join(',') !== '{},0') return false;
+             if (keys.next().value !== 0 || values.next().value !== 0) return false;
+             if (!keys.next().done || !values.next().done) return false;
+             map.set(1, 1); set.add(1);
+             return keys.next().done && values.next().done",
+            size - 1
+        );
+        assert_eq!(
+            js(&body, &Shape::Bool, Limits::default()),
+            settled(Value::Bool(true))
+        );
+    }
 }
 
 #[test]
@@ -504,8 +614,7 @@ fn seeded_the_initializer_publishes_reserved_globals_once() {
 }
 
 #[test]
-#[ignore = "reserved global enforcement for initializer-free artifacts is awaited"]
-fn awaited_all_verified_artifacts_protect_the_reserved_global_slots() {
+fn seeded_all_verified_artifacts_protect_the_reserved_global_slots() {
     for slot in 2..=4 {
         let mut artifact = BytecodeArtifact::new(vec![function(
             "run",
@@ -550,7 +659,7 @@ fn awaited_cleanup_passes_the_held_value_as_an_argument() {
     let mut realm = cleanup_realm(vec![function(
         "",
         2,
-        &[(StoreGlobal, &[2, 1]), (Return, &[1])],
+        &[(StoreGlobal, &[5, 1]), (Return, &[1])],
     )]);
     let turn = realm.step_task(&mut LocalHost);
     assert_eq!(

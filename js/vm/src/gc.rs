@@ -187,6 +187,7 @@ impl Realm {
             .chain(&self.state.shared)
             .chain(self.state.intrinsics.values())
             .chain(self.state.pending.values())
+            .chain(self.thrown_values.values().map(|(_, value)| value))
         {
             m.mark(v);
         }

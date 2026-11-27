@@ -49,6 +49,12 @@ pub(crate) struct Program {
     pub functions: Vec<Body>,
     pub exports: BTreeMap<String, u32>,
     pub globals: u32,
+    pub wire_globals: u32,
+}
+impl Program {
+    pub(super) fn legacy_slots(&self) -> Option<u32> {
+        (self.globals != self.wire_globals).then(|| self.wire_globals.max(5))
+    }
 }
 #[derive(Clone)]
 pub struct VerifiedBytecode(pub(crate) Rc<Program>);
@@ -57,6 +63,12 @@ pub fn verify_bytecode(bytes: &[u8]) -> Checked<VerifiedBytecode> {
     verify_with_units(bytes, LINKED)
 }
 pub fn verify_with_units(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode> {
+    verify(bytes, linked, false)
+}
+pub(super) fn verify_checkpoint_bytecode(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode> {
+    verify(bytes, linked, true)
+}
+fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedBytecode> {
     use Operand::*;
     let mut r = Reader(bytes);
     require(r.take(4)? == MAGIC, "bytecode magic")?;
@@ -147,6 +159,7 @@ pub fn verify_with_units(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode>
         .iter()
         .any(|c| matches!(c, Literal::String(name) if name == b"Date"));
     let mut exports = BTreeMap::new();
+    let mut reserved_store = false;
     let count = r.word()?;
     for fi in 0..count {
         let name = r.text()?;
@@ -240,6 +253,7 @@ pub fn verify_with_units(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode>
                     a
                 };
             }
+            reserved_store |= op == Op::StoreGlobal && (2..=4).contains(&args[0]);
             if matches!(op, Op::CoreGlobal | Op::ErrorConstructor) {
                 let Literal::String(name) = &constants[args[1] as usize] else {
                     return Err(invalid("builtin key"));
@@ -336,6 +350,36 @@ pub fn verify_with_units(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode>
         })
     }
     r.end()?;
+    let legacy = reserved_store && !exports.contains_key("__init__");
+    require(
+        !legacy || checkpoint,
+        "reserved global write requires a module initializer",
+    )?;
+    let wire_globals = globals;
+    let globals = if legacy {
+        let start = globals.max(5);
+        for body in &mut functions {
+            for word in &mut body.code {
+                if word.reduction_index().is_some() {
+                    continue;
+                }
+                let mut inst = word.unpack(&body.wide);
+                let slot = match inst.op {
+                    Op::LoadGlobal => &mut inst.args[1],
+                    Op::StoreGlobal => &mut inst.args[0],
+                    _ => continue,
+                };
+                if (2..=4).contains(slot) {
+                    *slot = start + *slot - 2;
+                    *word = Word::pack(inst, &mut body.wide);
+                }
+            }
+            Word::set_spans(&mut body.code);
+        }
+        start + 3
+    } else {
+        globals
+    };
     for body in &functions {
         for word in &body.code {
             let inst = body.unpack(*word);
@@ -361,5 +405,6 @@ pub fn verify_with_units(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode>
         functions,
         exports,
         globals,
+        wire_globals,
     })))
 }

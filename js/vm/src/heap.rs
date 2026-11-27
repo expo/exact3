@@ -38,7 +38,7 @@ impl Drop for Holder {
 
 #[derive(Clone)]
 pub(crate) struct Page {
-    pub block: Box<[u8; PAGE]>,
+    pub block: Arc<[u8; PAGE]>,
     pub class: u8,
     pub next: u16,
     pub live: u16,
@@ -49,8 +49,24 @@ pub(crate) struct Page {
 pub(crate) enum Location {
     Small { page: u32, slot: u16, len: u16 },
     Large(Arc<[u8]>),
+    Spare(Arc<[u8]>),
     PlanText(exact_plan::Str),
 }
+pub(super) const SPARE_HEADER: usize = 8;
+
+fn spare_used(block: &[u8]) -> usize {
+    u32::from_le_bytes(block[..4].try_into().unwrap()) as usize
+}
+fn spare_prefix(block: &mut [u8], used: usize) {
+    block[..4].copy_from_slice(&(used as u32).to_le_bytes());
+}
+pub(super) fn spare_block(capacity: usize, bytes: &[u8]) -> Arc<[u8]> {
+    let mut block = vec![0; capacity + SPARE_HEADER];
+    spare_prefix(&mut block, bytes.len());
+    block[SPARE_HEADER..SPARE_HEADER + bytes.len()].copy_from_slice(bytes);
+    block.into()
+}
+
 #[derive(Clone)]
 pub(crate) struct Entry {
     pub elements: crate::ElementKind,
@@ -81,6 +97,7 @@ pub(crate) enum Payload<'a> {
     Bytes(&'a [u8]),
     PlanText(exact_plan::Str),
     Words(&'a [V]),
+    SpareWords(&'a [V], usize),
     Buffer(Arc<[u8]>),
 }
 impl Payload<'_> {
@@ -89,12 +106,13 @@ impl Payload<'_> {
             Self::Bytes(b) => b.len(),
             Self::PlanText(s) => s.len(),
             Self::Words(w) => w.len().saturating_mul(8),
+            Self::SpareWords(_, capacity) => capacity + SPARE_HEADER,
             Self::Buffer(b) => b.len(),
         }
     }
     fn write(&self, out: &mut [u8]) {
         match self {
-            Self::Words(words) => {
+            Self::Words(words) | Self::SpareWords(words, _) => {
                 for (slot, v) in out.chunks_exact_mut(8).zip(*words) {
                     slot.copy_from_slice(&v.bits().to_le_bytes())
                 }
@@ -110,6 +128,12 @@ impl Payload<'_> {
             Self::Bytes(b) => Arc::from(b),
             Self::PlanText(_) => unreachable!("shared text has its own location"),
             Self::Words(w) => w.iter().flat_map(|v| v.bits().to_le_bytes()).collect(),
+            Self::SpareWords(words, capacity) => {
+                let mut block = vec![0; capacity + SPARE_HEADER];
+                spare_prefix(&mut block, words.len() * 8);
+                self.write(&mut block[SPARE_HEADER..]);
+                block.into()
+            }
         }
     }
 }
@@ -151,7 +175,9 @@ impl Heap {
                 .flatten()
                 .fold(pages.saturating_add(tables), |total, entry| {
                     match &entry.loc {
-                        Location::Large(block) => total.saturating_add(block.len()),
+                        Location::Large(block) | Location::Spare(block) => {
+                            total.saturating_add(block.len())
+                        }
                         _ => total,
                     }
                 });
@@ -166,12 +192,14 @@ impl Heap {
             bytes,
         })
     }
-    /// Gives this heap its own copy of every large block it shares, so that
-    /// no write in a turn copies one. A host-backed buffer stays shared; its
-    /// first write pays for the copy.
-    pub(crate) fn unshare_large(&mut self) {
+    /// Gives a snapshot or fork its own writable backing at admission. A
+    /// host-backed buffer stays shared and pays for its first write.
+    pub(crate) fn unshare_mutable(&mut self) {
+        for page in self.pages.iter_mut().flatten() {
+            Arc::make_mut(&mut page.block);
+        }
         for entry in self.entries.iter_mut().flatten() {
-            if let Location::Large(block) = &mut entry.loc {
+            if let Location::Large(block) | Location::Spare(block) = &mut entry.loc {
                 if !entry.host_backing && !block.is_empty() && Arc::strong_count(block) > 1 {
                     *block = Arc::from(&block[..]);
                 }
@@ -213,7 +241,8 @@ impl Heap {
     }
     pub(super) fn entry_bytes<'a>(&'a self, entry: &'a Entry) -> Run<&'a [u8]> {
         Ok(match &entry.loc {
-            Location::Large(b) => &b,
+            Location::Large(b) => b,
+            Location::Spare(b) => &b[SPARE_HEADER..SPARE_HEADER + spare_used(b)],
             Location::PlanText(s) => s.as_bytes(),
             Location::Small { page, slot, len } => {
                 let p = self.page(*page)?;
@@ -249,7 +278,7 @@ impl Heap {
         let credit = old
             .and_then(|v| self.get(v).ok())
             .and_then(|e| match &e.loc {
-                Location::Large(b) => Some(b.len()),
+                Location::Large(b) | Location::Spare(b) => Some(b.len()),
                 _ => None,
             })
             .unwrap_or(0);
@@ -278,9 +307,14 @@ impl Heap {
         }
         let Some(c) = class(len, matches!(payload, Payload::Buffer(_))) else {
             let committed = self.committed.checked_add(len).ok_or_else(oom)?;
+            let spare = matches!(payload, Payload::SpareWords(..));
             let block = payload.into_large();
             self.committed = committed;
-            return Ok(Location::Large(block));
+            return Ok(if spare {
+                Location::Spare(block)
+            } else {
+                Location::Large(block)
+            });
         };
         let same = self.same_slot(old, c);
         let (id, slot) = if same {
@@ -297,7 +331,7 @@ impl Heap {
                 None => {
                     let committed = self.committed.checked_add(PAGE).ok_or_else(oom)?;
                     let p = Page {
-                        block: Box::new([0; PAGE]),
+                        block: Arc::new([0; PAGE]),
                         class: c as u8,
                         next: 0,
                         live: 0,
@@ -327,7 +361,7 @@ impl Heap {
             .and_then(Option::as_mut)
             .ok_or_else(type_error)?;
         let start = slot as usize * CLASSES[c];
-        payload.write(&mut p.block[start..start + len]);
+        payload.write(&mut Arc::make_mut(&mut p.block)[start..start + len]);
         if !same {
             if slot == p.next {
                 p.next += 1;
@@ -348,7 +382,7 @@ impl Heap {
     }
     pub fn pool(&self, loc: &Location) -> Run<usize> {
         Ok(match loc {
-            Location::Large(_) | Location::PlanText(_) => 14,
+            Location::Large(_) | Location::Spare(_) | Location::PlanText(_) => 14,
             Location::Small { page, .. } => {
                 let c = self.page(*page)?.class as usize;
                 if c >= CLASSES.len() {
@@ -375,7 +409,7 @@ impl Heap {
             return Err(oom());
         }
         let elements = match &payload {
-            Payload::Words(w) if kind == K::Array => w
+            Payload::Words(w) | Payload::SpareWords(w, _) if kind == K::Array => w
                 .iter()
                 .copied()
                 .map(crate::ElementKind::of)
@@ -384,7 +418,7 @@ impl Heap {
             _ => Default::default(),
         };
         #[cfg(test)]
-        if let Payload::Words(words) = &payload {
+        if let Payload::Words(words) | Payload::SpareWords(words, _) = &payload {
             self.words_published += words.len();
         }
         let loc = self.location(payload, old)?;
@@ -435,7 +469,7 @@ impl Heap {
     fn release(&mut self, loc: Location, sweeping: bool) -> Run<()> {
         match loc {
             Location::PlanText(s) => self.committed -= s.len(),
-            Location::Large(b) => {
+            Location::Large(b) | Location::Spare(b) => {
                 self.committed = self.committed.checked_sub(b.len()).ok_or_else(oom)?
             }
             Location::Small { page, slot, .. } => {
@@ -478,6 +512,53 @@ impl Heap {
             0
         })
     }
+    pub(super) fn capacity(&self, v: V) -> Run<usize> {
+        Ok(match &self.get(v)?.loc {
+            Location::Small { page, .. } => CLASSES[self.page(*page)?.class as usize],
+            Location::Large(bytes) => bytes.len(),
+            Location::Spare(bytes) => bytes.len() - SPARE_HEADER,
+            Location::PlanText(_) => return Err(type_error()),
+        })
+    }
+    pub(super) fn extend_words(&mut self, v: V, holes: usize, tail: &[V]) -> Run<()> {
+        let old = self.bytes(v)?.len();
+        let len = old + (holes + tail.len()) * 8;
+        let entry = self.get(v)?;
+        let grow = |bytes: &mut [u8]| {
+            let (gap, values) = bytes[old..len].split_at_mut(holes * 8);
+            for chunk in gap.chunks_exact_mut(8) {
+                chunk.copy_from_slice(&V::HOLE.bits().to_le_bytes());
+            }
+            Payload::Words(tail).write(values);
+        };
+        match entry.loc {
+            Location::Small { page, slot, .. } => {
+                let p = self.pages[page as usize].as_mut().ok_or_else(type_error)?;
+                let start = slot as usize * CLASSES[p.class as usize];
+                grow(&mut Arc::make_mut(&mut p.block)[start..]);
+                self.entry_mut(v)?.loc = Location::Small {
+                    page,
+                    slot,
+                    len: len as u16,
+                };
+            }
+            Location::Spare(_) => {
+                let entry = self.entry_mut(v)?;
+                let Location::Spare(bytes) = &mut entry.loc else {
+                    unreachable!()
+                };
+                let block = Arc::make_mut(bytes);
+                grow(&mut block[SPARE_HEADER..]);
+                spare_prefix(block, len);
+            }
+            Location::PlanText(_) | Location::Large(_) => return Err(type_error()),
+        }
+        #[cfg(test)]
+        {
+            self.words_published += holes + tail.len();
+        }
+        Ok(())
+    }
     pub fn set_word(&mut self, v: V, offset: usize, value: V) -> Run<()> {
         let entry = self.get(v)?;
         let (kind, loc) = (entry.kind, &entry.loc);
@@ -491,6 +572,13 @@ impl Heap {
                 };
                 Arc::make_mut(b)
             }
+            Location::Spare(_) => {
+                let Location::Spare(b) = &mut self.entry_mut(v)?.loc else {
+                    unreachable!()
+                };
+                let used = spare_used(b);
+                &mut Arc::make_mut(b)[SPARE_HEADER..SPARE_HEADER + used]
+            }
             Location::Small { page, slot, len } => {
                 let p = self
                     .pages
@@ -498,7 +586,7 @@ impl Heap {
                     .and_then(Option::as_mut)
                     .ok_or_else(type_error)?;
                 let base = slot as usize * CLASSES[p.class as usize];
-                &mut p.block[base..base + len as usize]
+                &mut Arc::make_mut(&mut p.block)[base..base + len as usize]
             }
         };
         bytes

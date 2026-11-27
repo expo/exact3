@@ -155,10 +155,16 @@ impl Realm {
             self.changed(obj);
             return self.put_slot(obj, i, value);
         }
-        let len = self.state.heap.bytes(obj)?.len() + if existing.is_none() { 16 } else { 0 };
+        let parent = self.object_shape(obj)?;
+        if parent == shape::DICTIONARY {
+            self.writable(obj, None)?;
+            self.append_words(obj, 0, &[key, value])?;
+            self.changed(obj);
+            return Ok(());
+        }
+        let len = self.state.heap.bytes(obj)?.len() + 16;
         self.spend((len / 8) as u64)?;
         self.ensure(|r| r.state.heap.additional(len, false, Some(obj)))?;
-        let parent = self.object_shape(obj)?;
         self.writable(obj, None)?;
         let next = if self.kind_matches(key, K::String) {
             self.transition(parent, &self.state.heap.bytes(key)?.to_vec())?

@@ -18,7 +18,10 @@ pub fn sparse(pages: u32) -> BytecodeArtifact {
             if i % per_page == 0 {
                 f.emit(
                     StoreGlobal,
-                    &[i / per_page + if class == 96 { 0 } else { pages }, 16 + i],
+                    &[
+                        5 + i / per_page + if class == 96 { 0 } else { pages },
+                        16 + i,
+                    ],
                 );
             }
         }
@@ -36,13 +39,13 @@ pub fn sparse(pages: u32) -> BytecodeArtifact {
     allocate.emit(Return, &[0]);
     functions.push(allocate);
     let mut clear = Function::new("clear", 1);
-    for g in 0..pages * 2 {
+    for g in 5..5 + pages * 2 {
         clear.emit(StoreGlobal, &[g, 0]);
     }
     clear.emit(Return, &[0]);
     functions.push(clear);
     let mut p = BytecodeArtifact::new(functions);
-    p.globals = pages * 2;
+    p.globals = 5 + pages * 2;
     p.required_units |= BuiltinUnit::TypedArrays as u32;
     p
 }

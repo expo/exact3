@@ -195,6 +195,8 @@ pub struct Realm {
     #[cfg(debug_assertions)]
     work_reading: Cell<Option<work::Reading>>,
     thrown: Option<V>,
+    thrown_values: BTreeMap<u64, (ThrownHandle, V)>,
+    next_thrown: u64,
     kept: Vec<V>,
     jobs: VecDeque<Job>,
     posted: Vec<RequestId>,
@@ -287,6 +289,8 @@ impl Realm {
             #[cfg(debug_assertions)]
             work_reading: Cell::new(None),
             thrown: None,
+            thrown_values: BTreeMap::new(),
+            next_thrown: 0,
             kept: vec![],
             jobs: VecDeque::new(),
             posted: vec![],
@@ -304,6 +308,7 @@ impl Realm {
                 + suspension::Delivery::BYTES * self.deliveries.len()
                 + classes::DerivedFields::BYTES * self.derived_fields.len()
                 + self.scratch
+                + 48 * self.thrown_values.len()
                 + 32 * self.jobs.len(),
         )
     }
@@ -371,6 +376,57 @@ impl Realm {
         self.state
             .heap
             .put(kind, Payload::Words(&self.roots[start..]), old)
+    }
+    fn append_words(&mut self, v: V, holes: usize, tail: &[V]) -> Run<()> {
+        let old = self.state.heap.bytes(v)?.len();
+        let added = holes.checked_add(tail.len()).ok_or_else(oom)?;
+        let len = added
+            .checked_mul(8)
+            .and_then(|n| n.checked_add(old))
+            .filter(|&len| u32::try_from(len).is_ok())
+            .ok_or_else(oom)?;
+        let capacity = self.state.heap.capacity(v)?;
+        self.pay_work(added)?;
+        if len <= capacity {
+            return self.state.heap.extend_words(v, holes, tail);
+        }
+        let room = if len > heap::CLASSES[heap::CLASSES.len() - 1] {
+            len.checked_next_power_of_two().ok_or_else(oom)?
+        } else {
+            len
+        };
+        let physical = if room > len {
+            room.checked_add(heap::SPARE_HEADER)
+                .filter(|&bytes| u32::try_from(bytes).is_ok())
+                .ok_or_else(oom)?
+        } else {
+            room
+        };
+        self.ensure_roots(tail, Some(v), |r| {
+            let scratch = if room > len {
+                len.saturating_add(physical)
+            } else {
+                len
+            };
+            scratch.saturating_add(r.state.heap.additional(physical, false, Some(v)))
+        })?;
+        self.pay_work(old / 8)?;
+        self.pay_work(physical / 8)?;
+        if room > len {
+            self.pay_work(physical / 8)?;
+        }
+        let mut words = Vec::with_capacity(len / 8);
+        words.extend(self.state.heap.words(v)?);
+        words.resize(old / 8 + holes, V::HOLE);
+        words.extend_from_slice(tail);
+        let kind = self.state.heap.get(v)?.kind;
+        let payload = if room > len {
+            Payload::SpareWords(&words, room)
+        } else {
+            Payload::Words(&words)
+        };
+        self.state.heap.put(kind, payload, Some(v))?;
+        Ok(())
     }
     fn buffer(&mut self, bytes: HostBuffer, host_backing: bool) -> Run<V> {
         self.ensure(|r| r.state.heap.additional(bytes.len(), true, None))?;
@@ -459,6 +515,9 @@ impl Realm {
             self.state.pending.clear();
             self.state.calls.clear();
             self.state.call_shapes = 0;
+        }
+        if self.retired {
+            self.thrown_values.clear();
         }
         self.frames = Vec::new();
         self.constructors = Vec::new();

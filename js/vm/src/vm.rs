@@ -25,9 +25,8 @@ impl Realm {
         }
         self.text(&bytes)
     }
-    /// An artifact that exports `__init__` reserves globals 2 to 4 for its
-    /// global object, symbol registry and well-known symbols. Only the
-    /// initializer stores them, each once and with an object; a slot's value
+    /// Globals 2 to 4 hold the global object, symbol registry and well-known
+    /// symbols. Only the initializer stores them, each once and with an object; a slot's value
     /// is the record of its publication, which a checkpoint keeps. Any other
     /// store is refused and retires the realm, so a partly published set is
     /// never observed. The initializer publishes its global object before
@@ -35,23 +34,21 @@ impl Realm {
     fn publish_reserved(&mut self, slot: u32, value: V, func: u32) -> Run<()> {
         let init = self.program()?.exports.get("__init__").copied();
         let slot = slot as usize;
-        if let Some(init) = init {
-            let earlier = self.state.globals[2..slot].iter().all(|v| v.is_object());
-            if init != func
-                || !value.is_object()
-                || self.state.globals[slot] != V::UNDEFINED
-                || !earlier
-            {
-                self.retired = true;
-                return Err(Refusal::new(
-                    "ReservedGlobal",
-                    "the module initializer publishes globals 2 to 4 once, in order",
-                )
-                .into());
-            }
+        let earlier = self.state.globals[2..slot].iter().all(|v| v.is_object());
+        if init != Some(func)
+            || !value.is_object()
+            || self.state.globals[slot] != V::UNDEFINED
+            || !earlier
+        {
+            self.retired = true;
+            return Err(Refusal::new(
+                "ReservedGlobal",
+                "the module initializer publishes globals 2 to 4 once, in order",
+            )
+            .into());
         }
         self.state.globals[slot] = value;
-        if slot == 4 && init == Some(func) {
+        if slot == 4 {
             self.install_selected_globals(self.state.globals[2])?;
         }
         Ok(())
@@ -396,10 +393,8 @@ impl Realm {
             if self.frames.len() == boundary + 1 {
                 let message = self.describe_thrown(thrown)?;
                 self.pop();
-                if boundary != 0 || self.callback_depth > 0 {
-                    self.thrown = Some(thrown)
-                }
-                return Err(Failure::Thrown(message));
+                self.thrown = Some(thrown);
+                return Err(Failure::Thrown(message.into()));
             }
             self.pop();
         }
@@ -639,7 +634,9 @@ impl Realm {
                     args.push(self.host_arg(v)?)
                 }
                 if op == CallBuiltin {
-                    let result = host.call_sync(b, args).map_err(Failure::Thrown)?;
+                    let result = host
+                        .call_sync(b, args)
+                        .map_err(|text| Failure::Thrown(text.into()))?;
                     self.host_value(result)?
                 } else {
                     let promise = self.promise()?;

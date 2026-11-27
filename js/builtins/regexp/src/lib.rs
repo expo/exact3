@@ -141,7 +141,7 @@ pub(crate) fn requested(len: usize) -> usize {
 
 fn pattern_error(e: pattern::Error) -> Failure {
     match e {
-        pattern::Error::Syntax(reason) => Failure::Thrown(format!("SyntaxError: {reason}")),
+        pattern::Error::Syntax(reason) => Failure::Thrown(format!("SyntaxError: {reason}").into()),
         pattern::Error::Unsupported(code) => Failure::Refused(Refusal::new(
             code,
             "use a pattern in the implemented regular expression grammar",

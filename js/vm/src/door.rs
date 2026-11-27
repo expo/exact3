@@ -90,9 +90,14 @@ impl Realm {
                 match self.callback(job.callback, V::UNDEFINED, &[], host) {
                     Ok(value) => value,
                     Err(Failure::Thrown(message)) => {
-                        self.thrown = None;
-                        first_error.get_or_insert(message);
+                        let value = self.thrown.take();
                         self.roots.truncate(base);
+                        if first_error.is_none() {
+                            if let Some(value) = value {
+                                self.root(value)?;
+                            }
+                            first_error = Some((message, value));
+                        }
                         continue;
                     }
                     Err(error) => return Err(error),
@@ -131,7 +136,43 @@ impl Realm {
             }
             self.roots.truncate(base);
         }
-        first_error.map_or(Ok(()), |message| Err(Failure::Thrown(message)))
+        if let Some((message, value)) = first_error {
+            self.thrown = value;
+            return Err(Failure::Thrown(message));
+        }
+        Ok(())
+    }
+    fn capture_thrown<T>(&mut self, result: &Run<T>) -> Run<Option<V>> {
+        let value = self
+            .thrown
+            .take()
+            .filter(|_| matches!(result, Err(Failure::Thrown(_))));
+        if let Some(value) = value {
+            self.root(value)?;
+        }
+        Ok(value)
+    }
+    fn retain_thrown(&mut self, failure: Failure, value: Option<V>) -> Run<Failure> {
+        match (failure, value) {
+            (Failure::Thrown(mut thrown), Some(value)) => {
+                let next = self.next_thrown.checked_add(1).ok_or_else(oom)?;
+                self.ensure_roots(&[value], None, |_| 48)?;
+                let handle = ThrownHandle::new(self.next_thrown);
+                self.thrown_values
+                    .insert(self.next_thrown, (handle.clone(), value));
+                self.next_thrown = next;
+                thrown.handle = Some(handle);
+                Ok(Failure::Thrown(thrown))
+            }
+            (failure, _) => Ok(failure),
+        }
+    }
+    fn retained_throw(&self, handle: &ThrownHandle) -> Result<V, Refusal> {
+        self.thrown_values
+            .get(&handle.serial())
+            .filter(|(identity, _)| identity == handle)
+            .map(|(_, value)| *value)
+            .ok_or_else(|| Refusal::new("ThrownHandle", "use an unreleased handle from this realm"))
     }
     fn answer(&mut self, value: V, shape: &Shape) -> Run<Option<Value>> {
         if self.kind_matches(value, K::Promise) {
@@ -139,7 +180,10 @@ impl Realm {
             match status {
                 0 | 3 => Ok(None),
                 1 => Ok(Some(self.export(v, shape, 0)?)),
-                _ => Err(Failure::Thrown(self.describe_thrown(v)?)),
+                _ => {
+                    let failure = Failure::Thrown(self.describe_thrown(v)?.into());
+                    Err(self.retain_thrown(failure, Some(v))?)
+                }
             }
         } else {
             Ok(Some(self.export(value, shape, 0)?))
@@ -169,10 +213,12 @@ impl Realm {
             if matches!(&body, Err(Failure::Limit(_) | Failure::Refused(_))) {
                 return body;
             }
+            let body_throw = self.capture_thrown(&body)?;
             let drained = self.drain(host);
             if matches!(&drained, Err(Failure::Limit(_) | Failure::Refused(_))) {
                 return drained;
             }
+            let job_throw = self.capture_thrown(&drained)?;
             let mut after = CallId(0);
             while let Some((&id, (p, s))) = self
                 .state
@@ -197,7 +243,11 @@ impl Realm {
                 self.state.call_shapes -= shape_bytes(&s, 0)?;
                 out.settled.push((id, result));
             }
-            body.and(drained)
+            let value = if body.is_err() { body_throw } else { job_throw };
+            match body.and(drained) {
+                Ok(()) => Ok(()),
+                Err(failure) => Err(self.retain_thrown(failure, value)?),
+            }
         })();
         out.failed = self.finish(result).err();
         out.posted = std::mem::take(&mut self.posted);
@@ -388,6 +438,38 @@ impl JsRealm for Realm {
             Ok(())
         })
     }
+    fn read_thrown(
+        &mut self,
+        handle: &ThrownHandle,
+        property: Option<&str>,
+        shape: &Shape,
+    ) -> Run<Option<Value>> {
+        let value = self.retained_throw(handle)?;
+        self.begin(self.state.limits.call_fuel)?;
+        let result = (|| {
+            let Some(value) = (match property {
+                Some(_) if matches!(value, V::NULL | V::UNDEFINED) => None,
+                Some(name) => self.lookup(value, seam::Key::Name(name.as_bytes()))?,
+                None => Some(value),
+            }) else {
+                return Ok(None);
+            };
+            if self.kind_matches(value, K::Getter) {
+                return Err(Refusal::new(
+                    "ThrownAccessor",
+                    "read a data property of the thrown value",
+                )
+                .into());
+            }
+            self.export(value, shape, 0).map(Some)
+        })();
+        self.finish(result)
+    }
+    fn release_thrown(&mut self, handle: &ThrownHandle) -> Result<(), Refusal> {
+        self.retained_throw(handle)?;
+        self.thrown_values.remove(&handle.serial());
+        Ok(())
+    }
     fn share_buffer(&mut self, bytes: HostBuffer) -> Run<BufferHandle> {
         self.begin(self.state.limits.call_fuel)?;
         let res = (|| {
@@ -495,13 +577,20 @@ impl Realm {
             arguments(self)?;
             let result = self.run(func, V::UNDEFINED, &self.roots.clone(), host);
             self.roots.clear();
+            let body_throw = self.capture_thrown(&result)?;
             if let Ok(v) = result {
                 self.root(v)?
             }
             if !matches!(result, Err(Failure::Limit(_) | Failure::Refused(_))) {
-                self.drain(host)?
+                if let Err(failure) = self.drain(host) {
+                    let value = self.thrown.take();
+                    return Err(self.retain_thrown(failure, value)?);
+                }
             }
-            let v = result?;
+            let v = match result {
+                Ok(value) => value,
+                Err(failure) => return Err(self.retain_thrown(failure, body_throw)?),
+            };
             if let Some(answer) = self.answer(v, answer)? {
                 return Ok(CallOutcome::Settled(Ok(answer)));
             }

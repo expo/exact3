@@ -132,7 +132,7 @@ fn seeded_cell_record_jobs_and_index_survive_independent_writes() {
             (SetProp, &[2, 0, 0, 0]),
             (StoreGlobal, &[1, 2]),
             (LoadConst, &[3, 1]),
-            (StoreGlobal, &[2, 3]),
+            (StoreGlobal, &[5, 3]),
             (QueueMicrotask, &[1]),
             (LoadNull, &[4]),
             (Return, &[4]),
@@ -181,7 +181,7 @@ fn seeded_cell_record_jobs_and_index_survive_independent_writes() {
         "slice",
         4,
         &[
-            (LoadGlobal, &[2, 2]),
+            (LoadGlobal, &[2, 5]),
             (StrSlice, &[3, 2, 0, 1]),
             (Return, &[3]),
         ],
@@ -190,7 +190,7 @@ fn seeded_cell_record_jobs_and_index_survive_independent_writes() {
         "unit",
         3,
         &[
-            (LoadGlobal, &[1, 2]),
+            (LoadGlobal, &[1, 5]),
             (StrCharCodeAt, &[2, 1, 0]),
             (Return, &[2]),
         ],
@@ -205,7 +205,7 @@ fn seeded_cell_record_jobs_and_index_survive_independent_writes() {
         Constant::String(b"last".to_vec()),
     ];
     p.shapes.push(vec![0]);
-    p.globals = 3;
+    p.globals = 6;
     let limits = Limits {
         heap_bytes: 128 << 10,
         call_fuel: 600,
@@ -344,9 +344,9 @@ fn seeded_vm_recursion_throws_at_the_frame_limit() {
         catch_reg: 1,
     });
     let mut r = load(BytecodeArtifact::new(vec![f]), Limits::default());
-    assert_eq!(
-        call(&mut r, "recurse", &[], &Shape::String, &mut Door::default()),
-        Err(Failure::Thrown("RangeError: call stack depth".into()))
+    let result = call(&mut r, "recurse", &[], &Shape::String, &mut Door::default());
+    assert!(
+        matches!(result, Err(Failure::Thrown(thrown)) if thrown.text == "RangeError: call stack depth")
     );
     assert!(!r.is_retired());
 }

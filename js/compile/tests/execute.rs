@@ -347,10 +347,12 @@ fn seeded_module_init_failure_is_retained() {
         "globalThis.count=(globalThis.count??0)+1;throw globalThis.count;export const main=()=>9";
     let mut r = realm(src, Mode::Module, Limits::default());
     for _ in 0..2 {
-        assert_eq!(
-            call(&mut r, &Shape::Number),
-            CallOutcome::Settled(Err(Failure::Thrown("1".into())))
-        );
+        let result = call(&mut r, &Shape::Number);
+        let CallOutcome::Settled(Err(Failure::Thrown(thrown))) = result else {
+            panic!("module initialization should throw: {result:?}");
+        };
+        assert_eq!(thrown.text, "1");
+        r.release_thrown(&thrown.handle.unwrap()).unwrap();
     }
 }
 

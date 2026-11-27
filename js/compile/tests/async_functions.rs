@@ -43,10 +43,12 @@ fn throwing_microtasks_leave_later_jobs_runnable() {
         export function observed() { return count; }
     "#,
     );
-    assert_eq!(
-        realm.start_call("queue", &[], &[], &Shape::Unit, &mut Local),
-        CallOutcome::Settled(Err(Failure::Thrown("Error: first".into())))
-    );
+    let result = realm.start_call("queue", &[], &[], &Shape::Unit, &mut Local);
+    let CallOutcome::Settled(Err(Failure::Thrown(thrown))) = result else {
+        panic!("expected the first microtask to throw: {result:?}");
+    };
+    assert_eq!(thrown.text, "Error: first");
+    realm.release_thrown(&thrown.handle.unwrap()).unwrap();
     assert_eq!(
         realm.start_call("observed", &[], &[], &Shape::Number, &mut Local),
         CallOutcome::Settled(Ok(Value::Number(1111.)))

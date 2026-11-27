@@ -79,7 +79,7 @@ impl Word {
             } else {
                 1
             };
-            word.0 |= (tail - 1) << SPAN_SHIFT;
+            word.0 = (word.0 & ((1 << SPAN_SHIFT) - 1)) | ((tail - 1) << SPAN_SHIFT);
         }
     }
 

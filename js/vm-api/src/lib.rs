@@ -100,9 +100,52 @@ impl Refusal {
         }
     }
 }
+#[derive(Clone, Debug)]
+pub struct ThrownHandle(Arc<u64>);
+impl ThrownHandle {
+    pub fn new(serial: u64) -> Self {
+        Self(Arc::new(serial))
+    }
+    pub fn serial(&self) -> u64 {
+        *self.0
+    }
+}
+impl PartialEq for ThrownHandle {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for ThrownHandle {}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Thrown {
+    pub text: String,
+    pub handle: Option<ThrownHandle>,
+}
+impl From<String> for Thrown {
+    fn from(text: String) -> Self {
+        Self { text, handle: None }
+    }
+}
+impl From<&str> for Thrown {
+    fn from(text: &str) -> Self {
+        text.to_owned().into()
+    }
+}
+impl std::ops::Deref for Thrown {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+impl PartialEq<str> for Thrown {
+    fn eq(&self, other: &str) -> bool {
+        self.text == other
+    }
+}
 #[derive(Clone, Debug, PartialEq)]
 pub enum Failure {
-    Thrown(String),
+    Thrown(Thrown),
     Limit(LimitKind),
     Refused(Refusal),
 }
@@ -163,6 +206,13 @@ pub trait JsRealm: Sized {
         host: &mut dyn Host,
     ) -> TurnOutcome;
     fn step_task(&mut self, host: &mut dyn Host) -> TurnOutcome;
+    fn read_thrown(
+        &mut self,
+        handle: &ThrownHandle,
+        property: Option<&str>,
+        shape: &Shape,
+    ) -> Result<Option<Value>, Failure>;
+    fn release_thrown(&mut self, handle: &ThrownHandle) -> Result<(), Refusal>;
     fn share_buffer(&mut self, bytes: HostBuffer) -> Result<BufferHandle, Failure>;
     fn detach(&mut self, handle: BufferHandle) -> Result<(), Failure>;
     fn snapshot(&self) -> Result<Self::Snapshot, Refusal>;

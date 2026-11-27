@@ -154,7 +154,7 @@ impl Realm {
                 Resume::Return => self.iterator_result(value, true).map(Some),
                 Resume::Throw => {
                     self.thrown = Some(value);
-                    Err(Failure::Thrown(self.describe_thrown(value)?))
+                    Err(Failure::Thrown(self.describe_thrown(value)?.into()))
                 }
             };
         }
