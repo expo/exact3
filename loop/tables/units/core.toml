@@ -1,0 +1,9 @@
+check = "cargo test -p exact-core -p exact-core-http -p exact-core-plan --test dep_gate --test txn_refusal --test keyed_receipts --test streaming --test hello -- --exact core_product_closure independent_fault_sites_restore_solver_allocator_output_and_following_turn position_binding_can_use_a_different_display_expression schemas_field_order_duplicates_reorders_and_deletions oversized_tokens_refuse_after_bounded_input real_hello_publishes_its_text_twice indefinite_row_alignment_requires_the_flex_line_cross_size"
+measured_ms = 428
+budget_ms = 900
+readings_ms = [408, 402, 416, 414, 428]
+
+gate = true
+package = "exact-core"
+paths = ["engine/core", "engine/core-http", "engine/core-plan", "apps/hello", "plan/tables/format.json", "kernel/tables/schema.json"]
+reason = "Link all three libraries and check two compiled hello boots, flex row admission, turn rollback, a keyed edit, streamed reply decoding and its token bound, and the normal dependency closure."

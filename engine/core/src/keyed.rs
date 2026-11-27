@@ -1,0 +1,522 @@
+//! Typed source receipts. One first-write journal entry retains the directory
+//! roots for source rows, the hash index and order blocks until settlement.
+mod children;
+use crate::{
+    codec::{KeyedIndex, TypeDesc, WireKind},
+    directory::Directory,
+    layout_seam::{Constraints, LayoutKind},
+    order_tree::{CountedOrderTree, OrderCursor},
+    scene_delta::SpliceBatch,
+    splices::{SceneBase, SpliceEdit},
+    style_ir::StyleSite,
+    CoreFault, CoreSession, SlotId, Turn,
+};
+use alloc::{rc::Rc, string::String, vec, vec::Vec};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Scalar {
+    Bool(bool),
+    U32(u32),
+    I64(i64),
+    Bytes(Vec<u8>),
+    Utf8(String),
+    Null,
+}
+impl Scalar {
+    pub fn with_bytes<T>(&self, f: impl FnOnce(&[u8]) -> T) -> T {
+        match self {
+            Self::U32(v) => f(&v.to_le_bytes()),
+            Self::I64(v) => f(&v.to_le_bytes()),
+            Self::Bool(v) => f(&[u8::from(*v)]),
+            Self::Null => f(&[]),
+            Self::Bytes(b) => f(b),
+            Self::Utf8(s) => f(s.as_bytes()),
+        }
+    }
+    pub fn kind(&self) -> WireKind {
+        match self {
+            Self::Bool(_) => WireKind::Bool,
+            Self::U32(_) => WireKind::U32,
+            Self::I64(_) => WireKind::I64,
+            Self::Bytes(_) => WireKind::Bytes,
+            Self::Utf8(_) => WireKind::Utf8,
+            Self::Null => WireKind::Null,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReceiptBase {
+    pub session: u64,
+    pub parent: SlotId,
+    pub version: u64,
+    pub tag: u16,
+    pub schema_version: u16,
+}
+#[derive(Clone, Debug)]
+pub enum KeyedEdit {
+    Insert { at: u32, fields: Vec<Scalar> },
+    Update { id: SlotId, fields: Vec<Scalar> },
+    Delete(SlotId),
+    Move { id: SlotId, dest_after_removal: u32 },
+    MoveBefore { id: SlotId, anchor: Option<SlotId> },
+}
+#[derive(Clone, Debug)]
+pub struct KeyedReceipt {
+    pub base: ReceiptBase,
+    pub edits: Vec<KeyedEdit>,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct RowSchema {
+    pub desc: TypeDesc,
+    pub key_field: usize,
+}
+type RowText = fn(&str, i64, u32) -> Result<String, CoreFault>;
+
+#[derive(Clone, Copy, Debug)]
+pub struct RowBinding {
+    text_field: usize,
+    render_with_position: Option<RowText>,
+}
+impl RowBinding {
+    pub const fn text(text_field: usize) -> Self {
+        Self {
+            text_field,
+            render_with_position: None,
+        }
+    }
+
+    pub const fn positioned(text_field: usize, render: RowText) -> Self {
+        Self {
+            text_field,
+            render_with_position: Some(render),
+        }
+    }
+}
+#[derive(Clone)]
+pub struct KeyedRow {
+    fields: Rc<[Scalar]>,
+    pub local_count: i64,
+    position: u32,
+}
+impl KeyedRow {
+    pub fn fields(&self) -> &[Scalar] {
+        &self.fields
+    }
+}
+#[derive(Clone)]
+pub struct KeyedCollection {
+    base: ReceiptBase,
+    schema: RowSchema,
+    binding: RowBinding,
+    order: CountedOrderTree,
+    keys: KeyedIndex,
+    rows: Directory<KeyedRow>,
+    #[cfg(debug_assertions)]
+    visits: u64,
+    #[cfg(debug_assertions)]
+    reads: Rc<core::cell::Cell<u64>>,
+}
+impl KeyedCollection {
+    /// An empty typed source is also the base for decoding its first HTTP receipt.
+    pub fn empty(
+        session: u64,
+        parent: SlotId,
+        schema: RowSchema,
+        binding: RowBinding,
+    ) -> Result<Self, CoreFault> {
+        if schema.desc.fields.windows(2).any(|w| w[0].id >= w[1].id)
+            || schema.key_field >= schema.desc.fields.len()
+            || schema
+                .desc
+                .fields
+                .get(binding.text_field)
+                .is_none_or(|f| f.wire_kind != WireKind::Utf8)
+        {
+            return Err(CoreFault::InvalidPlan);
+        }
+        let base = ReceiptBase {
+            session,
+            parent,
+            version: 0,
+            tag: schema.desc.tag,
+            schema_version: schema.desc.version,
+        };
+        Ok(Self {
+            base,
+            schema,
+            binding,
+            order: Default::default(),
+            keys: KeyedIndex::new(base.session ^ parent.bits()),
+            rows: Directory::default(),
+            #[cfg(debug_assertions)]
+            visits: 0,
+            #[cfg(debug_assertions)]
+            reads: Rc::default(),
+        })
+    }
+    pub fn base(&self) -> ReceiptBase {
+        self.base
+    }
+    pub fn schema(&self) -> RowSchema {
+        self.schema
+    }
+    pub fn order(&self) -> &CountedOrderTree {
+        &self.order
+    }
+    pub fn iter(&self) -> OrderCursor<'_> {
+        self.order.iter()
+    }
+    pub fn row(&self, id: SlotId) -> Option<&KeyedRow> {
+        #[cfg(debug_assertions)]
+        self.reads.set(self.reads.get() + 1);
+        self.rows.get(id.bits())
+    }
+    pub fn row_reads(&self) -> u64 {
+        #[cfg(debug_assertions)]
+        {
+            self.reads.get()
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            0
+        }
+    }
+    pub fn key_operations(&self) -> u64 {
+        self.keys.operations()
+    }
+    pub fn has_key(&self, key: &Scalar) -> bool {
+        key.with_bytes(|b| self.keys.lookup(b).is_some())
+    }
+    pub fn visits(&self) -> u64 {
+        #[cfg(debug_assertions)]
+        {
+            self.visits
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            0
+        }
+    }
+    fn check(&self, fields: &[Scalar]) -> Result<(), CoreFault> {
+        if fields.len() != self.schema.desc.fields.len()
+            || fields.iter().zip(self.schema.desc.fields).any(|(v, f)| {
+                v.kind() != f.wire_kind || v.with_bytes(|b| b.len() > f.max_len as usize)
+            })
+        {
+            Err(CoreFault::TypeMismatch)
+        } else {
+            Ok(())
+        }
+    }
+    fn validate(&self, receipt: &KeyedReceipt) -> Result<(), CoreFault> {
+        if self.base != receipt.base {
+            return Err(CoreFault::StaleBase);
+        }
+        let mut deleted = alloc::collections::BTreeSet::new();
+        let mut len = self.order.len();
+        for edit in &receipt.edits {
+            let live = |id: &SlotId| {
+                if deleted.contains(id) {
+                    return Err(CoreFault::StaleBase);
+                }
+                self.row(*id).ok_or(CoreFault::StaleBase)
+            };
+            match edit {
+                KeyedEdit::Insert { at, fields } => {
+                    self.check(fields)?;
+                    if *at > len {
+                        return Err(CoreFault::StaleBase);
+                    }
+                    len = len.checked_add(1).ok_or(CoreFault::IntegerOverflow)?;
+                }
+                KeyedEdit::Update { id, fields } => {
+                    self.check(fields)?;
+                    if live(id)?.fields[self.schema.key_field] != fields[self.schema.key_field] {
+                        return Err(CoreFault::StaleBase);
+                    }
+                }
+                KeyedEdit::Delete(id) => {
+                    live(id)?;
+                    deleted.insert(*id);
+                    len -= 1;
+                }
+                KeyedEdit::Move {
+                    id,
+                    dest_after_removal,
+                } => {
+                    live(id)?;
+                    if *dest_after_removal >= len {
+                        return Err(CoreFault::StaleBase);
+                    }
+                }
+                KeyedEdit::MoveBefore { id, anchor } => {
+                    live(id)?;
+                    if let Some(a) = anchor {
+                        if a == id {
+                            return Err(CoreFault::StaleBase);
+                        }
+                        live(a)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    fn label(&self, fields: &[Scalar], position: u32, count: i64) -> Result<String, CoreFault> {
+        let Scalar::Utf8(title) = &fields[self.binding.text_field] else {
+            return Err(CoreFault::TypeMismatch);
+        };
+        match self.binding.render_with_position {
+            Some(render) => render(title, count, position),
+            None => crate::scene_delta::owned_text(title),
+        }
+    }
+    fn add_key(&mut self, key: &Scalar) -> Result<(), CoreFault> {
+        key.with_bytes(|b| {
+            if let Some(n) = self.keys.value_mut(b) {
+                *n += 1;
+                Ok(())
+            } else {
+                self.keys.insert(b, 1)
+            }
+        })
+    }
+    fn drop_key(&mut self, key: &Scalar) {
+        key.with_bytes(|b| {
+            let n = self.keys.value_mut(b).expect("live source key");
+            *n -= 1;
+            if *n == 0 {
+                self.keys.erase(b);
+            }
+        });
+    }
+}
+#[derive(Clone)]
+pub(crate) struct Collections {
+    session: u64,
+    pub(crate) window_owners: Directory<SlotId>,
+    pub(crate) windows: Directory<crate::window::Window>,
+    parents: Directory<CountedOrderTree>,
+    items: Directory<KeyedCollection>,
+}
+impl Collections {
+    pub fn new(session: u64) -> Self {
+        Self {
+            session,
+            window_owners: Default::default(),
+            windows: Default::default(),
+            parents: Default::default(),
+            items: Directory::default(),
+        }
+    }
+    pub fn get(&self, parent: SlotId) -> Option<&KeyedCollection> {
+        self.items.get(parent.bits())
+    }
+    fn edit(&mut self, parent: SlotId) -> &mut KeyedCollection {
+        self.items.get_mut(parent.bits()).expect("validated source")
+    }
+}
+impl CoreSession {
+    pub fn collection(&self, parent: SlotId) -> Option<&KeyedCollection> {
+        self.keyed.get(parent)
+    }
+    pub fn scene_base(&self) -> SceneBase {
+        self.scene.splice_base()
+    }
+}
+impl Turn<'_> {
+    pub fn collection(&self, parent: SlotId) -> Option<&KeyedCollection> {
+        self.session.collection(parent)
+    }
+    pub fn mount_collection(
+        &mut self,
+        parent: SlotId,
+        schema: RowSchema,
+        binding: RowBinding,
+    ) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            if !s.arena.contains(parent) || s.keyed.get(parent).is_some() {
+                return Err(CoreFault::StaleBase);
+            }
+            let collection = KeyedCollection::empty(s.keyed.session, parent, schema, binding)?;
+            s.scratch.journal.before_keyed(&s.keyed)?;
+            let order = s.keyed.children(parent);
+            order.insert_at(order.len(), parent, 0)?;
+            s.keyed.items.put(parent.bits(), collection);
+            Ok(())
+        })
+    }
+    pub fn set_local_count(
+        &mut self,
+        parent: SlotId,
+        id: SlotId,
+        count: i64,
+    ) -> Result<(), CoreFault> {
+        let text = self.stage(|s| {
+            let c = s.keyed.get(parent).ok_or(CoreFault::StaleBase)?;
+            let row = c.row(id).ok_or(CoreFault::StaleBase)?;
+            let text = c.label(row.fields(), row.position, count)?;
+            s.scratch.journal.before_keyed(&s.keyed)?;
+            s.keyed
+                .edit(parent)
+                .rows
+                .get_mut(id.bits())
+                .unwrap()
+                .local_count = count;
+            Ok(text)
+        })?;
+        self.set_text(id, &text)
+    }
+    pub fn apply_keyed_against(
+        &mut self,
+        expected: SceneBase,
+        receipt: KeyedReceipt,
+    ) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            if s.scene_base() == expected {
+                Ok(())
+            } else {
+                Err(CoreFault::StaleBase)
+            }
+        })?;
+        self.apply_keyed(receipt)
+    }
+    pub fn apply_keyed(&mut self, receipt: KeyedReceipt) -> Result<(), CoreFault> {
+        let p = receipt.base.parent;
+        self.stage(|s| {
+            if !s.arena.contains(p) {
+                return Err(CoreFault::StaleBase);
+            }
+            s.keyed
+                .get(p)
+                .ok_or(CoreFault::StaleBase)?
+                .validate(&receipt)?;
+            s.scratch.journal.before_keyed(&s.keyed)?;
+            s.keyed.edit(p).base.version = receipt
+                .base
+                .version
+                .checked_add(1)
+                .ok_or(CoreFault::IntegerOverflow)?;
+            Ok(())
+        })?;
+        let result = self.apply_edits(p, receipt.edits);
+        if let Err(e) = result {
+            self.fault = Some(e)
+        }
+        result
+    }
+    fn apply_edits(&mut self, p: SlotId, edits: Vec<KeyedEdit>) -> Result<(), CoreFault> {
+        for edit in edits {
+            let c = self.session.keyed.get(p).unwrap();
+            let n = c.order.len();
+            let mut positions = 0..0;
+            match edit {
+                KeyedEdit::Insert { at, fields } => {
+                    let text = c.label(&fields, at, 0)?;
+                    let anchor = c.order.select_logical(at).ok();
+                    let id = self.layout_node(
+                        &text,
+                        Some(p),
+                        LayoutKind::Text,
+                        Constraints::default(),
+                        StyleSite::default(),
+                    )?;
+                    self.session.place_child(p, id, anchor.unwrap_or(p), None)?;
+                    let c = self.session.keyed.edit(p);
+                    c.add_key(&fields[c.schema.key_field])?;
+                    c.order.insert_at(at, id, 1)?;
+                    c.rows.put(
+                        id.bits(),
+                        KeyedRow {
+                            fields: fields.into(),
+                            local_count: 0,
+                            position: at,
+                        },
+                    );
+                    #[cfg(debug_assertions)]
+                    {
+                        c.visits += 1;
+                    }
+                    positions = at + 1..n + 1;
+                }
+                KeyedEdit::Update { id, fields } => {
+                    let row = c.row(id).ok_or(CoreFault::StaleBase)?;
+                    if row.fields.as_ref() == fields {
+                        continue;
+                    }
+                    if row.fields[c.binding.text_field] != fields[c.binding.text_field] {
+                        let pos = row.position;
+                        let text = c.label(&fields, pos, row.local_count)?;
+                        self.set_text(id, &text)?;
+                    }
+                    let c = self.session.keyed.edit(p);
+                    c.rows.get_mut(id.bits()).unwrap().fields = fields.into();
+                    #[cfg(debug_assertions)]
+                    {
+                        c.visits += 1;
+                    }
+                }
+                KeyedEdit::Delete(id) => {
+                    let key =
+                        c.row(id).ok_or(CoreFault::StaleBase)?.fields[c.schema.key_field].clone();
+                    let at = c.order.rank_logical(id)?;
+                    let c = self.session.keyed.edit(p);
+                    c.order.remove(id)?;
+                    c.drop_key(&key);
+                    c.rows.remove(id.bits());
+                    #[cfg(debug_assertions)]
+                    {
+                        c.visits += 1;
+                    }
+                    self.stage(|s| s.stage(crate::journal::Write::Remove(id)))?;
+                    positions = at..n - 1;
+                }
+                KeyedEdit::Move { id, .. } | KeyedEdit::MoveBefore { id, .. } => {
+                    let old = c.order.rank_logical(id)?;
+                    let to = match edit {
+                        KeyedEdit::Move {
+                            dest_after_removal, ..
+                        } => dest_after_removal,
+                        KeyedEdit::MoveBefore { anchor, .. } => {
+                            let rank = anchor.map_or(Ok(n), |a| c.order.rank_logical(a))?;
+                            rank - u32::from(rank > old)
+                        }
+                        _ => unreachable!(),
+                    };
+                    if old == to {
+                        continue;
+                    }
+                    let c = self.session.keyed.edit(p);
+                    c.order.move_to_post_removal(id, to)?;
+                    let anchor = c.order.select_logical(to + 1).ok();
+                    self.session
+                        .place_child(p, id, anchor.unwrap_or(p), Some(to > old))?;
+                    positions = old.min(to)..old.max(to) + 1;
+                }
+            }
+            if self
+                .session
+                .keyed
+                .get(p)
+                .unwrap()
+                .binding
+                .render_with_position
+                .is_some()
+            {
+                for pos in positions {
+                    let c = self.session.keyed.edit(p);
+                    let id = c.order.select_logical(pos)?;
+                    let row = c.row(id).unwrap();
+                    let text = c.label(row.fields(), pos, row.local_count)?;
+                    c.rows.get_mut(id.bits()).unwrap().position = pos;
+                    #[cfg(debug_assertions)]
+                    {
+                        c.visits += 1;
+                    }
+                    self.set_text(id, &text)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}

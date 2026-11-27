@@ -2348,6 +2348,60 @@ grow = [
 ]
 
 [[piece]]
+path = "engine/core/src/vm"
+# The slot identity target runs in core-hourly.
+check = "cargo test -p exact-core --test slot_identity"
+seeded = "cargo test -p exact-core --test slot_identity seeded_invalid_opcode"
+interface = "engine/api"
+# An adapter will implement this boundary. The probes compile against CoreSession today. Seeds are kept as tests.
+ceiling = 3000
+grow = []
+
+[[piece]]
+path = "engine/core"
+# The core unit blocks for the family. This command runs as core-hourly.
+check = "cargo test -p exact-core"
+seeded = "cargo test -p exact-core --test slot_identity seeded_refused_turn"
+interface = "engine/api"
+# An adapter will implement this boundary. The probes compile against CoreSession today. Seeds are kept as tests.
+ceiling = 4500
+grow = [
+  [2800, "LLP 1190 Slice 2 guarded demand graph, phase queries and differential fixtures."],
+  [4800, "LLP 1190 Slice 3 descriptor and style IR, journaled layout and isolation fixtures."],
+  [4000, "LLP 1190 Slice 4 counted order, keyed reconciliation and child splices."],
+  [4200, "LLP 1190 Slice 5 document phases, window membership and refusal observers."],
+  [3600, "LLP 1190 Slice 6 completion schedules and release probes."],
+    [373, "Supply text binding inputs, compile observation out of release, and measure layout from owned text."],
+    [16, "Share the layout depth limit, honor block flow and signed alignment, and check release sampler storage."],
+]
+
+[[piece]]
+path = "engine/core-http"
+# The core unit blocks for the family. This command runs as core-http-hourly.
+check = "cargo test -p exact-core-http"
+seeded = "cargo test -p exact-core-http --test cost_controls extra_linear_row_work"
+interface = "engine/api"
+# An adapter will implement this boundary. The probes compile against CoreSession today. Seeds are kept as tests.
+ceiling = 1600
+grow = [
+    [126, "Validate JSON tokens incrementally with bounded fallible scratch and compile observation out of release."],
+    [49, "Check peak token scratch capacity through the streamed refusal path."],
+]
+
+[[piece]]
+path = "engine/core-plan"
+# The core unit blocks for the family. This command runs as core-plan-hourly.
+check = "cargo test -p exact-core-plan"
+seeded = "cargo test -p exact-core-plan seeded_opcode"
+interface = "engine/api"
+# An adapter will implement this boundary. The probes compile against CoreSession today. Seeds are kept as tests.
+ceiling = 1450
+grow = [
+    [197, "Share text constants, bound static layout admission, and count active format-6 features and exact percentages."],
+    [28, "Refuse flex rows whose cross-axis alignment needs an unproven line height."],
+]
+
+[[piece]]
 path = "js/vm-api"
 check = "cargo test -p exact-js-vm-api"
 seeded = "cargo test -p exact-js-vm-api seeded_"

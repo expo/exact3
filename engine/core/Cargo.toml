@@ -1,0 +1,12 @@
+[package]
+name = "exact-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+
+[dev-dependencies]
+exact-model = { path = "../../model" }
+tempfile = "3"

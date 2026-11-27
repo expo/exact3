@@ -1,0 +1,925 @@
+apps	70
+plans	90
+fixtures	16
+plan	apple-alerts	app	55	282	command.preventDefault=1 handlers.event.cancel=1 handlers.event.close=3 handlers.event.press=4 header.router=1 layout.flex-line-cross-size=1 layout.flex-shrink=16 node.Control=10 node.Pressable=1 node.TextInput=1 opcode.Add=2 opcode.Bool=3 opcode.Call=2 opcode.Command=1 opcode.Concat=3 opcode.LoadSlot=7 opcode.StoreSlot=6 opcode.Unit=1 prop.accessibilityLabel=5 prop.accessibilityRole=15 prop.alertPart=4 prop.closedby=2 prop.command=9 prop.commandfor=9 prop.destructive=1 prop.disabled=1 prop.id=3 prop.placeholder=1 prop.semanticTag=3 prop.testId=14 prop.type=10 prop.value=1 routes.activate.inferred=1 routes.paint.settled=1 routes.pattern.root=1 routes.render.client=1 slots.init=6 stdlib.toString=2 style-binding.implied=47 style.appearance=11 style.box_sizing=10 style.position_type=3 style.text_align=1 table.actions=6 table.fields=11 table.handlers=8 table.routes=1 table.slots=6 table.types=9 table.writes=6 types.kind.bool=1 types.kind.list=2 types.kind.number=1 types.kind.record=4 types.kind.string=1
+plan	apple-appearance	app	49	190	handlers.event.press=6 header.router=1 layout.flex-shrink=8 node.Control=4 node.Pressable=2 node.ScrollView=1 opcode.Add=2 opcode.Bool=2 opcode.Call=1 opcode.Eq=4 opcode.Jump=6 opcode.JumpIfFalse=6 opcode.LoadSlot=11 opcode.Not=1 opcode.StoreSlot=3 opcode.Unit=1 prop.accessibilityLabel=2 prop.accessibilityRole=8 prop.disabled=1 prop.disabledStyled=1 prop.testId=10 prop.type=4 routes.activate.inferred=1 routes.paint.settled=1 routes.pattern.root=1 routes.render.client=1 slots.init=4 stdlib.toString=1 style-binding.implied=29 style.appearance=6 style.box_sizing=4 style.opacity=2 style.pointer_events=2 style.position_type=1 style.scroll_snap_align=3 style.scroll_snap_type=1 style.text_align=2 table.actions=3 table.fields=11 table.handlers=6 table.routes=1 table.slots=4 table.types=9 table.writes=3 types.kind.bool=1 types.kind.list=2 types.kind.number=1 types.kind.record=4 types.kind.string=1
+plan	apple-fields	app	43	122	handlers.event.press=1 header.router=1 layout.flex-shrink=2 node.Control=1 node.TextInput=2 opcode.Add=1 opcode.Eq=12 opcode.Jump=12 opcode.JumpIfFalse=12 opcode.LoadSlot=13 opcode.None=1 opcode.StoreSlot=1 opcode.Unit=1 prop.accessibilityLabel=2 prop.accessibilityRole=1 prop.autocapitalize=1 prop.autocomplete=1 prop.enterKeyHint=1 prop.inputMode=1 prop.placeholder=2 prop.testId=3 prop.type=1 prop.value=2 routes.activate.inferred=1 routes.paint.settled=1 routes.pattern.root=1 routes.render.client=1 slots.init=2 style-binding.implied=5 style.appearance=1 style.box_sizing=1 style.placeholder_color=1 table.actions=1 table.fields=11 table.handlers=1 table.routes=1 table.slots=2 table.types=8 table.writes=1 types.kind.list=2 types.kind.number=1 types.kind.record=4 types.kind.string=1
+plan	apple-images	app	58	205	completion.fetches=1 handlers.event.press=3 layout.flex-line-cross-size=1 layout.flex-shrink=5 node.Control=3 node.Image=5 nodes.arm=2 opcode.BindLocal=2 opcode.Bool=6 opcode.Call=3 opcode.Concat=2 opcode.DropLocal=4 opcode.Eq=8 opcode.Field=13 opcode.Jump=12 opcode.JumpIfFalse=12 opcode.LoadItem=13 opcode.LoadLocal=4 opcode.LoadResource=1 opcode.LoadSlot=4 opcode.StoreSlot=3 opcode.Unit=1 pool.data=5 prop.accessibilityLabel=5 prop.accessibilityRole=3 prop.imageSource=5 prop.testId=8 prop.type=3 regions.kind.each=1 regions.kind.when=1 resource.fetches=1 resources.placeholder_value=1 slots.init=3 stdlib.startsWith=1 stdlib.toString=2 style-binding.implied=15 style.appearance=3 style.box_sizing=3 style.flex_wrap=1 style.object_fit=1 style.tint_color=2 table.actions=3 table.arms=3 table.fetches=1 table.fields=2 table.handlers=3 table.regions=2 table.resources=1 table.slots=3 table.sources=1 table.types=5 table.writes=3 types.kind.bool=1 types.kind.list=1 types.kind.number=1 types.kind.record=1 types.kind.string=1 value.style.text_color=1
+plan	apple-list	app	98	266	completion.fetches=3 completion.timers.interval_ms=1 fetches.params=2 handlers.event.input=1 handlers.event.press=1 handlers.event.reachend=1 layout.flex-shrink=2 mutations.mode.newest=2 mutations.then=1 node.Control=1 node.List=1 node.TextInput=1 nodes.arm=2 opcode.Add=2 opcode.BindLocal=5 opcode.Bool=5 opcode.Call=7 opcode.Concat=7 opcode.DropLocal=9 opcode.Field=7 opcode.Jump=6 opcode.JumpIfFalse=5 opcode.JumpIfNone=1 opcode.List=1 opcode.LoadDerive=4 opcode.LoadItem=3 opcode.LoadLocal=10 opcode.LoadParam=1 opcode.LoadResource=2 opcode.LoadSlot=16 opcode.Ne=1 opcode.None=2 opcode.Not=4 opcode.PendingMutation=1 opcode.PendingResource=1 opcode.Pop=1 opcode.Send=2 opcode.StoreSlot=7 opcode.Unit=1 opcode.Unwrap=1 pool.data=12 prop.accessibilityLabel=1 prop.accessibilityRole=2 prop.estimatedItemHeight=1 prop.listRows=1 prop.reachMargin=1 prop.testId=5 prop.type=1 prop.value=1 prop.virtualized=1 regions.kind.each=1 regions.kind.when=1 resource.fetches=1 resources.args=1 resources.placeholder_value=1 send.fetches=2 slots.init=8 stdlib.concat=2 stdlib.length=1 stdlib.toString=4 style-binding.implied=6 style.appearance=1 style.box_sizing=1 style.flex_basis=1 style.flex_grow=1 style.flex_shrink=1 style.min_height=1 style.position_type=1 table.actions=5 table.args=1 table.arms=3 table.derives=2 table.fetch_parts=2 table.fetches=2 table.fields=5 table.handlers=3 table.mutations=2 table.params=1 table.regions=2 table.resources=1 table.slots=8 table.source_params=2 table.sources=2 table.timers=1 table.types=9 table.writes=8 timers.gate=1 timers.gated=1 timers.interval_ms=1 timers.key=1 timers.keyed=1 timers.once=1 types.kind.bool=1 types.kind.list=1 types.kind.number=1 types.kind.option=2 types.kind.record=3 types.kind.string=1
+plan	apple-navigation	app	94	371	handlers.event.navigate=1 handlers.event.press=4 header.router=1 layout.flex-shrink=11 node.Control=4 node.Image=1 node.Pressable=3 node.ScrollView=1 nodes.arm=33 nonuniform.style.padding_bottom=2 nonuniform.style.padding_left=2 nonuniform.style.padding_right=2 nonuniform.style.padding_top=2 opcode.Add=2 opcode.Bool=10 opcode.Call=8 opcode.Concat=2 opcode.Eq=5 opcode.Field=9 opcode.Jump=4 opcode.JumpIfFalse=4 opcode.LoadItem=8 opcode.LoadParam=1 opcode.LoadSlot=11 opcode.Not=1 opcode.StoreSlot=8 opcode.Unit=4 prop.accessibilityElementsHidden=1 prop.accessibilityHeadingLevel=3 prop.accessibilityRole=10 prop.fontShorthand=4 prop.href=3 prop.id=1 prop.imageSource=1 prop.navigationBack=1 prop.navigationBar=2 prop.navigationKey=4 prop.navigationScroll=1 prop.semanticTag=4 prop.testId=10 prop.type=4 prop.viewportFit=1 regions.kind.each=1 regions.kind.when=3 routes.activate.inferred=3 routes.notfound=1 routes.paint.settled=3 routes.pattern.literal=1 routes.pattern.root=1 routes.render.client=3 slots.init=5 stdlib.push=1 stdlib.stack=1 stdlib.toString=5 stdlib.top=1 style-binding.implied=31 style.appearance=4 style.background_color=2 style.bottom=3 style.box_sizing=5 style.flex_basis=1 style.flex_grow=1 style.flex_shrink=1 style.font_style=1 style.font_weight=3 style.justify_content=1 style.left=3 style.margin_bottom=1 style.margin_top=1 style.max_width=1 style.min_height=1 style.object_fit=1 style.position_type=5 style.right=3 style.text_align=1 style.tint_color=1 style.top=3 table.actions=5 table.arms=7 table.fields=11 table.handlers=5 table.params=1 table.regions=4 table.routes=3 table.slots=5 table.types=9 table.writes=8 types.kind.bool=1 types.kind.list=2 types.kind.number=1 types.kind.record=4 types.kind.string=1 value.style.font_size=4 value.style.text_color=3
+plan	apple-tabs	app	75	294	completion.fetches=1 handlers.event.press=7 header.router=1 layout.flex-shrink=8 node.Control=5 node.Pressable=2 nodes.arm=12 opcode.Bool=3 opcode.Call=5 opcode.Concat=2 opcode.Eq=4 opcode.Field=10 opcode.LoadItem=10 opcode.LoadParam=1 opcode.LoadResource=1 opcode.LoadSlot=4 opcode.StoreSlot=4 opcode.Unit=6 pool.data=5 prop.accessibilityRole=7 prop.navigationBack=1 prop.navigationBar=1 prop.navigationKey=1 prop.semanticTag=1 prop.testId=14 prop.type=5 regions.kind.each=2 regions.kind.when=5 resource.fetches=1 resources.placeholder_value=1 routes.activate.inferred=4 routes.paint.settled=4 routes.parent=1 routes.pattern.literal=3 routes.pattern.root=1 routes.render.client=4 routes.tab=3 slots.init=2 stdlib.push=1 stdlib.select=1 stdlib.stack=1 stdlib.toString=2 style-binding.implied=25 style.appearance=7 style.background_color=2 style.bottom=2 style.box_sizing=5 style.flex_basis=1 style.flex_grow=1 style.flex_shrink=1 style.left=2 style.position_type=2 style.right=2 style.text_align=2 style.top=2 style.z_index=1 table.actions=4 table.args=3 table.arms=12 table.fetches=1 table.fields=13 table.handlers=7 table.params=1 table.regions=7 table.resources=1 table.routes=4 table.slots=2 table.sources=1 table.types=11 table.writes=4 types.kind.bool=1 types.kind.list=3 types.kind.number=1 types.kind.record=5 types.kind.string=1
+plan	apple-text	app	47	104	header.router=1 layout.flex-line-cross-size=2 layout.flex-shrink=3 node.Pressable=1 node.ScrollView=1 opcode.Bool=3 opcode.Unit=1 prop.accessibilityHeadingLevel=1 prop.accessibilityRole=2 prop.disabled=1 prop.disabledStyled=1 prop.fontShorthand=1 prop.testId=17 routes.activate.inferred=1 routes.paint.settled=1 routes.pattern.root=1 routes.render.client=1 slots.init=1 style-binding.implied=9 style.appearance=1 style.font_style=1 style.font_variant_numeric=1 style.font_weight=1 style.letter_spacing=1 style.line_clamp=1 style.line_height=2 style.opacity=2 style.overflow_x=1 style.overflow_y=1 style.pointer_events=1 style.position_type=1 style.scroll_snap_align=2 style.scroll_snap_type=1 style.text_align=1 style.text_decoration_line=2 style.text_overflow=1 style.white_space=3 table.fields=11 table.routes=1 table.slots=1 table.types=8 types.kind.list=2 types.kind.number=1 types.kind.record=4 types.kind.string=1 value.style.font_size=1 value.style.text_color=1
+plan	apple-vectors	app	55	186	handlers.event.press=4 layout.flex-line-cross-size=1 layout.flex-shrink=4 node.Control=2 node.Pressable=2 node.Svg=5 node.SvgCircle=1 node.SvgPath=5 nodes.arm=4 opcode.Add=1 opcode.Bool=2 opcode.Call=5 opcode.Concat=3 opcode.Jump=3 opcode.JumpIfFalse=3 opcode.LoadItem=4 opcode.LoadSlot=8 opcode.Not=2 opcode.StoreSlot=3 prop.accessibilityLabel=5 prop.accessibilityRole=4 prop.d=5 prop.disabled=1 prop.testId=12 prop.type=2 prop.viewBox=5 regions.kind.each=1 slots.init=3 stdlib.range=1 stdlib.toString=4 style-binding.implied=24 style.appearance=4 style.box_sizing=2 style.cx=1 style.cy=1 style.fill=5 style.overflow_x=5 style.overflow_y=5 style.r=1 style.stroke=3 style.stroke_linecap=3 style.stroke_linejoin=1 style.stroke_width=3 style.text_align=2 table.actions=3 table.arms=1 table.handlers=4 table.regions=1 table.slots=3 table.theme=1 table.types=2 table.writes=3 types.kind.bool=1 types.kind.number=1 value.style.text_color=1
+plan	caltrain	app	206	6230	command.deliveryActivate=1 command.reload=1 command.setScheme=1 completion.endActivity=2 completion.exactActivities=1 completion.exactDelivery=1 completion.exactTime=1 completion.exactViewport=1 completion.sources=7 completion.startActivity=2 completion.timers.interval_ms=1 completion.updateActivity=1 handlers.event.blur=4 handlers.event.focus=12 handlers.event.hover=12 handlers.event.input=4 handlers.event.key=4 handlers.event.load=2 handlers.event.message=2 handlers.event.navigate=1 handlers.event.press=54 header.router=1 layout.content-box=20 layout.flex-line-cross-size=34 layout.flex-shrink=94 mutations.mode.newest=3 node.Canvas=7 node.Control=5 node.Head=1 node.Image=3 node.Pressable=50 node.ScrollView=4 node.TextInput=4 node.WebView=2 nodes.arm=375 nodes.surface=7 nonuniform.style.border_width_bottom=12 nonuniform.style.padding_bottom=16 nonuniform.style.padding_left=4 nonuniform.style.padding_right=2 nonuniform.style.padding_top=16 opcode.Add=31 opcode.BindLocal=109 opcode.Bool=24 opcode.Call=248 opcode.Command=3 opcode.Concat=274 opcode.Div=110 opcode.DropLocal=130 opcode.Eq=43 opcode.Field=328 opcode.Filter=2 opcode.Gt=1 opcode.Jump=130 opcode.JumpIfFalse=122 opcode.JumpIfNone=8 opcode.LoadDerive=130 opcode.LoadItem=269 opcode.LoadLocal=205 opcode.LoadParam=10 opcode.LoadResource=85 opcode.LoadSlot=110 opcode.Lt=22 opcode.Mul=44 opcode.Ne=6 opcode.Neg=44 opcode.None=6 opcode.Not=11 opcode.PendingMutation=4 opcode.Pop=8 opcode.Record=5 opcode.Send=5 opcode.Some=4 opcode.StoreSlot=32 opcode.Sub=35 opcode.Unit=60 opcode.Unwrap=8 prop.accessibilityElementsHidden=1 prop.accessibilityHeadingLevel=3 prop.accessibilityKeyShortcuts=6 prop.accessibilityLabel=68 prop.accessibilityRole=68 prop.focusGuide=6 prop.fontShorthand=4 prop.headDescription=1 prop.href=1 prop.id=6 prop.imageSource=3 prop.navigationBack=1 prop.navigationBar=2 prop.navigationKey=4 prop.placeholder=4 prop.sandbox=2 prop.semanticTag=14 prop.src=2 prop.testId=158 prop.type=5 prop.value=4 prop.viewportFit=1 regions.kind.each=27 regions.kind.when=59 resource.exactActivities=1 resource.exactDelivery=1 resource.exactTime=1 resource.exactViewport=1 resource.sources=7 resources.args=6 routes.activate.inferred=4 routes.notfound=1 routes.paint.settled=4 routes.parent=2 routes.pattern.literal=2 routes.pattern.root=1 routes.render.build=3 routes.render.client=1 send.endActivity=2 send.startActivity=2 send.updateActivity=1 slots.init=22 stdlib.back=1 stdlib.first=2 stdlib.floor=88 stdlib.formatTime=12 stdlib.go=1 stdlib.isEmpty=8 stdlib.max=22 stdlib.open=1 stdlib.performanceNow=1 stdlib.push=2 stdlib.stack=1 stdlib.toString=108 stdlib.top=1 style-binding.implied=289 style.accent_color=1 style.align_self=2 style.appearance=58 style.background_color=50 style.border_color_bottom=16 style.border_color_left=16 style.border_color_right=16 style.border_color_top=16 style.border_radius_bottom_left=48 style.border_radius_bottom_right=48 style.border_radius_top_left=48 style.border_radius_top_right=48 style.border_style_bottom=16 style.border_style_left=4 style.border_style_right=4 style.border_style_top=4 style.bottom=3 style.box_sizing=29 style.color_scheme=3 style.flex_basis=5 style.flex_grow=5 style.flex_shrink=5 style.font_style=1 style.font_weight=85 style.justify_content=27 style.left=3 style.letter_spacing=22 style.margin_bottom=1 style.margin_top=1 style.max_width=3 style.min_height=1 style.object_fit=3 style.position_type=15 style.right=3 style.text_align=50 style.tint_color=1 style.top=3 surfaces.mode.positional=7 table.actions=25 table.args=59 table.arms=145 table.derives=33 table.fields=58 table.handlers=95 table.list_maxima=33 table.mutations=3 table.params=10 table.regions=86 table.resources=11 table.routes=4 table.slots=22 table.source_params=17 table.sources=13 table.surface_args=28 table.surfaces=7 table.timers=1 table.types=33 table.writes=37 timers.interval_ms=1 types.kind.bool=1 types.kind.list=6 types.kind.number=1 types.kind.option=3 types.kind.record=20 types.kind.string=2 value.style.font_size=164 value.style.height=10 value.style.padding_bottom=4 value.style.padding_left=4 value.style.padding_right=4 value.style.padding_top=4 value.style.text_color=119 value.style.width=6
+plan	caltrain	departure	45	176	completion.exactViewport=1 header.snapshot_entry=1 layout.flex-shrink=2 node.Image=1 nodes.arm=1 opcode.Call=3 opcode.Concat=5 opcode.Field=6 opcode.Gt=1 opcode.LoadDerive=12 opcode.LoadResource=1 opcode.LoadSlot=5 opcode.NativeProps=8 opcode.Record=1 opcode.Unit=1 prop.accessibilityLabel=1 prop.dataset=8 prop.datetime=3 prop.imageSource=1 prop.semanticTag=3 prop.timeFormat=3 regions.kind.when=1 resource.exactViewport=1 slots.init=1 stdlib.toString=3 style-binding.implied=30 style.font_variant_numeric=6 style.font_weight=2 style.left=8 style.line_clamp=4 style.position_type=8 style.right=2 style.top=8 table.activity_slots=8 table.arms=2 table.derives=5 table.fields=7 table.regions=1 table.resources=1 table.slots=1 table.sources=1 table.types=4 types.kind.number=1 types.kind.record=2 types.kind.string=1
+plan	caltrain	next-trains	54	202	completion.exactViewport=1 header.snapshot_entry=1 header.snapshot_refresh=1 layout.flex-line-cross-size=1 layout.flex-shrink=3 nodes.arm=10 opcode.BindLocal=2 opcode.Call=4 opcode.DropLocal=4 opcode.Eq=2 opcode.Field=18 opcode.Ge=1 opcode.Jump=5 opcode.JumpIfFalse=5 opcode.List=1 opcode.LoadDerive=5 opcode.LoadItem=7 opcode.LoadLocal=4 opcode.LoadResource=8 opcode.LoadSlot=3 opcode.Lt=5 opcode.Not=1 opcode.Record=4 opcode.Unit=3 prop.datetime=3 prop.semanticTag=3 prop.timeFormat=3 regions.kind.each=3 regions.kind.when=3 resource.exactViewport=1 slots.init=2 stdlib.length=1 stdlib.slice=3 style-binding.implied=6 style.flex_basis=1 style.flex_grow=1 style.flex_shrink=1 style.font_variant_numeric=3 style.font_weight=1 style.justify_content=1 style.line_clamp=3 table.arms=9 table.derives=2 table.fields=17 table.regions=6 table.resources=1 table.slots=2 table.source_params=1 table.sources=2 table.types=12 types.kind.list=2 types.kind.number=1 types.kind.record=6 types.kind.string=3
+plan	caltrain	service-alert	31	129	header.snapshot_entry=1 layout.flex-shrink=1 node.Image=3 opcode.Field=3 opcode.LoadDerive=6 opcode.LoadSlot=3 opcode.NativeProps=8 opcode.Record=1 prop.accessibilityLabel=3 prop.dataset=8 prop.datetime=2 prop.imageSource=3 prop.semanticTag=2 prop.timeFormat=2 slots.init=1 style-binding.implied=28 style.font_variant_numeric=2 style.font_weight=2 style.left=8 style.line_clamp=3 style.position_type=8 style.right=2 style.top=8 table.activity_slots=8 table.derives=3 table.fields=3 table.slots=1 table.types=3 types.kind.number=1 types.kind.record=1 types.kind.string=1
+plan	caltrain	watch	134	554	command.haptic=1 completion.exactTime=1 completion.sources=6 completion.timers.interval_ms=1 handlers.event.input=1 handlers.event.press=2 header.router=1 layout.flex-line-cross-size=2 layout.flex-shrink=9 node.Control=1 node.Image=1 node.Pressable=2 node.ScrollView=1 node.TextInput=1 nodes.arm=30 nonuniform.style.padding_bottom=2 nonuniform.style.padding_left=2 nonuniform.style.padding_right=2 nonuniform.style.padding_top=2 opcode.Add=3 opcode.BindLocal=1 opcode.Bool=6 opcode.Call=13 opcode.Command=1 opcode.Concat=8 opcode.DropLocal=1 opcode.Eq=4 opcode.Field=30 opcode.Jump=2 opcode.JumpIfFalse=1 opcode.JumpIfNone=1 opcode.LoadDerive=9 opcode.LoadItem=25 opcode.LoadLocal=1 opcode.LoadParam=2 opcode.LoadResource=10 opcode.LoadSlot=14 opcode.None=1 opcode.Pop=1 opcode.Some=1 opcode.StoreSlot=6 opcode.Sub=2 opcode.Unit=6 opcode.Unwrap=1 prop.accessibilityElementsHidden=1 prop.accessibilityHeadingLevel=2 prop.accessibilityLabel=3 prop.accessibilityRole=5 prop.datetime=2 prop.fontShorthand=3 prop.href=1 prop.imageSource=1 prop.navigationBack=1 prop.navigationKey=3 prop.placeholder=1 prop.semanticTag=4 prop.testId=16 prop.timeFormat=2 prop.type=1 prop.value=1 regions.kind.each=5 regions.kind.when=5 resource.exactTime=1 resource.sources=6 resources.args=5 routes.activate.inferred=3 routes.notfound=1 routes.paint.settled=3 routes.parent=1 routes.pattern.literal=1 routes.pattern.root=1 routes.render.client=3 routes.tab=1 slots.init=5 stdlib.back=1 stdlib.formatTime=2 stdlib.isEmpty=2 stdlib.performanceNow=1 stdlib.push=1 stdlib.slice=2 stdlib.toString=3 stdlib.top=1 style-binding.implied=27 style.appearance=3 style.background_color=3 style.border_radius_bottom_left=2 style.border_radius_bottom_right=2 style.border_radius_top_left=2 style.border_radius_top_right=2 style.bottom=2 style.box_sizing=2 style.flex_basis=1 style.flex_grow=1 style.flex_shrink=1 style.font_style=1 style.font_variant_numeric=2 style.font_weight=7 style.justify_content=1 style.left=2 style.margin_bottom=1 style.margin_top=1 style.max_width=1 style.min_height=1 style.object_fit=1 style.position_type=4 style.right=2 style.text_align=2 style.tint_color=1 style.top=2 table.actions=4 table.args=12 table.arms=15 table.derives=5 table.fields=23 table.handlers=3 table.params=2 table.regions=10 table.resources=7 table.routes=3 table.slots=5 table.source_params=8 table.sources=6 table.timers=1 table.types=15 table.writes=6 timers.interval_ms=1 types.kind.list=4 types.kind.number=1 types.kind.option=1 types.kind.record=8 types.kind.string=1 value.style.align_items=2 value.style.font_size=12 value.style.text_color=3
+plan	duo-lab	app	218	7851	command.blur=2 command.focus=2 command.showModal=4 completion.exactViewport=3 completion.sources=6 handlers.event.blur=3 handlers.event.change=1 handlers.event.focus=2 handlers.event.heightrelease=1 handlers.event.input=13 handlers.event.navigate=1 handlers.event.press=67 header.router=1 layout.content-box=6 layout.flex-line-cross-size=38 layout.flex-shrink=169 node.Control=61 node.Image=12 node.List=3 node.Pressable=17 node.ScrollView=15 node.TextInput=13 nodes.arm=424 nonuniform.style.padding_bottom=11 nonuniform.style.padding_left=13 nonuniform.style.padding_right=13 nonuniform.style.padding_top=17 opcode.Add=15 opcode.BindLocal=75 opcode.Bool=113 opcode.Call=89 opcode.Command=8 opcode.Concat=239 opcode.DropLocal=136 opcode.Eq=100 opcode.Field=197 opcode.Ge=3 opcode.Jump=187 opcode.JumpIfFalse=186 opcode.JumpIfNone=1 opcode.List=4 opcode.LoadDerive=542 opcode.LoadIndex=4 opcode.LoadItem=130 opcode.LoadLocal=167 opcode.LoadParam=35 opcode.LoadResource=39 opcode.LoadSlot=137 opcode.Lt=5 opcode.Mul=1 opcode.NativeProps=5 opcode.Ne=8 opcode.Not=36 opcode.Pop=1 opcode.Record=6 opcode.Rem=2 opcode.StoreSlot=47 opcode.Unit=34 opcode.Unwrap=1 prop.accessibilityChecked=17 prop.accessibilityControls=7 prop.accessibilityElementsHidden=5 prop.accessibilityHasPopup=4 prop.accessibilityHeadingLevel=17 prop.accessibilityLabel=30 prop.accessibilityPressed=12 prop.accessibilityRole=114 prop.accessibilitySelected=7 prop.alertPart=8 prop.autocomplete=2 prop.autofocus=1 prop.closedby=4 prop.command=8 prop.commandfor=8 prop.dataset=5 prop.destructive=4 prop.estimatedItemHeight=1 prop.fontShorthand=26 prop.groupedAction=6 prop.groupedRowSeparator=18 prop.hatch=12 prop.heightDragFor=1 prop.href=1 prop.id=37 prop.imageSource=12 prop.interactiveWidget=1 prop.listStyle=2 prop.markup=1 prop.navigationBack=1 prop.navigationBar=3 prop.navigationKey=9 prop.navigationScroll=3 prop.placeholder=13 prop.popover=6 prop.popovertarget=23 prop.popovertargetaction=17 prop.retainFocus=3 prop.semanticTag=28 prop.testId=189 prop.type=63 prop.value=13 prop.viewportFit=1 prop.virtualized=1 regions.kind.each=21 regions.kind.when=33 resource.exactViewport=3 resource.sources=6 routes.activate.inferred=14 routes.notfound=1 routes.paint.settled=14 routes.parent=6 routes.pattern.literal=17 routes.pattern.parameter=1 routes.pattern.root=1 routes.render.client=14 routes.tab=7 slots.init=28 slots.owner=11 stdlib.back=2 stdlib.encodeRouteSegment=1 stdlib.go=1 stdlib.length=2 stdlib.open=1 stdlib.parseNumber=1 stdlib.push=5 stdlib.range=2 stdlib.select=1 stdlib.toString=72 stdlib.top=1 style-binding.implied=1018 style.align_self=4 style.appearance=82 style.background_color=31 style.border_color_bottom=10 style.border_color_left=10 style.border_color_right=10 style.border_color_top=10 style.border_radius_bottom_left=18 style.border_radius_bottom_right=18 style.border_radius_top_left=19 style.border_radius_top_right=19 style.border_style_bottom=10 style.border_style_left=10 style.border_style_right=10 style.border_style_top=10 style.bottom=15 style.box_sizing=108 style.corner_shape=8 style.flex_basis=41 style.flex_grow=54 style.flex_shrink=42 style.flex_wrap=8 style.font_family=13 style.font_style=9 style.font_variant_numeric=4 style.font_weight=51 style.hyphens=13 style.justify_content=1 style.left=16 style.line_height=5 style.margin_bottom=9 style.margin_left=20 style.margin_right=20 style.margin_top=9 style.max_height=1 style.max_width=9 style.min_height=46 style.min_width=20 style.object_fit=2 style.overflow_wrap=19 style.overflow_x=10 style.overflow_y=9 style.position_area=4 style.position_type=45 style.right=14 style.text_align=29 style.tint_color=1 style.top=15 style.touch_action=1 style.transition=1 style.white_space=1 table.actions=50 table.args=281 table.arms=87 table.derives=148 table.fields=41 table.handlers=88 table.hatches=4 table.icons=3 table.params=158 table.regions=54 table.resources=9 table.routes=14 table.slots=28 table.sources=7 table.theme=6 table.types=26 table.writes=47 types.kind.bool=1 types.kind.list=9 types.kind.number=1 types.kind.record=14 types.kind.string=1 value.style.align_items=12 value.style.border_width_bottom=8 value.style.border_width_left=8 value.style.border_width_right=8 value.style.border_width_top=8 value.style.column_gap=18 value.style.font_size=49 value.style.height=1 value.style.padding_bottom=30 value.style.padding_left=35 value.style.padding_right=35 value.style.padding_top=32 value.style.row_gap=26 value.style.text_color=51 value.style.width=10
+plan	forma-starter	app	49	118	handlers.event.press=4 header.router=1 layout.flex-shrink=4 node.Control=3 node.Image=1 node.Pressable=1 opcode.Add=1 opcode.Bool=2 opcode.Call=1 opcode.Concat=2 opcode.Eq=1 opcode.Jump=1 opcode.JumpIfFalse=1 opcode.LoadSlot=3 opcode.StoreSlot=1 opcode.Unit=1 prop.accessibilityElementsHidden=1 prop.accessibilityHeadingLevel=1 prop.accessibilityLabel=1 prop.accessibilityRole=5 prop.fontShorthand=1 prop.imageSource=1 prop.semanticTag=1 prop.testId=7 prop.type=3 routes.activate.inferred=1 routes.paint.settled=1 routes.pattern.root=1 routes.render.build=1 slots.init=2 stdlib.toString=1 style-binding.implied=15 style.appearance=4 style.box_sizing=3 style.font_variant_numeric=1 style.font_weight=1 style.text_align=1 table.actions=1 table.fields=11 table.handlers=4 table.routes=1 table.slots=2 table.types=8 table.writes=1 types.kind.list=2 types.kind.number=1 types.kind.record=4 types.kind.string=1 value.style.font_size=1
+plan	hello	app	0	0
+plan	navigation-forms	app	165	1278	command.showModal=3 completion.fetches=3 fetches.body=1 fetches.method=1 fetches.params=2 handlers.event.input=2 handlers.event.press=10 handlers.event.submit=1 header.router=1 layout.flex-line-cross-size=1 layout.flex-shrink=17 mutations.mode.newest=1 mutations.refreshes=1 node.Control=12 node.Image=1 node.Pressable=1 node.TextInput=2 nodes.arm=37 nonuniform.style.padding_bottom=2 nonuniform.style.padding_left=2 nonuniform.style.padding_right=2 nonuniform.style.padding_top=2 opcode.BindLocal=36 opcode.Bool=12 opcode.Call=37 opcode.Command=3 opcode.Concat=10 opcode.DropLocal=63 opcode.Eq=19 opcode.FailedMutation=1 opcode.FailedResource=2 opcode.Field=45 opcode.Filter=8 opcode.Gt=2 opcode.Jump=46 opcode.JumpIfFalse=39 opcode.JumpIfNone=7 opcode.List=5 opcode.LoadDerive=77 opcode.LoadItem=22 opcode.LoadLocal=72 opcode.LoadParam=6 opcode.LoadResource=5 opcode.LoadSlot=30 opcode.Lt=1 opcode.Map=1 opcode.Ne=12 opcode.Neg=1 opcode.None=1 opcode.Not=19 opcode.PendingMutation=1 opcode.PendingResource=1 opcode.Pop=7 opcode.Record=2 opcode.Send=1 opcode.StoreSlot=19 opcode.Unit=15 opcode.Unwrap=7 pool.data=5 prop.accessibilityControls=2 prop.accessibilityElementsHidden=1 prop.accessibilityHeadingLevel=5 prop.accessibilityInvalid=2 prop.accessibilityLabel=5 prop.accessibilityPressed=1 prop.accessibilityRole=24 prop.accessibilitySelected=2 prop.closedby=2 prop.command=4 prop.commandfor=4 prop.disabled=1 prop.editable=2 prop.enterKeyHint=1 prop.fontShorthand=6 prop.href=1 prop.id=4 prop.imageSource=1 prop.inputMode=1 prop.navigationBack=1 prop.navigationKey=3 prop.semanticTag=5 prop.testId=25 prop.type=12 prop.value=2 regions.kind.each=4 regions.kind.when=14 resource.fetches=2 resources.args=1 resources.gate=1 resources.placeholder_value=1 routes.activate.inferred=4 routes.notfound=1 routes.paint.settled=4 routes.parent=1 routes.pattern.literal=2 routes.pattern.parameter=1 routes.pattern.root=1 routes.render.client=4 routes.tab=2 send.fetches=1 slots.init=5 stdlib.back=2 stdlib.concat=2 stdlib.encodeRouteSegment=1 stdlib.first=1 stdlib.includes=1 stdlib.length=3 stdlib.parseNumber=1 stdlib.push=1 stdlib.round=1 stdlib.select=3 stdlib.slice=2 stdlib.stack=3 stdlib.toString=12 stdlib.top=3 stdlib.trim=1 style-binding.implied=59 style.appearance=12 style.bottom=4 style.box_sizing=12 style.flex_basis=2 style.flex_grow=2 style.flex_shrink=2 style.font_style=1 style.font_weight=5 style.justify_content=1 style.left=4 style.margin_bottom=1 style.margin_top=1 style.max_width=1 style.min_height=2 style.object_fit=1 style.overflow_y=1 style.position_type=7 style.right=4 style.text_align=1 style.tint_color=1 style.top=4 table.actions=9 table.args=6 table.arms=32 table.derives=16 table.fetch_parts=4 table.fetches=3 table.fields=18 table.handlers=13 table.mutation_refreshes=2 table.mutations=1 table.params=4 table.regions=18 table.resources=2 table.routes=4 table.slots=5 table.source_params=4 table.sources=3 table.types=15 table.writes=19 types.kind.bool=1 types.kind.list=4 types.kind.number=1 types.kind.option=2 types.kind.record=6 types.kind.string=1 value.style.font_size=6 value.style.text_color=3
+plan	notes	app	108	410	completion.fetches=3 fetches.body=1 fetches.method=1 fetches.params=2 handlers.event.input=1 handlers.event.press=3 header.router=1 layout.flex-shrink=4 mutations.mode.newest=1 mutations.refreshes=1 node.Control=2 node.Pressable=1 node.TextInput=1 nodes.arm=13 opcode.BindLocal=5 opcode.Bool=1 opcode.Call=15 opcode.Concat=7 opcode.DropLocal=9 opcode.Eq=7 opcode.FailedMutation=1 opcode.FailedResource=1 opcode.Field=19 opcode.Jump=7 opcode.JumpIfFalse=7 opcode.LoadDerive=10 opcode.LoadItem=13 opcode.LoadLocal=9 opcode.LoadParam=2 opcode.LoadResource=3 opcode.LoadSlot=9 opcode.Ne=2 opcode.None=1 opcode.Not=3 opcode.PendingResource=1 opcode.Send=1 opcode.StoreSlot=4 opcode.Unit=5 pool.data=24 prop.accessibilityHeadingLevel=1 prop.accessibilityLabel=1 prop.accessibilityRole=4 prop.fontShorthand=1 prop.navigationBack=1 prop.navigationKey=4 prop.semanticTag=1 prop.testId=10 prop.type=2 prop.value=1 regions.kind.each=2 regions.kind.when=4 resource.fetches=2 resources.args=1 resources.gate=1 resources.placeholder_value=2 routes.activate.inferred=3 routes.notfound=1 routes.paint.settled=3 routes.parent=1 routes.pattern.literal=1 routes.pattern.parameter=1 routes.pattern.root=1 routes.render.client=3 send.fetches=1 slots.init=4 stdlib.encodeRouteSegment=1 stdlib.go=1 stdlib.push=1 stdlib.stack=1 stdlib.toString=8 stdlib.top=3 style-binding.implied=16 style.appearance=3 style.bottom=3 style.box_sizing=2 style.font_weight=1 style.left=3 style.position_type=4 style.right=3 style.text_align=1 style.top=3 table.actions=4 table.args=3 table.arms=10 table.derives=2 table.fetch_parts=3 table.fetches=3 table.fields=14 table.handlers=4 table.mutation_refreshes=1 table.mutations=1 table.params=2 table.regions=6 table.resources=2 table.routes=3 table.slots=4 table.source_params=3 table.sources=3 table.theme=1 table.types=11 table.writes=5 types.kind.list=3 types.kind.number=1 types.kind.option=1 types.kind.record=5 types.kind.string=1 value.style.font_size=1 value.style.text_color=1
+plan	product-tabs	app	44	290	handlers.event.press=12 layout.flex-shrink=12 node.Control=14 node.Pressable=1 nodes.arm=6 opcode.Bool=8 opcode.Call=1 opcode.Eq=7 opcode.Jump=4 opcode.JumpIfFalse=4 opcode.LoadParam=2 opcode.LoadSlot=16 opcode.Not=5 opcode.StoreSlot=8 opcode.Unit=1 prop.accessibilityBusy=2 prop.accessibilityChecked=2 prop.accessibilityControls=3 prop.accessibilityElementsHidden=1 prop.accessibilityLabel=6 prop.accessibilityPressed=1 prop.accessibilityRole=20 prop.accessibilitySelected=3 prop.href=1 prop.id=1 prop.type=14 prop.value=1 regions.kind.when=1 slots.init=7 stdlib.toString=1 style-binding.implied=52 style.appearance=12 style.box_sizing=12 table.actions=8 table.args=5 table.arms=2 table.handlers=12 table.params=2 table.regions=1 table.slots=7 table.types=2 table.writes=8 types.kind.bool=1 types.kind.string=1
+plan	studio	app	97	515	completion.fetches=4 completion.timers.interval_ms=1 fetches.body=1 fetches.method=3 fetches.params=3 handlers.event.input=1 handlers.event.press=3 layout.flex-line-cross-size=1 layout.flex-shrink=9 mutations.mode.newest=2 mutations.refreshes=2 node.Control=3 node.TextInput=1 nodes.arm=32 opcode.Add=1 opcode.BindLocal=4 opcode.Bool=4 opcode.Call=2 opcode.Concat=14 opcode.DropLocal=6 opcode.FailureMutation=2 opcode.Field=46 opcode.Filter=1 opcode.Gt=1 opcode.Jump=6 opcode.JumpIfFalse=4 opcode.JumpIfNone=2 opcode.LoadBound=16 opcode.LoadDerive=1 opcode.LoadIndex=1 opcode.LoadItem=24 opcode.LoadLocal=8 opcode.LoadParam=3 opcode.LoadResource=2 opcode.LoadSlot=6 opcode.None=2 opcode.Not=2 opcode.Pop=2 opcode.Refresh=1 opcode.Send=3 opcode.StoreSlot=2 opcode.Unit=11 opcode.Unwrap=2 prop.accessibilityHeadingLevel=2 prop.accessibilityLabel=1 prop.accessibilityRole=9 prop.fontShorthand=2 prop.semanticTag=1 prop.testId=29 prop.type=3 prop.value=1 regions.kind.each=2 regions.kind.match=10 regions.kind.when=1 resource.fetches=1 send.fetches=3 slots.init=4 stdlib.join=1 stdlib.length=1 style-binding.implied=26 style.appearance=3 style.box_sizing=3 style.font_weight=2 style.grid_template_columns=1 table.actions=5 table.args=2 table.arms=24 table.derives=1 table.fetch_parts=4 table.fetches=4 table.fields=28 table.handlers=4 table.mutation_refreshes=2 table.mutations=2 table.params=3 table.regions=13 table.resources=1 table.slots=4 table.source_params=4 table.sources=4 table.timers=1 table.types=22 table.writes=5 timers.gate=1 timers.gated=1 timers.interval_ms=1 timers.key=1 timers.keyed=1 timers.once=1 types.kind.bool=1 types.kind.list=3 types.kind.number=1 types.kind.option=6 types.kind.record=10 types.kind.string=1 value.style.display=1 value.style.font_size=2
+plan	studio	whole.contract	97	515	completion.fetches=4 completion.timers.interval_ms=1 fetches.body=1 fetches.method=3 fetches.params=3 handlers.event.input=1 handlers.event.press=3 layout.flex-line-cross-size=1 layout.flex-shrink=9 mutations.mode.newest=2 mutations.refreshes=2 node.Control=3 node.TextInput=1 nodes.arm=32 opcode.Add=1 opcode.BindLocal=4 opcode.Bool=4 opcode.Call=2 opcode.Concat=14 opcode.DropLocal=6 opcode.FailureMutation=2 opcode.Field=46 opcode.Filter=1 opcode.Gt=1 opcode.Jump=6 opcode.JumpIfFalse=4 opcode.JumpIfNone=2 opcode.LoadBound=16 opcode.LoadDerive=1 opcode.LoadIndex=1 opcode.LoadItem=24 opcode.LoadLocal=8 opcode.LoadParam=3 opcode.LoadResource=2 opcode.LoadSlot=6 opcode.None=2 opcode.Not=2 opcode.Pop=2 opcode.Refresh=1 opcode.Send=3 opcode.StoreSlot=2 opcode.Unit=11 opcode.Unwrap=2 prop.accessibilityHeadingLevel=2 prop.accessibilityLabel=1 prop.accessibilityRole=9 prop.fontShorthand=2 prop.semanticTag=1 prop.testId=29 prop.type=3 prop.value=1 regions.kind.each=2 regions.kind.match=10 regions.kind.when=1 resource.fetches=1 send.fetches=3 slots.init=4 stdlib.join=1 stdlib.length=1 style-binding.implied=26 style.appearance=3 style.box_sizing=3 style.font_weight=2 style.grid_template_columns=1 table.actions=5 table.args=2 table.arms=24 table.derives=1 table.fetch_parts=4 table.fetches=4 table.fields=28 table.handlers=4 table.mutation_refreshes=2 table.mutations=2 table.params=3 table.regions=13 table.resources=1 table.slots=4 table.source_params=4 table.sources=4 table.timers=1 table.types=22 table.writes=5 timers.gate=1 timers.gated=1 timers.interval_ms=1 timers.key=1 timers.keyed=1 timers.once=1 types.kind.bool=1 types.kind.list=3 types.kind.number=1 types.kind.option=6 types.kind.record=10 types.kind.string=1 value.style.display=1 value.style.font_size=2
+plan	web-fixture	app	110	1291	completion.timers.interval_ms=1 handlers.event.input=1 handlers.event.navigate=1 handlers.event.press=5 handlers.event.submit=1 header.router=1 layout.flex-shrink=6 node.Control=5 node.Head=8 node.Image=3 node.Pressable=17 node.TextInput=1 nodes.arm=187 opcode.Add=3 opcode.BindLocal=7 opcode.Bool=30 opcode.Call=22 opcode.Concat=38 opcode.DropLocal=13 opcode.Eq=42 opcode.Field=36 opcode.Filter=1 opcode.Jump=33 opcode.JumpIfFalse=33 opcode.List=2 opcode.LoadDerive=36 opcode.LoadIndex=3 opcode.LoadItem=14 opcode.LoadLocal=17 opcode.LoadParam=2 opcode.LoadSlot=20 opcode.Lt=2 opcode.Map=1 opcode.Ne=1 opcode.Not=5 opcode.Record=3 opcode.StoreSlot=11 opcode.Unit=15 prop.accessibilityHeadingLevel=24 prop.accessibilityLabel=8 prop.accessibilityLive=1 prop.accessibilityPressed=1 prop.accessibilityRole=48 prop.fetchpriority=1 prop.fontShorthand=24 prop.headDescription=1 prop.headStatus=2 prop.headTitle=8 prop.href=17 prop.id=16 prop.imageSource=3 prop.loading=1 prop.markup=2 prop.navigationBack=1 prop.navigationKey=1 prop.scope=2 prop.semanticTag=46 prop.testId=63 prop.type=6 prop.value=1 regions.kind.each=3 regions.kind.when=14 routes.activate.inferred=8 routes.notfound=1 routes.paint.settled=8 routes.pattern.literal=6 routes.pattern.parameter=1 routes.pattern.root=1 routes.render.build=6 routes.render.request=2 slots.init=7 stdlib.encodeRouteSegment=2 stdlib.go=1 stdlib.includes=3 stdlib.length=2 stdlib.min=1 stdlib.searchParam=1 stdlib.toString=9 stdlib.top=3 style-binding.implied=92 style.appearance=5 style.box_sizing=5 style.font_variant_numeric=4 style.font_weight=26 style.position_type=3 style.text_align=3 table.actions=8 table.arms=31 table.derives=6 table.fields=17 table.handlers=8 table.params=2 table.query_params=1 table.regions=17 table.routes=8 table.slots=7 table.timers=1 table.types=12 table.writes=11 timers.gate=1 timers.gated=1 timers.interval_ms=1 timers.key=1 timers.keyed=1 types.kind.bool=1 types.kind.list=4 types.kind.number=1 types.kind.record=5 types.kind.string=1 value.style.font_size=24
+plan	web-fixture/back-hint	app	2	2	prop.navigationBack=1 prop.semanticTag=1
+plan	web-fixture/clock	app	75	170	completion.fetches=1 completion.timers.interval_ms=1 fetches.params=1 handlers.event.input=1 handlers.event.press=1 header.router=1 layout.flex-shrink=2 node.Control=1 node.TextInput=1 nodes.arm=7 opcode.Bool=1 opcode.Call=6 opcode.Eq=3 opcode.Field=3 opcode.Jump=1 opcode.JumpIfFalse=1 opcode.LoadParam=1 opcode.LoadResource=1 opcode.LoadSlot=10 opcode.Ne=2 opcode.StoreSlot=3 opcode.Unit=3 pool.data=5 prop.accessibilityLabel=1 prop.accessibilityRole=1 prop.testId=5 prop.type=1 prop.value=1 regions.kind.when=2 resource.fetches=1 resources.args=1 resources.gate=1 resources.placeholder_value=1 routes.activate.inferred=3 routes.notfound=1 routes.paint.settled=3 routes.parent=1 routes.pattern.literal=1 routes.pattern.root=1 routes.render.build=3 slots.init=3 stdlib.length=1 stdlib.open=1 stdlib.toString=1 stdlib.top=3 style-binding.implied=7 style.appearance=1 style.box_sizing=1 table.actions=3 table.args=2 table.arms=4 table.fetch_parts=1 table.fetches=1 table.fields=12 table.handlers=2 table.params=1 table.regions=2 table.resources=1 table.routes=3 table.slots=3 table.source_params=1 table.sources=1 table.timers=1 table.types=10 table.writes=3 timers.gate=1 timers.gated=1 timers.interval_ms=1 timers.key=1 timers.keyed=1 timers.once=1 types.kind.list=3 types.kind.number=1 types.kind.record=5 types.kind.string=1
+plan	web-fixture/counter	app	41	93	handlers.event.press=1 header.router=1 layout.flex-shrink=4 node.Control=1 nodes.arm=6 opcode.Add=1 opcode.Call=2 opcode.Eq=1 opcode.Field=1 opcode.LoadSlot=3 opcode.StoreSlot=1 opcode.Unit=2 prop.accessibilityRole=1 prop.testId=5 prop.type=1 regions.kind.when=1 routes.activate.inferred=2 routes.paint.settled=2 routes.pattern.literal=1 routes.pattern.root=1 routes.render.build=2 slots.init=2 slots.owner=1 stdlib.toString=1 stdlib.top=1 style-binding.implied=9 style.appearance=1 style.box_sizing=1 table.actions=1 table.arms=2 table.fields=11 table.handlers=1 table.regions=1 table.routes=2 table.slots=2 table.types=8 table.writes=1 types.kind.list=2 types.kind.number=1 types.kind.record=4 types.kind.string=1
+plan	web-fixture/data	app	49	102	completion.sources=1 header.router=1 node.Pressable=2 nodes.arm=7 opcode.Bool=2 opcode.Call=2 opcode.Eq=3 opcode.Field=1 opcode.Jump=2 opcode.JumpIfFalse=2 opcode.LoadDerive=1 opcode.LoadResource=1 opcode.LoadSlot=1 opcode.Unit=2 prop.accessibilityHeadingLevel=2 prop.accessibilityRole=4 prop.fontShorthand=2 prop.href=2 prop.semanticTag=1 prop.testId=1 regions.kind.when=1 resource.sources=1 resources.args=1 routes.activate.inferred=2 routes.paint.settled=2 routes.pattern.literal=1 routes.pattern.root=1 routes.render.build=2 slots.init=1 stdlib.toString=1 stdlib.top=1 style-binding.implied=6 style.font_weight=2 table.args=1 table.arms=2 table.derives=1 table.fields=11 table.regions=1 table.resources=1 table.routes=2 table.slots=1 table.source_params=1 table.sources=1 table.types=8 types.kind.list=2 types.kind.number=1 types.kind.record=4 types.kind.string=1 value.style.font_size=2
+plan	web-fixture/delivery-mount	app	82	361	completion.fetches=1 handlers.event.navigate=1 handlers.event.press=5 header.router=1 layout.flex-shrink=9 node.Control=5 node.List=1 node.Pressable=1 node.ScrollView=1 nodes.arm=19 opcode.Bool=4 opcode.Call=11 opcode.Concat=3 opcode.Eq=3 opcode.Field=11 opcode.Jump=4 opcode.JumpIfFalse=4 opcode.LoadItem=15 opcode.LoadParam=2 opcode.LoadResource=2 opcode.LoadSlot=14 opcode.Ne=1 opcode.Not=2 opcode.PendingResource=1 opcode.StoreSlot=4 opcode.Sub=6 opcode.Unit=5 pool.data=10 prop.accessibilityRole=7 prop.href=1 prop.listRows=1 prop.navigationBack=1 prop.navigationKey=2 prop.semanticTag=1 prop.testId=13 prop.type=5 prop.virtualized=1 regions.kind.each=5 regions.kind.when=4 resource.fetches=1 resources.gate=1 resources.placeholder_value=1 routes.activate.inferred=4 routes.notfound=1 routes.paint.settled=4 routes.parent=1 routes.pattern.literal=2 routes.pattern.root=1 routes.render.client=4 routes.tab=2 slots.init=4 stdlib.go=1 stdlib.range=3 stdlib.toString=5 stdlib.top=2 style-binding.implied=34 style.appearance=5 style.box_sizing=5 style.flex_shrink=1 style.min_height=1 style.overflow_x=1 style.position_type=4 table.actions=4 table.args=4 table.arms=13 table.fetches=1 table.fields=12 table.handlers=6 table.params=2 table.regions=9 table.resources=1 table.routes=4 table.slots=4 table.sources=1 table.types=10 table.writes=4 types.kind.bool=1 types.kind.list=2 types.kind.number=1 types.kind.record=5 types.kind.string=1 value.style.text_color=1
+plan	web-fixture/delivery-turn	app	79	291	completion.fetches=1 handlers.event.navigate=1 handlers.event.press=3 header.router=1 layout.flex-shrink=5 node.Control=3 node.Pressable=1 nodes.arm=8 opcode.BindLocal=2 opcode.Call=9 opcode.Concat=3 opcode.DropLocal=4 opcode.Eq=2 opcode.Field=17 opcode.Jump=4 opcode.JumpIfFalse=4 opcode.List=2 opcode.LoadDerive=1 opcode.LoadItem=14 opcode.LoadLocal=6 opcode.LoadParam=3 opcode.LoadResource=1 opcode.LoadSlot=5 opcode.Map=1 opcode.Ne=4 opcode.PendingResource=1 opcode.Record=3 opcode.StoreSlot=2 opcode.Unit=3 pool.data=10 prop.accessibilityRole=4 prop.href=1 prop.navigationBack=1 prop.navigationKey=2 prop.semanticTag=1 prop.testId=9 prop.type=3 regions.kind.each=4 regions.kind.when=2 resource.fetches=1 resources.gate=1 resources.placeholder_value=1 routes.activate.inferred=4 routes.notfound=1 routes.paint.settled=4 routes.parent=1 routes.pattern.literal=2 routes.pattern.root=1 routes.render.client=4 routes.tab=2 slots.init=2 stdlib.go=1 stdlib.range=1 stdlib.toString=5 stdlib.top=2 style-binding.implied=20 style.appearance=3 style.box_sizing=3 style.position_type=2 table.actions=2 table.args=4 table.arms=8 table.derives=1 table.fetches=1 table.fields=16 table.handlers=4 table.params=2 table.regions=6 table.resources=1 table.routes=4 table.slots=2 table.sources=1 table.types=12 table.writes=2 types.kind.list=3 types.kind.number=1 types.kind.record=7 types.kind.string=1 value.style.text_color=1
+plan	web-fixture/delivery-turn/startup	app	89	6079	completion.fetches=2 fetches.params=1 handlers.event.navigate=1 handlers.event.press=131 header.router=1 layout.flex-shrink=260 node.Control=131 node.Pressable=1 nodes.arm=520 opcode.Add=1 opcode.BindLocal=130 opcode.Call=137 opcode.Concat=130 opcode.DropLocal=260 opcode.Eq=261 opcode.FailedResource=2 opcode.Field=147 opcode.Jump=261 opcode.JumpIfFalse=261 opcode.LoadDerive=9 opcode.LoadItem=139 opcode.LoadLocal=260 opcode.LoadParam=1 opcode.LoadResource=2 opcode.LoadSlot=389 opcode.Ne=128 opcode.Neg=1 opcode.Not=2 opcode.Refresh=2 opcode.StoreSlot=3 opcode.Unit=132 pool.data=20 prop.accessibilityRole=132 prop.href=1 prop.navigationBack=1 prop.navigationKey=2 prop.semanticTag=1 prop.testId=264 prop.type=131 regions.kind.each=3 regions.kind.when=131 resource.fetches=2 resources.args=1 resources.gate=2 resources.placeholder_value=2 routes.activate.inferred=4 routes.notfound=1 routes.paint.settled=4 routes.parent=1 routes.pattern.literal=2 routes.pattern.parameter=1 routes.pattern.root=1 routes.render.build=1 routes.render.client=2 routes.render.request=1 routes.tab=2 slots.init=2 stdlib.go=1 stdlib.length=1 stdlib.range=1 stdlib.toString=133 stdlib.top=1 style-binding.implied=658 style.appearance=131 style.box_sizing=131 style.position_type=2 table.actions=4 table.args=3 table.arms=265 table.derives=3 table.fetch_parts=1 table.fetches=2 table.fields=15 table.handlers=132 table.params=1 table.regions=134 table.resources=2 table.routes=4 table.slots=2 table.source_params=1 table.sources=2 table.types=12 table.writes=3 types.kind.bool=1 types.kind.list=3 types.kind.number=1 types.kind.record=6 types.kind.string=1 value.style.text_color=1
+plan	web-fixture/dialog-command	app	31	75	command.showModal=2 handlers.event.press=2 layout.flex-shrink=5 node.Control=3 opcode.Add=1 opcode.Call=1 opcode.Command=2 opcode.Div=1 opcode.LoadSlot=3 opcode.StoreSlot=2 prop.accessibilityRole=4 prop.alertPart=2 prop.closedby=1 prop.command=1 prop.commandfor=1 prop.id=1 prop.semanticTag=1 prop.testId=5 prop.type=3 slots.init=2 stdlib.toString=1 style-binding.implied=14 style.appearance=3 style.box_sizing=3 style.position_type=1 table.actions=2 table.handlers=2 table.slots=2 table.types=1 table.writes=2 types.kind.number=1
+plan	web-fixture/draft	app	33	121	handlers.event.input=4 handlers.event.press=2 layout.flex-line-cross-size=1 layout.flex-shrink=4 node.Control=2 node.TextInput=4 opcode.Add=3 opcode.Call=2 opcode.Concat=1 opcode.LoadDerive=1 opcode.LoadParam=3 opcode.LoadSlot=10 opcode.StoreSlot=6 prop.accessibilityLabel=4 prop.accessibilityRole=2 prop.testId=9 prop.type=2 prop.value=4 slots.init=6 stdlib.toString=2 style-binding.implied=10 style.appearance=2 style.box_sizing=2 table.actions=5 table.args=2 table.derives=1 table.handlers=6 table.params=5 table.slots=6 table.types=2 table.writes=6 types.kind.number=1 types.kind.string=1
+plan	web-fixture/dynamic-controls	app	46	116	completion.fetches=1 handlers.event.press=1 layout.flex-shrink=5 node.Control=3 nodes.arm=5 opcode.Bool=1 opcode.Call=4 opcode.Concat=6 opcode.Field=5 opcode.Jump=1 opcode.JumpIfFalse=1 opcode.List=1 opcode.LoadItem=8 opcode.LoadResource=1 opcode.LoadSlot=2 opcode.Not=1 opcode.StoreSlot=1 pool.data=5 prop.accessibilityControls=3 prop.accessibilityRole=3 prop.id=2 prop.testId=5 prop.type=3 regions.kind.each=2 resource.fetches=1 resources.placeholder_value=1 slots.init=1 stdlib.toString=4 style-binding.implied=13 style.appearance=3 style.box_sizing=3 table.actions=1 table.arms=2 table.fetches=1 table.fields=1 table.handlers=1 table.regions=2 table.resources=1 table.slots=1 table.sources=1 table.types=4 table.writes=1 types.kind.bool=1 types.kind.list=1 types.kind.number=1 types.kind.record=1
+plan	web-fixture/events	app	54	227	completion.fetches=1 handlers.event.blur=1 handlers.event.change=1 handlers.event.focus=1 handlers.event.focusin=1 handlers.event.focusout=1 handlers.event.input=1 handlers.event.key=1 handlers.event.keycapture=1 handlers.event.keyup=1 handlers.event.press=1 handlers.event.scroll=1 layout.flex-shrink=2 node.Control=1 node.ScrollView=1 node.TextInput=9 opcode.Add=5 opcode.Call=9 opcode.Concat=24 opcode.LoadParam=7 opcode.LoadResource=1 opcode.LoadSlot=18 opcode.StoreSlot=11 pool.data=5 prop.accessibilityLabel=9 prop.accessibilityRole=1 prop.testId=13 prop.type=1 prop.value=1 resource.fetches=1 resources.placeholder_value=1 slots.init=11 stdlib.length=1 stdlib.toString=8 style-binding.implied=6 style.appearance=1 style.box_sizing=1 style.overflow_x=1 style.overflow_y=1 style.position_type=1 table.actions=11 table.fetches=1 table.fields=2 table.handlers=11 table.params=7 table.resources=1 table.slots=11 table.sources=1 table.types=4 table.writes=11 types.kind.list=1 types.kind.number=1 types.kind.record=1 types.kind.string=1
+plan	web-fixture/events	paging.contract	66	249	completion.fetches=1 handlers.event.blur=1 handlers.event.change=1 handlers.event.focus=1 handlers.event.focusin=1 handlers.event.focusout=1 handlers.event.input=1 handlers.event.key=1 handlers.event.keycapture=1 handlers.event.keyup=1 handlers.event.press=1 handlers.event.reachend=1 handlers.event.scroll=1 layout.flex-shrink=2 node.Control=1 node.List=1 node.ScrollView=1 node.TextInput=9 nodes.arm=1 opcode.Add=5 opcode.Bool=2 opcode.Call=9 opcode.Concat=24 opcode.Field=2 opcode.LoadItem=2 opcode.LoadParam=7 opcode.LoadResource=2 opcode.LoadSlot=18 opcode.Refresh=1 opcode.StoreSlot=11 pool.data=5 prop.accessibilityLabel=9 prop.accessibilityRole=2 prop.listRows=1 prop.testId=14 prop.type=1 prop.value=1 prop.virtualized=1 regions.kind.each=1 resource.fetches=1 resources.placeholder_value=1 slots.init=11 stdlib.length=1 stdlib.toString=8 style-binding.implied=7 style.appearance=1 style.box_sizing=1 style.overflow_x=1 style.overflow_y=1 style.position_type=2 table.actions=12 table.arms=1 table.fetches=1 table.fields=2 table.handlers=12 table.params=7 table.regions=1 table.resources=1 table.slots=11 table.sources=1 table.types=4 table.writes=11 types.kind.list=1 types.kind.number=1 types.kind.record=1 types.kind.string=1
+plan	web-fixture/expr	app	95	1407	completion.fetches=1 nodes.arm=100 opcode.Add=5 opcode.BindLocal=17 opcode.Bool=3 opcode.Call=138 opcode.Concat=128 opcode.Div=3 opcode.DropLocal=20 opcode.Eq=5 opcode.FailedResource=1 opcode.FailureResource=1 opcode.Field=257 opcode.Filter=5 opcode.Ge=1 opcode.Gt=14 opcode.Jump=18 opcode.JumpIfFalse=6 opcode.JumpIfNone=12 opcode.Le=1 opcode.List=3 opcode.LoadBound=2 opcode.LoadDerive=1 opcode.LoadIndex=9 opcode.LoadItem=245 opcode.LoadLocal=37 opcode.LoadResource=3 opcode.LoadSlot=1 opcode.Lt=3 opcode.Map=7 opcode.Mul=7 opcode.Ne=2 opcode.Neg=11 opcode.None=1 opcode.Not=2 opcode.PendingResource=1 opcode.Pop=12 opcode.Record=1 opcode.Rem=1 opcode.Some=1 opcode.Sub=2 opcode.Unit=2 opcode.Unwrap=12 pool.data=5 prop.testId=100 regions.kind.each=5 regions.kind.match=1 regions.kind.when=1 resource.fetches=1 resources.placeholder_value=1 slots.init=1 stdlib.at=2 stdlib.ceil=1 stdlib.concat=1 stdlib.encodeURIComponent=1 stdlib.endsWith=1 stdlib.first=5 stdlib.flat=1 stdlib.floor=1 stdlib.formatTime=3 stdlib.includes=3 stdlib.indexOf=2 stdlib.isEmpty=2 stdlib.join=15 stdlib.length=6 stdlib.max=1 stdlib.min=1 stdlib.parseNumber=4 stdlib.range=1 stdlib.replaceAll=2 stdlib.round=2 stdlib.slice=4 stdlib.sortBy=2 stdlib.split=2 stdlib.startsWith=1 stdlib.sum=1 stdlib.toFixed=4 stdlib.toLowerCase=1 stdlib.toString=66 stdlib.toUpperCase=1 stdlib.trim=1 style-binding.implied=2 table.arms=9 table.derives=1 table.fetches=1 table.fields=11 table.regions=7 table.resources=1 table.slots=1 table.sources=1 table.types=9 types.kind.list=5 types.kind.number=1 types.kind.record=2 types.kind.string=1
+plan	web-fixture/feed	app	55	145	completion.fetches=2 fetches.params=1 handlers.event.press=2 layout.flex-shrink=3 node.Control=2 nodes.arm=5 opcode.Bool=1 opcode.Call=8 opcode.Concat=1 opcode.FailedResource=2 opcode.FailureResource=2 opcode.Field=5 opcode.LoadBound=2 opcode.LoadItem=3 opcode.LoadResource=3 opcode.LoadSlot=2 opcode.Not=1 opcode.PendingResource=2 opcode.Refresh=1 opcode.StoreSlot=1 opcode.Unit=2 pool.data=10 prop.accessibilityRole=2 prop.testId=14 prop.type=2 regions.kind.each=1 regions.kind.match=2 resource.fetches=2 resources.args=2 resources.gate=1 resources.placeholder_value=2 slots.init=1 stdlib.length=2 stdlib.toString=6 style-binding.implied=10 style.appearance=2 style.box_sizing=2 table.actions=2 table.args=3 table.arms=5 table.fetch_parts=1 table.fetches=1 table.fields=2 table.handlers=2 table.regions=3 table.resources=2 table.slots=1 table.source_params=1 table.sources=1 table.types=4 table.writes=1 types.kind.bool=1 types.kind.list=1 types.kind.record=1 types.kind.string=1
+plan	web-fixture/finite-values	app	44	73	completion.fetches=1 handlers.event.press=1 layout.flex-shrink=2 node.Control=1 nodes.arm=1 opcode.Bool=1 opcode.Call=2 opcode.Concat=1 opcode.Field=4 opcode.Jump=3 opcode.JumpIfFalse=3 opcode.LoadItem=4 opcode.LoadResource=1 opcode.LoadSlot=3 opcode.Not=1 opcode.StoreSlot=1 pool.data=5 prop.accessibilityRole=1 prop.testId=3 prop.type=1 regions.kind.each=1 resource.fetches=1 resources.placeholder_value=1 slots.init=1 stdlib.toString=2 style-binding.implied=5 style.appearance=1 style.box_sizing=1 style.font_weight=1 table.actions=1 table.arms=1 table.fetches=1 table.fields=2 table.handlers=1 table.regions=1 table.resources=1 table.slots=1 table.sources=1 table.types=4 table.writes=1 types.kind.bool=1 types.kind.list=1 types.kind.number=1 types.kind.record=1
+plan	web-fixture/form	app	54	208	handlers.event.input=3 handlers.event.press=1 handlers.event.submit=1 layout.flex-shrink=1 node.Control=1 node.TextInput=3 opcode.Add=1 opcode.BindLocal=4 opcode.Bool=4 opcode.Call=9 opcode.DropLocal=7 opcode.Eq=2 opcode.Gt=1 opcode.Jump=10 opcode.JumpIfFalse=10 opcode.LoadDerive=9 opcode.LoadLocal=10 opcode.LoadParam=3 opcode.LoadSlot=18 opcode.Not=5 opcode.StoreSlot=10 prop.accessibilityDescribedBy=3 prop.accessibilityHeadingLevel=1 prop.accessibilityInvalid=3 prop.accessibilityLabel=3 prop.accessibilityRole=3 prop.fontShorthand=1 prop.id=3 prop.semanticTag=1 prop.testId=8 prop.type=1 prop.value=3 slots.init=7 stdlib.includes=1 stdlib.indexOf=1 stdlib.length=1 stdlib.slice=1 stdlib.toString=3 stdlib.trim=2 style-binding.implied=5 style.appearance=1 style.box_sizing=1 style.font_weight=1 table.actions=4 table.derives=5 table.handlers=5 table.params=3 table.slots=7 table.types=3 table.writes=10 types.kind.bool=1 types.kind.number=1 types.kind.string=1 value.style.font_size=1
+plan	web-fixture/form/items	app	17	23	nodes.arm=1 opcode.Bool=1 opcode.List=1 opcode.LoadItem=3 opcode.Ne=1 opcode.Unit=1 prop.accessibilityHeadingLevel=1 prop.accessibilityRole=1 prop.fontShorthand=1 prop.semanticTag=1 regions.kind.each=1 regions.kind.when=1 style-binding.implied=2 style.font_weight=1 table.arms=3 table.regions=2 value.style.font_size=1
+plan	web-fixture/layout-defaults	app	66	188	handlers.event.input=2 header.router=1 layout.content-box=2 layout.flex-shrink=6 node.Pressable=2 node.TextInput=2 nodes.arm=13 opcode.Bool=2 opcode.Call=3 opcode.Concat=1 opcode.Eq=3 opcode.Field=1 opcode.Jump=3 opcode.JumpIfFalse=3 opcode.List=3 opcode.LoadItem=4 opcode.LoadParam=2 opcode.LoadSlot=5 opcode.StoreSlot=2 opcode.Unit=1 prop.accessibilityHeadingLevel=2 prop.accessibilityLabel=2 prop.accessibilityRole=4 prop.fontShorthand=2 prop.testId=10 prop.value=1 regions.kind.each=2 routes.activate.inferred=3 routes.notfound=1 routes.paint.settled=3 routes.pattern.literal=1 routes.pattern.root=1 routes.render.client=3 routes.tab=2 slots.init=3 stdlib.range=1 stdlib.toString=1 stdlib.top=1 style-binding.implied=19 style.appearance=2 style.border_style_bottom=2 style.border_style_left=2 style.border_style_right=2 style.border_style_top=2 style.box_sizing=1 style.font_weight=2 style.margin_bottom=1 style.margin_left=1 style.margin_right=1 style.margin_top=1 style.text_align=2 table.actions=2 table.arms=2 table.fields=11 table.handlers=2 table.params=2 table.regions=2 table.routes=3 table.slots=3 table.types=8 table.writes=2 types.kind.list=2 types.kind.number=1 types.kind.record=4 types.kind.string=1 value.style.font_size=1
+plan	web-fixture/list-default	app	49	84	completion.fetches=1 handlers.event.press=1 layout.flex-shrink=3 node.Control=1 node.List=1 node.ScrollView=1 nodes.arm=2 opcode.Add=1 opcode.Bool=2 opcode.Call=1 opcode.Field=4 opcode.LoadItem=4 opcode.LoadResource=2 opcode.LoadSlot=2 opcode.StoreSlot=1 pool.data=5 prop.accessibilityRole=2 prop.listRows=1 prop.testId=3 prop.type=1 prop.virtualized=1 regions.kind.each=2 resource.fetches=1 resources.placeholder_value=1 slots.init=1 stdlib.toString=1 style-binding.implied=9 style.appearance=1 style.box_sizing=1 style.flex_basis=1 style.flex_grow=1 style.flex_shrink=2 style.min_height=1 style.position_type=2 table.actions=1 table.arms=2 table.fetches=1 table.fields=1 table.handlers=1 table.regions=2 table.resources=1 table.slots=1 table.sources=1 table.types=4 table.writes=1 types.kind.list=1 types.kind.number=1 types.kind.record=1 types.kind.string=1
+plan	web-fixture/list-window	app	76	326	handlers.event.navigate=1 handlers.event.press=7 handlers.event.reachend=1 header.router=1 layout.flex-shrink=10 node.Control=7 node.List=1 node.Pressable=1 nodes.arm=23 opcode.Add=5 opcode.Bool=1 opcode.Call=11 opcode.Concat=5 opcode.Div=1 opcode.Eq=2 opcode.Field=2 opcode.Jump=1 opcode.JumpIfFalse=1 opcode.List=1 opcode.LoadItem=11 opcode.LoadParam=4 opcode.LoadSlot=17 opcode.Mul=2 opcode.Neg=1 opcode.StoreSlot=7 opcode.Sub=6 opcode.Unit=2 prop.accessibilityRole=9 prop.estimatedItemHeight=1 prop.href=1 prop.id=1 prop.navigationBack=1 prop.navigationKey=1 prop.reachMargin=1 prop.semanticTag=1 prop.testId=13 prop.type=7 prop.virtualized=1 regions.kind.each=2 regions.kind.when=1 routes.activate.inferred=3 routes.notfound=1 routes.paint.settled=3 routes.pattern.literal=1 routes.pattern.root=1 routes.render.build=1 routes.render.client=2 slots.init=5 stdlib.go=1 stdlib.range=1 stdlib.toString=7 stdlib.top=2 style-binding.implied=30 style.appearance=8 style.box_sizing=7 style.flex_basis=1 style.flex_grow=1 style.flex_shrink=1 style.max_height=1 style.position_type=2 table.actions=7 table.args=5 table.arms=4 table.fields=11 table.handlers=9 table.params=4 table.regions=3 table.routes=3 table.slots=5 table.types=8 table.writes=7 types.kind.list=2 types.kind.number=1 types.kind.record=4 types.kind.string=1 value.style.text_color=1
+plan	web-fixture/navigation-shell	app	63	180	completion.fetches=1 handlers.event.press=3 header.router=1 layout.flex-line-cross-size=1 layout.flex-shrink=5 node.Control=3 nodes.arm=4 opcode.Add=1 opcode.Bool=1 opcode.Call=4 opcode.Concat=2 opcode.Field=8 opcode.LoadItem=6 opcode.LoadSlot=4 opcode.StoreSlot=1 opcode.Unit=2 pool.data=10 prop.accessibilityControls=2 prop.accessibilityRole=5 prop.id=1 prop.navigationBack=1 prop.navigationKey=2 prop.semanticTag=1 prop.testId=1 prop.type=3 regions.kind.each=2 regions.kind.when=1 resource.fetches=1 resources.placeholder_value=1 routes.activate.inferred=3 routes.notfound=1 routes.paint.settled=3 routes.pattern.literal=1 routes.pattern.root=1 routes.render.client=3 routes.tab=2 slots.init=2 stdlib.toString=3 stdlib.top=1 style-binding.implied=15 style.appearance=3 style.bottom=2 style.box_sizing=3 style.left=2 style.position_type=3 style.right=2 style.top=2 table.actions=1 table.arms=4 table.fetches=1 table.fields=12 table.handlers=3 table.regions=3 table.resources=1 table.routes=3 table.slots=2 table.sources=1 table.types=9 table.writes=1 types.kind.list=2 types.kind.number=1 types.kind.record=5 types.kind.string=1
+plan	web-fixture/nodes	app	26	39	layout.flex-shrink=2 node.Control=1 node.Image=1 node.Svg=1 node.SvgCircle=1 node.SvgPath=1 node.TextInput=1 opcode.Bool=1 prop.accessibilityControls=1 prop.accessibilityLabel=1 prop.accessibilityPressed=1 prop.accessibilityRole=1 prop.d=1 prop.disabled=1 prop.id=1 prop.imageSource=1 prop.placeholder=1 prop.testId=7 prop.type=1 prop.viewBox=1 style-binding.implied=7 style.appearance=1 style.box_sizing=1 style.object_fit=1 style.overflow_x=1 style.overflow_y=1
+plan	web-fixture/nodes	live.contract	59	133	completion.fetches=1 handlers.event.press=1 layout.flex-shrink=3 node.Control=3 node.List=1 node.ScrollView=1 node.Svg=1 node.SvgCircle=1 node.SvgPath=1 node.TextInput=2 nodes.arm=4 opcode.Bool=1 opcode.Call=5 opcode.Concat=5 opcode.Eq=1 opcode.Field=7 opcode.LoadItem=7 opcode.LoadResource=1 opcode.LoadSlot=2 opcode.Not=1 opcode.StoreSlot=1 pool.data=5 prop.accessibilityControls=1 prop.accessibilityLabel=2 prop.accessibilityRole=4 prop.d=1 prop.disabled=2 prop.id=1 prop.max=1 prop.testId=10 prop.type=3 prop.value=1 prop.viewBox=1 regions.kind.each=1 resource.fetches=1 resources.placeholder_value=1 slots.init=1 stdlib.toString=5 style-binding.implied=13 style.appearance=3 style.box_sizing=2 style.overflow_x=2 style.overflow_y=2 style.position_type=2 table.actions=1 table.arms=1 table.fetches=1 table.fields=1 table.handlers=1 table.regions=1 table.resources=1 table.slots=1 table.sources=1 table.types=4 table.writes=1 types.kind.bool=1 types.kind.list=1 types.kind.number=1 types.kind.record=1
+plan	web-fixture/pages	app	86	307	completion.fetches=2 fetches.params=1 handlers.event.press=3 header.router=1 layout.flex-shrink=4 node.Control=2 node.Pressable=1 nodes.arm=12 opcode.Bool=1 opcode.Call=15 opcode.Concat=7 opcode.Eq=4 opcode.Field=18 opcode.Jump=1 opcode.JumpIfFalse=1 opcode.LoadDerive=2 opcode.LoadItem=13 opcode.LoadParam=1 opcode.LoadResource=2 opcode.LoadSlot=7 opcode.Ne=1 opcode.StoreSlot=3 opcode.Unit=4 pool.data=24 prop.accessibilityHeadingLevel=1 prop.accessibilityRole=4 prop.fontShorthand=1 prop.navigationBack=1 prop.navigationKey=4 prop.semanticTag=1 prop.testId=9 prop.type=2 regions.kind.each=2 regions.kind.when=3 resource.fetches=2 resources.args=1 resources.gate=1 resources.placeholder_value=2 routes.activate.inferred=3 routes.notfound=1 routes.paint.settled=3 routes.parent=1 routes.pattern.literal=1 routes.pattern.parameter=1 routes.pattern.root=1 routes.render.client=3 slots.init=1 stdlib.back=1 stdlib.encodeRouteSegment=1 stdlib.go=1 stdlib.push=1 stdlib.stack=1 stdlib.toString=7 stdlib.top=3 style-binding.implied=16 style.appearance=3 style.bottom=3 style.box_sizing=2 style.font_weight=1 style.left=3 style.position_type=4 style.right=3 style.text_align=1 style.top=3 table.actions=3 table.args=3 table.arms=8 table.derives=1 table.fetch_parts=1 table.fetches=2 table.fields=14 table.handlers=3 table.params=1 table.regions=5 table.resources=2 table.routes=3 table.slots=1 table.source_params=1 table.sources=2 table.types=10 table.writes=3 types.kind.list=3 types.kind.number=1 types.kind.record=5 types.kind.string=1 value.style.font_size=1
+plan	web-fixture/products	app	66	169	completion.fetches=1 handlers.event.navigate=1 handlers.event.press=3 header.router=1 layout.flex-shrink=2 node.Pressable=3 nodes.arm=3 opcode.BindLocal=1 opcode.Call=5 opcode.Concat=5 opcode.DropLocal=2 opcode.Eq=3 opcode.Field=7 opcode.Filter=1 opcode.Jump=2 opcode.JumpIfFalse=2 opcode.LoadDerive=9 opcode.LoadItem=5 opcode.LoadLocal=3 opcode.LoadParam=1 opcode.LoadResource=1 opcode.LoadSlot=2 opcode.Not=1 opcode.StoreSlot=1 opcode.Unit=1 pool.data=5 prop.accessibilityRole=3 prop.href=3 prop.navigationBack=1 prop.navigationKey=1 prop.testId=5 regions.kind.each=1 resource.fetches=1 resources.placeholder_value=1 routes.activate.inferred=2 routes.paint.settled=2 routes.pattern.literal=1 routes.pattern.root=1 routes.render.build=2 slots.init=1 stdlib.push=1 stdlib.searchParam=1 stdlib.toString=2 stdlib.top=1 style-binding.implied=7 style.position_type=1 table.actions=1 table.args=3 table.arms=1 table.derives=5 table.fetches=1 table.fields=16 table.handlers=4 table.params=1 table.query_params=1 table.regions=1 table.resources=1 table.routes=2 table.slots=1 table.sources=1 table.types=10 table.writes=1 types.kind.list=3 types.kind.number=1 types.kind.record=5 types.kind.string=1
+plan	web-fixture/reach	app	60	102	completion.fetches=1 fetches.headers=1 handlers.event.reachend=1 layout.flex-shrink=1 node.List=1 nodes.arm=1 opcode.Add=1 opcode.BindLocal=1 opcode.Bool=2 opcode.Call=6 opcode.Concat=7 opcode.DropLocal=2 opcode.FailedResource=1 opcode.Field=3 opcode.Jump=2 opcode.JumpIfFalse=2 opcode.LoadDerive=1 opcode.LoadItem=3 opcode.LoadLocal=2 opcode.LoadResource=3 opcode.LoadSlot=2 opcode.Lt=1 opcode.Not=1 opcode.PendingResource=2 opcode.Refresh=1 opcode.StoreSlot=1 pool.data=5 prop.accessibilityRole=1 prop.estimatedItemHeight=1 prop.listRows=1 prop.reachMargin=1 prop.testId=3 prop.virtualized=1 regions.kind.each=1 resource.fetches=1 resources.placeholder_value=1 slots.init=1 stdlib.length=2 stdlib.toString=4 style-binding.implied=3 style.overflow_y=1 style.position_type=1 table.actions=1 table.arms=1 table.derives=1 table.fetch_parts=1 table.fetches=1 table.fields=3 table.handlers=1 table.regions=1 table.resources=1 table.slots=1 table.sources=1 table.types=5 table.writes=1 types.kind.bool=1 types.kind.list=1 types.kind.number=1 types.kind.record=1 types.kind.string=1
+plan	web-fixture/refusals	app	36	54	command.focus=1 completion.fetches=1 handlers.event.press=1 layout.flex-shrink=3 node.Control=1 node.Image=1 nodes.arm=2 opcode.Bool=1 opcode.Call=1 opcode.Command=1 opcode.StoreSlot=1 opcode.Unit=1 pool.data=9 prop.accessibilityControls=1 prop.accessibilityRole=1 prop.imageSource=1 prop.type=1 regions.kind.when=1 resource.fetches=1 resources.placeholder_value=1 slots.init=1 stdlib.performanceNow=1 style-binding.implied=7 style.appearance=1 style.box_sizing=1 table.actions=1 table.arms=2 table.fetches=1 table.handlers=1 table.regions=1 table.resources=1 table.slots=1 table.sources=1 table.types=1 table.writes=1 types.kind.number=1
+plan	web-fixture/requests	app	64	137	completion.fetches=2 fetches.body=2 fetches.headers=2 fetches.method=2 fetches.params=2 fetches.pointer=2 handlers.event.press=1 layout.flex-shrink=2 mutations.mode.newest=1 mutations.refreshes=1 node.Control=1 opcode.BindLocal=2 opcode.Call=3 opcode.DropLocal=2 opcode.FailedMutation=1 opcode.FailureMutation=1 opcode.Field=4 opcode.Jump=2 opcode.JumpIfNone=2 opcode.List=1 opcode.LoadDerive=3 opcode.LoadLocal=2 opcode.LoadResource=1 opcode.LoadSlot=4 opcode.None=2 opcode.PendingMutation=1 opcode.PendingResource=1 opcode.Pop=2 opcode.Record=1 opcode.Send=1 opcode.Some=1 opcode.Unwrap=2 prop.accessibilityRole=1 prop.testId=8 prop.type=1 resource.fetches=1 resources.args=1 send.fetches=1 slots.init=2 stdlib.toString=3 style-binding.implied=5 style.appearance=1 style.box_sizing=1 table.actions=1 table.args=3 table.derives=3 table.fetch_parts=10 table.fetches=2 table.fields=5 table.handlers=1 table.mutation_refreshes=1 table.mutations=1 table.resources=1 table.slots=2 table.source_params=6 table.sources=2 table.types=8 table.writes=1 types.kind.bool=1 types.kind.list=1 types.kind.number=1 types.kind.option=2 types.kind.record=2 types.kind.string=1
+plan	web-fixture/requests	branches.contract	57	104	completion.fetches=3 fetches.method=1 fetches.params=1 fetches.pointer=2 handlers.event.press=1 layout.flex-shrink=2 mutations.mode.newest=1 mutations.refreshes=1 node.Control=1 opcode.BindLocal=2 opcode.Bool=1 opcode.Call=3 opcode.DropLocal=2 opcode.FailedMutation=1 opcode.FailureMutation=1 opcode.Field=3 opcode.Jump=3 opcode.JumpIfFalse=1 opcode.JumpIfNone=2 opcode.LoadLocal=2 opcode.LoadResource=1 opcode.LoadSlot=4 opcode.None=1 opcode.Not=1 opcode.PendingMutation=1 opcode.PendingResource=1 opcode.Pop=2 opcode.Send=2 opcode.StoreSlot=3 opcode.Unwrap=2 prop.accessibilityRole=1 prop.testId=8 prop.type=1 resource.fetches=1 send.fetches=2 slots.init=3 stdlib.toString=3 style-binding.implied=5 style.appearance=1 style.box_sizing=1 table.actions=1 table.fetch_parts=1 table.fetches=2 table.fields=1 table.handlers=1 table.mutation_refreshes=1 table.mutations=1 table.resources=1 table.slots=3 table.source_params=1 table.sources=2 table.types=4 table.writes=3 types.kind.bool=1 types.kind.option=1 types.kind.record=1 types.kind.string=1
+plan	web-fixture/requests	joined-handler-index.contract	101	369	completion.fetches=3 fetches.body=1 fetches.method=1 fetches.params=2 handlers.event.input=1 handlers.event.press=3 header.router=1 layout.flex-shrink=4 mutations.mode.newest=1 mutations.refreshes=1 node.Control=2 node.Pressable=1 node.TextInput=1 nodes.arm=13 opcode.Bool=1 opcode.Call=15 opcode.Concat=7 opcode.Eq=5 opcode.FailedMutation=1 opcode.Field=17 opcode.Jump=2 opcode.JumpIfFalse=2 opcode.LoadDerive=7 opcode.LoadIndex=1 opcode.LoadItem=12 opcode.LoadParam=3 opcode.LoadResource=2 opcode.LoadSlot=9 opcode.Ne=1 opcode.None=1 opcode.Send=1 opcode.StoreSlot=5 opcode.Unit=5 pool.data=24 prop.accessibilityHeadingLevel=1 prop.accessibilityLabel=1 prop.accessibilityRole=4 prop.fontShorthand=1 prop.navigationBack=1 prop.navigationKey=4 prop.semanticTag=1 prop.testId=11 prop.type=2 prop.value=1 regions.kind.each=2 regions.kind.when=4 resource.fetches=2 resources.args=1 resources.gate=1 resources.placeholder_value=2 routes.activate.inferred=3 routes.notfound=1 routes.paint.settled=3 routes.parent=1 routes.pattern.literal=1 routes.pattern.parameter=1 routes.pattern.root=1 routes.render.client=3 send.fetches=1 slots.init=5 stdlib.encodeRouteSegment=1 stdlib.go=1 stdlib.push=1 stdlib.stack=1 stdlib.toString=8 stdlib.top=3 style-binding.implied=16 style.appearance=3 style.bottom=3 style.box_sizing=2 style.font_weight=1 style.left=3 style.position_type=4 style.right=3 style.text_align=1 style.top=3 table.actions=5 table.args=3 table.arms=10 table.derives=2 table.fetch_parts=3 table.fetches=3 table.fields=14 table.handlers=4 table.mutation_refreshes=1 table.mutations=1 table.params=3 table.regions=6 table.resources=2 table.routes=3 table.slots=5 table.source_params=3 table.sources=3 table.types=11 table.writes=6 types.kind.list=3 types.kind.number=1 types.kind.option=1 types.kind.record=5 types.kind.string=1 value.style.font_size=1
+plan	web-fixture/requests	joined-index.contract	102	368	completion.fetches=3 fetches.body=1 fetches.method=1 fetches.params=2 handlers.event.input=1 handlers.event.press=3 header.router=1 layout.flex-shrink=4 mutations.mode.newest=1 mutations.refreshes=1 node.Control=2 node.Pressable=1 node.TextInput=1 nodes.arm=13 opcode.Bool=1 opcode.Call=15 opcode.Concat=7 opcode.Eq=5 opcode.FailedMutation=1 opcode.Field=18 opcode.Gt=1 opcode.Jump=2 opcode.JumpIfFalse=2 opcode.LoadDerive=7 opcode.LoadIndex=1 opcode.LoadItem=13 opcode.LoadParam=2 opcode.LoadResource=2 opcode.LoadSlot=8 opcode.Ne=1 opcode.None=1 opcode.Send=1 opcode.StoreSlot=4 opcode.Unit=6 pool.data=24 prop.accessibilityHeadingLevel=1 prop.accessibilityLabel=1 prop.accessibilityRole=4 prop.fontShorthand=1 prop.navigationBack=1 prop.navigationKey=4 prop.semanticTag=1 prop.testId=10 prop.type=2 prop.value=1 regions.kind.each=2 regions.kind.when=5 resource.fetches=2 resources.args=1 resources.gate=1 resources.placeholder_value=2 routes.activate.inferred=3 routes.notfound=1 routes.paint.settled=3 routes.parent=1 routes.pattern.literal=1 routes.pattern.parameter=1 routes.pattern.root=1 routes.render.client=3 send.fetches=1 slots.init=4 stdlib.encodeRouteSegment=1 stdlib.go=1 stdlib.push=1 stdlib.stack=1 stdlib.toString=8 stdlib.top=3 style-binding.implied=16 style.appearance=3 style.bottom=3 style.box_sizing=2 style.font_weight=1 style.left=3 style.position_type=4 style.right=3 style.text_align=1 style.top=3 table.actions=4 table.args=3 table.arms=12 table.derives=2 table.fetch_parts=3 table.fetches=3 table.fields=14 table.handlers=4 table.mutation_refreshes=1 table.mutations=1 table.params=2 table.regions=7 table.resources=2 table.routes=3 table.slots=4 table.source_params=3 table.sources=3 table.types=11 table.writes=5 types.kind.list=3 types.kind.number=1 types.kind.option=1 types.kind.record=5 types.kind.string=1 value.style.font_size=1
+plan	web-fixture/requests	resource.contract	35	47	completion.fetches=1 fetches.body=1 fetches.headers=1 fetches.method=1 fetches.params=1 fetches.pointer=1 layout.flex-shrink=1 opcode.Call=1 opcode.Field=1 opcode.List=1 opcode.LoadResource=1 opcode.LoadSlot=1 opcode.None=1 opcode.PendingResource=1 opcode.Record=1 prop.testId=2 resource.fetches=1 resources.args=1 slots.init=1 stdlib.toString=1 style-binding.implied=2 table.args=1 table.fetch_parts=3 table.fetches=1 table.fields=3 table.resources=1 table.slots=1 table.source_params=1 table.sources=1 table.types=6 types.kind.list=1 types.kind.number=1 types.kind.option=1 types.kind.record=2 types.kind.string=1
+plan	web-fixture/requests	reuse.contract	81	220	completion.fetches=2 fetches.body=1 fetches.method=1 fetches.params=2 handlers.event.input=1 handlers.event.press=4 header.router=1 layout.flex-shrink=5 mutations.mode.newest=1 mutations.refreshes=1 node.Control=4 node.TextInput=1 nodes.arm=3 opcode.Add=1 opcode.Call=5 opcode.Eq=2 opcode.FailedResource=1 opcode.Field=6 opcode.Jump=1 opcode.JumpIfFalse=1 opcode.LoadDerive=7 opcode.LoadParam=1 opcode.LoadResource=1 opcode.LoadSlot=7 opcode.Ne=1 opcode.None=1 opcode.PendingResource=1 opcode.Refresh=1 opcode.Send=1 opcode.StoreSlot=3 opcode.Unit=2 pool.data=10 prop.accessibilityLabel=1 prop.accessibilityRole=4 prop.testId=11 prop.type=4 prop.value=1 regions.kind.when=1 resource.fetches=1 resources.args=1 resources.gate=1 resources.placeholder_value=1 routes.activate.inferred=2 routes.paint.settled=2 routes.parent=1 routes.pattern.literal=1 routes.pattern.parameter=1 routes.pattern.root=1 routes.render.client=2 send.fetches=1 slots.init=4 stdlib.push=1 stdlib.toString=3 stdlib.top=1 style-binding.implied=14 style.appearance=4 style.box_sizing=4 table.actions=5 table.args=2 table.arms=2 table.derives=2 table.fetch_parts=2 table.fetches=2 table.fields=13 table.handlers=5 table.mutation_refreshes=1 table.mutations=1 table.params=1 table.regions=1 table.resources=1 table.routes=2 table.slots=4 table.source_params=2 table.sources=2 table.types=10 table.writes=4 types.kind.list=2 types.kind.number=1 types.kind.option=1 types.kind.record=5 types.kind.string=1
+plan	web-fixture/requests	scalar.contract	43	62	completion.fetches=2 fetches.method=1 handlers.event.press=1 layout.flex-shrink=2 mutations.mode.newest=1 mutations.refreshes=1 node.Control=1 nodes.arm=2 opcode.FailureResource=1 opcode.Field=1 opcode.LoadBound=1 opcode.None=1 opcode.Send=1 opcode.Unit=1 pool.data=5 prop.accessibilityRole=1 prop.testId=3 prop.type=1 regions.kind.match=1 resource.fetches=1 resources.placeholder_value=1 send.fetches=1 slots.init=1 style-binding.implied=5 style.appearance=1 style.box_sizing=1 table.actions=1 table.arms=2 table.fetches=2 table.fields=1 table.handlers=1 table.mutation_refreshes=1 table.mutations=1 table.regions=1 table.resources=1 table.slots=1 table.sources=2 table.types=4 table.writes=1 types.kind.list=1 types.kind.option=1 types.kind.record=1 types.kind.string=1
+plan	web-fixture/routed-items	app	74	226	completion.fetches=2 fetches.params=1 handlers.event.press=2 header.router=1 layout.flex-shrink=4 node.Control=2 nodes.arm=6 opcode.Call=6 opcode.Concat=6 opcode.Field=7 opcode.Filter=1 opcode.List=2 opcode.LoadBound=3 opcode.LoadDerive=3 opcode.LoadIndex=4 opcode.LoadItem=3 opcode.LoadLocal=2 opcode.LoadParam=2 opcode.LoadResource=4 opcode.LoadSlot=3 opcode.Map=1 opcode.Ne=1 opcode.Not=1 opcode.PendingResource=1 opcode.Refresh=1 opcode.StoreSlot=1 opcode.Unit=3 pool.data=10 prop.accessibilityRole=2 prop.testId=7 prop.type=2 regions.kind.each=2 regions.kind.match=1 regions.kind.when=1 resource.fetches=2 resources.args=1 resources.each=1 resources.placeholder_value=1 routes.activate.inferred=3 routes.notfound=1 routes.paint.settled=3 routes.pattern.literal=1 routes.pattern.root=1 routes.render.client=3 routes.tab=2 slots.init=4 slots.owner=2 stdlib.first=1 stdlib.join=1 stdlib.toString=4 style-binding.implied=12 style.appearance=2 style.box_sizing=2 table.actions=2 table.args=3 table.arms=6 table.derives=3 table.fetch_parts=1 table.fetches=2 table.fields=12 table.handlers=2 table.list_maxima=11 table.regions=4 table.resources=2 table.routes=3 table.slots=4 table.source_params=1 table.sources=2 table.types=11 table.writes=1 types.kind.list=4 types.kind.number=1 types.kind.record=5 types.kind.string=1
+plan	web-fixture/routes	app	88	421	completion.fetches=2 fetches.params=1 handlers.event.input=1 handlers.event.press=11 header.router=1 layout.flex-shrink=11 mutations.mode.newest=1 mutations.refreshes=1 node.Control=10 node.Pressable=1 node.TextInput=1 nodes.arm=15 opcode.Add=1 opcode.Bool=1 opcode.Call=13 opcode.Eq=5 opcode.FailedResource=1 opcode.Field=11 opcode.Jump=1 opcode.JumpIfFalse=1 opcode.LoadDerive=15 opcode.LoadParam=5 opcode.LoadResource=1 opcode.LoadSlot=15 opcode.Ne=1 opcode.None=1 opcode.PendingResource=1 opcode.Refresh=1 opcode.Send=1 opcode.StoreSlot=9 opcode.Unit=5 pool.data=15 prop.accessibilityLabel=1 prop.accessibilityRole=11 prop.disabled=1 prop.testId=23 prop.type=10 prop.value=1 regions.kind.when=4 resource.fetches=1 resources.args=1 resources.gate=1 resources.placeholder_value=1 routes.activate.inferred=4 routes.paint.settled=4 routes.parent=3 routes.pattern.literal=3 routes.pattern.parameter=2 routes.pattern.root=1 routes.render.client=4 send.fetches=1 slots.init=4 stdlib.go=1 stdlib.open=1 stdlib.push=3 stdlib.replace=2 stdlib.searchParam=2 stdlib.toString=3 stdlib.top=1 style-binding.implied=33 style.appearance=11 style.box_sizing=10 style.text_align=1 table.actions=11 table.args=6 table.arms=8 table.derives=4 table.fetch_parts=1 table.fetches=1 table.fields=15 table.handlers=12 table.mutation_refreshes=1 table.mutations=1 table.params=5 table.query_params=2 table.regions=4 table.resources=1 table.routes=4 table.slots=4 table.source_params=1 table.sources=1 table.types=10 table.writes=10 types.kind.list=2 types.kind.number=1 types.kind.option=1 types.kind.record=5 types.kind.string=1
+plan	web-fixture/routes/gates	app	68	252	completion.fetches=2 fetches.params=1 handlers.event.press=4 header.router=1 layout.flex-shrink=5 node.Control=4 opcode.Add=1 opcode.BindLocal=1 opcode.Bool=2 opcode.Call=12 opcode.DropLocal=2 opcode.Eq=1 opcode.Field=4 opcode.Jump=2 opcode.JumpIfFalse=2 opcode.LoadDerive=2 opcode.LoadLocal=2 opcode.LoadParam=4 opcode.LoadSlot=12 opcode.Ne=1 opcode.PendingResource=3 opcode.StoreSlot=8 opcode.Unit=1 pool.data=30 prop.accessibilityRole=4 prop.testId=8 prop.type=4 resource.fetches=2 resources.args=2 resources.gate=2 resources.placeholder_value=2 routes.activate.inferred=2 routes.paint.settled=2 routes.parent=1 routes.pattern.literal=1 routes.pattern.parameter=1 routes.pattern.root=1 routes.render.client=2 slots.init=3 stdlib.go=1 stdlib.open=1 stdlib.push=3 stdlib.replace=1 stdlib.toString=3 stdlib.top=3 style-binding.implied=14 style.appearance=4 style.box_sizing=4 table.actions=8 table.args=4 table.derives=1 table.fetch_parts=1 table.fetches=1 table.fields=14 table.handlers=4 table.params=4 table.resources=2 table.routes=2 table.slots=3 table.source_params=1 table.sources=1 table.types=10 table.writes=8 types.kind.bool=1 types.kind.list=2 types.kind.number=1 types.kind.record=5 types.kind.string=1
+plan	web-fixture/routes/gates	boolean.contract	67	193	completion.fetches=2 fetches.params=1 handlers.event.press=1 header.router=1 layout.flex-shrink=2 node.Control=1 opcode.BindLocal=1 opcode.Bool=2 opcode.Call=9 opcode.DropLocal=2 opcode.Eq=1 opcode.Field=4 opcode.Jump=2 opcode.JumpIfFalse=2 opcode.LoadDerive=2 opcode.LoadLocal=2 opcode.LoadParam=4 opcode.LoadSlot=8 opcode.Ne=1 opcode.PendingResource=3 opcode.StoreSlot=5 opcode.Unit=1 pool.data=30 prop.accessibilityRole=1 prop.testId=4 prop.type=1 resource.fetches=2 resources.args=2 resources.gate=2 resources.placeholder_value=2 routes.activate.inferred=2 routes.paint.settled=2 routes.parent=1 routes.pattern.literal=1 routes.pattern.parameter=1 routes.pattern.root=1 routes.render.client=2 slots.init=2 stdlib.go=1 stdlib.open=1 stdlib.push=1 stdlib.replace=1 stdlib.toString=2 stdlib.top=3 style-binding.implied=5 style.appearance=1 style.box_sizing=1 table.actions=5 table.args=4 table.derives=1 table.fetch_parts=1 table.fetches=1 table.fields=14 table.handlers=1 table.params=4 table.resources=2 table.routes=2 table.slots=2 table.source_params=1 table.sources=1 table.types=10 table.writes=5 types.kind.bool=1 types.kind.list=2 types.kind.number=1 types.kind.record=5 types.kind.string=1
+plan	web-fixture/routes/links	app	52	177	handlers.event.press=1 header.router=1 layout.flex-shrink=2 node.Control=1 node.Pressable=4 nodes.arm=5 opcode.Call=7 opcode.Concat=15 opcode.Eq=5 opcode.Field=3 opcode.Jump=2 opcode.JumpIfFalse=2 opcode.List=1 opcode.LoadDerive=1 opcode.LoadItem=5 opcode.LoadSlot=7 opcode.StoreSlot=1 opcode.Unit=4 prop.accessibilityRole=5 prop.href=4 prop.testId=9 prop.type=1 regions.kind.each=1 regions.kind.when=3 routes.activate.inferred=3 routes.paint.settled=3 routes.parent=2 routes.pattern.literal=2 routes.pattern.parameter=1 routes.pattern.root=1 routes.render.client=3 slots.init=2 stdlib.encodeRouteSegment=4 stdlib.top=3 style-binding.implied=9 style.appearance=1 style.box_sizing=1 table.actions=1 table.arms=7 table.derives=1 table.fields=12 table.handlers=1 table.regions=4 table.routes=3 table.slots=2 table.types=9 table.writes=1 types.kind.list=3 types.kind.number=1 types.kind.record=4 types.kind.string=1 value.style.text_color=2
+plan	web-fixture/routes/navigate	app	38	89	handlers.event.navigate=1 header.router=1 layout.flex-shrink=1 opcode.Add=1 opcode.Call=5 opcode.Field=2 opcode.LoadParam=1 opcode.LoadSlot=5 opcode.StoreSlot=2 opcode.Unit=1 prop.navigationBack=1 prop.navigationKey=1 prop.testId=3 routes.activate.inferred=3 routes.paint.settled=3 routes.parent=2 routes.pattern.literal=2 routes.pattern.parameter=1 routes.pattern.root=1 routes.render.client=3 slots.init=2 stdlib.go=1 stdlib.toString=2 stdlib.top=2 style-binding.implied=3 style.position_type=1 table.actions=1 table.fields=12 table.handlers=1 table.params=1 table.routes=3 table.slots=2 table.types=8 table.writes=2 types.kind.list=2 types.kind.number=1 types.kind.record=4 types.kind.string=1
+plan	web-fixture/saves	app	83	386	completion.fetches=4 fetches.body=1 fetches.method=1 fetches.params=1 handlers.event.input=1 handlers.event.press=9 layout.flex-shrink=14 mutations.mode.queue=1 mutations.refreshes=1 mutations.then=1 node.Control=9 node.TextInput=2 nodes.arm=19 opcode.Add=2 opcode.BindLocal=1 opcode.Bool=1 opcode.Call=8 opcode.Concat=3 opcode.Div=2 opcode.DropLocal=1 opcode.FailedMutation=1 opcode.FailedResource=1 opcode.FailureMutation=1 opcode.FailureResource=1 opcode.Field=11 opcode.Jump=1 opcode.JumpIfNone=1 opcode.LoadBound=7 opcode.LoadItem=3 opcode.LoadLocal=1 opcode.LoadParam=1 opcode.LoadResource=2 opcode.LoadSlot=17 opcode.None=1 opcode.Not=1 opcode.PendingMutation=1 opcode.PendingResource=1 opcode.Pop=1 opcode.Record=2 opcode.Send=3 opcode.Some=2 opcode.StoreSlot=12 opcode.Unit=3 opcode.Unwrap=1 pool.data=5 prop.accessibilityLabel=2 prop.accessibilityRole=9 prop.testId=39 prop.type=9 prop.value=2 regions.kind.each=1 regions.kind.match=3 resource.fetches=1 resources.placeholder_value=1 send.fetches=3 slots.init=8 stdlib.length=1 stdlib.toString=7 style-binding.implied=39 style.appearance=9 style.box_sizing=9 table.actions=11 table.arms=7 table.fetch_parts=2 table.fetches=2 table.fields=2 table.handlers=10 table.mutation_refreshes=1 table.mutations=1 table.params=1 table.regions=4 table.resources=1 table.slots=8 table.source_params=2 table.sources=2 table.types=6 table.writes=14 types.kind.bool=1 types.kind.list=1 types.kind.number=1 types.kind.option=1 types.kind.record=1 types.kind.string=1
+plan	web-fixture/shadow	app	20	22	handlers.event.press=1 node.Pressable=1 opcode.Bool=2 opcode.Jump=1 opcode.JumpIfFalse=1 opcode.LoadSlot=1 opcode.StoreSlot=1 prop.accessibilityRole=1 prop.testId=1 slots.init=1 style-binding.implied=2 style.appearance=1 style.box_shadow=1 style.text_align=1 table.actions=1 table.handlers=1 table.slots=1 table.types=1 table.writes=1 types.kind.bool=1
+plan	web-fixture/sources	app	46	161	completion.fetches=1 mutations.mode.newest=1 nodes.arm=10 opcode.BindLocal=3 opcode.Call=11 opcode.Concat=8 opcode.DropLocal=3 opcode.FailureResource=1 opcode.Field=11 opcode.Jump=4 opcode.JumpIfFalse=1 opcode.JumpIfNone=3 opcode.LoadBound=1 opcode.LoadIndex=9 opcode.LoadItem=8 opcode.LoadLocal=3 opcode.LoadResource=1 opcode.None=1 opcode.Pop=3 opcode.Unit=1 opcode.Unwrap=3 pool.data=5 prop.testId=10 regions.kind.each=1 regions.kind.match=1 resource.fetches=1 resources.placeholder_value=1 slots.init=1 stdlib.join=2 stdlib.toString=9 style-binding.implied=2 table.arms=3 table.fetches=1 table.fields=9 table.mutations=1 table.regions=2 table.resources=1 table.slots=1 table.sources=1 table.types=11 types.kind.bool=1 types.kind.list=2 types.kind.number=1 types.kind.option=4 types.kind.record=2 types.kind.string=1
+plan	web-fixture/src3-constructors	app	36	76	handlers.event.press=1 layout.flex-shrink=2 mutations.mode.newest=1 node.Control=1 opcode.BindLocal=4 opcode.DropLocal=4 opcode.Field=5 opcode.Jump=1 opcode.JumpIfNone=1 opcode.List=3 opcode.LoadLocal=4 opcode.LoadSlot=3 opcode.None=1 opcode.Pop=1 opcode.Record=6 opcode.Some=2 opcode.StoreSlot=2 opcode.Unwrap=1 prop.accessibilityRole=1 prop.testId=3 prop.type=1 slots.init=3 style-binding.implied=5 style.appearance=1 style.box_sizing=1 table.actions=1 table.fields=2 table.handlers=1 table.mutations=1 table.slots=3 table.types=4 table.writes=2 types.kind.list=1 types.kind.option=1 types.kind.record=1 types.kind.string=1
+plan	web-fixture/src3-items	app	50	106	completion.fetches=1 fetches.params=1 handlers.event.press=3 layout.flex-shrink=4 node.Control=3 nodes.arm=1 opcode.Call=6 opcode.Concat=1 opcode.FailedResource=1 opcode.Filter=1 opcode.List=2 opcode.LoadIndex=2 opcode.LoadItem=1 opcode.LoadLocal=1 opcode.LoadParam=2 opcode.LoadResource=2 opcode.LoadSlot=4 opcode.Ne=1 opcode.PendingResource=1 opcode.Refresh=1 opcode.StoreSlot=2 prop.accessibilityRole=3 prop.testId=8 prop.type=3 regions.kind.each=1 resource.fetches=1 resources.args=1 resources.each=1 slots.init=1 stdlib.concat=1 stdlib.join=2 stdlib.toString=3 style-binding.implied=11 style.appearance=3 style.box_sizing=3 table.actions=3 table.args=3 table.arms=1 table.fetch_parts=1 table.fetches=1 table.handlers=3 table.regions=1 table.resources=1 table.slots=1 table.source_params=1 table.sources=1 table.types=2 table.writes=2 types.kind.list=1 types.kind.string=1
+plan	web-fixture/state-inputs	app	52	150	completion.fetches=1 handlers.event.press=3 layout.flex-shrink=5 node.Control=3 nodes.arm=5 opcode.Bool=1 opcode.Call=3 opcode.Concat=6 opcode.Field=3 opcode.LoadDerive=7 opcode.LoadItem=3 opcode.LoadResource=2 opcode.LoadSlot=9 opcode.Not=1 opcode.Refresh=1 opcode.StoreSlot=2 opcode.Unit=1 pool.data=5 prop.accessibilityRole=3 prop.testId=7 prop.type=3 regions.kind.each=1 regions.kind.when=1 resource.fetches=1 resources.placeholder_value=1 slots.init=6 slots.late=1 slots.owner=2 stdlib.length=1 stdlib.toString=2 style-binding.implied=13 style.appearance=3 style.box_sizing=3 table.actions=3 table.args=2 table.arms=3 table.derives=3 table.fetches=1 table.fields=2 table.handlers=3 table.params=2 table.regions=2 table.resources=1 table.slots=6 table.sources=1 table.types=5 table.writes=2 types.kind.bool=1 types.kind.list=1 types.kind.number=1 types.kind.record=1 types.kind.string=1
+plan	web-fixture/tabs	app	79	298	completion.fetches=1 fetches.params=1 handlers.event.input=1 handlers.event.press=6 header.router=1 node.Pressable=6 node.TextInput=1 nodes.arm=3 opcode.Add=1 opcode.Call=12 opcode.Concat=1 opcode.Eq=4 opcode.FailedResource=1 opcode.Field=14 opcode.Jump=2 opcode.JumpIfFalse=2 opcode.LoadDerive=7 opcode.LoadItem=7 opcode.LoadParam=2 opcode.LoadSlot=11 opcode.Ne=1 opcode.PendingResource=1 opcode.StoreSlot=5 opcode.Unit=3 pool.data=15 prop.accessibilityLabel=1 prop.accessibilityRole=6 prop.navigationBack=1 prop.navigationKey=2 prop.semanticTag=1 prop.testId=11 prop.value=1 regions.kind.each=2 regions.kind.when=2 resource.fetches=1 resources.args=1 resources.gate=1 resources.placeholder_value=1 routes.activate.inferred=6 routes.notfound=1 routes.paint.settled=6 routes.parent=2 routes.pattern.literal=4 routes.pattern.parameter=2 routes.pattern.root=1 routes.render.client=6 routes.tab=3 slots.init=3 slots.owner=1 stdlib.push=2 stdlib.select=1 stdlib.toString=6 stdlib.top=3 style-binding.implied=10 style.appearance=6 style.position_type=2 style.text_align=6 table.actions=5 table.args=6 table.arms=6 table.derives=3 table.fetch_parts=1 table.fetches=1 table.fields=14 table.handlers=7 table.params=3 table.regions=4 table.resources=1 table.routes=6 table.slots=3 table.source_params=1 table.sources=1 table.types=10 table.writes=5 types.kind.bool=1 types.kind.list=2 types.kind.number=1 types.kind.record=5 types.kind.string=1
+plan	web-fixture/turn	app	90	413	handlers.event.input=1 handlers.event.press=9 header.router=1 layout.flex-shrink=10 node.Control=9 node.List=1 node.Pressable=1 node.TextInput=1 nodes.arm=8 opcode.Add=3 opcode.BindLocal=3 opcode.Bool=2 opcode.Call=17 opcode.Concat=1 opcode.DropLocal=4 opcode.Eq=4 opcode.Field=17 opcode.Filter=1 opcode.Jump=4 opcode.JumpIfFalse=2 opcode.JumpIfNone=2 opcode.List=1 opcode.LoadDerive=5 opcode.LoadItem=11 opcode.LoadLocal=9 opcode.LoadParam=3 opcode.LoadSlot=13 opcode.Map=2 opcode.Not=1 opcode.Pop=2 opcode.Record=2 opcode.StoreSlot=7 opcode.Unit=3 opcode.Unwrap=2 prop.accessibilityLabel=1 prop.accessibilityRole=11 prop.estimatedItemHeight=1 prop.href=1 prop.listRows=1 prop.navigationBack=1 prop.navigationKey=2 prop.semanticTag=1 prop.testId=15 prop.type=9 prop.value=1 prop.virtualized=1 regions.kind.each=3 regions.kind.when=2 routes.activate.inferred=5 routes.notfound=1 routes.paint.settled=5 routes.parent=1 routes.pattern.literal=3 routes.pattern.root=1 routes.render.client=5 routes.tab=3 slots.init=5 stdlib.at=1 stdlib.includes=1 stdlib.join=1 stdlib.length=1 stdlib.parseNumber=1 stdlib.push=1 stdlib.range=1 stdlib.select=1 stdlib.toFixed=1 stdlib.toString=6 stdlib.top=2 style-binding.implied=34 style.appearance=9 style.box_sizing=9 style.overflow_y=1 style.position_type=3 table.actions=7 table.args=5 table.arms=7 table.derives=3 table.fields=15 table.handlers=10 table.params=3 table.regions=5 table.routes=5 table.slots=5 table.types=13 table.writes=7 types.kind.list=5 types.kind.number=1 types.kind.record=6 types.kind.string=1 value.style.text_color=1
+plan	web-fixture/turn-journey	app	83	408	handlers.event.input=2 handlers.event.press=5 header.router=1 layout.flex-line-cross-size=2 layout.flex-shrink=8 node.Control=5 node.TextInput=2 nodes.arm=13 opcode.Add=5 opcode.BindLocal=4 opcode.Call=22 opcode.Concat=3 opcode.DropLocal=5 opcode.Eq=4 opcode.Field=31 opcode.Filter=2 opcode.Ge=1 opcode.Jump=4 opcode.JumpIfFalse=3 opcode.JumpIfNone=1 opcode.List=3 opcode.LoadDerive=2 opcode.LoadItem=13 opcode.LoadLocal=12 opcode.LoadParam=5 opcode.LoadSlot=22 opcode.Lt=1 opcode.Map=1 opcode.Ne=1 opcode.Pop=1 opcode.Record=6 opcode.StoreSlot=6 opcode.Sub=1 opcode.Unit=3 opcode.Unwrap=1 prop.accessibilityLabel=2 prop.accessibilityRole=5 prop.navigationBack=1 prop.navigationKey=2 prop.semanticTag=1 prop.testId=14 prop.type=5 prop.value=2 regions.kind.each=3 regions.kind.when=2 routes.activate.inferred=3 routes.notfound=1 routes.paint.settled=3 routes.pattern.literal=1 routes.pattern.root=1 routes.render.client=3 routes.tab=2 slots.init=5 stdlib.at=1 stdlib.concat=2 stdlib.length=3 stdlib.max=1 stdlib.min=1 stdlib.range=1 stdlib.select=1 stdlib.slice=1 stdlib.toString=9 stdlib.top=2 style-binding.implied=26 style.appearance=5 style.box_sizing=5 style.position_type=2 table.actions=6 table.args=3 table.arms=7 table.derives=2 table.fields=17 table.handlers=7 table.params=4 table.regions=5 table.routes=3 table.slots=5 table.types=13 table.writes=6 types.kind.list=4 types.kind.number=1 types.kind.record=7 types.kind.string=1
+plan	web-fixture/turn-shop	app	102	406	completion.fetches=2 fetches.method=1 handlers.event.input=1 handlers.event.press=7 header.router=1 layout.flex-shrink=8 mutations.mode.newest=1 mutations.then=1 node.Control=7 node.TextInput=1 nodes.arm=9 opcode.Add=1 opcode.BindLocal=3 opcode.Call=22 opcode.Concat=5 opcode.Div=1 opcode.DropLocal=3 opcode.Eq=3 opcode.Field=16 opcode.Jump=2 opcode.JumpIfFalse=1 opcode.JumpIfNone=1 opcode.List=1 opcode.LoadDerive=1 opcode.LoadIndex=1 opcode.LoadItem=7 opcode.LoadLocal=8 opcode.LoadParam=3 opcode.LoadResource=1 opcode.LoadSlot=11 opcode.Map=2 opcode.Mul=2 opcode.None=1 opcode.PendingMutation=1 opcode.PendingResource=1 opcode.Pop=1 opcode.Record=2 opcode.Refresh=1 opcode.Send=1 opcode.StoreSlot=5 opcode.Unit=3 opcode.Unwrap=1 pool.data=5 prop.accessibilityLabel=1 prop.accessibilityRole=7 prop.navigationBack=1 prop.navigationKey=1 prop.semanticTag=2 prop.testId=16 prop.type=7 prop.value=1 regions.kind.each=2 regions.kind.when=2 resource.fetches=1 resources.placeholder_value=1 routes.activate.inferred=7 routes.notfound=1 routes.paint.settled=7 routes.parent=3 routes.pattern.literal=5 routes.pattern.parameter=2 routes.pattern.root=1 routes.render.client=7 routes.tab=3 send.fetches=1 slots.init=3 stdlib.ceil=1 stdlib.encodeRouteSegment=1 stdlib.length=1 stdlib.parseNumber=1 stdlib.push=2 stdlib.range=1 stdlib.select=2 stdlib.slice=1 stdlib.toFixed=1 stdlib.toString=6 stdlib.top=5 style-binding.implied=28 style.appearance=7 style.box_sizing=7 style.position_type=1 table.actions=7 table.args=4 table.arms=6 table.derives=1 table.fetches=2 table.fields=18 table.handlers=8 table.mutations=1 table.params=3 table.regions=4 table.resources=1 table.routes=7 table.slots=3 table.sources=2 table.types=15 table.writes=6 types.kind.list=5 types.kind.number=1 types.kind.option=1 types.kind.record=7 types.kind.string=1
+plan	web-fixture/turn-shop/back-members	app	71	184	completion.fetches=1 fetches.params=1 handlers.event.press=1 header.router=1 layout.flex-shrink=1 node.Control=1 nodes.arm=5 opcode.Call=8 opcode.Eq=3 opcode.Field=10 opcode.Jump=1 opcode.JumpIfFalse=1 opcode.List=2 opcode.LoadDerive=3 opcode.LoadItem=9 opcode.LoadParam=2 opcode.LoadResource=2 opcode.LoadSlot=5 opcode.Ne=1 opcode.StoreSlot=1 opcode.Unit=4 prop.accessibilityRole=1 prop.navigationBack=1 prop.navigationKey=2 prop.semanticTag=1 prop.testId=3 prop.type=1 regions.kind.each=3 regions.kind.when=3 resource.fetches=1 resources.args=1 resources.each=1 routes.activate.inferred=4 routes.notfound=1 routes.paint.settled=4 routes.parent=1 routes.pattern.literal=2 routes.pattern.root=1 routes.render.client=4 routes.tab=2 slots.init=2 stdlib.join=1 stdlib.length=1 stdlib.push=1 stdlib.slice=1 stdlib.toString=2 stdlib.top=2 style-binding.implied=7 style.appearance=1 style.box_sizing=1 style.position_type=2 table.actions=1 table.args=3 table.arms=9 table.derives=2 table.fetch_parts=1 table.fetches=1 table.fields=11 table.handlers=1 table.regions=6 table.resources=1 table.routes=4 table.slots=2 table.source_params=1 table.sources=1 table.types=9 table.writes=1 types.kind.list=3 types.kind.number=1 types.kind.record=4 types.kind.string=1
+plan	web-fixture/turn-shop/push-retained	app	63	236	handlers.event.input=1 handlers.event.press=2 header.router=1 layout.flex-shrink=4 node.Control=2 node.TextInput=1 nodes.arm=12 opcode.Call=12 opcode.Concat=8 opcode.Eq=2 opcode.Field=10 opcode.List=2 opcode.LoadItem=17 opcode.LoadParam=2 opcode.LoadSlot=6 opcode.Mul=1 opcode.StoreSlot=3 opcode.Unit=3 prop.accessibilityLabel=1 prop.accessibilityRole=2 prop.navigationBack=1 prop.navigationKey=2 prop.semanticTag=1 prop.testId=5 prop.type=2 prop.value=1 regions.kind.each=5 regions.kind.when=2 routes.activate.inferred=4 routes.notfound=1 routes.paint.settled=4 routes.parent=1 routes.pattern.literal=2 routes.pattern.parameter=1 routes.pattern.root=1 routes.render.client=4 routes.tab=2 slots.init=3 slots.owner=1 stdlib.encodeRouteSegment=1 stdlib.push=1 stdlib.range=1 stdlib.toString=8 stdlib.top=1 style-binding.implied=18 style.appearance=2 style.box_sizing=2 style.position_type=2 table.actions=3 table.args=2 table.arms=9 table.fields=12 table.handlers=3 table.params=3 table.regions=7 table.routes=4 table.slots=3 table.types=8 table.writes=3 types.kind.list=2 types.kind.number=1 types.kind.record=4 types.kind.string=1
+plan	web-fixture/turn-startup/64	app	88	1782	handlers.event.input=1 handlers.event.press=74 header.router=1 layout.flex-shrink=139 node.Control=74 node.List=1 node.Pressable=1 node.TextInput=1 nodes.arm=200 opcode.Add=3 opcode.BindLocal=3 opcode.Call=81 opcode.Concat=1 opcode.DropLocal=4 opcode.Eq=5 opcode.Field=18 opcode.Filter=1 opcode.Ge=1 opcode.Jump=5 opcode.JumpIfFalse=3 opcode.JumpIfNone=2 opcode.List=1 opcode.LoadDerive=5 opcode.LoadItem=12 opcode.LoadLocal=9 opcode.LoadParam=3 opcode.LoadSlot=79 opcode.Map=2 opcode.Neg=1 opcode.Not=1 opcode.Pop=2 opcode.Record=2 opcode.StoreSlot=8 opcode.Unit=4 opcode.Unwrap=2 prop.accessibilityLabel=1 prop.accessibilityRole=76 prop.href=1 prop.navigationBack=1 prop.navigationKey=2 prop.semanticTag=1 prop.testId=80 prop.type=74 prop.value=1 regions.kind.each=3 regions.kind.when=3 routes.activate.inferred=5 routes.notfound=1 routes.paint.settled=5 routes.parent=1 routes.pattern.literal=3 routes.pattern.root=1 routes.render.client=5 routes.tab=3 slots.init=5 stdlib.at=1 stdlib.includes=1 stdlib.join=1 stdlib.length=1 stdlib.parseNumber=1 stdlib.push=1 stdlib.range=1 stdlib.select=1 stdlib.toFixed=1 stdlib.toString=70 stdlib.top=2 style-binding.implied=357 style.appearance=75 style.box_sizing=74 style.overflow_y=1 style.position_type=3 table.actions=8 table.args=5 table.arms=9 table.derives=3 table.fields=15 table.handlers=75 table.params=3 table.regions=6 table.routes=5 table.slots=5 table.types=13 table.writes=8 types.kind.list=5 types.kind.number=1 types.kind.record=6 types.kind.string=1 value.style.text_color=1
+plan	web-fixture/turn-startup/8	app	88	606	handlers.event.input=1 handlers.event.press=18 header.router=1 layout.flex-shrink=27 node.Control=18 node.List=1 node.Pressable=1 node.TextInput=1 nodes.arm=32 opcode.Add=3 opcode.BindLocal=3 opcode.Call=25 opcode.Concat=1 opcode.DropLocal=4 opcode.Eq=5 opcode.Field=18 opcode.Filter=1 opcode.Ge=1 opcode.Jump=5 opcode.JumpIfFalse=3 opcode.JumpIfNone=2 opcode.List=1 opcode.LoadDerive=5 opcode.LoadItem=12 opcode.LoadLocal=9 opcode.LoadParam=3 opcode.LoadSlot=23 opcode.Map=2 opcode.Neg=1 opcode.Not=1 opcode.Pop=2 opcode.Record=2 opcode.StoreSlot=8 opcode.Unit=4 opcode.Unwrap=2 prop.accessibilityLabel=1 prop.accessibilityRole=20 prop.href=1 prop.navigationBack=1 prop.navigationKey=2 prop.semanticTag=1 prop.testId=24 prop.type=18 prop.value=1 regions.kind.each=3 regions.kind.when=3 routes.activate.inferred=5 routes.notfound=1 routes.paint.settled=5 routes.parent=1 routes.pattern.literal=3 routes.pattern.root=1 routes.render.client=5 routes.tab=3 slots.init=5 stdlib.at=1 stdlib.includes=1 stdlib.join=1 stdlib.length=1 stdlib.parseNumber=1 stdlib.push=1 stdlib.range=1 stdlib.select=1 stdlib.toFixed=1 stdlib.toString=14 stdlib.top=2 style-binding.implied=77 style.appearance=19 style.box_sizing=18 style.overflow_y=1 style.position_type=3 table.actions=8 table.args=5 table.arms=9 table.derives=3 table.fields=15 table.handlers=19 table.params=3 table.regions=6 table.routes=5 table.slots=5 table.types=13 table.writes=8 types.kind.list=5 types.kind.number=1 types.kind.record=6 types.kind.string=1 value.style.text_color=1
+plan	web-fixture/turn-startup/independent	app	58	366	handlers.event.press=12 header.router=1 layout.flex-shrink=20 node.Control=12 nodes.arm=28 opcode.Bool=9 opcode.Call=6 opcode.Eq=3 opcode.Field=8 opcode.Jump=2 opcode.JumpIfFalse=2 opcode.LoadItem=6 opcode.LoadParam=3 opcode.LoadSlot=12 opcode.Neg=1 opcode.StoreSlot=3 opcode.Unit=3 prop.accessibilityRole=12 prop.navigationBack=1 prop.navigationKey=2 prop.semanticTag=1 prop.testId=12 prop.type=12 regions.kind.each=2 regions.kind.when=2 routes.activate.inferred=3 routes.notfound=1 routes.paint.settled=3 routes.pattern.literal=1 routes.pattern.root=1 routes.render.client=3 routes.tab=2 slots.init=3 stdlib.length=1 stdlib.range=1 stdlib.select=1 stdlib.toString=2 stdlib.top=1 style-binding.implied=56 style.appearance=12 style.box_sizing=12 style.position_type=2 table.actions=3 table.args=20 table.arms=6 table.fields=11 table.handlers=12 table.params=3 table.regions=4 table.routes=3 table.slots=3 table.types=9 table.writes=3 types.kind.bool=1 types.kind.list=2 types.kind.number=1 types.kind.record=4 types.kind.string=1
+plan	web-fixture/turn-startup/owned-visit	app	59	215	handlers.event.press=4 header.router=1 layout.flex-shrink=7 node.Control=4 nodes.arm=10 opcode.Call=5 opcode.Concat=4 opcode.Eq=3 opcode.Field=9 opcode.Jump=1 opcode.JumpIfFalse=1 opcode.LoadDerive=4 opcode.LoadItem=7 opcode.LoadParam=2 opcode.LoadSlot=6 opcode.StoreSlot=2 opcode.Unit=3 prop.accessibilityRole=4 prop.navigationBack=1 prop.navigationKey=2 prop.semanticTag=1 prop.testId=5 prop.type=4 regions.kind.each=2 regions.kind.when=2 routes.activate.inferred=4 routes.notfound=1 routes.paint.settled=4 routes.parent=1 routes.pattern.literal=2 routes.pattern.parameter=1 routes.pattern.root=1 routes.render.client=4 routes.tab=2 slots.init=3 stdlib.encodeRouteSegment=1 stdlib.push=1 stdlib.toString=2 stdlib.top=1 style-binding.implied=22 style.appearance=4 style.box_sizing=4 style.position_type=2 table.actions=2 table.args=4 table.arms=6 table.derives=2 table.fields=12 table.handlers=4 table.params=2 table.regions=4 table.routes=4 table.slots=3 table.types=8 table.writes=2 types.kind.list=2 types.kind.number=1 types.kind.record=4 types.kind.string=1
+plan	web-fixture/turn-startup/slots	app	38	80	handlers.event.change=1 handlers.event.input=1 handlers.event.press=2 layout.flex-shrink=5 node.Control=2 node.TextInput=1 nodes.arm=2 opcode.Add=1 opcode.Call=1 opcode.List=1 opcode.LoadDerive=1 opcode.LoadItem=1 opcode.LoadParam=2 opcode.LoadSlot=6 opcode.StoreSlot=2 prop.accessibilityLabel=1 prop.accessibilityRole=2 prop.testId=2 prop.type=2 prop.value=1 regions.kind.each=1 slots.init=3 stdlib.toString=1 style-binding.implied=12 style.appearance=2 style.box_sizing=2 table.actions=2 table.args=2 table.arms=1 table.derives=1 table.handlers=4 table.params=2 table.regions=1 table.slots=3 table.types=2 table.writes=2 types.kind.number=1 types.kind.string=1
+plan	web-fixture/value-projections	app	10	13	layout.flex-shrink=1 opcode.Bool=1 prop.fontShorthand=1 prop.testId=2 style-binding.implied=2 style.font_style=1 style.left=1 style.position_type=2 style.top=1 value.style.font_size=1
+plan	web-fixture/viewport-pointer	app	16	21	completion.exactViewport=1 layout.flex-shrink=1 opcode.Eq=1 opcode.Field=2 opcode.Jump=1 opcode.JumpIfFalse=1 opcode.LoadResource=2 prop.testId=2 resource.exactViewport=1 style-binding.implied=2 table.fields=1 table.resources=1 table.sources=1 table.types=2 types.kind.record=1 types.kind.string=1
+plan	web-fixture/viewport-pointer/style	app	25	55	completion.exactViewport=1 layout.flex-shrink=3 nodes.arm=4 opcode.Eq=2 opcode.Field=3 opcode.Jump=2 opcode.JumpIfFalse=2 opcode.LoadDerive=2 opcode.LoadResource=3 opcode.Ne=1 opcode.Unit=2 prop.testId=4 regions.kind.when=2 resource.exactViewport=1 style-binding.implied=7 table.arms=4 table.derives=1 table.fields=1 table.regions=2 table.resources=1 table.sources=1 table.types=3 types.kind.bool=1 types.kind.record=1 types.kind.string=1
+plan	web-fixture/wprops	alerts.contract	33	62	completion.fetches=1 layout.flex-shrink=3 node.Control=1 nodes.arm=7 opcode.Concat=1 opcode.Field=2 opcode.LoadItem=2 opcode.LoadResource=1 pool.data=5 prop.accessibilityLabel=1 prop.accessibilityRole=3 prop.alertPart=3 prop.closedby=1 prop.semanticTag=1 prop.testId=1 prop.type=1 regions.kind.each=1 resource.fetches=1 resources.placeholder_value=1 style-binding.implied=10 style.appearance=1 style.box_sizing=1 style.position_type=1 table.arms=1 table.fetches=1 table.fields=1 table.regions=1 table.resources=1 table.sources=1 table.types=3 types.kind.list=1 types.kind.record=1 types.kind.string=1
+plan	web-fixture/wprops	app	58	162	completion.fetches=1 handlers.event.press=2 layout.flex-shrink=9 node.Control=5 node.Image=2 node.ScrollView=1 nodes.arm=5 opcode.Bool=3 opcode.Concat=4 opcode.Field=7 opcode.Jump=1 opcode.JumpIfFalse=1 opcode.LoadItem=7 opcode.LoadResource=1 opcode.LoadSlot=2 opcode.Not=1 opcode.Refresh=1 opcode.StoreSlot=1 pool.data=5 prop.accessibilityControls=1 prop.accessibilityLabel=3 prop.accessibilityRole=7 prop.alertPart=3 prop.closedby=1 prop.disabled=1 prop.disabledStyled=1 prop.id=2 prop.imageSource=2 prop.semanticTag=2 prop.testId=9 prop.type=5 prop.viewportFit=1 regions.kind.each=1 resource.fetches=1 resources.placeholder_value=1 slots.init=1 style-binding.implied=25 style.appearance=5 style.box_sizing=5 style.flex_shrink=1 style.min_height=1 style.opacity=1 style.position_type=2 table.actions=2 table.arms=1 table.fetches=1 table.fields=2 table.handlers=2 table.regions=1 table.resources=1 table.slots=1 table.sources=1 table.types=4 table.writes=1 types.kind.bool=1 types.kind.list=1 types.kind.record=1 types.kind.string=1
+plan	web-fixture/wprops	navigation.contract	22	37	layout.flex-shrink=2 node.Control=1 node.ScrollView=1 opcode.Bool=1 prop.accessibilityHeadingLevel=1 prop.accessibilityRole=2 prop.fontShorthand=1 prop.id=1 prop.navigationBack=1 prop.navigationBar=1 prop.navigationKey=2 prop.navigationScroll=1 prop.semanticTag=2 prop.type=1 style-binding.implied=10 style.appearance=1 style.box_sizing=1 style.font_weight=1 style.overflow_x=1 style.overflow_y=1 style.position_type=3 value.style.font_size=1
+plan	web-fixture/wprops	nested.contract	30	79	completion.fetches=1 layout.flex-shrink=3 node.Control=1 nodes.arm=6 opcode.Concat=4 opcode.Field=8 opcode.LoadItem=8 opcode.LoadResource=1 pool.data=5 prop.accessibilityControls=1 prop.accessibilityRole=1 prop.id=2 prop.testId=2 prop.type=1 regions.kind.each=2 resource.fetches=1 resources.placeholder_value=1 style-binding.implied=9 style.appearance=1 style.box_sizing=1 table.arms=2 table.fetches=1 table.fields=3 table.regions=2 table.resources=1 table.sources=1 table.types=5 types.kind.list=2 types.kind.record=2 types.kind.string=1
+plan	web-fixture/wprops	state.contract	26	39	handlers.event.input=1 handlers.event.press=1 layout.flex-shrink=2 node.Control=1 node.Image=1 node.TextInput=1 opcode.LoadParam=1 opcode.LoadSlot=2 opcode.StoreSlot=2 prop.accessibilityLabel=2 prop.accessibilityRole=1 prop.imageSource=1 prop.testId=3 prop.type=1 prop.value=1 slots.init=1 style-binding.implied=5 style.appearance=1 style.box_sizing=1 table.actions=2 table.handlers=2 table.params=1 table.slots=1 table.types=1 table.writes=2 types.kind.string=1
+plan	web-fixture/wprops	symbols-live.contract	29	40	completion.fetches=1 node.Image=1 nodes.arm=1 opcode.Concat=1 opcode.Eq=1 opcode.Field=3 opcode.Jump=1 opcode.JumpIfFalse=1 opcode.LoadItem=3 opcode.LoadResource=1 pool.data=5 prop.accessibilityLabel=1 prop.imageSource=1 prop.testId=1 regions.kind.each=1 resource.fetches=1 resources.placeholder_value=1 style-binding.implied=2 style.tint_color=1 table.arms=1 table.fetches=1 table.fields=1 table.regions=1 table.resources=1 table.sources=1 table.types=3 types.kind.list=1 types.kind.record=1 types.kind.string=1
+plan	web-fixture/wprops	tint.contract	10	11	node.Svg=1 node.SvgPath=1 prop.d=1 prop.testId=1 prop.viewBox=1 style-binding.implied=2 style.fill=1 style.overflow_x=1 style.overflow_y=1 style.tint_color=1
+app	caltrain	222	7291	command.deliveryActivate=1 command.haptic=1 command.reload=1 command.setScheme=1 completion.endActivity=2 completion.exactActivities=1 completion.exactDelivery=1 completion.exactTime=2 completion.exactViewport=3 completion.sources=13 completion.startActivity=2 completion.timers.interval_ms=2 completion.updateActivity=1 handlers.event.blur=4 handlers.event.focus=12 handlers.event.hover=12 handlers.event.input=5 handlers.event.key=4 handlers.event.load=2 handlers.event.message=2 handlers.event.navigate=1 handlers.event.press=56 header.router=2 header.snapshot_entry=3 header.snapshot_refresh=1 layout.content-box=20 layout.flex-line-cross-size=37 layout.flex-shrink=109 mutations.mode.newest=3 node.Canvas=7 node.Control=6 node.Head=1 node.Image=8 node.Pressable=52 node.ScrollView=5 node.TextInput=5 node.WebView=2 nodes.arm=416 nodes.surface=7 nonuniform.style.border_width_bottom=12 nonuniform.style.padding_bottom=18 nonuniform.style.padding_left=6 nonuniform.style.padding_right=4 nonuniform.style.padding_top=18 opcode.Add=34 opcode.BindLocal=112 opcode.Bool=30 opcode.Call=268 opcode.Command=4 opcode.Concat=287 opcode.Div=110 opcode.DropLocal=135 opcode.Eq=49 opcode.Field=385 opcode.Filter=2 opcode.Ge=1 opcode.Gt=2 opcode.Jump=137 opcode.JumpIfFalse=128 opcode.JumpIfNone=9 opcode.List=1 opcode.LoadDerive=162 opcode.LoadItem=301 opcode.LoadLocal=210 opcode.LoadParam=12 opcode.LoadResource=104 opcode.LoadSlot=135 opcode.Lt=27 opcode.Mul=44 opcode.NativeProps=16 opcode.Ne=6 opcode.Neg=44 opcode.None=7 opcode.Not=12 opcode.PendingMutation=4 opcode.Pop=9 opcode.Record=11 opcode.Send=5 opcode.Some=5 opcode.StoreSlot=38 opcode.Sub=37 opcode.Unit=70 opcode.Unwrap=9 prop.accessibilityElementsHidden=2 prop.accessibilityHeadingLevel=5 prop.accessibilityKeyShortcuts=6 prop.accessibilityLabel=75 prop.accessibilityRole=73 prop.dataset=16 prop.datetime=10 prop.focusGuide=6 prop.fontShorthand=7 prop.headDescription=1 prop.href=2 prop.id=6 prop.imageSource=8 prop.navigationBack=2 prop.navigationBar=2 prop.navigationKey=7 prop.placeholder=5 prop.sandbox=2 prop.semanticTag=26 prop.src=2 prop.testId=174 prop.timeFormat=10 prop.type=6 prop.value=5 prop.viewportFit=1 regions.kind.each=35 regions.kind.when=68 resource.exactActivities=1 resource.exactDelivery=1 resource.exactTime=2 resource.exactViewport=3 resource.sources=13 resources.args=11 routes.activate.inferred=7 routes.notfound=2 routes.paint.settled=7 routes.parent=3 routes.pattern.literal=3 routes.pattern.root=2 routes.render.build=3 routes.render.client=4 routes.tab=1 send.endActivity=2 send.startActivity=2 send.updateActivity=1 slots.init=31 stdlib.back=2 stdlib.first=2 stdlib.floor=88 stdlib.formatTime=14 stdlib.go=1 stdlib.isEmpty=10 stdlib.length=1 stdlib.max=22 stdlib.open=1 stdlib.performanceNow=2 stdlib.push=3 stdlib.slice=5 stdlib.stack=1 stdlib.toString=114 stdlib.top=2 style-binding.implied=380 style.accent_color=1 style.align_self=2 style.appearance=61 style.background_color=53 style.border_color_bottom=16 style.border_color_left=16 style.border_color_right=16 style.border_color_top=16 style.border_radius_bottom_left=50 style.border_radius_bottom_right=50 style.border_radius_top_left=50 style.border_radius_top_right=50 style.border_style_bottom=16 style.border_style_left=4 style.border_style_right=4 style.border_style_top=4 style.bottom=5 style.box_sizing=31 style.color_scheme=3 style.flex_basis=7 style.flex_grow=7 style.flex_shrink=7 style.font_style=2 style.font_variant_numeric=13 style.font_weight=97 style.justify_content=29 style.left=21 style.letter_spacing=22 style.line_clamp=10 style.margin_bottom=2 style.margin_top=2 style.max_width=4 style.min_height=2 style.object_fit=4 style.position_type=35 style.right=9 style.text_align=52 style.tint_color=2 style.top=21 surfaces.mode.positional=7 table.actions=29 table.activity_slots=16 table.args=71 table.arms=171 table.derives=48 table.fields=108 table.handlers=98 table.list_maxima=33 table.mutations=3 table.params=12 table.regions=103 table.resources=20 table.routes=7 table.slots=31 table.source_params=26 table.sources=22 table.surface_args=28 table.surfaces=7 table.timers=2 table.types=67 table.writes=43 timers.interval_ms=2 types.kind.bool=1 types.kind.list=12 types.kind.number=5 types.kind.option=4 types.kind.record=37 types.kind.string=8 value.style.align_items=2 value.style.font_size=176 value.style.height=10 value.style.padding_bottom=4 value.style.padding_left=4 value.style.padding_right=4 value.style.padding_top=4 value.style.text_color=122 value.style.width=6
+app	studio	97	1030	completion.fetches=8 completion.timers.interval_ms=2 fetches.body=2 fetches.method=6 fetches.params=6 handlers.event.input=2 handlers.event.press=6 layout.flex-line-cross-size=2 layout.flex-shrink=18 mutations.mode.newest=4 mutations.refreshes=4 node.Control=6 node.TextInput=2 nodes.arm=64 opcode.Add=2 opcode.BindLocal=8 opcode.Bool=8 opcode.Call=4 opcode.Concat=28 opcode.DropLocal=12 opcode.FailureMutation=4 opcode.Field=92 opcode.Filter=2 opcode.Gt=2 opcode.Jump=12 opcode.JumpIfFalse=8 opcode.JumpIfNone=4 opcode.LoadBound=32 opcode.LoadDerive=2 opcode.LoadIndex=2 opcode.LoadItem=48 opcode.LoadLocal=16 opcode.LoadParam=6 opcode.LoadResource=4 opcode.LoadSlot=12 opcode.None=4 opcode.Not=4 opcode.Pop=4 opcode.Refresh=2 opcode.Send=6 opcode.StoreSlot=4 opcode.Unit=22 opcode.Unwrap=4 prop.accessibilityHeadingLevel=4 prop.accessibilityLabel=2 prop.accessibilityRole=18 prop.fontShorthand=4 prop.semanticTag=2 prop.testId=58 prop.type=6 prop.value=2 regions.kind.each=4 regions.kind.match=20 regions.kind.when=2 resource.fetches=2 send.fetches=6 slots.init=8 stdlib.join=2 stdlib.length=2 style-binding.implied=52 style.appearance=6 style.box_sizing=6 style.font_weight=4 style.grid_template_columns=2 table.actions=10 table.args=4 table.arms=48 table.derives=2 table.fetch_parts=8 table.fetches=8 table.fields=56 table.handlers=8 table.mutation_refreshes=4 table.mutations=4 table.params=6 table.regions=26 table.resources=2 table.slots=8 table.source_params=8 table.sources=8 table.timers=2 table.types=44 table.writes=10 timers.gate=2 timers.gated=2 timers.interval_ms=2 timers.key=2 timers.keyed=2 timers.once=2 types.kind.bool=2 types.kind.list=6 types.kind.number=2 types.kind.option=12 types.kind.record=20 types.kind.string=2 value.style.display=2 value.style.font_size=4
+app	web-fixture/events	66	476	completion.fetches=2 handlers.event.blur=2 handlers.event.change=2 handlers.event.focus=2 handlers.event.focusin=2 handlers.event.focusout=2 handlers.event.input=2 handlers.event.key=2 handlers.event.keycapture=2 handlers.event.keyup=2 handlers.event.press=2 handlers.event.reachend=1 handlers.event.scroll=2 layout.flex-shrink=4 node.Control=2 node.List=1 node.ScrollView=2 node.TextInput=18 nodes.arm=1 opcode.Add=10 opcode.Bool=2 opcode.Call=18 opcode.Concat=48 opcode.Field=2 opcode.LoadItem=2 opcode.LoadParam=14 opcode.LoadResource=3 opcode.LoadSlot=36 opcode.Refresh=1 opcode.StoreSlot=22 pool.data=10 prop.accessibilityLabel=18 prop.accessibilityRole=3 prop.listRows=1 prop.testId=27 prop.type=2 prop.value=2 prop.virtualized=1 regions.kind.each=1 resource.fetches=2 resources.placeholder_value=2 slots.init=22 stdlib.length=2 stdlib.toString=16 style-binding.implied=13 style.appearance=2 style.box_sizing=2 style.overflow_x=2 style.overflow_y=2 style.position_type=3 table.actions=23 table.arms=1 table.fetches=2 table.fields=4 table.handlers=23 table.params=14 table.regions=1 table.resources=2 table.slots=22 table.sources=2 table.types=8 table.writes=22 types.kind.list=2 types.kind.number=2 types.kind.record=2 types.kind.string=2
+app	web-fixture/nodes	64	172	completion.fetches=1 handlers.event.press=1 layout.flex-shrink=5 node.Control=4 node.Image=1 node.List=1 node.ScrollView=1 node.Svg=2 node.SvgCircle=2 node.SvgPath=2 node.TextInput=3 nodes.arm=4 opcode.Bool=2 opcode.Call=5 opcode.Concat=5 opcode.Eq=1 opcode.Field=7 opcode.LoadItem=7 opcode.LoadResource=1 opcode.LoadSlot=2 opcode.Not=1 opcode.StoreSlot=1 pool.data=5 prop.accessibilityControls=2 prop.accessibilityLabel=3 prop.accessibilityPressed=1 prop.accessibilityRole=5 prop.d=2 prop.disabled=3 prop.id=2 prop.imageSource=1 prop.max=1 prop.placeholder=1 prop.testId=17 prop.type=4 prop.value=1 prop.viewBox=2 regions.kind.each=1 resource.fetches=1 resources.placeholder_value=1 slots.init=1 stdlib.toString=5 style-binding.implied=20 style.appearance=4 style.box_sizing=3 style.object_fit=1 style.overflow_x=3 style.overflow_y=3 style.position_type=2 table.actions=1 table.arms=1 table.fetches=1 table.fields=1 table.handlers=1 table.regions=1 table.resources=1 table.slots=1 table.sources=1 table.types=4 table.writes=1 types.kind.bool=1 types.kind.list=1 types.kind.number=1 types.kind.record=1
+app	web-fixture/requests	124	1307	completion.fetches=16 fetches.body=6 fetches.headers=3 fetches.method=8 fetches.params=10 fetches.pointer=5 handlers.event.input=3 handlers.event.press=13 header.router=3 layout.flex-shrink=20 mutations.mode.newest=6 mutations.refreshes=6 node.Control=11 node.Pressable=2 node.TextInput=3 nodes.arm=31 opcode.Add=1 opcode.BindLocal=4 opcode.Bool=3 opcode.Call=42 opcode.Concat=14 opcode.DropLocal=4 opcode.Eq=12 opcode.FailedMutation=4 opcode.FailedResource=1 opcode.FailureMutation=2 opcode.FailureResource=1 opcode.Field=50 opcode.Gt=1 opcode.Jump=10 opcode.JumpIfFalse=6 opcode.JumpIfNone=4 opcode.List=2 opcode.LoadBound=1 opcode.LoadDerive=24 opcode.LoadIndex=2 opcode.LoadItem=25 opcode.LoadLocal=4 opcode.LoadParam=6 opcode.LoadResource=8 opcode.LoadSlot=33 opcode.Ne=3 opcode.None=8 opcode.Not=1 opcode.PendingMutation=2 opcode.PendingResource=4 opcode.Pop=4 opcode.Record=2 opcode.Refresh=1 opcode.Send=7 opcode.Some=1 opcode.StoreSlot=15 opcode.Unit=14 opcode.Unwrap=4 pool.data=63 prop.accessibilityHeadingLevel=2 prop.accessibilityLabel=3 prop.accessibilityRole=15 prop.fontShorthand=2 prop.navigationBack=2 prop.navigationKey=8 prop.semanticTag=2 prop.testId=53 prop.type=11 prop.value=3 regions.kind.each=4 regions.kind.match=1 regions.kind.when=10 resource.fetches=9 resources.args=5 resources.gate=3 resources.placeholder_value=6 routes.activate.inferred=8 routes.notfound=2 routes.paint.settled=8 routes.parent=3 routes.pattern.literal=3 routes.pattern.parameter=3 routes.pattern.root=3 routes.render.client=8 send.fetches=7 slots.init=20 stdlib.encodeRouteSegment=2 stdlib.go=2 stdlib.push=3 stdlib.stack=2 stdlib.toString=26 stdlib.top=7 style-binding.implied=63 style.appearance=13 style.bottom=6 style.box_sizing=11 style.font_weight=2 style.left=6 style.position_type=8 style.right=6 style.text_align=2 style.top=6 table.actions=17 table.args=12 table.arms=26 table.derives=9 table.fetch_parts=22 table.fetches=15 table.fields=51 table.handlers=16 table.mutation_refreshes=6 table.mutations=6 table.params=6 table.regions=15 table.resources=9 table.routes=8 table.slots=20 table.source_params=16 table.sources=15 table.types=54 table.writes=20 types.kind.bool=2 types.kind.list=11 types.kind.number=5 types.kind.option=8 types.kind.record=21 types.kind.string=7 value.style.font_size=2
+app	web-fixture/routes/gates	68	445	completion.fetches=4 fetches.params=2 handlers.event.press=5 header.router=2 layout.flex-shrink=7 node.Control=5 opcode.Add=1 opcode.BindLocal=2 opcode.Bool=4 opcode.Call=21 opcode.DropLocal=4 opcode.Eq=2 opcode.Field=8 opcode.Jump=4 opcode.JumpIfFalse=4 opcode.LoadDerive=4 opcode.LoadLocal=4 opcode.LoadParam=8 opcode.LoadSlot=20 opcode.Ne=2 opcode.PendingResource=6 opcode.StoreSlot=13 opcode.Unit=2 pool.data=60 prop.accessibilityRole=5 prop.testId=12 prop.type=5 resource.fetches=4 resources.args=4 resources.gate=4 resources.placeholder_value=4 routes.activate.inferred=4 routes.paint.settled=4 routes.parent=2 routes.pattern.literal=2 routes.pattern.parameter=2 routes.pattern.root=2 routes.render.client=4 slots.init=5 stdlib.go=2 stdlib.open=2 stdlib.push=4 stdlib.replace=2 stdlib.toString=5 stdlib.top=6 style-binding.implied=19 style.appearance=5 style.box_sizing=5 table.actions=13 table.args=8 table.derives=2 table.fetch_parts=2 table.fetches=2 table.fields=28 table.handlers=5 table.params=8 table.resources=4 table.routes=4 table.slots=5 table.source_params=2 table.sources=2 table.types=20 table.writes=13 types.kind.bool=2 types.kind.list=4 types.kind.number=2 types.kind.record=10 types.kind.string=2
+app	web-fixture/wprops	80	430	completion.fetches=4 handlers.event.input=1 handlers.event.press=3 layout.flex-shrink=19 node.Control=9 node.Image=4 node.ScrollView=2 node.Svg=1 node.SvgPath=1 node.TextInput=1 nodes.arm=19 opcode.Bool=4 opcode.Concat=10 opcode.Eq=1 opcode.Field=20 opcode.Jump=2 opcode.JumpIfFalse=2 opcode.LoadItem=20 opcode.LoadParam=1 opcode.LoadResource=4 opcode.LoadSlot=4 opcode.Not=1 opcode.Refresh=1 opcode.StoreSlot=3 pool.data=20 prop.accessibilityControls=2 prop.accessibilityHeadingLevel=1 prop.accessibilityLabel=7 prop.accessibilityRole=14 prop.alertPart=6 prop.closedby=2 prop.d=1 prop.disabled=1 prop.disabledStyled=1 prop.fontShorthand=1 prop.id=5 prop.imageSource=4 prop.navigationBack=1 prop.navigationBar=1 prop.navigationKey=2 prop.navigationScroll=1 prop.semanticTag=5 prop.testId=17 prop.type=9 prop.value=1 prop.viewBox=1 prop.viewportFit=1 regions.kind.each=5 resource.fetches=4 resources.placeholder_value=4 slots.init=2 style-binding.implied=63 style.appearance=9 style.box_sizing=9 style.fill=1 style.flex_shrink=1 style.font_weight=1 style.min_height=1 style.opacity=1 style.overflow_x=2 style.overflow_y=2 style.position_type=6 style.tint_color=2 table.actions=4 table.arms=5 table.fetches=4 table.fields=7 table.handlers=4 table.params=1 table.regions=5 table.resources=4 table.slots=2 table.sources=4 table.types=16 table.writes=3 types.kind.bool=1 types.kind.list=5 types.kind.record=5 types.kind.string=5 value.style.font_size=1
+used	command.blur	2
+used	command.deliveryActivate	1
+used	command.focus	3
+used	command.haptic	1
+used	command.preventDefault	1
+used	command.reload	1
+used	command.setScheme	1
+used	command.showModal	9
+used	completion.endActivity	2
+used	completion.exactActivities	1
+used	completion.exactDelivery	1
+used	completion.exactTime	2
+used	completion.exactViewport	8
+used	completion.fetches	78
+used	completion.sources	20
+used	completion.startActivity	2
+used	completion.timers.interval_ms	7
+used	completion.updateActivity	1
+used	fetches.body	11
+used	fetches.headers	4
+used	fetches.method	18
+used	fetches.params	34
+used	fetches.pointer	5
+used	handlers.event.blur	9
+used	handlers.event.cancel	1
+used	handlers.event.change	4
+used	handlers.event.close	3
+used	handlers.event.focus	16
+used	handlers.event.focusin	2
+used	handlers.event.focusout	2
+used	handlers.event.heightrelease	1
+used	handlers.event.hover	12
+used	handlers.event.input	52
+used	handlers.event.key	6
+used	handlers.event.keycapture	2
+used	handlers.event.keyup	2
+used	handlers.event.load	2
+used	handlers.event.message	2
+used	handlers.event.navigate	10
+used	handlers.event.press	556
+used	handlers.event.reachend	4
+used	handlers.event.scroll	2
+used	handlers.event.submit	3
+used	header.app_id	89
+used	header.router	43
+used	header.snapshot_entry	3
+used	header.snapshot_refresh	1
+used	header.surface	90
+used	layout.content-box	28
+used	layout.flex-line-cross-size	87
+used	layout.flex-shrink	1064
+used	mutations.mode.newest	21
+used	mutations.mode.queue	1
+used	mutations.refreshes	14
+used	mutations.then	3
+used	node.Canvas	7
+used	node.Control	500
+used	node.Head	9
+used	node.Image	37
+used	node.List	13
+used	node.Pressable	130
+used	node.ScrollView	30
+used	node.Svg	8
+used	node.SvgCircle	3
+used	node.SvgPath	8
+used	node.Text	1578
+used	node.TextInput	75
+used	node.View	803
+used	node.WebView	2
+used	nodes.arm	2381
+used	nodes.surface	7
+used	nonuniform.style.border_width_bottom	12
+used	nonuniform.style.padding_bottom	33
+used	nonuniform.style.padding_left	23
+used	nonuniform.style.padding_right	21
+used	nonuniform.style.padding_top	39
+used	opcode.Add	118
+used	opcode.BindLocal	435
+used	opcode.Bool	298
+used	opcode.Call	1201
+used	opcode.Command	19
+used	opcode.Concat	1070
+used	opcode.Div	118
+used	opcode.DropLocal	712
+used	opcode.Eq	615
+used	opcode.FailedMutation	7
+used	opcode.FailedResource	14
+used	opcode.FailureMutation	7
+used	opcode.FailureResource	6
+used	opcode.Field	1603
+used	opcode.Filter	26
+used	opcode.Ge	8
+used	opcode.Gt	22
+used	opcode.Jump	838
+used	opcode.JumpIfFalse	787
+used	opcode.JumpIfNone	51
+used	opcode.Le	1
+used	opcode.List	46
+used	opcode.LoadBound	48
+used	opcode.LoadDerive	956
+used	opcode.LoadIndex	36
+used	opcode.LoadItem	1222
+used	opcode.LoadLocal	889
+used	opcode.LoadParam	159
+used	opcode.LoadResource	218
+used	opcode.LoadSlot	1289
+used	opcode.Lt	40
+used	opcode.Map	20
+used	opcode.Mul	57
+used	opcode.NativeProps	21
+used	opcode.Ne	181
+used	opcode.Neg	61
+used	opcode.None	30
+used	opcode.Not	117
+used	opcode.Number	3188
+used	opcode.PendingMutation	10
+used	opcode.PendingResource	26
+used	opcode.Pop	51
+used	opcode.Record	50
+used	opcode.Refresh	14
+used	opcode.Rem	3
+used	opcode.Return	15259
+used	opcode.Send	27
+used	opcode.Some	11
+used	opcode.StoreSlot	354
+used	opcode.Str	11456
+used	opcode.Sub	52
+used	opcode.Unit	411
+used	opcode.Unwrap	51
+used	pool.code	73688
+used	pool.data	397
+used	pool.strings	6468
+used	prop.accessibilityBusy	2
+used	prop.accessibilityChecked	19
+used	prop.accessibilityControls	22
+used	prop.accessibilityDescribedBy	3
+used	prop.accessibilityElementsHidden	11
+used	prop.accessibilityHasPopup	4
+used	prop.accessibilityHeadingLevel	71
+used	prop.accessibilityInvalid	5
+used	prop.accessibilityKeyShortcuts	6
+used	prop.accessibilityLabel	201
+used	prop.accessibilityLive	1
+used	prop.accessibilityPressed	16
+used	prop.accessibilityRole	775
+used	prop.accessibilitySelected	12
+used	prop.alertPart	20
+used	prop.autocapitalize	1
+used	prop.autocomplete	3
+used	prop.autofocus	1
+used	prop.closedby	11
+used	prop.command	22
+used	prop.commandfor	22
+used	prop.d	8
+used	prop.dataset	21
+used	prop.datetime	10
+used	prop.destructive	5
+used	prop.disabled	10
+used	prop.disabledStyled	3
+used	prop.editable	2
+used	prop.enterKeyHint	2
+used	prop.estimatedItemHeight	5
+used	prop.fetchpriority	1
+used	prop.focusGuide	6
+used	prop.fontShorthand	85
+used	prop.groupedAction	6
+used	prop.groupedRowSeparator	18
+used	prop.hatch	12
+used	prop.headDescription	2
+used	prop.headStatus	2
+used	prop.headTitle	8
+used	prop.heightDragFor	1
+used	prop.href	41
+used	prop.id	83
+used	prop.imageSource	37
+used	prop.inputMode	2
+used	prop.interactiveWidget	1
+used	prop.listRows	6
+used	prop.listStyle	2
+used	prop.loading	1
+used	prop.markup	3
+used	prop.max	1
+used	prop.navigationBack	30
+used	prop.navigationBar	9
+used	prop.navigationKey	73
+used	prop.navigationScroll	5
+used	prop.placeholder	22
+used	prop.popover	6
+used	prop.popovertarget	23
+used	prop.popovertargetaction	17
+used	prop.reachMargin	3
+used	prop.retainFocus	3
+used	prop.sandbox	2
+used	prop.scope	2
+used	prop.semanticTag	146
+used	prop.src	2
+used	prop.testId	1535
+used	prop.text	1568
+used	prop.timeFormat	10
+used	prop.type	503
+used	prop.value	57
+used	prop.viewBox	8
+used	prop.viewportFit	4
+used	prop.virtualized	8
+used	regions.kind.each	156
+used	regions.kind.match	29
+used	regions.kind.when	339
+used	resource.exactActivities	1
+used	resource.exactDelivery	1
+used	resource.exactTime	2
+used	resource.exactViewport	8
+used	resource.fetches	56
+used	resource.sources	20
+used	resources.args	34
+used	resources.each	3
+used	resources.gate	18
+used	resources.placeholder_value	47
+used	routes.activate.inferred	152
+used	routes.notfound	28
+used	routes.paint.settled	152
+used	routes.parent	40
+used	routes.pattern.literal	86
+used	routes.pattern.parameter	21
+used	routes.pattern.root	43
+used	routes.render.build	21
+used	routes.render.client	128
+used	routes.render.request	3
+used	routes.tab	50
+used	send.endActivity	2
+used	send.fetches	22
+used	send.startActivity	2
+used	send.updateActivity	1
+used	slots.init	296
+used	slots.late	1
+used	slots.owner	18
+used	stdlib.at	6
+used	stdlib.back	7
+used	stdlib.ceil	2
+used	stdlib.concat	8
+used	stdlib.encodeRouteSegment	15
+used	stdlib.encodeURIComponent	1
+used	stdlib.endsWith	1
+used	stdlib.first	9
+used	stdlib.flat	1
+used	stdlib.floor	89
+used	stdlib.formatTime	17
+used	stdlib.go	15
+used	stdlib.includes	11
+used	stdlib.indexOf	3
+used	stdlib.isEmpty	12
+used	stdlib.join	26
+used	stdlib.length	37
+used	stdlib.max	24
+used	stdlib.min	3
+used	stdlib.open	6
+used	stdlib.parseNumber	10
+used	stdlib.performanceNow	3
+used	stdlib.push	34
+used	stdlib.range	18
+used	stdlib.replace	4
+used	stdlib.replaceAll	2
+used	stdlib.round	3
+used	stdlib.searchParam	4
+used	stdlib.select	13
+used	stdlib.slice	15
+used	stdlib.sortBy	2
+used	stdlib.split	2
+used	stdlib.stack	10
+used	stdlib.startsWith	2
+used	stdlib.sum	1
+used	stdlib.toFixed	8
+used	stdlib.toLowerCase	1
+used	stdlib.toString	700
+used	stdlib.toUpperCase	1
+used	stdlib.top	71
+used	stdlib.trim	4
+used	style-binding.implied	3741
+used	style.accent_color	1
+used	style.align_items	101
+used	style.align_self	6
+used	style.appearance	600
+used	style.background_color	88
+used	style.border_color_bottom	26
+used	style.border_color_left	26
+used	style.border_color_right	26
+used	style.border_color_top	26
+used	style.border_radius_bottom_left	68
+used	style.border_radius_bottom_right	68
+used	style.border_radius_top_left	69
+used	style.border_radius_top_right	69
+used	style.border_style_bottom	28
+used	style.border_style_left	16
+used	style.border_style_right	16
+used	style.border_style_top	16
+used	style.border_width_bottom	30
+used	style.border_width_left	18
+used	style.border_width_right	18
+used	style.border_width_top	18
+used	style.bottom	43
+used	style.box_shadow	1
+used	style.box_sizing	571
+used	style.color_scheme	3
+used	style.column_gap	193
+used	style.corner_shape	8
+used	style.cx	1
+used	style.cy	1
+used	style.display	1154
+used	style.fill	6
+used	style.flex_basis	55
+used	style.flex_direction	644
+used	style.flex_grow	68
+used	style.flex_shrink	59
+used	style.flex_wrap	9
+used	style.font_family	13
+used	style.font_size	338
+used	style.font_style	15
+used	style.font_variant_numeric	23
+used	style.font_weight	200
+used	style.grid_template_columns	2
+used	style.height	172
+used	style.hyphens	13
+used	style.justify_content	32
+used	style.left	61
+used	style.letter_spacing	23
+used	style.line_clamp	11
+used	style.line_height	7
+used	style.margin_bottom	14
+used	style.margin_left	21
+used	style.margin_right	21
+used	style.margin_top	14
+used	style.max_height	2
+used	style.max_width	15
+used	style.min_height	55
+used	style.min_width	20
+used	style.object_fit	10
+used	style.opacity	5
+used	style.overflow_wrap	19
+used	style.overflow_x	24
+used	style.overflow_y	27
+used	style.padding_bottom	178
+used	style.padding_left	170
+used	style.padding_right	167
+used	style.padding_top	185
+used	style.placeholder_color	1
+used	style.pointer_events	3
+used	style.position_area	4
+used	style.position_type	173
+used	style.r	1
+used	style.right	46
+used	style.row_gap	201
+used	style.scroll_snap_align	5
+used	style.scroll_snap_type	2
+used	style.stroke	3
+used	style.stroke_linecap	3
+used	style.stroke_linejoin	1
+used	style.stroke_width	3
+used	style.text_align	109
+used	style.text_color	243
+used	style.text_decoration_line	2
+used	style.text_overflow	1
+used	style.tint_color	9
+used	style.top	60
+used	style.touch_action	1
+used	style.transition	1
+used	style.white_space	4
+used	style.width	219
+used	style.z_index	1
+used	surfaces.mode.positional	7
+used	table.actions	339
+used	table.activity_slots	16
+used	table.args	497
+used	table.arms	892
+used	table.bindings	12751
+used	table.derives	286
+used	table.fetch_parts	53
+used	table.fetches	70
+used	table.fields	800
+used	table.handlers	691
+used	table.hatches	4
+used	table.icons	3
+used	table.list_maxima	44
+used	table.mutation_refreshes	15
+used	table.mutations	22
+used	table.nodes	3203
+used	table.params	278
+used	table.query_params	4
+used	table.regions	524
+used	table.resources	88
+used	table.routes	152
+used	table.slots	296
+used	table.source_params	73
+used	table.sources	102
+used	table.stack_members	720
+used	table.stacks	720
+used	table.surface_args	28
+used	table.surfaces	7
+used	table.theme	8
+used	table.timers	7
+used	table.types	684
+used	table.writes	376
+used	timers.gate	5
+used	timers.gated	5
+used	timers.interval_ms	7
+used	timers.key	5
+used	timers.keyed	5
+used	timers.once	4
+used	types.kind.bool	34
+used	types.kind.list	167
+used	types.kind.number	69
+used	types.kind.option	37
+used	types.kind.record	298
+used	types.kind.string	79
+used	value.style.align_items	14
+used	value.style.border_width_bottom	8
+used	value.style.border_width_left	8
+used	value.style.border_width_right	8
+used	value.style.border_width_top	8
+used	value.style.column_gap	18
+used	value.style.display	2
+used	value.style.font_size	276
+used	value.style.height	11
+used	value.style.padding_bottom	34
+used	value.style.padding_left	39
+used	value.style.padding_right	39
+used	value.style.padding_top	36
+used	value.style.row_gap	26
+used	value.style.text_color	192
+used	value.style.width	16
+missing	style-binding.implied	68	3741
+missing	table.types	66	684
+missing	prop.testId	65	1535
+missing	slots.init	64	296
+missing	table.slots	64	296
+missing	layout.flex-shrink	62	1064
+missing	prop.accessibilityRole	62	775
+missing	opcode.LoadSlot	61	1289
+missing	table.handlers	60	691
+missing	table.writes	60	376
+missing	opcode.StoreSlot	60	354
+missing	table.actions	60	339
+missing	opcode.Call	59	1201
+missing	types.kind.string	59	79
+missing	style.appearance	58	600
+missing	types.kind.number	58	69
+missing	table.fields	57	800
+missing	handlers.event.press	57	556
+missing	types.kind.record	57	298
+missing	stdlib.toString	56	700
+missing	types.kind.list	56	167
+missing	style.box_sizing	55	571
+missing	nodes.arm	54	2381
+missing	table.arms	54	892
+missing	table.regions	54	524
+missing	prop.type	54	503
+missing	node.Control	54	500
+missing	opcode.Field	52	1603
+missing	opcode.Unit	51	411
+missing	opcode.Jump	48	838
+missing	opcode.LoadItem	47	1222
+missing	regions.kind.each	47	156
+missing	opcode.JumpIfFalse	46	787
+missing	opcode.Concat	45	1070
+missing	opcode.Bool	44	298
+missing	opcode.Eq	42	615
+missing	opcode.LoadParam	40	159
+missing	regions.kind.when	39	339
+missing	routes.activate.inferred	39	152
+missing	routes.paint.settled	39	152
+missing	table.routes	39	152
+missing	table.sources	39	102
+missing	table.resources	39	88
+missing	header.router	39	43
+missing	routes.pattern.root	39	43
+missing	table.params	38	278
+missing	style.position_type	37	173
+missing	table.args	35	497
+missing	opcode.LoadResource	35	218
+missing	opcode.Add	34	118
+missing	routes.pattern.literal	34	86
+missing	completion.fetches	34	78
+missing	table.fetches	34	70
+missing	resource.fetches	34	56
+missing	prop.semanticTag	33	146
+missing	routes.render.client	33	128
+missing	opcode.LoadDerive	32	956
+missing	table.derives	32	286
+missing	prop.accessibilityLabel	32	201
+missing	stdlib.top	32	71
+missing	pool.data	31	397
+missing	resources.placeholder_value	31	47
+missing	types.kind.bool	31	34
+missing	node.Pressable	29	130
+missing	opcode.Not	29	117
+missing	prop.value	28	57
+missing	prop.navigationBack	28	30
+missing	node.TextInput	27	75
+missing	prop.navigationKey	27	73
+missing	opcode.LoadLocal	26	889
+missing	routes.notfound	26	28
+missing	opcode.DropLocal	24	712
+missing	opcode.BindLocal	24	435
+missing	handlers.event.input	24	52
+missing	opcode.List	24	46
+missing	routes.parent	23	40
+missing	opcode.Ne	22	181
+missing	stdlib.length	22	37
+missing	routes.tab	20	50
+missing	stdlib.push	19	34
+missing	style.text_align	18	109
+missing	table.source_params	18	73
+missing	value.style.font_size	17	276
+missing	style.font_weight	17	200
+missing	prop.fontShorthand	17	85
+missing	table.fetch_parts	17	53
+missing	value.style.text_color	16	192
+missing	prop.accessibilityHeadingLevel	16	71
+missing	prop.href	16	41
+missing	fetches.params	16	34
+missing	resources.args	16	34
+missing	opcode.PendingResource	16	26
+missing	opcode.JumpIfNone	15	51
+missing	opcode.Pop	15	51
+missing	opcode.Unwrap	15	51
+missing	routes.pattern.parameter	15	21
+missing	stdlib.range	15	18
+missing	prop.id	14	83
+missing	opcode.Record	14	50
+missing	opcode.None	13	30
+missing	stdlib.go	13	15
+missing	opcode.Filter	12	26
+missing	resources.gate	12	18
+missing	opcode.Refresh	12	14
+missing	layout.flex-line-cross-size	11	87
+missing	types.kind.option	11	37
+missing	style.overflow_y	11	27
+missing	table.mutations	11	22
+missing	opcode.FailedResource	11	14
+missing	node.List	11	13
+missing	style.left	10	61
+missing	style.top	10	60
+missing	style.flex_shrink	10	59
+missing	node.Image	10	37
+missing	prop.imageSource	10	37
+missing	node.ScrollView	10	30
+missing	mutations.mode.newest	10	21
+missing	opcode.Map	10	20
+missing	stdlib.encodeRouteSegment	10	15
+missing	stdlib.select	10	13
+missing	handlers.event.navigate	10	10
+missing	style.right	9	46
+missing	style.bottom	9	43
+missing	opcode.LoadIndex	9	36
+missing	opcode.Send	9	27
+missing	stdlib.join	9	26
+missing	routes.render.build	9	21
+missing	style.flex_grow	8	68
+missing	opcode.Neg	8	61
+missing	style.flex_basis	8	55
+missing	style.min_height	8	55
+missing	prop.accessibilityControls	8	22
+missing	send.fetches	8	22
+missing	prop.disabled	8	10
+missing	prop.virtualized	8	8
+missing	opcode.LoadBound	7	48
+missing	opcode.Lt	7	40
+missing	regions.kind.match	7	29
+missing	style.overflow_x	7	24
+missing	stdlib.slice	7	15
+missing	stdlib.includes	7	11
+missing	stdlib.parseNumber	7	10
+missing	stdlib.stack	7	10
+missing	opcode.Div	6	118
+missing	opcode.Mul	6	57
+missing	opcode.Gt	6	22
+missing	opcode.Command	6	19
+missing	fetches.method	6	18
+missing	slots.owner	6	18
+missing	style.font_style	6	15
+missing	table.mutation_refreshes	6	15
+missing	mutations.refreshes	6	14
+missing	prop.accessibilityElementsHidden	6	11
+missing	opcode.PendingMutation	6	10
+missing	style.object_fit	6	10
+missing	style.tint_color	6	9
+missing	opcode.Ge	6	8
+missing	prop.listRows	6	6
+missing	opcode.Sub	5	52
+missing	style.font_variant_numeric	5	23
+missing	prop.placeholder	5	22
+missing	prop.accessibilityPressed	5	16
+missing	style.margin_bottom	5	14
+missing	style.margin_top	5	14
+missing	fetches.body	5	11
+missing	opcode.Some	5	11
+missing	prop.closedby	5	11
+missing	prop.navigationBar	5	9
+missing	stdlib.concat	5	8
+missing	stdlib.toFixed	5	8
+missing	completion.timers.interval_ms	5	7
+missing	table.timers	5	7
+missing	timers.interval_ms	5	7
+missing	opcode.FailureResource	5	6
+missing	stdlib.at	5	6
+missing	stdlib.open	5	6
+missing	prop.estimatedItemHeight	5	5
+missing	style.background_color	4	88
+missing	nonuniform.style.padding_top	4	39
+missing	nonuniform.style.padding_bottom	4	33
+missing	style.justify_content	4	32
+missing	nonuniform.style.padding_left	4	23
+missing	prop.command	4	22
+missing	prop.commandfor	4	22
+missing	nonuniform.style.padding_right	4	21
+missing	prop.alertPart	4	20
+missing	style.max_width	4	15
+missing	stdlib.first	4	9
+missing	completion.exactViewport	4	8
+missing	resource.exactViewport	4	8
+missing	opcode.FailedMutation	4	7
+missing	stdlib.back	4	7
+missing	timers.gate	4	5
+missing	timers.gated	4	5
+missing	timers.key	4	5
+missing	timers.keyed	4	5
+missing	handlers.event.reachend	4	4
+missing	prop.viewportFit	4	4
+missing	layout.content-box	3	28
+missing	style.border_style_bottom	3	28
+missing	stdlib.max	3	24
+missing	completion.sources	3	20
+missing	resource.sources	3	20
+missing	handlers.event.focus	3	16
+missing	style.border_style_left	3	16
+missing	style.border_style_right	3	16
+missing	style.border_style_top	3	16
+missing	prop.accessibilitySelected	3	12
+missing	command.showModal	3	9
+missing	handlers.event.blur	3	9
+missing	node.Svg	3	8
+missing	node.SvgPath	3	8
+missing	prop.d	3	8
+missing	prop.viewBox	3	8
+missing	table.theme	3	8
+missing	opcode.FailureMutation	3	7
+missing	prop.navigationScroll	3	5
+missing	style.opacity	3	5
+missing	handlers.event.change	3	4
+missing	stdlib.searchParam	3	4
+missing	stdlib.trim	3	4
+missing	table.query_params	3	4
+missing	timers.once	3	4
+missing	handlers.event.submit	3	3
+missing	mutations.then	3	3
+missing	prop.disabledStyled	3	3
+missing	prop.reachMargin	3	3
+missing	resources.each	3	3
+missing	stdlib.min	3	3
+missing	stdlib.floor	2	89
+missing	style.border_radius_top_left	2	69
+missing	style.border_radius_top_right	2	69
+missing	style.border_radius_bottom_left	2	68
+missing	style.border_radius_bottom_right	2	68
+missing	table.list_maxima	2	44
+missing	value.style.padding_left	2	39
+missing	value.style.padding_right	2	39
+missing	value.style.padding_top	2	36
+missing	value.style.padding_bottom	2	34
+missing	style.border_color_bottom	2	26
+missing	style.border_color_left	2	26
+missing	style.border_color_right	2	26
+missing	style.border_color_top	2	26
+missing	style.letter_spacing	2	23
+missing	opcode.NativeProps	2	21
+missing	prop.dataset	2	21
+missing	style.margin_left	2	21
+missing	style.margin_right	2	21
+missing	prop.accessibilityChecked	2	19
+missing	stdlib.formatTime	2	17
+missing	value.style.width	2	16
+missing	value.style.align_items	2	14
+missing	stdlib.isEmpty	2	12
+missing	style.line_clamp	2	11
+missing	value.style.height	2	11
+missing	node.Head	2	9
+missing	style.flex_wrap	2	9
+missing	style.line_height	2	7
+missing	handlers.event.key	2	6
+missing	style.align_self	2	6
+missing	style.fill	2	6
+missing	prop.accessibilityInvalid	2	5
+missing	prop.destructive	2	5
+missing	style.scroll_snap_align	2	5
+missing	fetches.headers	2	4
+missing	stdlib.replace	2	4
+missing	style.white_space	2	4
+missing	command.focus	2	3
+missing	node.SvgCircle	2	3
+missing	opcode.Rem	2	3
+missing	prop.autocomplete	2	3
+missing	prop.markup	2	3
+missing	routes.render.request	2	3
+missing	stdlib.indexOf	2	3
+missing	stdlib.performanceNow	2	3
+missing	stdlib.round	2	3
+missing	style.pointer_events	2	3
+missing	prop.enterKeyHint	2	2
+missing	prop.headDescription	2	2
+missing	prop.inputMode	2	2
+missing	stdlib.ceil	2	2
+missing	stdlib.startsWith	2	2
+missing	style.max_height	2	2
+missing	style.scroll_snap_type	2	2
+missing	table.surface_args	1	28
+missing	value.style.row_gap	1	26
+missing	prop.popovertarget	1	23
+missing	style.min_width	1	20
+missing	style.overflow_wrap	1	19
+missing	prop.groupedRowSeparator	1	18
+missing	value.style.column_gap	1	18
+missing	prop.popovertargetaction	1	17
+missing	table.activity_slots	1	16
+missing	style.font_family	1	13
+missing	style.hyphens	1	13
+missing	handlers.event.hover	1	12
+missing	nonuniform.style.border_width_bottom	1	12
+missing	prop.hatch	1	12
+missing	prop.datetime	1	10
+missing	prop.timeFormat	1	10
+missing	prop.headTitle	1	8
+missing	style.corner_shape	1	8
+missing	value.style.border_width_bottom	1	8
+missing	value.style.border_width_left	1	8
+missing	value.style.border_width_right	1	8
+missing	value.style.border_width_top	1	8
+missing	node.Canvas	1	7
+missing	nodes.surface	1	7
+missing	surfaces.mode.positional	1	7
+missing	table.surfaces	1	7
+missing	prop.accessibilityKeyShortcuts	1	6
+missing	prop.focusGuide	1	6
+missing	prop.groupedAction	1	6
+missing	prop.popover	1	6
+missing	fetches.pointer	1	5
+missing	prop.accessibilityHasPopup	1	4
+missing	style.position_area	1	4
+missing	table.hatches	1	4
+missing	handlers.event.close	1	3
+missing	header.snapshot_entry	1	3
+missing	prop.accessibilityDescribedBy	1	3
+missing	prop.retainFocus	1	3
+missing	style.color_scheme	1	3
+missing	style.stroke	1	3
+missing	style.stroke_linecap	1	3
+missing	style.stroke_width	1	3
+missing	table.icons	1	3
+missing	command.blur	1	2
+missing	completion.endActivity	1	2
+missing	completion.exactTime	1	2
+missing	completion.startActivity	1	2
+missing	handlers.event.focusin	1	2
+missing	handlers.event.focusout	1	2
+missing	handlers.event.keycapture	1	2
+missing	handlers.event.keyup	1	2
+missing	handlers.event.load	1	2
+missing	handlers.event.message	1	2
+missing	handlers.event.scroll	1	2
+missing	node.WebView	1	2
+missing	prop.accessibilityBusy	1	2
+missing	prop.editable	1	2
+missing	prop.headStatus	1	2
+missing	prop.listStyle	1	2
+missing	prop.sandbox	1	2
+missing	prop.scope	1	2
+missing	prop.src	1	2
+missing	resource.exactTime	1	2
+missing	send.endActivity	1	2
+missing	send.startActivity	1	2
+missing	stdlib.replaceAll	1	2
+missing	stdlib.sortBy	1	2
+missing	stdlib.split	1	2
+missing	style.grid_template_columns	1	2
+missing	style.text_decoration_line	1	2
+missing	value.style.display	1	2
+missing	command.deliveryActivate	1	1
+missing	command.haptic	1	1
+missing	command.preventDefault	1	1
+missing	command.reload	1	1
+missing	command.setScheme	1	1
+missing	completion.exactActivities	1	1
+missing	completion.exactDelivery	1	1
+missing	completion.updateActivity	1	1
+missing	handlers.event.cancel	1	1
+missing	handlers.event.heightrelease	1	1
+missing	header.snapshot_refresh	1	1
+missing	mutations.mode.queue	1	1
+missing	opcode.Le	1	1
+missing	prop.accessibilityLive	1	1
+missing	prop.autocapitalize	1	1
+missing	prop.autofocus	1	1
+missing	prop.fetchpriority	1	1
+missing	prop.heightDragFor	1	1
+missing	prop.interactiveWidget	1	1
+missing	prop.loading	1	1
+missing	prop.max	1	1
+missing	resource.exactActivities	1	1
+missing	resource.exactDelivery	1	1
+missing	send.updateActivity	1	1
+missing	slots.late	1	1
+missing	stdlib.encodeURIComponent	1	1
+missing	stdlib.endsWith	1	1
+missing	stdlib.flat	1	1
+missing	stdlib.sum	1	1
+missing	stdlib.toLowerCase	1	1
+missing	stdlib.toUpperCase	1	1
+missing	style.accent_color	1	1
+missing	style.box_shadow	1	1
+missing	style.cx	1	1
+missing	style.cy	1	1
+missing	style.placeholder_color	1	1
+missing	style.r	1	1
+missing	style.stroke_linejoin	1	1
+missing	style.text_overflow	1	1
+missing	style.touch_action	1	1
+missing	style.transition	1	1
+missing	style.z_index	1	1
