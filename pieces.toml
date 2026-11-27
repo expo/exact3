@@ -2580,6 +2580,47 @@ ceiling = 4900
 grow = [
   [55, "Validate live slot needs, meter actual gathers and recover pending settings edits"],
 ]
+[[piece]]
+path = "gpu/manifest"
+check = "cargo test --manifest-path gpu/manifest/Cargo.toml"
+seeded = "cargo test --manifest-path gpu/manifest/Cargo.toml seeded_"
+interface = "gpu/manifest/src/lib.rs"
+ceiling = 400
+grow = [
+  [102, "Encode one canonical digest input covering the native artifact, reflection, stage slots, layout and ABI."],
+]
+
+[[piece]]
+path = "gpu/bake"
+check = "cargo test --manifest-path gpu/bake/Cargo.toml"
+seeded = "cargo test --manifest-path gpu/bake/Cargo.toml seeded_"
+interface = "gpu/bake/src/lib.rs"
+ceiling = 900
+grow = [
+  [-2, "Construct the sealed native registration record through its manifest interface."],
+]
+
+# LLP 1187 D7: 14 unsafe blocks in src/ffi.rs.
+[[piece]]
+path = "gpu/metal"
+check = "cargo test --manifest-path gpu/metal/Cargo.toml"
+seeded = "cargo test --manifest-path gpu/metal/Cargo.toml --lib seeded_"
+interface = "gpu/metal/src/lib.rs"
+ceiling = 2200
+grow = [
+  [199, "Count the moved attachment, reflection and direct-draw preflight in the executor with the fixture digest loader."],
+]
+
+[[piece]]
+path = "gpu/painter"
+check = "cargo test --manifest-path gpu/painter/Cargo.toml"
+seeded = "cargo test --manifest-path gpu/painter/Cargo.toml seeded_"
+interface = "gpu/painter/src/lib.rs"
+ceiling = 1800
+grow = [
+  [4, "Use the existing source shader command on the web so native shader keys do not enter the browser wire."],
+  [5, "Load the measured fixture with its persisted digest and remove the small-atlas test hook."],
+]
 
 [[piece]]
 path = "js/vm-api"
@@ -2670,44 +2711,3 @@ seeded = "cargo test -p exact-js-conformance --test containment seeded_byte_cap_
 interface = "js/vm-api/src/bytecode.rs"
 ceiling = 50
 grow = []
-[[piece]]
-path = "gpu/manifest"
-check = "cargo test --manifest-path gpu/manifest/Cargo.toml"
-seeded = "cargo test --manifest-path gpu/manifest/Cargo.toml seeded_"
-interface = "gpu/manifest/src/lib.rs"
-ceiling = 400
-grow = [
-  [102, "Encode one canonical digest input covering the native artifact, reflection, stage slots, layout and ABI."],
-]
-
-[[piece]]
-path = "gpu/bake"
-check = "cargo test --manifest-path gpu/bake/Cargo.toml"
-seeded = "cargo test --manifest-path gpu/bake/Cargo.toml seeded_"
-interface = "gpu/bake/src/lib.rs"
-ceiling = 900
-grow = [
-  [-2, "Construct the sealed native registration record through its manifest interface."],
-]
-
-# LLP 1187 D7: 14 unsafe blocks in src/ffi.rs.
-[[piece]]
-path = "gpu/metal"
-check = "cargo test --manifest-path gpu/metal/Cargo.toml"
-seeded = "cargo test --manifest-path gpu/metal/Cargo.toml --lib seeded_"
-interface = "gpu/metal/src/lib.rs"
-ceiling = 2200
-grow = [
-  [199, "Count the moved attachment, reflection and direct-draw preflight in the executor with the fixture digest loader."],
-]
-
-[[piece]]
-path = "gpu/painter"
-check = "cargo test --manifest-path gpu/painter/Cargo.toml"
-seeded = "cargo test --manifest-path gpu/painter/Cargo.toml seeded_"
-interface = "gpu/painter/src/lib.rs"
-ceiling = 1800
-grow = [
-  [4, "Use the existing source shader command on the web so native shader keys do not enter the browser wire."],
-  [5, "Load the measured fixture with its persisted digest and remove the small-atlas test hook."],
-]
