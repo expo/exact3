@@ -45,7 +45,7 @@ fn layout_key_tracks_the_complete_layout() {
     assert_ne!(base, digest(&layout));
 }
 
-fn variant() -> BakedMetalVariant {
+pub(super) fn variant() -> BakedMetalVariant {
     let key = ShaderKey([4; 32]);
     let stage = Stages::Vertex;
     let entry = "test";
@@ -170,4 +170,28 @@ fn seeded_valid_metadata_edits_are_refused() {
         edit(&mut v);
         assert_eq!(verify(&v).unwrap_err(), "Metal manifest SHA-256 mismatch");
     }
+}
+
+#[test]
+fn seeded_manifest_file_smoke() {
+    let v = variant();
+    let bytes = encode_metal_manifest(std::slice::from_ref(&v)).unwrap();
+    assert_eq!(decode_metal_manifest(&bytes).unwrap(), [v]);
+    let mut extended = bytes.clone();
+    extended.push(0);
+    assert_eq!(
+        decode_metal_manifest(&extended).unwrap_err(),
+        "extended Metal manifest file"
+    );
+    assert!(
+        decode_metal_manifest(&bytes[..bytes.len() - 1])
+            .unwrap_err()
+            .contains("length")
+    );
+    let mut flipped = bytes;
+    *flipped.last_mut().unwrap() ^= 1;
+    assert_eq!(
+        decode_metal_manifest(&flipped).unwrap_err(),
+        "invalid Metal manifest entry: Metal manifest SHA-256 mismatch"
+    );
 }

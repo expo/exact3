@@ -1,5 +1,4 @@
 use super::*;
-use objc2_foundation::NSString;
 
 pub(super) type Map = BTreeMap<(u32, u32), Object>;
 pub(super) struct Resources<'a> {
@@ -38,7 +37,7 @@ pub(super) struct StagedResources {
     pub archive: Vec<archive::Entry>,
 }
 struct PreparedPipeline {
-    archive_key: Option<archive::PipelineKey>,
+    archive_key: Option<([u8; 32], archive::PipelineKey)>,
     descriptor: Retained<MTLRenderPipelineDescriptor>,
     depth: Option<Obj<dyn MTLDepthStencilState>>,
     desc: PipelineDesc,
@@ -55,8 +54,8 @@ impl StagedResources {
         prepared: PreparedPipeline,
         state: Obj<dyn MTLRenderPipelineState>,
     ) {
-        if let Some(key) = prepared.archive_key {
-            self.archive.push((key, prepared.descriptor));
+        if let Some((seal, key)) = prepared.archive_key {
+            self.archive.push((seal, key, prepared.descriptor));
         }
         self.objects.insert(
             (Kind::RenderPipeline as u32, id),
@@ -158,7 +157,7 @@ impl MetalDevice {
                     #[cfg(not(all(test, target_os = "macos", debug_assertions)))]
                     let skip_zero = false;
                     if !skip_zero {
-                        ffi::zero(&buffer);
+                        ffi::zero(&buffer).map_err(|e| fail(e.into()))?;
                     }
                     Object::Buffer(buffer)
                 }
@@ -229,10 +228,9 @@ impl MetalDevice {
                             )
                             .map(|mut prepared| {
                                 if matches!(self.archive, Some(archive::Archive::Collect(_))) {
-                                    prepared.archive_key = Some(archive::PipelineKey::new(
-                                        variant,
-                                        &prepared.stages,
-                                        d,
+                                    prepared.archive_key = Some((
+                                        variant.manifest_sha256,
+                                        archive::PipelineKey::new(&prepared.stages, d),
                                     ));
                                 }
                                 prepared
@@ -284,7 +282,7 @@ impl MetalDevice {
                     archive::pipeline(archive, &self.raw, &prepared.descriptor).map_err(|e| {
                         Refusal {
                             command_index,
-                            reason: e.to_string(),
+                            reason: ffi::error_text(Some(&e)),
                         }
                     })?;
                 staged.insert_pipeline(id, prepared, state);
@@ -317,7 +315,7 @@ fn sampler(
     device: &ProtocolObject<dyn MTLDevice>,
     d: &SamplerDesc,
 ) -> Option<Obj<dyn MTLSamplerState>> {
-    let s = MTLSamplerDescriptor::new();
+    let s = ffi::sampler_descriptor().ok()?;
     let address = match d.address {
         AddressMode::ClampToEdge => MTLSamplerAddressMode::ClampToEdge,
         AddressMode::Repeat => MTLSamplerAddressMode::Repeat,
@@ -349,7 +347,7 @@ fn prepare_pipeline(
     minimums: validate::BindingSizes,
     count: &mut MetalCounters,
 ) -> Result<PreparedPipeline, String> {
-    let desc = MTLRenderPipelineDescriptor::new();
+    let desc = ffi::pipeline_descriptor()?;
     let mut stages = Vec::new();
     for (stage, range) in [
         (Stages::Vertex, Some(d.vertex_entry)),
@@ -357,11 +355,9 @@ fn prepare_pipeline(
     ] {
         let Some(range) = range else { continue };
         let name = arena(frame, range)?;
-        let slots = variant
-            .stages
-            .iter()
-            .find(|s| s.stage == stage && s.entry_wgsl.as_bytes() == name)
+        let index = exact_gpu_manifest::metal_entry_index(&variant.reflection, name, stage)
             .ok_or("missing Metal stage map")?;
+        let slots = &variant.stages[index];
         if stage == Stages::Vertex && slots.vertex_buffer_slots.len() != d.vertices.len() {
             return Err(
                 "Metal vertex slot map differs from the baked layout; fix: rebake the variant"
@@ -369,7 +365,7 @@ fn prepare_pipeline(
             );
         }
         let function = library
-            .newFunctionWithName(&NSString::from_str(&slots.entry_msl))
+            .newFunctionWithName(&*ffi::shader_name(&slots.entry_msl)?)
             .ok_or("missing function in Metal library")?;
         if stage == Stages::Vertex {
             desc.setVertexFunction(Some(&function));
@@ -380,7 +376,7 @@ fn prepare_pipeline(
     }
     desc.setRasterSampleCount(samples(d.samples));
     for (i, t) in d.targets.iter().enumerate() {
-        let color = ffi::pipeline_color(&desc, i);
+        let color = ffi::pipeline_color(&desc, i)?;
         color.setPixelFormat(pixel_format(t.format));
         // Metal numbers the four channel bits from alpha to red.
         color.setWriteMask(MTLColorWriteMask(
@@ -404,7 +400,7 @@ fn prepare_pipeline(
         .as_ref()
         .filter(|s| s.write || s.compare != Compare::Always)
     {
-        let ds = MTLDepthStencilDescriptor::new();
+        let ds = ffi::depth_descriptor()?;
         ds.setDepthCompareFunction(compare(state.compare));
         ds.setDepthWriteEnabled(state.write);
         count.allocations(1);

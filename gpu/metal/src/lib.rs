@@ -4,6 +4,9 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 mod archive;
 mod ffi;
+#[cfg(all(test, target_os = "macos"))]
+#[path = "../tests/support/poll_fault.rs"]
+mod poll_fault;
 mod render;
 mod resources;
 mod surface;
@@ -65,6 +68,7 @@ counters!(
     pipelines_created,
     presents,
     presents_skipped,
+    present_scan_commands,
     events_signaled,
     objects_retired,
 );
@@ -83,6 +87,7 @@ struct InFlight {
 }
 pub struct MetalDevice {
     raw: Obj<dyn MTLDevice>,
+    adapter: AdapterIdentity,
     queue: Obj<dyn MTLCommandQueue>,
     event: Obj<dyn MTLSharedEvent>,
     zeros: Obj<dyn MTLBuffer>,
@@ -96,6 +101,7 @@ pub struct MetalDevice {
     retired: VecDeque<(u64, Object)>,
     belt: transfer::Belt,
     lost: bool,
+    failed_encoding: Option<ffi::FailedEncoding>,
     replies: Vec<Reply>,
     count: MetalCounters,
     max_buffer: u64,
@@ -115,7 +121,7 @@ pub struct MetalDevice {
 }
 impl MetalDevice {
     pub fn new(requested: Capabilities) -> Result<Self, String> {
-        autoreleasepool(|_| {
+        ffi::native("create device", || {
             if !objc2::available!(macos = 14.0, ios = 17.0, tvos = 17.0, visionos = 1.0, ..) {
                 return Err("Metal executor requires GPU family and shared event support".into());
             }
@@ -162,12 +168,14 @@ impl MetalDevice {
                 .newSharedEvent()
                 .ok_or("Metal shared event unavailable")?;
             let zeros = transfer::shared(&raw, 256 << 10)?;
-            ffi::zero(&zeros);
+            ffi::zero(&zeros)?;
             let max_buffer = raw.maxBufferLength() as u64;
             let max_dimension = if base { 16384 } else { 8192 };
-            let table = ResourceTable::new(1, requested).with_adapter(identity(&raw));
+            let adapter = identity(&raw);
+            let table = ResourceTable::new(1, requested).with_adapter(adapter.clone());
             Ok(Self {
                 raw,
+                adapter,
                 queue,
                 event,
                 zeros,
@@ -183,6 +191,7 @@ impl MetalDevice {
                 retired: VecDeque::new(),
                 belt: Default::default(),
                 lost: false,
+                failed_encoding: None,
                 replies: vec![],
                 count: MetalCounters::default(),
                 #[cfg(debug_assertions)]
@@ -197,7 +206,7 @@ impl MetalDevice {
                 seed: tests::Seed::None,
                 _thread: Default::default(),
             })
-        })
+        })?
     }
     fn shader_reflection(&self, key: ShaderKey) -> Option<&ShaderReflection> {
         self.shaders
@@ -206,7 +215,7 @@ impl MetalDevice {
             .map(|(_, (variant, _))| &variant.reflection)
     }
     pub fn register_shaders(&mut self, variants: Vec<BakedMetalVariant>) -> Result<(), String> {
-        autoreleasepool(|_| {
+        let registered = ffi::native("register shaders", || -> Result<_, String> {
             let mut reflections = BTreeMap::new();
             for v in &variants {
                 v.verify(target(), BUFFER_LIMIT, TEXTURE_LIMIT, SAMPLER_LIMIT)?;
@@ -226,14 +235,24 @@ impl MetalDevice {
                 let library = self
                     .raw
                     .newLibraryWithData_error(&data)
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| ffi::error_text(Some(&e)))?;
                 registered.push((v, library));
             }
-            for (v, l) in registered {
-                self.shaders.insert((v.key, v.vertex_layouts_hash), (v, l));
+            Ok(registered)
+        })??;
+        for (v, l) in registered {
+            let seal = v.manifest_sha256;
+            let previous = self
+                .shaders
+                .insert((v.key, v.vertex_layouts_hash), (v, l))
+                .map(|(previous, _)| previous.manifest_sha256);
+            if previous != Some(seal)
+                && let Some(archive) = &mut self.archive
+            {
+                archive.registration_changed(previous);
             }
-            Ok(())
-        })
+        }
+        Ok(())
     }
     pub fn attach_surface(&mut self, surface: SurfaceId) {
         self.table.attach(surface);
@@ -244,23 +263,31 @@ impl MetalDevice {
     }
     /// The two identity words preserve Metal's complete 64-bit registry ID.
     pub fn adapter_identity(&self) -> AdapterIdentity {
-        identity(&self.raw)
+        self.adapter.clone()
     }
-    pub fn current_allocated_size(&self) -> u64 {
-        self.raw.currentAllocatedSize() as u64
+    pub fn current_allocated_size(&self) -> Result<u64, String> {
+        ffi::native("read allocated bytes", || {
+            self.raw.currentAllocatedSize() as u64
+        })
     }
     #[cfg(debug_assertions)]
     pub fn counters(&self) -> MetalCounters {
         self.count
     }
-    pub fn texture_storage_mode_is_memoryless(&self, handle: Handle<Texture>) -> Option<bool> {
+    pub fn texture_storage_mode_is_memoryless(
+        &self,
+        handle: Handle<Texture>,
+    ) -> Result<Option<bool>, String> {
         if handle.generation != self.generation() {
-            return None;
+            return Ok(None);
         }
-        match self.resources.get(&(Kind::Texture as u32, handle.index))? {
-            Object::Texture(t) => Some(t.raw.storageMode() == MTLStorageMode::Memoryless),
-            _ => None,
-        }
+        let Some(Object::Texture(t)) = self.resources.get(&(Kind::Texture as u32, handle.index))
+        else {
+            return Ok(None);
+        };
+        ffi::native("read texture storage mode", || {
+            Some(t.raw.storageMode() == MTLStorageMode::Memoryless)
+        })
     }
     #[cfg(debug_assertions)]
     pub fn frame_record(&self) -> MetalFrameRecord {
@@ -315,9 +342,12 @@ impl MetalDevice {
         );
     }
     pub fn recover_device(&mut self) -> Result<(), String> {
-        autoreleasepool(|_| {
+        ffi::native("recover device", || {
             if !self.lost {
                 return Err("device is live; fix: recover after loss".into());
+            }
+            if let Some(encoding) = &mut self.failed_encoding {
+                encoding.close()?;
             }
             let generation = self
                 .generation()
@@ -331,7 +361,7 @@ impl MetalDevice {
             next.replies = std::mem::take(&mut self.replies);
             *self = next;
             Ok(())
-        })
+        })?
     }
     fn check(
         &self,
@@ -445,6 +475,8 @@ impl MetalDevice {
         id: SubmissionId,
         frame: &Frame,
         (changes, minimums): (ResourceChanges, BTreeMap<u32, validate::BindingSizes>),
+        cleanup: &ffi::Cleanup,
+        inspection: &mut Option<SubmissionId>,
     ) -> Result<(), Refusal> {
         let StagedResources {
             objects: staged,
@@ -469,10 +501,25 @@ impl MetalDevice {
             };
             if self.flight.len() >= 3 {
                 let oldest = &self.flight[0];
+                *inspection = Some(oldest.submission);
                 let limit = std::time::Instant::now() + std::time::Duration::from_secs(10);
-                while !self
-                    .event
-                    .waitUntilSignaledValue_timeoutMS(oldest.serial, 20)
+                let spin_until = std::time::Instant::now() + std::time::Duration::from_micros(100);
+                // A short fence probe avoids the scheduler hop on a nearly finished frame.
+                let mut observed = false;
+                for _ in 0..4096 {
+                    if self.event.signaledValue() >= oldest.serial {
+                        observed = true;
+                        break;
+                    }
+                    if std::time::Instant::now() >= spin_until {
+                        break;
+                    }
+                    std::hint::spin_loop();
+                }
+                while !observed
+                    && !self
+                        .event
+                        .waitUntilSignaledValue_timeoutMS(oldest.serial, 20)
                 {
                     if oldest.cmd.status() == MTLCommandBufferStatus::Error {
                         break;
@@ -491,7 +538,7 @@ impl MetalDevice {
                     }
                 }
             }
-            self.reap();
+            self.reap(inspection).map_err(fail)?;
             if self.lost {
                 return Err(fail("device lost; fix: recover and rebuild".into()));
             }
@@ -510,20 +557,33 @@ impl MetalDevice {
                 .ok_or_else(|| fail("Metal command buffer allocation failed".into()))?;
             self.count.command_buffers_created(1);
             let mut transfers = Transfers::default();
-            if let Err(reason) = transfers.encode(self, &staged, &cmd, frame) {
-                transfers.end_blit();
-                return Err(fail(reason));
-            }
+            transfers
+                .encode(
+                    self,
+                    &staged,
+                    &ffi::EncoderScope { cmd: &cmd, cleanup },
+                    frame,
+                )
+                .map_err(fail)?;
             cmd.encodeSignalEvent_value(ProtocolObject::from_ref(&*self.event), serial);
             self.count.events_signaled(1);
             cmd.commit();
             self.count.command_buffers_committed(1);
+            for (id, snapshot) in transfers.snapshots.drain(..) {
+                self.layers.get_mut(&id).expect("attached surface").snapshot = Some(snapshot);
+            }
+            for surface in transfers.acquired.drain(..) {
+                self.layers
+                    .get_mut(&surface)
+                    .expect("attached surface")
+                    .submitted();
+            }
             for surface in transfers.skipped.drain(..) {
                 self.reply(id, ReplyBody::PresentSkipped { surface });
                 self.count.presents_skipped(1);
             }
             self.serial = serial;
-            self.belt.submitted(&transfers);
+            self.belt.submitted(&mut transfers);
             self.flight.push_back(InFlight {
                 serial,
                 submission: id,
@@ -565,10 +625,36 @@ impl MetalDevice {
         self.reply(id, ReplyBody::Committed);
         Ok(())
     }
-    fn reap(&mut self) {
-        if self.flight.is_empty() && self.retired.is_empty() {
-            return;
+    fn submit_outcome(
+        &mut self,
+        id: SubmissionId,
+        failed: Option<ffi::FailedEncoding>,
+        outcome: Result<(), Refusal>,
+    ) {
+        if let Some(encoder) = failed {
+            self.failed_encoding = Some(encoder);
+            self.reply(
+                id,
+                ReplyBody::Fault {
+                    command_index: None,
+                    reason: "Metal encoder could not close; fix: recover the device".into(),
+                },
+            );
+            self.lose_device();
+        } else if let Err(r) = outcome {
+            self.reply(id, ReplyBody::Refused(r));
         }
+    }
+    fn reap(&mut self, inspection: &mut Option<SubmissionId>) -> Result<(), String> {
+        *inspection = None;
+        if self.flight.is_empty() && self.retired.is_empty() {
+            return Ok(());
+        }
+        *inspection = Some(
+            self.flight
+                .front()
+                .map_or(SubmissionId(0), |f| f.submission),
+        );
         let completed = self.event.signaledValue();
         #[cfg(debug_assertions)]
         let completed = {
@@ -583,31 +669,47 @@ impl MetalDevice {
             completed.min(hold.unwrap_or(u64::MAX))
         };
         while let Some(f) = self.flight.front() {
+            let id = f.submission;
+            *inspection = Some(id);
             if f.cmd.status() == MTLCommandBufferStatus::Error {
-                let reason = format!("Metal command buffer failed: {:?}", f.cmd.error());
-                self.reply(
-                    f.submission,
-                    ReplyBody::Fault {
-                        command_index: None,
-                        reason,
-                    },
-                );
+                let reason = ffi::native("describe command buffer failure", || {
+                    ffi::error_text(f.cmd.error().as_deref())
+                })
+                .unwrap_or_else(|reason| reason);
+                self.fault(id, format!("Metal command buffer failed: {reason}"));
                 self.lose_device();
-                return;
+                break;
             }
             if f.serial > completed {
                 break;
             }
-            let f = self.flight.pop_front().unwrap();
-            for read in f.transfers.reads {
-                self.reply(f.submission, read.finish());
+            let reads = f
+                .transfers
+                .reads
+                .iter()
+                .map(|read| read.finish())
+                .collect::<Result<Vec<_>, _>>()?;
+            for read in reads {
+                self.reply(id, read);
             }
-            self.belt.recycle(f.transfers.chunks);
+            self.belt
+                .recycle(self.flight.pop_front().unwrap().transfers.chunks);
         }
+        *inspection = None;
         while self.retired.front().is_some_and(|(s, _)| *s <= completed) {
             self.retired.pop_front();
             self.count.objects_retired(1);
         }
+        Ok(())
+    }
+    fn fault(&mut self, id: SubmissionId, reason: String) {
+        self.reply(
+            id,
+            ReplyBody::Fault {
+                command_index: None,
+                reason,
+            },
+        );
     }
 }
 impl Device for MetalDevice {
@@ -624,43 +726,32 @@ impl Device for MetalDevice {
         {
             self.frame_record = MetalFrameRecord::default();
         }
-        autoreleasepool(|_| {
-            let outcome = self.check(frame).and_then(|changes| {
-                match objc2::exception::catch(AssertUnwindSafe(|| self.run(id, frame, changes))) {
-                    Ok(result) => result,
-                    Err(exception) => {
-                        let reason = format!("Metal exception: {exception:?}");
-                        if cfg!(debug_assertions) {
-                            self.reply(
-                                id,
-                                ReplyBody::Fault {
-                                    command_index: None,
-                                    reason,
-                                },
-                            );
-                            self.lose_device();
-                            Ok(())
-                        } else {
-                            eprintln!("{reason}");
-                            std::process::abort()
-                        }
-                    }
-                }
-            });
-            if let Err(r) = outcome {
-                self.reply(id, ReplyBody::Refused(r));
-            }
+        let cleanup = ffi::Cleanup::default();
+        let mut inspection = None;
+        let outcome = self.check(frame).and_then(|changes| {
+            ffi::native("submit", || {
+                self.run(id, frame, changes, &cleanup, &mut inspection)
+            })
+            .map_err(|reason| Refusal {
+                command_index: 0,
+                reason,
+            })?
         });
+        if let (Some(inspected), Err(refusal)) = (inspection, &outcome) {
+            self.fault(inspected, refusal.reason.clone());
+        }
+        self.submit_outcome(id, cleanup.into_inner(), outcome);
         #[cfg(debug_assertions)]
         {
             self.frame_record.calls = self.count.since(before);
         }
     }
     fn poll(&mut self) -> Vec<Reply> {
-        autoreleasepool(|_| {
-            self.reap();
-            std::mem::take(&mut self.replies)
-        })
+        let mut inspection = None;
+        if let Err(reason) = ffi::native("poll", || self.reap(&mut inspection)).and_then(|r| r) {
+            self.fault(inspection.unwrap_or(SubmissionId(0)), reason);
+        }
+        std::mem::take(&mut self.replies)
     }
 }
 fn identity(device: &ProtocolObject<dyn MTLDevice>) -> AdapterIdentity {

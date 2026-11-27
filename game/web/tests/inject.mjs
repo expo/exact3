@@ -7,7 +7,7 @@ export function instrument(host, worker, seed, html = '') {
   const args = /const args = (encode\(\{.*?\}, argumentsShape\));/;
   if (!args.test(worker)) throw Error('the worker\'s arguments seam is missing');
   worker = worker.replace(args, "const args = options.rawArgs ? Uint8Array.from(options.rawArgs.split(','), Number) : $1;");
-  worker = worker.replace("fetch(new URL('./refusals.json', import.meta.url))", "fetch(new URL(testTable || './refusals.json', import.meta.url))")
+  worker = worker.replace("readSidecar(new URL('./refusals.json', import.meta.url), lifetime.signal)", "readSidecar(new URL(testTable || './refusals.json', import.meta.url), lifetime.signal)")
     .replace('const { canvas, facts, options } = data;', "const { canvas, facts, options } = data; testTable = options.table ?? '';");
   worker = worker.replace('// Test worker seam.', `let testTable = '';
 const counts = { ran: [], submits: 0, polls: 0, ticks: 0, callbacks: 0, grows: 0, copies: 0, copied: 0, arena: 0, events: [] };
@@ -101,7 +101,7 @@ const nativeAdvance = advance;
   if (seed === 'live-capture') replace(capture, '(counts.frame = output().slice())');
   // The clock is the session's: a seed is a worker that ticks or draws by its own reckoning.
   if (seed === 'rest-wake') replace("invoke('live', now);", "advance(1); invoke('live', now);");
-  if (seed === 'held-recovery') replace("invoke('rebuild', device.generation()); if (!held) await draw(1, false);", "invoke('rebuild', device.generation()); await draw(1, false);");
+  if (seed === 'held-recovery') replace("await arrive(null, held || suspended ? null : () => draw(1, false));", "await arrive(null, () => draw(1, false));");
   if (seed === 'clock-picture') replace('async function draw(phase, inspect = true) {', 'async function draw(phase, inspect = true) { phase = (performance.now() % 1000) / 1000;');
   if (seed === 'input') replace("invoke('input');", '/* dropped admission */');
   if (seed === 'rest') { replace('if (turned.draw) await draw(', 'if (true) await draw('); replace('if (!turned.rest) schedule();', 'schedule();'); }
@@ -113,7 +113,7 @@ const nativeAdvance = advance;
   if (seed === 'typed-refusal') replace('const found = typed ? decodeRefusal(bytes, rows) :', 'const found = typed ? `E0001: ${rows.E0001.template}` :');
   if (seed === 'panic-message') replace("typeof rows[code].template === 'string' &&", 'false &&');
   if (seed === 'eager-table') replace('async function dispatch(data) {', 'table();\nasync function dispatch(data) {');
-  if (seed === 'table-per-refusal') replace('const table = () => refusals ??= fetch(', 'const table = () => refusals = fetch(');
+  if (seed === 'table-per-refusal') replace('const table = () => refusals ??= readSidecar(', 'const table = () => refusals = readSidecar(');
   if (seed === 'table-failure') replace('return `${code}: the refusal table could not be read; fix: reload the page`;', 'return text;');
   if (seed === 'table-fault') { replace('  try {\n', '  {\n'); replace('  } catch {}\n', '  }\n'); }
   if (seed === 'receipt-twice') replace('(error.described ??= sentence(error.bytes)', '(sentence(error.bytes)');
@@ -123,7 +123,7 @@ const nativeAdvance = advance;
   if (seed === 'atomic-resize') replace("invoke('resize', 0, width, height, ratio);", "try { invoke('resize', 0, width, height, ratio); } catch { return; }");
   if (seed === 'resize') host = host.replace('ratio: devicePixelRatio }', 'ratio: 1 }');
   if (seed === 'loss') replace("invoke('rebuild', device.generation());", '/* missing rebuild */');
-  if (seed === 'panic') replace('if (wasm?.panicked(pointer)) fail(error);', '/* missing fatal panic notification */');
+  if (seed === 'panic') replace('losses >= 5 || wasm?.panicked(pointer)', 'losses >= 5');
   if (seed === 'save') replace("put(Uint8Array.from(data.bytes)); invoke('load');", 'put(Uint8Array.from(data.bytes)); /* ignored load */');
   // When each tick ran, on the clock every page and worker shares.
   replace('const ran = n => {', 'const ran = n => { counts.ran.push([Number(wasm.next_tick(pointer)), performance.timeOrigin + performance.now()]); if (counts.ran.length > 3000) counts.ran.shift();');
@@ -195,7 +195,7 @@ export function ringSeed(source, seed) {
 /** A game's own page as its check page: it loads the probes (`?wasm=`) and a refusal table (`?table=`) by query, and its host imports the check module from beside the page. */
 export function probing(host, worker, html, module) {
   worker = worker.replaceAll("'./ring/", "'../ring/").replace("'./fixture.wasm'", "options.wasm ? './' + options.wasm : '../fixture.wasm'").replace('// Test worker seam.', "let testTable = '';")
-    .replace('const { canvas, facts, options } = data;', "const { canvas, facts, options } = data; testTable = options.table ?? '';").replace("fetch(new URL('./refusals.json', import.meta.url))", "fetch(new URL(testTable || './refusals.json', import.meta.url))");
+    .replace('const { canvas, facts, options } = data;', "const { canvas, facts, options } = data; testTable = options.table ?? '';").replace("readSidecar(new URL('./refusals.json', import.meta.url), lifetime.signal)", "readSidecar(new URL(testTable || './refusals.json', import.meta.url), lifetime.signal)");
   return { worker, messages: {}, host: module ? host.replace(`'${module}'`, `'.${module}'`) : host, html: html.replace('allowFallback:', "wasm: query.get('wasm') ?? '', table: query.get('table') ?? '', allowFallback:") };
 }
 

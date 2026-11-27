@@ -403,7 +403,7 @@ fn seeded_baked_shader_registration_and_pipeline_reflection() {
             },
             ShaderEntryReflection {
                 name: "fs".into(),
-                stage: Stages::VertexFragment,
+                stage: Stages::Fragment,
                 bindings: vec![],
                 vertex_inputs: vec![],
             },

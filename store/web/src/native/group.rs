@@ -221,7 +221,11 @@ struct Packet {
     data: Vec<u8>,
     end: usize,
 }
-fn packet(b: &[u8], ids: &Ids, any: bool, start: usize) -> Option<Packet> {
+fn packet(b: &[u8], ids: &Ids, chain: Chain, start: usize) -> Option<Packet> {
+    #[cfg(any(test, feature = "observe"))]
+    let (any, lengths) = (chain == Chain::ForeignFrames, chain != Chain::AnyLength);
+    #[cfg(not(any(test, feature = "observe")))]
+    let (any, lengths) = (false, chain == Chain::Sound);
     let mut pos = start;
     let mut take = |mut count| {
         let mut out = Vec::with_capacity(count);
@@ -252,14 +256,41 @@ fn packet(b: &[u8], ids: &Ids, any: bool, start: usize) -> Option<Packet> {
         return None;
     }
     let data = take(n)?;
-    (u32_at(&header, 60)? == crc32(&[&header[..60], &data])).then_some(Packet {
+    let logical: usize = u64_at(&header, 48)?.try_into().ok()?;
+    if u32_at(&header, 60)? != crc32(&[&header[..60], &data])
+        || (lengths && tag != *FLOOR && !one_record(logical, &data))
+    {
+        return None;
+    }
+    Some(Packet {
         tag,
         session: u64_at(&header, 32)?,
         origin: u64_at(&header, 40)?.try_into().ok()?,
-        logical: u64_at(&header, 48)?.try_into().ok()?,
+        logical,
         data,
         end: pos,
     })
+}
+
+/// Whether a group frame's data, at `logical` in the engine's view, is exactly one engine
+/// record by the record's own length field and its complement (§6, One record a frame).
+fn one_record(logical: usize, data: &[u8]) -> bool {
+    // The record's first eight bytes, read through the engine's word at a unit boundary.
+    let (mut prefix, mut at) = (Vec::with_capacity(8), 0);
+    while prefix.len() < 8 {
+        if at != 0 && (logical + at).is_multiple_of(UNIT) {
+            at += 8;
+        }
+        let Some(&x) = data.get(at) else {
+            return false;
+        };
+        prefix.push(x);
+        at += 1;
+    }
+    let length = u32::from_le_bytes(prefix[..4].try_into().unwrap());
+    let bytes = crate::log::RECORD_OVERHEAD.saturating_add(length as usize);
+    u32::from_le_bytes(prefix[4..].try_into().unwrap()) == !length
+        && data.len() == crate::log::framed_length(logical as u64, bytes)
 }
 
 /// The chain as the design reads it, or a seeded reading its checks refuse.
@@ -275,6 +306,9 @@ pub enum Chain {
     /// A frame is read whatever store and file it names.
     #[cfg(any(test, feature = "observe"))]
     ForeignFrames,
+    /// A group frame is read whatever its data holds past or short of one engine record.
+    #[cfg(any(test, feature = "observe"))]
+    AnyLength,
 }
 
 /// Replays the log `ids.file` of store `ids.store` by its chain (§2); the session is
@@ -294,7 +328,7 @@ struct Read {
 fn group_at(
     b: &[u8],
     ids: &Ids,
-    any: bool,
+    chain: Chain,
     place: usize,
     session: Option<u64>,
 ) -> Result<Option<Read>, Refusal> {
@@ -302,16 +336,17 @@ fn group_at(
     let fits = |p: &Packet, tag: &[u8; 8], s: Option<u64>| {
         p.tag == *tag && p.origin == place && s.is_none_or(|s| s == p.session)
     };
-    let primary = packet(b, ids, any, place).filter(|p| fits(p, FIRST, session));
+    let primary = packet(b, ids, chain, place).filter(|p| fits(p, FIRST, session));
     let known = primary.as_ref().map(|p| p.session).or(session);
     // A copy is read only where its own frames place it: at their aligned end.
     let copy = (1..=PROBE)
         .map(|k| place + k * UNIT)
         .take_while(|&c| c < b.len())
         .find_map(|c| {
-            let p = packet(b, ids, any, c).filter(|p| fits(p, FIRST, known))?;
+            let p = packet(b, ids, chain, c).filter(|p| fits(p, FIRST, known))?;
             let mut end = p.end;
-            while let Some(q) = packet(b, ids, any, end).filter(|q| fits(q, MORE, Some(p.session)))
+            while let Some(q) =
+                packet(b, ids, chain, end).filter(|q| fits(q, MORE, Some(p.session)))
             {
                 end = q.end;
             }
@@ -325,7 +360,7 @@ fn group_at(
     loop {
         let tag = if offset == 0 { FIRST } else { MORE };
         let read = |base: usize| {
-            packet(b, ids, any, base + offset).filter(|p| fits(p, tag, Some(session)))
+            packet(b, ids, chain, base + offset).filter(|p| fits(p, tag, Some(session)))
         };
         let (one, two) = (read(place), copy.and_then(read));
         if let (Some(a), Some(c)) = (&one, &two) {
@@ -371,21 +406,17 @@ fn group_at(
 
 /// A floor of `session` at `place` naming `logical`, or its copy in the next unit where
 /// this unit holds no whole frame of the log.
-fn floor_at(b: &[u8], ids: &Ids, any: bool, place: usize, session: u64, logical: usize) -> bool {
+fn floor_at(b: &[u8], ids: &Ids, chain: Chain, place: usize, session: u64, logical: usize) -> bool {
     let fits = |p: &Packet| {
         p.tag == *FLOOR && p.origin == place && p.session == session && p.logical == logical
     };
-    match packet(b, ids, any, place) {
+    match packet(b, ids, chain, place) {
         Some(p) => fits(&p),
-        None => packet(b, ids, any, place + UNIT).is_some_and(|p| fits(&p)),
+        None => packet(b, ids, chain, place + UNIT).is_some_and(|p| fits(&p)),
     }
 }
 
 pub fn replay_by(b: &[u8], ids: &Ids, chain: Chain) -> Result<Replay, Refusal> {
-    #[cfg(any(test, feature = "observe"))]
-    let any = chain == Chain::ForeignFrames;
-    #[cfg(not(any(test, feature = "observe")))]
-    let any = false;
     let witness = || damage("a later barrier witnesses damage before it");
     let mut logical = log_view(b, ids.store, ids.file)?;
     let (mut records, mut group_starts) = (Vec::new(), Vec::new());
@@ -396,7 +427,7 @@ pub fn replay_by(b: &[u8], ids: &Ids, chain: Chain) -> Result<Replay, Refusal> {
         let open = fresh || chain == Chain::SessionAnywhere;
         #[cfg(not(any(test, feature = "observe")))]
         let (open, _) = (fresh, chain);
-        if let Some(g) = group_at(b, ids, any, place, if open { None } else { session })? {
+        if let Some(g) = group_at(b, ids, chain, place, if open { None } else { session })? {
             if !whole {
                 return Err(witness());
             }
@@ -416,7 +447,7 @@ pub fn replay_by(b: &[u8], ids: &Ids, chain: Chain) -> Result<Replay, Refusal> {
             continue;
         }
         if let Some(s) = session.filter(|_| since) {
-            if floor_at(b, ids, any, place, s, logical.len()) {
+            if floor_at(b, ids, chain, place, s, logical.len()) {
                 if !whole {
                     return Err(witness());
                 }
@@ -436,7 +467,7 @@ pub fn replay_by(b: &[u8], ids: &Ids, chain: Chain) -> Result<Replay, Refusal> {
         place
     };
     for at in (place..b.len()).step_by(UNIT) {
-        if let Some(p) = packet(b, ids, any, at) {
+        if let Some(p) = packet(b, ids, chain, at) {
             let own = p.tag != *MORE && p.origin == at;
             if own && (fresh || Some(p.session) == session) {
                 return Err(witness());

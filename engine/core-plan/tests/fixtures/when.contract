@@ -1,0 +1,10 @@
+component App
+  state visible = false
+  action show
+    visible = true
+  view
+    view
+      if visible
+        text "shown" testId="answer"
+      else
+        text "hidden" testId="answer"

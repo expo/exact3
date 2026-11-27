@@ -41,7 +41,12 @@ Rest costs zero callbacks, submissions and polls at 64 and 512 retained bodies.
 Live catch-up is capped at four ticks per callback; suspension discards time.
 Stopping at rest marks the clock idle. The first wake callback resets its origin
 and remainder, running zero ticks; active callbacks keep their elapsed time.
-Held recovery rebuilds resources and waits for an explicit draw at its phase.
+Recovery waits for a wanted frame: a visible live page, or an explicit held draw.
+Suspension defers recovery and submission; an owed frame is paid once on resume.
+Five losses without a presentation fail the page once, including on a resume or
+request. Only a presented frame resets the count; idle held losses cost nothing.
+The recovery model checks every event continuation through length seven and
+fixed-seed sequences of two hundred events against the worker and its assets.
 
 The ABI uses an opaque session pointer and one session-owned input allocation.
 `session_new(generation, identity)` allocates it; `allocate(session, length)`

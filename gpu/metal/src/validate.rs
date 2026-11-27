@@ -235,10 +235,8 @@ impl<'a, F: Fn(ShaderKey) -> Option<&'a ShaderReflection>> Checks<'a, F> {
         fragment: Option<&str>,
     ) -> Result<BindingSizes, String> {
         let entry = |name: &str, stage| {
-            reflection
-                .entries
-                .iter()
-                .find(|e| e.name == name && (e.stage == stage || e.stage == Stages::VertexFragment))
+            exact_gpu_manifest::metal_entry_index(reflection, name.as_bytes(), stage)
+                .map(|index| &reflection.entries[index])
         };
         let vertex = entry(vertex, Stages::Vertex)
             .ok_or("baked shader vertex entry; fix: choose a reflected vertex entry")?;

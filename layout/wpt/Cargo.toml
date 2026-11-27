@@ -1,0 +1,22 @@
+[package]
+name = "exact-layout-wpt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+autotests = false
+
+[[test]]
+name = "wpt"
+path = "tests/wpt.rs"
+
+[dev-dependencies]
+cssparser = "0.36"
+exact-layout = { path = "../api" }
+exact-layout-block = { path = "../block" }
+exact-layout-flex = { path = "../flex" }
+exact-layout-grid = { path = "../grid" }
+regex = "1"
+scraper = { version = "0.26", default-features = false, features = ["errors"] }
+sha2 = "0.10"
+ttf-parser = "0.25"

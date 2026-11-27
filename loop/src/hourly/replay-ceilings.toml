@@ -135,6 +135,7 @@ grow = [
   [8, "Three short GPU checks and five hourly checks build in the standalone GPU workspace."],
   [-1, "Consolidate the portable GPU checks and run the package-local Metal law hourly."],
   [7, "The three rigid-body suites and four hourly checks build in the game workspace."],
+  [1, "The shader manifest field corruption row builds in the standalone GPU workspace."],
   [4, "The JavaScript family's Test262 suite, release benchmark, size probe and SDK admission rows each build what they run in the shared build directory."],
   [1, "The spatial pile unit tests build their test executable in the shared build directory."],
 ]

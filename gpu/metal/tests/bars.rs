@@ -315,7 +315,7 @@ fn first(d: &mut impl Device, f: &Frame) -> Duration {
     }
 }
 fn load_native(dir: &Path, device: &mut MetalDevice) -> Result<Frame, String> {
-    let (frame, variants) = first_frame::load(dir);
+    let (frame, variants) = first_frame::load(dir)?;
     device.register_shaders(variants)?;
     Ok(frame)
 }
@@ -334,8 +334,12 @@ fn launch(mode: &str, dir: &Path) {
         let warm = mode == "warm";
         let mut d = MetalDevice::new(Default::default()).unwrap();
         let frame = load_native(dir, &mut d).unwrap();
-        d.install_binary_archive(warm.then_some(archive.as_path()))
-            .unwrap();
+        assert_eq!(
+            d.install_binary_archive(warm.then_some(archive.as_path()))
+                .unwrap(),
+            warm,
+            "warm admission requires the compatible saved archive"
+        );
         let before = start_load(mode);
         let elapsed = first(&mut d, &frame);
         finish_load(mode, before);
@@ -396,20 +400,31 @@ fn first_frame_24_pipelines() {
 }
 
 #[test]
-fn seeded_first_frame_loader_refuses_swapped_libraries() {
-    let (dir, nonce) = scratch("swap");
+fn seeded_first_frame_loader_refuses_corrupted_library() {
+    let (dir, nonce) = scratch("corruption");
     first_frame::prepare(&pipelines(nonce), &dir);
-    let (_, variants) = first_frame::load(&dir);
-    let [a, b] = [&variants[0], &variants[1]].map(|v| first_frame::library(&dir, v.key));
-    let (left, right) = (fs::read(&a).unwrap(), fs::read(&b).unwrap());
-    assert_ne!(left, right);
-    fs::write(a, right).unwrap();
-    fs::write(b, left).unwrap();
+    let path = dir.join(first_frame::MANIFEST);
+    let original = fs::read(&path).unwrap();
+    let mut corrupted = original.clone();
+    *corrupted.last_mut().unwrap() ^= 1;
+    fs::write(&path, corrupted).unwrap();
     let mut d = MetalDevice::new(Default::default()).unwrap();
-    let result = load_native(&dir, &mut d);
+    assert_eq!(
+        load_native(&dir, &mut d).unwrap_err(),
+        "invalid Metal manifest entry: Metal manifest SHA-256 mismatch"
+    );
+
+    let frame = decode(&fs::read(dir.join("native.frame")).unwrap()).unwrap();
+    d.submit(SubmissionId(2), &frame);
+    assert!(
+        matches!(&d.poll()[..], [Reply {body: ReplyBody::Refused(r), ..}]
+        if r.reason.contains("shader"))
+    );
+    fs::write(path, original).unwrap();
+    let round_trip = load_native(&dir, &mut d).unwrap();
+    assert_eq!(round_trip, frame);
+    let _ = first(&mut d, &round_trip);
     fs::remove_dir_all(dir).unwrap();
-    assert_eq!(result.unwrap_err(), "Metal manifest SHA-256 mismatch");
-    eprintln!("first-frame loader refused swapped libraries: Metal manifest SHA-256 mismatch");
 }
 
 fn scratch(label: &str) -> (PathBuf, u64) {

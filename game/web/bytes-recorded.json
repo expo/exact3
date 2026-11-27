@@ -8,7 +8,8 @@
       {"bytes": 1665, "for": "a page's start begun early, the renderer's fixes, a store's settings held to one rule, and clips, cameras and curves at their boundaries"},
       {"bytes": 925, "for": "a world's publications and a page's controls, and the render core's seams for particles: what each leaves in a page that uses neither"},
       {"bytes": 566, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"},
-      {"bytes": 170, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"}
+      {"bytes": 170, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"},
+      {"bytes": 592, "for": "the page host's lifecycle rules: close, stop, loss, suspension and refusals"}
     ]
   },
   "stable": {
@@ -20,17 +21,23 @@
       {"bytes": 1495, "for": "a page's start begun early, the renderer's fixes, a store's settings held to one rule, and clips, cameras and curves at their boundaries"},
       {"bytes": 922, "for": "a world's publications and a page's controls, and the render core's seams for particles: what each leaves in a page that uses neither"},
       {"bytes": 513, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"},
-      {"bytes": 334, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"}
+      {"bytes": 334, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"},
+      {"bytes": 504, "for": "the page host's lifecycle rules: close, stop, loss, suspension and refusals"},
+      {"bytes": 308, "for": "the page host's lifecycle rules with the particle kind's pictures and Plant Life's art in the tree: close, stop, loss, suspension and refusals"}
     ]
   },
   "lantern-field": {
     "total": 231903,
-    "grow": [],
-    "exception": "The installed local particle kind exceeds the capabilities tier; the recorded total is the delivery bound."
+    "grow": [
+      {"bytes": 581, "for": "the page host's lifecycle rules: close, stop, loss, suspension and refusals"},
+      {"bytes": 189, "for": "the page host's lifecycle rules with the particle kind's pictures and Plant Life's art in the tree: close, stop, loss, suspension and refusals"}
+    ]
   },
   "lantern-field-stable": {
     "total": 271973,
-    "grow": []
+    "grow": [
+      {"bytes": 931, "for": "the page host's lifecycle rules: close, stop, loss, suspension and refusals"}
+    ]
   },
   "sounding-nightly": {
     "total": 194580,
@@ -42,7 +49,9 @@
       {"bytes": 620, "for": "a sound placed in the world and a listener found from the pose marks, as landed"},
       {"bytes": 788, "for": "a world's publications and a page's controls, and the render core's seams for particles: what each leaves in a page that uses neither"},
       {"bytes": 452, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"},
-      {"bytes": 253, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"}
+      {"bytes": 253, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"},
+      {"bytes": 719, "for": "the page host's lifecycle rules: close, stop, loss, suspension and refusals"},
+      {"bytes": 245, "for": "the page host's lifecycle rules with the particle kind's pictures and Plant Life's art in the tree: close, stop, loss, suspension and refusals"}
     ]
   },
   "sounding-stable": {
@@ -54,13 +63,16 @@
       {"bytes": 2099, "for": "a page's start begun early, the renderer's fixes, a store's settings held to one rule, and clips, cameras and curves at their boundaries"},
       {"bytes": 516, "for": "a window host that paces by its monitor and saves whole, and the particles crate"},
       {"bytes": 786, "for": "a world's publications and a page's controls, and the render core's seams for particles: what each leaves in a page that uses neither"},
-      {"bytes": 759, "for": "a session asks a lit renderer for lit views, and a present tells world scopes from one place apart (checkout-dependent; within about 500 of noise)"}
+      {"bytes": 759, "for": "a session asks a lit renderer for lit views, and a present tells world scopes from one place apart (checkout-dependent; within about 500 of noise)"},
+      {"bytes": 604, "for": "the page host's lifecycle rules: close, stop, loss, suspension and refusals"},
+      {"bytes": 319, "for": "the page host's lifecycle rules with the particle kind's pictures and Plant Life's art in the tree: close, stop, loss, suspension and refusals"}
     ]
   },
   "belfry-nightly": {
     "total": 278140,
     "grow": [
-      {"bytes": 489, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"}
+      {"bytes": 489, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"},
+      {"bytes": 1152, "for": "the page host's lifecycle rules: close, stop, loss, suspension and refusals"}
     ]
   },
   "belfry-stable": {
@@ -73,21 +85,26 @@
       {"bytes": 1815, "for": "the three core lanes: a session awake for queued input, saved state at its edges, presents that finish their cleanup"},
       {"bytes": 1572, "for": "a page's start begun early, the renderer's fixes, a store's settings held to one rule, and clips, cameras and curves at their boundaries"},
       {"bytes": 786, "for": "where a sound is heard and on which clock, and a heightfield that states its version"},
-      {"bytes": 936, "for": "a world's publications and a page's controls, and the render core's seams for particles: what each leaves in a page that uses neither"}
+      {"bytes": 936, "for": "a world's publications and a page's controls, and the render core's seams for particles: what each leaves in a page that uses neither"},
+      {"bytes": 912, "for": "the page host's lifecycle rules: close, stop, loss, suspension and refusals"}
     ]
   },
   "easel-nightly": {
     "total": 181085,
     "grow": [
       {"bytes": 1138, "for": "Plant Life's page, and the pages as they read with a lit view's statement and the keeper's record"},
-      {"bytes": 390, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"}
+      {"bytes": 390, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"},
+      {"bytes": 569, "for": "the page host's lifecycle rules: close, stop, loss, suspension and refusals"},
+      {"bytes": 144, "for": "the page host's lifecycle rules with the particle kind's pictures and Plant Life's art in the tree: close, stop, loss, suspension and refusals"}
     ]
   },
   "easel-stable": {
     "total": 205301,
     "grow": [
       {"bytes": 1278, "for": "Plant Life's page, and the pages as they read with a lit view's statement and the keeper's record"},
-      {"bytes": 370, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"}
+      {"bytes": 370, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"},
+      {"bytes": 580, "for": "the page host's lifecycle rules: close, stop, loss, suspension and refusals"},
+      {"bytes": 201, "for": "the page host's lifecycle rules with the particle kind's pictures and Plant Life's art in the tree: close, stop, loss, suspension and refusals"}
     ]
   },
   "drift-kept-nightly": {
@@ -99,7 +116,8 @@
       {"bytes": 1578, "for": "a page's start begun early, the renderer's fixes, a store's settings held to one rule, and clips, cameras and curves at their boundaries"},
       {"bytes": 977, "for": "a world's publications and a page's controls, and the render core's seams for particles: what each leaves in a page that uses neither"},
       {"bytes": 571, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"},
-      {"bytes": 339, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"}
+      {"bytes": 339, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"},
+      {"bytes": 564, "for": "the page host's lifecycle rules: close, stop, loss, suspension and refusals"}
     ]
   },
   "drift-kept-stable": {
@@ -111,7 +129,9 @@
       {"bytes": 1654, "for": "a page's start begun early, the renderer's fixes, a store's settings held to one rule, and clips, cameras and curves at their boundaries"},
       {"bytes": 841, "for": "a world's publications and a page's controls, and the render core's seams for particles: what each leaves in a page that uses neither"},
       {"bytes": 685, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"},
-      {"bytes": 259, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"}
+      {"bytes": 259, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"},
+      {"bytes": 651, "for": "the page host's lifecycle rules: close, stop, loss, suspension and refusals"},
+      {"bytes": 133, "for": "the page host's lifecycle rules with the particle kind's pictures and Plant Life's art in the tree: close, stop, loss, suspension and refusals"}
     ]
   },
   "sounding-kept-nightly": {
@@ -122,7 +142,8 @@
       {"bytes": 1900, "for": "the three core lanes: a session awake for queued input, saved state at its edges, presents that finish their cleanup"},
       {"bytes": 2075, "for": "a page's start begun early, the renderer's fixes, a store's settings held to one rule, and clips, cameras and curves at their boundaries"},
       {"bytes": 1354, "for": "a world's publications and a page's controls, and the render core's seams for particles: what each leaves in a page that uses neither"},
-      {"bytes": 858, "for": "a session asks a lit renderer for lit views, and a present tells world scopes from one place apart (checkout-dependent; within about 500 of noise)"}
+      {"bytes": 858, "for": "a session asks a lit renderer for lit views, and a present tells world scopes from one place apart (checkout-dependent; within about 500 of noise)"},
+      {"bytes": 794, "for": "the page host's lifecycle rules: close, stop, loss, suspension and refusals"}
     ]
   },
   "sounding-kept-stable": {
@@ -133,7 +154,9 @@
       {"bytes": 1956, "for": "the three core lanes: a session awake for queued input, saved state at its edges, presents that finish their cleanup"},
       {"bytes": 2119, "for": "a page's start begun early, the renderer's fixes, a store's settings held to one rule, and clips, cameras and curves at their boundaries"},
       {"bytes": 1116, "for": "a world's publications and a page's controls, and the render core's seams for particles: what each leaves in a page that uses neither"},
-      {"bytes": 641, "for": "a session asks a lit renderer for lit views, and a present tells world scopes from one place apart (checkout-dependent; within about 500 of noise)"}
+      {"bytes": 641, "for": "a session asks a lit renderer for lit views, and a present tells world scopes from one place apart (checkout-dependent; within about 500 of noise)"},
+      {"bytes": 958, "for": "the page host's lifecycle rules: close, stop, loss, suspension and refusals"},
+      {"bytes": 149, "for": "the page host's lifecycle rules with the particle kind's pictures and Plant Life's art in the tree: close, stop, loss, suspension and refusals"}
     ]
   },
   "host-count-nightly": {
@@ -142,7 +165,8 @@
       {"bytes": 5670, "for": "a world's publications and a page's controls"},
       {"bytes": 527, "for": "a world's publications and a page's controls, and the render core's seams for particles: what each leaves in a page that uses neither"},
       {"bytes": 184, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"},
-      {"bytes": 7160, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"}
+      {"bytes": 7160, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"},
+      {"bytes": 578, "for": "the page host's lifecycle rules: close, stop, loss, suspension and refusals"}
     ]
   },
   "host-count-stable": {
@@ -150,7 +174,9 @@
     "grow": [
       {"bytes": 5536, "for": "a world's publications and a page's controls"},
       {"bytes": 550, "for": "a world's publications and a page's controls, and the render core's seams for particles: what each leaves in a page that uses neither"},
-      {"bytes": 7224, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"}
+      {"bytes": 7224, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"},
+      {"bytes": 608, "for": "the page host's lifecycle rules: close, stop, loss, suspension and refusals"},
+      {"bytes": 169, "for": "the page host's lifecycle rules with the particle kind's pictures and Plant Life's art in the tree: close, stop, loss, suspension and refusals"}
     ]
   },
   "plant-life-nightly": {
@@ -160,7 +186,8 @@
       {"bytes": 28111, "for": "the art as models from files: model looks and their producer, the catalogue, each group's arrival, the asset shell's calls"},
       {"bytes": 1673, "for": "a host's bound given to the art's arrival, its calls under the session's guard, a catalogue that lacks a model refused naming its file, a winding drawn only while an owner draws in it, unripe fruit recoloured and growth through each stage"},
       {"bytes": 2519, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"},
-      {"bytes": 254, "for": "a plant drawn as its soil mound and its model on it, the orchard's trees with theirs"}
+      {"bytes": 254, "for": "a plant drawn as its soil mound and its model on it, the orchard's trees with theirs"},
+      {"bytes": 789, "for": "the page host's lifecycle rules: close, stop, loss, suspension and refusals"}
     ]
   },
   "plant-life-stable": {
@@ -170,7 +197,9 @@
       {"bytes": 30846, "for": "the art as models from files: model looks and their producer, the catalogue, each group's arrival, the asset shell's calls"},
       {"bytes": 2012, "for": "a host's bound given to the art's arrival, its calls under the session's guard, a catalogue that lacks a model refused naming its file, a winding drawn only while an owner draws in it, unripe fruit recoloured and growth through each stage"},
       {"bytes": 2502, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"},
-      {"bytes": 84, "for": "a plant drawn as its soil mound and its model on it, the orchard's trees with theirs"}
+      {"bytes": 84, "for": "a plant drawn as its soil mound and its model on it, the orchard's trees with theirs"},
+      {"bytes": 643, "for": "the page host's lifecycle rules: close, stop, loss, suspension and refusals"},
+      {"bytes": 472, "for": "the page host's lifecycle rules with the particle kind's pictures and Plant Life's art in the tree: close, stop, loss, suspension and refusals"}
     ]
   }
 }

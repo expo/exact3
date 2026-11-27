@@ -70,6 +70,9 @@ impl Host for Locked {
 pub struct Directory {
     options: Options,
     parts: Config,
+    /// The seed: format 2's guard reads headers alone, not names.
+    #[cfg(test)]
+    pub(crate) unguarded_names: bool,
 }
 
 impl Directory {
@@ -78,6 +81,14 @@ impl Directory {
             options,
             ..Self::default()
         }
+    }
+
+    /// Whether format 2's guard reads names as well as headers.
+    fn guarded(&self) -> bool {
+        #[cfg(test)]
+        return !self.unguarded_names;
+        #[cfg(not(test))]
+        true
     }
 
     fn engine(&self, disk: &Disk) -> Result<WebDirectory<Locked>, Refusal> {
@@ -129,7 +140,7 @@ impl StoreDirectory for Directory {
     type Handle = Handle;
 
     fn open(&self, dir: &Path, epoch: Epoch) -> Result<Handle, Refusal> {
-        self.open_disk(Disk::open(dir)?, dir, epoch)
+        self.open_disk(Disk::open_by(dir, self.guarded())?, dir, epoch)
     }
 
     fn close(&self, store: Handle) -> Result<(), Refusal> {
@@ -138,7 +149,7 @@ impl StoreDirectory for Directory {
     }
 
     fn destroy(&self, dir: &Path) -> Result<(), Refusal> {
-        let disk = Disk::open(dir)?;
+        let disk = Disk::open_by(dir, self.guarded())?;
         let engine = self.engine(&disk)?;
         disk.create(0)?;
         disk.create(1)?;

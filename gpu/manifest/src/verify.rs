@@ -81,6 +81,18 @@ impl MetalStageSlots {
     }
 }
 
+/// Index shared by the reflection and its verified, parallel Metal stage map.
+pub fn metal_entry_index(
+    reflection: &ShaderReflection,
+    name: &[u8],
+    stage: Stages,
+) -> Option<usize> {
+    reflection
+        .entries
+        .iter()
+        .position(|entry| entry.stage == stage && entry.name.as_bytes() == name)
+}
+
 impl BakedMetalVariant {
     pub fn verify(
         &self,
@@ -110,7 +122,16 @@ impl BakedMetalVariant {
         if self.stages.len() != self.reflection.entries.len() {
             return Err("incomplete Metal entry map".into());
         }
+        let mut identities = BTreeSet::new();
         for (stage, entry) in self.stages.iter().zip(&self.reflection.entries) {
+            let vertex = match entry.stage {
+                Stages::Vertex => true,
+                Stages::Fragment => false,
+                Stages::VertexFragment => return Err("combined Metal shader entry stage".into()),
+            };
+            if !identities.insert((vertex, &entry.name)) {
+                return Err("duplicate Metal shader entry".into());
+            }
             if stage.entry_wgsl != entry.name
                 || stage.stage != entry.stage
                 || stage.entry_msl.is_empty()

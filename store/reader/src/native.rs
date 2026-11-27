@@ -232,8 +232,10 @@ fn decode(partition: u128, selector: &[u8], files: &Image) -> Result<Outcome, Ou
     if newer_head(&owner, slots)?.is_some_and(|h| h.root > generation) {
         return refuse(Rule::Manifest);
     }
-    // A counter that cannot advance is damage (§6, Counters).
-    if u64_at(root, 88) == Some(u64::MAX) || generation == u64::MAX {
+    // A counter that cannot advance is damage (§6, Counters): the last commit, the root
+    // generation, the epoch, and the generation of the next root, which names a manifest.
+    let stuck = [u64_at(root, 88), Some(generation), u64_at(root, 40)];
+    if stuck.contains(&Some(u64::MAX)) || u32::try_from(generation + 1).is_err() {
         return refuse(Rule::Sequence);
     }
     let named = file(&format!("m{}", u32_at(root, 48).unwrap()))?;
@@ -245,6 +247,10 @@ fn decode(partition: u128, selector: &[u8], files: &Image) -> Result<Outcome, Ou
         return refuse(Rule::Manifest);
     }
     let manifest = common(named[..SLOT].to_vec(), MANIFEST)?;
+    // The next file number, which the writer refuses at its maximum.
+    if u32_at(&manifest, 32) == Some(u32::MAX) {
+        return refuse(Rule::Sequence);
+    }
     if let Some(m) = bare(&manifest) {
         return parted(root, selector, &m, files);
     }
@@ -333,17 +339,43 @@ fn frame(b: &[u8], ids: &[u8; 24], at: usize) -> Option<Frame> {
         return None;
     }
     let (next, data) = field(b, cursor, at, n)?;
-    if crc32(&[&h[..60], &data]) != u32_at(&h, 60)? {
+    let offset = usize::try_from(u64_at(&h, 48)?).ok()?;
+    if crc32(&[&h[..60], &data]) != u32_at(&h, 60)? || (tag != *FLOOR && !one_record(offset, &data))
+    {
         return None;
     }
     Some(Frame {
         tag,
         session: u64_at(&h, 32)?,
         origin: usize::try_from(u64_at(&h, 40)?).ok()?,
-        offset: usize::try_from(u64_at(&h, 48)?).ok()?,
+        offset,
         data,
         next,
     })
+}
+
+/// Whether a group frame's data at the view offset `offset` is exactly one format 1
+/// record: its 28-byte prefix opens with a length and that length's complement, then the
+/// entries and a 4-byte sum, with eight zero bytes at each later unit of the view.
+fn one_record(offset: usize, data: &[u8]) -> bool {
+    let boundary = UNIT - offset % UNIT;
+    let word = |i: usize| i >= boundary && (i - boundary) % UNIT < 8;
+    let prefix: Option<Vec<u8>> = (0..)
+        .filter(|&i| !word(i))
+        .take(8)
+        .map(|i| data.get(i).copied())
+        .collect();
+    let Some(prefix) = prefix else {
+        return false;
+    };
+    let length = u32_at(&prefix, 0).unwrap_or(0);
+    if u32_at(&prefix, 4) != Some(!length) {
+        return false;
+    }
+    let bytes = 32usize.saturating_add(length as usize);
+    let first = UNIT - offset % UNIT;
+    let words = bytes.saturating_sub(first).div_ceil(UNIT - 8);
+    data.len() == bytes.saturating_add(8 * words)
 }
 
 /// A frame of `tag` at a unit boundary `at`, tested by its first bytes before it is read.

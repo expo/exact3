@@ -1,13 +1,57 @@
 use crate::{bake_metal, reflect_wgsl};
 use exact_gpu_device::*;
 use exact_gpu_manifest::*;
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{self, Write},
+    path::Path,
+};
 
 pub struct RewrittenRecording {
     pub frames: Vec<Frame>,
     pub sources: Vec<SourceShaderEntry>,
     pub metal_variants: Vec<BakedMetalVariant>,
 }
+
+impl RewrittenRecording {
+    /// Writes the native shader table and its sealed libraries. Source stays in the build.
+    pub fn write_metal_manifest(&self, path: &Path) -> Result<(), String> {
+        let bytes = encode_metal_manifest(&self.metal_variants)?;
+        write_manifest(path, |file| file.write_all(&bytes))
+            .map_err(|e| format!("write Metal manifest: {e}"))
+    }
+}
+
+fn write_manifest(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
+    for suffix in 0.. {
+        let temporary =
+            path.with_file_name(format!(".metal-manifest-{}-{suffix}", std::process::id()));
+        if temporary == path {
+            continue;
+        }
+        let mut file = match fs::File::create_new(&temporary) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        };
+        let written = write(&mut file).and_then(|()| file.sync_all());
+        drop(file);
+        let result = written.and_then(|()| fs::rename(&temporary, path));
+        if result.is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+        return result;
+    }
+    unreachable!("unbounded temporary file sequence")
+}
+
+#[cfg(test)]
+#[path = "rewrite_tests.rs"]
+mod tests;
 
 pub fn rewrite_frames_source_only(
     frames: &[Frame],

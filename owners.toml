@@ -403,3 +403,7 @@ owner = "runner"
 [[owner]]
 path = "js/vm-fixtures"
 owner = "runner"
+
+[[owner]]
+path = "layout/wpt"
+owner = "kernel"

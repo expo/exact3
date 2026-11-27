@@ -46,6 +46,20 @@ pub enum Defect {
     RestsOnFirstHead,
     /// The clean test takes a head under any root as under the selected one.
     AnyRootsHead,
+    /// Creation publishes the selector before it renames the staged incarnation.
+    SelectorFirst,
+    /// An open that finds `selected` unset syncs the partition directory instead of
+    /// publishing the selector again.
+    SelectorSyncOnly,
+    /// Creation that finds the partition directory present only syncs its parent.
+    ParentSyncOnly,
+    /// A publication refused before its first visible write keeps the refused manifest as
+    /// the host's view of its slot.
+    ManifestViewKept,
+    /// An open takes a root or manifest whose counter cannot advance.
+    CountersUnchecked,
+    /// Creation's resumption removes the leftovers it judged before it judges the rest.
+    RemovesBeforeJudging,
 }
 
 pub struct Medium {

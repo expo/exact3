@@ -62,6 +62,18 @@ fn first_unit(ids: &[u8; 24]) -> Vec<u8> {
     b
 }
 
+/// One format 1 record around `fill`: its length and the length's complement, the rest of
+/// its prefix, `fill` and its sum, as a group frame's data must be.
+fn record(fill: &[u8]) -> Vec<u8> {
+    let length = fill.len() as u32;
+    let mut b = length.to_le_bytes().to_vec();
+    b.extend((!length).to_le_bytes());
+    b.resize(28, 0);
+    b.extend(fill);
+    b.extend([0; 4]);
+    b
+}
+
 /// A copied group of one frame at `place` and its copy; the place after them.
 fn copied(
     log: &mut Vec<u8>,
@@ -82,7 +94,7 @@ fn copied(
 fn sessions(floor: bool) -> Vec<u8> {
     let ids = ids(9);
     let mut log = first_unit(&ids);
-    let a = vec![b'a'; 100];
+    let a = record(&[b'a'; 100]);
     let mut place = copied(&mut log, &ids, 0xA, UNIT, UNIT, &a);
     if floor {
         let length = UNIT + a.len();
@@ -90,7 +102,7 @@ fn sessions(floor: bool) -> Vec<u8> {
         lay(&mut log, place + UNIT, FLOOR, &ids, 0xA, place, length, &[]);
         place += 2 * UNIT;
     }
-    copied(&mut log, &ids, 0xB, place, 2 * UNIT, b"stale-b");
+    copied(&mut log, &ids, 0xB, place, 2 * UNIT, &record(b"stale-b"));
     log.resize(log.len().next_multiple_of(UNIT), 0);
     log
 }
@@ -109,7 +121,7 @@ fn a_session_changes_only_at_unit_one_or_after_a_floor() {
         !holds(&sound, b"stale-b"),
         "the sound chain took a stale group"
     );
-    assert_eq!(sound.as_ref().map(Vec::len), Ok(UNIT + 100));
+    assert_eq!(sound.as_ref().map(Vec::len), Ok(UNIT + 132));
     let after = unpack_log(&sessions(true), &ids, Chain::Sound);
     assert!(
         holds(&after, b"stale-b"),
@@ -124,7 +136,7 @@ fn a_session_changes_only_at_unit_one_or_after_a_floor() {
     println!(
         "seed: a chain that admits a change of session anywhere but after a floor accepts a stale group ({} view bytes, sound {})",
         seeded.map_or(0, |v| v.len()),
-        UNIT + 100
+        UNIT + 132
     );
 }
 
@@ -207,4 +219,27 @@ fn heads_are_read_in_either_slot_and_two_of_one_generation_refused() {
     assert_eq!(read(ignored), Outcome::CannotRecover(Rule::Missing));
     let above = [head(2, 2), head(1, 1)];
     assert_eq!(read(above), Outcome::CannotRecover(Rule::Manifest));
+}
+
+/// One record a frame (§6): a group whose frame holds ten zero bytes past its record, in
+/// its primary and its copy, is not read.
+#[test]
+fn a_frame_holding_more_than_its_record_is_not_read() {
+    let ids = ids(9);
+    let mut log = first_unit(&ids);
+    let mut data = record(&[b'a'; 100]);
+    data.extend([0; 10]);
+    copied(&mut log, &ids, 0xA, UNIT, UNIT, &data);
+    log.resize(log.len().next_multiple_of(UNIT), 0);
+    let view = unpack_log(&log, &ids, Chain::Sound);
+    assert!(!holds(&view, &[b'a'; 100]), "{view:?}");
+    let exact = copied(
+        &mut first_unit(&ids),
+        &ids,
+        0xA,
+        UNIT,
+        UNIT,
+        &record(&[b'a'; 100]),
+    );
+    assert!(exact > UNIT);
 }

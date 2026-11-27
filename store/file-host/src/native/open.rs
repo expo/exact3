@@ -80,6 +80,10 @@ impl Volume {
     /// Step 2: the selected root written again at the next generation and the open's
     /// epoch to the older scratch slot and synced, then its first head, synced.
     fn certify(&mut self) -> io::Result<()> {
+        self.certify_then(true)
+    }
+    /// As `certify`; creation's last step leaves the first head unsynced (§5, step 6).
+    pub(super) fn certify_then(&mut self, sync_head: bool) -> io::Result<()> {
         let ends = self.certified_ends();
         for (i, n) in self.root.logs.into_iter().enumerate() {
             if let Some(Contents::Log(l)) = self.files.get_mut(&n).map(|e| &mut e.contents) {
@@ -101,7 +105,7 @@ impl Volume {
         if self.seeded("UnsyncedCertification") {
             return self.write_root_unsynced(root, &layout);
         }
-        self.write_root(root, &layout)
+        self.write_root_then(root, &layout, sync_head)
     }
     /// The clean test (§2): the live log's chain ends where a session may begin, every unit
     /// past it to the allocated end reads zero, the engine kept every record, and the
@@ -137,7 +141,10 @@ impl Volume {
             // again before any root records it (§5).
             let partition = self.dir.parent().ok_or(io::ErrorKind::InvalidInput)?;
             let bytes = selector_bytes(self.selector);
-            self.names.bytes(&partition.join("selector"), &bytes)?;
+            match self.seeded("SelectorSyncOnly") {
+                true => self.names.directory(&partition.to_owned())?,
+                false => self.names.bytes(&partition.join("selector"), &bytes)?,
+            }
         }
         let mut certified = false;
         if !under {
@@ -295,13 +302,6 @@ impl Volume {
         let replaced = self.dir.join(format!("m{}", root.manifest));
         self.names.unlink(&replaced)?;
         self.names.directory(&self.dir)
-    }
-    /// Creation's last step (§5): a root recording that the selector is durable, certified.
-    pub fn select(&mut self) -> io::Result<()> {
-        match self.root.flags & SELECTED {
-            0 => self.certify(),
-            _ => Ok(()),
-        }
     }
     /// A close (§3): an open group covered, a floor after any group since the last one,
     /// then a head naming the synced ends, synced; where nothing changed and the newer head

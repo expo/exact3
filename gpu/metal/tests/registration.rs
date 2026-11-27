@@ -103,7 +103,7 @@ fn archive_does_not_publish_a_pipeline_from_an_aborted_batch() {
     let mut device = MetalDevice::new(Default::default()).unwrap();
     device.install_binary_archive(None).unwrap();
     device
-        .register_shaders(vec![accepted.clone(), earlier.clone(), broken])
+        .register_shaders(vec![accepted.clone(), earlier.clone(), broken.clone()])
         .unwrap();
     assert_eq!(
         submit(&mut device, accepted.key, true),
@@ -140,10 +140,10 @@ fn archive_does_not_publish_a_pipeline_from_an_aborted_batch() {
     let path = std::env::temp_dir().join(format!("exact-aborted-archive-{}", std::process::id()));
     device.save_binary_archive(&path).unwrap();
     let mut reader = MetalDevice::new(Default::default()).unwrap();
-    reader.install_binary_archive(Some(&path)).unwrap();
     reader
-        .register_shaders(vec![accepted.clone(), earlier.clone()])
+        .register_shaders(vec![accepted.clone(), earlier.clone(), broken])
         .unwrap();
+    assert!(reader.install_binary_archive(Some(&path)).unwrap());
     let reply = submit(&mut reader, earlier.key, true);
     assert!(
         matches!(reply.as_slice(), [ReplyBody::Refused(r)] if r.command_index == 2),
@@ -156,7 +156,7 @@ fn archive_does_not_publish_a_pipeline_from_an_aborted_batch() {
             ReplyBody::Committed
         ]
     );
-    device.register_shaders(vec![later]).unwrap();
+    device.register_shaders(vec![later.clone()]).unwrap();
     device.submit(SubmissionId(3), &frame);
     assert_eq!(
         device
@@ -173,9 +173,14 @@ fn archive_does_not_publish_a_pipeline_from_an_aborted_batch() {
 
     device.save_binary_archive(&path).unwrap();
     let mut updated = MetalDevice::new(Default::default()).unwrap();
-    updated.install_binary_archive(Some(&path)).unwrap();
+    updated
+        .register_shaders(vec![accepted, earlier.clone(), later])
+        .unwrap();
+    assert!(
+        updated.install_binary_archive(Some(&path)).unwrap(),
+        "updated archive must load rather than compile cold"
+    );
     std::fs::remove_file(&path).unwrap();
-    updated.register_shaders(vec![earlier.clone()]).unwrap();
     assert_eq!(
         submit(&mut updated, earlier.key, true),
         [
@@ -315,4 +320,36 @@ fn source_shader_refusal_keeps_priority_over_other_native_errors() {
         );
         frame.commands.pop();
     }
+}
+
+#[test]
+fn refused_native_library_installs_none_of_its_batch() {
+    let good = bake(WGSL, 4);
+    let second = bake(&WGSL.replace("vec4f(1.0)", "vec4f(0.5)"), 4);
+    let invalid = BakedMetalVariant::new(
+        second.vertex_layouts_hash,
+        second.abi.clone(),
+        second.reflection.clone(),
+        second.stages.clone(),
+        b"MTLBnot a library".to_vec(),
+    );
+    invalid.verify(MetalTarget::MacOs, 31, 31, 16).unwrap();
+    let mut d = MetalDevice::new(Default::default()).unwrap();
+    assert!(
+        !d.register_shaders(vec![good.clone(), invalid])
+            .unwrap_err()
+            .is_empty()
+    );
+    assert!(matches!(
+        submit(&mut d, good.key, true).as_slice(),
+        [ReplyBody::Refused(_)]
+    ));
+    d.register_shaders(vec![good.clone(), second]).unwrap();
+    assert_eq!(
+        submit(&mut d, good.key, true),
+        [
+            ReplyBody::PipelineReady(Handle::new(0, 1)),
+            ReplyBody::Committed,
+        ]
+    );
 }

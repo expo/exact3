@@ -12,11 +12,27 @@ fn first() -> Vec<u8> {
     b.resize(UNIT, 0);
     log_first(&b, 0x5107e, 0xf11e).unwrap()
 }
-/// One record, as the engine frames it: its length in the first four bytes.
+/// One record of eight bytes of entries, within a unit of the engine's view.
 fn record(fill: u8) -> Vec<u8> {
-    let mut r = 24u32.to_le_bytes().to_vec();
-    r.resize(24, fill);
-    r
+    record_of(UNIT as u64, 8, fill)
+}
+/// One record of `entries` bytes at `logical`, as the engine frames it: its length and the
+/// length's complement, the rest of its prefix, the entries and its sum, with the engine's
+/// zero word at each later unit boundary of its view.
+fn record_of(logical: u64, entries: usize, fill: u8) -> Vec<u8> {
+    let mut plain = (entries as u32).to_le_bytes().to_vec();
+    plain.extend((!(entries as u32)).to_le_bytes());
+    plain.resize(28, 0);
+    plain.resize(28 + entries, fill);
+    plain.extend([0; 4]);
+    let mut out = Vec::new();
+    for b in plain {
+        if !out.is_empty() && (logical as usize + out.len()).is_multiple_of(UNIT) {
+            out.extend([0; 8]);
+        }
+        out.push(b);
+    }
+    out
 }
 fn put(log: &mut Vec<u8>, at: u64, bytes: &[u8]) {
     let end = at as usize + bytes.len();
@@ -69,9 +85,7 @@ fn a_session_begins_only_at_unit_one_or_after_a_floor() {
 fn a_floor_begins_a_session_and_its_copy_stands_in() {
     let mut log = first();
     let mut a = Group::new(ids(1));
-    let data = vec![7u8; COPY_LIMIT + 10];
-    let mut rec = ((COPY_LIMIT + 10) as u32).to_le_bytes().to_vec();
-    rec.extend(&data[4..]);
+    let rec = record_of(UNIT as u64, COPY_LIMIT + 10, 7);
     let (at, bytes) = a.append(UNIT as u64, &rec);
     put(&mut log, at, &bytes);
     assert!(a.barrier().is_none(), "a group over 64 KiB has no copy");
@@ -138,8 +152,7 @@ fn frames_of_another_store_or_file_are_not_this_logs() {
 fn damage_in_an_uncopied_group_a_later_group_witnesses_is_refused() {
     let mut log = first();
     let mut a = Group::new(ids(1));
-    let mut rec = ((COPY_LIMIT + 10) as u32).to_le_bytes().to_vec();
-    rec.resize(COPY_LIMIT + 10, 9);
+    let rec = record_of(UNIT as u64, COPY_LIMIT + 10, 9);
     let (at, bytes) = a.append(UNIT as u64, &rec);
     put(&mut log, at, &bytes);
     a.barrier();
@@ -171,10 +184,9 @@ fn a_frame_whose_tag_straddles_a_unit_boundary_is_read() {
             let mut a = Group::new(ids(1));
             // The first frame ends `before` bytes short of unit 2.
             let n = 2 * UNIT - before - UNIT - FRAME;
-            let mut big = (n as u32).to_le_bytes().to_vec();
-            big.resize(n, 7);
             let mut logical = UNIT as u64;
-            for r in [big, record(b'b'), record(b'c')] {
+            for (entries, fill) in [(n - 32, 7), (8, b'b'), (8, b'c')] {
+                let r = record_of(logical, entries, fill);
                 let (at, bytes) = a.append(logical, &r);
                 put(&mut log, at, &bytes);
                 logical += r.len() as u64;
@@ -188,4 +200,24 @@ fn a_frame_whose_tag_straddles_a_unit_boundary_is_read() {
             assert_eq!(read.records.len(), 3, "{before} bytes before the boundary");
         }
     }
+}
+
+/// One record a frame (§6): a group frame whose data holds ten zero bytes past its record
+/// is not a frame of the log, in its primary and its copy; a seeded reading that takes a
+/// frame of any length reads it.
+#[test]
+fn a_frame_holding_more_than_its_record_is_not_read() {
+    let mut log = first();
+    let mut g = Group::new(ids(1));
+    let mut data = record(b'a');
+    data.extend([0; 10]);
+    let (at, bytes) = g.append(UNIT as u64, &data);
+    put(&mut log, at, &bytes);
+    let (at, bytes) = g.barrier().unwrap();
+    put(&mut log, at, &bytes);
+    log.resize(log.len().next_multiple_of(UNIT), 0);
+    let records = |chain| replay_by(&log, &ids(1), chain).map(|r| r.records.len());
+    assert!(records(Chain::Sound).is_ok_and(|n| n == 0));
+    assert!(records(Chain::AnyLength).is_ok_and(|n| n == 1));
+    println!("seed: a reading that takes any frame length replays the padded record");
 }

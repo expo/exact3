@@ -293,6 +293,8 @@ impl Derived {
 
 #[cfg(test)]
 #[path = "../tests/common/mod.rs"]
+// A unit test file loaded from another module reads the same fixtures.
+#[allow(clippy::duplicate_mod)]
 mod common;
 
 #[cfg(test)]

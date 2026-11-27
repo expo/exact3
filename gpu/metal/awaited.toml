@@ -1,5 +1,4 @@
-[admission]
-admission_bars = "Steady wall time exceeds the reference in processes 2 and 3 of admission.tsv. Closes when steady wall time is no higher than the reference in all three qualified processes without relaxing completion or the frame limit."
-
 [qualification]
 empty_frame_blocking = "The empty-frame law runs hourly on a Mac whose baseline Metal device probe passes. A Mac without a usable default Metal device is unqualified. Closes when the blocking gate can select a row using the same hardware prerequisite within the GPU family budget."
+display_pacing_power = "Display-paced and power-constrained behavior is unmeasured. Before selecting this executor on such a device, measure 60 and 120 Hz presentation intervals, missed deadlines, thread CPU, energy and thermal state with the same workload on external power, battery and in low-power mode, including a persistently delayed GPU."
+wait_clock_progress = "A stalled monotonic clock can delay the ten-second overall deadline despite repeated 20 ms native timeouts at the in-flight cap. A finite timed-wait retry bound exercised with an unchanging clock closes this if clock-independent termination is required."

@@ -5,11 +5,59 @@
 mod catalog;
 mod code;
 mod layout;
+mod regions;
+mod state;
 mod styles;
+pub use state::{boot_selected, needs_session, ActionError, Session};
+pub struct Links {
+    pub body: BodyLink,
+    pub routes: Option<
+        fn(&Plan, &str) -> Result<(exact_core_eval::routes::Routes, exact_plan::Value), String>,
+    >,
+    /// Present exactly when the plan has a keyed text region.
+    pub regions: Option<RegionLinks>,
+}
+pub type BodyLink = fn(&[u8]) -> Result<Vec<exact_core_eval::Step>, String>;
+pub type RegionShape = fn(&Plan) -> Result<(), &'static str>;
+/// The keyed text region operations; a product without a region names none.
+#[derive(Clone, Copy)]
+pub struct RegionLinks {
+    pub shape: RegionShape,
+    pub lower: fn(&Plan, BodyLink) -> Result<exact_core_regions::Region, String>,
+    pub rows: fn(
+        &exact_core_regions::Region,
+        &Plan,
+        &mut dyn exact_core_eval::Scope,
+    ) -> Result<Vec<exact_core_regions::Row>, exact_core_eval::Trap>,
+    pub mount: fn(
+        &mut exact_core::Turn<'_>,
+        Constraints,
+        Vec<exact_core_regions::Row>,
+    ) -> Result<exact_core::SlotId, exact_core::CoreFault>,
+    pub reconcile: fn(
+        &mut exact_core::Turn<'_>,
+        exact_core::SlotId,
+        Vec<exact_core_regions::Row>,
+    ) -> Result<(), exact_core::CoreFault>,
+    pub role: fn(
+        &exact_core::CoreSession,
+        exact_core::SlotId,
+        exact_core::SlotId,
+    ) -> Option<(bool, Option<&str>)>,
+}
+pub const REGIONS: RegionLinks = RegionLinks {
+    shape: region_shape,
+    lower: |p, body| regions::shape(p)?.lower(p, body),
+    rows: exact_core_regions::Region::rows,
+    mount: exact_core_regions::mount,
+    reconcile: exact_core_regions::reconcile,
+    role: exact_core_regions::role,
+};
+
 mod support;
 mod translate;
 
-use exact_core::{layout_seam::Constraints, CoreSession};
+use exact_core::layout_seam::Constraints;
 use exact_plan::{BindingKind, BindingsRow, Plan};
 use std::collections::BTreeMap;
 use support::Lower;
@@ -55,13 +103,21 @@ fn ordinal(kind: &str, rows: &[(u16, &'static str)], id: u16) -> String {
 
 /// Inspect table rows and referenced bodies, without issuing work or booting.
 pub fn admit(plan: &Plan) -> Result<Admission, String> {
-    inspect(plan, support::lookup, &mut code::Scan::default())
+    admit_with(plan, Some(region_shape))
+}
+pub(crate) fn region_shape(p: &Plan) -> Result<(), &'static str> {
+    regions::shape(p).map(|_| ())
+}
+/// Admission with the region shape check a product links, if any.
+pub(crate) fn admit_with(plan: &Plan, shape: Option<RegionShape>) -> Result<Admission, String> {
+    inspect(plan, support::lookup, &mut code::Scan::default(), shape)
 }
 
 fn inspect(
     p: &Plan,
     lookup: impl Fn(&str) -> Option<Lower>,
     scan: &mut code::Scan,
+    shape: Option<RegionShape>,
 ) -> Result<Admission, String> {
     p.validate()
         .map_err(|e| format!("invalid format-6 plan: {e}"))?;
@@ -137,6 +193,12 @@ fn inspect(
         "completion.sequences.ended".into(),
         p.sequences.iter().filter(|r| r.ended.is_some()).count(),
     );
+    if let Some(router) = p.router {
+        mapped(
+            "routes.navigation-effect".into(),
+            p.writes.iter().filter(|r| r.slot == router).count(),
+        );
+    }
     for r in &p.routes {
         if p.str(r.pattern) == "/" {
             mapped("routes.pattern.root".into(), 1);
@@ -183,6 +245,33 @@ fn inspect(
             mapped("nodes.surface".into(), 1);
         }
     }
+    for (i, row) in p.derives.iter().enumerate() {
+        let alias = state::alias(p.code(row.body));
+        if row.owner.is_some() || row.unsettled || (alias.is_none() && !p.actions.is_empty()) {
+            mapped("derives.computed-or-scoped".into(), 1);
+        } else if let Some(slot) = alias {
+            if p.slot(slot).ty != row.ty {
+                mapped("derives.alias-type".into(), 1);
+            }
+        } else {
+            scan.walk(p.code(row.body), |step| {
+                if step.op == exact_plan::Opcode::LoadDerive && step.operand as usize >= i {
+                    mapped("derives.forward".into(), 1)
+                }
+            });
+        }
+    }
+    let row_template = if p.regions.is_empty() {
+        false
+    } else {
+        match shape.ok_or("regions.unlinked").and_then(|shape| shape(p)) {
+            Ok(()) => true,
+            Err(reason) => {
+                mapped(reason.into(), 1);
+                false
+            }
+        }
+    };
     let mut bindings = Vec::with_capacity(p.bindings.len());
     for b in p.bindings.iter() {
         let key = binding_name(&b);
@@ -201,7 +290,15 @@ fn inspect(
                     }
                 }
                 Err(code::ExpressionError::Shape) => mapped("expression.literal-shape".into(), 1),
-                Err(code::ExpressionError::Opcode(_)) => {} // Counted by each_code.
+                Err(code::ExpressionError::Opcode(op)) => {
+                    if matches!(rule, Lower::TestId) && !row_template {
+                        mapped("test-id.dynamic".into(), 1);
+                    } else if !matches!(rule, Lower::Text | Lower::TestId)
+                        && exact_core_eval::supported_opcode(op)
+                    {
+                        mapped("style-binding.computed".into(), 1);
+                    }
+                }
             }
         }
         bindings.push((key, rule, constant));
@@ -285,14 +382,31 @@ pub fn translate(plan: &Plan, space: Constraints) -> Result<Vec<u8>, String> {
 }
 
 /// Boot under a fresh host-issued session identity.
-pub fn boot(plan: &Plan, session_id: u64, space: Constraints) -> Result<CoreSession, String> {
-    let bytes = translate(plan, space)?;
-    let mut session = CoreSession::new(session_id);
-    session
-        .boot_plan(&bytes)
-        .map_err(|e| format!("core boot refused: {e:?}"))?;
-    Ok(session)
+pub fn boot(plan: &Plan, session_id: u64, space: Constraints) -> Result<Session<'_>, String> {
+    boot_at(plan, session_id, space, "/", 0.0)
 }
 
 #[cfg(test)]
 mod tests;
+
+/// Boot with the location and monotonic clock supplied for this session.
+pub fn boot_at<'p>(
+    plan: &'p Plan,
+    session_id: u64,
+    space: Constraints,
+    location: &str,
+    now: f64,
+) -> Result<Session<'p>, String> {
+    boot_selected(
+        plan,
+        session_id,
+        space,
+        location,
+        now,
+        Links {
+            body: exact_core_eval::lower,
+            routes: Some(exact_core_eval::routes::Routes::from_launch),
+            regions: Some(REGIONS),
+        },
+    )
+}

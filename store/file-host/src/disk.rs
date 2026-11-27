@@ -32,12 +32,15 @@ struct Volume {
 pub(crate) struct Legacy(Rc<RefCell<Volume>>);
 
 impl Legacy {
-    pub fn open(dir: &Path) -> Result<Self, Refusal> {
+    /// Opens format 1's files in `dir`, after format 2's guard; `names` false seeds a
+    /// guard that reads headers alone.
+    pub fn open(dir: &Path, names: bool) -> Result<Self, Refusal> {
+        crate::native::legacy_guard(dir, names)?;
         fs::create_dir_all(dir).map_err(host_error)?;
         // Both formats exclude creation on this inode before either creates its own files.
         let creation = File::open(dir).map_err(host_error)?;
         claim(&creation)?;
-        crate::native::legacy_guard(dir)?;
+        crate::native::legacy_guard(dir, names)?;
         // Keep the lease inode across destroy so all processes lock the same object.
         let lease = OpenOptions::new()
             .read(true)
@@ -333,7 +336,11 @@ pub(crate) enum Disk {
 }
 impl Disk {
     pub fn open(dir: &Path) -> Result<Self, Refusal> {
-        Legacy::open(dir).map(Self::One)
+        Self::open_by(dir, true)
+    }
+    /// As `open`; `names` false seeds format 2's guard to read headers alone.
+    pub fn open_by(dir: &Path, names: bool) -> Result<Self, Refusal> {
+        Legacy::open(dir, names).map(Self::One)
     }
     pub fn serve(&self, requests: &impl FileRequests) -> Result<bool, Refusal> {
         let (remove, create) = self.pending(requests);
@@ -504,12 +511,13 @@ impl Disk {
             Self::Two(v) => v.borrow_mut().settle_open(rested).map_err(host_error),
         }
     }
-    /// A root that records the selector, certified, where the root lacks it.
-    pub fn select(&self) -> Result<(), Refusal> {
-        if let Self::Two(v) = self {
-            v.borrow_mut().select().map_err(host_error)?;
+    /// Creation's steps 3 to 6 once the engine wrote the first log, the incarnation then
+    /// named `active` (LLP 1172.026.004.002.001 §5).
+    pub fn complete(&self, active: std::path::PathBuf) -> Result<(), Refusal> {
+        match self {
+            Self::One(_) => Err(Refusal::UnsupportedFormat { version: 1 }),
+            Self::Two(v) => v.borrow_mut().complete(active).map_err(host_error),
         }
-        Ok(())
     }
     pub fn close(&self) -> Result<(), Refusal> {
         if let Self::Two(v) = self {

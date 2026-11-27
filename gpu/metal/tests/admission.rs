@@ -130,7 +130,6 @@ fn misses(reading: Reading) -> Vec<(&'static str, f64, f64)> {
 }
 
 #[test]
-#[ignore = "awaited in gpu/metal/awaited.toml"]
 fn admission_bars() {
     let failures: Vec<_> = readings()
         .into_iter()

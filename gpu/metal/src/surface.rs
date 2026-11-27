@@ -1,6 +1,7 @@
 //! Host-owned layer configuration and late drawable acquisition (LLP 1187 D4.2).
 use super::*;
 use objc2_core_foundation::CGSize;
+use objc2_core_graphics::CGColorSpace;
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 use std::sync::{
     Arc,
@@ -21,35 +22,41 @@ enum NextDrawable {
     NextFromLayer,
     DisplayLink(Option<Obj<dyn CAMetalDrawable>>),
 }
-pub(super) trait DrawableSource {
-    fn next_drawable(&mut self) -> Option<Obj<dyn CAMetalDrawable>>;
-}
-
 pub struct MetalSurface {
     layer: Retained<CAMetalLayer>,
     config: MetalSurfaceConfig,
     source: NextDrawable,
+    pub(super) snapshot: Option<Obj<dyn MTLTexture>>,
     first_picture_presented: Arc<AtomicBool>,
 }
 
-impl DrawableSource for MetalSurface {
-    fn next_drawable(&mut self) -> Option<Obj<dyn CAMetalDrawable>> {
-        match std::mem::take(&mut self.source) {
-            NextDrawable::NextFromLayer => self.layer.nextDrawable(),
-            NextDrawable::DisplayLink(update) => update,
-        }
-    }
-}
+type SurfaceDrawable = (Obj<dyn CAMetalDrawable>, Obj<dyn MTLTexture>);
 
 impl MetalSurface {
+    fn next_drawable(&self) -> Option<Obj<dyn CAMetalDrawable>> {
+        match &self.source {
+            NextDrawable::NextFromLayer => self.layer.nextDrawable(),
+            NextDrawable::DisplayLink(update) => update.clone(),
+        }
+    }
+    pub(super) fn drawable_known_missing(&self) -> bool {
+        matches!(self.source, NextDrawable::DisplayLink(None))
+    }
+    pub(super) fn submitted(&mut self) {
+        self.source = NextDrawable::default();
+    }
     pub fn first_picture_presented(&self) -> bool {
         self.first_picture_presented.load(Ordering::Acquire)
     }
-    pub(super) fn acquire(&mut self) -> Option<(Obj<dyn CAMetalDrawable>, Obj<dyn MTLTexture>)> {
-        let drawable = self.next_drawable()?;
-        let texture = drawable.texture();
+    pub(super) fn acquire(&self) -> Result<Option<SurfaceDrawable>, &'static str> {
+        let Some(drawable) = self.next_drawable() else {
+            return Ok(None);
+        };
+        let texture =
+            ffi::drawable_texture(&drawable).ok_or("Metal drawable texture unavailable")?;
+        let layer = ffi::drawable_layer(&drawable).ok_or("Metal drawable layer unavailable")?;
         // A host update may still carry a drawable from before a resize or reattachment.
-        if !std::ptr::eq(&*drawable.layer(), &*self.layer)
+        if !std::ptr::eq(&*layer, &*self.layer)
             || texture.width() != self.config.width as usize
             || texture.height() != self.config.height as usize
             || texture.pixelFormat() != pixel_format(self.config.format)
@@ -57,9 +64,9 @@ impl MetalSurface {
             || texture.sampleCount() != 1
             || texture.isFramebufferOnly()
         {
-            return None;
+            return Ok(None);
         }
-        Some((drawable, texture))
+        Ok(Some((drawable, texture)))
     }
     pub(super) fn present(
         &self,
@@ -73,11 +80,56 @@ impl MetalSurface {
         cmd.presentDrawable(drawable);
     }
 }
+struct LayerSettings {
+    device: Option<Obj<dyn MTLDevice>>,
+    format: MTLPixelFormat,
+    colorspace: Option<Retained<CGColorSpace>>,
+    framebuffer_only: bool,
+    timeout: bool,
+    extent: CGSize,
+}
+
+impl LayerSettings {
+    fn read(layer: &CAMetalLayer) -> Self {
+        Self {
+            device: layer.device(),
+            format: layer.pixelFormat(),
+            colorspace: layer.colorspace(),
+            framebuffer_only: layer.framebufferOnly(),
+            timeout: layer.allowsNextDrawableTimeout(),
+            extent: layer.drawableSize(),
+        }
+    }
+    fn apply(&self, layer: &CAMetalLayer) {
+        layer.setDrawableSize(self.extent);
+        layer.setPixelFormat(self.format);
+        layer.setColorspace(self.colorspace.as_deref());
+        layer.setFramebufferOnly(self.framebuffer_only);
+        layer.setAllowsNextDrawableTimeout(self.timeout);
+        layer.setDevice(self.device.as_deref());
+    }
+}
+
+fn layer_change(
+    operation: &str,
+    apply: impl FnOnce(),
+    rollback: impl FnOnce(),
+) -> Result<(), String> {
+    match ffi::native(operation, apply) {
+        Ok(()) => Ok(()),
+        Err(reason) => match ffi::native("restore layer", rollback) {
+            Ok(()) => Err(reason),
+            Err(restore) => Err(format!("{reason}; {restore}; fix: replace the layer")),
+        },
+    }
+}
+
 impl MetalDevice {
     pub fn metal_surface(&self, surface: SurfaceId) -> Option<&MetalSurface> {
         self.layers.get(&surface)
     }
-    /// QuartzCore's 8-bit drawable formats are BGRA. The producer must render the matching format.
+    /// Configures the layer from the host's extent and format.
+    /// The producer must render the matching format.
     pub fn attach_metal_layer(
         &mut self,
         surface: SurfaceId,
@@ -101,23 +153,33 @@ impl MetalDevice {
                 "unsupported layer format; fix: render into a BGRA8 or RGBA16Float target".into(),
             );
         }
-        let colorspace = if config.format == Format::Bgra8UnormSrgb {
-            Some(ffi::srgb_space().ok_or("sRGB color space unavailable")?)
-        } else {
-            None
-        };
-        layer.setDevice(Some(&self.raw));
-        layer.setPixelFormat(pixel_format(config.format));
-        layer.setColorspace(colorspace.as_deref());
-        layer.setFramebufferOnly(false);
-        layer.setAllowsNextDrawableTimeout(config.allows_next_drawable_timeout);
-        layer.setDrawableSize(CGSize::new(config.width.into(), config.height.into()));
+        let (previous, colorspace) = ffi::native("prepare layer", || -> Result<_, String> {
+            let colorspace = if config.format == Format::Bgra8UnormSrgb {
+                Some(ffi::srgb_space().ok_or("sRGB color space unavailable")?)
+            } else {
+                None
+            };
+            Ok((LayerSettings::read(&layer), colorspace))
+        })??;
+        layer_change(
+            "attach layer",
+            || {
+                layer.setDevice(Some(&self.raw));
+                layer.setDrawableSize(CGSize::new(config.width.into(), config.height.into()));
+                layer.setPixelFormat(pixel_format(config.format));
+                layer.setColorspace(colorspace.as_deref());
+                layer.setFramebufferOnly(false);
+                layer.setAllowsNextDrawableTimeout(config.allows_next_drawable_timeout);
+            },
+            || previous.apply(&layer),
+        )?;
         self.layers.insert(
             surface,
             MetalSurface {
                 layer,
                 config,
                 source: Default::default(),
+                snapshot: None,
                 first_picture_presented: Default::default(),
             },
         );
@@ -142,11 +204,19 @@ impl MetalDevice {
             .layers
             .get_mut(&surface)
             .ok_or("Metal layer is not attached")?;
-        s.layer
-            .setDrawableSize(CGSize::new(width.into(), height.into()));
+        let before = ffi::native("read drawable size", || s.layer.drawableSize())?;
+        layer_change(
+            "resize layer",
+            || {
+                s.layer
+                    .setDrawableSize(CGSize::new(width.into(), height.into()))
+            },
+            || s.layer.setDrawableSize(before),
+        )?;
         s.config.width = width;
         s.config.height = height;
         s.source = NextDrawable::default();
+        s.snapshot = None;
         Ok(())
     }
     /// Supply the next display-link update on the GPU thread. A missing drawable skips one present.

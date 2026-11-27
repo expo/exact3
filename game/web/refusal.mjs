@@ -76,3 +76,9 @@ function formatFloat(bits, f32, dbg) {
   if (dbg && (k < -3 || k > 16)) return `${sign}${dig[0]}${dig[1] ? '.' + dig.slice(1) : ''}e${k - 1}`;
   return sign + (k <= 0 ? '0.' + '0'.repeat(-k) + dig : k >= dig.length ? dig + '0'.repeat(k - dig.length) + (dbg ? '.0' : '') : dig.slice(0, k) + '.' + dig.slice(k));
 }
+
+/** Reads one diagnostic sidecar, including its body, within five seconds; cancellation or failure gives the coded fallback. */
+export function readSidecar(url, signal) {
+  return fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)].filter(Boolean)) })
+    .then(r => r.ok ? r.json() : null).catch(() => null);
+}

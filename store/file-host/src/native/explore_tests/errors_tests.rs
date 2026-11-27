@@ -1143,6 +1143,14 @@ fn the_stop_record_refuses_its_seeds() {
             Defect::ReadsAfterStop,
             "refusal-changed",
         ),
+        (
+            maintain,
+            2,
+            "exists manifest",
+            Kind::Io,
+            Defect::ManifestViewKept,
+            "answer-after-failure",
+        ),
     ];
     for (history, step, class, kind, defect, law) in cases {
         let refused = seeded(history, step, class, kind, defect);

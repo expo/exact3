@@ -41,11 +41,15 @@ fn clear() -> Command {
     })
 }
 fn setup() -> (MetalDevice, objc2::rc::Retained<CAMetalLayer>) {
+    setup_at(256)
+}
+
+fn setup_at(side: u32) -> (MetalDevice, objc2::rc::Retained<CAMetalLayer>) {
     let mut d = MetalDevice::new(Capabilities::default()).unwrap();
     let layer = CAMetalLayer::new();
     let config = MetalSurfaceConfig {
-        width: 256,
-        height: 256,
+        width: side,
+        height: side,
         format: Format::Bgra8UnormSrgb,
         allows_next_drawable_timeout: true,
     };
@@ -59,7 +63,7 @@ fn setup() -> (MetalDevice, objc2::rc::Retained<CAMetalLayer>) {
     assert!(layer.allowsNextDrawableTimeout() && !layer.framebufferOnly());
     assert_eq!(
         (layer.drawableSize().width, layer.drawableSize().height),
-        (256., 256.)
+        (f64::from(side), f64::from(side))
     );
     replay(
         &mut d,
@@ -68,8 +72,8 @@ fn setup() -> (MetalDevice, objc2::rc::Retained<CAMetalLayer>) {
                 TEX,
                 TextureDesc {
                     size: Size {
-                        width: 256,
-                        height: 256,
+                        width: side,
+                        height: side,
                     },
                     samples: SampleCount::One,
                     usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::COPY_SRC,
@@ -270,8 +274,9 @@ fn double_present_and_detached_surface_are_refused() {
 #[cfg(debug_assertions)]
 #[test]
 fn drawable_acquisition_follows_both_offscreen_passes() {
-    let (mut d, _) = setup();
-    d.supply_next_drawable(SURFACE, None).unwrap();
+    let (mut d, layer) = setup();
+    d.supply_next_drawable(SURFACE, layer.nextDrawable().unwrap())
+        .unwrap();
     replay(
         &mut d,
         &[frame(vec![
@@ -283,6 +288,85 @@ fn drawable_acquisition_follows_both_offscreen_passes() {
         ])],
     );
     let record = d.frame_record();
-    assert_eq!(record.calls.encoders_opened, 2);
-    assert_eq!(record.encoders_before_first_drawable, Some(2));
+    assert_eq!(record.calls.encoders_opened, 4); // two passes, the snapshot, and the present copy
+    assert_eq!(record.encoders_before_first_drawable, Some(3));
+}
+
+#[test]
+fn unrelated_writes_and_known_missing_drawables_take_no_snapshot() {
+    for side in [8, 64] {
+        for missing in [false, true] {
+            let (mut d, layer) = setup_at(side);
+            let mut write = clear();
+            if missing {
+                d.supply_next_drawable(SURFACE, None).unwrap();
+            } else {
+                let other = Handle::new(1, 1);
+                let view = Handle::new(1, 1);
+                replay(
+                    &mut d,
+                    &[frame(vec![
+                        Command::CreateTexture(
+                            other,
+                            TextureDesc {
+                                size: Size {
+                                    width: side,
+                                    height: side,
+                                },
+                                samples: SampleCount::One,
+                                usage: TextureUsage::RENDER_ATTACHMENT,
+                                format: Format::Bgra8UnormSrgb,
+                                layers: 0,
+                            },
+                        ),
+                        Command::CreateTextureView(view, other),
+                    ])],
+                );
+                let Command::BeginRenderPass(pass) = &mut write else {
+                    unreachable!()
+                };
+                pass.colors[0].view = view;
+                d.supply_next_drawable(SURFACE, layer.nextDrawable().unwrap())
+                    .unwrap();
+            }
+            #[cfg(debug_assertions)]
+            d.reset_counters();
+            let start = Instant::now();
+            let mut commands = vec![present()];
+            for _ in 0..side {
+                commands.extend([write.clone(), Command::EndRenderPass]);
+            }
+            let replies = replay(&mut d, &[frame(commands)]);
+            assert!(
+                replies
+                    .iter()
+                    .any(|r| matches!(r.body, ReplyBody::Committed))
+            );
+            assert_eq!(
+                replies
+                    .iter()
+                    .filter(|r| matches!(r.body, ReplyBody::PresentSkipped { .. }))
+                    .count(),
+                usize::from(missing)
+            );
+            #[cfg(debug_assertions)]
+            {
+                let count = d.counters();
+                eprintln!(
+                    "{side}px missing={missing}: {} snapshot allocations, {} commands scanned in {:?}",
+                    count.allocations,
+                    count.present_scan_commands,
+                    start.elapsed()
+                );
+                assert_eq!(count.allocations, 0, "unexpected snapshot allocation");
+                assert_eq!(count.presents, u64::from(!missing));
+                assert_eq!(
+                    count.present_scan_commands,
+                    if missing { 0 } else { 2 * u64::from(side) }
+                );
+            }
+            #[cfg(not(debug_assertions))]
+            let _ = start;
+        }
+    }
 }

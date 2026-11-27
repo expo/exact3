@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 use exact_gpu_device::{ShaderKey, ShaderReflection, Stages};
 
-pub const MANIFEST_VERSION: u32 = 2;
+pub const MANIFEST_VERSION: u32 = 3;
 pub const SIZES_BUFFER_SLOT: u8 = 30;
 pub const BUFFER_LIMIT: u8 = 31;
 pub const TEXTURE_LIMIT: u8 = 31;
@@ -88,10 +88,12 @@ pub struct SourceShaderEntry {
     pub reflection: ShaderReflection,
 }
 
-mod digest;
+mod file;
 mod hash;
+pub use file::{decode_metal_manifest, encode_metal_manifest};
 mod verify;
 pub use hash::{sha256, vertex_layouts_digest};
+pub use verify::metal_entry_index;
 
 #[cfg(test)]
 mod tests;

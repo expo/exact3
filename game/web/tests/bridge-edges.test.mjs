@@ -43,7 +43,7 @@ const sendSource = hostSource.slice(sendNode.start, sendNode.end);
 function sender(shape, seed = false) {
   const body = seed ? sendSource.replace('sends.size >= 64', 'false') : sendSource;
   return new Function('encode', 'encodedSize', 'messagesIn', `
-    let sequence = 0; const sends = new Map(), queued = [];
+    let sequence = 0; const closing = false, sends = new Map(), queued = [];
     const request = (type, data) => { sequence++; queued.push(data.kind); return Promise.resolve(); };
     return { send: ${body}, sends, queued };
   `)(codec.encode, codec.encodedSize, { add: shape });
@@ -98,7 +98,7 @@ const actionNode = find(hostTree, n => n?.type === 'VariableDeclarator' && n.id.
 const actionSource = hostSource.slice(actionNode.init.start, actionNode.init.end);
 function unboundAction(seed) {
   const body = seed ? actionSource.replace('actions.includes(name)', 'Object.values(keys).includes(name)') : actionSource;
-  const { action, inputs } = new Function(`const BRIDGE = true, actions = ['move', 'button-only'], keys = { KeyD: 'move' }, held = new Set(), buttons = new Set(), inputs = [];
+  const { action, inputs } = new Function(`const BRIDGE = true, closing = false, actions = ['move', 'button-only'], keys = { KeyD: 'move' }, held = new Set(), buttons = new Set(), inputs = [];
     const request = (_, value) => { inputs.push(value.kind); return Promise.resolve(); };
     return { action: ${body}, inputs };`)();
   action('button-only', true); action('button-only', false);
@@ -131,7 +131,7 @@ const invokeSource = source.slice(invokeNode.init.start, invokeNode.init.end);
 function resets(seed) {
   let reconciled = 0;
   const body = seed ? invokeSource.replace('reconcile();', 'void 0;') : invokeSource;
-  const invoke = new Function('reconcile', `const BRIDGE = true, failed = false, pointer = 1, wasm = { panicked: () => false, load: () => 0, restore: () => 0, rewind: () => 0 }; return ${body};`)(() => reconciled++);
+  const invoke = new Function('reconcile', `const current = () => {}; const BRIDGE = true, failed = false, pointer = 1, wasm = { panicked: () => false, load: () => 0, restore: () => 0, rewind: () => 0 }; return ${body};`)(() => reconciled++);
   for (const name of ['load', 'restore', 'rewind']) invoke(name);
   assert.equal(reconciled, 3, 'each completed reset reconciles page levels');
 }

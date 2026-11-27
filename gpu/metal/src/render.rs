@@ -1,14 +1,14 @@
 use super::*;
 pub(super) fn render(
-    cmd: &ProtocolObject<dyn MTLCommandBuffer>,
+    scope: &ffi::EncoderScope<'_>,
     pass: &PassDesc,
     commands: &[Command],
     r: &Resources,
     count: &mut MetalCounters,
 ) -> Result<(), String> {
-    let d = MTLRenderPassDescriptor::new();
+    let d = ffi::pass_descriptor()?;
     for (index, a) in pass.colors.iter().enumerate() {
-        let c = ffi::pass_color(&d, index);
+        let c = ffi::pass_color(&d, index)?;
         c.setTexture(Some(r.view(a.view.index)));
         match a.load {
             ColorLoad::Clear(values) => {
@@ -35,7 +35,7 @@ pub(super) fn render(
         }
     }
     if let Some(a) = &pass.depth {
-        let depth = d.depthAttachment();
+        let depth = ffi::pass_depth(&d)?;
         depth.setTexture(Some(r.view(a.view.index)));
         match a.load {
             DepthLoad::Clear(v) => {
@@ -46,9 +46,12 @@ pub(super) fn render(
         }
         depth.setStoreAction(store(a.store));
     }
-    let enc = cmd
-        .renderCommandEncoderWithDescriptor(&d)
-        .ok_or("Metal render encoder allocation failed")?;
+    let enc = scope.open(
+        scope
+            .cmd
+            .renderCommandEncoderWithDescriptor(&d)
+            .ok_or("Metal render encoder allocation failed")?,
+    );
     count.encoders_opened(1);
     let first = pass
         .colors
@@ -188,7 +191,7 @@ pub(super) fn render(
             _ => unreachable!("validated pass"),
         }
     }
-    enc.endEncoding();
+    enc.end();
     Ok(())
 }
 fn store(s: Store) -> MTLStoreAction {

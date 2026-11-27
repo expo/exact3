@@ -218,7 +218,7 @@ fn cut_preserves_promised_prefix() {
     let slots = fs::metadata(dir.join("0")).unwrap().ino();
     let root_write = repair
         .iter()
-        .position(|e| matches!(e,NativeOp::Write(id,at,_) if *id==slots && *at<2*UNIT))
+        .position(|e| matches!(e,NativeOp::Write(id,at,_) if *id==slots && *at<3*UNIT))
         .unwrap();
     let mut premature = repair.clone();
     let publish = premature.remove(root_write);
@@ -361,8 +361,21 @@ fn digest(image: &BTreeMap<String, Vec<u8>>) -> u64 {
     h.finish()
 }
 
-/// A cut partition opens with what its selector names, or has no selector and creation resumes.
-fn after_cut(image: &BTreeMap<String, Vec<u8>>, kept: Option<u128>) -> Result<(), String> {
+/// The partition `p` of a cut's image of its parent, by names within it.
+pub(super) fn partition(image: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec<u8>> {
+    (image.iter())
+        .filter_map(|(k, b)| Some((k.strip_prefix("p/")?.to_owned(), b.clone())))
+        .filter(|(k, _)| !k.is_empty())
+        .collect()
+}
+
+/// A cut of the partition `p`'s parent opens with what its selector names, after which the
+/// first maintenance slice leaves only the selector and its incarnation; or it has no
+/// selector, `open` refuses, and creation resumes to a store that opens.
+pub(super) fn after_cut(
+    image: &BTreeMap<String, Vec<u8>>,
+    kept: Option<u128>,
+) -> Result<(), String> {
     let root = tempfile::tempdir().unwrap();
     for (name, b) in image {
         let path = root.path().join(name);
@@ -373,52 +386,80 @@ fn after_cut(image: &BTreeMap<String, Vec<u8>>, kept: Option<u128>) -> Result<()
             fs::write(path, b).unwrap();
         }
     }
+    let p = root.path().join("p");
     let host = NativeDirectory::new(7, Default::default());
-    let Some((selector, files)) = selected(image) else {
-        if host.open(root.path(), 2).is_ok() {
+    let Some((selector, files)) = selected(&partition(image)) else {
+        if host.open(&p, 2).is_ok() {
             return Err("a partition without a selector opened".into());
         }
         let mut h = host
-            .create(root.path(), 13, 1)
+            .create(&p, 13, 1)
             .map_err(|e| format!("creation cannot resume: {e:?}"))?;
         put(&mut h, 1, Durability::Strict);
-        return Ok(());
+        drop(h);
+        let h = host
+            .open(&p, 2)
+            .map_err(|e| format!("the resumed store refused: {e:?}"))?;
+        return match h.get(&[1]).unwrap() {
+            Some(_) => Ok(()),
+            None => Err("the resumed store lost its commit".into()),
+        };
     };
     let commits = u64::from(Some(read_selector(&selector).unwrap().store) == kept);
     match read_native(7, &selector, &files) {
         Outcome::Store(s) if s.last_commit == commits => {}
         other => return Err(format!("the reader found {other:?}")),
     }
-    let h = host
-        .open(root.path(), 2)
+    let mut h = host
+        .open(&p, 2)
         .map_err(|e| format!("the writer refused: {e:?}"))?;
     if h.get(&[1]).unwrap().is_some() != (commits == 1) {
         return Err("the writer and reader disagree".into());
     }
-    Ok(())
+    h.maintain()
+        .map_err(|e| format!("maintenance refused: {e:?}"))?;
+    let active = exact_store_reader::native_directory(7, &selector).unwrap();
+    let mut left: Vec<String> = fs::read_dir(&p)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n != "selector" && *n != active)
+        .collect();
+    left.sort();
+    match left.is_empty() {
+        true => Ok(()),
+        false => Err(format!("the first maintenance slice left {left:?}")),
+    }
 }
 
-#[test]
-fn creation_and_destroy_cuts_open_or_resume() {
+/// Every cut of a creation, with the partition directory absent and present, and of a
+/// destroy; answers the images of each and every failure.
+pub(super) fn creation_cuts(
+    host: &NativeDirectory,
+    runs: std::ops::Range<usize>,
+) -> ([usize; 3], Vec<String>) {
     let mut failures = Vec::new();
-    let mut explored = Vec::new();
-    for destroy in [false, true] {
+    let mut explored = [0; 3];
+    for run in runs {
+        let call = ["creation", "creation in a present directory", "destroy"][run];
         let root = tempfile::tempdir().unwrap();
-        let host = NativeDirectory::new(7, Default::default());
-        if destroy {
-            let mut h = host.create(root.path(), 11, 1).unwrap();
+        let p = root.path().join("p");
+        if run > 0 {
+            fs::create_dir(&p).unwrap();
+        }
+        if run == 2 {
+            let mut h = host.create(&p, 11, 1).unwrap();
             put(&mut h, 1, Durability::Strict);
         }
         let base = Base::take(root.path().to_owned());
-        let kept = destroy.then(|| {
-            let selector = fs::read(root.path().join("selector")).unwrap();
+        let kept = (run == 2).then(|| {
+            let selector = fs::read(p.join("selector")).unwrap();
             read_selector(&selector).unwrap().store
         });
         host.events.take();
-        if destroy {
-            host.destroy(root.path()).unwrap();
+        if run == 2 {
+            host.destroy(&p).unwrap();
         } else {
-            drop(host.create(root.path(), 11, 1).unwrap());
+            drop(host.create(&p, 11, 1).unwrap());
         }
         let ops = host.events.take();
         let mut m = base.model();
@@ -430,21 +471,41 @@ fn creation_and_destroy_cuts_open_or_resume() {
                     return;
                 }
                 if let Err(e) = after_cut(&image, kept) {
-                    failures.push(format!("destroy {destroy}, before {op:?}: {e}"));
+                    failures.push(format!("{call}, before {op:?}: {e}"));
                 }
             });
             if let Some(op) = op {
                 m.step(op);
             }
         }
-        explored.push(images);
+        explored[run] = images;
     }
     failures.dedup_by(|a, b| a.split(": ").last() == b.split(": ").last());
+    (explored, failures)
+}
+
+/// O6 (§7): every cut image of a creation and of a destroy opens or resumes.
+#[test]
+fn creation_and_destroy_cuts_open_or_resume() {
+    let (explored, failures) = creation_cuts(&NativeDirectory::new(7, Default::default()), 0..3);
     println!(
-        "creation cuts {}, destroy cuts {}",
-        explored[0], explored[1]
+        "creation cuts {}, in a present directory {}, destroy cuts {}",
+        explored[0], explored[1], explored[2]
     );
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// The seed: a creation that publishes its selector before the incarnation has its name
+/// leaves a cut whose selector names no incarnation.
+#[test]
+fn seeded_selector_before_the_incarnation_is_named_is_refused() {
+    let host = NativeDirectory::new(7, Default::default());
+    host.medium.borrow_mut().defect = super::explore_tests::Defect::SelectorFirst;
+    let (_, failures) = creation_cuts(&host, 0..1);
+    let refused = failures
+        .iter()
+        .find(|f| f.contains("the reader found CannotRecover"));
+    println!("seed: {}", refused.expect("the seeded creation is refused"));
 }
 
 /// Units a log allocates may hold an earlier version's bytes until its own writes land.

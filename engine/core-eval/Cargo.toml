@@ -1,0 +1,15 @@
+[package]
+name = "exact-core-eval"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+exact-core-route = { path = "../core-route" }
+exact-plan = { path = "../../plan" }
+exact-num = { path = "../../num" }
+exact-route = { path = "../../route" }
+
+[dev-dependencies]
+contract = { path = "../../contract/cli" }

@@ -25,7 +25,7 @@ function credits(seed, liveClock) {
   const ran = variable(worker, wt, 'ran').replace(seed ? ' && wasm.next_tick(pointer) > inputThrough.at' : /$^/, '');
   return new Function(`
     const BRIDGE = true, SOUND = false, pointer = 0, messagesIn = { add: 'U8' }, input = {}, levels = new Set();
-    let inputCount = 0, inputBytes = 0, inputThrough = { id: 0, at: 0n }, tick = 0n, paused = true, held = ${!liveClock}, suspended = false, failed = false, stopped = false;
+    let inputCount = 0, inputBytes = 0, inputThrough = { id: 0, at: 0n }, tick = 0n, paused = true, held = ${!liveClock}, suspended = false, failed = false, stopped = false, recovering = false, repaint = false;
     const packets = [], queued = [], wasm = { next_tick: () => tick };
     const record = (type, data) => ({ type, ...data }), postMessage = m => packets.push(m);
     const put = () => {}, encode = value => value, decode = () => {}, schedule = () => {}, publish = () => {};
@@ -64,7 +64,7 @@ function receiver(options, seed = false) {
     const BRIDGE = true, EMBED = !!options.onPacket, sends = new Map(), publications = options.shapes ?? { count: 'U32' }, messagesOut = {}, bridgeWire = { seq: { record: [['kind', 'U8'], ['name', 'Str'], ['payload', { seq: 'U8' }]] } };
     let failed = false;
     const request = type => { posted.push(type); return Promise.resolve(); }, record = (_, data) => data;
-    const failure = ${failure}; return ${body};
+    const report = ${variable(host, ht, 'report')}; const failure = ${failure}; return ${body};
   `)(options, pending, posted, codec.decode);
   return { pending, posted, reply: data => onmessage({ data }), deliver(name, value, shape = options.shapes?.[name] ?? 'U32', kind = 0) {
     const rows = [{ kind, name, payload: kind === 3 ? [] : [...codec.encode(value, shape)] }];
@@ -82,7 +82,8 @@ function acknowledgement(seed) {
   r.pending.set(7, { reject() { order.push('cleanup'); } });
   assert.throws(() => r.deliver('count', 7), /error callback failed/);
   assert.deepEqual(order, ['cleanup', 'error']);
-  r.deliver('count', 8);
+  assert.throws(() => r.deliver('count', 8), /error callback failed/);
+  assert.deepEqual(order, ['cleanup', 'error', 'error'], 'each ordinary callback refusal is reported');
   assert.equal(r.posted.length, 2, 'later publications are still acknowledged');
 }
 test('a throwing publication and error callback cannot lose acknowledgement or cleanup', () => acknowledgement(false));

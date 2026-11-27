@@ -1,0 +1,6 @@
+check = "cargo test -j 4 --manifest-path gpu/Cargo.toml -p exact-gpu-manifest --lib file::tests::corrupt_every_encoded_field -- --ignored --exact --nocapture"
+builds = "Cargo builds the binary-manifest field generator and reader."
+exclusive = ["build-directory"]
+gate = false
+paths = ["gpu/manifest", "gpu/device"]
+reason = "Mutate the binary manifest's serialized fields beyond the fixed blocking cases."

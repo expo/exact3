@@ -6,3 +6,21 @@ layout.depth	A chain of 129 visible View nodes fits format 6 and exceeds the cor
 style-binding.implied	Equal text_color operands with opposite written bits differ in authoredness	Carry written through the style representation and its consumers.
 census.fixture-inventory	web/tests/clock-tabs.contract boots in the runner suite outside the app tree	Declare repository-wide standalone fixture roots and compile each with its test's entry mode.
 admission.validation-decodes	For 8 and 64 shared two-instruction bindings, repeating Plan::validate leaves the observed 32 and 256 scan decodes unchanged	Expose per-invocation instruction counts from the format-6 validator and include them in the admission bound and repeated-validation seed.
+derives.computed-or-scoped	A derive has a computed body in a plan with actions, or an arm owns it	Lower computed and per-instance derives to guarded demand cells.
+style-binding.computed	A style binding reads a slot	Feed the typed evaluated style and its dependencies to layout.
+test-id.dynamic	A mounted node computes its test identifier	Update the identifier when its expression changes.
+routes.navigation-effect	An action assigns push(nav, location) to the router slot	Publish and journal the committed navigation and its host effects.
+regions.multiple-or-nested	A container contains two independent regions or an arm contains a nested region	Index each contribution and its owner.
+regions.container	A root-level region lacks a plain View parent	Retain the surrounding layout site and the root contribution.
+regions.siblings	A static text shares the parent of a keyed text region	Insert the region at its declared sibling position.
+regions.arm-shape	A region arm contributes multiple nodes or a subtree	Mount and retire the arm's full descriptor range.
+regions.arm-bindings	A text row has a style or another property	Evaluate the row's selected style and property links.
+derives.forward	An immutable derive reads a later declaration	Settle forward dependencies and detect cycles.
+derives.alias-type	The type declared for a direct derive differs from its input slot	Check compatibility and validate each resulting value.
+stdlib.toLowerCase	A plan calls toLowerCase or toUpperCase; both are refused at admission because the only bounded case mapping is the copied kernel's, which the core's dependency closure excludes	Move bounded Unicode case mapping into a shared leaf crate, select it as its own link, and add case mappings to the reference to compare its results.
+oracle.clock-range	The oracle's clock-limit cases: the reference advances past 2^53-1 ms where the runner and the core refuse	Add the runner's clock range to the reference semantics.
+oracle.delivery	A case with a tap, a typed value or a landing is unverified: the session has no entry point for host events	Deliver host events through the session's handlers and compare every step.
+oracle.refusal-reason	The oracle's empty-arm-key case: both refuse, and the core names its refusal in its own words	State each core refusal in the reference's terms so its reason is compared.
+oracle.journal-and-launch	A refused launch or route verb is journaled; the reference observation has no journal and no launch location	Add the launch location and the refusal journal to the reference observation; until then the runner is the comparison.
+oracle.row-test-id	A keyed row's test identifier is read from the session's collection because the scene does not publish it	Publish row identifiers or compare them through a host reader.
+regions.row-reuse	Appending one row to a list of n rows evaluates n + 1 keys and texts (counted at 8 and 64)	Reuse a retained row's evaluation while its item, index and reads are unchanged.

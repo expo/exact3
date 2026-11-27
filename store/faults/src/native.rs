@@ -41,13 +41,60 @@ const SAMPLES: usize = 24;
 const SECTOR: usize = 512;
 const RANDOM_MASKS: usize = 8;
 
+/// A change to a directory's entries that its sync makes durable.
+#[derive(Clone, Debug)]
+enum Entry {
+    /// The name holds a file, or a directory.
+    Set(PathBuf, u32),
+    Remove(PathBuf),
+    /// A directory renamed: every name under it moves with it.
+    Move(PathBuf, PathBuf),
+}
+impl Entry {
+    /// The directory whose sync makes it durable.
+    fn parent(&self) -> Option<&Path> {
+        match self {
+            Self::Set(p, _) | Self::Remove(p) | Self::Move(_, p) => p.parent(),
+        }
+    }
+    fn names(&self, p: &Path) -> bool {
+        match self {
+            Self::Set(q, _) | Self::Remove(q) => q == p,
+            Self::Move(from, to) => from == p || to == p,
+        }
+    }
+    fn apply(&self, names: &mut BTreeMap<PathBuf, u32>) {
+        match self {
+            Self::Set(p, n) => {
+                names.insert(p.clone(), *n);
+            }
+            Self::Remove(p) => {
+                names.remove(p);
+            }
+            Self::Move(from, to) => {
+                let moved: Vec<PathBuf> = (names.keys())
+                    .filter(|k| k.starts_with(from))
+                    .cloned()
+                    .collect();
+                for k in moved {
+                    let n = names.remove(&k).unwrap();
+                    names.insert(to.join(k.strip_prefix(from).unwrap()), n);
+                }
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct NativeCut {
     numbers: BTreeMap<u64, u32>,
     stable: Image,
     writes: Vec<(u32, Op)>,
     names: BTreeMap<PathBuf, u32>,
-    pending: Vec<(PathBuf, Option<u32>)>,
+    pending: Vec<Entry>,
+    /// Entries whose directory's sync failed: the directory is no longer marked for
+    /// writeback, so a later sync makes them durable only after the directory changes again.
+    stuck: Vec<Entry>,
     owner: Option<Rc<[u8]>>,
     masked: std::cell::Cell<usize>,
 }
@@ -81,13 +128,43 @@ impl NativeCut {
     pub fn previous_owner(&mut self, bytes: Vec<u8>) {
         self.owner = Some(bytes.into());
     }
+    /// Whether `path` names a directory, as the entries last changed say.
+    fn is_folder(&self, path: &Path) -> bool {
+        let mut changed = self.pending.iter().rev().chain(self.stuck.iter().rev());
+        let changed = changed.find(|e| e.names(path));
+        match changed {
+            Some(Entry::Set(_, n)) => *n == FOLDER,
+            Some(Entry::Move(_, to)) => to == path,
+            Some(Entry::Remove(_)) => false,
+            None => self.names.get(path) == Some(&FOLDER),
+        }
+    }
+    /// An entry of a directory changed: one whose sync failed is marked again, with what
+    /// that sync left.
+    fn change(&mut self, e: Entry) {
+        let dir = e.parent().map(Path::to_owned);
+        let (again, kept) = std::mem::take(&mut self.stuck)
+            .into_iter()
+            .partition(|s| s.parent() == dir.as_deref());
+        self.stuck = kept;
+        self.pending.extend::<Vec<Entry>>(again);
+        self.pending.push(e);
+    }
+    /// A directory sync that failed: what it was given stays in the cache, unmarked.
+    pub fn lose_directory(&mut self, dir: &Path) {
+        let (lost, kept) = std::mem::take(&mut self.pending)
+            .into_iter()
+            .partition(|e| e.parent() == Some(dir));
+        self.pending = kept;
+        self.stuck.extend::<Vec<Entry>>(lost);
+    }
     pub fn step(&mut self, op: &NativeOp) {
         match op {
             NativeOp::Create(id, path) => {
                 // A reused inode number is a new file that does not carry its old bytes.
                 let n = self.fresh();
                 self.numbers.insert(*id, n);
-                self.pending.push((path.clone(), Some(n)));
+                self.change(Entry::Set(path.clone(), n));
             }
             NativeOp::Write(id, at, b) => {
                 let n = self.number(*id);
@@ -108,30 +185,28 @@ impl NativeCut {
                     false
                 });
             }
+            NativeOp::Rename(_, from, to) if self.is_folder(from) => {
+                self.change(Entry::Move(from.clone(), to.clone()));
+            }
             NativeOp::Rename(id, from, to) => {
                 let n = self.number(*id);
-                self.pending
-                    .extend([(from.clone(), None), (to.clone(), Some(n))]);
+                self.change(Entry::Remove(from.clone()));
+                self.change(Entry::Set(to.clone(), n));
             }
             NativeOp::Unlink(name) | NativeOp::Rmdir(name) => {
-                self.pending.push((name.clone(), None))
+                self.change(Entry::Remove(name.clone()))
             }
-            NativeOp::Mkdir(name) => self.pending.push((name.clone(), Some(FOLDER))),
+            NativeOp::Mkdir(name) => self.change(Entry::Set(name.clone(), FOLDER)),
             NativeOp::Read(_) | NativeOp::Exists(_) | NativeOp::Claim(_) => {}
-            NativeOp::Directory(dir) => self.pending.retain(|(path, n)| {
-                if path.parent() != Some(dir) {
-                    return true;
+            NativeOp::Directory(dir) => {
+                let (durable, kept) = std::mem::take(&mut self.pending)
+                    .into_iter()
+                    .partition::<Vec<Entry>, _>(|e| e.parent() == Some(dir));
+                self.pending = kept;
+                for e in durable {
+                    e.apply(&mut self.names);
                 }
-                match n {
-                    Some(n) => {
-                        self.names.insert(path.clone(), *n);
-                    }
-                    None => {
-                        self.names.remove(path);
-                    }
-                }
-                false
-            }),
+            }
         }
     }
     /// A sync that failed and dropped what it was given: the file's pending writes never
@@ -193,18 +268,11 @@ impl NativeCut {
             }
         }
         let mut names = BTreeSet::from([self.names.clone()]);
-        for (path, value) in &self.pending {
+        for e in &self.pending {
             let mut new = Vec::new();
             for old in &names {
                 let mut map = old.clone();
-                match value {
-                    Some(n) => {
-                        map.insert(path.clone(), *n);
-                    }
-                    None => {
-                        map.remove(path);
-                    }
-                }
+                e.apply(&mut map);
                 new.push(map);
             }
             names.extend(new);
@@ -218,11 +286,8 @@ impl NativeCut {
         // the writes before it whole, the masked sectors of its first unit new and the rest
         // as they were, beside the names as last synced and with every pending name.
         let mut every = self.names.clone();
-        for (path, value) in &self.pending {
-            match value {
-                Some(n) => every.insert(path.clone(), *n),
-                None => every.remove(path),
-            };
+        for e in &self.pending {
+            e.apply(&mut every);
         }
         let mut masked = 0;
         for (i, (n, op)) in self.writes.iter().enumerate() {
@@ -270,7 +335,8 @@ impl NativeCut {
         names: &BTreeMap<PathBuf, u32>,
     ) -> BTreeMap<String, Vec<u8>> {
         let tracked = |p: &Path| {
-            self.names.get(p) == Some(&FOLDER) || self.pending.iter().any(|(q, _)| q == p)
+            self.names.get(p) == Some(&FOLDER)
+                || self.pending.iter().chain(&self.stuck).any(|e| e.names(p))
         };
         let present = |p: &Path| {
             p.ancestors()

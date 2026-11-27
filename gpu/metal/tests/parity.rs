@@ -3,6 +3,8 @@
 mod arrays;
 #[path = "../../wgpu/tests/fixtures/render_modes.rs"]
 mod modes;
+#[path = "support/present_order.rs"]
+mod present_order;
 mod support;
 use exact_gpu_device::*;
 use exact_gpu_web_fixture::scene;
@@ -693,4 +695,53 @@ fn switching_to_disabled_depth_clears_the_encoder_state() {
         assert_byte_equal_with_wgpu(&[f])[0],
         [255, 0, 0, 255].repeat(64)
     );
+}
+
+#[test]
+fn texture_upload_spans_two_staging_runs_with_padding() {
+    let width = 1023;
+    let height = 520;
+    let pitch = 4096;
+    let mut bytes = vec![0xA5; (pitch * height) as usize];
+    for (y, row) in bytes.chunks_exact_mut(pitch as usize).enumerate() {
+        for (x, pixel) in row[..(width * 4) as usize].chunks_exact_mut(4).enumerate() {
+            pixel.copy_from_slice(&[x as u8, y as u8, (y >> 8) as u8, 255]);
+        }
+    }
+    let texture = Handle::new(0, 1);
+    let length = bytes.len() as u32;
+    let pixels = assert_byte_equal_with_wgpu(&[Frame {
+        bytes,
+        commands: vec![
+            Command::CreateTexture(
+                texture,
+                TextureDesc {
+                    size: Size {
+                        width: width + 1,
+                        height: height + 1,
+                    },
+                    format: Format::Rgba8Unorm,
+                    usage: TextureUsage::COPY_SRC | TextureUsage::COPY_DST,
+                    samples: SampleCount::One,
+                    layers: 0,
+                },
+            ),
+            Command::WriteTexture(
+                texture,
+                Rect {
+                    x: 1,
+                    y: 1,
+                    width,
+                    height,
+                },
+                ByteRange { offset: 0, length },
+                pitch,
+                0,
+            ),
+            Command::ReadTexture { texture, into: 0 },
+        ],
+    }]);
+    let row = pitch as usize;
+    let last = pixels[0].chunks_exact(row).last().unwrap();
+    assert_eq!(&last[..8], &[0, 0, 0, 0, 0, (height - 1) as u8, 2, 255]);
 }

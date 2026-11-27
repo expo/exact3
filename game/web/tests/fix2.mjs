@@ -126,9 +126,10 @@ export async function fix2Checks(browser, origin) {
       const before = await call(page, 'stats');
       await call(page, 'lose'); await call(page, 'barrier'); await frames(page, 4);
       const after = await call(page, 'stats');
-      assert.equal(after.generation, before.generation + 1, 'recovery completed');
-      assert.equal(after.submits, before.submits, 'held recovery submits nothing');
+      assert.equal(after.generation, before.generation, 'idle held loss defers recovery');
+      assert.equal(after.submits, before.submits, 'idle held loss submits nothing');
       assert.equal(await picture(page, await call(page, 'draw', 0.25)), expected, 'explicit recovery draw preserves fractional phase');
+      assert.equal((await call(page, 'stats')).generation, before.generation + 1, 'requested frame recovers the device');
       const digests = [];
       // Re-creation is checked by its picture. Subsequent wire frames differ only
       // in handle generation, which is normalized before hashing every byte.

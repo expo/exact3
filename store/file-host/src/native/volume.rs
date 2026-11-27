@@ -63,29 +63,45 @@ pub(crate) struct Volume {
     pub(super) opening: bool,
     /// Files no root names are removed by the session's first maintenance slice.
     pub(super) swept: bool,
+    /// While creation's engine writes its first log under the staging name: the files are
+    /// synced, and named and published by creation's own steps (§5).
+    creating: bool,
+    /// Each manifest slot as it was before a write the next flush publishes: a publication
+    /// refused before its first visible write leaves the slot as it was (§4).
+    replaced: [Option<Vec<u8>>; 2],
 }
-/// The host's names inside an incarnation, matched exactly: `l`, `r` or `m` followed by a
-/// decimal number without leading zeros, and the staged slots file creation writes.
+/// The host's names inside an incarnation besides `0`, matched exactly: `l`, `r` or `m`
+/// followed by a decimal number without leading zeros.
 pub(super) fn own_name(name: &str) -> bool {
     let decimal = |n: &str| n.parse::<u32>().is_ok_and(|id| id.to_string() == n);
-    name == "0.stage" || name.strip_prefix(['l', 'r', 'm']).is_some_and(decimal)
+    name.strip_prefix(['l', 'r', 'm']).is_some_and(decimal)
 }
 impl Volume {
-    pub(super) fn blank(
+    /// Creation's step 2 (§5): the slots file made in the staged incarnation, at its
+    /// length; the engine then writes the first log, and `complete` the rest.
+    pub(super) fn creating(
         dir: PathBuf,
         selector: Selector,
         lease: File,
         mut names: Names,
         epoch: u64,
     ) -> Result<Self, Refusal> {
-        let slots = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(dir.join("0"))
-            .map_err(missing)?;
-        if slots.metadata().map_err(host_error)?.len() != (SLOTS * UNIT) as u64 {
-            return Err(damage("invalid slots file length"));
-        }
+        let slots = names.fresh(&dir.join("0")).map_err(host_error)?;
+        names
+            .resize(&slots, (SLOTS * UNIT) as u64)
+            .map_err(host_error)?;
+        let mut v = Self::blank(dir, selector, lease, names, epoch, slots)?;
+        v.creating = true;
+        Ok(v)
+    }
+    fn blank(
+        dir: PathBuf,
+        selector: Selector,
+        lease: File,
+        mut names: Names,
+        epoch: u64,
+        slots: File,
+    ) -> Result<Self, Refusal> {
         let session = names.draw64().map_err(host_error)?;
         Ok(Self {
             dir,
@@ -112,6 +128,8 @@ impl Volume {
             retired: Vec::new(),
             opening: false,
             swept: false,
+            creating: false,
+            replaced: Default::default(),
         })
     }
     /// Reads the store the selector names, refusing an epoch below the root's before
@@ -123,13 +141,34 @@ impl Volume {
         names: Names,
         epoch: u64,
     ) -> Result<Self, Refusal> {
-        let mut v = Self::blank(dir, selector, lease, names, epoch)?;
+        let slots = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(dir.join("0"))
+            .map_err(missing)?;
+        if slots.metadata().map_err(host_error)?.len() != (SLOTS * UNIT) as u64 {
+            return Err(damage("invalid slots file length"));
+        }
+        let mut v = Self::blank(dir, selector, lease, names, epoch, slots)?;
         v.opening = true;
         let mut bytes = vec![0; SLOTS * UNIT];
         v.names.read(&v.dir.join("0")).map_err(host_error)?;
         v.slots.read_exact_at(&mut bytes, 0).map_err(missing)?;
         let slots = read_slots(&bytes, selector.store)?;
         let root = slots.root;
+        // A counter that cannot advance is damage, since no store reaches its maximum
+        // otherwise (§6, Counters); the root generation's is read with the slots.
+        let stuck = [
+            (root.epoch == u64::MAX, "epoch"),
+            (root.commit == u64::MAX, "last commit"),
+            (
+                u32::try_from(root.generation + 1).is_err(),
+                "manifest number",
+            ),
+        ];
+        if let Some((_, counter)) = stuck.iter().find(|s| s.0 && !v.seeded("CountersUnchecked")) {
+            return Err(damage(&format!("the {counter} cannot advance")));
+        }
         if epoch < root.epoch {
             return Err(Refusal::Superseded {
                 requested: epoch,
@@ -156,6 +195,9 @@ impl Volume {
         let mut manifest = manifest_slot(&file, selector.store, root.manifest_id)?;
         let (generation, runs, _, _) = manifest_files(&manifest)?;
         v.manifest_next = u32::from_le_bytes(manifest[32..36].try_into().unwrap());
+        if v.manifest_next == u32::MAX && !v.seeded("CountersUnchecked") {
+            return Err(damage("the next file number cannot advance"));
+        }
         // A publication of runs writes the root alone: its logs stand, and the root's commit
         // field is the last commit the runs hold. Format 1's view of a manifest listing no
         // run of format 1 states first commit 1, and the epoch the open is granted, which
@@ -441,6 +483,15 @@ impl Volume {
         Ok(())
     }
     pub(super) fn write_root(&mut self, root: Slot, layout: &Layout) -> io::Result<()> {
+        self.write_root_then(root, layout, true)
+    }
+    /// As `write_root`; the head is left unsynced unless `sync_head`.
+    pub(super) fn write_root_then(
+        &mut self,
+        root: Slot,
+        layout: &Layout,
+        sync_head: bool,
+    ) -> io::Result<()> {
         let slot = (0..3)
             .filter(|&i| Some(i) != self.anchor)
             .min_by_key(|&i| self.roots[i].map(|r| r.generation))
@@ -466,9 +517,65 @@ impl Volume {
             None => self.older_head(),
         };
         self.write_head(head)?;
-        self.names.barrier(&self.slots)?;
+        if sync_head {
+            self.names.barrier(&self.slots)?;
+        }
         (self.anchor, self.first_head) = (Some(slot), Some(head));
         Ok(())
+    }
+    /// Creation's steps 3 to 6 (§5), once the engine has written and synced the first log:
+    /// the manifest, and a root without `selected` with its first head in the slots file,
+    /// each synced, then the staged incarnation's directory; the incarnation renamed to
+    /// `active` and the partition directory synced; the selector; then the root recording
+    /// it, synced, and its first head.
+    pub fn complete(&mut self, active: PathBuf) -> io::Result<()> {
+        self.creating = false;
+        let generation = |m: &Vec<u8>| {
+            let mut two = m.clone();
+            change_header(&mut two, 1, 2).ok()?;
+            manifest_files(&two).ok().map(|f| f.0)
+        };
+        let mut manifest = (self.manifests.iter())
+            .filter(|m| !m.is_empty())
+            .max_by_key(|m| generation(m))
+            .ok_or(io::ErrorKind::InvalidData)?
+            .clone();
+        change_header(&mut manifest, 1, 2).map_err(data_error)?;
+        let (_, runs, logs, _) = manifest_files(&manifest).map_err(data_error)?;
+        if !runs.is_empty() || logs[1] == 0 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let id = self.write_manifest(&manifest)?;
+        // Their directory is synced below, before the incarnation has the name a selector gives.
+        self.files.values_mut().for_each(|e| e.named = true);
+        let root = self.next_root((self.manifest_number()?, id), logs, self.root.commit)?;
+        let bytes = layout_slot_bytes(root, false, &self.layout);
+        self.names.put(&self.slots, 0, &bytes)?;
+        (self.root, self.roots[0]) = (root, Some(root));
+        self.write_head(0)?;
+        self.names.barrier(&self.slots)?;
+        (self.anchor, self.first_head) = (Some(0), Some(0));
+        self.names.directory(&self.dir)?;
+        let partition = active
+            .parent()
+            .ok_or(io::ErrorKind::InvalidInput)?
+            .to_owned();
+        let selector = selector_bytes(self.selector);
+        if self.seeded("SelectorFirst") {
+            self.names.bytes(&partition.join("selector"), &selector)?;
+        }
+        if self.dir != active {
+            exact_store_files::NativeNames::rename(&mut self.names, &self.dir, &active)?;
+            self.names.directory(&partition)?;
+        }
+        for e in self.files.values_mut() {
+            e.path = active.join(e.path.file_name().ok_or(io::ErrorKind::InvalidInput)?);
+        }
+        self.dir = active;
+        if !self.seeded("SelectorFirst") {
+            self.names.bytes(&partition.join("selector"), &selector)?;
+        }
+        self.certify_then(false)
     }
     /// The head slot not holding the newer valid head.
     pub(super) fn older_head(&self) -> usize {
@@ -645,6 +752,7 @@ impl Volume {
         self.names.check()?;
         if !self.swept && !self.seeded("NoSweep") {
             self.sweep()?;
+            self.sweep_partition()?;
             self.swept = true;
         }
         if let Some(e) = self.files.get_mut(&self.root.logs[1]) {
@@ -654,9 +762,47 @@ impl Volume {
         }
         Ok(())
     }
+    /// Once the root records that the selector naming this incarnation is durable, every
+    /// other incarnation in the partition, staged or not, and a staged selector are what
+    /// an unfinished creation or destroy left: removed whole, with no test of contents (§5).
+    fn sweep_partition(&mut self) -> io::Result<()> {
+        let partition = self.dir.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        if self.root.flags & SELECTED == 0 {
+            return Ok(());
+        }
+        let partition = partition.to_owned();
+        self.names.read(&partition)?;
+        let mut removed = false;
+        for e in fs::read_dir(&partition)? {
+            let e = e?;
+            let name = e.file_name();
+            let name = name.to_str().unwrap_or_default();
+            if e.path() == self.dir || name == "selector" || !super::partition_name(name) {
+                continue;
+            }
+            match e.file_type()?.is_dir() {
+                true => super::remove_all(&e.path(), &mut self.names)?,
+                false => exact_store_files::NativeNames::unlink(&mut self.names, &e.path())?,
+            }
+            removed = true;
+        }
+        if removed {
+            self.names.directory(&partition)?;
+        }
+        Ok(())
+    }
     fn flush_file(&mut self, n: u32) -> io::Result<()> {
+        if n < 2 && self.creating {
+            return Ok(());
+        }
         if n < 2 {
-            return self.publish(self.manifests[n as usize].clone());
+            let published = self.publish(self.manifests[n as usize].clone());
+            let before = self.replaced[n as usize].take();
+            let refused = published.is_err() && !self.names.armed();
+            if let (true, Some(before)) = (refused && !self.seeded("ManifestViewKept"), before) {
+                self.manifests[n as usize] = before;
+            }
+            return published;
         }
         if self.pending.contains(&n) {
             return Ok(());
@@ -681,7 +827,7 @@ impl Volume {
             l.settled();
         }
         // A file this session made is named, its directory synced, before a root names it.
-        if !e.named {
+        if !e.named && !self.creating {
             self.names.directory(&self.dir)?;
             if let Some(e) = self.files.get_mut(&n) {
                 e.named = true;
@@ -735,7 +881,8 @@ impl FileLayer for Volume {
             if at != 0 {
                 return Err(FileError::Host("manifest needs a complete write".into()));
             }
-            self.manifests[n as usize] = first_one(b);
+            let before = std::mem::replace(&mut self.manifests[n as usize], first_one(b));
+            self.replaced[n as usize].get_or_insert(before);
             return Ok(());
         }
         #[cfg(test)]

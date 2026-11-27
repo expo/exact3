@@ -9,6 +9,20 @@ test('embed source stays within its fixed interface ceiling', async () => {
   assert(lines <= 150, `${lines}/150 lines`);
 });
 
+test('the host and shipped script source stay within their ceilings', async () => {
+  const count = async file => (await readFile(`game/web/${file}`, 'utf8')).trimEnd().split('\n').length;
+  const host = await count('host.mjs') + await count('worker.mjs');
+  let shipped = 0;
+  for await (const file of new Bun.Glob('**/*.mjs').scan('game/web')) {
+    if (/^(dist|target)\/|(^|\/)tests\/|(^|\/)page\.mjs$/.test(file) || ['build.mjs', 'build-ledger.mjs', 'pages.mjs', 'head.mjs', 'check.mjs'].includes(file)) continue;
+    shipped += await count(file);
+  }
+  const accept = (host, shipped) => assert(host <= 435 && shipped <= 1227, `host ${host}/435; shipped ${shipped}/1227`);
+  accept(host, shipped);
+  assert.throws(() => accept(436, shipped), /host 436/);
+  assert.throws(() => accept(host, 1228), /shipped 1228/);
+});
+
 test('the same structural walk converts values and describes their plain forms', () => {
   for (const [shape, value, expected] of [
     [{ record: [['nullable', 'U64']] }, { nullable: 7n }, { nullable: 7 }],

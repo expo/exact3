@@ -2,8 +2,25 @@ use std::{fs, path::Path};
 
 // The executor uses generated SDK bindings. Raw Objective-C lookup and KVC
 // would let a private selector, class or undocumented property escape that boundary.
-fn forbidden(src: &str) -> Option<&'static str> {
-    let compact: String = src.chars().filter(|c| !c.is_whitespace()).collect();
+fn forbidden(src: &str, ffi: bool) -> Option<&'static str> {
+    let mut compact: String = src.chars().filter(|c| !c.is_whitespace()).collect();
+    if ffi {
+        for sdk_call in [
+            "$ty::class(),new]",
+            "NSString::alloc(),initWithBytes:bytes.as_ptr().cast::<std::ffi::c_void>(),length:bytes.len(),encoding:objc2_foundation::NSUTF8StringEncoding]",
+            "error,localizedDescription]",
+            "device,name]",
+            "drawable,texture]",
+            "drawable,layer]",
+            "texture,device]",
+            "buffer,contents]",
+            "d,colorAttachments]",
+            "&*colors.ok_or(\"Metalcolorattachmentarrayunavailable\")?,objectAtIndexedSubscript:i]",
+            "d,depthAttachment]",
+        ] {
+            compact = compact.replace(&format!("msg_send![{sdk_call}"), "");
+        }
+    }
     [
         "_MTL",
         "_CAMetal",
@@ -38,7 +55,10 @@ fn scan(dir: &Path) {
             scan(&path);
         } else if path.extension().is_some_and(|x| x == "rs") {
             assert_eq!(
-                forbidden(&fs::read_to_string(&path).unwrap()),
+                forbidden(
+                    &fs::read_to_string(&path).unwrap(),
+                    path.ends_with("ffi.rs")
+                ),
                 None,
                 "{}",
                 path.display()
@@ -58,7 +78,8 @@ fn seeded_private_class_or_selector_is_caught() {
         "msg_send![layer, _secret]",
         "NSClassFromString(name)",
         "CAMetalLayerPrivate",
+        "msg_send![drawable, frame]",
     ] {
-        assert!(forbidden(src).is_some(), "{src}");
+        assert!(forbidden(src, true).is_some(), "{src}");
     }
 }

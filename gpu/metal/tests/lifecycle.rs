@@ -218,12 +218,13 @@ fn measure(transient: bool) -> (u64, Vec<u8>) {
     let mut d = MetalDevice::new(Capabilities::TRANSIENT_ATTACHMENTS).unwrap();
     d.register_shaders(rec.metal_variants).unwrap();
     replay(&mut d, &rec.frames[..1]);
-    let before = d.current_allocated_size();
+    let before = d.current_allocated_size().unwrap();
     let replies = replay(&mut d, &rec.frames[1..]);
-    let after = d.current_allocated_size();
+    let after = d.current_allocated_size().unwrap();
     for (index, expected) in [(0, transient), (2, transient), (1, false)] {
         assert_eq!(
-            d.texture_storage_mode_is_memoryless(Handle::new(index, 1)),
+            d.texture_storage_mode_is_memoryless(Handle::new(index, 1))
+                .unwrap(),
             Some(expected)
         );
     }
@@ -407,14 +408,17 @@ mod calls {
     fn texture_allocation_is_counted() {
         let mut d = MetalDevice::new(Capabilities::default()).unwrap();
         let h = Handle::new(0, 1);
-        assert_eq!(d.texture_storage_mode_is_memoryless(h), None);
+        assert_eq!(d.texture_storage_mode_is_memoryless(h).unwrap(), None);
         let mut desc = attachment(SampleCount::One, false);
         desc.size = Size {
             width: 1,
             height: 1,
         };
         let actual = counted(&mut d, &frame(vec![Command::CreateTexture(h, desc)]), 1);
-        assert_eq!(d.texture_storage_mode_is_memoryless(h), Some(false));
+        assert_eq!(
+            d.texture_storage_mode_is_memoryless(h).unwrap(),
+            Some(false)
+        );
         assert_eq!(actual.allocations, 1);
     }
 }

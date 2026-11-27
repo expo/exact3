@@ -20,7 +20,7 @@ pub(super) fn extra_buffer(d: &mut MetalDevice) {
 
 pub(super) fn poison_new_buffer(buffer: &ProtocolObject<dyn MTLBuffer>) {
     // Do not depend on the driver handing out dirty memory.
-    ffi::write(buffer, 0, &[0xA5; 4][..buffer.length().min(4)]);
+    ffi::write(buffer, 0, &[0xA5; 4][..buffer.length().min(4)]).unwrap();
 }
 
 fn frame(commands: Vec<Command>) -> Frame {
@@ -159,6 +159,28 @@ fn seeded_reuse_before_held_completion_is_refused() {
     eprintln!("held completion refused (retired objects, staging allocations) {actual:?}");
 }
 
+#[test]
+fn fourth_frame_refuses_without_publishing_until_completion_is_observed() {
+    for retained in [1, 8] {
+        let mut d = device();
+        commit(&mut d, 1, &frame((0..retained).map(create).collect()));
+        d.hold_completion_at(Some(0));
+        for id in 2..=4 {
+            commit(&mut d, id, &upload(0));
+        }
+        let mut fourth = upload(0);
+        fourth.commands.push(create(retained));
+        let refused = submit(&mut d, 5, &fourth);
+        assert!(matches!(refused, ReplyBody::Refused(r) if r.reason.contains("in-flight limit")));
+        assert_eq!(d.serial, 3);
+        assert_eq!(d.counters().command_buffers_committed, 3);
+        assert!(!d.resources.contains_key(&(Kind::Buffer as u32, retained)));
+        d.hold_completion_at(None);
+        commit(&mut d, 6, &fourth);
+        assert_eq!(d.serial, 4);
+    }
+}
+
 fn check_zero(seed: Seed) -> Result<(), Vec<u8>> {
     let mut d = device();
     d.seed = seed;
@@ -166,7 +188,7 @@ fn check_zero(seed: Seed) -> Result<(), Vec<u8>> {
     let Object::Buffer(buffer) = &d.resources[&(Kind::Buffer as u32, 0)] else {
         panic!("committed buffer is missing");
     };
-    let bytes = ffi::read(buffer, 4, 4, 1);
+    let bytes = ffi::read(buffer, 4, 4, 1).unwrap();
     (bytes == [0; 4]).then_some(()).ok_or(bytes)
 }
 
@@ -205,4 +227,71 @@ fn seeded_retained_creation_after_abort_is_refused() {
     let actual = check_allocation_refusal(Seed::KeepStagedBuffer);
     assert_eq!(actual, Err("the aborted frame kept a staged native buffer"));
     eprintln!("creation rollback refused {actual:?}");
+}
+
+fn upload_allocations(bytes: u32, discard_idle: bool) -> u64 {
+    let mut d = device();
+    let mut create = create(0);
+    let Command::CreateBuffer(_, desc) = &mut create else {
+        unreachable!()
+    };
+    desc.size = bytes.into();
+    commit(&mut d, 1, &frame(vec![create]));
+    let finish = |d: &mut MetalDevice| {
+        assert!(d.event.waitUntilSignaledValue_timeoutMS(d.serial, 5000));
+        assert!(d.poll().is_empty());
+    };
+    d.hold_completion_at(Some(0));
+    for id in 2..=4 {
+        commit(&mut d, id, &upload(0));
+    }
+    d.hold_completion_at(None);
+    finish(&mut d);
+    assert_eq!(d.counters().staging_allocations, 3);
+    let mut large = upload(0);
+    large.bytes.resize(bytes as usize, 23);
+    let Command::WriteBuffer { bytes: range, .. } = &mut large.commands[0] else {
+        unreachable!()
+    };
+    range.length = bytes;
+
+    for id in 5..=7 {
+        commit(&mut d, id, &large);
+        finish(&mut d);
+    }
+    assert_eq!(
+        d.belt.largest_request(),
+        Some(2 << 20),
+        "each staging run fits in 2 MiB"
+    );
+    d.reset_counters();
+    let start = std::time::Instant::now();
+    for id in 8..16 {
+        if discard_idle {
+            d.belt = Default::default();
+        }
+        commit(&mut d, id, &large);
+        finish(&mut d);
+    }
+    let calls = d.counters();
+    assert_eq!(calls.upload_bytes_logical, u64::from(bytes) * 8);
+    eprintln!(
+        "{bytes} bytes/upload, 8 uploads: {} allocation(s), {:?}",
+        calls.staging_allocations,
+        start.elapsed()
+    );
+    calls.staging_allocations
+}
+
+#[test]
+fn larger_steady_uploads_reuse_completed_chunks() {
+    for bytes in [2 << 20, 16 << 20] {
+        assert_eq!(upload_allocations(bytes, false), 0, "steady allocations");
+    }
+}
+
+#[test]
+#[should_panic(expected = "steady allocations")]
+fn seeded_allocating_each_upload_fails_steady_law() {
+    assert_eq!(upload_allocations(2 << 20, true), 0, "steady allocations");
 }

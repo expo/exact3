@@ -221,7 +221,7 @@ impl Roles {
             }
             NativeOp::Write(id, at, _) => {
                 let r = of(id);
-                match (r.as_str(), *at < 2 * UNIT) {
+                match (r.as_str(), *at < 3 * UNIT) {
                     ("slots", true) => "write root".into(),
                     ("slots", false) => "write head".into(),
                     _ => format!("write {r}"),
@@ -315,7 +315,14 @@ pub fn compare(
     found: &[Violation],
     explored: &dyn Fn(&Pinned) -> bool,
 ) -> Vec<String> {
-    let pins = pinned(instrument);
+    compare_with(&pinned(instrument), found, explored)
+}
+/// As `compare`, against the pins given.
+pub fn compare_with(
+    pins: &[Pinned],
+    found: &[Violation],
+    explored: &dyn Fn(&Pinned) -> bool,
+) -> Vec<String> {
     let mut failures = Vec::new();
     for v in found {
         if !pins
@@ -352,8 +359,12 @@ pub fn value(key: &[u8], size: usize) -> Vec<u8> {
 /// The comparison fails on a violation not pinned and on a pin that did not occur.
 #[test]
 fn a_pin_must_occur_and_every_occurrence_must_be_pinned() {
-    let pins = pinned("images");
-    let first = &pins[0];
+    let first = Pinned {
+        instrument: "images".into(),
+        law: "unstable".into(),
+        group: "a pinned group".into(),
+        reproduction: "a reproduction".into(),
+    };
     let unpinned = Violation {
         instrument: "images",
         law: "panic",
@@ -361,7 +372,8 @@ fn a_pin_must_occur_and_every_occurrence_must_be_pinned() {
         reproduction: "none".into(),
         detail: String::new(),
     };
-    let failures = compare("images", &[unpinned], &|p| p.group == first.group);
+    let pins = [first.clone()];
+    let failures = compare_with(&pins, &[unpinned], &|p| p.group == first.group);
     assert_eq!(failures.len(), 2, "{failures:#?}");
     assert!(failures[0].starts_with("new finding: images | panic | no such group"));
     assert!(failures[1].ends_with("no longer occurs: remove this finding"));
