@@ -182,7 +182,8 @@ impl Realm {
     }
     pub(super) fn index(v: V) -> Option<usize> {
         let n = v.as_number()?;
-        (n >= 0. && n <= u32::MAX as f64 && n.fract() == 0.).then_some(n as usize)
+        let index = n as u32;
+        (n == f64::from(index)).then_some(index as usize)
     }
     pub(super) fn push(&mut self, arr: V, v: V) -> Run<()> {
         self.array_set(arr, self.array_length(arr)?, v)

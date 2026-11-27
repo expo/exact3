@@ -1,4 +1,29 @@
 use super::*;
+
+#[test]
+fn seeded_numeric_indices_require_a_round_trip_through_u32() {
+    let values = [
+        (f64::NEG_INFINITY, None),
+        (-1., None),
+        (-0., Some(0)),
+        (0., Some(0)),
+        (1., Some(1)),
+        (1_f64.next_up(), None),
+        (f64::from(u32::MAX), Some(u32::MAX as usize)),
+        (f64::from(u32::MAX).next_up(), None),
+        (f64::INFINITY, None),
+        (f64::NAN, None),
+    ];
+    for (number, expected) in values {
+        assert_eq!(Realm::index(V::number(number)), expected, "{number:?}");
+    }
+    let unguarded = |number: f64| Some(number as u32 as usize);
+    assert!(values
+        .into_iter()
+        .any(|(number, expected)| unguarded(number) != expected));
+    assert_eq!(Realm::index(V::UNDEFINED), None);
+    assert_eq!(Realm::index(V::int(3)), Some(3));
+}
 use exact_js_vm_api::bytecode::{BytecodeArtifact, Function, Op};
 struct Door;
 impl Host for Door {
