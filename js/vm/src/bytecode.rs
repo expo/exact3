@@ -168,6 +168,12 @@ impl Realm {
         if matches!(op, WeakMapSet | WeakSetAdd | WeakMapGet | WeakRefDeref) {
             self.spend(self.state.weak.len() as u64)?;
         }
+        if op == GetProp {
+            if let Some(value) = self.cached_inline_value(self.regs[base + b as usize], c, d) {
+                self.regs[base + a as usize] = value;
+                return Ok(Control::Next);
+            }
+        }
         let reg = |i: u32| self.regs[base + i as usize];
         let program = self.program()?;
         let key = |i: u32| {
