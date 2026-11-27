@@ -217,7 +217,7 @@ fn directories_kept(images: &dyn Fn(&NativeCut, &Path) -> Vec<Image>) -> Result<
     let root = tempfile::tempdir().unwrap();
     let host = NativeDirectory::new(PARTITION, Default::default());
     let mut m = Tree::take(root.path()).model();
-    drop(host.create(root.path(), 11, 1).unwrap());
+    drop(host.create(&root.path().join("p"), 11, 1).unwrap());
     let events = host.events.take();
     let made = events
         .iter()

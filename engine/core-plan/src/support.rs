@@ -7,6 +7,7 @@ pub(crate) enum Lower {
     Metadata,
     Literal,
     Text,
+    TestId,
     Node(LayoutKind),
     Style(P),
     Edge(P, usize),
@@ -14,18 +15,28 @@ pub(crate) enum Lower {
 use Lower::*;
 
 pub(crate) const SUPPORT: &[(&str, Lower)] = &[
+    ("header.router", Metadata),
+    ("table.routes", Metadata),
+    ("table.query_params", Metadata),
     ("header.app_id", Metadata),
     ("header.surface", Metadata),
     ("pool.strings", Metadata),
     ("pool.code", Metadata),
     ("table.stacks", Metadata),
     ("table.stack_members", Metadata),
+    ("table.arms", Metadata),
+    ("table.regions", Metadata),
     ("table.nodes", Metadata),
     ("table.bindings", Metadata),
-    ("opcode.Str", Literal),
-    ("opcode.Number", Literal),
-    ("opcode.Return", Literal),
+    ("table.types", Metadata),
+    ("table.fields", Metadata),
+    ("table.slots", Metadata),
+    ("table.derives", Metadata),
+    ("table.actions", Metadata),
+    ("table.params", Metadata),
+    ("table.writes", Metadata),
     ("prop.text", Text),
+    ("prop.testId", TestId),
     ("node.Text", Node(LayoutKind::Text)),
     ("node.View", Node(LayoutKind::Container)),
     ("style.width", Style(P::WIDTH)),
@@ -49,5 +60,40 @@ pub(crate) const SUPPORT: &[(&str, Lower)] = &[
 ];
 
 pub(crate) fn lookup(key: &str) -> Option<Lower> {
+    if let Some(name) = key.strip_prefix("stdlib.") {
+        return exact_plan::Stdlib::ALL
+            .iter()
+            .find(|f| f.name() == name)
+            .copied()
+            .filter(|f| exact_core_eval::calls::supports(*f))
+            .map(|_| Literal);
+    }
+    if let Some(name) = key.strip_prefix("opcode.") {
+        return exact_core_eval::supports(name).then_some(Literal);
+    }
+    if matches!(
+        key,
+        "routes.pattern.root"
+            | "routes.pattern.parameter"
+            | "routes.pattern.literal"
+            | "routes.tab"
+            | "routes.notfound"
+            | "routes.parent"
+            | "routes.activate.inferred"
+            | "routes.paint.settled"
+            | "routes.render.client"
+    ) {
+        return Some(Metadata);
+    }
+    if matches!(key, "regions.kind.when" | "regions.kind.each" | "nodes.arm") {
+        return Some(Metadata);
+    }
+    if key == "slots.init"
+        || key
+            .strip_prefix("types.kind.")
+            .is_some_and(|name| exact_plan::TypeKind::ALL.iter().any(|k| k.name() == name))
+    {
+        return Some(Metadata);
+    }
     SUPPORT.iter().find(|(name, _)| *name == key).map(|r| r.1)
 }

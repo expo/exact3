@@ -48,11 +48,24 @@ export function serve(create, host = globalThis) {
   const ready = () => {
     failureReported = false; state = 'ready'; post({ ready: true, state, adapter: session.adapter() });
     const generation = session.generation();
-    session.lost().then(() => enqueue(() => { if (state === 'ready' && session.generation() === generation) poll(); })).catch(fail);
+    session.lost().then(() => enqueue(() => { if (!stopped && state === 'ready' && session.generation() === generation) poll(); })).catch(fail);
     schedule();
   };
   host.onmessage = ({ data }) => {
     const type = data.type ?? (data.canvas ? 'start' : 'frame');
+    if (type === 'stop') {
+      if (stopped) { post({ stopped: true }); return; }
+      stopped = true; state = 'stopped';
+      try {
+        cancel('page stopped; fix: start a new worker');
+        // A wasm device can be borrowed by an unfinished recovery or surface edit.
+        chain.finally(() => { session?.free(); session = undefined; }).catch(fail);
+        post({ stopped: true });
+      }
+      finally { if (callback !== undefined) host.cancelAnimationFrame(callback); callback = undefined; host.close(); }
+      return;
+    }
+    if (stopped) { post({ refused: type, state, reason: 'worker stopped; fix: start a new worker' }); return; }
     if (type === 'start') {
       if (started) { enqueue(() => post({ refused: 'start', state, reason: 'session already started; fix: recover or restart' })); return; }
       started = true;
@@ -60,7 +73,10 @@ export function serve(create, host = globalThis) {
       return;
     }
     if (type === 'frame') {
-      if (outstanding.has(data.id)) { enqueue(() => post({ terminals: [terminal(data.id, 'refused', 'duplicate submission id; fix: use a fresh id')] })); return; }
+      if (typeof data.id !== 'bigint' || data.id < 0n || data.id > 0xffffffffffffffffn) {
+        post({ terminals: [terminal(data.id, 'refused', 'invalid submission id; fix: use a u64 bigint')] }); return;
+      }
+      if (outstanding.has(data.id)) { post({ refused: 'frame', id: data.id, state, reason: 'duplicate submission id; fix: use a fresh id' }); return; }
       outstanding.set(data.id, data);
       enqueue(() => {
         if (!outstanding.has(data.id)) return;
@@ -80,16 +96,11 @@ export function serve(create, host = globalThis) {
     }
     enqueue(async () => {
       if (stopped) return;
-      if (type === 'stop') {
-        try { cancel('page stopped; fix: start a new worker'); post({ stopped: true }); }
-        finally { stopped = true; if (callback !== undefined) host.cancelAnimationFrame(callback); host.close(); }
-        return;
-      }
       if (type === 'recover') {
         if (!session) { post({ refused: type, state, reason: 'session absent; fix: restart' }); return; }
         const previousState = state; state = 'recovering'; post({ state });
-        try { await session.recover(); ready(); }
-        catch (e) { if (state === 'recovering') state = previousState; post({ refused: type, state, reason: String(e) }); schedule(); }
+        try { await session.recover(); if (!stopped) ready(); }
+        catch (e) { if (stopped) return; if (state === 'recovering') state = previousState; post({ refused: type, state, reason: String(e) }); schedule(); }
         return;
       }
       if (type === 'wake') { poll(); return; }
@@ -98,8 +109,8 @@ export function serve(create, host = globalThis) {
         else if (type === 'resize') await session.resize(data.surface, data.width, data.height);
         else if (type === 'detach') session.detach(data.surface);
         else throw Error('unknown message; fix: use start, frame, recover, attach, resize, detach or stop');
-        post({ done: type, surface: data.surface, state });
-      } catch (e) { post({ refused: type, surface: data.surface, state, reason: String(e) }); }
+        if (!stopped) post({ done: type, surface: data.surface, state });
+      } catch (e) { if (!stopped) post({ refused: type, surface: data.surface, state, reason: String(e) }); }
     });
   };
   return { state: () => state };

@@ -814,20 +814,13 @@ fn format_one_reads_its_version_only_under_the_checksum() {
 #[test]
 fn creation_cut_before_its_selector_can_be_created_again() {
     let native = NativeDirectory::new(7, Default::default());
-    for leave in ["the whole incarnation", "only the staged slots file"] {
+    for leave in ["the whole incarnation", "the staged incarnation"] {
         let root = tempfile::tempdir().unwrap();
         drop(native.create(root.path(), 11, 1).unwrap());
         let active = native.active(root.path()).unwrap();
         fs::remove_file(root.path().join("selector")).unwrap();
-        if leave == "only the staged slots file" {
-            for e in fs::read_dir(&active).unwrap() {
-                let e = e.unwrap().path();
-                if e.file_name().unwrap() == "0" {
-                    fs::rename(&e, active.join("0.stage")).unwrap();
-                } else {
-                    fs::remove_file(e).unwrap();
-                }
-            }
+        if leave == "the staged incarnation" {
+            fs::rename(&active, active.with_extension("stage")).unwrap();
         }
         let before = image(root.path());
         assert!(native.open(root.path(), 1).is_err());

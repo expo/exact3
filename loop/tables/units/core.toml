@@ -5,5 +5,5 @@ readings_ms = [408, 402, 416, 414, 428]
 
 gate = true
 package = "exact-core"
-paths = ["engine/core", "engine/core-http", "engine/core-plan", "apps/hello", "plan/tables/format.json", "kernel/tables/schema.json"]
+paths = ["engine/core", "engine/core-http", "engine/core-eval", "engine/core-plan", "engine/core-regions", "engine/core-route", "apps/hello", "plan/tables/format.json", "kernel/tables/schema.json"]
 reason = "Link all three libraries and check two compiled hello boots, flex row admission, turn rollback, a keyed edit, streamed reply decoding and its token bound, and the normal dependency closure."

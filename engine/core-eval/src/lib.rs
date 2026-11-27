@@ -1,0 +1,320 @@
+//! Selected Contract instructions. Evaluation only visits function pointers in the body.
+#![forbid(unsafe_code)]
+mod bounds;
+mod callback;
+pub mod calls;
+mod expressions;
+#[path = "../../../runner/src/lists.rs"]
+mod lists;
+mod numeral;
+pub use exact_core_route as routes;
+#[path = "../../../runner/src/strings.rs"]
+mod strings;
+use exact_plan::{bytes::Reader, Opcode, Operand, Plan, SlotsId, Value};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Trap {
+    Malformed { pc: usize },
+    StackUnderflow { pc: usize },
+    TypeMismatch { pc: usize, op: Opcode },
+    WriteNotDeclared { pc: usize, slot: u32 },
+    BadParam { pc: usize, index: u16 },
+    BadScope { pc: usize, depth: u16 },
+    BadField { pc: usize, index: u16 },
+    BadJump { pc: usize, target: u32 },
+    StringTooLong { pc: usize },
+    ValueTooLarge { pc: usize },
+    ValueTooDeep { pc: usize },
+    RangeCount { pc: usize, non_finite: bool },
+    PathParameter { pc: usize },
+    IterationLimit { pc: usize },
+    Arity { pc: usize, expected: usize },
+    NoResult,
+}
+
+impl Trap {
+    /// A refusal under the reference's rules, which a text or test-id binding
+    /// turns into an unset value instead of failing its turn.
+    pub fn refused(&self) -> bool {
+        matches!(
+            self,
+            Self::PathParameter { .. }
+                | Self::StringTooLong { .. }
+                | Self::ValueTooLarge { .. }
+                | Self::ValueTooDeep { .. }
+                | Self::RangeCount { .. }
+                | Self::IterationLimit { .. }
+        )
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum ValueError {
+    Type,
+    NonFinite,
+    StringTooLong,
+}
+
+/// Values crossing a state or authored argument boundary must be finite.
+/// A compiler capture keeps the expression's ordinary type.
+pub fn check_value(
+    p: &Plan,
+    ty: exact_plan::TypesId,
+    v: &Value,
+    capture: bool,
+) -> Result<(), ValueError> {
+    if capture {
+        return v.typed(p, ty).then_some(()).ok_or(ValueError::Type);
+    }
+    if !v.conforms(p, ty) {
+        return Err(if v.typed(p, ty) {
+            ValueError::NonFinite
+        } else {
+            ValueError::Type
+        });
+    }
+    if v.text_len() > exact_plan::strings::MAX_STRING {
+        return Err(ValueError::StringTooLong);
+    }
+    Ok(())
+}
+
+/// A body reads its caller's snapshot. Only an action has a write set.
+pub trait Scope {
+    fn routes(&self) -> Option<&routes::Routes> {
+        None
+    }
+    fn clock(&mut self) -> Option<f64> {
+        None
+    }
+    fn slot(&mut self, slot: SlotsId, pc: usize) -> Result<Value, Trap>;
+    fn derive(&mut self, _index: u32, pc: usize) -> Result<Value, Trap> {
+        Err(Trap::Malformed { pc })
+    }
+    fn param(&self, index: u16, pc: usize) -> Result<Value, Trap> {
+        Err(Trap::BadParam { pc, index })
+    }
+    fn index(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
+        Err(Trap::BadScope { pc, depth })
+    }
+    fn item(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
+        Err(Trap::BadScope { pc, depth })
+    }
+    fn store(&mut self, slot: SlotsId, _: Value, pc: usize) -> Result<(), Trap> {
+        Err(Trap::WriteNotDeclared { pc, slot: slot.0 })
+    }
+    /// Journal a refused intent; the caller keeps it only when its turn commits.
+    fn refuse(&mut self, _intent: &str, _message: &str) {}
+}
+
+#[derive(Clone)]
+pub struct Step {
+    pub run: fn(&mut Frame<'_>, &Step) -> Result<(), Trap>,
+    pub pc: usize,
+    pub operand: u64,
+}
+pub struct Frame<'a> {
+    steps: &'a [Step],
+    callbacks: Vec<callback::Callback>,
+    locals: Vec<Value>,
+    pub plan: &'a Plan,
+    pub scope: &'a mut dyn Scope,
+    stack: Vec<Value>,
+    next: usize,
+    list_steps: usize,
+    result: Option<Value>,
+}
+impl Frame<'_> {
+    fn wire(&self, index: usize) -> u32 {
+        self.steps.get(index).map_or_else(
+            || self.steps.last().map_or(0, |s| s.pc as u32 + 1),
+            |s| s.pc as u32,
+        )
+    }
+    /// A table operand of a plan that may not be the one the body came from.
+    fn index(&self, s: &Step, len: usize) -> Result<u32, Trap> {
+        (s.operand < len as u64)
+            .then_some(s.operand as u32)
+            .ok_or(Trap::Malformed { pc: s.pc })
+    }
+    fn pop(&mut self, pc: usize) -> Result<Value, Trap> {
+        self.stack.pop().ok_or(Trap::StackUnderflow { pc })
+    }
+}
+
+pub fn run(steps: &[Step], plan: &Plan, scope: &mut dyn Scope) -> Result<Value, Trap> {
+    let mut f = Frame {
+        steps,
+        callbacks: Vec::new(),
+        locals: Vec::new(),
+        plan,
+        scope,
+        stack: Vec::new(),
+        next: 0,
+        list_steps: 0,
+        result: None,
+    };
+    loop {
+        if let Some(c) = f.callbacks.last() {
+            if f.next == c.end {
+                let pc = f.wire(c.end) as usize;
+                (c.resume)(&mut f, pc)?;
+                continue;
+            }
+        }
+        let Some(step) = steps.get(f.next) else {
+            return Err(Trap::NoResult);
+        };
+        f.next += 1;
+        (step.run)(&mut f, step)?;
+        if let Some(result) = f.result.take() {
+            return Ok(result);
+        }
+    }
+}
+
+pub mod op {
+    use super::*;
+    pub use crate::callback::{bind, drop_local, local, map};
+    pub use crate::expressions::*;
+    pub fn number(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        f.stack.push(Value::Number(f64::from_bits(s.operand)));
+        Ok(())
+    }
+    pub fn string(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let text = f.plan.strings.get(s.operand as usize);
+        f.stack
+            .push(Value::str(text.ok_or(Trap::Malformed { pc: s.pc })?));
+        Ok(())
+    }
+    pub fn load_slot(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let slot = f.index(s, f.plan.slots.len())?;
+        f.stack.push(f.scope.slot(SlotsId(slot), s.pc)?);
+        Ok(())
+    }
+    pub fn load_derive(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let derive = f.index(s, f.plan.derives.len())?;
+        f.stack.push(f.scope.derive(derive, s.pc)?);
+        Ok(())
+    }
+    pub fn store_slot(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let slot = f.index(s, f.plan.slots.len())?;
+        let value = f.pop(s.pc)?;
+        f.scope.store(SlotsId(slot), value, s.pc)
+    }
+    pub fn finish(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        if !f.callbacks.is_empty() {
+            return Err(Trap::Malformed { pc: s.pc });
+        }
+        f.result = Some(f.stack.pop().unwrap_or(Value::Unit));
+        Ok(())
+    }
+}
+
+type Handler = fn(&mut Frame<'_>, &Step) -> Result<(), Trap>;
+/// The compiler's selection table. The runtime receives only the selected steps.
+macro_rules! handlers {
+    ($($op:ident => $run:ident),+ $(,)?) => {
+        fn select(op: Opcode) -> Option<(Handler, &'static str)> {
+            match op { $(Opcode::$op => Some((op::$run, concat!("op::", stringify!($run)))),)+ _ => None }
+        }
+        pub fn supported_opcode(op:Opcode)->bool{matches!(op,Opcode::Call|$(Opcode::$op)|+)}
+        pub fn handler(op: Opcode) -> Option<Handler> {
+            select(op).map(|(run, _)| run)
+        }
+        pub fn supports(name: &str) -> bool {
+            matches!(name, "Call" | $(stringify!($op))|+)
+        }
+    };
+}
+handlers! {
+    Number => number, Str => string, LoadSlot => load_slot,
+    LoadDerive => load_derive, StoreSlot => store_slot, Return => finish,
+    Unit => unit, Bool => boolean, Field => field, Concat => concat, Eq => equal,
+    Jump => jump, JumpIfFalse => conditional, LoadItem => item, LoadIndex => index, LoadParam => param,
+    BindLocal => bind, LoadLocal => local, DropLocal => drop_local, Map => map,
+    Record => record, List => list, Some => some, None => none,
+}
+
+/// Decode one validated wire instruction using the format's operand table.
+pub fn instruction(r: &mut Reader<'_>) -> Result<(Opcode, [u64; 3]), Trap> {
+    let pc = r.position();
+    let malformed = |_| Trap::Malformed { pc };
+    let op = Opcode::from_wire(r.u8().map_err(malformed)?).ok_or(Trap::Malformed { pc })?;
+    let mut args = [0; 3];
+    for (arg, operand) in args.iter_mut().zip(op.operands()) {
+        *arg = match operand {
+            Operand::U8 | Operand::Enum(_) => u64::from(r.u8().map_err(malformed)?),
+            Operand::U16 => u64::from(r.u16().map_err(malformed)?),
+            Operand::U32 | Operand::Idx(_) | Operand::Str => u64::from(r.u32().map_err(malformed)?),
+            Operand::F64 => r.f64().map_err(malformed)?.to_bits(),
+        };
+    }
+    Ok((op, args))
+}
+
+fn resolve(bytes: &[u8]) -> Result<Vec<(Step, &'static str)>, String> {
+    let mut r = Reader::new(bytes);
+    let mut steps = Vec::new();
+    let mut jumps = Vec::new();
+    while !r.is_empty() {
+        let pc = r.position();
+        let (op, args) = instruction(&mut r).map_err(|e| format!("{e:?}"))?;
+        let ((run, name), operand) = if op == Opcode::Call {
+            let roster =
+                exact_plan::Stdlib::from_wire(args[0] as u8).ok_or("invalid roster operand")?;
+            (
+                calls::resolve_call(roster).ok_or_else(|| format!("stdlib.{}", roster.name()))?,
+                roster.arity() as u64,
+            )
+        } else {
+            (select(op).ok_or_else(|| format!("opcode.{op:?}"))?, args[0])
+        };
+        if matches!(op, Opcode::Jump | Opcode::JumpIfFalse | Opcode::Map) {
+            jumps.push(steps.len());
+        }
+        steps.push((Step { run, pc, operand }, name));
+    }
+    for index in jumps {
+        let target = steps[index].0.operand as usize;
+        if target <= steps[index].0.pc {
+            return Err(format!("backward jump at {}", steps[index].0.pc));
+        }
+        let next = if target == bytes.len() {
+            steps.len()
+        } else {
+            steps
+                .binary_search_by_key(&target, |(s, _)| s.pc)
+                .map_err(|_| format!("invalid jump target {target}"))?
+        };
+        steps[index].0.operand = next as u64;
+    }
+    Ok(steps)
+}
+
+/// Dynamic loading for the hostless plan adapter.
+pub fn lower(bytes: &[u8]) -> Result<Vec<Step>, String> {
+    Ok(resolve(bytes)?.into_iter().map(|(step, _)| step).collect())
+}
+
+/// A compiler emits the selected roots as a Rust expression. A product
+/// evaluates the resulting slice directly, without linking the resolver.
+pub fn linked_body(bytes: &[u8]) -> Result<String, String> {
+    use std::fmt::Write;
+    let mut source = String::from("&[\n");
+    for (step, name) in resolve(bytes)? {
+        writeln!(
+            source,
+            "    exact_core_eval::Step {{ run: exact_core_eval::{name}, pc: {}, operand: {} }},",
+            step.pc, step.operand
+        )
+        .unwrap();
+    }
+    source.push_str("]\n");
+    Ok(source)
+}
+
+/// Substitution preserves the sign of zero, including within records and lists.
+pub fn equivalent(a: &Value, b: &Value) -> bool {
+    expressions::compare(a, b, true) == Some(true)
+}

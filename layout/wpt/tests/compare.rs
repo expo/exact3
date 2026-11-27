@@ -1,0 +1,429 @@
+use crate::{
+    document::{js_space, Document},
+    model::{display_name, Case, LaidOut},
+};
+use exact_layout::*;
+use regex::Regex;
+use std::{collections::HashMap, rc::Rc, sync::LazyLock};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Metric {
+    OffsetSize(usize),
+    Offset(usize),
+    Client(usize),
+    Scroll,
+    Bounds(usize),
+    Total(usize),
+    Display,
+    Padding(usize),
+    Margin(usize),
+}
+
+const ATTRIBUTES: [(&str, Metric); 21] = {
+    use Metric::*;
+    [
+        ("data-expected-width", OffsetSize(0)),
+        ("data-expected-height", OffsetSize(1)),
+        ("data-offset-x", Offset(0)),
+        ("data-offset-y", Offset(1)),
+        ("data-expected-client-width", Client(0)),
+        ("data-expected-client-height", Client(1)),
+        ("data-expected-scroll-width", Scroll),
+        ("data-expected-scroll-height", Scroll),
+        ("data-expected-bounding-client-rect-width", Bounds(0)),
+        ("data-expected-bounding-client-rect-height", Bounds(1)),
+        ("data-total-x", Total(0)),
+        ("data-total-y", Total(1)),
+        ("data-expected-display", Display),
+        ("data-expected-padding-top", Padding(0)),
+        ("data-expected-padding-bottom", Padding(2)),
+        ("data-expected-padding-left", Padding(3)),
+        ("data-expected-padding-right", Padding(1)),
+        ("data-expected-margin-top", Margin(0)),
+        ("data-expected-margin-bottom", Margin(2)),
+        ("data-expected-margin-left", Margin(3)),
+        ("data-expected-margin-right", Margin(1)),
+    ]
+};
+
+enum Expected<'a> {
+    Number(f64),
+    Text(&'a str),
+}
+struct Assertion<'a> {
+    attribute: &'static str,
+    metric: Metric,
+    value: Expected<'a>,
+}
+
+pub struct Checks<'a> {
+    by_element: Vec<(usize, Vec<Assertion<'a>>)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Difference {
+    pub element: String,
+    pub attribute: &'static str,
+    pub expected: String,
+    pub got: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Reading {
+    pub elements: usize,
+    pub expectations: usize,
+    pub difference: Option<Difference>,
+}
+
+fn raw_sides(sides: LayoutSides) -> [f64; 4] {
+    [sides.top, sides.right, sides.bottom, sides.left].map(LayoutUnit::to_f64)
+}
+
+fn ancestors<'a>(doc: &'a Document<'_>, index: usize) -> impl Iterator<Item = usize> + 'a {
+    std::iter::successors(doc.elements[index].parent, |&parent| {
+        doc.elements[parent].parent
+    })
+}
+
+fn js_number(value: &str) -> f64 {
+    static DECIMAL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^[+-]?(?:Infinity|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)$").unwrap()
+    });
+    let value = value.trim_matches(js_space);
+    if value.is_empty() {
+        return 0.;
+    }
+    let radix = match value.as_bytes().get(..2) {
+        Some(b"0x" | b"0X") => Some(16),
+        Some(b"0o" | b"0O") => Some(8),
+        Some(b"0b" | b"0B") => Some(2),
+        _ => None,
+    };
+    if let Some(radix) = radix {
+        let digits = &value[2..];
+        if !digits.is_empty() {
+            // Above the exact integer range every representable layout value fails.
+            return digits
+                .chars()
+                .try_fold(0., |n, c| {
+                    Some(n * f64::from(radix) + f64::from(c.to_digit(radix)?))
+                })
+                .unwrap_or(f64::NAN);
+        }
+        return f64::NAN;
+    }
+    if DECIMAL.is_match(value) {
+        value.parse().unwrap_or(f64::NAN)
+    } else {
+        f64::NAN
+    }
+}
+
+fn px_string(value: f32) -> String {
+    if value == 0. {
+        "0".into()
+    } else {
+        value.to_string()
+    }
+}
+
+fn integer_px(value: LengthValue) -> bool {
+    matches!(value, LengthValue::Px(value) if value.fract() == 0.)
+}
+
+impl<'a> Checks<'a> {
+    pub fn new(doc: &'a Document<'_>, case: &Case) -> Result<Self, String> {
+        let mut by_element = Vec::new();
+        for &index in &doc.checked {
+            let node = &doc.elements[index];
+            for name in node.attrs.keys().filter(|name| name.starts_with("data-")) {
+                if !name.starts_with("data-test")
+                    && name != "data-anchor-polyfill"
+                    && !ATTRIBUTES.iter().any(|(key, _)| key == name)
+                {
+                    return Err(format!("expectation {name}"));
+                }
+            }
+            let style = case.tree().style(case.nodes[index]);
+            let mut assertions = Vec::new();
+            for (attribute, metric) in ATTRIBUTES {
+                let Some(value) = node.attrs.get(attribute).filter(|value| !value.is_empty())
+                else {
+                    continue;
+                };
+                let value = match metric {
+                    Metric::Display | Metric::Padding(_) | Metric::Margin(_) => {
+                        Expected::Text(value)
+                    }
+                    _ => Expected::Number(js_number(value)),
+                };
+                if style.display == Display::Inline
+                    && !case.hidden[index]
+                    && !matches!(metric, Metric::Display | Metric::Client(_))
+                {
+                    return Err("inline CSSOM geometry".into());
+                }
+                if matches!(metric, Metric::Margin(side) if !integer_px(style.margin[side])) {
+                    return Err("margin serialization".into());
+                }
+                if matches!(metric, Metric::Padding(side) if !integer_px(style.padding[side])) {
+                    return Err("padding serialization".into());
+                }
+                if matches!(metric, Metric::Scroll) && (!case.hidden[index] || index == 0) {
+                    return Err("scrolling area".into());
+                }
+                if matches!(metric, Metric::Offset(_) | Metric::Total(_))
+                    && ancestors(doc, index).any(|parent| {
+                        let s = case.tree().style(case.nodes[parent]);
+                        s.display == Display::Inline && s.position != Position::Static
+                    })
+                {
+                    return Err("inline offset parent".into());
+                }
+                assertions.push(Assertion {
+                    attribute,
+                    metric,
+                    value,
+                });
+            }
+            if !assertions.is_empty() {
+                by_element.push((index, assertions));
+            }
+        }
+        if by_element.is_empty() {
+            return Err("no checked expectations".into());
+        }
+        Ok(Self { by_element })
+    }
+
+    pub fn compare(
+        &self,
+        doc: &Document<'_>,
+        nodes: &[NodeKey],
+        hidden: &[bool],
+        laid: &LaidOut,
+        select: impl Fn(&str) -> bool,
+    ) -> Result<Reading, String> {
+        let frames = frames(laid);
+        if viewport_has_overflow(laid, &frames) {
+            return Err("scrollbar geometry".into());
+        }
+        let mut reading = Reading::default();
+        for (index, checks) in &self.by_element {
+            let index = *index;
+            let mut count_element = false;
+            for check in checks.iter().filter(|check| select(check.attribute)) {
+                let actual = observe(doc, nodes, hidden, laid, &frames, index, check.metric);
+                count_element = true;
+                reading.expectations += 1;
+                let (equal, expected) = match check.value {
+                    Expected::Number(expected) => (
+                        matches!(actual, Actual::Number(number) if number == expected || (number - expected).abs() < 1.),
+                        expected.to_string(),
+                    ),
+                    Expected::Text(expected) => (
+                        matches!(&actual, Actual::Text(text) if text == expected),
+                        expected.into(),
+                    ),
+                };
+                if !equal && reading.difference.is_none() {
+                    let node = &doc.elements[index];
+                    let element = node
+                        .attrs
+                        .get("id")
+                        .filter(|id| !id.is_empty())
+                        .map_or_else(
+                            || format!("{}[{index}]", node.name),
+                            |id| format!("{}#{id}[{index}]", node.name),
+                        );
+                    reading.difference = Some(Difference {
+                        element,
+                        attribute: check.attribute,
+                        expected,
+                        got: actual.string(),
+                    });
+                }
+            }
+            reading.elements += usize::from(count_element);
+        }
+        Ok(reading)
+    }
+}
+
+struct BoxGeometry {
+    fragment: Rc<Fragment>,
+    origin: [f64; 2],
+    offset_in_parent: [f64; 2],
+}
+
+fn frames(laid: &LaidOut) -> HashMap<NodeKey, BoxGeometry> {
+    let mut frames = HashMap::new();
+    let mut stack = vec![(laid.root, [0., 0.], [0., 0.])];
+    while let Some((id, origin, offset_in_parent)) = stack.pop() {
+        let fragment = laid.job.arena().get(id);
+        stack.extend(fragment.children.iter().map(|child| {
+            let offset_in_parent = [child.offset.x.to_f64(), child.offset.y.to_f64()];
+            (
+                child.fragment,
+                [
+                    origin[0] + offset_in_parent[0],
+                    origin[1] + offset_in_parent[1],
+                ],
+                offset_in_parent,
+            )
+        }));
+        frames.insert(
+            fragment.node,
+            BoxGeometry {
+                fragment,
+                origin,
+                offset_in_parent,
+            },
+        );
+    }
+    frames
+}
+
+enum Actual {
+    Number(f64),
+    Text(String),
+    Missing,
+}
+impl Actual {
+    fn string(self) -> String {
+        match self {
+            Self::Number(n) => n.to_string(),
+            Self::Text(text) => text,
+            Self::Missing => "no published box".into(),
+        }
+    }
+}
+
+// CSSOM View returns integers for the offset and client properties. Pixel
+// snapping for sizes rounds both edges in the containing box's coordinates.
+fn round(value: f64) -> f64 {
+    (value + 0.5).floor()
+}
+
+fn snap(length: f64, start: f64) -> f64 {
+    round(start + length) - round(start)
+}
+
+fn viewport_has_overflow(laid: &LaidOut, frames: &HashMap<NodeKey, BoxGeometry>) -> bool {
+    frames.values().any(|frame| {
+        let f = &frame.fragment;
+        let o = f.overflow;
+        let end = [
+            f.size.width.to_f64().max(o.x.to_f64() + o.width.to_f64()),
+            f.size.height.to_f64().max(o.y.to_f64() + o.height.to_f64()),
+        ];
+        let margin = laid.job.tree().style(f.node).margin;
+        [0, 1].into_iter().any(|axis| {
+            let trailing = match margin[1 + axis] {
+                LengthValue::Px(px) => f64::from(px).max(0.),
+                _ => 0.,
+            };
+            frame.origin[axis] + end[axis] + trailing > f64::from(crate::VIEWPORT[axis])
+        })
+    })
+}
+
+fn observe(
+    doc: &Document<'_>,
+    nodes: &[NodeKey],
+    hidden: &[bool],
+    laid: &LaidOut,
+    frames: &HashMap<NodeKey, BoxGeometry>,
+    index: usize,
+    metric: Metric,
+) -> Actual {
+    let tree = laid.job.tree();
+    let style = tree.style(nodes[index]);
+    if metric == Metric::Display {
+        return Actual::Text(display_name(style.display).into());
+    }
+    let frame = frames.get(&nodes[index]);
+    if let Metric::Margin(side) = metric {
+        let LengthValue::Px(value) = style.margin[side] else {
+            unreachable!()
+        };
+        return Actual::Text(px_string(value));
+    }
+    if hidden[index] {
+        return if let Metric::Padding(side) = metric {
+            match style.padding[side] {
+                LengthValue::Px(value) => Actual::Text(px_string(value)),
+                _ => unreachable!(),
+            }
+        } else {
+            Actual::Number(0.)
+        };
+    }
+    if let Metric::Client(axis) = metric {
+        if index == 0 {
+            return Actual::Number(f64::from(crate::VIEWPORT[axis]));
+        }
+    }
+    if matches!(metric, Metric::Client(_) | Metric::Scroll) && style.display == Display::Inline {
+        // A client box excludes inlines. Non-client inline geometry is refused at admission.
+        return Actual::Number(0.);
+    }
+    let Some(frame) = frame else {
+        return Actual::Missing;
+    };
+    let f = &frame.fragment;
+    let size = [f.size.width.to_f64(), f.size.height.to_f64()];
+    let border = raw_sides(f.border);
+    let edge = [border[3], border[0]];
+    let client = |axis: usize| (size[axis] - edge[axis] - border[1 + axis]).max(0.);
+    let offset = |axis: usize| {
+        if doc.elements[index].name == "body" {
+            return Some(0.);
+        }
+        if style.position == Position::Fixed {
+            return Some(round(frame.origin[axis]));
+        }
+        let parent = ancestors(doc, index).find(|&parent| {
+            doc.elements[parent].name == "body"
+                || tree.style(nodes[parent]).position != Position::Static
+        });
+        let origin = match parent {
+            Some(parent)
+                if doc.elements[parent].name == "body"
+                    && tree.style(nodes[parent]).position == Position::Static =>
+            {
+                0.
+            }
+            Some(parent) => {
+                let geometry = frames.get(&nodes[parent])?;
+                let edge = if doc.elements[parent].name == "body" {
+                    0.
+                } else {
+                    raw_sides(geometry.fragment.border)[if axis == 0 { 3 } else { 0 }]
+                };
+                geometry.origin[axis] + edge
+            }
+            None => 0.,
+        };
+        Some(round(frame.origin[axis] - origin))
+    };
+    let value = match metric {
+        Metric::OffsetSize(axis) => snap(size[axis], frame.offset_in_parent[axis]),
+        Metric::Offset(axis) | Metric::Total(axis) => {
+            let Some(offset) = offset(axis) else {
+                return Actual::Missing;
+            };
+            offset
+                + if matches!(metric, Metric::Total(_)) {
+                    round(edge[axis])
+                } else {
+                    0.
+                }
+        }
+        Metric::Client(axis) => snap(client(axis), frame.offset_in_parent[axis] + edge[axis]),
+        Metric::Bounds(axis) => size[axis],
+        Metric::Padding(side) => return Actual::Text(raw_sides(f.padding)[side].to_string()),
+        Metric::Display | Metric::Margin(_) | Metric::Scroll => unreachable!(),
+    };
+    Actual::Number(value)
+}

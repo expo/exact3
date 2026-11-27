@@ -34,6 +34,14 @@ recording that the selector is durable, at generation 2, with its first head: `0
 that root and head beside creation's. Nothing else is renamed or staged, so no name
 changes; the logs, the manifest and the selector are as before.
 
+Slice 4 regenerated it once more: creation runs in the steps of §5. The first log is made
+before the manifest, so the identities are drawn in another order and the log's file
+identity, and with it every frame, differs. The manifest is `m1`, numbered by the root of
+generation 1 that creation writes, without `selected`, beside its first head; the root
+recording the selector is generation 2. `0` holds those two roots in slots 0 and 1, and
+in its head slots the later head the strict commit wrote and the first head of
+generation 2. The selector is unchanged.
+
 A run file's identity in its header and in the root's 28-byte run-file entries, and a
 part's leaf entries with their blocks' CRC-32C (LLP 1172.026.004.002.001 §5), leave these
 bytes unchanged: the partition holds no run file, and the root's run-file list is empty.

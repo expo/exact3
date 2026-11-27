@@ -1,0 +1,4 @@
+check = "cargo test -p exact-core-eval -p exact-core-route -p exact-core-regions"
+gate = false
+package = "exact-core-route"
+reason = "Exercise the selected Contract evaluation, route value and text region libraries together."

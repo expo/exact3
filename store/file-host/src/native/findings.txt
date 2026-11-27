@@ -3,13 +3,6 @@
 # A test fails on a violation not listed here, and on a listed one that no longer occurs.
 
 # The image mutator: valid stores damaged by structure, opened by the writer and the reader.
-images | unstable | frame appended with ten zero bytes and its copy | groups c82202248a90cde20e00b76401a515b2/l2 frame 1 followed by ten zero bytes and its copy | A further frame of zero bytes after a group's record, in both copies: the writer's clean open returns the store's rows as the reader does, and after a kill the recovery refuses the zero frame as invalid data. Slice 5 (one record a frame).
-images | format1-refused | format 1 store with a name added | format 1 selector-notes added | Format 1's open refuses a valid format 1 store as format 2 because an unrelated file's name begins with "selector". Slice 4 (the format 1 guard by exact names and headers).
-images | format1-changed | creation interrupted, format 1's open at an incarnation directory | creation cut before operation 2 | A creation cut after its incarnation directory is durable leaves an empty directory in which format 1's open creates a store. Slice 4 (the staged incarnation).
-images | format1-changed | creation interrupted, format 1's destroy at an incarnation directory | creation cut before operation 2 | Format 1's destroy writes a store into the same empty incarnation directory. Slice 4 (the staged incarnation).
-images | format1-changed | destroy interrupted, format 1's open at an incarnation directory | destroy cut before operation 1 | A destroy cut after its new incarnation directory is durable leaves an empty directory in which format 1's open creates a store. Slice 4 (the staged incarnation).
-images | format1-changed | destroy interrupted, format 1's destroy at an incarnation directory | destroy cut before operation 1 | Format 1's destroy writes a store into the new empty incarnation directory. Slice 4 (the staged incarnation).
 
 # The error explorer: one file or directory operation of a history fails, the history goes on,
 # reopens in the same process, and is cut. A group is a law and the call that met the failure.
-errors | answer-after-failure | maintain | maintain 2 exists manifest#1 io | A maintenance slice whose write of a manifest fails before its first visible write answers a definite refusal, yet the host keeps the unpublished manifest as its view of the slot, so the next commit answers that the writer no longer matches the live manifest; the engine's own stopped state answered the same failure here until it was removed. The host's (a refused publication leaves its view of the manifest as it was).

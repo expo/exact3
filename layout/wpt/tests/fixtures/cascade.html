@@ -1,0 +1,15 @@
+<style>
+main > .specific { width:20px } .specific { width:50px }
+.order {width:20px} .order {width:50px}
+.important {width:20px !important}
+#inline {width:20px}
+#both {width:20px !important}
+#logical {margin-left:20px} #logical {margin-inline-start:50px}
+</style><main id="t">
+<div class="specific" data-expected-width="20"></div>
+<div class="order" data-expected-width="50"></div>
+<div class="important" style="width:50px" data-expected-width="20"></div>
+<div id="inline" style="width:50px" data-expected-width="50"></div>
+<div id="both" style="width:50px !important" data-expected-width="50"></div>
+<div id="logical" data-expected-margin-left="50"></div>
+</main>

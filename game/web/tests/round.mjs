@@ -102,7 +102,7 @@ export async function roundChecks(browser, origin, aborts) {
   await check('panic-message', async page => {
     await page.goto(`${origin}/check/index.html?held&panic=3`); await page.evaluate(() => window.game);
     await assert.rejects(call(page, 'advance', 3), stopped);
-    await frames(page, 3); await call(page, 'barrier');
+    await frames(page, 3); await assert.rejects(call(page, 'barrier'), stopped);
     assert.match(await page.locator('#status').textContent(), stopped, 'panic reported once with its delivery code and sidecar sentence');
   });
   for (const bodies of [64, 512]) await check(`arena-copies-${bodies}`, async page => {

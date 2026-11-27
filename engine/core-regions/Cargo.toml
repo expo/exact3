@@ -1,0 +1,12 @@
+[package]
+name = "exact-core-regions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+exact-core = { path = "../core" }
+exact-core-eval = { path = "../core-eval" }
+exact-plan = { path = "../../plan" }
+exact-num = { path = "../../num" }

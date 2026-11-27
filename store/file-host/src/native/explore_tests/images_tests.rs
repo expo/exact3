@@ -375,6 +375,15 @@ fn frames(b: &[u8]) -> Vec<(usize, usize, usize)> {
     out
 }
 
+/// The same file in another partition's image: by its name within the incarnation, or by
+/// its own name outside one.
+fn same_file<'a>(other: &'a Image, name: &str) -> Option<&'a Vec<u8>> {
+    match name.rsplit_once('/') {
+        Some((_, leaf)) => other.get(&(active(other) + leaf)),
+        None => other.get(name),
+    }
+}
+
 fn active(image: &Image) -> String {
     let s = read_selector(&image["selector"]).unwrap();
     format!("{:032x}/", s.store)
@@ -427,7 +436,7 @@ fn mutants(base: &Base, stride: usize, want: &dyn Fn(&str) -> bool, each: &mut d
         let role = file_role(name);
         let units = b.len().div_ceil(UNIT);
         let sources: [(&str, Option<&Vec<u8>>); 2] = [
-            ("another partition", base.donor.get(name)),
+            ("another partition", same_file(&base.donor, name)),
             ("an earlier version", base.earlier.get(name)),
         ];
         for u in 0..units {
@@ -509,7 +518,7 @@ fn mutants(base: &Base, stride: usize, want: &dyn Fn(&str) -> bool, each: &mut d
         }
         // A log's whole body after its first unit from another partition.
         if role == "log" {
-            if let Some(body) = base.donor.get(name).and_then(|d| d.get(UNIT..)) {
+            if let Some(body) = same_file(&base.donor, name).and_then(|d| d.get(UNIT..)) {
                 let mut m = image.clone();
                 let f = m.get_mut(name).unwrap();
                 f.truncate(UNIT);
@@ -553,8 +562,18 @@ fn mutants(base: &Base, stride: usize, want: &dyn Fn(&str) -> bool, each: &mut d
     for name in names.iter().filter(|n| file_role(n) == "log") {
         let b = &image[name];
         for (i, &(at, end, n)) in frames(b).iter().enumerate() {
+            // The file cut at each boundary of the frame (§6, Lengths).
+            for (edge, len) in [("start", at), ("end", end)] {
+                let mut m = image.clone();
+                m.get_mut(name).unwrap().truncate(len);
+                push(
+                    "log cut at a frame boundary".into(),
+                    format!("{name} cut at frame {i} {edge}"),
+                    m,
+                );
+            }
             for (source, other) in [
-                ("another partition", base.donor.get(name)),
+                ("another partition", same_file(&base.donor, name)),
                 ("an earlier version", base.earlier.get(name)),
             ] {
                 let Some(piece) = other.and_then(|o| o.get(at..end)) else {
@@ -583,6 +602,7 @@ fn mutants(base: &Base, stride: usize, want: &dyn Fn(&str) -> bool, each: &mut d
                 ("one byte 0x55", vec![0x55]),
                 ("ten zero bytes", vec![0; 10]),
                 ("sixteen zero bytes", vec![0; 16]),
+                ("a second record", b[at + 64..at + 64 + n].to_vec()),
             ] {
                 if at % UNIT + 64 + n + extra.len() > UNIT {
                     continue;
@@ -707,6 +727,21 @@ fn mutants(base: &Base, stride: usize, want: &dyn Fn(&str) -> bool, each: &mut d
                 );
             }
         }
+    }
+    // The two heads given one generation, resealed (§6, Counters).
+    for (from, to) in [(3, 4), (4, 3)] {
+        let mut m = image.clone();
+        let f = m.get_mut(&slots).unwrap();
+        let generation: [u8; 8] = f[from * UNIT + 32..from * UNIT + 40].try_into().unwrap();
+        let unit = &mut f[to * UNIT..(to + 1) * UNIT];
+        unit[32..40].copy_from_slice(&generation);
+        let sum = crc32(&[&unit[..UNIT - 4]]);
+        unit[UNIT - 4..].copy_from_slice(&sum.to_le_bytes());
+        push(
+            "heads of one generation".into(),
+            format!("{slots} head {to} given head {from}'s generation"),
+            m,
+        );
     }
     // Names added, missing, or made a directory.
     let dir = active(image);
@@ -838,28 +873,43 @@ fn judge(base: &Base, image: &Image, reader: Reader) -> Vec<(&'static str, Strin
 }
 
 /// Format 1's opener and destroy, pointed at the partition and at each directory in it,
-/// with where each was pointed. An empty partition is format 1's to create.
-fn format1(image: &Image) -> Vec<(&'static str, String, String)> {
+/// with where each was pointed. An empty partition is format 1's to create. An image of a
+/// partition's parent (`parent`) is pointed at each of its directories alone.
+fn format1(image: &Image, parent: bool) -> Vec<(&'static str, String, String)> {
+    format1_by(image, parent, true)
+}
+/// As `format1`; `names` false seeds format 2's guard to read headers alone.
+fn format1_by(image: &Image, parent: bool, names: bool) -> Vec<(&'static str, String, String)> {
     let mut out = Vec::new();
     if image.is_empty() {
         return out;
     }
-    let mut targets = vec![String::new()];
+    let mut targets = match parent {
+        true => Vec::new(),
+        false => vec![String::new()],
+    };
+    // Of a partition's image, its incarnation directories; of its parent's, every
+    // directory but an empty partition directory, which is format 1's to create in.
+    let holds = |d: &str| (image.keys()).any(|k| k.len() > d.len() + 1 && k.starts_with(d));
+    let format2 = |d: &str| incarnation_name(d.strip_suffix(".stage").unwrap_or(d));
     targets.extend(
-        image
-            .keys()
-            .filter(|k| {
-                k.strip_suffix('/')
-                    .is_some_and(|d| !d.contains('/') && incarnation_name(d))
+        (image.keys())
+            .filter_map(|k| k.strip_suffix('/'))
+            .filter(|d| match parent {
+                true => *d != "p" || holds(d),
+                false => !d.contains('/') && format2(d),
             })
-            .cloned(),
+            .map(str::to_owned),
     );
     for target in targets {
         for destroy in [false, true] {
             let root = materialize(image);
             let path = root.path().join(&target);
             let before = Tree::take(root.path()).image();
-            let legacy = crate::Directory::default();
+            let legacy = crate::Directory {
+                unguarded_names: !names,
+                ..Default::default()
+            };
             let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 if destroy {
                     legacy.destroy(&path).map_err(|e| format!("{e:?}"))
@@ -873,10 +923,13 @@ fn format1(image: &Image) -> Vec<(&'static str, String, String)> {
             .unwrap_or_else(|_| Err("panicked".into()));
             let after = Tree::take(root.path()).image();
             let call = if destroy { "destroy" } else { "open" };
-            let at = if target.is_empty() {
-                "the partition"
-            } else {
-                "an incarnation directory"
+            let leaf = target.rsplit('/').next().unwrap();
+            let at = match leaf {
+                "" | "p" => "the partition",
+                "p.stage" => "the staged partition",
+                _ if incarnation_name(leaf) => "an incarnation directory",
+                _ if leaf.ends_with(".stage") => "a staged incarnation directory",
+                _ => "a directory",
             };
             let group = format!("format 1's {call} at {at}");
             if answer.as_ref().is_err_and(|e| e == "panicked") {
@@ -900,26 +953,33 @@ fn format1(image: &Image) -> Vec<(&'static str, String, String)> {
     out
 }
 
-/// Every image a cut of a creation and of a destroy leaves, for format 1's check.
-fn interrupted() -> Vec<(String, Image)> {
+/// Every image a cut of a creation, with the partition directory `p` absent and present,
+/// and of a destroy leaves of `p`'s parent, for format 1's check.
+fn interrupted(runs: std::ops::Range<usize>, defect: Defect) -> Vec<(String, Image)> {
     let mut out = Vec::new();
-    for destroy in [false, true] {
+    for run in runs {
         let root = tempfile::tempdir().unwrap();
+        let p = root.path().join("p");
         let host = NativeDirectory::new(PARTITION, Default::default());
+        host.medium.borrow_mut().defect = defect;
+        let destroy = run == 2;
+        if run > 0 {
+            fs::create_dir(&p).unwrap();
+        }
         if destroy {
-            let mut h = host.create(root.path(), 11, 1).unwrap();
+            let mut h = host.create(&p, 11, 1).unwrap();
             h.commit(&put(&[1], 20), Durability::Strict).unwrap();
             host.close(h).unwrap();
         }
         let mut m = Tree::take(root.path()).model();
         host.events.take();
         if destroy {
-            host.destroy(root.path()).unwrap();
+            host.destroy(&p).unwrap();
         } else {
-            drop(host.create(root.path(), 11, 1).unwrap());
+            drop(host.create(&p, 11, 1).unwrap());
         }
         let mut seen = BTreeSet::new();
-        let call = if destroy { "destroy" } else { "creation" };
+        let call = ["creation", "creation in a present directory", "destroy"][run];
         for (i, op) in host
             .events
             .take()
@@ -959,7 +1019,7 @@ fn explore(stride: usize, only: Option<&[&str]>) -> (Vec<Violation>, usize) {
                     let (mut found, mut count) = (Vec::new(), 0);
                     let whole = only.is_none();
                     let empty = Image::new();
-                    let written = format1(if whole { &base.image } else { &empty })
+                    let written = format1(if whole { &base.image } else { &empty }, false)
                         .into_iter()
                         .map(|(law, group, detail)| (law, format!("valid store, {group}"), detail));
                     let judged = (if whole {
@@ -1052,7 +1112,7 @@ fn explore(stride: usize, only: Option<&[&str]>) -> (Vec<Violation>, usize) {
                             || m.class.contains("missing")
                             || m.class.contains("directory")
                         {
-                            broken.extend(format1(&m.image).into_iter().map(
+                            broken.extend(format1(&m.image, false).into_iter().map(
                                 |(law, group, detail)| {
                                     (law, format!("{}, {group}", m.class), detail)
                                 },
@@ -1082,7 +1142,7 @@ fn explore(stride: usize, only: Option<&[&str]>) -> (Vec<Violation>, usize) {
         found.extend(format1_store());
     }
     let interrupted = if only.is_none_or(|o| o.iter().any(|r| r.contains(" cut before "))) {
-        interrupted()
+        interrupted(0..3, Defect::None)
     } else {
         Vec::new()
     };
@@ -1091,7 +1151,7 @@ fn explore(stride: usize, only: Option<&[&str]>) -> (Vec<Violation>, usize) {
             continue;
         }
         count += 1;
-        for (law, at, detail) in format1(&image) {
+        for (law, at, detail) in format1(&image, true) {
             let group =
                 reproduction.split(" cut").next().unwrap().to_owned() + " interrupted, " + &at;
             found.push(Violation {
@@ -1159,6 +1219,49 @@ fn the_image_mutator_refuses_an_accepting_reader() {
     println!("seed: {}: {}", refused.0, refused.1);
 }
 
+/// Format 1's law over creation's images (§7, O6): format 1 pointed at any directory of
+/// any cut of a creation creates nothing; with format 2's guard reading headers alone, it
+/// creates a store in the staged incarnation directory before its slots file is there.
+fn format1_over_creation(names: bool) -> Vec<String> {
+    let mut found = Vec::new();
+    // What format 1 reads: the names, and the header of each unit of five in a file `0`.
+    let mut seen = BTreeSet::new();
+    let (mut images, mut opened) = (0, 0);
+    for (reproduction, image) in interrupted(0..1, Defect::None) {
+        images += 1;
+        let read = |k: &String, b: &Vec<u8>| match k.ends_with("/0") {
+            true => (
+                k.clone(),
+                (0..5)
+                    .flat_map(|u| b.iter().skip(u * UNIT).take(16))
+                    .copied()
+                    .collect(),
+            ),
+            false => (k.clone(), Vec::new()),
+        };
+        if !seen.insert(digest(&image.iter().map(|(k, b)| read(k, b)).collect())) {
+            continue;
+        }
+        opened += 1;
+        for (law, at, detail) in format1_by(&image, true, names) {
+            found.push(format!("{law} | {at} | {reproduction}: {detail}"));
+        }
+    }
+    println!("format 1 pointed at every directory of {opened} of {images} creation images");
+    found
+}
+#[test]
+fn format_1_creates_nothing_in_any_cut_of_a_creation() {
+    assert_eq!(format1_over_creation(true), Vec::<String>::new());
+    let seeded = format1_over_creation(false);
+    let at = "format1-changed | format 1's open at a staged incarnation directory";
+    let changed = seeded.iter().find(|f| f.starts_with(at));
+    println!(
+        "seed: {}",
+        changed.expect("the guard by headers alone is refused")
+    );
+}
+
 /// A format 1 store beside an unrelated name that begins as format 2's selector does.
 fn format1_store() -> Vec<Violation> {
     let root = tempfile::tempdir().unwrap();
@@ -1179,235 +1282,4 @@ fn format1_store() -> Vec<Violation> {
     }
 }
 
-/// The run files a history leaves, and the reads of run files an open of it makes: a
-/// history of `batches` strict batches into run files sealed at 16 KiB, run out and closed.
-fn open_reads(batches: u32, seed: exact_store_web::native::runs::Seed) -> (usize, usize) {
-    let root = tempfile::tempdir().unwrap();
-    let options = Options {
-        freeze_bytes: 1,
-        slice_bytes: 4096,
-        ..Default::default()
-    };
-    let host = NativeDirectory::new(PARTITION, options)
-        .with_seal(16 << 10)
-        .with_seed(seed);
-    let mut h = host.create(root.path(), 11, 1).unwrap();
-    for b in 0..batches {
-        let ops = (0..16u32).map(|i| {
-            let key = (b * 16 + i).wrapping_mul(2_654_435_761).to_be_bytes();
-            Operation::Put(key.to_vec(), vec![b as u8; 4000])
-        });
-        h.commit(&Batch::new(ops).unwrap(), Durability::Strict)
-            .unwrap();
-        while h.maintain().unwrap() {}
-    }
-    host.close(h).unwrap();
-    let run = |op: &NativeOp| match op {
-        NativeOp::Read(p) => p
-            .file_name()
-            .is_some_and(|n| n.to_string_lossy().starts_with('r')),
-        _ => false,
-    };
-    let files = files(&Tree::take(root.path()).image())
-        .iter()
-        .filter(|n| file_role(n) == "run")
-        .count();
-    host.events.take();
-    drop(host.open(root.path(), 2).unwrap());
-    (
-        files,
-        host.events.take().iter().filter(|op| run(op)).count(),
-    )
-}
-
-/// An open reads no run file but its table roots' and its spares' headers and its roots
-/// (LLP 1172.026.004.002.001 §1, item 5, and §5): as many reads at eight times the run
-/// files.
-fn open_reads_hold(seed: exact_store_web::native::runs::Seed) -> Result<String, String> {
-    let (small, large) = (open_reads(4, seed), open_reads(192, seed));
-    let reading = format!("run files and an open's reads of them: {small:?} and {large:?}");
-    if large.0 < 8 * small.0 {
-        return Err(format!("{reading}: the history leaves too few run files"));
-    }
-    match large.1 <= small.1 + 6 {
-        true => Ok(reading),
-        false => Err(reading),
-    }
-}
-
-#[test]
-fn an_open_reads_as_much_at_eight_times_the_run_files() {
-    println!(
-        "{}",
-        open_reads_hold(exact_store_web::native::runs::Seed::None).unwrap()
-    );
-}
-
-#[test]
-fn seeded_open_that_checks_every_run_file_is_refused() {
-    let seed = exact_store_web::native::runs::Seed::OpenChecksAll;
-    println!("{}", open_reads_hold(seed).unwrap_err());
-}
-
-/// A run file whose header is the twin's: both decoders refuse it, and a writer seeded to
-/// check the header's sum but not the identities it states opens the store.
-#[test]
-fn seeded_open_that_checks_only_a_run_files_sum_is_refused() {
-    let base = bases(&|name| name == "parts").remove(0);
-    let (name, _, _) = base.parts.iter().max_by_key(|p| p.2).unwrap();
-    let mut m = base.image.clone();
-    let twin = active(&base.twin) + name.rsplit('/').next().unwrap();
-    m.get_mut(name).unwrap()[..64].copy_from_slice(&base.twin[&twin][..64]);
-    assert!(judge(&base, &m, &super::reader).is_empty());
-    let root = materialize(&m);
-    let seed = exact_store_web::native::runs::Seed::SumOnly;
-    let host = NativeDirectory::new(PARTITION, Default::default()).with_seed(seed);
-    let rows = all_rows(&host.open(root.path(), 100).unwrap()).unwrap();
-    let read = super::reader(&m).unwrap_err();
-    println!("seed: reader {read}, writer {} rows", rows.len());
-}
-
-/// A part whose data block is the twin's: both decoders refuse it, and a writer seeded to
-/// read a part's blocks without the sums its leaf entries state returns the twin's rows.
-#[test]
-fn seeded_part_reader_that_skips_the_leaf_block_sum_is_refused() {
-    let base = bases(&|name| name == "parts").remove(0);
-    let (name, offset, _) = base.parts.iter().max_by_key(|p| p.2).unwrap();
-    let mut m = base.image.clone();
-    let twin = active(&base.twin) + name.rsplit('/').next().unwrap();
-    let (at, length) = blocks(&base.image[name][*offset..])[0];
-    let block = offset + at..offset + at + length;
-    m.get_mut(name).unwrap()[block.clone()].copy_from_slice(&base.twin[&twin][block]);
-    assert!(judge(&base, &m, &super::reader).is_empty());
-    let root = materialize(&m);
-    let seed = exact_store_web::native::runs::Seed::UncheckedBlocks;
-    let host = NativeDirectory::new(PARTITION, Default::default()).with_seed(seed);
-    let rows = all_rows(&host.open(root.path(), 100).unwrap()).unwrap();
-    let (k, _) = rows
-        .iter()
-        .find(|(k, v)| base.rows.get(k) != Some(v))
-        .unwrap();
-    println!("seed: row {k:?} was never acknowledged in this partition");
-}
-
-/// A run file's write fails out of space, a new file's header (`staged`) or an append
-/// past a published end: the call answers `HostFailure`, every later call answers the
-/// same, and a reopen finds every acknowledged batch and nothing else.
-fn failed_run_write(staged: bool, defect: Defect) -> Result<String, String> {
-    use std::{
-        cell::{Cell, RefCell},
-        collections::BTreeSet,
-        rc::Rc,
-    };
-    let root = tempfile::tempdir().unwrap();
-    let options = Options {
-        freeze_bytes: 1,
-        slice_bytes: 4096,
-        ..Default::default()
-    };
-    let host = NativeDirectory::new(PARTITION, options).with_seal(16 << 10);
-    host.medium.borrow_mut().defect = defect;
-    let mut h = host.create(root.path(), 11, 1).unwrap();
-    let header = exact_store_web::native::run_header(0, 0);
-    let (runs, fired) = (
-        Rc::new(RefCell::new(BTreeSet::new())),
-        Rc::new(Cell::new(false)),
-    );
-    let (seen, done) = (runs.clone(), fired.clone());
-    *host.fault.borrow_mut() = Some(Box::new(move |op: &NativeOp| {
-        let hit = match op {
-            NativeOp::Create(ino, to) | NativeOp::Rename(ino, _, to)
-                if file_role(&to.to_string_lossy()) == "run" =>
-            {
-                seen.borrow_mut().insert(*ino);
-                false
-            }
-            NativeOp::Write(_, 0, b) => staged && b[..16] == header[..16],
-            NativeOp::Write(ino, at, _) => !staged && *at >= UNIT && seen.borrow().contains(ino),
-            _ => false,
-        };
-        let fire = hit && !done.replace(true);
-        fire.then_some(std::io::ErrorKind::StorageFull)
-    }));
-    let mut rows = BTreeMap::new();
-    let mut answer = Ok(true);
-    for b in 0..64u32 {
-        let batch: Vec<_> = (0..16u32)
-            .map(|i| {
-                (
-                    (b * 16 + i)
-                        .wrapping_mul(2_654_435_761)
-                        .to_be_bytes()
-                        .to_vec(),
-                    vec![b as u8; 1000],
-                )
-            })
-            .collect();
-        let ops = batch
-            .iter()
-            .map(|(k, v)| Operation::Put(k.clone(), v.clone()));
-        if h.commit(&Batch::new(ops).unwrap(), Durability::Strict)
-            .is_err()
-        {
-            break;
-        }
-        rows.extend(batch);
-        answer = Ok(true);
-        while answer == Ok(true) {
-            answer = h.maintain();
-        }
-        if answer.is_err() {
-            break;
-        }
-    }
-    let Err(first) = answer else {
-        return Err(format!("no run-file write failed: {fired:?}"));
-    };
-    let mut seen = vec![format!("maintain answered {first:?}")];
-    if !matches!(first, Refusal::HostFailure(_)) {
-        return Err(format!("{} after a failed run-file write", seen[0]));
-    }
-    let later = [
-        h.commit(&put(&[PROBE], 20), Durability::Strict).err(),
-        h.get(&[1]).err(),
-        h.maintain().err(),
-    ];
-    if later.iter().any(|a| a.as_ref() != Some(&first)) {
-        return Err(format!("{}, then {later:?}", seen[0]));
-    }
-    drop(h);
-    let again = NativeDirectory::new(PARTITION, options);
-    let found: BTreeMap<_, _> = all_rows(&again.open(root.path(), 2).unwrap())
-        .unwrap()
-        .into_iter()
-        .collect();
-    if found != rows {
-        return Err(format!(
-            "{}; a reopen found {} rows of {}",
-            seen[0],
-            found.len(),
-            rows.len()
-        ));
-    }
-    seen.push(format!(
-        "and every later call the same; a reopen found {} rows",
-        rows.len()
-    ));
-    Ok(seen.join(" "))
-}
-
-#[test]
-fn a_failed_run_file_write_stops_the_writer() {
-    println!("append: {}", failed_run_write(false, Defect::None).unwrap());
-    println!("staged: {}", failed_run_write(true, Defect::None).unwrap());
-}
-
-#[test]
-fn seeded_writer_that_answers_full_after_a_failed_run_file_write_is_refused() {
-    for staged in [false, true] {
-        println!(
-            "seed: {}",
-            failed_run_write(staged, Defect::RunWriteAbsorbed).unwrap_err()
-        );
-    }
-}
+mod runs_tests;

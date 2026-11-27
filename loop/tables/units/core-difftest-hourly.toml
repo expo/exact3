@@ -1,0 +1,5 @@
+check = "cargo test -p exact-core-difftest"
+gate = false
+package = "exact-core-difftest"
+paths = ["apps/hello/app.contract", "engine/core", "engine/core-plan", "engine/core-regions", "engine/core-route", "engine/core-eval", "engine/core-difftest", "plan", "contract", "semantics"]
+reason = "Compare admitted Contract programs with the Lean semantics and count first differences and admission refusals by family."

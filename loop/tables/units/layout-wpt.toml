@@ -1,0 +1,23 @@
+check = "cargo test --release -p exact-layout-wpt -- --include-ignored --nocapture"
+measured_ms = 1555
+budget_ms = 3200
+readings_ms = [1533, 1525, 1548, 1555, 1540]
+requires = ['test -n "${EXACT_WPT_DIR:-}" && test -d "$EXACT_WPT_DIR"']
+
+gate = false
+platform = "linux"
+linux_budget_ms = 3200
+package = "exact-layout-wpt"
+paths = [
+    "layout/wpt",
+    "layout/parity",
+    "layout/api",
+    "layout/unit",
+    "layout/block",
+    "layout/flex",
+    "layout/grid",
+    "text/engine",
+    "text/tables",
+]
+
+reason = "The pinned web-platform-tests geometry ledger runs independently of the recorded browser cases."

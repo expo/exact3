@@ -1,0 +1,131 @@
+//! Plan bytes are untrusted. Every table operand of every opcode the evaluator
+//! lowers, one past and far past its table, traps as malformed at its own
+//! position when a body lowered without a plan runs against another plan.
+use exact_core_eval::{linked_body, lower, run, supported_opcode, Frame, Scope, Step, Trap};
+use exact_plan::{Opcode, Operand, Plan, SlotsId, Value};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+/// The wire an opcode needs before it. Exhaustive, so an opcode added to the
+/// format table does not compile until it has a case here.
+fn before(op: Opcode) -> &'static [u8] {
+    use Opcode::*;
+    match op {
+        StoreSlot | Some | Field | Concat | Eq | Map | Send | Command => &[Unit as u8, Unit as u8],
+        Number | Bool | Str | None | Unit | LoadSlot | LoadDerive | LoadResource | LoadParam
+        | LoadItem | LoadBound | Record | List | Add | Sub | Mul | Div | Rem | Neg | Ne | Lt
+        | Le | Gt | Ge | Not | Jump | JumpIfFalse | JumpIfNone | Unwrap | Call | Pop
+        | BindLocal | LoadLocal | DropLocal | Return | Refresh | PendingResource
+        | PendingMutation | FailedResource | NativeProps | LoadIndex | Filter | FailureResource
+        | FailedMutation | FailureMutation | CurrentResource => &[],
+    }
+}
+
+fn table(p: &Plan, operand: Operand) -> Option<usize> {
+    Some(match operand {
+        Operand::Str => p.strings.len(),
+        Operand::Idx("slots") => p.slots.len(),
+        Operand::Idx("derives") => p.derives.len(),
+        Operand::Idx("types") => p.types.len(),
+        Operand::Idx("resources") => p.resources.len(),
+        Operand::Idx("mutations") => p.mutations.len(),
+        Operand::Idx(other) => panic!("declare the length of table {other}"),
+        _ => return Option::None,
+    })
+}
+
+struct Snapshot;
+impl Scope for Snapshot {
+    fn slot(&mut self, _: SlotsId, _: usize) -> Result<Value, Trap> {
+        Ok(Value::Unit)
+    }
+    fn derive(&mut self, _: u32, _: usize) -> Result<Value, Trap> {
+        Ok(Value::Unit)
+    }
+    fn store(&mut self, _: SlotsId, _: Value, _: usize) -> Result<(), Trap> {
+        Ok(())
+    }
+}
+
+fn plan() -> Plan {
+    contract::compile(
+        "shape Pair\n  a: number\n  b: number\n\ncomponent App\n  state n = 1\n  state pair = Pair(a=1, b=2)\n  derive d = n\n  view\n    text \"x\"\n",
+    )
+    .unwrap()
+}
+
+/// Every failure in one run, and the number of table cases that trapped.
+fn failures(lowering: impl Fn(&[u8]) -> Result<Vec<Step>, String>) -> (Vec<String>, usize) {
+    let p = plan();
+    let mut failures = Vec::new();
+    let mut trapped = 0;
+    for op in Opcode::ALL.into_iter().filter(|op| supported_opcode(*op)) {
+        let operands = op.operands();
+        for (at, operand) in operands.iter().enumerate() {
+            let len = table(&p, *operand);
+            let indices = match len {
+                Some(len) => vec![len as u32, len as u32 + 1, u32::MAX],
+                Option::None => vec![u32::MAX],
+            };
+            for index in indices {
+                let prelude = before(op);
+                let mut wire = prelude.to_vec();
+                wire.push(op as u8);
+                for (i, operand) in operands.iter().enumerate() {
+                    let value = if i == at { index } else { 0 };
+                    match operand {
+                        Operand::U8 | Operand::Enum(_) => wire.push(value as u8),
+                        Operand::U16 => wire.extend((value as u16).to_le_bytes()),
+                        Operand::F64 => wire.extend(0f64.to_le_bytes()),
+                        _ => wire.extend(value.to_le_bytes()),
+                    }
+                }
+                wire.push(Opcode::Return as u8);
+                let case = format!("{op:?} operand {at} = {index}");
+                let outcome = catch_unwind(AssertUnwindSafe(|| {
+                    let _ = linked_body(&wire);
+                    lowering(&wire).map(|steps| run(&steps, &p, &mut Snapshot))
+                }));
+                match (outcome, len) {
+                    (Err(_), _) => failures.push(format!("{case}: panicked")),
+                    (Ok(Ok(Err(Trap::Malformed { pc }))), Some(_)) if pc == prelude.len() => {
+                        trapped += 1
+                    }
+                    (Ok(result), Some(_)) => failures.push(format!(
+                        "{case}: {result:?}, not malformed at {}",
+                        prelude.len()
+                    )),
+                    (Ok(_), Option::None) => {}
+                }
+            }
+        }
+    }
+    (failures, trapped)
+}
+
+#[test]
+fn every_table_operand_traps_as_malformed_at_its_position() {
+    let (failures, trapped) = failures(lower);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    // Str, LoadSlot, LoadDerive, StoreSlot and Record, three indices each.
+    assert_eq!(trapped, 15);
+}
+
+/// The accessor this check replaced indexed the strings table directly.
+#[test]
+fn seeded_unchecked_string_lookup_is_refused() {
+    fn unchecked(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let _ = f.plan.str(exact_plan::StrId(s.operand as u32));
+        Err(Trap::NoResult)
+    }
+    let (failures, _) = failures(|wire| {
+        let mut steps = lower(wire)?;
+        if wire[0] == Opcode::Str as u8 {
+            steps[0].run = unchecked;
+        }
+        Ok(steps)
+    });
+    assert_eq!(failures.len(), 3, "{failures:?}");
+    assert!(failures
+        .iter()
+        .all(|f| f.starts_with("Str ") && f.ends_with("panicked")));
+}

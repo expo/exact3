@@ -246,7 +246,7 @@ export async function panicCase(browser, origin, profile, aborts) {
     });
     const panicPattern = profile === 'development' ? /fixture panic at tick 3/ : aborts ? /E0003: the game stopped; run the development build to read why/ : /E0001: game panicked/;
     await assert.rejects(call(doomed, 'advance', 3), error => { panicMessage = String(error); return panicPattern.test(panicMessage); });
-    await frames(doomed, 3); await call(doomed, 'barrier');
+    await frames(doomed, 3); await assert.rejects(call(doomed, 'barrier'), /poison/);
     assert.equal(await doomed.evaluate(() => window.panicNotifications), 1, 'panic reported once');
     assert.match(await doomed.locator('#status').textContent(), panicPattern, 'the page shows the panic');
     await assert.rejects(call(doomed, 'advance', 1), /poison/);

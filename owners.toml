@@ -405,6 +405,10 @@ path = "js/vm-fixtures"
 owner = "runner"
 
 [[owner]]
+path = "layout/wpt"
+owner = "kernel"
+
+[[owner]]
 path = "vendor/quickjs-ng"
 owner = "runner"
 

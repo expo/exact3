@@ -14,11 +14,13 @@ use std::collections::{BTreeMap, HashMap};
 
 pub(super) enum Binding {
     Text(StrId),
+    TestId,
     Style(StylePropId, StyleValue),
 }
 
 pub(super) fn binding(plan: &Plan, rule: Lower, v: Value) -> Option<Binding> {
     match (rule, v) {
+        (Lower::TestId, Value::Str(_)) => Some(Binding::TestId),
         (Lower::Text, Value::Str(s)) => Some(Binding::Text(s)),
         (Lower::Style(id) | Lower::Edge(id, _), v) => {
             let value = match v {
@@ -49,7 +51,7 @@ pub(super) fn with_support(
     lookup: impl Fn(&str) -> Option<Lower>,
     scan: &mut code::Scan,
 ) -> Result<Vec<u8>, String> {
-    let report = inspect(p, &lookup, scan)?;
+    let report = inspect(p, &lookup, scan, Some(crate::region_shape))?;
     if !report.missing.is_empty() {
         return Err(format!(
             "implement missing format-6 constructs: {:?}",
@@ -57,6 +59,20 @@ pub(super) fn with_support(
         ));
     }
 
+    if crate::needs_session(p, &report.used) {
+        return Err("stateful format-6 plan requires a Contract session; use boot".into());
+    }
+    scene(p, space, lookup, scan, &BTreeMap::new(), &mut Vec::new())
+}
+
+pub(super) fn scene(
+    p: &Plan,
+    space: Constraints,
+    lookup: impl Fn(&str) -> Option<Lower>,
+    scan: &mut code::Scan,
+    dynamic: &BTreeMap<exact_plan::BindingsId, String>,
+    nodes: &mut Vec<NodesId>,
+) -> Result<Vec<u8>, String> {
     // Emit parents before children, and siblings by document order, even
     // when the input stores valid node rows in a different order.
     let mut children = BTreeMap::<Option<NodesId>, Vec<(u32, NodesId)>>::new();
@@ -71,6 +87,11 @@ pub(super) fn with_support(
     }
     let mut pending = children.remove(&None).unwrap_or_default();
     let mut indices = vec![0; p.nodes.len()];
+    #[derive(Clone, Copy, Eq, PartialEq, Hash)]
+    enum TextRef {
+        Pooled(exact_plan::StrId),
+        Evaluated(exact_plan::BindingsId),
+    }
     let mut constants = HashMap::new();
     reserve(constants.try_reserve(p.nodes.len()))?;
     let (mut texts, mut code, mut layouts) = (Vec::new(), Vec::new(), Vec::new());
@@ -85,11 +106,17 @@ pub(super) fn with_support(
             return Err(key);
         };
         let index = layouts.len();
+        nodes.push(id);
         indices[id.0 as usize] = index as u32;
         let parent = n.parent.map(|p| indices[p.0 as usize]);
         let mut text = None;
         let mut rules = Vec::new();
-        for b in n.bindings.iter().map(|id| p.binding(id)) {
+        for binding_id in n.bindings.iter() {
+            if dynamic.contains_key(&binding_id) {
+                text = Some(TextRef::Evaluated(binding_id));
+                continue;
+            }
+            let b = p.binding(binding_id);
             let key = binding_name(&b);
             let v = scan.literal(p.code(b.expr)).map_err(|e| match e {
                 code::ExpressionError::Opcode(op) => format!("translation lacks opcode.{op:?}"),
@@ -99,7 +126,8 @@ pub(super) fn with_support(
                 .and_then(|rule| binding(p, rule, v))
                 .ok_or(key)?
             {
-                Binding::Text(s) => text = Some(s),
+                Binding::TestId => {}
+                Binding::Text(s) => text = Some(TextRef::Pooled(s)),
                 Binding::Style(property, value) => rules.push(StyleRule {
                     selector: Default::default(),
                     specificity: 0,
@@ -118,7 +146,11 @@ pub(super) fn with_support(
         let constant = match constants.entry(text) {
             std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
             std::collections::hash_map::Entry::Vacant(entry) => {
-                let text = text.map_or("", |s| p.str(s));
+                let text = match text {
+                    Some(TextRef::Pooled(id)) => p.str(id),
+                    Some(TextRef::Evaluated(id)) => dynamic[&id].as_str(),
+                    None => "",
+                };
                 let record_size = text.len().checked_add(5).ok_or(LENGTH)?;
                 pool_len = pool_len.checked_add(record_size).ok_or(LENGTH)?;
                 word(pool_len)?;

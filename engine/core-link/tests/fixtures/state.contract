@@ -1,0 +1,7 @@
+component App
+  state n = 3
+  state label = n.toString()
+  action refresh
+    label = n.toString()
+  view
+    text label

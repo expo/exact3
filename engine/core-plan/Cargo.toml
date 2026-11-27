@@ -6,6 +6,8 @@ license.workspace = true
 publish = false
 
 [dependencies]
+exact-core-regions = { path = "../core-regions" }
+exact-core-eval = { path = "../core-eval" }
 exact-core = { path = "../core" }
 exact-plan = { path = "../../plan" }
 
@@ -14,6 +16,7 @@ exact-kernel = { path = "../../kernel" }
 serde_json = "1"
 
 [dev-dependencies]
+exact-kernel = { path = "../../kernel" }
 contract = { path = "../../contract/cli" }
 exact-runner = { path = "../../runner" }
 serde_json = "1"

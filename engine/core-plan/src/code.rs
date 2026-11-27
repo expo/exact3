@@ -1,7 +1,8 @@
-use exact_plan::{bytes::Reader, Opcode, Operand, Stdlib, StrId};
+use exact_plan::{bytes::Reader, Opcode, Stdlib, StrId};
 
 pub(crate) struct Instruction {
     pub op: Opcode,
+    pub operand: u64,
     pub string: Option<StrId>,
     pub number: Option<f64>,
     pub function: Option<Stdlib>,
@@ -17,33 +18,18 @@ impl Scan {
         // Called only on a row range accepted by Plan::validate.
         let mut r = Reader::new(bytes);
         while !r.is_empty() {
-            let op = Opcode::from_wire(r.u8().unwrap()).unwrap();
-            let mut i = Instruction {
+            let (op, args) = exact_core_eval::instruction(&mut r).expect("validated instruction");
+            let i = Instruction {
                 op,
-                string: None,
-                number: None,
-                function: None,
+                operand: args[0],
+                string: op
+                    .operands()
+                    .iter()
+                    .position(|o| matches!(o, exact_plan::Operand::Str))
+                    .map(|at| StrId(args[at] as u32)),
+                number: (op == Opcode::Number).then(|| f64::from_bits(args[0])),
+                function: (op == Opcode::Call).then(|| Stdlib::from_wire(args[0] as u8).unwrap()),
             };
-            for operand in op.operands() {
-                match operand {
-                    Operand::Enum("Stdlib") => i.function = Stdlib::from_wire(r.u8().unwrap()),
-                    Operand::U8 | Operand::Enum(_) => {
-                        r.u8().unwrap();
-                    }
-                    Operand::U16 => {
-                        r.u16().unwrap();
-                    }
-                    Operand::Idx(_) | Operand::U32 => {
-                        r.u32().unwrap();
-                    }
-                    Operand::Str => {
-                        i.string = Some(StrId(r.u32().unwrap()));
-                    }
-                    Operand::F64 => {
-                        i.number = Some(r.f64().unwrap());
-                    }
-                }
-            }
             #[cfg(test)]
             {
                 self.instructions += 1;

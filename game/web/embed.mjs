@@ -12,7 +12,7 @@ export function mount(canvas, options = {}) {
   const controller = new AbortController();
   let resolveReady, rejectReady;
   const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
-  const report = reason => { if (!closed) options.onError?.(String(reason)); };
+  const report = reason => { if (!closed) (options.onError ?? console.error)(String(reason)); };
   const refuse = reason => { options.onRefused?.(String(reason)); return false; };
   const settle = () => { if (started && delivered && !closed) resolveReady(true); };
   const deliver = () => {
@@ -45,8 +45,8 @@ export function mount(canvas, options = {}) {
     if (!scheduled) { scheduled = true; requestAnimationFrame(deliver); }
   };
   const { keyTarget, onRecord: _, onError: __, onRefused: ___, ...args } = options;
-  const opening = open(canvas, { ...args, keyTarget, signal: controller.signal, onPacket: packet, onError: report });
-  opening.then(opened => { game = opened; started = true; settle(); }, error => { if (!closed) { report(error); rejectReady(Error(String(error))); } });
+  const opening = open(canvas, { ...args, keyTarget, signal: controller.signal, onPacket: packet, onError: options.onError && report });
+  opening.then(opened => { game = opened; started = true; settle(); }, error => { if (!closed) { if (!error.reported) report(error); rejectReady(error); } });
   const post = text => {
     if (closed) return refuse('the world is closed; fix: mount a world before posting');
     if (!started || !delivered) return refuse('the world is not ready; fix: wait for ready before posting');

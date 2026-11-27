@@ -1,0 +1,5 @@
+check = "cargo test --release -p exact-core-plan -p exact-core-eval -p exact-core-link -p exact-core-difftest -p exact-core-route -p exact-core-regions --no-fail-fast"
+gate = false
+package = "exact-core-plan"
+paths = ["engine/core", "engine/core-eval", "engine/core-link", "engine/core-difftest", "engine/core-regions", "engine/core-route", "plan", "contract", "semantics"]
+reason = "Compare the release evaluator, action and region publication with the same wire, census and semantic witnesses as development."

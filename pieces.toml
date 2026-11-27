@@ -1636,6 +1636,7 @@ grow = [
   [69, "Explore file creation, truncation, directory creation and removal, reused inode numbers, an earlier owner's bytes in newly allocated units, and torn writes beside other pending writes."],
   [74, "Keep durable empty directories in restart images, lose a file's unsynced writes when its sync fails, and explore per-sector masks on the first unit of a pending write."],
   [9, "Name reads, name tests and claims as native operations the explorer can fail, and tell the operations that change the medium from those that only read it."],
+  [55, "The native cut model follows a directory's rename and keeps a name whose directory sync failed only until that directory changes again, for creation's and destroy's cuts (LLP 1172.026.004.002.001 §5). 1,343 to 1,398 counted lines."],
 ]
 
 [[piece]]
@@ -1709,6 +1710,7 @@ grow = [
     [132, "Native format 2's bytes of slice 2 (LLP 1172.026.004.002.001 §2, §5, §6) read from their text: the 64-byte frame header under the log's store and file identities, the chain walk with its session rule, floors and their copies and the witnesses past its end, the zero read past it, CRC-32 enclosing sums, three roots and two heads with two heads of one generation and a root that cannot advance refused, the 212-byte manifest file and the selector without its epoch; the reader is 1,504 counted lines."],
     [19, "A run file's 64-byte header states the store's identity and its own under a CRC-32, which the reader compares with the root's and with the root's 28-byte entry for the file, and a part's leaf entry carries its block's CRC-32C after the filter, which the reader compares (LLP 1172.026.004.002.001 §5). 1,504 to 1,523 counted lines."],
     [27, "A reader in another process (LLP 1172.026.004.002.001 §2): each log the selected root names read only to the synced end the newer valid head gives it, or to its header; logs named by number alone, with no recovery flag. 1,504 to 1,531 counted lines."],
+    [26, "The independent reader reads a group frame only when its data is exactly one engine record, and refuses a counter at its maximum as the writer's open does (LLP 1172.026.004.002.001 §6). 1,550 to 1,576 counted lines."],
 ]
 
 [[piece]]
@@ -2337,6 +2339,7 @@ grow = [
     [244, "Native format 2's bytes of slice 2 (LLP 1172.026.004.002.001 §2, §5, §6): the 64-byte frame header with store, file and session identities, the chain walk with its session rule and the witnesses past its end, the floor and its copy, CRC-32 enclosing sums, three roots and two heads with the epoch, the manifest's identity and each log's synced end, the 212-byte manifest file, the selector without its epoch, and the seeded chain and head readings its checks refuse. 564 to 808 counted lines."],
     [23, "A run file's header holds the store's identity and its own under a CRC-32, and the root's run-file list names each file's identity in a 28-byte entry, 138 a slot (LLP 1172.026.004.002.001 §5). 808 to 831 counted lines."],
     [31, "The chain reports whether it ends where a session may begin and its first floor's copy, a close's floor after any group, a manifest shown with the open's epoch and next file number, and no recovery flag bits. 808 to 839 counted lines."],
+    [26, "A group frame's data is exactly one engine record by its own length field and its complement, with the seeded reading that takes a frame of any length (LLP 1172.026.004.002.001 §6). 862 to 888 counted lines."],
 ]
 
 [[piece]]
@@ -2357,6 +2360,7 @@ grow = [
     [20, "A run file is created with its own identity and read at its first use, not at open, and a failed staged or appended write to it stops the writer (LLP 1172.026.004.002.001 §4, §5). 1,559 to 1,579 counted lines."],
     [313, "Native format 2's open of slice 3 (LLP 1172.026.004.002.001 §3): the clean test with its write-free open, certification with its ends, the later head after a first head, the selector published again until a root records it, recovery into l<k> at the next file number with its manifest, root, first head and retirement in that order, removal of unnamed files before allocation and in the first maintenance slice, files made at their final names with no staging name or rename, the close's floor and synced head, the engine read before the open writes and again after a recovery, and the seeds of nine laws; the staging, debris and identity-named recovery code goes. 1,559 to 1,872 counted lines."],
     [9, "The open's cut laws seed a root to the slot holding neither of the two newest, an open resting on its first head, and a clean test that takes a head under any root."],
+    [174, "Native format 2's creation and destroy of slice 4 and the counters of slice 5 (LLP 1172.026.004.002.001 §5, §6): the partition directory's renames, the incarnation staged and renamed, the selector, then the root recording it, the content test that judges every leftover before removing any, the partition swept of other incarnations once a root records its selector, format 1's guard by exact names and headers, a refused publication's manifest view restored, and the counters refused at open by name. 1,900 to 2,076 counted lines."],
 ]
 
 [[piece]]
@@ -2722,6 +2726,54 @@ check = "cargo test -p exact-js-vm --test overhead_bound"
 seeded = "cargo test -p exact-js-conformance --test containment seeded_byte_cap_sparse_pages"
 interface = "js/vm-api/src/bytecode.rs"
 ceiling = 50
+grow = []
+
+[[piece]]
+path = "engine/core-difftest"
+check = "cargo test -p exact-core-difftest"
+seeded = "cargo test -p exact-core-difftest seeded_observation"
+interface = "semantics/difftest"
+ceiling = 320
+grow = []
+
+[[piece]]
+path = "engine/core-eval"
+check = "cargo test -p exact-core-plan --test state"
+seeded = "cargo test -p exact-core-plan slot_write_updates_the_scene_and_its_reader_only"
+interface = "engine/core-eval/src/lib.rs"
+ceiling = 1146
+grow = []
+
+[[piece]]
+path = "engine/core-route"
+check = "cargo test -p exact-core-difftest programs_match_ledger"
+seeded = "cargo test -p exact-core-plan --test routes"
+interface = "engine/core-route/src/lib.rs"
+ceiling = 209
+grow = []
+
+[[piece]]
+path = "engine/core-regions"
+check = "cargo test -p exact-core-plan --test regions"
+seeded = "cargo test -p exact-core-plan region_work"
+interface = "engine/core-regions/src/lib.rs"
+ceiling = 540
+grow = []
+
+[[piece]]
+path = "engine/core-link"
+check = "cargo test -p exact-core-link"
+seeded = "cargo test -p exact-core-link selected_bodies_boot_and_refuse_a_foreign_body"
+interface = "engine/core-link/src/lib.rs"
+ceiling = 110
+grow = []
+
+[[piece]]
+path = "layout/wpt"
+check = "cargo test --release -p exact-layout-wpt -- --include-ignored --nocapture"
+seeded = "cargo test -p exact-layout-wpt seeded_"
+interface = "layout/wpt/README.md"
+ceiling = 3264
 grow = []
 
 [[piece]]

@@ -82,6 +82,7 @@ const createKind=c=>mipCommands&&c?.name==='CreateMipTexture'?'Texture':c?.name.
 /** Instantiates a compiled encoder and creates its session. Captured exports read
  * frames in place; draw consumes or owns them before returning to the caller.
  * A caller's exports or session pointer cannot acquire encoder provenance.
+ * `refused`, when supplied, captures the encoder's refusal before another call replaces it.
  */
 export function bindEncoder(raw,module,options={}) {
   if(!(module instanceof WebAssembly.Module))throw Error('encoder module required; fix: pass a compiled WebAssembly.Module');
@@ -124,7 +125,7 @@ export class RingDevice {
   /** Compatibility entry for recordings and transferred bytes; always preflights. */
   submit(id,input){this.submit_bytes(id,input);}
 
-  constructor(raw,{generation=1,validator=null,request=null,encoder=null}={}) {
+  constructor(raw,{generation=1,validator=null,request=null,encoder=null,refused=null}={}) {
     this.#raw=raw;this.#epoch=generation;this.#validator=validator;this.#request=request;
     this.#objects=new Map();this.#surfaces=new Map();this.#replies=[];this.#waiting=[];
     this.#staged=null;this.#tasks=new Set();this.#dead=false;this.#watch(raw);
@@ -138,7 +139,7 @@ export class RingDevice {
       if(!pointer)fail('encoder session refused; use a fresh instance');
       bind({wasm,pointer,draw:(id,view,phase)=>{
         this.#live();if(this.#dead)fail('device lost; recover and rebuild resources');
-        if(frame(pointer,view,phase)!==0)fail('encoder refused frame; read its message');
+        if(frame(pointer,view,phase)!==0){if(refused)throw refused();fail('encoder refused frame; read its message');}
         const bytes=new Uint8Array(memory.buffer,output(pointer),output_len(pointer));
         this.#enqueue(id,bytes,{arenaLength:output_arena_len(pointer),staging:!!output_staged(pointer)});
       }});

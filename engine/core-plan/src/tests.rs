@@ -13,22 +13,22 @@ fn seeded_opcode_claim_is_refused_by_translation() {
     let start = p.code.len();
     p.code
         .to_mut()
-        .extend([Opcode::Bool as u8, 1, Opcode::Return as u8]);
+        .extend([Opcode::Not as u8, Opcode::Return as u8]);
     p.bindings.to_mut()[0].expr = Code {
         offset: start as u32,
-        len: 3,
+        len: 2,
     };
     let plan = Plan::decode(&p.encode()).unwrap();
     let report = admit(&plan).unwrap();
-    assert_eq!(report.missing, Counts::from([("opcode.Bool".into(), 1)]));
+    assert_eq!(report.missing, Counts::from([("opcode.Not".into(), 1)]));
     let claimed = |key: &str| {
-        if key == "opcode.Bool" {
+        if key == "opcode.Not" {
             Some(Lower::Literal)
         } else {
             support::lookup(key)
         }
     };
-    assert!(inspect(&plan, claimed, &mut code::Scan::default())
+    assert!(inspect(&plan, claimed, &mut code::Scan::default(), None)
         .unwrap()
         .missing
         .is_empty());
@@ -39,7 +39,7 @@ fn seeded_opcode_claim_is_refused_by_translation() {
         &mut code::Scan::default(),
     )
     .unwrap_err();
-    assert_eq!(reason, "translation lacks opcode.Bool");
+    assert_eq!(reason, "translation lacks opcode.Not");
     println!("{reason}");
 }
 
@@ -92,6 +92,19 @@ fn schema_entries_have_one_disposition_and_no_stale_positive_rows() {
             "duplicate support declaration {key}"
         );
     }
+    positive.extend(
+        Opcode::ALL
+            .into_iter()
+            .filter(|op| exact_core_eval::handler(*op).is_some())
+            .map(|op| format!("opcode.{op:?}")),
+    );
+    positive.insert("opcode.Call".into());
+    positive.extend(
+        Stdlib::ALL
+            .into_iter()
+            .filter(|f| exact_core_eval::calls::handler(*f).is_some())
+            .map(|f| format!("stdlib.{}", f.name())),
+    );
     assert_eq!(classified.used.len(), keys.len());
     assert_eq!(
         classified.missing.keys().cloned().collect::<BTreeSet<_>>(),
@@ -111,7 +124,9 @@ fn census_and_lowering_counts_charge_each_reference_to_a_shared_body() {
         // Translation adds the N instructions attached to emitted nodes.
         let mut scan = code::Scan::default();
         let start = std::time::Instant::now();
-        let usage = inspect(&p, support::lookup, &mut scan).unwrap().used;
+        let usage = inspect(&p, support::lookup, &mut scan, Some(crate::region_shape))
+            .unwrap()
+            .used;
         assert_eq!(usage["opcode.Str"] + usage["opcode.Return"], 2 * n);
         let within_admission = |scan: &code::Scan| scan.instructions <= 4 * n;
         assert!(within_admission(&scan));
