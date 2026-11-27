@@ -2414,3 +2414,13 @@ seeded = "cargo test -p exact-js-bench seeded_"
 interface = "js/vm-api/src/lib.rs"
 ceiling = 800
 grow = []
+
+[[piece]]
+path = "js/test262"
+check = "cargo test -p exact-js-test262"
+seeded = "cargo test -p exact-js-test262 seeded_"
+interface = "js/test262/src/lib.rs"
+# The suite's rules, a runner generic over the engine, the Rust VM's adapter,
+# the checkout's verification, totals and the ledger, and the parallel driver.
+ceiling = 1400
+grow = []

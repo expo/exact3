@@ -355,3 +355,7 @@ owner = "runner"
 [[owner]]
 path = "js/bench"
 owner = "runner"
+
+[[owner]]
+path = "js/test262"
+owner = "runner"

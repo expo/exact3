@@ -640,4 +640,7 @@
 {"command":"cargo test -p exact-js-vm --lib --test ic --test s1_core","seconds":0.148613,"build_seconds":0.115081}
 {"command":"cargo test -p exact-js-typed-arrays --lib --test compiled -- --skip seeded_checksum_reads_sixteen_mib","seconds":0.17993,"build_seconds":0.153445}
 {"command":"prepare: cargo build --locked --release -p exact-js-bench --bins\ncheck: target/release/exact-js-bench","seconds":7.291568,"build_seconds":0.186227}
+{"command":"target/release/test262-rust-vm run","seconds":1.75,"build_seconds":6.03,"evidence":"measured"}
 {"command":"cargo test -p exact-apple-tool --test fields -- --ignored --nocapture --test-threads=1","seconds":308.43,"build_seconds":0.87,"evidence":"measured"}
+{"command":"cargo test -p exact-js-test262","seconds":1.5,"build_seconds":0.94,"evidence":"measured"}
+{"command":"prepare: cargo build --release -p exact-js-test262 --bin test262-rust-vm && target/release/test262-rust-vm verify\ncheck: target/release/test262-rust-vm run","seconds":1.64,"build_seconds":0.32,"evidence":"measured"}
