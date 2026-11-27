@@ -1,6 +1,7 @@
 use super::*;
-use exact_js_vm_api::bytecode::{Constant, Op};
+use exact_js_vm_api::bytecode::Op;
 use heap::type_error;
+use verify::Literal;
 pub(crate) enum Control {
     Next,
     Return(V),
@@ -126,8 +127,18 @@ impl Realm {
         loop {
             self.spend(1)?;
             let f = self.frames.last_mut().unwrap();
-            let inst = p.functions[f.func as usize].code[f.pc as usize];
+            let body = &p.functions[f.func as usize];
+            let word = body.code[f.pc as usize];
             f.pc += 1;
+            if word.step(
+                &mut self.regs[f.base..],
+                &self.state.globals,
+                &p.constants,
+                &mut f.pc,
+            ) {
+                continue;
+            }
+            let inst = word.unpack(&body.wide);
             let scratch = self.roots.len();
             let step = self.execute(inst, host);
             self.roots.truncate(scratch);
@@ -225,6 +236,7 @@ impl Realm {
             x == y
         }
     }
+    #[inline(never)]
     fn execute(&mut self, inst: verify::Instruction, host: &mut dyn Host) -> Run<Control> {
         use Op::*;
         let [a, b, c, d, e] = inst.args;
@@ -241,8 +253,8 @@ impl Realm {
             LoadBool => V::bool(b != 0),
             Move => reg(b),
             LoadConst => match &self.program()?.constants[b as usize] {
-                Constant::Number(n) => V::number(*n),
-                Constant::String(s) => self.text(s)?,
+                Literal::Word(word) => *word,
+                Literal::String(s) => self.text(s)?,
             },
             Return => return Ok(Control::Return(reg(a))),
             Throw => return Ok(Control::Throw(reg(a))),
@@ -460,18 +472,7 @@ impl Realm {
             }
             Add | Sub | Mul | Div | Mod | Lt | Le | Gt | Ge => {
                 let (x, y) = (self.numeric(reg(b)), self.numeric(reg(c)));
-                match op {
-                    Add => V::number(x + y),
-                    Sub => V::number(x - y),
-                    Mul => V::number(x * y),
-                    Div => V::number(x / y),
-                    Mod => V::number(x % y),
-                    Lt => V::bool(x < y),
-                    Le => V::bool(x <= y),
-                    Gt => V::bool(x > y),
-                    Ge => V::bool(x >= y),
-                    _ => unreachable!(),
-                }
+                dispatch::number_binary(op, x, y)
             }
             BitAnd | BitOr | BitXor | Shl | Shr | UShr => {
                 let to_int = |v| (self.numeric(v).trunc() % 4294967296.) as i64 as i32;

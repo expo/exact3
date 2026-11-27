@@ -246,9 +246,7 @@ impl JsRealm for Realm {
             for fields in &code.0.shapes {
                 let mut shape = shape::ShapeId(0);
                 for &k in fields {
-                    let exact_js_vm_api::bytecode::Constant::String(bytes) =
-                        &code.0.constants[k as usize]
-                    else {
+                    let verify::Literal::String(bytes) = &code.0.constants[k as usize] else {
                         return Err(heap::type_error());
                     };
                     shape = self.transition(shape, bytes)?;

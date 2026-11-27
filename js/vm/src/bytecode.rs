@@ -1,5 +1,5 @@
 use super::*;
-use exact_js_vm_api::bytecode::{Constant, Op};
+use exact_js_vm_api::bytecode::Op;
 use heap::type_error;
 use seam::Key;
 use vm::Control;
@@ -171,7 +171,7 @@ impl Realm {
         let reg = |i: u32| self.regs[base + i as usize];
         let program = self.program()?;
         let key = |i: u32| {
-            let Constant::String(s) = &program.constants[i as usize] else {
+            let verify::Literal::String(s) = &program.constants[i as usize] else {
                 unreachable!()
             };
             s

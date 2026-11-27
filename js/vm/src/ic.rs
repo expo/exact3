@@ -1,5 +1,5 @@
 use super::*;
-use shape::{ShapeId, DICTIONARY};
+use shape::{DICTIONARY, ShapeId};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct IcStats {
     pub monomorphic_hits: u64,
@@ -116,8 +116,7 @@ impl Realm {
             }
         }
         self.feedback.stats.misses += 1;
-        let exact_js_vm_api::bytecode::Constant::String(name) = &program.constants[key as usize]
-        else {
+        let verify::Literal::String(name) = &program.constants[key as usize] else {
             return Err(heap::type_error());
         };
         let mut current = obj;

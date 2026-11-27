@@ -162,3 +162,26 @@ fn kind_predicate_requires_a_live_handle_of_the_right_kind() {
     r.state.heap.remove(id).unwrap();
     assert!(!r.kind_matches(text, K::String));
 }
+
+#[test]
+fn packed_dispatch_preserves_literal_bits_wide_immediates_and_targets() {
+    use exact_js_vm_api::bytecode::Constant;
+
+    let mut candidate = Function::new("main", 302);
+    candidate.emit(Op::LoadConst, &[300, 0]);
+    candidate.emit(Op::LoadInt, &[299, (-4i32) as u32]);
+    candidate.emit(Op::Add, &[301, 300, 299]);
+    let jump = candidate.emit_wide(Op::JumpIfTrue, &[301, 0]);
+    candidate.emit(Op::LoadInt, &[301, 42]);
+    let target = candidate.emit(Op::Return, &[301]);
+    candidate.code[jump as usize + 6..jump as usize + 10].copy_from_slice(&target.to_le_bytes());
+    let mut artifact = BytecodeArtifact::new(vec![candidate]);
+    artifact.constants.push(Constant::Number(7.25));
+
+    let mut r = Realm::new(Default::default(), Default::default());
+    r.load(Realm::verify_bytecode(&artifact.encode()).unwrap())
+        .unwrap();
+    let value = r.run(0, V::UNDEFINED, &[], &mut Door).unwrap();
+    assert_eq!(value, V::number(3.25));
+    assert_eq!(r.state.fuel, 5);
+}
