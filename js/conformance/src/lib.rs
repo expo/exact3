@@ -14,6 +14,10 @@ impl Host for LocalHost {
     fn post(&mut self, _: RequestId, _: u32, _: Vec<HostArg>) {
         panic!("unexpected host operation")
     }
+
+    fn call_sync(&mut self, op: u32, _: Vec<HostArg>) -> Result<HostValue, String> {
+        panic!("unexpected synchronous host operation {op}")
+    }
 }
 #[derive(Clone, Copy)]
 pub enum Expect<'a> {

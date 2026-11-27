@@ -613,7 +613,6 @@
 {"command":"cargo test --release -p exact-store-file-host --features observe --test files native::","seconds":0.729,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test --release -p exact-store-file-host --features observe --test files -- native:: pace::native_","seconds":0.708,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-core -- --skip repeated_pending_content_is_resolved_once_per_digest --skip seeded_repeated_decodes_exceed_the_content_bound --skip accepted_content_above_the_old_load_budget_loads --skip content_at_the_ceiling_refuses_an_edit_without_changing_the_save --skip seeded_unbounded_content_door_is_refused --skip several_resources_count_the_same_source_bytes_once --skip scope_laws_and_their_seeded_failures","seconds":5.523,"build_seconds":0.0,"evidence":"apportioned"}
-{"command":"cargo test -p exact-js-vm-api","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test --release -p exact-store-file-host --features observe --lib native::explore_tests -- --ignored --nocapture","seconds":1284.61,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test --release -p exact-store-file-host --features observe --lib native::explore_tests","seconds":0.932,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test --release -p exact-store-file-host --features observe --lib -- native::cuts_tests::every_cut_of_a_layout --ignored && cargo test --release -p exact-store-file-host --features observe --test files -- native::parts:: --ignored --skip bare_fills && cargo test --release -p exact-store-file-host --features observe --test collection -- sync_parts::first_syncs_at_512_000_rows sync_parts::page_replaces_at_512_000_rows sync_parts::seeded_no_gap_cut --ignored --nocapture","seconds":700.0,"build_seconds":0.0,"evidence":"apportioned"}
@@ -623,7 +622,6 @@
 {"command":"cargo test --release -p exact-store-file-host --features observe --lib -- native::cuts_tests::every_cut_of_a --ignored && cargo test --release -p exact-store-file-host --features observe --test files -- native::parts:: --ignored --skip bare_fills && cargo test --release -p exact-store-file-host --features observe --test collection -- sync_parts::first_syncs_at_512_000_rows sync_parts::page_replaces_at_ sync_parts::seeded_no_gap_cut --ignored --nocapture","seconds":700.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test --release -p exact-store-file-host --features observe --test conformance --test native_conformance -- --nocapture && cargo test --release -p exact-store-file-host --test process process_death -- --ignored --nocapture","seconds":271.51,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test --release -p exact-store-file-host --features observe --lib --test files --test collection --test native_collection --test comparison -- --nocapture","seconds":110.2,"build_seconds":0.0,"evidence":"apportioned"}
-{"command":"cargo test -p exact-js-vm-api","seconds":0.144754,"build_seconds":3.150492}
 {"command":"cargo test -p exact-js-builtins-core","seconds":0.133165,"build_seconds":0.109178}
 {"command":"cargo test -p exact-js-bench","seconds":0.143594,"build_seconds":0.498167}
 {"command":"prepare: cargo build --locked --release -p exact-js-bench --bins\ncheck: target/release/core_only && target/release/core_plus_typed && wc -c target/release/core_only target/release/core_plus_typed","seconds":0.005505,"build_seconds":0.186227}
@@ -636,6 +634,8 @@
 {"command":"cargo test -p exact-js-compile","seconds":0.247258,"build_seconds":0.407398,"evidence":"measured"}
 {"command":"cargo test -p exact-js-syntax","seconds":0.19427,"build_seconds":0.144007,"evidence":"measured"}
 {"command":"cargo test -p exact-js-conformance --test containment --test hand_written --test link_by_use --test stand_in_fixtures","seconds":0.784022,"build_seconds":0.139317,"evidence":"measured"}
-{"command":"cargo test -p exact-js-vm","seconds":0.293077,"build_seconds":0.383698,"evidence":"measured"}
 {"command":"cargo test -p exact-js-typed-arrays","seconds":3.366313,"build_seconds":0.364656,"evidence":"measured"}
-{"command":"cargo test -p exact-js-bridge","seconds":1.931926,"build_seconds":0.430872,"evidence":"measured"}
+{"command":"cargo test -p exact-js-vm --lib --test ic --test s1_core","seconds":0.15338,"build_seconds":1.816873,"evidence":"measured"}
+{"command":"cargo test -p exact-js-vm --test overhead_bound","seconds":0.151634,"build_seconds":0.271209,"evidence":"measured"}
+{"command":"cargo test -p exact-js-vm-api","seconds":0.181926,"build_seconds":0.262159,"evidence":"measured"}
+{"command":"cargo test -p exact-js-bridge","seconds":1.923004,"build_seconds":1.917921,"evidence":"measured"}

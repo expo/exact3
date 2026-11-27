@@ -16,4 +16,4 @@ exact-js-typed-arrays = { path = "../builtins/typed-arrays" }
 
 [dev-dependencies]
 exact-js-bridge = { path = "../bridge" }
-exact-js-vm-api = { path = "../vm-api", features = ["test-fixtures"] }
+exact-js-vm-fixtures = { path = "../vm-fixtures" }

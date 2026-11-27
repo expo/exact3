@@ -2424,3 +2424,11 @@ interface = "js/test262/src/lib.rs"
 # the checkout's verification, totals and the ledger, and the parallel driver.
 ceiling = 1400
 grow = []
+
+[[piece]]
+path = "js/vm-fixtures"
+check = "cargo test -p exact-js-conformance --test containment seeded_byte_cap_sparse_pages"
+seeded = "cargo test -p exact-js-conformance --test containment seeded_byte_cap_sparse_pages"
+interface = "js/vm-api/src/bytecode.rs"
+ceiling = 50
+grow = []

@@ -3,7 +3,7 @@
 **Type:** RFC
 **Status:** Draft, 2026-11-26
 **Systems:** a new engine under `js/` (`js/vm-api`, `js/syntax`, `js/compile`, `js/vm`, `js/builtins/`, `js/bridge`, `js/conformance`, `js/bench`); the value seam (`js/value`); the native engine and its host services today (`vendor/ibex/`); data modules (`data/`); the carrier (`engine/carrier`); the toolchain's bundler and bake (`toolchain/`)
-**Governs:** `js/vm-api/`, `js/vm/`, `js/builtins/core/`, `js/builtins/typed-arrays/`, `js/syntax/`, `js/compile/`, `js/bridge/`, `js/conformance/`, `js/bench/`
+**Governs:** `js/vm-api/`, `js/vm/`, `js/builtins/core/`, `js/builtins/typed-arrays/`, `js/syntax/`, `js/compile/`, `js/bridge/`, `js/conformance/`, `js/bench/`, `js/test262/`, `js/vm-fixtures/`
 **Related:** LLP 1172.005 (E7, E11, E12, E14, E17, E19, E20, step 9, §5.1); LLP 1172.006 (E8, E12, step 13); LLP 1172.009 E12; LLP 1172.014 E7; LLP 1172.000 E19; LLP 1172.004; LLP 1172.024; LLP 1172.025 (A1, A2, A3); LLP 1177.010 (W1 to W10); LLP 1177.023 (D1, D5, §5.1, §5.2, §5.8); LLP 1185.002 (D4, Q3); LLP 1027.000; LLP 1027.002 D2; LLP 1027.008; LLP 1029; LLP 1115; P9, P11, P12, P13, P14, P15, P18, P19
 
 ## Properties
@@ -11,7 +11,7 @@
 | Id | Statement | Check | Status |
 |---|---|---|---|
 | `1189/register-ic` | A warmed, eligible named-property access on an ordinary object at a site that has seen at most four shapes completes with at most four shape comparisons (and one validity check for a prototype hit) and no walk of the shape tree or the object's property table (E1). | `cargo test -p exact-js-vm --test ic seeded_register_ic` | holds |
-| `1189/no-json-seam` | A data-module call's arguments and answer cross between the plan's values and the engine's heap without producing or parsing JSON text, and every answer field is checked against its declared type (E2). | `cargo test -p exact-js-conformance --test smoke seeded_no_json_seam` | holds |
+| `1189/no-json-seam` | A typed record round trip preserves aliases and refuses mismatched answer fields with their paths (E2). | `cargo test -p exact-js-conformance --test smoke seeded_no_json_seam` | holds |
 | `1189/snapshot-digest` | The same bytecode given the same session inputs and completions yields the same canonical snapshot encoding, byte for byte, on x86-64 Linux, arm64 macOS and wasm32 (E3). | — | unmeasured |
 | `1189/restore-equal` | A realm restored or forked from a snapshot answers every later call and completion identically to the original realm, with the same `charged_bytes()`, `fuel_spent()` and weak observations, and issues no external effect the original had already issued (E3, E9). | `cargo test -p exact-js-typed-arrays --test heap seeded_ephemeron_fixpoint_and_ordered_cleanup_replay` | holds |
 | `1189/byte-cap` | The bytes charged to a realm are the sum of its committed 16 KiB heap pages, its large records, its tables and its retained host buffers under one canonical size table that is the same on every host, and an allocation past the cap stops the call, retires the realm, and leaves other realms and the process running (E4, E5a). | `cargo test -p exact-js-conformance --test containment seeded_byte_cap` | unmeasured |
@@ -109,6 +109,8 @@ Bet B alone fails E17's own check (`effect`, zod 4 and `effect/rpc` build and ru
 - The engine is safe Rust (`#![forbid(unsafe_code)]`). A `match` dispatch loop is slower than a C interpreter's computed jumps, so the throughput bet rests on fewer instructions and on caches, and is read at G1 (§9). Lifting the rule for named dispatch functions, with Miri tests, is a W9 fork taken only on that reading.
 
 ### 5.2 E2. A seam without text (D5)
+
+The dependency check covers direct normal edges from the bridge, VM and interface to the JSON codec. The value crate still provides JSON adapters through the transitive graph.
 
 - *Records in.* A plan record arriving as an argument becomes a record view: an object whose shape is its declared type's hidden class and whose slots read the plan's immutable `Items` in place. A nested record or list read twice from the same view returns the same object, cached in the view. Every mutating internal method (`[[Set]]`, `[[DefineOwnProperty]]`, `[[Delete]]`, `[[SetPrototypeOf]]`, `[[PreventExtensions]]` and private-field addition) first converts the view into an ordinary object in place, keeping its handle, so identity survives.
 - *Ownership.* A view holds a counted reference to the plan value, charged at its canonical size when made (E4), so it may escape into a closure, a queued job or a snapshot; an encoded snapshot carries the plan value by content (E3).
@@ -288,7 +290,7 @@ The slice is written under LLP 1177.010, its rows in `pieces.toml`. It is bounde
   - `Realm::new(Limits, SessionInputs)`, `Realm::from_launch_snapshot(&EncodedSnapshot, Limits, SessionInputs)` and `Realm::from_checkpoint(&EncodedSnapshot, Limits)`, where `Limits` holds `heap_bytes`, `call_fuel`, `task_fuel` and `snapshot_holder_bytes`, and `SessionInputs` holds the clock, the random seed, the locale and the time zone;
   - `verify(&[u8]) -> Result<VerifiedBytecode, Refusal>` and `load(VerifiedBytecode)`;
   - `start_call(export, &[Value], arg_shapes, answer_shape) -> CallOutcome` (`Settled(Result<Value, Failure>)` or `Pending(CallId)`);
-  - the door: a `Host` trait the realm posts `(request, op, args)` to; `deliver(generation, request, Completion) -> TurnOutcome` (returning any `CallId`s settled in that turn); and `step_task() -> TurnOutcome` for queued host tasks including finalisation;
+  - the door: a `Host` trait with required `post(request, op, args)` and `call_sync(op, args) -> Result<HostValue, String>` operations; `deliver(generation, request, Completion) -> TurnOutcome` (returning any `CallId`s settled in that turn); and `step_task() -> TurnOutcome` for queued host tasks including finalisation;
   - `share_buffer(HostBuffer) -> handle` and `detach(handle)`;
   - `snapshot() -> Result<Snapshot, Refusal>`, `fork(&Snapshot) -> Result<Realm, Refusal>`, `encode(&Snapshot) -> EncodedSnapshot`;
   - `charged_bytes()`, `fuel_spent()`, `generation()`;

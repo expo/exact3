@@ -56,6 +56,7 @@ members = [
     "host/web-js/motion",
     "js/value",
     "js/vm-api",
+    "js/vm-fixtures",
     "js/vm",
     "js/builtins/core",
     "js/builtins/typed-arrays",

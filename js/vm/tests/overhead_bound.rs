@@ -1,8 +1,8 @@
 //! One test per process so the counting allocator sees only this workload.
 use exact_js_value::Shape;
 use exact_js_vm::Realm;
-use exact_js_vm_api::test_fixtures;
 use exact_js_vm_api::*;
+use exact_js_vm_fixtures::sparse;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
@@ -46,12 +46,16 @@ impl Host for NoEffects {
     fn post(&mut self, _: RequestId, _: u32, _: Vec<HostArg>) {
         panic!("unexpected effect")
     }
+
+    fn call_sync(&mut self, op: u32, _: Vec<HostArg>) -> Result<HostValue, String> {
+        panic!("unexpected synchronous host operation {op}")
+    }
 }
 #[test]
 fn overhead_bound_under_sparse_pages() {
     for scale in [1, 8] {
         // The verified program is immutable and shared by every realm running it.
-        let mut program = test_fixtures::sparse(4 * scale);
+        let mut program = sparse(4 * scale);
         program.functions.retain(|f| f.name != "buffer");
         program.required_units = BuiltinUnit::Core as u32;
         let code = Realm::verify_bytecode(&program.encode()).unwrap();

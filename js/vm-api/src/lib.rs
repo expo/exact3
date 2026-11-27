@@ -1,8 +1,6 @@
 #![forbid(unsafe_code)]
 //! The data module door and the compiler's portable bytecode (LLP 1189).
 pub mod bytecode;
-#[cfg(feature = "test-fixtures")]
-pub mod test_fixtures;
 pub use exact_js_value::Shape;
 pub use exact_plan::Value;
 use std::sync::Arc;
@@ -69,11 +67,19 @@ pub enum Completion {
     Ok(HostValue),
     Err { code: String, message: String },
 }
+/// The operation table's host side. Implementations handle both call kinds.
+///
+/// ```compile_fail,E0046
+/// use exact_js_vm_api::{Host, HostArg, RequestId};
+///
+/// struct PostOnly;
+/// impl Host for PostOnly {
+///     fn post(&mut self, _: RequestId, _: u32, _: Vec<HostArg>) {}
+/// }
+/// ```
 pub trait Host {
     fn post(&mut self, request: RequestId, op: u32, args: Vec<HostArg>);
-    fn call_sync(&mut self, _op: u32, _args: Vec<HostArg>) -> Result<HostValue, String> {
-        Err("synchronous operation unavailable".into())
-    }
+    fn call_sync(&mut self, op: u32, args: Vec<HostArg>) -> Result<HostValue, String>;
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LimitKind {

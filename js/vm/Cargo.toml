@@ -13,4 +13,4 @@ sha2 = "0.10"
 exact-js-builtins-core = { path = "../builtins/core" }
 
 [dev-dependencies]
-exact-js-vm-api = { path = "../vm-api", features = ["test-fixtures"] }
+exact-js-vm-fixtures = { path = "../vm-fixtures" }

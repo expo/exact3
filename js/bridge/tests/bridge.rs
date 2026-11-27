@@ -12,6 +12,10 @@ impl Host for Local {
     fn post(&mut self, _: RequestId, _: u32, _: Vec<HostArg>) {
         panic!("unexpected host call")
     }
+
+    fn call_sync(&mut self, op: u32, _: Vec<HostArg>) -> Result<HostValue, String> {
+        panic!("unexpected synchronous host operation {op}")
+    }
 }
 fn realm(src: &str) -> Realm {
     let (_, p) = compile_and_verify::<Realm>(src, Mode::Module, &Default::default()).unwrap();
@@ -161,11 +165,11 @@ fn directly_depends_on_json_codec(package: &str) -> bool {
 }
 
 #[test]
-fn seeded_no_json_seam_codec_dependency() {
+fn seeded_direct_json_codec_dependencies() {
     for package in ["exact-js-bridge", "exact-js-vm", "exact-js-vm-api"] {
         assert!(!directly_depends_on_json_codec(package), "{package}");
     }
-    // The benchmark explicitly links the JSON codec for the comparison leg.
+    // The benchmark has a direct codec edge for its measurement.
     assert!(directly_depends_on_json_codec("exact-js-bench"));
 }
 

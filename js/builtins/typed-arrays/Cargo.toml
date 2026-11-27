@@ -10,7 +10,7 @@ exact-js-vm = { path = "../../vm" }
 exact-js-vm-api = { path = "../../vm-api" }
 
 [dev-dependencies]
-exact-js-vm-api = { path = "../../vm-api", features = ["test-fixtures"] }
+exact-js-vm-fixtures = { path = "../../vm-fixtures" }
 exact-js-compile = { path = "../../compile" }
 exact-js-syntax = { path = "../../syntax" }
 exact-js-value = { path = "../../value" }

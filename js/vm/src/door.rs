@@ -499,6 +499,10 @@ impl Realm {
             fn post(&mut self, _: RequestId, _: u32, _: Vec<HostArg>) {
                 unreachable!("launch guard precedes host dispatch")
             }
+
+            fn call_sync(&mut self, _: u32, _: Vec<HostArg>) -> Result<HostValue, String> {
+                unreachable!("launch guard precedes host dispatch")
+            }
         }
         let mut r = Self::new(limits, Default::default());
         r.load(code)?;

@@ -359,3 +359,7 @@ owner = "runner"
 [[owner]]
 path = "js/test262"
 owner = "runner"
+
+[[owner]]
+path = "js/vm-fixtures"
+owner = "runner"

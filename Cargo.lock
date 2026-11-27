@@ -1239,6 +1239,7 @@ dependencies = [
  "exact-js-value",
  "exact-js-vm",
  "exact-js-vm-api",
+ "exact-js-vm-fixtures",
  "exact-plan",
 ]
 
@@ -1281,6 +1282,7 @@ dependencies = [
  "exact-js-value",
  "exact-js-vm",
  "exact-js-vm-api",
+ "exact-js-vm-fixtures",
  "exact-plan",
  "sha2 0.10.9",
 ]
@@ -1301,6 +1303,7 @@ dependencies = [
  "exact-js-builtins-core",
  "exact-js-value",
  "exact-js-vm-api",
+ "exact-js-vm-fixtures",
  "exact-plan",
  "sha2 0.10.9",
 ]
@@ -1311,6 +1314,13 @@ version = "0.1.0"
 dependencies = [
  "exact-js-value",
  "exact-plan",
+]
+
+[[package]]
+name = "exact-js-vm-fixtures"
+version = "0.1.0"
+dependencies = [
+ "exact-js-vm-api",
 ]
 
 [[package]]

@@ -9,6 +9,10 @@ impl Host for Door {
     fn post(&mut self, id: RequestId, op: u32, args: Vec<HostArg>) {
         self.0.push((id, op, args))
     }
+
+    fn call_sync(&mut self, op: u32, _: Vec<HostArg>) -> Result<HostValue, String> {
+        panic!("unexpected synchronous host operation {op}")
+    }
 }
 
 #[test]
