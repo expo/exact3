@@ -269,10 +269,7 @@ fn no_run_is_not_a_pass_and_a_dropped_sloppy_run_is_passed_strict() {
     ));
     let ok = || run(End::Completed, LOADED);
     assert_eq!(verdict(made(vec![ok()], false), judge), State::Passed);
-    assert_eq!(
-        verdict(made(vec![ok()], true), judge),
-        State::PassedStrict
-    );
+    assert_eq!(verdict(made(vec![ok()], true), judge), State::PassedStrict);
     assert!(matches!(
         verdict(made(vec![run(threw("E"), LOADED)], true), judge),
         State::Failed(_)

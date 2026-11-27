@@ -218,7 +218,10 @@ fn awaited_cleanup_failure_keeps_later_callbacks() {
     let reported = drain(&mut realm);
     assert_eq!(
         (call(&mut realm, "read", &Shape::Number), reported),
-        (settled(Value::Number(7.)), vec![Failure::Thrown("1".into())])
+        (
+            settled(Value::Number(7.)),
+            vec![Failure::Thrown("1".into())]
+        )
     );
 }
 

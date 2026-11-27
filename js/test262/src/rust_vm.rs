@@ -135,16 +135,17 @@ impl Engine for RustVm {
             "\n}\n"
         };
         let text = format!("{text}{}{close}", program.text);
-        let module = parse(&text, Mode::Module, &Default::default()).map_err(|errors| {
-            match errors.iter().find(|d| d.code == "e6.syntax") {
-                Some(d) => Refused::Unsupported {
-                    code: "wrapper.syntax".into(),
-                    detail: format!("only the wrapped text is refused: {}", d.message),
-                    at: (d.start_offset as usize).checked_sub(prefix),
-                },
-                None => unsupported(&text, prefix, &errors),
-            }
-        })?;
+        let module =
+            parse(&text, Mode::Module, &Default::default()).map_err(|errors| {
+                match errors.iter().find(|d| d.code == "e6.syntax") {
+                    Some(d) => Refused::Unsupported {
+                        code: "wrapper.syntax".into(),
+                        detail: format!("only the wrapped text is refused: {}", d.message),
+                        at: (d.start_offset as usize).checked_sub(prefix),
+                    },
+                    None => unsupported(&text, prefix, &errors),
+                }
+            })?;
         let (artifact, code) =
             compile::<Realm>(&module).map_err(|errors| unsupported(&text, prefix, &errors))?;
         let typed_arrays = artifact.required_units & BuiltinUnit::TypedArrays as u32 != 0;

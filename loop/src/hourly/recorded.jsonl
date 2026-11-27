@@ -687,3 +687,5 @@
 {"command":"cargo test -j 4 --release --manifest-path gpu/Cargo.toml -p exact-gpu-metal --test bars -- --ignored interleaved_frame_cpu first_frame_24_pipelines --test-threads=1 --nocapture","seconds":7.83,"build_seconds":10.29}
 {"command":"python3 gpu/measurements/bytes.py","seconds":21.43,"build_seconds":0}
 {"command":"bun gpu/ring/check.mjs --functional","seconds":147.26,"build_seconds":0}
+{"command":"cargo test -p exact-js-conformance","seconds":0.973785,"build_seconds":0.146230,"evidence":"measured"}
+{"command":"cargo test -p exact-js-vm","seconds":0.311260,"build_seconds":0.120675,"evidence":"measured"}

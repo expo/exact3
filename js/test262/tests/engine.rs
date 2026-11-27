@@ -34,11 +34,16 @@ fn state(root: &std::path::Path, name: &str) -> State {
 
 const RUNTIME_REF: &str =
     "/*---\nflags: [onlyStrict]\nnegative:\n  phase: runtime\n  type: ReferenceError\n---*/\nthrow new ReferenceError('test');\n";
-const PARSE: &str = "/*---\nflags: [onlyStrict]\nnegative:\n  phase: parse\n  type: SyntaxError\n---*/\n";
+const PARSE: &str =
+    "/*---\nflags: [onlyStrict]\nnegative:\n  phase: parse\n  type: SyntaxError\n---*/\n";
 
 #[test]
 fn an_error_of_the_expected_type_from_the_harness_is_a_failure() {
-    let good = tree("harness-good", "function ok() {}\n", &[("a.js", RUNTIME_REF)]);
+    let good = tree(
+        "harness-good",
+        "function ok() {}\n",
+        &[("a.js", RUNTIME_REF)],
+    );
     assert_eq!(state(&good, "a.js"), State::Passed);
     let throws = tree(
         "harness-throws",
@@ -87,7 +92,11 @@ fn a_file_asking_for_both_modes_passes_strict_only() {
     let root = tree(
         "modes",
         "",
-        &[("both.js", both), ("strict.js", strict), ("sloppy.js", sloppy)],
+        &[
+            ("both.js", both),
+            ("strict.js", strict),
+            ("sloppy.js", sloppy),
+        ],
     );
     assert_eq!(state(&root, "both.js"), State::PassedStrict);
     assert_eq!(state(&root, "strict.js"), State::Passed);

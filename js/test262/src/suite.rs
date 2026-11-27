@@ -76,8 +76,7 @@ fn listing(root: &Path) -> Result<Vec<Entry>, String> {
                     .unwrap()
                     .to_string_lossy()
                     .replace('\\', "/");
-                let bytes =
-                    std::fs::read(entry.path()).map_err(|e| format!("{rel}: {e}"))?;
+                let bytes = std::fs::read(entry.path()).map_err(|e| format!("{rel}: {e}"))?;
                 out.push((rel, meta.len(), hex(&Sha256::digest(&bytes))));
             }
         }
@@ -243,14 +242,9 @@ fn fits(root: &Path, path: &str, text: &str, includes: &[String]) -> bool {
 }
 
 /// Engines other than the ones this repository runs, by name.
-const ENGINES: [&str; 6] = [
-    "V8",
-    "SpiderMonkey",
-    "JavaScriptCore",
-    "JSC",
-    "Chakra",
-    "ChakraCore",
-];
+const ENGINES: &str = "V8 SpiderMonkey JavaScriptCore JSC Chakra ChakraCore";
+/// Pull-request, issue and bug-tracker links.
+const TRACKERS: &str = "/pull/ /issues/ bugzilla show_bug crbug.com atlassian.net/browse";
 
 /// A line the repository's public-text rules keep out of a checked-in file:
 /// a pull-request, issue or bug-tracker link; a code-hosting link to an
@@ -258,15 +252,7 @@ const ENGINES: [&str; 6] = [
 /// person; another engine named outside a copyright line; or a dotted
 /// number in a private address range.
 pub fn flagged(line: &str) -> bool {
-    const TRACKERS: [&str; 6] = [
-        "/pull/",
-        "/issues/",
-        "bugzilla",
-        "show_bug",
-        "crbug.com",
-        "atlassian.net/browse",
-    ];
-    if TRACKERS.iter().any(|t| line.contains(t)) {
+    if TRACKERS.split(' ').any(|t| line.contains(t)) {
         return true;
     }
     if line
@@ -276,11 +262,14 @@ pub fn flagged(line: &str) -> bool {
         return true;
     }
     // A copyright line stays as its authors wrote it.
-    let copyright = line.trim_start().trim_start_matches(['/', '*', ' ']).starts_with("Copyright");
+    let copyright = line
+        .trim_start()
+        .trim_start_matches(['/', '*', ' '])
+        .starts_with("Copyright");
     if !copyright
         && line
             .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|w| ENGINES.contains(&w))
+            .any(|w| !w.is_empty() && ENGINES.split(' ').any(|e| e == w))
     {
         return true;
     }

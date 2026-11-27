@@ -40,7 +40,10 @@ pub fn names_digest(names: &[String]) -> String {
         h.update(n.as_bytes());
         h.update(b"\n");
     }
-    h.finalize()[..8].iter().map(|b| format!("{b:02x}")).collect()
+    h.finalize()[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// The first reason of a state, with numbers and quoted text folded so that
