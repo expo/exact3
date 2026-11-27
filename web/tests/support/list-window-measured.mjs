@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { once } from './differential.mjs';
+import { once, rejectionMessage as failure } from './differential.mjs';
 import { rearmSource, registerRearmCases } from './list-window-rearm.mjs';
 
 const portHeight = 725;
@@ -826,10 +826,11 @@ async function correctionTravel(page, frames, ordinary, idle = false, step, hold
     window.holdScrollEnd = false;
     list.dispatchEvent(new Event('scrollend'));
   });
-  await pulseWheel(page, frames, 600, step);
+  // Chromium on Linux clamps one packet to the extent before the newly visible tail mounts.
+  await pulseWheel(page, frames, 600, idle && process.platform === 'linux' ? 100 : step);
   await frames(page);
   const end = await portGeometry(page, port);
-  expect(end.leading?.key).toBe('row-9');
+  expect(end.leading?.key, JSON.stringify(end)).toBe('row-9');
   expect(end.edges, 'the actual end still reports once').toBe(1);
 }
 
@@ -1058,10 +1059,6 @@ async function mixedPlacement(page, frames, ordinary = false) {
   const after = await page.getByTestId('list').locator('[data-k=window-rail]').evaluate(node => node.style.height);
   expect(parseFloat(after)).toBe(parseFloat(before[0]) + 80);
 }
-
-// Await the browser before matching its error. Bun's promise matcher can delay
-// Playwright I/O, including consecutive wheel packets.
-const failure = run => run.then(() => { throw Error('the seeded page passed'); }, error => error.message);
 
 export function registerMeasuredCases({ withPage, frames, seed, changeDocument, engine, replyUrl }) {
   const heldMeasurements = [pauseRowMeasurements, holdScrollEnd];
@@ -1303,14 +1300,14 @@ export function registerMeasuredCases({ withPage, frames, seed, changeDocument, 
   test('carrying the full offset through a reset fails the deep row acceptance', async () => {
     const clamp = 'Math.min(depth,Math.max(0,(h??pitch)-1))';
     seed('element', 'release', 'unclamped-reset', clamp, 'depth', '-deep-no-edge');
-    await expect(withPage('element', 'release', page => deepReset(page, 'element', frames, 'width'),
-      '-unclamped-reset', pauseRowMeasurements)).rejects.toThrow('the reset keeps the deep row');
+    expect(await failure(withPage('element', 'release', page => deepReset(page, 'element', frames, 'width'),
+      '-unclamped-reset', pauseRowMeasurements))).toMatch('the reset keeps the deep row');
   });
   test('restoring the deep offset over a wheel fails the input acceptance', async () => {
     const cancel = 'anchor.y!==y';
     seed('element', 'release', 'restored-over-wheel', cancel, 'false', '-deep-no-edge');
-    await expect(withPage('element', 'release', page => deepReset(page, 'element', frames, 'width', { input: 'wheel' }),
-      '-restored-over-wheel', pauseRowMeasurements)).rejects.toThrow(/the reset yields to the real wheel|remeasurement keeps the input offset/);
+    expect(await failure(withPage('element', 'release', page => deepReset(page, 'element', frames, 'width', { input: 'wheel' }),
+      '-restored-over-wheel', pauseRowMeasurements))).toMatch(/the reset yields to the real wheel|remeasurement keeps the input offset/);
   });
   for (const [input, anchor, replacement, refusal] of [
     ['pixel', 'anchor.y!==y', 'Math.abs(anchor.y-y)>1', 'the reset yields to the real wheel'],
@@ -1318,8 +1315,8 @@ export function registerMeasuredCases({ withPage, frames, seed, changeDocument, 
     ['focus', "node.addEventListener('focusin',()=>{anchor=undefined;},{signal});", '', 'remeasurement keeps the input offset'],
   ]) test(`restoring the old depth over ${input} input fails the reset acceptance`, async () => {
     seed('element', 'release', 'old-depth-' + input, anchor, replacement, '-deep-no-edge');
-    await expect(withPage('element', 'release', page => deepReset(page, 'element', frames, 'width', { input }),
-      '-old-depth-' + input, pauseRowMeasurements)).rejects.toThrow(refusal);
+    expect(await failure(withPage('element', 'release', page => deepReset(page, 'element', frames, 'width', { input }),
+      '-old-depth-' + input, pauseRowMeasurements))).toMatch(refusal);
   });
   test('a retained row walk fails the reset work bound', async () => {
     const check = 'node.windowRowWork.resetChecks=(node.windowRowWork.resetChecks??0)+1;';
@@ -1336,18 +1333,18 @@ export function registerMeasuredCases({ withPage, frames, seed, changeDocument, 
   });
   if (engine === 'chromium') test('an idle scroll correction cannot start an end approach', async () => {
     seed('element', 'release', 'idle-approach', 'state.y=port.scrollTop;if(anchor)anchor.y=state.y;', 'if(anchor)anchor.y=port.scrollTop;', '-anchor-travel');
-    await expect(withPage('element', 'release', page => correctionTravel(page, frames, false, true),
-      '-idle-approach')).rejects.toThrow(/an anchor correction cannot report the end[\s\S]+Received: 1\b/);
+    expect(await failure(withPage('element', 'release', page => correctionTravel(page, frames, false, true),
+      '-idle-approach'))).toMatch(/an anchor correction cannot report the end[\s\S]+Received: 1\b/);
   });
   test('publishing extent in resize delivery fails the mixed-window acceptance', async () => {
     seed('element', 'release', 'mixed-reconcile', 'if(placing){if(changed)for', 'if(placing&&!state.publish){if(changed)for', '-deep-mixed');
-    await expect(withPage('element', 'release', page => mixedPlacement(page, frames),
-      '-mixed-reconcile', observeMixedPlacement)).rejects.toThrow('observer delivery keeps the previous rail extent');
+    expect(await failure(withPage('element', 'release', page => mixedPlacement(page, frames),
+      '-mixed-reconcile', observeMixedPlacement))).toMatch('observer delivery keeps the previous rail extent');
   });
   test('discarding the anchor at zero fails the reset acceptance', async () => {
     seed('element', 'release', 'discard-zero', 'anchor.k!==key||anchor.y!==y', '!y||anchor.k!==key||anchor.y!==y', '-deep-first');
-    await expect(withPage('element', 'release', page => deepReset(page, 'element', frames, 'width', { first: true }),
-      '-discard-zero', pauseRowMeasurements)).rejects.toThrow('the measurement reset preserves the offset');
+    expect(await failure(withPage('element', 'release', page => deepReset(page, 'element', frames, 'width', { first: true }),
+      '-discard-zero', pauseRowMeasurements))).toMatch('the measurement reset preserves the offset');
   });
   for (const port of ['document', 'element']) for (const mode of ['release', 'development']) {
     test(`${port} ${mode} reports the approached tall edge`, () =>

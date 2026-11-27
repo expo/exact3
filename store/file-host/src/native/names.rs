@@ -24,8 +24,15 @@ pub(super) type Fault =
 
 #[derive(Default)]
 pub(super) struct Names {
-    /// The first failed file operation, after which the outcome is unknown until reopen.
-    fenced: Option<(io::ErrorKind, String)>,
+    /// The stop record: the first failure at or after a call's first visible write, which
+    /// every later call answers until reopen (LLP 1172.026.004.002.001 §4).
+    stopped: Option<String>,
+    /// Whether the call under way has made its first visible write.
+    armed: bool,
+    /// The call's first failed operation, which it answers even where the engine absorbed it.
+    failed: Option<(io::ErrorKind, String)>,
+    /// Files the call under way made, by their current names.
+    pub made: Vec<PathBuf>,
     /// The file operations of every `Names` a directory builds, in order.
     #[cfg(test)]
     pub events: std::rc::Rc<std::cell::RefCell<Vec<NativeOp>>>,
@@ -34,6 +41,9 @@ pub(super) struct Names {
     /// Syncs through a descriptor opened only to sync, shared like `fail`.
     #[cfg(test)]
     pub by_name: std::rc::Rc<std::cell::Cell<usize>>,
+    /// The instruments' medium, shared like `fail`: syncs counted, free space charged.
+    #[cfg(test)]
+    pub medium: std::rc::Rc<std::cell::RefCell<super::explore_tests::Medium>>,
     #[cfg(any(test, feature = "observe"))]
     pub io: Io,
 }
@@ -60,7 +70,13 @@ impl NativeNames for Names {
                 from.clone(),
                 to.clone(),
             ))?;
-            fs::rename(from, to)
+            #[cfg(test)]
+            _n.medium.borrow_mut().release(to);
+            fs::rename(from, to)?;
+            for made in _n.made.iter_mut().filter(|p| *p == from) {
+                made.clone_from(to);
+            }
+            Ok(())
         })
     }
     fn sync_parent(&mut self, name: &PathBuf) -> io::Result<()> {
@@ -70,25 +86,95 @@ impl NativeNames for Names {
         self.latch(|_n| {
             #[cfg(test)]
             _n.note(NativeOp::Unlink(name.clone()))?;
-            fs::remove_file(name)
+            #[cfg(test)]
+            _n.medium.borrow_mut().release(name);
+            fs::remove_file(name)?;
+            _n.made.retain(|p| p != name);
+            Ok(())
         })
     }
 }
 impl Names {
-    /// Every later mutating call refuses once one has failed.
+    /// Every file operation answers the stop record, and its failure sets it once armed.
     fn latch<T>(&mut self, op: impl FnOnce(&mut Self) -> io::Result<T>) -> io::Result<T> {
         self.check()?;
         let result = op(self);
         if let Err(e) = &result {
-            self.fenced = Some((e.kind(), e.to_string()));
+            self.fail(e);
         }
         result
     }
-    pub fn check(&self) -> io::Result<()> {
-        match &self.fenced {
-            Some((kind, first)) => Err(io::Error::new(*kind, format!(
+    /// A failure stops the writer once the call has made its first visible write.
+    pub fn fail(&mut self, e: &io::Error) {
+        let first = e.to_string();
+        self.failed.get_or_insert_with(|| (e.kind(), first.clone()));
+        if self.armed && self.stopped.is_none() {
+            self.stopped = Some(format!(
                 "the native writer stopped after a failed file operation ({first}); reopen the store"
-            ))),
+            ));
+        }
+    }
+    /// Marks the call's first visible write, before it is made.
+    pub fn arm(&mut self) {
+        self.armed = true;
+    }
+    pub fn armed(&self) -> bool {
+        self.armed
+    }
+    /// The call's first failure, as a refusal before its first visible write.
+    pub fn failed(&self) -> Option<Refusal> {
+        let (kind, text) = self.failed.clone()?;
+        Some(host_error(io::Error::new(kind, text)))
+    }
+    pub fn stop(&self) -> Option<Refusal> {
+        self.stopped.clone().map(Refusal::HostFailure)
+    }
+    /// A call begins: it answers the stop record, and nothing of it is written yet.
+    pub fn begin(&mut self) -> Result<(), Refusal> {
+        self.stop().map_or(Ok(()), Err)?;
+        self.armed = false;
+        self.failed = None;
+        self.made.clear();
+        Ok(())
+    }
+    /// Every sync, directory sync and barrier the host issues passes here. The instruments
+    /// answer it without reaching the disk; a production build issues it directly.
+    #[inline(always)]
+    fn synced(&mut self, issue: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+        #[cfg(test)]
+        if self.medium.borrow_mut().sync() {
+            return Ok(());
+        }
+        issue()
+    }
+    /// A read of a file's bytes or a directory's names, which the instruments can fail.
+    #[inline(always)]
+    pub fn read(&mut self, _path: &Path) -> io::Result<()> {
+        #[cfg(test)]
+        if let Err(e) = self.note(NativeOp::Read(_path.to_owned())) {
+            if self.medium.borrow().defect == super::explore_tests::Defect::ReadStops {
+                self.armed = true;
+            }
+            self.fail(&e);
+            return Err(e);
+        }
+        Ok(())
+    }
+    pub fn exists(&mut self, path: &Path) -> io::Result<bool> {
+        #[cfg(test)]
+        self.note(NativeOp::Exists(path.to_owned()))?;
+        path.try_exists()
+    }
+    /// Takes the exclusive lease on `path`, opened as `lease`.
+    pub fn claim(&mut self, lease: &File, _path: &Path) -> Result<(), Refusal> {
+        #[cfg(test)]
+        self.note(NativeOp::Claim(_path.to_owned()))
+            .map_err(host_error)?;
+        claim(lease)
+    }
+    pub fn check(&self) -> io::Result<()> {
+        match &self.stopped {
+            Some(stop) => Err(io::Error::other(stop.clone())),
             None => Ok(()),
         }
     }
@@ -100,6 +186,7 @@ impl Names {
                 .create_new(true)
                 .mode(0o600)
                 .open(path)?;
+            _n.made.push(path.to_owned());
             #[cfg(test)]
             _n.note(NativeOp::Create(file.metadata()?.ino(), path.to_owned()))?;
             Ok(file)
@@ -107,6 +194,8 @@ impl Names {
     }
     pub fn resize(&mut self, file: &File, len: u64) -> io::Result<()> {
         self.latch(|_n| {
+            #[cfg(test)]
+            _n.medium.borrow_mut().grow(file, len)?;
             #[cfg(test)]
             _n.note(NativeOp::Truncate(file.metadata()?.ino(), len as usize))?;
             file.set_len(len)
@@ -134,7 +223,8 @@ impl Names {
             }
             #[cfg(test)]
             _n.note(NativeOp::Directory(dir.to_owned()))?;
-            File::open(dir)?.sync_all()
+            let dir = File::open(dir)?;
+            _n.synced(|| dir.sync_all())
         })
     }
     pub fn barrier(&mut self, file: &File) -> io::Result<()> {
@@ -145,7 +235,7 @@ impl Names {
             }
             #[cfg(test)]
             _n.note(NativeOp::Sync(file.metadata()?.ino()))?;
-            sync(file)
+            _n.synced(|| sync(file))
         })
     }
     pub fn put(&mut self, file: &File, at: u64, b: &[u8]) -> io::Result<()> {
@@ -155,6 +245,8 @@ impl Names {
                 _n.io.write_calls += 1;
                 _n.io.write_bytes += b.len() as u64;
             }
+            #[cfg(test)]
+            _n.medium.borrow_mut().grow(file, at + b.len() as u64)?;
             #[cfg(test)]
             _n.note(NativeOp::Write(
                 file.metadata()?.ino(),
@@ -176,7 +268,7 @@ impl Names {
     pub fn bytes(&mut self, to: &Path, b: &[u8]) -> io::Result<()> {
         let tmp = to.with_extension("stage");
         // Only the lease holder writes this staging name; its inode is never published twice.
-        if tmp.try_exists()? {
+        if self.exists(&tmp)? {
             self.unlink(&tmp)?;
         }
         let file = self.fresh(&tmp)?;

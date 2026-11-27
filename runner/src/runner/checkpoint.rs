@@ -91,7 +91,7 @@ impl<D: DataSource> Runner<D> {
         launch: &str,
     ) -> Result<Runner<D>, RunnerError> {
         Runner::boot_inner(
-            links,
+            links.into(),
             plan,
             data,
             kernel,

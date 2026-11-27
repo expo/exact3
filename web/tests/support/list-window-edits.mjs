@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { suiteBrowser } from '../../../tools/browser/launch.mjs';
-import { once } from './differential.mjs';
+import { once, rejectionMessage } from './differential.mjs';
 
 const list = (windowed, rows, body, port = 160) => `
       list virtualized=${windowed}${windowed ? ' estimated-item-height=96' : ''} appearance="none" height=${port} overflow-y="auto" testId="list"
@@ -213,9 +213,9 @@ export function registerWindowEdits(options) {
         expect(changed[0]).toBe('B');
       };
       await check();
-      await expect(check(html => once(html,
-        'changed=!row.windowDraft||model!==(node.model??node.defaultValue)', 'changed=true')))
-        .rejects.toThrow('an equal bound value preserves the draft and caret');
+      expect(await rejectionMessage(check(html => once(html,
+        'changed=!row.windowDraft||model!==(node.model??node.defaultValue)', 'changed=true'))))
+        .toMatch('an equal bound value preserves the draft and caret');
     });
     test(`${mode} unread text in a nested list takes the window default`, async () => {
       const check = async change => {
@@ -230,9 +230,9 @@ export function registerWindowEdits(options) {
         expect(live[2], edit).toBe(false);
         expect(cold).toEqual(['A', false]);
       }
-      await expect(check(html => once(html, '</body>', `<script>
+      expect(await rejectionMessage(check(html => once(html, '</body>', `<script>
 document.querySelector('[data-testid=draft]').readOnly=false;
-</script></body>`))).rejects.toThrow('the unread field refuses a native edit');
+</script></body>`)))).toMatch('the unread field refuses a native edit');
     });
     test(`${mode} window publishes the leading key in each accepted task`, async () => {
       const check = async change => {
@@ -242,7 +242,7 @@ document.querySelector('[data-testid=draft]').readOnly=false;
       };
       await check();
       const defer = html => once(html, 'if(changed[0]<before.length&&state.slots.size)windowPatchBand', 'if(false)windowPatchBand');
-      await expect(check(defer)).rejects.toThrow('the leading key follows both accepted tasks before the frame');
+      expect(await rejectionMessage(check(defer))).toMatch('the leading key follows both accepted tasks before the frame');
     });
     test(`${mode} literal window rows omit the content patch helper`, async () => {
       const check = async (change = html => html) => {
@@ -255,8 +255,8 @@ document.querySelector('[data-testid=draft]').readOnly=false;
         expect(result).toEqual({ rows:['x', 'x'], count:'1' });
       };
       await check();
-      await expect(check(html => once(html, 'function windowRows(', 'function windowPatchItem(){}function windowRows(')))
-        .rejects.toThrow('literal window rows omit the content patch helper');
+      expect(await rejectionMessage(check(html => once(html, 'function windowRows(', 'function windowPatchItem(){}function windowRows('))))
+        .toMatch('literal window rows omit the content patch helper');
     });
   }
   test('window membership work follows one scan and two bounded mounted passes', async () => {
@@ -276,6 +276,6 @@ document.querySelector('[data-testid=draft]').readOnly=false;
     for (const size of [8,64]) await check(size);
     const replay = html => once(html, 'const {rail,slots,first,end,observer}=state;', anchor =>
       `${anchor}for(const slot of slots.values())windowPatchItem(slot,slot._windowItem);`);
-    await expect(check(64, replay)).rejects.toThrow('removal checks each mounted slot at most once');
+    expect(await rejectionMessage(check(64, replay))).toMatch('removal checks each mounted slot at most once');
   });
 }

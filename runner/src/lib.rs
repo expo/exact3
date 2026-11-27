@@ -120,7 +120,9 @@ pub use instance::collection::{
     ReorderPhase, ReorderProgress, ReorderStart, ReorderStep, ReorderToken, ReorderWrapper,
     RowMeasurement,
 };
-pub use instance::{DocNode, DocTree, DocTreeError, ListLinks, SurfaceUpdate, LISTS};
+pub use instance::{
+    DocNode, DocTree, DocTreeError, ListLinks, SurfaceUpdate, LISTS, LISTS_WITHOUT_SEEK,
+};
 pub use page::Page;
 pub use process::{ProcessOp, WorkClock, PROCESS_URL};
 pub use request::{
@@ -139,9 +141,9 @@ pub use runner::{
     KeyModifiers, KeyboardEvent, Limits, ListTextPolicy, ListTextPosition, MouseEvent, Native,
     NativeCall, NativeHandler, Overlaid, Picked, PickerLinks, PickerRequest, PointerEvent,
     PreloadWake, ResizeRect, RouterChange, RouterLink, Routing, Runner, RunnerError, RunnerLinks,
-    ScrollEvent, SelectionDirection, SnapshotModule, SocketReader, SocketState, StackSplit,
-    StreamCount, SurfaceAnswer, Target, Timed, UploadEnd, UploadMark, WheelEvent, Write,
-    BACKGROUND, JOURNAL_RING, MAX_CLOCK_MS, PICKED, QUEUE_BOUND, RESIZE_UNDELIVERED,
+    RunnerSelection, ScrollEvent, SelectionDirection, SnapshotModule, SocketReader, SocketState,
+    StackSplit, StreamCount, SurfaceAnswer, Target, Timed, UploadEnd, UploadMark, WheelEvent,
+    Write, BACKGROUND, JOURNAL_RING, MAX_CLOCK_MS, PICKED, QUEUE_BOUND, RESIZE_UNDELIVERED,
     TIMER_FIRE_LIMIT, VIRTUAL_FRAME_MS,
 };
 pub use runner::{

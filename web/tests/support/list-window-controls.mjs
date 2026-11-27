@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { suiteBrowser } from '../../../tools/browser/launch.mjs';
-import { once } from './differential.mjs';
+import { once, rejectionMessage } from './differential.mjs';
 import { registerWindowEdits } from './list-window-edits.mjs';
 
 const findItem = "const next=rows[keys.get(slot.dataset.k.slice(2))];";
@@ -240,20 +240,20 @@ export function registerMountedControls(options) {
     }
     test(`${mode} seed defers mounted controls past the event task`, async () => {
       const defer = html => once(html,'windowPatchItem(slot,next);','requestAnimationFrame(()=>windowPatchItem(slot,next));');
-      await expect(checkMounted(options, mode, 8, 'element', 96, defer))
-        .rejects.toThrow('mounted row and accepted state agree in the write task');
+      expect(await rejectionMessage(checkMounted(options, mode, 8, 'element', 96, defer)))
+        .toMatch('mounted row and accepted state agree in the write task');
     });
     test(`${mode} unread window text is readonly by default`, async () => {
       await checkUnread(options, mode, false);
       await checkUnread(options, mode, true);
-      await expect(checkUnread(options, mode, false, true))
-        .rejects.toThrow('typing changes only an explicitly editable field');
+      expect(await rejectionMessage(checkUnread(options, mode, false, true)))
+        .toMatch('typing changes only an explicitly editable field');
     });
   }
   test('seed visits unrealized rows for a mounted control write', async () => {
     const overwork = html => once(html, findItem,
       'for(const retained of rows){keys.get(retained.key);mountedControlWork.visits++;}' + findItem);
-    await expect(checkMounted(options, 'development', 64, 'element', 96, overwork))
-      .rejects.toThrow('one visit per mounted row in the write task');
+    expect(await rejectionMessage(checkMounted(options, 'development', 64, 'element', 96, overwork)))
+      .toMatch('one visit per mounted row in the write task');
   });
 }

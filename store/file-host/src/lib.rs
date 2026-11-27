@@ -21,7 +21,8 @@ use exact_store_api::{
     Batch, Durability, Epoch, Range, Refusal, Space, Store, StoreDirectory, Value,
 };
 use exact_store_files::FileRequests;
-use exact_store_web::{Host, Options, WebDirectory, WebStore};
+use exact_store_web::native::runs::{Config, Native};
+use exact_store_web::{Host, Options, WebDirectory};
 use std::{cell::RefCell, path::Path};
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -68,11 +69,15 @@ impl Host for Locked {
 #[derive(Default)]
 pub struct Directory {
     options: Options,
+    parts: Config,
 }
 
 impl Directory {
     pub fn with_options(options: Options) -> Self {
-        Self { options }
+        Self {
+            options,
+            ..Self::default()
+        }
     }
 
     fn engine(&self, disk: &Disk) -> Result<WebDirectory<Locked>, Refusal> {
@@ -94,13 +99,14 @@ impl Directory {
         let engine = self.engine(&disk)?;
         disk.create(0)?;
         disk.create(1)?;
-        let manifests = engine.read_manifests(dir)?;
+        let manifests = exact_store_web::native::runs::opening(engine.read_manifests(dir)?, &disk)?;
         if let Some(first) = manifests.first_log() {
             disk.create(first)?;
         }
         let store = engine
             .open_read(dir, epoch, Some(manifests))
             .map_err(|error| error.refusal)?;
+        let store = Native::new(store, self.parts.clone())?;
         let mut debt = Debt::default();
         let size = disk.held();
         debt.open(store.written(), size);
@@ -111,7 +117,6 @@ impl Directory {
             disk,
             debt: RefCell::new(debt),
             options: self.options,
-            host_failure: None,
             #[cfg(any(test, feature = "observe"))]
             slices: Default::default(),
             #[cfg(any(test, feature = "observe"))]
@@ -146,11 +151,10 @@ impl StoreDirectory for Directory {
 }
 
 pub struct Handle {
-    store: WebStore<Disk>,
+    store: Native<Disk>,
     disk: Disk,
     debt: RefCell<Debt>,
     options: Options,
-    host_failure: Option<Refusal>,
     #[cfg(any(test, feature = "observe"))]
     slices: std::cell::Cell<u64>,
     #[cfg(any(test, feature = "observe"))]
@@ -193,6 +197,19 @@ impl Handle {
         }
     }
 
+    /// What the part layout counted of its work, where the host lists parts.
+    #[cfg(any(test, feature = "observe"))]
+    pub fn layout_counts(&self) -> exact_store_web::native::runs::Counts {
+        self.store.counts()
+    }
+
+    #[cfg(any(test, feature = "observe"))]
+    pub fn layout_tables(
+        &mut self,
+    ) -> Result<Vec<Vec<exact_store_web::native::parts::Part>>, Refusal> {
+        self.store.tables()
+    }
+
     #[cfg(any(test, feature = "observe"))]
     pub fn pace(&self) -> exact_store_web::Pace {
         self.store.written()
@@ -221,7 +238,7 @@ impl Handle {
 
     fn waiting(&mut self, bytes: usize) -> Result<(), Refusal> {
         while self.debt.get_mut().state(bytes) == 1 {
-            self.maintain()?;
+            self.slice(false)?;
         }
         Ok(())
     }
@@ -238,26 +255,19 @@ impl Handle {
         answer
     }
 
-    fn seal_pending(&mut self) -> Result<(), Refusal> {
-        if let Err(error) = self.disk.seal() {
-            self.host_failure = Some(error.clone());
-            return Err(error);
-        }
-        Ok(())
-    }
-
-    fn host_status(&self) -> Result<(), Refusal> {
-        self.host_failure.clone().map_or(Ok(()), Err)
-    }
-
     /// Runs one slice for a retained offer that encountered a full log.
     pub fn maintain_for_commit(&mut self) -> Result<bool, Refusal> {
         self.maintain_slice(matches!(self.disk, Disk::Two(_)))
     }
 
     fn maintain_slice(&mut self, flush_log: bool) -> Result<bool, Refusal> {
-        self.host_status()?;
-        self.seal_pending()?;
+        self.disk.begin(false)?;
+        let result = self.slice(flush_log);
+        self.disk.settle(false, result)
+    }
+
+    fn slice(&mut self, flush_log: bool) -> Result<bool, Refusal> {
+        self.disk.seal()?;
         #[cfg(any(test, feature = "observe"))]
         {
             self.slices.update(|n| n + 1);
@@ -285,13 +295,16 @@ impl Handle {
     }
 }
 
+/// Every call answers the stop record first and settles it last.
 impl Store for Handle {
     fn get(&self, key: &[u8]) -> Result<Option<Value>, Refusal> {
-        self.store.get(key)
+        self.disk.begin(true)?;
+        self.disk.settle(true, self.store.get(key))
     }
 
     fn get_many(&self, keys: &[&[u8]]) -> Result<Vec<Option<Value>>, Refusal> {
-        self.store.get_many(keys)
+        self.disk.begin(true)?;
+        self.disk.settle(true, self.store.get_many(keys))
     }
 
     fn range(
@@ -299,14 +312,35 @@ impl Store for Handle {
         range: Range<'_>,
         visit: &mut dyn FnMut(&[u8], &[u8]) -> bool,
     ) -> Result<(), Refusal> {
+        self.disk.begin(true)?;
         let owed = self.store.written().owes;
         let result = self.store.range(range, visit);
         self.debt.borrow_mut().read(owed, self.store.written());
-        result
+        self.disk.settle(true, result)
     }
 
     fn commit(&mut self, batch: &Batch, durability: Durability) -> Result<(), Refusal> {
-        self.host_status()?;
+        self.disk.begin(false)?;
+        let result = self.commit_call(batch, durability);
+        self.disk.settle(false, result)
+    }
+
+    fn maintain(&mut self) -> Result<bool, Refusal> {
+        self.maintain_slice(false)
+    }
+
+    fn space(&self) -> Result<Space, Refusal> {
+        self.disk.begin(true)?;
+        let space = match &self.disk {
+            Disk::Two(v) => v.borrow_mut().space(self.store.finished()),
+            Disk::One(_) => self.store.space(),
+        };
+        self.disk.settle(true, space)
+    }
+}
+
+impl Handle {
+    fn commit_call(&mut self, batch: &Batch, durability: Durability) -> Result<(), Refusal> {
         let request = Request::measure(batch);
         let mut bytes = request.bytes as usize;
         if let Disk::Two(v) = &self.disk {
@@ -332,10 +366,7 @@ impl Store for Handle {
                 self.store.commit(batch, durability)?;
             }
         }
-        if let Err(e) = self.disk.head() {
-            self.host_failure = Some(e.clone());
-            return Err(e);
-        }
+        self.disk.head()?;
         let size = self.charge_size();
         self.debt
             .get_mut()
@@ -351,23 +382,12 @@ impl Store for Handle {
                 Ok(())
             }
         });
-        // The batch already took effect. A refused file request or slice fences the
-        // next write so this call can still return the committed batch's answer.
+        // The batch already took effect. A refused file request or slice stops format 1's
+        // writer so this call can still return the committed batch's answer.
         if let Err(error) = after_commit {
-            self.host_failure = Some(error);
+            self.disk.stop(error);
         }
         Ok(())
-    }
-
-    fn maintain(&mut self) -> Result<bool, Refusal> {
-        self.maintain_slice(false)
-    }
-
-    fn space(&self) -> Result<Space, Refusal> {
-        if let Disk::Two(v) = &self.disk {
-            return v.borrow().space(self.store.finished());
-        }
-        self.store.space()
     }
 }
 

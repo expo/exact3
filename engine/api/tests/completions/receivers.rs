@@ -39,6 +39,7 @@ fn methods(source: &str, namespace: &str) -> BTreeSet<String> {
         ),
         ("Engine::run", "dispatches the already inventoried queue"),
         ("Engine::sync", "closed synchronous questions"),
+        ("Engine::completions_held", "synchronous suspension query"),
         ("Engine::take_work", "outbound HTTP work"),
         ("Engine::take_cancelled", "outbound cancellations"),
         ("Engine::resize", "synchronous viewport update"),

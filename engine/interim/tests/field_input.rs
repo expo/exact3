@@ -44,6 +44,16 @@ fn open_plan(
     publish: exact_engine_interim::Publish,
     session: u64,
 ) -> EngineUnderTest {
+    let mut engine = prepared_plan(bytes, publish, session);
+    engine.open("/").unwrap();
+    engine
+}
+
+fn prepared_plan(
+    bytes: &[u8],
+    publish: exact_engine_interim::Publish,
+    session: u64,
+) -> EngineUnderTest {
     let mut engine = EngineUnderTest::from_captured_plan::<false>(
         bytes,
         session,
@@ -53,7 +63,6 @@ fn open_plan(
     )
     .unwrap();
     engine.install_field_policy();
-    engine.open("/").unwrap();
     engine
 }
 

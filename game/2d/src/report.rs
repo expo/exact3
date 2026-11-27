@@ -178,6 +178,9 @@ pub(crate) fn local_bounds<S: Sample>(
         return None;
     }
     let (kind, layer) = (word1 & 0xF, (word1 >> 16) as u16 as i16 as i32);
+    if kind >= 14 {
+        return None;
+    }
     let colour = posed.record.words[0].to_le_bytes();
     let sprite = matches!(
         kind,

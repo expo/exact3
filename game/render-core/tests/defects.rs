@@ -229,6 +229,29 @@ fn the_tick_after_a_restore_is_between(fault: Option<RenderFault>) -> Check {
     Ok(())
 }
 
+/// A host that presents a restored simulation itself and then advances is read
+/// as any other: the renderer does not present it a second time and then refuse
+/// the two presents as one it missed.
+#[test]
+fn a_restored_simulation_its_host_presented_advances() {
+    let (mut sim, mut view) = (stage(2), view(256, 256));
+    let mut renderer = renderer(None);
+    direct(&mut sim, 0, |a| (a.step, a.until) = (Vec3::X, u64::MAX));
+    for _ in 0..2 {
+        advance(&mut renderer, &mut sim, &mut [&mut view], 1);
+    }
+    sim.hold_confirmation();
+    let checkpoint = sim.checkpoint();
+    for _ in 0..3 {
+        advance(&mut renderer, &mut sim, &mut [&mut view], 1);
+    }
+    sim.restore(&checkpoint).unwrap();
+    sim.present(&Settings::default());
+    advance(&mut renderer, &mut sim, &mut [&mut view], 1);
+    let report = renderer.report(&sim, &view, 1.0);
+    assert_eq!(centre(of(&report, actor(&sim, 0))[0]), pixel(3.0, 0.0));
+}
+
 #[test]
 fn the_first_tick_after_a_restore_is_drawn_between_the_restored_pose_and_the_next() {
     the_tick_after_a_restore_is_between(None).unwrap();

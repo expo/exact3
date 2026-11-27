@@ -1,5 +1,5 @@
 //! Canvas inputs owned by the engine's asynchronous drawer.
-use super::super::{DataSource, Runner, RunnerError, RunnerLinks, Seed};
+use super::super::{DataSource, Runner, RunnerError, RunnerSelection, Seed};
 use crate::SurfaceUpdate;
 use exact_kernel::Kernel;
 use exact_plan::Plan;
@@ -46,7 +46,7 @@ impl<D: DataSource> Runner<D> {
     /// Boot with the external drawer roster selected by the host, so the first mount
     /// and later updates go to the same owner. The remainder goes to the GPU consumer.
     pub fn boot_with_canvas_draws(
-        mut links: RunnerLinks,
+        links: impl Into<RunnerSelection<D>>,
         plan: Plan,
         data: D,
         kernel: Kernel,
@@ -54,7 +54,8 @@ impl<D: DataSource> Runner<D> {
         url: &str,
         drawers: &BTreeSet<String>,
     ) -> Result<Self, RunnerError> {
-        links.canvas = None;
+        let mut links = links.into();
+        links.links.canvas = None;
         Self::boot_inner(
             links,
             plan,

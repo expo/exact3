@@ -1,16 +1,17 @@
 {
   "apps/web-fixture/saves/index.html": {
-    "after_brotli": 7201,
-    "after_raw": 31103,
-    "after_script": 28002,
-    "after_script_brotli": 6756,
+    "after_brotli": 7207,
+    "after_raw": 31120,
+    "after_reason": "Preserving the original reply verdict adds 17 raw bytes and adds 6 Brotli bytes.",
+    "after_script": 28019,
+    "after_script_brotli": 6768,
     "before_brotli": 5110,
     "before_raw": 20999,
     "bindings_brotli": 535,
     "derive_brotli": 51,
     "turn_cost_brotli": 282,
     "turn_cost_reason": "The control publication includes the shared activation and routed helpers.",
-    "turn_fixes_brotli": 903,
-    "turn_fixes_reason": "Mounted cache ownership, covered retirement, refusal invalidation, cache leaf comparison and nested native publication.\nRefused recovery restores covered cache entries and defers nested turns until settlement (+35 Brotli bytes beyond the existing allowance).\nConnected-mount reply admission adds 19 Brotli bytes against the control build."
+    "turn_fixes_brotli": 1170,
+    "turn_fixes_reason": "Mounted cache ownership, covered retirement, refusal invalidation, cache leaf comparison and nested native publication.\nRefused recovery restores covered cache entries and defers nested turns until settlement (+35 Brotli bytes beyond the existing allowance).\nConnected-mount reply admission adds 19 Brotli bytes against the control build.\nChecked-value staging and preservation of the original reply verdict need 267 Brotli bytes beyond the previous allowance."
   }
 }

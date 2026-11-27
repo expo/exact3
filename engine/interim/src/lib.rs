@@ -31,10 +31,10 @@ use exact_kernel::Kernel;
 use exact_location::Reason;
 use exact_plan::{Plan, Value};
 use exact_runner::runner::{router::Routing, ControlValue, Event as Raw, RunnerError};
-use exact_runner::RunnerLinks;
+pub use exact_runner::LISTS_WITHOUT_SEEK;
 use exact_runner::{
     agent, DataError, DataSource, FailureKind as RunnerFailure, Outcome, RequestOut, Response,
-    Runner,
+    Runner, RunnerLinks, RunnerSelection,
 };
 use exact_scene::{Facts, Tables};
 pub use host::{Publish, RECEIPTS, WALK};
@@ -54,6 +54,24 @@ impl From<RunnerLinks> for Linked {
         Links::from(links).into()
     }
 }
+/// A registry's links with the seek entry typed for its data source.
+pub struct SelectedLinks<S: Answering = Declared> {
+    router: Option<fn(&RouterSelection) -> SelectedRouter>,
+    publish: Publish,
+    runner: RunnerSelection<S>,
+}
+
+impl<S: Answering> From<Linked> for SelectedLinks<S> {
+    #[inline(always)]
+    fn from(Linked(links, publish): Linked) -> Self {
+        Self {
+            router: links.router,
+            publish,
+            runner: links.runner.into(),
+        }
+    }
+}
+
 pub struct Declared;
 impl DataSource for Declared {
     fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
@@ -196,7 +214,7 @@ pub struct Interim<S: Answering = Declared> {
     app: PathBuf,
     replies: Option<Box<ReplyBook<S::Clock>>>,
     plan: Plan,
-    links: RunnerLinks,
+    links: RunnerSelection<S>,
     input: Input<S>,
     canonical: Option<host::Url>,
     map: Option<Box<build::Sites>>,
@@ -280,6 +298,7 @@ impl Interim<Declared> {
         Self::from_plan_inputs::<true>(plan, session, host, viewport, links)
     }
     /// The host's build chooses inputs from the plan before linking this constructor.
+    #[inline(always)]
     pub fn from_plan_inputs<const INPUTS: bool>(
         plan: &[u8],
         session: u64,
@@ -319,8 +338,24 @@ impl Interim<Declared> {
         viewport: Viewport,
         links: impl Into<Linked>,
     ) -> Result<Self, String> {
+        Self::from_styled_plan_selected::<INPUTS>(
+            plan,
+            session,
+            platform,
+            viewport,
+            links.into().into(),
+        )
+    }
+
+    /// Construct with the registry's typed selection, before the plan is opened.
+    pub fn from_styled_plan_selected<const INPUTS: bool>(
+        plan: &[u8],
+        session: u64,
+        platform: Box<dyn StyledPlatform>,
+        viewport: Viewport,
+        links: SelectedLinks,
+    ) -> Result<Self, String> {
         let platform: std::rc::Rc<dyn StyledPlatform> = platform.into();
-        let links = links.into();
         let plan = Plan::decode(plan).map_err(|e| e.to_string())?;
         Self::planned(
             plan,
@@ -383,6 +418,7 @@ impl<S: Answering> Interim<S> {
             Self::select_input::<true>(Self::host_input::<true>()),
         )
     }
+    #[inline(always)]
     fn calling_with_input(
         plan: &[u8],
         session: u64,
@@ -393,7 +429,7 @@ impl<S: Answering> Interim<S> {
     ) -> Result<Self, String> {
         let plan = Plan::decode(plan).map_err(|e| e.to_string())?;
         let host: std::rc::Rc<dyn Platform> = host.into();
-        let links = links.into();
+        let links = links.into().into();
         Self::planned(
             plan,
             session,
@@ -408,11 +444,16 @@ impl<S: Answering> Interim<S> {
         session: u64,
         measure: Box<dyn Fn() -> Box<dyn exact_kernel::TextMeasurer>>,
         viewport: Viewport,
-        Linked(links, publish): Linked,
+        links: SelectedLinks<S>,
         (input, prepare_scroll): SelectedInput<S>,
     ) -> Result<Self, String> {
-        let (links, router) = links.resolve(&plan);
-        links.check(&plan)?;
+        let SelectedLinks {
+            router,
+            publish,
+            runner,
+        } = links;
+        let router = links::resolve_router(router, &plan);
+        let links = runner.with_router(router.as_ref().map(|selected| selected.factory), &plan)?;
         if !host::valid(viewport) {
             return Err("supply a positive finite viewport and font".into());
         }
@@ -847,6 +888,8 @@ impl<S: Answering> Interim<S> {
                 input,
                 #[cfg(exact_native)]
                 shown_secure,
+                #[cfg(exact_native)]
+                None,
                 publisher,
             )
         })
@@ -858,10 +901,32 @@ impl<S: Answering> Interim<S> {
         event: Event,
         input: impl FnOnce(&mut Self, Event, bool) -> Verdict,
         #[cfg(exact_native)] shown_secure: bool,
+        #[cfg(exact_native)] companion: Option<&dyn CompanionInput<S>>,
         publisher: Publisher,
     ) -> Verdict {
         if matches!(event, Event::Clock { .. } | Event::Scroll { .. }) {
             return input(self, event, false);
+        }
+        #[cfg(exact_native)]
+        let mut legacy_generation = 0;
+        #[cfg(exact_native)]
+        if matches!(event, Event::Observed { .. }) {
+            if let Some(observe) = self
+                .input_slots
+                .fields
+                .as_ref()
+                .and_then(|fields| fields.observation())
+            {
+                if let Some(verdict) = observe(
+                    self,
+                    &event,
+                    shown_secure,
+                    companion,
+                    &mut legacy_generation,
+                ) {
+                    return verdict;
+                }
+            }
         }
         #[cfg(exact_native)]
         let shown_secure = shown_secure || self.delivery_is_private(&event);
@@ -907,7 +972,7 @@ impl<S: Answering> Interim<S> {
         }
         #[cfg(exact_native)]
         let mut edited = None;
-        let verdict = self.turn(Cause::Event(cause), |me| {
+        let verdict = self.posted_turn(Cause::Event(cause), |me| {
             let event = match event {
                 Event::Observed { record, value } => {
                     #[cfg(exact_native)]
@@ -922,6 +987,15 @@ impl<S: Answering> Interim<S> {
                     }
                     let Some(runner) = &me.runner else {
                         return Verdict::Dropped;
+                    };
+                    #[cfg(exact_native)]
+                    let record = if legacy_generation == 0 {
+                        record
+                    } else {
+                        Observation {
+                            generation: legacy_generation,
+                            ..record
+                        }
                     };
                     match layout::with_input_facts(runner, me.at.scene_facts(), |facts| {
                         me.scene.observed(record, &value, runner.kernel(), facts)
@@ -1338,6 +1412,9 @@ mod shown_input;
 pub use input::{CapturedInputs, CapturesShown};
 #[doc(hidden)]
 pub use input::{ClockAndShown, ClockArm, ClockRecord, ClockStorage, Clockless};
+#[cfg(exact_native)]
+#[doc(hidden)]
+pub use input_slots::field_completion::DisplayedNode;
 #[cfg(exact_native)]
 #[doc(hidden)]
 pub use shown_input::CompanionInput;

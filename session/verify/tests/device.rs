@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 include!("../../../apple/link_table.rs");
 macro_rules! registry {
-    ($($name:ident => $field:ident [$catalogue:ident]),*) => {
+    ($($name:ident => $field:ident [$($selection:tt)*]),*) => {
         extern "C" {
             fn exact_links_create() -> *mut c_void;
             $(
@@ -31,7 +31,7 @@ macro_rules! registry {
             // The exports take the selection they create, once, before construction.
             unsafe {
                 let raw = exact_links_create();
-                $(if required.$field.is_some() { $name(raw) })*
+                $(if apple_links!(@required required, $field [$($selection)*]) { $name(raw) })*
                 Ok(*Box::from_raw(raw.cast::<Linked>()))
             }
         }

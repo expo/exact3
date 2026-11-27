@@ -830,7 +830,8 @@ extension FrameObserver {
       if step["drop-draft-capture"] != nil {
         guard let field = editField(h), field.isFirstResponder,
           let draft = h.changeDrafts.removeValue(forKey: UInt32(clamping: field.tag)),
-          let shown = draft.owner, let text = field.text, h.deliverText(shown, text)
+          let shown = draft.owner, let text = field.text,
+          h.deliverText(shown, text, capture: FieldCapture())
         else { throw NSError(domain: "the seed needs one held draft to post", code: 1) }
       }
       if step["resample-held-capture"] != nil {

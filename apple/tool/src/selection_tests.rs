@@ -135,6 +135,237 @@ fn hello_links_core_and_notes_links_only_its_admitted_capabilities() {
         assert_eq!(calls, expected, "{app}");
     }
 }
+
+fn list_plan(command: &str) -> Vec<u8> {
+    let source = format!(
+        r#"component App
+  state count = 0
+  action go
+    count = count + 1
+{command}  view
+    column
+      button "Go" press=go
+      list id="feed" virtualized=true width=180 height=80 estimated-item-height=20
+        for i in range(81) key=i
+          text `${{i}}` height=20
+"#
+    );
+    contract::compile(&source).unwrap().encode()
+}
+
+fn list_calls(source: &str) -> Vec<&str> {
+    source
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("exact_links_"))
+        .filter_map(|line| line.strip_suffix("(links)"))
+        .filter(|name| matches!(*name, "lists" | "list_seek"))
+        .collect()
+}
+
+fn check_list_calls(registry: &(String, String), expected: &[&str]) {
+    assert_eq!(list_calls(&registry.1), expected);
+    for name in ["lists", "list_seek"] {
+        assert_eq!(
+            registry
+                .0
+                .contains(&format!("void exact_links_{name}(void *);")),
+            expected.contains(&name),
+            "header declaration for {name}"
+        );
+    }
+}
+
+const ROW_SEEK: &str = "    scrollIntoView(\"feed\", 80)\n";
+
+#[test]
+fn list_seek_registry_emits_only_the_window_for_an_ordinary_list() {
+    let plan = list_plan("");
+    check_list_calls(&swift(&plan).unwrap(), &["lists"]);
+}
+
+#[test]
+fn list_seek_registry_emits_the_window_before_the_seek() {
+    check_list_calls(
+        &swift(&list_plan(ROW_SEEK)).unwrap(),
+        &["lists", "list_seek"],
+    );
+}
+
+#[test]
+fn list_seek_registry_emits_neither_row_for_hello() {
+    let plan = contract::compile("component App\n  view\n    text \"Hello\"\n").unwrap();
+    check_list_calls(&swift(&plan.encode()).unwrap(), &[]);
+}
+
+#[test]
+#[should_panic(expected = "left: [\"lists\", \"list_seek\"]")]
+fn list_seek_registry_seed_adds_seek_to_an_ordinary_list() {
+    let registry = emit(&["lists", "list_seek"], false).unwrap();
+    check_list_calls(&registry, &["lists"]);
+}
+
+#[test]
+#[should_panic(expected = "left: [\"lists\"]")]
+fn list_seek_registry_seed_adds_a_list_to_hello() {
+    let registry = emit(&["lists"], false).unwrap();
+    check_list_calls(&registry, &[]);
+}
+
+#[test]
+#[should_panic(expected = "left: [\"list_seek\", \"lists\"]")]
+fn list_seek_registry_seed_reverses_the_rows() {
+    let registry = emit(&["list_seek", "lists"], false).unwrap();
+    check_list_calls(&registry, &["lists", "list_seek"]);
+}
+
+#[test]
+fn list_seek_registry_refuses_a_replacement_that_adds_a_seek() {
+    use exact_apple_session as session;
+    use exact_engine_api::Metrics;
+    use std::ffi::c_void;
+
+    extern "C" {
+        fn exact_links_create() -> *mut c_void;
+        fn exact_links_lists(links: *mut c_void);
+        fn exact_links_list_seek(links: *mut c_void);
+    }
+
+    unsafe extern "C" fn measure(_: *const u8, _: usize, size: f32, _: f32, out: *mut Metrics) {
+        *out = Metrics {
+            width: size,
+            height: size,
+            baseline: size * 0.8,
+        };
+    }
+
+    let original = list_plan("");
+    let replacement = list_plan(ROW_SEEK);
+    check_list_calls(&swift(&original).unwrap(), &["lists"]);
+    let load = |plan: &[u8], include_seek: bool| unsafe {
+        let links = exact_links_create();
+        exact_links_lists(links);
+        if include_seek {
+            exact_links_list_seek(links);
+        }
+        let raw = session::create::<true>(
+            (plan.as_ptr(), plan.len()),
+            1,
+            390.,
+            700.,
+            17.,
+            Some(measure),
+            links,
+        );
+        let mut len = 0;
+        let error = session::exact_session_error(raw, &mut len);
+        let error = std::str::from_utf8(std::slice::from_raw_parts(error, len))
+            .unwrap()
+            .to_owned();
+        let revision = session::exact_session_take(raw);
+        if !revision.is_null() {
+            session::exact_revision_release(revision);
+        }
+        session::exact_session_free(raw);
+        (error, !revision.is_null())
+    };
+    assert_eq!(load(&original, false), (String::new(), true));
+    assert_eq!(
+        load(&replacement, false),
+        (
+            "missing links: seek; supply these capability links".into(),
+            false
+        )
+    );
+    assert_eq!(load(&replacement, true), (String::new(), true));
+}
+
+#[test]
+#[ignore = "builds and links the release session archive with the Linux linker"]
+fn list_seek_registry_archive_keeps_seek_code_outside_the_window_row() {
+    use std::{fs, process::Command};
+
+    fn run(command: &mut Command) -> String {
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{command:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    let root = crate::root();
+    let target = root.join("target");
+    run(Command::new("cargo")
+        .current_dir(&root)
+        .env("CARGO_INCREMENTAL", "0")
+        .args([
+            "build",
+            "--locked",
+            "-p",
+            "exact-apple-session",
+            "--lib",
+            "--release",
+            "--config",
+            "apple/tool/release.toml",
+            "--target-dir",
+        ])
+        .arg(&target));
+    let work = target.join(format!("apple-seek-rows-{}", std::process::id()));
+    fs::create_dir(&work).unwrap();
+    let source = work.join("rows.c");
+    let binary = work.join("rows");
+    let mut results = Vec::new();
+    for (selected, rows) in [(false, &["lists"][..]), (true, &["lists", "list_seek"][..])] {
+        let (header, _) = emit(rows, false).unwrap();
+        let seek = if selected {
+            "exact_links_list_seek(links);"
+        } else {
+            ""
+        };
+        fs::write(
+            &source,
+            format!("{header}\nint main(void) {{\n    void *links = exact_links_create();\n    exact_links_lists(links);\n    {seek}\n    return links == 0;\n}}\n"),
+        )
+        .unwrap();
+        run(Command::new("cc")
+            .arg(&source)
+            .arg(target.join("release/libexact_apple_session.a"))
+            .args(["-Wl,--gc-sections", "-ldl", "-lpthread", "-lm", "-o"])
+            .arg(&binary));
+        run(&mut Command::new(&binary));
+        let symbols = run(Command::new("nm")
+            .args(["--defined-only", "--demangle=rust"])
+            .arg(&binary));
+        assert!(symbols
+            .lines()
+            .any(|line| line.ends_with(" T exact_links_lists")));
+        let seek_symbols: Vec<_> = symbols
+            .lines()
+            .filter(|line| {
+                [
+                    "::drive_seek",
+                    "::apply_into_views",
+                    "::continue_document_commit",
+                    "IntoView>::queue_command",
+                ]
+                .iter()
+                .any(|symbol| line.contains(symbol))
+            })
+            .map(str::to_owned)
+            .collect();
+        results.push(seek_symbols);
+    }
+    fs::remove_dir_all(&work).unwrap();
+    assert!(
+        results[0].is_empty(),
+        "window row retained {:?}",
+        results[0]
+    );
+    assert!(results[1]
+        .iter()
+        .any(|symbol| symbol.ends_with("IntoView>::queue_command")));
+}
 #[test]
 fn unknown_admission_name_refuses_generation() {
     assert!(emit(&["unrecognised"], false).is_err());
@@ -591,3 +822,6 @@ fn check_prompt_fields(select: impl Fn(&exact_plan::Plan) -> bool) {
         true,
     );
 }
+
+#[path = "suspension_selection_tests.rs"]
+mod suspension;

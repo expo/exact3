@@ -189,6 +189,19 @@ impl Ring {
         density: u32,
         broke: bool,
     ) {
+        self.sample_kind::<false>(tick, pose, density, broke);
+    }
+    /// Samples a local density without retaining world-pose interpolation code.
+    pub fn sample_density(&mut self, tick: Tick, density: u32) {
+        self.sample_kind::<true>(tick, Pose::IDENTITY, density, false);
+    }
+    fn sample_kind<const LOCAL: bool>(
+        &mut self,
+        tick: Tick,
+        pose: Pose,
+        density: u32,
+        broke: bool,
+    ) {
         let last = self.latest(tick);
         let index = tick.0 as usize & (self.capacity() - 1);
         if let Some(old) = self.samples[index].filter(|old| *old != tick) {
@@ -221,7 +234,7 @@ impl Ring {
             .base
             .filter(|e| self.earliest.0.saturating_sub(e.tick.0) <= u64::from(self.longest));
         if let Some((last, _)) = last {
-            if last.pose == pose
+            if (LOCAL || last.pose == pose)
                 && last.density == density
                 && !broke
                 && (last.tick != tick || !last.broke)
@@ -245,7 +258,7 @@ impl Ring {
                     (last.pose, last.density, source, false)
                 } else {
                     (
-                        if broke {
+                        if LOCAL || broke {
                             pose
                         } else {
                             last.pose.lerp(

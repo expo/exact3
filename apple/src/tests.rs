@@ -635,14 +635,35 @@ fn selected(plan: &[u8]) -> Linked {
     let required = exact_engine_interim::Interim::required_links(plan).unwrap();
     let raw = unsafe { crate::links::exact_links_create() };
     macro_rules! select {
-        ($($name:ident => $field:ident [$catalogue:ident]),*) => { $(
-            if required.$field.is_some() {
+        ($($name:ident => $field:ident [$($selection:tt)*]),*) => { $(
+            if apple_links!(@required required, $field [$($selection)*]) {
                 unsafe { crate::links::$name::select(raw) };
             }
         )* };
     }
     apple_links!(select);
     unsafe { *Box::from_raw(raw.cast::<Linked>()) }
+}
+
+#[test]
+fn list_seek_registry_selects_the_superset_only_for_a_row_seek() {
+    for (command, seek) in [("", false), ("    scrollIntoView(\"feed\", 80)\n", true)] {
+        let source = format!(
+            r#"component App
+  state count = 0
+  action go
+    count = count + 1
+{command}  view
+    column
+      button "Go" press=go
+      list id="feed" virtualized=true height=80 estimated-item-height=20
+        for i in range(81) key=i
+          text `${{i}}`
+"#
+        );
+        let plan = contract::compile(&source).unwrap().encode();
+        assert_eq!(selected(&plan).0.lists.unwrap().has_seek(), seek);
+    }
 }
 
 fn pressed(session: &mut Session, test_id: &str) -> Verdict {

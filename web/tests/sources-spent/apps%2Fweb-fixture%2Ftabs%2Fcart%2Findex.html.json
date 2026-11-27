@@ -1,10 +1,10 @@
 {
   "apps/web-fixture/tabs/cart/index.html": {
-    "after_brotli": 11631,
-    "after_raw": 42968,
-    "after_reason": "Publication-scoped browser entry records and checked route startup. The corrective history receipt carries pending arrivals.\nVisit ids and redo under the recorded id, with visit-owned kept rows, add 2460 raw and 699 Brotli bytes.\nEnforcing the sensitive-field rule on every entry write removes 36 raw and 17 Brotli bytes.\nThe route publication omits instance helpers and routing branches the plan cannot use.\nThe route session reads the browser entry, preserves fragments and places scroll with +31 raw and -7 Brotli bytes on this document.\nReusing the authored router input and omitting the unread tab changes this document by -6 raw and +16 Brotli bytes.",
-    "after_script": 40706,
-    "after_script_brotli": 11281,
+    "after_brotli": 11640,
+    "after_raw": 42985,
+    "after_reason": "Publication-scoped browser entry records and checked route startup. The corrective history receipt carries pending arrivals.\nVisit ids and redo under the recorded id, with visit-owned kept rows, add 2460 raw and 699 Brotli bytes.\nEnforcing the sensitive-field rule on every entry write removes 36 raw and 17 Brotli bytes.\nThe route publication omits instance helpers and routing branches the plan cannot use.\nThe route session reads the browser entry, preserves fragments and places scroll with +31 raw and -7 Brotli bytes on this document.\nReusing the authored router input and omitting the unread tab changes this document by -6 raw and +16 Brotli bytes.\nPreserving the original reply verdict adds 17 raw bytes and adds 9 Brotli bytes.",
+    "after_script": 40723,
+    "after_script_brotli": 11301,
     "before_brotli": 7697,
     "before_raw": 27505,
     "bindings_brotli": 866,
@@ -13,7 +13,7 @@
     "layout_defaults_reason": "Zero-specificity heading margins and pressable sizing in the reset stylesheet.",
     "turn_cost_brotli": 531,
     "turn_cost_reason": "The control publication includes the shared activation and routed helpers.",
-    "turn_fixes_brotli": 2259,
-    "turn_fixes_reason": "Mounted cache ownership, covered retirement, refusal invalidation, cache leaf comparison and nested native publication. Route-only browser history and keyed focus restoration. Recreated browser visits keep their keyed focus identity. Cold route frames share parameter binding and pathname construction with URL matching. Cold ancestors bind their declared captures and literal tables omit capture helpers. The route session keeps authored traversal receipts and shares the accepted entry record. The corrective history receipt carries pending arrivals (+70 Brotli bytes).\nThe history changes above need 488 Brotli bytes beyond the previous allowance.\nRefused recovery restores covered cache entries and defers nested turns until settlement (+56 Brotli bytes beyond the existing allowance).\nThe change to pane inputs uses 9 Brotli bytes beyond this document’s existing allowance.\nConnected-mount reply admission adds 9 Brotli bytes against the control build."
+    "turn_fixes_brotli": 2298,
+    "turn_fixes_reason": "Mounted cache ownership, covered retirement, refusal invalidation, cache leaf comparison and nested native publication. Route-only browser history and keyed focus restoration. Recreated browser visits keep their keyed focus identity. Cold route frames share parameter binding and pathname construction with URL matching. Cold ancestors bind their declared captures and literal tables omit capture helpers. The route session keeps authored traversal receipts and shares the accepted entry record. The corrective history receipt carries pending arrivals (+70 Brotli bytes).\nThe history changes above need 488 Brotli bytes beyond the previous allowance.\nRefused recovery restores covered cache entries and defers nested turns until settlement (+56 Brotli bytes beyond the existing allowance).\nThe change to pane inputs uses 9 Brotli bytes beyond this document’s existing allowance.\nConnected-mount reply admission adds 9 Brotli bytes against the control build.\nChecked-value staging and preservation of the original reply verdict need 39 Brotli bytes beyond the previous allowance."
   }
 }

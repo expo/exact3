@@ -100,7 +100,9 @@ pub use source::{
 mod delivery;
 mod links;
 mod request_links;
-pub use links::{CanvasLink, FormatLink, GeometryLink, RouterLink, RunnerLinks, SurfaceAnswer};
+pub use links::{
+    CanvasLink, FormatLink, GeometryLink, RouterLink, RunnerLinks, RunnerSelection, SurfaceAnswer,
+};
 pub use request_links::RequestLinks;
 pub use text_axes::TextAxesLink;
 pub use transport::TransportLinks;
@@ -597,6 +599,7 @@ pub struct Runner<D: DataSource> {
     surface_refusals: exact_kernel::SortedMap<String, String>,
     /// What the host links of the runner's own answers (LLP 1047 D3).
     links: RunnerLinks,
+    seek: Option<into_view::SeekDriver<D>>,
     router: Option<Box<dyn router::Routing>>,
     /// What happened, one line each, for the agent API's `logs`: the last
     /// [`JOURNAL_RING`] lines, and how many were dropped before them.
@@ -667,7 +670,7 @@ impl<D: DataSource> Runner<D> {
         launch: &str,
     ) -> Result<Runner<D>, RunnerError> {
         Runner::boot_inner(
-            RunnerLinks::ALL,
+            RunnerLinks::ALL.into(),
             plan,
             data,
             kernel,
@@ -692,7 +695,7 @@ impl<D: DataSource> Runner<D> {
         launch: &str,
     ) -> Result<Runner<D>, RunnerError> {
         let mut runner = Runner::boot_inner(
-            RunnerLinks::ALL,
+            RunnerLinks::ALL.into(),
             plan,
             data,
             kernel,
@@ -708,7 +711,7 @@ impl<D: DataSource> Runner<D> {
 
     #[allow(clippy::too_many_arguments)] // the host boot facts
     fn boot_inner(
-        links: RunnerLinks,
+        RunnerSelection { links, seek }: RunnerSelection<D>,
         plan: impl Into<crate::Program>,
         mut data: D,
         mut kernel: Kernel,
@@ -998,6 +1001,7 @@ impl<D: DataSource> Runner<D> {
             canvas_performance: Default::default(),
             surface_refusals: Default::default(),
             links,
+            seek,
             router,
             full: false,
             row_writes: Default::default(),

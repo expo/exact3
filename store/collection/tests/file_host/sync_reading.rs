@@ -508,7 +508,8 @@ fn native(
     count_engine: bool,
 ) -> Result<Run<Calls>, sync_run::BusyAtRest> {
     let dir = tempfile::tempdir().unwrap();
-    let directory = NativeDirectory::new(1, Default::default());
+    let directory =
+        NativeDirectory::new(1, Default::default()).with_families(super::sync_parts::families());
     drop(directory.create(dir.path(), 1, 1).unwrap());
     sync_run::run_queued(
         case,
@@ -632,7 +633,7 @@ fn peak_bytes(report: &str) -> Option<u64> {
     }
 }
 
-fn read(case: Case, backend: &str, pass: usize, chunk: usize) -> Result<(), String> {
+pub(super) fn read(case: Case, backend: &str, pass: usize, chunk: usize) -> Result<(), String> {
     let label = case.label();
     let selection = format!(
         "{backend},{},{},{},{},{pass},{chunk}",

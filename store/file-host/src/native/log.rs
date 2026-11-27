@@ -67,6 +67,7 @@ impl Log {
     }
     pub fn seal(&mut self, file: &File, io: &mut Names) -> io::Result<()> {
         if let Some((at, bytes)) = self.stream.seal(self.logical) {
+            io.arm();
             io.put(file, at, &bytes)?;
             self.physical = at + bytes.len() as u64;
             io.barrier(file)?;

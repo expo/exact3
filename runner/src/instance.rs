@@ -62,25 +62,27 @@ pub struct ListLinks {
     update: UpdateList,
     typography: ListTypography,
     pub(crate) collections_json: fn(&Tree) -> String,
-    /// `scrollIntoView` (LLP 1070.000): a request begun on its list.
-    pub(crate) into_view: IntoViewLink,
+    pub(crate) seek: Option<ListSeekLinks>,
     /// A logical row needed for a host's keyboard focus traversal.
     pub(crate) reveal_index: RevealIndexLink,
     pub(crate) scroll_anchor: ScrollAnchorLink,
-    /// `state.scrollIntoView`: each list's latest request.
-    pub(crate) into_view_json: fn(&Tree) -> String,
     /// `state.kept`: inner lists' kept positions (LLP 1070 §4.2).
     pub(crate) kept_json: fn(&Tree) -> String,
     /// What the platform covers of a list's port, where no row is aligned.
     pub(crate) covered: fn(&mut Tree, ViewId, [f64; 2]) -> bool,
 }
 
-type IntoViewLink = fn(
-    &mut Tree,
-    &mut Update<'_>,
-    &collection::IntoView,
-    &mut Option<collection::IntoView>,
-) -> Result<collection::IntoViewStatus, InstanceError>;
+impl ListLinks {
+    /// Whether a generated registry needs the row-keyed seek entry.
+    pub fn has_seek(&self) -> bool {
+        self.seek.is_some()
+    }
+}
+
+pub(crate) struct ListSeekLinks {
+    pub(crate) queue: fn(&mut Vec<collection::IntoView>, &[Value]) -> Result<(), String>,
+    pub(crate) json: fn(&Tree) -> String,
+}
 
 type ScrollAnchorLink = fn(&Tree, &Kernel, ViewId, f64, f64, f64, f64) -> Option<(Value, f64)>;
 type RevealIndexLink = fn(&mut Tree, &mut Update<'_>, ViewId, usize) -> Result<bool, InstanceError>;
@@ -105,15 +107,23 @@ type UpdateList = fn(
 ) -> Result<(), InstanceError>;
 type ListTypography = fn(&mut [Child], &mut Update<'_>, &[Frame]) -> Result<(), InstanceError>;
 
-/// The list engine.
+/// The list engine with seeks, for hosts that accept arbitrary plans.
 pub static LISTS: ListLinks = ListLinks {
+    seek: Some(ListSeekLinks {
+        queue: collection::IntoView::queue_command,
+        json: Tree::into_view_json,
+    }),
+    ..LISTS_WITHOUT_SEEK
+};
+
+/// The list engine selected for plans without an authored or reorder seek.
+pub static LISTS_WITHOUT_SEEK: ListLinks = ListLinks {
     create: collection::Collection::create,
     update: collection::update_collection,
     typography: collection::invalidate_typography,
     collections_json: collection::collections_json,
-    into_view: Tree::scroll_into_view,
+    seek: None,
     reveal_index: Tree::reveal_collection_index,
-    into_view_json: Tree::into_view_json,
     scroll_anchor: Tree::collection_scroll_anchor,
     kept_json: Tree::kept_positions_json,
     covered: Tree::set_list_covered,

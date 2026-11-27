@@ -1,0 +1,11 @@
+check = "cargo test --release -p exact-store-file-host --features observe --lib native::explore_tests -- --ignored --nocapture"
+
+gate = false
+hourly_seconds = 131.35
+requires = ["test \"$(uname -s)\" = Darwin || test \"$(uname -s)\" = Linux"]
+
+paths = ["store/file-host/src/native", "store/faults/src/native.rs", "store/web/src/native", "store/reader/src/native.rs"]
+
+package = "exact-store-file-host"
+
+reason = "Every file operation of nine histories, reads, name tests and the lease among them, fails in turn, and each history runs with free space set at creation to every unit count up to what it holds; each is cut after a reopen, every structural mutation of three valid stores is opened by both decoders, and two histories are cut through directories and sector masks; exactly the pinned findings occur."

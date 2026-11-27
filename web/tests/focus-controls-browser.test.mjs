@@ -842,9 +842,10 @@ test('publications without focus helpers match the base publisher digests', asyn
       '1b505d8423e461b2cda5ff2b4399579b8d153c9f496e790a19f3391fc96c6070',
       '3df5e3a3ea37697f4294bf2ca29086014b8492475e09a822c95ec39432bd75f9',
     ]],
+    // Staging the checked division before the write adds 14 bytes in each mode.
     ['apps/web-fixture/dialog-command', [
-      'f0377a770b1983fe9bb445d42ef73606af49debb949d7ac3d7ba7638172742d7',
-      'cb591aa78dbba31a3ac5da811d7fcdc5259b27d0e1c8aa93390972d7570b9db5',
+      '168b9b8b470714e3be38c5a06f4fded40e109cfd1b2a4081bac9d9f2f3b2e61e',
+      '0e33b4b7fc3107263d4260036b38ef5addc4bf551d721aec5371499cfef8317d',
     ]],
   ];
   for (const [fixture, expected] of fixtures) {

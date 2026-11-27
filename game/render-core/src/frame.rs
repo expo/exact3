@@ -211,6 +211,8 @@ pub struct LookReport {
     pixel_grid: Option<([u32; 2], [u32; 4])>,
     /// Each record the view draws, in the order drawn.
     pub seen: Vec<Seen>,
+    /// Owners refused before a draw record was allocated.
+    pub rejected: Vec<crate::producer::Rejected>,
     /// Full-screen effects in the order this view runs them.
     pub effects: Vec<EffectReport>,
     pub totals: Totals,
@@ -639,7 +641,7 @@ impl Renderer {
                 }
                 reads.push(texture);
             }
-            self.gpu.globals(&mut w, &globals);
+            (self.write_globals)(&mut self.gpu, &mut w, sim.tick(), phase, &globals);
 
             for plan in &planned[n] {
                 let i = plan.producer;
@@ -870,10 +872,11 @@ impl Renderer {
             .and_then(|pixel| pixel.report_grid(id, &math));
         let pair = |slot: u32| self.poses.pair(slot);
         let all = self.fault(RenderFault::PassNamesIgnored);
+        let mut rejected = Vec::new();
         let (mut seen, mut effects, mut totals) = (Vec::new(), Vec::new(), Totals::default());
         for slot in &self.slots {
             for scope in &self.scopes(id) {
-                if slot.store.len(*scope) == 0 {
+                if slot.store.len(*scope) == 0 && !slot.registered.report_empty {
                     continue;
                 }
                 totals.records += slot.store.len(*scope) as u64;
@@ -902,6 +905,7 @@ impl Renderer {
                     tick: Tick(sim.tick().0.saturating_sub(1)),
                     producer: slot.registered.name,
                     seen: &mut seen,
+                    rejected: &mut rejected,
                     effects: &mut effects,
                 };
                 slot.producer.report(&math, &mut reported);
@@ -915,6 +919,7 @@ impl Renderer {
             pixels: facts.pixels,
             pixel_grid,
             seen,
+            rejected,
             effects,
             totals,
         }

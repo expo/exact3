@@ -77,6 +77,7 @@ mod renderer;
 mod rows;
 mod shader;
 mod snippet;
+mod time;
 mod view;
 
 pub use exact_gpu_device::{Filter, VertexFormat};
@@ -89,7 +90,7 @@ pub use looks::{list, Place};
 pub use producer::{
     Batch, Blend, Changes, Draw, Fitted, FrameAt, GeometryId, OrderedChange, Pass, PayloadId,
     Pipeline, PipelineId, PixelView, Placed, PoseRange, Posed, Producer, Records, Registrar,
-    Reported, Role, Sampled, Seen, INPUT_GROUP, PRODUCER_GROUP,
+    Rejected, Reported, Role, Sampled, Seen, INPUT_GROUP, PRODUCER_GROUP,
 };
 pub use records::Record;
 pub use renderer::{RenderCounters, RenderFault, Renderer};

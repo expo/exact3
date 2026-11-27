@@ -50,6 +50,7 @@ macro_rules! setters {
 mod font;
 mod layers;
 mod numbers;
+mod particles;
 mod pictures;
 mod pixel;
 pub mod refusal;
@@ -63,6 +64,7 @@ pub use exact_game_asset::Picture;
 pub use font::{builtin_glyph, builtin_glyph_bitmap, glyph_bitmap, FONT_ATLAS_SIZE, GLYPH_SIZE};
 pub use layers::{arrive, write, write_rows, MAX_LAYERS};
 pub use numbers::Number;
+pub use particles::ParticleOptions;
 pub use pictures::Shown;
 pub use pixel::PixelArt;
 pub use report::{
@@ -544,6 +546,13 @@ pub(crate) trait Kind2d: 'static {
 }
 
 trait Extras: 'static {
+    fn batch(&self, batch: Batch, _: Blend) -> Batch {
+        batch
+    }
+    fn until(&self, _: exact_game_core::ViewId) -> Option<exact_game_core::Tick> {
+        None
+    }
+    fn forget(&mut self, _: exact_game_core::ViewId) {}
     fn register(&mut self, r: &mut Registrar<'_>, parts: &mut shader::Parts, faults: u32);
     fn patch_shader(&self, wgsl: String, faults: u32) -> String;
     fn sync(&mut self, sprites: &mut SyncState<'_>, changes: &Changes<'_>, out: &mut Records<'_>);
@@ -1376,6 +1385,14 @@ fn sync_parts(
 }
 
 impl Producer for Sprites {
+    fn until(&self, view: exact_game_core::ViewId) -> Option<exact_game_core::Tick> {
+        self.extras.as_ref().and_then(|e| e.until(view))
+    }
+    fn forget_view(&mut self, view: exact_game_core::ViewId) {
+        if let Some(e) = &mut self.extras {
+            e.forget(view);
+        }
+    }
     fn register(&mut self, r: &mut Registrar<'_>) {
         self.register_for::<Sprite>(r, "sprites");
     }
@@ -1432,8 +1449,10 @@ impl Producer for Sprites {
             return;
         }
         pass.draw(Batch::new(opaque, quad).keys(sort::OPAQUE_KEYS));
-        pass.draw(Batch::new(alpha, quad).keys(sort::ALPHA_KEYS));
-        pass.draw(Batch::new(add, quad).keys(sort::ADD_KEYS));
+        pass.draw(
+            self.particle_batch(Batch::new(alpha, quad).keys(sort::ALPHA_KEYS), Blend::Alpha),
+        );
+        pass.draw(self.particle_batch(Batch::new(add, quad).keys(sort::ADD_KEYS), Blend::Add));
     }
 
     fn layer(&mut self, binding: u32, layer: u32) -> &mut [u8] {

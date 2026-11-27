@@ -18,6 +18,8 @@ const SELECTED: Links = Links {
 // The registry has no row for the publisher yet, so each optional link selects receipts with
 // it; a plan that changes its screen with the core alone publishes by walking until it does.
 macro_rules! exports {
+    (@value $field:ident) => { SELECTED.$field };
+    (@value $field:ident = $value:path) => { Some(&$value) };
     (@one request $name:ident => $field:ident) => {
         #[cfg(test)]
         pub mod $name {
@@ -28,7 +30,7 @@ macro_rules! exports {
             }
         }
     };
-    (@one core $name:ident => $field:ident) => {
+    (@one core $name:ident => $field:ident $(= $value:path)?) => {
         pub mod $name {
             use super::*;
             /// # Safety
@@ -36,10 +38,12 @@ macro_rules! exports {
             #[export_name = concat!("exact_links_", stringify!($name))]
             pub unsafe extern "C" fn select(raw: *mut c_void) {
                 let selection = &mut *raw.cast::<Linked>();
-                (selection.0.$field, selection.1) = (SELECTED.$field, RECEIPTS);
+                (selection.0.$field, selection.1) = (exports!(@value $field $(= $value)?), RECEIPTS);
             }
         }
     };
-    ($($name:ident => $field:ident [$catalogue:ident]),*) => { $(exports!(@one $catalogue $name => $field);)* };
+    ($($name:ident => $field:ident [$catalogue:ident $(if $requires:ident)? $(= $value:path)?]),*) => {
+        $(exports!(@one $catalogue $name => $field $(= $value)?);)*
+    };
 }
 apple_links!(exports);

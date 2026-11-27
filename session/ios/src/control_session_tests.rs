@@ -854,7 +854,7 @@ fn native_control_sequences() {
             }
         }
     }
-    assert_eq!(expected, 68, "sequence and publication pairs");
+    assert_eq!(expected, 72, "sequence and publication pairs");
     assert_eq!(observed.len(), expected, "unexpected sequence observations");
     eprintln!(
         "{matched}/{expected} sequence and publication pairs agree across {checkpoints} checkpoints; {} unexpected mismatches",

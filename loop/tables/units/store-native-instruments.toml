@@ -1,0 +1,10 @@
+check = "cargo test --release -p exact-store-file-host --features observe --lib native::explore_tests"
+measured_ms = 2437
+budget_ms = 4900
+readings_ms = [1955, 2036, 2241, 2379, 2437]
+
+gate = true
+
+paths = ["store/file-host/src/native", "store/faults/src/native.rs", "store/web/src/native", "store/reader/src/native.rs"]
+
+reason = "Every file operation of three short histories fails in turn and each history goes on and reopens in the same process with no unpinned finding; each pinned finding of the native format 2 instruments (a failed file operation, a damaged image, a cut through sector masks) still breaks its law and breaks no other, and each instrument refuses its seeded double."

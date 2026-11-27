@@ -28,7 +28,7 @@ impl<S: Answering> Calling<S> {
             session,
             Box::new(move || Box::new(host::StyledMeasure(platform.clone()))),
             viewport,
-            links,
+            links.into(),
             Interim::select_input::<INPUTS>(Interim::host_input::<INPUTS>()),
         )
         .map(Self)

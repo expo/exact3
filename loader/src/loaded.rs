@@ -38,15 +38,20 @@ impl<E: Engine, C> Loaded<E, C> {
             turn_count,
         }
     }
-    fn pump(&mut self) -> Vec<(Exchange, Verdict)> {
+    fn pump(&mut self, already_reported: &mut usize) -> Vec<(Exchange, Verdict)> {
         self.faults.clock(self.now);
-        self.loader
-            .pump(&mut self.engine, &mut self.faults, self.now)
+        self.loader.state.pump_ready(
+            &mut self.engine,
+            &mut self.faults,
+            self.now,
+            already_reported,
+        )
     }
     pub fn settle(&mut self, now: Time) -> faults::Settled {
         self.now = now;
+        let mut held = 0;
+        self.pump(&mut held);
         loop {
-            self.pump();
             let settled = self.faults.settle(now);
             if settled.completed.is_empty() {
                 return settled;
@@ -54,6 +59,7 @@ impl<E: Engine, C> Loaded<E, C> {
             for (x, reply) in settled.completed {
                 self.loader.complete(&x, reply, now);
             }
+            self.pump(&mut held);
         }
     }
 }
@@ -97,8 +103,12 @@ impl<E: Engine, C: CountTurns<E>> Engine for Loaded<E, C> {
     fn acknowledge(&mut self, shown: Acknowledgement) -> Verdict {
         self.engine.acknowledge(shown)
     }
+    fn completions_held(&self) -> bool {
+        self.engine.completions_held()
+    }
     fn deliver(&mut self, exchange: &Exchange, reply: Reply) -> Verdict {
-        self.pump();
+        let mut held = 0;
+        self.pump(&mut held);
         let queued = self.loader.complete(exchange, reply, self.now);
         if queued != Verdict::Queued {
             let at = self.turn_count.count(&self.engine) as u64;
@@ -117,17 +127,17 @@ impl<E: Engine, C: CountTurns<E>> Engine for Loaded<E, C> {
             return queued;
         }
         self.faults.forget(exchange);
-        self.pump()
+        self.pump(&mut held)
             .into_iter()
             .find(|(x, _)| x.same(exchange))
             .map_or(Verdict::Ended, |(_, v)| v)
     }
     fn take_work(&mut self) -> Vec<Work<Exchange>> {
-        self.pump();
+        self.pump(&mut 0);
         self.faults.take_started()
     }
     fn take_cancelled(&mut self) -> Vec<Ticket> {
-        self.pump();
+        self.pump(&mut 0);
         self.faults
             .take_aborted()
             .iter()

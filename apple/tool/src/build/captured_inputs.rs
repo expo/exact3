@@ -454,6 +454,7 @@ pub(super) fn emit_field_entries(
         }
     });
     emit_field_capture(header, swift, shown, capture_symbol, submit);
+    *swift += "extension SessionView { @inline(__always) func discardFieldDraft<T>(_ id: T, retainingCapture: Bool) {} }\n";
     if !submit {
         *swift += "extension SessionView { func rememberFieldDelivery(_ id: UInt32, _ value: String) {}; func settleFieldDelivery(_ id: UInt32, _ field: UITextField) {} }\n";
         return;
@@ -487,6 +488,9 @@ fn emit_field_capture(
     *swift += if symbol.is_some() {
         "struct FieldCapture {
   var isSecure = false
+  @inline(__always) static func editing(_ field: UITextField, allowed: Bool, marked: Bool) -> Self {
+    allowed || marked ? Self().extending(field) : Self()
+  }
   @inline(__always) func extending(_ field: UITextField) -> Self {
     Self(isSecure: isSecure || field.isSecureTextEntry)
   }
@@ -507,11 +511,21 @@ extension SessionView {
   func clearCompositionCapture(_ id: UInt32) {
     if composingFields[id]?.capture.isSecure == true { composingFields[id]?.capture = FieldCapture() }
   }
+  @inline(__always) func consumeQueuedFieldCapture(_ id: UInt32, _ capture: FieldCapture) {
+    if capture.isSecure, let field = views[id] as? UITextField,
+      field.markedTextRange == nil
+    {
+      clearCompositionCapture(id)
+    }
+  }
 }
 "
     } else {
         "struct FieldCapture {
   @inline(__always) var isSecure: Bool { false }
+  @inline(__always) static func editing(_ field: UITextField, allowed: Bool, marked: Bool) -> Self {
+    Self()
+  }
   @inline(__always) func extending(_ field: UITextField) -> Self { self }
 }
 @inline(__always) func fieldComposition(_ text: String, _ capture: FieldCapture) -> FieldComposition {
@@ -523,6 +537,7 @@ extension SessionView {
   }
   @inline(__always) func retainCompositionCapture(_ id: UInt32, _ capture: FieldCapture) {}
   @inline(__always) func clearCompositionCapture(_ id: UInt32) {}
+  @inline(__always) func consumeQueuedFieldCapture(_ id: UInt32, _ capture: FieldCapture) {}
 }
 "
     };
@@ -533,16 +548,18 @@ extension SessionView {
     *swift += "@inline(__always) func postFieldText(
   _ session: UnsafeMutableRawPointer, _ target: UnsafePointer<ExactSceneTarget>,
   _ identity: OpaquePointer, _ bytes: UnsafePointer<UInt8>?, _ count: Int,
-  _ capture: FieldCapture?, _ queued: UnsafeMutablePointer<Bool>
+  _ capture: FieldCapture, _ queued: UnsafeMutablePointer<Bool>
 ) -> Bool {
 ";
     if let Some(symbol) = symbol {
         *header += &format!(
             "bool {symbol}(void *, const ExactSceneTarget *, const ExactShownIdentity *, const uint8_t *, size_t, bool, bool *);\n"
         );
-        *swift += &format!("  if let capture {{ return {symbol}(session, target, identity, bytes, count, capture.isSecure, queued) }}\n");
+        *swift += &format!("  return {symbol}(session, target, identity, bytes, count, capture.isSecure, queued)\n");
+    } else {
+        *swift += "  return exact_session_text(session, target, identity, bytes, count, queued)\n";
     }
-    *swift += "  return exact_session_text(session, target, identity, bytes, count, queued)\n}\n";
+    *swift += "}\n";
 }
 
 fn emit_unposted_field_capture(swift: &mut String, selected: bool) {

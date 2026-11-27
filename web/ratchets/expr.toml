@@ -7,7 +7,8 @@
 [expr]
 # A connected mount is required before consuming the resource ticket.
 # Record-field decimal caches and kept lexical arguments add 604 raw and 205 Brotli document bytes.
-raw = 19436
-brotli = 4261
-script = 19099
-script_brotli = 4187
+# Guarded delivery preserves the first refusal through failure settlement.
+raw = 19442
+brotli = 4259
+script = 19105
+script_brotli = 4153

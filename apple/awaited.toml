@@ -21,7 +21,6 @@ finite_ids_reject_an_impossible_scroll_name = 'Reject navigationScroll="missing"
 route_local_navigation_fits_the_control_unwind = "Link the device Navigation product with route-local scroll matching and covered-header receipt comparison. The ignored navigation_device_sections_fit_the_control test requires __TEXT,__unwind_info to fit the current-main control recorded in main-products.json."
 
 [secure_fields]
-plain_field_products_pay_nothing_for_capture = "Notes and List have plain fields and select no capture storage, yet the field delegate's capture handling costs each of them some tens of bytes of linked text in a device release. Read both products' device rows with and without the delegate's capture statements and require the same bytes; the statements a plain-field plan cannot reach are generated with the capture storage."
 resident_secure_observation_matrix = "Cross the existing UIKit text, screen, platform-node and replay draft checks with the Canvas input-only product and cancelled or stale field observations."
 secure_draft_and_marked_text_keep_capture_type_through_blur = "Read the device ratchet rows after landing, including byte identity against the paired Navigation control for a product without secure fields."
 canvas_secure_input_only_selects_no_capture_storage = "Build a Canvas plan with a secure-capable field and only an input handler in development and release. Require no field capture storage or capture text entry, and check the delivered input through the ordinary Canvas selection."
@@ -58,3 +57,10 @@ guarded_navigation_unwind = "Run current_device_products_stay_within_their_ceili
 
 [guarded_pop]
 retained_transfer_seed_stage_reading = "The outside check refuses the staged retained transfer when the first outlet fails to show its root. Its settlement witness reads zero staged pops. Read the staging decision even when that transfer fails to settle."
+
+[suspension]
+suspension_receiver_follows_in_flight_work = "Select the receiver by link for a clock, a request, an app call or an image, and omit it for Hello and a static two-screen plan."
+legacy_wake_refusal_does_not_leave_a_stale_interval = "Refuse a suspended wake without posting its old interval. The first wake after Running uses the new reading and leaves no second clock input queued."
+
+[unselected_code]
+hello_links_no_reply_fulfilment = "Hello has no reply source, yet its device release links reply fulfilment and grew when fulfilment gained an out-parameter. Build Hello and a product with one reply source; require fulfilment's symbols only in the second, and Hello's linked text below the row recorded with this entry."

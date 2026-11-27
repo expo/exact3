@@ -810,5 +810,7 @@ fn io_refusal(error: io::Error) -> Refusal {
     }
 }
 
+// The file host's size example includes this file by path, so the tests name theirs.
 #[cfg(test)]
+#[path = "native/tests/mod.rs"]
 mod tests;

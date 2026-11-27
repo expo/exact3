@@ -85,7 +85,7 @@ impl<S: Answering> Interim<S> {
             session,
             Box::new(|| Box::new(exact_kernel::MonospaceMeasurer::default())),
             DEFAULT_VIEWPORT,
-            links,
+            links.into(),
             Self::select_input::<true>(if S::Clock::SELECTED {
                 Self::host_input::<true>()
             } else {

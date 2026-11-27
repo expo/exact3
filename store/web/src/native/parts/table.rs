@@ -9,7 +9,7 @@
 //! the child's first key after its length, file, offset, checksum and six sums. A
 //! reference carries the page's checksum, so torn and foreign pages are refused.
 use super::Part;
-#[cfg(test)]
+#[cfg(any(test, feature = "observe"))]
 use super::Seed;
 use crate::format::{checksum, damage};
 use exact_store_api::Refusal;
@@ -107,7 +107,7 @@ enum Node {
 /// every other page at its address.
 pub struct Table<P> {
     pub pages: P,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "observe"))]
     pub(crate) seed: Seed,
 }
 
@@ -115,7 +115,7 @@ impl<P: Pages> Table<P> {
     pub fn new(pages: P) -> Self {
         Self {
             pages,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "observe"))]
             seed: Seed::None,
         }
     }
@@ -135,7 +135,7 @@ impl<P: Pages> Table<P> {
                     let Some(child) = below.checked_sub(1) else {
                         return Ok(None);
                     };
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "observe"))]
                     if self.seed == Seed::ScanLeaves {
                         for before in &children[..child] {
                             self.read(before.at)?;
@@ -145,7 +145,7 @@ impl<P: Pages> Table<P> {
                 }
                 Node::Leaf(parts) => {
                     let at_or_below = |p: &Part| p.first.as_slice() <= key;
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "observe"))]
                     let at_or_below = |p: &Part| match self.seed {
                         Seed::NextAtBoundary => p.first.as_slice() < key,
                         _ => at_or_below(p),
@@ -168,6 +168,18 @@ impl<P: Pages> Table<P> {
             }
         }
         Ok(parts)
+    }
+
+    /// Every page the table reaches, the root first: what its run file holds of it.
+    pub fn pages(&mut self, root: Ref) -> Result<Vec<Ref>, Refusal> {
+        let (mut pages, mut stack) = (Vec::new(), vec![root]);
+        while let Some(at) = stack.pop() {
+            pages.push(at);
+            if let Node::Inner(children) = self.read(at)?.2 {
+                stack.extend(children.iter().map(|c| c.at));
+            }
+        }
+        Ok(pages)
     }
 
     /// The table of a job's output from the table `root` of the input it keeps pages of:
@@ -223,7 +235,7 @@ impl<P: Pages> Table<P> {
             let (new, more) = insert.split_at(insert.partition_point(|p| below(&p.first)));
             (remove, insert) = (rest, more);
             let keep = mine.is_empty() && new.is_empty();
-            #[cfg(test)]
+            #[cfg(any(test, feature = "observe"))]
             let keep = keep && self.seed != Seed::WholeTable;
             match keep {
                 true => out.push(child.clone()),
@@ -286,10 +298,10 @@ impl<P: Pages> Table<P> {
             }
             let (page, page_sums, _, count) = pages.last_mut().expect("a page");
             page.extend(entry);
-            #[cfg(test)]
+            #[cfg(any(test, feature = "observe"))]
             let within = page_sums.stretch.max(sums.stretch);
             page_sums.add(sums);
-            #[cfg(test)]
+            #[cfg(any(test, feature = "observe"))]
             if self.seed == Seed::PartStretchOnly {
                 page_sums.stretch = within;
             }

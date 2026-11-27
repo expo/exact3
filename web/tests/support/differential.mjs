@@ -34,6 +34,11 @@ export function attach(source, anchor, substitute, expected) {
 
 export const once = (source, anchor, substitute) => attach(source, anchor, substitute, 1);
 
+// Await Playwright before running a matcher so Bun can service browser I/O.
+export const rejectionMessage = run => run.then(() => {
+  throw Error('the seeded page passed');
+}, error => error.message);
+
 export function random(seed) {
   let word = (0x9e3779b9 ^ Math.imul(seed + 1, 0x85ebca6b)) >>> 0;
   return () => {

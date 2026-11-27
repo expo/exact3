@@ -397,6 +397,11 @@ pub trait Engine {
     /// Return `Idle` when none waits.
     fn run(&mut self) -> Verdict;
     fn sync(&mut self, question: Question) -> Result<Answered, Verdict>;
+    /// Whether the carrier must retain ready replies for this session.
+    #[doc(hidden)]
+    fn completions_held(&self) -> bool {
+        false
+    }
     /// The completion door: `Accepted` commits; `Cancelled`, `Consumed`, `UnknownCapability`
     /// and `WrongSession` commit nothing.
     fn deliver(&mut self, capability: &Self::Capability, reply: Reply) -> Verdict;

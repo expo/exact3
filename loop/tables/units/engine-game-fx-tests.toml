@@ -1,7 +1,7 @@
 check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-fx"
-measured_ms = 305
-budget_ms = 700
-readings_ms = [290, 288, 289, 293, 305]
+measured_ms = 586
+budget_ms = 1174
+readings_ms = [492, 414, 477, 586, 381]
 
 gate = true
 

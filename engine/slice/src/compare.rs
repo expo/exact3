@@ -28,6 +28,9 @@ impl<E: Engine> Engine for Recorded<'_, E> {
     fn info(c: &Self::Capability) -> CapabilityInfo {
         E::info(c)
     }
+    fn completions_held(&self) -> bool {
+        self.engine.completions_held()
+    }
     fn post(&mut self, event: Event) -> Verdict {
         let v = self.engine.post(event);
         self.note("post", v)

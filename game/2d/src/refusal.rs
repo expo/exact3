@@ -32,6 +32,7 @@ macro_rules! refusals {
 
 // The web build reads this declaration to emit the same templates and argument names.
 refusals! {
+    particle(code: &'static str, effect: &'static str, field: &'static str, fix: &'static str) = "E0850": "{code}: effect {effect}, field {field}: {fix}";
     atlas_size(w: u32, h: u32, expected: usize, actual: usize) = "E0200": "an atlas of {w} by {h} pixels is {expected} bytes, and {actual} were given: pass four bytes a pixel";
     atlas_grid(gw: u32, gh: u32, w: u32, h: u32) = "E0201": "a grid of {gw} by {gh} cells does not divide an atlas of {w} by {h} pixels: make each cell a whole number of pixels";
     cell(c: u16, cells: u32) = "E0202": "a sprite shows cell {c} of an atlas of {cells} cells: name a cell the atlas has";

@@ -1,5 +1,5 @@
 use exact_engine_api::*;
-use exact_engine_interim::{Interim, Linked, DEFAULT_VIEWPORT};
+use exact_engine_interim::{Interim, SelectedLinks, DEFAULT_VIEWPORT};
 
 struct Measure;
 
@@ -14,11 +14,11 @@ impl StyledPlatform for Measure {
     }
 }
 
-pub fn engine(links: Linked) -> Interim {
+pub fn engine(links: impl Into<SelectedLinks>) -> Interim {
     let path = std::env::args_os().nth(1).expect("supply a delivered plan");
     let plan = std::fs::read(path).unwrap();
-    let links = std::hint::black_box(links);
-    let mut engine = Interim::from_styled_plan_inputs::<false>(
+    let links = std::hint::black_box(links.into());
+    let mut engine = Interim::from_styled_plan_selected::<false>(
         &plan,
         7,
         Box::new(Measure),
@@ -30,7 +30,7 @@ pub fn engine(links: Linked) -> Interim {
     engine
 }
 
-pub fn open(links: Linked) -> (Interim, Revision) {
+pub fn open(links: impl Into<SelectedLinks>) -> (Interim, Revision) {
     let mut engine = engine(links);
     let revision = engine.take_revision().unwrap().unwrap();
     let h = revision.header;

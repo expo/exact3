@@ -135,4 +135,4 @@ impl Random {
 }
 
 mod native;
-pub use native::{NativeCut, NativeOp};
+pub use native::{masks, NativeCut, NativeOp};

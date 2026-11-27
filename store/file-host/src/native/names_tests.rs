@@ -217,7 +217,9 @@ fn reopen_without_space_writes_no_head_and_no_selector() {
             cuts = k - 1;
             break;
         }
-        if answer != Err(Refusal::Full) {
+        // From the open's first visible write a failure is unknown, answered as the stop.
+        let stopped = matches!(&answer, Err(Refusal::HostFailure(t)) if t.starts_with("the native writer stopped"));
+        if answer != Err(Refusal::Full) && !stopped {
             failures.push(format!("operation {k}: open answered {answer:?}"));
         }
         // A head may follow a root this open published, never a state it did not.

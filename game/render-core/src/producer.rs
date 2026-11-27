@@ -325,6 +325,8 @@ pub(crate) struct Registered {
     pub arrival: bool,
     pub wants_poses: bool,
     pub deadline: Option<Deadline>,
+    pub time: Option<&'static crate::time::Uniform>,
+    pub report_empty: bool,
     pub pose_order: Option<fn(u64, &Pose) -> u64>,
     pub pose_order_y: bool,
     /// Each texture: its binding, its size, and its pixels as RGBA bytes.
@@ -400,6 +402,11 @@ pub struct Registrar<'a> {
 }
 
 impl Registrar<'_> {
+    /// Calls the report even without draws, so rejected owners remain observable.
+    pub fn report_rejections(&mut self) {
+        self.registered.report_empty = true;
+    }
+
     /// The producer's name, in reports and in a shader's diagnostics.
     pub fn name(&mut self, name: &'static str) {
         self.registered.name = name;
@@ -1394,6 +1401,15 @@ pub struct Seen {
     pub placed: Placed,
 }
 
+/// An owner omitted before a draw record could be allocated, and the fix it needs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rejected {
+    pub owner: Owner,
+    pub producer: &'static str,
+    pub overlay: bool,
+    pub reason: &'static str,
+}
+
 /// Where a producer reports its records.
 ///
 /// It yields the producer's own records and their poses, and takes back where each
@@ -1406,10 +1422,25 @@ pub struct Reported<'a> {
     pub(crate) tick: exact_game_core::Tick,
     pub(crate) producer: &'static str,
     pub(crate) seen: &'a mut Vec<Seen>,
+    pub(crate) rejected: &'a mut Vec<Rejected>,
     pub(crate) effects: &'a mut Vec<crate::EffectReport>,
 }
 
 impl Reported<'_> {
+    /// The overlay being reported, or the world presentation.
+    pub fn view(&self) -> Option<exact_game_core::ViewId> {
+        self.scope
+    }
+    /// Names an omitted owner without creating a drawn record.
+    pub fn reject(&mut self, owner: &Owner, reason: &'static str) {
+        self.rejected.push(Rejected {
+            owner: owner.clone(),
+            producer: self.producer,
+            overlay: self.scope.is_some(),
+            reason,
+        });
+    }
+
     /// The displayed whole tick, before the presented one, at this report's phase.
     pub fn tick(&self) -> exact_game_core::Tick {
         self.tick

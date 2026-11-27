@@ -88,6 +88,13 @@ extension SessionView: UITextFieldDelegate {
       if changeDrafts.removeValue(forKey: id)?.owner != nil { dirtyFields[id] = .some(nil) }
       clearCompositionCapture(id)
     }
+    private func discardFieldDraft(_ id: UInt32, retainingCapture: Bool) {
+      if let draft = changeDrafts.removeValue(forKey: id), retainingCapture,
+        let capture = draft.heldCapture
+      {
+        retainCompositionCapture(id, capture)
+      }
+    }
   #endif
   #if FIELD_POLICY
     private func permitsEdit(_ flags: UInt32) -> Bool {
@@ -296,21 +303,17 @@ extension SessionView: UITextFieldDelegate {
         && !(previous != nil && seeded("field-skips-bound-change"))
       {
         fieldValues[id] = value
-        let held = dirtyFields[id] != nil
-        let marked = field.markedTextRange != nil
-        let postponed =
-          marked && composingFields[id]?.candidate?.utf8.elementsEqual(value.utf8) != true
-          && !seeded("field-drops-postponed")
-        if postponed {
-          composingFields[id, default: FieldComposition()].atAssignment = readField(id, field)
-        }
-        #if FIELD_CHANGE && (CAPTURED_SHOWN || CANVAS_FIELD_EVENTS)
-          if let capture = changeDrafts.removeValue(forKey: id)?.heldCapture, postponed {
-            retainCompositionCapture(id, capture)
+        if field.markedTextRange != nil {
+          let postponed =
+            composingFields[id]?.candidate?.utf8.elementsEqual(value.utf8) != true
+            && !seeded("field-drops-postponed")
+          if postponed {
+            composingFields[id, default: FieldComposition()].atAssignment = readField(id, field)
           }
-        #endif
-        if !marked {
-          if held {
+          discardFieldDraft(id, retainingCapture: postponed)
+        } else {
+          discardFieldDraft(id, retainingCapture: false)
+          if dirtyFields[id] != nil {
             dirtyFields[id] = .some(nil)
           } else {
             writeField(id, field, readField(id, field), value)
@@ -388,12 +391,13 @@ extension SessionView: UITextFieldDelegate {
       }
     #endif
     worked("field-edit-read", id)
-    let delivered = field.text ?? ""
     let marked = field.markedTextRange != nil
-    var capture = allowed || marked ? FieldCapture().extending(field) : FieldCapture()
-    if marked || composingFields[id] != nil {
+    let delivered = field.text ?? ""
+    var capture = FieldCapture.editing(field, allowed: allowed, marked: marked)
+    let composition = composingFields[id]
+    if marked || composition != nil {
       capture = compositionCapture(id, extending: capture)
-      let repeated = composingFields[id]?.settlementText?.utf8.elementsEqual(delivered.utf8) == true
+      let repeated = composition?.settlementText?.utf8.elementsEqual(delivered.utf8) == true
       if repeated { retainCompositionCapture(id, capture) }
       if !repeated { composingFields[id] = fieldComposition(delivered, capture) }
       if !marked { textFieldDidChangeSelection(field) }
@@ -414,7 +418,7 @@ extension SessionView: UITextFieldDelegate {
   }
   #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
     @discardableResult func deliverText(
-      _ shown: ShownTarget, _ value: String, capture: FieldCapture? = nil
+      _ shown: ShownTarget, _ value: String, capture: FieldCapture
     ) -> Bool {
       guard let session else { return false }
       var target = shown.target
@@ -425,11 +429,7 @@ extension SessionView: UITextFieldDelegate {
       }
       if !accepted { refuse(sessionError()) }
       if queued {
-        if capture?.isSecure == true, let field = views[target.node] as? UITextField,
-          field.markedTextRange == nil
-        {
-          clearCompositionCapture(target.node)
-        }
+        consumeQueuedFieldCapture(target.node, capture)
         rememberFieldDelivery(target.node, value)
         runPosted(shown: true)
       }

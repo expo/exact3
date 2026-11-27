@@ -146,6 +146,7 @@ struct Named {
 }
 
 pub(crate) struct Gpu {
+    pub(crate) globals_bytes: u64,
     generation: u32,
     /// Layer writes asked for and not yet written whole, in the order asked.
     pub writes: Vec<LayerWrite>,
@@ -198,6 +199,7 @@ pub(crate) fn extent([width, height]: [u32; 2]) -> Size {
 impl Gpu {
     pub fn new(generation: u32) -> Gpu {
         Gpu {
+            globals_bytes: GLOBALS_BYTES,
             generation,
             writes: Vec::new(),
             external: false,
@@ -300,7 +302,7 @@ impl Gpu {
                 storage(4, Stages::Vertex),
             ];
             w.push(Command::CreateBindGroupLayout(layout, entries));
-            let globals = self.buffer(w, GLOBALS_BYTES, BufferUsage::UNIFORM);
+            let globals = self.buffer(w, self.globals_bytes, BufferUsage::UNIFORM);
             self.base = Some(Base {
                 layout,
                 globals,
@@ -417,7 +419,7 @@ impl Gpu {
                 for (now, slot_group) in core.iter_mut().enumerate() {
                     let group = self.handle();
                     let entries = vec![
-                        whole(0, globals, GLOBALS_BYTES),
+                        whole(0, globals, self.globals_bytes),
                         whole(1, pose[now ^ 1], pose_bytes),
                         whole(2, pose[now], pose_bytes),
                         whole(3, b0.0, sizes[0]),

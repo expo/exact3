@@ -488,11 +488,7 @@ impl Host {
         let (Some(kind), Some(phase)) = (Observed::of(o.kind), Phase::of(o.phase)) else {
             return Err(Verdict::Dropped);
         };
-        let text = value
-            .get(o.value_offset as usize..)
-            .and_then(|v| v.get(..o.value_count as usize))
-            .and_then(|v| std::str::from_utf8(v).ok())
-            .ok_or(Verdict::Dropped)?;
+        let text = observation_text(o, value)?;
         let edit = matches!(kind, Observed::Composition | Observed::Value);
         let retire = kind == Observed::Composition
             && matches!(phase, Phase::Completed | Phase::Cancelled)
@@ -918,4 +914,25 @@ impl Host {
         self.scene = Producer::new(self.session, generation)?;
         Ok(())
     }
+
+    #[doc(hidden)]
+    #[cfg(exact_native)]
+    pub fn acknowledged_observation(&self) -> Acknowledgement {
+        Acknowledgement::new(
+            self.session,
+            self.scene.acknowledged_revision(),
+            self.scene.generation(),
+        )
+    }
+}
+
+/// Read the checked UTF-8 range of an observation.
+#[doc(hidden)]
+#[inline(always)]
+pub fn observation_text(record: Observation, value: &[u8]) -> Result<&str, Verdict> {
+    value
+        .get(record.value_offset as usize..)
+        .and_then(|v| v.get(..record.value_count as usize))
+        .and_then(|v| std::str::from_utf8(v).ok())
+        .ok_or(Verdict::Dropped)
 }

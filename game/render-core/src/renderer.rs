@@ -138,6 +138,7 @@ pub struct Renderer {
     pub(crate) lifetime: Option<Lifetime>,
     revision: Revision,
     pub(crate) tick: Tick,
+    pub(crate) write_globals: crate::time::Write,
     pub(crate) serial: u64,
     /// The rows of the simulation's looks that a producer was given.
     known: OrderedSet<(Owner, u64)>,
@@ -187,6 +188,7 @@ impl Renderer {
             lifetime: None,
             revision: Revision(0),
             tick: Tick(0),
+            write_globals: |gpu, w, _, _, bytes| gpu.globals(w, bytes),
             serial: 0,
             known: OrderedSet::new(),
             seats: KeyMap::new(),
@@ -332,9 +334,15 @@ impl Renderer {
         self.arrival |= registered.arrival;
         store.track_poses = registered.wants_poses;
         store.pose_order = registered.pose_order;
+        let mut shader = Shader::assemble(name, &registered.shader);
+        if let Some(time) = registered.time {
+            self.write_globals = time.write;
+            self.gpu.globals_bytes = crate::gpu::GLOBALS_BYTES + 16;
+            (time.shader)(&mut shader.text);
+        }
         self.slots.push(Slot {
             producer,
-            shader: Shader::assemble(name, &registered.shader),
+            shader,
             store,
             moved: Vec::new(),
             registered,
@@ -1137,9 +1145,8 @@ impl Renderer {
     /// With `n` zero it presents the simulation as it is, which changes nothing
     /// when nothing was edited.
     ///
-    /// When the simulation started over (a restore, a load, another simulation),
-    /// it is read before it steps, so the first tick after is drawn between the
-    /// restored poses and the next.
+    /// A restarted simulation is presented and read before stepping, preserving
+    /// interpolation from the restored poses.
     pub fn advance(
         &mut self,
         sim: &mut Sim,
@@ -1149,6 +1156,9 @@ impl Renderer {
     ) -> PresentReport {
         let over = self.starts_over(sim) && !self.fault(RenderFault::AdvanceUnread);
         if over {
+            if self.lifetime.is_some() && sim.looks().serial() == sim.looks().reset_serial() {
+                sim.present(settings);
+            }
             for view in views.iter_mut() {
                 sim.prepare_view(view, settings);
             }
@@ -1188,6 +1198,9 @@ impl Renderer {
     ) -> PresentReport {
         let over = self.starts_over(sim) && !self.fault(RenderFault::AdvanceUnread);
         if over {
+            if self.lifetime.is_some() && sim.looks().serial() == sim.looks().reset_serial() {
+                sim.present(settings);
+            }
             for view in views.iter_mut() {
                 sim.prepare_view(view, settings);
             }
@@ -1263,7 +1276,9 @@ impl Renderer {
         {
             self.counters.layer_bytes += self.gpu.layer_bytes;
         }
+        let globals_bytes = self.gpu.globals_bytes;
         self.gpu = Gpu::new(generation);
+        self.gpu.globals_bytes = globals_bytes;
         self.gpu.external = self.arrival;
         (self.gpu.faults, self.gpu.bound) = (self.faults, bound);
         // The producers keep what was written: every layer is written again, in

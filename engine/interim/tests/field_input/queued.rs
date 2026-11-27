@@ -1,6 +1,11 @@
 use super::*;
 use exact_scene::{Observed, Phase};
 
+#[path = "completion.rs"]
+mod completion;
+#[path = "field_free.rs"]
+mod field_free;
+
 const TWO_FIELDS: &str = r#"component App
   state draft = "initial"
   action edit(value: string)

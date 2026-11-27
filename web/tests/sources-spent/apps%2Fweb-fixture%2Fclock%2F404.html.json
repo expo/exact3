@@ -1,10 +1,10 @@
 {
   "apps/web-fixture/clock/404.html": {
-    "after_brotli": 7664,
-    "after_raw": 23931,
-    "after_reason": "Publication-scoped browser entry records and checked route startup. The corrective history receipt carries pending arrivals.\nVisit ids and redo under the recorded id add 556 raw and 147 Brotli bytes.\nEnforcing the sensitive-field rule on every entry write removes 36 raw and 8 Brotli bytes.\nThe route publication omits instance helpers and routing branches the plan cannot use.\nThe route session reads the browser entry, preserves fragments and places scroll with +31 raw and +10 Brotli bytes on this document.",
-    "after_script": 23583,
-    "after_script_brotli": 7565,
+    "after_brotli": 7672,
+    "after_raw": 23948,
+    "after_reason": "Publication-scoped browser entry records and checked route startup. The corrective history receipt carries pending arrivals.\nVisit ids and redo under the recorded id add 556 raw and 147 Brotli bytes.\nEnforcing the sensitive-field rule on every entry write removes 36 raw and 8 Brotli bytes.\nThe route publication omits instance helpers and routing branches the plan cannot use.\nThe route session reads the browser entry, preserves fragments and places scroll with +31 raw and +10 Brotli bytes on this document.\nPreserving the original reply verdict adds 17 raw bytes and adds 8 Brotli bytes.",
+    "after_script": 23600,
+    "after_script_brotli": 7573,
     "before_brotli": 6732,
     "before_raw": 20962,
     "bindings_brotli": 0,

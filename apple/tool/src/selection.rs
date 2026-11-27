@@ -10,7 +10,7 @@ macro_rules! presenter {
     };
 }
 macro_rules! names {
-    ($($name:ident => $field:ident [$catalogue:ident]),*) => {
+    ($($name:ident => $field:ident [$catalogue:ident $($selection:tt)*]),*) => {
         const NAMES: &[&str] = &[$(stringify!($name)),*];
         const PRESENTERS: &[bool] = &[$(presenter!($catalogue)),*];
     };
@@ -265,7 +265,9 @@ pub fn swift(bytes: &[u8]) -> Result<(String, String)> {
 pub(crate) fn swift_registry(bytes: &[u8]) -> Result<((String, String), bool)> {
     let required = Interim::required_links(bytes)?;
     macro_rules! select {
-        ($($name:ident => $field:ident [$catalogue:ident]),*) => { vec![$(if required.$field.is_some() { Some(stringify!($name)) } else { None }),*] };
+        ($($name:ident => $field:ident [$($selection:tt)*]),*) => {
+            [$(apple_links!(@required required, $field [$($selection)*]).then_some(stringify!($name))),*]
+        };
     }
     let selected: Vec<_> = apple_links!(select).into_iter().flatten().collect();
     let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;

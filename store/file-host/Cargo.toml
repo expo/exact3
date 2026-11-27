@@ -34,6 +34,7 @@ exact-store-faults = { path = "../faults" }
 exact-store-memory = { path = "../memory" }
 exact-store-reader = { path = "../reader" }
 exact-store-sqlite = { path = "../sqlite" }
+exact-store-web = { path = "../web", features = ["observe"] }
 rusqlite = { version = "0.41.1", features = ["bundled"] }
 tempfile = "3"
 

@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { rejectionMessage } from './differential.mjs';
 
 async function firstMeasuredPaint(page, size) {
   const readWork = () => page.getByTestId('list').evaluate(list => list.windowRowWork ?? null);
@@ -55,22 +56,22 @@ export function registerFirstMeasuredPaint(withPage, seed, engine) {
   test('deferring measured placement fails the first-paint check', async () => {
     seed('element', 'release', 'deferred-measurement',
       '&&state.rows===state.next)windowBand(node,state,undefined,true);', ')void 0;', '-tall');
-    await expect(withPage('element', 'release', page => firstMeasuredPaint(page, 24), '-deferred-measurement'))
-      .rejects.toThrow('adjacent rows in the first measured paint');
+    expect(await rejectionMessage(withPage('element', 'release', page => firstMeasuredPaint(page, 24), '-deferred-measurement')))
+      .toMatch('adjacent rows in the first measured paint');
   });
 
   if (engine === 'webkit') test('rebuilding the band during resize delivery causes an undelivered notification', async () => {
     seed('document', 'development', 'resize-rebuild',
       'windowBand(node,state,undefined,true);', 'windowBand(node,state);', '-tall');
-    await expect(withPage('document', 'development', page => firstMeasuredPaint(page, 24), '-resize-rebuild'))
-      .rejects.toThrow('ResizeObserver loop completed with undelivered notifications');
+    expect(await rejectionMessage(withPage('document', 'development', page => firstMeasuredPaint(page, 24), '-resize-rebuild')))
+      .toMatch('ResizeObserver loop completed with undelivered notifications');
   });
 
   test('replaying the measured reconciliation fails the first-paint work bound', async () => {
     const settle = 'if(state.resize(entries)&&state.rows===state.next)windowBand(node,state,undefined,true);';
     seed('element', 'development', 'replay-measurement', settle,
       'if(state.resize(entries)&&state.rows===state.next)for(let pass=0;pass<8;pass++)windowBand(node,state,undefined,true);', '-tall');
-    await expect(withPage('element', 'development', page => firstMeasuredPaint(page, 24), '-replay-measurement'))
-      .rejects.toThrow('first-paint reconciliation passes');
+    expect(await rejectionMessage(withPage('element', 'development', page => firstMeasuredPaint(page, 24), '-replay-measurement')))
+      .toMatch('first-paint reconciliation passes');
   });
 }

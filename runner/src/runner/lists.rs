@@ -155,7 +155,7 @@ impl<D: DataSource> Runner<D> {
             return self.update_tree(true, |tree, u| tree.update(u));
         }
         let prior_batch = self.batch;
-        self.update_into_views(&requests, true).inspect_err(|_| {
+        self.dispatch_seek(&requests, true).inspect_err(|_| {
             // A finished document has already applied these requests.
             if self.batch == prior_batch {
                 self.into_view = requests;
@@ -240,6 +240,17 @@ impl<D: DataSource> Runner<D> {
         self.turn = turn;
         self.ids = ids;
         self.tree = Some(tree);
+        self.finish_update_ops(settled, result)
+    }
+
+    // The instance evaluation has several callers with distinct update
+    // closures. They all hand their records to the same settlement path.
+    #[inline(never)]
+    fn finish_update_ops(
+        &mut self,
+        settled: bool,
+        result: Result<EvaluatedUpdate, crate::instance::InstanceError>,
+    ) -> Result<UpdateOps, RunnerError> {
         let (ops, surfaces, work) = match result {
             Ok((ops, surfaces, notes, renewed, shown, work)) => {
                 self.notes = notes;
@@ -270,5 +281,14 @@ impl<D: DataSource> Runner<D> {
 type UpdateOps = (
     Vec<exact_kernel::Op>,
     Vec<crate::SurfaceUpdate>,
+    crate::instance::InstanceWork,
+);
+
+type EvaluatedUpdate = (
+    Vec<exact_kernel::Op>,
+    Vec<crate::SurfaceUpdate>,
+    Vec<String>,
+    Vec<ViewId>,
+    crate::instance::collection::shown::RowsShown,
     crate::instance::InstanceWork,
 );

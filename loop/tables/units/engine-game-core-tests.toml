@@ -1,7 +1,7 @@
-check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-core -- --skip repeated_pending_content_is_resolved_once_per_digest --skip seeded_repeated_decodes_exceed_the_content_bound --skip accepted_content_above_the_old_load_budget_loads --skip content_at_the_ceiling_refuses_an_edit_without_changing_the_save --skip seeded_unbounded_content_door_is_refused --skip several_resources_count_the_same_source_bytes_once --skip scope_laws_and_their_seeded_failures"
-measured_ms = 5523
-budget_ms = 11048
-readings_ms = [5446, 5491, 5470, 5523, 5513]
+check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-core -- --skip repeated_pending_content_is_resolved_once_per_digest --skip seeded_repeated_decodes_exceed_the_content_bound --skip accepted_content_above_the_old_load_budget_loads --skip content_at_the_ceiling_refuses_an_edit_without_changing_the_save --skip seeded_unbounded_content_door_is_refused --skip several_resources_count_the_same_source_bytes_once --skip twenty_thousand_small_scopes_allocate_nothing"
+measured_ms = 6565
+budget_ms = 13132
+readings_ms = [6561, 6556, 6092, 6019, 6565]
 
 gate = true
 

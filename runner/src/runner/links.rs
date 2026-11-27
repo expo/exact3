@@ -1,9 +1,15 @@
 //! What a host links of the answers the runner gives itself (LLP 1047 D3).
 
-use super::{canvas2d, router, RequestLinks, RunnerError, TransportLinks};
-use crate::DataError;
-use exact_kernel::NodeType::{Canvas, List};
-use exact_plan::{Opcode, Plan, Stdlib, Value};
+use super::{
+    canvas2d, into_view::SeekDriver, router, DataSource, RequestLinks, Runner, RunnerError,
+    TransportLinks,
+};
+use crate::{instance::collection::IntoView, DataError};
+use exact_kernel::{
+    NodeType::{Canvas, List},
+    PropId,
+};
+use exact_plan::{BindingKind, Opcode, Plan, Stdlib, StrId, Value};
 
 /// What a host links of the answers the runner gives itself (LLP 1047 D3):
 /// each capability's, or `None` when the artifact doesn't link it, so its
@@ -38,6 +44,41 @@ pub struct RunnerLinks {
     /// transitions and keyframes (LLP 1019 §13 D10), which the runner
     /// plays: `None` where a browser plays them.
     pub text_axes: super::text_axes::TextAxesLink,
+}
+
+/// A registry's links, with the seek entry for the runner's data source.
+pub struct RunnerSelection<D: DataSource> {
+    pub(super) links: RunnerLinks,
+    pub(super) seek: Option<SeekDriver<D>>,
+}
+
+impl<D: DataSource> Copy for RunnerSelection<D> {}
+impl<D: DataSource> Clone for RunnerSelection<D> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<D: DataSource> From<RunnerLinks> for RunnerSelection<D> {
+    #[inline(always)]
+    fn from(links: RunnerLinks) -> Self {
+        Self {
+            links,
+            seek: links
+                .lists
+                .is_some_and(crate::ListLinks::has_seek)
+                .then_some(Runner::drive_seek),
+        }
+    }
+}
+
+impl<D: DataSource> RunnerSelection<D> {
+    /// Install the registry's router for the admitted plan.
+    pub fn with_router(mut self, router: RouterLink, plan: &Plan) -> Result<Self, String> {
+        self.links.router = router;
+        self.links.check(plan)?;
+        Ok(self)
+    }
 }
 
 /// How the VM reaches the `format` capability's entries, when linked: the
@@ -94,16 +135,31 @@ impl RunnerLinks {
 // Selection and refusal share this roster; admission never takes optional function addresses.
 macro_rules! roster {
     ($($field:ident),* $(,)?) => {
-        struct Required { $($field: bool),* }
+        struct Required { seek: bool, $($field: bool),* }
         impl Required {
             fn links(self) -> RunnerLinks {
-                RunnerLinks { $($field: if self.$field { RunnerLinks::ALL.$field } else { None }),* }
+                let links = RunnerLinks {
+                    $($field: if self.$field { RunnerLinks::ALL.$field } else { None }),*
+                };
+                RunnerLinks {
+                    lists: links.lists.map(|all| {
+                        if self.seek { all } else { &crate::LISTS_WITHOUT_SEEK }
+                    }),
+                    ..links
+                }
             }
             fn check(self, links: RunnerLinks) -> Result<(), String> {
                 let mut missing = vec![];
                 $(if self.$field && links.$field.is_none() { missing.push(stringify!($field)); })*
+                if self.seek_missing(links) && links.lists.is_some() {
+                    missing.push("seek");
+                }
                 if missing.is_empty() { return Ok(()); }
                 Err(format!("missing links: {}; supply these capability links", missing.join(", ")))
+            }
+
+            fn seek_missing(&self, links: RunnerLinks) -> bool {
+                self.seek && !links.lists.is_some_and(crate::ListLinks::has_seek)
             }
         }
     };
@@ -135,6 +191,9 @@ impl RunnerLinks {
         if required.transport && self.transport.is_none() {
             missing.push("transport");
         }
+        if required.seek_missing(self) {
+            missing.push("seek");
+        }
         if missing.is_empty() {
             Ok(())
         } else {
@@ -151,9 +210,14 @@ impl RunnerLinks {
 }
 fn requirements(p: &Plan) -> Required {
     let node = |kind| p.nodes.iter().any(|n| n.node_type == kind as u8);
-    let (mut format, mut geometry) = (p.format.is_some(), false);
+    let (mut format, mut geometry, mut seek) = (p.format.is_some(), false, false);
     p.each_code(&mut |c| {
         for i in crate::vm::instructions(p.code(c)).flatten() {
+            if i.op == Opcode::Command
+                && IntoView::is_list_command(p.str(StrId(i.args[0] as u32)), i.args[1] as usize)
+            {
+                seek = true;
+            }
             if i.op != Opcode::Call {
                 continue;
             }
@@ -166,6 +230,18 @@ fn requirements(p: &Plan) -> Required {
             }
         }
     });
+    let lists = node(List);
+    if lists && !seek {
+        let mut group = false;
+        let mut handle = false;
+        for b in p.bindings.iter() {
+            if b.kind == BindingKind::Prop {
+                group |= b.id == PropId::ReorderGroup as u16;
+                handle |= b.id == PropId::ReorderFor as u16;
+            }
+        }
+        seek = group && handle;
+    }
     Required {
         transport: !p.sequences.is_empty()
             || p.resources
@@ -176,7 +252,9 @@ fn requirements(p: &Plan) -> Required {
             || !p.mutations.is_empty()
             || !p.resources.is_empty(),
         router: p.router.is_some(),
-        lists: node(List),
+        lists,
+        // A seek command in a plan with no list is refused as a missing list, as it was.
+        seek: seek && lists,
         canvas: node(Canvas),
         format,
         geometry,
@@ -201,6 +279,65 @@ mod tests {
     impl DataSource for Data {
         fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
             Ok(Value::Number(1.))
+        }
+    }
+
+    #[test]
+    fn compiled_row_commands_and_grouped_handles_select_the_seek_driver() {
+        for (command, group, row, seek) in [
+            ("", "", "text log", false),
+            ("    scrollIntoView(\"top\")\n", "", "text log", false),
+            (
+                "    scrollIntoView(\"feed\", \"80\")\n",
+                "",
+                "text log",
+                true,
+            ),
+            ("", " reorderGroup=\"board\"", "text log", false),
+            (
+                "",
+                "",
+                "column reorderFor=\"feed\"\n            text log",
+                false,
+            ),
+            (
+                "",
+                " reorderGroup=\"board\"",
+                "column reorderFor=\"feed\"\n            text log",
+                true,
+            ),
+        ] {
+            let plan = contract::compile(&format!(
+                r#"component App
+  state log = ""
+  action go
+    log = "scrollIntoView"
+{command}  action dropRow(item: string, before: option<string>)
+    log = item
+  view
+    column id="top"
+      button "Go" press=go
+      list id="feed" virtualized=true height=80 reorderdrop=dropRow{group}
+        for i in range(81) key=`${{i}}`
+          {row}
+"#
+            ))
+            .unwrap();
+            let selected = RunnerLinks::required(&plan);
+            assert_eq!(
+                selected.lists.unwrap().has_seek(),
+                seek,
+                "{command}{group}{row}"
+            );
+            let unselected = RunnerLinks {
+                lists: Some(&crate::LISTS_WITHOUT_SEEK),
+                ..selected
+            };
+            assert_eq!(
+                unselected.check(&plan).is_err(),
+                seek,
+                "{command}{group}{row}"
+            );
         }
     }
 

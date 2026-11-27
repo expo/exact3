@@ -1,6 +1,6 @@
 //! The plan of a job (LLP 1172.026.004.002.000 §2.2): its inputs joined into connected
 //! components by inclusive key intervals, each moved or rewritten, in key order.
-#[cfg(test)]
+#[cfg(any(test, feature = "observe"))]
 use super::Seed;
 use super::{Families, Part};
 use std::ops::Range;
@@ -41,9 +41,12 @@ pub struct Plan<'a> {
     next: Vec<usize>,
     /// For the log's split: each input's first part above the last log key taken.
     above: Vec<usize>,
-    #[cfg(test)]
+    /// Parts, by file and offset, that are rewritten wherever they lie: a merge in
+    /// progress narrowed them, so their bytes hold rows below their interval.
+    pub fixed: Vec<(u32, u64)>,
+    #[cfg(any(test, feature = "observe"))]
     pub(crate) seed: Seed,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "observe"))]
     pub(crate) work: u64,
 }
 
@@ -61,9 +64,10 @@ impl<'a> Plan<'a> {
             at: 0,
             next: vec![0; inputs.len()],
             above: vec![0; inputs.len()],
-            #[cfg(test)]
+            fixed: Vec::new(),
+            #[cfg(any(test, feature = "observe"))]
             seed: Seed::None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "observe"))]
             work: 0,
         }
     }
@@ -73,7 +77,7 @@ impl<'a> Plan<'a> {
     pub fn next(&mut self, mut remain: impl FnMut(&Part) -> bool) -> Option<Step> {
         let (item, first, last) = self.take()?;
         let mut high = last;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "observe"))]
         if self.seed == Seed::FirstKeyOnly {
             high = first;
         }
@@ -81,7 +85,7 @@ impl<'a> Plan<'a> {
         let mut items = vec![item];
         while let Some(first) = self.head().map(|(first, _)| first) {
             let joins = first <= high;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "observe"))]
             let joins = match self.seed {
                 Seed::TouchMoves => first < high,
                 Seed::RewriteAll => true,
@@ -92,7 +96,7 @@ impl<'a> Plan<'a> {
             }
             let (item, first, last) = self.take()?;
             let _ = first;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "observe"))]
             let last = if self.seed == Seed::FirstKeyOnly {
                 first
             } else {
@@ -103,7 +107,8 @@ impl<'a> Plan<'a> {
         }
         if let [Item::Part(input, index)] = items[..] {
             let part = &self.inputs[input][index];
-            if part.deletes == 0 || remain(part) {
+            let fixed = self.fixed.contains(&(part.file, part.offset));
+            if !fixed && (part.deletes == 0 || remain(part)) {
                 return Some(Step::Move(input, index));
             }
         }
@@ -166,7 +171,7 @@ impl<'a> Plan<'a> {
     fn between(&mut self, before: &[u8], key: &[u8]) -> bool {
         let mut found = false;
         for (input, parts) in self.inputs.iter().enumerate() {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "observe"))]
             if self.seed == Seed::ScanGaps {
                 self.work += parts.len() as u64;
                 found |= parts
@@ -189,7 +194,7 @@ impl<'a> Plan<'a> {
 
     #[inline]
     fn count(&mut self, _steps: u64) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "observe"))]
         {
             self.work += _steps;
         }

@@ -790,13 +790,21 @@ impl<D: DataSource> Runner<D> {
         #[cfg(exact_native)]
         let (stated, prepared_dialogs) = self.prepare_dialog_commands(stated);
         for command in stated {
-            if command.name != "scrollIntoView" || command.args.len() != 7 {
+            if !crate::instance::collection::IntoView::is_list_command(
+                &command.name,
+                command.args.len(),
+            ) {
                 self.commands.push(command);
                 continue;
             }
-            match crate::instance::collection::IntoView::from_command(&command.args) {
-                Ok(request) => self.into_view.push(request),
-                Err(why) => self.log(format!("scrollIntoView refused: {why}")),
+            let queued = self
+                .links
+                .lists
+                .and_then(|lists| lists.seek.as_ref())
+                .ok_or_else(|| super::into_view::MISSING_SEEK.to_owned())
+                .and_then(|seek| (seek.queue)(&mut self.into_view, &command.args));
+            if let Err(why) = queued {
+                self.log(format!("scrollIntoView refused: {why}"));
             }
         }
         let mut apply = || {

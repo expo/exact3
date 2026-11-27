@@ -1,0 +1,118 @@
+//! The instruments' medium: every sync the host issues is answered here without reaching
+//! the disk and counted, and the free space, once set, falls as files grow and rises as
+//! they are removed. A production build has none of it: `Names` issues the sync directly.
+use super::*;
+
+/// A defect seeded in the stop record, each refused by a law of the error explorer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Defect {
+    #[default]
+    None,
+    /// A failed read stops the writer before the call's first visible write.
+    ReadStops,
+    /// Reads are served after the writer stopped.
+    ReadsAfterStop,
+    /// Admission spends the two units kept for the next floor.
+    SpendsKeptUnits,
+}
+
+pub struct Medium {
+    pub defect: Defect,
+    /// Answers syncs without issuing them. A check whose subject is the medium clears it.
+    pub counted: bool,
+    /// Syncs answered without reaching the disk.
+    pub syncs: u64,
+    /// Free bytes, or the volume's own when unset.
+    pub free: Option<u64>,
+    /// Whether a file's growth was refused for space.
+    pub refused: bool,
+    /// Bytes charged to each file, by inode, in whole units.
+    held: BTreeMap<u64, u64>,
+}
+impl Default for Medium {
+    fn default() -> Self {
+        Self {
+            defect: Defect::None,
+            counted: true,
+            syncs: 0,
+            free: None,
+            refused: false,
+            held: BTreeMap::new(),
+        }
+    }
+}
+impl Medium {
+    /// Whether a sync is answered here; the host issues it otherwise.
+    pub fn sync(&mut self) -> bool {
+        self.syncs += u64::from(self.counted);
+        self.counted
+    }
+    fn charged(&mut self, ino: u64, len: u64) -> &mut u64 {
+        self.held
+            .entry(ino)
+            .or_insert_with(|| len.next_multiple_of(UNIT as u64))
+    }
+    /// Charges a file grown to `end` bytes; refuses for space before anything lands.
+    pub fn grow(&mut self, file: &File, end: u64) -> io::Result<()> {
+        let Some(free) = self.free else {
+            return Ok(());
+        };
+        let meta = file.metadata()?;
+        let held = self.charged(meta.ino(), meta.len());
+        let need = end.next_multiple_of(UNIT as u64).saturating_sub(*held);
+        if need > free {
+            self.refused = true;
+            return Err(io::Error::new(
+                io::ErrorKind::StorageFull,
+                "no space left on the instruments' medium",
+            ));
+        }
+        *held += need;
+        self.free = Some(free - need);
+        Ok(())
+    }
+    /// Returns what a name about to be unlinked or replaced holds.
+    pub fn release(&mut self, path: &Path) {
+        if self.free.is_none() {
+            return;
+        }
+        let Ok(meta) = fs::metadata(path) else {
+            return;
+        };
+        if meta.is_file() {
+            let held = *self.charged(meta.ino(), meta.len());
+            self.held.remove(&meta.ino());
+            self.free = self.free.map(|f| f + held);
+        }
+    }
+}
+
+/// The real leg: the same history with syncs issued and with syncs counted returns the
+/// same rows, and the counted leg answers as many syncs as the real one issues.
+#[test]
+fn counted_syncs_answer_what_the_real_leg_issues() {
+    let run = |counted: bool| {
+        let root = tempfile::tempdir().unwrap();
+        let host = NativeDirectory::new(PARTITION, Default::default());
+        host.medium.borrow_mut().counted = counted;
+        let mut h = host.create(root.path(), 11, 1).unwrap();
+        h.commit(&put(&[1], 20), Durability::Strict).unwrap();
+        host.close(h).unwrap();
+        let h = host.open(root.path(), 2).unwrap();
+        let rows = all_rows(&h).unwrap();
+        drop(h);
+        let syncs = host
+            .events
+            .borrow()
+            .iter()
+            .filter(|op| matches!(op, NativeOp::Sync(_) | NativeOp::Directory(_)))
+            .count() as u64;
+        let answered = host.medium.borrow().syncs;
+        (rows, syncs, answered)
+    };
+    let (real, issued, none) = run(false);
+    let (rows, noted, answered) = run(true);
+    assert_eq!((none, &rows), (0, &real));
+    assert!(issued > 0);
+    assert_eq!((noted, answered), (issued, issued));
+}

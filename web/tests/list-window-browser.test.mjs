@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
 import { tool } from '../../tools/browser/paths.mjs';
-import { once } from './support/differential.mjs';
+import { once, rejectionMessage } from './support/differential.mjs';
 import { fragmentLanding, fragmentCost } from './support/list-window-fragments.mjs';
 import { registerFirstMeasuredPaint } from './support/list-window-paint.mjs';
 import { measuredSelections, measuredSource, registerMeasuredCases } from './support/list-window-measured.mjs';
@@ -344,14 +344,14 @@ test('a full-band seed fails the mounted-row acceptance after publication', asyn
   const port = 'document', mode = 'release';
   const line = 'const end=Math.min(rows.length,Math.max(first,last+(offsetAt(last)<bottom)+1+(state.lead>0)));';
   seed(port, mode, 'full', line, 'const end=rows.length;');
-  await expect(withPage(port, mode, page => counts(page, port, mode), '-full')).rejects.toThrow('mount bound for 24 rows');
+  expect(await rejectionMessage(withPage(port, mode, page => counts(page, port, mode), '-full'))).toMatch('mount bound for 24 rows');
 });
 
 test('an excess retained-row walk fails the counted scroll acceptance', async () => {
   const port = 'element', mode = 'development';
   const line = 'windowWork.frames++;';
   seed(port, mode, 'excess', line, line + 'for(const row of rows)windowWork.positions++;');
-  await expect(withPage(port, mode, page => counts(page, port, mode), '-excess')).rejects.toThrow('scroll work in row positions at 24');
+  expect(await rejectionMessage(withPage(port, mode, page => counts(page, port, mode), '-excess'))).toMatch('scroll work in row positions at 24');
 });
 registerFirstMeasuredPaint(withPage, seed, engine);
 registerMeasuredCases({ withPage, seed, frames, changeDocument, engine, replyUrl });
@@ -385,7 +385,7 @@ async function checkCrossingLayout(page, port) {
 
 if (engine === 'chromium') {
   for (const mode of ['release','development']) for (const port of ['document','element']) {
-    test(port + ' ' + mode + ' reads before writing a crossing band', () => withPage(port, mode, async page => {
+    test.serial(port + ' ' + mode + ' reads before writing a crossing band', () => withPage(port, mode, async page => {
       for (const size of sizes) {
         await fill(page,size);
         await scroll(page,port,0);
@@ -394,14 +394,14 @@ if (engine === 'chromium') {
       }
     }));
   }
-  test('reading through a row write forces layout during a crossing', async () => {
+  test.serial('reading through a row write forces layout during a crossing', async () => {
     const anchor = 'rail.insertBefore(slot,next);';
     seed('element','release','forced-layout',anchor,anchor + 'void rail.offsetHeight;');
-    await expect(withPage('element','release',async page => {
+    expect(await rejectionMessage(withPage('element','release',async page => {
       await fill(page,84);
       await frames(page);
       await checkCrossingLayout(page,'element');
-    },'-forced-layout')).rejects.toThrow('no forced layout during a crossing');
+    },'-forced-layout'))).toMatch('no forced layout during a crossing');
   });
 }
 
@@ -475,14 +475,14 @@ test('a fixed rail height fails the append acceptance', async () => {
   const port = 'element', mode = 'release';
   const line = 'state.rail.style.height=(rows.length*pitch)+\'px\';';
   seed(port, mode, 'extent', line, 'state.rail.style.height=((state.initial ||= rows.length)*pitch)+\'px\';');
-  await expect(withPage(port, mode, page => journey(page, port), '-extent')).rejects.toThrow('append extent and anchor');
+  expect(await rejectionMessage(withPage(port, mode, page => journey(page, port), '-extent'))).toMatch('append extent and anchor');
 });
 
 test('retiring the focused row fails the focus acceptance', async () => {
   const port = 'element', mode = 'release';
   const line = 'if(i>=0&&(i<first||i>=end)&&!pins.includes(i))pins.push(i);';
   seed(port, mode, 'focus', line, '');
-  await expect(withPage(port, mode, page => journey(page, port), '-focus')).rejects.toThrow('focus stays with the off-band row');
+  expect(await rejectionMessage(withPage(port, mode, page => journey(page, port), '-focus'))).toMatch('focus stays with the off-band row');
 });
 
 async function edges(page, port) {
@@ -575,8 +575,8 @@ test('an estimate used as edge geometry fails the measured paging acceptance', a
     'const b=w.measured?.(last)===false?0:', 'const b='),
     'w.slots.get(len-1)?.firstElementChild?.getBoundingClientRect()',
     '{top:w.offsetAt(len-1)-w.offset+topOfPort(),bottom:w.offsetAt(len)-w.offset+topOfPort()}'.replaceAll('topOfPort()', 'n.getBoundingClientRect().top+n.clientTop')));
-  await expect(withPage('element','release',offPortTail,'-tall-premature-edge'))
-    .rejects.toThrow('a displaced tail has no laid-out edge');
+  expect(await rejectionMessage(withPage('element','release',offPortTail,'-tall-premature-edge')))
+    .toMatch('a displaced tail has no laid-out edge');
 });
 
 async function variableAnchor(page, port, mode, sizesToCheck = sizes, heldX = 120) {
@@ -652,29 +652,29 @@ for (const port of ['document', 'element']) for (const mode of ['release', 'deve
 
 test('discarding prefix correction fails the visible-anchor acceptance', async () => {
   measuredSeed('element', 'release', 'moving-anchor', 'offset=windowOffset(state,key,offset-top,rows)??offset;', '');
-  await expect(withPage('element', 'release', page => variableAnchor(page, 'element', 'release', [24]),
-    '-moving-anchor')).rejects.toThrow(/anchor frame|settled correction/);
+  expect(await rejectionMessage(withPage('element', 'release', page => variableAnchor(page, 'element', 'release', [24]),
+    '-moving-anchor'))).toMatch(/anchor frame|settled correction/);
 });
 
 test('shrinking during a pointer gesture fails the same scrollbar acceptance', async () => {
   measuredSeed('element', 'release', 'shrinking-rail', 'if(!force&&total<before&&(state.scrolling||state.pressed))return;', '');
-  await expect(withPage('element', 'release', page => variableAnchor(page, 'element', 'release', [24]),
-    '-shrinking-rail')).rejects.toThrow('the rail keeps its height while pressed');
+  expect(await rejectionMessage(withPage('element', 'release', page => variableAnchor(page, 'element', 'release', [24]),
+    '-shrinking-rail'))).toMatch('the rail keeps its height while pressed');
 });
 
 if(engine==='webkit')test('a native link drag releases the same held extent',async()=>{
   measuredSeed('element','release','lost-drag-end',"'pointercancel','dragend'","'pointercancel'");
   const drag = page => variableAnchor(page,'element','release',[24],380);
   await withPage('element','release',drag,'-variable');
-  await expect(withPage('element','release',drag,'-lost-drag-end'))
-    .rejects.toThrow('the rail settles after pointer release');
+  expect(await rejectionMessage(withPage('element','release',drag,'-lost-drag-end')))
+    .toMatch('the rail settles after pointer release');
 });
 test('walking retained measurements fails the separately counted prefix bound', async () => {
   const anchor = 'state.rowAt=y=>{';
   measuredSeed('element','development','prefix-walk',anchor,
     anchor + 'for(const row of rows)node.windowRowWork.prefix++;');
-  await expect(withPage('element','development',
-    page => variableAnchor(page,'element','development',[840]),'-prefix-walk')).rejects.toThrow(
+  expect(await rejectionMessage(withPage('element','development',
+    page => variableAnchor(page,'element','development',[840]),'-prefix-walk'))).toMatch(
       'prefix work follows observed rows and band visits');
 });
 
@@ -725,8 +725,8 @@ for (const [kind,anchor] of [
   ['font',"fonts.addEventListener('loading',settle,{signal});"],
 ]) test('retaining stale ' + kind + ' extents fails the invalidation acceptance',async () => {
   measuredSeed('element','release','stale-'+kind,anchor,'');
-  await expect(withPage('element','release',
-    page => invalidateMeasuredRows(page,'element',kind,24),'-stale-'+kind)).rejects.toThrow(
+  expect(await rejectionMessage(withPage('element','release',
+    page => invalidateMeasuredRows(page,'element',kind,24),'-stale-'+kind))).toMatch(
       'invalidating layout drops stale offscreen extents');
 });
 
@@ -735,7 +735,7 @@ test('using the whole spacer for the edge fails the same paging acceptance', asy
   seed(port, mode, 'end',
     'w.slots.get(len-1)?.firstElementChild?.getBoundingClientRect()',
     'w.rail.getBoundingClientRect()');
-  await expect(withPage(port, mode, page => edges(page, port), '-end')).rejects.toThrow('Expected: "0"');
+  expect(await rejectionMessage(withPage(port, mode, page => edges(page, port), '-end'))).toMatch('Expected: "0"');
 });
 
 test('an unrealized row has only its extent until it enters the document', () => withPage('document', 'release', async page => {
@@ -908,7 +908,7 @@ for (const port of ['document', 'element']) for (const mode of ['release', 'deve
 test('seed refuses a keyless rail', async () => {
   changeDocument('element-release-tabs', '-keyless', html =>
     once(html, "rail.dataset.k='window-rail';", ''));
-  await expect(withPage('element', 'release', stripBack, '-tabs-keyless')).rejects.toThrow(
+  expect(await rejectionMessage(withPage('element', 'release', stripBack, '-tabs-keyless'))).toMatch(
     'the route path includes the band rail');
 });
 
@@ -916,8 +916,8 @@ test('seed refuses a pixel-only restore after a prepend', async () => {
   changeDocument('element-release-anchor', '-pixel-only', html => exposeAnchors(
     once(html, 'function windowOffset({next,keys,offsetAt},key,within,rows,i){',
       'function windowOffset({next,keys,offsetAt},key,within,rows,i){if(i!==undefined&&rows?.length)return offsetAt(i)+within;')));
-  await expect(withPage('element', 'release', page => anchorRecord(page, 'element'),
-    '-anchor-pixel-only')).rejects.toThrow('restore follows the inserted prefix');
+  expect(await rejectionMessage(withPage('element', 'release', page => anchorRecord(page, 'element'),
+    '-anchor-pixel-only'))).toMatch('restore follows the inserted prefix');
 });
 
 async function constrainedPort(page) {
@@ -1113,7 +1113,7 @@ for (const mode of ['release','development']) {
     withPage('element',mode,bottomCorrection,'-anchor'));
   test('' + mode + ' inherits anchoring suppression at zero', () =>
     withPage('element',mode,prependAtZero));
-  test('' + mode + ' re-arms a laid-out edge when it leaves the band', () =>
+  test.serial('' + mode + ' re-arms a laid-out edge when it leaves the band', () =>
     withPage('element',mode,edgeRearm,'-tall'));
   for (const port of ['document','element']) test('' + mode + ' realizes fragments in a ' + port + ' port', () =>
     withPage(port,mode,page=>fragments(page,port),'-fragment-baked'));
@@ -1175,12 +1175,12 @@ test('one discovery and bounded prefix work for an append', async () => {
 
 test('seed catches a full key walk during a band', async () => {
   changeDocument('element-development-variable','-walk-band',html => observeRowReads(html,true));
-  await expect(withPage('element','development',page => appendCost(page,840),'-variable-walk-band'))
-    .rejects.toThrow('one band never walks the retained source');
+  expect(await rejectionMessage(withPage('element','development',page => appendCost(page,840),'-variable-walk-band')))
+    .toMatch('one band never walks the retained source');
 });
 
 for(const transition of ['Back','reload'])test('awaited '+transition+' must restore measured rows by key',async()=>{
-  await expect(withPage('element','release',async page=>{
+  expect(await rejectionMessage(withPage('element','release',async page=>{
     // A biased estimate and authored heights reproduce the drift without changing the row on revisit.
     for(let i=0;i<=30;i+=3){
       await scroll(page,'element',i*132+12);
@@ -1210,21 +1210,21 @@ for(const transition of ['Back','reload'])test('awaited '+transition+' must rest
     expect(after,'the arrival also has a real measured row').toMatch(/^row-[0-9]+$/);
     console.log(JSON.stringify({awaited:transition,departure:before,arrival:after}));
     expect(after,'the route restores the same measured item').toBe(before);
-  },'-tall-baked')).rejects.toThrow('the route restores the same measured item');
+  },'-tall-baked'))).toMatch('the route restores the same measured item');
 });
 
 test('seed refuses a document window in a constrained column', async () => {
   // Recreate a wrongly admitted publication by constraining the same window's owner.
-  await expect(withPage('document','release',async page => {
+  expect(await rejectionMessage(withPage('document','release',async page => {
     await page.addStyleTag({content:'div:has(>[data-testid=list]){height:480px !important}'});
     await constrainedPort(page);
-  })).rejects.toThrow('the element port has a row at its offset');
+  }))).toMatch('the element port has a row at its offset');
 });
 
 test('seed drops a removed row only on the band frame', async () => {
   seed('element','release','stale-press',
     'windowPatchBand(state,rows,keys);','{}');
-  await expect(withPage('element','release',retiredInput,'-stale-press')).rejects.toThrow(
+  expect(await rejectionMessage(withPage('element','release',retiredInput,'-stale-press'))).toMatch(
     'a removed row cannot commit its action');
 });
 
@@ -1236,8 +1236,8 @@ test('seed adopts a row at the wrong item position', async () => {
   // Keep only the identity mismatch when exercising the identity check.
   changeDocument(key + '-position-only','-same-shape',html => once(html,
     '||!windowShape(slot.firstElementChild,row)', ''));
-  await expect(withPage('element','release',differentBake,'-new-shape-baked-prior-markup-position-only-same-shape',
-    rememberBakedRow)).rejects.toThrow('a different item is never adopted');
+  expect(await rejectionMessage(withPage('element','release',differentBake,'-new-shape-baked-prior-markup-position-only-same-shape',
+    rememberBakedRow))).toMatch('a different item is never adopted');
 });
 
 function rememberBakedRow() {
@@ -1266,44 +1266,44 @@ for(const mode of ['release','development'])test(''+mode+' rejects a baked child
 test('seed reuses a child of the wrong tag',async()=>{
   changeDocument('element-release-shape-baked','-tag-blind',html=>once(wrongBakedTag(html),
     '||!windowShape(slot.firstElementChild,row)',''));
-  await expect(withPage('element','release',bakedTag,'-shape-baked-tag-blind',rememberBakedRow))
-    .rejects.toThrow('a baked child keeps the accepted tag');
+  expect(await rejectionMessage(withPage('element','release',bakedTag,'-shape-baked-tag-blind',rememberBakedRow)))
+    .toMatch('a baked child keeps the accepted tag');
 });
 
 test('seed defers a deleted anchor while the pointer is held',async()=>{
   changeDocument('element-release-anchor','-held-shrink',html=>once(html,
     'state.publish(offsetAt(rows.length),true);',
     'state.publish(offsetAt(rows.length));'));
-  await expect(withPage('element','release',page=>shrinkUnderPointer(page,false),'-anchor-held-shrink'))
-    .rejects.toThrow('a shortened source fills the held viewport');
+  expect(await rejectionMessage(withPage('element','release',page=>shrinkUnderPointer(page,false),'-anchor-held-shrink')))
+    .toMatch('a shortened source fills the held viewport');
 });
 
 test('seed drops a measured zero',async()=>{
   changeDocument('element-release-zero','-dropped-height',html=>once(html,
     '(height>0||entry.target.getClientRects().length)','height>0'));
-  await expect(withPage('element','release',zeroRows,'-zero-dropped-height'))
-    .rejects.toThrow('zero-height rows let the first positive row reach the port');
+  expect(await rejectionMessage(withPage('element','release',zeroRows,'-zero-dropped-height')))
+    .toMatch('zero-height rows let the first positive row reach the port');
 });
 
 test('seed observes only the document port',async()=>{
   seed('document','release','unobserved-rail','observer.observe(rail);','');
-  await expect(withPage('document','release',hiddenDocument,'-unobserved-rail'))
-    .rejects.toThrow('revealing a proven rail mounts the band');
+  expect(await rejectionMessage(withPage('document','release',hiddenDocument,'-unobserved-rail')))
+    .toMatch('revealing a proven rail mounts the band');
 });
 
 test('seed applies a second delta after the browser clamps',async()=>{
   changeDocument('element-release-anchor','-double-clamp',html=>once(html,
     "rail.style.height=total+'px';",
     '$&if(total<before)scrollTarget.scrollBy(0,total-before);'));
-  await expect(withPage('element','release',bottomCorrection,'-anchor-double-clamp'))
-    .rejects.toThrow('a clamped bottom offset is applied once');
+  expect(await rejectionMessage(withPage('element','release',bottomCorrection,'-anchor-double-clamp')))
+    .toMatch('a clamped bottom offset is applied once');
 });
 for(const mode of ['release','development'])test(''+mode+' keeps document scroll at zero',()=>
   withPage('document',mode,page=>prependAtZero(page,'document')));
 test('seed anchors a prepend at zero',async()=>{
   seed('element','release','anchors-at-zero','&&key!==undefined&&actual>0){','&&key!==undefined){');
-  await expect(withPage('element','release',prependAtZero,'-anchors-at-zero'))
-    .rejects.toThrow('offset zero suppresses anchoring');
+  expect(await rejectionMessage(withPage('element','release',prependAtZero,'-anchors-at-zero')))
+    .toMatch('offset zero suppresses anchoring');
 });
 
 async function offPortTail(page){
@@ -1385,11 +1385,11 @@ for(const port of ['document','element'])for(const mode of ['release','developme
     return withPage(port,mode,page=>laidOutVisibility(page,port),'-visibility-events');
   });
 
-test('seed leaves an unchanged window tail spent after exit',async()=>{
+test.serial('seed leaves an unchanged window tail spent after exit',async()=>{
   changeDocument('element-release-tall','-tail-exit',html=>once(html,
     'if(!within&&b!==0&&(w.scrolling!==1||b?.bottom<=top-before))armed=true;', ''));
-  await expect(withPage('element','release',edgeRearm,'-tall-tail-exit'))
-    .rejects.toThrow('leaving and returning rearms the same tail');
+  expect(await rejectionMessage(withPage('element','release',edgeRearm,'-tall-tail-exit')))
+    .toMatch('leaving and returning rearms the same tail');
 });
 
 for(const [name,anchor,replacement,failure] of [
@@ -1398,7 +1398,7 @@ for(const [name,anchor,replacement,failure] of [
   ['unseen-is-visible','isIntersecting:entry.isIntersecting','isIntersecting:true','an off-port tail does not intersect'],
 ])test('seed refuses '+name,async()=>{
   changeDocument('element-release-visibility-events','-'+name,html=>once(html,anchor,replacement));
-  await expect(withPage('element','release',laidOutVisibility,'-visibility-events-'+name)).rejects.toThrow(failure);
+  expect(await rejectionMessage(withPage('element','release',laidOutVisibility,'-visibility-events-'+name))).toMatch(failure);
 });
 
 for (const [port, suffix, anchor, replacement, hash] of [
@@ -1406,8 +1406,8 @@ for (const [port, suffix, anchor, replacement, hash] of [
   ['document','-fragment-baked','row.attrs.id===id||row.children?.some(child=>windowFragmentRow(child,id))','row.attrs.id===id',''],
 ]) test('seed leaves a fragment unrealized in the ' + port + ' port',async()=>{
   changeDocument(port+'-release'+suffix,'-unrealized',html=>once(html,anchor,replacement));
-  await expect(withPage(port,'release',page=>fragments(page,port),suffix+'-unrealized',undefined,hash))
-    .rejects.toThrow('the fragment realizes and lands on its row');
+  expect(await rejectionMessage(withPage(port,'release',page=>fragments(page,port),suffix+'-unrealized',undefined,hash)))
+    .toMatch('the fragment realizes and lands on its row');
 });
 
 test('omits the fragment door without item-dependent ids',()=>{
@@ -1432,8 +1432,8 @@ test('seed repeats fragment descendant discovery',async()=>{
   changeDocument('document-development-fragment-baked','-repeat',html=>once(html,
     'return row.attrs.id===id||row.children?.some(child=>windowFragmentRow(child,id,work));',
     'return row.attrs.id===id||row.children?.some(child=>windowFragmentRow(child,id,work))||row.children?.some(child=>windowFragmentRow(child,id,work));'));
-  await expect(withPage('document','development',page=>fragmentCost(page,84,'document',fill,frames),
-    '-fragment-baked-repeat')).rejects.toThrow('a fragment visits each descendant at most once');
+  expect(await rejectionMessage(withPage('document','development',page=>fragmentCost(page,84,'document',fill,frames),
+    '-fragment-baked-repeat'))).toMatch('a fragment visits each descendant at most once');
 });
 
 for(const port of ['element','document'])for(const mode of ['release','development'])
@@ -1452,8 +1452,8 @@ test('seed replays retained measurements after an append',async()=>{
   changeDocument('element-development-variable','-rebuild-tree',html=>observeRowReads(once(html,
     'dirty.clear();',
     'dirty.clear();if(before!==after){tree.clear();for(const [key,height]of heights)adjust(state.keys.get(key),undefined,height);}')));
-  await expect(withPage('element','development',page=>appendCost(page,840),'-variable-rebuild-tree'))
-    .rejects.toThrow('append prefix work does not revisit retained measurements');
+  expect(await rejectionMessage(withPage('element','development',page=>appendCost(page,840),'-variable-rebuild-tree')))
+    .toMatch('append prefix work does not revisit retained measurements');
 });
 
 function countPresentedGeometry(){
@@ -1495,6 +1495,6 @@ test('seed repeats layout reads on every realized row',async()=>{
   changeDocument('element-development-visibility-events','-reads',html=>once(html,
     'for(const [i,slot]of slots){\n    if(i>=index)continue;',
     'for(const [i,slot]of slots){for(let k=0;k<12;k++)slot.firstElementChild.getBoundingClientRect();\n    if(i>=index)continue;'));
-  await expect(withPage('element','development',page=>visibilityCost(page,'element',840),
-    '-visibility-events-reads',countPresentedGeometry)).rejects.toThrow('visible reports read at most four bands');
+  expect(await rejectionMessage(withPage('element','development',page=>visibilityCost(page,'element',840),
+    '-visibility-events-reads',countPresentedGeometry))).toMatch('visible reports read at most four bands');
 });

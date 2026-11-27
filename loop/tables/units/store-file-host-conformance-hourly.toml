@@ -1,0 +1,14 @@
+check = "cargo test --release -p exact-store-file-host --features observe --test conformance --test native_conformance -- --nocapture && cargo test --release -p exact-store-file-host --test process process_death -- --ignored --nocapture"
+
+gate = false
+hourly_seconds = 271.51
+requires = ["test \"$(uname -s)\" = Darwin || test \"$(uname -s)\" = Linux"]
+
+paths = ["store/file-host/Cargo.toml", "store/file-host/src", "store/file-host/tests/native_conformance.rs", "store/file-host/tests/process.rs", "store/conformance", "store/api", "store/faults", "store/files", "store/reader", "store/web", "store/web-host/src/debt.rs"]
+
+package = "exact-store-file-host"
+
+reason = "Both formats run 200 byte-store conformance schedules on numbered files, and 1,000 killed writers each leave a store that recovers every acknowledged commit."
+
+builds = "Both commands compile the native file host and its conformance and process tests into the declared build directory."
+exclusive = ["build-directory"]

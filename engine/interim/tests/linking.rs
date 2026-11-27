@@ -1,3 +1,5 @@
+#[path = "linking/seek.rs"]
+mod seek;
 #[path = "../../../tools/browser/cargo.rs"]
 mod tools;
 use std::{
@@ -1330,5 +1332,92 @@ fn the_link_check_refuses_the_session_lifecycle_receiver() {
     );
     for symbol in ["ImageLifecycle", "image_has_presented"] {
         assert_eq!(absent(symbol), Err(vec![symbol]));
+    }
+}
+
+const FIELD_OBSERVATION_CODE: &[&str] = &[
+    "::field_completion::",
+    "::drops_superseded",
+    "::dispatch_completed_observation",
+    "::commit_completed_value",
+    "::commit_observed_edit",
+    "::admit_shown_field_observation",
+];
+
+fn field_observation_code(symbols: &str) -> Vec<&str> {
+    symbols
+        .lines()
+        .filter(|line| {
+            !line.contains("drop_in_place")
+                && !line.contains("drop_slow")
+                && FIELD_OBSERVATION_CODE
+                    .iter()
+                    .any(|name| line.contains(name))
+        })
+        .collect()
+}
+
+#[test]
+fn field_observation_link_check_reports_selected_receivers() {
+    let seed = FIELD_OBSERVATION_CODE
+        .iter()
+        .map(|name| format!("00 t exact_engine_interim::field_completion{name}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(
+        field_observation_code(&seed).len(),
+        FIELD_OBSERVATION_CODE.len()
+    );
+    assert!(
+        field_observation_code("00 t exact_engine_interim::Interim::dispatch_posted").is_empty()
+    );
+}
+
+#[test]
+#[ignore = "builds native optimized field-free products"]
+fn field_free_products_omit_selected_observation_code() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let target = scratch_parent(&root).join("link-native-fields");
+    let mut cargo = cargo_at(&root, &target, false);
+    cargo
+        .env(
+            "CARGO_ENCODED_RUSTFLAGS",
+            format!(
+                "--remap-path-prefix={}=/build\x1f--cfg\x1fexact_native\x1f--cfg\x1fexact_typography",
+                target.display()
+            ),
+        )
+        .args([
+            "build", "-p", "exact-engine-interim", "--release", "--config",
+            "profile.release.strip=false", "--example", "opaque-router-image",
+        ]);
+    cargo.args([
+        "--example",
+        "field-observation-plain",
+        "--example",
+        "field-observation-selected",
+    ]);
+    let binaries = tools::artifacts(&mut cargo);
+    for product in ["opaque-router-image", "field-observation-plain"] {
+        let binary = binaries
+            .get(product)
+            .unwrap_or_else(|| panic!("Cargo did not emit {product}"));
+        let symbols = demangled_symbols(binary);
+        let linked = field_observation_code(&symbols);
+        assert!(linked.is_empty(), "{product} links {linked:?}");
+    }
+    let symbols = demangled_symbols(&binaries["field-observation-selected"]);
+    let linked = field_observation_code(&symbols);
+    for receiver in [
+        "::dispatch_completed_observation",
+        "::admit_shown_field_observation",
+    ] {
+        assert!(
+            linked.iter().any(|symbol| symbol.contains(receiver)),
+            "the selected field product is missing {receiver}"
+        );
     }
 }

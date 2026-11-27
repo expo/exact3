@@ -357,6 +357,9 @@ impl<E: LifecycleCore, P: LifecyclePublisher<E>> Engine for Lifecycle<E, P> {
         self.drain_before_direct()?;
         self.drive(|engine, _| engine.sync(question))
     }
+    fn completions_held(&self) -> bool {
+        self.suspended()
+    }
     fn deliver(&mut self, capability: &Self::Capability, reply: Reply) -> Verdict {
         self.reply(capability, |engine| engine.deliver(capability, reply))
     }

@@ -4,5 +4,7 @@
 # Mounted cache retirement, refusal invalidation and cache leaf comparison select these bytes (LLP 1172.011 E16).
 # Declared binding inputs and scoped region lifetimes select this cost.
 # Kept derive slots and their declared inputs.
-raw = 18030
-brotli = 5141
+# Checked values run in bytecode order, replies require a connected mount,
+# and failure settlement preserves the original reply verdict.
+raw = 18098
+brotli = 5164

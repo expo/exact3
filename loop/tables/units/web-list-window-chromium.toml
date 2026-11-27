@@ -1,4 +1,4 @@
-check = "EXACT_WINDOW_BROWSER=chromium bun test --timeout 60000 web/tests/list-window-browser.test.mjs"
+check = "EXACT_WINDOW_BROWSER=chromium bun test --timeout 60000 --concurrent --max-concurrency=4 web/tests/list-window-browser.test.mjs"
 
 build_prepare = "bun install --frozen-lockfile && CARGO_INCREMENTAL=0 cargo build --locked -p exact-cli --bin exact"
 

@@ -99,6 +99,8 @@ function fixture(q, number) {
     view.push(`      ${mounts ? '  ' : ''}input ${props.join(' ')}`);
   }
   const expected = outcome(q, RULE).steps;
+  // Above the controls: the page does not scroll, and a case with many controls is taller than the screen.
+  const buttons = [];
   const steps = q.events.map(([kind, target, value], index) => {
     const model = expected[index], values = { ...model.slots };
     for (const { name, event, id, payload } of handlers) {
@@ -112,11 +114,12 @@ function fixture(q, number) {
         ? target === 'refuse' ? ['refused = 1 / divisor'] : Object.entries(target).map(([k, v]) => `${k} = ${lit(v)}`)
         : [`${['mount', 'remove'].includes(kind) ? 'show' : 'lock'}_${target} = ${['mount', 'disable'].includes(kind)}`];
       actions.push(`  action ${id}`, ...body.map(line => '    ' + line));
-      view.push(`      button press=${id} width=84 height=28`, `        text "Step ${index}"`);
+      buttons.push(`      button press=${id} width=84 height=28`, `        text "Step ${index}"`);
     }
     return { kind, target: typeof target === 'string' ? target : null, value, host: model.host,
       read: witness(probes.map(([label]) => `${label}=${values[label]}`)) };
   });
+  view.unshift(...buttons);
   view.unshift(`      text \`${witness(probes.map(([label, id]) => label + '=${' + id + '}'))}\` width=320 height=44`);
   view.unshift('      input aria-label="Blur field" width=240 height=32');
   return {

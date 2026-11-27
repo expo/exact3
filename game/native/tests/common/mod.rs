@@ -614,9 +614,14 @@ pub fn run_example(name: &str, args: &[&str]) -> String {
 pub fn scratch(name: &str) -> PathBuf {
     static CALLS: AtomicU64 = AtomicU64::new(0);
     let call = CALLS.fetch_add(1, Ordering::SeqCst);
-    let dir = std::env::temp_dir().join(format!("exact-game-native-{}", std::process::id()));
+    // A directory of its own: a save is written through its directory's store, which
+    // one writer holds at a time, and tests that shared one directory refused each
+    // other's saves as storage that was unavailable.
+    let dir = std::env::temp_dir()
+        .join(format!("exact-game-native-{}", std::process::id()))
+        .join(call.to_string());
     std::fs::create_dir_all(&dir).unwrap();
-    dir.join(format!("{call}-{name}"))
+    dir.join(name)
 }
 
 /// A GPU device made by `make`, or `None` when this machine has no adapter, in

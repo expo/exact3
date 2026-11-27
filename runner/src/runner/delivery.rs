@@ -11,7 +11,9 @@
 //! `deliveryActivate`) and the runner adds nothing for them: they reach the
 //! host through `take_commands` exactly as `setScheme` does.
 
-use super::{Carried, DataError, DataSource, Runner, RunnerError, RunnerLinks, Seed};
+use super::{
+    Carried, DataError, DataSource, Runner, RunnerError, RunnerLinks, RunnerSelection, Seed,
+};
 use crate::delivery::{Delivery, SOURCE};
 use exact_kernel::{CommitReceipt, Kernel};
 use exact_plan::{Plan, TypeKind, Value};
@@ -31,7 +33,7 @@ impl<D: DataSource> Runner<D> {
         launch: &str,
     ) -> Result<Runner<D>, RunnerError> {
         Runner::boot_inner(
-            RunnerLinks::ALL,
+            RunnerLinks::ALL.into(),
             plan,
             data,
             kernel,
@@ -58,7 +60,7 @@ impl<D: DataSource> Runner<D> {
         delivery: Delivery,
     ) -> Result<Runner<D>, RunnerError> {
         Self::boot_inner(
-            RunnerLinks::ALL,
+            RunnerLinks::ALL.into(),
             plan,
             data,
             kernel,
@@ -117,7 +119,7 @@ impl<D: DataSource> Runner<D> {
             );
         };
         let mut runner = Self::boot_inner(
-            links,
+            links.into(),
             plan,
             data,
             kernel,
@@ -134,7 +136,7 @@ impl<D: DataSource> Runner<D> {
     /// Boot a fresh document with its host facts and only the selected links.
     #[allow(clippy::too_many_arguments)] // the host boot facts
     pub fn boot_fresh_with_delivery_linked(
-        links: RunnerLinks,
+        links: impl Into<RunnerSelection<D>>,
         plan: Plan,
         data: D,
         kernel: Kernel,
@@ -144,7 +146,7 @@ impl<D: DataSource> Runner<D> {
         launch: &str,
     ) -> Result<Runner<D>, RunnerError> {
         Self::boot_inner(
-            links,
+            links.into(),
             plan,
             data,
             kernel,

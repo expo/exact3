@@ -44,27 +44,21 @@ impl Links {
     pub fn required(plan: &Plan) -> Self {
         Self::from(RunnerLinks::required(plan))
     }
+}
 
-    #[inline(always)]
-    pub(super) fn resolve(self, plan: &Plan) -> (RunnerLinks, Option<SelectedRouter>) {
-        let selected = self.router.and_then(|select| {
-            let routed = plan.router.is_some();
-            let input_bindings = routed;
-            #[cfg(exact_native)]
-            let input_bindings = input_bindings || build::has_native_navigation(plan);
-            let router = select(&RouterSelection { input_bindings });
-            (!routed || router.input_bindings.is_some() || router.mounted_scroll_bindings.is_some())
-                .then_some(router)
-        });
-        let router = selected.as_ref().map(|selected| selected.factory);
-        (
-            RunnerLinks {
-                router,
-                ..self.runner
-            },
-            selected,
-        )
-    }
+pub(super) fn resolve_router(
+    select: Option<fn(&RouterSelection) -> SelectedRouter>,
+    plan: &Plan,
+) -> Option<SelectedRouter> {
+    select.and_then(|select| {
+        let routed = plan.router.is_some();
+        let input_bindings = routed;
+        #[cfg(exact_native)]
+        let input_bindings = input_bindings || build::has_native_navigation(plan);
+        let router = select(&RouterSelection { input_bindings });
+        (!routed || router.input_bindings.is_some() || router.mounted_scroll_bindings.is_some())
+            .then_some(router)
+    })
 }
 
 impl From<RunnerLinks> for Links {

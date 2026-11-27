@@ -179,11 +179,13 @@ impl<S: Answering> Interim<S> {
         let event = match input {
             #[cfg(exact_native)]
             Event::Observed { record, .. } => {
-                if record.kind != exact_scene::Observed::Composition as u32 {
-                    return Verdict::AppRefused;
-                }
-                if record.revision != revision || record.node_generation != generation {
-                    return Verdict::Dropped;
+                let verdict = if let Some(fields) = self.input_slots.fields.as_ref() {
+                    fields.admit_shown(record, revision, generation)
+                } else {
+                    field_free_observation(record, revision, generation)
+                };
+                if verdict != Verdict::Accepted {
+                    return verdict;
                 }
                 // Observation admission checks the displayed record at dispatch.
                 input
@@ -209,6 +211,26 @@ impl<S: Answering> Interim<S> {
             self.install_record_mask();
         }
         verdict
+    }
+
+    #[inline(always)]
+    pub(super) fn posted_turn(
+        &mut self,
+        cause: Cause<Firing<S>>,
+        act: impl FnOnce(&mut Self) -> Verdict,
+    ) -> Verdict {
+        let (target, handler) = self.begin_posted_turn(&cause);
+        let verdict = act(self);
+        self.finish_turn(cause, verdict, target, handler)
+    }
+
+    // The ordinary and image queues share the record preparation.
+    #[inline(never)]
+    fn begin_posted_turn(&mut self, cause: &Cause<Firing<S>>) -> (Option<String>, Option<String>) {
+        self.refresh_slots(true);
+        let (target, handler) = self.aimed(cause);
+        self.at.refusal = None;
+        (target, handler)
     }
 
     #[inline(always)]
@@ -262,7 +284,7 @@ impl<S: Answering> Interim<S> {
                     && scoped_input(&event)
                     && !self.dialog_publisher_seeded("queued owner")
                 {
-                    return Some(Err(Verdict::StaleGeneration));
+                    return Some(Err(self.superseded_input(&event)));
                 }
             }
         }
@@ -293,6 +315,22 @@ impl<S: Answering> Interim<S> {
             return Some(Err(Verdict::WrongSession));
         }
         Some(Ok((event, arrival)))
+    }
+
+    #[cfg(exact_native)]
+    #[cold]
+    #[inline(never)]
+    fn superseded_input(&self, event: &Event) -> Verdict {
+        if self
+            .input_slots
+            .fields
+            .as_ref()
+            .is_some_and(|fields| fields.drops_superseded(self, event))
+        {
+            Verdict::Dropped
+        } else {
+            Verdict::StaleGeneration
+        }
     }
 
     #[cfg(exact_native)]
@@ -501,34 +539,43 @@ impl<S: Answering> Interim<S> {
 
     #[cfg(exact_native)]
     fn read_live_field(&mut self, node: Node, generation: Option<u32>, observed: bool) -> bool {
-        use exact_kernel::{NodeType, PropId};
         #[cfg(test)]
         let observed =
             observed && self.native_seed() != crate::native_tests::Seed::LiveObservationOnly;
         if observed && self.lost_published_field(node, generation) {
             return true;
         }
+        self.runner.is_some()
+            && self
+                .live_field_privacy(node, generation)
+                .unwrap_or(observed)
+    }
+
+    #[cfg(exact_native)]
+    pub(super) fn live_field_privacy(
+        &mut self,
+        node: Node,
+        generation: Option<u32>,
+    ) -> Option<bool> {
+        use exact_kernel::{NodeType, PropId};
         let Some(runner) = &self.runner else {
-            return false;
+            return None;
         };
         #[cfg(test)]
         {
             self.input_slots.capture_reads[2] += 1;
         }
-        match runner
+        let live = runner
             .kernel()
             .node(node)
-            .filter(|live| generation.is_none_or(|generation| live.key.generation == generation))
-        {
-            Some(live) => {
-                live.node_type == NodeType::TextInput
-                    && live
-                        .props
-                        .str(PropId::Type)
-                        .is_some_and(|ty| ty.eq_ignore_ascii_case("password"))
-            }
-            None => observed,
-        }
+            .filter(|live| generation.is_none_or(|generation| live.key.generation == generation))?;
+        Some(
+            live.node_type == NodeType::TextInput
+                && live
+                    .props
+                    .str(PropId::Type)
+                    .is_some_and(|ty| ty.eq_ignore_ascii_case("password")),
+        )
     }
 
     #[cfg(exact_native)]
@@ -570,6 +617,29 @@ impl<S: Answering> Calling<S> {
     }
 }
 
+// A valid captured composition is queued even when its displayed node has no field.
+#[cfg(exact_native)]
+#[cold]
+fn field_free_observation(record: Observation, revision: u64, generation: u32) -> Verdict {
+    shown_observation_envelope(record, revision, generation)
+}
+
+#[cfg(exact_native)]
+#[inline(always)]
+pub(super) fn shown_observation_envelope(
+    record: Observation,
+    revision: u64,
+    generation: u32,
+) -> Verdict {
+    if record.kind != exact_scene::Observed::Composition as u32 {
+        Verdict::AppRefused
+    } else if record.revision != revision || record.node_generation != generation {
+        Verdict::Dropped
+    } else {
+        Verdict::Accepted
+    }
+}
+
 /// Read the capability and coverage of a target held by a companion publisher.
 #[cfg(exact_native)]
 #[doc(hidden)]
@@ -584,6 +654,7 @@ pub trait CompanionInput<S: Answering> {
         kind: exact_scene::NativeEvent,
     ) -> bool;
     fn admits(&self, engine: &Interim<S>, target: Target, required: u32) -> bool;
+    fn displayed(&self, node: Node) -> Option<crate::DisplayedNode>;
 }
 
 impl<S: CapturesShown> Interim<S> {
@@ -773,86 +844,84 @@ impl<S: Answering> Interim<S> {
             return verdict;
         }
         self.with_posted_arrival(arrival, |engine| {
-            let event = match event {
-                Event::Shown {
-                    revision,
-                    generation,
-                    input,
-                } => {
-                    let (target, required) = match &*input {
-                        Event::Native { target, kind, .. } => {
-                            if target.revision != revision
-                                || target.generation != generation
-                                || !companion.admits_callback(engine, *target, *kind)
-                            {
-                                return Verdict::Dropped;
+            let event = 'resolve: {
+                match event {
+                    Event::Shown {
+                        revision,
+                        generation,
+                        input,
+                    } => {
+                        let (target, required) = match &*input {
+                            Event::Native { target, kind, .. } => {
+                                if target.revision != revision
+                                    || target.generation != generation
+                                    || !companion.admits_callback(engine, *target, *kind)
+                                {
+                                    return Verdict::Dropped;
+                                }
+                                let has_field_policy = engine.selected_text().is_some();
+                                let companion_secure = *kind == exact_scene::NativeEvent::Key
+                                    && (!secure || !has_field_policy)
+                                    && companion.secure_field(*target);
+                                if companion_secure && !has_field_policy {
+                                    return Verdict::AppRefused;
+                                }
+                                secure |= companion_secure;
+                                break 'resolve *input;
                             }
-                            let has_field_policy = engine.selected_text().is_some();
-                            let companion_secure = *kind == exact_scene::NativeEvent::Key
-                                && (!secure || !has_field_policy)
-                                && companion.secure_field(*target);
-                            if companion_secure && !has_field_policy {
+                            Event::Submit { target } => {
+                                return engine.input_slots.submit.map_or(
+                                    Verdict::AppRefused,
+                                    |receive| {
+                                        receive(input_slots::field_submit::Input::Companion(
+                                            engine,
+                                            Target::new(revision, target.node, generation),
+                                            target,
+                                            Some(companion),
+                                        ))
+                                    },
+                                );
+                            }
+                            Event::Press { node } => (
+                                Target::new(revision, *node, generation),
+                                exact_scene::flag::PRESSABLE,
+                            ),
+                            Event::Text { node, .. } => (
+                                Target::new(revision, *node, generation),
+                                exact_scene::flag::EDITABLE,
+                            ),
+                            _ => return Verdict::Dropped,
+                        };
+                        if !companion.admits(engine, target, required) {
+                            return Verdict::Dropped;
+                        }
+                        if matches!(&*input, Event::Text { .. }) && companion.secure_field(target) {
+                            if engine.selected_text().is_none() {
                                 return Verdict::AppRefused;
                             }
-                            return engine.dispatch_posted(
-                                *input,
-                                Self::input_event,
-                                secure || companion_secure,
-                                publisher,
-                            );
+                            secure = true;
                         }
-                        Event::Submit { target } => {
-                            return engine.input_slots.submit.map_or(
-                                Verdict::AppRefused,
-                                |receive| {
-                                    receive(input_slots::field_submit::Input::Companion(
-                                        engine,
-                                        Target::new(revision, target.node, generation),
-                                        target,
-                                        Some(companion),
-                                    ))
-                                },
-                            );
-                        }
-                        Event::Press { node } => (
-                            Target::new(revision, *node, generation),
-                            exact_scene::flag::PRESSABLE,
-                        ),
-                        Event::Text { node, .. } => (
-                            Target::new(revision, *node, generation),
-                            exact_scene::flag::EDITABLE,
-                        ),
-                        _ => return Verdict::Dropped,
-                    };
-                    if !companion.admits(engine, target, required) {
-                        return Verdict::Dropped;
+                        *input
                     }
-                    if matches!(&*input, Event::Text { .. }) && companion.secure_field(target) {
-                        if engine.selected_text().is_none() {
-                            return Verdict::AppRefused;
-                        }
-                        secure = true;
+                    Event::Observed { record, ref value }
+                        if record.kind == exact_scene::Observed::Navigation as u32
+                            && companion.dialog_scope().is_none() =>
+                    {
+                        let checked = admit_navigation(engine, &record, value);
+                        return engine.posted_turn(Cause::Event(event), |engine| {
+                            if checked != Verdict::Accepted
+                                || record.phase != exact_scene::Phase::Completed as u32
+                            {
+                                return checked;
+                            }
+                            record_navigation(record);
+                            engine.host_back()
+                        });
                     }
-                    *input
+                    event => event,
                 }
-                Event::Observed { record, ref value }
-                    if record.kind == exact_scene::Observed::Navigation as u32
-                        && companion.dialog_scope().is_none() =>
-                {
-                    let checked = admit_navigation(engine, &record, value);
-                    return engine.turn(Cause::Event(event), |engine| {
-                        if checked != Verdict::Accepted
-                            || record.phase != exact_scene::Phase::Completed as u32
-                        {
-                            return checked;
-                        }
-                        record_navigation(record);
-                        engine.host_back()
-                    });
-                }
-                event => event,
             };
-            engine.dispatch_posted(event, Self::input_event, secure, publisher)
+            engine.dispatch_posted(event, Self::input_event, secure, Some(companion), publisher)
         })
     }
 

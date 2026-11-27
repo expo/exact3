@@ -331,10 +331,80 @@ fn seeded_no_gap_cut_is_refused() {
     );
 }
 
+/// A lower run of three parts; a log rewriting the run's first key and adding a stretch
+/// above it. The first key's part has one neighbour, across the gap the lower run's
+/// last two parts leave, and stays a part of its own; a merge into the lower run then
+/// moves those two parts.
+fn lone(seed: Seed) -> Result<(), String> {
+    let (families, mut file) = (Families::default(), 0);
+    let row = |n, version| Row {
+        key: key(0, n),
+        version,
+        delete: false,
+        raw_bytes: 200,
+        charge: 200,
+    };
+    let lower: Run = [0, 1000, 2000]
+        .map(|start| {
+            held(
+                (start..start + 1000).map(|n| row(n, 1)).collect(),
+                &mut file,
+            )
+        })
+        .to_vec();
+    let job = |log: Option<&Log>, inputs: &[&Run], lower: &[&Run], file: &mut u32| {
+        let job = Job {
+            log,
+            inputs,
+            lower,
+            families: &families,
+            limits: Limits::default(),
+            seed,
+        };
+        model::run(&job, file)
+    };
+    let log = Log([0]
+        .into_iter()
+        .chain(3000..3500)
+        .map(|n| row(n, 2))
+        .collect());
+    let empty = Run::new();
+    let flushed = job(Some(&log), &[], &[&empty, &lower], &mut file).run;
+    if let Some(h) = flushed.iter().find(|h| h.part.first <= lower[1].part.last) {
+        if h.part.last >= lower[1].part.first {
+            return Err(format!(
+                "a part {:?}..{:?} pairs the rewritten first key across the gap",
+                h.part.first, h.part.last
+            ));
+        }
+    }
+    let merged = job(None, &[&flushed, &lower], &[], &mut file);
+    if !(merged.moved.contains(&(1, 1)) && merged.moved.contains(&(1, 2))) {
+        return Err(format!(
+            "a merge into the lower run moves {:?}, not its last two parts",
+            merged.moved
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_lone_small_part_keeps_the_gap_cut() {
+    lone(Seed::None).unwrap();
+}
+
+#[test]
+fn seeded_lone_crossing_a_gap_is_refused() {
+    println!(
+        "LoneCrossesGap: {}",
+        lone(Seed::LoneCrossesGap).expect_err("the seed is refused")
+    );
+}
+
 fn repacked_pairs(seed: Option<usize>) -> Result<(), String> {
     let families = Families::new(vec![key(1, 0).to_vec()]);
     let limits = Limits::default();
-    let older_key = key(1, 1).to_vec();
+    let older_key = key(1, 3).to_vec();
     let older = [Part {
         first: older_key.clone(),
         last: older_key,

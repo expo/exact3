@@ -267,8 +267,12 @@ fn reference(path: &Path) -> exact_store_reader::Outcome {
     exact_store_reader::read_native(7, selector, &active)
 }
 fn agree(path: &Path, store: &impl Store, commit: u64) {
-    let exact_store_reader::Outcome::Store(s) = reference(path) else {
-        panic!("independent reader refused {commit}")
+    let s = match reference(path) {
+        exact_store_reader::Outcome::Store(s) => s,
+        other => panic!(
+            "independent reader refused {commit}: {other:?} in {:?}",
+            image(path).keys().collect::<Vec<_>>()
+        ),
     };
     assert_eq!(s.last_commit, commit);
     let mut rows = Vec::new();
@@ -929,6 +933,7 @@ fn writer_and_reader_judge_each_slot_and_frame_alike() {
     for case in [
         "a root naming manifest 0",
         "a root whose log list has a zero entry",
+        "a root whose commit is at maximum",
         "a final frame under 16 bytes",
         "the newest root in the other slot",
     ] {
@@ -961,6 +966,13 @@ fn writer_and_reader_judge_each_slot_and_frame_alike() {
                     ..newest
                 }))
             }
+            "a root whose commit is at maximum" => {
+                b[place].copy_from_slice(&later(exact_store_web::native::Slot {
+                    generation: newest.generation + 1,
+                    commit: u64::MAX,
+                    ..newest
+                }))
+            }
             "the newest root in the other slot" => {
                 b.copy_within(i * UNIT..(i + 1) * UNIT, place.start);
                 b[i * UNIT..(i + 1) * UNIT].fill(0);
@@ -984,6 +996,9 @@ fn writer_and_reader_judge_each_slot_and_frame_alike() {
         let (read, written) = decoders(root.path());
         if read != written {
             failures.push(format!("{case}: reader {read:?}, writer {written:?}"));
+        }
+        if case == "a root whose commit is at maximum" && (read.is_some() || written.is_some()) {
+            failures.push(format!("{case}: both decoders must refuse"));
         }
         if read.is_none() && image(root.path()) != before {
             failures.push(format!("{case}: a refused open changed files"));
@@ -1037,3 +1052,6 @@ fn a_frame_never_takes_another_logs_record_under_its_header() {
     assert!(failures.is_empty(), "{failures:#?}");
     assert!(read.is_some() && read == written, "{read:?} {written:?}");
 }
+
+#[cfg(feature = "observe")]
+mod parts;

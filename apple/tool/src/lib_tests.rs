@@ -164,3 +164,11 @@ fn build_request_checks_the_plan_before_prebuilding() {
     let prepared = build_request_from(&request, &accepted, prebuild_probe);
     assert_eq!(prepared.findings[0].message, PREBUILD);
 }
+
+#[path = "suspension_image_carrier_tests.rs"]
+mod suspension_image_carrier;
+
+#[path = "suspension_publication_tests.rs"]
+mod suspension_publication;
+#[path = "../../inputs/suspension_reply_fixture_tests.rs"]
+mod suspension_reply_fixture;

@@ -1,0 +1,984 @@
+//! What a job writes (LLP 1172.026.004.002.000 §2.1 to §2.3, §2.6): the freeze, format 1's;
+//! the job, its components walked by the plan and cut by the cutter; each written part as
+//! format 1's run image; the output's table; and the publication, which syncs each run
+//! file the job appended to and then writes the root slot.
+#[cfg(test)]
+use crate::checks::Defect;
+use crate::format::{boundary, file_error, header, ENTRY_HEADER, UNIT};
+use crate::maintenance::Job;
+use crate::run::{BlockBuilder, Tree, BLOCK_BYTES};
+use crate::{advance, log, manifest, publish, required_writer, Manifest, WebStore};
+use exact_store_api::Refusal;
+use exact_store_files::{FileInventory, FileLayer};
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+use super::super::parts::table::{Table, PAGE};
+use super::super::parts::{Cutter, Limits, Out, Part, Plan, Source, Step};
+use super::read::{Chain, PageIo};
+use super::{ready, Frozen, Layout, Parts, Run, RunFile, RunFiles};
+
+/// What a byte appended is for, as the counts read it.
+#[derive(Clone, Copy)]
+pub(crate) enum Cause {
+    Part,
+    Table,
+}
+
+/// A leaf entry's bytes before its key: its length, offset, block length and filter.
+const LEAF: usize = 30;
+const CHECKSUM: usize = 4;
+
+/// Format 1's freeze: the live log is named frozen under a fresh log, in one publication.
+/// `false` where the fresh log is not yet created.
+pub(crate) fn freeze<F: FileLayer + FileInventory>(s: &mut WebStore<F>) -> Result<bool, Refusal> {
+    let (file, Some(next)) = (s.ahead, s.ahead.checked_add(2)) else {
+        return Err(Refusal::Full);
+    };
+    let old = s.live();
+    let state = Manifest {
+        next,
+        frozen: Some(old),
+        ..advance(s.state, s.state.epoch, Some(file))?
+    };
+    let files = s.files.get_mut();
+    required_writer(
+        files,
+        s.state,
+        #[cfg(test)]
+        s.defect,
+    )?;
+    if !ready(files, file)? {
+        s.requests.needed = vec![file];
+        return Ok(false);
+    }
+    let end = if s.log.through != s.log.number {
+        let end = boundary(s.log.end)?;
+        files.flush(old).map_err(file_error)?;
+        end
+    } else {
+        s.log.end
+    };
+    let log = log::initialize(files, file, s.state.epoch, s.log.number)?;
+    s.slot = publish(
+        files,
+        s.slot,
+        state,
+        #[cfg(test)]
+        s.defect,
+    )?;
+    s.written.1 += UNIT + manifest::MAX_BYTES as u64;
+    s.pressed = false;
+    s.frozen = std::mem::take(&mut s.rows);
+    s.frozen_extent = end;
+    s.frozen_records = s.log.record_bytes;
+    s.state = state;
+    s.log = log;
+    s.ahead = file + 1;
+    s.requests.needed = vec![s.ahead];
+    Ok(true)
+}
+
+/// Where a job's bytes go: the open run file from the next tear unit past its published
+/// end, and a fresh file before an append would carry it past 16 MiB.
+pub(crate) struct Appends {
+    file: u32,
+    end: u64,
+    /// The files this job appended to, each with the end of what it appended, which its
+    /// publication syncs; and the files it created.
+    pub(crate) touched: Vec<(u32, u64)>,
+    created: Vec<u32>,
+    ahead: u32,
+    pub(crate) written: [u64; 2],
+    seal: u64,
+}
+
+impl Appends {
+    /// Appends `bytes`, beginning a fresh run file where the open one would pass 16 MiB,
+    /// and answers their place.
+    pub(crate) fn append<F: FileLayer + RunFiles>(
+        &mut self,
+        files: &mut F,
+        bytes: &[u8],
+        cause: Cause,
+    ) -> Result<(u32, u64), Refusal> {
+        if self.file == 0 || (self.end + bytes.len() as u64 > self.seal && self.end > UNIT) {
+            let number = self.ahead;
+            self.ahead = number.checked_add(1).ok_or(Refusal::Full)?;
+            files.create_run(number).map_err(file_error)?;
+            self.created.push(number);
+            (self.file, self.end) = (number, UNIT);
+        }
+        let (file, at) = (self.file, self.end);
+        crate::write_span!(Write, bytes.len(), files.write(file, at, bytes)).map_err(file_error)?;
+        self.end = at + bytes.len() as u64;
+        match self.touched.iter_mut().find(|(f, _)| *f == file) {
+            Some((_, end)) => *end = self.end,
+            None => self.touched.push((file, self.end)),
+        }
+        self.written[cause as usize] += bytes.len() as u64;
+        Ok((file, at))
+    }
+}
+
+/// A row the cutter has been given and the writer holds until its part is decided.
+struct Row {
+    key: Vec<u8>,
+    value: Option<Vec<u8>>,
+    hash: Option<u32>,
+    charge: u64,
+}
+
+/// The marginal encoded bytes of a row in the part being written: its entry, and where it
+/// begins a block, the block's checksum and its leaf entry.
+#[derive(Default)]
+struct Charge {
+    used: usize,
+}
+
+impl Charge {
+    fn of(&mut self, key: &[u8], value: Option<&[u8]>) -> u64 {
+        let entry = ENTRY_HEADER + key.len() + value.map_or(0, <[u8]>::len);
+        if self.used == 0 || self.used + entry + CHECKSUM > BLOCK_BYTES {
+            self.used = entry;
+            (entry + CHECKSUM + LEAF + key.len()) as u64
+        } else {
+            self.used += entry;
+            entry as u64
+        }
+    }
+}
+
+/// A part being encoded as format 1's run image: header, blocks, index and footer, with
+/// offsets from its own start.
+pub(crate) struct Encoder {
+    bytes: Vec<u8>,
+    block: BlockBuilder,
+    tree: Tree,
+    wide: Rc<crate::format::Wide>,
+    part: Part,
+    max_key: usize,
+    /// The deletes at the end so far, and whether a put has been seen.
+    run: u64,
+    put: bool,
+}
+
+impl Encoder {
+    pub(crate) fn new(wide: Rc<crate::format::Wide>) -> Self {
+        let mut tree = Tree::default();
+        tree.wide = Some(wide.clone());
+        Self {
+            bytes: header(3),
+            block: BlockBuilder::default(),
+            tree,
+            wide,
+            part: Part::default(),
+            max_key: 0,
+            run: 0,
+            put: false,
+        }
+    }
+
+    fn end_block(&mut self) -> Result<(), Refusal> {
+        if !self.block.bytes.is_empty() {
+            let at = self.bytes.len() as u64;
+            let block = std::mem::take(&mut self.block);
+            let bytes = block.finish(at, &mut self.tree, Some(&self.wide))?;
+            self.bytes.extend(bytes);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn push(
+        &mut self,
+        key: &[u8],
+        value: Option<&[u8]>,
+        hash: Option<u32>,
+    ) -> Result<(), Refusal> {
+        if !self.block.fits(key, value) {
+            self.end_block()?;
+        }
+        self.block.push(key, value, hash, Some(&self.wide));
+        if self.part.rows == 0 {
+            self.part.first = key.to_vec();
+        }
+        self.part.last.clear();
+        self.part.last.extend_from_slice(key);
+        self.part.rows += 1;
+        self.max_key = self.max_key.max(key.len());
+        if value.is_none() {
+            self.part.deletes += 1;
+            self.run += 1;
+            self.part.stretch = self.part.stretch.max(self.run);
+            if !self.put {
+                self.part.leading_deletes = self.run;
+            }
+        } else {
+            (self.run, self.put) = (0, true);
+        }
+        Ok(())
+    }
+
+    /// The part's bytes, and the part as a table lists it but for its place.
+    pub(crate) fn finish(mut self, last: u64) -> Result<(Vec<u8>, Part), Refusal> {
+        self.end_block()?;
+        loop {
+            let at = self.bytes.len() as u64;
+            match self.tree.page(at) {
+                Some(page) => self.bytes.extend(page),
+                None => break,
+            }
+        }
+        let shape = (self.part.rows, self.part.deletes);
+        let at = self.bytes.len() as u64;
+        let (footer, checksum) = self
+            .tree
+            .footer(at, shape, self.max_key, last)
+            .ok_or(Refusal::Full)?;
+        self.bytes.extend(footer);
+        self.part.trailing_deletes = self.run;
+        self.part.length = u32::try_from(self.bytes.len()).map_err(|_| Refusal::Full)?;
+        self.part.checksum = checksum;
+        Ok((self.bytes, self.part))
+    }
+}
+
+impl Parts {
+    /// Runs a flush into a run of its own whole, and a merge one slice at a time, and
+    /// publishes what it wrote.
+    pub(crate) fn run_job<F: FileLayer + FileInventory + RunFiles>(
+        &mut self,
+        s: &mut WebStore<F>,
+        job: Job,
+    ) -> Result<(), Refusal> {
+        let files = s.files.get_mut();
+        required_writer(
+            files,
+            s.state,
+            #[cfg(test)]
+            s.defect,
+        )?;
+        for at in 0..self.list.len() {
+            self.load(files, at)?;
+        }
+        let lists: Vec<Rc<Vec<Part>>> = (0..self.list.len())
+            .map(|at| self.list[at].held.borrow().clone().expect("a loaded run"))
+            .collect();
+        #[cfg(any(test, feature = "observe"))]
+        let kind = self.kind(job, &s.options);
+        let mut out = self.appends(s.ahead);
+        // A merge, and a flush that merges into runs, are published in slices.
+        if job.to > job.from {
+            let frozen = job.frozen.then(|| Frozen::of(&s.frozen));
+            let started = self.merge_slice(files, &lists, job, frozen.as_ref(), &mut out)?;
+            drop(frozen);
+            let ended = self.merging.is_none();
+            let published = Job {
+                frozen: job.frozen && ended,
+                ..job
+            };
+            self.finish_job(s, &out, published)?;
+            #[cfg(any(test, feature = "observe"))]
+            self.count_job(kind, &out, started);
+            let _ = started;
+            return Ok(());
+        }
+        let frozen = Frozen::of(&s.frozen);
+        let last = self.frozen_last.unwrap_or(0);
+        let older: Vec<&[Part]> = lists.iter().map(|l| &l[..]).collect();
+        let walk = Walk {
+            stop: u64::MAX,
+            after: None,
+            kept: &[],
+            fixed: &[],
+            to: job.to,
+        };
+        let written = self.write(files, &[], &older, Some(&frozen), last, &mut out, &walk)?;
+        let output = written.output;
+        self.count_short(&output);
+        // The output's table, whole; pages appended after its parts.
+        let root = {
+            let io = PageIo {
+                parts: self,
+                files,
+                out: Some(&mut out),
+            };
+            Table::new(io).rewrite(None, &[], &output)?
+        };
+        let run = match root {
+            Some(root) => Some(self.run_of(files, root, output)?),
+            None => None,
+        };
+        drop(frozen);
+        // A flush of its own lists a run ahead of a merge in progress.
+        if let Some(merging) = &mut self.merging {
+            let added = usize::from(run.is_some());
+            (merging.from, merging.to) = (merging.from + added, merging.to + added);
+        }
+        self.list.splice(0..0, run);
+        self.finish_job(s, &out, job)?;
+        #[cfg(any(test, feature = "observe"))]
+        self.count_job(kind, &out, true);
+        Ok(())
+    }
+
+    /// Where a job's bytes go: the open run file from the next tear unit past its end.
+    fn appends(&self, ahead: u32) -> Appends {
+        let open = self.open.and_then(|n| self.files.get(&n));
+        #[cfg(any(test, feature = "observe"))]
+        let open = open.filter(|_| self.seed != super::Seed::FreshFile);
+        let (file, end) = match open {
+            Some(f) => (f.number, self.start(f.end)),
+            None => (0, 0),
+        };
+        Appends {
+            file,
+            end,
+            touched: Vec::new(),
+            created: Vec::new(),
+            ahead,
+            written: [0; 2],
+            seal: self.seal,
+        }
+    }
+
+    /// A listed run of the table `root`, whose parts are `parts`.
+    pub(crate) fn run_of<F: FileLayer + RunFiles>(
+        &self,
+        files: &mut F,
+        root: super::super::parts::table::Ref,
+        parts: Vec<Part>,
+    ) -> Result<Run, Refusal> {
+        let io = PageIo {
+            parts: self,
+            files,
+            out: None,
+        };
+        let sums = Table::new(io).sums(root)?;
+        Ok(Run::new(root, sums, Some(parts)))
+    }
+
+    /// Lists the files a job created, publishes the list, and charges what it wrote.
+    fn finish_job<F: FileLayer + FileInventory + RunFiles>(
+        &mut self,
+        s: &mut WebStore<F>,
+        out: &Appends,
+        job: Job,
+    ) -> Result<(), Refusal> {
+        // The table's pages may begin a file too; the next file the host makes follows both.
+        s.ahead = out.ahead;
+        s.requests.needed = vec![s.ahead];
+        for &number in &out.created {
+            let file = RunFile {
+                number,
+                end: 16,
+                referenced: 0,
+            };
+            self.files.insert(number, file);
+        }
+        if out.file != 0 {
+            self.open = Some(out.file);
+        }
+        self.publish(s, out, job)?;
+        s.written.1 += out.written[0] + out.written[1];
+        Ok(())
+    }
+
+    #[cfg(any(test, feature = "observe"))]
+    fn count_job(&self, kind: usize, out: &Appends, started: bool) {
+        let mut counts = self.counts.get();
+        counts.written[kind] += out.written[0];
+        counts.written[4] += out.written[1];
+        counts.jobs[kind] += u64::from(started);
+        counts.slices += 1;
+        counts.merging = self.merging.is_some();
+        counts.largest = counts.largest.max(out.written[0] + out.written[1]);
+        counts.by_kind[kind] = counts.by_kind[kind].max(out.written[0] + out.written[1]);
+        self.counts.set(counts);
+    }
+
+    /// The part limits: the check's where it scales them down.
+    fn limits(&self) -> Limits {
+        #[cfg(any(test, feature = "observe"))]
+        return self.limits;
+        #[cfg(not(any(test, feature = "observe")))]
+        Limits::default()
+    }
+
+    /// Counts the parts a job wrote under the floor beyond one a family.
+    pub(crate) fn count_short(&self, _output: &[Part]) {
+        #[cfg(any(test, feature = "observe"))]
+        {
+            let floor = self.limits().floor - 128;
+            let mut seen = Vec::new();
+            let mut counts = self.counts.get();
+            for part in _output.iter().filter(|p| u64::from(p.length) < floor) {
+                let family = self.families.of(&part.first);
+                match seen.contains(&family) {
+                    true => counts.short += 1,
+                    false => seen.push(family),
+                }
+            }
+            self.counts.set(counts);
+        }
+    }
+
+    /// Flush, join, level merge or merge into the oldest run, as the counts index them.
+    #[cfg(any(test, feature = "observe"))]
+    fn kind(&self, job: Job, options: &crate::Options) -> usize {
+        if job.frozen {
+            0
+        } else if job.to == self.list.len() {
+            3
+        } else if (self.list[job.from..job.to].iter()).all(|r| Self::level(r, options) == 0) {
+            1
+        } else {
+            2
+        }
+    }
+
+    /// Where the next append to a file begins: the next tear unit past its published end.
+    fn start(&self, end: u64) -> u64 {
+        #[cfg(any(test, feature = "observe"))]
+        if self.seed == super::Seed::AppendBelowEnd {
+            return end / UNIT * UNIT;
+        }
+        end.next_multiple_of(UNIT)
+    }
+
+    /// The job's output parts, in key order: each component of the plan, rewritten through
+    /// the cutter or moved, its rows read through a cursor an input as they are written.
+    /// Where `walk.stop` bytes are appended, it stops at the end of a part it has written
+    /// and answers that part's last key; rows it holds past it are read again by the next
+    /// slice.
+    pub(crate) fn write<F: FileLayer + RunFiles>(
+        &self,
+        files: &mut F,
+        inputs: &[&[Part]],
+        older: &[&[Part]],
+        frozen: Option<&Frozen<'_>>,
+        last: u64,
+        out: &mut Appends,
+        walk: &Walk<'_>,
+    ) -> Result<Written, Refusal> {
+        let families = self.families.clone();
+        let log = frozen.map(|f| f as &dyn super::super::parts::Keys);
+        let mut plan = Plan::new(log, inputs, &families);
+        plan.fixed = walk.fixed.to_vec();
+        #[cfg(any(test, feature = "observe"))]
+        {
+            plan.seed = match self.seed {
+                super::Seed::RewriteAll => super::super::parts::Seed::RewriteAll,
+                super::Seed::FirstKeyOnly => super::super::parts::Seed::FirstKeyOnly,
+                _ => super::super::parts::Seed::None,
+            };
+        }
+        #[allow(unused_mut)]
+        let mut limits = self.limits();
+        #[cfg(any(test, feature = "observe"))]
+        if self.seed == super::Seed::NoFloor {
+            limits.floor = 0;
+        }
+        let mut cutter = Cutter::new(limits, &families, older);
+        if let Some(after) = walk.after {
+            cutter.resume(after, walk.kept);
+        }
+        #[cfg(any(test, feature = "observe"))]
+        {
+            cutter.seed = match self.seed {
+                super::Seed::NoGapCut => super::super::parts::Seed::NoGapCut,
+                _ => super::super::parts::Seed::None,
+            };
+        }
+        let mut writer = Writer {
+            held: VecDeque::new(),
+            bytes: 0,
+            output: Vec::new(),
+            charge: Charge::default(),
+            family: usize::MAX,
+            last,
+        };
+        let stopped = |out: &Appends, writer: &Writer| {
+            let done = out.written[0] + out.written[1] >= walk.stop;
+            let last = writer.output.last().filter(|_| done);
+            last.map(|part| part.last.clone())
+        };
+        loop {
+            let remain = |part: &Part| overlaps(older, part);
+            let Some(step) = plan.next(remain) else { break };
+            match step {
+                Step::Move(input, index) => {
+                    #[cfg(any(test, feature = "observe"))]
+                    if self.seed == super::Seed::CopyMove {
+                        let rows = self.rows(files, &[inputs[input][index].clone()])?;
+                        for (key, value, hash) in rows {
+                            writer.row(&mut cutter, &families, key, value, hash);
+                        }
+                        self.drain(files, inputs, &mut cutter, &mut writer, out)?;
+                        continue;
+                    }
+                    cutter.moved(input, index, &inputs[input][index]);
+                }
+                Step::Rewrite { log, parts } => {
+                    let log = frozen.map_or(&[][..], |f| &f.0[log]);
+                    let mut merge = Merge::new(log, inputs, &parts);
+                    #[allow(unused_mut)]
+                    let mut collected: Option<VecDeque<Merged>> = None;
+                    #[cfg(any(test, feature = "observe"))]
+                    if self.seed == super::Seed::CollectComponent {
+                        let mut all = VecDeque::new();
+                        while let Some(row) = merge.next(self, files)? {
+                            all.push_back(row);
+                        }
+                        let bytes = all.iter().map(|r| row_bytes(&r.0, r.1.as_deref())).sum();
+                        self.note_held(all.len() as u64, bytes);
+                        collected = Some(all);
+                    }
+                    loop {
+                        let row = match &mut collected {
+                            Some(all) => all.pop_front(),
+                            None => merge.next(self, files)?,
+                        };
+                        let Some((key, value, hash)) = row else { break };
+                        if value.is_none() && !self.keeps_delete(files, walk.to, &key)? {
+                            continue;
+                        }
+                        writer.row(&mut cutter, &families, key, value, hash);
+                        self.note_held(writer.held.len() as u64, writer.bytes);
+                        self.drain(files, inputs, &mut cutter, &mut writer, out)?;
+                        if let Some(after) = stopped(out, &writer) {
+                            return Ok(Written::stopped(writer, after, &cutter));
+                        }
+                    }
+                }
+            }
+            self.drain(files, inputs, &mut cutter, &mut writer, out)?;
+            if let Some(after) = stopped(out, &writer) {
+                return Ok(Written::stopped(writer, after, &cutter));
+            }
+        }
+        cutter.finish();
+        self.drain(files, inputs, &mut cutter, &mut writer, out)?;
+        Ok(Written {
+            output: writer.output,
+            stopped: None,
+            kept: Vec::new(),
+        })
+    }
+
+    /// Whether a delete is written: where a run older than the output may hold its key.
+    fn keeps_delete<F: FileLayer + RunFiles>(
+        &self,
+        files: &mut F,
+        to: usize,
+        key: &[u8],
+    ) -> Result<bool, Refusal> {
+        #[cfg(any(test, feature = "observe"))]
+        if self.seed == super::Seed::DropDeletes {
+            return Ok(false);
+        }
+        self.may_hold(files, to, key)
+    }
+
+    /// Raises the high-water mark of rows and bytes a job holds.
+    #[inline]
+    fn note_held(&self, _rows: u64, _bytes: u64) {
+        #[cfg(any(test, feature = "observe"))]
+        {
+            let mut counts = self.counts.get();
+            counts.held[0] = counts.held[0].max(_rows);
+            counts.held[1] = counts.held[1].max(_bytes);
+            self.counts.set(counts);
+        }
+    }
+
+    /// Writes the parts the cutter has decided.
+    fn drain<F: FileLayer + RunFiles>(
+        &self,
+        files: &mut F,
+        inputs: &[&[Part]],
+        cutter: &mut Cutter<'_>,
+        writer: &mut Writer,
+        out: &mut Appends,
+    ) -> Result<(), Refusal> {
+        while let Some(decided) = cutter.take() {
+            match decided {
+                Out::Move(input, index) => {
+                    writer.output.push(inputs[input][index].clone());
+                    self.count_part(1);
+                }
+                Out::Write { from, split } => {
+                    let mut members: Vec<Vec<Row>> = Vec::new();
+                    for source in from {
+                        members.push(match source {
+                            Source::Rows(n) => {
+                                let rows: Vec<Row> = writer.held.drain(..n).collect();
+                                let bytes: u64 = rows.iter().map(Row::bytes).sum();
+                                writer.bytes -= bytes;
+                                rows
+                            }
+                            Source::Part(input, index) => {
+                                let part = inputs[input][index].clone();
+                                let mut charge = Charge::default();
+                                let rows = self.rows(files, &[part])?;
+                                rows.into_iter()
+                                    .map(|(key, value, hash)| Row {
+                                        charge: charge.of(&key, value.as_deref()),
+                                        key,
+                                        value,
+                                        hash,
+                                    })
+                                    .collect()
+                            }
+                        });
+                    }
+                    let rows: usize = members.iter().map(Vec::len).sum();
+                    let bytes: u64 = members.iter().flatten().map(Row::bytes).sum();
+                    let held = (writer.held.len() + rows) as u64;
+                    self.note_held(held, writer.bytes + bytes);
+                    let mut cut = split;
+                    let mut encoder = Encoder::new(self.wide.clone());
+                    let (mut seen, mut charged) = (0, 0);
+                    for member in members {
+                        encoder.end_block()?;
+                        for row in member {
+                            if cut.is_some_and(|split| seen >= split) && encoder.part.rows > 0 {
+                                cut = None;
+                                let done = std::mem::replace(
+                                    &mut encoder,
+                                    Encoder::new(self.wide.clone()),
+                                );
+                                self.place(files, out, done, writer, charged)?;
+                                charged = 0;
+                            }
+                            (seen, charged) = (seen + row.charge, charged + row.charge);
+                            encoder.push(&row.key, row.value.as_deref(), row.hash)?;
+                        }
+                    }
+                    if encoder.part.rows > 0 {
+                        self.place(files, out, encoder, writer, charged)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn place<F: FileLayer + RunFiles>(
+        &self,
+        files: &mut F,
+        out: &mut Appends,
+        encoder: Encoder,
+        writer: &mut Writer,
+        _charged: u64,
+    ) -> Result<(), Refusal> {
+        let (bytes, mut part) = encoder.finish(writer.last)?;
+        (part.file, part.offset) = out.append(files, &bytes, Cause::Part)?;
+        writer.output.push(part);
+        self.count_part(0);
+        #[cfg(any(test, feature = "observe"))]
+        {
+            let mut counts = self.counts.get();
+            counts.slack = counts.slack.max(_charged as i64 - bytes.len() as i64);
+            self.counts.set(counts);
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn count_part(&self, _kind: usize) {
+        #[cfg(any(test, feature = "observe"))]
+        {
+            let mut counts = self.counts.get();
+            counts.parts[_kind] += 1;
+            self.counts.set(counts);
+        }
+    }
+
+    /// Every row of `parts`, which follow one another in key order.
+    fn rows<F: FileLayer + RunFiles>(
+        &self,
+        files: &mut F,
+        parts: &[Part],
+    ) -> Result<Vec<(Vec<u8>, Option<Vec<u8>>, Option<u32>)>, Refusal> {
+        let mut chain = Chain::whole(parts.to_vec(), 256 << 10);
+        let unbounded = (std::ops::Bound::Unbounded, std::ops::Bound::Unbounded);
+        let mut rows = Vec::new();
+        loop {
+            chain.fill(self, files, unbounded)?;
+            let Some((key, value)) = chain.entry() else {
+                break;
+            };
+            rows.push((key.to_vec(), value.map(<[u8]>::to_vec), chain.hash()));
+            chain.advance();
+        }
+        Ok(rows)
+    }
+
+    /// Syncs each run file the job appended to, then writes and syncs the root slot naming
+    /// the list; then hands the host the files no root reaches.
+    fn publish<F: FileLayer + FileInventory + RunFiles>(
+        &mut self,
+        s: &mut WebStore<F>,
+        out: &Appends,
+        job: Job,
+    ) -> Result<(), Refusal> {
+        let files = s.files.get_mut();
+        #[cfg(any(test, feature = "observe"))]
+        let early = self.seed == super::Seed::SlotBeforeSync;
+        #[cfg(not(any(test, feature = "observe")))]
+        let early = false;
+        if !early {
+            for &(file, _) in &out.touched {
+                crate::write_span!(Sync, 0, files.flush(file)).map_err(file_error)?;
+            }
+        }
+        for &(file, end) in &out.touched {
+            if let Some(f) = self.files.get_mut(&file) {
+                f.end = end;
+            }
+        }
+        self.reference(files)?;
+        let (state, retired) = if job.frozen {
+            self.commit = self.frozen_last.take().unwrap_or(self.commit);
+            let state = Manifest {
+                frozen: None,
+                ..advance(s.state, s.state.epoch, s.state.log)?
+            };
+            (state, s.state.frozen)
+        } else {
+            (advance(s.state, s.state.epoch, s.state.log)?, None)
+        };
+        let slot = 1 - s.slot;
+        manifest::write(files, slot, state)?;
+        // A file nothing reaches leaves the layout that retires it.
+        let open = self.open;
+        let dead: Vec<u32> = self
+            .files
+            .values()
+            .filter(|f| f.referenced == 0 && Some(f.number) != open)
+            .map(|f| f.number)
+            .collect();
+        let layout = Layout {
+            tables: self.list.iter().map(|run| run.root).collect(),
+            files: (self.files.values().copied())
+                .filter(|f| !dead.contains(&f.number))
+                .collect(),
+            commit: self.commit,
+        };
+        files.publish_layout(&layout, slot).map_err(file_error)?;
+        if early {
+            for &(file, _) in &out.touched {
+                files.flush(file).map_err(file_error)?;
+            }
+        }
+        s.state = state;
+        s.slot = slot;
+        s.written.1 += PAGE as u64;
+        if job.frozen {
+            s.frozen = Default::default();
+            (s.frozen_extent, s.frozen_records) = (0, 0);
+        }
+        for number in &dead {
+            self.files.remove(number);
+            self.pages
+                .borrow_mut()
+                .retain(|place, _| place.0 != *number);
+        }
+        s.requests.finished.extend(retired.into_iter().chain(dead));
+        Ok(())
+    }
+
+    /// Each run file's referenced bytes: the parts and table pages the list reaches in it.
+    fn reference<F: FileLayer + RunFiles>(&mut self, files: &mut F) -> Result<(), Refusal> {
+        for f in self.files.values_mut() {
+            f.referenced = 0;
+        }
+        let (mut reached, mut held) = (Vec::new(), std::collections::BTreeSet::new());
+        for at in 0..self.list.len() {
+            let parts = self.load(files, at)?;
+            reached.extend(parts.iter().map(|p| (p.file, u64::from(p.length))));
+            let io = PageIo {
+                parts: self,
+                files,
+                out: None,
+            };
+            let pages = Table::new(io).pages(self.list[at].root)?;
+            reached.extend(pages.iter().map(|r| (r.file, PAGE as u64)));
+            held.extend(pages.iter().map(|r| (r.file, r.offset)));
+        }
+        // The writer keeps the pages its tables reach, not those a slice replaced.
+        self.pages
+            .borrow_mut()
+            .retain(|place, _| held.contains(place));
+        for (file, bytes) in reached {
+            let f = self.files.get_mut(&file).ok_or_else(|| {
+                crate::format::damage("a table names a run file the layout does not list")
+            })?;
+            f.referenced += bytes;
+        }
+        Ok(())
+    }
+}
+
+/// Whether a part of a run older than the output lies within `part`'s interval, so its
+/// deletes may hide a key there.
+fn overlaps(older: &[&[Part]], part: &Part) -> bool {
+    older.iter().any(|list| {
+        let at = list.partition_point(|p| p.last < part.first);
+        list.get(at).is_some_and(|p| p.first <= part.last)
+    })
+}
+
+/// The rows given to the cutter and not yet written, and the parts written so far.
+struct Writer {
+    held: VecDeque<Row>,
+    /// The bytes of keys and values `held` holds.
+    bytes: u64,
+    output: Vec<Part>,
+    charge: Charge,
+    family: usize,
+    last: u64,
+}
+
+impl Writer {
+    fn row(
+        &mut self,
+        cutter: &mut Cutter<'_>,
+        families: &super::super::parts::Families,
+        key: Vec<u8>,
+        value: Option<Vec<u8>>,
+        hash: Option<u32>,
+    ) {
+        let family = families.of(&key);
+        if family != self.family {
+            (self.family, self.charge) = (family, Charge::default());
+        }
+        let charge = self.charge.of(&key, value.as_deref());
+        cutter.row(&key, charge);
+        self.bytes += row_bytes(&key, value.as_deref());
+        self.held.push_back(Row {
+            key,
+            value,
+            hash,
+            charge,
+        });
+    }
+}
+
+fn row_bytes(key: &[u8], value: Option<&[u8]>) -> u64 {
+    (key.len() + value.map_or(0, <[u8]>::len)) as u64
+}
+
+impl Row {
+    fn bytes(&self) -> u64 {
+        row_bytes(&self.key, self.value.as_deref())
+    }
+}
+
+/// A row of a component as a merge yields it: key, value or a delete, and key-checksum.
+type Merged = (Vec<u8>, Option<Vec<u8>>, Option<u32>);
+
+/// How far a job's walk goes: the bytes after which it stops at a part's end, the last key
+/// a previous slice's output holds and the families keeping a small part in it, the parts
+/// that must be rewritten rather than moved, and the first run older than the output.
+pub(crate) struct Walk<'w> {
+    pub(crate) stop: u64,
+    pub(crate) after: Option<&'w [u8]>,
+    pub(crate) kept: &'w [usize],
+    pub(crate) fixed: &'w [(u32, u64)],
+    pub(crate) to: usize,
+}
+
+/// What a walk wrote: its output parts in key order, and where it stopped, the last key
+/// they hold and the families keeping a small part.
+pub(crate) struct Written {
+    pub(crate) output: Vec<Part>,
+    pub(crate) stopped: Option<Vec<u8>>,
+    pub(crate) kept: Vec<usize>,
+}
+
+impl Written {
+    fn stopped(writer: Writer, after: Vec<u8>, cutter: &Cutter<'_>) -> Self {
+        Self {
+            output: writer.output,
+            stopped: Some(after),
+            kept: cutter.kept(),
+        }
+    }
+}
+
+/// A component's rows, the newest version of each key winning, read through the frozen
+/// log's keys and one cursor an input: what it holds is a block a cursor.
+struct Merge<'f> {
+    log: &'f [(&'f [u8], Option<&'f [u8]>)],
+    chains: Vec<Chain>,
+}
+
+impl<'f> Merge<'f> {
+    /// `parts` are (input, index), sorted, newest input first.
+    fn new(
+        log: &'f [(&'f [u8], Option<&'f [u8]>)],
+        inputs: &[&[Part]],
+        parts: &[(usize, usize)],
+    ) -> Self {
+        let mut chains = Vec::new();
+        let mut at = 0;
+        while at < parts.len() {
+            let input = parts[at].0;
+            let mut list = Vec::new();
+            while at < parts.len() && parts[at].0 == input {
+                list.push(inputs[input][parts[at].1].clone());
+                at += 1;
+            }
+            chains.push(Chain::whole(list, 256 << 10));
+        }
+        Self { log, chains }
+    }
+
+    fn next<F: FileLayer + RunFiles>(
+        &mut self,
+        parts: &Parts,
+        files: &mut F,
+    ) -> Result<Option<Merged>, Refusal> {
+        let unbounded = (std::ops::Bound::Unbounded, std::ops::Bound::Unbounded);
+        for chain in &mut self.chains {
+            chain.fill(parts, files, unbounded)?;
+        }
+        // The least key, from the newest source that holds it.
+        let mut best: Option<(&[u8], usize)> = self.log.first().map(|row| (row.0, 0));
+        for (at, chain) in self.chains.iter().enumerate() {
+            if let Some((key, _)) = chain.entry() {
+                if best.is_none_or(|(least, _)| key < least) {
+                    best = Some((key, at + 1));
+                }
+            }
+        }
+        let Some((_, from)) = best else {
+            return Ok(None);
+        };
+        let row: Merged = match from {
+            0 => {
+                let (key, value) = self.log[0];
+                (key.to_vec(), value.map(<[u8]>::to_vec), None)
+            }
+            _ => {
+                let chain = &self.chains[from - 1];
+                let (key, value) = chain.entry().expect("an entry");
+                (key.to_vec(), value.map(<[u8]>::to_vec), chain.hash())
+            }
+        };
+        if self.log.first().is_some_and(|r| r.0 == row.0.as_slice()) {
+            self.log = &self.log[1..];
+        }
+        for chain in &mut self.chains {
+            if chain
+                .entry()
+                .is_some_and(|(key, _)| key == row.0.as_slice())
+            {
+                chain.advance();
+            }
+        }
+        Ok(Some(row))
+    }
+}

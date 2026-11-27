@@ -263,11 +263,21 @@ impl ImageScene {
         }
         let retired = self.dialogs.as_ref().is_some_and(CompanionDialogs::retired);
         if retired || self.producer.snapshot().header.revision == 0 && self.dialogs.is_none() {
-            if let Some(scope) = engine.open_companion_dialogs(self.session())? {
-                #[cfg(exact_native)]
-                {
-                    self.producer.inner = scene::Producer::new(self.session(), scope.generation())?;
+            let scope = engine.open_companion_dialogs(self.session())?;
+            #[cfg(exact_native)]
+            {
+                let generation = match &scope {
+                    Some(scope) => Some(scope.generation()),
+                    None if self.producer.inner.generation() == 1 => {
+                        engine.field_publication_generation()?
+                    }
+                    None => None,
+                };
+                if let Some(generation) = generation {
+                    self.producer.inner = scene::Producer::new(self.session(), generation)?;
                 }
+            }
+            if let Some(scope) = scope {
                 #[cfg(not(exact_native))]
                 if retired {
                     self.producer.inner.refused();
@@ -390,6 +400,9 @@ impl ImageScene {
         let generation = match &self.dialogs {
             Some(scope) if scope.retired() => return Verdict::StaleGeneration,
             Some(scope) => scope.generation(),
+            #[cfg(exact_native)]
+            None => self.producer.inner.generation(),
+            #[cfg(not(exact_native))]
             None => 1,
         };
         if a.generation != generation {
@@ -1243,6 +1256,16 @@ impl<S: Answering> exact_engine_interim::CompanionInput<S> for ImageScene {
             .item(target.node)
             .is_some_and(|item| item.node.flags & required == required)
             && self.reader_target(engine, target)
+    }
+    fn displayed(&self, node: Node) -> Option<exact_engine_interim::DisplayedNode> {
+        let shown = self.producer.snapshot();
+        let flags = shown.item(node)?.node.flags;
+        let header = shown.header;
+        Some(exact_engine_interim::DisplayedNode {
+            stamp: Acknowledgement::new(header.session, header.revision, header.generation),
+            acknowledged: self.producer.inner.acknowledged_revision(),
+            flags,
+        })
     }
 }
 

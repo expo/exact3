@@ -1,10 +1,20 @@
 //! `scrollIntoView` (LLP 1070.000): the command an action states, and the
 //! agent's `tap … into`, both run here, never by a host.
-use super::text_axes::AxesBefore;
-use super::*;
+use super::{text_axes::AxesBefore, *};
 use crate::instance::collection::{Align, IntoView, IntoViewStatus};
 
+pub(super) const MISSING_SEEK: &str = "missing links: seek; supply the list seek capability link";
+
 impl IntoView {
+    pub(super) fn is_list_command(name: &str, arity: usize) -> bool {
+        name == "scrollIntoView" && arity == 7
+    }
+
+    pub(crate) fn queue_command(requests: &mut Vec<Self>, args: &[Value]) -> Result<(), String> {
+        requests.push(Self::from_command(args)?);
+        Ok(())
+    }
+
     /// The command's arguments as the compiler orders them: the list's id,
     /// the key, then `block`, `inline`, `behavior`, `row` and `offset`, each `none`
     /// where the author left the default.
@@ -68,7 +78,7 @@ impl<D: DataSource> Runner<D> {
             self.record_into_view(&request, Some(IntoViewStatus::Refused(why)));
             return Ok(CommitReceipt::default());
         };
-        self.update_into_views(&[request], false)
+        self.dispatch_seek(&[request], false)
     }
 
     /// A refusal is journaled and kept for `state` (a request that started
@@ -92,7 +102,9 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// The agent's `tap <list> into <key>` (LLP 1070.000 §5): the mounted
-    /// list by its view, the key as text, alignments by CSS's names.
+    /// list by its view, the key as text, alignments by CSS's names. A product
+    /// selected without the seek link refuses it by name; a host that drives
+    /// any plan selects every link.
     pub fn scroll_into_view_at(
         &mut self,
         view: ViewId,
@@ -132,8 +144,9 @@ impl<D: DataSource> Runner<D> {
 
     /// `state.scrollIntoView`: each list's latest request, then refusals.
     pub fn into_view_json(&self) -> String {
-        let mut out = match (self.links.lists, &self.tree) {
-            (Some(lists), Some(tree)) => (lists.into_view_json)(tree),
+        let seek = self.links.lists.and_then(|lists| lists.seek.as_ref());
+        let mut out = match (seek, &self.tree) {
+            (Some(seek), Some(tree)) => (seek.json)(tree),
             _ => "[]".to_string(),
         };
         out.pop();
@@ -148,12 +161,28 @@ impl<D: DataSource> Runner<D> {
     }
 }
 
+pub(super) type SeekDriver<D> =
+    fn(&mut Runner<D>, &[IntoView], bool) -> Result<CommitReceipt, RunnerError>;
+
 impl<D: DataSource> Runner<D> {
+    pub(super) fn dispatch_seek(
+        &mut self,
+        requests: &[IntoView],
+        settled: bool,
+    ) -> Result<CommitReceipt, RunnerError> {
+        let drive = self
+            .seek
+            .ok_or_else(|| crate::instance::InstanceError::Collection(MISSING_SEEK.into()))?;
+        drive(self, requests, settled)
+    }
+
     /// Compute styles between requested scrollers, but publish one logical
     /// commit. In particular, an outer seek can create the inner list whose
     /// scroll-padding the next step needs. Ordinary updates keep the one-phase
     /// path; only explicit requests pay for continuation state.
-    pub(super) fn update_into_views(
+    #[cold]
+    #[inline(never)]
+    pub(super) fn drive_seek(
         &mut self,
         requests: &[IntoView],
         settled: bool,
@@ -208,7 +237,6 @@ impl<D: DataSource> Runner<D> {
         let mut effects = CommitReceipt::default();
         self.settle_into_view_phase(&mut effects);
         let mut notes = std::mem::take(&mut self.notes);
-        let into_view = self.links.lists.map(|lists| lists.into_view);
         let mut statuses = Vec::with_capacity(requests.len());
         if !settled {
             self.tree.as_mut().expect("booted").last_work = Default::default();
@@ -220,10 +248,7 @@ impl<D: DataSource> Runner<D> {
             // This is a continuation of the command, not a convergence loop.
             while let Some(request) = step.take() {
                 let (mut phase, writes, work) = self.update_ops(false, |tree, u| {
-                    status = match into_view {
-                        Some(run) => run(tree, u, &request, &mut step)?,
-                        None => IntoViewStatus::Refused("this artifact doesn't link lists".into()),
-                    };
+                    status = tree.scroll_into_view(u, &request, &mut step)?;
                     Ok(())
                 })?;
                 live_undos.push(self.prepare_live_times(&mut phase));

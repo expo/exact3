@@ -4,6 +4,8 @@ use exact_kernel::{NodeRef, NodeType, PropId, RowValue, StyleId};
 use exact_plan::{BindingKind, EventKind};
 use exact_scene::{flag, NativeEvent, Target};
 
+#[path = "field_completion.rs"]
+pub(super) mod field_completion;
 #[path = "field_submit.rs"]
 pub(super) mod field_submit;
 
@@ -12,7 +14,11 @@ type Key<S> = fn(&mut Interim<S>, Target, String) -> Verdict;
 type Hover<S> = fn(&mut Interim<S>, Target, bool) -> Verdict;
 type Dispatch<S> = fn(&mut Interim<S>, Event, bool) -> Verdict;
 type Admit<S> = fn(&mut Interim<S>, Target) -> Result<(), Verdict>;
-type Text<S> = fn(&mut Interim<S>, Event, u32, String, bool) -> Verdict;
+
+pub(super) type FieldText<S> = fn(&mut Interim<S>, Event, Node, String, bool) -> Verdict;
+pub(super) type FieldObservation<S> =
+    fn(&mut Interim<S>, &Event, bool, Option<&dyn CompanionInput<S>>, &mut u32) -> Option<Verdict>;
+
 type Capture<S> = fn(&mut Interim<S>, &Event, PrivacyCheck) -> bool;
 
 #[derive(Clone, Copy)]
@@ -43,14 +49,14 @@ macro_rules! checked {
 
 pub(super) struct InputSlots<S: Answering> {
     field: Option<FieldPolicy<S>>,
-    text: Option<Text<S>>,
+    text: Option<FieldText<S>>,
     key: Option<Key<S>>,
     hover: Option<Hover<S>>,
     hover_policy: Option<HoverPolicy<S>>,
     dispatch: Option<Dispatch<S>>,
     admit: Option<Admit<S>>,
     pub(super) submit: Option<field_submit::Receive<S>>,
-    pub(super) fields: Option<Box<dyn field_edit_queue::FieldProgress>>,
+    pub(super) fields: Option<Box<dyn field_edit_queue::FieldProgress<S>>>,
     pub(super) capture: Option<Capture<S>>,
     pub(super) capture_live_type: bool,
     pub(super) field_stamps: FieldStamps,
@@ -163,12 +169,19 @@ impl<S: Answering> Interim<S> {
         self.input_slots.field = Some(field_policy);
         self.input_slots.text = Some(Self::run_selected_text);
         self.install_field_privacy();
-        self.input_slots
-            .fields
-            .get_or_insert_with(|| Box::<field_edit_queue::BoundFields>::default());
+        if self.input_slots.fields.is_none() {
+            let completes = field_completion::required(&self.plan);
+            if completes && self.scene.acknowledged_observation().generation == 1 {
+                let generation = dialog_presentation::publication_generation(self.scene.session())
+                    .unwrap_or_else(|error| panic!("{error}"));
+                self.scene.restart_generation(generation);
+                self.scene.republish_after_replay();
+            }
+            self.input_slots.fields = Some(Box::new(field_edit_queue::BoundFields::new(completes)));
+        }
     }
 
-    pub(super) fn selected_text(&self) -> Option<Text<S>> {
+    pub(super) fn selected_text(&self) -> Option<FieldText<S>> {
         self.input_slots.text
     }
 

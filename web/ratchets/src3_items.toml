@@ -5,5 +5,6 @@
 # Mounted cache retirement, refusal invalidation and cache leaf comparison select these bytes (LLP 1172.011 E16).
 # Declared binding inputs and scoped region lifetimes select this cost.
 # Recovery rolls back a refused failure view's speculative resource gates and caches.
-raw = 20944
-brotli = 5980
+# Failure settlement preserves the original reply verdict.
+raw = 20961
+brotli = 5978

@@ -126,7 +126,7 @@ fn admission_reserves_an_owed_seal() {
             .unwrap()
             .len()
             .next_multiple_of(UNIT as u64);
-        volume(&h).free = Some(units * UNIT as u64);
+        volume(&h).names.medium.borrow_mut().free = Some(units * UNIT as u64);
         let answer = h.commit(&batch(b"small", 20), Durability::Strict);
         let grown = fs::metadata(&log)
             .unwrap()

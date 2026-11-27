@@ -20,6 +20,18 @@ pub enum NativeOp {
     Mkdir(PathBuf),
     Rmdir(PathBuf),
     Directory(PathBuf),
+    /// A read of a file's bytes or a directory's names, a test of a name, or the lease
+    /// taken: none changes what a cut leaves, and each can fail.
+    Read(PathBuf),
+    Exists(PathBuf),
+    Claim(PathBuf),
+}
+
+impl NativeOp {
+    /// Whether the operation can change what a cut leaves.
+    pub fn changes(&self) -> bool {
+        !matches!(self, Self::Read(_) | Self::Exists(_) | Self::Claim(_))
+    }
 }
 
 /// A directory's entry in `names`.
@@ -27,6 +39,7 @@ const FOLDER: u32 = u32::MAX;
 const BOUND: usize = 256;
 const SAMPLES: usize = 24;
 const SECTOR: usize = 512;
+const RANDOM_MASKS: usize = 8;
 
 #[derive(Default)]
 pub struct NativeCut {
@@ -36,6 +49,7 @@ pub struct NativeCut {
     names: BTreeMap<PathBuf, u32>,
     pending: Vec<(PathBuf, Option<u32>)>,
     owner: Option<Rc<[u8]>>,
+    masked: std::cell::Cell<usize>,
 }
 
 impl NativeCut {
@@ -103,6 +117,7 @@ impl NativeCut {
                 self.pending.push((name.clone(), None))
             }
             NativeOp::Mkdir(name) => self.pending.push((name.clone(), Some(FOLDER))),
+            NativeOp::Read(_) | NativeOp::Exists(_) | NativeOp::Claim(_) => {}
             NativeOp::Directory(dir) => self.pending.retain(|(path, n)| {
                 if path.parent() != Some(dir) {
                     return true;
@@ -118,6 +133,12 @@ impl NativeCut {
                 false
             }),
         }
+    }
+    /// A sync that failed and dropped what it was given: the file's pending writes never
+    /// reach the medium, though a later sync of the same file succeeds.
+    pub fn lose(&mut self, inode: u64) {
+        let n = self.number(inode);
+        self.writes.retain(|(f, _)| *f != n);
     }
     /// Each pending write as the medium may hold it: whole, cut short inside a sector, or
     /// with its first sector old while the later ones landed.
@@ -144,7 +165,8 @@ impl NativeCut {
     }
     /// Before a successful sync, or after a failed one, any subset of pending writes and
     /// unsynced directory entries can have persisted. Each image names the files under
-    /// `root` by their path from it, each present only while every directory above it is.
+    /// `root` by their path from it, each present only while every directory above it is,
+    /// and each present directory as its path followed by `/` with no bytes.
     pub fn images(&self, root: &Path, mut check: impl FnMut(BTreeMap<String, Vec<u8>>)) {
         let mut bases = vec![self.stable.clone()];
         if let Some(owner) = &self.owner {
@@ -161,7 +183,7 @@ impl NativeCut {
             bases.push(base);
         }
         let mut states = BTreeSet::new();
-        for base in bases {
+        for base in &bases {
             for ops in self.variants() {
                 let crash = Crash {
                     base: base.clone(),
@@ -187,28 +209,103 @@ impl NativeCut {
             }
             names.extend(new);
         }
+        for data in &states {
+            for names in &names {
+                check(self.project(root, data, names));
+            }
+        }
+        // A unit written in place persists sector by sector: a cut inside the write leaves
+        // the writes before it whole, the masked sectors of its first unit new and the rest
+        // as they were, beside the names as last synced and with every pending name.
+        let mut every = self.names.clone();
+        for (path, value) in &self.pending {
+            match value {
+                Some(n) => every.insert(path.clone(), *n),
+                None => every.remove(path),
+            };
+        }
+        let mut masked = 0;
+        for (i, (n, op)) in self.writes.iter().enumerate() {
+            let Op::Write(at, b) = op else { continue };
+            let sectors = b.len().min(4096).div_ceil(SECTOR);
+            if at % 4096 != 0 || sectors < 2 {
+                continue;
+            }
+            for base in &bases {
+                let mut before = base.clone();
+                for (m, w) in &self.writes[..i] {
+                    w.apply(
+                        Rc::make_mut(before.get_mut(m).unwrap()),
+                        &vec![b'1'; w.units()],
+                    );
+                }
+                for mask in masks(sectors) {
+                    let mut image = before.clone();
+                    let data = Rc::make_mut(image.get_mut(n).unwrap());
+                    for s in (0..sectors).filter(|s| mask >> s & 1 == 1) {
+                        let part = &b[s * SECTOR..((s + 1) * SECTOR).min(b.len())];
+                        let from = at + s * SECTOR;
+                        if data.len() < from + part.len() {
+                            data.resize(from + part.len(), 0);
+                        }
+                        data[from..from + part.len()].copy_from_slice(part);
+                    }
+                    for names in [&self.names, &every] {
+                        masked += 1;
+                        check(self.project(root, &image, names));
+                    }
+                }
+            }
+        }
+        self.masked.set(self.masked.get() + masked);
+    }
+    /// Images of sector masks `images` has produced so far.
+    pub fn masked(&self) -> usize {
+        self.masked.get()
+    }
+    fn project(
+        &self,
+        root: &Path,
+        data: &Image,
+        names: &BTreeMap<PathBuf, u32>,
+    ) -> BTreeMap<String, Vec<u8>> {
         let tracked = |p: &Path| {
             self.names.get(p) == Some(&FOLDER) || self.pending.iter().any(|(q, _)| q == p)
         };
-        for data in &states {
-            for names in &names {
-                let present = |p: &Path| {
-                    p.ancestors()
-                        .skip(1)
-                        .take_while(|a| *a != root)
-                        .all(|a| !tracked(a) || names.get(a) == Some(&FOLDER))
-                };
-                check(
-                    names
-                        .iter()
-                        .filter(|(p, n)| **n != FOLDER && p.starts_with(root) && present(p))
-                        .filter_map(|(path, n)| {
-                            let name = path.strip_prefix(root).ok()?.to_str()?.to_owned();
-                            Some((name, data.get(n)?.as_ref().clone()))
-                        })
-                        .collect(),
-                );
-            }
-        }
+        let present = |p: &Path| {
+            p.ancestors()
+                .skip(1)
+                .take_while(|a| *a != root)
+                .all(|a| !tracked(a) || names.get(a) == Some(&FOLDER))
+        };
+        names
+            .iter()
+            .filter(|(p, _)| p.starts_with(root) && *p != root && present(p))
+            .filter_map(|(path, n)| {
+                let name = path.strip_prefix(root).ok()?.to_str()?.to_owned();
+                if *n == FOLDER {
+                    return Some((name + "/", Vec::new()));
+                }
+                Some((name, data.get(n)?.as_ref().clone()))
+            })
+            .collect()
     }
+}
+
+/// Which sectors of a unit's first `sectors` land: each alone, every prefix and suffix,
+/// alternate sectors and seeded subsets, never none or all.
+pub fn masks(sectors: usize) -> Vec<u32> {
+    let all = (1u32 << sectors) - 1;
+    let mut out = BTreeSet::new();
+    for s in 0..sectors {
+        out.extend([1 << s, (1 << s) - 1, all & !((1 << s) - 1)]);
+    }
+    out.extend([0x5555_5555 & all, 0xaaaa_aaaa & all]);
+    let mut random = crate::Random(0x1172_0026);
+    for _ in 0..RANDOM_MASKS {
+        out.insert(random.below(all as usize + 1) as u32);
+    }
+    out.remove(&0);
+    out.remove(&all);
+    out.into_iter().collect()
 }

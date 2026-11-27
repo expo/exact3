@@ -267,7 +267,10 @@ try {
         const found = await evaluate(`(() => {
           const field = ${node(record.control)};
           return {ariaInvalid:field.getAttribute('aria-invalid'),title:document.title,
-            focused:document.activeElement===field,selection:[field.selectionStart,field.selectionEnd,field.selectionDirection]};
+            focused:document.activeElement===field,selection:[field.selectionStart,field.selectionEnd,
+              // A collapsed selection's direction is the platform's default: "none" on macOS, "forward" elsewhere
+              // (HTML, "selection direction").
+              field.selectionStart===field.selectionEnd?'forward':field.selectionDirection]};
         })()`);
         for (const [key, value] of Object.entries(record.presentation)) {
           difference(name, mode, 'presentation', key, value, found[key]);

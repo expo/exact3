@@ -1,5 +1,5 @@
 {
-  "bytes": 46514,
+  "bytes": 47288,
   "reasons": [
     "Publication-scoped entry records add 134 executable-body bytes.",
     "Late Back receipt reconciliation adds 209 executable-body bytes.",
@@ -7,7 +7,8 @@
     "Enforcing the sensitive-field rule on every entry write removes 36 executable-body bytes.",
     "Omitting the unused instance helpers removes 435 executable-body bytes at both row counts.",
     "Shared task and frame scroll placement adds one function body and 114 executable-body bytes at both row counts.",
-    "The full-list fixtures omit list-window code and carry 715 fewer executable-body bytes and three fewer function bodies."
+    "The full-list fixtures omit list-window code and carry 715 fewer executable-body bytes and three fewer function bodies.",
+    "Checked values are staged in runner order before writes. Both row counts add four function bodies and 774 executable-body bytes."
   ],
-  "functions": 302
+  "functions": 306
 }

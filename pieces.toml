@@ -638,6 +638,7 @@ grow = [
   [21, "Retain privacy through repeated candidates and Return, exercise the listener's marked completion, isolate capture-aware image text delivery, and identify empty Canvas storage in the integrated fixture."],
   [-7, "Keep the capture bit across postponed assignments and remove the duplicate link declaration."],
   [49, "Keep the capture of an unposted UIKit buffer through selection cleanup and consume a queued completion's capture independently of editor reconciliation."],
+  [17, "Generate the selected UIKit field capture hooks and the empty hooks for plain fields."],
 ]
 # +21 buys shared Swift source/debug/object remapping and a strict generated-path ledger; Rust catalogue paths use the release wrapper.
 # +318 buys the accessibility presenter, linked only by use: Accessibility.swift and its
@@ -1019,6 +1020,8 @@ grow = [
   [60, "Keep each dialog presentation's opening revision in a vector searched by node, so a dismissal closes the presentation it was shown."],
   [11, "Queue composition with the captured construction and the displayed field's identity."],
   [648, "Select session suspension at the door: refuse a completion before it is spent, journal transitions, queue posted viewports in input order, admit suspension after the first applied publication, and run an image or canvas product through its own publisher."],
+  [697, "Admit native value completions against their publisher, withhold them at delivery as a text edit is, keep one Change baseline for each open edit, and select the field observation receivers at installation."],
+  [7, "Expose the selected lifecycle receiver's suspension state before a loader offers a reply."],
 ]
 # +39: the development screen read and the state read (root paths in, persisted values out),
 # generic over the engine so an app that never asks links none of it; the evaluator is the session's.
@@ -1412,7 +1415,9 @@ check = "cargo test -p exact-loader --no-fail-fast"
 seeded = "cargo test -p exact-loader seeded_"
 interface = "loader/src/lib.rs"
 ceiling = 774
-grow = []
+grow = [
+  [45, "Keep a reply that arrives while the session is suspended, without offering it, remember it once, and deliver held replies first and once after it resumes."],
+]
 
 [[piece]]
 path = "painted"
@@ -1624,6 +1629,8 @@ grow = [
   [12, "Record the item-level lint reasons for the explorer's inline finding, preserving the public result and replay without a new allocation."],
   [129, "Keep file barriers separate from directory barriers and explore short writes, sector tears and returning names."],
   [69, "Explore file creation, truncation, directory creation and removal, reused inode numbers, an earlier owner's bytes in newly allocated units, and torn writes beside other pending writes."],
+  [74, "Keep durable empty directories in restart images, lose a file's unsynced writes when its sync fails, and explore per-sector masks on the first unit of a pending write."],
+  [9, "Name reads, name tests and claims as native operations the explorer can fail, and tell the operations that change the medium from those that only read it."],
 ]
 
 [[piece]]
@@ -1691,6 +1698,9 @@ grow = [
     [6, "A manifest lists up to six runs (LLP 1172.026.004.000 §6): the reader reads a list of five or six as it reads four, refuses a count of seven as format 1 that it does not read, and has the seed that reads four. The reader is 723 lines."],
     [253, "Decode the native selector, slots and copied or sealed log groups independently before checking the common records and runs."],
     [44, "Read a native frame only under its log's identity and its own CRC-32, a copy only at its records' aligned end, and a root slot by the writer's predicate."],
+    [345, "Read format 2's root slot (LLP 1172.026.004.002.000 §2.6): six table roots, the run-file list, and each table's pages under their checksums; refuse a part outside its listed file or end, two parts that overlap, a family's parts out of key order, and referenced bytes that disagree with the parts; decode every part as a run and let the newest decide a key; with the seed that does not check overlap."],
+    [1, "The independent reader keeps to a part's listed interval, so it reads a layout with a merge in progress (LLP 1172.026.004.002.000 §3)."],
+    [6, "Refuse a selected root at the last commit number and check the successor before replaying each log."],
 ]
 
 [[piece]]
@@ -1743,6 +1753,8 @@ ceiling = 470
 grow = [
     [286, "The document's estimate of 470 (LLP 1172.026.004.002.000 §5) is of the rules alone. The planner is 166 counted lines, the cutter with the floor 201, the types and families 59, and the table 330: both kinds of entry encoded and decoded with their refusals, the lookup, the read of the whole list a writer holds, and the rewrite of changed leaves and ancestors; 35 of them are the switches of the ten seeds the checks refuse."],
     [39, "The part table carries leading and trailing delete counts in leaf entries, child entries and page headers and combines them in key order. The root supplies the longest delete stretch across part and page boundaries. The encoding and decoding share the summary's field order, and the checks retain the within-entry-only seed."],
+    [23, "A lone small unit crosses a gap only when its family already keeps a small part (LLP 1172.026.004.002.000 §3): pairing every straggler across a gap made a sequential first sync write 8.00 bytes a body byte, where it now writes 4.36; with the seed that crosses."],
+    [10, "The plan rewrites the parts a merge in progress narrowed wherever they lie, and the cutter goes on from a previous slice's last key and kept families (LLP 1172.026.004.002.000 §3)."],
 ]
 
 [[piece]]
@@ -2292,7 +2304,10 @@ check = "cargo test -p exact-store-file-host --test files final_strict_group_is_
 seeded = "cargo test -p exact-store-file-host --test files surviving_records_can_come_from_different_copies"
 interface = "store/web/src/native/mod.rs"
 ceiling = 450
-grow = [[33, "Seal frames under their log's identity and CRC-32, read a copy only at its records' aligned end, read a header's version only under its checksum, and share one root predicate."]]
+grow = [
+    [33, "Seal frames under their log's identity and CRC-32, read a copy only at its records' aligned end, read a header's version only under its checksum, and share one root predicate."],
+    [81, "Read and write the root slot's layout (LLP 1172.026.004.002.000 §2.6): the table roots, the run-file list with each file's end and referenced bytes, and the layout's commit; a run file's header states its tear unit."],
+]
 
 [[piece]]
 path = "store/file-host/src/native"
@@ -2373,3 +2388,24 @@ seeded = "cargo test -p exact-js-bench seeded_"
 interface = "js/vm-api/src/lib.rs"
 ceiling = 800
 grow = []
+grow = [
+    [427, "Bind logical log offsets to fresh native files, refuse a missing selector over an incarnation, publish under exclusion, maintain four slots and account for the copies."],
+    [225, "Stop the writer after a failed file operation, rebuild a rejected tail aside, resume an unfinished creation, reserve an owed seal, sync staged files through their writing descriptor, and record directory and truncate operations for the cut model."],
+    [2, "Declare the native instruments' test module."],
+    [97, "Publish a layout to the root slot after syncing the appended run files, keep format 1's view of a manifest with no runs at first commit 1, and pass the parts' families, seed and seal to the engine; the cut explorer and the publication counts run over the layout."],
+    [152, "Route every sync, directory sync and read through one seam the instruments replace, set free space at open and charge it as files grow, and keep one stop record per call: a refusal before the first visible write leaves the files unchanged, a failure after it answers every later call until reopen, files a failed call made are unlinked before it returns, and admission keeps two units for the close's floor."],
+    [9, "The host passes a check's scaled part limits and slice bound to the engine, and the cut explorer runs a history whose merges are sliced."],
+]
+
+[[piece]]
+path = "store/web/src/native/runs"
+check = "cargo test --release -p exact-store-file-host --features observe --test files native::parts"
+seeded = "cargo test --release -p exact-store-file-host --features observe --test files native::parts::seeded_"
+interface = "store/web/src/native/runs/mod.rs"
+# No interim: format 1's runs serve until a directory opens the native engine. Unix only, never compiled for the web.
+ceiling = 260
+grow = [
+    [1258, "The document's estimate (LLP 1172.026.004.002.000 §5) is 50 lines for the root slot, 90 for reads and 120 for streams, sealing, appends and retirement. Counted: the engine over format 1's log, memtable and freeze, with the layout, the open, the counts and nine seeds, 320; reads, with part search for get and range, a part's blocks through a window on its run file and the table's pages, 454; writes, with the walk of the planner for flush, join, level merge and the oldest merge, the merge of rows into the cutter, a part's encoder, placement under the floor, the rewrite of each family's table on every job, publication and retirement by reachability, 688; level rules read from table sums, 56."],
+    [445, "Merges stream and publish in slices (LLP 1172.026.004.002.000 §3, the second slice): a component's rows read through one cursor an input and written as they come, so a job holds the cutter's three parts; a merge, and a flush into a full list's leading runs, that stops at a part's end once three sixteenths of the seal are appended and lists its output in its oldest input's table while the newer inputs lose the range, a straddling part listed again with its interval narrowed; reads kept to a part's listed interval; the level rules continuing the merge in progress; and the counts and four seeds its checks refuse. 1,518 to 1,963 counted lines."],
+    [10, "Release the file borrow before a range visitor reads through the same handle, and check the root commit before opening its logs."],
+]

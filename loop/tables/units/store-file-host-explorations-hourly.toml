@@ -1,0 +1,14 @@
+check = "cargo test --release -p exact-store-file-host --features observe --lib --test files --test collection --test native_collection --test comparison -- --nocapture"
+
+gate = false
+hourly_seconds = 110.2
+requires = ["test \"$(uname -s)\" = Darwin || test \"$(uname -s)\" = Linux"]
+
+paths = ["store/file-host/Cargo.toml", "store/file-host/src", "store/file-host/tests/files.rs", "store/file-host/tests/native", "store/file-host/tests/fixtures", "store/file-host/tests/comparison", "store/file-host/tests/native_collection.rs", "store/collection", "store/collection-api", "store/api", "store/faults", "store/files", "store/reader", "store/web", "store/web-host/src/debt.rs"]
+
+package = "exact-store-file-host"
+
+reason = "The library's explorations: the numbered native files against modeled recovery, collection work and a paced fill of 512,000 native rows, and the byte-store comparison."
+
+builds = "The command compiles the native file host's library and its exploration tests into the declared build directory."
+exclusive = ["build-directory"]

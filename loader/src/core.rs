@@ -44,7 +44,7 @@ struct Flight<C> {
     capability: C,
     request: Request,
     answer: Option<(Reply, Time)>,
-    stored: bool,
+    remembered: bool,
     invalidates: bool,
 }
 pub(crate) struct State<C> {
@@ -134,7 +134,7 @@ impl<C> State<C> {
         self.ready.clear();
     }
     fn remember(&mut self, flight: &Flight<C>) {
-        let stored = flight.stored;
+        let stored = flight.remembered;
         #[cfg(test)]
         let stored = stored && self.seed != Some(Seed::RememberStored);
         if stored {
@@ -174,9 +174,25 @@ impl<C: Clone + std::fmt::Debug> State<C> {
         transport: &mut T,
         now: Time,
     ) -> Vec<(Exchange, Verdict)> {
+        self.pump_ready(engine, transport, now, &mut 0)
+    }
+
+    // A drive can collect more answers from the transport after its first pass.
+    // Only that first pass revisits replies already held for suspension.
+    pub fn pump_ready<E: Engine<Capability = C>, T: Transport>(
+        &mut self,
+        engine: &mut E,
+        transport: &mut T,
+        now: Time,
+        already_reported: &mut usize,
+    ) -> Vec<(Exchange, Verdict)> {
         let mut verdicts = vec![];
         if self.closed {
             return verdicts;
+        }
+        let mut held = Vec::new();
+        if *already_reported != 0 && engine.completions_held() {
+            held.extend(self.ready.drain(..*already_reported));
         }
         loop {
             let cancelled = engine.take_cancelled();
@@ -202,7 +218,7 @@ impl<C: Clone + std::fmt::Debug> State<C> {
                     }
                 }
             }
-            let progressed = !self.ready.is_empty() || !cancelled.is_empty();
+            let mut progressed = !self.ready.is_empty() || !cancelled.is_empty();
             if let Some(id) = self.ready.pop_front() {
                 #[cfg(test)]
                 if self.seed == Some(Seed::LoseReleasedCancellation)
@@ -210,7 +226,25 @@ impl<C: Clone + std::fmt::Debug> State<C> {
                 {
                     continue;
                 }
-                if let Some(f) = self.flights.remove(&id) {
+                if engine.completions_held() {
+                    // Every answer that has arrived reaches storage before work reads it.
+                    let mut next = Some(id);
+                    while let Some(id) = next {
+                        if let Some(f) = self.flights.get(&id) {
+                            let exchange = f.exchange.clone();
+                            if !f.remembered {
+                                let mut flight = self.flights.remove(&id).unwrap();
+                                self.remember(&flight);
+                                flight.remembered = true;
+                                self.flights.insert(id, flight);
+                            }
+                            held.push(id);
+                            verdicts.push((exchange, Verdict::Suspended));
+                        }
+                        next = self.ready.pop_front();
+                    }
+                    progressed = !cancelled.is_empty();
+                } else if let Some(f) = self.flights.remove(&id) {
                     #[cfg(test)]
                     if self.seed == Some(Seed::StoreOnlyDelivered) {
                         let verdict =
@@ -226,6 +260,12 @@ impl<C: Clone + std::fmt::Debug> State<C> {
                     let (reply, _) = f.answer.unwrap();
                     f.exchange.life.borrow_mut().verdict = Verdict::Consumed;
                     let verdict = engine.deliver(&f.capability, reply);
+                    // Unannounced suspension is a receiver defect and ends the exchange.
+                    debug_assert_ne!(
+                        verdict,
+                        Verdict::Suspended,
+                        "receiver failed to announce suspension"
+                    );
                     verdicts.push((f.exchange, verdict));
                 }
             }
@@ -283,7 +323,7 @@ impl<C: Clone + std::fmt::Debug> State<C> {
                         capability: w.capability,
                         request: request.clone(),
                         answer,
-                        stored: !start,
+                        remembered: !start,
                         invalidates: false,
                     },
                 );
@@ -291,6 +331,10 @@ impl<C: Clone + std::fmt::Debug> State<C> {
                     transport.start(x, &request);
                 }
             }
+        }
+        if !held.is_empty() {
+            *already_reported = held.len();
+            self.ready.extend(held);
         }
         verdicts
     }

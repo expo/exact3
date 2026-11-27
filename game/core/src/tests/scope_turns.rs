@@ -369,16 +369,29 @@ fn small_declarations(seed: u8) -> bool {
 }
 #[cfg(debug_assertions)]
 #[test]
-fn scope_laws_and_their_seeded_failures() {
+fn scope_laws_hold_at_both_sizes() {
     assert!(group_law(false));
-    assert!(!group_law(true));
     assert!(declaration_law(false));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_scope_failures_are_refused() {
+    assert!(!group_law(true));
     assert!(!declaration_law(true));
-    assert!(small_declarations(0));
-    assert!(!small_declarations(2));
     assert!(!retry(4));
     assert!(!declarations(3));
     for (mode, calls, skip) in [(0, 3, 1), (0, 4, 0), (1, 3, 0), (2, 3, 0)] {
         assert!(!refused(mode, calls, skip, 2));
     }
+}
+
+/// Twenty thousand scopes of three looks, rerun whole, and the seed that gives each
+/// an index: nineteen seconds each in a development build, so the hourly check runs
+/// this and the gate's unit skips it.
+#[cfg(debug_assertions)]
+#[test]
+fn twenty_thousand_small_scopes_allocate_nothing() {
+    assert!(small_declarations(0));
+    assert!(!small_declarations(2));
 }

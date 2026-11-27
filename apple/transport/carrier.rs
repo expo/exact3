@@ -182,6 +182,8 @@ macro_rules! request_exports {
             }
         }
     };
-    ($($name:ident => $field:ident [$catalogue:ident]),*) => { $(request_exports!(@one $catalogue $name => $field);)* };
+    ($($name:ident => $field:ident [$catalogue:ident $($selection:tt)*]),*) => {
+        $(request_exports!(@one $catalogue $name => $field);)*
+    };
 }
 apple_links!(request_exports);

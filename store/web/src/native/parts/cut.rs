@@ -8,9 +8,11 @@
 //! must check that a pair repacked as one part encodes at most 128 bytes below the sum.
 //! Cutting continues using only the supplied charges.
 //!
-//! A small part takes its only same-family neighbour even across a gap. A gap check
-//! reads the part lists of every run older than the output.
-#[cfg(test)]
+//! A small part takes its only same-family neighbour across a gap only when its
+//! family already keeps a small part in the output, so a key rewritten below older
+//! parts stays a part of its own and every part but one a family meets the floor. A
+//! gap check reads the part lists of every run older than the output.
+#[cfg(any(test, feature = "observe"))]
 use super::Seed;
 use super::{Families, Limits, Part};
 use std::collections::VecDeque;
@@ -78,9 +80,11 @@ pub struct Cutter<'a> {
     open: Option<Unit>,
     held: VecDeque<Unit>,
     out: VecDeque<Out>,
-    #[cfg(test)]
+    /// The families that keep a small part in the output.
+    kept: Vec<usize>,
+    #[cfg(any(test, feature = "observe"))]
     pub(crate) seed: Seed,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "observe"))]
     pub(crate) work: u64,
 }
 
@@ -95,11 +99,24 @@ impl<'a> Cutter<'a> {
             open: None,
             held: VecDeque::new(),
             out: VecDeque::new(),
-            #[cfg(test)]
+            kept: Vec::new(),
+            #[cfg(any(test, feature = "observe"))]
             seed: Seed::None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "observe"))]
             work: 0,
         }
+    }
+
+    /// Goes on from a previous slice of the same job, whose output ends at `last` and
+    /// keeps a small part of each family in `kept`.
+    pub fn resume(&mut self, last: &[u8], kept: &[usize]) {
+        self.last = last.to_vec();
+        self.kept = kept.to_vec();
+    }
+
+    /// The families that keep a small part in the output so far.
+    pub fn kept(&self) -> Vec<usize> {
+        self.kept.clone()
     }
 
     /// A row the job writes, adding `bytes` as its marginal encoded charge. A part ends
@@ -156,7 +173,7 @@ impl<'a> Cutter<'a> {
         }
         let mut found = false;
         for (parts, above) in self.lower.iter().zip(&mut self.above) {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "observe"))]
             if self.seed == Seed::ScanGaps {
                 self.work += parts.len() as u64;
                 let (last, key) = (self.last.as_slice(), key);
@@ -167,14 +184,14 @@ impl<'a> Cutter<'a> {
             }
             while parts.get(*above).is_some_and(|p| p.first <= self.last) {
                 *above += 1;
-                #[cfg(test)]
+                #[cfg(any(test, feature = "observe"))]
                 {
                     self.work += 1;
                 }
             }
             found |= parts.get(*above).is_some_and(|p| p.last.as_slice() < key);
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "observe"))]
         {
             self.work += 1 + self.lower.len() as u64;
             found &= self.seed != Seed::NoGapCut;
@@ -188,27 +205,40 @@ impl<'a> Cutter<'a> {
 
     /// The floor (§2.3): a small part takes a neighbour of its family, one whose pairing
     /// keeps a gap cut first, then the smaller, then the left; with none it stays small.
+    /// One neighbour across a gap is taken only by a family already keeping a small part.
     /// Then every part is released that no small part may still take.
     fn settle(&mut self, done: bool) {
         while let Some(at) = self.held.iter().position(|unit| self.small(unit)) {
             let family = self.held[at].family;
             let same = |unit: &Unit| unit.family == family;
-            #[cfg(test)]
+            #[cfg(any(test, feature = "observe"))]
             let same =
                 |unit: &Unit| same(unit) && !(self.seed == Seed::FloorOnlyWritten && unit.moved);
             let left = at.checked_sub(1).filter(|&left| same(&self.held[left]));
+            // A unit that waits for its right neighbour ends this pass; the units before
+            // it that nothing may take are still released.
             let right = match (self.held.get(at + 1), &self.open) {
                 (Some(next), _) => same(next).then_some(at + 1),
-                (None, Some(open)) if open.family == family => return,
-                (None, None) if !done => return,
+                (None, Some(open)) if open.family == family => break,
+                (None, None) if !done => break,
                 (None, _) => None,
             };
+            let crosses = |side: usize| self.held[at.max(side)].gap;
+            #[cfg(any(test, feature = "observe"))]
+            let crosses = |side| crosses(side) && self.seed != Seed::LoneCrossesGap;
             let take = match (left, right) {
-                (None, None) => {
+                (Some(side), None) | (None, Some(side))
+                    if !crosses(side) || self.kept.contains(&family) =>
+                {
+                    side
+                }
+                (None, None) | (Some(_), None) | (None, Some(_)) => {
                     self.held[at].alone = true;
+                    if !self.kept.contains(&family) {
+                        self.kept.push(family);
+                    }
                     continue;
                 }
-                (Some(side), None) | (None, Some(side)) => side,
                 (Some(left), Some(right)) => {
                     let (l, r) = (&self.held[at], &self.held[right]);
                     match (l.gap, r.gap) {

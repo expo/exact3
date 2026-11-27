@@ -24,6 +24,7 @@ pub(super) struct Stub {
     cancelled: Vec<Ticket>,
     pub(super) delivered: Vec<(Ticket, Reply)>,
     refusal: Option<Verdict>,
+    holds_completions: bool,
 }
 impl Stub {
     pub(super) fn ask(&mut self, method: &str, forced: bool) {
@@ -67,6 +68,9 @@ impl Engine for Stub {
     }
     fn acknowledge(&mut self, _: Acknowledgement) -> Verdict {
         Verdict::Accepted
+    }
+    fn completions_held(&self) -> bool {
+        self.holds_completions
     }
     fn deliver(&mut self, c: &CapabilityInfo, r: Reply) -> Verdict {
         self.delivered.push((c.ticket, r));
@@ -717,6 +721,206 @@ fn storage_follows_server_answers_despite_door_refusal() {
         }
     }
 }
+
+#[test]
+fn a_get_served_during_suspension_reads_the_held_response() {
+    let (mut loader, mut engine, mut wire) = warmed();
+    let forced = issue(&mut loader, &mut engine, &mut wire, "GET", true, 1);
+    let response = answer("max-age=2", "changed");
+    assert_eq!(
+        loader.complete(&forced, response.clone(), 1),
+        Verdict::Queued
+    );
+    engine.holds_completions = true;
+    assert_eq!(
+        loader.pump(&mut engine, &mut wire, 1)[0].1,
+        Verdict::Suspended
+    );
+    engine.ask("GET", false);
+    assert_eq!(loader.pump(&mut engine, &mut wire, 2).len(), 2);
+    assert_eq!(engine.delivered.len(), 1);
+    assert_eq!(wire.started.len(), 2);
+    engine.holds_completions = false;
+    assert_eq!(loader.pump(&mut engine, &mut wire, 2).len(), 2);
+    assert_eq!(engine.delivered[1].1, response);
+    assert_eq!(engine.delivered[2].1, response);
+    engine.ask("GET", false);
+    loader.pump(&mut engine, &mut wire, 3);
+    assert_eq!(engine.delivered.last().unwrap().1, response);
+    assert_eq!(wire.started.len(), 2);
+}
+
+#[test]
+fn a_get_released_beside_a_newer_answer_reads_the_newer_one() {
+    let (mut loader, mut engine, mut wire) = warmed();
+    let first = issue(&mut loader, &mut engine, &mut wire, "GET", true, 1);
+    engine.holds_completions = true;
+    assert_eq!(
+        loader.complete(&first, answer("max-age=9", "older"), 1),
+        Verdict::Queued
+    );
+    assert_eq!(
+        loader.pump(&mut engine, &mut wire, 1)[0].1,
+        Verdict::Suspended
+    );
+    let second = issue(&mut loader, &mut engine, &mut wire, "GET", true, 1);
+    let newer = answer("max-age=9", "newer");
+    assert_eq!(loader.complete(&second, newer.clone(), 1), Verdict::Queued);
+    // The newer answer and an unforced read reach the same drive behind the held one.
+    engine.ask("GET", false);
+    loader.pump(&mut engine, &mut wire, 1);
+    let started = wire.started.len();
+    engine.holds_completions = false;
+    loader.pump(&mut engine, &mut wire, 1);
+    assert_eq!(engine.delivered.last().unwrap().1, newer);
+    assert_eq!(wire.started.len(), started);
+}
+
+#[test]
+fn held_responses_update_storage_once_even_when_an_exchange_is_cancelled() {
+    for method in ["GET", "PATCH"] {
+        let (mut loader, mut engine, mut wire) = warmed();
+        let held = issue(&mut loader, &mut engine, &mut wire, method, true, 1);
+        engine.holds_completions = true;
+        assert_eq!(
+            loader.complete(&held, answer("max-age=2", "changed"), 1),
+            Verdict::Queued
+        );
+        assert_eq!(
+            loader.pump(&mut engine, &mut wire, 1)[0].1,
+            Verdict::Suspended
+        );
+
+        // A mutation must send this read to the server. Force the read after a GET
+        // so a later server answer replaces the first held answer in storage.
+        engine.ask("GET", method == "GET");
+        loader.pump(&mut engine, &mut wire, 2);
+        assert_eq!(
+            wire.started.len(),
+            3,
+            "{method} must release a network read"
+        );
+        let read = &wire.started[2].0;
+        let ticket = read.info().ticket;
+        let newest = answer("max-age=2", "newest");
+        assert_eq!(loader.complete(read, newest.clone(), 2), Verdict::Queued);
+        assert_eq!(loader.pump(&mut engine, &mut wire, 2).len(), 2);
+        engine.cancelled.push(ticket);
+
+        engine.ask("GET", false);
+        loader.pump(&mut engine, &mut wire, 3);
+        assert_eq!(wire.aborted.len(), 1);
+        assert_eq!(wire.started.len(), 3);
+        engine.holds_completions = false;
+        assert_eq!(loader.pump(&mut engine, &mut wire, 3).len(), 2);
+        assert_eq!(engine.delivered[2].1, newest, "{method} while held");
+
+        engine.ask("GET", false);
+        loader.pump(&mut engine, &mut wire, 4);
+        assert_eq!(wire.started.len(), 3);
+        assert_eq!(
+            engine.delivered.last().unwrap().1,
+            newest,
+            "{method} after resume"
+        );
+    }
+}
+
+#[test]
+fn terminal_verdicts_end_held_exchanges() {
+    for verdict in [
+        Verdict::OwnerGone,
+        Verdict::Cancelled,
+        Verdict::StaleGeneration,
+        Verdict::Consumed,
+    ] {
+        let (mut loader, mut engine, mut wire) =
+            (Loader::new(32), Stub::default(), Wire::default());
+        let exchange = issue(&mut loader, &mut engine, &mut wire, "GET", false, 0);
+        let response = answer("", "held");
+        assert_eq!(
+            loader.complete(&exchange, response.clone(), 0),
+            Verdict::Queued
+        );
+        engine.holds_completions = true;
+        assert_eq!(
+            loader.pump(&mut engine, &mut wire, 0)[0].1,
+            Verdict::Suspended
+        );
+        engine.holds_completions = false;
+        engine.refusal = Some(verdict);
+        assert_eq!(loader.pump(&mut engine, &mut wire, 1)[0].1, verdict);
+        assert_eq!(loader.complete(&exchange, response, 2), Verdict::Consumed);
+        assert!(loader.pump(&mut engine, &mut wire, 2).is_empty());
+    }
+}
+
+#[test]
+fn a_later_transport_pass_reports_only_newly_held_replies() {
+    let reports = |forget_first_pass| {
+        let (mut loader, mut engine, mut wire) =
+            (Loader::new(32), Stub::default(), Wire::default());
+        let first = issue(&mut loader, &mut engine, &mut wire, "GET", true, 0);
+        let second = issue(&mut loader, &mut engine, &mut wire, "GET", true, 0);
+        engine.holds_completions = true;
+        let mut already_reported = 0;
+        let mut transport_pass = |exchange: &Exchange, already_reported: &mut usize| {
+            assert_eq!(
+                loader.complete(exchange, answer("", "ready"), 0),
+                Verdict::Queued
+            );
+            loader
+                .state
+                .pump_ready(&mut engine, &mut wire, 0, already_reported)
+                .into_iter()
+                .map(|(exchange, verdict)| {
+                    assert_eq!(verdict, Verdict::Suspended);
+                    exchange.info().ticket
+                })
+                .collect::<Vec<_>>()
+        };
+        let first_reports = transport_pass(&first, &mut already_reported);
+        if forget_first_pass {
+            already_reported = 0;
+        }
+        let second_reports = transport_pass(&second, &mut already_reported);
+        assert!(engine.delivered.is_empty());
+        [first_reports, second_reports]
+    };
+    let expected = [vec![1], vec![2]];
+    assert_eq!(reports(false), expected);
+    let repeated = reports(true);
+    assert_eq!(repeated, [vec![1], vec![1, 2]]);
+    assert_ne!(repeated, expected);
+}
+
+#[test]
+fn unannounced_suspension_ends_the_exchange() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    let (mut loader, mut engine, mut wire) = (Loader::new(32), Stub::default(), Wire::default());
+    let exchange = issue(&mut loader, &mut engine, &mut wire, "GET", false, 0);
+    assert_eq!(
+        loader.complete(&exchange, answer("", "ready"), 0),
+        Verdict::Queued
+    );
+    engine.refusal = Some(Verdict::Suspended);
+    let offered = catch_unwind(AssertUnwindSafe(|| loader.pump(&mut engine, &mut wire, 0)));
+    match offered {
+        Ok(outcomes) => assert_eq!(outcomes[0].1, Verdict::Suspended),
+        Err(panic) => assert!(panic
+            .downcast_ref::<String>()
+            .unwrap()
+            .contains("receiver failed to announce suspension")),
+    }
+    assert_eq!(
+        loader.complete(&exchange, answer("", "later"), 1),
+        Verdict::Consumed
+    );
+    assert!(loader.pump(&mut engine, &mut wire, 1).is_empty());
+    assert_eq!(engine.delivered.len(), 1);
+}
+
 #[test]
 fn seeded_storage_waits_for_delivery() {
     for method in ["GET", "PATCH"] {

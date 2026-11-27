@@ -2,9 +2,9 @@
   "recorded": "Unsigned release device executables. The content digest excludes the LC_UUID payload and is printed for comparison.",
   "hello": {
     "executable_bytes": 3905832,
-    "sha256": "26960f0cd07e01cba6a8cd489cd069fda7c1c4055be8862fa57f82a0f3b720c4",
-    "content_sha256": "5f2fddaaa888823d1764351d274ad9e107d1a08a55661326c430401cd2ccadb3",
-    "why": "A refused apply keeps its batch number, and Hello links no reorder cleanup because its plan has no reorder.",
+    "sha256": "290420c2b041fd9856a8cab52df14cb67eba1d640dec013181e041ef0ff4a641",
+    "content_sha256": "1d94b0bdd1543bf067e0dd41ef731cc87577d7f4a3e99693ae6baf27da781ed9",
+    "why": "The reply door reports a refused commit after spending the reply, so fulfilment takes one more out-parameter. Hello has no reply source and should link no fulfilment at all; the awaited inventory names that.",
     "sections": {
       "__DATA,__bss": 168,
       "__DATA,__data": 9320,
@@ -37,15 +37,15 @@
       "__TEXT,__swift5_protos": 4,
       "__TEXT,__swift5_typeref": 270,
       "__TEXT,__swift5_types": 32,
-      "__TEXT,__text": 3363372,
-      "__TEXT,__unwind_info": 22296
+      "__TEXT,__text": 3363432,
+      "__TEXT,__unwind_info": 22304
     }
   },
   "notes": {
     "executable_bytes": 4413424,
-    "sha256": "1744fca301a200cbb6057c1ccdbe95e3ac990edfb15982a5bd8d04bddec5b68d",
-    "content_sha256": "f1ca2700c9d0bb13bbfd0ae8d60ce2d4d507c3e92019c057c8f347a53d340b4d",
-    "why": "A plan with a plain field and no secure field type still compiles the marked-edit sampling and the queued-completion check of the field delegate; its capture storage is the generated twin that holds nothing.",
+    "sha256": "0f0276e3ea5bb81b1ea67990f53c19b8c3cda6036706c105e91a451776254f56",
+    "content_sha256": "08777b0bae794bc8ffb36689c2bf5fa61feb05e4ade5637c5b73a10740e0a4f0",
+    "why": "Notes and List link less Swift for UIKit fields, and Notes retains a 12-byte Rust outline formerly shared with Swift.",
     "sections": {
       "__DATA,__bss": 984,
       "__DATA,__data": 10712,
@@ -81,7 +81,7 @@
       "__TEXT,__swift5_reflstr": 90,
       "__TEXT,__swift5_typeref": 1700,
       "__TEXT,__swift5_types": 96,
-      "__TEXT,__text": 3777160,
+      "__TEXT,__text": 3777112,
       "__TEXT,__unwind_info": 26768
     }
   },
@@ -131,9 +131,9 @@
   },
   "list": {
     "executable_bytes": 4491920,
-    "sha256": "ffbd4341dfba2cca8e26f6173a1e03cda60778c327f0f0d09d49a29971d46bc1",
-    "content_sha256": "9ad79f20cf1dc28ccf0f9e97db0050464d59e85fd4d4ada3f0e6c8164dca786b",
-    "why": "A plan with a plain field and no secure field type still compiles the marked-edit sampling and the queued-completion check of the field delegate; its capture storage is the generated twin that holds nothing.",
+    "sha256": "efe1647d2f7051b8ea0ce0d8e685531807d08a1922937cbacacbbe86e6e989ca",
+    "content_sha256": "7d1200708e17f99212480de4f57e4919c1aa069a2bda811c99b8e7970e363cb4",
+    "why": "Plain UIKit fields reconcile marked text through the ordinary assignment and delivery paths while secure capture stays in the selected hooks.",
     "sections": {
       "__DATA,__bss": 216,
       "__DATA,__data": 10776,
@@ -169,7 +169,7 @@
       "__TEXT,__swift5_reflstr": 90,
       "__TEXT,__swift5_typeref": 1054,
       "__TEXT,__swift5_types": 84,
-      "__TEXT,__text": 3870600,
+      "__TEXT,__text": 3870532,
       "__TEXT,__unwind_info": 26040
     }
   },

@@ -35,10 +35,12 @@ impl<C> Loader<C> {
     }
 }
 impl<C: Clone + std::fmt::Debug> Loader<C> {
-    /// Drain cancellations before replies, then deliver ready answers and release work.
+    /// Drain cancellations, offer held replies before newly ready answers, then release work.
     /// This is the loader's only call path to `Engine::deliver`.
+    /// While the engine holds completions, ready replies stay here and report `Suspended`.
     /// Storage follows the server's answer, regardless of the door's verdict:
     /// complete cacheable responses are stored and successful unsafe responses invalidate.
+    /// A held answer updates storage when it is first held, once.
     /// An answer served from storage is never written back to it.
     pub fn pump<E: Engine<Capability = C>, T: Transport>(
         &mut self,

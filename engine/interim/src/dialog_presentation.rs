@@ -467,7 +467,7 @@ impl<S: Answering> Interim<S> {
             return Err("reuse this engine's selected image publisher".into());
         }
         #[cfg(exact_native)]
-        let generation = dialog_generation(session)?;
+        let generation = publication_generation(session)?;
         #[cfg(not(exact_native))]
         let generation = 1;
         let companion = Rc::new(CompanionAuthority {
@@ -857,7 +857,7 @@ impl<S: Answering> Interim<S> {
         #[cfg(exact_native)]
         if !dialogs.commands {
             let generation =
-                dialog_generation(self.scene.session()).expect("a new replay generation");
+                publication_generation(self.scene.session()).expect("a new replay generation");
             self.scene.restart_generation(generation);
         }
         #[cfg(exact_native)]
@@ -1172,7 +1172,7 @@ impl<S: Answering> Interim<S> {
 }
 
 #[cfg(exact_native)]
-fn dialog_generation(session: u64) -> Result<u32, String> {
+pub(super) fn publication_generation(session: u64) -> Result<u32, String> {
     exact_engine_api::reply_authority::ReplyEpoch::default()
         .construction(session)
         .stamp

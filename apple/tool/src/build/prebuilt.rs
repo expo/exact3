@@ -12,7 +12,7 @@ include!("../../../link_table.rs");
 
 pub(super) fn links() -> (String, String) {
     macro_rules! emit {
-        ($($name:ident => $field:ident [$catalogue:ident]),*) => {{
+        ($($name:ident => $field:ident [$catalogue:ident $($selection:tt)*]),*) => {{
             let mut header = "void *exact_links_create(void);\n".to_string();
             let mut swift = "import UIKit\nfunc appLinks() -> UnsafeMutableRawPointer {\n let links = exact_links_create()!\n".to_string();
             $(header += concat!("void exact_links_", stringify!($name), "(void *);\n");
@@ -25,6 +25,14 @@ pub(super) fn links() -> (String, String) {
         }};
     }
     apple_links!(emit)
+}
+
+#[cfg(test)]
+#[test]
+fn list_seek_registry_resident_selects_both_rows_in_order() {
+    let (header, swift) = links();
+    assert!(header.contains("void exact_links_lists(void *);\nvoid exact_links_list_seek(void *);"));
+    assert!(swift.contains(" exact_links_lists(links)\n exact_links_list_seek(links)"));
 }
 
 pub(super) fn digest(bytes: &[u8]) -> String {

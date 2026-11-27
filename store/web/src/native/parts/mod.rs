@@ -76,10 +76,10 @@ impl Families {
     }
 }
 
-/// The mutations each check refuses (LLP 1177.010 W1), compiled only into tests.
-#[cfg(test)]
+/// The mutations each check refuses (LLP 1177.010 W1), compiled only into checks.
+#[cfg(any(test, feature = "observe"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Seed {
+pub enum Seed {
     #[default]
     None,
     /// Overlap decided by a part's first key only.
@@ -96,6 +96,8 @@ pub(crate) enum Seed {
     NoGapCut,
     /// A small part takes only a neighbour that is already written.
     FloorOnlyWritten,
+    /// A small part with one neighbour of its family takes it across a gap.
+    LoneCrossesGap,
     /// A table rewrite writes every page.
     WholeTable,
     /// A lookup reads every leaf before the one it wants.

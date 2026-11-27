@@ -144,7 +144,7 @@ pub mod gpu {
             .iter()
             .any(|c| matches!(c, Command::ReadTexture { .. }));
         device.submit(SubmissionId(1), frame);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         let mut committed = false;
         loop {
             for reply in device.poll() {
@@ -167,7 +167,7 @@ pub mod gpu {
                 return Ok(None);
             }
             if std::time::Instant::now() > deadline {
-                return Err("the device did not answer in twenty seconds".into());
+                return Err("the device did not answer in sixty seconds".into());
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }

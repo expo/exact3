@@ -372,7 +372,6 @@ fn the_leeway_is_a_tenth_of_the_wait_or_the_declared_tolerance() {
 
 #[test]
 #[cfg(exact_native)]
-#[ignore = "awaits a captured value completion that dispatches only the change reader"]
 fn a_field_with_both_readers_observes_input_then_change() {
     let plan = contract::compile(
         r#"component App
@@ -907,3 +906,9 @@ fn list_scroll_from_a_replaced_publication_is_refused() {
         ["1"]
     );
 }
+
+#[path = "suspension_carrier_tests.rs"]
+mod suspension_carrier;
+
+#[path = "suspension_wake_tests.rs"]
+mod suspension_wake;

@@ -52,7 +52,9 @@ pub fn try_tool(root: &Path, name: &str, args: &[&str]) -> Result<PathBuf, Strin
         ),
         Err(std::env::VarError::NotPresent) => None,
         Err(error) => {
-            return Err(format!("EXACT_TEST_TOOLS must contain Cargo artifact paths: {error}"));
+            return Err(format!(
+                "EXACT_TEST_TOOLS must contain Cargo artifact paths: {error}"
+            ));
         }
     };
     let path = if let Some(paths) = provided {

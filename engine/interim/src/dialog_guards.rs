@@ -120,7 +120,7 @@ impl<S: Answering> Interim<S> {
             return Ok(false);
         }
         if !self.dialog_commands_selected() {
-            let generation = dialog_generation(self.scene.session())?;
+            let generation = publication_generation(self.scene.session())?;
             self.scene.select_generation(generation)?;
             let mut publication = match &mut self.dialogs {
                 Some(carrier) => std::mem::take(carrier.publication_mut()),
@@ -337,7 +337,7 @@ impl<S: Answering> Interim<S> {
         #[cfg(exact_native)]
         {
             let generation =
-                dialog_generation(self.scene.session()).expect("a new replay generation");
+                publication_generation(self.scene.session()).expect("a new replay generation");
             self.scene.restart_generation(generation);
             if let Some(runner) = &mut self.runner {
                 runner.top_layer(&[]);
