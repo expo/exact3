@@ -83,6 +83,8 @@ isa! {
     RegistrySymbol(Reg,Reg,Reg), IteratorStep(Reg,Reg,Reg,Reg), CheckBinding(Reg,Global,Global), GetSuper(Reg,Reg,Reg,Reg), IsObject(Reg,Reg), TypedGlobal(Reg,Key), CoreGlobal(Reg,Key), CallConstructor(Reg,Reg,Reg,Span,Count), ArrayHole(Reg), ErrorConstructor(Reg,Key),
     RegExpGlobal(Reg), RegExpLiteral(Reg,Key,Key),
     ToNumeric(Reg,Reg), Increment(Reg,Reg,Reg), Decrement(Reg,Reg,Reg), BitNot(Reg,Reg), BigIntLiteral(Reg,Key),
+    NewModuleNamespace(Reg,Span,Count),
+    CheckImportOptions(Reg),
 
 }
 #[derive(Clone, Debug)]

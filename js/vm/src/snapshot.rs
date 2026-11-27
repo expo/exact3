@@ -110,7 +110,7 @@ fn shape(r: &mut Reader<'_>, depth: u32, room: &mut usize) -> Checked<Shape> {
 }
 /// The envelope this build writes; it reads every version from 2. Each step's
 /// additions are listed in LLP 1189's verification scope.
-pub(crate) const SNAPSHOT_VERSION: u32 = 18;
+pub(crate) const SNAPSHOT_VERSION: u32 = 19;
 fn legacy_slot(legacy: Option<u32>, slot: u32) -> usize {
     match legacy {
         Some(start) if (2..=4).contains(&slot) => (start + slot - 2) as usize,
@@ -131,13 +131,22 @@ pub(crate) fn encode(s: &Snapshot) -> EncodedSnapshot {
     let calls = &s.call_records;
     let s = &s.state;
     let mut w = b"EXSN".to_vec();
-    w.word(if has_growing_records(&s.heap) {
-        SNAPSHOT_VERSION
-    } else if !s.heap.bounds.is_empty() {
-        17
-    } else {
-        16
-    });
+    w.word(
+        if s.heap
+            .entries
+            .iter()
+            .flatten()
+            .any(|e| e.kind == K::ModuleNamespace)
+        {
+            SNAPSHOT_VERSION
+        } else if has_growing_records(&s.heap) {
+            18
+        } else if !s.heap.bounds.is_empty() {
+            17
+        } else {
+            16
+        },
+    );
     w.word(2);
     let code = s.program.as_ref().map_or(&[][..], |p| p.0.wire.as_slice());
     w.extend(Sha256::digest(code));
@@ -392,6 +401,21 @@ fn records(s: &mut State, version: u32) -> Checked<()> {
                             || n.abs() <= 8.64e15
                                 && n == n.trunc()
                                 && n.to_bits() != (-0.0_f64).to_bits()
+                    })
+            }
+            K::ModuleNamespace => {
+                let mut fields = words();
+                version >= 19
+                    && n >= 2
+                    && n.is_multiple_of(2)
+                    && fields.next().is_some_and(|v| has(v, K::Symbol))
+                    && fields.next().is_some_and(|v| has(v, K::String))
+                    && (0..(n - 2) / 2).all(|_| {
+                        fields.next().is_some_and(|v| has(v, K::String))
+                            && fields
+                                .next()
+                                .and_then(Realm::index)
+                                .is_some_and(|slot| (5..s.globals.len()).contains(&slot))
                     })
             }
             K::Symbol => n == 1 && words().next().is_some_and(|v| has(v, K::String)),

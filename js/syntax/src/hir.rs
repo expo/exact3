@@ -134,6 +134,11 @@ pub enum ExprKind {
     DefineField(Box<Expr>, Key, Box<Expr>),
     Yield(Option<Box<Expr>>, bool),
     Await(Box<Expr>),
+    DynamicImport {
+        root: Id,
+        request: usize,
+        options: Option<Box<Expr>>,
+    },
     Member(Box<Expr>, Key),
     Call(Box<Expr>, Vec<Expr>, bool),
     Chain(Box<Expr>),

@@ -71,17 +71,27 @@ pub(super) enum Pause {
 impl Realm {
     pub(super) fn suspend(&mut self, resume_dest: V) -> Run<V> {
         let frame = self.frames.last().ok_or_else(type_error)?;
-        self.kind(frame.closure, K::Closure)?;
-        let base = frame.base;
+        let (base, pc, argc) = (frame.base, frame.pc, frame.argc);
+        let closure = if frame.closure == V::UNDEFINED {
+            // A host export enters by function index. Its first suspension
+            // materializes the closure that a continuation can name.
+            let func = V::number(f64::from(frame.func));
+            let closure = self.record(K::Closure, &[func], None)?;
+            self.root(closure)?;
+            closure
+        } else {
+            self.kind(frame.closure, K::Closure)?;
+            frame.closure
+        };
         let terms = self.regs.len() - base;
         #[cfg(test)]
         {
             self.suspension_words[0] += terms;
         }
         let mut words = vec![
-            frame.closure,
-            V::number(frame.pc.into()),
-            V::number(frame.argc as f64),
+            closure,
+            V::number(pc.into()),
+            V::number(argc as f64),
             resume_dest,
         ];
         self.spend(terms as u64)?;

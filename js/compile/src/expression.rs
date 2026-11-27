@@ -525,6 +525,11 @@ impl<'a> Compiler<'a> {
                 let value = self.expr(value)?;
                 self.await_value(value)
             }
+            ExprKind::DynamicImport {
+                root,
+                request,
+                options,
+            } => self.dynamic_import(*root, *request, options.as_deref(), x.span)?,
             ExprKind::Conditional(c, a, b) => {
                 let c = self.expr(c)?;
                 let alt = self.jump(Op::JumpIfFalse, &[c]);

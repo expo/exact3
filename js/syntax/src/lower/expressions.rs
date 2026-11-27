@@ -28,7 +28,7 @@ impl Lower<'_> {
             .get_reference(r.reference_id.get().unwrap())
             .symbol_id()
         {
-            let id = id.index();
+            let id = self.symbol_base + id.index();
             let binding = self
                 .class_bindings
                 .iter()
@@ -46,7 +46,7 @@ impl Lower<'_> {
         ExprKind::Global(r.name.to_string())
     }
     fn hidden(&mut self, name: &str) -> usize {
-        let i = self.symbols.len();
+        let i = self.symbol_base + self.symbols.len();
         self.symbols.push(h::Symbol {
             name: name.into(),
             owner: self.owner,
@@ -58,7 +58,9 @@ impl Lower<'_> {
         i
     }
     fn implicit(&mut self, id: usize) -> ExprKind {
-        self.symbols[id].captured |= self.owner != self.symbols[id].owner;
+        let owner = self.owner;
+        let symbol = self.symbol_mut(id);
+        symbol.captured |= owner != symbol.owner;
         ExprKind::Local(id)
     }
     fn params(&mut self, p: &FormalParameters) -> R<(Vec<h::Pattern>, Option<h::Pattern>)> {
@@ -90,7 +92,7 @@ impl Lower<'_> {
             p.bindings(&mut ids)
         }
         for id in ids {
-            self.symbols[id].lexical = true;
+            self.symbol_mut(id).lexical = true;
         }
         Ok((items, rest))
     }
@@ -106,7 +108,7 @@ impl Lower<'_> {
             self.asynchronous,
         );
         self.asynchronous = f.r#async;
-        self.owner = f.scope_id.get().unwrap().index();
+        self.owner = self.scope_base + f.scope_id.get().unwrap().index();
         let receiver = self.hidden("this");
         self.receiver = Some(receiver);
         if derived {
@@ -114,7 +116,7 @@ impl Lower<'_> {
         }
         let new_target = self.hidden("new.target");
         self.new_target = Some(new_target);
-        let arguments = self.symbols.len();
+        let arguments = self.symbol_base + self.symbols.len();
         self.arguments = Some(self.hidden("arguments"));
         let Some(function_body) = f.body.as_ref() else {
             return unsupported(f, "a function without a body");
@@ -132,18 +134,18 @@ impl Lower<'_> {
         let new_target = if self.used_new_target.remove(&new_target) {
             Some(new_target)
         } else {
-            self.symbols[new_target].owner = usize::MAX;
+            self.symbol_mut(new_target).owner = usize::MAX;
             None
         };
         let arguments = if self.used_arguments.remove(&arguments) {
             Some(arguments)
         } else {
-            self.symbols[arguments].owner = usize::MAX;
+            self.symbol_mut(arguments).owner = usize::MAX;
             None
         };
         Ok(h::Function {
-            scope: f.scope_id.get().unwrap().index(),
-            name: f.id.as_ref().map(id),
+            scope: self.scope_base + f.scope_id.get().unwrap().index(),
+            name: f.id.as_ref().map(|name| self.id(name)),
             receiver: Some(receiver),
             derived_constructor: derived,
             arguments,
@@ -168,8 +170,8 @@ impl Lower<'_> {
         let outer = (self.superclass, self.super_home, self.derived_class);
         let binding = c.id.as_ref().map(|name| {
             let local = self.hidden(name.name.as_str());
-            self.symbols[local].lexical = true;
-            self.class_bindings.push((id(name), local));
+            self.symbol_mut(local).lexical = true;
+            self.class_bindings.push((self.id(name), local));
             local
         });
         let heritage = if let Some(h) = &c.heritage {
@@ -199,7 +201,7 @@ impl Lower<'_> {
                 .map_or_else(String::new, |id| id.name.to_string());
         let mut constructor = None;
         let mut elements = Vec::new();
-        let init_scope = usize::MAX - self.symbols.len() - 1;
+        let init_scope = usize::MAX - self.symbol_base - self.symbols.len() - 1;
         let mut init_receiver = None;
         let mut initializers = Vec::new();
         for element in &c.body.body {
@@ -684,7 +686,7 @@ impl Lower<'_> {
             A::ClassExpression(c) => self.class(c)?,
             A::ArrowFunctionExpression(f) => {
                 let outer = (self.owner, self.asynchronous);
-                self.owner = f.scope_id.get().unwrap().index();
+                self.owner = self.scope_base + f.scope_id.get().unwrap().index();
                 self.asynchronous = f.r#async;
                 let (params, rest) = self.params(&f.params)?;
                 let body = match &f.body {
@@ -696,7 +698,7 @@ impl Lower<'_> {
                 };
                 (self.owner, self.asynchronous) = outer;
                 ExprKind::Function(Box::new(h::Function {
-                    scope: f.scope_id.get().unwrap().index(),
+                    scope: self.scope_base + f.scope_id.get().unwrap().index(),
                     name: None,
                     receiver: None,
                     derived_constructor: false,
@@ -715,7 +717,24 @@ impl Lower<'_> {
             A::UnaryExpression(u) => {
                 ExprKind::Unary(u.operator.as_str().into(), self.boxed(&u.argument)?)
             }
-            A::AwaitExpression(a) if self.asynchronous => ExprKind::Await(self.boxed(&a.argument)?),
+            A::AwaitExpression(a) if self.await_allowed() => {
+                ExprKind::Await(self.boxed(&a.argument)?)
+            }
+            A::ImportMeta(_) if self.links.is_some() => ExprKind::Local(self.import_meta()),
+            A::ImportExpression(i) if self.links.is_some() && i.phase.is_none() => {
+                let A::StringLiteral(source) = i.source.get_inner_expression() else {
+                    return unsupported(i.as_ref(), "dynamic import specifier");
+                };
+                ExprKind::DynamicImport {
+                    root: self.scope_base,
+                    request: self.request(source, RequestKind::Dynamic, false),
+                    options: i
+                        .options
+                        .as_ref()
+                        .map(|value| self.boxed(value))
+                        .transpose()?,
+                }
+            }
             A::YieldExpression(y) => ExprKind::Yield(
                 y.argument
                     .as_ref()
@@ -749,7 +768,7 @@ impl Lower<'_> {
                     let covered = self.source[end..].trim_start().starts_with(')');
                     if !covered && matches!(a.operator.as_str(), "=" | "&&=" | "||=" | "??=") {
                         let name = match &target.kind {
-                            ExprKind::Local(id) => Some(self.symbols[*id].name.clone()),
+                            ExprKind::Local(id) => Some(self.symbol(*id).name.clone()),
                             ExprKind::Global(name) => Some(name.clone()),
                             _ => None,
                         };

@@ -9,8 +9,10 @@ use std::collections::BTreeMap;
 mod classes;
 mod expression;
 mod intrinsics;
+mod modules;
 mod statement;
 mod suspension;
+pub use modules::compile_graph;
 
 /// The same verifier is used at build and by the release realm at load.
 pub fn compile_and_verify<R: JsRealm>(
@@ -58,6 +60,7 @@ struct Compiler<'a> {
     dynamics: std::collections::BTreeSet<String>,
     expose_globals: bool,
     core_globals: std::collections::BTreeSet<String>,
+    graph: Option<modules::GraphSlots<'a>>,
 }
 #[derive(Clone, Copy)]
 enum Exit {
@@ -129,6 +132,7 @@ impl<'a> Compiler<'a> {
             dynamics: Default::default(),
             expose_globals: false,
             core_globals: Default::default(),
+            graph: None,
         }
     }
     fn err<T>(&self, span: Span, message: impl Into<String>) -> Result<T> {
@@ -418,6 +422,11 @@ impl<'a> Compiler<'a> {
         let u = self.value(Op::LoadUndef, &[]);
         self.emit(Op::Return, &[u]);
         let (run, _) = self.finish()?;
+        let init = self.initializer(&[run], None)?;
+        self.exports(init, &[], false)?;
+        Ok(self.p)
+    }
+    fn initializer(&mut self, actions: &[u32], cached: Option<u32>) -> Result<u32> {
         self.frames.push(Frame::new("__init__", 0));
         let state = self.value(Op::LoadGlobal, &[INIT_STATE]);
         let init = self.jump(Op::JumpIfFalse, &[state]);
@@ -427,7 +436,11 @@ impl<'a> Compiler<'a> {
         let e = self.value(Op::LoadGlobal, &[INIT_ERROR]);
         self.emit(Op::Throw, &[e]);
         self.here(ok);
-        let u = self.value(Op::LoadUndef, &[]);
+        let u = if let Some(slot) = cached {
+            self.value(Op::LoadGlobal, &[slot])
+        } else {
+            self.value(Op::LoadUndef, &[])
+        };
         self.emit(Op::Return, &[u]);
         self.here(init);
         let start = self.pc();
@@ -436,8 +449,16 @@ impl<'a> Compiler<'a> {
             self.emit(Op::StoreGlobal, &[g, obj]);
         }
         self.install_intrinsics()?;
-        let body = self.make_closure(run, &[]);
-        let u = self.value(Op::Call, &[body, 0, 0]);
+        let u = actions
+            .iter()
+            .fold(None, |_, &action| {
+                let body = self.make_closure(action, &[]);
+                Some(self.value(Op::Call, &[body, 0, 0]))
+            })
+            .unwrap();
+        if let Some(slot) = cached {
+            self.emit(Op::StoreGlobal, &[slot, u]);
+        }
         let yes = self.number(1.);
         self.emit(Op::StoreGlobal, &[INIT_STATE, yes]);
         self.emit(Op::Return, &[u]);
@@ -453,7 +474,9 @@ impl<'a> Compiler<'a> {
         self.emit(Op::StoreGlobal, &[INIT_STATE, failed]);
         self.emit(Op::StoreGlobal, &[INIT_ERROR, e]);
         self.emit(Op::Throw, &[e]);
-        let (init, _) = self.finish()?;
+        Ok(self.finish()?.0)
+    }
+    fn exports(&mut self, init: u32, direct: &[&str], async_init: bool) -> Result<()> {
         for (name, id) in &self.m.exports {
             if name == "__init__" {
                 return self.err(
@@ -462,8 +485,16 @@ impl<'a> Compiler<'a> {
                 );
             }
             self.frames.push(Frame::new(name, 0));
-            let f = self.make_closure(init, &[]);
-            self.value(Op::Call, &[f, 0, 0]);
+            if !direct.contains(&name.as_str()) {
+                if async_init {
+                    self.call_core(b"\0asyncStart", &[]);
+                }
+                let f = self.make_closure(init, &[]);
+                let initialized = self.value(Op::Call, &[f, 0, 0]);
+                if async_init {
+                    self.await_value(initialized);
+                }
+            }
             let val = self.raw_read(*id);
             let ty = self.value(Op::TypeOf, &[val]);
             let fun = self.text(b"function");
@@ -475,6 +506,6 @@ impl<'a> Compiler<'a> {
             self.emit(Op::Return, &[val]);
             self.finish()?;
         }
-        Ok(self.p)
+        Ok(())
     }
 }

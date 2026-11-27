@@ -419,6 +419,9 @@ impl Realm {
             return Ok(V::NULL);
         }
         let kind = v.reference().map(|(k, _)| k);
+        if kind == Some(K::ModuleNamespace) {
+            return Ok(V::NULL);
+        }
         if kind == Some(K::Instance)
             || v.reference().is_some_and(|(_, id)| {
                 self.state

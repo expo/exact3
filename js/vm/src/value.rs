@@ -36,6 +36,7 @@ pub enum HandleKind {
     Proxy,
     BigInt,
     Date,
+    ModuleNamespace,
 }
 impl HandleKind {
     pub(crate) fn decode(n: u8) -> Option<Self> {
@@ -75,6 +76,7 @@ impl HandleKind {
             Proxy,
             BigInt,
             Date,
+            ModuleNamespace,
         ]
         .get(n as usize)
         .copied()

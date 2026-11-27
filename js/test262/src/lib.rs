@@ -36,11 +36,12 @@ pub enum Phase {
 /// already joined by the runner.
 pub struct Program<'a> {
     pub text: &'a str,
+    pub prelude_len: usize,
     pub kind: Kind,
     /// The test's path below the suite root, for module specifiers.
     pub path: &'a str,
-    /// A module specifier's text, resolved against the test's directory.
-    pub fixture: &'a dyn Fn(&str) -> Option<String>,
+    /// A module specifier's text, resolved against the referring file.
+    pub fixture: &'a dyn Fn(&str, &str) -> Option<String>,
 }
 
 /// Why an engine did not produce a unit.
@@ -95,6 +96,10 @@ pub trait Engine: Sync {
     /// A fresh realm under `limits` with `unit` loaded.
     fn instantiate(&self, unit: Self::Unit, limits: Limits) -> Result<Self::Realm, Failure>;
     /// A thrown value's constructor name, when the engine reports it, and
-    /// its message, from the `Failure::Thrown` text.
-    fn thrown(&self, text: &str) -> (Option<String>, String);
+    /// its message, from the thrown value or text at the door.
+    fn thrown(
+        &self,
+        thrown: &exact_js_vm_api::Thrown,
+        realm: Option<&mut Self::Realm>,
+    ) -> (Option<String>, String);
 }

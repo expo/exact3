@@ -1,3 +1,4 @@
+use crate::modules::{Import, ModuleLinks, Request, RequestKind};
 use crate::{hir as h, Analysis, Diagnostic, Result};
 use oxc_ast::ast::*;
 use oxc_semantic::{Scoping, Semantic};
@@ -17,8 +18,8 @@ fn at<T>(n: &impl GetSpan, kind: T) -> h::Node<T> {
         kind,
     }
 }
-fn id(n: &BindingIdentifier) -> usize {
-    n.symbol_id.get().unwrap().index()
+fn has_attributes(clause: Option<&WithClause<'_>>) -> bool {
+    clause.is_some_and(|clause| !clause.with_entries.is_empty())
 }
 struct Lower<'s> {
     owner: usize,
@@ -38,8 +39,22 @@ struct Lower<'s> {
     scopes: &'s Scoping,
     symbols: Vec<h::Symbol>,
     exports: Vec<(String, usize)>,
+    symbol_base: usize,
+    scope_base: usize,
+    links: Option<ModuleLinks>,
 }
 pub(super) fn module(p: &Program, s: &Semantic, analysis: Analysis) -> R<h::Module> {
+    chunk(p, s, analysis, 0, 0, None).map(|(module, _)| module)
+}
+
+pub(super) fn chunk(
+    p: &Program,
+    s: &Semantic,
+    analysis: Analysis,
+    symbol_base: usize,
+    scope_base: usize,
+    links: Option<ModuleLinks>,
+) -> R<(h::Module, Option<ModuleLinks>)> {
     let scopes = s.scoping();
     let owner = |scope| {
         scopes
@@ -54,7 +69,7 @@ pub(super) fn module(p: &Program, s: &Semantic, analysis: Analysis) -> R<h::Modu
             let home = owner(scope);
             h::Symbol {
                 name: scopes.symbol_name(id).to_owned(),
-                owner: home.index(),
+                owner: home.index() + scope_base,
                 global: scope == scopes.root_scope_id(),
                 captured: scopes
                     .get_resolved_references(id)
@@ -65,7 +80,7 @@ pub(super) fn module(p: &Program, s: &Semantic, analysis: Analysis) -> R<h::Modu
         })
         .collect();
     let mut l = Lower {
-        owner: scopes.root_scope_id().index(),
+        owner: scopes.root_scope_id().index() + scope_base,
         receiver: None,
         arguments: None,
         used_arguments: Default::default(),
@@ -82,16 +97,147 @@ pub(super) fn module(p: &Program, s: &Semantic, analysis: Analysis) -> R<h::Modu
         scopes,
         symbols,
         exports: vec![],
+        symbol_base,
+        scope_base,
+        links,
     };
     let body = l.stmts(&p.body)?;
-    Ok(h::Module {
-        body,
-        symbols: l.symbols,
-        exports: l.exports,
-        analysis,
-    })
+    Ok((
+        h::Module {
+            body,
+            symbols: l.symbols,
+            exports: l.exports,
+            analysis,
+        },
+        l.links,
+    ))
 }
 impl Lower<'_> {
+    fn id(&self, n: &BindingIdentifier) -> usize {
+        n.symbol_id.get().unwrap().index() + self.symbol_base
+    }
+    fn symbol(&self, id: usize) -> &h::Symbol {
+        &self.symbols[id - self.symbol_base]
+    }
+    fn symbol_mut(&mut self, id: usize) -> &mut h::Symbol {
+        &mut self.symbols[id - self.symbol_base]
+    }
+    fn await_allowed(&mut self) -> bool {
+        if self.owner == self.scope_base {
+            if let Some(links) = &mut self.links {
+                links.asynchronous = true;
+                return true;
+            }
+        }
+        self.asynchronous
+    }
+    fn import_meta(&mut self) -> usize {
+        let links = self.links.as_mut().unwrap();
+        *links.metadata.get_or_insert_with(|| {
+            let id = self.symbol_base + self.symbols.len();
+            self.symbols.push(h::Symbol {
+                name: String::new(),
+                owner: self.scope_base,
+                global: true,
+                captured: false,
+                immutable: true,
+                lexical: false,
+            });
+            id
+        })
+    }
+    fn request(&mut self, source: &StringLiteral, kind: RequestKind, attributes: bool) -> usize {
+        let links = self.links.as_mut().unwrap();
+        let id = links.requests.len();
+        links.requests.push(Request {
+            specifier: source.value.to_string(),
+            kind,
+            span: source.span.into(),
+            attributes,
+        });
+        id
+    }
+    fn add_import(&mut self, local: usize, name: Option<String>, request: usize, span: h::Span) {
+        let symbol = self.symbol_mut(local);
+        symbol.immutable = true;
+        symbol.lexical = true;
+        self.links.as_mut().unwrap().imports.push(Import {
+            local,
+            name,
+            request,
+            span,
+        });
+    }
+    fn import_declaration(&mut self, declaration: &ImportDeclaration) {
+        let request = self.request(
+            &declaration.source,
+            RequestKind::Static,
+            has_attributes(declaration.with_clause.as_deref()),
+        );
+        for spec in declaration.specifiers.iter().flatten() {
+            use ImportDeclarationSpecifier as I;
+            let (local, name) = match spec {
+                I::ImportSpecifier(spec) if spec.import_kind.is_type() => continue,
+                I::ImportSpecifier(spec) => (&spec.local, Some(spec.imported.name().to_string())),
+                I::ImportDefaultSpecifier(spec) => (&spec.local, Some("default".into())),
+                I::ImportNamespaceSpecifier(spec) => (&spec.local, None),
+            };
+            self.add_import(self.id(local), name, request, spec.span().into());
+        }
+    }
+    fn export_from(&mut self, declaration: &ExportFromDeclaration) {
+        if declaration.export_kind.is_type() {
+            return;
+        }
+        let request = self.request(
+            &declaration.source,
+            RequestKind::Static,
+            has_attributes(declaration.with_clause.as_deref()),
+        );
+        for spec in &declaration.specifiers {
+            if !spec.export_kind.is_type() {
+                self.reexport(
+                    spec.exported.name().to_string(),
+                    Some(spec.local.name().to_string()),
+                    request,
+                    spec.span.into(),
+                );
+            }
+        }
+    }
+    fn export_all(&mut self, declaration: &ExportAllDeclaration) {
+        if declaration.export_kind.is_type() {
+            return;
+        }
+        let request = self.request(
+            &declaration.source,
+            RequestKind::Static,
+            has_attributes(declaration.with_clause.as_deref()),
+        );
+        if let Some(exported) = &declaration.exported {
+            self.reexport(
+                exported.name().to_string(),
+                None,
+                request,
+                exported.span().into(),
+            );
+        } else {
+            self.links.as_mut().unwrap().stars.push(request);
+        }
+    }
+    fn reexport(&mut self, label: String, name: Option<String>, request: usize, span: h::Span) {
+        let local = self.symbol_base + self.symbols.len();
+        self.symbols.push(h::Symbol {
+            name: label.clone(),
+            owner: self.scope_base,
+            global: true,
+            captured: false,
+            immutable: true,
+            lexical: true,
+        });
+        self.add_import(local, name, request, span);
+        self.exports.push((label, local));
+    }
     fn stmts(&mut self, ss: &[Statement]) -> R<Vec<h::Stmt>> {
         ss.iter().map(|s| self.stmt(s)).collect()
     }
@@ -100,7 +246,7 @@ impl Lower<'_> {
         Ok(at(
             p,
             match p {
-                BindingPattern::BindingIdentifier(i) => Id(id(i)),
+                BindingPattern::BindingIdentifier(i) => Id(self.id(i)),
                 BindingPattern::ObjectPattern(o) => Object(
                     o.properties
                         .iter()
@@ -130,9 +276,9 @@ impl Lower<'_> {
     }
     fn infer_initializer_name(&self, pattern: &h::Pattern, value: &mut h::Expr) {
         let name = match &pattern.kind {
-            h::PatternKind::Id(id) => &self.symbols[*id].name,
+            h::PatternKind::Id(id) => &self.symbol(*id).name,
             h::PatternKind::Reference(reference) => match &reference.kind {
-                h::ExprKind::Local(id) => &self.symbols[*id].name,
+                h::ExprKind::Local(id) => &self.symbol(*id).name,
                 h::ExprKind::Global(name) => name,
                 _ => return,
             },
@@ -193,14 +339,14 @@ impl Lower<'_> {
         use h::{PatternKind, StmtKind};
         Ok(match d {
             Declaration::FunctionDeclaration(f) if f.body.is_some() => {
-                StmtKind::Function(id(f.id.as_ref().unwrap()), self.function(f)?)
+                StmtKind::Function(self.id(f.id.as_ref().unwrap()), self.function(f)?)
             }
             Declaration::VariableDeclaration(v) => self.vars(v)?,
             // `declare class` states a type and makes no value.
             Declaration::ClassDeclaration(c) if c.declare => StmtKind::Empty,
             Declaration::ClassDeclaration(c) => StmtKind::Decl(
                 vec![(
-                    at(c.as_ref(), PatternKind::Id(id(c.id.as_ref().unwrap()))),
+                    at(c.as_ref(), PatternKind::Id(self.id(c.id.as_ref().unwrap()))),
                     Some(at(c.as_ref(), self.class(c)?)),
                 )],
                 false,
@@ -229,20 +375,22 @@ impl Lower<'_> {
                     _ => {}
                 }
                 for i in ids {
-                    self.exports.push((self.symbols[i].name.clone(), i));
+                    self.exports.push((self.symbol(i).name.clone(), i));
                 }
                 lowered
             }
             A::ExportDefaultDeclaration(e) => {
                 let (binding, expr, hoist) = match &e.declaration {
                     ExportDefaultDeclarationKind::FunctionDeclaration(f) => (
-                        f.id.as_ref().map(id),
+                        f.id.as_ref().map(|name| self.id(name)),
                         at(f.as_ref(), ExprKind::Function(Box::new(self.function(f)?))),
                         true,
                     ),
-                    ExportDefaultDeclarationKind::ClassDeclaration(c) => {
-                        (c.id.as_ref().map(id), at(c.as_ref(), self.class(c)?), false)
-                    }
+                    ExportDefaultDeclarationKind::ClassDeclaration(c) => (
+                        c.id.as_ref().map(|name| self.id(name)),
+                        at(c.as_ref(), self.class(c)?),
+                        false,
+                    ),
                     other => {
                         let Some(x) = other.as_expression() else {
                             return unsupported(s, "default export");
@@ -254,10 +402,10 @@ impl Lower<'_> {
                 let mut expr = expr;
                 name_anonymous(&mut expr, "default");
                 let i = binding.unwrap_or_else(|| {
-                    let i = self.symbols.len();
+                    let i = self.symbol_base + self.symbols.len();
                     self.symbols.push(h::Symbol {
                         name: "default".into(),
-                        owner: 0,
+                        owner: self.scope_base,
                         global: true,
                         captured: false,
                         immutable: true,
@@ -291,12 +439,26 @@ impl Lower<'_> {
                     else {
                         return unsupported(s, "unbound export");
                     };
-                    self.exports
-                        .push((sp.exported.name().to_string(), symbol.index()));
+                    self.exports.push((
+                        sp.exported.name().to_string(),
+                        self.symbol_base + symbol.index(),
+                    ));
                 }
                 StmtKind::Empty
             }
             A::ImportDeclaration(i) if i.import_kind.is_type() => StmtKind::Empty,
+            A::ImportDeclaration(i) if self.links.is_some() && i.phase.is_none() => {
+                self.import_declaration(i);
+                StmtKind::Empty
+            }
+            A::ExportFromDeclaration(e) if self.links.is_some() => {
+                self.export_from(e);
+                StmtKind::Empty
+            }
+            A::ExportAllDeclaration(e) if self.links.is_some() => {
+                self.export_all(e);
+                StmtKind::Empty
+            }
             A::BlockStatement(b) => StmtKind::Block(block(self, b)?),
             A::EmptyStatement(_) => StmtKind::Empty,
             A::ExpressionStatement(e) => StmtKind::Expr(self.expr(&e.expression)?),
@@ -366,7 +528,7 @@ impl Lower<'_> {
                 };
                 StmtKind::ForIn(target, self.expr(&f.right)?, Box::new(self.stmt(&f.body)?))
             }
-            A::ForOfStatement(f) if !f.r#await || self.asynchronous => {
+            A::ForOfStatement(f) if !f.r#await || self.await_allowed() => {
                 let (p, fresh) = match &f.left {
                     ForStatementLeft::VariableDeclaration(v) => (
                         self.pattern(&v.declarations[0].id)?,

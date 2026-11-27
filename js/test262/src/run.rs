@@ -229,8 +229,7 @@ pub fn execute<E: Engine>(engine: &E, files: &dyn Files, path: &str, source: &st
             (false, _) => (0, format!("{prelude}{source}")),
         };
         let test_start = text.len() - source.len();
-        let mut run = run_program(engine, files, path, &text, kind);
-        run.test_start = test_start;
+        let mut run = run_program_with_prelude(engine, files, path, &text, kind, test_start);
         if let End::Refused(Refused::Unsupported {
             detail,
             at: Some(at),
@@ -258,9 +257,21 @@ pub fn run_program<E: Engine>(
     text: &str,
     kind: Kind,
 ) -> Run {
-    let fixture = |spec: &str| files.fixture(path, spec);
+    run_program_with_prelude(engine, files, path, text, kind, 0)
+}
+
+fn run_program_with_prelude<E: Engine>(
+    engine: &E,
+    files: &dyn Files,
+    path: &str,
+    text: &str,
+    kind: Kind,
+    test_start: usize,
+) -> Run {
+    let fixture = |from: &str, spec: &str| files.fixture(from, spec);
     let program = Program {
         text,
+        prelude_len: test_start,
         kind,
         path,
         fixture: &fixture,
@@ -273,12 +284,12 @@ pub fn run_program<E: Engine>(
         };
         let mut realm = match engine.instantiate(unit, LIMITS) {
             Ok(r) => r,
-            Err(f) => return failure(engine, f),
+            Err(f) => return failure(engine, None, f),
         };
         let mut host = Refusing;
         let end = match realm.start_call("run", &[], &[], &Shape::Unit, &mut host) {
             CallOutcome::Settled(Ok(_)) => End::Completed,
-            CallOutcome::Settled(Err(f)) => failure(engine, f),
+            CallOutcome::Settled(Err(f)) => failure(engine, Some(&mut realm), f),
             CallOutcome::Pending(_) => End::Trapped("run left pending".into()),
         };
         if matches!(end, End::Trapped(_)) || realm.is_retired() {
@@ -295,7 +306,7 @@ pub fn run_program<E: Engine>(
             }
         }
         match turn.failed {
-            Some(f) if end == End::Completed => failure(engine, f),
+            Some(f) if end == End::Completed => failure(engine, Some(&mut realm), f),
             _ => end,
         }
     }))
@@ -310,14 +321,17 @@ pub fn run_program<E: Engine>(
     Run {
         end,
         printed,
-        test_start: 0,
+        test_start,
     }
 }
 
-fn failure<E: Engine>(engine: &E, f: Failure) -> End {
+fn failure<E: Engine>(engine: &E, mut realm: Option<&mut E::Realm>, f: Failure) -> End {
     match f {
-        Failure::Thrown(text) => {
-            let (name, message) = engine.thrown(&text);
+        Failure::Thrown(thrown) => {
+            let (name, message) = engine.thrown(&thrown, realm.as_deref_mut());
+            if let (Some(realm), Some(handle)) = (realm, &thrown.handle) {
+                let _ = realm.release_thrown(handle);
+            }
             End::Threw { name, message }
         }
         Failure::Limit(LimitKind::Heap) => End::Trapped("heap limit".into()),

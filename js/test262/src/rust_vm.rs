@@ -5,12 +5,12 @@
 //! the thrown constructor and message separately for the runner's judge.
 use crate::{Engine, Failure, JsRealm, Kind, Limits, Phase, Profile, Program, Refused};
 use exact_js_bigint::{BigIntTypedArrays, BigInts};
-use exact_js_compile::compile_artifact;
+use exact_js_compile::{compile_artifact, compile_graph};
 use exact_js_regexp::{RegExp, REGEXP_WITH_PROPERTIES};
-use exact_js_syntax::{analyze_named_global, parse, Diagnostic, Mode};
+use exact_js_syntax::{analyze_named_global, modules, parse, Diagnostic, Mode};
 use exact_js_typed_arrays::TypedArrays;
 use exact_js_vm::{verify_with_units, Realm};
-use exact_js_vm_api::BuiltinUnit;
+use exact_js_vm_api::{bytecode::BytecodeArtifact, BuiltinUnit, Shape, Thrown};
 
 pub struct RustVm;
 
@@ -85,6 +85,48 @@ fn unsupported(text: &str, prefix: usize, errors: &[Diagnostic]) -> Refused {
     }
 }
 
+fn bundle(
+    program: &Program<'_>,
+    wrapped: &str,
+    prefix: usize,
+) -> Result<BytecodeArtifact, Refused> {
+    let options = Default::default();
+    let resolve = |from: &str, specifier: &str| {
+        let name = crate::suite::resolve(from, specifier)?;
+        let text = (program.fixture)(from, specifier)?;
+        Some(modules::Source { name, text })
+    };
+    let artifact = if program.kind == Kind::Module {
+        let (harness, source) = program.text.split_at(program.prelude_len);
+        let prelude = format!("{TEST_HOST}{PRINT}export function run() {{}}\n{harness}");
+        let linked = modules::link_with_prelude(program.path, source, &prelude, &options, resolve)
+            .map_err(|errors| {
+                if let Some(error) = errors
+                    .iter()
+                    .find(|error| matches!(error.code, "s2.resolution" | "s2.import-attributes"))
+                {
+                    return Refused::Error {
+                        phase: Phase::Resolution,
+                        name: if error.code == "s2.import-attributes" {
+                            "TypeError".into()
+                        } else {
+                            "SyntaxError".into()
+                        },
+                        detail: error.message.clone(),
+                        at: Some(program.prelude_len + error.start_offset as usize),
+                    };
+                }
+                unsupported(source, 0, &errors)
+            })?;
+        compile_graph(&linked, &["printed"])
+    } else {
+        let linked = modules::link(program.path, wrapped, &options, resolve)
+            .map_err(|errors| unsupported(wrapped, prefix, &errors))?;
+        compile_graph(&linked, &["printed"])
+    };
+    artifact.map_err(|errors| unsupported(wrapped, prefix, &errors))
+}
+
 pub struct Unit {
     code: <Realm as JsRealm>::VerifiedBytecode,
     /// The `BuiltinUnit` bits the program names.
@@ -145,19 +187,26 @@ impl Engine for RustVm {
             "\n}\n"
         };
         let text = format!("{host}{text}{}{close}", program.text);
-        let module =
-            parse(&text, Mode::Module, &Default::default()).map_err(|errors| {
-                match errors.iter().find(|d| d.code == "e6.syntax") {
-                    Some(d) => Refused::Unsupported {
-                        code: "wrapper.syntax".into(),
-                        detail: format!("only the wrapped text is refused: {}", d.message),
-                        at: (d.start_offset as usize).checked_sub(prefix),
-                    },
-                    None => unsupported(&text, prefix, &errors),
-                }
-            })?;
-        let artifact =
-            compile_artifact(&module).map_err(|errors| unsupported(&text, prefix, &errors))?;
+        let artifact = match parse(&text, Mode::Module, &Default::default()) {
+            Ok(module) => {
+                compile_artifact(&module).map_err(|errors| unsupported(&text, prefix, &errors))?
+            }
+            Err(errors) if errors.iter().any(|error| error.code == "s2.unsupported") => {
+                bundle(program, &text, prefix)?
+            }
+            Err(errors) => {
+                return Err({
+                    match errors.iter().find(|d| d.code == "e6.syntax") {
+                        Some(d) => Refused::Unsupported {
+                            code: "wrapper.syntax".into(),
+                            detail: format!("only the wrapped text is refused: {}", d.message),
+                            at: (d.start_offset as usize).checked_sub(prefix),
+                        },
+                        None => unsupported(&text, prefix, &errors),
+                    }
+                })
+            }
+        };
         // Verified against the units the program names; `instantiate` links
         // each of them.
         let code = verify_with_units(&artifact.encode(), artifact.required_units).map_err(|e| {
@@ -194,10 +243,26 @@ impl Engine for RustVm {
         realm.load(unit.code)?;
         Ok(realm)
     }
-    fn thrown(&self, text: &str) -> (Option<String>, String) {
-        match text.strip_prefix(MARK).and_then(|t| t.split_once(MARK)) {
-            Some((name, message)) => (Some(name.to_string()), message.to_string()),
-            None => (None, text.to_string()),
+    fn thrown(&self, thrown: &Thrown, realm: Option<&mut Realm>) -> (Option<String>, String) {
+        if let Some((name, message)) = thrown
+            .text
+            .strip_prefix(MARK)
+            .and_then(|text| text.split_once(MARK))
+        {
+            return (Some(name.into()), message.into());
         }
+        if let (Some(realm), Some(handle)) = (realm, &thrown.handle) {
+            let mut field = |name| {
+                realm
+                    .read_thrown(handle, Some(name), &Shape::String)
+                    .ok()
+                    .flatten()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+            };
+            if let Some(name) = field("name") {
+                return (Some(name), field("message").unwrap_or_default());
+            }
+        }
+        (None, thrown.text.clone())
     }
 }

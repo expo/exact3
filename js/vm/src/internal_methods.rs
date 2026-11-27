@@ -7,6 +7,7 @@ use seam::Key;
 pub(super) enum Lookup {
     Ordinary(Option<V>),
     Exotic(V),
+    Namespace(V),
 }
 
 impl Realm {
@@ -31,6 +32,9 @@ impl Realm {
                 let key = self.key_value(key)?;
                 self.proxy_get(proxy, key, receiver, host)
             }
+            Lookup::Namespace(namespace) => {
+                Ok(self.namespace_get(namespace, key)?.unwrap_or(V::UNDEFINED))
+            }
             Lookup::Ordinary(Some(value)) if value.handle_id(K::Getter).is_some() => {
                 self.read_accessor(value, receiver, host)
             }
@@ -49,6 +53,7 @@ impl Realm {
                 let key = self.key_value(key)?;
                 self.proxy_has(proxy, key, host)
             }
+            Lookup::Namespace(namespace) => Ok(self.namespace_find(namespace, key)?.is_some()),
             Lookup::Ordinary(value) => Ok(value.is_some()),
         }
     }
@@ -180,6 +185,9 @@ impl Realm {
             // §13.5.1.2: ToObject of the base throws.
             return Err(type_error());
         }
+        if object.handle_id(K::ModuleNamespace).is_some() {
+            return Ok(self.namespace_find(object, Key::Word(key))?.is_none());
+        }
         let Some(property) = self.own_descriptor(object, key)? else {
             return Ok(true);
         };
@@ -228,6 +236,9 @@ impl Realm {
         if object.handle_id(K::Proxy).is_some() {
             return self.proxy_define(object, key, desc, host);
         }
+        if object.handle_id(K::ModuleNamespace).is_some() {
+            return self.namespace_define(object, key, desc);
+        }
         if let Some(answer) = self.typed_define(object, key, &desc, host)? {
             return Ok(answer);
         }
@@ -270,6 +281,9 @@ impl Realm {
     ) -> Run<bool> {
         let mut owner = object;
         loop {
+            if owner.handle_id(K::ModuleNamespace).is_some() {
+                return Ok(false);
+            }
             if owner.handle_id(K::Proxy).is_some() {
                 return self.proxy_set(owner, key, value, receiver, host);
             }

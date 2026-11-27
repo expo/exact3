@@ -137,6 +137,7 @@ impl Realm {
         match self.lookup_until_proxy(obj, key)? {
             internal_methods::Lookup::Ordinary(value) => Ok(value),
             internal_methods::Lookup::Exotic(_) => Err(heap::type_error()),
+            internal_methods::Lookup::Namespace(namespace) => self.namespace_get(namespace, key),
         }
     }
 
@@ -164,6 +165,9 @@ impl Realm {
         }
         let key = self.property_key(key)?;
         loop {
+            if obj.handle_id(K::ModuleNamespace).is_some() {
+                return Ok(internal_methods::Lookup::Namespace(obj));
+            }
             if obj.handle_id(K::Proxy).is_some() {
                 return Ok(Exotic(obj));
             }

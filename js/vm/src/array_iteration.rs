@@ -27,6 +27,7 @@ impl Realm {
                 }
                 self.proxy_get(proxy, key, object, host).map(Some)
             }
+            Lookup::Namespace(namespace) => self.namespace_get(namespace, key),
             Lookup::Ordinary(Some(value)) if value.handle_id(K::Getter).is_some() => {
                 self.read_accessor(value, object, host).map(Some)
             }

@@ -56,6 +56,7 @@ mod bigint;
 mod bigint_provider;
 mod date;
 mod internal_methods;
+mod module_namespace;
 mod promise_any;
 mod proxy;
 mod set_operations;

@@ -114,7 +114,10 @@ impl<'a> Compiler<'a> {
             PatternKind::Reference(_) => {}
         }
     }
-    fn scope(&mut self, statements: impl Iterator<Item = &'a Stmt> + Clone) -> Result<()> {
+    pub(super) fn scope(
+        &mut self,
+        statements: impl Iterator<Item = &'a Stmt> + Clone,
+    ) -> Result<()> {
         for s in statements.clone() {
             match &s.kind {
                 StmtKind::Decl(ds, false) => {
@@ -138,6 +141,10 @@ impl<'a> Compiler<'a> {
         let base = self.frame().next;
         self.scope(ss.iter())?;
         self.frame().next = base;
+        self.eval_statements(ss)
+    }
+    pub(super) fn eval_statements(&mut self, ss: &'a [Stmt]) -> Result<()> {
+        let base = self.frame().next;
         for s in ss {
             self.stmt(s, vec![])?;
             self.frame().next = base;

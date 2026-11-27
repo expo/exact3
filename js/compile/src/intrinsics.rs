@@ -83,6 +83,9 @@ impl Compiler<'_> {
         Ok(self.make_closure(idx, &[]))
     }
     pub(super) fn global(&mut self, name: &str, allow_missing: bool) -> Reg {
+        if let Some(binding) = self.graph.as_ref().and_then(|g| g.prelude_binding(name)) {
+            return self.read(binding);
+        }
         match name {
             "undefined" => self.value(Op::LoadUndef, &[]),
             "NaN" => self.number(f64::NAN),

@@ -195,6 +195,9 @@ impl Realm {
         flags
     }
     pub(super) fn extensible(&self, object: V) -> Run<bool> {
+        if object.handle_id(K::ModuleNamespace).is_some() {
+            return Ok(false);
+        }
         let own = self.own_object(object)?;
         Ok(object.is_object()
             && !own
@@ -213,6 +216,12 @@ impl Realm {
         Ok(())
     }
     pub(super) fn set_integrity(&mut self, object: V, freeze: bool, seal: bool) -> Run<V> {
+        if object.handle_id(K::ModuleNamespace).is_some() {
+            if freeze && self.state.heap.bytes(object)?.len() > 16 {
+                return Err(type_error());
+            }
+            return Ok(object);
+        }
         if object.is_object() {
             let own = self.ensure_own_object(object)?;
             self.materialize_record(own)?;
@@ -321,6 +330,9 @@ impl Realm {
         include_symbols: bool,
         enumerable: bool,
     ) -> Run<Vec<(V, Option<usize>)>> {
+        if object.handle_id(K::ModuleNamespace).is_some() {
+            return self.namespace_keys(object, include_symbols && !enumerable);
+        }
         if matches!(object, V::UNDEFINED | V::NULL) {
             return Err(type_error());
         }

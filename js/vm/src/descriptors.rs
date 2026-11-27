@@ -15,7 +15,7 @@ pub(super) struct Property {
 
 #[derive(Default)]
 pub(super) struct Descriptor {
-    value: Option<V>,
+    pub(super) value: Option<V>,
     pub(super) flags: u8,
     pub(super) specified: u8,
     get: Option<V>,
@@ -53,7 +53,7 @@ impl Descriptor {
         }
     }
 
-    fn accessor(&self) -> bool {
+    pub(super) fn accessor(&self) -> bool {
         self.get.is_some() || self.set.is_some()
     }
 
@@ -95,6 +95,9 @@ impl Realm {
     pub(super) fn own_descriptor(&mut self, obj: V, key: V) -> Run<Option<Property>> {
         if matches!(obj, V::NULL | V::UNDEFINED) {
             return Err(type_error());
+        }
+        if obj.handle_id(K::ModuleNamespace).is_some() {
+            return self.namespace_descriptor(obj, Key::Word(key));
         }
         let own = if self.kind_matches(obj, K::Closure) {
             self.ordinary_function_own(obj)?

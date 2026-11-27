@@ -2,6 +2,7 @@
 //! Build-time ES module admission and owned, scope-resolved compiler input.
 pub mod hir;
 mod lower;
+pub mod modules;
 pub mod nesting;
 mod profile;
 pub use hir::Span;

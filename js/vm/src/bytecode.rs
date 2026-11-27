@@ -95,6 +95,9 @@ impl Realm {
         }
         let mut current = receiver;
         while current != V::NULL {
+            if current.handle_id(K::ModuleNamespace).is_some() {
+                return Err(type_error());
+            }
             if current.handle_id(K::Proxy).is_some() {
                 return if self.proxy_set(current, key, value, receiver, host)? {
                     Ok(None)
@@ -318,6 +321,9 @@ impl Realm {
                 };
                 let v = match found {
                     Lookup::Ordinary(value) => value.unwrap_or(V::UNDEFINED),
+                    Lookup::Namespace(namespace) => {
+                        self.namespace_get(namespace, k)?.unwrap_or(V::UNDEFINED)
+                    }
                     Lookup::Exotic(proxy) => {
                         let key = self.key_value(k)?;
                         self.regs[base + a as usize] =
@@ -468,6 +474,11 @@ impl Realm {
                 self.numeric_update(op, reg(b), reg(c), host)?
             }
             BigIntLiteral => self.bigint_literal(key(b))?,
+            NewModuleNamespace => self.make_module_namespace(base + b as usize, c as usize)?,
+            CheckImportOptions => {
+                self.check_import_options(reg(a), host)?;
+                return Ok(Control::Next);
+            }
             NewArrayBuffer => self.typed_constructor(b"ArrayBuffer", &[reg(b)], host)?,
             NewUint8Array => self.typed_constructor(b"Uint8Array", &[reg(b)], host)?,
             BufferByteLen => {
