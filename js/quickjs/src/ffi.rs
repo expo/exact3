@@ -90,6 +90,7 @@ impl Engine {
         match unsafe { eq_error(self.0.as_ptr()) } {
             1 => Failure::Limit(LimitKind::Fuel),
             2 => Failure::Limit(LimitKind::Heap),
+            3 => Failure::Thrown("exception could not be rendered".into()),
             _ => Failure::Thrown(self.result()),
         }
     }

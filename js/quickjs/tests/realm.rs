@@ -169,3 +169,22 @@ fn rejection_shapes_and_copied_buffers() {
         [(id, Err(Failure::Thrown("Offline: retry".into())))]
     );
 }
+
+#[test]
+fn seeded_caught_heap_refusal() {
+    let mut r = Realm::new(
+        Limits {
+            heap_bytes: 1 << 20,
+            ..Default::default()
+        },
+        Default::default(),
+    );
+    let src = b"export function main(){try{new ArrayBuffer(8e6)}catch(e){hostCall(1);return 7}}";
+    r.load(Realm::verify_bytecode(src).unwrap()).unwrap();
+    let mut host = Door::default();
+    assert_eq!(
+        r.start_call("main", &[], &[], &Shape::Number, &mut host),
+        CallOutcome::Settled(Err(Failure::Limit(LimitKind::Heap)))
+    );
+    assert!(r.is_retired() && host.0.is_empty());
+}

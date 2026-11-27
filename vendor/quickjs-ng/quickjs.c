@@ -245,6 +245,7 @@ typedef struct JSValueLink {
 struct JSRuntime {
     JSMallocFunctions mf;
     JSMallocState malloc_state;
+    bool memory_limit_hit;
     const char *rt_info;
 
     int atom_hash_size; /* power of two */
@@ -1456,8 +1457,10 @@ void *js_calloc_rt(JSRuntime *rt, size_t count, size_t size)
 
     s = &rt->malloc_state;
     /* When malloc_limit is 0 (unlimited), malloc_limit - 1 will be SIZE_MAX. */
-    if (unlikely(s->malloc_size + (count * size) > s->malloc_limit - 1))
+    if (unlikely(s->malloc_size + (count * size) > s->malloc_limit - 1)) {
+        rt->memory_limit_hit = true;
         return NULL;
+    }
 
     ptr = rt->mf.js_calloc(s->opaque, count, size);
     if (!ptr)
@@ -1478,8 +1481,10 @@ void *js_malloc_rt(JSRuntime *rt, size_t size)
 
     s = &rt->malloc_state;
     /* When malloc_limit is 0 (unlimited), malloc_limit - 1 will be SIZE_MAX. */
-    if (unlikely(s->malloc_size + size > s->malloc_limit - 1))
+    if (unlikely(s->malloc_size + size > s->malloc_limit - 1)) {
+        rt->memory_limit_hit = true;
         return NULL;
+    }
 
     ptr = rt->mf.js_malloc(s->opaque, size);
     if (!ptr)
@@ -1520,8 +1525,10 @@ void *js_realloc_rt(JSRuntime *rt, void *ptr, size_t size)
     old_size = rt->mf.js_malloc_usable_size(ptr);
     s = &rt->malloc_state;
     /* When malloc_limit is 0 (unlimited), malloc_limit - 1 will be SIZE_MAX. */
-    if (s->malloc_size + size - old_size > s->malloc_limit - 1)
+    if (s->malloc_size + size - old_size > s->malloc_limit - 1) {
+        rt->memory_limit_hit = true;
         return NULL;
+    }
 
     ptr = rt->mf.js_realloc(s->opaque, ptr, size);
     if (!ptr)
@@ -1905,6 +1912,11 @@ static const JSMallocFunctions def_malloc_funcs = {
 JSRuntime *JS_NewRuntime(void)
 {
     return JS_NewRuntime2(&def_malloc_funcs, NULL);
+}
+
+bool JS_HasHitMemoryLimit(JSRuntime *rt)
+{
+    return rt->memory_limit_hit;
 }
 
 void JS_SetMemoryLimit(JSRuntime *rt, size_t limit)

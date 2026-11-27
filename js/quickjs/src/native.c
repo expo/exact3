@@ -26,6 +26,7 @@ typedef struct {
 
 static int interrupt(JSRuntime *rt, void *opaque) {
     Engine *e = opaque;
+    if (JS_HasHitMemoryLimit(rt)) return 1;
     if (!e->remaining) {
         e->interrupted = 1;
         return 1;
@@ -51,6 +52,7 @@ static JSValue random_number(JSContext *ctx, JSValueConst receiver, int argc, JS
 
 static JSValue post(JSContext *ctx, JSValueConst receiver, int argc, JSValueConst *argv) {
     Engine *e = JS_GetContextOpaque(ctx);
+    if (JS_HasHitMemoryLimit(e->rt) || e->interrupted) return JS_ThrowOutOfMemory(ctx);
     if (e->loading) {
         e->launch_effect = 1;
         return JS_ThrowTypeError(ctx, "initialization cannot post");
@@ -167,16 +169,20 @@ const char *eq_result(Engine *e, size_t *size) {
 
 int eq_error(Engine *e) {
     JSValue err = JS_GetException(e->ctx);
-    bool internal = JS_IsError(e->ctx, err);
+    if (JS_HasHitMemoryLimit(e->rt) || e->interrupted) {
+        JS_FreeValue(e->ctx, err);
+        return JS_HasHitMemoryLimit(e->rt) ? 2 : 1;
+    }
     int failed = capture(e, err);
+    if (JS_HasHitMemoryLimit(e->rt)) return 2;
     if (e->interrupted) return 1;
-    if (failed || (internal && e->result && !strcmp(e->result, "InternalError: out of memory"))) return 2;
-    return 0;
+    return failed ? 3 : 0;
 }
 
 int eq_job(Engine *e) {
     JSContext *ctx;
-    return JS_ExecutePendingJob(e->rt, &ctx);
+    int result = JS_ExecutePendingJob(e->rt, &ctx);
+    return JS_HasHitMemoryLimit(e->rt) || e->interrupted ? -1 : result;
 }
 
 int eq_load(Engine *e, const uint8_t *bytes, size_t size, int module, const char *inputs) {
@@ -219,7 +225,8 @@ int eq_dispatch(Engine *e, const char *wire, size_t size) {
     JSValue args[] = {e->exports, arg};
     JSValue v = JS_Call(c, e->door, JS_UNDEFINED, 2, args);
     JS_FreeValue(c, arg);
-    return capture(e, v);
+    int result = capture(e, v);
+    return JS_HasHitMemoryLimit(e->rt) || e->interrupted ? -1 : result;
 }
 
 uint64_t eq_spent(Engine *e) { return e->spent; }
