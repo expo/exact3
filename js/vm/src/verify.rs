@@ -289,10 +289,11 @@ pub fn verify_with_units(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode>
             .iter()
             .any(|i| matches!(i.op, Op::RestArgs | Op::CallExport));
         let mut wide = Vec::new();
-        let code = code
+        let mut code: Vec<_> = code
             .into_iter()
             .map(|inst| Word::pack(inst, &mut wide))
             .collect();
+        Word::set_spans(&mut code);
         functions.push(Body {
             sites,
             preserve_args,

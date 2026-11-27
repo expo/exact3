@@ -7,36 +7,62 @@ use crate::{
 use exact_js_vm_api::bytecode::Op;
 
 macro_rules! opcode {
-    ($($op:ident => $id:ident),+) => {$(const $id: u8 = Op::$op as u8;)+};
+    ($($linear:ident => $linear_id:ident),+; $($end:ident => $end_id:ident),+) => {
+        $(const $linear_id: u8 = Op::$linear as u8;)+
+        $(const $end_id: u8 = Op::$end as u8;)+
+        fn linear(opcode: u8) -> bool {
+            matches!(opcode, $($linear_id)|+)
+        }
+    };
 }
 opcode! {
     LoadConst => LOAD_CONST, LoadInt => LOAD_INT, LoadUndef => LOAD_UNDEF,
     LoadNull => LOAD_NULL, LoadBool => LOAD_BOOL, LoadGlobal => LOAD_GLOBAL,
     Move => MOVE, CheckBinding => CHECK_BINDING, CheckFuel => CHECK_FUEL,
-    Jump => JUMP, JumpIfTrue => JUMP_IF_TRUE, JumpIfFalse => JUMP_IF_FALSE,
     ToNumber => TO_NUMBER, Add => ADD, Sub => SUB, Mul => MUL, Div => DIV,
-    Mod => MOD, Lt => LT, Le => LE, Gt => GT, Ge => GE
+    Mod => MOD, Lt => LT, Le => LE, Gt => GT, Ge => GE;
+    Jump => JUMP, JumpIfTrue => JUMP_IF_TRUE, JumpIfFalse => JUMP_IF_FALSE
 }
 const WIDE: u8 = u8::MAX;
+const OPERAND_MASK: u64 = 0xfff;
+const SPAN_SHIFT: u32 = 52;
+const MAX_SPAN: u64 = 1024;
 
 #[derive(Clone, Copy)]
 pub(super) struct Word(u64);
 impl Word {
     pub(super) fn pack(inst: Instruction, wide: &mut Vec<Instruction>) -> Self {
         let [a, b, c, d, e] = inst.args;
-        if (a | b | c) <= u16::MAX.into() && d <= u8::MAX.into() && e == 0 {
+        if (a | b | c) <= OPERAND_MASK as u32 && d <= u8::MAX.into() && e == 0 {
             Self(
                 u64::from(inst.op as u8)
                     | u64::from(a) << 8
-                    | u64::from(b) << 24
-                    | u64::from(c) << 40
-                    | u64::from(d) << 56,
+                    | u64::from(b) << 20
+                    | u64::from(c) << 32
+                    | u64::from(d) << 44,
             )
         } else {
             let index = wide.len() as u64;
             wide.push(inst);
             Self(index << 8 | u64::from(WIDE))
         }
+    }
+
+    pub(super) fn set_spans(code: &mut [Self]) {
+        let mut tail = 0;
+        for word in code.iter_mut().rev() {
+            // A branch or a potentially effectful instruction may end a span.
+            tail = if linear(word.0 as u8) {
+                (tail + 1).min(MAX_SPAN)
+            } else {
+                1
+            };
+            word.0 |= (tail - 1) << SPAN_SHIFT;
+        }
+    }
+
+    pub(super) fn span(self) -> u64 {
+        (self.0 >> SPAN_SHIFT) + 1
     }
 
     pub(super) fn unpack(self, wide: &[Instruction]) -> Instruction {
@@ -49,20 +75,20 @@ impl Word {
                 self.a() as u32,
                 self.b() as u32,
                 self.c() as u32,
-                (self.0 >> 56) as u32,
+                (self.0 >> 44) as u8 as u32,
                 0,
             ],
         }
     }
 
     fn a(self) -> usize {
-        (self.0 >> 8) as u16 as usize
+        ((self.0 >> 8) & OPERAND_MASK) as usize
     }
     fn b(self) -> usize {
-        (self.0 >> 24) as u16 as usize
+        ((self.0 >> 20) & OPERAND_MASK) as usize
     }
     fn c(self) -> usize {
-        (self.0 >> 40) as u16 as usize
+        ((self.0 >> 32) & OPERAND_MASK) as usize
     }
 
     #[inline(always)]

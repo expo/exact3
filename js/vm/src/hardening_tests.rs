@@ -185,3 +185,57 @@ fn packed_dispatch_preserves_literal_bits_wide_immediates_and_targets() {
     assert_eq!(value, V::number(3.25));
     assert_eq!(r.state.fuel, 5);
 }
+
+#[test]
+fn fuel_blocks_preserve_the_first_unpaid_instruction() {
+    let mut f = Function::new("main", 1);
+    for i in 1..=16 {
+        f.emit(Op::LoadInt, &[0, i]);
+    }
+    f.emit(Op::Return, &[0]);
+    let code = Realm::verify_bytecode(&BytecodeArtifact::new(vec![f]).encode()).unwrap();
+    for fuel in 0..=17 {
+        let mut r = Realm::new(Default::default(), Default::default());
+        r.load(code.clone()).unwrap();
+        r.remaining = fuel;
+        let result = r.run(0, V::UNDEFINED, &[], &mut Door);
+        assert_eq!(r.state.fuel, fuel);
+        if fuel == 17 {
+            assert_eq!(result, Ok(V::int(16)));
+        } else {
+            assert_eq!(result, Err(Failure::Limit(LimitKind::Fuel)));
+            assert_eq!(r.frames[0].pc as u64, fuel);
+            assert_eq!(
+                r.regs[0],
+                if fuel == 0 {
+                    V::UNDEFINED
+                } else {
+                    V::int(fuel as i32)
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn a_straight_line_span_debits_once_at_two_sizes() {
+    for len in [16, 128] {
+        let mut f = Function::new("main", 1);
+        for _ in 0..len {
+            f.emit(Op::LoadInt, &[0, 1]);
+        }
+        f.emit(Op::Return, &[0]);
+        let code = Realm::verify_bytecode(&BytecodeArtifact::new(vec![f]).encode()).unwrap();
+        let mut r = Realm::new(Default::default(), Default::default());
+        r.load(code).unwrap();
+        let start = std::time::Instant::now();
+        assert_eq!(r.run(0, V::UNDEFINED, &[], &mut Door), Ok(V::int(1)));
+        println!(
+            "{len} writes in {:?}, {} debit",
+            start.elapsed(),
+            r.block_debits
+        );
+        assert_eq!(r.state.fuel, len + 1);
+        assert_eq!(r.block_debits, 1);
+    }
+}

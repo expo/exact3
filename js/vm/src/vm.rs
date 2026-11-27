@@ -125,19 +125,32 @@ impl Realm {
         let boundary = self.frames.len();
         self.frame(func, closure, args, 0)?;
         loop {
-            self.spend(1)?;
+            if self.remaining == 0 {
+                return Err(Failure::Limit(LimitKind::Fuel));
+            }
             let f = self.frames.last_mut().unwrap();
             let body = &p.functions[f.func as usize];
-            let word = body.code[f.pc as usize];
-            f.pc += 1;
-            if word.step(
-                &mut self.regs[f.base..],
-                &self.state.globals,
-                &p.constants,
-                &mut f.pc,
-            ) {
-                continue;
+            let start = f.pc as usize;
+            let span = body.code[start].span().min(self.remaining) as usize;
+            let regs = &mut self.regs[f.base..];
+            let mut cold = None;
+            let mut used = span;
+            for (offset, &word) in body.code[start..start + span].iter().enumerate() {
+                f.pc += 1;
+                if !word.step(regs, &self.state.globals, &p.constants, &mut f.pc) {
+                    cold = Some(word);
+                    used = offset + 1;
+                    break;
+                }
             }
+            // Pure words can run against reserved fuel. Debit only the prefix
+            // used, and include the next instruction before it can call out.
+            #[cfg(test)]
+            {
+                self.block_debits += 1;
+            }
+            self.spend(used as u64)?;
+            let Some(word) = cold else { continue };
             let inst = word.unpack(&body.wide);
             let scratch = self.roots.len();
             let step = self.execute(inst, host);

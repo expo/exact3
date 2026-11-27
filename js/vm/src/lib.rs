@@ -114,6 +114,8 @@ pub struct Realm {
     generations: Rc<Cell<u64>>,
     retired: bool,
     remaining: u64,
+    #[cfg(test)]
+    block_debits: usize,
     frames: Vec<Frame>,
     regs: Vec<V>,
     roots: Vec<V>,
@@ -170,6 +172,8 @@ impl Realm {
             seam_stats: Default::default(),
             callback_depth: 0,
             remaining: state.limits.call_fuel,
+            #[cfg(test)]
+            block_debits: 0,
             state,
             generations,
             generation: Generation(generation),
