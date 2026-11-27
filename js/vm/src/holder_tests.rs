@@ -40,6 +40,70 @@ fn seeded_a_held_snapshot_shares_no_block_a_live_write_would_copy() {
 }
 
 #[test]
+fn seeded_page_copies_are_admitted_before_a_write() {
+    use exact_js_vm_api::bytecode::{BytecodeArtifact, Function, Op::*};
+
+    struct NoHost;
+    impl Host for NoHost {
+        fn post(&mut self, _: RequestId, _: u32, _: Vec<HostArg>) {
+            panic!("unexpected host request");
+        }
+        fn call_sync(&mut self, _: u32, _: Vec<HostArg>) -> Result<HostValue, String> {
+            panic!("unexpected synchronous host request");
+        }
+    }
+
+    for stores in [1, 8] {
+        let mut init = Function::new("init", 2);
+        init.emit(LoadInt, &[0, 4]);
+        for slot in 0..stores {
+            init.emit(NewCell, &[1, 0]);
+            init.emit(StoreGlobal, &[slot + 5, 1]);
+        }
+        init.emit(Return, &[0]);
+        let mut write = Function::new("write", 2);
+        write.emit(LoadInt, &[0, 8]);
+        for slot in 0..stores {
+            write.emit(LoadGlobal, &[1, slot + 5]);
+            write.emit(StoreCell, &[1, 0]);
+        }
+        write.emit(Return, &[0]);
+        let mut artifact = BytecodeArtifact::new(vec![init, write]);
+        artifact.globals = stores + 5;
+        let mut live = Realm::new(Default::default(), Default::default());
+        live.load(Realm::verify_bytecode(&artifact.encode()).unwrap())
+            .unwrap();
+        assert_eq!(
+            live.start_call("init", &[], &[], &Shape::Number, &mut NoHost),
+            CallOutcome::Settled(Ok(Value::Number(4.)))
+        );
+        let cell = live.state.globals[5];
+        let snapshot = live.snapshot().unwrap();
+        let mut fork = Realm::fork(&snapshot).unwrap();
+        let image = Realm::encode_snapshot(&snapshot);
+        let mut restored = Realm::from_checkpoint(&image, Default::default()).unwrap();
+        let mut costs = Vec::new();
+        let started = std::time::Instant::now();
+        for current in [&mut live, &mut fork, &mut restored] {
+            let fuel = current.fuel_spent();
+            let bytes = current.charged_bytes();
+            let before = current.state.heap.bytes(cell).unwrap().as_ptr();
+            assert_ne!(before, snapshot.block(cell), "copy at admission");
+            assert_eq!(
+                current.start_call("write", &[], &[], &Shape::Number, &mut NoHost),
+                CallOutcome::Settled(Ok(Value::Number(8.)))
+            );
+            assert_eq!(current.state.heap.bytes(cell).unwrap().as_ptr(), before);
+            assert_eq!(current.charged_bytes(), bytes);
+            costs.push(current.fuel_spent() - fuel);
+        }
+        assert_eq!(costs, vec![11 + 2 * u64::from(stores); 3]);
+        assert_eq!(Realm::encode_snapshot(&snapshot).digest, image.digest);
+        println!("{stores} stores: {costs:?} fuel in {:?}", started.elapsed());
+    }
+}
+
+#[test]
 fn seeded_admission_charges_the_tables_a_snapshot_clones() {
     let admitted = |buffers: usize| {
         let mut r = realm();

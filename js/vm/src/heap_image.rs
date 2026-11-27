@@ -91,7 +91,7 @@ impl Heap {
                     class,
                     next: n as u16,
                     live: 0,
-                    block: Arc::new([0; PAGE]),
+                    block: Box::new([0; PAGE]),
                     occupied: [0; 16],
                     marked: [0; 16],
                 })
@@ -164,8 +164,7 @@ impl Heap {
                     *map |= bit;
                     p.live += 1;
                     let at = slot as usize * CLASSES[c];
-                    Arc::get_mut(&mut p.block).unwrap()[at..at + bytes.len()]
-                        .copy_from_slice(bytes);
+                    p.block[at..at + bytes.len()].copy_from_slice(bytes);
                     Location::Small {
                         page,
                         slot: slot as u16,

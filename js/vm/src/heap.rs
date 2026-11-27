@@ -38,7 +38,7 @@ impl Drop for Holder {
 
 #[derive(Clone)]
 pub(crate) struct Page {
-    pub block: Arc<[u8; PAGE]>,
+    pub block: Box<[u8; PAGE]>,
     pub class: u8,
     pub next: u16,
     pub live: u16,
@@ -141,9 +141,8 @@ impl Heap {
             words_published: 0,
         }
     }
-    /// Admits a snapshot or fork: one copy of each page a later write would
-    /// copy, the large blocks it copies at admission, and `tables`, the
-    /// tables its clone of the state holds.
+    /// Reserves one copy of each page and large block and the tables a
+    /// snapshot or fork holds.
     pub fn reserve_holder(&self, tables: usize) -> Checked<Holder> {
         let pages = self.pages.iter().flatten().count().saturating_mul(PAGE);
         let bytes =
@@ -298,7 +297,7 @@ impl Heap {
                 None => {
                     let committed = self.committed.checked_add(PAGE).ok_or_else(oom)?;
                     let p = Page {
-                        block: Arc::new([0; PAGE]),
+                        block: Box::new([0; PAGE]),
                         class: c as u8,
                         next: 0,
                         live: 0,
@@ -328,7 +327,7 @@ impl Heap {
             .and_then(Option::as_mut)
             .ok_or_else(type_error)?;
         let start = slot as usize * CLASSES[c];
-        payload.write(&mut Arc::make_mut(&mut p.block)[start..start + len]);
+        payload.write(&mut p.block[start..start + len]);
         if !same {
             if slot == p.next {
                 p.next += 1;
@@ -499,7 +498,7 @@ impl Heap {
                     .and_then(Option::as_mut)
                     .ok_or_else(type_error)?;
                 let base = slot as usize * CLASSES[p.class as usize];
-                &mut Arc::make_mut(&mut p.block)[base..base + len as usize]
+                &mut p.block[base..base + len as usize]
             }
         };
         bytes
