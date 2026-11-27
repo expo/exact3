@@ -8,11 +8,11 @@ This procedure builds out-of-tree runners for the checked-in workloads. All time
 | J2 | 512 and 4,096 rows of six fields. The callee measurement prepares JS-resident rows outside the timer, stores the transformed result inside it, and checks every answer field after it. The paired seam run checks the round trip, the full transform and the JSON comparison. It warms each VM leg ten times and also times one standalone host JSON encode and decode per sample. The Hermes HostObject example wraps the input rows individually and reads every output field through JSI. |
 | J3 | The same 1,048,576-byte reply, in and out. Each native runner supplies the string and checks the returned bytes during the measured round trip. |
 | J7 | A new 16 MiB `Uint8Array`, its fill, one changed byte and the checksum of all 16,777,216 elements. Every call checks 50,331,652. |
-| J8 | The same 512-string module and first answer of 64,000. Exact verifies 74,477 bytecode bytes on evaluation and decodes its launch snapshot on restore. QuickJS-NG runs source and cached bytecode. Hermes runs source and optimized HBC. Exact separately checks the two caught-refusal cases with the benchmark's host-call and session-read fixtures. |
+| J8 | The same 512-string module and first answer of 64,000. Exact verifies 74,477 bytecode bytes on evaluation and decodes its launch snapshot on restore. The first baseline interpreter runs source and cached bytecode in the recorded comparison. Hermes runs source and optimized HBC. Exact separately checks the two caught-refusal cases with the benchmark's host-call and session-read fixtures. |
 
-QuickJS-NG runs the unchanged modules with a host binding appended. Hermes's script compiler refuses the ES module export declaration in script mode. The Hermes adapter uses strict script mode, removes the export prefix, and publishes the same functions to the host. All function bodies and workload inputs are identical. J2 adds the same entry points for the callee leg. J3 and J8 use the checked-in fixture sizes recorded above. The full SDK bundles for J4–J6 were unavailable offline. The `refusals` command runs their module import, generator, async and RegExp feature probes.
+The first baseline used the unchanged modules with a host binding appended. This procedure runs Exact and Hermes. Hermes's script compiler refuses the ES module export declaration in script mode. The Hermes adapter uses strict script mode, removes the export prefix, and publishes the same functions to the host. All function bodies and workload inputs are identical. J2 adds the same entry points for the callee leg. J3 and J8 use the checked-in fixture sizes recorded above. The full SDK bundles for J4–J6 were unavailable offline. The `refusals` command runs their module import, generator, async and RegExp feature probes.
 
-## Build and run
+## Build and run Exact and Hermes
 
 Start at the repository root on x86-64 Linux with Rust 1.97.0, GCC/G++ 13.3.0, CMake 3.28.3, Ninja, Python 3, Brotli, binutils and an offline Hermes bundle. The shell commands extract the source blocks below to a scratch directory. Use one logical CPU available to the process for `BENCH_CPU`. Keep it fixed over the comparison. Select `PROFILE_CPU` on another physical core if profiling while the timing run is still in progress.
 
@@ -42,18 +42,12 @@ cargo test --release --offline --locked -p exact-js-vm --test s1_core --test ove
     --target-dir "$scratch/exact-target" -- --nocapture
 cargo test --release --offline --locked -p exact-js-typed-arrays --test heap --test compiled \
     --target-dir "$scratch/exact-target"
+cargo test --release --offline --locked -p exact-js-conformance --test smoke \
+    --target-dir "$scratch/exact-target"
 python3 "$scratch/setup.py" "$repo" "$scratch"
 cargo +1.97.0 build --release --offline --manifest-path "$scratch/probe/Cargo.toml" \
     --target-dir "$scratch/exact-target"
 cd "$scratch"
-curl -fLsS https://codeload.github.com/quickjs-ng/quickjs/tar.gz/refs/tags/v0.10.1 \
-    -o quickjs-v0.10.1.tar.gz
-printf '%s\n' '4e917eea3bb6051a0551fdd3aac45199ff705fa08920c15b824a08c5fbb032e4  quickjs-v0.10.1.tar.gz' \
-    | sha256sum -c -
-tar xzf quickjs-v0.10.1.tar.gz
-cmake -S quickjs-0.10.1 -B qjs-build -G Ninja \
-    -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=/usr/bin/cc
-cmake --build qjs-build --target qjs_exe -j16
 bash native.sh
 ./exact-target/release/g1-exact generate
 python3 native_prepare.py
@@ -63,12 +57,11 @@ hc=$(sed -n 's/^cargo:rustc-env=HERMES_LEAN_HERMESC_PATH=//p' "$info")
 for src in input/*.hermes.js; do
     "$hc" -O -emit-binary -out "${src%.hermes.js}.hbc" "$src" || exit
 done
-./g1-quickjs compile input/j8.quick.mjs input/j8.qbc
 ./exact-target/release/g1-exact refusals
 python3 measure.py "$BENCH_CPU" > results/run.log
 python3 pair.py "$BENCH_CPU"
 python3 summarize.py
-stat -c '%s %n' exact-target/release/{core_only,core_plus_typed} input/j8.{snapshot,hbc,qbc}
+stat -c '%s %n' exact-target/release/{core_only,core_plus_typed} input/j8.{snapshot,hbc}
 ./exact-target/release/core_only
 ./exact-target/release/core_plus_typed
 brotli -q 11 -c input/j8.snapshot | wc -c
@@ -78,7 +71,7 @@ for i in 1 2 3; do
 done
 ```
 
-The QuickJS-NG version is 0.10.1, built with default CMake options and release `-O3 -DNDEBUG`. The command-line interpreter and static embedding library come from the same source archive. The Hermes release bundle resolves to `hermes-v260318099.0.4`, source commit `d412d3bd851278712c20cca25d094e32641a0465`. Its compiler reports release 1.0.0 and HBC 99. The full VM archive SHA-256 is `db1b30f07b7fcbf91f67b512144ecffee092944bb02305eda95e09292d808bdc`. Its receipt lists these build flags.
+The recorded first baseline uses version 0.10.1 with default CMake options and release `-O3 -DNDEBUG`. The Hermes release bundle resolves to `hermes-v260318099.0.4`, source commit `d412d3bd851278712c20cca25d094e32641a0465`. Its compiler reports release 1.0.0 and HBC 99. The full VM archive SHA-256 is `db1b30f07b7fcbf91f67b512144ecffee092944bb02305eda95e09292d808bdc`. Its receipt lists these build flags.
 
 ```text
 -DHERMESVM_EXCEPTION_ON_OOM=true
@@ -150,7 +143,7 @@ seam = (repo / "js/bench/src/seam.rs").read_text()
 profile = (repo / "Cargo.toml").read_text().split("[profile.release]",1)[1].split("[profile.web]",1)[0]
 manifest = (repo / "js/bench/Cargo.toml").read_text().split("[dependencies]",1)[1]
 manifest = re.sub(r'path = "([^"]+)"', lambda m: 'path = '+json.dumps(str((repo/'js/bench'/m[1]).resolve())),manifest)
-(scratch/'probe/Cargo.toml').write_text('[package]\nname = "exact-js-bench"\nversion = "0.1.0"\nedition = "2024"\n[[bin]]\nname = "g1-exact"\npath = "src/main.rs"\n[dependencies]'+manifest+'\n[profile.release]'+profile)
+(scratch/'probe/Cargo.toml').write_text('[workspace]\nresolver = "2"\n[package]\nname = "exact-js-bench"\nversion = "0.1.0"\nedition = "2024"\n[[bin]]\nname = "g1-exact"\npath = "src/main.rs"\n[dependencies]'+manifest+'\n[profile.release]'+profile)
 shutil.copyfile(repo/'Cargo.lock',scratch/'probe/Cargo.lock')
 def only(pattern, src):
     matches = re.findall(pattern, src, re.S)
@@ -375,13 +368,9 @@ fn main() {
 #include <memory>
 #include <string>
 #include <vector>
-#ifdef HERMES
 #include <hermes/hermes.h>
 #include <jsi/jsi.h>
 using namespace facebook;
-#else
-#include <quickjs.h>
-#endif
 using Clock = std::chrono::steady_clock;
 using namespace std::string_literals;
 
@@ -405,7 +394,6 @@ void row(std::string kind, Clock::duration time, std::string load) {
 }
 void require(bool condition) { if (!condition) throw std::runtime_error("answer mismatch"); }
 
-#ifdef HERMES
 struct Hermes {
     using V = jsi::Value;
     std::unique_ptr<facebook::hermes::HermesRuntime> rt=facebook::hermes::makeHermesRuntime();
@@ -487,51 +475,6 @@ void host_seam(int n,const Program& p,int trials) {
     }
 }
 
-#else
-struct Quick {
-    JSRuntime* rt=JS_NewRuntime();
-    JSContext* cx=JS_NewContext(rt);
-    ~Quick() { JS_FreeContext(cx); JS_FreeRuntime(rt); }
-    JSValue checked(JSValue v) {
-        if (JS_IsException(v)) {
-            auto err=JS_GetException(cx);
-            const char* msg=JS_ToCString(cx,err);
-            throw std::runtime_error(msg ? msg : "JavaScript exception");
-        }
-        return v;
-    }
-    struct V {
-        JSContext* cx; JSValue v;
-        ~V() { JS_FreeValue(cx,v); }
-    };
-    V call(const char* f, const std::string* arg=nullptr) {
-        V global{cx, JS_GetGlobalObject(cx)};
-        V fn{cx, checked(JS_GetPropertyStr(cx,global.v,f))};
-        V input{cx, arg ? checked(JS_NewStringLen(cx,arg->data(),arg->size())) : JS_UNDEFINED};
-        return {cx,checked(JS_Call(cx,fn.v,JS_UNDEFINED,arg ? 1 : 0,&input.v))};
-    }
-    double number(const V& v) {
-        double n; require(JS_IsNumber(v.v) && JS_ToFloat64(cx,&n,v.v)==0); return n;
-    }
-    std::string string(const V& v) {
-        size_t n; require(JS_IsString(v.v));
-        auto* s=JS_ToCStringLen(cx,&n,v.v); require(s); std::string answer(s,n);
-        JS_FreeCString(cx,s); return answer;
-    }
-    bool truth(const V& v) { return JS_IsBool(v.v) && JS_ToBool(cx,v.v)==1; }
-    bool unit(const V& v) { return JS_IsUndefined(v.v); }
-};
-using Engine=Quick;
-using Program=std::string;
-Program program(std::string s) { return s; }
-void eval(Engine& r, const Program& p, bool binary) {
-    auto v = binary ?
-        JS_EvalFunction(r.cx,r.checked(JS_ReadObject(r.cx,(const uint8_t*)p.data(),
-                      p.size(),JS_READ_OBJ_BYTECODE))) :
-        JS_Eval(r.cx,p.data(),p.size(),"input.mjs",JS_EVAL_TYPE_MODULE);
-    JS_FreeValue(r.cx,r.checked(v));
-}
-#endif
 
 int main(int argc, char** argv) {
     if (argc<2) return 2;
@@ -542,25 +485,11 @@ int main(int argc, char** argv) {
         row("realm",Clock::duration::zero(),loadavg());
         return 0;
     }
-#ifndef HERMES
-    if (job=="compile") {
-        auto s=read(argv[2]); Engine r;
-        auto v=r.checked(JS_Eval(r.cx,s.data(),s.size(),"input.mjs",
-                                 JS_EVAL_TYPE_MODULE|JS_EVAL_FLAG_COMPILE_ONLY));
-        size_t len; auto* data=JS_WriteObject(r.cx,&len,v,JS_WRITE_OBJ_BYTECODE);
-        require(data);
-        std::ofstream(argv[3],std::ios::binary).write((const char*)data,len);
-        js_free(r.cx,data); JS_FreeValue(r.cx,v);
-        return 0;
-    }
-#endif
-#ifdef HERMES
     if (job=="host-seam") {
         int n=std::stoi(argv[2]); int trials=std::stoi(argv[3]);
         host_seam(n,program(read("input/j2-"+std::to_string(n)+".hbc")),trials);
         return 0;
     }
-#endif
     bool j2=job.starts_with("j2-");
     bool j3=job=="j3", j7=job=="j7", j8=job=="j8";
     bool binary=std::string(argv[3])=="bytecode";
@@ -598,8 +527,7 @@ info=$(find vendor-target/debug -path '*/build/hermes-lean-sys-*/output' -print 
 hc=$(sed -n 's/^cargo:rustc-env=HERMES_LEAN_HERMESC_PATH=//p' "$info")
 inc=$(sed -n 's/^cargo::metadata=include_dir=//p' "$info")
 lib=$(sed -n 's/^cargo::metadata=lib_root=//p' "$info")
-c++ -std=c++20 -O3 -DNDEBUG -ffunction-sections -fdata-sections -Wl,--gc-sections -I quickjs-0.10.1     native.cc qjs-build/libqjs.a -lm -ldl -pthread -o g1-quickjs
-c++ -std=c++20 -O3 -DNDEBUG -ffunction-sections -fdata-sections -Wl,--gc-sections -DHERMES     -I "$inc" native.cc -L "$lib" -Wl,-Bstatic,--start-group -lhermesvm_a -ljsi -lboost_context     -licui18n -licuuc -licudata -ltinfo -Wl,--end-group,-Bdynamic -ldl -pthread -lm -o g1-hermes
+c++ -std=c++20 -O3 -DNDEBUG -ffunction-sections -fdata-sections -Wl,--gc-sections -I "$inc" native.cc -L "$lib" -Wl,-Bstatic,--start-group -lhermesvm_a -ljsi -lboost_context     -licui18n -licuuc -licudata -ltinfo -Wl,--end-group,-Bdynamic -ldl -pthread -lm -o g1-hermes
 ```
 
 ```python file=native_prepare.py
@@ -632,7 +560,6 @@ globalThis.transform=transform;
 """
     else:
         src=(root/(job+'.mjs')).read_text()+'\nglobalThis.main=main;\n'
-    (root/(job+'.quick.mjs')).write_text(src)
     script, exports = re.subn(r'\bexport (?=function )', '', src)
     assert exports == (7 if job.startswith('j2-') else 1), job
     (root/(job+'.hermes.js')).write_text('"use strict";\n'+script)
@@ -651,7 +578,7 @@ import sys
 
 R=pathlib.Path('results')
 JOBS=('j1-1','j1-2','j1-4','j2-512','j2-4096','j3','j7','j8','empty')
-E=('exact','quickjs','hermes')
+E=('exact','hermes')
 cpu=sys.argv[1]
 samples=int(os.environ.get('BENCH_SAMPLES','11'))
 assert samples > 0
@@ -660,8 +587,6 @@ def cmd(engine,job):
         return ['exact-target/release/g1-exact',job, '1']
     if job=='empty':
         return ['./g1-'+engine,'empty']
-    if engine=='quickjs':
-        return ['./g1-quickjs',job,'1','source','.quick.mjs']
     return ['./g1-hermes',job,'1','bytecode','.hbc']
 def run(engine,job,argv):
     r=subprocess.run(['taskset','-c',cpu,*argv], text=True,check=True,capture_output=True)
@@ -671,12 +596,11 @@ def run(engine,job,argv):
 
 for job in sys.argv[2:] or JOBS:
     for index in range(samples):
-        for offset in range(3):
-            engine=E[(index+offset)%3]
+        for offset in range(len(E)):
+            engine=E[(index+offset)%len(E)]
             run(engine,job,cmd(engine,job))
         if job=='j8':
             run('hermes','j8-source',['./g1-hermes','j8','1','source','.hermes.js'])
-            run('quickjs','j8-bytecode',['./g1-quickjs','j8','1','bytecode','.qbc'])
 ```
 
 ```python file=pair.py
@@ -724,20 +648,19 @@ for path in sorted(root.glob('*.csv')):
 
 def floor_ratio(x):
     return f'{math.floor(x*10000)/10000:.4f}'
-for baseline in ('quickjs','hermes'):
-    print(f'Exact throughput vs {baseline}')
-    ratios={}
-    for job in ('j1-1','j1-2','j1-4','j2-512','j2-4096','j3','j7'):
-        a,b=data.get((baseline+'-'+job,'warm')),data.get(('exact-'+job,'warm'))
-        if a is not None and b:
-            ratios[job]=a/b
-            print(job,floor_ratio(a/b))
-    keys=[k for k in ('j1-1','j1-2','j1-4') if k in ratios]
-    if len(keys)==3:
-        ratios['j1']=statistics.geometric_mean(ratios[k] for k in keys)
-        print('J1 geomean',floor_ratio(ratios['j1']))
-    if all(k in ratios for k in ('j1','j3','j7')):
-        print('G1 geomean',floor_ratio(statistics.geometric_mean(ratios[k] for k in ('j1','j3','j7'))))
+print('Exact throughput vs Hermes')
+ratios={}
+for job in ('j1-1','j1-2','j1-4','j2-512','j2-4096','j3','j7'):
+    a,b=data.get(('hermes-'+job,'warm')),data.get(('exact-'+job,'warm'))
+    if a is not None and b:
+        ratios[job]=a/b
+        print(job,floor_ratio(a/b))
+keys=[k for k in ('j1-1','j1-2','j1-4') if k in ratios]
+if len(keys)==3:
+    ratios['j1']=statistics.geometric_mean(ratios[k] for k in keys)
+    print('J1 geomean',floor_ratio(ratios['j1']))
+if all(k in ratios for k in ('j1','j3','j7')):
+    print('G1 geomean',floor_ratio(statistics.geometric_mean(ratios[k] for k in ('j1','j3','j7'))))
 ```
 
 </details>

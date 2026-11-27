@@ -15,7 +15,7 @@
 | `1189/snapshot-digest` | The same bytecode given the same session inputs and completions yields the same canonical snapshot encoding, byte for byte, on x86-64 Linux, arm64 macOS and wasm32 (E3). | — | unmeasured |
 | `1189/restore-equal` | A realm restored or forked from a snapshot answers every later call and completion identically to the original realm, with the same `charged_bytes()`, `fuel_spent()` and weak observations, and issues no external effect the original had already issued (E3, E9). | `cargo test -p exact-js-typed-arrays --test heap seeded_ephemeron_fixpoint_and_ordered_cleanup_replay` | holds |
 | `1189/byte-cap` | The bytes charged to a realm are the sum of its committed 16 KiB heap pages, its large records, its tables and its retained host buffers under one canonical size table that is the same on every host, and an allocation past the cap stops the call, retires the realm, and leaves other realms and the process running (E4, E5a). | `cargo test -p exact-js-conformance --test containment seeded_byte_cap` | unmeasured |
-| `1189/overhead-bound` | The real memory a realm holds stays within 1.15 times its charge plus 256 KiB (E4). | `cargo test -p exact-js-vm --test overhead_bound overhead_bound_under_sparse_pages` | holds |
+| `1189/overhead-bound` | The real memory a realm holds stays within 1.15 times its charge plus 256 KiB (E4). | — | unmeasured |
 | `1189/fuel` | The fuel a call spends is the same on every host for the same bytecode and inputs, no built-in runs more than 4,096 units of work between fuel checks, and a call past its fuel stops the call and retires the realm (E5, E5a). | — | unmeasured |
 | `1189/refused-forms` | A module that uses `with`, sloppy-mode code or a computed dynamic `import()` is refused at build, naming the use, and `eval` and the `Function` constructors throw `EvalError` when called (E6). | `cargo test -p exact-js-syntax -p exact-js-compile refused_forms` | holds |
 | `1189/builtins-by-use` | A module whose bytecode and manifest reach no `RegExp`, `Intl`, `Proxy` or typed array links none of their code or data, and an update reaching a unit the installed binary lacks is refused by name (E7). | — | unmeasured |
@@ -33,11 +33,11 @@ The typed-array link test exercises refusal without the provider and execution w
 
 ## Summary
 
-Native hosts run app data modules in Hermes, vendored through `vendor/ibex/`. It works, and it costs: a lean VM archive of about 5.9 MB before linking, whose linked share is unmeasured, 1.1 MB of heap on one ported app's first screen (LLP 1172.006), a C++ build with its own toolchain receipts, ICU tiers and per-platform bundles, a Linux build without `Intl.Collator` (LLP 1172.005 E14), limits stated in wall time (E17), and a heap that a checkpoint cannot hold (LLP 1172.009 E12). LLP 1172.006 step 13 asks whether a smaller engine of the QuickJS class should replace it; LLP 1185.002 Q3 asks the same for real backend SDKs. This RFC proposes a third option and the experiment that decides it:
+Native hosts run app data modules in Hermes, vendored through `vendor/ibex/`. It works, and it costs: a lean VM archive of about 5.9 MB before linking, whose linked share is unmeasured, 1.1 MB of heap on one ported app's first screen (LLP 1172.006), a C++ build with its own toolchain receipts, ICU tiers and per-platform bundles, a Linux build without `Intl.Collator` (LLP 1172.005 E14), limits stated in wall time (E17), and a heap that a checkpoint cannot hold (LLP 1172.009 E12). LLP 1172.006 step 13 asks whether a small C interpreter should replace it; LLP 1185.002 Q3 asks the same for real backend SDKs. This RFC proposes a third option and the experiment that decides it:
 
 - **Direction (D1).** Build one engine, in Rust, for Exact's data modules: a register-bytecode VM with shapes and inline caches, compiled at build, with a deterministic heap that snapshots, restores and forks at turn boundaries, a hard memory cap over committed pages and large records, and deterministic fuel. It replaces Hermes on a host only when that host's gates pass (§9). The web keeps the browser's engine (LLP 1172.005 E14).
 - **The typed-TypeScript compiler is not a second engine (D4).** Types lower onto the same bytecode and value representation, as an optimisation the VM can always do without. Shapes the plan declares are used from the first slice; TypeScript's own annotations are used only once a bounded prototype with full value guards shows they pay.
-- **Phase 2 proves the risky claims first (§8).** It starts from hand-assembled bytecode: one closure, one mutable record, one backing store, one queued job and two pending host calls, forked, replayed, capped and out of fuel through the public interface. Only then the front end, the core built-ins, one pinned SDK operation and the measurements against QuickJS-NG and Hermes. An exit gate after Phase 2 continues, redesigns once within a fixed window, or stops (§9).
+- **Phase 2 proves the risky claims first (§8).** It starts from hand-assembled bytecode: one closure, one mutable record, one backing store, one queued job and two pending host calls, forked, replayed, capped and out of fuel through the public interface. Only then the front end, the core built-ins, one pinned SDK operation and the measurements against the first baseline and Hermes. An exit gate after Phase 2 continues, redesigns once within a fixed window, or stops (§9).
 - **What it must still earn.** JavaScript's long tail (§6) and the SDK matrix are most of the work, and §9 states the outcome for every result: replace, continue, or stop.
 
 Nothing here adds a byte to an app without a data module (LLP 1172.005 E19, P9).
@@ -51,7 +51,7 @@ A data module is for logic and SDKs (LLP 1172.005 E19): a protocol client, a par
 3. **A cheap seam.** Values cross as JSON text through `serde_json` on native (`js/value`); encoding one 8.4M-unit argument took 4.6 ms on the page's main thread against a 2 ms budget (LLP 1177.023 step 2; LLP 1172.005 E7). Most of that cost is Exact's adapter, not the engine: Hermes's native interface can expose records as host objects without text. What only an engine of Exact's own can add is strings and buffers that share the plan's allocations and records whose shapes the engine's caches already know (E2). J2 measures both paths (§7).
 4. **Pay for what you use.** An app with `app.ts` pays for the whole engine (LLP 1172.006 E8).
 
-Of the four, the engine-only capabilities are the snapshot (2), deterministic limits (1), the Rust-only build, the size, and the seam's sharing (3). Hermes is a register-bytecode engine with bytecode compiled ahead of time; on throughput it is the stronger baseline, and this RFC sets a floor against it rather than claiming to outrun it. QuickJS-NG is smaller and also C; it is a stack-bytecode interpreter. Both are runtime baselines (§7), and neither is ruled out until §9's gates are read.
+Of the four, the engine-only capabilities are the snapshot (2), deterministic limits (1), the Rust-only build, the size, and the seam's sharing (3). Hermes is a register-bytecode engine with bytecode compiled ahead of time; on throughput it is the stronger baseline, and this RFC sets a floor against it rather than claiming to outrun it. first baseline is smaller and also C; it is a stack-bytecode interpreter. Both are runtime baselines (§7), and neither is ruled out until §9's gates are read.
 
 ## 2. What exists today
 
@@ -88,7 +88,7 @@ Bet B alone fails E17's own check (`effect`, zod 4 and `effect/rpc` build and ru
   3. *How it is decided.* After Phase 2, a bounded prototype hand-specialises the bytecode of two workloads with identified opportunities (J1 and J7) with all value guards and deoptimisation points in place, and checks identical results under deliberately wrong annotations and under mutating callbacks. The pass is built only if both are more than 1.5 times faster; the reading and what reverses it are recorded under W9.
 - **D5. Values cross by shape, never by text.** A call's arguments and answer move between plan `Value`s and the heap by the declared shape (E2). Across a carrier's message they use the plan's value encoding (LLP 1177.023 D5). JSON remains the format of `JSON.parse` and of the wire, not of the seam.
 - **D6. Not chosen.**
-  - *Adopting QuickJS-NG.* It is smaller than Hermes and well tested, and §7 measures it. It keeps a C toolchain on every target, its heap is not snapshotable through its interface, and its limits are a malloc ceiling and an interrupt callback rather than a deterministic page charge and fuel count. It is §9's fallback.
+  - *Adopting a small C interpreter with an allocation ceiling.* It is smaller than Hermes and well tested, and §7 measures it. It keeps a C toolchain on every target, its heap is not snapshotable through its interface, and its limits are a malloc ceiling and an interrupt callback rather than a deterministic page charge and fuel count. It is §9's fallback.
   - *Patching Hermes for snapshots, caps and fuel.* Each is a change deep in a C++ engine maintained elsewhere, carried in `EXACT-PATCHES.md` forever, and still leaves the C++ surface and the size.
   - *A just-in-time compiler.* iOS gives an app no writable executable memory, it would be a second code generator (P11), and every app with a module would pay its bytes (P9).
   - *A separate second execution tier* (§3).
@@ -110,7 +110,7 @@ Bet B alone fails E17's own check (`effect`, zod 4 and `effect/rpc` build and ru
 
 ### 5.2 E2. A seam without text (D5)
 
-The dependency check covers direct normal edges from the bridge, VM and interface to the JSON codec. The value crate still provides JSON adapters through the transitive graph.
+The dependency check covers direct normal edges from the bridge, VM and interface to the JSON codec. The value crate makes the codec reachable transitively.
 
 - *Records in.* A plan record arriving as an argument becomes a record view: an object whose shape is its declared type's hidden class and whose slots read the plan's immutable `Items` in place. A nested record or list read twice from the same view returns the same object, cached in the view. Every mutating internal method (`[[Set]]`, `[[DefineOwnProperty]]`, `[[Delete]]`, `[[SetPrototypeOf]]`, `[[PreventExtensions]]` and private-field addition) first converts the view into an ordinary object in place, keeping its handle, so identity survives.
 - *Ownership.* A view holds a counted reference to the plan value, charged at its canonical size when made (E4), so it may escape into a closure, a queued job or a snapshot; an encoded snapshot carries the plan value by content (E3).
@@ -245,14 +245,14 @@ What third-party code needs is most of the work.
 9. one CommonJS package (`qs`), verifying the bundler's conversion;
 10. the app corpus's own data modules.
 
-Each runs in `exact-js` and is compared with the same bundle in QuickJS-NG and Hermes on recorded inputs; where a baseline lacks a feature, the specification is the oracle. The matrix runs hourly and grows as apps import packages.
+Each runs in `exact-js` and is compared with the same bundle in the first baseline interpreter and Hermes on recorded inputs. Where a baseline lacks a feature, the specification is the oracle. The matrix runs hourly and grows as apps import packages.
 
 ## 7. Oracles and bars
 
-- **Test262, pinned to one revision,** run by `js/conformance` with every harness include the selected tests name and asynchronous completion by `$DONE` and the asynchronous helpers. Tests run in their strict variant with E17's frozen intrinsics applied as a separate profile pass beside the unfrozen pass (so intrinsic-mutating tests are distinguished from engine bugs); module tests run as modules; tests flagged `noStrict` are out of profile; tests flagged `raw` run as written and are in profile only if they are strict. A negative test expecting a parse or early error must be refused by the build; a resolution or runtime error, at run time. A test is excluded only by a feature the profile excludes or by a reviewed entry in the exclusion list, which states its reason. The denominator is the list of selected test ids, committed beside the harness.
-- **An in-tree Test262-format suite**, small enough for the 30-second gate, of the cases each landing claims, each with a seeded failure (W1).
+- **Test262.** `js/test262` runs a checked-in sample and the pinned public suite through the realm interface, with each test's harness includes and the asynchronous completion protocol. The VM selects strict scripts and modules. A negative test passes only at its named phase and error type. The ledger counts each selected file by final state and directory. Both ledger comparisons run hourly. The full Linux run requires a verified checkout named by `EXACT_TEST262_DIR`. The separate frozen-intrinsic profile pass and the classification of deviations await coverage.
+- **An in-tree strict-module suite** covers the cases each landing claims, with seeded failures (W1). Four smoke tests block, and the broader suite runs hourly.
 - **The SDK matrix** (§6), hourly.
-- **Differential runs.** Generated programs within the profile, run on `exact-js`, QuickJS-NG and Hermes, with outputs normalised by §5.11's table; a disagreement is settled by the specification and recorded as a test either way. Agreement with a baseline is evidence, never acceptance (W1).
+- **Differential runs.** Generated programs within the profile, run on `exact-js`, the first baseline interpreter and Hermes, with outputs normalised by §5.11's table; a disagreement is settled by the specification and recorded as a test either way. Agreement with a baseline is evidence, never acceptance (W1).
 - **Benchmarks**, release builds of all three engines linked into one benchmark binary that no product links, so none is timed across a process boundary. Each workload's timing starts at `start_call` and ends at the checked answer; cold (a fresh realm) and warm (the eleventh call) are reported separately; median of eleven runs, inputs pinned, results checked.
 
   | Id | Workload | What it stresses |
@@ -270,11 +270,11 @@ Each runs in `exact-js` and is compared with the same bundle in QuickJS-NG and H
 
   | Measure | Machine and method | Bar |
   |---|---|---|
-  | Throughput | Target host; J1, J3 to J7, warm | Geomean at least 1.3 times QuickJS-NG; each at least 0.9 times QuickJS-NG; each at least 0.6 times Hermes |
+  | Throughput | Target host; J1, J3 to J7, warm | Geomean at least 1.3 times the first baseline; each at least 0.9 times the first baseline; each at least 0.6 times Hermes |
   | Seam | Target host (and iPhone 12 at Apple G3); J2 seam time alone | Faster than both the current JSON path and Hermes with records as host objects on every host; at most 2 ms each way on the iPhone 12 (and at most 1 ms on the x86-64 Linux benchmark machine) |
   | Launch | Target host (and iPhone 12 at Apple G3); J8 | From snapshot faster than Hermes evaluating the same module from bytecode; from evaluation at most 1.5 times Hermes |
   | Snapshot size | J8's encoded launch snapshot, Brotli | At most the module's bytecode size plus 256 KiB, or it is not shipped |
-  | Size | Stripped arm64 release, size profile, linked share in a TypeScript app | Core profile at most 1.2 MB; with `RegExp`, typed arrays and `Proxy` at most 2.0 MB; `Intl` code plus one locale (`en`) at most 450 KB and each added locale reported; Hermes's and QuickJS-NG's linked shares measured the same way beside |
+  | Size | Stripped arm64 release, size profile, linked share in a TypeScript app | Core profile at most 1.2 MB; with `RegExp`, typed arrays and `Proxy` at most 2.0 MB; `Intl` code plus one locale (`en`) at most 450 KB and each added locale reported; the linked shares of Hermes and the first baseline interpreter measured the same way beside |
   | Memory | Peak resident memory from a stated process baseline on J4 and J5; an empty realm's charge | At most Hermes's on J4 and J5; an empty realm at most 128 KiB |
   | Containment | Per-realm counting allocator + process RSS on: objects, strings and `ArrayBuffer`s past the cap (including inside a built-in, under sparse-page fragmentation, and in a host-buffer CoW write), separate snapshot-holder budget exhaustion, unbounded recursion, infinite loop | Each realm limit fails by name and retires the realm with the process alive; real memory within `1189/overhead-bound`; snapshot-holder exhaustion fails without killing the live realm; baselines reported beside |
   | Conformance | Test262's selected ids | Every failing selected test id classified: zero unexplained failures; every accepted deviation published in the profile. Progress thresholds: at least 98 % overall, and every selected directory at least 95 % (or failing only a subset of the better baseline's failing ids) |
@@ -301,13 +301,13 @@ The slice is written under LLP 1177.010, its rows in `pieces.toml`. It is bounde
 - **W2, ceilings before code.** Source lines, blanks and comments excluded: `js/vm-api` 700; `js/syntax` 2,500 (profile check and lowering over the reused parser, D8); `js/compile` 6,000; `js/vm` 9,500 (heap, collector, shapes, caches, snapshots, accounting, fuel, verifier); `js/builtins/` slice 7,000; `js/bridge` 1,200; `js/conformance` 1,200; `js/bench` 800. Every file stays under 1,500 lines. A ceiling reached is a point to review scope, under W2.
 - **W4, the risky claims first, then the front end, then breadth.**
   1. **S1, the heap and the door, from hand-assembled bytecode.** The interface, the value word (`0x7ff8_0000_0000_0000` canonical NaN), 16 KiB pages, large records, the committed-page charge, precise collection at every allocation site, the verifier and an interpreter for the instructions S1's programs use, written as bytecode by hand: one closure over a mutable cell, one mutable record, one non-ASCII string, one `ArrayBuffer` sharing a host buffer, one queued promise job, one queued host task, and two overlapping asynchronous exports posting two host calls on one capability. Through the public interface: fork the realm and write the buffer and record in both; deliver the two completions to the fork in reverse order and assert both export answers and effect counts; exhaust the heap cap inside a built-in, under sparse-page fragmentation, and in a host-buffer copy; exhaust the snapshot-holder budget without killing the live realm; run out of fuel after posting an effect, retire the realm, deliver the late completion and assert it is refused and spent. Assert `charged_bytes()`, `fuel_spent()`, answers and weak observations match across original, fork and decoded checkpoint on a tight budget on x86-64 Linux, arm64 macOS and wasm32.
-  2. **S2, the front end and SDK admission audit.** The reused parser (D8), the profile check with its refusals (E6), and the compiler to register bytecode with scope analysis and closure cells. Commit `js/conformance/matrix.toml` and run the profile check over every bundled SDK in the matrix (including the packages behind the 83 banned-global errors) to list every refusal before writing built-ins. Run the first in-tree Test262-format cases. *Partial.* The front end and the pinned admission check ran on x86-64 Linux. The 15 bundles matched the recorded admission inventory. The in-tree harness passed 84 hand-written cases. No public conformance suite has run.
-  3. **S3, caches.** Shapes, monomorphic and polymorphic caches, prototype validity cells and element kinds. *Read on Linux.* All three J1 shapes miss both G1 floors. After the redesign the shape geometric mean is 0.3295× QuickJS-NG and 0.1541× Hermes (§9).
+  2. **S2, the front end and SDK admission audit.** The reused parser (D8), the profile check with its refusals (E6), and the compiler to register bytecode with scope analysis and closure cells. Commit `js/conformance/matrix.toml` and run the profile check over every bundled SDK in the matrix (including the packages behind the 83 banned-global errors) to list every refusal before writing built-ins. Run the first in-tree Test262-format cases. *Partial.* The front end and the pinned admission check ran on x86-64 Linux. The 15 bundles matched the recorded admission inventory. The in-tree harness passed 84 hand-written cases. The separate Test262 runner compares the sample and pinned checkout with their recorded ledgers.
+  3. **S3, caches.** Shapes, monomorphic and polymorphic caches, prototype validity cells and element kinds. *Read on Linux.* All three J1 shapes miss both G1 floors. After the redesign the shape geometric mean is 0.3295× first baseline and 0.1541× Hermes (§9).
   4. **S4, the core unit.** `Object`, `Function`, `Array`, `String` (with eager UTF-16 offset index), `Number`, `Boolean`, `Math`, `JSON`, errors, `Symbol`, iterators, `Promise` with its job queue, `queueMicrotask`, `Map`, `Set`; the implementation-defined table's rows for these. *Partial.* Checked methods cover the core object, array, string, numeric, JSON, iterator, promise and collection paths. Coverage of the implementation-defined table remains partial, including source rendering, stack provenance, the time and locale rows, and cross-target math agreement.
   5. **S5, typed arrays,** `ArrayBuffer` and `DataView` as the first separate unit, with the registry the build generates. *Read on Linux.* The explicit provider passed the small cases and the 16 MiB checksum. That J7 fixture clears both throughput floors and uses one recognized fused `Uint8Array` reduction loop shape (§9). The generated product registry remains pending.
   6. **S6, the bridge.** Record views and answers by declared shape with recursive field checks, shared strings and shared buffers with copy on write (E2). *Read on Linux.* For 4,096 rows the bridge takes 1.631 ms in and 1.632 ms out, above the 1 ms bar in both directions. The full typed transform takes 13.278 ms against 157.510 ms for the benchmark's JSON path (§9).
-  7. **S7, one pinned SDK operation.** `zod@4` parsing a pinned nested record/number/string schema without string formats, compared with QuickJS-NG and Hermes. *Pending.* The schema validation, effect registry and departure lookup checks run hand-written stand-ins. The pinned operation and baseline comparisons have not run.
-  8. **S8, the readings.** J1, J2, J3, J7 and J8 (both clean launch snapshot and caught-refusal discard fixtures) against QuickJS-NG and Hermes; the pinned Test262 run on the core-slice directories; the empty realm's charge; `1189/overhead-bound` under the counting allocator; the core profile's linked size. *Partial.* The Linux G1 reading fails after redesign: J1 misses both throughput floors and J2 misses the seam limit. The 1 MiB J3 and fused-loop J7 fixtures clear both throughput floors, and J8 from snapshot clears its Linux time bar. The empty realm charge and counting allocator check ran on Linux. The stripped x86-64 core and core-plus-typed probes measure 970,928 and 996,352 bytes. The arm64 size bar and public conformance run remain unmeasured (§9).
+  7. **S7, one pinned SDK operation.** `zod@4` parsing a pinned nested record/number/string schema without string formats, compared with the first baseline interpreter and Hermes. *Pending.* The schema validation, effect registry and departure lookup checks run hand-written stand-ins. The pinned operation and baseline comparisons have not run.
+  8. **S8, the readings.** J1, J2, J3, J7 and J8 (both clean launch snapshot and caught-refusal discard fixtures) against the first baseline and Hermes; the pinned Test262 run on the core-slice directories; the empty realm's charge; `1189/overhead-bound` under the counting allocator; the core profile's linked size. *Partial.* The Linux G1 reading fails after redesign: J1 misses both throughput floors and J2 misses the seam limit. The 1 MiB J3 and fused-loop J7 fixtures clear both throughput floors, and J8 from snapshot clears its Linux time bar. The empty realm charge and sparse allocator readings are from Linux. The real-memory bar is unmeasured. The stripped x86-64 core and core-plus-typed probes measure 970,928 and 996,352 bytes. The arm64 size bar is unmeasured. Test262 compares its full and sampled ledgers hourly (§7).
 The S1 wire interface is in `js/vm-api`. Operand widths are one byte or four little-endian bytes after a wide prefix. Branch and exception-table offsets address bytes within one function. The loader converts verified offsets to instruction indices. Capture spans copy registers into a closure. A mutable captured binding occupies a cell. The loader interns declared layouts in artifact order. Four property values fit inline, with subsequent slots in a separate heap record. Property names on a shaped object come from the transition tree. A dictionary carries ordered key/value pairs. The realm admits 16,384 shapes including the empty root. Prototypes in a chain share a validity cell. Feedback records the inherited receiver prototype, slot owner and cell epoch. A declared site reserves 1,024 logical bytes for its inline entries and a share of the global cache. The global cache holds at most eight entries per declared site. Fork and decode start with empty feedback at the same charge.
 
 The Core unit supplies stable method identities, the numeric library and the ChaCha20 stream. The checkpoint stores the seed and the stream position in 64-bit draws. Fuel table 2 charges a stable bottom-up merge sort from left to right by comparison and element move. Array records carry their element kind. Sparse records store their logical length and occupied indices.
@@ -326,28 +326,28 @@ Phase 2 builds no `RegExp`, `Intl`, `Proxy`, generators or `async` functions bey
 
 ## 9. Gates
 
-Every result has an outcome.
+The recorded readings below distinguish the first workload run, the redesign and the integrated revision. [The awaited record](../js/vm/awaited.toml) gives the open bars and what qualifies each one.
 
 - **G1, Phase 2's exit, after S8 (at most eight weeks from first commit).** Continue to the tail only if all hold on the Linux benchmark host (plus arm64 size build):
-  - J1 at least 1.0 times QuickJS-NG, J3 and J7 at least 0.8 times QuickJS-NG, and J1, J3 and J7 each at least 0.5 times Hermes;
+  - J1 at least 1.0 times the first baseline, J3 and J7 at least 0.8 times the first baseline, and J1, J3 and J7 each at least 0.5 times Hermes;
   - J2 faster than the current JSON path and within 1 ms each way on Linux, and J8 from snapshot faster than Hermes from bytecode on Linux;
   - the encoded snapshot digest equal on all three targets and every S1 check passing;
   - `1189/overhead-bound` holding under the counting allocator and an empty realm's charge at most 128 KiB;
   - the core profile's stripped arm64 linked size at most 1.2 MB;
   - S7's `zod@4` operation equal to both baselines and core-slice Test262 at least 95 % with zero unexplained failures in tested core features.
   If any fails, at most one redesign pass of at most three calendar weeks may follow, with its dated re-measure recorded here; if the re-measure fails, the engine stops.
-- **G2, the tail's exit, after `async`, generators, `RegExp`, `Proxy` and `Intl`.** Every §7 bar applicable to Linux (plus the arm64 stripped size bars including `Intl`) is read on Linux. All met: G3 may start. Any missed: one dated re-measure within one milestone (at most four calendar weeks); still missed, the engine stops. A result between QuickJS-NG's 1.0 and the 1.3 bar is a miss.
+- **G2, the tail's exit, after `async`, generators, `RegExp`, `Proxy` and `Intl`.** Every §7 bar applicable to Linux (plus the arm64 stripped size bars including `Intl`) is read on Linux. All met: G3 may start. Any missed: one dated re-measure within one milestone (at most four calendar weeks); still missed, the engine stops. A result between the first baseline's 1.0 and the 1.3 bar is a miss.
 - **G3, a host's replacement.** `exact-js` replaces Hermes on a host when every §7 bar holds on that host (including the iPhone 12 J2 and J8 bars for Apple G3) and the smokes pass with the app corpus's data modules. Linux comes first (it lacks `Intl.Collator` today and has the cheapest device loop), then Android, then the Apple hosts. A host keeps Hermes until its gate passes, and the ledger shows both while it does.
-- **When the engine stops.** QuickJS-NG is then evaluated as the native engine under LLP 1172.006 step 13. Before it may replace Hermes on a host, it must show on that host: the SDK matrix passing; Test262 at least Hermes's on the selected ids; a linked size below Hermes's; the containment probes failing by name with the process alive; and `Intl.Collator` on Linux. This document's seam (E2), cap (E4) and profile (E6) are carried to it as far as its interface allows; the snapshot (E3) and deterministic fuel (E5) are given up and recorded as given up.
+- **When the engine stops.** A small C interpreter with an allocation ceiling is then evaluated as the native engine under LLP 1172.006 step 13. Before it may replace Hermes on a host, it must show on that host: the SDK matrix passing; Test262 at least Hermes's on the selected ids; a linked size below Hermes's; the containment probes failing by name with the process alive; and `Intl.Collator` on Linux. This document's seam (E2), cap (E4) and profile (E6) are carried to it as far as its interface allows; the snapshot (E3) and deterministic fuel (E5) are given up and recorded as given up.
 - **What would reopen D4.** D4's guarded prototype showing both J1 and J7 more than 1.5 times faster with specialisation.
 
-### G1 Linux reading
+### First G1 Linux reading before the hot-path redesign
 
-x86-64 Linux on a 48-core server with SMT, with timings pinned to one logical CPU. Exact uses Rust 1.97.0 and the workspace release profile. QuickJS-NG 0.10.1 uses the GCC 13.3.0 release build. Hermes uses the offline release bundle `hermes-v260318099.0.4` (compiler 1.0.0, HBC 99). The release embeddings preserve the benchmark function bodies and inputs. The Hermes adapter binds the exports in a strict script. The fixture sizes below are the sizes in `js/bench`. The larger §7 J3 and J8 workloads still need readings. [Reproduction](../js/bench/README.md)
+x86-64 Linux on a 48-core server with SMT, with timings pinned to one logical CPU. Exact uses Rust 1.97.0 and the workspace release profile. The first baseline interpreter, version 0.10.1, uses the GCC 13.3.0 release build. Hermes uses the offline release bundle `hermes-v260318099.0.4` (compiler 1.0.0, HBC 99). The release embeddings preserve the benchmark function bodies and inputs. The Hermes adapter binds the exports in a strict script. The fixture sizes below are the sizes in `js/bench`. The larger §7 J3 and J8 workloads still need readings. [Reproduction](../js/bench/README.md)
 
 Warm times are milliseconds, median [minimum–maximum] of eleven fresh realms at call eleven. A speed ratio divides the baseline time by the Exact time. J2 times the callee over ordinary JS rows, with the seam timed separately.
 
-| Workload | Exact | QuickJS-NG | Hermes | Exact / QuickJS-NG speed | Exact / Hermes speed | One-minute load |
+| Workload | Exact | First baseline | Hermes | Exact / first baseline speed | Exact / Hermes speed | One-minute load |
 |---|---:|---:|---:|---:|---:|---:|
 | J1, one shape | 7.257 [7.179–11.478] | 0.659 [0.645–0.978] | 0.200 [0.200–0.278] | 0.0908 | 0.0275 | 15.53–15.53 |
 | J1, two shapes | 7.152 [7.124–7.255] | 0.654 [0.644–0.714] | 0.342 [0.340–0.391] | 0.0915 | 0.0477 | 15.53–15.53 |
@@ -371,28 +371,28 @@ Paired seam load 22.85–26.20.
 |---|---:|---:|
 | Exact evaluation | 0.715 [0.702–0.987] | 5,360 |
 | Exact snapshot | 0.545 [0.525–0.656] | 5,700 |
-| QuickJS-NG source | 0.847 [0.825–1.112] | 5,104 |
-| QuickJS-NG bytecode | 0.351 [0.338–0.356] | 4,944 |
+| First baseline source | 0.847 [0.825–1.112] | 5,104 |
+| First baseline bytecode | 0.351 [0.338–0.356] | 4,944 |
 | Hermes source | 2.391 [2.298–2.522] | 9,664 |
 | Hermes HBC | 1.109 [1.078–1.195] | 7,648 |
 
 Launch load 24.93–24.93. Linux produced the same snapshot SHA-256 on three builds. Both caught-refusal fixtures passed.
 
-| G1 bar | Outcome |
+| G1 bar | First reading |
 |---|---|
-| J1 ≥1.0× QuickJS-NG and ≥0.5× Hermes | **Fail.** All three shapes miss both floors. |
-| J3 ≥0.8× QuickJS-NG and ≥0.5× Hermes | **Fail on the 1 MiB fixture.** The 4 MiB workload is unmeasured. |
-| J7 ≥0.8× QuickJS-NG and ≥0.5× Hermes | **Fail.** Both ratios miss their floors. |
+| J1 ≥1.0× first baseline and ≥0.5× Hermes | **Fail.** All three shapes miss both floors. |
+| J3 ≥0.8× first baseline and ≥0.5× Hermes | **Fail on the 1 MiB fixture.** The 4 MiB workload is unmeasured. |
+| J7 ≥0.8× first baseline and ≥0.5× Hermes | **Fail.** Both ratios miss their floors. |
 | J2 faster than JSON and ≤1 ms each way | **Fail.** Full bridge 16.622 ms versus 195.304 ms for JSON. The bridge takes 1.685 ms in and 1.637 ms out. The Hermes HostObject transform takes 9.525 ms. |
 | J8 snapshot faster than Hermes HBC | **Pass on this fixture.** Snapshot 0.545 ms versus 1.109 ms from HBC. The §7 evaluation limit of 1.5× Hermes and the snapshot-size bar also pass on this fixture. Snapshot is 151,721 bytes raw and 6,115 bytes Brotli at quality 11. |
 | S1 and snapshot digest across three targets | **Linux checks pass.** Eleven S1 core tests and nine typed-array and heap tests pass. The cross-target digest is unmeasured. |
-| Sparse-page allocation bound and empty realm ≤128 KiB | **Pass on Linux.** Empty charge 5 bytes. At scales 1 and 8, peak allocator bytes are 247,149 and 1,973,741 against limits 503,635 and 2,194,007. |
+| Sparse-page allocation bound and empty realm ≤128 KiB | **Empty charge passes.** It measures 5 bytes. At scales 1 and 8, the process allocator peaks at 247,149 and 1,973,741 bytes. Using the charges after the calls gives limits of 503,635 and 2,194,007 bytes. The real-memory bar awaits larger fixtures and a charge read at peak allocation. |
 | Core stripped arm64 linked size ≤1.2 MB | **Unmeasured.** The whole stripped x86-64 Linux core and core-plus-typed fixture binaries are 942,216 and 967,024 bytes. |
 | S7 pinned operation and core-slice Test262 | **Unmeasured here.** The inline schema smoke does not run the pinned package. |
 
 Peak resident memory is the maximum across samples of each process high-water mark, including runtime and adapter overhead. The process baseline and empty realm are separate readings. Exact charge is the reported charge after the final call. The §7 resident-memory comparison on J4 and J5 is unmeasured.
 
-| Workload | Exact peak KiB | QuickJS-NG peak KiB | Hermes peak KiB | Exact charge in bytes |
+| Workload | Exact peak KiB | First baseline peak KiB | Hermes peak KiB | Exact charge in bytes |
 |---|---:|---:|---:|---:|
 | Process baseline | 2,808 | 4,000 | 4,568 | 0 |
 | Empty realm | 3,036 | 4,600 | 7,456 | 5 |
@@ -406,13 +406,13 @@ Peak resident memory is the maximum across samples of each process high-water ma
 
 J4–J6 cannot run with the available fixtures and VM. A bare J4 package import first gives `s2.unsupported` for the import statement, and the pinned bundle is unavailable offline. The J5 generator and async probes give `s2.unsupported` for the body. The J6 literal gives `s2.verification` with `MissingBuiltin` for `RegExp`.
 
-**G1 fails.** J1 and J7 miss the throughput floors on the stated workload sizes. J2 misses the seam limit. The §7 throughput geomean and resident-memory requirement remain incomplete with J4–J6 unavailable. The measured J1 and J7 ratios also miss the individual §7 floors.
+**First G1 reading.** J1 and J7 miss the throughput floors on the stated workload sizes. J2 misses the seam limit. The §7 throughput geomean and resident-memory requirement remain incomplete with J4–J6 unavailable. The measured J1 and J7 ratios also miss the individual §7 floors.
 
 #### After the hot-path redesign (2026-11-27)
 
 Medians in milliseconds, with ranges for the redesigned VM. Each new median is from five fresh realms timed at call eleven on one logical CPU. The speed ratios use freshly measured baselines on that CPU. The one-minute load was 17.56–20.15.
 
-| Workload | Recorded Exact | After the hot-path redesign | QuickJS-NG | Hermes | Exact / QuickJS-NG speed | Exact / Hermes speed |
+| Workload | Exact first reading | Exact redesign reading | First baseline | Hermes | Exact / first baseline speed | Exact / Hermes speed |
 |---|---:|---:|---:|---:|---:|---:|
 | J1, one shape | 7.257 | 2.016 [1.996–2.031] | 0.653 | 0.220 | 0.3239 | 0.1092 |
 | J1, two shapes | 7.152 | 1.999 [1.987–2.011] | 0.654 | 0.343 | 0.3272 | 0.1715 |
@@ -420,13 +420,13 @@ Medians in milliseconds, with ranges for the redesigned VM. Each new median is f
 | J3, 1 MiB | 37.014 | 4.433 [4.401–4.434] | 7.171 | 4.552 | 1.6178 | 1.0268 |
 | J7, 16 MiB | 6,844.725 | 164.734 [160.367–165.246] | 619.445 | 101.578 | 3.7602 | 0.6166 |
 
-**G1 still fails.** J7 meets both throughput floors, as does the 1 MiB J3 fixture. Every J1 shape misses both. The one-shape J1 call costs 246.0 ns per loop iteration against allowances of 79.7 ns from QuickJS-NG and 53.7 ns from Hermes. J7 costs 9.82 ns per element including allocation and fill, under the tighter 12.11 ns allowance. In 7,003 CPU-time samples from 40 J7 calls, 91.5% land in the typed-array fill or its encoder and 7.6% in the byte reduction. The ten largest sites are the call to the fill encoder (44.3%), integer conversion (29.3%), encoder return (7.6%), byte reduction (7.6%), byte store (2.9%), encoder entry (2.5%), width lookup (2.4%), the fill chunk iterator (2.4%), a result branch (0.4%), and buffer construction (0.4%).
+**Redesign reading.** J7 meets both throughput floors, as does the 1 MiB J3 fixture. Every J1 shape misses both. The one-shape J1 call costs 246.0 ns per loop iteration against allowances of 79.7 ns from the first baseline and 53.7 ns from Hermes. J7 costs 9.82 ns per element including allocation and fill, under the tighter 12.11 ns allowance. In 7,003 CPU-time samples from 40 J7 calls, 91.5% land in the typed-array fill or its encoder and 7.6% in the byte reduction. The ten largest sites are the call to the fill encoder (44.3%), integer conversion (29.3%), encoder return (7.6%), byte reduction (7.6%), byte store (2.9%), encoder entry (2.5%), width lookup (2.4%), the fill chunk iterator (2.4%), a result branch (0.4%), and buffer construction (0.4%).
 
 #### Integrated revision
 
-Five samples per timing group on one pinned logical CPU, with fresh baseline timings from the same core. Warm medians are at call eleven. The one-minute load ranged from 17.04 to 21.33 across the timed groups. [Reproduction](../js/bench/README.md)
+The integrated x86-64 Linux revision uses five samples per timing group on one pinned logical CPU. Both baselines run on the same core. Warm medians are at call eleven. The one-minute load ranged from 17.04 to 21.33 across the timed groups. [Reproduction](../js/bench/README.md)
 
-| Workload | Exact median, ms | QuickJS-NG median, ms | Hermes median, ms | Exact / QuickJS-NG speed | Exact / Hermes speed |
+| Workload | Exact median, ms | First baseline median, ms | Hermes median, ms | Exact / first baseline speed | Exact / Hermes speed |
 |---|---:|---:|---:|---:|---:|
 | J1, one shape | 1.950 | 0.653 | 0.222 | 0.3349 | 0.1136 |
 | J1, two shapes | 1.928 | 0.652 | 0.347 | 0.3381 | 0.1798 |
@@ -434,7 +434,7 @@ Five samples per timing group on one pinned logical CPU, with fresh baseline tim
 | J3, 1 MiB | 4.410 | 7.188 | 4.584 | 1.6296 | 1.0393 |
 | J7, 16 MiB | 164.813 | 605.857 | 101.589 | 3.6760 | 0.6163 |
 
-J1 still misses both floors. The measured J3 and J7 fixtures clear both floors. J7 uses the one fused reduction loop shape in the fixture. J2 at 4,096 rows takes 1.631 ms in and 1.632 ms out, with a full typed transform of 13.278 ms against 157.510 ms for JSON and 5.371 ms for the Hermes HostObject transform. J8 reaches its first checked answer in 0.650 ms from evaluation or 0.517 ms from snapshot, against 1.037 ms from Hermes HBC. Its snapshot measures 151,721 bytes raw and 6,115 bytes Brotli. The stripped Linux core and core-plus-typed probes measure 970,928 and 996,352 bytes. The arm64 bar remains open.
+The integrated reading misses both J1 floors and clears both floors on the measured J3 and J7 fixtures. The 4 MiB J3 workload is unmeasured. J7 uses the one fused reduction loop shape in the fixture. J2 at 4,096 rows takes 1.631 ms in and 1.632 ms out, with a full typed transform of 13.278 ms against 157.510 ms for JSON and 5.371 ms for the Hermes HostObject transform. J8 reaches its first checked answer in 0.650 ms from evaluation or 0.517 ms from snapshot, against 1.037 ms from Hermes HBC. Its snapshot measures 151,721 bytes raw and 6,115 bytes Brotli. The stripped Linux core and core-plus-typed probes measure 970,928 and 996,352 bytes. The arm64 bar remains open.
 
 ## 10. Not proposed
 
@@ -453,7 +453,7 @@ J1 still misses both floors. The measured J3 and J7 fixtures clear both floors. 
 
 | Property | Measure |
 |---|---|
-| E1 | J1 and J4 against QuickJS-NG and Hermes; instructions per warmed monomorphic property read, counted |
+| E1 | J1 and J4 against the first baseline and Hermes; instructions per warmed monomorphic property read, counted |
 | E2 | J2 with zero JSON bytes and against both other paths; a wrong-typed answer field refused by path; a row kept after its cursor advances; two aliased views across a write and a detach |
 | E3 | The encoded snapshot's digest equal on three targets; original, fork and decoded checkpoint matching in answers, `charged_bytes()`, `fuel_spent()`, weak observations and external effect count; a mismatched or corrupt snapshot refused by name; J8 clean-snapshot and caught-refusal discard fixtures |
 | E4 | The committed-page charge equal on three targets; the counting allocator within `1189/overhead-bound` under sparse pages; the containment probes and snapshot-holder exhaustion |

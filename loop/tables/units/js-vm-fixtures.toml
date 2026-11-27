@@ -5,4 +5,4 @@ gate = false
 package = "exact-js-vm-fixtures"
 paths = ["js/vm", "js/vm-api"]
 
-reason = "The sparse-page fixture drives the VM's counting allocator test."
+reason = "The sparse-page fixture drives the VM's allocator readings and counter seed."
