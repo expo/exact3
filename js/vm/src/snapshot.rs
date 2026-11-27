@@ -959,6 +959,14 @@ pub(crate) fn restore(
         }
     }
     records(&mut s, version)?;
+    // Older module initializers retained the error classes in global slots.
+    if version <= 7 {
+        for &global in &s.globals {
+            if let Some(key) = errors::intrinsic_identity(&s.heap, global) {
+                s.intrinsics.entry(key).or_insert(global);
+            }
+        }
+    }
     validate_prototypes(&s)?;
     r.end()?;
     if let Some(i) = inputs {

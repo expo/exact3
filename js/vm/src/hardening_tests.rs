@@ -18,6 +18,36 @@ fn realm() -> Realm {
 fn image(r: &Realm) -> EncodedSnapshot {
     Realm::encode_snapshot(&r.snapshot().unwrap())
 }
+
+#[test]
+fn seeded_legacy_checkpoint_keeps_error_constructor_identity() {
+    use sha2::{Digest, Sha256};
+
+    let mut f = Function::new("noop", 1);
+    f.emit(Op::Return, &[0]);
+    let mut artifact = BytecodeArtifact::new(vec![f]);
+    artifact.globals = 2;
+    let mut r = Realm::new(Default::default(), Default::default());
+    r.load(Realm::verify_bytecode(&artifact.encode()).unwrap()).unwrap();
+    r.remaining = 1 << 20;
+    let error = V::builtin("errors", b"Error").unwrap();
+    let type_error = V::builtin("errors", b"TypeError").unwrap();
+    for (slot, identity) in [error, type_error].into_iter().enumerate() {
+        r.state.globals[slot] = r.error_class(identity).unwrap();
+    }
+    for identity in [error, type_error] {
+        r.state.intrinsics.remove(&u32::from(identity.core_id().unwrap()));
+    }
+    r.roots.clear();
+    let mut bytes = image(&r).bytes;
+    bytes[4..8].copy_from_slice(&7u32.to_le_bytes());
+    bytes.truncate(bytes.len() - 4);
+    let saved = EncodedSnapshot { digest: Sha256::digest(&bytes).into(), bytes };
+    let mut restored = Realm::from_checkpoint(&saved, Default::default()).unwrap();
+    restored.remaining = 1 << 20;
+    let original = restored.state.globals[1];
+    assert_eq!(restored.error_class(type_error).unwrap(), original);
+}
 #[test]
 fn seeded_middle_delete_repackages_and_keeps_descriptors() {
     let mut r = realm();

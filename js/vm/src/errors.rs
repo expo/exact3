@@ -3,6 +3,15 @@ use exact_js_builtins_core::{Group, Operation};
 use heap::type_error;
 use seam::Key;
 
+pub(super) fn intrinsic_identity(heap: &Heap, class: V) -> Option<u32> {
+    class.handle_id(K::Class)?;
+    let constructor = heap.words(class).ok()?.next()?;
+    let (Group::Errors, _) = constructor.core_operation()? else {
+        return None;
+    };
+    Some(u32::from(constructor.core_id()?))
+}
+
 impl Realm {
     pub(super) fn error_class(&mut self, identity: V) -> Run<V> {
         let Some((Group::Errors, operation)) = identity.core_operation() else {
