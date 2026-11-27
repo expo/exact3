@@ -701,3 +701,4 @@
 {"command":"cargo test --release -p exact-layout-wpt -- --include-ignored --nocapture","seconds":1.555,"build_seconds":7.35,"evidence":"measured"}
 {"command":"prepare: cargo build --release -p exact-js-quickjs --features scoreboard --example score\ncheck: python3 js/quickjs/scoreboard.py --binary target/release/examples/score","seconds":49.50,"build_seconds":21.59,"evidence":"measured"}
 {"command":"prepare: cargo build --release -p exact-js-quickjs --features test262 --bin test262-quickjs\ncheck: target/release/test262-quickjs run --jobs 12","seconds":15.16,"build_seconds":0.14,"evidence":"measured"}
+{"command":"cargo test -p exact-js-quickjs --lib --test realm","seconds":0.198,"build_seconds":0.147,"evidence":"measured"}

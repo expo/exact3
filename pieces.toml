@@ -2778,6 +2778,5 @@ grow = []
 
 [[piece]]
 path = "js/quickjs"
-interface = "js/vm-api/src/lib.rs"
 exception = "trial"
 reason = "Compare a candidate engine behind the same realm interface."
