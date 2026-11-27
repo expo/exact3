@@ -7,7 +7,7 @@ use exact_js_vm::{
 use exact_js_vm_api::{Failure, Host};
 use std::ops::Range;
 pub struct TypedArrays;
-const TYPES: [&[u8]; 10] = [
+const TYPES: [&[u8]; 11] = [
     b"ArrayBuffer",
     b"DataView",
     b"Int8Array",
@@ -18,8 +18,10 @@ const TYPES: [&[u8]; 10] = [
     b"Uint32Array",
     b"Float32Array",
     b"Float64Array",
+    b"Uint8ClampedArray",
 ];
-const WIDTH: [usize; 10] = [1, 1, 1, 1, 2, 2, 4, 4, 4, 8];
+const WIDTH: [usize; 11] = [1, 1, 1, 1, 2, 2, 4, 4, 4, 8, 1];
+const CLAMPED: u8 = 10;
 const BASE: u16 = 16;
 const METHODS: [TypedMember; 14] = [
     TypedMember {
@@ -242,7 +244,7 @@ fn decode(kind: u8, bytes: &[u8], little: bool) -> R<f64> {
     let u = u64::from_le_bytes(raw);
     Ok(match kind {
         2 => u as i8 as f64,
-        3 => u as u8 as f64,
+        3 | CLAMPED => u as u8 as f64,
         4 => u as i16 as f64,
         5 => u as u16 as f64,
         6 => u as i32 as f64,
@@ -272,6 +274,7 @@ fn encode(kind: u8, n: f64, bytes: &mut [u8], little: bool) -> R<()> {
         2..=7 => (n.trunc() % 4294967296.) as i64 as u64,
         8 => u64::from(if n.is_nan() { NAN32 } else { n as f32 }.to_bits()),
         9 => if n.is_nan() { NAN64 } else { n }.to_bits(),
+        CLAMPED => n.clamp(0., 255.).round_ties_even() as u64,
         _ => return Err(ty()),
     };
     let out = bytes.get_mut(..width).ok_or_else(range)?;

@@ -83,69 +83,78 @@ impl Realm {
     pub(super) fn run_current(&mut self, boundary: usize, host: &mut dyn Host) -> Run<V> {
         let p = self.program()?;
         loop {
-            if self.remaining == 0 {
-                return Err(Failure::Limit(LimitKind::Fuel));
-            }
             let f = self.frames.last().unwrap();
             let (func, base) = (f.func, f.base);
             let body = &p.functions[func as usize];
             let mut pc = f.pc;
-            let start = pc as usize;
-            let first = body.code[start];
-            if let Some(index) = first.reduction_index() {
-                if self.reduce_bytes(&body.reductions[index], base).is_some() {
-                    continue;
+            let inst = loop {
+                if self.remaining == 0 {
+                    self.frames.last_mut().unwrap().pc = pc;
+                    return Err(Failure::Limit(LimitKind::Fuel));
                 }
-            }
-            let span = first.span().min(self.remaining) as usize;
-            let regs = &mut self.regs[base..];
-            let mut cold = None;
-            let mut used = span;
-            for (offset, &word) in body.code[start..start + span].iter().enumerate() {
-                pc += 1;
-                if !word.step(regs, &self.state.globals, &p.constants, &mut pc) {
-                    cold = Some(word);
-                    used = offset + 1;
-                    break;
-                }
-            }
-            self.frames.last_mut().unwrap().pc = pc;
-            // Pure words can run against reserved fuel. Debit only the prefix
-            // used, and include the next instruction before it can call out.
-            #[cfg(test)]
-            {
-                self.block_debits += 1;
-            }
-            let used = used as u64;
-            self.remaining -= used;
-            self.state.fuel = self.state.fuel.saturating_add(used);
-            let Some(word) = cold else { continue };
-            let inst = body.unpack(word);
-            if inst.op == Op::GetProp {
-                let [a, b, key, site, _] = inst.args;
-                if let Some((value, hops)) =
-                    self.cached_inline_value(func, self.regs[base + b as usize], key, site)
-                {
-                    if hops != 0 {
-                        self.spend(u64::from(hops))?;
+                let start = pc as usize;
+                let first = body.code[start];
+                if let Some(index) = first.reduction_index() {
+                    if self.reduce_bytes(&body.reductions[index], base).is_some() {
+                        continue;
                     }
-                    self.regs[base + a as usize] = value;
-                    continue;
                 }
-            }
-            if inst.op == Op::GetElem {
-                let [a, b, c, _, _] = inst.args;
-                let obj = self.regs[base + b as usize];
-                let key = self.regs[base + c as usize];
-                if obj.handle_id(K::Array).is_some() {
-                    if let Some(index) = Self::index(key) {
-                        if let Some(value) = self.element(obj, index)? {
-                            self.regs[base + a as usize] = value;
-                            continue;
+                let span = first.span().min(self.remaining) as usize;
+                let regs = &mut self.regs[base..];
+                let mut cold = None;
+                let mut used = span;
+                for (offset, &word) in body.code[start..start + span].iter().enumerate() {
+                    pc += 1;
+                    if !word.step(regs, &self.state.globals, &p.constants, &mut pc) {
+                        cold = Some(word);
+                        used = offset + 1;
+                        break;
+                    }
+                }
+                // Pure words can run against reserved fuel. Debit only the prefix
+                // used, and include the next instruction before it can call out.
+                #[cfg(test)]
+                {
+                    self.block_debits += 1;
+                }
+                let used = used as u64;
+                self.remaining -= used;
+                self.state.fuel = self.state.fuel.saturating_add(used);
+                let Some(word) = cold else { continue };
+                let inst = body.unpack(word);
+                if inst.op == Op::GetProp {
+                    let [a, b, key, site, _] = inst.args;
+                    if let Some((value, hops)) =
+                        self.cached_inline_value(func, self.regs[base + b as usize], key, site)
+                    {
+                        if hops != 0 {
+                            self.spend(u64::from(hops)).inspect_err(|_| {
+                                self.frames.last_mut().unwrap().pc = pc;
+                            })?;
+                        }
+                        self.regs[base + a as usize] = value;
+                        continue;
+                    }
+                }
+                if inst.op == Op::GetElem {
+                    let [a, b, c, _, _] = inst.args;
+                    let obj = self.regs[base + b as usize];
+                    let key = self.regs[base + c as usize];
+                    if obj.handle_id(K::Array).is_some() {
+                        if let Some(index) = Self::index(key) {
+                            let value = self.element(obj, index).inspect_err(|_| {
+                                self.frames.last_mut().unwrap().pc = pc;
+                            })?;
+                            if let Some(value) = value {
+                                self.regs[base + a as usize] = value;
+                                continue;
+                            }
                         }
                     }
                 }
-            }
+                self.frames.last_mut().unwrap().pc = pc;
+                break inst;
+            };
             let scratch = self.roots.len();
             let step = self.execute(inst, host);
             self.roots.truncate(scratch);

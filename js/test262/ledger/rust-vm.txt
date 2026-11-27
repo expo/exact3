@@ -32,7 +32,7 @@ built-ins/Math 199 90 38 0 0 0
 built-ins/NaN 2 2 0 0 0 2
 built-ins/NativeErrors 55 27 6 0 0 6
 built-ins/Number 273 51 15 0 0 1
-built-ins/Object 2854 364 180 0 0 13
+built-ins/Object 2855 363 180 0 0 13
 built-ins/Promise 318 350 48 12 0 4
 built-ins/Proxy 0 2 262 0 0 47
 built-ins/Reflect 0 0 153 0 0 0
@@ -48,9 +48,9 @@ built-ins/SuppressedError 0 18 3 0 0 1
 built-ins/Symbol 50 16 11 0 0 21
 built-ins/Temporal 0 2146 2470 0 0 0
 built-ins/ThrowTypeError 7 6 0 0 0 1
-built-ins/TypedArray 0 1015 423 0 0 15
-built-ins/TypedArrayConstructors 40 392 220 0 0 92
-built-ins/Uint8Array 4 60 6 0 0 0
+built-ins/TypedArray 183 832 423 0 0 15
+built-ins/TypedArrayConstructors 157 275 220 0 0 92
+built-ins/Uint8Array 6 58 6 0 0 0
 built-ins/WeakMap 101 32 7 0 0 1
 built-ins/WeakRef 0 23 5 0 0 1
 built-ins/WeakSet 73 7 4 0 0 1
@@ -65,7 +65,7 @@ built-ins/isNaN 13 1 1 0 0 0
 built-ins/parseFloat 51 2 1 0 0 0
 built-ins/parseInt 52 2 1 0 0 0
 built-ins/undefined 1 4 0 0 0 3
-harness 73 31 13 0 0 0
+harness 76 28 13 0 0 0
 intl402 0 0 22 0 0 0
 intl402/Array 0 2 0 0 0 0
 intl402/BigInt 0 0 11 0 0 0
@@ -95,7 +95,7 @@ language/destructuring 17 0 1 0 0 1
 language/directive-prologue 4 0 0 0 0 58
 language/eval-code 1 125 0 0 0 221
 language/export 3 0 0 0 0 0
-language/expressions 8785 886 888 0 0 597
+language/expressions 8786 885 888 0 0 597
 language/function-code 94 14 0 0 0 109
 language/future-reserved-words 48 0 0 0 0 7
 language/global-code 16 21 0 0 0 5
@@ -111,6 +111,6 @@ language/reserved-words 26 1 0 0 0 0
 language/rest-parameters 11 0 0 0 0 0
 language/source-text 1 0 0 0 0 0
 language/statementList 32 34 14 0 0 0
-language/statements 7716 991 219 0 0 473
+language/statements 7721 986 219 0 0 473
 language/types 89 12 1 0 0 11
 language/white-space 26 16 25 0 0 0
