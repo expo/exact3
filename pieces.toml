@@ -2409,3 +2409,11 @@ grow = [
     [445, "Merges stream and publish in slices (LLP 1172.026.004.002.000 §3, the second slice): a component's rows read through one cursor an input and written as they come, so a job holds the cutter's three parts; a merge, and a flush into a full list's leading runs, that stops at a part's end once three sixteenths of the seal are appended and lists its output in its oldest input's table while the newer inputs lose the range, a straddling part listed again with its interval narrowed; reads kept to a part's listed interval; the level rules continuing the merge in progress; and the counts and four seeds its checks refuse. 1,518 to 1,963 counted lines."],
     [10, "Release the file borrow before a range visitor reads through the same handle, and check the root commit before opening its logs."],
 ]
+
+[[piece]]
+path = "js/quickjs"
+check = "cargo test -p exact-js-quickjs --test realm"
+seeded = "cargo test -p exact-js-quickjs --test realm seeded_"
+interface = "js/vm-api/src/lib.rs"
+ceiling = 2400
+grow = []

@@ -355,3 +355,11 @@ owner = "runner"
 [[owner]]
 path = "js/bench"
 owner = "runner"
+
+[[owner]]
+path = "vendor/quickjs-ng"
+owner = "runner"
+
+[[owner]]
+path = "js/quickjs"
+owner = "runner"

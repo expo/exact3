@@ -1,0 +1,221 @@
+//! The native handle owns its context, values and output buffers. It is
+//! thread local. Only compile_module can construct a readable bytecode image.
+#![allow(unsafe_code)]
+use exact_js_vm_api::*;
+use serde_json::Value as Json;
+use std::{
+    ffi::{c_char, c_int, c_void, CString},
+    ptr::NonNull,
+    slice,
+};
+
+unsafe extern "C" {
+    fn eq_seed(e: *mut c_void, seed: *const u8);
+    fn eq_new(limit: usize, stack: usize) -> *mut c_void;
+    fn eq_free(e: *mut c_void);
+    fn eq_begin(e: *mut c_void, fuel: u64);
+    fn eq_compiler(e: *mut c_void);
+    fn eq_compile(
+        e: *mut c_void,
+        source: *const c_char,
+        size: usize,
+        module: c_int,
+        len: *mut usize,
+    ) -> *mut u8;
+    fn eq_release(e: *mut c_void, bytes: *mut c_void);
+    fn eq_load(
+        e: *mut c_void,
+        bytes: *const u8,
+        size: usize,
+        module: c_int,
+        inputs: *const c_char,
+    ) -> c_int;
+    fn eq_dispatch(e: *mut c_void, wire: *const c_char, size: usize) -> c_int;
+    fn eq_error(e: *mut c_void) -> c_int;
+    fn eq_result(e: *mut c_void, size: *mut usize) -> *const u8;
+    fn eq_job(e: *mut c_void) -> c_int;
+    fn eq_charge(e: *mut c_void) -> usize;
+    fn eq_spent(e: *mut c_void) -> u64;
+    fn eq_front(e: *mut c_void, id: *mut u64, op: *mut u32, size: *mut usize) -> *const u8;
+    fn eq_pop(e: *mut c_void);
+}
+
+pub struct Engine(NonNull<c_void>, #[cfg(test)] pub(crate) usize);
+#[derive(Clone)]
+pub struct Module {
+    installer: Vec<u8>,
+    module: Vec<u8>,
+}
+impl Module {
+    pub fn byte_len(&self) -> usize {
+        self.module.len()
+    }
+}
+impl Drop for Engine {
+    fn drop(&mut self) {
+        // SAFETY: eq_new transferred this one handle to us.
+        unsafe { eq_free(self.0.as_ptr()) }
+    }
+}
+impl Engine {
+    pub fn new(limit: usize, stack: usize) -> Result<Self, Failure> {
+        // SAFETY: scalar configuration, null means the context could not fit.
+        NonNull::new(unsafe { eq_new(limit, stack) })
+            .map(|p| {
+                Self(
+                    p,
+                    #[cfg(test)]
+                    0,
+                )
+            })
+            .ok_or(Failure::Limit(LimitKind::Heap))
+    }
+    pub fn begin(&mut self, fuel: u64) {
+        // SAFETY: exclusive access to a live runtime.
+        unsafe { eq_begin(self.0.as_ptr(), fuel) }
+    }
+    fn result(&self) -> String {
+        let mut len = 0;
+        // SAFETY: the native result remains valid until the next mutable call.
+        unsafe {
+            let p = eq_result(self.0.as_ptr(), &mut len);
+            if p.is_null() {
+                return String::new();
+            }
+            String::from_utf8_lossy(slice::from_raw_parts(p, len)).into_owned()
+        }
+    }
+    fn error(&mut self) -> Failure {
+        // SAFETY: only called after a native operation returned an exception.
+        match unsafe { eq_error(self.0.as_ptr()) } {
+            1 => Failure::Limit(LimitKind::Fuel),
+            2 => Failure::Limit(LimitKind::Heap),
+            _ => Failure::Thrown(self.result()),
+        }
+    }
+    pub fn compile_module(src: &[u8]) -> Result<Module, Refusal> {
+        fn bake(src: &[u8]) -> Result<Module, Failure> {
+            let mut e = Engine::new(256 << 20, 512 << 10)?;
+            e.begin(1_000_000);
+            // SAFETY: this dedicated runtime has no module or executing jobs.
+            unsafe { eq_compiler(e.0.as_ptr()) };
+            let mut compile = |src: &[u8], module: bool| {
+                let src = CString::new(src)
+                    .map_err(|_| Refusal::new("Source", "remove the embedded NUL"))?;
+                let mut len = 0;
+                // SAFETY: QuickJS requires one trailing NUL outside the counted
+                // source. The returned allocation belongs to this same runtime.
+                unsafe {
+                    let ptr = eq_compile(
+                        e.0.as_ptr(),
+                        src.as_ptr(),
+                        src.as_bytes().len(),
+                        module.into(),
+                        &mut len,
+                    );
+                    if ptr.is_null() {
+                        return Err(e.error());
+                    }
+                    let bytes = slice::from_raw_parts(ptr, len).to_vec();
+                    eq_release(e.0.as_ptr(), ptr.cast());
+                    Ok(bytes)
+                }
+            };
+            Ok(Module {
+                installer: compile(include_bytes!("door.js"), false)?,
+                module: compile(src, true)?,
+            })
+        }
+        std::str::from_utf8(src)
+            .map_err(|_| Refusal::new("Source", "supply UTF-8 ES module source"))?;
+        bake(src).map_err(|e| Refusal::new("Source", format!("{e:?}")))
+    }
+    pub fn load(&mut self, m: &Module, inputs: &SessionInputs) -> Result<(), Failure> {
+        // SAFETY: the engine copies exactly the 32 bytes of the session seed.
+        unsafe { eq_seed(self.0.as_ptr(), inputs.random_seed.as_ptr()) };
+        let inputs =
+            CString::new(serde_json::json!({"clock":inputs.clock_ms}).to_string()).unwrap();
+        for (bytes, module) in [(&m.installer, 0), (&m.module, 1)] {
+            // SAFETY: both private blobs came from this version's compiler.
+            // Foreign bytes never enter QuickJS's trusting object reader.
+            match unsafe {
+                eq_load(
+                    self.0.as_ptr(),
+                    bytes.as_ptr(),
+                    bytes.len(),
+                    module,
+                    inputs.as_ptr(),
+                )
+            } {
+                0 => (),
+                -2 => {
+                    return Err(Refusal::new(
+                        "LaunchEffect",
+                        "initialize without a pending host operation",
+                    )
+                    .into())
+                }
+                _ => return Err(self.error()),
+            }
+        }
+        Ok(())
+    }
+    pub fn dispatch(&mut self, msg: Json) -> Result<String, Failure> {
+        let wire = msg.to_string();
+        // SAFETY: the counted UTF-8 string lives across the synchronous call.
+        if unsafe { eq_dispatch(self.0.as_ptr(), wire.as_ptr().cast(), wire.len()) } < 0 {
+            Err(self.error())
+        } else {
+            Ok(self.result())
+        }
+    }
+    pub fn job(&mut self) -> Result<bool, Failure> {
+        #[cfg(test)]
+        {
+            self.1 += 1;
+        }
+        // SAFETY: exclusive access to this realm's job queue.
+        match unsafe { eq_job(self.0.as_ptr()) } {
+            n if n < 0 => Err(self.error()),
+            n => Ok(n > 0),
+        }
+    }
+    pub fn posts(
+        &mut self,
+        host: &mut dyn Host,
+        posted: &mut Vec<RequestId>,
+    ) -> Result<(), Failure> {
+        loop {
+            let (mut id, mut op, mut len) = (0, 0, 0);
+            // SAFETY: front borrows the head until pop. Decode to owned values
+            // before releasing it or invoking host code.
+            let args = unsafe {
+                let ptr = eq_front(self.0.as_ptr(), &mut id, &mut op, &mut len);
+                if ptr.is_null() {
+                    return Ok(());
+                }
+                let data = slice::from_raw_parts(ptr, len);
+                let args = crate::host_args(data);
+                eq_pop(self.0.as_ptr());
+                args?
+            };
+            let id = RequestId(id);
+            posted.push(id);
+            host.post(id, op, args);
+        }
+    }
+    pub fn charge(&self) -> usize {
+        // SAFETY: observation over a live, idle runtime.
+        unsafe { eq_charge(self.0.as_ptr()) }
+    }
+    pub fn spent(&self) -> u64 {
+        // SAFETY: this counter belongs to our live handle.
+        unsafe { eq_spent(self.0.as_ptr()) }
+    }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn eq_random_at(seed: *const [u8; 32], position: u64) -> f64 {
+    // SAFETY: native.c supplies its live engine's inline 32-byte seed.
+    exact_js_builtins_core::random(unsafe { &*seed }, position)
+}
