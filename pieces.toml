@@ -2405,6 +2405,7 @@ grow = [
     [340, "Store callable own properties and function metadata in paged records, with strict arguments, binding and checkpoint replay."],
     [519, "Materialize intrinsic prototypes and their integer-addressed methods, preserve receiver brands, and read inherited slots through the cache."],
     [463, "Implement own descriptors and getter/setter records, preserve integrity flags, and expose inherited typed-array accessors."],
+    [284, "Apply ECMAScript primitive conversion and property keys through the interpreter and numeric built-in provider."],
 ]
 
 [[piece]]

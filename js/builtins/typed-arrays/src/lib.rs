@@ -4,7 +4,7 @@ use exact_js_vm::{
     BufferView, BuiltinResult as R, HandleKind as K, JsValue as V, Realm, TypedArrayProvider,
     TypedMember,
 };
-use exact_js_vm_api::Failure;
+use exact_js_vm_api::{Failure, Host};
 use std::ops::Range;
 pub struct TypedArrays;
 const TYPES: [&[u8]; 10] = [
@@ -198,16 +198,22 @@ fn index(n: f64) -> R<usize> {
     }
     Ok(n as usize)
 }
-fn relative(r: &Realm, arg: Option<&V>, len: usize, default: usize) -> usize {
+fn relative(
+    r: &mut Realm,
+    arg: Option<&V>,
+    len: usize,
+    default: usize,
+    host: &mut dyn Host,
+) -> R<usize> {
     let Some(&v) = arg.filter(|&&v| v != V::UNDEFINED) else {
-        return default;
+        return Ok(default);
     };
-    let n = r.builtin_number(v).trunc();
-    if n < 0. {
+    let n = r.builtin_number(v, host)?.trunc();
+    Ok(if n < 0. {
         (len as f64 + n).max(0.) as usize
     } else {
         (n as usize).min(len)
-    }
+    })
 }
 fn kind(v: V) -> Option<K> {
     v.reference().map(|(k, _)| k)
@@ -276,21 +282,22 @@ fn encode(kind: u8, n: f64, bytes: &mut [u8], little: bool) -> R<()> {
     Ok(())
 }
 impl TypedArrays {
-    fn construct(&self, r: &mut Realm, k: u8, args: &[V]) -> R<V> {
+    fn construct(&self, r: &mut Realm, k: u8, args: &[V], host: &mut dyn Host) -> R<V> {
         let arg = args.first().copied().unwrap_or(V::UNDEFINED);
         let width = width(k)?;
         if k == 0 {
-            return r.allocate_buffer(index(r.builtin_number(arg))?);
+            let length = index(r.builtin_number(arg, host)?)?;
+            return r.allocate_buffer(length);
         }
         let (buf, off, len) = if kind(arg) == Some(K::ArrayBuffer) {
             let total = r.buffer_bytes(arg)?.len();
-            let off = index(args.get(1).map_or(0., |v| r.builtin_number(*v)))?;
+            let off = index(r.builtin_number(args.get(1).copied().unwrap_or(V::UNDEFINED), host)?)?;
             let left = total.checked_sub(off).ok_or_else(range)?;
             if off % width != 0 {
                 return Err(range());
             }
             let len = if let Some(v) = args.get(2).filter(|&&v| v != V::UNDEFINED) {
-                index(r.builtin_number(*v))?
+                index(r.builtin_number(*v, host)?)?
             } else {
                 if left % width != 0 {
                     return Err(range());
@@ -312,7 +319,7 @@ impl TypedArrays {
                     r.buffer_bytes(view.buffer)?;
                     view.length as usize
                 }
-                _ => index(r.builtin_number(arg))?,
+                _ => index(r.builtin_number(arg, host)?)?,
             };
             let size = len
                 .checked_mul(width)
@@ -330,7 +337,7 @@ impl TypedArrays {
         })?;
         if matches!(kind(arg), Some(K::Array | K::TypedArray)) {
             r.builtin_root(view)?;
-            self.copy(r, view, arg, 0)?;
+            self.copy(r, view, arg, 0, host)?;
         }
         Ok(view)
     }
@@ -380,7 +387,7 @@ impl TypedArrays {
         }
         Ok(())
     }
-    fn copy(&self, r: &mut Realm, dst: V, src: V, start: usize) -> R<()> {
+    fn copy(&self, r: &mut Realm, dst: V, src: V, start: usize, host: &mut dyn Host) -> R<()> {
         let dest = r.view(dst)?;
         r.buffer_bytes(dest.buffer)?;
         let source = if kind(src) == Some(K::TypedArray) {
@@ -412,15 +419,18 @@ impl TypedArrays {
         let mut vals = Vec::with_capacity(len);
         for i in 0..len {
             r.builtin_spend(1)?;
-            vals.push(if source.is_some() {
+            let value = if source.is_some() {
                 self.read(r, src, i)?.ok_or_else(ty)?
             } else {
-                r.array_element(src, i)?
-            })
+                let value = r.array_element(src, i)?;
+                r.builtin_root(value)?;
+                value
+            };
+            vals.push(value);
         }
         for (i, v) in vals.into_iter().enumerate() {
             r.builtin_spend(1)?;
-            self.write(r, dst, start + i, v)?
+            self.write(r, dst, start + i, v, host)?
         }
         Ok(())
     }
@@ -436,8 +446,8 @@ impl TypedArrayProvider for TypedArrays {
             _ => TYPED_ARRAY,
         }
     }
-    fn get_f64(&self, r: &mut Realm, view: V, index: V) -> R<V> {
-        self.call(r, BASE + 12, view, &[index, V::bool(true)])
+    fn get_f64(&self, r: &mut Realm, view: V, index: V, host: &mut dyn Host) -> R<V> {
+        self.call(r, BASE + 12, view, &[index, V::bool(true)], host)
     }
     fn is_constructor(&self, id: u16) -> bool {
         usize::from(id) < TYPES.len()
@@ -507,12 +517,12 @@ impl TypedArrayProvider for TypedArrays {
         let start = v.offset as usize;
         bytes?.get(start..start + v.length as usize)
     }
-    fn write(&self, r: &mut Realm, view: V, i: usize, value: V) -> R<()> {
+    fn write(&self, r: &mut Realm, view: V, i: usize, value: V, host: &mut dyn Host) -> R<()> {
+        let n = r.builtin_number(value, host)?;
         let v = r.view(view)?;
         if i >= v.length as usize || v.kind == 1 || r.buffer_bytes(v.buffer).is_err() {
             return Ok(());
         }
-        let n = r.builtin_number(value);
         let width = width(v.kind)?;
         let part = byte_range(offset(v, i, width)?, width)?;
         let out = r
@@ -521,15 +531,15 @@ impl TypedArrayProvider for TypedArrays {
             .ok_or_else(range)?;
         encode(v.kind, n, out, true)
     }
-    fn call(&self, r: &mut Realm, id: u16, recv: V, args: &[V]) -> R<V> {
+    fn call(&self, r: &mut Realm, id: u16, recv: V, args: &[V], host: &mut dyn Host) -> R<V> {
         if id < TYPES.len() as u16 {
-            return self.construct(r, id as u8, args);
+            return self.construct(r, id as u8, args, host);
         }
         let method = id.checked_sub(BASE).ok_or_else(ty)?;
         if method == 14 {
             let len = r.buffer_bytes(recv)?.len();
-            let a = relative(r, args.first(), len, 0);
-            let b = relative(r, args.get(1), len, len).max(a);
+            let a = relative(r, args.first(), len, 0, host)?;
+            let b = relative(r, args.get(1), len, len, host)?.max(a);
             let out = r.allocate_buffer(b - a)?;
             r.builtin_root(out)?;
             self.copy_bytes(r, recv, a, out, 0, b - a, 1)?;
@@ -556,8 +566,8 @@ impl TypedArrayProvider for TypedArrays {
         }
         match method {
             0 | 1 => {
-                let a = relative(r, args.first(), len, 0);
-                let b = relative(r, args.get(1), len, len).max(a);
+                let a = relative(r, args.first(), len, 0, host)?;
+                let b = relative(r, args.get(1), len, len, host)?.max(a);
                 let sub = r.allocate_view(BufferView {
                     offset: offset(v, a, width(v.kind)?)?
                         .try_into()
@@ -569,13 +579,13 @@ impl TypedArrayProvider for TypedArrays {
                     return Ok(sub);
                 }
                 r.builtin_root(sub)?;
-                self.construct(r, v.kind, &[sub])
+                self.construct(r, v.kind, &[sub], host)
             }
             2 => {
                 let width = width(v.kind)?;
-                let n = args.first().map_or(f64::NAN, |&v| r.builtin_number(v));
-                let a = relative(r, args.get(1), len, 0);
-                let b = relative(r, args.get(2), len, len).max(a);
+                let n = r.builtin_number(args.first().copied().unwrap_or(V::UNDEFINED), host)?;
+                let a = relative(r, args.get(1), len, 0, host)?;
+                let b = relative(r, args.get(2), len, len, host)?.max(a);
                 for start in (a..b).step_by(4096) {
                     let end = start.saturating_add(4096).min(b);
                     r.builtin_spend(end - start)?;
@@ -591,14 +601,16 @@ impl TypedArrayProvider for TypedArrays {
                 Ok(recv)
             }
             3 => {
-                let off = index(args.get(1).map_or(0., |&v| r.builtin_number(v)))?;
-                self.copy(r, recv, *args.first().ok_or_else(ty)?, off)?;
+                let off =
+                    index(r.builtin_number(args.get(1).copied().unwrap_or(V::UNDEFINED), host)?)?;
+                self.copy(r, recv, *args.first().ok_or_else(ty)?, off, host)?;
                 Ok(V::UNDEFINED)
             }
             4..=13 if v.kind == 1 => {
                 let k = [3, 6, 7, 8, 9][((method - 4) / 2) as usize];
                 let set = method % 2 == 1;
-                let i = index(args.first().map_or(0., |&v| r.builtin_number(v)))?;
+                let i =
+                    index(r.builtin_number(args.first().copied().unwrap_or(V::UNDEFINED), host)?)?;
                 let width = width(k)?;
                 if byte_range(i, width)?.end > len {
                     return Err(range());
@@ -608,7 +620,7 @@ impl TypedArrayProvider for TypedArrays {
                     .get(if set { 2 } else { 1 })
                     .is_some_and(|&v| r.builtin_truthy(v));
                 if set {
-                    let n = args.get(1).map_or(f64::NAN, |&v| r.builtin_number(v));
+                    let n = r.builtin_number(args.get(1).copied().unwrap_or(V::UNDEFINED), host)?;
                     let out = r
                         .writable_buffer(v.buffer)?
                         .get_mut(part)
@@ -628,6 +640,14 @@ impl TypedArrayProvider for TypedArrays {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use exact_js_vm_api::{HostArg, RequestId};
+
+    struct NoHost;
+    impl Host for NoHost {
+        fn post(&mut self, _: RequestId, _: u32, _: Vec<HostArg>) {
+            panic!("unexpected host request");
+        }
+    }
 
     #[test]
     fn seeded_float_nan_payloads_are_canonical_in_both_byte_orders() {
@@ -674,12 +694,12 @@ mod tests {
         let get_f64 = BASE + 12;
         for index in [1., u32::MAX as f64] {
             assert_eq!(
-                TypedArrays.call(&mut r, get_f64, data, &[V::number(index)]),
+                TypedArrays.call(&mut r, get_f64, data, &[V::number(index)], &mut NoHost),
                 Err(range())
             );
         }
         assert_eq!(
-            TypedArrays.call(&mut r, get_f64, data, &[V::int(0)]),
+            TypedArrays.call(&mut r, get_f64, data, &[V::int(0)], &mut NoHost),
             Ok(V::number(0.))
         );
         assert!(r

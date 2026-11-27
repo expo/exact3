@@ -388,7 +388,8 @@ impl Realm {
                     });
                     let args =
                         self.regs[base + start as usize..base + (start + len) as usize].to_vec();
-                    self.regs[base + a as usize] = self.typed()?.call(self, id, receiver, &args)?;
+                    self.regs[base + a as usize] =
+                        self.typed()?.call(self, id, receiver, &args, host)?;
                     return Ok(Control::Next);
                 }
                 if let Some(method) = identity.core_operation() {
@@ -442,7 +443,7 @@ impl Realm {
                 }
             }
             Not => V::bool(!self.builtin_truthy(reg(b))),
-            ToNumber => V::number(self.numeric(reg(b))),
+            ToNumber => V::number(self.to_number(reg(b), host)?),
             LoadClosure => closure,
             RestArgs => {
                 let saved = base + self.program()?.functions[f.func as usize].registers as usize;
@@ -464,7 +465,7 @@ impl Realm {
                 self.frame(func, target, &args, a)?;
                 return Ok(Control::Next);
             }
-            Neg => V::number(-self.numeric(reg(b))),
+            Neg => V::number(-self.to_number(reg(b), host)?),
             TypeOf => {
                 let v = reg(b);
                 let name = if v.native().is_some() || v.typed_id().is_some() {
@@ -488,49 +489,21 @@ impl Realm {
                 };
                 self.text(name.as_bytes())?
             }
-            Eq | StrictEq => {
+            StrictEq => V::bool(self.equal(reg(b), reg(c))),
+            Eq => V::bool(self.abstract_equal(reg(b), reg(c), host)?),
+            Add => self.add_values(reg(b), reg(c), host)?,
+            Lt | Le | Gt | Ge => self.compare_values(op, reg(b), reg(c), host)?,
+            Sub | Mul | Div | Mod => {
                 let (x, y) = (reg(b), reg(c));
-                let nullish = |v| v == V::NULL || v == V::UNDEFINED;
-                let same = self.equal(x, y);
-                let eq = if same || op == StrictEq {
-                    same
-                } else if nullish(x) || nullish(y) {
-                    nullish(x) && nullish(y)
-                } else if self.kind_matches(x, K::String) && self.kind_matches(y, K::String) {
-                    false
-                } else {
-                    self.numeric(x) == self.numeric(y)
-                };
-                V::bool(eq)
-            }
-            Add if self.kind_matches(reg(b), K::String) || self.kind_matches(reg(c), K::String) => {
-                let x = reg(b);
-                let y = reg(c);
-                self.concat(x, y)?
-            }
-            Lt | Le | Gt | Ge
-                if self.kind_matches(reg(b), K::String) && self.kind_matches(reg(c), K::String) =>
-            {
-                let (x, y) = (reg(b), reg(c));
-                let cost = self.str_parts(x)?.1.len.min(self.str_parts(y)?.1.len);
-                self.spend(cost as u64)?;
-                let (xs, xi) = self.str_parts(x)?;
-                let (ys, yi) = self.str_parts(y)?;
-                let order = xi.units(xs, 0).cmp(yi.units(ys, 0));
-                V::bool(match op {
-                    Lt => order.is_lt(),
-                    Le => order.is_le(),
-                    Gt => order.is_gt(),
-                    _ => order.is_ge(),
-                })
-            }
-            Add | Sub | Mul | Div | Mod | Lt | Le | Gt | Ge => {
-                let (x, y) = (self.numeric(reg(b)), self.numeric(reg(c)));
+                let x = self.to_number(x, host)?;
+                let y = self.to_number(y, host)?;
                 dispatch::number_binary(op, x, y)
             }
             BitAnd | BitOr | BitXor | Shl | Shr | UShr => {
-                let to_int = |v| (self.numeric(v).trunc() % 4294967296.) as i64 as i32;
-                let (i, j) = (to_int(reg(b)), to_int(reg(c)));
+                let to_int = |v: f64| (v.trunc() % 4294967296.) as i64 as i32;
+                let (x, y) = (reg(b), reg(c));
+                let i = to_int(self.to_number(x, host)?);
+                let j = to_int(self.to_number(y, host)?);
                 match op {
                     BitAnd => V::int(i & j),
                     BitOr => V::int(i | j),

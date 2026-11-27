@@ -124,6 +124,16 @@ impl Realm {
                 let symbol = self.well_known_symbol(name)?;
                 self.named_flags(ctor, name, symbol, 0)?;
             }
+            let key = self.well_known_symbol(b"toPrimitive")?;
+            let identity =
+                V::builtin("symbol-keyed", b"[Symbol.toPrimitive]").ok_or_else(type_error)?;
+            let method = self.builtin_function(identity, b"[Symbol.toPrimitive]", 1)?;
+            self.root(method)?;
+            self.store_property(proto, key, method)?;
+            let (slot, _) = self
+                .property(proto, Key::Word(key))?
+                .ok_or_else(type_error)?;
+            self.set_flags(proto, slot, 4)?;
         }
         self.remember_intrinsic(PROTOTYPE | key, proto)?;
         self.remember_intrinsic(key, ctor)?;

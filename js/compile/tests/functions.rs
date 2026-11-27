@@ -158,3 +158,45 @@ fn seeded_wrong_setter_result_is_refused() {
     assert_ne!(source, DESCRIPTORS);
     check(&mut realm(&source));
 }
+
+const CONVERSIONS: &str = r#"
+export function main() {
+    const key = Symbol('key');
+    let hints = '';
+    const custom = {
+        [Symbol.toPrimitive](hint) {
+            hints += hint + ';';
+            if (hint === 'string') return key;
+            return 12;
+        }
+    };
+    const target = {};
+    target[custom] = 2;
+    const ordinary = {valueOf() { return 21; }, toString() { return 'six'; }};
+    let refused = 0;
+    try { +{[Symbol.toPrimitive]() { return {}; }}; } catch (e) { refused++; }
+    try { +key; } catch (e) { refused++; }
+    let ordering = '';
+    const left = {valueOf() { ordering += 'l'; return 1; }};
+    const right = {valueOf() { ordering += 'r'; return 2; }};
+    return target[key] === 2 && custom + 3 === 15 && custom < 13 && custom == 12
+        && hints === 'string;default;number;default;'
+        && +ordinary === 21 && String(ordinary) === 'six' && ordinary == 21
+        && ordinary + 'x' === '21x' && [] == 0 && +[4] === 4
+        && refused === 2 && left < right && ordering === 'lr'
+        && String(key) === 'Symbol(key)' && '😀' < '\ue000';
+}
+"#;
+
+#[test]
+fn conversions_follow_hint_and_operand_order() {
+    check(&mut realm(CONVERSIONS));
+}
+
+#[test]
+#[should_panic(expected = "assertion `left == right` failed")]
+fn seeded_wrong_primitive_hint_is_refused() {
+    let source = CONVERSIONS.replace("hint === 'string'", "hint === 'number'");
+    assert_ne!(source, CONVERSIONS);
+    check(&mut realm(&source));
+}

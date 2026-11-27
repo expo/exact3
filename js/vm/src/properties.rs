@@ -368,6 +368,16 @@ impl Realm {
         let y = arg(args, 1);
         match name {
             Op::Is => Ok(V::bool(self.same_value(x, y))),
+            Op::ToString => self.object_string(recv, host),
+            Op::ValueOf => {
+                if recv.is_object() {
+                    Ok(recv)
+                } else if matches!(recv, V::NULL | V::UNDEFINED) {
+                    Err(type_error())
+                } else {
+                    self.box_primitive(recv)
+                }
+            }
             Op::Create => {
                 if x != V::NULL && !x.is_object() {
                     return Err(type_error());
@@ -432,7 +442,7 @@ impl Realm {
                 } else {
                     (recv, x)
                 };
-                let key = self.canonical_key(key)?;
+                let key = self.to_property_key(key, host)?;
                 let desc = self.own_descriptor(obj, key)?;
                 Ok(V::bool(desc.is_some_and(|p| {
                     name != Op::PropertyIsEnumerable || p.flags & ENUMERATE != 0
@@ -453,7 +463,7 @@ impl Realm {
             }
             Op::DefineProperty => self.define_property(x, y, arg(args, 2), host),
             Op::DefineProperties => self.define_properties(x, y, host),
-            Op::GetOwnPropertyDescriptor => self.get_own_descriptor(x, y),
+            Op::GetOwnPropertyDescriptor => self.get_own_descriptor(x, y, host),
             Op::GetOwnPropertyDescriptors => self.get_own_descriptors(x),
             Op::GetOwnPropertyNames | Op::GetOwnPropertySymbols => {
                 let symbols = name == Op::GetOwnPropertySymbols;

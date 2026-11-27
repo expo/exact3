@@ -18,6 +18,14 @@ impl<'a> Compiler<'a> {
             _ => self.err(x.span, "Expected a writable reference"),
         }
     }
+    fn assignment_place(&mut self, x: &'a Expr) -> Result<Place> {
+        Ok(match self.place(x)? {
+            Place::Index(object, key) => {
+                Place::Index(object, self.internal(b"\0propertyKey", &[key]))
+            }
+            place => place,
+        })
+    }
     fn read_place(&mut self, p: &Place) -> Reg {
         match p {
             Place::Binding(id) => self.read(*id),
@@ -141,7 +149,10 @@ impl<'a> Compiler<'a> {
     fn property_name(&mut self, key: &'a Key) -> Result<Reg> {
         match key {
             Key::Named(name) => Ok(self.text(name.as_bytes())),
-            Key::Computed(key) => self.expr(key),
+            Key::Computed(key) => {
+                let key = self.expr(key)?;
+                Ok(self.internal(b"\0propertyKey", &[key]))
+            }
         }
     }
     fn define_accessor(&mut self, obj: Reg, key: Reg, f: Reg, getter: bool, enumerable: bool) {
@@ -187,6 +198,7 @@ impl<'a> Compiler<'a> {
                         }
                         Key::Computed(key) => {
                             let key = self.expr(key)?;
+                            let key = self.internal(b"\0propertyKey", &[key]);
                             let val = self.expr(x)?;
                             self.emit(Op::SetElem, &[obj, key, val]);
                         }
@@ -318,7 +330,7 @@ impl<'a> Compiler<'a> {
                 }
             }
             ExprKind::Assign(op, lhs, rhs) => {
-                let p = self.place(lhs)?;
+                let p = self.assignment_place(lhs)?;
                 if op == "=" {
                     let r = self.expr(rhs)?;
                     self.store(&p, r);
@@ -341,7 +353,7 @@ impl<'a> Compiler<'a> {
                 }
             }
             ExprKind::Update(op, x, prefix) => {
-                let p = self.place(x)?;
+                let p = self.assignment_place(x)?;
                 let old = self.read_place(&p);
                 let old = self.value(Op::ToNumber, &[old]);
                 let one = self.number(1.);

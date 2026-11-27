@@ -27,7 +27,13 @@ pub struct TypedMember {
 pub trait TypedArrayProvider: Sync {
     fn constructor_name(&self, id: u16) -> Option<&'static [u8]>;
     fn prototype_members(&self, id: u16) -> &'static [TypedMember];
-    fn get_f64(&self, r: &mut Realm, view: JsValue, index: JsValue) -> BuiltinResult<JsValue>;
+    fn get_f64(
+        &self,
+        r: &mut Realm,
+        view: JsValue,
+        index: JsValue,
+        host: &mut dyn Host,
+    ) -> BuiltinResult<JsValue>;
     fn is_constructor(&self, id: u16) -> bool;
     fn global(&self, name: &[u8]) -> Option<u16>;
     fn property(&self, r: &Realm, receiver: JsValue, name: &[u8])
@@ -38,6 +44,7 @@ pub trait TypedArrayProvider: Sync {
         id: u16,
         receiver: JsValue,
         args: &[JsValue],
+        host: &mut dyn Host,
     ) -> BuiltinResult<JsValue>;
     fn read(&self, r: &Realm, view: JsValue, index: usize) -> BuiltinResult<Option<JsValue>>;
     /// An attached Uint8Array's entire indexed range, if available as bytes.
@@ -48,6 +55,7 @@ pub trait TypedArrayProvider: Sync {
         view: JsValue,
         index: usize,
         value: JsValue,
+        host: &mut dyn Host,
     ) -> BuiltinResult<()>;
     fn valid(&self, view: BufferView, bytes: usize, detached: bool) -> bool;
 }
@@ -76,8 +84,8 @@ impl Realm {
     pub fn builtin_root(&mut self, v: V) -> Run<()> {
         self.root(v)
     }
-    pub fn builtin_number(&self, v: V) -> f64 {
-        self.numeric(v)
+    pub fn builtin_number(&mut self, v: V, host: &mut dyn Host) -> Run<f64> {
+        self.to_number(v, host)
     }
     pub fn buffer_bytes(&self, buf: V) -> Run<&[u8]> {
         self.kind(buf, K::ArrayBuffer)?;
@@ -185,13 +193,19 @@ impl Realm {
     pub fn array_element(&self, v: V, i: usize) -> Run<V> {
         Ok(self.element(v, i)?.unwrap_or(V::UNDEFINED))
     }
-    pub(crate) fn typed_constructor(&mut self, name: &[u8], args: &[V]) -> Run<V> {
+    pub(crate) fn typed_constructor(
+        &mut self,
+        name: &[u8],
+        args: &[V],
+        host: &mut dyn Host,
+    ) -> Run<V> {
         let provider = self.typed()?;
         provider.call(
             self,
             provider.global(name).ok_or_else(heap::type_error)?,
             V::UNDEFINED,
             args,
+            host,
         )
     }
 }

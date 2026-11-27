@@ -43,8 +43,8 @@ impl Realm {
     ) -> Run<()> {
         let array = self.kind_matches(receiver, K::Array);
         if array && self.kind_matches(key, K::String) && self.state.heap.bytes(key)? == b"length" {
-            let len =
-                Self::index(V::number(self.numeric(value))).ok_or_else(core_builtin::range)?;
+            let len = Self::index(V::number(self.to_number(value, host)?))
+                .ok_or_else(core_builtin::range)?;
             return self.resize_array(receiver, len);
         }
         let index = if array { self.element_index(key) } else { None };
@@ -145,9 +145,9 @@ impl Realm {
             .ok()
             .map(|n| n as usize)
     }
-    fn typed_set(&mut self, view: V, key: V, value: V) -> Run<()> {
+    fn typed_set(&mut self, view: V, key: V, value: V, host: &mut dyn Host) -> Run<()> {
         if let Some(i) = self.element_index(key) {
-            self.typed()?.write(self, view, i, value)?;
+            self.typed()?.write(self, view, i, value, host)?;
         }
         Ok(())
     }
@@ -224,12 +224,20 @@ impl Realm {
             }
             GetProp | GetElem | GetSuper => {
                 let obj = reg(b);
+                let receiver = if op == GetSuper { reg(d) } else { obj };
                 let k = if op == GetProp {
                     Key::Name(key(c))
                 } else {
-                    Key::Word(reg(c))
+                    let raw = reg(c);
+                    if op == GetElem
+                        && raw.as_number().is_some()
+                        && matches!(obj.reference(), Some((K::Array | K::TypedArray, _)))
+                    {
+                        Key::Word(raw)
+                    } else {
+                        Key::Word(self.to_property_key(raw, host)?)
+                    }
                 };
-                let receiver = if op == GetSuper { reg(d) } else { obj };
                 let v = if op == GetProp
                     && matches!(obj.reference(), Some((K::Object | K::Instance, _)))
                 {
@@ -255,10 +263,10 @@ impl Realm {
             SetProp => {
                 let (obj, value) = (reg(a), reg(c));
                 if self.kind_matches(obj, K::Array) && key(b) == b"length" {
+                    let len = self.to_number(value, host)?;
                     self.resize_array(
                         obj,
-                        Self::index(V::number(self.numeric(value)))
-                            .ok_or_else(core_builtin::range)?,
+                        Self::index(V::number(len)).ok_or_else(core_builtin::range)?,
                     )?;
                     return Ok(Control::Next);
                 }
@@ -288,7 +296,7 @@ impl Realm {
                 let k = if op == DeleteProp {
                     Key::Name(key(c))
                 } else {
-                    Key::Word(reg(c))
+                    Key::Word(self.to_property_key(reg(c), host)?)
                 };
                 let obj = self.ensure_own_object(receiver)?;
                 self.materialize_record(obj)?;
@@ -306,7 +314,6 @@ impl Realm {
                         }
                     }
                 }
-                let k = self.property_key(k)?;
                 if self.kind_matches(receiver, K::Array) {
                     let is_length = match k {
                         Key::Name(name) => name == b"length",
@@ -329,15 +336,19 @@ impl Realm {
             SetElem => {
                 let (obj, key, value) = (reg(a), reg(b), reg(c));
                 if self.kind_matches(obj, K::TypedArray) && self.element_index(key).is_some() {
-                    self.typed_set(obj, key, value)?;
+                    self.typed_set(obj, key, value, host)?;
                 } else if self.kind_matches(obj, K::Array)
                     && Self::index(key).is_some()
                     && self.element(obj, Self::index(key).unwrap())?.is_some()
                 {
                     self.array_set(obj, Self::index(key).unwrap(), value)?;
                 } else {
-                    let key = self.canonical_key(key)?;
-                    self.assign_property(obj, key, value, host)?;
+                    let key = self.to_property_key(key, host)?;
+                    if self.kind_matches(obj, K::TypedArray) && self.element_index(key).is_some() {
+                        self.typed_set(obj, key, value, host)?;
+                    } else {
+                        self.assign_property(obj, key, value, host)?;
+                    }
                 }
                 return Ok(Control::Next);
             }
@@ -380,15 +391,22 @@ impl Realm {
                 let out = string::encode(idx.units(bytes, start as u32).take(n));
                 self.text(&out)?
             }
-            StrConcat => self.concat(reg(b), reg(c))?,
+            StrConcat => {
+                let (left, right) = (reg(b), reg(c));
+                let left = self.to_string(left, host)?;
+                self.root(left)?;
+                let right = self.to_string(right, host)?;
+                self.root(right)?;
+                self.concat(left, right)?
+            }
             TypedGlobal => {
                 let id = self.typed()?.global(key(b)).ok_or_else(type_error)?;
                 self.typed_global(id)?.0
             }
             ErrorConstructor => V::builtin("errors", key(b)).ok_or_else(type_error)?,
             CoreGlobal => self.core_global(key(b))?,
-            NewArrayBuffer => self.typed_constructor(b"ArrayBuffer", &[reg(b)])?,
-            NewUint8Array => self.typed_constructor(b"Uint8Array", &[reg(b)])?,
+            NewArrayBuffer => self.typed_constructor(b"ArrayBuffer", &[reg(b)], host)?,
+            NewUint8Array => self.typed_constructor(b"Uint8Array", &[reg(b)], host)?,
             BufferByteLen => {
                 let buf = reg(b);
                 self.kind(buf, K::ArrayBuffer)?;
@@ -402,15 +420,15 @@ impl Realm {
                 }
             }
             TypedArraySet => {
-                self.typed_set(reg(a), reg(b), reg(c))?;
+                self.typed_set(reg(a), reg(b), reg(c), host)?;
                 return Ok(Control::Next);
             }
             DataViewGetF64 => {
                 let (buf, index) = (reg(b), reg(c));
                 let provider = self.typed()?;
-                let view = self.typed_constructor(b"DataView", &[buf])?;
+                let view = self.typed_constructor(b"DataView", &[buf], host)?;
                 self.root(view)?;
-                provider.get_f64(self, view, index)?
+                provider.get_f64(self, view, index, host)?
             }
             NewPromise => self.promise()?,
             ResolvePromise | RejectPromise => {
@@ -549,7 +567,14 @@ impl Realm {
                 }
                 return Ok(Control::Next);
             }
-            HasProperty => V::bool(self.lookup(reg(c), Key::Word(reg(b)))?.is_some()),
+            HasProperty => {
+                let (key, object) = (reg(b), reg(c));
+                if !object.is_object() {
+                    return Err(type_error());
+                }
+                let key = self.to_property_key(key, host)?;
+                V::bool(self.lookup(object, Key::Word(key))?.is_some())
+            }
             Getter => {
                 let cb = reg(b);
                 self.kind(cb, K::Closure)?;

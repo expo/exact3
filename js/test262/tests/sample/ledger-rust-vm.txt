@@ -7,7 +7,7 @@ built-ins/AsyncDisposableStack 0 0 1 0 0 0
 built-ins/AsyncFunction 0 1 0 0 0 0
 built-ins/Atomics 0 0 0 0 0 3
 built-ins/BigInt 0 0 1 0 0 0
-built-ins/DataView 2 2 1 0 0 0
+built-ins/DataView 3 1 1 0 0 0
 built-ins/Date 0 3 1 0 0 0
 built-ins/DisposableStack 0 0 1 0 0 0
 built-ins/Error 0 1 0 0 0 0
@@ -19,14 +19,14 @@ built-ins/Map 0 2 0 0 0 0
 built-ins/Math 0 2 1 0 0 0
 built-ins/NativeErrors 0 1 0 0 0 0
 built-ins/Number 1 0 1 0 0 0
-built-ins/Object 16 2 9 0 0 0
+built-ins/Object 17 1 9 0 0 0
 built-ins/Promise 3 3 0 0 0 0
 built-ins/Proxy 0 0 2 0 0 0
 built-ins/Reflect 0 0 1 0 0 0
 built-ins/RegExp 0 0 15 0 0 0
 built-ins/Set 0 0 3 0 0 0
 built-ins/ShadowRealm 0 1 0 0 0 0
-built-ins/String 2 5 3 0 0 0
+built-ins/String 3 4 3 0 0 0
 built-ins/Symbol 0 0 1 0 0 0
 built-ins/Temporal 0 11 25 0 0 0
 built-ins/TypedArray 0 7 4 0 0 0
@@ -35,7 +35,7 @@ built-ins/Uint8Array 0 1 0 0 0 0
 built-ins/WeakMap 0 1 0 0 0 0
 built-ins/WeakSet 1 0 0 0 0 0
 built-ins/decodeURIComponent 0 1 0 0 0 0
-built-ins/isFinite 0 1 0 0 0 0
+built-ins/isFinite 1 0 0 0 0 0
 built-ins/parseInt 1 0 0 0 0 0
 intl402/Array 0 1 0 0 0 0
 intl402/DateTimeFormat 0 0 2 0 0 0
@@ -52,7 +52,7 @@ language/asi 1 0 0 0 0 0
 language/block-scope 1 0 0 0 0 0
 language/computed-property-names 1 0 0 0 0 0
 language/eval-code 0 3 0 0 0 3
-language/expressions 35 4 46 0 0 2
+language/expressions 38 1 46 0 0 2
 language/function-code 1 1 0 0 0 0
 language/global-code 0 2 0 0 0 0
 language/identifier-resolution 0 0 1 0 0 0

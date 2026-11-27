@@ -143,13 +143,6 @@ impl Realm {
         Ok(None)
     }
 
-    pub(super) fn canonical_key(&mut self, key: V) -> Run<V> {
-        let Key::Word(key) = self.property_key(Key::Word(key))? else {
-            unreachable!()
-        };
-        Ok(key)
-    }
-
     fn descriptor_source(&mut self, source: V, host: &mut dyn Host) -> Run<Descriptor> {
         if !source.is_object() {
             return Err(type_error());
@@ -215,8 +208,8 @@ impl Realm {
         Ok(result)
     }
 
-    pub(super) fn get_own_descriptor(&mut self, object: V, key: V) -> Run<V> {
-        let key = self.canonical_key(key)?;
+    pub(super) fn get_own_descriptor(&mut self, object: V, key: V, host: &mut dyn Host) -> Run<V> {
+        let key = self.to_property_key(key, host)?;
         match self.own_descriptor(object, key)? {
             Some(property) => self.property_descriptor(property),
             None => Ok(V::UNDEFINED),
@@ -246,9 +239,9 @@ impl Realm {
         if !object.is_object() {
             return Err(type_error());
         }
-        let key = self.canonical_key(key)?;
+        let key = self.to_property_key(key, host)?;
         let desc = self.descriptor_source(source, host)?;
-        self.define_own(object, key, desc)?;
+        self.define_own(object, key, desc, host)?;
         Ok(object)
     }
 
@@ -268,14 +261,14 @@ impl Realm {
             descriptors.push((key, self.descriptor_source(source, host)?));
         }
         for (key, desc) in descriptors {
-            self.define_own(object, key, desc)?;
+            self.define_own(object, key, desc, host)?;
         }
         Ok(object)
     }
 
-    pub(super) fn initialize_accessor(&mut self, args: &[V]) -> Run<V> {
+    pub(super) fn initialize_accessor(&mut self, args: &[V], host: &mut dyn Host) -> Run<V> {
         let object = arg(args, 0);
-        let key = self.canonical_key(arg(args, 1))?;
+        let key = self.to_property_key(arg(args, 1), host)?;
         let f = arg(args, 2);
         if !self.is_callable(f) {
             return Err(type_error());
@@ -288,24 +281,24 @@ impl Realm {
         } else {
             desc.set = Some(f);
         }
-        self.define_own(object, key, desc)?;
+        self.define_own(object, key, desc, host)?;
         Ok(object)
     }
 
-    pub(super) fn initialize_method(&mut self, args: &[V]) -> Run<V> {
+    pub(super) fn initialize_method(&mut self, args: &[V], host: &mut dyn Host) -> Run<V> {
         let object = arg(args, 0);
-        let key = self.canonical_key(arg(args, 1))?;
+        let key = self.to_property_key(arg(args, 1), host)?;
         let mut desc = Descriptor {
             value: Some(arg(args, 2)),
             ..Default::default()
         };
         desc.flag(CONFIGURE | WRITE, true);
         desc.flag(ENUMERATE, arg(args, 3) == V::bool(true));
-        self.define_own(object, key, desc)?;
+        self.define_own(object, key, desc, host)?;
         Ok(object)
     }
 
-    fn define_own(&mut self, object: V, key: V, desc: Descriptor) -> Run<()> {
+    fn define_own(&mut self, object: V, key: V, desc: Descriptor, host: &mut dyn Host) -> Run<()> {
         if !object.is_object() {
             return Err(type_error());
         }
@@ -360,16 +353,22 @@ impl Realm {
             return Ok(());
         }
         self.root(value)?;
-        self.put_descriptor(object, key, Property { value, flags })
+        self.put_descriptor(object, key, Property { value, flags }, host)
     }
 
-    fn put_descriptor(&mut self, object: V, key: V, property: Property) -> Run<()> {
+    fn put_descriptor(
+        &mut self,
+        object: V,
+        key: V,
+        property: Property,
+        host: &mut dyn Host,
+    ) -> Run<()> {
         if self.kind_matches(object, K::Array) {
             if self.kind_matches(key, K::String) && self.state.heap.bytes(key)? == b"length" {
                 if self.kind_matches(property.value, K::Getter) {
                     return Err(type_error());
                 }
-                let len = Self::index(V::number(self.numeric(property.value)))
+                let len = Self::index(V::number(self.to_number(property.value, host)?))
                     .ok_or_else(core_builtin::range)?;
                 if len != self.array_length(object)? {
                     self.resize_array(object, len)?;

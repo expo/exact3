@@ -59,7 +59,7 @@ impl Realm {
                 if typed.is_constructor(id) != construct {
                     return Err(type_error());
                 }
-                return typed.call(self, id, receiver, args);
+                return typed.call(self, id, receiver, args, host);
             }
             if self.kind_matches(cb, K::NativeFn) {
                 return self.call_resolver(cb, arg(args, 0), host);
@@ -106,6 +106,12 @@ impl Realm {
         {
             return Err(type_error());
         }
+        if construct
+            && method == (Group::Global, Op::NewString)
+            && arg(args, 0).handle_id(K::Symbol).is_some()
+        {
+            return Err(type_error());
+        }
         let value = self.core_call(method, receiver, args, host)?;
         if construct
             && matches!(
@@ -134,8 +140,10 @@ impl Realm {
             Group::Function => self.function_builtin(name, recv, args, host),
             Group::Global if name == Op::InitializeFunction => self.initialize_function(args),
             Group::Global if name == Op::StrictArguments => self.strict_arguments(x),
-            Group::Global if name == Op::InitializeAccessor => self.initialize_accessor(args),
-            Group::Global if name == Op::InitializeMethod => self.initialize_method(args),
+            Group::Global if name == Op::InitializeAccessor => self.initialize_accessor(args, host),
+            Group::Global if name == Op::InitializeMethod => self.initialize_method(args, host),
+            Group::Global if name == Op::ConvertPropertyKey && x.as_number().is_some() => Ok(x),
+            Group::Global if name == Op::ConvertPropertyKey => self.to_property_key(x, host),
             Group::Global if name == Op::NewFunction => Err(Failure::Thrown(
                 "EvalError: Dynamic code generation is disabled".into(),
             )),
@@ -175,7 +183,7 @@ impl Realm {
                         let desc = if x == V::UNDEFINED {
                             self.text(b"")?
                         } else {
-                            self.to_text(x)?
+                            self.to_string(x, host)?
                         };
                         self.root(desc)?;
                         self.record(K::Symbol, &[desc], None)
@@ -206,7 +214,7 @@ impl Realm {
                 let mut header = name.name().as_bytes().to_vec();
                 let msg = arg(args, start);
                 if msg != V::UNDEFINED {
-                    let msg = self.to_text(msg)?;
+                    let msg = self.to_string(msg, host)?;
                     self.named_hidden(obj, b"message", msg)?;
                     header.extend(b": ");
                     header.extend(self.state.heap.bytes(msg)?);
@@ -246,7 +254,7 @@ impl Realm {
                         },
                     )
                 } else {
-                    let key = self.to_text(x)?;
+                    let key = self.to_string(x, host)?;
                     self.root(key)?;
                     if let Some((_, v)) = self.property(registry, Key::Word(key))? {
                         return Ok(v);
@@ -301,7 +309,15 @@ impl Realm {
                         self.state.random_position.checked_add(1).ok_or_else(oom)?;
                     return Ok(V::number(v));
                 }
-                let numbers = args.iter().map(|&v| self.numeric(v)).collect::<Vec<_>>();
+                let count = match name {
+                    Op::Max | Op::Min | Op::Hypot => args.len(),
+                    Op::Atan2 | Op::Pow | Op::Imul => 2,
+                    _ => 1,
+                };
+                let mut numbers = Vec::with_capacity(count);
+                for i in 0..count {
+                    numbers.push(self.to_number(arg(args, i), host)?);
+                }
                 Ok(V::number(
                     exact_js_builtins_core::math(name, &numbers).ok_or_else(type_error)?,
                 ))
@@ -315,7 +331,7 @@ impl Realm {
                 let precision = if x == V::UNDEFINED {
                     0.
                 } else {
-                    self.numeric(x).trunc()
+                    self.to_number(x, host)?.trunc()
                 };
                 let s = if name == Op::ToFixed {
                     if !(0. ..=100.).contains(&precision) && !precision.is_nan() {
@@ -351,18 +367,16 @@ impl Realm {
                 let value = self.primitive_value(recv)?;
                 self.kind(value, K::Symbol)?;
                 if name == Op::ToString {
-                    let desc = self.word(value, K::Symbol, 0)?;
-                    let mut bytes = b"Symbol(".to_vec();
-                    bytes.extend(self.state.heap.bytes(desc)?);
-                    bytes.push(b')');
-                    self.text(&bytes)
+                    self.symbol_string(value)
                 } else {
                     Ok(value)
                 }
             }
             Group::StaticNumber | Group::Global => {
-                let n = if group == Group::Global {
-                    self.numeric(x)
+                let n = if group == Group::Global
+                    && matches!(name, Op::IsNaN | Op::IsFinite | Op::NewNumber)
+                {
+                    self.to_number(x, host)?
                 } else {
                     x.as_number().unwrap_or(f64::NAN)
                 };
@@ -374,12 +388,15 @@ impl Realm {
                     Op::IsInteger => V::bool(n.fract() == 0.),
                     Op::IsSafeInteger => V::bool(n.fract() == 0. && n.abs() <= 9007199254740991.),
                     Op::ParseInt | Op::ParseFloat => {
-                        let s = self.describe(x);
+                        let input = self.to_string(x, host)?;
+                        self.root(input)?;
+                        let s = self.describe(input);
                         self.spend(s.len() as u64)?;
                         V::number(if name == Op::ParseInt {
                             exact_js_builtins_core::parse_int(
                                 &s,
-                                (self.numeric(arg(args, 1)).trunc() % 4294967296.) as i64 as i32,
+                                (self.to_number(arg(args, 1), host)?.trunc() % 4294967296.) as i64
+                                    as i32,
                             )
                         } else {
                             exact_js_builtins_core::parse_float(&s)
@@ -388,7 +405,10 @@ impl Realm {
                     Op::NewNumber => V::number(if args.is_empty() { 0. } else { n }),
                     Op::NewBoolean => V::bool(self.builtin_truthy(x)),
                     Op::NewString if args.is_empty() => return self.text(b""),
-                    Op::NewString => return self.to_text(x),
+                    Op::NewString if x.handle_id(K::Symbol).is_some() => {
+                        return self.symbol_string(x)
+                    }
+                    Op::NewString => return self.to_string(x, host),
                     _ => return Err(type_error()),
                 })
             }

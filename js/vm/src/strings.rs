@@ -74,7 +74,9 @@ impl Realm {
         if recv == V::NULL || recv == V::UNDEFINED {
             return Err(heap::type_error());
         }
-        let s = self.units_of(recv)?;
+        let string = self.to_string(recv, host)?;
+        self.root(string)?;
+        let s = self.units_of(string)?;
         let len = s.len();
         let position = self.numeric(x).trunc();
         let endpoint = |n: f64, relative: bool| {

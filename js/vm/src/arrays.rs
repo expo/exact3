@@ -328,6 +328,13 @@ impl Realm {
             }
             return self.record(K::Array, &vals, None);
         }
+        if name == Op::ToString {
+            let join = self.get_value(a, seam::Key::Name(b"join"), host)?;
+            if self.is_callable(join) {
+                return self.callback(join, a, &[], host);
+            }
+            return self.object_string(a, host);
+        }
         if name == Op::Values {
             if matches!(a, V::NULL | V::UNDEFINED) {
                 return Err(type_error());

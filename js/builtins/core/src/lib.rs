@@ -77,6 +77,8 @@ operations! {
     GetOwnPropertyNames => "getOwnPropertyNames",
     GetOwnPropertySymbols => "getOwnPropertySymbols",
     PropertyIsEnumerable => "propertyIsEnumerable",
+    SymbolToPrimitive => "[Symbol.toPrimitive]",
+    ConvertPropertyKey => "\0propertyKey",
     Seal => "seal",
     IsSealed => "isSealed",
     NewBoolean => "Boolean",
@@ -226,6 +228,7 @@ const GROUPS: &[(Group, &str, &[Operation])] = &[
             Operation::NewBoolean,
             Operation::InitializeAccessor,
             Operation::InitializeMethod,
+            Operation::ConvertPropertyKey,
         ],
     ),
     (
@@ -258,7 +261,12 @@ const GROUPS: &[(Group, &str, &[Operation])] = &[
     (
         Group::Object,
         "object",
-        &[Operation::HasOwnProperty, Operation::PropertyIsEnumerable],
+        &[
+            Operation::HasOwnProperty,
+            Operation::PropertyIsEnumerable,
+            Operation::ValueOf,
+            Operation::ToString,
+        ],
     ),
     (
         Group::StaticArray,
@@ -291,6 +299,7 @@ const GROUPS: &[(Group, &str, &[Operation])] = &[
             Operation::Reverse,
             Operation::Sort,
             Operation::Values,
+            Operation::ToString,
         ],
     ),
     (
@@ -475,6 +484,11 @@ const GROUPS: &[(Group, &str, &[Operation])] = &[
         Group::Symbol,
         "symbol",
         &[Operation::ToString, Operation::ValueOf],
+    ),
+    (
+        Group::Symbol,
+        "symbol-keyed",
+        &[Operation::SymbolToPrimitive],
     ),
 ];
 pub fn resolve(group: &str, name: &[u8]) -> Option<u16> {

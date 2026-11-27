@@ -107,7 +107,8 @@ fn method_length(group: &str, name: &str) -> i32 {
             | "getOwnPropertyDescriptor",
         ) => 2,
         ("Object", "defineProperty") => 3,
-        ("array", "pop" | "shift" | "reverse" | "values") => 0,
+        ("object", "toString" | "valueOf")
+        | ("array", "pop" | "shift" | "reverse" | "values" | "toString") => 0,
         ("array", "slice" | "splice") => 2,
         (
             "string",

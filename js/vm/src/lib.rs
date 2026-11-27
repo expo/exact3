@@ -10,6 +10,7 @@ mod ic;
 mod shape;
 pub use ic::IcStats;
 mod arrays;
+mod conversions;
 mod core_builtin;
 mod heap;
 mod heap_image;

@@ -255,7 +255,7 @@ impl Realm {
         let input = arg(args, 0);
         let callback = arg(args, 1);
         if name == Op::Parse {
-            let text = self.to_text(input)?;
+            let text = self.to_string(input, host)?;
             self.root(text)?;
             self.spend(self.state.heap.bytes(text)?.len() as u64)?;
             let text = self.prepare_units(text)?;

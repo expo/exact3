@@ -83,8 +83,8 @@ impl TypedArrayProvider for CountReads {
     fn prototype_members(&self, id: u16) -> &'static [TypedMember] {
         TypedArrays.prototype_members(id)
     }
-    fn get_f64(&self, r: &mut Realm, view: V, index: V) -> R<V> {
-        TypedArrays.get_f64(r, view, index)
+    fn get_f64(&self, r: &mut Realm, view: V, index: V, host: &mut dyn Host) -> R<V> {
+        TypedArrays.get_f64(r, view, index, host)
     }
     fn is_constructor(&self, id: u16) -> bool {
         TypedArrays.is_constructor(id)
@@ -98,8 +98,8 @@ impl TypedArrayProvider for CountReads {
         TypedArrays.property(r, view, name)
     }
 
-    fn call(&self, r: &mut Realm, id: u16, view: V, args: &[V]) -> R<V> {
-        TypedArrays.call(r, id, view, args)
+    fn call(&self, r: &mut Realm, id: u16, view: V, args: &[V], host: &mut dyn Host) -> R<V> {
+        TypedArrays.call(r, id, view, args, host)
     }
 
     fn read(&self, r: &Realm, view: V, index: usize) -> R<Option<V>> {
@@ -116,8 +116,8 @@ impl TypedArrayProvider for CountReads {
         Some(slice)
     }
 
-    fn write(&self, r: &mut Realm, view: V, index: usize, value: V) -> R<()> {
-        TypedArrays.write(r, view, index, value)
+    fn write(&self, r: &mut Realm, view: V, index: usize, value: V, host: &mut dyn Host) -> R<()> {
+        TypedArrays.write(r, view, index, value, host)
     }
 
     fn valid(&self, view: BufferView, bytes: usize, detached: bool) -> bool {
