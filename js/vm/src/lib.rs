@@ -32,11 +32,9 @@ mod verify;
 mod vm;
 mod wire;
 
-use HandleKind as K;
-use JsValue as V;
 use exact_js_value::Shape;
 use exact_js_vm_api::*;
-use heap::{Heap, Payload, Run, oom};
+use heap::{oom, Heap, Payload, Run};
 pub use snapshot::Snapshot;
 use std::{
     cell::Cell,
@@ -44,7 +42,9 @@ use std::{
     rc::Rc,
 };
 pub use value::{HandleKind, JsValue};
-pub use verify::{VerifiedBytecode, verify_bytecode, verify_with_units};
+pub use verify::{verify_bytecode, verify_with_units, VerifiedBytecode};
+use HandleKind as K;
+use JsValue as V;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WeakKind {

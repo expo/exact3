@@ -1,7 +1,7 @@
 check = "cargo test -p exact-js-syntax"
-measured_ms = 208
+measured_ms = 203
 budget_ms = 500
-readings_ms = [207, 205, 208, 201, 194]
+readings_ms = [194, 203, 192, 198, 198]
 
 gate = true
 

@@ -1,5 +1,5 @@
 use super::{HandleKind as K, JsValue as V};
-use crate::wire::{Checked, invalid};
+use crate::wire::{invalid, Checked};
 use exact_js_vm_api::{Failure, LimitKind, Refusal};
 use std::{cell::Cell, rc::Rc, sync::Arc};
 

@@ -98,11 +98,19 @@ fn decode(kind: u8, bytes: &[u8], little: bool) -> R<f64> {
         7 => u as u32 as f64,
         8 => {
             let n = f32::from_bits(u as u32);
-            if n.is_nan() { NAN64 } else { f64::from(n) }
+            if n.is_nan() {
+                NAN64
+            } else {
+                f64::from(n)
+            }
         }
         9 => {
             let n = f64::from_bits(u);
-            if n.is_nan() { NAN64 } else { n }
+            if n.is_nan() {
+                NAN64
+            } else {
+                n
+            }
         }
         _ => return Err(ty()),
     })
@@ -508,21 +516,19 @@ mod tests {
             TypedArrays.call(&mut r, get_f64, data, &[V::int(0)]),
             Ok(V::number(0.))
         );
-        assert!(
-            r.allocate_view(BufferView {
+        assert!(r
+            .allocate_view(BufferView {
                 kind: u8::MAX,
                 ..view
             })
-            .is_err()
-        );
-        assert!(
-            r.allocate_view(BufferView {
+            .is_err());
+        assert!(r
+            .allocate_view(BufferView {
                 kind: 9,
                 length: u32::MAX,
                 ..view
             })
-            .is_err()
-        );
+            .is_err());
         assert_eq!(decode(u8::MAX, &[], true), Err(ty()));
         assert_eq!(encode(u8::MAX, 0., &mut [], true), Err(ty()));
     }

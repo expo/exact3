@@ -1,6 +1,6 @@
 //! A verified counted loop can sum an immutable view slice in one dispatch.
 //! The scalar words remain available at every entry, bailout and fuel edge.
-use crate::{K, Realm, V, dispatch::Word, verify::Instruction};
+use crate::{dispatch::Word, verify::Instruction, Realm, K, V};
 use exact_js_vm_api::bytecode::Op::{self, *};
 
 const STEPS: usize = 27;

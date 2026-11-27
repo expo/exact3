@@ -1,8 +1,8 @@
 //! Executable words are derived from verified instructions. The wire format
 //! and instruction indices stay the same, including in stack traces.
 use crate::{
-    V,
     verify::{Instruction, Literal},
+    V,
 };
 use exact_js_vm_api::bytecode::Op;
 

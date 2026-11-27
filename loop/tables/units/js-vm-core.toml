@@ -1,7 +1,7 @@
 check = "cargo test -p exact-js-vm --lib --test ic --test s1_core"
-measured_ms = 178
+measured_ms = 181
 budget_ms = 400
-readings_ms = [169, 170, 170, 178, 171]
+readings_ms = [178, 174, 174, 181, 170]
 
 gate = true
 

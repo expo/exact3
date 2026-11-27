@@ -1,7 +1,7 @@
 //! Shape zero is empty. Dictionary objects retain their ordered key/value slots.
 use super::*;
 use std::sync::Arc;
-use wire::{Checked, Reader, WriteWire, invalid, require};
+use wire::{invalid, require, Checked, Reader, WriteWire};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ShapeId(pub u32);
 pub(crate) const DICTIONARY: ShapeId = ShapeId(u32::MAX);

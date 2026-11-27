@@ -1,5 +1,5 @@
-use crate::{V, dispatch::Word, reduction::Reduction, string::Index, wire::*};
-use exact_js_vm_api::{BuiltinUnit, Refusal, bytecode::*};
+use crate::{dispatch::Word, reduction::Reduction, string::Index, wire::*, V};
+use exact_js_vm_api::{bytecode::*, BuiltinUnit, Refusal};
 use std::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,

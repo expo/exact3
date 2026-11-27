@@ -322,7 +322,11 @@ impl Realm {
                 let len = self.str_parts(v)?.1.len as i64;
                 let offset = |v: V| {
                     let i = v.as_number().unwrap_or(0.) as i64;
-                    if i < 0 { (len + i).max(0) } else { i.min(len) }
+                    if i < 0 {
+                        (len + i).max(0)
+                    } else {
+                        i.min(len)
+                    }
                 };
                 let start = offset(x);
                 let end = if y == V::UNDEFINED { len } else { offset(y) };
@@ -538,7 +542,11 @@ impl Realm {
             IsObject => V::bool(reg(b).is_object()),
             ConstructorResult => {
                 let val = reg(b);
-                if val.is_object() { val } else { reg(c) }
+                if val.is_object() {
+                    val
+                } else {
+                    reg(c)
+                }
             }
             InstanceOf => {
                 let (obj, cls) = (reg(b), reg(c));

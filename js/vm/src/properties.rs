@@ -2,7 +2,7 @@ use super::*;
 use core_builtin::arg;
 use heap::type_error;
 use seam::Key;
-use wire::{Checked, Reader, WriteWire, require};
+use wire::{require, Checked, Reader, WriteWire};
 #[derive(Clone, Default)]
 pub(super) struct Attributes {
     frozen: bool,

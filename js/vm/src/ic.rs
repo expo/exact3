@@ -1,5 +1,5 @@
 use super::*;
-use shape::{DICTIONARY, ShapeId};
+use shape::{ShapeId, DICTIONARY};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct IcStats {
     pub monomorphic_hits: u64,

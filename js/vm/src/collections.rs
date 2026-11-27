@@ -16,7 +16,11 @@ impl Realm {
             Ok(hash(self.state.heap.bytes(key)?))
         } else {
             let bits = if let Some(n) = key.as_number() {
-                if n == 0. { 0 } else { n.to_bits() }
+                if n == 0. {
+                    0
+                } else {
+                    n.to_bits()
+                }
             } else {
                 key.bits()
             };

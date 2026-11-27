@@ -124,12 +124,11 @@ fn seeded_partial_record_and_invalid_handles() {
     let mut r = realm();
     let bad = V::handle(K::ArrayBuffer, u32::MAX);
     assert!(r.state.heap.buffer_mut(bad).is_err());
-    assert!(
-        r.state
-            .heap
-            .put(K::ArrayBuffer, Payload::Buffer(vec![0].into()), Some(bad))
-            .is_err()
-    );
+    assert!(r
+        .state
+        .heap
+        .put(K::ArrayBuffer, Payload::Buffer(vec![0].into()), Some(bad))
+        .is_err());
     let mut bytes = bad.bits().to_le_bytes().to_vec();
     bytes.push(1);
     let malformed = r

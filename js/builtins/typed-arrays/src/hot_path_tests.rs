@@ -2,9 +2,9 @@ use super::*;
 use exact_js_compile::compile_and_verify;
 use exact_js_syntax::Mode;
 use exact_js_vm_api::{
+    bytecode::{BytecodeArtifact, Function, Op},
     BufferHandle, BuiltinUnit, CallOutcome, Host, HostArg, HostValue, JsRealm, LimitKind, Limits,
     RequestId, Shape, Value,
-    bytecode::{BytecodeArtifact, Function, Op},
 };
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 

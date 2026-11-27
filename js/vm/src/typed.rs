@@ -21,7 +21,7 @@ pub trait TypedArrayProvider: Sync {
     fn is_constructor(&self, id: u16) -> bool;
     fn global(&self, name: &[u8]) -> Option<u16>;
     fn property(&self, r: &Realm, receiver: JsValue, name: &[u8])
-    -> BuiltinResult<Option<JsValue>>;
+        -> BuiltinResult<Option<JsValue>>;
     fn call(
         &self,
         r: &mut Realm,
