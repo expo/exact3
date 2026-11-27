@@ -1424,6 +1424,7 @@ dependencies = [
  "exact-js-bridge",
  "exact-js-builtins-core",
  "exact-js-compile",
+ "exact-js-normalize",
  "exact-js-regexp",
  "exact-js-syntax",
  "exact-js-typed-arrays",
@@ -1432,6 +1433,14 @@ dependencies = [
  "exact-js-vm-api",
  "exact-js-vm-fixtures",
  "exact-plan",
+]
+
+[[package]]
+name = "exact-js-normalize"
+version = "0.1.0"
+dependencies = [
+ "exact-js-vm",
+ "exact-js-vm-api",
 ]
 
 [[package]]
@@ -1467,6 +1476,7 @@ version = "0.1.0"
 dependencies = [
  "exact-js-bigint",
  "exact-js-compile",
+ "exact-js-normalize",
  "exact-js-regexp",
  "exact-js-syntax",
  "exact-js-typed-arrays",
@@ -1481,6 +1491,7 @@ dependencies = [
 name = "exact-js-typed-arrays"
 version = "0.1.0"
 dependencies = [
+ "exact-js-builtins-core",
  "exact-js-compile",
  "exact-js-syntax",
  "exact-js-value",

@@ -22,6 +22,7 @@ mod conversions;
 mod core_builtin;
 mod heap;
 mod heap_image;
+mod normalize;
 mod object;
 mod reduction;
 mod regexp;
@@ -30,6 +31,7 @@ mod snapshot;
 mod string;
 mod typed;
 mod typed_array_methods;
+mod typed_statics;
 mod typed_views;
 mod value;
 mod views;
@@ -41,11 +43,13 @@ mod iter;
 mod iterator_helpers;
 mod iterator_zip;
 mod json;
+mod legacy_strings;
 mod promises;
 mod properties;
 mod strings;
 mod suspension;
 pub use exact_js_builtins_core::Operation as RegExpOperation;
+pub use normalize::{NormalizeForm, NormalizeMeter, NormalizeProvider};
 pub use regexp::RegExpProvider;
 pub use typed::{
     bigint_element_kind, BufferBounds, BufferView, BuiltinResult, TypedArrayProvider, TypedMember,
@@ -60,6 +64,7 @@ mod date;
 mod internal_methods;
 mod module_namespace;
 mod promise_any;
+mod promise_keyed;
 mod proxy;
 mod set_operations;
 mod verify;
@@ -111,6 +116,7 @@ struct State {
     typed: Option<&'static dyn TypedArrayProvider>,
     regexp: Option<&'static dyn RegExpProvider>,
     bigint: Option<&'static dyn BigIntProvider>,
+    normalizer: Option<&'static dyn NormalizeProvider>,
     shapes: shape::Shapes,
     layouts: Vec<shape::ShapeId>,
     object_proto: V,

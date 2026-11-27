@@ -11,7 +11,7 @@ pub(crate) const LINKED: u32 = BuiltinUnit::Core as u32
     | BuiltinUnit::RegExp as u32
     | BuiltinUnit::RegExpProperties as u32
     | BuiltinUnit::Proxy as u32;
-const SUPPORTED: u32 = LINKED | BuiltinUnit::BigInt as u32;
+const SUPPORTED: u32 = LINKED | BuiltinUnit::BigInt as u32 | BuiltinUnit::Normalize as u32;
 #[derive(Clone, Copy)]
 pub(crate) struct Instruction {
     pub op: Op,

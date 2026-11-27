@@ -32,6 +32,41 @@ fn state(root: &std::path::Path, name: &str) -> State {
     )
 }
 
+#[test]
+fn seeded_normalization_preserves_canonical_order_and_utf16() {
+    let source = r#"/*---
+flags: [onlyStrict]
+---*/
+function check(input, form, expected) {
+    if (input.normalize(form) !== expected) throw Error('normalization');
+}
+for (const n of [8, 64]) {
+    const marks = '\u0315'.repeat(n) + '\u0300'.repeat(n);
+    check('q' + marks, 'NFD', 'q' + '\u0300'.repeat(n) + '\u0315'.repeat(n));
+}
+check('\u00e9', 'NFD', 'e\u0301');
+check('e\u0301', undefined, '\u00e9');
+check('\u1100\u1161\u11a8', 'NFC', '\uac01');
+check('\ufb03\u00a0', 'NFKC', 'ffi ');
+check('\ud800e\u0301\udc00', 'NFC', '\ud800\u00e9\udc00');
+"#;
+    let seed = source.replace(
+        "'q' + '\\u0300'.repeat(n) + '\\u0315'.repeat(n)",
+        "'q' + marks",
+    );
+    assert_ne!(source, seed);
+    let root = tree(
+        "normalization",
+        "",
+        &[("pass.js", source), ("seed.js", &seed)],
+    );
+    assert_eq!(state(&root, "pass.js"), State::Passed);
+    assert!(
+        matches!(state(&root, "seed.js"), State::Failed(reason) if reason.contains("normalization"))
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 const RUNTIME_REF: &str =
     "/*---\nflags: [onlyStrict]\nnegative:\n  phase: runtime\n  type: ReferenceError\n---*/\nthrow new ReferenceError('test');\n";
 const PARSE: &str =

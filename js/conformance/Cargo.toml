@@ -20,3 +20,4 @@ exact-js-vm-fixtures = { path = "../vm-fixtures" }
 exact-js-regexp = { path = "../builtins/regexp" }
 exact-js-builtins-core = { path = "../builtins/core" }
 exact-js-bigint = { path = "../builtins/bigint" }
+exact-js-normalize = { path = "../builtins/normalize" }

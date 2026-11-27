@@ -122,7 +122,7 @@ impl Realm {
             display.extend(symbol);
             display.push(b']');
             let method = self.regexp_method(&display, length)?;
-            self.regexp_symbol_member(prototype, symbol, method, 5)?;
+            self.symbol_member(prototype, symbol, method, 5)?;
         }
         self.remember_intrinsic(proto_key, prototype)?;
         self.remember_intrinsic(key, constructor)?;
@@ -272,15 +272,6 @@ impl Realm {
 }
 
 impl Realm {
-    fn regexp_symbol_member(&mut self, object: V, key: &[u8], value: V, flags: u8) -> Run<()> {
-        self.root(value)?;
-        let key = self.well_known_symbol(key)?;
-        self.store_property(object, key, value)?;
-        let own = self.own_object(object)?;
-        let (slot, _) = self.property(own, Key::Word(key))?.ok_or_else(type_error)?;
-        self.set_flags(own, slot, flags)
-    }
-
     pub(super) fn install_regexp_string_methods(&mut self, prototype: V) -> Run<()> {
         for name in [b"match".as_slice(), b"matchAll", b"search"] {
             let method = self.regexp_method(name, 1)?;
@@ -373,7 +364,7 @@ impl Realm {
             let next = self.regexp_method(b"next", 0)?;
             self.named_hidden(p, b"next", next)?;
             let tag = self.text(b"RegExp String Iterator")?;
-            self.regexp_symbol_member(p, b"toStringTag", tag, 4)?;
+            self.symbol_member(p, b"toStringTag", tag, 4)?;
             self.remember_intrinsic(KEY, p)?;
             p
         };

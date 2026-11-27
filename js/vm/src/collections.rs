@@ -1,6 +1,7 @@
 //! Open-addressed buckets contain row offsets. Iterators use insertion indices
 //! so rebuilding the table can drop deleted rows and move the live ones.
 use super::*;
+use array_generic::MAX_SAFE;
 use core_builtin::arg;
 use exact_js_builtins_core::Operation as Op;
 use heap::type_error;
@@ -432,6 +433,9 @@ impl Realm {
         let key = arg(args, 0);
         let val = arg(args, 1);
         let k = self.state.heap.get(obj)?.kind;
+        if matches!(name, Op::GetOrInsert | Op::GetOrInsertComputed) {
+            return self.get_or_insert(name, obj, k == K::WeakMap, key, val, host);
+        }
         if matches!(k, K::WeakMap | K::WeakSet) {
             return self.weak_operation(
                 name,
@@ -529,5 +533,110 @@ impl Realm {
                 None,
             ),
         }
+    }
+
+    fn get_or_insert(
+        &mut self,
+        method: Op,
+        map: V,
+        weak: bool,
+        key: V,
+        mut value: V,
+        host: &mut dyn Host,
+    ) -> Run<V> {
+        let compute = method == Op::GetOrInsertComputed;
+        if compute && !self.is_callable(value) {
+            return Err(type_error());
+        }
+        if weak {
+            self.weak_key(key)?;
+            if self.weak_operation(Op::Has, map, key, V::UNDEFINED)? == V::bool(true) {
+                return self.weak_operation(Op::Get, map, key, V::UNDEFINED);
+            }
+        } else if let (_, Some(slot)) = self.probe(map, key)? {
+            return self.word(map, K::Map, slot + 1);
+        }
+        if compute {
+            let key = if key.as_number() == Some(0.) {
+                V::int(0)
+            } else {
+                key
+            };
+            value = self.callback(value, V::UNDEFINED, &[key], host)?;
+            self.root(value)?;
+        }
+        if weak {
+            self.weak_operation(Op::Set, map, key, value)?;
+        } else {
+            self.insert_row(map, key, value)?;
+        }
+        Ok(value)
+    }
+
+    pub(super) fn collection_group_by(
+        &mut self,
+        input: V,
+        callback: V,
+        map: bool,
+        host: &mut dyn Host,
+    ) -> Run<V> {
+        if matches!(input, V::NULL | V::UNDEFINED) || !self.is_callable(callback) {
+            return Err(type_error());
+        }
+        let iter = self.iterator_record(input, host)?;
+        self.root(iter)?;
+        let groups = self.collection_new(Op::NewMap, V::UNDEFINED, host)?;
+        let scope = self.roots.len();
+        let mut index = 0;
+        loop {
+            if index == MAX_SAFE {
+                return self.iterator_abrupt(iter, Err(type_error()), host);
+            }
+            let Some(value) = self.iterator_take(iter, true, host)? else {
+                break;
+            };
+            self.root(value)?;
+            let key = self.callback(
+                callback,
+                V::UNDEFINED,
+                &[value, V::number(index as f64)],
+                host,
+            );
+            let mut key = self.iterator_abrupt(iter, key, host)?;
+            if !map {
+                self.root(key)?;
+                let property = self.to_property_key(key, host);
+                key = self.iterator_abrupt(iter, property, host)?;
+            }
+            self.root(key)?;
+            if let (_, Some(slot)) = self.probe(groups, key)? {
+                let array = self.word(groups, K::Map, slot + 1)?;
+                self.push(array, value)?;
+            } else {
+                let array = self.record(K::Array, &[value], None)?;
+                self.root(array)?;
+                self.insert_row(groups, key, array)?;
+            }
+            self.roots.truncate(scope);
+            index += 1;
+        }
+        if map {
+            return Ok(groups);
+        }
+        self.roots.truncate(scope);
+        self.root(V::number(shape::DICTIONARY.0 as f64))?;
+        let layout = self.layout(groups)?;
+        self.pay_work(4 * layout.rows)?;
+        for row in 0..layout.rows {
+            let slot = layout.key(row);
+            self.root_all(&[
+                self.word(groups, K::Map, slot)?,
+                self.word(groups, K::Map, slot + 1)?,
+            ])?;
+        }
+        let result = self.record_roots(K::Object, scope, None)?;
+        self.root(result)?;
+        self.set_direct_proto(result, V::NULL)?;
+        Ok(result)
     }
 }

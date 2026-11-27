@@ -77,20 +77,21 @@ fn holder(group: &str) -> Option<&'static str> {
     Some(match group {
         "global" | "errors" | "Proxy" => "globalThis",
         "Object" => "Object",
-        "object" => "Object.prototype",
+        "object" | "object-proto" => "Object.prototype",
         "Array" | "array-keyed" => "Array",
         "array" => "Array.prototype",
         "String" => "String",
-        "string" | "string-keyed" => "String.prototype",
+        "string" | "string-keyed" | "normalize" => "String.prototype",
         "Number" => "Number",
         "number" => "Number.prototype",
         "Math" => "Math",
         "JSON" => "JSON",
         "map" => "Map.prototype",
+        "Map" => "Map",
         "set" => "Set.prototype",
         "weakMap" => "WeakMap.prototype",
         "weakSet" => "WeakSet.prototype",
-        "Promise" => "Promise",
+        "Promise" | "promise-keyed" => "Promise",
         "promise" => "Promise.prototype",
         "Symbol" => "Symbol",
         "symbol" | "symbol-keyed" => "Symbol.prototype",
@@ -111,6 +112,8 @@ fn holder(group: &str) -> Option<&'static str> {
         "Date" => "Date",
         "date" | "date-keyed" => "Date.prototype",
         "typed-array" => "Object.getPrototypeOf(Uint8Array.prototype)",
+        "TypedArray" => "Object.getPrototypeOf(Uint8Array)",
+        "typed-array-tag" => "Object.getPrototypeOf(Uint8Array.prototype)",
         "BigInt" => "BigInt",
         "bigint" => "BigInt.prototype",
         other => panic!("the sweep has no holder for registry group {other}"),
@@ -194,6 +197,9 @@ fn realm(source: &str, n: usize) -> Result<Realm, String> {
     };
     let mut realm = Realm::with_builtins(limits, Default::default(), &BigIntTypedArrays)
         .with_bigint_provider(&BigInts);
+    if artifact.required_units & BuiltinUnit::Normalize as u32 != 0 {
+        realm = realm.with_normalizer(&exact_js_normalize::Unicode18);
+    }
     if artifact.required_units & BuiltinUnit::RegExpProperties as u32 != 0 {
         realm = realm.with_regexp(&exact_js_regexp::REGEXP_WITH_PROPERTIES);
     } else if artifact.required_units & BuiltinUnit::RegExp as u32 != 0 {
@@ -602,7 +608,21 @@ fn unit_body(holder: &str, name: &str) -> Option<&'static str> {
         ("iterator-prototype", "join") => "A.values().take(8).join(',')",
         ("iterator-prototype", "chunks") => "A.values().take(8).chunks(4).toArray()",
         ("iterator-prototype", "windows") => "A.values().take(8).windows(4).toArray()",
+        ("normalize", "normalize") => "S.normalize('NFC')",
+        ("TypedArray", "from") => "Int32Array.from(A); BigInt64Array.from(B)",
+        ("TypedArray", "of") => "Int32Array.of(...A); BigInt64Array.of(...B)",
+        ("TypedArray", "get [Symbol.species]") => {
+            "if (Float64Array[Symbol.species] !== Float64Array) throw 0"
+        }
+        ("typed-array-tag", "get [Symbol.toStringTag]") => {
+            "if (F[Symbol.toStringTag] !== 'Float64Array') throw 0"
+        }
+        ("promise-keyed", "get [Symbol.species]") => {
+            "if (Promise[Symbol.species] !== Promise) throw 0"
+        }
         ("iterator-wrapper", "next") => "Iterator.from({next() { return {done: true} }}).next()",
+        ("Map", "groupBy") => "Map.groupBy(A, x => x % 2)",
+        ("Math", "sumPrecise") => "Math.sumPrecise(A)",
         ("iterator-wrapper", "return") => {
             "Iterator.from({next() { return {done: true} }}).return()"
         }
@@ -633,6 +653,11 @@ const UNIT_GROUPS: &[&str] = &[
     "iterator-prototype",
     "iterator-wrapper",
     "iterator-helper",
+    "normalize",
+    "TypedArray",
+    "typed-array-tag",
+    "promise-keyed",
+    "Map",
     "error-stack",
     "BigInt",
     "bigint",
@@ -696,8 +721,9 @@ fn unit_plan() -> (Plan, Vec<String>) {
             let Some((group_name, name)) = exact_js_builtins_core::method(group << 8 | slot) else {
                 break;
             };
-            let unit =
-                UNIT_GROUPS.contains(&group_name) || group_name == "global" && URI.contains(&name);
+            let unit = UNIT_GROUPS.contains(&group_name)
+                || group_name == "global" && URI.contains(&name)
+                || (group_name, name) == ("Math", "sumPrecise");
             if !unit {
                 continue;
             }

@@ -63,6 +63,57 @@ impl Descriptor {
 }
 
 impl Realm {
+    pub(super) fn legacy_accessor(
+        &mut self,
+        method: exact_js_builtins_core::Operation,
+        receiver: V,
+        key: V,
+        callback: V,
+        host: &mut dyn Host,
+    ) -> Run<V> {
+        use exact_js_builtins_core::Operation::{DefineGetter, DefineSetter, LookupGetter};
+        let mut object = self.to_object(receiver)?;
+        let slot = self.roots.len();
+        self.root(object)?;
+        let define = matches!(method, DefineGetter | DefineSetter);
+        if define && !self.is_callable(callback) {
+            return Err(type_error());
+        }
+        let key = self.to_property_key(key, host)?;
+        self.root(key)?;
+        if define {
+            let mut desc = Descriptor::empty();
+            desc.flag(ENUMERATE | CONFIGURE, true);
+            if method == DefineGetter {
+                desc.get = Some(callback);
+            } else {
+                desc.set = Some(callback);
+            }
+            self.define_own(object, key, desc, host)?;
+        } else {
+            loop {
+                self.spend(1)?;
+                if let Some(property) = self.internal_descriptor(object, key, host)? {
+                    if property.value.handle_id(K::Getter).is_some() {
+                        let (getter, setter) = self.accessors(property.value)?;
+                        return Ok(if method == LookupGetter {
+                            getter
+                        } else {
+                            setter
+                        });
+                    }
+                    break;
+                }
+                object = self.internal_proto(object, host)?;
+                if object == V::NULL {
+                    break;
+                }
+                self.roots[slot] = object;
+            }
+        }
+        Ok(V::UNDEFINED)
+    }
+
     pub(super) fn accessors(&self, accessor: V) -> Run<(V, V)> {
         self.kind(accessor, K::Getter)?;
         let mut words = self.state.heap.words(accessor)?;

@@ -376,6 +376,12 @@ impl Realm {
         if name == Op::IsArray {
             return self.proxy_is_array(x).map(V::bool);
         }
+        if name == Op::Of {
+            return self.array_of(a, args, host);
+        }
+        if name == Op::FlatMap {
+            return self.array_flat_map(a, args, host);
+        }
         if name == Op::From {
             let map = arg(args, 1);
             if map != V::UNDEFINED && !self.is_callable(map) {

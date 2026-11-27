@@ -66,6 +66,63 @@ fn load(source: &str) -> Realm {
 }
 
 #[test]
+fn seeded_typed_array_static_methods_follow_the_iterator_and_reread_the_target() {
+    let source = r#"
+        export function check(size, seed) {
+            const base = Object.getPrototypeOf(Uint8Array);
+            const species = Object.getOwnPropertyDescriptor(base, Symbol.species).get;
+            const name = Object.getOwnPropertyDescriptor(base.prototype, Symbol.toStringTag).get;
+            const target = new Int16Array(size);
+            let next = 0, maps = 0, constructed = 0;
+            const input = {
+                [Symbol.iterator]() { return this; },
+                next() { next++; return {done: next > size, value: next}; }
+            };
+            function make(n) {
+                constructed++;
+                if (next !== size + 1 || maps !== 0 || n !== size) throw Error('order');
+                return target;
+            }
+            const check = Uint8Array.from.call(make, input, function (x, i) {
+                if (x !== i + 1 || this !== target) throw Error('mapper');
+                if (i === 1 && !seed) target.buffer.transfer();
+                maps++;
+                return x * 2;
+            }, target);
+            const a = Float16Array.of(1.5, 3.5);
+            const b = BigInt64Array.of(4n, 8n);
+            return check === target && target.length === 0 && next === size + 1 && maps === size &&
+                constructed === 1 && a[1] === 3.5 && b[1] === 8n &&
+                Uint8Array[Symbol.species] === Uint8Array && species.call(null) === null &&
+                name.call(target) === 'Int16Array' && name.call({}) === undefined &&
+                new DataView(new ArrayBuffer(0))[Symbol.toStringTag] === 'DataView';
+        }
+    "#;
+    let mut realm = load(source);
+    for size in [8., 64.] {
+        for seed in [false, true] {
+            let before = realm.fuel_spent();
+            let time = std::time::Instant::now();
+            assert_eq!(
+                realm.start_call(
+                    "check",
+                    &[Value::Number(size), Value::Bool(seed)],
+                    &[Shape::Number, Shape::Bool],
+                    &Shape::Bool,
+                    &mut LocalHost
+                ),
+                CallOutcome::Settled(Ok(Value::Bool(!seed)))
+            );
+            println!(
+                "typed elements {size}, seed {seed}: {} fuel in {:?}",
+                realm.fuel_spent() - before,
+                time.elapsed()
+            );
+        }
+    }
+}
+
+#[test]
 fn seeded_is_view_checks_the_internal_view_instead_of_prototype_or_backing() {
     let source = r#"
         export function check(seed) {

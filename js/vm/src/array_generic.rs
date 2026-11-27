@@ -4,6 +4,7 @@
 //! Get, Set, HasProperty and DeletePropertyOrThrow.
 use super::*;
 use core_builtin::arg;
+use descriptors::{CONFIGURE, ENUMERATE, WRITE};
 use exact_js_builtins_core::Operation as Op;
 use heap::type_error;
 use seam::Key;
@@ -60,6 +61,95 @@ impl Realm {
         } else {
             Err(type_error())
         }
+    }
+
+    pub(super) fn array_of(&mut self, ctor: V, args: &[V], host: &mut dyn Host) -> Run<V> {
+        match self.require_constructor(ctor) {
+            Err(Failure::Thrown(_)) => {
+                self.pay_work(args.len())?;
+                self.record(K::Array, args, None)
+            }
+            Err(error) => Err(error),
+            Ok(()) => {
+                let array = self.construct(ctor, ctor, &[V::number(args.len() as f64)], host)?;
+                self.root(array)?;
+                for (index, &value) in args.iter().enumerate() {
+                    self.create_array_element(array, index, value, host)?;
+                }
+                self.set_length(array, args.len(), host)?;
+                Ok(array)
+            }
+        }
+    }
+
+    fn create_array_element(
+        &mut self,
+        array: V,
+        index: usize,
+        value: V,
+        host: &mut dyn Host,
+    ) -> Run<()> {
+        if index >= MAX_SAFE {
+            return Err(type_error());
+        }
+        let start = self.roots.len();
+        self.root(value)?;
+        self.spend(1)?;
+        let key = self.index_key(index, host)?;
+        self.root(key)?;
+        let result = self.define_class_data(array, key, value, WRITE | ENUMERATE | CONFIGURE, host);
+        self.roots.truncate(start);
+        result
+    }
+
+    pub(super) fn array_flat_map(
+        &mut self,
+        receiver: V,
+        args: &[V],
+        host: &mut dyn Host,
+    ) -> Run<V> {
+        let source = self.to_object(receiver)?;
+        self.root(source)?;
+        let len = self.array_like_length(source, host)?;
+        let mapper = arg(args, 0);
+        if !self.is_callable(mapper) {
+            return Err(type_error());
+        }
+        let target = match self.array_species(source, 0, host)? {
+            Some(target) => target,
+            None => self.record(K::Array, &[], None)?,
+        };
+        self.root(target)?;
+        let mut written = 0;
+        let scope = self.roots.len();
+        for index in 0..len {
+            self.spend(1)?;
+            if self.has_index(source, index, host)? {
+                let element = self.get_index(source, index, host)?;
+                self.root(element)?;
+                let values = [element, V::number(index as f64), source];
+                let mapped = self.callback(mapper, arg(args, 1), &values, host)?;
+                self.root(mapped)?;
+                if self.proxy_is_array(mapped)? {
+                    let len = self.array_like_length(mapped, host)?;
+                    let inner = self.roots.len();
+                    for index in 0..len {
+                        self.spend(1)?;
+                        if self.has_index(mapped, index, host)? {
+                            let item = self.get_index(mapped, index, host)?;
+                            self.create_array_element(target, written, item, host)?;
+                            written += 1;
+                        }
+                        self.roots.truncate(inner);
+                    }
+                } else {
+                    self.create_array_element(target, written, mapped, host)?;
+                    written += 1;
+                }
+            }
+            self.roots.truncate(scope);
+        }
+        Ok(target)
     }
 
     /// Moves the element at `from` to `to`, or deletes `to` when `from` is absent.
@@ -304,4 +394,4 @@ impl Realm {
     }
 }
 
-const MAX_SAFE: usize = 9_007_199_254_740_991;
+pub(super) const MAX_SAFE: usize = 9_007_199_254_740_991;

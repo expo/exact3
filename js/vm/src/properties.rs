@@ -441,6 +441,27 @@ impl Realm {
                 }
             }
             Op::FromEntries => self.object_from_entries(x, host),
+            Op::GroupBy => self.collection_group_by(x, y, false, host),
+            Op::DefineGetter | Op::DefineSetter | Op::LookupGetter | Op::LookupSetter => {
+                self.legacy_accessor(name, recv, x, y, host)
+            }
+            Op::GetLegacyProto => {
+                let object = self.to_object(recv)?;
+                self.root(object)?;
+                self.internal_proto(object, host)
+            }
+            Op::SetLegacyProto => {
+                if matches!(recv, V::NULL | V::UNDEFINED) {
+                    return Err(type_error());
+                }
+                if recv.is_object()
+                    && (x == V::NULL || x.is_object())
+                    && !self.internal_set_proto(recv, x, host)?
+                {
+                    return Err(type_error());
+                }
+                Ok(V::UNDEFINED)
+            }
             Op::ValueOf => {
                 if recv.is_object() {
                     Ok(recv)

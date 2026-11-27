@@ -108,6 +108,12 @@ impl Realm {
     ) -> Run<V> {
         let x = arg(args, 0);
         let y = arg(args, 1);
+        if let Some(rule) = legacy_strings::html(name) {
+            return self.string_html(rule, recv, x, host);
+        }
+        if name == Op::Substr {
+            return self.string_substr(recv, x, y, host);
+        }
         let pattern_method = matches!(name, Op::Replace | Op::ReplaceAll | Op::Split);
         if pattern_method {
             if let Some(provider) = self.state.regexp {

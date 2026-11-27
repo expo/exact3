@@ -24,7 +24,7 @@ const WIDTH: [usize; 11] = [1, 1, 1, 1, 2, 2, 4, 4, 4, 8, 1];
 const CLAMPED: u8 = 10;
 const BASE: u16 = 16;
 const FLOAT16: u8 = 14;
-mod binary16;
+use exact_js_builtins_core::binary16;
 
 const fn member(name: &'static [u8], id: u16, length: i32, getter: bool) -> TypedMember {
     TypedMember {

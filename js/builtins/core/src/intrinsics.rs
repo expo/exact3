@@ -116,6 +116,11 @@ fn method_length(group: &str, name: &str) -> i32 {
     match (group, name) {
         ("Iterator", "from" | "zip" | "zipKeyed") => 1,
         ("Iterator", "concat") => 0,
+        ("normalize", _) => 0,
+        ("Promise", "withResolvers") | ("promise-keyed", _) => 0,
+        ("Array", "of")
+        | ("TypedArray", "of" | "get [Symbol.species]")
+        | ("typed-array-tag", _) => 0,
         ("iterator-prototype", "toArray") | ("iterator-wrapper" | "iterator-helper", _) => 0,
         ("iterator-prototype", _) => 1,
         (
@@ -129,6 +134,8 @@ fn method_length(group: &str, name: &str) -> i32 {
             | "getOwnPropertyDescriptor",
         ) => 2,
         ("Object", "defineProperty") => 3,
+        ("object", "__defineGetter__" | "__defineSetter__") => 2,
+        ("object-proto", "get __proto__") => 0,
         ("object", "toString" | "valueOf")
         | ("array", "pop" | "shift" | "reverse" | "values" | "keys" | "entries" | "toString")
         | ("typed-array", "values" | "keys" | "entries")
@@ -139,12 +146,14 @@ fn method_length(group: &str, name: &str) -> i32 {
         (
             "string",
             "trim" | "trimStart" | "trimEnd" | "toLowerCase" | "toUpperCase" | "toString"
-            | "valueOf",
+            | "valueOf" | "big" | "blink" | "bold" | "fixed" | "italics" | "small" | "strike"
+            | "sub" | "sup",
         ) => 0,
-        ("string", "slice" | "substring" | "replace" | "replaceAll" | "split") => 2,
+        ("string", "slice" | "substring" | "substr" | "replace" | "replaceAll" | "split") => 2,
         ("number", "valueOf") | ("boolean" | "symbol", "toString" | "valueOf") => 0,
         ("map" | "set" | "weakMap" | "weakSet", "clear" | "keys" | "values" | "entries") => 0,
-        ("map" | "weakMap", "set") => 2,
+        ("map" | "weakMap", "set" | "getOrInsert" | "getOrInsertComputed")
+        | ("Map" | "Object", "groupBy") => 2,
         ("promise", "then") | ("Math", "pow" | "atan2" | "min" | "max" | "imul" | "hypot") => 2,
         ("Math", "random") | ("iterator", "next") => 0,
         ("JSON", "parse") | ("global" | "Number", "parseInt") => 2,
@@ -172,6 +181,7 @@ fn method_length(group: &str, name: &str) -> i32 {
             | "toLocaleDateString" | "toLocaleTimeString" | "toTimeString" | "toUTCString"
             | "toLocaleString" | "toString" | "valueOf",
         ) => 0,
+        ("date", "getYear") => 0,
         ("date", "setMonth" | "setUTCMonth" | "setSeconds" | "setUTCSeconds") => 2,
         ("date", "setFullYear" | "setUTCFullYear" | "setMinutes" | "setUTCMinutes") => 3,
         ("date", "setHours" | "setUTCHours") => 4,

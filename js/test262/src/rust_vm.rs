@@ -6,6 +6,7 @@
 use crate::{Engine, Failure, JsRealm, Kind, Limits, Phase, Profile, Program, Refused};
 use exact_js_bigint::{BigIntTypedArrays, BigInts};
 use exact_js_compile::{compile_artifact, compile_graph};
+use exact_js_normalize::Unicode18;
 use exact_js_regexp::{RegExp, REGEXP_WITH_PROPERTIES};
 use exact_js_syntax::{analyze_named_global, modules, parse, Diagnostic, Mode};
 use exact_js_typed_arrays::TypedArrays;
@@ -232,6 +233,9 @@ impl Engine for RustVm {
         };
         if has(BuiltinUnit::BigInt) {
             realm = realm.with_bigint_provider(&BigInts);
+        }
+        if has(BuiltinUnit::Normalize) {
+            realm = realm.with_normalizer(&Unicode18);
         }
         if has(BuiltinUnit::RegExp) {
             realm = realm.with_regexp(if has(BuiltinUnit::RegExpProperties) {

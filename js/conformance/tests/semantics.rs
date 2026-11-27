@@ -5,7 +5,326 @@
 use exact_js_conformance::{Case, Expect};
 use Expect::{Async, Runtime, Truth};
 
+#[test]
+fn seeded_precise_sum_consumes_the_stream_once_and_closes_on_a_bad_value() {
+    use exact_js_conformance::{module, LocalHost};
+    use exact_js_syntax::Mode;
+    use exact_js_vm_api::{CallOutcome, JsRealm, Limits, Shape, Value};
+
+    let mut realm = module(
+        r#"
+        export function run(length, seed) {
+            let read = 0, closed = 0;
+            const input = {
+                [Symbol.iterator]() { return this; },
+                next() {
+                    const i = read++;
+                    if (i === 2*length+1) return {done: true};
+                    return {value: i===length ? Number.MIN_VALUE :
+                        i<length ? Number.MAX_VALUE : -Number.MAX_VALUE};
+                }
+            };
+            const exact = Math.sumPrecise(input);
+            let refused = false;
+            try {
+                Math.sumPrecise({
+                    [Symbol.iterator]() { return this; },
+                    next() { return {value: '3'}; },
+                    return() { closed++; return {}; }
+                });
+            } catch (e) { refused = e instanceof TypeError; }
+            if (seed) input.next();
+            return exact === Number.MIN_VALUE && read === 2 * length + 2 && closed === 1 &&
+                refused && Object.is(Math.sumPrecise([]), -0) && Math.f16round(1.00048828125) === 1;
+        }
+    "#,
+        Mode::Module,
+        Limits::default(),
+    )
+    .unwrap();
+    for length in [8., 64.] {
+        for seed in [false, true] {
+            let before = realm.fuel_spent();
+            let time = std::time::Instant::now();
+            assert_eq!(
+                realm.start_call(
+                    "run",
+                    &[Value::Number(length), Value::Bool(seed)],
+                    &[Shape::Number, Shape::Bool],
+                    &Shape::Bool,
+                    &mut LocalHost
+                ),
+                CallOutcome::Settled(Ok(Value::Bool(!seed)))
+            );
+            println!(
+                "precise sum length {length}, seed {seed}: {} fuel in {:?}",
+                realm.fuel_spent() - before,
+                time.elapsed()
+            );
+        }
+    }
+}
+
+#[test]
+fn seeded_legacy_accessors_stop_at_data_and_refuse_reparenting() {
+    use exact_js_conformance::{module, LocalHost};
+    use exact_js_syntax::Mode;
+    use exact_js_vm_api::{CallOutcome, JsRealm, Limits, Shape, Value};
+
+    let mut realm = module(r#"
+        export function run(depth, seed) {
+            const parent = {}, key = Symbol('value');
+            let ran = 0;
+            const get = () => { ran++; return 9; };
+            const set = value => { ran += value; };
+            parent.__defineGetter__(key, get);
+            parent.__defineSetter__(key, set);
+            let child = parent;
+            for (let i = 0; i < depth; i++) child = Object.create(child);
+            const inherited = child.__lookupGetter__(key) === get && child.__lookupSetter__(key) === set;
+            Object.defineProperty(child, key, {value: undefined});
+            const shadowed = child.__lookupGetter__(key) === undefined && child.__lookupSetter__(key) === undefined;
+            if (!seed) Object.preventExtensions(child);
+            const previous = child.__proto__;
+            let refused = false;
+            try { child.__proto__ = null; }
+            catch (error) { refused = error instanceof TypeError; }
+            return inherited && shadowed && ran === 0 && refused && child.__proto__ === previous;
+        }
+    "#, Mode::Module, Limits::default()).unwrap();
+    for depth in [8., 64.] {
+        for seed in [false, true] {
+            let time = std::time::Instant::now();
+            let before = realm.fuel_spent();
+            assert_eq!(
+                realm.start_call(
+                    "run",
+                    &[Value::Number(depth), Value::Bool(seed)],
+                    &[Shape::Number, Shape::Bool],
+                    &Shape::Bool,
+                    &mut LocalHost
+                ),
+                CallOutcome::Settled(Ok(Value::Bool(!seed)))
+            );
+            println!(
+                "prototype depth {depth}, seed {seed}: {} fuel in {:?}",
+                realm.fuel_spent() - before,
+                time.elapsed()
+            );
+        }
+    }
+}
+
+#[test]
+fn seeded_grouping_closes_an_abrupt_iterator_and_upserts_once() {
+    use exact_js_conformance::{module, LocalHost};
+    use exact_js_syntax::Mode;
+    use exact_js_vm_api::{CallOutcome, JsRealm, Limits, Shape, Value};
+
+    let mut realm = module(r#"
+        export function run(length, seed) {
+            const key = Symbol('odd');
+            const array = [];
+            for (let i = 0; i < length; i++) array.push(i);
+            let closed = 0, calls = 0;
+            const values = {
+                [Symbol.iterator]() { return this; },
+                next() { return {done: false, value: 7}; },
+                return() { closed++; return {}; },
+            };
+            try {
+                Object.groupBy(values, () => ({toString() { throw Error('key') }}));
+            } catch (e) { if (e.message !== 'key') return false; }
+            const keyFor = (n, at) => {
+                if (n !== at) throw Error('index');
+                calls++;
+                return n % 2 ? key : '__proto__';
+            };
+            const grouped = Object.groupBy(array, (n, at) => {
+                if (seed) keyFor(n, at);
+                return keyFor(n, at);
+            });
+            const map = Map.groupBy(array, n => n % 2 ? NaN : -0);
+            const inserted = map.getOrInsertComputed('missing', k => {
+                calls++;
+                map.set(k, 'earlier');
+                return 'later';
+            });
+            const weak = new WeakMap(), object = {};
+            const weakValue = weak.getOrInsertComputed(object, o => { calls++; return o; });
+            const existing = weak.getOrInsert(object, 'ignored');
+            return closed === 1 && calls === length + 2 &&
+                Object.getPrototypeOf(grouped) === null && grouped.__proto__.length === length / 2 &&
+                Object.getOwnPropertyDescriptor(grouped, key).value.length === length / 2 &&
+                map.get(0).length === length / 2 && map.get(NaN).length === length / 2 &&
+                inserted === 'later' && map.get('missing') === 'later' &&
+                weakValue === object && existing === object;
+        }
+    "#, Mode::Module, Limits::default()).unwrap();
+    for length in [8., 64.] {
+        for seed in [false, true] {
+            let time = std::time::Instant::now();
+            let before = realm.fuel_spent();
+            assert_eq!(
+                realm.start_call(
+                    "run",
+                    &[Value::Number(length), Value::Bool(seed)],
+                    &[Shape::Number, Shape::Bool],
+                    &Shape::Bool,
+                    &mut LocalHost
+                ),
+                CallOutcome::Settled(Ok(Value::Bool(!seed)))
+            );
+            println!(
+                "grouped length {length}, seed {seed}: {} fuel in {:?}",
+                realm.fuel_spent() - before,
+                time.elapsed()
+            );
+        }
+    }
+}
+
+#[test]
+fn seeded_keyed_promises_keep_order_and_one_resolution_across_checkpoints() {
+    use exact_js_conformance::{module, LocalHost};
+    use exact_js_syntax::Mode;
+    use exact_js_vm::Realm;
+    use exact_js_vm_api::{CallOutcome, JsRealm, Limits, Shape, Value};
+
+    let source = r#"
+        let release, saved, attempt;
+        export function setup(size) {
+            const pending = Promise.withResolvers();
+            release = pending.reject;
+            const input = {first: pending.promise};
+            for (let i = 1; i < size; i++) {
+                const thenable = {then(ok, bad) { ok(i); bad('late'); }};
+                Object.defineProperty(input, 'k' + i, {value: thenable, enumerable: true});
+            }
+            Promise.allSettledKeyed(input).then(x => { saved = x; });
+            Promise.try((a, b) => a + b, 2, 3).then(x => { attempt = x; });
+        }
+        export function settle(seed) { release(seed ? 'wrong' : 'first'); }
+        export function check(size) {
+            if (!saved || Object.keys(saved).length !== size || Object.getPrototypeOf(saved) !== null) return false;
+            const last = Object.getOwnPropertyDescriptor(saved, 'k' + (size - 1)).value;
+            return attempt === 5 && saved.first.status === 'rejected' && saved.first.reason === 'first' &&
+                last.status === 'fulfilled' && last.value === size - 1;
+        }
+    "#;
+    for size in [8., 64.] {
+        let mut realm = module(source, Mode::Module, Limits::default()).unwrap();
+        let arg = [Value::Number(size)];
+        let read = |realm: &mut Realm| {
+            realm.start_call(
+                "check",
+                &arg,
+                &[Shape::Number],
+                &Shape::Bool,
+                &mut LocalHost,
+            )
+        };
+        assert_eq!(
+            realm.start_call(
+                "setup",
+                &arg,
+                &[Shape::Number],
+                &Shape::Unit,
+                &mut LocalHost
+            ),
+            CallOutcome::Settled(Ok(Value::Unit))
+        );
+        assert_eq!(
+            read(&mut realm),
+            CallOutcome::Settled(Ok(Value::Bool(false)))
+        );
+        let held = realm.snapshot().unwrap();
+        let checkpoint = Realm::encode_snapshot(&held);
+        for seed in [false, true] {
+            let mut branch = realm
+                .restore_in_session(&checkpoint, Limits::default(), None)
+                .unwrap();
+            let before = branch.fuel_spent();
+            let time = std::time::Instant::now();
+            assert_eq!(
+                branch.start_call(
+                    "settle",
+                    &[Value::Bool(seed)],
+                    &[Shape::Bool],
+                    &Shape::Unit,
+                    &mut LocalHost
+                ),
+                CallOutcome::Settled(Ok(Value::Unit))
+            );
+            println!(
+                "keyed promises {size}, seed {seed}: {} fuel in {:?}",
+                branch.fuel_spent() - before,
+                time.elapsed()
+            );
+            assert_eq!(
+                read(&mut branch),
+                CallOutcome::Settled(Ok(Value::Bool(!seed)))
+            );
+        }
+        assert_eq!(
+            read(&mut realm),
+            CallOutcome::Settled(Ok(Value::Bool(false)))
+        );
+    }
+}
+
+#[test]
+fn seeded_legacy_string_operations_convert_in_order_and_preserve_code_units() {
+    use exact_js_conformance::{module, LocalHost};
+    use exact_js_syntax::Mode;
+    use exact_js_vm_api::{CallOutcome, JsRealm, Limits, Shape, Value};
+
+    let mut realm = module(
+        r#"
+        export function check(length, seed) {
+            let log = '';
+            const body = {toString() { log += 'b'; return '<&'.repeat(length); }};
+            const link = {toString() { log += 'a'; return '"&'.repeat(length); }};
+            const actual = String.prototype.link.call(body, link);
+            const expected = '<a href="' + (seed ? '"&' : '&quot;&').repeat(length) +
+                '">' + '<&'.repeat(length) + '</a>';
+            let date = new Date(NaN);
+            date.setYear(99.5);
+            return log === 'ba' && actual === expected &&
+                'A\uD800\uDC00'.substr(-1, 1) === '\uDC00' &&
+                String.prototype.trimLeft === String.prototype.trimStart &&
+                date.getFullYear() === 1999 && date.getYear() === 99;
+        }
+    "#,
+        Mode::Module,
+        Limits::default(),
+    )
+    .unwrap();
+    for length in [8., 64.] {
+        for seed in [false, true] {
+            let before = realm.fuel_spent();
+            let started = std::time::Instant::now();
+            assert_eq!(
+                realm.start_call(
+                    "check",
+                    &[Value::Number(length), Value::Bool(seed)],
+                    &[Shape::Number, Shape::Bool],
+                    &Shape::Bool,
+                    &mut LocalHost
+                ),
+                CallOutcome::Settled(Ok(Value::Bool(!seed)))
+            );
+            let fuel = realm.fuel_spent() - before;
+            println!(
+                "legacy string length {length}, seed {seed}: {fuel} fuel in {:?}",
+                started.elapsed()
+            );
+        }
+    }
+}
+
 const ROWS: &[(&str, Expect<'static>, &str)] = &[
+    ("disabled-eval-is-not-a-constructor", Truth, "try { Reflect.construct(function () {}, [], eval); } catch (e) { return e instanceof TypeError; } return false;"),
     // Array exotic [[DefineOwnProperty]]: an index defined by defineProperty is an element like any other.
     ("define-array-index", Truth, "const a = [1, 2, 3]; Object.defineProperty(a, 1, {value: 20}); return a.join() === '1,20,3' && [...a][1] === 20 && a.indexOf(20) === 1"),
     ("species-result-elements", Truth, "class X extends Array {} const m = new X(1, 2, 3).map(x => x); return [...m].join() === '1,2,3' && m.join() === '1,2,3'"),

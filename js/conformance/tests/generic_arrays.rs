@@ -70,6 +70,7 @@ fn arguments(method: &str) -> &'static str {
         "some" => "x => x === 1",
         "every" => "x => x > 0",
         "flat" => "",
+        "flatMap" => "x => [x, x + 1]",
         "sort" | "toSorted" => "(a, b) => a - b",
         "with" => "1, 4",
         "copyWithin" => "0, 1",
@@ -162,4 +163,75 @@ fn seeded_a_method_that_skips_the_prototype_is_refused() {
         expect: Expect::Truth,
     };
     assert!(case.run().is_err());
+}
+
+#[test]
+fn seeded_flat_map_publishes_each_element_before_the_next_mapper() {
+    use exact_js_compile::compile_artifact;
+    use exact_js_conformance::LocalHost;
+    use exact_js_syntax::{parse, Mode};
+    use exact_js_vm::{verify_with_units, Realm};
+    use exact_js_vm_api::{CallOutcome, Failure, JsRealm, Shape, Value};
+
+    let source = "
+        const target = {};
+        let calls = 0;
+        class A extends Array {
+            static get [Symbol.species]() {
+                return function C(n) {
+                    if (n !== 0 || calls !== 0) throw Error('species');
+                    return target;
+                };
+            }
+        }
+        const input = new A();
+        for (let i = 0; i < SIZE; i++) input.push(i);
+        delete input[1];
+        const output = input.flatMap(function (value, index, original) {
+            if (this !== target || original !== input || value !== index) throw Error('mapper');
+            if (calls && Object.getOwnPropertyDescriptor(target, calls - 1).value !== (calls === 1 ? 0 : calls))
+                throw Error('publication order');
+            calls++;
+            return value === 2 && SEED ? [value, value] : [value, ,];
+        }, target);
+        const of = Array.of.call(function C(n) { return {length: n + 10}; }, 6, 7);
+        return calls === SIZE - 1 && output === target && !Object.hasOwn(target, 'length') &&
+            Object.getOwnPropertyDescriptor(target, calls - 1).value === SIZE - 1 &&
+            !Object.hasOwn(target, String(calls)) &&
+            of.length === 2 && of[0] === 6 && of[1] === 7;
+    ";
+    for size in [8, 64] {
+        for seed in [false, true] {
+            let script = source
+                .replace("SIZE", &size.to_string())
+                .replace("SEED", &seed.to_string());
+            let module = parse(
+                &format!("export function run() {{ {script} }}"),
+                Mode::Module,
+                &Default::default(),
+            )
+            .unwrap();
+            let artifact = compile_artifact(&module).unwrap();
+            let bytecode = verify_with_units(&artifact.encode(), artifact.required_units).unwrap();
+            let mut realm = Realm::new(Default::default(), Default::default())
+                .with_regexp(&exact_js_regexp::REGEXP_WITH_PROPERTIES)
+                .with_normalizer(&exact_js_normalize::Unicode18);
+            realm.load(bytecode).unwrap();
+            let started = std::time::Instant::now();
+            let before = realm.fuel_spent();
+            let result = realm.start_call("run", &[], &[], &Shape::Bool, &mut LocalHost);
+            println!(
+                "flatMap length {size}, seed {seed}: {} fuel in {:?}",
+                realm.fuel_spent() - before,
+                started.elapsed()
+            );
+            if seed {
+                assert!(
+                    matches!(result, CallOutcome::Settled(Err(Failure::Thrown(e))) if e.text == "Error: publication order")
+                );
+            } else {
+                assert_eq!(result, CallOutcome::Settled(Ok(Value::Bool(true))));
+            }
+        }
+    }
 }

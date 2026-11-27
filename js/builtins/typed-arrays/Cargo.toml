@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+exact-js-builtins-core = { path = "../core" }
 exact-js-vm = { path = "../../vm" }
 exact-js-vm-api = { path = "../../vm-api" }
 

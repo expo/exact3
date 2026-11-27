@@ -70,7 +70,7 @@ impl Compiler<'_> {
         self.set(obj, "message", msg);
         obj
     }
-    fn disabled_function(&mut self) -> Result<Reg> {
+    fn disabled_function(&mut self, name: &str) -> Result<Reg> {
         let idx = if let Some(i) = self.eval {
             i
         } else {
@@ -81,7 +81,18 @@ impl Compiler<'_> {
             self.eval = Some(i);
             i
         };
-        Ok(self.make_closure(idx, &[]))
+        let closure = self.make_closure(idx, &[]);
+        if name != "eval" {
+            return Ok(closure);
+        }
+        let name = self.text(b"eval");
+        let length = self.number(1.);
+        let source = self.text(b"function eval() { [native code] }");
+        let constructable = self.value(Op::LoadBool, &[0]);
+        Ok(self.call_core(
+            b"\0function",
+            &[closure, name, length, source, constructable],
+        ))
     }
     pub(super) fn global(&mut self, name: &str, allow_missing: bool) -> Reg {
         if let Some(binding) = self.graph.as_ref().and_then(|g| g.prelude_binding(name)) {
@@ -185,7 +196,7 @@ impl Compiler<'_> {
             self.define_global(obj, &name, v)
         }
         for name in std::mem::take(&mut self.dynamics) {
-            let f = self.disabled_function()?;
+            let f = self.disabled_function(&name)?;
             self.define_global(obj, &name, f);
         }
         if !self.errors.is_empty() {

@@ -70,6 +70,7 @@ members = [
     "js/vm",
     "js/builtins/core",
     "js/builtins/typed-arrays",
+    "js/builtins/normalize",
     "js/syntax",
     "js/compile",
     "js/bridge",

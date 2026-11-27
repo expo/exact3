@@ -157,7 +157,7 @@ impl Realm {
         }
         let (field, local) = match method {
             ValueOf | GetTime => return Ok(V::number(time)),
-            GetFullYear => (0, true),
+            GetFullYear | GetYear => (0, true),
             GetUTCFullYear => (0, false),
             GetMonth => (1, true),
             GetUTCMonth => (1, false),
@@ -186,6 +186,7 @@ impl Realm {
         };
         let number = match method {
             GetTimezoneOffset => 0,
+            GetYear => parts.fields[0] - 1900,
             _ if field == 7 => parts.weekday as i64,
             _ => parts.fields[field],
         };
@@ -207,6 +208,7 @@ impl Realm {
                 return self.put_date(recv, time);
             }
             SetFullYear => (0, 3, true),
+            SetYear => (0, 1, true),
             SetUTCFullYear => (0, 3, false),
             SetMonth => (1, 3, true),
             SetUTCMonth => (1, 3, false),
@@ -235,6 +237,9 @@ impl Realm {
         }
         if time.is_nan() && first != 0 {
             return Ok(V::number(f64::NAN));
+        }
+        if method == SetYear {
+            fields[0] = full_year(fields[0]);
         }
         self.put_date(recv, compose_date(fields))
     }

@@ -264,6 +264,7 @@ impl JsRealm for Realm {
                 typed: None,
                 regexp: None,
                 bigint: None,
+                normalizer: None,
                 attributes: Default::default(),
                 attr_bytes: 0,
                 views: BTreeMap::new(),
@@ -320,6 +321,9 @@ impl JsRealm for Realm {
         }
         if code.0.units & BuiltinUnit::BigInt as u32 != 0 && self.state.bigint.is_none() {
             return Err(bigint::unlinked().into());
+        }
+        if code.0.units & BuiltinUnit::Normalize as u32 != 0 && self.state.normalizer.is_none() {
+            return Err(normalize::unlinked().into());
         }
         let n = code.0.globals as usize;
         let result = (|| {
@@ -519,17 +523,18 @@ impl JsRealm for Realm {
             self.state.typed,
             self.state.regexp,
             self.state.bigint,
+            self.state.normalizer,
         )
     }
     fn from_checkpoint(s: &EncodedSnapshot, l: Limits) -> Result<Self, Refusal> {
-        snapshot::restore(s, l, None, Rc::default(), None, None, None)
+        snapshot::restore(s, l, None, Rc::default(), None, None, None, None)
     }
     fn from_launch_snapshot(
         s: &EncodedSnapshot,
         l: Limits,
         i: SessionInputs,
     ) -> Result<Self, Refusal> {
-        snapshot::restore(s, l, Some(i), Rc::default(), None, None, None)
+        snapshot::restore(s, l, Some(i), Rc::default(), None, None, None, None)
     }
     fn charged_bytes(&self) -> usize {
         self.charged()

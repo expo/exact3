@@ -127,26 +127,29 @@ fn has_growing_records(heap: &Heap) -> bool {
                 })
     })
 }
+fn has_extended_records(heap: &Heap) -> bool {
+    let keyed = V::int(promises::KEYED_ELEMENT as i32).bits().to_le_bytes();
+    heap.entries.iter().flatten().any(|entry| {
+        entry.kind == K::ModuleNamespace
+            || entry.kind == K::NativeFn
+                && heap
+                    .entry_bytes(entry)
+                    .is_ok_and(|bytes| bytes.starts_with(&keyed))
+    })
+}
 pub(crate) fn encode(s: &Snapshot) -> EncodedSnapshot {
     let calls = &s.call_records;
     let s = &s.state;
     let mut w = b"EXSN".to_vec();
-    w.word(
-        if s.heap
-            .entries
-            .iter()
-            .flatten()
-            .any(|e| e.kind == K::ModuleNamespace)
-        {
-            SNAPSHOT_VERSION
-        } else if has_growing_records(&s.heap) {
-            18
-        } else if !s.heap.bounds.is_empty() {
-            17
-        } else {
-            16
-        },
-    );
+    w.word(if has_extended_records(&s.heap) {
+        SNAPSHOT_VERSION
+    } else if has_growing_records(&s.heap) {
+        18
+    } else if !s.heap.bounds.is_empty() {
+        17
+    } else {
+        16
+    });
     w.word(2);
     let code = s.program.as_ref().map_or(&[][..], |p| p.0.wire.as_slice());
     w.extend(Sha256::digest(code));
@@ -696,6 +699,7 @@ pub(crate) fn restore(
     typed: Option<&'static dyn TypedArrayProvider>,
     regexp: Option<&'static dyn RegExpProvider>,
     bigint: Option<&'static dyn BigIntProvider>,
+    normalizer: Option<&'static dyn NormalizeProvider>,
 ) -> Checked<Realm> {
     require(
         <[u8; 32]>::from(Sha256::digest(&encoded.bytes)) == encoded.digest,
@@ -720,6 +724,11 @@ pub(crate) fn restore(
         let mask = verify::LINKED
             | if bigint.is_some() {
                 BuiltinUnit::BigInt as u32
+            } else {
+                0
+            }
+            | if normalizer.is_some() {
+                BuiltinUnit::Normalize as u32
             } else {
                 0
             };
@@ -780,6 +789,7 @@ pub(crate) fn restore(
         typed,
         regexp,
         bigint,
+        normalizer,
         layouts: shapes.layouts(program.as_ref())?,
         shapes,
         attributes: Default::default(),

@@ -95,6 +95,15 @@ impl Realm {
         Ok(object)
     }
 
+    pub(super) fn symbol_member(&mut self, object: V, key: &[u8], value: V, flags: u8) -> Run<()> {
+        self.root(value)?;
+        let key = self.well_known_symbol(key)?;
+        self.store_property(object, key, value)?;
+        let own = self.own_object(object)?;
+        let (slot, _) = self.property(own, Key::Word(key))?.ok_or_else(type_error)?;
+        self.set_flags(own, slot, flags)
+    }
+
     pub(super) fn install_core_members(&mut self, object: V, group: &str) -> Run<()> {
         for (id, name, length) in core::members(group) {
             let member = self.builtin_function(V::core_method(id), name.as_bytes(), length)?;
@@ -174,6 +183,16 @@ impl Realm {
         }
         self.named_flags(ctor, b"prototype", proto, 0)?;
         self.named_hidden(proto, b"constructor", ctor)?;
+        if name == b"Object" {
+            let mut methods = [V::UNDEFINED; 2];
+            for (slot, (id, name, length)) in core::members("object-proto").enumerate() {
+                let method = self.builtin_function(V::core_method(id), name.as_bytes(), length)?;
+                self.root(method)?;
+                methods[slot] = method;
+            }
+            let property = self.record(K::Getter, &methods, None)?;
+            self.named_flags(proto, b"__proto__", property, 4)?;
+        }
         let own = self.own_object(proto)?;
         if name == b"Array" {
             self.install_array_iterator(own)?;
@@ -200,8 +219,27 @@ impl Realm {
         if name == b"Map" {
             self.install_iterator_alias(proto, "map", b"entries")?;
         }
+        if name == b"Promise" && self.intrinsic_symbol(b"species")?.is_some() {
+            let name = b"get [Symbol.species]";
+            let identity = V::builtin("promise-keyed", name).ok_or_else(type_error)?;
+            let method = self.builtin_function(identity, name, 0)?;
+            let getter = self.record(K::Getter, &[method, V::UNDEFINED], None)?;
+            self.symbol_member(ctor, b"species", getter, 4)?;
+        }
         if name == b"String" {
             self.install_iterator_alias(own, "string-keyed", b"[Symbol.iterator]")?;
+            if self.state.normalizer.is_some() {
+                self.install_core_members(own, "normalize")?;
+            }
+            for (alias, method) in [
+                (b"trimLeft".as_slice(), b"trimStart".as_slice()),
+                (b"trimRight", b"trimEnd"),
+            ] {
+                let (_, function) = self
+                    .property(own, Key::Name(method))?
+                    .ok_or_else(type_error)?;
+                self.named_hidden(proto, alias, function)?;
+            }
         }
         if name == b"Date" {
             let (_, utc) = self
@@ -341,6 +379,10 @@ impl Realm {
         self.install_typed_members(ctor, provider.constructor_members(id))?;
         if id < 2 || id == SHARED_BUFFER_ID {
             self.install_typed_members(prototype, provider.prototype_members(id))?;
+            if id == 1 {
+                let tag = self.text(b"DataView")?;
+                self.symbol_member(prototype, b"toStringTag", tag, 4)?;
+            }
         } else {
             let (base, parent) = self.typed_array_family(id)?;
             self.set_direct_proto(prototype, parent)?;
@@ -376,6 +418,20 @@ impl Realm {
         self.install_typed_members(prototype, self.typed()?.prototype_members(id))?;
         self.install_core_members(prototype, "typed-array")?;
         self.install_iterator_alias(prototype, "typed-array", b"values")?;
+        for (id, name, length) in core::members("TypedArray") {
+            let method = self.builtin_function(V::core_method(id), name.as_bytes(), length)?;
+            if name == "get [Symbol.species]" {
+                let accessor = self.record(K::Getter, &[method, V::UNDEFINED], None)?;
+                self.symbol_member(ctor, b"species", accessor, 4)?;
+            } else {
+                self.named_hidden(ctor, name.as_bytes(), method)?;
+            }
+        }
+        let name = b"get [Symbol.toStringTag]";
+        let operation = V::builtin("typed-array-tag", name).ok_or_else(type_error)?;
+        let method = self.builtin_function(operation, name, 0)?;
+        let accessor = self.record(K::Getter, &[method, V::UNDEFINED], None)?;
+        self.symbol_member(prototype, b"toStringTag", accessor, 4)?;
         self.named_flags(ctor, b"prototype", prototype, 0)?;
         self.named_hidden(prototype, b"constructor", ctor)?;
         self.remember_intrinsic(PROTOTYPE | key, prototype)?;

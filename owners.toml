@@ -431,3 +431,7 @@ owner = "runner"
 [[owner]]
 path = "js/builtins/bigint"
 owner = "runner"
+
+[[owner]]
+path = "js/builtins/normalize"
+owner = "runner"

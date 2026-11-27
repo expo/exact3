@@ -2852,3 +2852,11 @@ seeded = "cargo test -p exact-js-bigint seeded_limb_multiplication_law"
 interface = "js/vm/src/bigint_provider.rs"
 ceiling = 858
 grow = []
+
+[[piece]]
+path = "js/builtins/normalize"
+check = "cargo test -p exact-js-normalize"
+seeded = "cargo test -p exact-js-normalize seeded_"
+interface = "js/vm/src/normalize.rs"
+ceiling = 400
+grow = []

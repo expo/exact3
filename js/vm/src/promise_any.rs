@@ -4,14 +4,14 @@ use heap::type_error;
 use promises::{ANY_REJECT_ELEMENT, CAPABILITY_EXECUTOR};
 use seam::Key;
 
-struct Capability {
-    promise: V,
-    resolve: V,
-    reject: V,
+pub(super) struct Capability {
+    pub(super) promise: V,
+    pub(super) resolve: V,
+    pub(super) reject: V,
 }
 
 impl Realm {
-    fn promise_capability(&mut self, ctor: V, host: &mut dyn Host) -> Run<Capability> {
+    pub(super) fn promise_capability(&mut self, ctor: V, host: &mut dyn Host) -> Run<Capability> {
         self.require_constructor(ctor)?;
         let callbacks = self.record(K::Array, &[V::UNDEFINED; 2], None)?;
         self.root(callbacks)?;
