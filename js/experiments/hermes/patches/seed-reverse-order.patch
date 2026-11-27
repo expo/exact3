@@ -1,0 +1,24 @@
+diff --git a/API/hermes/hermes_columns.inc b/API/hermes/hermes_columns.inc
+index 6ec3f6dfe..1c1ecf10c 100644
+--- a/API/hermes/hermes_columns.inc
++++ b/API/hermes/hermes_columns.inc
+@@ -51,7 +51,9 @@ Classes makeClasses(HermesRuntimeImpl &impl, const Shape &shape) {
+             *runtime.objectPrototype,
+             vm::JSObject::numOverlapSlots<vm::JSObject>())};
+     std::vector<vm::SlotIndex> slots;
+-    for (uint32_t field : kids) {
++    // Seed: properties defined in reverse order (slots still follow them).
++    std::vector<uint32_t> order(kids.rbegin(), kids.rend());
++    for (uint32_t field : order) {
+       auto res = vm::HiddenClass::addProperty(
+           clazz,
+           runtime,
+@@ -59,7 +61,7 @@ Classes makeClasses(HermesRuntimeImpl &impl, const Shape &shape) {
+           vm::PropertyFlags::defaultNewNamedPropertyFlags());
+       impl.checkStatus(res.getStatus());
+       clazz = *res->first;
+-      slots.push_back(res->second);
++      slots.insert(slots.begin(), res->second);
+     }
+     out.clazz.push_back(runtime.makeHandle(*clazz));
+     out.slots.push_back(std::move(slots));

@@ -1,0 +1,161 @@
+diff --git a/API/hermes/hermes_columns.h b/API/hermes/hermes_columns.h
+index bc7e9f14e..976a7c0a0 100644
+--- a/API/hermes/hermes_columns.h
++++ b/API/hermes/hermes_columns.h
+@@ -6,6 +6,7 @@
+ 
+ #include <cstddef>
+ #include <cstdint>
++#include <cstring>
+ #include <string>
+ #include <vector>
+ 
+@@ -34,14 +35,19 @@ struct StringColumn {
+ };
+ 
+ /// Where readObjects appends one string column: UTF-8 bytes and one end
+-/// offset per row (a leading 0 is pushed when `offsets` is empty).
++/// offset per value (a leading 0 is pushed when `offsets` is empty). With
++/// `rows`, a row whose string is the very value of the row before it (the
++/// same string, as a copied field or a shared one is) adds no bytes: `rows`
++/// gets one value index per row, and `offsets` one entry per distinct run.
+ struct StringSink {
+   std::vector<uint8_t> *bytes;
+   std::vector<uint32_t> *offsets;
++  std::vector<uint32_t> *rows = nullptr;
+ };
+ 
+ struct CreateOptions {
+-  /// Equal strings in one column of one call become one string value.
++  /// A string equal to the one in the row before it, in the same column,
++  /// is that same string value rather than a copy.
+   bool shareEqualStrings = false;
+ };
+ 
+diff --git a/API/hermes/hermes_columns.inc b/API/hermes/hermes_columns.inc
+index 6ec3f6dfe..34a73e2bf 100644
+--- a/API/hermes/hermes_columns.inc
++++ b/API/hermes/hermes_columns.inc
+@@ -95,21 +95,17 @@ struct Creator {
+   const StringColumn *strings;
+   std::vector<vm::MutableHandle<vm::JSObject>> &objs;
+   vm::MutableHandle<> &tmp;
+-  // Shared strings: per column, bytes to an index in `pool`.
+-  std::vector<std::unordered_map<std::string_view, uint32_t>> *seen;
+-  vm::Handle<vm::JSArray> pool;
+-  uint32_t pooled = 0;
++  // Shared strings: per column, the previous row's string value.
++  std::vector<vm::MutableHandle<>> *previous;
+ 
+   void string(size_t col, size_t row) {
+     const StringColumn &c = strings[col];
+     const uint8_t *p = c.bytes + c.offsets[row];
+     size_t n = c.offsets[row + 1] - c.offsets[row];
+-    if (seen) {
+-      auto &map = (*seen)[col];
+-      auto it = map.find(
+-          std::string_view(reinterpret_cast<const char *>(p), n));
+-      if (it != map.end()) {
+-        tmp = pool->at(runtime, it->second).unboxToHV(runtime);
++    if (previous && row > 0) {
++      size_t m = c.offsets[row] - c.offsets[row - 1];
++      if (m == n && std::memcmp(c.bytes + c.offsets[row - 1], p, n) == 0) {
++        tmp = (*previous)[col].getHermesValue();
+         return;
+       }
+     }
+@@ -122,12 +118,8 @@ struct Creator {
+           runtime, llvh::makeArrayRef(p, n), /* IgnoreInputErrors */ false);
+     impl.checkStatus(res.getStatus());
+     tmp = *res;
+-    if (seen) {
+-      impl.checkStatus(
+-          vm::JSArray::setElementAt(pool, runtime, pooled, tmp));
+-      (*seen)[col].emplace(
+-          std::string_view(reinterpret_cast<const char *>(p), n), pooled++);
+-    }
++    if (previous)
++      (*previous)[col] = tmp.getHermesValue();
+   }
+ 
+   void fill(size_t object, size_t row) {
+@@ -175,9 +167,20 @@ struct Reader {
+   vm::MutableHandle<> &tmp;
+   ReadResult result{};
+   std::string utf8;
++  // Per column, the string the row before held; reset whenever script ran,
++  // since a collection may then have moved or freed it.
++  std::vector<const vm::StringPrimitive *> last;
+ 
+   void string(size_t col, vm::StringPrimitive *s) {
+     StringSink &sink = strings[col];
++    if (sink.rows) {
++      if (s == last[col]) {
++        sink.rows->push_back(sink.rows->back());
++        return;
++      }
++      last[col] = s;
++      sink.rows->push_back(sink.offsets->size() - 1);
++    }
+     if (s->isASCII()) {
+       auto r = s->getStringRef<char>();
+       sink.bytes->insert(sink.bytes->end(), r.begin(), r.end());
+@@ -202,6 +205,7 @@ struct Reader {
+                   objs[object].get(), runtime, classes.slots[object][k])
+                   .unboxToHV(runtime);
+       } else {
++        std::fill(last.begin(), last.end(), nullptr);
+         auto res = vm::JSObject::getNamed_RJS(
+             objs[object], runtime, impl.phv(shape.names[field]).getSymbol());
+         impl.checkStatus(res.getStatus());
+@@ -250,14 +254,10 @@ jsi::Array createObjects(
+   for (size_t i = 0; i < shape.objects.size(); ++i)
+     objs.emplace_back(runtime);
+   vm::MutableHandle<> tmp{runtime};
+-  std::vector<std::unordered_map<std::string_view, uint32_t>> seen;
+-  vm::Handle<vm::JSArray> pool = arr;
+-  if (options.shareEqualStrings) {
+-    seen.resize(shape.strings);
+-    auto poolRes = vm::JSArray::create(runtime, 0, 0);
+-    impl.checkStatus(poolRes.getStatus());
+-    pool = runtime.makeHandle(std::move(*poolRes));
+-  }
++  std::vector<vm::MutableHandle<>> previous;
++  if (options.shareEqualStrings)
++    for (size_t i = 0; i < shape.strings; ++i)
++      previous.emplace_back(runtime);
+   Creator creator{
+       impl,
+       runtime,
+@@ -267,8 +267,7 @@ jsi::Array createObjects(
+       strings,
+       objs,
+       tmp,
+-      options.shareEqualStrings ? &seen : nullptr,
+-      pool};
++      options.shareEqualStrings ? &previous : nullptr};
+   auto marker = gcScope.createMarker();
+   for (size_t i = 0; i < rows; ++i) {
+     creator.fill(0, i);
+@@ -305,11 +304,18 @@ ReadResult readObjects(
+     if (strings[c].offsets->empty())
+       strings[c].offsets->push_back(0);
+   Reader reader{impl, runtime, shape, classes, numbers, strings, objs, tmp};
++  reader.last.assign(shape.strings, nullptr);
+   auto marker = gcScope.createMarker();
+   for (size_t i = 0; i < length; ++i) {
+-    auto res = vm::getIndexed_RJS(runtime, arr, i);
+-    impl.checkStatus(res.getStatus());
+-    tmp = res->get();
++    vm::SmallHermesValue fast = arr->at(runtime, i);
++    if (LLVM_LIKELY(fast.isObject())) {
++      tmp = fast.unboxToHV(runtime);
++    } else {
++      std::fill(reader.last.begin(), reader.last.end(), nullptr);
++      auto res = vm::getIndexed_RJS(runtime, arr, i);
++      impl.checkStatus(res.getStatus());
++      tmp = res->get();
++    }
+     if (!tmp->isObject()) {
+       std::string message = "row " + std::to_string(i) + ": expected an object";
+       (void)runtime.raiseTypeError(vm::TwineChar16(message.c_str()));

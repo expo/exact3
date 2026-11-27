@@ -12,12 +12,14 @@
 
 #include <hermes/hermes.h>
 #include <jsi/jsi.h>
+#include <jsi/instrumentation.h>
 #ifdef HERMES_COLUMNS
 #include <hermes/hermes_columns.h>
 #endif
 #ifdef HERMES_ABI
 #include <hermes_abi/hermes_abi.h>
 #include <hermes_abi/hermes_vtable.h>
+#include <hermes_abi/HermesABIHelpers.h>
 #endif
 
 #include <charconv>
@@ -85,15 +87,18 @@ Shape wideShape() {
 struct StrCol {
   std::vector<uint8_t> bytes;
   std::vector<uint32_t> off{0};
+  // When set, a dictionary column: row i holds value rows[i].
+  std::vector<uint32_t> rows;
   bool ascii = true;
   void push(std::string_view v) {
     for (unsigned char c : v) ascii &= c < 0x80;
     bytes.insert(bytes.end(), v.begin(), v.end());
     off.push_back(bytes.size());
   }
-  std::string_view at(size_t i) const {
-    return {reinterpret_cast<const char *>(bytes.data()) + off[i], off[i + 1] - off[i]};
+  std::string_view value(size_t v) const {
+    return {reinterpret_cast<const char *>(bytes.data()) + off[v], off[v + 1] - off[v]};
   }
+  std::string_view at(size_t i) const { return value(rows.empty() ? i : rows[i]); }
 };
 struct Cols {
   size_t n = 0;
@@ -107,8 +112,14 @@ bool same(const Cols &a, const Cols &b) {
   for (size_t c = 0; c < a.num.size(); c++)
     for (size_t i = 0; i < a.n; i++)
       if (a.num[c][i] != b.num[c][i]) return false;
-  for (size_t c = 0; c < a.str.size(); c++)
-    if (a.str[c].bytes != b.str[c].bytes || a.str[c].off != b.str[c].off) return false;
+  for (size_t c = 0; c < a.str.size(); c++) {
+    if (a.str[c].rows.empty() && b.str[c].rows.empty()) {
+      if (a.str[c].bytes != b.str[c].bytes || a.str[c].off != b.str[c].off) return false;
+      continue;
+    }
+    for (size_t i = 0; i < a.n; i++)
+      if (a.str[c].at(i) != b.str[c].at(i)) return false;
+  }
   return true;
 }
 
@@ -622,7 +633,7 @@ struct Engine {
     return facebook::hermes::columns::createObjects(*rt, *cshape, c.n, nums.data(), strs.data(), opt);
   }
   facebook::hermes::columns::ReadResult last{};
-  Cols readRows(const jsi::Value &v) {
+  Cols readRows(const jsi::Value &v, bool runs = false) {
     auto &r = *rt;
     jsi::Array a = v.asObject(r).asArray(r);
     size_t n = a.size(r);
@@ -631,7 +642,10 @@ struct Engine {
     for (auto &x : c.num) { x.resize(n); nums.push_back(x.data()); }
     for (auto &x : c.str) { x.off.clear(); x.off.reserve(n + 1); }
     std::vector<facebook::hermes::columns::StringSink> sinks;
-    for (auto &x : c.str) sinks.push_back({&x.bytes, &x.off});
+    for (auto &x : c.str) {
+      if (runs) x.rows.reserve(n);
+      sinks.push_back({&x.bytes, &x.off, runs ? &x.rows : nullptr});
+    }
     last = facebook::hermes::columns::readObjects(r, *cshape, a, n, nums.data(), sinks.data());
     for (auto &x : c.str)
       for (unsigned char ch : x.bytes) if (ch >= 0x80) { x.ascii = false; break; }
@@ -667,6 +681,57 @@ struct RowHO final : jsi::HostObject {
   }
 };
 
+
+// Native state: each row an object whose prototype holds host-function
+// getters, and whose native state names its row in the host columns.
+struct RowState final : jsi::NativeState {
+  std::shared_ptr<Cols> c;
+  size_t i;
+  RowState(std::shared_ptr<Cols> cols, size_t row) : c(std::move(cols)), i(row) {}
+};
+struct NativeRows {
+  std::vector<std::unique_ptr<jsi::Value>> protos; // one per record, preorder
+  // Prototype for `fields`, with getters reading the row's native state.
+  size_t build(jsi::Runtime &rt, const std::vector<Node> &fields) {
+    size_t me = protos.size();
+    protos.push_back(std::make_unique<jsi::Value>(rt, jsi::Object(rt)));
+    auto define = rt.global().getPropertyAsObject(rt, "Object").getPropertyAsFunction(rt, "defineProperty");
+    for (auto &f : fields) {
+      size_t sub = f.k == K::Obj ? build(rt, f.kids) : 0;
+      const Node *node = &f;
+      auto getter = jsi::Function::createFromHostFunction(
+          rt, jsi::PropNameID::forAscii(rt, f.name), 0,
+          [this, node, sub](jsi::Runtime &rt, const jsi::Value &self, const jsi::Value *, size_t) -> jsi::Value {
+            auto o = self.asObject(rt);
+            auto st = std::static_pointer_cast<RowState>(o.getNativeState(rt));
+            if (node->k == K::Num) return jsi::Value(st->c->num[node->col][st->i]);
+            if (node->k == K::Str) {
+              auto v = st->c->str[node->col].at(st->i);
+              if (st->c->str[node->col].ascii) return jsi::String::createFromAscii(rt, v.data(), v.size());
+              return jsi::String::createFromUtf8(rt, (const uint8_t *)v.data(), v.size());
+            }
+            jsi::Object child = jsi::Object::create(rt, *protos[sub]);
+            child.setNativeState(rt, st);
+            return child;
+          });
+      jsi::Object desc(rt);
+      desc.setProperty(rt, "get", getter);
+      desc.setProperty(rt, "enumerable", true);
+      define.call(rt, *protos[me], jsi::String::createFromAscii(rt, f.name), desc);
+    }
+    return me;
+  }
+  jsi::Array rows(jsi::Runtime &rt, const std::shared_ptr<Cols> &c) {
+    jsi::Array a(rt, c->n);
+    for (size_t i = 0; i < c->n; i++) {
+      jsi::Object o = jsi::Object::create(rt, *protos[0]);
+      o.setNativeState(rt, std::make_shared<RowState>(c, i));
+      a.setValueAtIndex(rt, i, o);
+    }
+    return a;
+  }
+};
+
 #ifdef HERMES_ABI
 // The engine's C interface, one call per property, beside the C++ one.
 struct Abi {
@@ -676,11 +741,159 @@ struct Abi {
 };
 #endif
 
+
+#ifdef HERMES_COLUMNS
+// Patch (a) and (b) beside script: objects the engine creates from columns
+// cannot be told from ones a module builds, and the reader reads by slot only
+// what has the literal's hidden class. Returns the number of failures.
+int verify() {
+  int failures = 0;
+  auto expect = [&](bool ok, const std::string &what) {
+    printf("%s %s\n", ok ? "ok  " : "FAIL", what.c_str());
+    failures += !ok;
+  };
+  for (std::string shapeName : {"j2", "wide"}) {
+    Shape s = shapeName == "j2" ? j2Shape() : wideShape();
+    const size_t n = 100000;
+    auto input = std::make_shared<Cols>(makeData(shapeName, s, n, 0));
+    std::string src = Gen{s}.script(shapeName == "j2");
+    src += R"JS(
+function literalRows(n){return JSON.parse(globalThis.__text)}
+function identity(rows, ref){
+  const bad=[];
+  const a=rows[7], b=ref[7];
+  const same=(x,y)=>JSON.stringify(x)===JSON.stringify(y);
+  if(!same(Object.keys(a),Object.keys(b)))bad.push('keys');
+  const fa=[],fb=[];for(const k in a)fa.push(k);for(const k in b)fb.push(k);
+  if(!same(fa,fb))bad.push('for-in');
+  if(Object.getPrototypeOf(a)!==Object.prototype)bad.push('prototype');
+  if(a.constructor!==Object)bad.push('constructor');
+  for(const k of Object.keys(b)){const d=Object.getOwnPropertyDescriptor(a,k);
+    if(!d||!d.writable||!d.enumerable||!d.configurable||'get' in d&&d.get)bad.push('descriptor '+k)}
+  if(JSON.stringify(rows)!==JSON.stringify(ref))bad.push('values');
+  const c={...a};if(!same(c,b))bad.push('spread');
+  a.extra=1;delete a.extra;if(!same(a,b))bad.push('add/delete');
+  const f=Object.freeze(rows[8]);if(!Object.isFrozen(f))bad.push('freeze');
+  if(Array.isArray(rows)!==true||rows.length!==ref.length)bad.push('array');
+  if(typeof structuredClone==='function'&&!same(structuredClone(a),b))bad.push('clone');
+  return bad.join(',')||'none';
+}
+function pressure(rows){
+  let junk=[];for(let i=0;i<200000;i++){junk.push({i, s:'x'+i});if(junk.length>5000)junk=[]}
+  return rows;
+}
+function reorder(rows){return rows.map(r=>{const o={};for(const k of Object.keys(r).reverse())o[k]=r[k];return o})}
+function getter(o,k,r){Object.defineProperty(o,k,{get(){return r[k]},enumerable:true})}
+function getters(rows){return rows.slice(0,1000).map(r=>{const o={};const ks=Object.keys(r);for(let j=0;j<ks.length;j++)getter(o,ks[j],r);return o})}
+function wrongKind(rows){const c=rows.slice(0,10);c[3]=Object.assign({},c[3]);c[3][Object.keys(c[3])[0]]='five';return c}
+)JS";
+    ::hermes::vm::RuntimeConfig config = ::hermes::vm::RuntimeConfig::Builder()
+        .withGCConfig(::hermes::vm::GCConfig::Builder().withInitHeapSize(4 << 20).withMaxHeapSize(1u << 30).build())
+        .build();
+    auto rtp = facebook::hermes::makeHermesRuntime(config);
+    auto &rt = *rtp;
+    rt.evaluateJavaScript(std::make_shared<jsi::StringBuffer>(src), "verify.js");
+    std::string text = toJson(s, *input);
+    rt.global().setProperty(rt, "__text", jsi::String::createFromUtf8(rt, (const uint8_t *)text.data(), text.size()));
+    auto fn = [&](const char *name) { return rt.global().getPropertyAsFunction(rt, name); };
+    auto gcs = [&] { return rt.instrumentation().getHeapInfo(false)["hermes_numCollections"]; };
+    // Build the engine's rows with the columns API through a fresh Engine-like path.
+    std::vector<facebook::hermes::columns::Field> fields;
+    std::function<void(const std::vector<Node> &)> flat = [&](const std::vector<Node> &fs) {
+      for (auto &f : fs) {
+        fields.push_back({f.name, f.k == K::Num ? facebook::hermes::columns::Kind::Number
+                                  : f.k == K::Str ? facebook::hermes::columns::Kind::String
+                                                  : facebook::hermes::columns::Kind::Object,
+                          (uint32_t)f.kids.size()});
+        if (f.k == K::Obj) flat(f.kids);
+      }
+    };
+    flat(s.fields);
+    facebook::hermes::columns::Shape cs(rt, fields);
+    std::vector<const double *> nums;
+    for (auto &v : input->num) nums.push_back(v.data());
+    std::vector<facebook::hermes::columns::StringColumn> strs;
+    for (auto &v : input->str) strs.push_back({v.bytes.data(), v.off.data(), v.ascii});
+    auto before = gcs();
+    jsi::Array rows = facebook::hermes::columns::createObjects(rt, cs, n, nums.data(), strs.data());
+    auto during = gcs() - before;
+    expect(during > 0, shapeName + ": collections ran during createObjects (" + std::to_string((long)during) + ")");
+    jsi::Value pressed = fn("pressure").call(rt, rows);
+    expect(gcs() - before > during, shapeName + ": collections ran after, under allocation pressure");
+    jsi::Value ref = fn("literalRows").call(rt);
+    std::string bad = fn("identity").call(rt, pressed, ref).getString(rt).utf8(rt);
+    expect(bad == "none", shapeName + ": created rows read as script-built rows (differences: " + bad + ")");
+    auto readBack = [&](const jsi::Value &v, facebook::hermes::columns::ReadResult &r) {
+      jsi::Array a = v.asObject(rt).asArray(rt);
+      size_t m = a.size(rt);
+      Cols c(s, m);
+      std::vector<double *> np;
+      for (auto &x : c.num) { x.resize(m); np.push_back(x.data()); }
+      std::vector<facebook::hermes::columns::StringSink> sinks;
+      for (auto &x : c.str) { x.off.clear(); sinks.push_back({&x.bytes, &x.off}); }
+      r = facebook::hermes::columns::readObjects(rt, cs, a, m, np.data(), sinks.data());
+      return c;
+    };
+    size_t objectsPerRow = 1 + (shapeName == "wide" ? 2 : 0);
+    facebook::hermes::columns::ReadResult r;
+    // Rows created afresh (the frozen and edited rows above are script's business).
+    jsi::Array fresh = facebook::hermes::columns::createObjects(rt, cs, n, nums.data(), strs.data());
+    Cols back = readBack(jsi::Value(rt, fresh), r);
+    expect(same(back, *input) && r.fastObjects == n * objectsPerRow,
+           shapeName + ": created rows read back by slot (" + std::to_string(r.fastObjects) + " fast)");
+    {
+      facebook::hermes::columns::CreateOptions share;
+      share.shareEqualStrings = true;
+      jsi::Array shared = facebook::hermes::columns::createObjects(rt, cs, n, nums.data(), strs.data(), share);
+      std::string diff = fn("identity").call(rt, shared, ref).getString(rt).utf8(rt);
+      expect(diff == "none", shapeName + ": rows with shared strings read as script-built rows (" + diff + ")");
+      jsi::Array again = facebook::hermes::columns::createObjects(rt, cs, n, nums.data(), strs.data(), share);
+      jsi::Array &a = again;
+      size_t m = a.size(rt);
+      Cols c(s, m);
+      std::vector<double *> np;
+      for (auto &x : c.num) { x.resize(m); np.push_back(x.data()); }
+      std::vector<facebook::hermes::columns::StringSink> sinks;
+      for (auto &x : c.str) { x.off.clear(); sinks.push_back({&x.bytes, &x.off, &x.rows}); }
+      facebook::hermes::columns::readObjects(rt, cs, a, m, np.data(), sinks.data());
+      size_t values = 0;
+      for (auto &x : c.str) values += x.off.size() - 1;
+      expect(same(c, *input), shapeName + ": shared strings come out as runs and read right (" +
+                                  std::to_string(values) + " values for " + std::to_string(m * s.nstr) + " cells)");
+    }
+    back = readBack(ref, r);
+    expect(same(back, *input) && r.fastObjects == n * objectsPerRow,
+           shapeName + ": JSON.parse rows share the literal's hidden class and read by slot");
+    back = readBack(fn("reorder").call(rt, ref), r);
+    // Only the outer record is rebuilt; nested records keep the literal's class.
+    expect(same(back, *input) && r.slowObjects == n && r.fastObjects == n * (objectsPerRow - 1),
+           shapeName + ": rows with keys in another order fall back and read right (" + std::to_string(r.slowObjects) + " slow)");
+    jsi::Value gv = fn("getters").call(rt, ref);
+    try {
+      back = readBack(gv, r);
+    } catch (const jsi::JSError &e) {
+      printf("getters: %s | %s\n", e.getMessage().c_str(), e.getStack().c_str());
+      throw;
+    }
+    expect(same(back, makeData(shapeName, s, 1000, 0)) && r.slowObjects == 1000,
+           shapeName + ": rows of getters fall back and read right");
+    bool threw = false;
+    std::string message;
+    try { readBack(fn("wrongKind").call(rt, ref), r); } catch (const jsi::JSError &e) { threw = true; message = e.getMessage(); }
+    expect(threw && message.find("row 3 field") != std::string::npos, shapeName + ": a wrong kind is refused: " + message);
+  }
+  return failures;
+}
+#endif
+
 // ---- measurement ------------------------------------------------------------
 
 double ms(Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); }
 
 int run(int argc, char **argv) {
+#ifdef HERMES_COLUMNS
+  if (argc == 2 && std::string(argv[1]) == "verify") return verify() ? 1 : 0;
+#endif
   if (argc == 3 && std::string(argv[1]) == "emit") {
     std::string shapeName = argv[2];
     Shape s = shapeName == "j2" ? j2Shape() : wideShape();
@@ -717,8 +930,12 @@ int run(int argc, char **argv) {
     auto prepareOut = [&] {
       e.fn("incomingJson").call(rt, jsi::String::createFromUtf8(rt, (const uint8_t *)inputJson.data(), inputJson.size()));
     };
+    // Each timed call starts after a full collection: it pays for the garbage
+    // it makes, not for what the warm-up calls left.
+    auto settle = [&] { rt.instrumentation().collectGarbage("j2x"); };
     auto measure = [&](std::function<void()> in, std::function<Cols()> out, std::function<Cols()> full) {
       for (int w = 0; w < warm; w++) in();
+      settle();
       auto t0 = Clock::now();
       in();
       emit("in", ms(Clock::now() - t0));
@@ -726,12 +943,14 @@ int run(int argc, char **argv) {
 
       prepareOut();
       for (int w = 0; w < warm; w++) require(same(out(), *input), "out warm");
+      settle();
       t0 = Clock::now();
       Cols got = out();
       emit("out", ms(Clock::now() - t0));
       require(same(got, *input), "out");
 
       for (int w = 0; w < warm; w++) require(same(full(), expected), "full warm");
+      settle();
       t0 = Clock::now();
       got = full();
       emit("full", ms(Clock::now() - t0));
@@ -786,6 +1005,13 @@ int run(int argc, char **argv) {
       out = [&] { return e.jsiReadAll(e.fn("outgoing").call(rt)); };
       full = [&] { return e.jsiReadAll(transform.call(rt, rows())); };
       measure(in, out, full);
+    } else if (scheme == "native-state") {
+      NativeRows nr;
+      nr.build(rt, s.fields);
+      in = [&] { incoming.call(rt, nr.rows(rt, input)); };
+      out = [&] { return e.jsiReadAll(e.fn("outgoing").call(rt)); };
+      full = [&] { return e.jsiReadAll(transform.call(rt, nr.rows(rt, input))); };
+      measure(in, out, full);
     } else if (scheme == "columns-eager" || scheme == "columns-lazy") {
       bool lazy = scheme == "columns-lazy";
       auto inC = e.fn(lazy ? "incomingView" : "incomingCols"), fullC = e.fn(lazy ? "transformView" : "transformCols");
@@ -808,46 +1034,70 @@ int run(int argc, char **argv) {
       measure(in, out, full);
 #ifdef HERMES_COLUMNS
     } else if (scheme == "patch-create" || scheme == "patch-create-shared") {
+      // patch-create-shared: (c) on both sides, a string equal to the row
+      // before's is shared in, and an identical one comes out as a run.
       bool share = scheme == "patch-create-shared";
       in = [&] { incoming.call(rt, e.createRows(*input, share)); };
-      out = [&] { return e.readRows(e.fn("outgoing").call(rt)); };
-      full = [&] { return e.readRows(transform.call(rt, e.createRows(*input, share))); };
+      out = [&] { return e.readRows(e.fn("outgoing").call(rt), share); };
+      full = [&] { return e.readRows(transform.call(rt, e.createRows(*input, share)), share); };
       measure(in, out, full);
 #endif
 #ifdef HERMES_ABI
     } else if (scheme == "c-abi") {
-      // Only the in leg: rows built through the C vtable, one call per property.
+      // Only the in leg: rows built through the C vtable, one call per
+      // property, as the jsi scheme does through the C++ interface.
       Abi abi;
-      in = nullptr;
+      auto *vt = abi.rt->vt;
+      auto ok = [](uintptr_t p) {
+        if (p & 1) throw std::runtime_error("abi call failed");
+        return reinterpret_cast<HermesABIManagedPointer *>(p);
+      };
       std::vector<HermesABIPropNameID> pn;
-      for (auto &f : s.fields) {
-        auto st = abi.rt->vt->create_string_from_utf8(abi.rt, (const uint8_t *)f.name.data(), f.name.size());
-        auto p = abi.rt->vt->create_propnameid_from_string(abi.rt, abi_get_string(st));
-        pn.push_back(abi_get_propnameid(p));
-      }
+      std::function<void(const std::vector<Node> &)> walk = [&](const std::vector<Node> &fs) {
+        for (auto &f : fs) {
+          HermesABIString st{ok(vt->create_string_from_utf8(abi.rt, (const uint8_t *)f.name.data(), f.name.size()).ptr_or_error)};
+          pn.push_back(HermesABIPropNameID{ok(vt->create_propnameid_from_string(abi.rt, st).ptr_or_error)});
+          facebook::hermes::abi::releasePointer(st.pointer);
+          if (f.k == K::Obj) walk(f.kids);
+        }
+      };
+      walk(s.fields);
+      std::function<HermesABIObject(const std::vector<Node> &, size_t, size_t &)> row =
+          [&](const std::vector<Node> &fs, size_t i, size_t &name) {
+            HermesABIObject o{ok(vt->create_object(abi.rt).ptr_or_error)};
+            for (auto &f : fs) {
+              auto id = pn[name++];
+              HermesABIValue v;
+              HermesABIManagedPointer *held = nullptr;
+              if (f.k == K::Num) v = facebook::hermes::abi::createNumberValue(input->num[f.col][i]);
+              else if (f.k == K::Str) {
+                auto sv = input->str[f.col].at(i);
+                held = ok(vt->create_string_from_utf8(abi.rt, (const uint8_t *)sv.data(), sv.size()).ptr_or_error);
+                v = facebook::hermes::abi::createStringValue(held);
+              } else {
+                HermesABIObject sub = row(f.kids, i, name);
+                held = sub.pointer;
+                v = facebook::hermes::abi::createObjectValue(held);
+              }
+              ok(vt->set_object_property_from_propnameid(abi.rt, o, id, &v).void_or_error);
+              if (held) facebook::hermes::abi::releasePointer(held);
+            }
+            return o;
+          };
       for (int t = 0; t <= warm; t++) {
         auto t0 = Clock::now();
-        auto arrOr = abi.rt->vt->create_array(abi.rt, n);
-        auto arr = abi_get_array(arrOr);
+        HermesABIArray arr{ok(vt->create_array(abi.rt, n).ptr_or_error)};
+        HermesABIObject arrObj{arr.pointer};
         for (size_t i = 0; i < n; i++) {
-          auto o = abi_get_object(abi.rt->vt->create_object(abi.rt));
           size_t name = 0;
-          for (auto &f : s.fields) {
-            HermesABIValue v;
-            if (f.k == K::Num) v = abi_create_number_value(input->num[f.col][i]);
-            else {
-              auto sv = input->str[f.col].at(i);
-              v = abi_create_string_value(abi_get_string(abi.rt->vt->create_string_from_utf8(abi.rt, (const uint8_t *)sv.data(), sv.size())));
-            }
-            abi.rt->vt->set_object_property_from_propnameid(abi.rt, o, pn[name++], &v);
-            if (f.k == K::Str) abi_release_value(&v);
-          }
-          HermesABIValue ov = abi_create_object_value(o);
-          abi.rt->vt->set_array_value_at_index(abi.rt, arr, i, &ov);
-          abi_release_object(o);
+          HermesABIObject o = row(s.fields, i, name);
+          HermesABIValue key = facebook::hermes::abi::createNumberValue(i);
+          HermesABIValue ov = facebook::hermes::abi::createObjectValue(o.pointer);
+          ok(vt->set_object_property_from_value(abi.rt, arrObj, &key, &ov).void_or_error);
+          facebook::hermes::abi::releasePointer(o.pointer);
         }
         auto t1 = Clock::now();
-        abi_release_array(arr);
+        facebook::hermes::abi::releasePointer(arr.pointer);
         if (t == warm) emit("in", ms(t1 - t0));
       }
       continue;
@@ -856,6 +1106,7 @@ int run(int argc, char **argv) {
       auto callee = e.fn("callee");
       prepareOut();
       for (int w = 0; w < warm; w++) callee.call(rt);
+      settle();
       auto t0 = Clock::now();
       callee.call(rt);
       emit("transform", ms(Clock::now() - t0));

@@ -1,0 +1,463 @@
+diff --git a/API/hermes/hermes.cpp b/API/hermes/hermes.cpp
+index 597fea8d5..cfab0fe38 100644
+--- a/API/hermes/hermes.cpp
++++ b/API/hermes/hermes.cpp
+@@ -6,6 +6,7 @@
+  */
+ 
+ #include <hermes/hermes.h>
++#include <hermes/hermes_columns.h>
+ 
+ #include "llvh/Support/Compiler.h"
+ 
+@@ -65,6 +66,7 @@
+ #include <list>
+ #include <mutex>
+ #include <system_error>
++#include <string_view>
+ #include <unordered_map>
+ 
+ #include <jsi/instrumentation.h>
+@@ -3713,5 +3715,7 @@ jsi::Value debugger::Debugger::jsiValueFromHermesValue(vm::HermesValue hv) {
+ }
+ #endif
+ 
++#include "hermes_columns.inc"
++
+ } // namespace hermes
+ } // namespace facebook
+diff --git a/API/hermes/hermes_columns.h b/API/hermes/hermes_columns.h
+new file mode 100644
+index 000000000..bc7e9f14e
+--- /dev/null
++++ b/API/hermes/hermes_columns.h
+@@ -0,0 +1,97 @@
++// Records moved between host-owned columns and ordinary JavaScript objects in
++// one call each way, without a call back into the host per property.
++
++#ifndef HERMES_COLUMNS_H
++#define HERMES_COLUMNS_H
++
++#include <cstddef>
++#include <cstdint>
++#include <string>
++#include <vector>
++
++#include <hermes/hermes.h>
++
++namespace facebook {
++namespace hermes {
++namespace columns {
++
++enum class Kind : uint8_t { Number, String, Object };
++
++/// One field of a record shape. Fields are listed in preorder: an Object
++/// field is followed by its `children` direct fields and their subtrees.
++struct Field {
++  std::string name; // ASCII
++  Kind kind;
++  uint32_t children;
++};
++
++/// A string column in host memory: row i is bytes[offsets[i], offsets[i+1]),
++/// UTF-8. `ascii` promises every byte is below 0x80.
++struct StringColumn {
++  const uint8_t *bytes;
++  const uint32_t *offsets;
++  bool ascii;
++};
++
++/// Where readObjects appends one string column: UTF-8 bytes and one end
++/// offset per row (a leading 0 is pushed when `offsets` is empty).
++struct StringSink {
++  std::vector<uint8_t> *bytes;
++  std::vector<uint32_t> *offsets;
++};
++
++struct CreateOptions {
++  /// Equal strings in one column of one call become one string value.
++  bool shareEqualStrings = false;
++};
++
++struct ReadResult {
++  size_t rows;
++  /// Rows (and nested records) whose hidden class matched the shape's and
++  /// were read by slot; the rest went through ordinary property lookup.
++  size_t fastObjects;
++  size_t slowObjects;
++};
++
++/// A shape whose property names are interned in one runtime.
++class Shape {
++ public:
++  Shape(jsi::Runtime &rt, std::vector<Field> fields);
++  std::vector<Field> fields;
++  std::vector<jsi::PropNameID> names; // one per field
++  std::vector<int32_t> column; // leaf: its column; Object: its object index
++  std::vector<std::vector<uint32_t>> objects; // [0] is the record itself
++  size_t numbers = 0;
++  size_t strings = 0;
++};
++
++/// Creates `rows` ordinary objects of `shape` (Object.prototype, enumerable
++/// writable data properties in shape order: the hidden class an object
++/// literal with these keys has) and returns them in an array.
++/// `numbers[c]` and `strings[c]` are the shape's leaf columns in preorder.
++jsi::Array createObjects(
++    HermesRuntime &rt,
++    const Shape &shape,
++    size_t rows,
++    const double *const *numbers,
++    const StringColumn *strings,
++    const CreateOptions &options = {});
++
++/// Reads every element of `array` into host columns. An object whose hidden
++/// class is the shape's is read by slot; any other object by ordinary
++/// property lookup (getters, prototypes and proxies behave as in script).
++/// A value of the wrong kind throws a TypeError naming the row and field.
++/// `numbers[c]` must hold `capacity` rows; a longer array throws.
++ReadResult readObjects(
++    HermesRuntime &rt,
++    const Shape &shape,
++    const jsi::Array &array,
++    size_t capacity,
++    double *const *numbers,
++    StringSink *strings);
++
++} // namespace columns
++} // namespace hermes
++} // namespace facebook
++
++#endif
+diff --git a/API/hermes/hermes_columns.inc b/API/hermes/hermes_columns.inc
+new file mode 100644
+index 000000000..6ec3f6dfe
+--- /dev/null
++++ b/API/hermes/hermes_columns.inc
+@@ -0,0 +1,326 @@
++// Included at the end of hermes.cpp: the implementation of hermes_columns.h,
++// which needs HermesRuntimeImpl.
++
++namespace columns {
++
++Shape::Shape(jsi::Runtime &rt, std::vector<Field> f) : fields(std::move(f)) {
++  objects.emplace_back();
++  // Each open Object field: its object index and children still to place.
++  std::vector<std::pair<uint32_t, uint32_t>> open{
++      {0, static_cast<uint32_t>(-1)}};
++  for (size_t i = 0; i < fields.size(); ++i) {
++    while (open.back().second == 0)
++      open.pop_back();
++    objects[open.back().first].push_back(i);
++    --open.back().second;
++    const Field &field = fields[i];
++    names.push_back(jsi::PropNameID::forAscii(rt, field.name));
++    switch (field.kind) {
++      case Kind::Number:
++        column.push_back(numbers++);
++        break;
++      case Kind::String:
++        column.push_back(strings++);
++        break;
++      case Kind::Object:
++        column.push_back(objects.size());
++        objects.emplace_back();
++        open.push_back({static_cast<uint32_t>(objects.size() - 1),
++                        field.children});
++        break;
++    }
++  }
++}
++
++namespace {
++
++/// The hidden classes of one shape for one call: the class an object literal
++/// with the same keys in the same order has, and each field's slot.
++struct Classes {
++  std::vector<vm::Handle<vm::HiddenClass>> clazz;
++  std::vector<std::vector<vm::SlotIndex>> slots;
++};
++
++Classes makeClasses(HermesRuntimeImpl &impl, const Shape &shape) {
++  vm::Runtime &runtime = impl.runtime_;
++  Classes out;
++  for (const auto &kids : shape.objects) {
++    vm::MutableHandle<vm::HiddenClass> clazz{
++        runtime,
++        *runtime.getHiddenClassForPrototype(
++            *runtime.objectPrototype,
++            vm::JSObject::numOverlapSlots<vm::JSObject>())};
++    std::vector<vm::SlotIndex> slots;
++    for (uint32_t field : kids) {
++      auto res = vm::HiddenClass::addProperty(
++          clazz,
++          runtime,
++          impl.phv(shape.names[field]).getSymbol(),
++          vm::PropertyFlags::defaultNewNamedPropertyFlags());
++      impl.checkStatus(res.getStatus());
++      clazz = *res->first;
++      slots.push_back(res->second);
++    }
++    out.clazz.push_back(runtime.makeHandle(*clazz));
++    out.slots.push_back(std::move(slots));
++  }
++  return out;
++}
++
++[[noreturn]] void throwKind(
++    HermesRuntimeImpl &impl,
++    size_t row,
++    const Field &field,
++    const char *expected) {
++  std::string message = "row " + std::to_string(row) + " field " +
++      field.name + ": expected " + expected;
++  (void)impl.runtime_.raiseTypeError(vm::TwineChar16(message.c_str()));
++  impl.throwPendingError();
++  llvm_unreachable("throwPendingError returned");
++}
++
++bool allAscii(const uint8_t *p, size_t n) {
++  uint8_t any = 0;
++  for (size_t i = 0; i < n; ++i)
++    any |= p[i];
++  return any < 0x80;
++}
++
++struct Creator {
++  HermesRuntimeImpl &impl;
++  vm::Runtime &runtime;
++  const Shape &shape;
++  const Classes &classes;
++  const double *const *numbers;
++  const StringColumn *strings;
++  std::vector<vm::MutableHandle<vm::JSObject>> &objs;
++  vm::MutableHandle<> &tmp;
++  // Shared strings: per column, bytes to an index in `pool`.
++  std::vector<std::unordered_map<std::string_view, uint32_t>> *seen;
++  vm::Handle<vm::JSArray> pool;
++  uint32_t pooled = 0;
++
++  void string(size_t col, size_t row) {
++    const StringColumn &c = strings[col];
++    const uint8_t *p = c.bytes + c.offsets[row];
++    size_t n = c.offsets[row + 1] - c.offsets[row];
++    if (seen) {
++      auto &map = (*seen)[col];
++      auto it = map.find(
++          std::string_view(reinterpret_cast<const char *>(p), n));
++      if (it != map.end()) {
++        tmp = pool->at(runtime, it->second).unboxToHV(runtime);
++        return;
++      }
++    }
++    vm::CallResult<vm::HermesValue> res{vm::ExecutionStatus::EXCEPTION};
++    if (c.ascii || allAscii(p, n))
++      res = vm::StringPrimitive::createEfficient(
++          runtime, vm::ASCIIRef(reinterpret_cast<const char *>(p), n));
++    else
++      res = vm::StringPrimitive::createEfficient(
++          runtime, llvh::makeArrayRef(p, n), /* IgnoreInputErrors */ false);
++    impl.checkStatus(res.getStatus());
++    tmp = *res;
++    if (seen) {
++      impl.checkStatus(
++          vm::JSArray::setElementAt(pool, runtime, pooled, tmp));
++      (*seen)[col].emplace(
++          std::string_view(reinterpret_cast<const char *>(p), n), pooled++);
++    }
++  }
++
++  void fill(size_t object, size_t row) {
++    objs[object] = vm::JSObject::create(
++                       runtime,
++                       vm::Handle<vm::JSObject>::vmcast(&runtime.objectPrototype),
++                       classes.clazz[object])
++                       .get();
++    const auto &kids = shape.objects[object];
++    for (size_t k = 0; k < kids.size(); ++k) {
++      uint32_t field = kids[k];
++      int32_t col = shape.column[field];
++      auto put = [&](vm::SmallHermesValue v) {
++        vm::JSObject::setNamedSlotValueUnsafe(
++            objs[object].get(), runtime, classes.slots[object][k], v);
++      };
++      switch (shape.fields[field].kind) {
++        case Kind::Number:
++          put(vm::SmallHermesValue::encodeNumberValue(
++              numbers[col][row], runtime));
++          break;
++        case Kind::String:
++          string(col, row);
++          put(vm::SmallHermesValue::encodeStringValue(
++              vm::vmcast<vm::StringPrimitive>(*tmp), runtime));
++          break;
++        case Kind::Object:
++          fill(col, row);
++          put(vm::SmallHermesValue::encodeObjectValue(
++              objs[col].get(), runtime));
++          break;
++      }
++    }
++  }
++};
++
++struct Reader {
++  HermesRuntimeImpl &impl;
++  vm::Runtime &runtime;
++  const Shape &shape;
++  const Classes &classes;
++  double *const *numbers;
++  StringSink *strings;
++  std::vector<vm::MutableHandle<vm::JSObject>> &objs;
++  vm::MutableHandle<> &tmp;
++  ReadResult result{};
++  std::string utf8;
++
++  void string(size_t col, vm::StringPrimitive *s) {
++    StringSink &sink = strings[col];
++    if (s->isASCII()) {
++      auto r = s->getStringRef<char>();
++      sink.bytes->insert(sink.bytes->end(), r.begin(), r.end());
++    } else {
++      utf8.clear();
++      ::hermes::convertUTF16ToUTF8WithReplacements(
++          utf8, s->getStringRef<char16_t>());
++      sink.bytes->insert(sink.bytes->end(), utf8.begin(), utf8.end());
++    }
++    sink.offsets->push_back(static_cast<uint32_t>(sink.bytes->size()));
++  }
++
++  void read(size_t object, size_t row) {
++    const auto &kids = shape.objects[object];
++    bool fast = objs[object]->getClass(runtime) == *classes.clazz[object];
++    ++(fast ? result.fastObjects : result.slowObjects);
++    for (size_t k = 0; k < kids.size(); ++k) {
++      uint32_t field = kids[k];
++      int32_t col = shape.column[field];
++      if (fast) {
++        tmp = vm::JSObject::getNamedSlotValueUnsafe(
++                  objs[object].get(), runtime, classes.slots[object][k])
++                  .unboxToHV(runtime);
++      } else {
++        auto res = vm::JSObject::getNamed_RJS(
++            objs[object], runtime, impl.phv(shape.names[field]).getSymbol());
++        impl.checkStatus(res.getStatus());
++        tmp = res->get();
++      }
++      const Field &f = shape.fields[field];
++      switch (f.kind) {
++        case Kind::Number:
++          if (!tmp->isNumber())
++            throwKind(impl, row, f, "a number");
++          numbers[col][row] = tmp->getNumber();
++          break;
++        case Kind::String:
++          if (!tmp->isString())
++            throwKind(impl, row, f, "a string");
++          string(col, tmp->getString());
++          break;
++        case Kind::Object:
++          if (!tmp->isObject())
++            throwKind(impl, row, f, "an object");
++          objs[col] = vm::vmcast<vm::JSObject>(*tmp);
++          read(col, row);
++          break;
++      }
++    }
++  }
++};
++
++} // namespace
++
++jsi::Array createObjects(
++    HermesRuntime &rt,
++    const Shape &shape,
++    size_t rows,
++    const double *const *numbers,
++    const StringColumn *strings,
++    const CreateOptions &options) {
++  auto &impl = static_cast<HermesRuntimeImpl &>(rt);
++  vm::Runtime &runtime = impl.runtime_;
++  vm::GCScope gcScope(runtime);
++  Classes classes = makeClasses(impl, shape);
++  auto arrRes = vm::JSArray::create(runtime, rows, rows);
++  impl.checkStatus(arrRes.getStatus());
++  vm::Handle<vm::JSArray> arr = runtime.makeHandle(std::move(*arrRes));
++  std::vector<vm::MutableHandle<vm::JSObject>> objs;
++  for (size_t i = 0; i < shape.objects.size(); ++i)
++    objs.emplace_back(runtime);
++  vm::MutableHandle<> tmp{runtime};
++  std::vector<std::unordered_map<std::string_view, uint32_t>> seen;
++  vm::Handle<vm::JSArray> pool = arr;
++  if (options.shareEqualStrings) {
++    seen.resize(shape.strings);
++    auto poolRes = vm::JSArray::create(runtime, 0, 0);
++    impl.checkStatus(poolRes.getStatus());
++    pool = runtime.makeHandle(std::move(*poolRes));
++  }
++  Creator creator{
++      impl,
++      runtime,
++      shape,
++      classes,
++      numbers,
++      strings,
++      objs,
++      tmp,
++      options.shareEqualStrings ? &seen : nullptr,
++      pool};
++  auto marker = gcScope.createMarker();
++  for (size_t i = 0; i < rows; ++i) {
++    creator.fill(0, i);
++    impl.checkStatus(vm::JSArray::setElementAt(arr, runtime, i, objs[0]));
++    gcScope.flushToMarker(marker);
++  }
++  return impl.add<jsi::Array>(arr.getHermesValue());
++}
++
++ReadResult readObjects(
++    HermesRuntime &rt,
++    const Shape &shape,
++    const jsi::Array &array,
++    size_t capacity,
++    double *const *numbers,
++    StringSink *strings) {
++  auto &impl = static_cast<HermesRuntimeImpl &>(rt);
++  vm::Runtime &runtime = impl.runtime_;
++  vm::GCScope gcScope(runtime);
++  if (!vm::vmisa<vm::JSArray>(impl.phv(array)))
++    impl.throwJSErrorWithMessage("readObjects: not an Array");
++  vm::Handle<vm::JSArray> arr = vm::Handle<vm::JSArray>::vmcast(
++      runtime.makeHandle(impl.phv(array)));
++  size_t length = vm::JSArray::getLength(arr.get(), runtime);
++  if (length > capacity)
++    impl.throwJSErrorWithMessage(
++        "readObjects: ", length, " rows exceed the capacity of ", capacity);
++  Classes classes = makeClasses(impl, shape);
++  std::vector<vm::MutableHandle<vm::JSObject>> objs;
++  for (size_t i = 0; i < shape.objects.size(); ++i)
++    objs.emplace_back(runtime);
++  vm::MutableHandle<> tmp{runtime};
++  for (size_t c = 0; c < shape.strings; ++c)
++    if (strings[c].offsets->empty())
++      strings[c].offsets->push_back(0);
++  Reader reader{impl, runtime, shape, classes, numbers, strings, objs, tmp};
++  auto marker = gcScope.createMarker();
++  for (size_t i = 0; i < length; ++i) {
++    auto res = vm::getIndexed_RJS(runtime, arr, i);
++    impl.checkStatus(res.getStatus());
++    tmp = res->get();
++    if (!tmp->isObject()) {
++      std::string message = "row " + std::to_string(i) + ": expected an object";
++      (void)runtime.raiseTypeError(vm::TwineChar16(message.c_str()));
++      impl.throwPendingError();
++    }
++    objs[0] = vm::vmcast<vm::JSObject>(*tmp);
++    reader.read(0, i);
++    gcScope.flushToMarker(marker);
++  }
++  reader.result.rows = length;
++  return reader.result;
++}
++
++} // namespace columns

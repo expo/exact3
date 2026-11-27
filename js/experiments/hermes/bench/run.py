@@ -8,9 +8,10 @@ import collections, itertools, statistics, subprocess, sys
 cpu, samples, root = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 configs = [('j2', 512), ('j2', 4096), ('wide', 512), ('wide', 4096)]
 runs = [('pre', s) for s in ('json', 'json-native', 'jsi', 'host-object',
-                             'columns-eager', 'columns-lazy', 'callee')]
+                             'columns-eager', 'columns-lazy', 'native-state', 'callee')]
 runs += [('cols', s) for s in ('patch-create', 'patch-create-shared', 'jsi', 'callee')]
-runs += [('base', s) for s in ('jsi', 'columns-eager', 'callee')]
+runs += [('base', s) for s in ('jsi', 'callee')]
+runs += [('abi', 'c-abi')]
 res = collections.defaultdict(list)
 jobs = [(b, s, shape, n) for (b, s), (shape, n) in itertools.product(runs, configs)]
 for i in range(samples):
