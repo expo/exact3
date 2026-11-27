@@ -79,7 +79,7 @@ impl Realm {
 
         let heap = &self.state.heap;
         let slot_word = |bytes: &[u8], index: usize| {
-            let word = bytes.get(index * 8..)?.first_chunk()?;
+            let word = bytes.as_chunks::<8>().0.get(index)?;
             Some(V::word(u64::from_le_bytes(*word)))
         };
         let instance = if let Some(id) = receiver.handle_id(K::Instance) {

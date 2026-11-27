@@ -2650,6 +2650,7 @@ grow = [
     [301, "Complete iteration, property copying and template creation for the compiler's expanded syntax."],
     [9, "Keep inline execution in one frame until a callout, preserving the failing program counter and fuel debit."],
     [15, "Recover the error intrinsic identities already retained by older checkpoints."],
+    [8, "Read packed property operands directly and unpack instructions on the slow path."],
 ]
 
 [[piece]]

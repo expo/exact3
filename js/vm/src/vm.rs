@@ -121,9 +121,7 @@ impl Realm {
                 self.remaining -= used;
                 self.state.fuel = self.state.fuel.saturating_add(used);
                 let Some(word) = cold else { continue };
-                let inst = body.unpack(word);
-                if inst.op == Op::GetProp {
-                    let [a, b, key, site, _] = inst.args;
+                if let Some([a, b, key, site]) = word.packed_operands(Op::GetProp) {
                     if let Some((value, hops)) =
                         self.cached_inline_value(func, self.regs[base + b as usize], key, site)
                     {
@@ -136,8 +134,7 @@ impl Realm {
                         continue;
                     }
                 }
-                if inst.op == Op::GetElem {
-                    let [a, b, c, _, _] = inst.args;
+                if let Some([a, b, c, _]) = word.packed_operands(Op::GetElem) {
                     let obj = self.regs[base + b as usize];
                     let key = self.regs[base + c as usize];
                     if obj.handle_id(K::Array).is_some() {
@@ -153,7 +150,7 @@ impl Realm {
                     }
                 }
                 self.frames.last_mut().unwrap().pc = pc;
-                break inst;
+                break body.unpack(word);
             };
             let scratch = self.roots.len();
             let step = self.execute(inst, host);

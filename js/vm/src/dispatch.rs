@@ -1,8 +1,8 @@
 //! Executable words are derived from verified instructions. The wire format
 //! and instruction indices stay the same, including in stack traces.
 use crate::{
-    verify::{Instruction, Literal},
     V,
+    verify::{Instruction, Literal},
 };
 use exact_js_vm_api::bytecode::Op;
 
@@ -76,6 +76,17 @@ impl Word {
 
     pub(super) fn span(self) -> u64 {
         (self.0 >> SPAN_SHIFT) + 1
+    }
+
+    pub(super) fn packed_operands(self, op: Op) -> Option<[u32; 4]> {
+        (self.0 as u8 == op as u8).then(|| {
+            [
+                self.a() as u32,
+                self.b() as u32,
+                self.c() as u32,
+                (self.0 >> 44) as u8 as u32,
+            ]
+        })
     }
 
     pub(super) fn unpack(self, wide: &[Instruction]) -> Instruction {
