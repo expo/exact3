@@ -1,5 +1,6 @@
 use super::*;
 use exact_js_builtins_core::Group;
+use exact_js_builtins_core::Operation as Builtin;
 use exact_js_vm_api::bytecode::Op;
 use heap::type_error;
 use verify::Literal;
@@ -79,17 +80,18 @@ impl Realm {
                 return Err(Failure::Limit(LimitKind::Fuel));
             }
             let f = self.frames.last().unwrap();
-            let body = &p.functions[f.func as usize];
+            let (func, base) = (f.func, f.base);
+            let body = &p.functions[func as usize];
             let start = f.pc as usize;
             let first = body.code[start];
             if let Some(index) = first.reduction_index() {
-                if self.reduce_bytes(&body.reductions[index], f.base).is_some() {
+                if self.reduce_bytes(&body.reductions[index], base).is_some() {
                     continue;
                 }
             }
             let span = first.span().min(self.remaining) as usize;
             let f = self.frames.last_mut().unwrap();
-            let regs = &mut self.regs[f.base..];
+            let regs = &mut self.regs[base..];
             let mut cold = None;
             let mut used = span;
             for (offset, &word) in body.code[start..start + span].iter().enumerate() {
@@ -111,9 +113,8 @@ impl Realm {
             let inst = body.unpack(word);
             if inst.op == Op::GetProp {
                 let [a, b, key, site, _] = inst.args;
-                let base = self.frames.last().unwrap().base;
                 if let Some((value, hops)) =
-                    self.cached_inline_value(self.regs[base + b as usize], key, site)
+                    self.cached_inline_value(func, self.regs[base + b as usize], key, site)
                 {
                     if hops != 0 {
                         self.spend(u64::from(hops))?;
@@ -124,7 +125,6 @@ impl Realm {
             }
             if inst.op == Op::GetElem {
                 let [a, b, c, _, _] = inst.args;
-                let base = self.frames.last().unwrap().base;
                 let obj = self.regs[base + b as usize];
                 let key = self.regs[base + c as usize];
                 if obj.handle_id(K::Array).is_some() {
@@ -346,6 +346,17 @@ impl Realm {
                     });
                     let args =
                         self.regs[base + start as usize..base + (start + len) as usize].to_vec();
+                    if method == (Group::Global, Builtin::GeneratorStart) {
+                        return Ok(Control::Return(self.generator_start(host)?));
+                    }
+                    if method == (Group::Global, Builtin::Yield) {
+                        self.resumption()?;
+                        let frame = self.suspend(V::number(a.into()))?;
+                        let value = core_builtin::arg(&args, 0);
+                        let forward = core_builtin::arg(&args, 1) == V::bool(true);
+                        self.pause = Some((frame, forward));
+                        return Ok(Control::Return(value));
+                    }
                     let val =
                         self.call_core(method, receiver, &args, op == CallConstructor, host)?;
                     self.regs[base + a as usize] = val;

@@ -10,13 +10,7 @@ impl<'a> Compiler<'a> {
                 }
             }
             PatternKind::Array(items) => {
-                for (i, p) in items.iter().enumerate() {
-                    if let Some(p) = p {
-                        let key = self.number(i as f64);
-                        let val = self.value(Op::GetElem, &[v, key]);
-                        self.bind(p, val)?
-                    }
-                }
+                self.bind_iterator(items, v)?;
             }
             PatternKind::Default(p, x) => {
                 let u = self.value(Op::LoadUndef, &[]);
@@ -117,7 +111,7 @@ impl<'a> Compiler<'a> {
             self.here(p)
         }
     }
-    fn exit(&mut self, mut exit: Exit) {
+    pub(super) fn exit(&mut self, mut exit: Exit) {
         let depth = match exit {
             Exit::Return(_) => 0,
             Exit::Break(i) => self.frame().targets[i].depth,
@@ -432,7 +426,7 @@ impl<'a> Compiler<'a> {
         self.emit(Op::Throw, &[e]);
         self.here(yes)
     }
-    fn handler(&mut self, start: u32, end: u32, r: Reg) {
+    pub(super) fn handler(&mut self, start: u32, end: u32, r: Reg) {
         let handler_pc = self.pc();
         self.frame().body.handlers.push(HandlerRange {
             start,

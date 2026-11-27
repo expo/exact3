@@ -1,6 +1,7 @@
 use super::*;
 use heap::type_error;
 use seam::Key;
+use suspension::Resume;
 pub(super) enum Iter {
     Custom {
         iterator: V,
@@ -13,6 +14,125 @@ pub(super) enum Iter {
     },
 }
 impl Realm {
+    pub(super) fn iterator_record(&mut self, value: V, host: &mut dyn Host) -> Run<V> {
+        let (iterator, next, cursor) = match self.iterator(value, false, host)? {
+            Iter::Custom { iterator, next } if iterator.is_object() => {
+                (iterator, next, V::UNDEFINED)
+            }
+            Iter::Custom { .. } => return Err(type_error()),
+            Iter::Indexed { value, .. } => (value, V::UNDEFINED, V::int(0)),
+        };
+        self.record(
+            K::IteratorRecord,
+            &[iterator, next, cursor, V::bool(false)],
+            None,
+        )
+    }
+
+    pub(super) fn iterator_next_value(
+        &mut self,
+        record: V,
+        used: bool,
+        host: &mut dyn Host,
+    ) -> Run<V> {
+        if self.word(record, K::IteratorRecord, 3)? == V::bool(true) {
+            return Ok(V::UNDEFINED);
+        }
+        let iterator = self.word(record, K::IteratorRecord, 0)?;
+        let cursor = self.word(record, K::IteratorRecord, 2)?;
+        let step = (|| {
+            self.spend(1)?;
+            if let Some(cursor) = Self::index(cursor) {
+                let (value, next) = self.iterator_step(iterator, cursor)?;
+                self.state
+                    .heap
+                    .set_word(record, 2, V::number(next as f64))?;
+                return Ok(value.map(|value| if used { value } else { V::UNDEFINED }));
+            }
+            let next = self.word(record, K::IteratorRecord, 1)?;
+            let result = self.callback(next, iterator, &[], host)?;
+            self.root(result)?;
+            if !result.is_object() {
+                return Err(type_error());
+            }
+            let done = self.get_value(result, Key::Name(b"done"), host)?;
+            if self.builtin_truthy(done) {
+                Ok(None)
+            } else if used {
+                self.get_value(result, Key::Name(b"value"), host).map(Some)
+            } else {
+                Ok(Some(V::UNDEFINED))
+            }
+        })();
+        if matches!(step, Ok(None) | Err(Failure::Thrown(_))) {
+            self.state.heap.set_word(record, 3, V::bool(true))?;
+        }
+        step.map(|value| value.unwrap_or(V::UNDEFINED))
+    }
+
+    pub(super) fn close_iterator_record(&mut self, record: V, host: &mut dyn Host) -> Run<V> {
+        if self.word(record, K::IteratorRecord, 3)? == V::bool(true) {
+            return Ok(V::UNDEFINED);
+        }
+        self.state.heap.set_word(record, 3, V::bool(true))?;
+        if self.word(record, K::IteratorRecord, 2)? == V::UNDEFINED {
+            let iterator = self.word(record, K::IteratorRecord, 0)?;
+            let close = self.get_value(iterator, Key::Name(b"return"), host)?;
+            if !matches!(close, V::NULL | V::UNDEFINED) {
+                let result = self.callback(close, iterator, &[], host)?;
+                if !result.is_object() {
+                    return Err(type_error());
+                }
+            }
+        }
+        Ok(V::UNDEFINED)
+    }
+
+    pub(super) fn delegate_next(
+        &mut self,
+        record: V,
+        mode: V,
+        value: V,
+        host: &mut dyn Host,
+    ) -> Run<V> {
+        let mode = Resume::decode(mode)?;
+        let iterator = self.word(record, K::IteratorRecord, 0)?;
+        let cursor = self.word(record, K::IteratorRecord, 2)?;
+        if let Some(cursor) = Self::index(cursor) {
+            return match mode {
+                Resume::Return => self.iterator_result(value, true),
+                Resume::Throw => Err(type_error()),
+                Resume::Next => {
+                    self.spend(1)?;
+                    let (value, next) = self.iterator_step(iterator, cursor)?;
+                    self.state
+                        .heap
+                        .set_word(record, 2, V::number(next as f64))?;
+                    self.iterator_result(value.unwrap_or(V::UNDEFINED), value.is_none())
+                }
+            };
+        }
+        let method = match mode {
+            Resume::Next => self.word(record, K::IteratorRecord, 1)?,
+            Resume::Return => self.get_value(iterator, Key::Name(b"return"), host)?,
+            Resume::Throw => self.get_value(iterator, Key::Name(b"throw"), host)?,
+        };
+        if matches!(method, V::NULL | V::UNDEFINED) {
+            match mode {
+                Resume::Return => return self.iterator_result(value, true),
+                Resume::Throw => {
+                    self.close_iterator_record(record, host)?;
+                }
+                Resume::Next => {}
+            }
+            return Err(type_error());
+        }
+        let result = self.callback(method, iterator, &[value], host)?;
+        if !result.is_object() {
+            return Err(type_error());
+        }
+        Ok(result)
+    }
     pub(super) fn is_callable(&self, v: V) -> bool {
         v.native().is_some()
             || v.typed_id().is_some()

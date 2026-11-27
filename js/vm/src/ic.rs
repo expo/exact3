@@ -1,5 +1,5 @@
 use super::*;
-use shape::{ShapeId, DICTIONARY};
+use shape::{DICTIONARY, ShapeId};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct IcStats {
     pub monomorphic_hits: u64,
@@ -67,11 +67,11 @@ impl Realm {
     }
     pub(super) fn cached_inline_value(
         &mut self,
+        func: u32,
         receiver: V,
         key: u32,
         site: u32,
     ) -> Option<(V, u32)> {
-        let func = self.frames.last()?.func;
         let cache = self.feedback.functions.get(&func)?.get(site as usize)?;
         if cache.mega || cache.entries.is_empty() {
             return None;
@@ -94,11 +94,11 @@ impl Realm {
         let entry = heap.entry_for(own.handle_id(K::Object)?, K::Object)?;
         let bytes = heap.entry_bytes(entry).ok()?;
         let shape = slot_word(bytes, 0)?;
-        let position = cache
-            .entries
-            .iter()
-            .position(|slot| slot.key == key && shape == slot.shape_word)?;
-        let slot = cache.entries[position];
+        let matches = |slot: &Slot| slot.key == key && shape == slot.shape_word;
+        let (position, slot) = match cache.entries.as_slice() {
+            [slot] => (0, matches(slot).then_some(slot)?),
+            entries => entries.iter().enumerate().find(|(_, slot)| matches(slot))?,
+        };
         if slot.shapes_generation != self.feedback.shapes_generation
             || slot.offset / 2 > shape::INLINE
         {

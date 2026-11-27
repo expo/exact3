@@ -33,6 +33,7 @@ pub enum Group {
     Function,
     Boolean,
     Symbol,
+    Generator,
 }
 
 macro_rules! operations {
@@ -80,6 +81,17 @@ operations! {
     SymbolToPrimitive => "[Symbol.toPrimitive]",
     ConvertPropertyKey => "\0propertyKey",
     EnumerateProperties => "\0forIn",
+    GeneratorFunction => "\0generatorFunction",
+    GeneratorStart => "\0generatorStart",
+    Yield => "\0yield",
+    ResumeKind => "\0resumeKind",
+    IteratorIdentity => "\0iteratorIdentity",
+    IteratorRecord => "\0iteratorRecord",
+    IteratorNextValue => "\0iteratorNextValue",
+    IteratorClose => "\0iteratorClose",
+    DelegateNext => "\0delegateNext",
+    GeneratorThrow => "throw",
+    GeneratorReturn => "return",
     ClassDefinition => "\0classDefinition",
     ClassMethod => "\0classMethod",
     ClassInitializer => "\0classInitializer",
@@ -263,6 +275,15 @@ const GROUPS: &[(Group, &str, &[Operation])] = &[
             Operation::CheckedThis,
             Operation::BindDerivedThis,
             Operation::DerivedResult,
+            Operation::GeneratorFunction,
+            Operation::GeneratorStart,
+            Operation::Yield,
+            Operation::ResumeKind,
+            Operation::IteratorIdentity,
+            Operation::IteratorRecord,
+            Operation::IteratorNextValue,
+            Operation::IteratorClose,
+            Operation::DelegateNext,
         ],
     ),
     (
@@ -523,6 +544,15 @@ const GROUPS: &[(Group, &str, &[Operation])] = &[
         Group::Symbol,
         "symbol-keyed",
         &[Operation::SymbolToPrimitive],
+    ),
+    (
+        Group::Generator,
+        "generator",
+        &[
+            Operation::Next,
+            Operation::GeneratorReturn,
+            Operation::GeneratorThrow,
+        ],
     ),
 ];
 pub fn resolve(group: &str, name: &[u8]) -> Option<u16> {

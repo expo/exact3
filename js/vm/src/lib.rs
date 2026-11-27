@@ -9,6 +9,7 @@ mod enumeration;
 mod errors;
 mod functions;
 mod gc;
+mod generators;
 mod ic;
 mod shape;
 pub use ic::IcStats;
@@ -34,6 +35,7 @@ mod json;
 mod promises;
 mod properties;
 mod strings;
+mod suspension;
 pub use typed::{BufferView, BuiltinResult, TypedArrayProvider, TypedMember};
 mod verify;
 mod vm;
@@ -131,8 +133,12 @@ pub struct Realm {
     block_debits: usize,
     #[cfg(test)]
     enumeration_work: [usize; 3],
+    #[cfg(test)]
+    suspension_words: [usize; 2],
     frames: Vec<Frame>,
     constructors: Vec<(usize, V)>,
+    resumptions: Vec<(usize, suspension::Resume)>,
+    pause: Option<(V, bool)>,
     regs: Vec<V>,
     roots: Vec<V>,
     incoming: V,
@@ -195,12 +201,16 @@ impl Realm {
             block_debits: 0,
             #[cfg(test)]
             enumeration_work: [0; 3],
+            #[cfg(test)]
+            suspension_words: [0; 2],
             state,
             generations,
             generation: Generation(generation),
             retired: false,
             frames: vec![],
             constructors: vec![],
+            resumptions: vec![],
+            pause: None,
             regs: vec![],
             roots: vec![],
             incoming: V::UNDEFINED,
@@ -217,7 +227,7 @@ impl Realm {
         self.state.charge().saturating_add(
             8 * (self.regs.len() + self.roots.len() + self.kept.len() + self.posted.len())
                 + 48 * self.frames.len()
-                + 16 * self.constructors.len()
+                + 16 * (self.constructors.len() + self.resumptions.len())
                 + 32 * self.jobs.len(),
         )
     }
@@ -347,6 +357,8 @@ impl Realm {
         }
         self.frames = Vec::new();
         self.constructors = Vec::new();
+        self.resumptions = Vec::new();
+        self.pause = None;
         self.regs = Vec::new();
         self.roots = Vec::new();
         self.kept = Vec::new();
@@ -370,3 +382,5 @@ fn debit(remaining: &mut u64, spent: &mut u64, amount: u64) -> Run<()> {
 
 #[cfg(test)]
 mod hardening_tests;
+#[cfg(test)]
+mod suspension_tests;

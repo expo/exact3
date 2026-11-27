@@ -2467,6 +2467,7 @@ grow = [
     [223, "Lower for-in to a paged iterator with ordered candidates and live descriptor checks."],
     [20, "Keep error constructors realm-local and preserve error objects through catch, rejection and host reporting."],
     [521, "Run class definitions, public and private element initialization, and construction with the selected new target."],
+    [479, "Suspend generator frames in the paged heap and resume through the iteration and completion protocols."],
 ]
 
 [[piece]]

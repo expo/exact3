@@ -92,8 +92,8 @@ impl Lower<'_> {
         self.function_with_receiver(f, false)
     }
     fn function_with_receiver(&mut self, f: &Function, derived: bool) -> R<h::Function> {
-        if f.r#async || f.generator {
-            return unsupported(f, "async or generator body");
+        if f.r#async {
+            return unsupported(f, "async body");
         }
         let outer = (self.owner, self.receiver, self.arguments, self.new_target);
         self.owner = f.scope_id.get().unwrap().index();
@@ -134,7 +134,8 @@ impl Lower<'_> {
                 .as_ref()
                 .map_or_else(String::new, |id| id.name.to_string()),
             source: self.source[f.span.start as usize..f.span.end as usize].into(),
-            constructable: true,
+            constructable: !f.generator,
+            generator: f.generator,
             params,
             rest,
             body,
@@ -294,6 +295,7 @@ impl Lower<'_> {
             display_name: String::new(),
             source: String::new(),
             constructable: false,
+            generator: false,
             params: Vec::new(),
             rest: None,
             body: initializers,
@@ -509,6 +511,7 @@ impl Lower<'_> {
                     display_name: String::new(),
                     source: self.source[f.span.start as usize..f.span.end as usize].into(),
                     constructable: false,
+                    generator: false,
                     params,
                     rest,
                     body,
@@ -517,6 +520,13 @@ impl Lower<'_> {
             A::UnaryExpression(u) => {
                 ExprKind::Unary(u.operator.as_str().into(), self.boxed(&u.argument)?)
             }
+            A::YieldExpression(y) => ExprKind::Yield(
+                y.argument
+                    .as_ref()
+                    .map(|argument| self.boxed(argument))
+                    .transpose()?,
+                y.delegate,
+            ),
             A::UpdateExpression(u) => ExprKind::Update(
                 u.operator.as_str().into(),
                 Box::new(self.target(&u.argument)?),

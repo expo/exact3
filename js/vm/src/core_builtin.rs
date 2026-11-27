@@ -163,6 +163,18 @@ impl Realm {
             {
                 self.class_operation(name, args, host)
             }
+            Group::Global if name == Op::GeneratorFunction => self.generator_function(x),
+            Group::Global if name == Op::IteratorIdentity => Ok(recv),
+            Group::Global if name == Op::ResumeKind => Ok(V::int(self.resumption()? as i32)),
+            Group::Global if name == Op::IteratorRecord => self.iterator_record(x, host),
+            Group::Global if name == Op::IteratorNextValue => {
+                self.iterator_next_value(x, arg(args, 1) == V::bool(true), host)
+            }
+            Group::Global if name == Op::IteratorClose => self.close_iterator_record(x, host),
+            Group::Global if name == Op::DelegateNext => {
+                self.delegate_next(x, arg(args, 1), arg(args, 2), host)
+            }
+            Group::Generator => self.generator_method(name, recv, x, host),
             Group::Global if name == Op::InitializeAccessor => self.initialize_accessor(args, host),
             Group::Global if name == Op::InitializeMethod => self.initialize_method(args, host),
             Group::Global if name == Op::ConvertPropertyKey && x.as_number().is_some() => Ok(x),
@@ -299,12 +311,7 @@ impl Realm {
                 } else {
                     self.iterator_step(recv, 0)?.0
                 };
-                self.root(val.unwrap_or(V::UNDEFINED))?;
-                let result = self.empty_object()?;
-                self.root(result)?;
-                self.named(result, b"done", V::bool(val.is_none()))?;
-                self.named(result, b"value", val.unwrap_or(V::UNDEFINED))?;
-                Ok(result)
+                self.iterator_result(val.unwrap_or(V::UNDEFINED), val.is_none())
             }
             Group::Map | Group::Set | Group::WeakMap | Group::WeakSet => {
                 self.kind(

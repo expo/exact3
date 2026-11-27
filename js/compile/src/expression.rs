@@ -286,6 +286,7 @@ impl<'a> Compiler<'a> {
                 self.define_field(object, key, name, value)
             }
             ExprKind::Class(class) => self.class(class)?,
+            ExprKind::Yield(value, delegate) => self.yield_expr(value.as_deref(), *delegate)?,
             ExprKind::Conditional(c, a, b) => {
                 let c = self.expr(c)?;
                 let alt = self.jump(Op::JumpIfFalse, &[c]);

@@ -28,6 +28,9 @@ pub enum HandleKind {
     BoundFn,
     PrimitiveBox,
     Enumeration,
+    Generator,
+    Suspended,
+    IteratorRecord,
 }
 impl HandleKind {
     pub(crate) fn decode(n: u8) -> Option<Self> {
@@ -59,6 +62,9 @@ impl HandleKind {
             BoundFn,
             PrimitiveBox,
             Enumeration,
+            Generator,
+            Suspended,
+            IteratorRecord,
         ]
         .get(n as usize)
         .copied()
@@ -77,7 +83,7 @@ impl JsValue {
     pub fn bool(b: bool) -> Self {
         Self(0x7ffb_0000_0000_0000 | b as u64)
     }
-    pub fn int(n: i32) -> Self {
+    pub const fn int(n: i32) -> Self {
         Self(0x7ffc_0000_0000_0000 | n as u32 as u64)
     }
     pub fn number(n: f64) -> Self {

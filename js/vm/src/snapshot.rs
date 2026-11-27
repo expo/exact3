@@ -87,7 +87,7 @@ pub(crate) fn encode(s: &Snapshot) -> EncodedSnapshot {
     let calls = &s.call_records;
     let s = &s.state;
     let mut w = b"EXSN".to_vec();
-    w.word(8);
+    w.word(9);
     w.word(2);
     let code = s.program.as_ref().map_or(&[][..], |p| p.0.wire.as_slice());
     w.extend(Sha256::digest(code));
@@ -301,6 +301,50 @@ fn records(s: &mut State, version: u32) -> Checked<()> {
                 (n == 1 || n == 2) && words().all(|v| v == V::UNDEFINED || snapshot_callable(v))
             }
             K::Symbol => n == 1 && words().next().is_some_and(|v| has(v, K::String)),
+            K::Generator if version >= 9 => {
+                n == 3
+                    && matches!(words().next().and_then(Realm::index), Some(0 | 2))
+                    && if words().next() == Some(V::int(0)) {
+                        words().nth(1).is_some_and(|v| has(v, K::Suspended))
+                    } else {
+                        words().nth(1) == Some(V::UNDEFINED)
+                    }
+                    && words().nth(2).is_some_and(V::is_object)
+            }
+            K::Suspended if version >= 9 => {
+                let closure = record.clone().next().filter(|&v| has(v, K::Closure));
+                let function = closure
+                    .and_then(|v| h.words(v).ok()?.next())
+                    .and_then(Realm::index)
+                    .and_then(|i| s.program.as_ref()?.0.functions.get(i));
+                let mut fields = words().skip(1);
+                let pc = fields.next().and_then(Realm::index);
+                let argc = fields.next().and_then(Realm::index);
+                let destination = fields.next();
+                function.is_some_and(|function| {
+                    let registers = function.registers as usize;
+                    pc.is_some_and(|pc| pc < function.code.len())
+                        && argc.is_some_and(|argc| {
+                            registers.checked_add(if function.preserve_args { argc } else { 0 })
+                                == n.checked_sub(4)
+                        })
+                        && destination.is_some_and(|value| {
+                            value == V::UNDEFINED
+                                || Realm::index(value).is_some_and(|d| d < registers)
+                        })
+                })
+            }
+            K::IteratorRecord if version >= 9 => {
+                n == 4
+                    && words().nth(3).is_some_and(|v| v.as_bool().is_some())
+                    && words().nth(2).is_some_and(|v| {
+                        if v == V::UNDEFINED {
+                            words().next().is_some_and(V::is_object)
+                        } else {
+                            Realm::index(v).is_some() && words().nth(1) == Some(V::UNDEFINED)
+                        }
+                    })
+            }
             K::Cell => n == 1,
             K::Slots => n > 0 && n <= 64 - shape::INLINE,
             K::TypedArray => {
@@ -490,7 +534,7 @@ pub(crate) fn restore(
     require(r.take(4)? == b"EXSN", "snapshot magic")?;
     let version = r.word()?;
     require(
-        matches!(version, 2..=8) && r.word()? == 2,
+        matches!(version, 2..=9) && r.word()? == 2,
         "snapshot format or page ABI",
     )?;
     let digest = r.array::<32>()?;

@@ -10,6 +10,7 @@ mod classes;
 mod expression;
 mod intrinsics;
 mod statement;
+mod suspension;
 
 /// The same verifier is used at build and by the release realm at load.
 pub fn compile_and_verify<R: JsRealm>(
@@ -353,6 +354,9 @@ impl<'a> Compiler<'a> {
             let rest = self.value(Op::RestArgs, &[1 + fun.params.len() as u32]);
             self.bind(p, rest)?
         }
+        if fun.generator {
+            self.internal(b"\0generatorStart", &[]);
+        }
         self.block(&fun.body)?;
         let u = self.value(Op::LoadUndef, &[]);
         self.return_value(u);
@@ -367,10 +371,15 @@ impl<'a> Compiler<'a> {
                 .count() as f64,
         );
         let constructable = self.value(Op::LoadBool, &[u32::from(fun.constructable)]);
-        Ok(self.internal(
+        let function = self.internal(
             b"\0function",
             &[closure, name, length, source, constructable],
-        ))
+        );
+        Ok(if fun.generator {
+            self.internal(b"\0generatorFunction", &[function])
+        } else {
+            function
+        })
     }
     fn module(mut self) -> Result<BytecodeArtifact> {
         self.frames.push(Frame::new("", 0));

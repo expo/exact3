@@ -312,6 +312,7 @@ impl Realm {
                     };
                     return self.typed_global(id).map(|(_, p)| p);
                 }
+                Some(K::Generator) => return self.word(v, K::Generator, 2),
                 Some(K::Iterator) => {
                     if let Some(&p) = self.state.intrinsics.get(&ITERATOR) {
                         return Ok(p);
