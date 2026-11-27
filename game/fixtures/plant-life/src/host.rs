@@ -200,6 +200,15 @@ impl Told {
         0
     }
 
+    /// The publication history, including a load made while a packet waits for credit.
+    pub fn history(&mut self, s: &mut exact_game_web::Session) -> u64 {
+        self.publications.as_mut().map_or(0, |reader| {
+            s.shared()
+                .publication_history(reader)
+                .unwrap_or_else(|_| panic!("a live publication reader"))
+        })
+    }
+
     /// Changed publications, withdrawals, and the notes delivered since the last take.
     pub fn take(&mut self, s: &mut exact_game_web::Session) -> u32 {
         use exact_game_web::HostRecord;
@@ -261,6 +270,7 @@ mod page {
     exact_game_web::calls! {
         bridge_new(s, publications: bool) -> *mut Told = Box::into_raw(Box::new(Told::new(s, publications)));
         bridge_holding(s) -> u32 = exact_game_web::bridge_holding(s);
+        bridge_history(s, told: &mut Told) -> u64 = told.history(s);
         bridge_take(s, told: &mut Told) -> u32 = told.take(s);
         messages_attach(s, told: &mut Told) -> u32 = told.attach(s);
     }

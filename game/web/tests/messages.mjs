@@ -220,7 +220,7 @@ export const messageDrivers = {
     },
   },
   publishedAck: {
-    fields: ['id'],
+    fields: ['id', 'history'],
     async run(ctx) { await messageDrivers.published.run(ctx); return ctx.bridgeTrace.publishedAck; },
   },
   inputTaken: {
@@ -228,7 +228,7 @@ export const messageDrivers = {
     async run(ctx) { await messageDrivers.published.run(ctx); return ctx.bridgeTrace.inputTaken; },
   },
   published: {
-    fields: ['bytes'],
+    fields: ['bytes', 'history'],
     async run(ctx) {
       if (ctx.bridgeTrace) return ctx.bridgeTrace;
       await ctx.page.addInitScript(() => {
@@ -242,7 +242,8 @@ export const messageDrivers = {
       await ctx.page.goto(`${ctx.origin}/bridge/index.html?held`);
       await ctx.page.evaluate(() => window.game);
       const first = await ctx.page.evaluate(() => window.hostRows[0]);
-      assert.deepEqual(first.bytes, [1, 0, 0, 0, 0, 5, 0, 0, 0, ...new TextEncoder().encode('count'), 8, 0, 0, 0, ...new Array(8).fill(0)]);
+      assert.equal(first.history, 1);
+      assert.deepEqual(first.bytes, [2, 0, 0, 0, 0, 5, 0, 0, 0, ...new TextEncoder().encode('count'), 8, 0, 0, 0, ...new Array(8).fill(0), 5, ...new Array(8).fill(0)]);
       await call(ctx.page, 'send', 'add', { amount: 7 });
       await call(ctx.page, 'advance', 1); await call(ctx.page, 'draw', 1);
       assert.equal(await ctx.page.locator('#count').textContent(), 'Count: 7');
@@ -251,6 +252,7 @@ export const messageDrivers = {
       await call(ctx.page, 'barrier');
       const trace = await ctx.page.evaluate(() => ({ requests: window.bridgeRequests, replies: window.bridgeReplies }));
       const publishedAck = trace.requests.find(r => r.type === 'publishedAck');
+      assert.equal(publishedAck.history, first.history);
       for (const request of [publishedAck]) assert(trace.replies.some(r => r.type === 'reply' && r.id === request.id && r.error === ''));
       const sent = trace.requests.find(r => r.type === 'input' && r.kind.name === 'Message'), inputTaken = trace.replies.find(r => r.type === 'inputTaken');
       assert.equal(inputTaken.through, sent.id);

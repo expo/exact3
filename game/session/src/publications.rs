@@ -2,13 +2,14 @@ use crate::{Refusal, Session};
 use exact_game_core::{publish::PublicationChange, Lifetime, Publish, Sim};
 use std::collections::HashMap;
 
-/// A host's latest publication bytes. Withdrawals discard their cached value;
-/// a reset restates remaining values and withdraws names absent from the world.
+/// A host cursor: withdrawals discard cached bytes; reset reconciles every name.
 #[derive(Default)]
 pub struct PublicationReader {
     history: Option<Lifetime>,
     serial: u64,
     reset: u64,
+    epoch: u64,
+    snapshot: bool,
     values: Vec<Publish>,
     names: HashMap<&'static str, usize>,
     #[cfg(debug_assertions)]
@@ -58,10 +59,20 @@ impl PublicationReader {
         }
         each(change);
     }
+    fn history(&mut self, sim: &Sim) -> u64 {
+        if self.history.as_ref() != Some(sim.lifetime()) || self.reset != sim.looks().reset_serial()
+        {
+            self.history = Some(sim.lifetime().clone());
+            self.reset = sim.looks().reset_serial();
+            self.epoch = self.epoch.wrapping_add(1);
+            self.snapshot = true;
+        }
+        self.epoch
+    }
     fn take(&mut self, sim: &Sim, each: &mut dyn FnMut(&PublicationChange)) {
         let looks = sim.looks();
-        let reset =
-            self.history.as_ref() != Some(sim.lifetime()) || self.reset != looks.reset_serial();
+        self.history(sim);
+        let reset = self.snapshot;
         if reset || looks.starts_over(self.serial) {
             let mut at = 0;
             while at < self.values.len() {
@@ -93,8 +104,7 @@ impl PublicationReader {
                 }
             }
         }
-        self.history = Some(sim.lifetime().clone());
-        self.reset = looks.reset_serial();
+        self.snapshot = false;
         self.serial = looks.serial();
     }
     /// Retained record and payload counts for the development cost check.
@@ -112,14 +122,17 @@ impl PublicationReader {
     }
 }
 impl Session {
-    /// Attaches an independent reader. Its first take includes every current
-    /// value; no event delivery hook or per-frame packet is allocated.
+    /// Attaches an independent reader whose first take includes every current value.
     pub fn publications(&self) -> PublicationReader {
         PublicationReader::default()
     }
 
-    /// Takes changes and withdrawals after presentation. Refuses an unmade or
-    /// poisoned session; a load or rollback restates even equal current bytes.
+    /// Identifies a snapshot independently of publication credit, including an empty history.
+    pub fn publication_history(&mut self, reader: &mut PublicationReader) -> Result<u64, Refusal> {
+        self.read(|sim| reader.history(sim))
+    }
+
+    /// Takes changes or a reset's whole record; refuses unmade or poisoned sessions.
     pub fn take_publications(
         &mut self,
         reader: &mut PublicationReader,

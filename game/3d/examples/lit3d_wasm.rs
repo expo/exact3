@@ -6,7 +6,19 @@ mod scene;
 #[no_mangle]
 pub extern "C" fn lit3d_frames() -> u32 {
     let mut bytes = Vec::new();
-    for frame in scene::frames() {
+    #[cfg(exact_3d_empty_clusters)]
+    let frames = {
+        let mut plain = scene::solids();
+        plain.lamps();
+        let mut shaded = scene::shadowed_solids();
+        shaded.lamps();
+        let mut frames = scene::frames_with(plain);
+        frames.extend(scene::frames_of::<true>(shaded));
+        frames
+    };
+    #[cfg(not(exact_3d_empty_clusters))]
+    let frames = scene::frames();
+    for frame in frames {
         let frame = exact_gpu_device::encode(&frame);
         bytes.extend((frame.len() as u32).to_le_bytes());
         bytes.extend(frame);

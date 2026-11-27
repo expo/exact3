@@ -163,6 +163,7 @@ pub struct Renderer {
     /// The producer that declared depth passes, and the post producer's frame
     /// with them merged.
     pub(crate) depth: Option<usize>,
+    pub(crate) frame_step: Option<crate::gpu::buffers::Step>,
     pub(crate) merged: Option<crate::phases::Draw>,
     /// What draws a pass with its blended phase, and the phase, once a
     /// producer declares it.
@@ -206,6 +207,7 @@ impl Renderer {
             layers: None,
             arrival: false,
             depth: None,
+            frame_step: None,
             merged: None,
             blended: None,
             lit: Default::default(),
@@ -301,7 +303,7 @@ impl Renderer {
         if let Some(admit) = registered.admit[0] {
             admit(self, &registered);
         }
-        if let Some(admit) = registered.admit[1] {
+        for admit in registered.admit[1..].iter().flatten() {
             admit(self, &registered);
         }
         if let Some((init, cfg)) = registered.pixel {
@@ -1222,6 +1224,9 @@ impl Renderer {
     pub fn forget(&mut self, view: ViewId) {
         if let Some(pixel) = &mut self.pixel {
             pixel.forget(view);
+        }
+        if let Some(step) = self.frame_step {
+            step(self, None, view, 0.0);
         }
         let seat = self.seats.remove(ViewKey(view));
         let Some(seat) = seat.filter(|_| !self.fault(RenderFault::ForgetKeeps)) else {

@@ -2,6 +2,9 @@
 //! fill them. Nothing here calls a GPU library: every effect is a command appended
 //! to a frame.
 
+#[path = "buffers.rs"]
+pub(crate) mod buffers;
+
 use crate::layers::{LayerWrite, LAYER_BYTES};
 use crate::mirror::{capacity, Mirror};
 use crate::pixel::PixelHook;
@@ -113,6 +116,7 @@ struct Made {
     /// The core's group with each generation as the tick now, and the producer's.
     groups: Option<([Handle<BindGroup>; 2], Handle<BindGroup>)>,
     inputs: Vec<((u32, u32), Inputs)>,
+    extra: Option<Box<buffers::Buffers>>,
 }
 
 type Inputs = (Handle<BindGroup>, Vec<Handle<TextureView>>);
@@ -411,9 +415,15 @@ impl Gpu {
                 if let Some((core, own)) = self.made[i].groups.take() {
                     w.destroy(Kind::BindGroup, core[0]);
                     w.destroy(Kind::BindGroup, core[1]);
-                    w.destroy(Kind::BindGroup, own);
+                    if self.made[i].extra.is_none() {
+                        w.destroy(Kind::BindGroup, own);
+                    }
                 }
-                let own = self.group(w, i, b2.0, sizes[2], pixel.as_deref());
+                let own = if self.made[i].extra.is_none() {
+                    self.group(w, i, b2.0, sizes[2], pixel.as_deref(), &[])
+                } else {
+                    Handle::new(0, 0)
+                };
                 // Group `g` reads generation `g` as the tick now.
                 let mut core = [Handle::new(0, 0); 2];
                 for (now, slot_group) in core.iter_mut().enumerate() {
@@ -470,10 +480,12 @@ impl Gpu {
         payloads: Handle<Buffer>,
         bytes: u64,
         pixel: Option<&dyn PixelHook>,
+        extra: &[Binding],
     ) -> Handle<BindGroup> {
         let group = self.handle();
         let made = &self.made[i];
         let mut entries = vec![whole(0, payloads, bytes)];
+        entries.extend_from_slice(extra);
         for &(binding, _, view) in &made.textures {
             entries.push(Binding {
                 binding,
@@ -584,6 +596,10 @@ impl Gpu {
             let indices = registered.indices.as_mut();
             geometry.push((vertices, indices.map(|i| buffer(i, BufferUsage::INDEX))));
         }
+        let extra = registered
+            .buffers
+            .as_ref()
+            .map(|d| (d.layout)(d, &mut entries));
         let (layout, plain) = (self.handle(), self.handle());
         w.push(Command::CreateBindGroupLayout(layout, entries));
         w.push(Command::CreatePipelineLayout(plain, vec![core, layout]));
@@ -625,6 +641,7 @@ impl Gpu {
             buffers: [None; 3],
             groups: None,
             inputs: Vec::new(),
+            extra,
         }
     }
 
@@ -1078,7 +1095,10 @@ impl Emit<'_> {
         if spans.is_empty() {
             return;
         }
-        let (core, own) = self.made.groups.expect("prepared");
+        let (core, mut own) = self.made.groups.expect("prepared");
+        if let Some(extra) = &self.made.extra {
+            own = (extra.pick)(extra, self.view);
+        }
         if !self.bound.0 {
             self.w.push(Command::SetBindGroup(0, core[self.now]));
             self.w.push(Command::SetBindGroup(PRODUCER_GROUP, own));

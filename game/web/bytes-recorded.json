@@ -7,7 +7,8 @@
       {"bytes": 1854, "for": "the three core lanes: a session awake for queued input, saved state at its edges, presents that finish their cleanup"},
       {"bytes": 1665, "for": "a page's start begun early, the renderer's fixes, a store's settings held to one rule, and clips, cameras and curves at their boundaries"},
       {"bytes": 925, "for": "a world's publications and a page's controls, and the render core's seams for particles: what each leaves in a page that uses neither"},
-      {"bytes": 566, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"}
+      {"bytes": 566, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"},
+      {"bytes": 170, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"}
     ]
   },
   "stable": {
@@ -18,7 +19,8 @@
       {"bytes": 2040, "for": "the three core lanes: a session awake for queued input, saved state at its edges, presents that finish their cleanup"},
       {"bytes": 1495, "for": "a page's start begun early, the renderer's fixes, a store's settings held to one rule, and clips, cameras and curves at their boundaries"},
       {"bytes": 922, "for": "a world's publications and a page's controls, and the render core's seams for particles: what each leaves in a page that uses neither"},
-      {"bytes": 513, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"}
+      {"bytes": 513, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"},
+      {"bytes": 334, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"}
     ]
   },
   "lantern-field": {
@@ -44,7 +46,8 @@
       {"bytes": 1395, "for": "the three core lanes: a session awake for queued input, saved state at its edges, presents that finish their cleanup"},
       {"bytes": 1390, "for": "a page's start begun early, the renderer's fixes, a store's settings held to one rule, and clips, cameras and curves at their boundaries"},
       {"bytes": 810, "for": "a world's publications and a page's controls, and the render core's seams for particles: what each leaves in a page that uses neither"},
-      {"bytes": 695, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"}
+      {"bytes": 695, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"},
+      {"bytes": 193, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"}
     ]
   },
   "sounding-nightly": {
@@ -56,7 +59,8 @@
       {"bytes": 2068, "for": "a page's start begun early, the renderer's fixes, a store's settings held to one rule, and clips, cameras and curves at their boundaries"},
       {"bytes": 620, "for": "a sound placed in the world and a listener found from the pose marks, as landed"},
       {"bytes": 788, "for": "a world's publications and a page's controls, and the render core's seams for particles: what each leaves in a page that uses neither"},
-      {"bytes": 452, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"}
+      {"bytes": 452, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"},
+      {"bytes": 253, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"}
     ]
   },
   "sounding-stable": {
@@ -112,7 +116,8 @@
       {"bytes": 1870, "for": "the three core lanes: a session awake for queued input, saved state at its edges, presents that finish their cleanup"},
       {"bytes": 1578, "for": "a page's start begun early, the renderer's fixes, a store's settings held to one rule, and clips, cameras and curves at their boundaries"},
       {"bytes": 977, "for": "a world's publications and a page's controls, and the render core's seams for particles: what each leaves in a page that uses neither"},
-      {"bytes": 571, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"}
+      {"bytes": 571, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"},
+      {"bytes": 339, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"}
     ]
   },
   "drift-kept-stable": {
@@ -123,7 +128,8 @@
       {"bytes": 2069, "for": "the three core lanes: a session awake for queued input, saved state at its edges, presents that finish their cleanup"},
       {"bytes": 1654, "for": "a page's start begun early, the renderer's fixes, a store's settings held to one rule, and clips, cameras and curves at their boundaries"},
       {"bytes": 841, "for": "a world's publications and a page's controls, and the render core's seams for particles: what each leaves in a page that uses neither"},
-      {"bytes": 685, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"}
+      {"bytes": 685, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"},
+      {"bytes": 259, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"}
     ]
   },
   "sounding-kept-nightly": {
@@ -153,26 +159,30 @@
     "grow": [
       {"bytes": 5670, "for": "a world's publications and a page's controls"},
       {"bytes": 527, "for": "a world's publications and a page's controls, and the render core's seams for particles: what each leaves in a page that uses neither"},
-      {"bytes": 184, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"}
+      {"bytes": 184, "for": "the particle kind in the 2D producer: what a page that does not install it reads with the displayed tick's writer in the tree"},
+      {"bytes": 7160, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"}
     ]
   },
   "host-count-stable": {
     "total": 171195,
     "grow": [
       {"bytes": 5536, "for": "a world's publications and a page's controls"},
-      {"bytes": 550, "for": "a world's publications and a page's controls, and the render core's seams for particles: what each leaves in a page that uses neither"}
+      {"bytes": 550, "for": "a world's publications and a page's controls, and the render core's seams for particles: what each leaves in a page that uses neither"},
+      {"bytes": 7224, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"}
     ]
   },
   "plant-life-nightly": {
     "total": 268603,
     "grow": [
-      {"bytes": 1075, "for": "the bridge and the render core's seams as they land: a world's publications and a page's controls"}
+      {"bytes": 1075, "for": "the bridge and the render core's seams as they land: a world's publications and a page's controls"},
+      {"bytes": 2519, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"}
     ]
   },
   "plant-life-stable": {
     "total": 317055,
     "grow": [
-      {"bytes": 1445, "for": "the bridge and the render core's seams as they land: a world's publications and a page's controls"}
+      {"bytes": 1445, "for": "the bridge and the render core's seams as they land: a world's publications and a page's controls"},
+      {"bytes": 2502, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"}
     ]
   }
 }

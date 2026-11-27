@@ -85,6 +85,7 @@ pub use frame::{
     EffectReport, LookReport, ParameterReport, PassCamera, PassTarget, ScheduledPass, Totals,
     SCHEDULE,
 };
+pub use gpu::buffers::FrameData;
 pub use gpu::{HANDLE_BASE, LINEAR_FORMAT, MAX_READS, TARGET_FORMAT};
 pub use looks::{list, Place};
 pub use producer::{

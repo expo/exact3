@@ -1,0 +1,90 @@
+import { test } from 'bun:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { publication } from '../plain.mjs';
+import { bridgePublication } from '../build.mjs';
+
+test('embed source stays within its fixed interface ceiling', async () => {
+  const lines = (await readFile('game/web/embed.mjs', 'utf8')).trimEnd().split('\n').length;
+  assert(lines <= 150, `${lines}/150 lines`);
+});
+
+test('the same structural walk converts values and describes their plain forms', () => {
+  for (const [shape, value, expected] of [
+    [{ record: [['nullable', 'U64']] }, { nullable: 7n }, { nullable: 7 }],
+    [{ option: 'U32' }, null, null],
+    [{ variants: [[0, 'annulled', []]] }, { name: 'annulled' }, 'annulled'],
+  ]) {
+    assert.notEqual(bridgePublication(shape).plain, null);
+    assert.deepEqual(publication(shape).convert(value), expected);
+  }
+  const shape = { seq: { record: [['0', 'U32'], ['1', 'U32']] }, max: 256 };
+  assert.equal(bridgePublication(shape).plain, null);
+  assert.throws(() => publication(shape).convert([]), /no plain form/);
+});
+
+function nullable(seed) {
+  const description = bridgePublication({ record: [['nullable', 'U32']] });
+  if (seed && JSON.stringify(description.plain).includes('null')) description.plain = null;
+  assert.notEqual(description.plain, null, 'eligibility follows structure');
+}
+test('seeded substring eligibility is refused', () => assert.throws(() => nullable(true), /structure/));
+test('manifest ceilings count the canonical encoding, including lengths and tags', () => {
+  assert.equal(bridgePublication({ record: [['items', { seq: 'U8', max: 256 }], ['text', { str: 4096 }]] }).maxEncodedBytes, 4360);
+  assert.equal(bridgePublication({ option: 'U32' }).maxEncodedBytes, 5);
+});
+
+async function counted(seed) {
+  let source = (await readFile('game/web/plain.mjs', 'utf8')).replace('export function', 'function');
+  source = source.replace('const convert = value => {', 'const convert = value => { count++;');
+  if (seed) source = source.replace('return read(value);', 'read(value); return read(value);');
+  const compile = new Function(`${source}; let count = 0; return { publication, reset: () => count = 0, count: () => count };`)();
+  for (const rows of [16, 128]) {
+    const shape = { record: [['rows', { seq: { record: [['count', 'U32'], ['label', { str: 4096 }]] }, max: 256 }]] };
+    const value = { rows: Array.from({ length: rows }, (_, count) => ({ count, label: 'value' })) };
+    const p = compile.publication(shape); compile.reset();
+    assert.deepEqual(p.convert(value), value);
+    console.log(JSON.stringify({ rows, visits: compile.count(), bound: 2 + 3 * rows }));
+    assert.equal(compile.count(), 2 + 3 * rows, 'each plain value is visited once');
+  }
+}
+test('plain conversion visits each value once at sixteen and 128 rows', () => counted(false));
+test('seeded repeated conversion is refused by the same count law', () => assert.rejects(counted(true), /visited once/));
+
+async function documentedStart(seed) {
+  const text = await readFile('llp/1183.011-a-game-in-an-app.rfc.md', 'utf8');
+  let program = text.split('\n').find(line => line.startsWith('world.ready.then('));
+  assert(program, 'the emitter states how readiness lifts inert');
+  if (seed) program = program.replace('if(started)', '');
+  for (const started of [false, true]) {
+    const node = { inert: true }, world = { ready: Promise.resolve(started) };
+    await new Function('world', 'node', 'worldFailed', `return ${program}`)(world, node, reason => { throw Error(reason); });
+    assert.equal(node.inert, !started, 'a cancelled documented start keeps its host inert');
+  }
+}
+test('the documented emitter lifts inert only for a completed start', () => documentedStart(false));
+test('seeded documented emitter that enables a cancelled start is refused', () => assert.rejects(documentedStart(true), /keeps its host inert/));
+
+async function emptyAttachDesign(seed) {
+  let text = await readFile('llp/1183.011-a-game-in-an-app.rfc.md', 'utf8');
+  if (seed) text = text.replace('including the empty attach (B10)', 'only when something changed');
+  const row = text.split('\n').find(line => line.startsWith('| The record |'));
+  const decision = text.split('\n').find(line => line.startsWith('**B5.'));
+  assert.match(row, /empty attach.*B10/, 'record row includes the empty attach');
+  assert.match(decision, /empty attach.*B10/, 'B5 includes the empty attach');
+  assert.doesNotMatch(decision, /only when something changed/);
+}
+test('the record row and B5 include an empty attach', () => emptyAttachDesign(false));
+test('seeded change-only record wording is refused', () => assert.rejects(emptyAttachDesign(true)));
+
+async function omitAtStart(seed) {
+  const line = (await readFile('game/web/worker.mjs', 'utf8')).split('\n').find(line => line.includes('for (const name of OMITTED_PUBLICATIONS)'));
+  const shapes = { tuple: { record: [['0', 'U32']] }, detail: { variants: [[0, 'Value', [['count', 'U32']]]] }, nested: { seq: { option: { record: [['0', 'U32']] } } }, plain: { record: [['count', 'U32']] } };
+  const omitted = Object.entries(shapes).filter(([, shape]) => publication(shape).plain === null).map(([name]) => name);
+  const sent = [];
+  new Function('OMITTED_PUBLICATIONS', 'put', 'invoke', `const EMBED = true, bridge = 1, options = { bridge: [true, false, true] }, encode = value => value; ${line}`)(seed ? [] : omitted, name => sent.push(name), name => assert.equal(name, 'bridge_omit'));
+  assert.deepEqual(sent, ['tuple', 'detail', 'nested'], 'the worker omits exactly the manifest non-plain shapes before taking publications');
+  new Function('OMITTED_PUBLICATIONS', 'put', 'invoke', `const EMBED = true, bridge = 1, options = { bridge: [true, false, false] }, encode = value => value; ${line}`)(omitted, () => assert.fail('raw callbacks retain non-plain values'), () => {});
+}
+test('worker startup excludes every structural non-plain form', () => omitAtStart(false));
+test('seeded missing worker exclusions are refused', () => assert.rejects(omitAtStart(true)));

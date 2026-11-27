@@ -25,7 +25,7 @@ function credits(seed, liveClock) {
   const ran = variable(worker, wt, 'ran').replace(seed ? ' && wasm.next_tick(pointer) > inputThrough.at' : /$^/, '');
   return new Function(`
     const BRIDGE = true, SOUND = false, pointer = 0, messagesIn = { add: 'U8' }, input = {}, levels = new Set();
-    let inputCount = 0, inputBytes = 0, inputThrough = { id: 0, at: 0n }, tick = 0n, paused = true, held = ${!liveClock}, suspended = false, failed = false;
+    let inputCount = 0, inputBytes = 0, inputThrough = { id: 0, at: 0n }, tick = 0n, paused = true, held = ${!liveClock}, suspended = false, failed = false, stopped = false;
     const packets = [], queued = [], wasm = { next_tick: () => tick };
     const record = (type, data) => ({ type, ...data }), postMessage = m => packets.push(m);
     const put = () => {}, encode = value => value, decode = () => {}, schedule = () => {}, publish = () => {};
@@ -56,17 +56,18 @@ const handlerNode = find(ht, n => n?.type === 'AssignmentExpression' && n.left?.
 const handler = host.slice(handlerNode.right.start, handlerNode.right.end);
 function receiver(options, seed = false) {
   const failure = variable(host, ht, 'failure').replace(seed ? 'acknowledge?.();' : /$^/, '');
-  const body = handler;
+  let body = seed === 'withdrawal' ? handler.replace('row.kind === 3])', 'value === null])') : handler;
+  if (seed === 'postError') body = body.replace(' && !(EMBED && options.onPacket)', '');
   const pending = new Map(), posted = [];
   const codec = new Function((awaitCodec).replaceAll('export ', '') + '\nreturn { encode, decode };')();
   const onmessage = new Function('options', 'pending', 'posted', 'decode', `
-    const BRIDGE = true, sends = new Map(), publications = options.shapes ?? { count: 'U32' }, messagesOut = {}, bridgeWire = { seq: { record: [['kind', 'U8'], ['name', 'Str'], ['payload', { seq: 'U8' }]] } };
+    const BRIDGE = true, EMBED = !!options.onPacket, sends = new Map(), publications = options.shapes ?? { count: 'U32' }, messagesOut = {}, bridgeWire = { seq: { record: [['kind', 'U8'], ['name', 'Str'], ['payload', { seq: 'U8' }]] } };
     let failed = false;
     const request = type => { posted.push(type); return Promise.resolve(); }, record = (_, data) => data;
     const failure = ${failure}; return ${body};
   `)(options, pending, posted, codec.decode);
-  return { pending, posted, deliver(name, value, shape = options.shapes?.[name] ?? 'U32') {
-    const rows = [{ kind: 0, name, payload: [...codec.encode(value, shape)] }];
+  return { pending, posted, reply: data => onmessage({ data }), deliver(name, value, shape = options.shapes?.[name] ?? 'U32', kind = 0) {
+    const rows = [{ kind, name, payload: kind === 3 ? [] : [...codec.encode(value, shape)] }];
     const shapeOfRows = { seq: { record: [['kind', 'U8'], ['name', 'Str'], ['payload', { seq: 'U8' }]] } };
     onmessage({ data: { type: 'published', bytes: [...codec.encode(rows, shapeOfRows)] } });
   } };
@@ -87,19 +88,38 @@ function acknowledgement(seed) {
 test('a throwing publication and error callback cannot lose acknowledgement or cleanup', () => acknowledgement(false));
 test('a missing finally acknowledgement is refused', () => assert.throws(() => acknowledgement(true)));
 
-test('the exported publication capacities deliver 257 items and 5000 text bytes whole', async () => {
+test('the exported publication capacities cross at their defaults and refuse one over', async () => {
   const child = Bun.spawn(['cargo', 'run', '--quiet', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-bridge', '--example', 'schema'], { stdout: 'pipe', stderr: 'inherit' });
   const schema = await new Response(child.stdout).text();
   assert.equal(await child.exited, 0);
   const { publications } = new Function(schema.replaceAll('export ', '') + '\nreturn { publications };')();
   const shape = { record: [['items', { seq: 'U8' }], ['text', 'Str']] };
-  for (const value of [{ items: Array(257).fill(7), text: '' }, { items: [], text: 'x'.repeat(5000) }]) {
+  for (const value of [{ items: Array(256).fill(7), text: '' }, { items: [], text: 'x'.repeat(4096) }]) {
     const seen = [], r = receiver({ shapes: publications, onPublish: (name, value) => seen.push([name, value]), onError: e => { throw Error(e); } });
     r.deliver('payload', value, shape);
     assert.deepEqual(seen, [['payload', value]]);
-    const shared = structuredClone(publications);
-    shared.payload = { record: [['items', { seq: 'U8', max: 256 }], ['text', { str: 4096 }]] };
-    const seeded = receiver({ shapes: shared, onPublish() {}, onError: e => { throw Error(e); } });
-    assert.throws(() => seeded.deliver('payload', value, shape), /capacity/);
   }
-});
+  for (const value of [{ items: Array(257).fill(7), text: '' }, { items: [], text: 'x'.repeat(4097) }]) {
+    const r = receiver({ shapes: publications, onPublish() {}, onError: e => { throw Error(e); } });
+    assert.throws(() => r.deliver('payload', value, shape), /capacity/);
+  }
+}, 60_000);
+
+function withdrawal(seed) {
+  const packets = [], shape = { option: 'U32' };
+  const r = receiver({ shapes: { choice: shape }, onPacket(rows, done) { packets.push(rows); done(); } }, seed);
+  r.deliver('choice', null); r.deliver('choice', null, shape, 3);
+  assert.deepEqual(packets, [[['choice', null, false]], [['choice', null, true]]], 'wire withdrawal survives decoding');
+}
+test('wire None remains distinct from withdrawal through the page host', () => withdrawal(false));
+test('seeded null discriminator is refused by the host check', () => assert.throws(() => withdrawal('withdrawal'), /withdrawal survives/));
+
+function refusedPost(seed) {
+  const errors = [], refusals = [], r = receiver({ onPacket() {}, onError: error => errors.push(error) }, seed);
+  r.pending.set(1, { message: true, reject: error => refusals.push(error.message) });
+  r.reply({ type: 'reply', id: 1, error: 'command refused' });
+  assert.deepEqual(errors, [], 'a refused embedded command is not a world failure');
+  assert.deepEqual(refusals, ['command refused']);
+}
+test('embedded command rejection belongs to its post', () => refusedPost(false));
+test('seeded embedded command rejection reported as world failure is refused', () => assert.throws(() => refusedPost('postError'), /world failure/));

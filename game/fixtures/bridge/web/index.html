@@ -26,7 +26,7 @@ p { line-height: 1.5; } #error { color: #ffc3b5; }
 import { open } from './host.mjs';
 const query = new URLSearchParams(location.search), canvas = document.querySelector('canvas');
 window.game = open(canvas, {
-  paused: query.has('paused'), large: query.has('large'),
+  paused: query.has('paused'), large: Number(query.get('large') ?? 0), every: Number(query.get('every') ?? 120), wide: BigInt(query.get('wide') ?? 0),
   held: query.has('held'), automatic: query.has('automatic'), names: Number(query.get('names') ?? 1),
   keyTarget: document.querySelector('#game-keys'),
   onPublish(name, value) { if (name === 'count') document.querySelector('#count').textContent = value === null ? "" : `Count: ${value.count}`; },
@@ -34,7 +34,7 @@ window.game = open(canvas, {
   onError(error) { document.querySelector('#error').textContent = error; },
 });
 const game = await window.game;
-document.querySelector('#add').onclick = () => game.send('add', { amount: 7 });
+document.querySelector('#add').onclick = () => game.send('commands', 'add 7');
 const move = document.querySelector('#move');
 move.onpointerdown = event => { move.setPointerCapture(event.pointerId); game.press('move'); };
 move.onpointerup = move.onpointercancel = move.onlostpointercapture = () => game.release('move');

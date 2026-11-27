@@ -21,6 +21,10 @@ pollster.workspace = true
 exact-game-asset-bake.workspace = true
 
 [[example]]
+name = "clusters_wasm"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "lit3d_wasm"
 crate-type = ["cdylib"]
 
@@ -37,4 +41,4 @@ name = "model_setup_wasm"
 crate-type = ["cdylib"]
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_3d_seed_host)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_3d_seed_host)', 'cfg(exact_3d_empty_clusters)'] }

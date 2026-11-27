@@ -23,6 +23,11 @@
 #![forbid(unsafe_code)]
 
 mod cascade;
+mod clusters;
+mod lamps;
+pub use lamps::{list as lamp_list, Lamp, Spot};
+#[cfg(debug_assertions)]
+pub use lamps::{ClusterFault, ClusterWork};
 mod panes;
 mod producer;
 mod shapes;
