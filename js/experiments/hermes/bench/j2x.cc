@@ -561,26 +561,39 @@ struct Engine {
     return std::move(*out);
   }
 
-  // Ordinary objects built through JSI, one call per property.
-  jsi::Object jsiRow(const std::vector<Node> &fields, const Cols &c, size_t i, size_t &name) {
+  // Ordinary objects built through JSI, one call per property. With `share`,
+  // a string equal to the previous row's in its column reuses that value.
+  std::vector<std::unique_ptr<jsi::Value>> prev;
+  jsi::Object jsiRow(const std::vector<Node> &fields, const Cols &c, size_t i, size_t &name, bool share) {
     auto &r = *rt;
     jsi::Object o(r);
     for (auto &f : fields) {
       auto &pn = names[name++];
       if (f.k == K::Num) o.setProperty(r, pn, c.num[f.col][i]);
       else if (f.k == K::Str) {
-        auto v = c.str[f.col].at(i);
-        if (c.str[f.col].ascii) o.setProperty(r, pn, jsi::String::createFromAscii(r, v.data(), v.size()));
-        else o.setProperty(r, pn, jsi::String::createFromUtf8(r, (const uint8_t *)v.data(), v.size()));
-      } else o.setProperty(r, pn, jsiRow(f.kids, c, i, name));
+        auto &col = c.str[f.col];
+        auto v = col.at(i);
+        if (share && i > 0 && prev[f.col] && col.at(i - 1) == v) {
+          o.setProperty(r, pn, *prev[f.col]);
+          continue;
+        }
+        jsi::String js = col.ascii ? jsi::String::createFromAscii(r, v.data(), v.size())
+                                   : jsi::String::createFromUtf8(r, (const uint8_t *)v.data(), v.size());
+        if (share) {
+          prev[f.col] = std::make_unique<jsi::Value>(r, js);
+          o.setProperty(r, pn, *prev[f.col]);
+        } else o.setProperty(r, pn, js);
+      } else o.setProperty(r, pn, jsiRow(f.kids, c, i, name, share));
     }
     return o;
   }
-  jsi::Array jsiRows(const Cols &c) {
+  jsi::Array jsiRows(const Cols &c, bool share = false) {
+    prev.clear();
+    prev.resize(s.nstr);
     jsi::Array a(*rt, c.n);
     for (size_t i = 0; i < c.n; i++) {
       size_t name = 0;
-      a.setValueAtIndex(*rt, i, jsiRow(s.fields, c, i, name));
+      a.setValueAtIndex(*rt, i, jsiRow(s.fields, c, i, name, share));
     }
     return a;
   }
@@ -955,6 +968,13 @@ int run(int argc, char **argv) {
       got = full();
       emit("full", ms(Clock::now() - t0));
       require(same(got, expected), "full");
+
+      // Steady state: twenty calls back to back, no forced collection, so
+      // the collections each scheme's garbage causes are paid inside.
+      t0 = Clock::now();
+      for (int k = 0; k < 20; k++) got = full();
+      emit("steady", ms(Clock::now() - t0) / 20);
+      require(same(got, expected), "steady");
     };
     std::function<void()> in;
     std::function<Cols()> out, full;
@@ -989,10 +1009,11 @@ int run(int argc, char **argv) {
         return readText(fullJ.call(rt, jsi::String::createFromUtf8(rt, (const uint8_t *)t.data(), t.size())));
       };
       measure(in, out, full);
-    } else if (scheme == "jsi") {
-      in = [&] { incoming.call(rt, e.jsiRows(*input)); };
+    } else if (scheme == "jsi" || scheme == "jsi-shared") {
+      bool share = scheme == "jsi-shared";
+      in = [&] { incoming.call(rt, e.jsiRows(*input, share)); };
       out = [&] { return e.jsiReadAll(e.fn("outgoing").call(rt)); };
-      full = [&] { return e.jsiReadAll(transform.call(rt, e.jsiRows(*input))); };
+      full = [&] { return e.jsiReadAll(transform.call(rt, e.jsiRows(*input, share))); };
       measure(in, out, full);
     } else if (scheme == "host-object") {
       auto rows = [&] {

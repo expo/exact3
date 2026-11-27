@@ -1,0 +1,20 @@
+ok   j2: collections ran during createObjects (12)
+ok   j2: collections ran after, under allocation pressure
+FAIL j2: created rows read as script-built rows (differences: keys,for-in,values,spread,add/delete)
+ok   j2: created rows read back by slot (100000 fast)
+FAIL j2: rows with shared strings read as script-built rows (keys,for-in,values,spread,add/delete)
+ok   j2: shared strings come out as runs and read right (4 values for 300000 cells)
+FAIL j2: JSON.parse rows share the literal's hidden class and read by slot
+FAIL j2: rows with keys in another order fall back and read right (0 slow)
+ok   j2: rows of getters fall back and read right
+ok   j2: a wrong kind is refused: row 3 field id: expected a number
+ok   wide: collections ran during createObjects (28)
+ok   wide: collections ran after, under allocation pressure
+FAIL wide: created rows read as script-built rows (differences: keys,for-in,values,spread,add/delete)
+ok   wide: created rows read back by slot (300000 fast)
+FAIL wide: rows with shared strings read as script-built rows (keys,for-in,values,spread,add/delete)
+ok   wide: shared strings come out as runs and read right (1000000 values for 1000000 cells)
+FAIL wide: JSON.parse rows share the literal's hidden class and read by slot
+FAIL wide: rows with keys in another order fall back and read right (200000 slow)
+FAIL wide: rows of getters fall back and read right
+ok   wide: a wrong kind is refused: row 3 field n0: expected a number
