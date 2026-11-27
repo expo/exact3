@@ -92,10 +92,14 @@ impl Lower<'_> {
         self.function_with_receiver(f, false)
     }
     fn function_with_receiver(&mut self, f: &Function, derived: bool) -> R<h::Function> {
-        if f.r#async {
-            return unsupported(f, "async body");
-        }
-        let outer = (self.owner, self.receiver, self.arguments, self.new_target);
+        let outer = (
+            self.owner,
+            self.receiver,
+            self.arguments,
+            self.new_target,
+            self.asynchronous,
+        );
+        self.asynchronous = f.r#async;
         self.owner = f.scope_id.get().unwrap().index();
         let receiver = self.hidden("this");
         self.receiver = Some(receiver);
@@ -108,7 +112,13 @@ impl Lower<'_> {
         self.arguments = Some(self.hidden("arguments"));
         let (params, rest) = self.params(&f.params)?;
         let body = self.stmts(&f.body.as_ref().unwrap().statements)?;
-        (self.owner, self.receiver, self.arguments, self.new_target) = outer;
+        (
+            self.owner,
+            self.receiver,
+            self.arguments,
+            self.new_target,
+            self.asynchronous,
+        ) = outer;
         self.checked_receivers.remove(&receiver);
         let new_target = if self.used_new_target.remove(&new_target) {
             Some(new_target)
@@ -134,8 +144,9 @@ impl Lower<'_> {
                 .as_ref()
                 .map_or_else(String::new, |id| id.name.to_string()),
             source: self.source[f.span.start as usize..f.span.end as usize].into(),
-            constructable: !f.generator,
+            constructable: !f.generator && !f.r#async,
             generator: f.generator,
+            asynchronous: f.r#async,
             params,
             rest,
             body,
@@ -296,6 +307,7 @@ impl Lower<'_> {
             source: String::new(),
             constructable: false,
             generator: false,
+            asynchronous: false,
             params: Vec::new(),
             rest: None,
             body: initializers,
@@ -487,11 +499,9 @@ impl Lower<'_> {
             A::FunctionExpression(f) => ExprKind::Function(Box::new(self.function(f)?)),
             A::ClassExpression(c) => self.class(c)?,
             A::ArrowFunctionExpression(f) => {
-                if f.r#async {
-                    return unsupported(x, "async arrow");
-                }
-                let outer = self.owner;
+                let outer = (self.owner, self.asynchronous);
                 self.owner = f.scope_id.get().unwrap().index();
+                self.asynchronous = f.r#async;
                 let (params, rest) = self.params(&f.params)?;
                 let body = match &f.body {
                     ArrowFunctionBody::FunctionBody(b) => self.stmts(&b.statements)?,
@@ -500,7 +510,7 @@ impl Lower<'_> {
                         h::StmtKind::Return(Some(self.expr(e.to_expression())?)),
                     )],
                 };
-                self.owner = outer;
+                (self.owner, self.asynchronous) = outer;
                 ExprKind::Function(Box::new(h::Function {
                     scope: f.scope_id.get().unwrap().index(),
                     name: None,
@@ -512,6 +522,7 @@ impl Lower<'_> {
                     source: self.source[f.span.start as usize..f.span.end as usize].into(),
                     constructable: false,
                     generator: false,
+                    asynchronous: f.r#async,
                     params,
                     rest,
                     body,
@@ -520,6 +531,7 @@ impl Lower<'_> {
             A::UnaryExpression(u) => {
                 ExprKind::Unary(u.operator.as_str().into(), self.boxed(&u.argument)?)
             }
+            A::AwaitExpression(a) if self.asynchronous => ExprKind::Await(self.boxed(&a.argument)?),
             A::YieldExpression(y) => ExprKind::Yield(
                 y.argument
                     .as_ref()

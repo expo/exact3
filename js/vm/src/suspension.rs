@@ -22,7 +22,13 @@ impl Resume {
 
 pub(super) enum Segment {
     Returned(V),
-    Paused { frame: V, value: V, forward: bool },
+    Paused { frame: V, value: V, kind: Pause },
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Pause {
+    Yield(bool),
+    Await,
 }
 
 impl Realm {
@@ -91,11 +97,7 @@ impl Realm {
         self.resumptions.pop();
         let pause = self.pause.take();
         outcome.map(|value| match pause {
-            Some((frame, forward)) => Segment::Paused {
-                frame,
-                value,
-                forward,
-            },
+            Some((frame, kind)) => Segment::Paused { frame, value, kind },
             None => Segment::Returned(value),
         })
     }

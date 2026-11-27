@@ -117,6 +117,7 @@ impl Realm {
         if name == b"Symbol" {
             for name in [
                 b"iterator".as_slice(),
+                b"asyncIterator",
                 b"toStringTag",
                 b"toPrimitive",
                 b"hasInstance",
@@ -312,7 +313,7 @@ impl Realm {
                     };
                     return self.typed_global(id).map(|(_, p)| p);
                 }
-                Some(K::Generator) => return self.word(v, K::Generator, 2),
+                Some(kind @ (K::Generator | K::AsyncGenerator)) => return self.word(v, kind, 2),
                 Some(K::Iterator) => {
                     if let Some(&p) = self.state.intrinsics.get(&ITERATOR) {
                         return Ok(p);

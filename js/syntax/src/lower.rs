@@ -30,6 +30,7 @@ struct Lower<'s> {
     super_home: Option<usize>,
     derived_class: Option<usize>,
     new_target: Option<usize>,
+    asynchronous: bool,
     used_new_target: std::collections::BTreeSet<usize>,
     checked_receivers: std::collections::BTreeSet<usize>,
     private_names: Vec<std::collections::BTreeMap<String, usize>>,
@@ -73,6 +74,7 @@ pub(super) fn module(p: &Program, s: &Semantic, analysis: Analysis) -> R<h::Modu
         super_home: None,
         derived_class: None,
         new_target: None,
+        asynchronous: false,
         used_new_target: Default::default(),
         checked_receivers: Default::default(),
         private_names: Vec::new(),
@@ -331,7 +333,7 @@ impl Lower<'_> {
                 };
                 StmtKind::ForIn(target, self.expr(&f.right)?, Box::new(self.stmt(&f.body)?))
             }
-            A::ForOfStatement(f) if !f.r#await => {
+            A::ForOfStatement(f) if !f.r#await || self.asynchronous => {
                 let (p, fresh) = match &f.left {
                     ForStatementLeft::VariableDeclaration(v) => (
                         self.pattern(&v.declarations[0].id)?,
@@ -350,6 +352,7 @@ impl Lower<'_> {
                     self.expr(&f.right)?,
                     Box::new(self.stmt(&f.body)?),
                     fresh,
+                    f.r#await,
                 )
             }
             A::LabeledStatement(l) => {

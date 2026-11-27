@@ -14,6 +14,51 @@ pub(super) enum Iter {
     },
 }
 impl Realm {
+    pub(super) fn async_iterator_record(&mut self, value: V, host: &mut dyn Host) -> Run<V> {
+        let symbol = self.well_known_symbol(b"asyncIterator")?;
+        let method = self.get_value(value, Key::Word(symbol), host)?;
+        if matches!(method, V::UNDEFINED | V::NULL) {
+            return self.iterator_record(value, host);
+        }
+        let iterator = self.callback(method, value, &[], host)?;
+        if !iterator.is_object() {
+            return Err(type_error());
+        }
+        self.root(iterator)?;
+        let next = self.get_value(iterator, Key::Name(b"next"), host)?;
+        self.record(
+            K::IteratorRecord,
+            &[iterator, next, V::UNDEFINED, V::bool(false), V::bool(true)],
+            None,
+        )
+    }
+
+    pub(super) fn async_iterator_protocol(&self, record: V) -> Run<V> {
+        self.kind(record, K::IteratorRecord)?;
+        let flag = self.state.heap.words(record)?.nth(4);
+        Ok(V::bool(flag == Some(V::bool(true))))
+    }
+
+    pub(super) fn async_iterator_next(&mut self, record: V, host: &mut dyn Host) -> Run<V> {
+        if self.word(record, K::IteratorRecord, 2)? != V::UNDEFINED {
+            return self.delegate_next(record, V::int(0), V::UNDEFINED, host);
+        }
+        let iterator = self.word(record, K::IteratorRecord, 0)?;
+        let next = self.word(record, K::IteratorRecord, 1)?;
+        self.callback(next, iterator, &[], host)
+    }
+
+    pub(super) fn async_iterator_close(&mut self, record: V, host: &mut dyn Host) -> Run<V> {
+        if self.word(record, K::IteratorRecord, 2)? == V::UNDEFINED {
+            let iterator = self.word(record, K::IteratorRecord, 0)?;
+            let close = self.get_value(iterator, Key::Name(b"return"), host)?;
+            if !matches!(close, V::UNDEFINED | V::NULL) {
+                return self.callback(close, iterator, &[], host);
+            }
+        }
+        self.iterator_result(V::UNDEFINED, true)
+    }
+
     pub(super) fn iterator_record(&mut self, value: V, host: &mut dyn Host) -> Run<V> {
         let (iterator, next, cursor) = match self.iterator(value, false, host)? {
             Iter::Custom { iterator, next } if iterator.is_object() => {

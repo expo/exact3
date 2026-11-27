@@ -163,7 +163,14 @@ impl Realm {
             {
                 self.class_operation(name, args, host)
             }
-            Group::Global if name == Op::GeneratorFunction => self.generator_function(x),
+            Group::Global if name == Op::GeneratorFunction => {
+                self.generator_function(x, arg(args, 1) == V::bool(true))
+            }
+            Group::Global if name == Op::AsyncFunction => self.async_function(x),
+            Group::Global if name == Op::AsyncIteratorRecord => self.async_iterator_record(x, host),
+            Group::Global if name == Op::AsyncIteratorNext => self.async_iterator_next(x, host),
+            Group::Global if name == Op::AsyncIteratorClose => self.async_iterator_close(x, host),
+            Group::Global if name == Op::AsyncIteratorProtocol => self.async_iterator_protocol(x),
             Group::Global if name == Op::IteratorIdentity => Ok(recv),
             Group::Global if name == Op::ResumeKind => Ok(V::int(self.resumption()? as i32)),
             Group::Global if name == Op::IteratorRecord => self.iterator_record(x, host),
@@ -175,6 +182,7 @@ impl Realm {
                 self.delegate_next(x, arg(args, 1), arg(args, 2), host)
             }
             Group::Generator => self.generator_method(name, recv, x, host),
+            Group::AsyncGenerator => self.async_generator_method(name, recv, x, host),
             Group::Global if name == Op::InitializeAccessor => self.initialize_accessor(args, host),
             Group::Global if name == Op::InitializeMethod => self.initialize_method(args, host),
             Group::Global if name == Op::ConvertPropertyKey && x.as_number().is_some() => Ok(x),

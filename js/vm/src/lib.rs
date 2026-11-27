@@ -14,6 +14,7 @@ mod ic;
 mod shape;
 pub use ic::IcStats;
 mod arrays;
+mod asynchronous;
 mod conversions;
 mod core_builtin;
 mod heap;
@@ -138,7 +139,7 @@ pub struct Realm {
     frames: Vec<Frame>,
     constructors: Vec<(usize, V)>,
     resumptions: Vec<(usize, suspension::Resume)>,
-    pause: Option<(V, bool)>,
+    pause: Option<(V, suspension::Pause)>,
     regs: Vec<V>,
     roots: Vec<V>,
     incoming: V,

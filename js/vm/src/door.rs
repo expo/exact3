@@ -70,6 +70,7 @@ impl Realm {
         Ok(())
     }
     fn drain(&mut self, host: &mut dyn Host) -> Run<()> {
+        let mut first_error = None;
         while let Some(job) = self.jobs.front().copied() {
             self.spend(1)?;
             let base = self.roots.len();
@@ -84,7 +85,16 @@ impl Realm {
                     .as_number()
                     .is_some_and(|tag| tag >= 2.);
             let val = if job.target == V::UNDEFINED && !internal {
-                self.callback(job.callback, V::UNDEFINED, &[], host)?
+                match self.callback(job.callback, V::UNDEFINED, &[], host) {
+                    Ok(value) => value,
+                    Err(Failure::Thrown(message)) => {
+                        self.thrown = None;
+                        first_error.get_or_insert(message);
+                        self.roots.truncate(base);
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                }
             } else if internal {
                 match self.reaction(job.callback, job.arg, reject, host) {
                     Ok((v, err)) => {
@@ -119,7 +129,7 @@ impl Realm {
             }
             self.roots.truncate(base);
         }
-        Ok(())
+        first_error.map_or(Ok(()), |message| Err(Failure::Thrown(message)))
     }
     fn answer(&mut self, value: V, shape: &Shape) -> Run<Option<Value>> {
         if self.kind_matches(value, K::Promise) {
@@ -153,8 +163,14 @@ impl Realm {
             } else {
                 self.state.limits.call_fuel
             })?;
-            body(self, host)?;
-            self.drain(host)?;
+            let body = body(self, host);
+            if matches!(&body, Err(Failure::Limit(_) | Failure::Refused(_))) {
+                return body;
+            }
+            let drained = self.drain(host);
+            if matches!(&drained, Err(Failure::Limit(_) | Failure::Refused(_))) {
+                return drained;
+            }
             let mut after = CallId(0);
             while let Some((&id, (p, s))) = self
                 .state
@@ -179,7 +195,7 @@ impl Realm {
                 self.state.call_shapes -= shape_bytes(&s, 0)?;
                 out.settled.push((id, result));
             }
-            Ok(())
+            body.and(drained)
         })();
         out.failed = self.finish(result).err();
         out.posted = std::mem::take(&mut self.posted);

@@ -287,6 +287,10 @@ impl<'a> Compiler<'a> {
             }
             ExprKind::Class(class) => self.class(class)?,
             ExprKind::Yield(value, delegate) => self.yield_expr(value.as_deref(), *delegate)?,
+            ExprKind::Await(value) => {
+                let value = self.expr(value)?;
+                self.await_value(value)
+            }
             ExprKind::Conditional(c, a, b) => {
                 let c = self.expr(c)?;
                 let alt = self.jump(Op::JumpIfFalse, &[c]);

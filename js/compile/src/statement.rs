@@ -306,7 +306,10 @@ impl<'a> Compiler<'a> {
                 self.here(end);
                 self.close();
             }
-            StmtKind::ForOf(p, x, body, fresh) => {
+            StmtKind::ForOf(p, x, body, fresh, true) => {
+                self.for_await(p, x, body, *fresh, labels)?;
+            }
+            StmtKind::ForOf(p, x, body, fresh, false) => {
                 self.target(labels, true, true);
                 let obj = self.expr(x)?;
                 let registry = self.value(Op::LoadGlobal, &[WELL_KNOWN]);
@@ -419,7 +422,71 @@ impl<'a> Compiler<'a> {
         self.here(skip);
         self.here(builtin);
     }
-    fn iterator_object(&mut self, r: Reg) {
+    fn for_await(
+        &mut self,
+        pattern: &'a Pattern,
+        source: &'a Expr,
+        body: &'a Stmt,
+        fresh: bool,
+        labels: Vec<String>,
+    ) -> Result<()> {
+        self.target(labels, true, true);
+        let source = self.expr(source)?;
+        let iterator = self.internal(b"\0asyncIteratorRecord", &[source]);
+        let native = self.internal(b"\0asyncIteratorProtocol", &[iterator]);
+        let head = self.pc();
+        let result = self.internal(b"\0asyncIteratorNext", &[iterator]);
+        let sync = self.jump(Op::JumpIfFalse, &[native]);
+        let awaited = self.await_value(result);
+        self.emit(Op::Move, &[result, awaited]);
+        self.here(sync);
+        self.iterator_object(result);
+        let done = self.get(result, "done");
+        let end = self.jump(Op::JumpIfTrue, &[done]);
+        let value = self.get(result, "value");
+        let native_value = self.jump(Op::JumpIfTrue, &[native]);
+        let awaited = self.await_value(value);
+        self.emit(Op::Move, &[value, awaited]);
+        self.here(native_value);
+
+        let saved = self.reg();
+        self.frame().finalizers.push((saved, Vec::new()));
+        self.frame().targets.last_mut().unwrap().continue_depth += 1;
+        let protected = self.pc();
+        self.emit(Op::CheckFuel, &[]);
+        if fresh {
+            self.fresh(pattern, false);
+        }
+        self.bind(pattern, value)?;
+        self.stmt(body, Vec::new())?;
+        let body_end = self.pc();
+        self.continues();
+        self.back(head);
+        let (_, transfers) = self.frame().finalizers.pop().unwrap();
+        let thrown = self.reg();
+        self.handler(protected, body_end, thrown);
+        let close = self.pc();
+        self.close_async_iterator(iterator);
+        let close_end = self.pc();
+        let ignored = self.reg();
+        self.handler(close, close_end, ignored);
+        self.emit(Op::Throw, &[thrown]);
+        for (patch, exit) in transfers {
+            self.here(patch);
+            self.close_async_iterator(iterator);
+            self.exit(exit);
+        }
+        self.here(end);
+        self.close();
+        Ok(())
+    }
+
+    fn close_async_iterator(&mut self, iterator: Reg) {
+        let result = self.internal(b"\0asyncIteratorClose", &[iterator]);
+        let result = self.await_value(result);
+        self.iterator_object(result);
+    }
+    pub(super) fn iterator_object(&mut self, r: Reg) {
         let object = self.value(Op::IsObject, &[r]);
         let yes = self.jump(Op::JumpIfTrue, &[object]);
         let e = self.error("TypeError", "Iterator method must return an object");

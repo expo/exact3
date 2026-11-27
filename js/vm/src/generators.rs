@@ -2,7 +2,7 @@ use super::*;
 use exact_js_builtins_core::Operation as Op;
 use heap::type_error;
 use seam::Key;
-use suspension::{Resume, Segment};
+use suspension::{Pause, Resume, Segment};
 
 const GENERATOR_FUNCTION_PROTOTYPE: u32 = (1 << 18) | 1;
 const GENERATOR_PROTOTYPE: u32 = (1 << 18) | 2;
@@ -12,24 +12,36 @@ const RUNNING: V = V::int(1);
 const DONE: V = V::int(2);
 
 impl Realm {
-    fn iterator_prototype(&mut self) -> Run<V> {
-        if let Some(&proto) = self.state.intrinsics.get(&ITERATOR_PROTOTYPE) {
+    fn iterator_prototype(&mut self, asynchronous: bool) -> Run<V> {
+        let identity_key = ITERATOR_PROTOTYPE + 4 * u32::from(asynchronous);
+        if let Some(&proto) = self.state.intrinsics.get(&identity_key) {
             return Ok(proto);
         }
         let object = self.empty_object()?;
         self.root(object)?;
         let identity = V::builtin("global", b"\0iteratorIdentity").ok_or_else(type_error)?;
-        self.install_symbol_method(object, b"iterator", identity, b"[Symbol.iterator]")?;
-        self.remember_intrinsic(ITERATOR_PROTOTYPE, object)?;
+        let (symbol, name) = if asynchronous {
+            (
+                b"asyncIterator".as_slice(),
+                b"[Symbol.asyncIterator]".as_slice(),
+            )
+        } else {
+            (b"iterator".as_slice(), b"[Symbol.iterator]".as_slice())
+        };
+        self.install_symbol_method(object, symbol, identity, name)?;
+        self.remember_intrinsic(identity_key, object)?;
         Ok(object)
     }
 
-    fn generator_prototypes(&mut self) -> Run<(V, V)> {
-        if let Some(&function) = self.state.intrinsics.get(&GENERATOR_FUNCTION_PROTOTYPE) {
+    fn generator_prototypes(&mut self, asynchronous: bool) -> Run<(V, V)> {
+        let family = 4 * u32::from(asynchronous);
+        let function_key = GENERATOR_FUNCTION_PROTOTYPE + family;
+        let generator_key = GENERATOR_PROTOTYPE + family;
+        if let Some(&function) = self.state.intrinsics.get(&function_key) {
             let generator = self
                 .state
                 .intrinsics
-                .get(&GENERATOR_PROTOTYPE)
+                .get(&generator_key)
                 .copied()
                 .ok_or_else(type_error)?;
             return Ok((function, generator));
@@ -38,26 +50,36 @@ impl Realm {
         let function = self.empty_object()?;
         self.root(function)?;
         self.set_direct_proto(function, parent)?;
+        let (function_name, generator_name, group) = if asynchronous {
+            (
+                b"AsyncGeneratorFunction".as_slice(),
+                b"AsyncGenerator".as_slice(),
+                "async-generator",
+            )
+        } else {
+            (
+                b"GeneratorFunction".as_slice(),
+                b"Generator".as_slice(),
+                "generator",
+            )
+        };
         let ctor = self.builtin_function(
             V::builtin("global", b"Function").ok_or_else(type_error)?,
-            b"GeneratorFunction",
+            function_name,
             1,
         )?;
         self.root(ctor)?;
         self.set_direct_proto(ctor, self.state.function_ctor)?;
         self.named_flags(ctor, b"prototype", function, 0)?;
         self.named_flags(function, b"constructor", ctor, 4)?;
-        let parent = self.iterator_prototype()?;
+        let parent = self.iterator_prototype(asynchronous)?;
         let generator = self.empty_object()?;
         self.root(generator)?;
         self.set_direct_proto(generator, parent)?;
-        self.install_core_members(generator, "generator")?;
+        self.install_core_members(generator, group)?;
         self.named_flags(generator, b"constructor", function, 4)?;
         self.named_flags(function, b"prototype", generator, 4)?;
-        for (object, name) in [
-            (function, b"GeneratorFunction".as_slice()),
-            (generator, b"Generator"),
-        ] {
+        for (object, name) in [(function, function_name), (generator, generator_name)] {
             let key = self.well_known_symbol(b"toStringTag")?;
             let value = self.text(name)?;
             self.store_property(object, key, value)?;
@@ -66,13 +88,13 @@ impl Realm {
                 .ok_or_else(type_error)?;
             self.set_flags(object, slot, 4)?;
         }
-        self.remember_intrinsic(GENERATOR_PROTOTYPE, generator)?;
-        self.remember_intrinsic(GENERATOR_FUNCTION_PROTOTYPE, function)?;
+        self.remember_intrinsic(generator_key, generator)?;
+        self.remember_intrinsic(function_key, function)?;
         Ok((function, generator))
     }
 
-    pub(super) fn generator_function(&mut self, closure: V) -> Run<V> {
-        let (function_proto, generator_proto) = self.generator_prototypes()?;
+    pub(super) fn generator_function(&mut self, closure: V, asynchronous: bool) -> Run<V> {
+        let (function_proto, generator_proto) = self.generator_prototypes(asynchronous)?;
         let prototype = self.empty_object()?;
         self.root(prototype)?;
         self.set_direct_proto(prototype, generator_proto)?;
@@ -81,17 +103,25 @@ impl Realm {
         Ok(closure)
     }
 
-    pub(super) fn generator_start(&mut self, host: &mut dyn Host) -> Run<V> {
+    pub(super) fn generator_start(&mut self, asynchronous: bool, host: &mut dyn Host) -> Run<V> {
         let closure = self.frames.last().ok_or_else(type_error)?.closure;
         let prototype = self.get_value(closure, Key::Name(b"prototype"), host)?;
         let prototype = if prototype.is_object() {
             prototype
         } else {
-            self.generator_prototypes()?.1
+            self.generator_prototypes(asynchronous)?.1
         };
         self.root(prototype)?;
         let frame = self.suspend(V::UNDEFINED)?;
-        self.record(K::Generator, &[PARKED, frame, prototype], None)
+        if asynchronous {
+            self.record(
+                K::AsyncGenerator,
+                &[PARKED, frame, prototype, V::UNDEFINED, V::UNDEFINED],
+                None,
+            )
+        } else {
+            self.record(K::Generator, &[PARKED, frame, prototype], None)
+        }
     }
 
     pub(super) fn generator_method(
@@ -130,7 +160,7 @@ impl Realm {
             Ok(Segment::Paused {
                 frame,
                 value,
-                forward,
+                kind: Pause::Yield(forward),
             }) => {
                 self.state.heap.set_word(generator, 1, frame)?;
                 self.state.heap.set_word(generator, 0, PARKED)?;
@@ -145,7 +175,7 @@ impl Realm {
                 match outcome {
                     Ok(Segment::Returned(value)) => self.iterator_result(value, true),
                     Err(error) => Err(error),
-                    _ => unreachable!(),
+                    Ok(Segment::Paused { .. }) => Err(type_error()),
                 }
             }
         }

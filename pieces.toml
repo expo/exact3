@@ -2468,6 +2468,7 @@ grow = [
     [20, "Keep error constructors realm-local and preserve error objects through catch, rejection and host reporting."],
     [521, "Run class definitions, public and private element initialization, and construction with the selected new target."],
     [479, "Suspend generator frames in the paged heap and resume through the iteration and completion protocols."],
+    [456, "Resume await continuations through promise jobs and keep async generator requests in paged FIFO order."],
 ]
 
 [[piece]]

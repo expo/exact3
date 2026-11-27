@@ -82,7 +82,8 @@ impl Realm {
             let f = self.frames.last().unwrap();
             let (func, base) = (f.func, f.base);
             let body = &p.functions[func as usize];
-            let start = f.pc as usize;
+            let mut pc = f.pc;
+            let start = pc as usize;
             let first = body.code[start];
             if let Some(index) = first.reduction_index() {
                 if self.reduce_bytes(&body.reductions[index], base).is_some() {
@@ -90,18 +91,18 @@ impl Realm {
                 }
             }
             let span = first.span().min(self.remaining) as usize;
-            let f = self.frames.last_mut().unwrap();
             let regs = &mut self.regs[base..];
             let mut cold = None;
             let mut used = span;
             for (offset, &word) in body.code[start..start + span].iter().enumerate() {
-                f.pc += 1;
-                if !word.step(regs, &self.state.globals, &p.constants, &mut f.pc) {
+                pc += 1;
+                if !word.step(regs, &self.state.globals, &p.constants, &mut pc) {
                     cold = Some(word);
                     used = offset + 1;
                     break;
                 }
             }
+            self.frames.last_mut().unwrap().pc = pc;
             // Pure words can run against reserved fuel. Debit only the prefix
             // used, and include the next instruction before it can call out.
             #[cfg(test)]
@@ -346,16 +347,33 @@ impl Realm {
                     });
                     let args =
                         self.regs[base + start as usize..base + (start + len) as usize].to_vec();
-                    if method == (Group::Global, Builtin::GeneratorStart) {
-                        return Ok(Control::Return(self.generator_start(host)?));
-                    }
-                    if method == (Group::Global, Builtin::Yield) {
-                        self.resumption()?;
-                        let frame = self.suspend(V::number(a.into()))?;
-                        let value = core_builtin::arg(&args, 0);
-                        let forward = core_builtin::arg(&args, 1) == V::bool(true);
-                        self.pause = Some((frame, forward));
-                        return Ok(Control::Return(value));
+                    if method.0 == Group::Global {
+                        match method.1 {
+                            Builtin::GeneratorStart => {
+                                return Ok(Control::Return(self.generator_start(false, host)?));
+                            }
+                            Builtin::AsyncGeneratorStart => {
+                                return Ok(Control::Return(self.generator_start(true, host)?));
+                            }
+                            Builtin::AsyncStart => {
+                                return Ok(Control::Return(self.async_start(host)?));
+                            }
+                            Builtin::Yield | Builtin::Await => {
+                                self.resumption()?;
+                                let frame = self.suspend(V::number(a.into()))?;
+                                let value = core_builtin::arg(&args, 0);
+                                let pause = if method.1 == Builtin::Await {
+                                    suspension::Pause::Await
+                                } else {
+                                    suspension::Pause::Yield(
+                                        core_builtin::arg(&args, 1) == V::bool(true),
+                                    )
+                                };
+                                self.pause = Some((frame, pause));
+                                return Ok(Control::Return(value));
+                            }
+                            _ => {}
+                        }
                     }
                     let val =
                         self.call_core(method, receiver, &args, op == CallConstructor, host)?;

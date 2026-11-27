@@ -75,6 +75,7 @@ struct Frame {
     targets: Vec<Target>,
     finalizers: Vec<(Reg, Vec<(Patch, Exit)>)>,
     derived_receiver: Option<Id>,
+    asynchronous: bool,
 }
 impl Frame {
     fn new(name: &str, args: u32) -> Self {
@@ -87,6 +88,7 @@ impl Frame {
             targets: vec![],
             finalizers: vec![],
             derived_receiver: None,
+            asynchronous: false,
         }
     }
 }
@@ -328,6 +330,10 @@ impl<'a> Compiler<'a> {
         self.frames
             .push(Frame::new("", 1 + fun.params.len() as u32));
         self.frame().derived_receiver = fun.receiver.filter(|_| fun.derived_constructor);
+        self.frame().asynchronous = fun.asynchronous;
+        if fun.asynchronous && !fun.generator {
+            self.internal(b"\0asyncStart", &[]);
+        }
         self.prepare(fun.scope);
         if let Some(id) = fun.receiver {
             self.write(id, 0)
@@ -355,7 +361,12 @@ impl<'a> Compiler<'a> {
             self.bind(p, rest)?
         }
         if fun.generator {
-            self.internal(b"\0generatorStart", &[]);
+            let start = if fun.asynchronous {
+                b"\0asyncGeneratorStart".as_slice()
+            } else {
+                b"\0generatorStart".as_slice()
+            };
+            self.internal(start, &[]);
         }
         self.block(&fun.body)?;
         let u = self.value(Op::LoadUndef, &[]);
@@ -376,7 +387,10 @@ impl<'a> Compiler<'a> {
             &[closure, name, length, source, constructable],
         );
         Ok(if fun.generator {
-            self.internal(b"\0generatorFunction", &[function])
+            let asynchronous = self.value(Op::LoadBool, &[u32::from(fun.asynchronous)]);
+            self.internal(b"\0generatorFunction", &[function, asynchronous])
+        } else if fun.asynchronous {
+            self.internal(b"\0asyncFunction", &[function])
         } else {
             function
         })

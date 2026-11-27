@@ -34,6 +34,7 @@ pub enum Group {
     Boolean,
     Symbol,
     Generator,
+    AsyncGenerator,
 }
 
 macro_rules! operations {
@@ -92,6 +93,14 @@ operations! {
     DelegateNext => "\0delegateNext",
     GeneratorThrow => "throw",
     GeneratorReturn => "return",
+    AsyncFunction => "\0asyncFunction",
+    AsyncStart => "\0asyncStart",
+    Await => "\0await",
+    AsyncGeneratorStart => "\0asyncGeneratorStart",
+    AsyncIteratorRecord => "\0asyncIteratorRecord",
+    AsyncIteratorNext => "\0asyncIteratorNext",
+    AsyncIteratorClose => "\0asyncIteratorClose",
+    AsyncIteratorProtocol => "\0asyncIteratorProtocol",
     ClassDefinition => "\0classDefinition",
     ClassMethod => "\0classMethod",
     ClassInitializer => "\0classInitializer",
@@ -284,6 +293,14 @@ const GROUPS: &[(Group, &str, &[Operation])] = &[
             Operation::IteratorNextValue,
             Operation::IteratorClose,
             Operation::DelegateNext,
+            Operation::AsyncFunction,
+            Operation::AsyncStart,
+            Operation::Await,
+            Operation::AsyncGeneratorStart,
+            Operation::AsyncIteratorRecord,
+            Operation::AsyncIteratorNext,
+            Operation::AsyncIteratorClose,
+            Operation::AsyncIteratorProtocol,
         ],
     ),
     (
@@ -548,6 +565,15 @@ const GROUPS: &[(Group, &str, &[Operation])] = &[
     (
         Group::Generator,
         "generator",
+        &[
+            Operation::Next,
+            Operation::GeneratorReturn,
+            Operation::GeneratorThrow,
+        ],
+    ),
+    (
+        Group::AsyncGenerator,
+        "async-generator",
         &[
             Operation::Next,
             Operation::GeneratorReturn,

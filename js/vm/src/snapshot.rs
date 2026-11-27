@@ -87,7 +87,7 @@ pub(crate) fn encode(s: &Snapshot) -> EncodedSnapshot {
     let calls = &s.call_records;
     let s = &s.state;
     let mut w = b"EXSN".to_vec();
-    w.word(9);
+    w.word(10);
     w.word(2);
     let code = s.program.as_ref().map_or(&[][..], |p| p.0.wire.as_slice());
     w.extend(Sha256::digest(code));
@@ -335,7 +335,7 @@ fn records(s: &mut State, version: u32) -> Checked<()> {
                 })
             }
             K::IteratorRecord if version >= 9 => {
-                n == 4
+                (n == 4 || version >= 10 && n == 5 && words().nth(4) == Some(V::bool(true)))
                     && words().nth(3).is_some_and(|v| v.as_bool().is_some())
                     && words().nth(2).is_some_and(|v| {
                         if v == V::UNDEFINED {
@@ -344,6 +344,37 @@ fn records(s: &mut State, version: u32) -> Checked<()> {
                             Realm::index(v).is_some() && words().nth(1) == Some(V::UNDEFINED)
                         }
                     })
+            }
+            K::AsyncRequest if version >= 10 => {
+                n == 4
+                    && words()
+                        .next()
+                        .and_then(Realm::index)
+                        .is_some_and(|mode| mode <= 2)
+                    && words().nth(2).is_some_and(|v| has(v, K::Promise))
+                    && words()
+                        .nth(3)
+                        .is_some_and(|v| v == V::UNDEFINED || has(v, K::AsyncRequest))
+            }
+            K::AsyncGenerator if version >= 10 => {
+                let status = words().next().and_then(Realm::index);
+                let frame = words().nth(1);
+                let head = words().nth(3);
+                let tail = words().nth(4);
+                n == 5
+                    && words().nth(2).is_some_and(V::is_object)
+                    && match status {
+                        Some(0) => frame.is_some_and(|v| has(v, K::Suspended)),
+                        Some(1) => {
+                            head.is_some_and(|v| has(v, K::AsyncRequest))
+                                && frame.is_some_and(|v| v == V::UNDEFINED || has(v, K::Suspended))
+                        }
+                        Some(2) => frame == Some(V::UNDEFINED),
+                        _ => false,
+                    }
+                    && ((head == Some(V::UNDEFINED) && tail == Some(V::UNDEFINED))
+                        || head.is_some_and(|v| has(v, K::AsyncRequest))
+                            && tail.is_some_and(|v| has(v, K::AsyncRequest)))
             }
             K::Cell => n == 1,
             K::Slots => n > 0 && n <= 64 - shape::INLINE,
@@ -488,7 +519,14 @@ fn records(s: &mut State, version: u32) -> Checked<()> {
                         .is_some_and(|n| n <= 3)
                     && words().nth(2).and_then(Realm::index).is_some()
             }
-            K::NativeFn => crate::promises::valid_record(words().collect::<Vec<_>>().as_slice()),
+            K::NativeFn => {
+                (version >= 10
+                    || words()
+                        .next()
+                        .and_then(Realm::index)
+                        .is_some_and(|tag| tag <= 8))
+                    && crate::promises::valid_record(words().collect::<Vec<_>>().as_slice())
+            }
             K::WeakMap | K::WeakSet | K::WeakRef => n == 0,
             K::FinalizationRegistry => n == 1 && words().next().is_some_and(|v| has(v, K::Closure)),
             K::Promise => {
@@ -501,13 +539,25 @@ fn records(s: &mut State, version: u32) -> Checked<()> {
                                 words().nth(1) == Some(V::UNDEFINED)
                             } else {
                                 words().nth(1).is_some_and(|v| has(v, K::Promise))
-                            }) && words().skip(2).enumerate().all(|(i, w)| {
-                                if i % 2 == 0 {
-                                    w == V::UNDEFINED || snapshot_callable(w)
-                                } else {
-                                    has(w, K::Promise)
+                            }) && {
+                                let mut reactions = words().skip(2);
+                                let mut valid = true;
+                                while let Some(callback) = reactions.next() {
+                                    let target = reactions.next().unwrap();
+                                    let continuation = version >= 10
+                                        && has(callback, K::NativeFn)
+                                        && h.words(callback)
+                                            .ok()
+                                            .and_then(|mut words| words.next())
+                                            .and_then(Realm::index)
+                                            .is_some_and(|tag| (9..=13).contains(&tag));
+                                    valid &= (callback == V::UNDEFINED
+                                        || snapshot_callable(callback))
+                                        && (has(target, K::Promise)
+                                            || continuation && target == V::UNDEFINED);
                                 }
-                            })
+                                valid
+                            }
                         }
                         Some(1. | 2.) => n == 2,
                         _ => false,
@@ -534,7 +584,7 @@ pub(crate) fn restore(
     require(r.take(4)? == b"EXSN", "snapshot magic")?;
     let version = r.word()?;
     require(
-        matches!(version, 2..=9) && r.word()? == 2,
+        matches!(version, 2..=10) && r.word()? == 2,
         "snapshot format or page ABI",
     )?;
     let digest = r.array::<32>()?;

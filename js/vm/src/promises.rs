@@ -11,6 +11,13 @@ pub(super) fn valid_record(w: &[V]) -> bool {
     match w.first().copied().and_then(Realm::index) {
         Some(0 | 1) => w.len() == 3 && kind(1, K::Promise) && kind(2, K::Cell),
         Some(8) => w.len() == 4 && kind(1, K::Promise),
+        Some(9) => w.len() == 3 && kind(1, K::Promise) && kind(2, K::Suspended),
+        Some(10 | 11) => w.len() == 3 && kind(1, K::AsyncGenerator) && kind(2, K::Suspended),
+        Some(12 | 13) => {
+            w.len() == 3
+                && kind(1, K::AsyncGenerator)
+                && (w[2] == V::UNDEFINED || kind(2, K::Suspended))
+        }
         Some(2) => w.len() == 3,
         Some(3) => w.len() == 2,
         Some(4 | 5 | 6) => {
@@ -103,7 +110,7 @@ impl Realm {
         self.invoke_executor(p, executor, V::UNDEFINED, host)?;
         Ok(p)
     }
-    fn resolved(&mut self, v: V, reject: bool, host: &mut dyn Host) -> Run<V> {
+    pub(super) fn resolved(&mut self, v: V, reject: bool, host: &mut dyn Host) -> Run<V> {
         if !reject && self.kind_matches(v, K::Promise) {
             return Ok(v);
         }
@@ -209,6 +216,25 @@ impl Realm {
     ) -> Run<(V, bool)> {
         let tag = Self::index(self.word(cb, K::NativeFn, 0)?).ok_or_else(type_error)?;
         match tag {
+            9 => {
+                let promise = self.word(cb, K::NativeFn, 1)?;
+                let frame = self.word(cb, K::NativeFn, 2)?;
+                self.advance_async(
+                    promise,
+                    frame,
+                    if err {
+                        suspension::Resume::Throw
+                    } else {
+                        suspension::Resume::Next
+                    },
+                    v,
+                    host,
+                )?;
+                Ok((V::UNDEFINED, false))
+            }
+            10..=13 => self
+                .async_generator_job(tag, cb, v, err, host)
+                .map(|()| (V::UNDEFINED, false)),
             8 => {
                 let p = self.word(cb, K::NativeFn, 1)?;
                 let f = self.word(cb, K::NativeFn, 2)?;

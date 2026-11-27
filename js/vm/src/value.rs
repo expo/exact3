@@ -31,6 +31,8 @@ pub enum HandleKind {
     Generator,
     Suspended,
     IteratorRecord,
+    AsyncGenerator,
+    AsyncRequest,
 }
 impl HandleKind {
     pub(crate) fn decode(n: u8) -> Option<Self> {
@@ -65,6 +67,8 @@ impl HandleKind {
             Generator,
             Suspended,
             IteratorRecord,
+            AsyncGenerator,
+            AsyncRequest,
         ]
         .get(n as usize)
         .copied()
