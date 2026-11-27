@@ -655,7 +655,6 @@ grow = [
 # +323 (typography) buys the optional typography catalogue's records, reader and Swift, selected by authored bindings.
 ceiling = 6784 # Counted on the merged tree.
 
-
 [[piece]]
 path = "apple/transport"
 check = "cargo test -p exact-apple-tool --test carrier carrier_comparison -- --ignored"
@@ -1583,6 +1582,7 @@ grow = [
   [12, "Verify publication against the ledger, record and archive target on either signing host, and check native compatibility at installation."],
   [-1, "Keep the target remedy when naming a refused cache entry."],
 ]
+
 [[piece]]
 path = "vector"
 check = "cargo test -p exact-vector"
@@ -1809,6 +1809,7 @@ grow = [
 ]
 
 # The standalone GPU workspace contains separately listed runtime pieces.
+
 [[piece]]
 path = "gpu"
 check = "cargo test --manifest-path gpu/device/Cargo.toml"
@@ -1818,6 +1819,7 @@ ceiling = 0
 grow = []
 
 # The backend-neutral GPU command stream and its validation.
+
 [[piece]]
 path = "gpu/device"
 check = "cargo test --manifest-path gpu/device/Cargo.toml"
@@ -1827,6 +1829,7 @@ ceiling = 1998
 grow = []
 
 # The native and browser WebGPU executor for device commands.
+
 [[piece]]
 path = "gpu/wgpu"
 check = "cargo test --manifest-path gpu/wgpu/Cargo.toml"
@@ -1836,6 +1839,7 @@ ceiling = 1815
 grow = []
 
 # The WebGPU worker boundary and its generated reply protocol.
+
 [[piece]]
 path = "gpu/web"
 check = "cargo test --manifest-path gpu/web/Cargo.toml"
@@ -1845,6 +1849,7 @@ ceiling = 815
 grow = []
 
 # The shared-memory ring transport over the generated device command reader.
+
 [[piece]]
 path = "gpu/ring"
 check = "cargo test --manifest-path gpu/device/Cargo.toml every_declared_command_and_descriptor_round_trips"
@@ -1854,6 +1859,7 @@ ceiling = 1196
 grow = []
 
 # The standalone game workspace contains separately listed engine pieces.
+
 [[piece]]
 path = "game"
 check = "cargo test --manifest-path game/core/Cargo.toml"
@@ -1863,6 +1869,7 @@ ceiling = 40
 grow = []
 
 # Canonical game data, shapes, strings, sequences and hashes.
+
 [[piece]]
 path = "game/data"
 check = "cargo test --manifest-path game/data/Cargo.toml"
@@ -1872,6 +1879,7 @@ ceiling = 1043
 grow = []
 
 # The Data derive and component-list macros.
+
 [[piece]]
 path = "game/derive"
 check = "cargo test --manifest-path game/store/Cargo.toml derive_marked_preserves_hashes_restores_and_last_word_presence"
@@ -1881,6 +1889,7 @@ ceiling = 431
 grow = []
 
 # A host's small durable store: whole blobs by name, and the fault store both hosts are held to.
+
 [[piece]]
 path = "game/durable"
 check = "cargo test --manifest-path game/durable/Cargo.toml"
@@ -1890,6 +1899,7 @@ ceiling = 240
 grow = []
 
 # Deterministic vectors, quaternions, poses and transcendental functions.
+
 [[piece]]
 path = "game/math"
 check = "cargo test --manifest-path game/math/Cargo.toml transcendental_functions_have_pinned_bits"
@@ -1899,6 +1909,7 @@ ceiling = 485
 grow = []
 
 # The paged component store, queries, holds and change counters.
+
 [[piece]]
 path = "game/store"
 check = "cargo test --manifest-path game/store/Cargo.toml"
@@ -1908,6 +1919,7 @@ ceiling = 2852
 grow = []
 
 # The deterministic world, simulation, saves, input and presentation model.
+
 [[piece]]
 path = "game/core"
 check = "cargo test --manifest-path game/core/Cargo.toml"
@@ -1917,6 +1929,7 @@ ceiling = 6247
 grow = []
 
 # Change-driven render records, passes, poses and producer boundaries.
+
 [[piece]]
 path = "game/render-core"
 check = "cargo test --manifest-path game/render-core/Cargo.toml"
@@ -1926,6 +1939,7 @@ ceiling = 3609
 grow = []
 
 # Sprite, text and shape production through one quad pipeline.
+
 [[piece]]
 path = "game/2d"
 check = "cargo test --manifest-path game/2d/Cargo.toml"
@@ -1935,6 +1949,7 @@ ceiling = 1354
 grow = []
 
 # Registered unlit mesh models, parts and shared materials.
+
 [[piece]]
 path = "game/mesh"
 check = "cargo test --manifest-path game/mesh/Cargo.toml"
@@ -1944,6 +1959,7 @@ ceiling = 358
 grow = []
 
 # Solids of a physically based material, lit by a sun, a fill and the environment in a lit view's float scene.
+
 [[piece]]
 path = "game/3d"
 check = "cargo test --manifest-path game/3d/Cargo.toml"
@@ -1953,6 +1969,7 @@ ceiling = 1400
 grow = []
 
 # The drift game exercised by the engine's end-to-end acceptance slice.
+
 [[piece]]
 path = "game/fixtures/drift"
 check = "cargo test --manifest-path game/core/Cargo.toml the_hash_after_600_ticks_is_pinned"
@@ -1962,6 +1979,7 @@ ceiling = 395
 grow = []
 
 # Hostless hierarchy, join and copy measurements with counted work laws.
+
 [[piece]]
 path = "game/bench"
 check = "cargo test --manifest-path game/bench/Cargo.toml"
@@ -1971,6 +1989,7 @@ ceiling = 914
 grow = []
 
 # Recorded capsules, replay and rollback input delivery.
+
 [[piece]]
 path = "game/replay"
 check = "cargo test --manifest-path game/replay/Cargo.toml"
@@ -1980,6 +1999,7 @@ ceiling = 2090
 grow = []
 
 # Deterministic audio commands, voices and mixing.
+
 [[piece]]
 path = "game/audio"
 check = "cargo test --manifest-path game/audio/Cargo.toml"
@@ -1989,6 +2009,7 @@ ceiling = 1992
 grow = []
 
 # Device input binding, quantization and player hubs.
+
 [[piece]]
 path = "game/input"
 check = "cargo test --manifest-path game/input/Cargo.toml"
@@ -1998,6 +2019,7 @@ ceiling = 1037
 grow = []
 
 # Deterministic spatial indexing, refreshes and queries.
+
 [[piece]]
 path = "game/spatial"
 check = "cargo test --manifest-path game/spatial/Cargo.toml"
@@ -2007,6 +2029,7 @@ ceiling = 1945
 grow = []
 
 # View-owned follow, orbit, framing, shake and blend rigs.
+
 [[piece]]
 path = "game/camera"
 check = "cargo test --manifest-path game/camera/Cargo.toml"
@@ -2016,6 +2039,7 @@ ceiling = 1611
 grow = []
 
 # Tick-owned clips, presentation samples, blends, springs and retargeting.
+
 [[piece]]
 path = "game/clips"
 check = "cargo test --manifest-path game/clips/Cargo.toml"
@@ -2025,18 +2049,21 @@ ceiling = 1891
 grow = []
 
 # The comparison experiment remains a trial and cannot become the production base.
+
 [[piece]]
 path = "game/trials/compare"
 exception = "trial"
 reason = "The experiment compares fixed simulations and cost laws before production depends on its result."
 
 # The trial of a world of cells remains a trial and cannot become the production crate.
+
 [[piece]]
 path = "game/trials/cells"
 exception = "trial"
 reason = "The trial reads whether a sleeping world of cells equals a step of every chunk and what a step costs, before a crate depends on its result."
 
 # Exact shape tests, collider-derived rows and spatial queries.
+
 [[piece]]
 path = "game/collide"
 check = "cargo test --manifest-path game/collide/Cargo.toml"
@@ -2046,6 +2073,7 @@ ceiling = 2300
 grow = []
 
 # Saved trigger pairs and deterministic kinematic character movement.
+
 [[piece]]
 path = "game/kinematic"
 check = "cargo test --manifest-path game/kinematic/Cargo.toml"
@@ -2055,6 +2083,7 @@ ceiling = 1300
 grow = []
 
 # Hostless scenario drives, observations, pins, saves and reports.
+
 [[piece]]
 path = "game/scenario"
 check = "cargo test --manifest-path game/scenario/Cargo.toml"
@@ -2064,6 +2093,7 @@ ceiling = 1850
 grow = []
 
 # The scene checker: a game's content text checked against its authoring description, natively.
+
 [[piece]]
 path = "game/scene-text"
 check = "cargo test --manifest-path game/scene-text/Cargo.toml"
@@ -2073,6 +2103,7 @@ ceiling = 3300
 grow = [[512, "The bake: includes and parameters expanded to nodes and rows in the engine's codec, charged before any row is written"]]
 
 # What a game links for pictures and sounds from files: typed handles, the two records' readers, the catalogue and the facts.
+
 [[piece]]
 path = "game/asset"
 check = "cargo test --manifest-path game/asset/Cargo.toml"
@@ -2082,6 +2113,7 @@ ceiling = 960
 grow = []
 
 # The bake's asset part: decoders, layout, name checks, the catalogue and budgets. No game links it.
+
 [[piece]]
 path = "game/asset-bake"
 check = "cargo test --manifest-path game/asset-bake/Cargo.toml"
@@ -2091,6 +2123,7 @@ ceiling = 2400
 grow = []
 
 # The harness that holds a game's kept saves to an expected report and hash. No game links it.
+
 [[piece]]
 path = "game/save-check"
 check = "cargo test --manifest-path game/save-check/Cargo.toml"
@@ -2100,6 +2133,7 @@ ceiling = 120
 grow = []
 
 # A baked scene bundle as content: its form, its resolve to a build's layout, and its validation.
+
 [[piece]]
 path = "game/scene"
 check = "cargo test --manifest-path game/scene/Cargo.toml"
@@ -2109,6 +2143,7 @@ ceiling = 1400
 grow = []
 
 # Tile layers as chunks in a paged map: queries, one-way platforms, and a producer that rebuilds what changed.
+
 [[piece]]
 path = "game/tiles"
 check = "cargo test --manifest-path game/tiles/Cargo.toml"
@@ -2118,6 +2153,7 @@ ceiling = 1100
 grow = []
 
 # One session both hosts hold: a world, its renderer, views, clock, deliveries and poison.
+
 [[piece]]
 path = "game/session"
 check = "cargo test --manifest-path game/session/Cargo.toml"
@@ -2127,6 +2163,7 @@ ceiling = 1650
 grow = [[110, "The device rules both hosts share: the hub, what is held with its resume data, focus loss and a pointer's units"]]
 
 # Post effects a view names: the schedule composed from them, their parameters and the built-in effects.
+
 [[piece]]
 path = "game/post"
 check = "cargo test --manifest-path game/post/Cargo.toml"
@@ -2136,6 +2173,7 @@ ceiling = 1000
 grow = []
 
 # The audio thread's player: batches in, a tick rendered at a time on the audio clock.
+
 [[piece]]
 path = "game/player"
 check = "cargo test --manifest-path game/player/Cargo.toml"
@@ -2145,6 +2183,7 @@ ceiling = 450
 grow = []
 
 # The window host's sound output: a device behind a small interface and a ring the callback never waits on.
+
 [[piece]]
 path = "game/native/sound"
 check = "cargo test --manifest-path game/native/sound/Cargo.toml"
@@ -2154,6 +2193,7 @@ ceiling = 1250
 grow = []
 
 # Pure steering: behaviours, blends and schooling over the spatial index.
+
 [[piece]]
 path = "game/steer"
 check = "cargo test --manifest-path game/steer/Cargo.toml"
@@ -2163,6 +2203,7 @@ ceiling = 1260
 grow = []
 
 # The native host: a game in a window, the world on its own thread, and held runs with no window.
+
 [[piece]]
 path = "game/native"
 check = "cargo test --manifest-path game/native/Cargo.toml"
@@ -2172,6 +2213,7 @@ ceiling = 1750
 grow = []
 
 # The first whole game: a keeper, lanterns and moth swarms, with its scenarios and page.
+
 [[piece]]
 path = "game/fixtures/lantern-field"
 check = "cargo test --manifest-path game/fixtures/lantern-field/Cargo.toml"
@@ -2181,6 +2223,7 @@ ceiling = 800
 grow = []
 
 # The author's guide's examples, compiled and run.
+
 [[piece]]
 path = "game/guide"
 check = "cargo test --manifest-path game/guide/Cargo.toml"
@@ -2190,6 +2233,7 @@ ceiling = 700
 grow = []
 
 # The Wasm host boundary and bounded refusal reports.
+
 [[piece]]
 path = "game/web"
 check = "cargo test --manifest-path game/web/fixture/Cargo.toml native_script_matches_the_pin"
@@ -2414,3 +2458,14 @@ seeded = "cargo test -p exact-js-bench seeded_"
 interface = "js/vm-api/src/lib.rs"
 ceiling = 800
 grow = []
+
+[[piece]]
+path = "js/test262"
+check = "cargo test -p exact-js-test262"
+seeded = "cargo test -p exact-js-test262 seeded_"
+interface = "js/test262/src/lib.rs"
+# The suite's rules, a runner generic over the engine, the Rust VM's adapter,
+# the checkout's verification, totals and the ledger, and the parallel driver.
+ceiling = 1400
+grow = []
+

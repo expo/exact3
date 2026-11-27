@@ -64,6 +64,7 @@ members = [
     "js/bridge",
     "js/conformance",
     "js/bench",
+    "js/test262",
     "kernel",
     "location",
     "loader",
