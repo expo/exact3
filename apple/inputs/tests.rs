@@ -370,11 +370,8 @@ fn the_leeway_is_a_tenth_of_the_wait_or_the_declared_tolerance() {
     assert_eq!(arm(None, 1_000.0), None);
 }
 
-#[test]
 #[cfg(exact_native)]
-fn a_field_with_both_readers_observes_input_then_change() {
-    let plan = contract::compile(
-        r#"component App
+const BOTH_READERS: &str = r#"component App
   state during = ""
   state after = ""
   state edits = 0
@@ -386,79 +383,261 @@ fn a_field_with_both_readers_observes_input_then_change() {
     after = value
     changes = changes + 1
   view
-    input input=edit change=finish testId="field" aria-label="Field"
-"#,
-    )
-    .unwrap()
-    .encode();
-    let mut engine = E::from_plan_inputs::<false>(
-        &plan,
-        3,
-        Box::new(Measured),
-        exact_engine_interim::DEFAULT_VIEWPORT,
-        Interim::required_links(&plan).unwrap(),
-    )
-    .unwrap();
-    engine.install_field_policy();
-    engine.open("/").unwrap();
-    let revision = engine.take_revision().unwrap().unwrap();
-    let h = revision.header;
-    assert_eq!(
-        engine.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
-        Verdict::Accepted
-    );
-    let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find {
-        test_id: "field".into(),
-    }) else {
-        panic!("the field was not shown");
-    };
-    let generation = revision
-        .nodes
-        .iter()
-        .find(|n| n.node == node)
+    column
+      input input=edit change=finish testId="field" aria-label="Field"
+"#;
+
+#[test]
+#[cfg(exact_native)]
+fn a_field_with_both_readers_observes_input_then_change() {
+    field_completion_law(1);
+}
+
+#[test]
+#[cfg(exact_native)]
+#[should_panic(expected = "completed value turn bound")]
+fn a_redundant_completion_fails_the_turn_bound() {
+    field_completion_law(2);
+}
+
+#[test]
+#[cfg(exact_native)]
+#[should_panic(expected = "the settled value must reach Change")]
+fn an_omitted_completion_leaves_change_unsettled() {
+    field_completion_law(0);
+}
+
+#[cfg(exact_native)]
+fn field_completion_law(completions: usize) {
+    // One turn per delivered edit and one per completion, regardless of retained labels.
+    for labels in [1, 8] {
+        let mut source = BOTH_READERS.to_string();
+        for index in 0..labels {
+            source.push_str(&format!("      text \"Label {index}\"\n"));
+        }
+        let (mut session, shown, target, ack) = field_reader_plan(&source, None);
+        let raw = (&mut session as *mut SelectedSession).cast();
+        let from = session.engine().unwrap().turns(0).len() as u64;
+        let start = std::time::Instant::now();
+        for text in ["draft", "settled"] {
+            let mut queued = false;
+            assert!(unsafe {
+                captured::both::text(raw, &target, &shown, text.as_ptr(), text.len(), &mut queued)
+            });
+            assert!(queued && unsafe { exact_session_run(raw) });
+        }
+        assert_eq!(
+            field_slots(&mut session),
+            [r#""settled""#, r#""""#, "2", "0"]
+        );
+        for _ in 0..completions {
+            assert_eq!(
+                post_field(raw, shown, target, ack.generation, "settled", false),
+                (true, true)
+            );
+            let mut ran = false;
+            assert!(unsafe { captured::both::run_shown(raw, &mut ran) } && ran);
+        }
+        let turns = session.engine().unwrap().turns(from);
+        eprintln!(
+            "{labels} retained labels, {} turns in {:?}",
+            turns.len(),
+            start.elapsed()
+        );
+        assert!(turns.len() <= 3, "completed value turn bound");
+        assert_eq!(
+            field_slots(&mut session),
+            [r#""settled""#, r#""settled""#, "2", "1"],
+            "the settled value must reach Change",
+        );
+        assert_eq!(turns.len(), 3, "completed value turn bound");
+    }
+}
+
+#[cfg(exact_native)]
+fn both_readers() -> (SelectedSession, ShownIdentity, Target, Acknowledgement) {
+    let (mut session, shown, target, ack) = field_reader_plan(BOTH_READERS, None);
+    assert_eq!(field_slots(&mut session), [r#""""#, r#""""#, "0", "0"]);
+    (session, shown, target, ack)
+}
+
+#[cfg(exact_native)]
+fn field_slots(session: &mut SelectedSession) -> Vec<String> {
+    session
+        .engine()
         .unwrap()
-        .generation;
-    let shown = engine.shown_identity();
-    let slots = [
-        "during".into(),
-        "after".into(),
-        "edits".into(),
-        "changes".into(),
-    ];
-    assert_eq!(
-        engine.post_shown(
-            shown,
-            h.revision,
+        .engine
+        .state(&["during", "after", "edits", "changes"].map(String::from))
+        .unwrap()
+}
+
+#[cfg(exact_native)]
+fn post_field(
+    raw: *mut c_void,
+    shown: ShownIdentity,
+    target: Target,
+    generation: u32,
+    text: &str,
+    secure: bool,
+) -> (bool, bool) {
+    let arena = format!("{FIELD_STARTING_TEXT}{text}");
+    let mut queued = false;
+    let accepted = unsafe {
+        captured::exact_clock_shown_field_completed(
+            raw,
+            &target,
+            &shown,
             generation,
-            Event::Text {
-                node,
-                text: "B".into(),
-            },
-        ),
-        Verdict::Queued
-    );
-    assert_eq!(engine.run(), Verdict::Accepted);
-    assert_eq!(engine.state(&slots).unwrap(), ["\"B\"", "\"\"", "1", "0"]);
-    let mut record = Observation::new(
-        h.session,
-        h.revision,
-        h.generation,
-        node,
-        generation,
-        0,
-        exact_scene::Observed::Value as u32,
-        exact_scene::Phase::Completed as u32,
-    );
-    record.value_count = 1;
+            1,
+            FIELD_STARTING_TEXT.len() as u32,
+            arena.as_ptr(),
+            arena.len(),
+            secure,
+            &mut queued,
+        )
+    };
+    (accepted, queued)
+}
+
+#[cfg(exact_native)]
+const FIELD_STARTING_TEXT: &str = "initial-é";
+
+#[test]
+#[cfg(exact_native)]
+fn captured_field_completion_refuses_foreign_and_stale_owners() {
+    let (mut session, shown, target, ack) = both_readers();
+    let raw = (&mut session as *mut SelectedSession).cast();
+    let (_, foreign, _, _) = both_readers();
+    let from = session.engine().unwrap().turns(0).len() as u64;
     assert_eq!(
-        engine.post(Event::Observed {
-            record,
-            value: b"B".to_vec(),
-        }),
-        Verdict::Queued
+        post_field(raw, foreign, target, ack.generation, "not shown", false),
+        (false, false)
     );
-    assert_eq!(engine.run(), Verdict::Accepted);
-    assert_eq!(engine.state(&slots).unwrap(), ["\"B\"", "\"B\"", "1", "1"]);
+    let error = String::from_utf8_lossy(session.error_output());
+    assert!(error.contains("StaleGeneration"), "{error}");
+    assert!(session.engine().unwrap().turns(from).is_empty());
+    let stale = Target::new(
+        target.revision,
+        target.node,
+        target.generation.wrapping_add(1),
+    );
+    for (target, generation) in [
+        (stale, ack.generation),
+        (target, ack.generation.wrapping_sub(1)),
+    ] {
+        assert_eq!(
+            post_field(raw, shown, target, generation, "not shown", false),
+            (true, true)
+        );
+        assert_eq!(session.engine().unwrap().run(), Verdict::Dropped);
+        assert!(session
+            .engine()
+            .unwrap()
+            .turns(from)
+            .iter()
+            .all(|turn| turn.writes.is_empty()));
+        assert_eq!(field_slots(&mut session), [r#""""#, r#""""#, "0", "0"]);
+    }
+    assert_eq!(
+        post_field(raw, shown, target, ack.generation, "current", false),
+        (true, true)
+    );
+    let mut ran = false;
+    assert!(unsafe { captured::both::run_shown(raw, &mut ran) } && ran);
+    assert_eq!(
+        field_slots(&mut session),
+        [r#""""#, r#""current""#, "0", "1"]
+    );
+    assert_eq!(
+        post_field(
+            raw,
+            shown,
+            target,
+            ack.generation,
+            FIELD_STARTING_TEXT,
+            false
+        ),
+        (true, true)
+    );
+    assert!(unsafe { captured::both::run_shown(raw, &mut ran) } && ran);
+    assert_eq!(
+        field_slots(&mut session),
+        [r#""""#, r#""current""#, "0", "1"],
+        "the editor's nonempty starting text suppresses Change"
+    );
+}
+
+#[test]
+#[cfg(exact_native)]
+fn captured_field_completion_masks_the_cause_and_writes() {
+    field_completion_privacy(false);
+}
+
+#[test]
+#[cfg(exact_native)]
+#[should_panic(expected = "completed value bytes in the cause")]
+fn an_omitted_capture_bit_exposes_the_completed_value() {
+    field_completion_privacy(true);
+}
+
+#[cfg(exact_native)]
+fn field_completion_privacy(omit_capture: bool) {
+    const SAMPLE: &str = "settled-é-63";
+    for secure in [false, true] {
+        let (mut session, shown, target, ack) = both_readers();
+        let raw = (&mut session as *mut SelectedSession).cast();
+        assert_eq!(
+            post_field(
+                raw,
+                shown,
+                target,
+                ack.generation,
+                SAMPLE,
+                secure && !omit_capture
+            ),
+            (true, true)
+        );
+        let mut ran = false;
+        assert!(unsafe { captured::both::run_shown(raw, &mut ran) } && ran);
+        let turn = session.engine().unwrap().turns(0).pop().unwrap();
+        assert_eq!(turn.verdict, Verdict::Accepted);
+        let Cause::Event(Event::Observed { record, value }) = turn.cause else {
+            panic!("expected a completed value in the cause");
+        };
+        let public_bytes = format!("{FIELD_STARTING_TEXT}{SAMPLE}");
+        assert_eq!(
+            value,
+            if secure { &[] } else { public_bytes.as_bytes() },
+            "completed value bytes in the cause"
+        );
+        assert_eq!(
+            record.value_offset,
+            if secure {
+                0
+            } else {
+                FIELD_STARTING_TEXT.len() as u32
+            }
+        );
+        assert_eq!(
+            record.value_count as usize,
+            value.len() - record.value_offset as usize
+        );
+        let write = turn
+            .writes
+            .iter()
+            .find(|write| write.slot == "after")
+            .unwrap();
+        assert_eq!(write.value.contains(SAMPLE), !secure);
+        assert_eq!(
+            field_slots(&mut session),
+            [
+                r#""""#.to_owned(),
+                format!("{SAMPLE:?}"),
+                "0".into(),
+                "1".into()
+            ]
+        );
+    }
 }
 
 #[cfg(exact_native)]
@@ -476,7 +655,7 @@ fn field_session_with_reader(
         Some(false) => "hover=show",
         None => "",
     };
-    let plan = contract::compile(&format!(
+    let source = format!(
         r#"component App
   state saved = ""
   action save(value: string)
@@ -486,9 +665,17 @@ fn field_session_with_reader(
   view
     input type="{field_type}" {reader} input=save testId="field" aria-label="Field"
 "#,
-    ))
-    .unwrap()
-    .encode();
+    );
+    let (session, identity, target, _) = field_reader_plan(&source, key);
+    (session, identity, target)
+}
+
+#[cfg(exact_native)]
+fn field_reader_plan(
+    source: &str,
+    key: Option<bool>,
+) -> (SelectedSession, ShownIdentity, Target, Acknowledgement) {
+    let plan = contract::compile(source).unwrap().encode();
     let links = Interim::required_links(&plan).unwrap();
     let mut engine = E::from_plan_inputs::<false>(
         &plan,
@@ -533,7 +720,12 @@ fn field_session_with_reader(
         shown.item(node).unwrap().node.generation,
     );
     let identity = engine.engine.shown_identity();
-    (session, identity, target)
+    (
+        session,
+        identity,
+        target,
+        Acknowledgement::new(header.session, header.revision, header.generation),
+    )
 }
 
 #[cfg(exact_native)]

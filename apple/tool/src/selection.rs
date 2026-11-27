@@ -492,6 +492,18 @@ pub(crate) fn field_submit(plan: &exact_plan::Plan) -> bool {
     field_handles(plan, exact_plan::EventKind::Submit)
 }
 
+pub(crate) fn field_completion(plan: &exact_plan::Plan) -> bool {
+    use exact_plan::EventKind::{Change, Input};
+    plan.nodes.iter().any(|node| {
+        node.node_type == exact_kernel::NodeType::TextInput as u8
+            && [Input, Change].into_iter().all(|event| {
+                node.handlers
+                    .iter()
+                    .any(|handler| plan.handler(handler).event == event)
+            })
+    })
+}
+
 fn scene_table() -> serde_json::Value {
     serde_json::from_str(include_str!("../../../scene/tables/scene.json")).expect("scene schema")
 }

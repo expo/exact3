@@ -639,6 +639,9 @@ grow = [
   [-7, "Keep the capture bit across postponed assignments and remove the duplicate link declaration."],
   [49, "Keep the capture of an unposted UIKit buffer through selection cleanup and consume a queued completion's capture independently of editor reconciliation."],
   [17, "Generate the selected UIKit field capture hooks and the empty hooks for plain fields."],
+  [176, "Post captured field settlements for ordinary UIKit and check the image publisher claim with the same completion."],
+  [340, "Select ordinary UIKit value settlement by its field readers and send its held starting text after composition and acknowledgement."],
+  [50, "Retain UIKit settlements by editing session, wait for authoritative publications, and recover stale draft owners."],
 ]
 # +21 buys shared Swift source/debug/object remapping and a strict generated-path ledger; Rust catalogue paths use the release wrapper.
 # +318 buys the accessibility presenter, linked only by use: Accessibility.swift and its

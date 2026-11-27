@@ -21,7 +21,7 @@ pub(super) fn run_field_xctest(device: &Simulator, test: &str) -> Result<()> {
         "-derivedDataPath",
         derived.to_str().unwrap(),
         "-jobs",
-        "8",
+        "6",
         "-parallel-testing-enabled",
         "NO",
         "ARCHS=arm64",

@@ -775,6 +775,7 @@ fn build_at(
                     selected: selected_inputs,
                     companion,
                     submit: field_submit,
+                    completion: crate::selection::field_completion(&plan),
                     image_queue_probe: simulator
                         && matches!(action, BuildAction::LinkImageFieldProbe),
                     // The shared resident can mount a secure plan after linking.

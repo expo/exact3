@@ -628,3 +628,4 @@
 {"command":"cargo test --release -p exact-store-file-host --features observe --lib --test files --test collection --test native_collection --test comparison -- --nocapture","seconds":110.2,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-js-test262","seconds":0.99,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"target/release/test262-rust-vm run","seconds":1.75,"build_seconds":6.03,"evidence":"measured"}
+{"command":"cargo test -p exact-apple-tool --test fields -- --ignored --nocapture --test-threads=1","seconds":308.43,"build_seconds":0.87,"evidence":"measured"}

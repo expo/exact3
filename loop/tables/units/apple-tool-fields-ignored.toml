@@ -1,4 +1,4 @@
-check = "cargo test -p exact-apple-tool --test fields -- --ignored --nocapture"
+check = "cargo test -p exact-apple-tool --test fields -- --ignored --nocapture --test-threads=1"
 
 exclusive = ["simulator"]
 
@@ -13,4 +13,4 @@ paths = ["apple", "scene", "apps/apple-fields"]
 
 requires = ["xcrun --find simctl"]
 
-reason = "Input hints and placeholder colours equal independent UIKit fields through changes and clears; seven native trait mutations are refused on an owned simulator."
+reason = "On owned simulators, field hints match UIKit and completed values follow live edits in release and development. Native trait, omitted settlement, lost capture and premature Change have seeded refusals."
