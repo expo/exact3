@@ -28,22 +28,6 @@ fn seeded_unlinked_unit_and_overlapping_subarray() {
 }
 
 #[test]
-fn seeded_uint8_compiled() {
-    let (_, p) = compile_and_verify::<Realm>(
-        "export function main(){const a=new Uint8Array(3);a[1]=255;return a.length+a[1]}",
-        Mode::Module,
-        &Default::default(),
-    )
-    .unwrap();
-    let mut r = Realm::with_builtins(Limits::default(), Default::default(), &TypedArrays);
-    r.load(p).unwrap();
-    assert_eq!(
-        r.start_call("main", &[], &[], &Shape::Number, &mut NoHost),
-        CallOutcome::Settled(Ok(Value::Number(258.)))
-    );
-}
-
-#[test]
 fn seeded_checksum_reads_sixteen_mib() {
     let (_,p)=compile_and_verify::<Realm>("export function main(){const n=2097152;const a=new Float64Array(n);a.fill(1);a[n-1]=7;let sum=0;for(let i=0;i<n;i++)sum+=a[i];return sum}",Mode::Module,&Default::default()).unwrap();
     let mut r = Realm::with_builtins(

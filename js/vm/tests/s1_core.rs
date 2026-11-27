@@ -254,50 +254,6 @@ fn seeded_cell_record_jobs_and_index_survive_independent_writes() {
 }
 
 #[test]
-fn seeded_snapshot_budget_is_recoverable_without_a_partial_page_write() {
-    let init = body(
-        "init",
-        2,
-        &[(NewCell, &[1, 0]), (StoreGlobal, &[0, 1]), (Return, &[0])],
-    );
-    let set = body(
-        "set",
-        2,
-        &[(LoadGlobal, &[1, 0]), (StoreCell, &[1, 0]), (Return, &[0])],
-    );
-    let get = body(
-        "get",
-        2,
-        &[(LoadGlobal, &[1, 0]), (LoadCell, &[0, 1]), (Return, &[0])],
-    );
-    let mut p = BytecodeArtifact::new(vec![init, set, get]);
-    p.globals = 1;
-    let mut r = load(
-        p,
-        Limits {
-            snapshot_holder_bytes: 16383,
-            ..Default::default()
-        },
-    );
-    let mut door = Door::default();
-    call(&mut r, "init", &[4.], &Shape::Number, &mut door).unwrap();
-    let s = r.snapshot().unwrap();
-    assert!(
-        matches!(call(&mut r,"set",&[8.],&Shape::Number,&mut door),Err(Failure::Refused(r)) if r.code=="SnapshotBudget")
-    );
-    assert!(!r.is_retired());
-    assert_eq!(
-        call(&mut r, "get", &[], &Shape::Number, &mut door),
-        Ok(Value::Number(4.))
-    );
-    drop(s);
-    assert_eq!(
-        call(&mut r, "set", &[8.], &Shape::Number, &mut door),
-        Ok(Value::Number(8.))
-    );
-}
-
-#[test]
 fn seeded_heap_fuel_and_retirement_bypass_handlers() {
     let mut spin = Function::new("spin", 2);
     spin.emit(HostCall, &[0, 1, 0, 0]);

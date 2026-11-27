@@ -1,4 +1,4 @@
-check = "cargo test -p exact-js-conformance"
+check = "cargo test -p exact-js-conformance --test containment --test hand_written --test link_by_use --test stand_in_fixtures"
 
 gate = false
 

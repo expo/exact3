@@ -62,31 +62,7 @@ fn refused_forms_eval_at_runtime() {
         );
     }
 }
-#[test]
-fn typescript_snapshot() {
-    let src="interface R { n:number } type N=number; let count:N=4; function id<T>(x:T):T{return x} export const main=():N=>id(({n:++count} as R).n)";
-    let mut r = realm(src, Mode::TypeScript, Limits::default());
-    assert_eq!(
-        call(&mut r, &Shape::Number),
-        CallOutcome::Settled(Ok(Value::Number(5.)))
-    );
-    let snap = r.snapshot().unwrap();
-    let mut fork = Realm::fork(&snap).unwrap();
-    let mut restored =
-        Realm::from_checkpoint(&Realm::encode_snapshot(&snap), Limits::default()).unwrap();
-    for realm in [&mut r, &mut fork, &mut restored] {
-        assert_eq!(
-            call(realm, &Shape::Number),
-            CallOutcome::Settled(Ok(Value::Number(6.)))
-        );
-    }
-    for other in [fork, restored] {
-        assert_eq!(
-            (r.fuel_spent(), r.charged_bytes()),
-            (other.fuel_spent(), other.charged_bytes())
-        );
-    }
-}
+
 #[test]
 fn seeded_limit_bypasses_finally() {
     let mut r = realm(

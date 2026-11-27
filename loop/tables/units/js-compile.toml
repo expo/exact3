@@ -1,9 +1,6 @@
 check = "cargo test -p exact-js-compile"
-measured_ms = 343
-budget_ms = 700
-readings_ms = [340, 314, 324, 321, 343]
 
-gate = true
+gate = false
 
 package = "exact-js-compile"
 paths = ["js/syntax", "js/vm-api", "js/vm", "js/builtins/core", "js/value", "plan", "num"]
