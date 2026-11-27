@@ -1,0 +1,7 @@
+# source-fnv1a cd814d6b33fd0cf1
+# kernel/tests/it/browser_zoom.rs:19 zoom_grows_an_iframes_own_lengths_and_not_a_percentage
+["19/1",[[1,null,"View","width:400px",""],[2,1,"WebView","width:400px;font-size:16;line-height:18px;zoom:1.5",""]],[[2,[null,null,600.0,null]]],""]
+["19/2",[[1,null,"View","width:400px",""],[2,1,"WebView","width:100%;font-size:16;line-height:18px;zoom:1.5",""]],[[2,[null,null,400.0,null]]],""]
+["19/3",[[1,null,"View","width:400px",""],[2,1,"WebView","font-size:16;line-height:18px;zoom:2",""]],[[2,[null,null,600.0,300.0]]],""]
+["19/4",[[1,null,"View","width:400px",""],[2,1,"WebView","width:100px;padding-left:10px;font-size:16;line-height:18px;zoom:2",""]],[[2,[null,null,220.0,null]]],""]
+["19/5",[[1,null,"View","width:400px",""],[2,1,"View","width:100px;font-size:16;line-height:18px",""]],[[2,[null,null,100.0,null]]],""]

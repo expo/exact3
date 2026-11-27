@@ -2347,6 +2347,122 @@ grow = [
     [11, "Cleaning by the 1.5 rule waits for 4 MiB dead and takes only a file a quarter dead or more, and a maintenance call freezes an owed log before it makes a missing spare (LLP 1172.026.004.002.000 §2.5, §2.6). 2,375 to 2,386 counted lines."],
 ]
 
+# Seeded refusals are kept as tests.
+[[piece]]
+path = "layout"
+check = "cargo test -p exact-layout-unit -p exact-layout -p exact-layout-block -p exact-layout-flex -p exact-layout-grid -p exact-layout-shapes -p exact-text -p exact-text-tables -p exact-text-balance -p exact-layout-parity --tests -- --exact conversion_and_saturation_edges exact_distribution_in_css_order style::tests::authored_lengths_resolve_with_one_rounding_rule inline_edges_atomic_baseline_and_async_advances missing_nested_solver_refuses_and_keeps_the_accepted_root stable_order_and_reverse_wrap sized_tracks_fit_limits_and_stretch shape_margin_expands_the_circle line_break bidi_characters tests::version_and_table_budget tests::minimizes_squared_slack_at_fixed_count tests::resumes_inside_row_and_honors_limit comparison_refuses_an_offset inverted_shaping_range_is_provisional_and_never_cached unordered_clusters_are_provisional_and_never_cached direct_preparation_refuses_a_cluster_at_paragraph_end infinite_percentage_with_zero_basis_refuses_in_flex_job nan_padding_refuses_in_fast_path_diagnostic lines::tests::paint_progress_refuses_a_deferred_traversal lines::tests::a_whole_joining_run_is_charged_even_when_only_one_glyph_paints no_process_state_and_interleaved_sessions"
+seeded = "cargo test -p exact-layout-block -p exact-layout-grid --tests -- --exact receipt_edits_moves_removals_and_cached_return non_finite_aspect_ratio_refuses_before_layout non_finite_fractional_tracks_refuse_before_layout"
+interface = "layout/api/src/lib.rs"
+ceiling = 0
+
+# Seeded refusals are kept as tests.
+[[piece]]
+path = "layout/unit"
+check = "cargo test -p exact-layout-unit"
+seeded = "cargo test -p exact-layout-unit grouping_independence_refuses_a_narrow_accumulator"
+interface = "layout/unit/src/lib.rs"
+ceiling = 600
+
+# Seeded refusals are kept as tests.
+[[piece]]
+path = "layout/api"
+check = "cargo test -p exact-layout"
+seeded = "cargo test -p exact-layout cached_root_return_removal_and_same_offset_reorder_refuse_seeded_receipts"
+interface = "layout/api/src/lib.rs"
+ceiling = 2600
+grow = [
+    [139, "Record 2,739 counted lines for the interface, interim transport, jobs, fragments and receipts."],
+    [162, "Share authored-length resolution and diagnostics, count development flex selections, and refuse invalid jobs and shaping replies."],
+    [31, "Validate request and reply order at the shaping boundary and carry authored-length errors through the solver frames."],
+    [21, "A job-owned factory supplies grid options for each grid question in the geometry corpus."],
+    [3, "Share ordered glyph validation with a resumable line reshape."],
+]
+
+# Seeded refusals are kept as tests.
+[[piece]]
+path = "layout/block"
+check = "cargo test -p exact-layout-block"
+seeded = "cargo test -p exact-layout-block --tests -- --exact receipt_edits_moves_removals_and_cached_return non_finite_aspect_ratio_refuses_before_layout"
+interface = "layout/block/src/lib.rs"
+ceiling = 2400
+grow = [
+    [1, "Refuse non-finite aspect ratios and propagate ratio conversion failures."],
+]
+
+# Seeded refusals are kept as tests.
+[[piece]]
+path = "layout/flex"
+check = "cargo test -p exact-layout-flex"
+seeded = "cargo test -p exact-layout-flex --test fast_path_equal equality_refuses_dropped_maximum_and_indefinite_stretch -- --exact"
+interface = "layout/flex/src/lib.rs"
+ceiling = 2500
+
+# Seeded refusals are kept as tests.
+[[piece]]
+path = "layout/grid"
+check = "cargo test -p exact-layout-grid"
+seeded = "cargo test -p exact-layout-grid --tests -- --exact placement::tests::an_occupied_probe_batch_stops_after_64_cells non_finite_fractional_tracks_refuse_before_layout"
+interface = "layout/grid/src/lib.rs"
+ceiling = 2600
+grow = [
+    [6, "Refuse non-finite fractional track weights before sizing."],
+]
+
+# Seeded refusals are kept as tests.
+[[piece]]
+path = "layout/shapes"
+check = "cargo test -p exact-layout-shapes"
+seeded = "cargo test -p exact-layout-shapes shape_margin_expands_the_circle"
+interface = "layout/shapes/src/lib.rs"
+ceiling = 700
+
+# Seeded refusals are kept as tests.
+[[piece]]
+path = "text"
+check = "cargo test -p exact-layout-unit -p exact-layout -p exact-layout-block -p exact-layout-flex -p exact-layout-grid -p exact-layout-shapes -p exact-text -p exact-text-tables -p exact-text-balance -p exact-layout-parity --tests -- --exact conversion_and_saturation_edges exact_distribution_in_css_order style::tests::authored_lengths_resolve_with_one_rounding_rule inline_edges_atomic_baseline_and_async_advances missing_nested_solver_refuses_and_keeps_the_accepted_root stable_order_and_reverse_wrap sized_tracks_fit_limits_and_stretch shape_margin_expands_the_circle line_break bidi_characters tests::version_and_table_budget tests::minimizes_squared_slack_at_fixed_count tests::resumes_inside_row_and_honors_limit comparison_refuses_an_offset inverted_shaping_range_is_provisional_and_never_cached unordered_clusters_are_provisional_and_never_cached direct_preparation_refuses_a_cluster_at_paragraph_end infinite_percentage_with_zero_basis_refuses_in_flex_job nan_padding_refuses_in_fast_path_diagnostic lines::tests::paint_progress_refuses_a_deferred_traversal lines::tests::a_whole_joining_run_is_charged_even_when_only_one_glyph_paints no_process_state_and_interleaved_sessions"
+seeded = "cargo test -p exact-text -- --exact bracket_stack_overflow_discards_preceding_pairs harness_rejects_seeded_rule_failures law_refuses_a_full_preparation_window direct_preparation_refuses_a_cluster_at_paragraph_end lines::tests::paint_progress_refuses_a_deferred_traversal"
+interface = "text/engine/src/lib.rs"
+ceiling = 0
+
+# Seeded refusals are kept as tests.
+[[piece]]
+path = "text/tables"
+check = "cargo test -p exact-text-tables"
+seeded = "cargo test -p exact-text-tables unicode_full_table_roundtrip -- --ignored"
+interface = "text/tables/src/lib.rs"
+ceiling = 3000
+
+# Seeded refusals are kept as tests.
+[[piece]]
+path = "text/engine"
+check = "cargo test -p exact-text"
+seeded = "cargo test -p exact-text -- --exact bracket_stack_overflow_discards_preceding_pairs harness_rejects_seeded_rule_failures law_refuses_a_full_preparation_window direct_preparation_refuses_a_cluster_at_paragraph_end lines::tests::paint_progress_refuses_a_deferred_traversal"
+interface = "text/engine/src/lib.rs"
+ceiling = 2800
+grow = [
+    [602, "Record 3,402 counted lines for Unicode processing, shaping, line layout and incremental edits."],
+    [477, "Resume line painting, refitting and visual ordering while charging the traversal, keep the deferred-traversal seed, and discard bidi bracket pairs on overflow."],
+    [50, "Share synchronous shape validation and retain the refusal on prepared text and line output."],
+    [179, "Charge shaping preparation, reply validation and glyph projection within line paint polls."],
+    [14, "Check that a virtual joining edge has the same line geometry with bounded local paint work."],
+]
+
+# Seeded refusals are kept as tests.
+[[piece]]
+path = "text/balance"
+check = "cargo test -p exact-text-balance"
+seeded = "cargo test -p exact-text-balance minimizes_squared_slack_at_fixed_count"
+interface = "text/balance/src/lib.rs"
+ceiling = 300
+
+# Seeded refusals are kept as tests.
+[[piece]]
+path = "layout/parity"
+check = "cargo test --release -p exact-layout-parity --test parity recorded_geometry_full"
+seeded = "cargo test --release -p exact-layout-parity --test parity -- --exact comparison_refuses_an_offset engine::tests::cross_axis_seed_exposes_missing_capture"
+interface = "layout/api/src/style.rs"
+ceiling = 75
+grow = []
 [[piece]]
 path = "engine/core/src/vm"
 # The slot identity target runs in core-hourly.
@@ -2399,6 +2515,49 @@ ceiling = 1450
 grow = [
     [197, "Share text constants, bound static layout admission, and count active format-6 features and exact percentages."],
     [28, "Refuse flex rows whose cross-axis alignment needs an unproven line height."],
+]
+
+# Shared rigid-body schemas, deterministic arithmetic and saved manifold maps.
+[[piece]]
+path = "game/physics/core"
+# Shared saved schemas, limits and registration. The step contracts live in the two tiers.
+# An independent step interface and interim are pending. Acceptance seeds are kept as tests.
+check = "cargo test --manifest-path game/physics/core/Cargo.toml"
+seeded = "cargo test --manifest-path game/physics/core/Cargo.toml seeded_"
+interface = "game/physics/core/src/lib.rs"
+ceiling = 900
+grow = [
+  [36, "Validate quaternion normalization and signed-zero impact bytes at decode"],
+  [16, "Validate saved pair endpoint slots and store the accepted settings receipt"],
+  [30, "Diff saved pair map roots so live and reloaded steps validate the same changed keys"],
+]
+
+# Planar rigid bodies, deterministic constraint solving and swept contacts.
+[[piece]]
+path = "game/physics/2d"
+# Planar step and report. Callers link this tier to compile against its step contract.
+# An independent step interface and interim are pending. Acceptance seeds are kept as tests.
+check = "cargo test --manifest-path game/physics/2d/Cargo.toml"
+seeded = "cargo test --manifest-path game/physics/2d/Cargo.toml seeded_"
+interface = "game/physics/2d/src/lib.rs"
+ceiling = 1800
+grow = [
+  [72, "Rebuild after refusal, tighten sleeping leaves, and guard swept responses and saved counts"],
+  [142, "Refresh sealed shapes, validate live slot needs, meter gathers and preserve accepted solver settings"],
+  [70, "Saved shape-table receipt, setter joint-seed discard, held inactive targets, D2 scalar row order and a kept step report"],
+]
+
+# Spatial rigid bodies, sealed geometry and bilateral swept contacts.
+[[piece]]
+path = "game/physics/3d"
+# Spatial step and report. Callers link this tier to compile against its step contract.
+# An independent step interface and interim are pending. Acceptance seeds are kept as tests.
+check = "cargo test --manifest-path game/physics/3d/Cargo.toml"
+seeded = "cargo test --manifest-path game/physics/3d/Cargo.toml seeded_"
+interface = "game/physics/3d/src/lib.rs"
+ceiling = 4900
+grow = [
+  [55, "Validate live slot needs, meter actual gathers and recover pending settings edits"],
 ]
 
 [[piece]]

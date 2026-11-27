@@ -1369,6 +1369,68 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-layout"
+version = "0.1.0"
+dependencies = [
+ "exact-layout-unit",
+]
+
+[[package]]
+name = "exact-layout-block"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-layout-flex",
+ "exact-layout-grid",
+ "exact-layout-shapes",
+ "exact-layout-unit",
+ "exact-text",
+ "exact-text-balance",
+]
+
+[[package]]
+name = "exact-layout-flex"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-layout-unit",
+]
+
+[[package]]
+name = "exact-layout-grid"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-layout-unit",
+]
+
+[[package]]
+name = "exact-layout-parity"
+version = "0.1.0"
+dependencies = [
+ "exact-kernel",
+ "exact-layout",
+ "exact-layout-block",
+ "exact-layout-flex",
+ "exact-layout-grid",
+ "quote",
+ "serde",
+ "serde_json",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "exact-layout-shapes"
+version = "0.1.0"
+dependencies = [
+ "exact-layout-unit",
+]
+
+[[package]]
+name = "exact-layout-unit"
+version = "0.1.0"
+
+[[package]]
 name = "exact-loader"
 version = "0.1.0"
 dependencies = [
@@ -1906,6 +1968,27 @@ dependencies = [
 
 [[package]]
 name = "exact-svg-filter"
+version = "0.1.0"
+
+[[package]]
+name = "exact-text"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-layout-unit",
+ "exact-text-tables",
+]
+
+[[package]]
+name = "exact-text-balance"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-layout-unit",
+]
+
+[[package]]
+name = "exact-text-tables"
 version = "0.1.0"
 
 [[package]]

@@ -1,0 +1,8 @@
+check = "cargo test --manifest-path game/physics/3d/Cargo.toml --release --test benchmark benchmark -- --ignored --nocapture"
+
+gate = false
+awaited = { reason = "The 2,000-body spatial pile measures about 38 ms at p95 against its 12 ms target; the record keeps each run's p95 and per-tick density minima.", until = "The release spatial pile with at least 4,500 manifolds and 16,000 points per measured tick meets 12 ms at p95.", diagnostic = "spatial active p95 misses its 12000000 ns target" }
+
+paths = ["game/physics/3d"]
+
+reason = "The release benchmark measures checkpoint, idle and active rigid-body ticks at fixed contact density."

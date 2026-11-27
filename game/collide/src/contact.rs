@@ -1,17 +1,19 @@
 //! The contact list every tier returns.
 
-use exact_game_core::data::shared_sort_by;
-use exact_game_core::Entity;
+use exact_game_core::data::{shared_sort_by, DecodeError, Reader, SavedField, Shape, Writer};
+use exact_game_core::{Data, Entity};
 
 /// Whether a pair began touching or stopped.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Data)]
+#[data(name = "exact.collide.contact_phase")]
 pub enum Phase {
     Began,
     Ended,
 }
 
 /// A pair of entities, the lower first, that began or stopped touching.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Data)]
+#[data(name = "exact.collide.contact")]
 pub struct Contact {
     /// The lesser entity handle; this does not mean self or subject.
     pub low: Entity,
@@ -111,4 +113,38 @@ impl<'a> IntoIterator for &'a Contacts {
     fn into_iter(self) -> Self::IntoIter {
         self.0.iter()
     }
+}
+
+impl Data for Contacts {
+    fn encode(&self, w: &mut Writer) {
+        self.0.encode(w);
+    }
+
+    fn decode(r: &mut Reader) -> Result<Self, DecodeError> {
+        let at = r.position();
+        let events = Vec::<Contact>::decode(r)?;
+        let mut previous = None;
+        for event in &events {
+            let pair = (event.low, event.high);
+            if event.low >= event.high
+                || previous
+                    .is_some_and(|(key, phase)| key > pair || (key == pair && phase == event.phase))
+            {
+                return Err(DecodeError::Invalid {
+                    at,
+                    what: "expected ordered contact transitions",
+                });
+            }
+            previous = Some((pair, event.phase));
+        }
+        Ok(Self(events))
+    }
+
+    fn shape() -> Shape {
+        Vec::<Contact>::shape()
+    }
+}
+
+impl SavedField for Contacts {
+    const INLINE: bool = false;
 }

@@ -1,0 +1,276 @@
+use super::*;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConvexHull3D {
+    pub(super) vertices: Vec<V>,
+    faces: Vec<Vec<u32>>,
+    normals: Vec<V>,
+    edges: Vec<[u32; 4]>,
+    pub(super) lo: V,
+    pub(super) hi: V,
+}
+impl Data for ConvexHull3D {
+    fn shape() -> exact_game_data::Shape {
+        super::shape_record::<Vec<Vec<u32>>>("exact.physics.convex_hull_3d", "faces")
+    }
+    fn encode(&self, w: &mut exact_game_data::Writer) {
+        self.vertices.encode(w);
+        self.faces.encode(w);
+    }
+    fn decode(r: &mut exact_game_data::Reader) -> Result<Self, exact_game_data::DecodeError> {
+        let at = r.position();
+        Self::seal(Vec::decode(r)?, Vec::decode(r)?).map_err(|_| {
+            exact_game_data::DecodeError::Invalid {
+                at,
+                what: "invalid sealed topology",
+            }
+        })
+    }
+}
+impl ConvexHull3D {
+    /// Faces run counterclockwise as seen from outside. Indices determine feature order.
+    pub fn seal(vertices: Vec<V>, faces: Vec<Vec<u32>>) -> Result<Self, StepError> {
+        valid(vertices.len() >= 4 && faces.len() >= 4, "closed hull")?;
+        for &v in &vertices {
+            check_vec3(v)?;
+        }
+        let extent = bounds(&vertices, 0.);
+        let eps = 1e-6 * (extent.max - extent.min).length().max(1.);
+        let mut normals = Vec::new();
+        let mut directed = Vec::new();
+        for (i, f) in faces.iter().enumerate() {
+            valid(
+                f.len() >= 3 && f.iter().all(|&v| (v as usize) < vertices.len()),
+                "hull indices",
+            )?;
+            let v = |k: usize| vertices[f[k % f.len()] as usize];
+            let n = (v(1) - v(0)).cross(v(2) - v(0)).normalize_or_zero();
+            valid(
+                n != V::ZERO && vertices.iter().all(|p| n.dot(*p - v(0)) <= eps),
+                "convex hull plane",
+            )?;
+            for j in 0..f.len() {
+                valid(
+                    n.dot(v(j) - v(0)).abs() <= eps
+                        && (v(j + 1) - v(j)).cross(v(j + 2) - v(j + 1)).dot(n) > 0.,
+                    "convex face winding",
+                )?;
+                let (a, b) = (f[j], f[(j + 1) % f.len()]);
+                directed.push((a.min(b), a.max(b), a < b, i as u32));
+            }
+            normals.push(n);
+        }
+        directed.sort_unstable();
+        let mut edges = Vec::new();
+        for e in directed.chunks(2) {
+            valid(
+                e.len() == 2 && e[0].0 == e[1].0 && e[0].1 == e[1].1 && e[0].2 != e[1].2,
+                "hull edge incidence",
+            )?;
+            edges.push([e[0].0, e[0].1, e[0].3, e[1].3]);
+        }
+        Ok(Self {
+            vertices,
+            faces,
+            normals,
+            edges,
+            lo: extent.min,
+            hi: extent.max,
+        })
+    }
+}
+const FACES: [[u32; 4]; 6] = [
+    [0, 4, 6, 2],
+    [1, 3, 7, 5],
+    [0, 1, 5, 4],
+    [2, 6, 7, 3],
+    [0, 2, 3, 1],
+    [4, 5, 7, 6],
+];
+const EDGES: [[u32; 4]; 12] = [
+    [0, 1, 2, 4],
+    [2, 3, 3, 4],
+    [4, 5, 2, 5],
+    [6, 7, 3, 5],
+    [0, 2, 0, 4],
+    [1, 3, 1, 4],
+    [4, 6, 0, 5],
+    [5, 7, 1, 5],
+    [0, 4, 0, 2],
+    [1, 5, 1, 2],
+    [2, 6, 0, 3],
+    [3, 7, 1, 3],
+];
+impl Geometry {
+    pub(super) fn face_count(&self) -> usize {
+        match &self.kind {
+            Kind::Box(_) => 6,
+            Kind::Hull(h) => h.faces.len(),
+            _ => 0,
+        }
+    }
+    pub(super) fn face(&self, i: usize) -> &[u32] {
+        match &self.kind {
+            Kind::Box(_) => &FACES[i],
+            Kind::Hull(h) => &h.faces[i],
+            _ => unreachable!(),
+        }
+    }
+    pub(super) fn normal(&self, i: usize) -> V {
+        match &self.kind {
+            Kind::Box(_) => self.axes[i / 2] * if i.is_multiple_of(2) { -1. } else { 1. },
+            Kind::Hull(h) => self.vector(h.normals[i]),
+            _ => unreachable!(),
+        }
+    }
+    pub(super) fn point(&self, i: u32) -> V {
+        self.vertex(match &self.kind {
+            Kind::Box(h) => V::new(
+                if i & 1 == 0 { -h.x } else { h.x },
+                if i & 2 == 0 { -h.y } else { h.y },
+                if i & 4 == 0 { -h.z } else { h.z },
+            ),
+            Kind::Hull(h) => h.vertices[i as usize],
+            _ => unreachable!(),
+        })
+    }
+    pub(super) fn support(&self, n: V) -> u32 {
+        let dir = self.inverse_rotate(n);
+        match &self.kind {
+            Kind::Box(_) => {
+                u32::from(dir.x > 0.) + 2 * u32::from(dir.y > 0.) + 4 * u32::from(dir.z > 0.)
+            }
+            Kind::Hull(h) => {
+                h.vertices
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .max_by(|a, b| norm_zero(a.1.dot(dir)).total_cmp(&norm_zero(b.1.dot(dir))))
+                    .unwrap()
+                    .0 as u32
+            }
+            _ => unreachable!(),
+        }
+    }
+    fn radius_on(&self, n: V, h: V) -> f32 {
+        (n.dot(self.axes[0]).abs() * h.x + n.dot(self.axes[1]).abs() * h.y)
+            + n.dot(self.axes[2]).abs() * h.z
+    }
+    pub(super) fn edges(&self) -> &[[u32; 4]] {
+        match &self.kind {
+            Kind::Box(_) => &EDGES,
+            Kind::Hull(h) => &h.edges,
+            _ => unreachable!(),
+        }
+    }
+    pub(super) fn incident(&self, n: V) -> usize {
+        (0..self.face_count())
+            .min_by(|&a, &b| {
+                norm_zero(self.normal(a).dot(n)).total_cmp(&norm_zero(self.normal(b).dot(n)))
+            })
+            .unwrap()
+    }
+    fn admits(&self, e: [u32; 4], n: V) -> bool {
+        let [_, _, a, b] = e;
+        let (u, v) = (self.normal(a as usize), self.normal(b as usize));
+        let axis = u.cross(v);
+        axis.dot(u.cross(n)) >= -1e-6 && axis.dot(n.cross(v)) >= -1e-6 && (u + v).dot(n) >= 0.
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Winner {
+    Face(usize, usize),
+    Edge(usize, usize),
+}
+pub(super) fn sat(a: &Geometry, b: &Geometry, s: &mut GeoScratch) -> Patch {
+    let mut n = V::X;
+    let mut best = f32::NEG_INFINITY;
+    let mut winner = Winner::Face(0, 0);
+    let mut select = |v: V, gap: f32, id: Winner| {
+        if gap > best {
+            best = gap;
+            n = v;
+            winner = id;
+        }
+    };
+    if let (Kind::Box(ha), Kind::Box(hb)) = (&a.kind, &b.kind) {
+        let delta = b.centre - a.centre;
+        let gap = |v| delta.dot(v).abs() - a.radius_on(v, *ha) - b.radius_on(v, *hb);
+        for (i, g) in [a, b].into_iter().enumerate() {
+            for (j, v) in g.axes.into_iter().enumerate() {
+                let positive = delta.dot(v) >= 0.;
+                select(
+                    if positive { v } else { -v },
+                    gap(v),
+                    Winner::Face(i, 2 * j + usize::from(positive == (i == 0))),
+                );
+            }
+        }
+        for (i, u) in a.axes.into_iter().enumerate() {
+            for (j, v) in b.axes.into_iter().enumerate() {
+                let axis = u.cross(v);
+                let l = axis.length_squared();
+                if l <= 1e-12 {
+                    continue;
+                }
+                let axis = axis / exact_game_math::sqrt(l);
+                let axis = if axis.dot(delta) >= 0. { axis } else { -axis };
+                select(axis, gap(axis), Winner::Edge(i * 4, j * 4));
+            }
+        }
+        if let Winner::Edge(i, j) = winner {
+            let edge = |g: &Geometry, start: usize, v: V| {
+                (start..start + 4)
+                    .rev()
+                    .max_by(|&a, &b| {
+                        let p = |i: usize| g.point(g.edges()[i][0]).dot(v);
+                        norm_zero(p(a)).total_cmp(&norm_zero(p(b)))
+                    })
+                    .unwrap()
+            };
+            winner = Winner::Edge(edge(a, i, n), edge(b, j, -n));
+        }
+    } else {
+        for (side, g, other, sign) in [(0, a, b, 1.), (1, b, a, -1.)] {
+            for i in 0..g.face_count() {
+                let v = g.normal(i);
+                select(
+                    v * sign,
+                    (other.point(other.support(-v)) - g.point(g.face(i)[0])).dot(v),
+                    Winner::Face(side, i),
+                );
+            }
+        }
+        for (i, &ae) in a.edges().iter().enumerate() {
+            for (j, &be) in b.edges().iter().enumerate() {
+                let dir =
+                    |g: &Geometry, e: [u32; 4]| (g.point(e[1]) - g.point(e[0])).normalize_or_zero();
+                let axis = dir(a, ae).cross(dir(b, be));
+                if axis.length_squared() <= 1e-12 {
+                    continue;
+                }
+                let axis = axis.normalize_or_zero();
+                for v in [axis, -axis] {
+                    if a.admits(ae, v) && b.admits(be, -v) {
+                        select(
+                            v,
+                            (b.point(be[0]) - a.point(ae[0])).dot(v),
+                            Winner::Edge(i, j),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    match winner {
+        Winner::Face(0, i) => clip::faces(a, i, b, n, s),
+        Winner::Face(_, i) => clip::faces(b, i, a, -n, s).flip(),
+        Winner::Edge(i, j) => {
+            let segment =
+                |g: &Geometry, i: usize| [g.point(g.edges()[i][0]), g.point(g.edges()[i][1])];
+            let (p, q) = rounded::segments(segment(a, i), segment(b, j));
+            Patch::single(n, p, q, [0x40000000 | i as u32, 0x40000000 | j as u32])
+        }
+    }
+}

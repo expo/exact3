@@ -1,0 +1,8 @@
+check = "cargo test -p exact-text --test streaming_edits -- --ignored --nocapture"
+
+gate = false
+platform = "linux"
+
+package = "exact-text"
+
+reason = "Long word and multi-paragraph streams and mixed-script replacements compare incrementally edited and fresh text."

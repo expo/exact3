@@ -1,0 +1,212 @@
+//! Host shaping boundary. All ranges and cluster offsets address paragraph UTF-8 bytes.
+use crate::{Epoch, FontStyle, NodeKey};
+use std::ops::Range;
+crate::types::id_types! {
+    FontId: u32, FeatureSetId: u32, Script: u32, Lang: u32, BidiLevel: u8,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Glyph {
+    pub id: u32,
+    pub advance: f32,
+    pub x_offset: f32,
+    pub y_offset: f32,
+    pub cluster: u32,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FontMetrics {
+    pub ascent: f32,
+    pub descent: f32,
+    pub line_gap: f32,
+    pub x_height: f32,
+    pub alphabetic_baseline: f32,
+    pub ideographic_baseline: f32,
+    pub hanging_baseline: f32,
+}
+#[derive(Clone, Debug)]
+pub struct ShapeRequest<'a> {
+    pub paragraph: &'a str,
+    pub target: Range<usize>,
+    pub context: Range<usize>,
+    pub font: FontId,
+    pub features: FeatureSetId,
+    pub level: BidiLevel,
+    pub script: Script,
+    pub lang: Lang,
+}
+pub type BitSet = Vec<bool>;
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShapedRun {
+    pub glyphs: Box<[Glyph]>,
+    pub font: FontId,
+    pub unsafe_to_break: Option<BitSet>,
+    pub unsafe_to_concat: Option<BitSet>,
+}
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct ShaperCapabilities {
+    pub range_in_context: bool,
+    pub unsafe_to_break: bool,
+    pub unsafe_to_concat: bool,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Segmentation {
+    pub boundaries: Vec<usize>,
+    pub provider: String,
+    pub version: String,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ShapeTicket {
+    pub session: u64,
+    pub generation: u64,
+    pub job_id: u64,
+    pub node: NodeKey,
+    pub epoch: Epoch,
+    pub run_index: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ShapeInput {
+    pub paragraph: std::rc::Rc<str>,
+    pub target: Range<usize>,
+    pub context: Range<usize>,
+    pub font: FontId,
+    pub features: FeatureSetId,
+    pub level: BidiLevel,
+    pub script: Script,
+    pub lang: Lang,
+    /// Covers the font catalogue and metric-affecting style values.
+    pub metric_revision: u64,
+}
+impl ShapeInput {
+    pub fn request(&self) -> ShapeRequest<'_> {
+        ShapeRequest {
+            paragraph: &self.paragraph,
+            target: self.target.clone(),
+            context: self.context.clone(),
+            font: self.font,
+            features: self.features,
+            level: self.level,
+            script: self.script,
+            lang: self.lang,
+        }
+    }
+}
+impl ShapeRequest<'_> {
+    pub fn is_valid(&self) -> bool {
+        self.target.end <= u32::MAX as usize
+            && self.context.start <= self.target.start
+            && self.target.end <= self.context.end
+            && self.paragraph.get(self.context.clone()).is_some()
+            && self.paragraph.get(self.target.clone()).is_some()
+    }
+
+    pub fn accepts(&self, run: &ShapedRun) -> bool {
+        let mut previous = None;
+        self.is_valid()
+            && run.glyphs.iter().all(|glyph| {
+                let accepted = self.accepts_glyph(glyph, previous);
+                previous = Some(glyph.cluster);
+                accepted
+            })
+    }
+
+    pub fn accepts_glyph(&self, glyph: &Glyph, previous: Option<u32>) -> bool {
+        let cluster = glyph.cluster;
+        let byte = cluster as usize;
+        previous.is_none_or(|previous| {
+            if self.level.0 & 1 == 1 {
+                cluster <= previous
+            } else {
+                cluster >= previous
+            }
+        }) && self.target.contains(&byte)
+            && self.paragraph.is_char_boundary(byte)
+            && glyph.advance.is_finite()
+            && glyph.x_offset.is_finite()
+            && glyph.y_offset.is_finite()
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct ShapeBatch {
+    pub requests: Vec<(ShapeTicket, ShapeInput)>,
+}
+pub trait Shaper {
+    fn shape(&mut self, req: &ShapeRequest<'_>) -> ShapedRun;
+    fn metrics(&mut self, font: FontId) -> FontMetrics;
+    fn fallback(
+        &mut self,
+        text: &str,
+        style: &FontStyle,
+        lang: Lang,
+    ) -> Vec<(Range<usize>, FontId)>;
+    fn word_boundaries(&mut self, text: &str, lang: Lang) -> Option<Segmentation>;
+    fn capabilities(&self) -> ShaperCapabilities;
+}
+#[derive(Clone, Debug)]
+pub struct DeterministicShaper {
+    pub em: f32,
+}
+impl Default for DeterministicShaper {
+    fn default() -> Self {
+        Self { em: 16. }
+    }
+}
+impl Shaper for DeterministicShaper {
+    fn shape(&mut self, req: &ShapeRequest<'_>) -> ShapedRun {
+        assert!(
+            req.context.start <= req.target.start
+                && req.target.end <= req.context.end
+                && req.context.end <= req.paragraph.len()
+        );
+        let mut glyphs: Vec<_> = req.paragraph[req.target.clone()]
+            .char_indices()
+            .map(|(offset, ch)| Glyph {
+                id: ch.into(),
+                advance: self.em,
+                x_offset: 0.,
+                y_offset: 0.,
+                cluster: (req.target.start + offset)
+                    .try_into()
+                    .expect("paragraph exceeds cluster range"),
+            })
+            .collect();
+        if req.level.0 % 2 == 1 {
+            glyphs.reverse()
+        }
+        let safe = Some(vec![false; glyphs.len()]);
+        ShapedRun {
+            font: req.font,
+            glyphs: glyphs.into(),
+            unsafe_to_break: safe.clone(),
+            unsafe_to_concat: safe,
+        }
+    }
+    fn metrics(&mut self, _: FontId) -> FontMetrics {
+        FontMetrics {
+            ascent: 0.8 * self.em,
+            descent: 0.2 * self.em,
+            line_gap: 0.,
+            x_height: 0.8 * self.em,
+            alphabetic_baseline: 0.,
+            ideographic_baseline: -0.2 * self.em,
+            hanging_baseline: 0.8 * self.em,
+        }
+    }
+    fn fallback(&mut self, text: &str, style: &FontStyle, _: Lang) -> Vec<(Range<usize>, FontId)> {
+        if text.is_empty() {
+            vec![]
+        } else {
+            vec![(0..text.len(), style.font)]
+        }
+    }
+    fn word_boundaries(&mut self, _: &str, _: Lang) -> Option<Segmentation> {
+        None
+    }
+    fn capabilities(&self) -> ShaperCapabilities {
+        ShaperCapabilities {
+            range_in_context: true,
+            unsafe_to_break: true,
+            unsafe_to_concat: true,
+        }
+    }
+}

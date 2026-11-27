@@ -1,0 +1,7 @@
+check = "cargo test -p exact-text-balance"
+
+gate = false
+platform = "linux"
+package = "exact-text-balance"
+
+reason = "Line balancing at a fixed line count and the squared-slack objective."

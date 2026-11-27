@@ -321,6 +321,46 @@ owner = "store"
 prose = true
 
 [[owner]]
+path = "layout/unit"
+owner = "kernel"
+
+[[owner]]
+path = "layout/api"
+owner = "kernel"
+
+[[owner]]
+path = "layout/block"
+owner = "kernel"
+
+[[owner]]
+path = "layout/flex"
+owner = "kernel"
+
+[[owner]]
+path = "layout/grid"
+owner = "kernel"
+
+[[owner]]
+path = "layout/shapes"
+owner = "kernel"
+
+[[owner]]
+path = "text/tables"
+owner = "kernel"
+
+[[owner]]
+path = "text/engine"
+owner = "kernel"
+
+[[owner]]
+path = "text/balance"
+owner = "kernel"
+
+[[owner]]
+path = "layout/parity"
+owner = "kernel"
+
+[[owner]]
 path = "js/vm-api"
 owner = "runner"
 

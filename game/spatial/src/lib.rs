@@ -125,6 +125,8 @@
 
 mod cells;
 mod index;
+mod overlap;
+pub use overlap::OverlapGrid;
 mod members;
 mod near;
 mod query;
@@ -233,6 +235,15 @@ pub trait Grid: 'static {
 /// let _ = spatial::register::<Flat>(exact_game_core::Registration::new());
 /// ```
 pub fn register<G: Grid>(registration: Registration) -> Registration {
+    validate_grid::<G>();
+    let registration = match G::OFFSETS {
+        true => registration.list(offset::list()),
+        false => registration,
+    };
+    registration.capability(Some(list()), made::<G>)
+}
+
+fn validate_grid<G: Grid>() {
     const {
         assert!(
             G::CELL > 0.0 && G::CELL < f32::INFINITY,
@@ -243,11 +254,6 @@ pub fn register<G: Grid>(registration: Registration) -> Registration {
             "a grid's coarse threshold is at least one cell"
         );
     }
-    let registration = match G::OFFSETS {
-        true => registration.list(offset::list()),
-        false => registration,
-    };
-    registration.capability(Some(list()), made::<G>)
 }
 
 fn made<G: Grid>(key: EngineKey) -> Box<dyn Capability> {

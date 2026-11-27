@@ -1,0 +1,7 @@
+check = "cargo test -p exact-layout-shapes"
+
+gate = false
+platform = "linux"
+package = "exact-layout-shapes"
+
+reason = "Shape projections, exclusion bands and fill rules."

@@ -113,13 +113,17 @@ impl Resources {
         }
     }
 
-    fn slot<R: Resource>(&self) -> &Slot {
-        &self.slots[exact_game_store::listed_slot(
+    pub(crate) fn slot_index<R: Resource>(&self) -> usize {
+        exact_game_store::listed_slot(
             &self.bases,
             R::LIST,
             R::INDEX,
             exact_game_data::shown(type_name::<R>()),
-        )]
+        )
+    }
+
+    fn slot<R: Resource>(&self) -> &Slot {
+        &self.slots[self.slot_index::<R>()]
     }
 
     #[track_caller]

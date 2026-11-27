@@ -1,0 +1,8 @@
+check = "cargo test -p exact-layout-block --test end_to_end_reuse_and_receipts -- bounded_runs_and_cancelled_restart insertion_reuse_without_origin_and_incremental_equals_fresh --ignored --nocapture"
+
+gate = false
+platform = "linux"
+
+package = "exact-layout-block"
+
+reason = "Large block, grid and text workloads exercise slicing and cancellation, and 128 generated mixed trees compare reused, fresh, uncached and rehydrated fragments."

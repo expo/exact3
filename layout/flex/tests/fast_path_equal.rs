@@ -1,0 +1,469 @@
+#![forbid(unsafe_code)]
+
+mod support;
+use exact_layout::*;
+use exact_layout_flex::{diagnose_fast_path_exit, flex_factory, general_flex_factory};
+use support::*;
+
+struct Random(u64);
+impl Random {
+    fn pick(&mut self, n: u32) -> u32 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((self.0 >> 32) as u32) % n
+    }
+    fn length(&mut self, limit: u32) -> LengthValue {
+        LengthValue::Px(self.pick(limit * 64) as f32 / 64.)
+    }
+}
+fn tree(seed: u64) -> (SimpleTree, NodeKey, ConstraintSpace) {
+    let mut r = Random(seed);
+    let mut t = SimpleTree::default();
+    let calc = t.calc.insert(CalcExpression {
+        px: 3.,
+        fraction: 0.125,
+    });
+    let mut parent = container();
+    let a = r.pick(2) as usize;
+    parent.flex_direction = [
+        FlexDirection::Row,
+        FlexDirection::RowReverse,
+        FlexDirection::Column,
+        FlexDirection::ColumnReverse,
+    ][2 * a + r.pick(2) as usize];
+    parent.size = [r.length(175), r.length(120)];
+    let admitted_group = !seed.is_multiple_of(3);
+    // Keep overflowing, indefinite and comfortably sized mains in the same corpus.
+    if admitted_group && seed % 4 != 1 {
+        parent.size[a] = LengthValue::Px(360.);
+    }
+    if r.pick(3) == 0 {
+        parent.size[1 - a] = LengthValue::Auto;
+    }
+    parent.box_sizing = if r.pick(2) == 0 {
+        BoxSizing::BorderBox
+    } else {
+        BoxSizing::ContentBox
+    };
+    parent.gap = [r.length(5), r.length(7)];
+    parent.padding = [r.length(3); 4];
+    parent.justify_content = [
+        JustifyContent::FlexEnd,
+        JustifyContent::SpaceBetween,
+        JustifyContent::Center,
+    ][r.pick(3) as usize];
+    if !admitted_group && r.pick(2) == 0 {
+        parent.flex_wrap = FlexWrap::WrapReverse;
+    }
+    parent.align_items = if r.pick(2) == 0 {
+        AlignItems::FlexStart
+    } else {
+        AlignItems::Center
+    };
+    let cross = parent.size[1 - a];
+    let root = t.insert(None, parent);
+    let mut space = ConstraintSpace::default();
+    if r.pick(2) == 0 {
+        space.fixed[1 - a] = Some((px(40.), Definite(true)));
+    }
+    if r.pick(3) == 0 {
+        space.available[a] = Available::Definite(px(120.));
+    }
+    for _ in 0..1 + r.pick(7) {
+        let mut child = item(0.);
+        child.flex_basis = match r.pick(6) {
+            0 => LengthValue::Auto,
+            1 => LengthValue::Percent(0.125),
+            2 => LengthValue::Calc(calc),
+            _ => r.length(60),
+        };
+        child.flex_grow = [0., 1., 1.3, 2.5][r.pick(4) as usize];
+        child.flex_shrink = [0., 0.3, 1., 2.][r.pick(4) as usize];
+        child.size = [LengthValue::Auto; 2];
+        if r.pick(2) == 0 {
+            child.size[1 - a] = r.length(28);
+        }
+        child.padding = [r.length(4); 4];
+        child.box_sizing = if r.pick(2) == 0 {
+            BoxSizing::BorderBox
+        } else {
+            BoxSizing::ContentBox
+        };
+        child.margin = [r.length(3); 4];
+        if !admitted_group {
+            match r.pick(7) {
+                0 => child.min_size[a] = r.length(20),
+                1 => child.max_size[a] = r.length(35),
+                2 => child.align_self = AlignSelf::Baseline,
+                3 => child.order = r.pick(5) as i32 - 2,
+                4 => child.margin[1] = LengthValue::Auto,
+                5 => child.aspect_ratio = Some(1.25),
+                _ => child.min_size[a] = LengthValue::Auto,
+            }
+        } else if cross != LengthValue::Auto && r.pick(2) == 0 {
+            child.align_self = AlignSelf::Stretch;
+        }
+        let child = t.insert(Some(root), child);
+        if r.pick(2) == 0 {
+            let mut inner = item(8.);
+            inner.size[1] = r.length(12);
+            t.insert(Some(child), inner);
+        }
+    }
+    (t, root, space)
+}
+
+#[test]
+#[ignore = "hourly: compares 600 generated flex trees"]
+fn fast_path_equal_600_trees() {
+    #[cfg(debug_assertions)]
+    let (mut actual_paths, mut forced_paths) = ([0; 2], [0; 2]);
+    for seed in 0..600 {
+        let run_factory = |factory, slice| {
+            let (t, root, space) = tree(seed);
+            #[cfg(debug_assertions)]
+            {
+                let mut counts = FlexPathCounts {
+                    node: root,
+                    stack: 0,
+                    general: 0,
+                };
+                let canonical = run_with(t, root, space, factory, |job| {
+                    let mut budget = Budget::new(slice);
+                    budget.flex_paths = Some(counts);
+                    let result = job.step(&mut budget);
+                    counts = budget.flex_paths.unwrap();
+                    result
+                })
+                .0;
+                assert!(
+                    counts.stack + counts.general > 0,
+                    "seed {seed} did not select a root path"
+                );
+                (canonical, usize::from(counts.general > 0))
+            }
+            #[cfg(not(debug_assertions))]
+            run(t, root, space, factory, slice)
+        };
+        let (actual, path) = run_factory(flex_factory as SolverFactory, 1);
+        let (general, forced) = run_factory(general_flex_factory as SolverFactory, u32::MAX);
+        assert!(equal(&actual, &general), "1186/fast-path-equal seed {seed}");
+        #[cfg(debug_assertions)]
+        {
+            actual_paths[path] += 1;
+            forced_paths[forced] += 1;
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = (path, forced);
+    }
+    #[cfg(debug_assertions)]
+    {
+        let meets_floor = |[stack, general]: [usize; 2]| stack >= 300 && general >= 100;
+        println!("stack/general trees: {actual_paths:?}; forced general: {forced_paths:?}");
+        assert!(meets_floor(actual_paths), "{actual_paths:?}");
+        assert_eq!(forced_paths, [0, 600]);
+        assert!(!meets_floor(forced_paths));
+    }
+}
+
+// During item enumeration this boundary double removes one declaration from
+// the admission read. Base sizing and both layout passes see the original tree.
+struct AdmissionView<'a> {
+    tree: &'a dyn LayoutTree,
+    scanning: std::cell::Cell<bool>,
+    key: NodeKey,
+    replacement: BoxStyle,
+}
+impl LayoutTree for AdmissionView<'_> {
+    fn children(&self, n: NodeKey) -> &[NodeKey] {
+        self.scanning.set(true);
+        self.tree.children(n)
+    }
+    fn style(&self, n: NodeKey) -> &BoxStyle {
+        if n == self.key && self.scanning.get() {
+            &self.replacement
+        } else {
+            self.tree.style(n)
+        }
+    }
+    fn parent(&self, n: NodeKey) -> Option<NodeKey> {
+        self.tree.parent(n)
+    }
+    fn text_style(&self, n: NodeKey) -> &TextStyle {
+        self.tree.text_style(n)
+    }
+    fn text(&self, n: NodeKey) -> &str {
+        self.tree.text(n)
+    }
+    fn epoch(&self, n: NodeKey) -> Epoch {
+        self.tree.epoch(n)
+    }
+    fn deps(&self, n: NodeKey) -> &SubtreeDeps {
+        self.tree.deps(n)
+    }
+    fn calc_table(&self) -> &CalcTable {
+        self.tree.calc_table()
+    }
+}
+
+struct DropExclusion(Box<dyn SolverFrame>);
+impl SolverFrame for DropExclusion {
+    fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
+        let Some(&key) = ctx.tree.children(ctx.node).first() else {
+            return self.0.step(ctx, budget);
+        };
+        let mut replacement = ctx.tree.style(key).clone();
+        if replacement.max_size[0] != LengthValue::Auto {
+            replacement.max_size[0] = LengthValue::Auto;
+        } else {
+            replacement.align_self = AlignSelf::FlexStart;
+        }
+        let view = AdmissionView {
+            tree: ctx.tree,
+            key,
+            replacement,
+            scanning: false.into(),
+        };
+        self.0.step(
+            &mut StepContext {
+                tree: &view,
+                ..*ctx
+            },
+            budget,
+        )
+    }
+}
+fn dropped_fast(node: NodeKey, q: &QuestionKind) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
+    Ok(Box::new(DropExclusion(flex_factory(node, q)?)))
+}
+fn dropped_general(node: NodeKey, q: &QuestionKind) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
+    Ok(Box::new(DropExclusion(general_flex_factory(node, q)?)))
+}
+fn equal(candidate: &CanonicalTree, reference: &CanonicalTree) -> bool {
+    candidate == reference
+}
+#[test]
+fn equality_refuses_dropped_maximum_and_indefinite_stretch() {
+    let grow = BoxStyle {
+        flex_grow: 1.,
+        ..item(20.)
+    };
+    let max = BoxStyle {
+        max_size: [LengthValue::Px(30.), LengthValue::Auto],
+        ..grow.clone()
+    };
+    let stretch = BoxStyle {
+        align_self: AlignSelf::Stretch,
+        size: [LengthValue::Auto; 2],
+        ..item(20.)
+    };
+    let tall = BoxStyle {
+        size: [LengthValue::Auto, LengthValue::Px(30.)],
+        ..item(20.)
+    };
+    for (items, reason) in [([max, grow], "max-width"), ([stretch, tall], "align-self")] {
+        let build = || flat(container(), &items);
+        let (tree, root) = build();
+        assert_eq!(
+            diagnose_fast_path_exit(&tree, root, &ConstraintSpace::default())
+                .unwrap()
+                .unwrap()
+                .property,
+            reason
+        );
+        let reference = run(
+            tree,
+            root,
+            ConstraintSpace::default(),
+            general_flex_factory,
+            1,
+        )
+        .0;
+        for (factory, expected) in [
+            (flex_factory as SolverFactory, true),
+            (dropped_general, true),
+            (dropped_fast, false),
+        ] {
+            let (tree, root) = build();
+            let candidate = run(tree, root, ConstraintSpace::default(), factory, 1).0;
+            assert_eq!(equal(&candidate, &reference), expected, "{reason}");
+        }
+    }
+}
+
+#[test]
+fn exits_identify_the_owning_css_property() {
+    let base = BoxStyle {
+        size: [LengthValue::Px(100.), LengthValue::Px(80.)],
+        ..container()
+    };
+    let exit = |parent: BoxStyle, child: BoxStyle| {
+        let (t, root) = flat(parent, &[child]);
+        diagnose_fast_path_exit(&t, root, &ConstraintSpace::default())
+            .unwrap()
+            .map(|r| (r.node.index, r.property))
+    };
+    assert_eq!(exit(base.clone(), item(5.)), None);
+    assert_eq!(
+        exit(
+            BoxStyle {
+                flex_wrap: FlexWrap::Wrap,
+                ..base.clone()
+            },
+            item(5.)
+        ),
+        Some((0, "flex-wrap"))
+    );
+    assert_eq!(
+        exit(
+            BoxStyle {
+                align_items: AlignItems::Baseline,
+                ..base.clone()
+            },
+            item(5.)
+        ),
+        Some((0, "align-items"))
+    );
+    for (child, property) in [
+        (
+            BoxStyle {
+                order: -1,
+                ..item(5.)
+            },
+            "order",
+        ),
+        (
+            BoxStyle {
+                aspect_ratio: Some(1.),
+                ..item(5.)
+            },
+            "aspect-ratio",
+        ),
+        (
+            BoxStyle {
+                flex_grow: 0.3,
+                ..item(5.)
+            },
+            "flex-grow",
+        ),
+        (
+            BoxStyle {
+                align_self: AlignSelf::Baseline,
+                ..item(5.)
+            },
+            "align-self",
+        ),
+        (
+            BoxStyle {
+                min_size: [LengthValue::Auto; 2],
+                ..item(5.)
+            },
+            "min-width",
+        ),
+        (
+            BoxStyle {
+                max_size: [LengthValue::Percent(1.); 2],
+                ..item(5.)
+            },
+            "max-width",
+        ),
+        (
+            BoxStyle {
+                margin: [LengthValue::Auto; 4],
+                ..item(5.)
+            },
+            "margin-top",
+        ),
+        (item(200.), "flex-shrink"),
+    ] {
+        assert_eq!(exit(base.clone(), child), Some((1, property)));
+    }
+    assert_eq!(
+        exit(
+            container(),
+            BoxStyle {
+                size: [LengthValue::Auto, LengthValue::Percent(0.5)],
+                ..item(5.)
+            }
+        ),
+        Some((1, "height"))
+    );
+    assert_eq!(
+        exit(
+            container(),
+            BoxStyle {
+                size: [LengthValue::Auto; 2],
+                ..item(5.)
+            }
+        ),
+        Some((0, "align-items"))
+    );
+    let col = BoxStyle {
+        flex_direction: FlexDirection::Column,
+        ..base
+    };
+    assert_eq!(
+        exit(
+            col,
+            BoxStyle {
+                max_size: [LengthValue::Auto, LengthValue::Px(80.)],
+                ..item(5.)
+            }
+        ),
+        Some((1, "max-height"))
+    );
+}
+
+#[test]
+fn infinite_percentage_with_zero_basis_refuses_in_flex_job() {
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, container());
+    let mut job = LayoutJob::new(1, 1, tree, SolverRegistry::new(flex_factory));
+    let space = ConstraintSpace {
+        percent_basis: [Some(LayoutUnit::ZERO); 2],
+        ..Default::default()
+    };
+    job.start(root, space.clone(), Solver::Block).unwrap();
+    let Poll::Done(accepted) = job.step(&mut Budget::new(100)) else {
+        panic!("valid layout did not produce an accepted root");
+    };
+    job.write(move |tree| {
+        tree.set_style(
+            root,
+            BoxStyle {
+                padding: [LengthValue::Percent(f32::INFINITY); 4],
+                ..container()
+            },
+        )
+    });
+    let refused = match job.start(root, space, Solver::Block) {
+        Err(error) => error,
+        Ok(()) => match job.step(&mut Budget::new(100)) {
+            Poll::Refused(error) => error,
+            _ => panic!("layout accepted an invalid percentage"),
+        },
+    };
+    assert_eq!(
+        refused,
+        LayoutRefusal::InvalidLength(UnitDiagnostic::NanInput)
+    );
+    assert_eq!(job.accepted_root(), Some(accepted.root));
+}
+
+#[test]
+fn nan_padding_refuses_in_fast_path_diagnostic() {
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(
+        None,
+        BoxStyle {
+            padding: [LengthValue::Px(f32::NAN); 4],
+            ..container()
+        },
+    );
+    assert_eq!(
+        diagnose_fast_path_exit(&tree, root, &ConstraintSpace::default()),
+        Err(UnitDiagnostic::NanInput)
+    );
+}

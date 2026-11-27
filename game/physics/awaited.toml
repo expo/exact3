@@ -1,0 +1,46 @@
+[runtime]
+spatial_active_p95 = "The 2,000-body spatial benchmark measured 38.430 ms at p95, and 28.2 ms to 40.9 ms on a shared x86-64 Linux host. Close when the same release workload with at least 4,500 manifolds and 16,000 points per measured tick meets 12.0 ms p95."
+
+[web_bytes]
+planar_brotli_delta = "The exercised planar module with swept CCD adds 87,708 B. Close when that module adds at most 35,840 B Brotli over the core fixture and passes the shipment checks."
+spatial_brotli_delta = "The exercised spatial module with hull, mesh and swept CCD adds 102,030 B. Close when that module adds at most 61,440 B Brotli over the core fixture and passes the shipment checks."
+
+[continuation]
+joint_anchors_asleep = "Changing a sleeping joint's bob anchor to Y=0.25 diverges in both tiers. Close when its edit wake survives a save and the next digests match."
+joint_length_awake = "Shortening an awake taut joint from 1.75 to 1.5 diverges in both tiers: the live step zeroes the bob's quiet counter and the reloaded step keeps it at 5. Close when the edit's quiet-counter reset survives a save and the next digests match."
+joint_length_asleep = "Shortening a sleeping taut joint from 1.75 to 1.5 diverges in both tiers. Close when its edit wake survives a save and the next digests match."
+joint_frequency_asleep = "Changing a sleeping joint from 4 to 8 Hz diverges in both tiers. Close when its edit wake survives a save and the next digests match."
+collider_shape_asleep = "Thickening the support box under a sleeping body diverges in both tiers. Close when the pending collider edit wakes the passenger on both paths and the next digests match."
+collider_material_asleep = "Changing a sleeping passenger's support friction from 0.5 to 0.8 diverges in both tiers. Close when the pending material edit wakes the same island and the next digests match."
+collider_filter_asleep = "Setting a sleeping passenger's support touch mask to zero diverges in both tiers. Close when contact retirement wakes the same island and the next digests match."
+body_mass_awake = "Setting the awake passenger's inverse mass to 0.25 diverges in both tiers: the live step zeroes its quiet counter and the reloaded step keeps it at 5. Close when the mass edit has the same quiet-counter effect and the next digests match."
+body_mass_asleep = "Setting the sleeping passenger's inverse mass to 0.25 diverges in both tiers. Close when the pending mass edit wakes the same island and the next digests match."
+body_type_asleep = "Making a sleeping passenger's static support kinematic diverges in both tiers. Close when the pending motion-kind edit wakes the same island and the next digests match."
+spatial_inactive_target_asleep = "Writing an inactive target to a sleeping passenger's kinematic support wakes the passenger on the live path and not after a reload. Close when a target-only write that prescribes no motion wakes nothing in the spatial tier, as in the planar one, and the next digests match."
+add_body_asleep = "Adding a static sphere overlapping a sleeper diverges in both tiers. Close when the new support wakes the same island and the next digests match."
+remove_body_asleep = "Despawning a sleeper's touching static support diverges in both tiers. Close when retirement of the saved incident contact wakes the same island and the next digests match."
+add_joint_asleep = "Adding a 1.5-unit distance joint to a sleeping bob diverges in both tiers. Close when the new joint wakes the same island and the next digests match."
+remove_joint_asleep = "Despawning a sleeping bob's distance joint diverges in both tiers. Close when retirement of the joint edge wakes the same island and the next digests match."
+
+[density]
+spatial_four_layer_points = "The four-layer spatial pile (X stagger every layer, Z stagger every second layer) keeps at least 5,201 manifolds but only 14,286 points per measured tick, under the 16,000-point bar that the D8 alternating diagonal pile meets with 17,280. Close when the four-layer pile reaches 16,000 points per measured tick, or when it is retired as an acceptance case because D8 names only the alternating pile."
+
+[support]
+planar_heavy_top_default_cap = "At the default max_push_out_speed of 3, the top-heavy planar 100:1 stack under gravity 9 settles 0.670 units deep at its deepest contact against the 8% bar of 0.08; it sleeps and holds for 600 ticks. Close when the default configuration keeps per-contact penetration at rest at most 8% of width, with zero loss of support and the full 600-tick sleep witness after at most 1,200 settling ticks."
+
+[island_order]
+events_and_refusals = "Reversing the creation order of two spatial stacks is compared on sampled pose, velocity and manifold impulse only; flags, counters, events and refusal payloads are not compared. Close when the reverse-order check also compares those four for an impacting and a refused step."
+
+[deferred]
+swept_separation_with_spin = "A swept pair that separates while angular travel remains is not certified to continue; not measured in this pass. Close when a rotating thin body leaving contact mid-substep continues with a certified time and matches its reload."
+shallow_mesh_front_contact = "A shallow front-side mesh contact whose centre lies just behind the triangle plane can be dropped; not measured in this pass. Close when such a contact is kept with an approach-side witness and the back-side refusal still holds."
+zero_time_clamp_retries = "A zero-time CCD clamp that cannot change either trajectory can still be retried; not measured in this pass. Close when such a clamp ends its retries and counts once in clamped_ccd."
+disconnected_island_drift = "An impact in one island can disturb the drift of a disconnected island; not measured in this pass. Close when an island's drift is identical with and without an impact elsewhere in the same tick."
+cold_rebuild_quota = "Cold rebuild candidates are not enumerated within their own quota; not measured in this pass. Close when a cold rebuild charges only its own candidates and its count is asserted at two sizes eightfold apart."
+diagonal_mesh_entry = "A sweep entering a mesh triangle diagonally may not be scheduled; not measured in this pass. Close when a diagonal entry into a mesh triangle produces a certified impact."
+rotated_child_reach = "A rotated child collider's reach is not bounded in the root frame; not measured in this pass. Close when a rotated child's broadphase bound contains its swept reach."
+planar_offset_centre_target_velocity = "A planar prescribed body with an offset centre of mass does not take the centre-of-mass velocity its target implies; not measured in this pass. Close when its contact response matches a centred body moved by the same centre-of-mass path."
+step_interface = "A caller cannot compile against the step contract apart from a tier. Close when the step interface has its own crate with an interim implementation."
+
+[arithmetic]
+two_point_block_order = "A two-point manifold is solved as one coupled block whose right side is K*j - mass_scale*(v_n + bias) - impulse_scale*(K*j); D2 states only the scalar row's operation order, which single rows now follow. Close when D2 states the block row's binary32 order and a cancellation case like the scalar one is kept for it."

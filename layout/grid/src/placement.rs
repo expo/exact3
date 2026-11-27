@@ -1,0 +1,366 @@
+use crate::*;
+use std::collections::BTreeMap;
+
+const CELLS_PER_CHARGE: usize = 64;
+pub const MAX_GRID_TRACKS: usize = 4096;
+
+fn track_limit() -> LayoutRefusal {
+    LayoutRefusal::GridTrackLimit {
+        maximum: MAX_GRID_TRACKS,
+    }
+}
+
+fn extent_after(first: i64, end: i64, start: i64, span: i64) -> Result<i64, LayoutRefusal> {
+    let end = start.checked_add(span).ok_or_else(track_limit)?.max(end);
+    let size = end.checked_sub(first.min(start)).ok_or_else(track_limit)?;
+    if size > MAX_GRID_TRACKS as i64 {
+        return Err(track_limit());
+    }
+    Ok(end)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Item {
+    pub node: NodeKey,
+    pub style: GridItemStyle,
+    start: [i64; 2],
+    span: [i64; 2],
+}
+
+impl Item {
+    pub fn range(self, axis: usize, first: i64) -> std::ops::Range<usize> {
+        let start = (self.start[axis] - first) as usize;
+        start..start + self.span[axis] as usize
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Candidate {
+    start: [i64; 2],
+    cell: [i64; 2],
+}
+
+impl Candidate {
+    fn new(start: [i64; 2]) -> Self {
+        Self { start, cell: start }
+    }
+
+    fn advance(&mut self, span: [i64; 2]) -> bool {
+        self.cell[0] += 1;
+        if self.cell[0] == self.start[0] + span[0] {
+            self.cell[0] = self.start[0];
+            self.cell[1] += 1;
+        }
+        self.cell[1] == self.start[1] + span[1]
+    }
+}
+
+enum Phase {
+    Gather(usize),
+    Sort,
+    Start,
+    Probe(Candidate),
+    Mark(Candidate),
+    Placed,
+    LockRows(i64),
+    ClearOccupancy,
+    Done,
+}
+
+pub(crate) struct Placement {
+    pub items: Vec<Item>,
+    pub out_of_flow: Vec<NodeKey>,
+    pub first: [i64; 2],
+    pub end: [i64; 2],
+    phase: Phase,
+    ordered: BTreeMap<(i32, usize), Item>,
+    queue: [Vec<usize>; 3],
+    group: usize,
+    index: usize,
+    occupied: BTreeMap<[i64; 2], u64>,
+    locked_cursor: BTreeMap<i64, i64>,
+    locked_first: i64,
+    max_auto_span: i64,
+    minor: usize,
+    dense: bool,
+    cursor: [i64; 2],
+}
+
+impl Placement {
+    pub fn new(
+        explicit: [usize; 2],
+        flow: AutoFlow,
+        children: usize,
+    ) -> Result<Self, LayoutRefusal> {
+        if explicit.into_iter().any(|count| count > MAX_GRID_TRACKS) {
+            return Err(track_limit());
+        }
+        let minor = usize::from(flow.axis == FlowAxis::Column);
+        Ok(Self {
+            items: Vec::with_capacity(children),
+            out_of_flow: Vec::new(),
+            first: [0; 2],
+            end: explicit.map(|n| n as i64),
+            phase: Phase::Gather(0),
+            ordered: BTreeMap::new(),
+            queue: Default::default(),
+            group: 0,
+            index: 0,
+            occupied: BTreeMap::new(),
+            locked_cursor: BTreeMap::new(),
+            locked_first: 0,
+            max_auto_span: 0,
+            minor,
+            dense: flow.packing == Packing::Dense,
+            cursor: [0; 2],
+        })
+    }
+
+    pub fn step(
+        &mut self,
+        ctx: &StepContext<'_>,
+        options: &GridOptions,
+    ) -> Result<bool, LayoutRefusal> {
+        let minor = self.minor;
+        let major = 1 - minor;
+        match self.phase {
+            Phase::Gather(i) => {
+                let Some(&node) = ctx.tree.children(ctx.node).get(i) else {
+                    self.phase = Phase::Sort;
+                    return Ok(false);
+                };
+                self.phase = Phase::Gather(i + 1);
+                let style = ctx.tree.style(node);
+                if style.display == Display::None {
+                    return Ok(false);
+                }
+                if matches!(style.position, Position::Absolute | Position::Fixed) {
+                    self.out_of_flow.push(node);
+                    return Ok(false);
+                }
+                let grid = options.items.get(&node).copied().unwrap_or_default();
+                let span = grid.placement.map(|axis| i64::from(axis.span.max(1)));
+                for (axis, placement) in grid.placement.iter().enumerate() {
+                    if span[axis] > MAX_GRID_TRACKS as i64 {
+                        return Err(track_limit());
+                    }
+                    if let Some(start) = placement.start.map(i64::from) {
+                        self.end[axis] =
+                            extent_after(self.first[axis], self.end[axis], start, span[axis])?;
+                        self.first[axis] = self.first[axis].min(start);
+                        if axis == minor && grid.placement[major].start.is_some() {
+                            self.locked_first = self.locked_first.min(start);
+                        }
+                    } else if axis == minor {
+                        self.max_auto_span = self.max_auto_span.max(span[axis]);
+                    }
+                }
+                self.ordered.insert(
+                    (style.order, i),
+                    Item {
+                        node,
+                        style: grid,
+                        start: [0; 2],
+                        span,
+                    },
+                );
+            }
+            Phase::Sort => {
+                if let Some((_, item)) = self.ordered.pop_first() {
+                    let definite = item.style.placement.map(|p| p.start.is_some());
+                    let group = match (definite[major], definite[minor]) {
+                        (true, true) => 0,
+                        (true, false) => 1,
+                        (false, _) => 2,
+                    };
+                    self.queue[group].push(self.items.len());
+                    self.items.push(item);
+                } else {
+                    self.phase = Phase::Start;
+                }
+            }
+            Phase::Start => {
+                let Some(&index) = self.queue[self.group].get(self.index) else {
+                    if self.group == 2 {
+                        self.phase = Phase::ClearOccupancy;
+                        return Ok(false);
+                    }
+                    self.group += 1;
+                    self.index = 0;
+                    if self.group == 2 {
+                        self.end[minor] = extent_after(
+                            self.first[minor],
+                            self.end[minor],
+                            self.first[minor],
+                            self.max_auto_span,
+                        )?;
+                        self.cursor = self.first;
+                    }
+                    return Ok(false);
+                };
+                let item = self.items[index];
+                let mut start = self.first;
+                let axes = item.style.placement.map(|p| p.start.map(i64::from));
+                match self.group {
+                    0 => {
+                        self.phase = Phase::Mark(Candidate::new(axes.map(Option::unwrap)));
+                        return Ok(false);
+                    }
+                    1 => {
+                        start[major] = axes[major].unwrap();
+                        start[minor] = self.locked_first;
+                        if !self.dense {
+                            start[minor] = self
+                                .locked_cursor
+                                .get(&start[major])
+                                .copied()
+                                .unwrap_or(start[minor]);
+                        }
+                    }
+                    _ => {
+                        if !self.dense {
+                            start = self.cursor;
+                        }
+                        if let Some(locked) = axes[minor] {
+                            if locked < start[minor] {
+                                start[major] += 1;
+                            }
+                            start[minor] = locked;
+                        }
+                    }
+                }
+                self.phase = Phase::Probe(Candidate::new(start));
+            }
+            Phase::Probe(candidate) => {
+                let item = self.items[self.queue[self.group][self.index]];
+                self.phase = self.probe(candidate, item)?;
+            }
+            Phase::Mark(mut candidate) => {
+                let item = &mut self.items[self.queue[self.group][self.index]];
+                for _ in 0..CELLS_PER_CHARGE {
+                    let (key, bit) = occupancy_location(candidate.cell);
+                    *self.occupied.entry(key).or_default() |= bit;
+                    if candidate.advance(item.span) {
+                        item.start = candidate.start;
+                        self.phase = Phase::Placed;
+                        return Ok(false);
+                    }
+                }
+                self.phase = Phase::Mark(candidate);
+            }
+            Phase::Placed => {
+                let item = self.items[self.queue[self.group][self.index]];
+                for axis in 0..2 {
+                    self.end[axis] = extent_after(
+                        self.first[axis],
+                        self.end[axis],
+                        item.start[axis],
+                        item.span[axis],
+                    )?;
+                }
+                if self.group == 1 && !self.dense {
+                    self.phase = Phase::LockRows(item.start[major]);
+                    return Ok(false);
+                }
+                if self.group == 2 && !self.dense {
+                    self.cursor = item.start;
+                }
+                self.index += 1;
+                self.phase = Phase::Start;
+            }
+            Phase::LockRows(row) => {
+                let item = self.items[self.queue[self.group][self.index]];
+                let end = item.start[minor] + item.span[minor];
+                self.locked_cursor
+                    .entry(row)
+                    .and_modify(|locked| *locked = (*locked).max(end))
+                    .or_insert(end);
+                if row + 1 == item.start[major] + item.span[major] {
+                    self.index += 1;
+                    self.phase = Phase::Start;
+                } else {
+                    self.phase = Phase::LockRows(row + 1);
+                }
+            }
+            Phase::ClearOccupancy => {
+                for _ in 0..CELLS_PER_CHARGE {
+                    if self.occupied.pop_first().is_none()
+                        && self.locked_cursor.pop_first().is_none()
+                    {
+                        self.phase = Phase::Done;
+                        return Ok(true);
+                    }
+                }
+            }
+            Phase::Done => return Ok(true),
+        }
+        Ok(false)
+    }
+
+    fn probe(&self, mut candidate: Candidate, item: Item) -> Result<Phase, LayoutRefusal> {
+        let minor = self.minor;
+        let major = 1 - minor;
+        for _ in 0..CELLS_PER_CHARGE {
+            if self.group == 2 && candidate.start[minor] + item.span[minor] > self.end[minor] {
+                candidate.start[major] += 1;
+                candidate.start[minor] = self.first[minor];
+                candidate = Candidate::new(candidate.start);
+            }
+            if candidate.cell == candidate.start {
+                for axis in 0..2 {
+                    extent_after(
+                        self.first[axis],
+                        self.end[axis],
+                        candidate.start[axis],
+                        item.span[axis],
+                    )?;
+                }
+            }
+            let (key, bit) = occupancy_location(candidate.cell);
+            if self.occupied.get(&key).is_some_and(|bits| bits & bit != 0) {
+                if self.group == 2 && item.style.placement[minor].start.is_some() {
+                    candidate.start[major] += 1;
+                } else {
+                    candidate.start[minor] += 1;
+                }
+                candidate = Candidate::new(candidate.start);
+            } else if candidate.advance(item.span) {
+                return Ok(Phase::Mark(Candidate::new(candidate.start)));
+            }
+        }
+        Ok(Phase::Probe(candidate))
+    }
+}
+
+fn occupancy_location([column, row]: [i64; 2]) -> ([i64; 2], u64) {
+    ([row, column.div_euclid(64)], 1 << column.rem_euclid(64))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_occupied_probe_batch_stops_after_64_cells() {
+        let mut grid = Placement::new([2_000, 1], AutoFlow::default(), 1).unwrap();
+        for column in 0..2_000 {
+            let (key, bit) = occupancy_location([column, 0]);
+            *grid.occupied.entry(key).or_default() |= bit;
+        }
+        grid.group = 2;
+        let item = Item {
+            node: NodeKey::default(),
+            style: GridItemStyle::default(),
+            start: [0, 0],
+            span: [1, 1],
+        };
+        let mut candidate = Candidate::new([0, 0]);
+        for batch in 1..=16 {
+            let Phase::Probe(next) = grid.probe(candidate, item).unwrap() else {
+                panic!("the probe ran past the occupied tracks");
+            };
+            assert_eq!(next.start, [batch * 64, 0]);
+            candidate = next;
+        }
+    }
+}

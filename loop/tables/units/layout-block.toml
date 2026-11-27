@@ -1,0 +1,8 @@
+check = "cargo test -p exact-layout-block"
+
+gate = false
+platform = "linux"
+package = "exact-layout-block"
+paths = ["layout", "text"]
+
+reason = "Block and inline layout, receipt equality, cancellation and a mutable-state scan of the layout and text sources."
