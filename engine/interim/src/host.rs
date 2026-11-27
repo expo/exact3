@@ -3,7 +3,7 @@ use exact_kernel::Offer;
 impl<S: Answering> Interim<S> {
     pub(super) fn layout(&mut self) -> Result<(), String> {
         let result = self.layout_input();
-        self.effects();
+        self.effects(None);
         result
     }
     pub(super) fn layout_input(&mut self) -> Result<(), String> {
@@ -62,7 +62,7 @@ impl<S: Answering> Interim<S> {
     pub(super) fn finish_host_commit(&mut self, committed: bool) {
         self.retire_after_commit(committed);
         if committed {
-            self.effects();
+            self.effects(None);
         }
     }
 
@@ -124,7 +124,7 @@ impl<S: Answering> Interim<S> {
     ) -> Result<R, String> {
         let mut layout = self.report_layout();
         let result = self.scroll_layout_input(&mut layout);
-        self.effects();
+        self.effects(None);
         result?;
         #[cfg(exact_native)]
         self.keep_report_layout(layout);

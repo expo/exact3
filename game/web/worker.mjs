@@ -9,11 +9,15 @@ import { input, argumentsShape, tickRate, seed } from './schema.mjs';
 export function serve() {
 let wasm, pointer, device, submitFrame, raw, refusals, names, startRefusal, held = true, suspended = false, failed = false;
 let callback, submission = 0n, heard;
+let stopped = false, bridgeHistory = 0;
 let bridge, bridgeBusy = false, inputCount = 0, inputBytes = 0, inputThrough = { id: 0, at: 0n };
 const publish = () => {
-  if (!BRIDGE || !bridge || bridgeBusy) return;
+  if (!BRIDGE || !bridge || stopped) return;
+  const history = Number(wasm.bridge_history(pointer, bridge));
+  if (history !== bridgeHistory) { bridgeHistory = history; bridgeBusy = false; }
+  if (bridgeBusy) return;
   invoke('bridge_take', bridge); const bytes = [...output()];
-  if (bytes.length > 4) { bridgeBusy = true; postMessage(record('published', { bytes })); }
+  if (bytes.length > 4) { bridgeBusy = true; postMessage(record('published', { bytes, history })); }
 };
 const levels = BRIDGE && new Set();
 let chain = Promise.resolve();
@@ -75,8 +79,8 @@ const reconcile = BRIDGE && (() => {
 });
 const stopCallback = () => { if (callback !== undefined) cancelAnimationFrame(callback); callback = undefined; };
 const fail = async error => {
-  if (failed) return; failed = true; stopCallback();
-  if (wasm?.panicked(pointer)) error = poisoned();
+  if (failed || ((BRIDGE || EMBED) && stopped)) return; failed = true; stopCallback();
+  if ((!(BRIDGE || EMBED) || !stopped) && wasm?.panicked(pointer)) error = poisoned();
   error = await describe(error); console.error(error); postMessage(record('failure', { error: String(error) }));
 };
 const enqueue = fn => { chain = chain.then(fn).catch(fail); };
@@ -105,12 +109,12 @@ async function draw(phase, inspect = true) {
   return { digest, report, hash: s.hash, state: s };
 }
 const schedule = () => {
-  if (!held && !suspended && !failed && callback === undefined) callback = requestAnimationFrame(now => {
+  if (!held && !suspended && !failed && (!(BRIDGE || EMBED) || !stopped) && callback === undefined) callback = requestAnimationFrame(now => {
     callback = undefined; enqueue(() => live(now));
   });
 };
 async function live(now) {
-  if (held || suspended || failed) return;
+  if (held || suspended || failed || ((BRIDGE || EMBED) && stopped)) return;
   invoke('live', now); const turned = turn();
   if (turned.ticks) ran(turned.ticks);
   if (turned.draw) await draw(turned.phase, false);
@@ -121,7 +125,7 @@ const wake = () => { invoke('clock', 2); schedule(); };
 function watchLoss() {
   const generation = device.generation();
   device.lost().then(() => enqueue(async () => {
-    if (failed || generation !== device.generation()) return;
+    if (failed || ((BRIDGE || EMBED) && stopped) || generation !== device.generation()) return;
     stopCallback(); if (ASSETS) await (await import('./assets.mjs')).arrive(null, held ? null : () => draw(1));
     else { device.poll(); await device.recover(); invoke('rebuild', device.generation()); if (!held) await draw(1, false); }
     watchLoss(); wake();
@@ -129,6 +133,7 @@ function watchLoss() {
 }
 // Test worker seam.
 async function dispatch(data) {
+  if ((BRIDGE || EMBED) && stopped) return;
   switch (data.type) {
     case 'start': {
       if (wasm) throw Error('session exists; fix: start a fresh worker');
@@ -159,6 +164,7 @@ async function dispatch(data) {
       /* PAGE_STORE_RESTORE */
       if (SOUND) heard = (await import('./sound-worker.mjs')).worker(wasm, pointer, tickRate);
       if (BRIDGE && options.bridge?.some(Boolean)) { bridge = wasm.bridge_new(pointer, options.bridge[0]); if (options.bridge[1]) invoke('messages_attach', bridge); }
+      if (EMBED && bridge && options.bridge[2]) for (const name of OMITTED_PUBLICATIONS) { put(encode(name, 'Str')); invoke('bridge_omit', bridge); }
       MARKS && performance.mark('start.made');
       invoke('attach', 0, facts.width, facts.height, facts.ratio); [canvas.width, canvas.height] = pixels();
       // A page shows no frame before the device holds its pictures of `start` (LLP 1183.006 B7).
@@ -189,18 +195,18 @@ async function dispatch(data) {
     case 'save': invoke('save'); return [...output()];
     case 'load': put(Uint8Array.from(data.bytes)); invoke('load'); SOUND && heard?.take(); if (BRIDGE) await draw(1, false); wake(); return state();
     case 'barrier': return;
-    case 'stop': stopCallback(); device.free(); wasm.session_free(pointer); return;
+    case 'stop': if (BRIDGE || EMBED) stopped = true; stopCallback(); device.free(); wasm.session_free(pointer); return;
     // Test message seam.
-    default: if (BRIDGE && data.type === 'publishedAck') { bridgeBusy = false; publish(); return; } if (SOUND && data.type === 'sound') return heard.message(data.value); throw Error('unknown message; fix: use the host control surface');
+    default: if (BRIDGE && data.type === 'publishedAck') { if (data.history !== bridgeHistory) return; bridgeBusy = false; publish(); return; } if (SOUND && data.type === 'sound') return heard.message(data.value); throw Error('unknown message; fix: use the host control surface');
   }
 }
 onmessage = ({ data }) => enqueue(async () => {
   try { data = record(data.type, data); postMessage(record('reply', { id: data.id, result: await dispatch(data), error: '' })); }
   catch (error) {
-    if (wasm?.panicked(pointer)) error = poisoned();
+    if ((!(BRIDGE || EMBED) || !stopped) && wasm?.panicked(pointer)) error = poisoned();
     error = await describe(error);
     postMessage(record('reply', { id: data.id, result: undefined, error: String(error) }));
-    if (wasm?.panicked(pointer)) fail(error);
+    if ((!(BRIDGE || EMBED) || !stopped) && wasm?.panicked(pointer)) fail(error);
   }
 });
 }

@@ -70,10 +70,10 @@ test('build help spellings print usage without building', async () => {
 });
 
 test('page flags change engine branches without rewriting authored names or values', () => {
-  const source = `const keys = { KeyA: 'ASSETS', KeyS: 'SOUND' }; const args = { ASSETS: 'SOUND' }; let pictures = 0, sounds = 0; if (ASSETS) pictures++; if (SOUND) sounds++;`;
+  const source = `const keys = { KeyA: 'ASSETS', KeyS: 'SOUND', KeyE: 'EMBED', KeyB: 'BRIDGE' }; const args = { ASSETS: 'SOUND', EMBED: 'BRIDGE' }; let pictures = 0, sounds = 0; if (ASSETS) pictures++; if (SOUND) sounds++;`;
   const gated = soundGate(source, true, true);
   assert.deepEqual(new Function(`${gated}; return { keys, args, pictures, sounds };`)(), {
-    keys: { KeyA: 'ASSETS', KeyS: 'SOUND' }, args: { ASSETS: 'SOUND' }, pictures: 1, sounds: 1,
+    keys: { KeyA: 'ASSETS', KeyS: 'SOUND', KeyE: 'EMBED', KeyB: 'BRIDGE' }, args: { ASSETS: 'SOUND', EMBED: 'BRIDGE' }, pictures: 1, sounds: 1,
   });
   assert.deepEqual(new Function(`${soundGate(source, false, false)}; return { pictures, sounds };`)(), { pictures: 0, sounds: 0 });
 });
@@ -207,7 +207,7 @@ test('all refusal tables parse every declaration and refuse missing or duplicate
   const [, d2Source] = parsed[2], [, renderSource] = parsed[3], [, steerSource] = parsed[6];
   assert.throws(() => refusalTable(d2Source.replace('E0213', 'E99999'), 36), /expected 36 refusals/);
   assert.throws(() => refusalTable(d2Source.replace('E0213', 'E0212'), 36), /unique/);
-  assert.throws(() => refusalTable(renderSource.replace('E0221', 'E0220'), 67), /unique/);
+  assert.throws(() => refusalTable(renderSource.replace('E0221', 'E0220'), 69), /unique/);
   assert.throws(() => refusalTable(steerSource.replace('E0341', 'E0340'), 18), /unique/);
 });
 
@@ -706,7 +706,7 @@ describe('delivery JavaScript bundling and minification', () => {
       'game/scripts/optimizer.mjs',
       'game/web/tests/devices.mjs',
       'package.json',
-      'game/web/build.mjs',
+      'game/web/build.mjs', 'game/web/plain.mjs',
       'game/web/build-ledger.mjs',
       'game/web/pages.mjs',
       'game/web/head.mjs',
@@ -859,7 +859,7 @@ describe('delivery JavaScript bundling and minification', () => {
       assert(table.files.some(f => f.file === 'wire.mjs'), 'development ships wire.mjs');
       const sources = { './host.mjs': await readFile('game/web/host.mjs', 'utf8'), './worker.mjs': await readFile('game/web/worker.mjs', 'utf8') };
       pageSeams(sources, await selectGame(['--game', 'drift']));
-      assert.equal(await readFile(join(dev.dir, 'host.mjs'), 'utf8'), marked(soundGate(sources['./host.mjs'].replace(/\bBRIDGE\b/g, 'false').replace('/* BRIDGE_IMPORTS */', ''), false)));
+      assert.equal(await readFile(join(dev.dir, 'host.mjs'), 'utf8'), marked(soundGate(sources['./host.mjs'].replace('/* BRIDGE_IMPORTS */', ''), false)));
       assert.equal(await readFile(join(dev.dir, 'ring/ring.mjs'), 'utf8'), await readFile('gpu/ring/ring.mjs', 'utf8'));
     } finally {
       await rm(dev.dir, { recursive: true, force: true });

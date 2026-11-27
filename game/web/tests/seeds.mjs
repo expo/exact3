@@ -11,10 +11,16 @@ import { pageSeeds } from './inject.mjs';
 const LANTERN = 'game/fixtures/lantern-field/web/check.mjs', BELFRY = 'game/fixtures/belfry/web/check.mjs';
 const HOST = 'game/fixtures/bridge/web/check.mjs';
 export const expectations = {
-  'publish-every-frame': { check: HOST, reason: /five changes and one attach per name/ },
+  'publish-every-frame': { check: HOST, reason: /ten simulated seconds at rest call no record/ },
   'publish-change-only': { check: HOST, reason: /equal-byte load must restate/ },
   'publish-unchecked-send': { check: HOST, reason: /wrong shape refused with topic before worker/ },
   'publish-canvas-keys': { check: HOST, reason: /held key survives HUD focus/ },
+  'embed-stale-values': { check: HOST, reason: /each frame reads every latest value/ },
+  'embed-call-publication': { check: HOST, reason: /first packet is acknowledged after its record call/ },
+  'embed-ack-early': { check: HOST, reason: /first packet is acknowledged after its record call/ },
+  'embed-post-await': { check: HOST, reason: /post returns in its task/ },
+  'embed-ready-early': { check: HOST, reason: /first whole record before ready/ },
+  'embed-close-await': { check: HOST, reason: /close returns in its task/ },
   'encoder-token': /binding surface consumes encoder frames without tokens/,
   'queued-borrow': /queued frame commits after memory growth|queued frame owns commands and arena once/,
   'rest-wake': /first wake callback runs zero ticks/,

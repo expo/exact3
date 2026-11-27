@@ -741,7 +741,7 @@ impl<D: DataSource> Runner<D> {
                 kind: FailureKind::Network,
                 message: "the wake expired".into(),
             };
-            match self.fulfill(ticket, failed) {
+            match self.fulfill_expired_wake(ticket, failed) {
                 Ok(Some(receipt)) => receipts.push(receipt),
                 Ok(None) => {}
                 Err(e) => error = error.or(Some(e)),

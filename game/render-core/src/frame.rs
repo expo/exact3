@@ -555,6 +555,9 @@ impl Renderer {
         if let Some(pixel) = &mut self.pixel {
             pixel.prepare_frame(id, &mut self.gpu, &mut w, &math, passes);
         }
+        let producer_moving = self
+            .frame_step
+            .is_some_and(|step| step(self, Some(&mut w), id, phase));
         let color = self.gpu.target(&mut w, &target, facts.pixels);
         if self.fault(RenderFault::AddressInFrame) {
             w.bytes
@@ -782,7 +785,7 @@ impl Renderer {
             .expect("a view that was read");
         seat.stamp = Some(Stamp {
             epochs: (epoch, seat.epoch),
-            settled: phase >= 1.0 || !moving,
+            settled: !producer_moving && (phase >= 1.0 || !moving),
             target: key,
         });
         seat.arena = w.bytes.len();

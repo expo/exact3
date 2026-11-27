@@ -120,11 +120,7 @@ pub(crate) fn fit(
             if far <= near {
                 return None;
             }
-            let mut ends = [far; 4];
-            for (i, end) in ends.iter_mut().enumerate().take(n) {
-                let t = i as f32 / n as f32;
-                *end = 0.7 * near * powf(far / near, t) + 0.3 * (near + (far - near) * t);
-            }
+            let ends = splits(camera, shadows);
             let y = tan(fov_y * 0.5);
             let x = y * aspect;
             let span = [
@@ -136,10 +132,7 @@ pub(crate) fn fit(
             (ends, span, true)
         }
         Lens::Orthographic { height, shift, .. } => {
-            let mut ends = [far; 4];
-            for (i, end) in ends.iter_mut().enumerate().take(n) {
-                *end = far * i as f32 / n as f32;
-            }
+            let ends = splits(camera, shadows);
             let (x, y) = (height * 0.5 * aspect, height * 0.5);
             let span = [
                 (-1.0 - shift.x) * x,
@@ -200,4 +193,20 @@ pub(crate) fn fit(
         matrix[15] = 1.0;
     }
     Some(out)
+}
+
+/// The cascade slice boundaries, shared by their fit and the frame buffer.
+pub(crate) fn splits(camera: &Camera, shadows: &Shadows) -> [f32; 4] {
+    let (far, n) = (shadows.distance, shadows.cascades as usize);
+    let mut ends = [far; 4];
+    for (i, end) in ends.iter_mut().enumerate().take(n) {
+        let t = i as f32 / n as f32;
+        *end = match camera.lens {
+            Lens::Perspective { near, .. } => {
+                0.7 * near * powf(far / near, t) + 0.3 * (near + (far - near) * t)
+            }
+            _ => far * i as f32 / n as f32,
+        };
+    }
+    ends
 }

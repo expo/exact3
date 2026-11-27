@@ -63,4 +63,4 @@ suspension_receiver_follows_in_flight_work = "Select the receiver by link for a 
 legacy_wake_refusal_does_not_leave_a_stale_interval = "Refuse a suspended wake without posting its old interval. The first wake after Running uses the new reading and leaves no second clock input queued."
 
 [unselected_code]
-hello_links_no_reply_fulfilment = "Hello has no reply source, yet its device release links reply fulfilment and grew when fulfilment gained an out-parameter. Build Hello and a product with one reply source; require fulfilment's symbols only in the second, and Hello's linked text below the row recorded with this entry."
+hello_links_no_reply_fulfilment = "Hello has no reply source. The engine links reply fulfilment only through a selected requests entry, but the captured constructor takes fulfilment's address, so a captured device release still links it. Give that constructor the typed entry from a captured requests row; then build Hello and a product with one reply source, require fulfilment's symbols only in the second, and Hello's linked text below the row recorded with this entry."

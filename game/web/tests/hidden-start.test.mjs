@@ -33,7 +33,7 @@ export async function hiddenStart(inFlight, seed = false, { choose = chromium, t
   const waiting = new Promise(resolve => { reached = resolve; });
   let host = hostSource.replace('PAGE_KEYS_SETUP', 'const keys = {};');
   if (seed) host = host.replace("if (document.hidden) await request('suspend', { value: true });", '');
-  host = 'const SOUND = false, ASSETS = false, MARKS = false, BRIDGE = false;\n' + host;
+  host = 'const SOUND = false, ASSETS = false, MARKS = false, BRIDGE = false, EMBED = false;\n' + host;
   const owner = new Owner();
   const result = await owner.run(async () => {
     const server = await ownedServer(owner, () => Bun.serve({ port: 0, fetch: async request => {

@@ -14,6 +14,12 @@ pub enum Defect {
     ReadsAfterStop,
     /// Admission spends the two units kept for the next floor.
     SpendsKeptUnits,
+    /// A head names each log's written end, past what a barrier covered.
+    HeadAtChainEnd,
+    /// A root is written over the anchor's slot.
+    RootOverAnchor,
+    /// A commit writes the floor it owes before its group.
+    FloorFirst,
 }
 
 pub struct Medium {

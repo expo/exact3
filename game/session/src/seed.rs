@@ -149,4 +149,13 @@ pub enum Seed {
     /// A lit view's statement of an attached view, made while a shelf's or an
     /// arrival's producers hold the renderer, is not refused.
     LateLitUnchecked,
+    /// A step of a game's own arrival runs a tick of the world.
+    ArrivingTicks,
+    /// A game's arrival is given to a host's callback outside the session's guard.
+    ArrivesUnguarded,
+    /// A game's arrival is given the default bound a step, not the host's.
+    BoundIgnored,
+    /// A game's shelf begins at the default bound, not the bound the host set
+    /// before it shelved.
+    ShelfBoundDefault,
 }

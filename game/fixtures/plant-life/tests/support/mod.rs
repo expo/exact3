@@ -1,6 +1,7 @@
 //! Driving a garden in a test: inputs as a player gives them, notes as a HUD hears them.
 #![allow(dead_code)]
 
+pub mod art;
 pub mod played;
 
 use exact_game_core::{

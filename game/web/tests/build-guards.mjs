@@ -39,21 +39,29 @@ async function buildCase({ fault, removedGuard, record, reason } = {}) {
     const page = (await readFile('game/web/fixture/page.mjs', 'utf8'))
       .replace("name: 'drift'", "name: 'guard-page'")
       .replace("record: { nightly: 'nightly', stable: 'stable' }", `record: { nightly: 'nightly', stable: '${key}' }`)
-      .replace("keys: { ArrowRight: 'right', KeyD: 'right', ArrowLeft: 'left', KeyA: 'left', Space: 'gust' }", "keys: { KeyS: 'SOUND', KeyA: 'ASSETS' }")
+      .replace("keys: { ArrowRight: 'right', KeyD: 'right', ArrowLeft: 'left', KeyA: 'left', Space: 'gust' }", "keys: { KeyS: 'SOUND', KeyA: 'ASSETS', KeyE: 'EMBED', KeyB: 'BRIDGE' }")
       .replace('!!options.rest', '!!options.SOUND');
     await writeFile(join(dir, 'page.mjs'), page);
     let source = await readFile('game/web/build.mjs', 'utf8');
+    if (fault === 'history') source = change(source,
+      'const compiler = await readFile(sourcePath), compilerModule = await WebAssembly.compile(compiler);',
+      `const compiler = await readFile(sourcePath);
+  const offset = compiler.indexOf(Buffer.from('bridge_history'));
+  assert(offset >= 0, 'the hand-written bridge exports its history');
+  compiler.write('bridge_missing', offset);
+  const compilerModule = await WebAssembly.compile(compiler);`);
     source = source.replaceAll("'game/web/bytes-recorded.json'", JSON.stringify(recordsFile))
       .replaceAll("'game/web/bytes-ledger-recorded.json'", JSON.stringify(ledgerFile));
-    if (['sound', 'assets'].includes(fault)) source = change(source,
+    if (['sound', 'assets', 'embed'].includes(fault)) source = change(source,
       'const without = await bundleJs(entry, sources, { minify })',
       `if (kind === '${fault}') sources[entry] += '\\nglobalThis.__equivalenceFault = 1;';\n      const without = await bundleJs(entry, sources, { minify })`);
     if (removedGuard === 'equivalence') source = change(source, source.split('\n').find(line => line.includes('assert(JSON.stringify(files(shipped))')), '');
     if (removedGuard === 'row') source = change(source, source.split('\n').find(line => line.includes('const recorded = recordKind && recordedRow')), '  const recorded = null;');
     if (removedGuard === 'ceiling') source = change(source, source.split('\n').find(line => line.includes('assert(total.brotli <= game.ceiling || exception')), '');
+    if (removedGuard === 'history') source = change(source, '  assertBridgeExports(exports);', '');
     const module = join(dir, 'build.mjs');
     await writeFile(module, importsAt(source, resolve('game/web/build.mjs')));
-    const args = ['bun', module, '--game', dir, ...(record ? ['--record', '--toolchain', 'stable'] : ['--check']), ...(reason ? ['--record-exception', reason] : [])];
+    const args = ['bun', module, '--game', fault === 'history' ? 'plant-life' : dir, ...(fault === 'history' ? ['--development'] : record ? ['--record', '--toolchain', 'stable'] : ['--check']), ...(reason ? ['--record-exception', reason] : [])];
     const child = Bun.spawn(args, { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, GAME_WEB_DIST: join(dir, 'dist'), CARGO_BUILD_JOBS: '4', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0' } });
     const watchdog = setTimeout(() => child.kill('SIGKILL'), 60000);
     const [status, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
@@ -64,11 +72,21 @@ async function buildCase({ fault, removedGuard, record, reason } = {}) {
     return { status, out, err, records: after, key, host, beforeLedger, afterLedger };
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
+export async function historyGuard() {
+  const accept = async removedGuard => {
+    const result = await buildCase({ fault: 'history', removedGuard });
+    assert.notEqual(result.status, 0, 'expected the build to refuse the missing history export');
+    assert.match(result.err, /exports bridge_new without bridge_history; fix: add bridge_history/);
+  };
+  await accept();
+  await assert.rejects(accept('history'), /expected the build to refuse the missing history export/);
+  console.log(JSON.stringify({ guard: 'hand-written bridge history export', removed: 'REFUSED' }));
+}
 export async function descriptionGuard() {
   const clean = await buildCase();
   assert.equal(clean.status, 0, clean.err);
-  for (const name of ['SOUND', 'ASSETS']) assert(clean.host.includes(name), `authored ${name} reaches the emitted host`);
-  for (const fault of ['sound', 'assets']) {
+  for (const name of ['SOUND', 'ASSETS', 'EMBED', 'BRIDGE']) assert(clean.host.includes(name), `authored ${name} reaches the emitted host`);
+  for (const fault of ['sound', 'assets', 'embed']) {
     const accept = async removedGuard => {
       const result = await buildCase({ fault, removedGuard });
       assert.notEqual(result.status, 0, `${fault}: expected the build's deletion-equivalence refusal`);

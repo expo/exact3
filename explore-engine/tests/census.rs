@@ -185,6 +185,10 @@ const MAPPING: &[(&str, Coverage)] = &[
     ),
     ("Engine::take_work", Step(TakeHttp)),
     ("Engine::take_cancelled", Step(TakeCancelled)),
+    (
+        "Engine::completions_held",
+        Awaited("the explorer offers each reply at the door and has no carrier that holds one"),
+    ),
     ("Engine::resize", Step(Resize)),
     (
         "Engine::resize_recorded",

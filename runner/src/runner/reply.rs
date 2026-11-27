@@ -2,7 +2,21 @@
 
 use super::*;
 
+#[doc(hidden)]
+pub type ReplyDriver<D> = fn(
+    &mut Runner<D>,
+    u64,
+    Outcome,
+    Option<crate::CompletionTiming>,
+    Option<&mut Option<RunnerError>>,
+) -> Result<Option<CommitReceipt>, RunnerError>;
+
 impl<D: DataSource> Runner<D> {
+    #[doc(hidden)]
+    pub const fn reply_driver() -> ReplyDriver<D> {
+        Self::fulfill_reported
+    }
+
     /// A long poll's reply, an event or not (LLP 1016.000 D8): from its first
     /// it is held, and each raises `heldReplies` for `clock held`.
     fn long_poll_replied(&mut self, pos: usize) {
@@ -66,6 +80,34 @@ impl<D: DataSource> Runner<D> {
         self.fulfill_reported(ticket, outcome, None, Some(refusal))
     }
 
+    /// A host can attach a clock after constructing a runner.
+    #[doc(hidden)]
+    pub fn select_wake_replies(&mut self) {
+        if self.links.requests.is_some() {
+            self.reply = Some(Self::reply_driver());
+        }
+    }
+
+    /// Finish a received reply's current-time work, including any wake expiry.
+    #[doc(hidden)]
+    pub fn land_then_for_reply(&mut self) -> Advanced {
+        // A wake dispatched here can expire later, so the entry stays.
+        self.reply = Some(Self::reply_driver());
+        self.land_then()
+    }
+
+    pub(super) fn fulfill_expired_wake(
+        &mut self,
+        ticket: u64,
+        outcome: Outcome,
+    ) -> Result<Option<CommitReceipt>, RunnerError> {
+        match self.reply {
+            Some(fulfill) => fulfill(self, ticket, outcome, None, None),
+            None => Ok(None),
+        }
+    }
+
+    #[inline(never)]
     fn fulfill_reported(
         &mut self,
         ticket: u64,

@@ -348,7 +348,7 @@ impl Handle {
             if !request.light() && self.debt.borrow().owed() {
                 return Err(Refusal::Busy);
             }
-            v.borrow().admit(batch, durability)?;
+            v.borrow_mut().admit(batch, durability)?;
             self.store.commit(batch, durability)?;
             bytes = if request.light() {
                 browser_debt::LIGHT

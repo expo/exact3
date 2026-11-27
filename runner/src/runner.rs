@@ -103,6 +103,8 @@ mod request_links;
 pub use links::{
     CanvasLink, FormatLink, GeometryLink, RouterLink, RunnerLinks, RunnerSelection, SurfaceAnswer,
 };
+#[doc(hidden)]
+pub use reply::ReplyDriver;
 pub use request_links::RequestLinks;
 pub use text_axes::TextAxesLink;
 pub use transport::TransportLinks;
@@ -600,6 +602,7 @@ pub struct Runner<D: DataSource> {
     /// What the host links of the runner's own answers (LLP 1047 D3).
     links: RunnerLinks,
     seek: Option<into_view::SeekDriver<D>>,
+    reply: Option<reply::ReplyDriver<D>>,
     router: Option<Box<dyn router::Routing>>,
     /// What happened, one line each, for the agent API's `logs`: the last
     /// [`JOURNAL_RING`] lines, and how many were dropped before them.
@@ -711,7 +714,7 @@ impl<D: DataSource> Runner<D> {
 
     #[allow(clippy::too_many_arguments)] // the host boot facts
     fn boot_inner(
-        RunnerSelection { links, seek }: RunnerSelection<D>,
+        RunnerSelection { links, seek, reply }: RunnerSelection<D>,
         plan: impl Into<crate::Program>,
         mut data: D,
         mut kernel: Kernel,
@@ -1002,6 +1005,7 @@ impl<D: DataSource> Runner<D> {
             surface_refusals: Default::default(),
             links,
             seek,
+            reply,
             router,
             full: false,
             row_writes: Default::default(),

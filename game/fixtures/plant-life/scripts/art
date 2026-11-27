@@ -1,0 +1,12 @@
+#!/bin/sh
+# Writes Plant Life's art (`art/art.mjs` into `assets/art`), holds it to its pin,
+# and bakes it for a window into `target/art/baked`. A page is built from nothing
+# by `bun game/fixtures/plant-life/build.mjs`.
+set -eu
+here=$(cd "$(dirname "$0")/.." && pwd)
+game=$(cd "$here/../.." && pwd)
+bun "$here/art/pin.mjs" "$here/assets/art"
+mkdir -p "$here/target/art"
+cargo run --manifest-path "$game/Cargo.toml" -p exact-game-plant-life --example description --quiet -- "$here/target/art/description"
+rm -rf "$here/target/art/baked"
+cargo run --manifest-path "$game/Cargo.toml" -p exact-game-scene-text --bin scene-check --quiet -- "$here/target/art/description" "$here/assets" --assets "$here/assets" "$here/target/art/baked"

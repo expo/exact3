@@ -19,7 +19,7 @@ describe('the build reads every game from its description', () => {
     const source = await readFile('game/web/build.mjs', 'utf8');
     assert.deepEqual(gamesNamed(source), []);
     // The seed: one of the branches the build held before each game had a description.
-    const seeded = source.replace('  const bare = gateSeams(baseSources, game, gated, !!game.assets);', "  if (game.name === 'lantern-field') html = await readFile('game/fixtures/lantern-field/web/index.html', 'utf8');\n  const bare = gateSeams(baseSources, game, gated, !!game.assets);");
+    const seeded = source.replace('  const bare = gateSeams(baseSources, game, gated, !!game.assets, bridge);', "  if (game.name === 'lantern-field') html = await readFile('game/fixtures/lantern-field/web/index.html', 'utf8');\n  const bare = gateSeams(baseSources, game, gated, !!game.assets, bridge);");
     assert.deepEqual(gamesNamed(seeded), ['game.name ===', 'lantern-field']);
     assert.deepEqual(gamesNamed(source.replace('// These entry points', '// Drift\'s entry points')), ['drift']);
   });

@@ -1,8 +1,8 @@
 //! What a host links of the answers the runner gives itself (LLP 1047 D3).
 
 use super::{
-    canvas2d, into_view::SeekDriver, router, DataSource, RequestLinks, Runner, RunnerError,
-    TransportLinks,
+    canvas2d, into_view::SeekDriver, reply::ReplyDriver, router, DataSource, RequestLinks, Runner,
+    RunnerError, TransportLinks,
 };
 use crate::{instance::collection::IntoView, DataError};
 use exact_kernel::{
@@ -46,10 +46,11 @@ pub struct RunnerLinks {
     pub text_axes: super::text_axes::TextAxesLink,
 }
 
-/// A registry's links, with the seek entry for the runner's data source.
+/// A registry's links, with interpreter entries for the runner's data source.
 pub struct RunnerSelection<D: DataSource> {
     pub(super) links: RunnerLinks,
     pub(super) seek: Option<SeekDriver<D>>,
+    pub(super) reply: Option<ReplyDriver<D>>,
 }
 
 impl<D: DataSource> Copy for RunnerSelection<D> {}
@@ -62,17 +63,29 @@ impl<D: DataSource> Clone for RunnerSelection<D> {
 impl<D: DataSource> From<RunnerLinks> for RunnerSelection<D> {
     #[inline(always)]
     fn from(links: RunnerLinks) -> Self {
+        Self::with_reply_driver(links, links.requests, Some(Runner::reply_driver()))
+    }
+}
+
+impl<D: DataSource> RunnerSelection<D> {
+    /// Build the selection with the reply entry installed by the host registry.
+    #[inline(always)]
+    pub fn with_reply_driver(
+        mut links: RunnerLinks,
+        requests: Option<&'static RequestLinks>,
+        reply: Option<ReplyDriver<D>>,
+    ) -> Self {
+        links.requests = requests;
         Self {
             links,
             seek: links
                 .lists
                 .is_some_and(crate::ListLinks::has_seek)
                 .then_some(Runner::drive_seek),
+            reply: requests.and(reply),
         }
     }
-}
 
-impl<D: DataSource> RunnerSelection<D> {
     /// Install the registry's router for the admitted plan.
     pub fn with_router(mut self, router: RouterLink, plan: &Plan) -> Result<Self, String> {
         self.links.router = router;

@@ -221,6 +221,13 @@ impl Renderer {
         self.gpu.bound = bytes;
     }
 
+    /// The bytes a frame writes into array layers, at most, as
+    /// [`layer_bound`](Self::layer_bound) last set them: what a host's arrival
+    /// begins at.
+    pub fn layer_bound_now(&self) -> u32 {
+        self.gpu.bound
+    }
+
     /// Asks that the rectangle `[x, y, width, height]` of a layer of the array a
     /// producer registered as `name` ([`crate::Registrar::array`]) be brought up to
     /// date with `rgba`, four bytes a pixel row by row. The pixels go at once into

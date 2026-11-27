@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 #[path = "model_arrival.rs"]
 mod arrival;
-pub use arrival::ModelArrival;
+pub use arrival::{ArrivalFault, ModelArrival};
 #[path = "model_draw.rs"]
 mod draw;
 
@@ -71,6 +71,9 @@ struct HeldModel {
     kinds: Vec<usize>,
     nodes: Vec<Node>,
     ready: bool,
+    /// The owners drawing it unmirrored and mirrored: a winding no owner has
+    /// is not drawn.
+    drawn: [u32; 2],
 }
 struct State {
     shelf: Shelf,
@@ -151,6 +154,7 @@ impl ModelAssets {
                 kinds: vec![0; parts as usize],
                 nodes: Vec::new(),
                 ready: false,
+                drawn: [0; 2],
             });
             first += parts;
         }
@@ -213,6 +217,8 @@ pub(crate) struct Attached {
     at: [[usize; 3]; 2],
     placeholder: Option<GeometryId>,
     missing: Vec<PipelineId>,
+    /// A seed: a move that turns an owner's handedness is not counted.
+    turns_uncounted: bool,
 }
 
 type PoseOrder = fn(u64, &Pose) -> u64;
@@ -250,16 +256,30 @@ impl Solids {
                 at: [[0; 3]; 2],
                 placeholder: None,
                 missing: Vec::new(),
+                turns_uncounted: false,
             },
             &HOOKS,
         ));
     }
 }
 
+/// Word 1's bit of a model's first part that says its owner is counted as
+/// drawing it mirrored ([`HeldModel::drawn`]).
+const TURNED: u32 = 1 << 30;
+
+/// The winding a first part's record is counted in: 0 unmirrored, 1 mirrored.
+fn winding(words: [u32; 2]) -> usize {
+    usize::from(words[1] & TURNED != 0)
+}
+
 fn sync(a: &Attached, changes: &Changes<'_>, out: &mut Records<'_>, rule: fn(u64, &Pose) -> u64) {
-    let s = a.assets.0.borrow();
+    let mut s = a.assets.0.borrow_mut();
     for (owner, look) in changes.of::<ModelLook>() {
         let had = out.record(owner, 1);
+        if let Some(h) = had {
+            let drawn = &mut s.models[(h.words[1] & SHAPE) as usize].drawn[winding(h.words)];
+            *drawn = drawn.saturating_sub(1);
+        }
         let own = had
             .filter(|h| h.words[1] & OWN != 0)
             .and_then(|h| h.payload);
@@ -317,25 +337,33 @@ fn sync(a: &Attached, changes: &Changes<'_>, out: &mut Records<'_>, rule: fn(u64
                 None => out.payload(&bytes),
             }
         });
-        let m = &s.models[i];
+        let m = &mut s.models[i];
         let tie = match owner {
             Owner::Entity(e) => e.index,
             Owner::Instance { .. } => u32::MAX,
         };
+        let pose = changes.pose(owner);
+        let turned = rule(CLASS << 56, &pose) >> 56 & MIRRORED != 0;
+        m.drawn[usize::from(turned)] += 1;
         for (part, &shared) in m.payloads.iter().enumerate() {
             let sort = rule(
                 CLASS << 56 | u64::from(m.first + part as u32) << 32 | u64::from(tie),
-                &changes.pose(owner),
+                &pose,
             );
+            let counted = if part == 0 && turned { TURNED } else { 0 };
+            let words = [
+                shared.index(),
+                i as u32 | (overrides as u32 * OWN) | counted,
+            ];
             let draw = Draw::new(sort)
                 .payload(payload.unwrap_or(shared))
-                .words([shared.index(), i as u32 | (overrides as u32 * OWN)])
+                .words(words)
                 .ordered_by_pose(true);
             let old = out.record(owner, part as u32 + 1);
             if old.is_none_or(|old| {
                 old.sort != sort
                     || old.payload != Some(payload.unwrap_or(shared))
-                    || old.words != [shared.index(), i as u32 | (overrides as u32 * OWN)]
+                    || old.words != words
             }) {
                 out.set(owner, part as u32 + 1, draw);
             }
@@ -343,5 +371,34 @@ fn sync(a: &Attached, changes: &Changes<'_>, out: &mut Records<'_>, rule: fn(u64
         if let Some(own) = own.filter(|p| Some(*p) != payload) {
             out.free_payload(own);
         }
+    }
+    // A move that turns an owner's handedness moves it to the other winding's count.
+    let moved = changes.changed_poses().filter(|_| !a.turns_uncounted);
+    for (owner, pose) in moved {
+        let Some(h) = out
+            .record(owner, 1)
+            .filter(|h| h.sort >> 56 & !MIRRORED == CLASS)
+        else {
+            continue;
+        };
+        let turned = rule(CLASS << 56, pose) >> 56 & MIRRORED != 0;
+        let was = winding(h.words);
+        if usize::from(turned) == was {
+            continue;
+        }
+        let drawn = &mut s.models[(h.words[1] & SHAPE) as usize].drawn;
+        drawn[was] = drawn[was].saturating_sub(1);
+        drawn[usize::from(turned)] += 1;
+        let sort = rule(h.sort, pose);
+        let payload = h.payload.expect("a model's record names its payload");
+        let words = [h.words[0], h.words[1] ^ TURNED];
+        out.set(
+            owner,
+            1,
+            Draw::new(sort)
+                .payload(payload)
+                .words(words)
+                .ordered_by_pose(true),
+        );
     }
 }

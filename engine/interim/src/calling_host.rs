@@ -13,6 +13,7 @@ impl<S: Answering> Calling<S> {
 
     /// Construct the calling engine with the host's resolved-run and paragraph measurer.
     /// The host selects the input handler from its plan, as for the regular constructor.
+    #[inline(always)]
     pub fn from_styled_plan_inputs<const INPUTS: bool>(
         plan: &[u8],
         session: u64,
@@ -28,13 +29,14 @@ impl<S: Answering> Calling<S> {
             session,
             Box::new(move || Box::new(host::StyledMeasure(platform.clone()))),
             viewport,
-            links.into(),
+            SelectedLinks::for_answers(links),
             Interim::select_input::<INPUTS>(Interim::host_input::<INPUTS>()),
         )
         .map(Self)
     }
 
     /// Construct the calling engine with an unstyled measurer and the selected input handler.
+    #[inline(always)]
     pub fn from_plan_inputs<const INPUTS: bool>(
         plan: &[u8],
         session: u64,
@@ -47,7 +49,7 @@ impl<S: Answering> Calling<S> {
             session,
             platform,
             viewport,
-            links,
+            SelectedLinks::for_answers(links.into()),
             Interim::select_input::<INPUTS>(Interim::host_input::<INPUTS>()),
         )
         .map(Self)
