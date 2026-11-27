@@ -2712,10 +2712,8 @@ seeded = "cargo test -p exact-js-test262 seeded_"
 interface = "js/test262/src/lib.rs"
 # The suite's rules, a runner generic over the engine, the Rust VM's adapter,
 # the checkout's verification, totals and the ledger, and the parallel driver.
-ceiling = 1400
-grow = [
-  [44, "1,259 -> 1,444: a pass is counted only from the test's own text and after the harness's marker, a file whose sloppy run is not made is passed-strict, a worker reply names its test, the ledger digests each directory's passing names, the pin hashes every file's content and resolves a worktree's .git file, and the sample refuses tracker, personal-account and engine-naming lines."],
-]
+ceiling = 1444
+grow = []
 
 [[piece]]
 path = "js/vm-fixtures"
