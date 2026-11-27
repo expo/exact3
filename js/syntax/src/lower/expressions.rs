@@ -68,7 +68,7 @@ impl Lower<'_> {
             .map(|i| {
                 let pat = self.pattern(&i.pattern)?;
                 if let Some(v) = &i.initializer {
-                    Ok(at(i, h::PatternKind::Default(Box::new(pat), self.expr(v)?)))
+                    Ok(at(i, self.default_pattern(pat, v)?))
                 } else {
                     Ok(pat)
                 }
@@ -423,10 +423,9 @@ impl Lower<'_> {
                             let reference = at(&p.binding, self.reference(&p.binding));
                             let reference = at(p.as_ref(), P::Reference(Box::new(reference)));
                             let value = match &p.init {
-                                Some(init) => at(
-                                    p.as_ref(),
-                                    P::Default(Box::new(reference), self.expr(init)?),
-                                ),
+                                Some(init) => {
+                                    at(p.as_ref(), self.default_pattern(reference, init)?)
+                                }
                                 None => reference,
                             };
                             Ok((name, value))
@@ -450,13 +449,13 @@ impl Lower<'_> {
 
     fn assignment_default(&mut self, target: &AssignmentTargetMaybeDefault) -> R<h::Pattern> {
         match target {
-            AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(item) => Ok(at(
-                item.as_ref(),
-                h::PatternKind::Default(
-                    Box::new(self.assignment_pattern(&item.binding)?),
-                    self.expr(&item.init)?,
-                ),
-            )),
+            AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(item) => {
+                let pattern = self.assignment_pattern(&item.binding)?;
+                Ok(at(
+                    item.as_ref(),
+                    self.default_pattern(pattern, &item.init)?,
+                ))
+            }
             _ => self.assignment_pattern(target.to_assignment_target()),
         }
     }

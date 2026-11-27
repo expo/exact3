@@ -122,10 +122,38 @@ impl Lower<'_> {
                         .transpose()?,
                 ),
                 BindingPattern::AssignmentPattern(a) => {
-                    Default(Box::new(self.pattern(&a.left)?), self.expr(&a.right)?)
+                    let pattern = self.pattern(&a.left)?;
+                    self.default_pattern(pattern, &a.right)?
                 }
             },
         ))
+    }
+    fn infer_initializer_name(&self, pattern: &h::Pattern, value: &mut h::Expr) {
+        let name = match &pattern.kind {
+            h::PatternKind::Id(id) => &self.symbols[*id].name,
+            h::PatternKind::Reference(reference) => match &reference.kind {
+                h::ExprKind::Local(id) => &self.symbols[*id].name,
+                h::ExprKind::Global(name) => name,
+                _ => return,
+            },
+            _ => return,
+        };
+        match &mut value.kind {
+            h::ExprKind::Function(f) if f.display_name.is_empty() => {
+                f.display_name.clone_from(name)
+            }
+            h::ExprKind::Class(class) if class.name.is_empty() => class.name.clone_from(name),
+            _ => {}
+        }
+    }
+    fn default_pattern(
+        &mut self,
+        pattern: h::Pattern,
+        initializer: &Expression,
+    ) -> R<h::PatternKind> {
+        let mut value = self.expr(initializer)?;
+        self.infer_initializer_name(&pattern, &mut value);
+        Ok(h::PatternKind::Default(Box::new(pattern), value))
     }
     fn name(&self, k: &PropertyKey, computed: bool) -> R<String> {
         if !computed
@@ -158,12 +186,8 @@ impl Lower<'_> {
                 .map(|d| {
                     let pattern = self.pattern(&d.id)?;
                     let mut init = d.init.as_ref().map(|x| self.expr(x)).transpose()?;
-                    if let (h::PatternKind::Id(id), Some(init)) = (&pattern.kind, &mut init) {
-                        if let h::ExprKind::Function(f) = &mut init.kind {
-                            if f.display_name.is_empty() {
-                                f.display_name.clone_from(&self.symbols[*id].name);
-                            }
-                        }
+                    if let Some(init) = &mut init {
+                        self.infer_initializer_name(&pattern, init);
                     }
                     Ok((pattern, init))
                 })

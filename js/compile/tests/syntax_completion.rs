@@ -69,6 +69,22 @@ fn seeded_rest_and_nested_assignment_use_each_key_once() {
 }
 
 #[test]
+fn seeded_anonymous_pattern_defaults_infer_the_binding_name() {
+    check(
+        r#"
+        const {values: [make = () => 4, Entry = class {}]} = {values: []};
+        let cb;
+        [cb = function () {}] = [];
+        function action(handler = () => 6) {
+            return handler.name === 'handler' && handler() === 6;
+        }
+        return make.name === 'make' && make() === 4 && Entry.name === 'Entry'
+            && cb.name === 'cb' && action();
+    "#,
+    );
+}
+
+#[test]
 fn seeded_optional_chains_skip_keys_and_arguments_and_keep_the_receiver() {
     check(
         r#"
