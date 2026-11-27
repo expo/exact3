@@ -67,6 +67,9 @@ pub struct Profile {
     /// False for an engine with no sloppy mode: tests run strict only, and a
     /// test that has no strict run is counted unsupported.
     pub sloppy: bool,
+    /// The agent's `[[CanBlock]]`: a test flagged for the other value is
+    /// counted unsupported.
+    pub can_block: bool,
     /// `features` entries the engine declares unsupported.
     pub unsupported: &'static [&'static str],
 }

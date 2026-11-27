@@ -88,6 +88,8 @@ impl Engine for RustVm {
         // features the suite's `$262` needs are not provided.
         Profile {
             sloppy: false,
+            // A turn is bounded by fuel; nothing in a realm waits.
+            can_block: false,
             unsupported: &[
                 "SharedArrayBuffer",
                 "Atomics",

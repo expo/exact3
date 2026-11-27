@@ -1,0 +1,10 @@
+check = "cargo test -p exact-js-test262"
+measured_ms = 990
+budget_ms = 2000
+readings_ms = [969, 990, 946, 953, 934]
+
+gate = true
+
+package = "exact-js-test262"
+
+reason = "The suite's rules over constructed runs, and the checked-in Test262 sample over the Rust VM against its ledger, with the seeded runner that accepts a negative test's wrong error type."

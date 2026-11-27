@@ -1,11 +1,11 @@
 //! The driver an engine's binary calls: `verify`, `run`, `sample` and the
 //! internal `worker`.
 //!
-//! `run` hands tests one at a time to worker processes, one per core, so a
+//! `run` hands tests one at a time to worker processes, one per two cores, so a
 //! test that crashes its process or outruns [`TIMEOUT`] ends in its own state
 //! and the worker is replaced.
 use crate::meta;
-use crate::run::{judge, run_test, State};
+use crate::run::{execute, judge, Runs, State};
 use crate::suite::{self, Dir};
 use crate::totals::Totals;
 use crate::Engine;
@@ -58,17 +58,22 @@ pub fn main_for<E: Engine>(engine: &E) {
 
 /// Run one test on a thread of its own with a large stack.
 pub fn one<E: Engine>(engine: &E, files: &Dir, path: &str, judge: crate::run::Judge) -> State {
+    crate::run::verdict(execute_one(engine, files, path), judge)
+}
+
+/// Every run of one test, on a thread of its own with a large stack.
+pub fn execute_one<E: Engine>(engine: &E, files: &Dir, path: &str) -> Runs {
     let source = match std::fs::read_to_string(files.0.join(path)) {
         Ok(s) => s,
-        Err(e) => return State::Failed(format!("read {path}: {e}")),
+        Err(e) => return Err(State::Failed(format!("read {path}: {e}"))),
     };
     std::thread::scope(|s| {
         std::thread::Builder::new()
             .stack_size(STACK)
-            .spawn_scoped(s, || run_test(engine, files, path, &source, judge))
+            .spawn_scoped(s, || execute(engine, files, path, &source))
             .expect("spawn a test thread")
             .join()
-            .unwrap_or_else(|_| State::Trapped("panic".into()))
+            .unwrap_or_else(|_| Err(State::Trapped("panic".into())))
     })
 }
 
@@ -133,8 +138,7 @@ struct Worker {
     lines: Receiver<String>,
 }
 
-fn spawn(root: &Path) -> Result<Worker, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+fn spawn(exe: &Path, root: &Path) -> Result<Worker, String> {
     let mut child = Command::new(exe)
         .arg("worker")
         .arg(root)
@@ -159,9 +163,34 @@ fn spawn(root: &Path) -> Result<Worker, String> {
     })
 }
 
-fn drive(
+/// The tests' states from `jobs` worker processes of `exe`, each test
+/// bounded by `timeout`; a worker that crashes or times out is replaced.
+pub fn run_workers(
+    exe: &Path,
     root: &Path,
     tests: &[String],
+    jobs: usize,
+    timeout: Duration,
+) -> Result<Vec<State>, String> {
+    let next = AtomicUsize::new(0);
+    let states = Mutex::new(vec![None; tests.len()]);
+    let drive = || drive(exe, root, tests, timeout, &next, &states);
+    std::thread::scope(|s| {
+        let handles: Vec<_> = (0..jobs.max(1)).map(|_| s.spawn(drive)).collect();
+        handles.into_iter().try_for_each(|h| h.join().unwrap())
+    })?;
+    let states = states.into_inner().unwrap();
+    Ok(states
+        .into_iter()
+        .map(|s| s.expect("every test ran"))
+        .collect())
+}
+
+fn drive(
+    exe: &Path,
+    root: &Path,
+    tests: &[String],
+    timeout: Duration,
     next: &AtomicUsize,
     states: &Mutex<Vec<Option<State>>>,
 ) -> Result<(), String> {
@@ -173,12 +202,12 @@ fn drive(
         }
         let w = match current.as_mut() {
             Some(w) => w,
-            None => current.insert(spawn(root)?),
+            None => current.insert(spawn(exe, root)?),
         };
         writeln!(w.stdin, "{}", tests[i])
             .and_then(|_| w.stdin.flush())
             .ok();
-        let state = match w.lines.recv_timeout(TIMEOUT) {
+        let state = match w.lines.recv_timeout(timeout) {
             Ok(line) => decode(&line),
             Err(RecvTimeoutError::Timeout) => {
                 let mut w = current.take().unwrap();
@@ -210,25 +239,13 @@ fn run<E: Engine>(engine: &E, args: &[String]) -> Result<(), String> {
     };
     let jobs = value("--jobs")
         .and_then(|j| j.parse().ok())
-        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get().div_ceil(2)));
     let root = suite::root()?;
     let tests = suite::verify(&root)?;
     let started = Instant::now();
-    let next = AtomicUsize::new(0);
-    let states = Mutex::new(vec![None; tests.len()]);
-    std::thread::scope(|s| {
-        let handles: Vec<_> = (0..jobs)
-            .map(|_| s.spawn(|| drive(&root, &tests, &next, &states)))
-            .collect();
-        handles.into_iter().try_for_each(|h| h.join().unwrap())
-    })?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let states = run_workers(&exe, &root, &tests, jobs, TIMEOUT)?;
     let elapsed = started.elapsed();
-    let states: Vec<State> = states
-        .into_inner()
-        .unwrap()
-        .into_iter()
-        .map(|s| s.expect("every test ran"))
-        .collect();
     let mut totals = Totals::default();
     let mut features: BTreeMap<String, [usize; 2]> = BTreeMap::new();
     let mut records = String::new();

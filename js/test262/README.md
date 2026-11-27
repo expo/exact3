@@ -24,7 +24,7 @@ SHA-256 over one `path<TAB>size<LF>` line per file below `test/` and
 
 `run` verifies the checkout, runs every selected test (each `.js` file below
 `test/` except `_FIXTURE` files and `test/staging/`) in worker processes, one
-per core unless `--jobs N`, prints totals by area, by directory, by first
+per two cores unless `--jobs N`, prints totals by area, by directory, by first
 failure reason and by `features` entry, and compares the per-directory counts
 with `ledger/<engine>.txt`. A count that differs fails; once a change is
 intended, `--write-ledger` records the run. `--records FILE` writes each

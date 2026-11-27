@@ -94,9 +94,30 @@ pub fn run_test<E: Engine>(
     source: &str,
     judge: Judge,
 ) -> State {
+    verdict(execute(engine, files, path, source), judge)
+}
+
+/// The runs a test file asks for, or the state it ends in without one.
+pub type Runs = Result<(Meta, Vec<Run>), State>;
+
+/// The file's state: the first run that does not pass, by `judge`.
+pub fn verdict(runs: Runs, judge: Judge) -> State {
+    match runs {
+        Err(state) => state,
+        Ok((meta, runs)) => runs
+            .iter()
+            .map(|r| judge(&meta, r))
+            .find(|s| *s != State::Passed)
+            .unwrap_or(State::Passed),
+    }
+}
+
+/// Every run the suite's rules ask of `engine` for one test file: sloppy,
+/// then strict, or the one run its flags name.
+pub fn execute<E: Engine>(engine: &E, files: &dyn Files, path: &str, source: &str) -> Runs {
     let meta = match meta::parse(source) {
         Ok(m) => m,
-        Err(e) => return State::Failed(format!("metadata: {e}")),
+        Err(e) => return Err(State::Failed(format!("metadata: {e}"))),
     };
     let profile = engine.profile();
     if let Some(f) = meta
@@ -104,7 +125,15 @@ pub fn run_test<E: Engine>(
         .iter()
         .find(|f| profile.unsupported.contains(&f.as_str()))
     {
-        return State::Unsupported(f.clone());
+        return Err(State::Unsupported(f.clone()));
+    }
+    let other = if profile.can_block {
+        "CanBlockIsFalse"
+    } else {
+        "CanBlockIsTrue"
+    };
+    if meta.flag(other) {
+        return Err(State::Unsupported(other.into()));
     }
     let raw = meta.flag("raw");
     let mut kinds = Vec::new();
@@ -125,7 +154,7 @@ pub fn run_test<E: Engine>(
     if !profile.sloppy {
         kinds.retain(|k| *k != Kind::Script { strict: false });
         if kinds.is_empty() {
-            return State::Unsupported("sloppy mode".into());
+            return Err(State::Unsupported("sloppy mode".into()));
         }
     }
     let mut prelude = String::new();
@@ -144,11 +173,12 @@ pub fn run_test<E: Engine>(
                     prelude.push('\n');
                     ends.push((prelude.len(), name));
                 }
-                Err(e) => return State::Failed(format!("harness file {name}: {e}")),
+                Err(e) => return Err(State::Failed(format!("harness file {name}: {e}"))),
             }
         }
         prelude.push_str(&format!("print('{HARNESS_LOADED}');\n"));
     }
+    let mut runs = Vec::new();
     for kind in kinds {
         let (head, text) = match (raw, kind) {
             (true, _) => (0, source.to_string()),
@@ -168,12 +198,9 @@ pub fn run_test<E: Engine>(
                 *detail = format!("in harness {name}: {detail}");
             }
         }
-        let state = judge(&meta, &run);
-        if state != State::Passed {
-            return state;
-        }
+        runs.push(run);
     }
-    State::Passed
+    Ok((meta, runs))
 }
 
 /// Compile and run one program text in a fresh realm.

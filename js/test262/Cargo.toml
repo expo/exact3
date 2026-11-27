@@ -7,6 +7,14 @@ publish = false
 
 # Test262 over any engine behind the realm interface (LLP 1189 §7). Test-only:
 # no product depends on this crate.
+[lib]
+doctest = false
+test = false
+
+[[bin]]
+name = "test262-rust-vm"
+test = false
+
 [dependencies]
 exact-plan = { path = "../../plan" }
 exact-js-value = { path = "../value", default-features = false }
