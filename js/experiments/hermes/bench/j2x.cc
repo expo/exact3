@@ -555,8 +555,6 @@ struct Engine {
         }
       };
       js.getStringData(r, take);
-      if (col.ascii)
-        for (unsigned char ch : col.bytes) if (ch >= 0x80) { col.ascii = false; break; }
     }
     return std::move(*out);
   }
@@ -660,8 +658,6 @@ struct Engine {
       sinks.push_back({&x.bytes, &x.off, runs ? &x.rows : nullptr});
     }
     last = facebook::hermes::columns::readObjects(r, *cshape, a, n, nums.data(), sinks.data());
-    for (auto &x : c.str)
-      for (unsigned char ch : x.bytes) if (ch >= 0x80) { x.ascii = false; break; }
     return c;
   }
 #endif

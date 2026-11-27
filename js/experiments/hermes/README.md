@@ -60,7 +60,7 @@ Apply in order to the tree above, then build as above.
   a row index per row.
 - `patches/seed-reverse-order.patch`: a seeded mutation, applied on top of
   0001 only to see the check fail: the shape's properties are defined in
-  reverse order. `j2x verify` refuses it (7 of 16 checks fail).
+  reverse order. `j2x verify` refuses it (9 of its 20 checks fail; `results/verify-seeded.txt`).
 
 ## The harness
 
@@ -81,3 +81,18 @@ python3 bench/run.py <cpu> 11 <out> > matrix.txt
 `-DHERMES_COLUMNS`) and `j2x-abi` (the C interface, `-DHERMES_ABI`, which
 needs `ninja API/hermes_abi/libhermesabi.a` in the unpatched build), and the
 two scripts compiled with `hermesc -O`, as the product ships them.
+
+## The Rust driver
+
+`rust/j2rs.rs` runs the same legs with the columns in Rust memory: Rust owns
+every column (`Vec<f64>`, and `Vec<u8>` with `Vec<u32>` offsets), hands
+`rust/shim.cc` pointers, and receives rows back into its own vectors. Buffers
+the engine holds over Rust memory keep an `Arc` alive and release it from the
+`MutableBuffer` destructor; the driver asserts the count returns to one when
+the runtime closes. `rust/build.sh` compiles the shim and links the driver
+with `rustc` alone (no Cargo package).
+
+```sh
+rust/build.sh <out>/j2rs-pre "-I <bundle>/include" "<bundle>/lib/libhermesvm_a.a <bundle>/lib/libjsi.a ..." ""
+<out>/j2rs-pre <out>/j2x-j2.hbc j2 4096 3 jsi
+```

@@ -397,6 +397,11 @@ path = "js/bench"
 owner = "runner"
 
 [[owner]]
+path = "js/experiments"
+owner = "runner"
+prose = true
+
+[[owner]]
 path = "js/test262"
 owner = "runner"
 
