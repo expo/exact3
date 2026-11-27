@@ -24,6 +24,7 @@ opcode! {
     Jump => JUMP, JumpIfTrue => JUMP_IF_TRUE, JumpIfFalse => JUMP_IF_FALSE
 }
 const WIDE: u8 = u8::MAX;
+const REDUCTION: u8 = WIDE - 1;
 const OPERAND_MASK: u64 = 0xfff;
 const SPAN_SHIFT: u32 = 52;
 const MAX_SPAN: u64 = 1024;
@@ -31,6 +32,14 @@ const MAX_SPAN: u64 = 1024;
 #[derive(Clone, Copy)]
 pub(super) struct Word(u64);
 impl Word {
+    pub(super) fn reduction(index: usize) -> Self {
+        Self((index as u64) << 8 | u64::from(REDUCTION))
+    }
+
+    pub(super) fn reduction_index(self) -> Option<usize> {
+        (self.0 as u8 == REDUCTION).then_some((self.0 >> 8) as usize)
+    }
+
     pub(super) fn pack(inst: Instruction, wide: &mut Vec<Instruction>) -> Self {
         let [a, b, c, d, e] = inst.args;
         if (a | b | c) <= OPERAND_MASK as u32 && d <= u8::MAX.into() && e == 0 {
@@ -51,6 +60,10 @@ impl Word {
     pub(super) fn set_spans(code: &mut [Self]) {
         let mut tail = 0;
         for word in code.iter_mut().rev() {
+            if word.reduction_index().is_some() {
+                tail = 0;
+                continue;
+            }
             // A branch or a potentially effectful instruction may end a span.
             tail = if linear(word.0 as u8) {
                 (tail + 1).min(MAX_SPAN)

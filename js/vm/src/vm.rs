@@ -128,10 +128,17 @@ impl Realm {
             if self.remaining == 0 {
                 return Err(Failure::Limit(LimitKind::Fuel));
             }
-            let f = self.frames.last_mut().unwrap();
+            let f = self.frames.last().unwrap();
             let body = &p.functions[f.func as usize];
             let start = f.pc as usize;
-            let span = body.code[start].span().min(self.remaining) as usize;
+            let first = body.code[start];
+            if let Some(index) = first.reduction_index() {
+                if self.reduce_bytes(&body.reductions[index], f.base).is_some() {
+                    continue;
+                }
+            }
+            let span = first.span().min(self.remaining) as usize;
+            let f = self.frames.last_mut().unwrap();
             let regs = &mut self.regs[f.base..];
             let mut cold = None;
             let mut used = span;
@@ -151,7 +158,7 @@ impl Realm {
             }
             self.spend(used as u64)?;
             let Some(word) = cold else { continue };
-            let inst = word.unpack(&body.wide);
+            let inst = body.unpack(word);
             let scratch = self.roots.len();
             let step = self.execute(inst, host);
             self.roots.truncate(scratch);

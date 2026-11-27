@@ -1,4 +1,4 @@
-use crate::{V, dispatch::Word, string::Index, wire::*};
+use crate::{V, dispatch::Word, reduction::Reduction, string::Index, wire::*};
 use exact_js_vm_api::{BuiltinUnit, Refusal, bytecode::*};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -23,7 +23,16 @@ pub(crate) struct Body {
     pub captures: u32,
     pub code: Vec<Word>,
     pub wide: Vec<Instruction>,
+    pub reductions: Vec<Reduction>,
     pub handlers: Vec<HandlerRange>,
+}
+impl Body {
+    pub(super) fn unpack(&self, word: Word) -> Instruction {
+        let scalar = word
+            .reduction_index()
+            .map_or(word, |index| self.reductions[index].original);
+        scalar.unpack(&self.wide)
+    }
 }
 pub(crate) struct Program {
     pub feedback_sites: usize,
@@ -289,25 +298,28 @@ pub fn verify_with_units(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode>
             .iter()
             .any(|i| matches!(i.op, Op::RestArgs | Op::CallExport));
         let mut wide = Vec::new();
-        let mut code: Vec<_> = code
-            .into_iter()
+        let mut words: Vec<_> = code
+            .iter()
+            .copied()
             .map(|inst| Word::pack(inst, &mut wide))
             .collect();
-        Word::set_spans(&mut code);
+        let reductions = Reduction::lower(&code, &mut words);
+        Word::set_spans(&mut words);
         functions.push(Body {
             sites,
             preserve_args,
             registers,
             captures,
-            code,
+            code: words,
             wide,
+            reductions,
             handlers,
         })
     }
     r.end()?;
     for body in &functions {
         for word in &body.code {
-            let inst = word.unpack(&body.wide);
+            let inst = body.unpack(*word);
             if inst.op == Op::NewClosure {
                 require(
                     inst.args[3] == functions[inst.args[1] as usize].captures,

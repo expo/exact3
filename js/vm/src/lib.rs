@@ -12,6 +12,7 @@ mod core_builtin;
 mod heap;
 mod heap_image;
 mod object;
+mod reduction;
 mod seam;
 mod snapshot;
 mod string;
@@ -107,6 +108,7 @@ struct Frame {
 }
 pub struct Realm {
     feedback: ic::Feedback,
+    resolved_view: Cell<Option<typed::ResolvedView>>,
     seam_stats: SeamStats,
     callback_depth: u32,
     state: State,
@@ -169,6 +171,7 @@ impl Realm {
         let reserve = (state.limits.heap_bytes / 64 / 4).min(16384);
         Ok(Self {
             feedback: ic::Feedback::for_shapes(generation),
+            resolved_view: Cell::new(None),
             seam_stats: Default::default(),
             callback_depth: 0,
             remaining: state.limits.call_fuel,
