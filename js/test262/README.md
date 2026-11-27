@@ -16,31 +16,66 @@ export EXACT_TEST262_DIR="$DIR"
 cargo run --release -p exact-js-test262 --bin test262-rust-vm -- verify
 ```
 
-`verify` checks the commit (when the directory is a git checkout) and the
-SHA-256 over one `path<TAB>size<LF>` line per file below `test/` and
-`harness/`, sorted, against `suite.toml`, and refuses a mismatch by name.
+`verify` checks the tree against `suite.toml` and refuses a mismatch by name:
+the file count, and the SHA-256 over one `path<TAB>size<TAB>sha256<LF>` line
+per file below `test/` and `harness/`, sorted, where `sha256` is the digest of
+the file's bytes. When the directory has git metadata (a `.git` directory, or
+the `.git` file of a linked worktree, whose `gitdir` and common directory are
+followed), its HEAD must resolve to the pinned commit; a HEAD that resolves to
+nothing is refused.
 
 ## Running
 
 `run` verifies the checkout, runs every selected test (each `.js` file below
 `test/` except `_FIXTURE` files and `test/staging/`) in worker processes, one
 per two cores unless `--jobs N`, prints totals by area, by directory, by first
-failure reason and by `features` entry, and compares the per-directory counts
-with `ledger/<engine>.txt`. A count that differs fails; once a change is
-intended, `--write-ledger` records the run. `--records FILE` writes each
-test's state.
+failure reason and by `features` entry, and compares each directory's line
+with `ledger/<engine>.txt`. A line holds the seven counts and the first 16
+hex digits of SHA-256 over the sorted paths of the directory's `passed` files
+and of its `passed-strict` files, so a pass swapped for another in one
+directory shows. Any difference fails; once a change is intended,
+`--write-ledger` records the run. `--records FILE` writes each test's state.
+A worker answers each test with its path and state; a line that names
+another test is a trap for the test asked, and the worker is replaced.
 
-Each test file ends in one state: passed, failed (with the first difference),
-refused (with the engine's code), trapped (a limit, a panic or a crash),
-timed out (20 s), or unsupported (a `features` entry or sloppy mode the
-engine declares it does not run).
+Each test file ends in one state:
+
+- `passed`: every run the suite asks of the file was made, and each passed.
+- `passed-strict`: the file asks for a sloppy and a strict run (it has no
+  `onlyStrict`, `noStrict`, `module` or `raw` flag), the engine has no sloppy
+  mode, so only the strict run was made, and it passed. An engine that runs
+  both modes reaches `passed` only by passing both.
+- `failed`, with the first difference.
+- `refused`, with the engine's code, including an early error that only the
+  engine's own wrapping of the text raises.
+- `trapped`: a limit, a panic, a crash, or a worker reply for another test.
+- `timed-out`: past 20 s.
+- `unsupported`: a `features` entry the engine declares it does not run, a
+  `CanBlock` flag it does not match, or a file flagged `noStrict` on an engine
+  without sloppy mode.
+
+A run passes only on the suite's terms. An early error counts for a negative
+test only at its phase and type and only when its offset lies in the test's
+own text, not in the harness prelude or in a wrapper; a thrown error counts
+for a runtime-negative test, and a completion for a positive one, only when
+the harness's `Test262:HarnessLoaded` line was printed first. A file with no
+run is failed.
+
+The design's percentage bars (LLP 1189 §7) are read as `passed` plus
+`passed-strict` over the files that are not `unsupported`; the table's
+`Pass %` column is that share, and the two passing states are counted apart.
 
 ## The sample
 
 `tests/sample/` holds one selected test in 128, in path order from the first,
 and every test whose negative phase is runtime or resolution, with the
 harness files and module fixtures they name and the suite's licence. Each
-file is the suite's text with its metadata `author` line dropped. `cargo test
+file is the suite's text with its metadata `author` line dropped. A drawn
+test is replaced by the next selected test that fits when it, a module
+fixture it names or a harness file it includes has more than 1,500 lines, or
+a line with a pull-request, issue or bug-tracker link, a code-hosting link to
+an account other than `github.com/tc39/`, another engine named outside a
+copyright line, or an address in a private range (`suite::flagged`). `cargo test
 -p exact-js-test262` runs it without the checkout and compares it with
 `tests/sample/ledger-rust-vm.txt`. `sample OUT` draws it again.
 

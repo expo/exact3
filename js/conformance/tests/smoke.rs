@@ -96,16 +96,23 @@ fn seeded_snapshot_budget_is_recoverable_without_a_partial_page_write() {
         call(&mut r, "init", &[4.]),
         CallOutcome::Settled(Ok(Value::Number(4.)))
     );
-    let s = r.snapshot().unwrap();
-    assert!(
-        matches!(call(&mut r,"set",&[8.]),CallOutcome::Settled(Err(Failure::Refused(r))) if r.code=="SnapshotBudget")
-    );
+    // The holder budget is refused either at the write or, where holder
+    // space is reserved at admission, at the snapshot itself; either way
+    // nothing is written and the realm stays live.
+    match r.snapshot() {
+        Ok(s) => {
+            assert!(
+                matches!(call(&mut r,"set",&[8.]),CallOutcome::Settled(Err(Failure::Refused(r))) if r.code=="SnapshotBudget")
+            );
+            drop(s);
+        }
+        Err(e) => assert_eq!(e.code, "SnapshotBudget"),
+    }
     assert!(!r.is_retired());
     assert_eq!(
         call(&mut r, "get", &[]),
         CallOutcome::Settled(Ok(Value::Number(4.)))
     );
-    drop(s);
     assert_eq!(
         call(&mut r, "set", &[8.]),
         CallOutcome::Settled(Ok(Value::Number(8.)))

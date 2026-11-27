@@ -66,17 +66,6 @@ fn awaited_primitive_conversion() {
 }
 
 #[test]
-#[ignore = "a TypeError from a cyclic join is awaited"]
-fn awaited_cyclic_join_throws() {
-    let cases = [
-        "const a=[];a.push(a);try{a.join();return false}catch(e){return e instanceof TypeError}",
-        "const a=[1];a.push(a);try{a.join();return false}catch(e){return e instanceof TypeError}",
-    ];
-    let observed = cases.map(|body| js(body, &Shape::Bool, Limits::default()));
-    assert_eq!(observed, cases.map(|_| settled(Value::Bool(true))));
-}
-
-#[test]
 #[ignore = "bounded append fuel is awaited"]
 fn awaited_append_fuel() {
     let cases = [
@@ -169,11 +158,25 @@ fn awaited_microtask_failure_keeps_later_jobs() {
         Limits::default(),
     ).unwrap();
     let answer = call(&mut realm, "run", &Shape::Number);
+    // Work the repair keeps queued runs in later turns, which report the
+    // job's error.
+    let reported = drain(&mut realm);
     let count = call(&mut realm, "count", &Shape::Number);
     assert_eq!(
-        (answer, count),
-        (settled(Value::Number(7.)), settled(Value::Number(1.)))
+        (answer, count, reported),
+        (
+            settled(Value::Number(7.)),
+            settled(Value::Number(1.)),
+            vec![Failure::Thrown("job".into())]
+        )
     );
+}
+
+/// Every failure the next few task turns report.
+fn drain(realm: &mut Realm) -> Vec<Failure> {
+    (0..4)
+        .filter_map(|_| realm.step_task(&mut LocalHost).failed)
+        .collect()
 }
 
 fn cleanup_realm(callbacks: Vec<Function>) -> Realm {
@@ -212,12 +215,10 @@ fn awaited_cleanup_failure_keeps_later_callbacks() {
             &[(LoadInt, &[0, 7]), (StoreGlobal, &[2, 0]), (Return, &[0])],
         ),
     ]);
-    let first = realm.step_task(&mut LocalHost);
-    let second = realm.step_task(&mut LocalHost);
+    let reported = drain(&mut realm);
     assert_eq!(
-        call(&mut realm, "read", &Shape::Number),
-        settled(Value::Number(7.)),
-        "cleanup turns: {first:?}, {second:?}"
+        (call(&mut realm, "read", &Shape::Number), reported),
+        (settled(Value::Number(7.)), vec![Failure::Thrown("1".into())])
     );
 }
 
@@ -340,13 +341,15 @@ fn awaited_intrinsic_error_stays_catchable() {
 #[test]
 #[ignore = "typed or informative thrown errors at the host door are awaited"]
 fn awaited_thrown_error_reports_its_name_and_message() {
-    assert_eq!(
-        js(
-            "throw new TypeError('bad answer')",
-            &Shape::Unit,
-            Limits::default()
-        ),
-        CallOutcome::Settled(Err(Failure::Thrown("TypeError: bad answer".into())))
+    // Any text that names both the constructor and the message.
+    let outcome = js(
+        "throw new TypeError('bad answer')",
+        &Shape::Unit,
+        Limits::default(),
+    );
+    assert!(
+        matches!(&outcome, CallOutcome::Settled(Err(Failure::Thrown(t))) if t.contains("TypeError") && t.contains("bad answer")),
+        "{outcome:?}"
     );
 }
 

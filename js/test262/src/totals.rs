@@ -184,8 +184,8 @@ impl Totals {
         out
     }
 
-    /// A Markdown table of `rows`, with the share of files `passed` or
-    /// `passed-strict`.
+    /// A Markdown table of `rows`, with the share the design's bars read:
+    /// files `passed` or `passed-strict` over the files not `unsupported`.
     pub fn table(rows: &BTreeMap<String, Counts>) -> String {
         let mut out = format!(
             "| Directory | Tests | {} | Pass % |\n|---|---:|",
@@ -206,10 +206,11 @@ impl Totals {
 
     fn row(out: &mut String, name: &str, c: &Counts) {
         let n: usize = c.iter().sum();
-        let pct = if n == 0 {
+        let selected = n - c[6];
+        let pct = if selected == 0 {
             0.0
         } else {
-            100.0 * (c[0] + c[1]) as f64 / n as f64
+            100.0 * (c[0] + c[1]) as f64 / selected as f64
         };
         let counts: Vec<String> = c.iter().map(|n| n.to_string()).collect();
         writeln!(out, "| {name} | {n} | {} | {pct:.1} |", counts.join(" | ")).unwrap();
