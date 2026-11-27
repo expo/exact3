@@ -54,8 +54,13 @@ pub fn root() -> Result<PathBuf, String> {
         .map_err(|e| format!("{ENV}={}: {e}: {fix}", Path::new(&dir).display()))
 }
 
-/// Every file below `test/` and `harness/` with its size, sorted by path.
-fn listing(root: &Path) -> Result<Vec<(String, u64)>, String> {
+/// One file of a listing: its path below the root, its size and the
+/// SHA-256 of its bytes.
+pub type Entry = (String, u64, String);
+
+/// Every file below `test/` and `harness/` with its size and content digest,
+/// sorted by path.
+fn listing(root: &Path) -> Result<Vec<Entry>, String> {
     let mut out = Vec::new();
     let mut stack = vec![root.join("test"), root.join("harness")];
     while let Some(dir) = stack.pop() {
@@ -71,7 +76,9 @@ fn listing(root: &Path) -> Result<Vec<(String, u64)>, String> {
                     .unwrap()
                     .to_string_lossy()
                     .replace('\\', "/");
-                out.push((rel, meta.len()));
+                let bytes =
+                    std::fs::read(entry.path()).map_err(|e| format!("{rel}: {e}"))?;
+                out.push((rel, meta.len(), hex(&Sha256::digest(&bytes))));
             }
         }
     }
@@ -79,41 +86,89 @@ fn listing(root: &Path) -> Result<Vec<(String, u64)>, String> {
     Ok(out)
 }
 
-/// The digest of a listing: SHA-256 over `path\tsize\n` lines.
-pub fn digest(listing: &[(String, u64)]) -> String {
-    let mut h = Sha256::new();
-    for (path, size) in listing {
-        h.update(format!("{path}\t{size}\n"));
-    }
-    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The commit a git checkout is at, when it carries its metadata.
-fn head(root: &Path) -> Option<String> {
-    let git = root.join(".git");
-    let head = std::fs::read_to_string(git.join("HEAD")).ok()?;
+/// The digest of a listing: SHA-256 over `path\tsize\tsha256\n` lines.
+pub fn digest(listing: &[Entry]) -> String {
+    let mut h = Sha256::new();
+    for (path, size, content) in listing {
+        h.update(format!("{path}\t{size}\t{content}\n"));
+    }
+    hex(&h.finalize())
+}
+
+/// The file count and digest of the tree below `root`, as a manifest
+/// records them.
+pub fn fingerprint(root: &Path) -> Result<(usize, String), String> {
+    let list = listing(root)?;
+    Ok((list.len(), digest(&list)))
+}
+
+/// The git directory of a checkout: `.git` itself, or the directory a
+/// `.git` file names (`gitdir: <path>`, as a linked worktree has). `None`
+/// when the directory carries no git metadata.
+fn git_dir(root: &Path) -> Result<Option<PathBuf>, String> {
+    let dot = root.join(".git");
+    let Ok(meta) = std::fs::metadata(&dot) else {
+        return Ok(None);
+    };
+    if meta.is_dir() {
+        return Ok(Some(dot));
+    }
+    let text = std::fs::read_to_string(&dot).map_err(|e| format!("{}: {e}", dot.display()))?;
+    let named = text
+        .trim()
+        .strip_prefix("gitdir:")
+        .ok_or_else(|| format!("{} names no gitdir", dot.display()))?;
+    Ok(Some(root.join(named.trim())))
+}
+
+/// The commit a checkout with git metadata is at; an error when its HEAD
+/// cannot be resolved to a commit.
+fn head(root: &Path) -> Result<Option<String>, String> {
+    let Some(git) = git_dir(root)? else {
+        return Ok(None);
+    };
+    let unresolved = |why: &str| format!("the checkout's HEAD ({}) {why}", git.display());
+    let head = std::fs::read_to_string(git.join("HEAD")).map_err(|e| unresolved(&e.to_string()))?;
     let head = head.trim();
     let Some(name) = head.strip_prefix("ref: ") else {
-        return Some(head.to_string());
+        return Ok(Some(head.to_string()));
     };
-    if let Ok(id) = std::fs::read_to_string(git.join(name)) {
-        return Some(id.trim().to_string());
+    // A linked worktree keeps its refs in the common directory it names.
+    let common = std::fs::read_to_string(git.join("commondir"))
+        .map(|c| git.join(c.trim()))
+        .unwrap_or_else(|_| git.clone());
+    for dir in [&git, &common] {
+        if let Ok(id) = std::fs::read_to_string(dir.join(name)) {
+            return Ok(Some(id.trim().to_string()));
+        }
     }
-    let packed = std::fs::read_to_string(git.join("packed-refs")).ok()?;
+    let packed = std::fs::read_to_string(common.join("packed-refs")).unwrap_or_default();
     packed
         .lines()
         .find_map(|l| l.strip_suffix(name)?.strip_suffix(' ').map(str::to_string))
+        .map(Some)
+        .ok_or_else(|| unresolved(&format!("names {name}, which resolves to no commit")))
 }
 
 /// Check the checkout against the manifest and answer its selected tests.
 pub fn verify(root: &Path) -> Result<Vec<String>, String> {
-    let m = manifest();
+    verify_against(root, &manifest())
+}
+
+/// Check the tree below `root` against `m`: the commit, when the tree has
+/// git metadata (a `.git` directory or file), must resolve and be `m`'s; the
+/// file count and the digest of every path, size and content must be `m`'s.
+pub fn verify_against(root: &Path, m: &Manifest) -> Result<Vec<String>, String> {
     let fix = format!(
         "the directory {} does not hold test262 at commit {}; check that commit out there (js/test262/README.md)",
         root.display(),
         m.commit
     );
-    if let Some(id) = head(root) {
+    if let Some(id) = head(root).map_err(|e| format!("{e}: {fix}"))? {
         if id != m.commit {
             return Err(format!("checkout is at commit {id}: {fix}"));
         }
@@ -130,7 +185,7 @@ pub fn verify(root: &Path) -> Result<Vec<String>, String> {
     }
     Ok(list
         .into_iter()
-        .map(|(p, _)| p)
+        .map(|(p, ..)| p)
         .filter(|p| selected(p))
         .collect())
 }
@@ -166,8 +221,7 @@ pub fn sample(root: &Path, selected: &[String]) -> Vec<String> {
 }
 
 /// A test fits when it, the module fixtures it names and the harness files
-/// it includes each have at most 1,500 lines and no line with a pull-request
-/// or issue URL or a dotted number in a private address range.
+/// it includes each have at most 1,500 lines and no [`flagged`] line.
 fn fits(root: &Path, path: &str, text: &str, includes: &[String]) -> bool {
     let ok = |t: &str| t.lines().count() <= 1500 && !t.lines().any(flagged);
     let dir = root.join(path);
@@ -188,8 +242,46 @@ fn fits(root: &Path, path: &str, text: &str, includes: &[String]) -> bool {
             .all(|h| ok(&read(root.join("harness").join(h))))
 }
 
-fn flagged(line: &str) -> bool {
-    if line.contains("/pull/") || line.contains("/issues/") {
+/// Engines other than the ones this repository runs, by name.
+const ENGINES: [&str; 6] = [
+    "V8",
+    "SpiderMonkey",
+    "JavaScriptCore",
+    "JSC",
+    "Chakra",
+    "ChakraCore",
+];
+
+/// A line the repository's public-text rules keep out of a checked-in file:
+/// a pull-request, issue or bug-tracker link; a code-hosting link to an
+/// account other than the suite's own (`github.com/tc39/`), which names a
+/// person; another engine named outside a copyright line; or a dotted
+/// number in a private address range.
+pub fn flagged(line: &str) -> bool {
+    const TRACKERS: [&str; 6] = [
+        "/pull/",
+        "/issues/",
+        "bugzilla",
+        "show_bug",
+        "crbug.com",
+        "atlassian.net/browse",
+    ];
+    if TRACKERS.iter().any(|t| line.contains(t)) {
+        return true;
+    }
+    if line
+        .match_indices("github.com/")
+        .any(|(i, m)| !line[i + m.len()..].starts_with("tc39/"))
+    {
+        return true;
+    }
+    // A copyright line stays as its authors wrote it.
+    let copyright = line.trim_start().trim_start_matches(['/', '*', ' ']).starts_with("Copyright");
+    if !copyright
+        && line
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| ENGINES.contains(&w))
+    {
         return true;
     }
     line.split(|c: char| !c.is_ascii_digit() && c != '.')
@@ -200,6 +292,27 @@ fn flagged(line: &str) -> bool {
         })
 }
 
+/// The path below the suite root a relative module specifier names from
+/// the test at `test_path`: `./` and `../` segments resolved, never above
+/// the root. A bare specifier names no file.
+pub fn resolve(test_path: &str, specifier: &str) -> Option<String> {
+    if !specifier.starts_with("./") && !specifier.starts_with("../") {
+        return None;
+    }
+    let mut parts: Vec<&str> = test_path.split('/').collect();
+    parts.pop();
+    for seg in specifier.split('/') {
+        match seg {
+            "." | "" => {}
+            ".." => {
+                parts.pop()?;
+            }
+            s => parts.push(s),
+        }
+    }
+    Some(parts.join("/"))
+}
+
 /// A directory laid out as the suite is: `harness/` and `test/`.
 pub struct Dir(pub PathBuf);
 
@@ -208,9 +321,7 @@ impl Files for Dir {
         std::fs::read_to_string(self.0.join("harness").join(name)).map_err(|e| e.to_string())
     }
     fn fixture(&self, test_path: &str, specifier: &str) -> Option<String> {
-        let rel = specifier.strip_prefix("./")?;
-        let dir = Path::new(test_path).parent()?;
-        std::fs::read_to_string(self.0.join(dir).join(rel)).ok()
+        std::fs::read_to_string(self.0.join(resolve(test_path, specifier)?)).ok()
     }
 }
 
@@ -219,7 +330,7 @@ pub fn tests_in(root: &Path) -> Result<Vec<String>, String> {
     let list = listing(root)?;
     Ok(list
         .into_iter()
-        .map(|(p, _)| p)
+        .map(|(p, ..)| p)
         .filter(|p| selected(p))
         .collect())
 }

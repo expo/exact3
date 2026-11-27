@@ -47,10 +47,13 @@ pub struct Program<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refused {
     /// The language's own early or resolution error, by constructor name.
+    /// `at`, when known, is its byte offset in [`Program::text`]; the runner
+    /// counts it as the test's own only when it lies in the test's text.
     Error {
         phase: Phase,
         name: String,
         detail: String,
+        at: Option<usize>,
     },
     /// The engine cannot compile this program; `code` names the refusal and
     /// `at`, when known, is its byte offset in [`Program::text`].
@@ -64,7 +67,8 @@ pub enum Refused {
 /// What an engine declares it does not run, so those tests are counted as
 /// such rather than run.
 pub struct Profile {
-    /// False for an engine with no sloppy mode: tests run strict only, and a
+    /// False for an engine with no sloppy mode: tests run strict only, a
+    /// test that asks for both runs can at best be `passed-strict`, and a
     /// test that has no strict run is counted unsupported.
     pub sloppy: bool,
     /// The agent's `[[CanBlock]]`: a test flagged for the other value is

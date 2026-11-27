@@ -7,17 +7,15 @@ info: |
     The result can be used either in a backreference (\ followed by a nonzero decimal number),
     referenced in a replace string,
     or returned as part of an array from the regular expression matching function
-es5id: 15.10.2.8_A3_T31
-description: "See bug http:bugzilla.mozilla.org/show_bug.cgi?id=165353"
+es5id: 15.10.2.8_A3_T4
+description: Execute /(abc)/.exec("abc") and check results
 ---*/
 
-var __string = "abc";
+var __executed = /(abc)/.exec("abc");
 
-var __executed = /^([a-z]+)*[a-z]$/.exec(__string);
-
-var __expected = ['abc', "ab"];
+var __expected = ["abc","abc"];
 __expected.index = 0;
-__expected.input = __string;
+__expected.input = "abc";
 
 assert.sameValue(
   __executed.length,

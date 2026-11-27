@@ -13,7 +13,11 @@ pub const HARNESS_LOADED: &str = "Test262:HarnessLoaded";
 /// The end of one test file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
+    /// Every run the suite asks of the file was made and passed.
     Passed,
+    /// The file asks for a sloppy and a strict run; the engine has no sloppy
+    /// mode, so only the strict run was made, and it passed.
+    PassedStrict,
     /// The first difference from what the suite expects.
     Failed(String),
     /// The engine refused to compile it; the refusal's code and detail.
@@ -26,8 +30,9 @@ pub enum State {
 }
 
 impl State {
-    pub const NAMES: [&'static str; 6] = [
+    pub const NAMES: [&'static str; 7] = [
         "passed",
+        "passed-strict",
         "failed",
         "refused",
         "trapped",
@@ -37,12 +42,17 @@ impl State {
     pub fn index(&self) -> usize {
         match self {
             State::Passed => 0,
-            State::Failed(_) => 1,
-            State::Refused(..) => 2,
-            State::Trapped(_) => 3,
-            State::TimedOut => 4,
-            State::Unsupported(_) => 5,
+            State::PassedStrict => 1,
+            State::Failed(_) => 2,
+            State::Refused(..) => 3,
+            State::Trapped(_) => 4,
+            State::TimedOut => 5,
+            State::Unsupported(_) => 6,
         }
+    }
+    /// True for both passing states.
+    pub fn passed(&self) -> bool {
+        matches!(self, State::Passed | State::PassedStrict)
     }
 }
 
@@ -67,12 +77,14 @@ pub enum End {
     RunRefused(String, String),
 }
 
-/// What one run produced: how it ended and what it printed, when the realm
-/// could still answer `printed`.
+/// What one run produced: how it ended, what it printed when the realm
+/// could still answer `printed`, and where the test's own text begins in the
+/// program text (after the harness prelude).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run {
     pub end: End,
     pub printed: Option<String>,
+    pub test_start: usize,
 }
 
 /// Decides one run's state from the metadata. The suite's rule is [`judge`];
@@ -98,18 +110,41 @@ pub fn run_test<E: Engine>(
     verdict(execute(engine, files, path, source), judge)
 }
 
-/// The runs a test file asks for, or the state it ends in without one.
-pub type Runs = Result<(Meta, Vec<Run>), State>;
+/// The runs made of one test file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Made {
+    pub meta: Meta,
+    pub runs: Vec<Run>,
+    /// The file asked for a sloppy run the engine does not make.
+    pub sloppy_dropped: bool,
+}
 
-/// The file's state: the first run that does not pass, by `judge`.
+/// The runs a test file asks for, or the state it ends in without one.
+pub type Runs = Result<Made, State>;
+
+/// The file's state: the first run that does not pass, by `judge`. A file
+/// with no run is not passed; a file whose sloppy run was not made is at
+/// best `passed-strict`.
 pub fn verdict(runs: Runs, judge: Judge) -> State {
-    match runs {
-        Err(state) => state,
-        Ok((meta, runs)) => runs
-            .iter()
-            .map(|r| judge(&meta, r))
-            .find(|s| *s != State::Passed)
-            .unwrap_or(State::Passed),
+    let made = match runs {
+        Err(state) => return state,
+        Ok(made) => made,
+    };
+    if made.runs.is_empty() {
+        return State::Failed("the file asks for no run".into());
+    }
+    if let Some(s) = made
+        .runs
+        .iter()
+        .map(|r| judge(&made.meta, r))
+        .find(|s| *s != State::Passed)
+    {
+        return s;
+    }
+    if made.sloppy_dropped {
+        State::PassedStrict
+    } else {
+        State::Passed
     }
 }
 
@@ -152,8 +187,10 @@ pub fn execute<E: Engine>(engine: &E, files: &dyn Files, path: &str, source: &st
             kinds.push(Kind::Script { strict: true });
         }
     }
+    let sloppy = Kind::Script { strict: false };
+    let sloppy_dropped = !profile.sloppy && kinds.contains(&sloppy);
     if !profile.sloppy {
-        kinds.retain(|k| *k != Kind::Script { strict: false });
+        kinds.retain(|k| *k != sloppy);
         if kinds.is_empty() {
             return Err(State::Unsupported("sloppy mode".into()));
         }
@@ -188,7 +225,9 @@ pub fn execute<E: Engine>(engine: &E, files: &dyn Files, path: &str, source: &st
             }
             (false, _) => (0, format!("{prelude}{source}")),
         };
+        let test_start = text.len() - source.len();
         let mut run = run_program(engine, files, path, &text, kind);
+        run.test_start = test_start;
         if let End::Refused(Refused::Unsupported {
             detail,
             at: Some(at),
@@ -201,7 +240,11 @@ pub fn execute<E: Engine>(engine: &E, files: &dyn Files, path: &str, source: &st
         }
         runs.push(run);
     }
-    Ok((meta, runs))
+    Ok(Made {
+        meta,
+        runs,
+        sloppy_dropped,
+    })
 }
 
 /// Compile and run one program text in a fresh realm.
@@ -235,18 +278,23 @@ pub fn run_program<E: Engine>(
             CallOutcome::Settled(Err(f)) => failure(engine, f),
             CallOutcome::Pending(_) => End::Trapped("run left pending".into()),
         };
-        if !matches!(end, End::Trapped(_)) && !realm.is_retired() {
-            let turn = realm.step_task(&mut host);
-            if let Some(f) = turn.failed {
-                return failure(engine, f);
-            }
+        if matches!(end, End::Trapped(_)) || realm.is_retired() {
+            return end;
+        }
+        let turn = realm.step_task(&mut host);
+        // The log is read before a task's failure is returned, so the
+        // failure is attributed to the harness or the test by its marker.
+        if !realm.is_retired() {
             if let CallOutcome::Settled(Ok(v)) =
                 realm.start_call("printed", &[], &[], &Shape::String, &mut host)
             {
                 printed = Some(v.as_str().unwrap_or_default().to_string());
             }
         }
-        end
+        match turn.failed {
+            Some(f) if end == End::Completed => failure(engine, f),
+            _ => end,
+        }
     }))
     .unwrap_or_else(|p| {
         let text = p
@@ -256,7 +304,11 @@ pub fn run_program<E: Engine>(
             .unwrap_or_default();
         End::Trapped(format!("panic: {text}"))
     });
-    Run { end, printed }
+    Run {
+        end,
+        printed,
+        test_start: 0,
+    }
 }
 
 fn failure<E: Engine>(engine: &E, f: Failure) -> End {
@@ -284,14 +336,19 @@ impl Host for Refusing {
 }
 
 /// The suite's rule for one run.
+///
+/// An early error passes a negative test only at its phase and type and
+/// only when its position lies in the test's own text. A thrown error passes
+/// a runtime-negative test only when the harness finished loading first (its
+/// marker was printed); a throw before the marker, or one whose log could
+/// not be read, is the harness's and fails every kind of test.
 pub fn judge(meta: &Meta, run: &Run) -> State {
     let expected = meta.negative.as_ref();
-    // Unread output makes no claim about the harness.
     let harness_loaded = meta.flag("raw")
         || run
             .printed
             .as_ref()
-            .is_none_or(|p| p.lines().any(|l| l == HARNESS_LOADED));
+            .is_some_and(|p| p.lines().any(|l| l == HARNESS_LOADED));
     match &run.end {
         End::Refused(Refused::Unsupported { code, detail, .. }) => {
             State::Refused(code.clone(), detail.clone())
@@ -302,10 +359,17 @@ pub fn judge(meta: &Meta, run: &Run) -> State {
             phase,
             name,
             detail,
-        }) => match expected {
-            Some(n) if n.phase == *phase && n.name == *name => State::Passed,
-            _ => State::Failed(format!("{phase:?} {name}: {detail}")),
-        },
+            at,
+        }) => {
+            let own = at.is_some_and(|at| at >= run.test_start);
+            match expected {
+                Some(n) if n.phase == *phase && n.name == *name && own => State::Passed,
+                _ if !own => State::Failed(format!(
+                    "{phase:?} {name} outside the test's text ({at:?}): {detail}"
+                )),
+                _ => State::Failed(format!("{phase:?} {name}: {detail}")),
+            }
+        }
         _ if expected.is_some_and(|n| n.phase != Phase::Runtime) => {
             let n = expected.unwrap();
             State::Failed(format!("expected {:?} {}, compiled", n.phase, n.name))
@@ -313,11 +377,14 @@ pub fn judge(meta: &Meta, run: &Run) -> State {
         End::Threw { name, message } => {
             let thrown = format!("{}: {message}", name.as_deref().unwrap_or("unnamed"));
             match expected {
-                Some(n) if name.as_deref() == Some(n.name.as_str()) => State::Passed,
                 _ if !harness_loaded => State::Failed(format!("harness: {thrown}")),
+                Some(n) if name.as_deref() == Some(n.name.as_str()) => State::Passed,
                 Some(n) => State::Failed(format!("expected {}, threw {thrown}", n.name)),
                 None => State::Failed(format!("threw {thrown}")),
             }
+        }
+        End::Completed if !harness_loaded => {
+            State::Failed("completed without the harness's marker".into())
         }
         End::Completed => match expected {
             Some(n) => State::Failed(format!("expected runtime {}, completed", n.name)),

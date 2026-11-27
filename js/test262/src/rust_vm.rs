@@ -3,12 +3,15 @@
 //! The VM loads strict modules only (LLP 1189 D3). A strict script becomes
 //! the body of a module function, called by the `run` export, so its global
 //! declarations are function-scoped and `this` is undefined; a module test is
-//! loaded as written. The VM reports a thrown object as `[object Object]`, so
+//! loaded as written. Early errors are first sought in the program text alone,
+//! parsed as what it is (a script as a script, a module as a module), and a
+//! syntax error is reported only from that parse, at its offset in the text;
+//! an error that only the wrapped text has is the wrapper's and is refused. The VM reports a thrown object as `[object Object]`, so
 //! `run` catches what a script throws and rethrows a string that names the
 //! constructor; a module test's own top-level throw stays unnamed.
 use crate::{Engine, Failure, JsRealm, Kind, Limits, Phase, Profile, Program, Refused};
 use exact_js_compile::compile;
-use exact_js_syntax::{parse, Diagnostic, Mode};
+use exact_js_syntax::{analyze, parse, Diagnostic, Mode};
 use exact_js_typed_arrays::TypedArrays;
 use exact_js_vm::Realm;
 use exact_js_vm_api::BuiltinUnit;
@@ -111,6 +114,20 @@ impl Engine for RustVm {
             Kind::Script { strict: true } => format!("{PRINT}{RUN}"),
             Kind::Module => format!("{PRINT}export function run() {{}}\n"),
         };
+        let own = match program.kind {
+            Kind::Module => Mode::Module,
+            Kind::Script { .. } => Mode::Script,
+        };
+        if let Err(errors) = analyze(program.text, own, &Default::default()) {
+            if let Some(d) = errors.iter().find(|d| d.code == "e6.syntax") {
+                return Err(Refused::Error {
+                    phase: Phase::Parse,
+                    name: "SyntaxError".into(),
+                    detail: d.message.clone(),
+                    at: Some(d.start_offset as usize),
+                });
+            }
+        }
         let prefix = text.len();
         let close = if program.kind == Kind::Module {
             "\n"
@@ -119,12 +136,11 @@ impl Engine for RustVm {
         };
         let text = format!("{text}{}{close}", program.text);
         let module = parse(&text, Mode::Module, &Default::default()).map_err(|errors| {
-            let syntax = errors.iter().find(|d| d.code == "e6.syntax");
-            match syntax {
-                Some(d) => Refused::Error {
-                    phase: Phase::Parse,
-                    name: "SyntaxError".into(),
-                    detail: d.message.clone(),
+            match errors.iter().find(|d| d.code == "e6.syntax") {
+                Some(d) => Refused::Unsupported {
+                    code: "wrapper.syntax".into(),
+                    detail: format!("only the wrapped text is refused: {}", d.message),
+                    at: (d.start_offset as usize).checked_sub(prefix),
                 },
                 None => unsupported(&text, prefix, &errors),
             }

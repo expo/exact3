@@ -84,7 +84,7 @@ fn worker<E: Engine>(engine: &E, root: &Path) -> Result<(), String> {
     for line in std::io::stdin().lock().lines() {
         let path = line.map_err(|e| e.to_string())?;
         let state = one(engine, &files, &path, judge);
-        writeln!(out, "{}", encode(&state))
+        writeln!(out, "{}", reply(&path, &state))
             .and_then(|_| out.flush())
             .map_err(|e| e.to_string())?;
     }
@@ -103,9 +103,26 @@ fn flat(s: &str) -> String {
         .collect()
 }
 
+/// A worker's answer for the test at `path`: the path, a tab, the state.
+pub fn reply(path: &str, state: &State) -> String {
+    format!("{path}\t{}", encode(state))
+}
+
+/// The state a worker's `line` gives the test at `path`. A line that names
+/// another test, or none, is a trap for this one and never its result.
+pub fn read_reply(path: &str, line: &str) -> Result<State, State> {
+    match line.split_once('\t') {
+        Some((p, rest)) if p == path => Ok(decode(rest)),
+        _ => Err(State::Trapped(format!(
+            "worker answered {line:?} for {path}"
+        ))),
+    }
+}
+
 fn encode(state: &State) -> String {
     match state {
         State::Passed => "passed".into(),
+        State::PassedStrict => "passed-strict".into(),
         State::Failed(d) => format!("failed\t{}", flat(d)),
         State::Refused(c, d) => format!("refused\t{}\t{}", flat(c), flat(d)),
         State::Trapped(d) => format!("trapped\t{}", flat(d)),
@@ -123,6 +140,7 @@ fn decode(line: &str) -> State {
     );
     match kind {
         "passed" => State::Passed,
+        "passed-strict" => State::PassedStrict,
         "failed" => State::Failed(a.into()),
         "refused" => State::Refused(a.into(), b.into()),
         "trapped" => State::Trapped(a.into()),
@@ -208,7 +226,16 @@ fn drive(
             .and_then(|_| w.stdin.flush())
             .ok();
         let state = match w.lines.recv_timeout(timeout) {
-            Ok(line) => decode(&line),
+            Ok(line) => match read_reply(&tests[i], &line) {
+                Ok(state) => state,
+                Err(trap) => {
+                    // The stream is out of step: no later line can be trusted.
+                    let mut w = current.take().unwrap();
+                    let _ = w.child.kill();
+                    let _ = w.child.wait();
+                    trap
+                }
+            },
             Err(RecvTimeoutError::Timeout) => {
                 let mut w = current.take().unwrap();
                 let _ = w.child.kill();
@@ -247,13 +274,13 @@ fn run<E: Engine>(engine: &E, args: &[String]) -> Result<(), String> {
     let states = run_workers(&exe, &root, &tests, jobs, TIMEOUT)?;
     let elapsed = started.elapsed();
     let mut totals = Totals::default();
-    let mut features: BTreeMap<String, [usize; 2]> = BTreeMap::new();
+    let mut features: BTreeMap<String, [usize; 3]> = BTreeMap::new();
     let mut records = String::new();
     for (path, state) in tests.iter().zip(&states) {
         totals.add(path, state);
         let source = std::fs::read_to_string(root.join(path)).unwrap_or_default();
         for f in meta::parse(&source).map(|m| m.features).unwrap_or_default() {
-            features.entry(f).or_default()[usize::from(*state != State::Passed)] += 1;
+            features.entry(f).or_default()[state.index().min(2)] += 1;
         }
         records.push_str(&format!("{path}\t{}\n", encode(state)));
     }
@@ -274,13 +301,13 @@ fn run<E: Engine>(engine: &E, args: &[String]) -> Result<(), String> {
         println!("| {} | {n} |", r.replace('|', "\\|"));
     }
     println!(
-        "\n{} distinct first reasons\n\n| Feature | Passed | Not passed |\n|---|---:|---:|",
+        "\n{} distinct first reasons\n\n| Feature | Passed | Passed strict | Not passed |\n|---|---:|---:|---:|",
         totals.reasons.len()
     );
     let mut by_fail: Vec<_> = features.iter().collect();
-    by_fail.sort_by(|a, b| b.1[1].cmp(&a.1[1]));
-    for (f, [p, n]) in by_fail.iter().take(40) {
-        println!("| {f} | {p} | {n} |");
+    by_fail.sort_by(|a, b| b.1[2].cmp(&a.1[2]));
+    for (f, [p, s, n]) in by_fail.iter().take(40) {
+        println!("| {f} | {p} | {s} | {n} |");
     }
     if totals.counted() != tests.len() {
         return Err(format!(

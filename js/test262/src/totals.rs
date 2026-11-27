@@ -1,16 +1,19 @@
 //! Totals by directory and by first failure reason, and the ledger an
 //! engine's run is compared with.
 use crate::run::State;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
 /// Counts of each state, in [`State::NAMES`] order.
-pub type Counts = [usize; 6];
+pub type Counts = [usize; 7];
 
 #[derive(Default)]
 pub struct Totals {
     /// By top-level area and second-level directory below `test/`.
     pub dirs: BTreeMap<String, Counts>,
+    /// By directory, the paths of its `passed` and its `passed-strict` files.
+    pub passing: BTreeMap<String, [Vec<String>; 2]>,
     /// Non-passing tests by their normalised first reason.
     pub reasons: BTreeMap<String, usize>,
     pub selected: usize,
@@ -27,11 +30,24 @@ pub fn directory(path: &str) -> String {
     }
 }
 
+/// The first 16 hex digits of SHA-256 over `names`, sorted, one per line:
+/// which files pass in a directory, so a swap of one for another shows.
+pub fn names_digest(names: &[String]) -> String {
+    let mut sorted: Vec<&String> = names.iter().collect();
+    sorted.sort();
+    let mut h = Sha256::new();
+    for n in sorted {
+        h.update(n.as_bytes());
+        h.update(b"\n");
+    }
+    h.finalize()[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// The first reason of a state, with numbers and quoted text folded so that
 /// tests failing for the same cause share one line.
 pub fn reason(state: &State) -> Option<String> {
     let (mut out, text) = match state {
-        State::Passed => return None,
+        State::Passed | State::PassedStrict => return None,
         State::Failed(d) => ("failed: ".to_string(), d.as_str()),
         State::Refused(code, d) => (format!("refused {code}: "), d.as_str()),
         State::Trapped(d) => ("trapped: ".into(), d.as_str()),
@@ -73,7 +89,14 @@ pub fn reason(state: &State) -> Option<String> {
 impl Totals {
     pub fn add(&mut self, path: &str, state: &State) {
         self.selected += 1;
-        self.dirs.entry(directory(path)).or_default()[state.index()] += 1;
+        let dir = directory(path);
+        let names = self.passing.entry(dir.clone()).or_default();
+        match state {
+            State::Passed => names[0].push(path.to_string()),
+            State::PassedStrict => names[1].push(path.to_string()),
+            _ => {}
+        }
+        self.dirs.entry(dir).or_default()[state.index()] += 1;
         if let Some(r) = reason(state) {
             *self.reasons.entry(r).or_default() += 1;
         }
@@ -97,46 +120,61 @@ impl Totals {
         out
     }
 
+    /// One ledger line's fields after the directory: the counts, then the
+    /// digests of the `passed` and the `passed-strict` names.
+    fn fields(&self, dir: &str, c: &Counts) -> Vec<String> {
+        let mut out: Vec<String> = c.iter().map(|n| n.to_string()).collect();
+        let none = [Vec::new(), Vec::new()];
+        let names = self.passing.get(dir).unwrap_or(&none);
+        out.extend(names.iter().map(|n| names_digest(n)));
+        out
+    }
+
     /// The ledger's text: one line per directory.
     pub fn ledger(&self, engine: &str) -> String {
         let mut out = format!(
-            "# Test262 states per directory for {engine}: {}\n",
+            "# Test262 states per directory for {engine}: {}, then the digests of the \
+             passed and the passed-strict file names (js/test262/README.md)\n",
             State::NAMES.join(" ")
         );
         for (dir, c) in &self.dirs {
-            let counts: Vec<String> = c.iter().map(|n| n.to_string()).collect();
-            writeln!(out, "{dir} {}", counts.join(" ")).unwrap();
+            writeln!(out, "{dir} {}", self.fields(dir, c).join(" ")).unwrap();
         }
         out
     }
 
-    /// Every difference from a ledger's text, one line each. Fewer passing
-    /// tests is a regression; any other difference waits for the ledger.
+    /// Every difference from a ledger's text, one line each: any change in a
+    /// count or in which files pass, in either direction.
     pub fn compare(&self, ledger: &str) -> Vec<String> {
-        let mut want: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        let mut want: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for line in ledger
             .lines()
             .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
         {
             let mut parts = line.split_whitespace();
             let dir = parts.next().unwrap_or("").to_string();
-            want.insert(
-                dir,
-                parts.map(|n| n.parse().unwrap_or(usize::MAX)).collect(),
-            );
+            want.insert(dir, parts.map(str::to_string).collect());
         }
         let mut out = Vec::new();
         for (dir, c) in &self.dirs {
+            let run = self.fields(dir, c);
             match want.remove(dir) {
                 None => out.push(format!("{dir}: not in the ledger; record it")),
-                Some(w) if w[..] == c[..] => {}
+                Some(w) if w == run => {}
                 Some(w) => {
-                    let what = if c[0] < w.first().copied().unwrap_or(0) {
+                    let was = |i: usize| w.get(i).and_then(|n| n.parse().ok()).unwrap_or(0);
+                    let what = if c[0] < was(0) || c[1] < was(1) {
                         "passed fell"
+                    } else if w[..7.min(w.len())] == run[..7] {
+                        "same counts, other files pass"
                     } else {
                         "changed"
                     };
-                    out.push(format!("{dir}: {what}: ledger {w:?}, run {c:?}"));
+                    out.push(format!(
+                        "{dir}: {what}: ledger {}, run {}",
+                        w.join(" "),
+                        run.join(" ")
+                    ));
                 }
             }
         }
@@ -146,15 +184,16 @@ impl Totals {
         out
     }
 
-    /// A Markdown table of `rows`, with the passing share.
+    /// A Markdown table of `rows`, with the share of files `passed` or
+    /// `passed-strict`.
     pub fn table(rows: &BTreeMap<String, Counts>) -> String {
         let mut out = format!(
             "| Directory | Tests | {} | Pass % |\n|---|---:|",
             State::NAMES.join(" | ")
         );
-        out.push_str(&"---:|".repeat(7));
+        out.push_str(&"---:|".repeat(8));
         out.push('\n');
-        let mut all = [0; 6];
+        let mut all = [0; 7];
         for (dir, c) in rows {
             Self::row(&mut out, dir, c);
             for (a, b) in all.iter_mut().zip(c) {
@@ -170,7 +209,7 @@ impl Totals {
         let pct = if n == 0 {
             0.0
         } else {
-            100.0 * c[0] as f64 / n as f64
+            100.0 * (c[0] + c[1]) as f64 / n as f64
         };
         let counts: Vec<String> = c.iter().map(|n| n.to_string()).collect();
         writeln!(out, "| {name} | {n} | {} | {pct:.1} |", counts.join(" | ")).unwrap();

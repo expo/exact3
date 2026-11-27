@@ -7,7 +7,7 @@ use exact_js_test262::cli::execute_one;
 use exact_js_test262::meta::Meta;
 use exact_js_test262::run::{judge, verdict, End, Judge, Run, Runs, State};
 use exact_js_test262::rust_vm::RustVm;
-use exact_js_test262::suite::{self, Dir, SAMPLE_EVERY};
+use exact_js_test262::suite::{self, flagged, Dir, SAMPLE_EVERY};
 use exact_js_test262::totals::Totals;
 use exact_js_test262::Refused;
 use std::path::Path;
@@ -85,15 +85,41 @@ fn seeded_negative_test_of_wrong_type_changes_the_totals() {
         !diffs.is_empty(),
         "the seeded runner left the sample's totals unchanged"
     );
-    let passed = |t: &Totals| t.dirs.values().map(|c| c[0]).sum::<usize>();
+    let passed = |t: &Totals| t.dirs.values().map(|c| c[0] + c[1]).sum::<usize>();
     let want: usize = LEDGER
         .lines()
         .filter(|l| !l.starts_with('#'))
-        .filter_map(|l| l.split_whitespace().nth(1)?.parse::<usize>().ok())
+        .flat_map(|l| l.split_whitespace().skip(1).take(2))
+        .filter_map(|n| n.parse::<usize>().ok())
         .sum();
     assert!(
         passed(&seeded) > want,
         "the seed passes more tests: {} against {want}",
         passed(&seeded)
     );
+}
+
+/// Every checked-in file of the sample keeps the public-text rule the draw
+/// applies: no tracker link, no personal account, no other engine named.
+#[test]
+fn the_checked_in_sample_has_no_flagged_line() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sample");
+    let mut stack = vec![dir.join("test"), dir.join("harness")];
+    let (mut files, mut found) = (0, Vec::new());
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                stack.push(p);
+                continue;
+            }
+            files += 1;
+            let text = std::fs::read_to_string(&p).unwrap();
+            for (n, line) in text.lines().enumerate().filter(|(_, l)| flagged(l)) {
+                found.push(format!("{}:{}: {line}", p.display(), n + 1));
+            }
+        }
+    }
+    assert!(files > SAMPLED, "{files} files read");
+    assert!(found.is_empty(), "{}", found.join("\n"));
 }
