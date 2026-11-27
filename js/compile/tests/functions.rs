@@ -106,3 +106,55 @@ fn seeded_wrong_prototype_lookup_is_refused() {
     assert_ne!(source, INTRINSICS);
     check(&mut realm(&source));
 }
+
+const DESCRIPTORS: &str = r#"
+export function main() {
+    const proto = {
+        get value() { return this._value; },
+        set value(n) { this._value = n; }
+    };
+    const o = Object.create(proto, {_value: {value: 4, writable: true, configurable: true}});
+    o.value = 7;
+    const pair = Object.getOwnPropertyDescriptors(proto).value;
+    const copied = {};
+    Object.defineProperties(copied, {
+        property: pair,
+        _value: {value: 9, writable: true, enumerable: true, configurable: true}
+    });
+    copied.property = 11;
+    Object.seal(copied);
+    copied._value = 13;
+    const sealed = Object.isSealed(copied) && !Object.isFrozen(copied)
+        && Object.getOwnPropertyDescriptor(copied, '_value').configurable === false;
+    Object.freeze(copied);
+    let refused = 0;
+    try { copied._value = 2; } catch (e) { refused++; }
+    try { delete copied._value; } catch (e) { refused++; }
+    Object.preventExtensions(o);
+    try { o.other = 2; } catch (e) { refused++; }
+    class Box {
+        get value() { return this.contents; }
+        set value(n) { this.contents = n; }
+    }
+    const box = new Box();
+    box.value = 19;
+    return o.value === 7 && Object.keys(o).length === 0 && !Object.isExtensible(o)
+        && pair.get.call(o) === 7 && pair.set.length === 1
+        && sealed && Object.isFrozen(copied) && refused === 3
+        && copied.property === 13 && box.value === 19
+        && Object.keys(Box.prototype).length === 0;
+}
+"#;
+
+#[test]
+fn descriptors_and_accessors_preserve_attributes() {
+    check(&mut realm(DESCRIPTORS));
+}
+
+#[test]
+#[should_panic(expected = "assertion `left == right` failed")]
+fn seeded_wrong_setter_result_is_refused() {
+    let source = DESCRIPTORS.replace("this.contents = n", "this.contents = n + 1");
+    assert_ne!(source, DESCRIPTORS);
+    check(&mut realm(&source));
+}

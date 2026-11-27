@@ -134,7 +134,11 @@ impl Lower<'_> {
             }
             let name = self.name(&m.key, m.computed)?;
             let mut function = self.function(&m.value)?;
-            function.display_name.clone_from(&name);
+            function.display_name = match m.kind {
+                MethodDefinitionKind::Get => format!("get {name}"),
+                MethodDefinitionKind::Set => format!("set {name}"),
+                _ => name.clone(),
+            };
             function.source = self.source[m.span.start as usize..m.span.end as usize].into();
             function.constructable = m.kind == MethodDefinitionKind::Constructor;
             methods.push(h::Method {
@@ -143,7 +147,7 @@ impl Lower<'_> {
                     MethodDefinitionKind::Constructor => "constructor",
                     MethodDefinitionKind::Method => "method",
                     MethodDefinitionKind::Get => "get",
-                    _ => return unsupported(el, "setter"),
+                    MethodDefinitionKind::Set => "set",
                 }
                 .into(),
                 function,
@@ -231,9 +235,11 @@ impl Lower<'_> {
                     let ObjectPropertyKind::ObjectProperty(p) = p else {
                         return unsupported(p, "object spread");
                     };
-                    if p.kind != PropertyKind::Init {
-                        return unsupported(p.as_ref(), "object accessor");
-                    }
+                    let accessor = match p.kind {
+                        PropertyKind::Init => None,
+                        PropertyKind::Get => Some(true),
+                        PropertyKind::Set => Some(false),
+                    };
                     let key = if p.computed {
                         Key::Computed(self.boxed(p.key.to_expression())?)
                     } else {
@@ -243,16 +249,20 @@ impl Lower<'_> {
                     if let ExprKind::Function(f) = &mut value.kind {
                         if f.display_name.is_empty() {
                             if let Key::Named(name) = &key {
-                                f.display_name.clone_from(name);
+                                f.display_name = match accessor {
+                                    Some(true) => format!("get {name}"),
+                                    Some(false) => format!("set {name}"),
+                                    None => name.clone(),
+                                };
                             }
                         }
-                        if p.method {
+                        if p.method || accessor.is_some() {
                             f.constructable = false;
                             f.source =
                                 self.source[p.span.start as usize..p.span.end as usize].into();
                         }
                     }
-                    fields.push((key, value));
+                    fields.push((key, value, accessor));
                 }
                 ExprKind::Object(fields)
             }

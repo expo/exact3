@@ -145,7 +145,7 @@ impl Realm {
         }
         self.named_hidden(own, b"length", V::number(n as f64))?;
         let poison = V::builtin("function", b"throwTypeError").ok_or_else(type_error)?;
-        let getter = self.record(K::Getter, &[poison], None)?;
+        let getter = self.record(K::Getter, &[poison, poison], None)?;
         self.named_flags(own, b"callee", getter, 0)?;
         self.install_array_iterator(own)?;
         Ok(own)

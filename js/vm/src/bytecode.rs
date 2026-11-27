@@ -34,9 +34,22 @@ impl Realm {
         let (b, bi) = self.str_parts(y)?;
         self.text(&string::encode(ai.units(a, 0).chain(bi.units(b, 0))))
     }
-    pub(super) fn assign_property(&mut self, receiver: V, key: V, value: V) -> Run<()> {
-        if self.kind_matches(receiver, K::Array) {
-            if let Some(i) = self.element_index(key) {
+    pub(super) fn assign_property(
+        &mut self,
+        receiver: V,
+        key: V,
+        value: V,
+        host: &mut dyn Host,
+    ) -> Run<()> {
+        let array = self.kind_matches(receiver, K::Array);
+        if array && self.kind_matches(key, K::String) && self.state.heap.bytes(key)? == b"length" {
+            let len =
+                Self::index(V::number(self.numeric(value))).ok_or_else(core_builtin::range)?;
+            return self.resize_array(receiver, len);
+        }
+        let index = if array { self.element_index(key) } else { None };
+        if let Some(i) = index {
+            if self.element(receiver, i)?.is_some() {
                 return self.array_set(receiver, i, value);
             }
         }
@@ -46,9 +59,13 @@ impl Realm {
             if self.kind_matches(owner, K::Object) {
                 if let Some((slot, stored)) = self.property(owner, Key::Word(key))? {
                     if self.kind_matches(stored, K::Getter) {
-                        return Err(type_error());
+                        return self.write_accessor(stored, receiver, value, host);
                     }
                     self.writable(owner, Some(slot))?;
+                    if current == receiver {
+                        self.changed(owner);
+                        return self.put_slot(owner, slot, value);
+                    }
                     break;
                 }
             }
@@ -60,6 +77,9 @@ impl Realm {
             if current != V::NULL {
                 self.spend(1)?;
             }
+        }
+        if let Some(i) = index {
+            return self.array_set(receiver, i, value);
         }
         self.store_property(receiver, key, value)
     }
@@ -222,12 +242,12 @@ impl Realm {
                 }
                 .unwrap_or(V::UNDEFINED);
                 if self.kind_matches(v, K::Getter) {
-                    let getter = self.word(v, K::Getter, 0)?;
+                    let (getter, _) = self.accessors(v)?;
                     if self.kind_matches(getter, K::Closure) {
                         self.frame(self.function(getter)?, getter, &[receiver], a)?;
                         return Ok(Control::Next);
                     }
-                    self.callback(getter, receiver, &[], host)?
+                    self.read_accessor(v, receiver, host)?
                 } else {
                     v
                 }
@@ -250,7 +270,8 @@ impl Realm {
                 if let Some((own, offset)) = slot {
                     let current = self.slot_value(own, offset)?;
                     if self.kind_matches(current, K::Getter) {
-                        return Err(type_error());
+                        self.write_accessor(current, obj, value, host)?;
+                        return Ok(Control::Next);
                     }
                     self.writable(own, Some(offset))?;
                     self.changed(own);
@@ -258,7 +279,7 @@ impl Realm {
                 } else {
                     let k = self.text(key(b))?;
                     self.root(k)?;
-                    self.assign_property(obj, k, value)?;
+                    self.assign_property(obj, k, value, host)?;
                 }
                 return Ok(Control::Next);
             }
@@ -275,32 +296,48 @@ impl Realm {
                     if let Key::Word(k) = k {
                         if let Some(i) = self.element_index(k) {
                             if self.element(receiver, i)?.is_some() {
-                                self.array_set(receiver, i, V::HOLE)?
+                                if self.flags(receiver, None, 7) & descriptors::CONFIGURE == 0 {
+                                    return Err(type_error());
+                                }
+                                self.array_set(receiver, i, V::HOLE)?;
+                                self.regs[base + a as usize] = V::bool(true);
+                                return Ok(Control::Next);
                             }
-                            self.regs[base + a as usize] = V::bool(true);
-                            return Ok(Control::Next);
                         }
                     }
                 }
                 let k = self.property_key(k)?;
-                if let Some((i, _)) = self.property(obj, k)? {
-                    self.delete_slot(obj, i)?;
+                if self.kind_matches(receiver, K::Array) {
+                    let is_length = match k {
+                        Key::Name(name) => name == b"length",
+                        Key::Word(key) => {
+                            self.kind_matches(key, K::String)
+                                && self.state.heap.bytes(key)? == b"length"
+                        }
+                    };
+                    if is_length {
+                        return Err(type_error());
+                    }
+                }
+                if self.kind_matches(obj, K::Object) {
+                    if let Some((i, _)) = self.property(obj, k)? {
+                        self.delete_slot(obj, i)?;
+                    }
                 }
                 V::bool(true)
             }
             SetElem => {
-                let obj = reg(a);
-                let k = reg(b);
-                let v = reg(c);
-                if self.kind_matches(obj, K::Array) && self.element_index(k).is_some() {
-                    self.array_set(obj, self.element_index(k).ok_or_else(type_error)?, v)?
-                } else if self.kind_matches(obj, K::TypedArray) && self.element_index(k).is_some() {
-                    self.typed_set(obj, k, v)?
+                let (obj, key, value) = (reg(a), reg(b), reg(c));
+                if self.kind_matches(obj, K::TypedArray) && self.element_index(key).is_some() {
+                    self.typed_set(obj, key, value)?;
+                } else if self.kind_matches(obj, K::Array)
+                    && Self::index(key).is_some()
+                    && self.element(obj, Self::index(key).unwrap())?.is_some()
+                {
+                    self.array_set(obj, Self::index(key).unwrap(), value)?;
                 } else {
-                    let Key::Word(k) = self.property_key(Key::Word(k))? else {
-                        unreachable!()
-                    };
-                    self.assign_property(obj, k, v)?
+                    let key = self.canonical_key(key)?;
+                    self.assign_property(obj, key, value, host)?;
                 }
                 return Ok(Control::Next);
             }

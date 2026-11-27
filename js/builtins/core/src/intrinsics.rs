@@ -96,7 +96,16 @@ pub fn members(group: &str) -> impl Iterator<Item = (u16, &'static str, i32)> {
 
 fn method_length(group: &str, name: &str) -> i32 {
     match (group, name) {
-        ("Object", "assign" | "create" | "hasOwn" | "is" | "setPrototypeOf") => 2,
+        (
+            "Object",
+            "assign"
+            | "create"
+            | "hasOwn"
+            | "is"
+            | "setPrototypeOf"
+            | "defineProperties"
+            | "getOwnPropertyDescriptor",
+        ) => 2,
         ("Object", "defineProperty") => 3,
         ("array", "pop" | "shift" | "reverse" | "values") => 0,
         ("array", "slice" | "splice") => 2,

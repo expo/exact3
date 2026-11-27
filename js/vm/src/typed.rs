@@ -22,6 +22,7 @@ pub struct TypedMember {
     pub id: u16,
     pub name: &'static [u8],
     pub length: i32,
+    pub getter: bool,
 }
 pub trait TypedArrayProvider: Sync {
     fn constructor_name(&self, id: u16) -> Option<&'static [u8]>;

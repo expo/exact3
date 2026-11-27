@@ -138,6 +138,17 @@ impl<'a> Compiler<'a> {
             self.value(Op::CallMethod, &[target, receiver, base, n])
         })
     }
+    fn property_name(&mut self, key: &'a Key) -> Result<Reg> {
+        match key {
+            Key::Named(name) => Ok(self.text(name.as_bytes())),
+            Key::Computed(key) => self.expr(key),
+        }
+    }
+    fn define_accessor(&mut self, obj: Reg, key: Reg, f: Reg, getter: bool, enumerable: bool) {
+        let getter = self.value(Op::LoadBool, &[u32::from(getter)]);
+        let enumerable = self.value(Op::LoadBool, &[u32::from(enumerable)]);
+        self.internal(b"\0accessor", &[obj, key, f, getter, enumerable]);
+    }
     pub(super) fn expr(&mut self, x: &'a Expr) -> Result<Reg> {
         Ok(match &x.kind {
             ExprKind::Number(n) => self.number(*n),
@@ -149,13 +160,27 @@ impl<'a> Compiler<'a> {
             ExprKind::Global(n) => self.global(n, false),
             ExprKind::Function(f) => self.closure(f)?,
             ExprKind::Object(fields) => {
-                let shape = self.shape(fields.iter().filter_map(|(k, _)| match k {
+                let shape = self.shape(fields.iter().filter_map(|(k, _, _)| match k {
                     Key::Named(n) => Some(n.as_str()),
                     _ => None,
                 }));
                 let obj = self.value(Op::NewObject, &[shape]);
-                for (k, x) in fields {
-                    match k {
+                let has_accessors = fields.iter().any(|(_, _, accessor)| accessor.is_some());
+                for (key, x, accessor) in fields {
+                    if let Some(getter) = accessor {
+                        let key = self.property_name(key)?;
+                        let f = self.expr(x)?;
+                        self.define_accessor(obj, key, f, *getter, true);
+                        continue;
+                    }
+                    if has_accessors {
+                        let key = self.property_name(key)?;
+                        let value = self.expr(x)?;
+                        let enumerable = self.value(Op::LoadBool, &[1]);
+                        self.internal(b"\0method", &[obj, key, value, enumerable]);
+                        continue;
+                    }
+                    match key {
                         Key::Named(n) => {
                             let val = self.expr(x)?;
                             self.set(obj, n, val)
@@ -219,12 +244,12 @@ impl<'a> Compiler<'a> {
                 let proto = self.get(cls, "prototype");
                 for m in methods.iter().filter(|m| m.kind != "constructor") {
                     let f = self.closure(&m.function)?;
-                    let v = if m.kind == "get" {
-                        self.value(Op::Getter, &[f])
+                    let key = self.text(m.name.as_bytes());
+                    if m.kind == "get" || m.kind == "set" {
+                        self.define_accessor(proto, key, f, m.kind == "get", false);
                     } else {
-                        f
-                    };
-                    self.set(proto, &m.name, v)
+                        self.internal(b"\0method", &[proto, key, f]);
+                    }
                 }
                 cls
             }

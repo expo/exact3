@@ -168,9 +168,6 @@ impl Realm {
                             return typed.read(self, obj, i as usize);
                         }
                     }
-                    if let Some(value) = typed.property(self, obj, name)? {
-                        return Ok(Some(value));
-                    }
                 } else if matches!(kind, Some(K::Map | K::Set)) && name == b"size" {
                     return Ok(Some(V::number(self.collection_size(obj)? as f64)));
                 }

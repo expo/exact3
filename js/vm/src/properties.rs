@@ -1,5 +1,6 @@
 use super::*;
 use core_builtin::arg;
+use descriptors::{CONFIGURE, ENUMERATE, WRITE};
 use exact_js_builtins_core::Operation as Op;
 use heap::type_error;
 use seam::Key;
@@ -8,6 +9,8 @@ use wire::{require, Checked, Reader, WriteWire};
 pub(super) struct Attributes {
     frozen: bool,
     sealed_extensions: bool,
+    sealed: bool,
+    pub(super) length_read_only: bool,
     pub(super) prototype: Option<V>,
     pub(super) own: Option<V>,
     // Bit zero is writable, bit one enumerable and bit two configurable.
@@ -22,7 +25,9 @@ impl Attributes {
                 | (self.cell.is_some() as u8) << 1
                 | (self.sealed_extensions as u8) << 2
                 | (self.prototype.is_some() as u8) << 3
-                | (self.own.is_some() as u8) << 4,
+                | (self.own.is_some() as u8) << 4
+                | (self.sealed as u8) << 5
+                | (self.length_read_only as u8) << 6,
         );
         if let Some(id) = self.cell {
             w.word(id)
@@ -42,7 +47,7 @@ impl Attributes {
     }
     pub(super) fn decode(r: &mut Reader<'_>, size: usize, room: usize) -> Checked<Self> {
         let bits = r.byte()?;
-        require(bits < 32, "object flags")?;
+        require(bits < 128, "object flags")?;
         let cell = if bits & 2 != 0 { Some(r.word()?) } else { None };
         let prototype = if bits & 8 != 0 {
             Some(V::word(r.long()?))
@@ -73,6 +78,8 @@ impl Attributes {
         Ok(Self {
             frozen: bits & 1 != 0,
             sealed_extensions: bits & 4 != 0,
+            sealed: bits & 32 != 0,
+            length_read_only: bits & 64 != 0,
             prototype,
             own,
             cell,
@@ -101,7 +108,7 @@ impl Realm {
     pub(super) fn hide_property(&mut self, obj: V, slot: usize) -> Run<()> {
         self.set_flags(obj, slot, 5)
     }
-    fn set_flags(&mut self, obj: V, slot: usize, flags: u8) -> Run<()> {
+    pub(super) fn set_flags(&mut self, obj: V, slot: usize, flags: u8) -> Run<()> {
         if !self.attrs(obj)?.flags.contains_key(&slot) {
             self.reserve(24)?;
             self.state.attr_bytes += 24;
@@ -168,28 +175,83 @@ impl Realm {
             }
         }
     }
-    pub(super) fn writable(&self, obj: V, slot: Option<usize>) -> Run<()> {
-        if let Some(row) = obj
+    pub(super) fn flags(&self, object: V, slot: Option<usize>, default: u8) -> u8 {
+        let Some(row) = object
             .reference()
             .and_then(|(_, id)| self.state.attributes.get(&id))
-        {
-            if row.frozen
-                || (row.sealed_extensions && slot.is_none())
-                || slot.is_some_and(|i| row.flags.get(&i).unwrap_or(&7) & 1 == 0)
-            {
+        else {
+            return default;
+        };
+        let mut flags = slot
+            .and_then(|i| row.flags.get(&i))
+            .copied()
+            .unwrap_or(default);
+        if row.frozen {
+            flags &= !(CONFIGURE | WRITE);
+        }
+        if row.sealed {
+            flags &= !CONFIGURE;
+        }
+        flags
+    }
+    pub(super) fn extensible(&self, object: V) -> Run<bool> {
+        let own = self.own_object(object)?;
+        Ok(object.is_object()
+            && !own
+                .reference()
+                .and_then(|(_, id)| self.state.attributes.get(&id))
+                .is_some_and(|row| row.frozen || row.sealed || row.sealed_extensions))
+    }
+    pub(super) fn writable(&self, obj: V, slot: Option<usize>) -> Run<()> {
+        if slot.is_some() {
+            if self.flags(obj, slot, 7) & WRITE == 0 {
                 return Err(type_error());
             }
+        } else if !self.extensible(obj)? {
+            return Err(type_error());
         }
         Ok(())
     }
+    fn set_integrity(&mut self, object: V, freeze: bool, seal: bool) -> Run<V> {
+        if object.is_object() {
+            let own = self.ensure_own_object(object)?;
+            self.materialize_record(own)?;
+            let row = self.attrs(own)?;
+            row.sealed_extensions = true;
+            row.sealed |= seal;
+            row.frozen |= freeze;
+            if self.kind_matches(object, K::Array) {
+                let row = self.attrs(object)?;
+                row.sealed_extensions = true;
+                row.sealed |= seal;
+                row.frozen |= freeze;
+                row.length_read_only |= freeze;
+            }
+            self.changed(own);
+        }
+        Ok(object)
+    }
+    fn has_integrity(&mut self, object: V, frozen: bool) -> Run<bool> {
+        if self.extensible(object)? {
+            return Ok(false);
+        }
+        if !object.is_object() {
+            return Ok(true);
+        }
+        for key in self.property_keys(object, true, false)? {
+            if let Some(p) = self.own_descriptor(object, key)? {
+                if p.flags & CONFIGURE != 0
+                    || frozen && p.flags & WRITE != 0 && !self.kind_matches(p.value, K::Getter)
+                {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
     pub(super) fn delete_slot(&mut self, obj: V, slot: usize) -> Run<()> {
         let (_, id) = obj.reference().ok_or_else(type_error)?;
-        if self
-            .state
-            .attributes
-            .get(&id)
-            .is_some_and(|row| row.frozen || row.flags.get(&slot).unwrap_or(&7) & 4 == 0)
-        {
+        if self.flags(obj, Some(slot), 7) & CONFIGURE == 0 {
             return Err(type_error());
         }
         self.materialize_record(obj)?;
@@ -215,78 +277,81 @@ impl Realm {
         self.changed(obj);
         Ok(())
     }
-    pub(super) fn own_keys(&mut self, obj: V, include_symbols: bool) -> Run<Vec<V>> {
-        let len = match obj.reference().map(|(k, _)| k) {
-            Some(K::Array) => Some(self.array_length(obj)?),
-            Some(K::String) => Some(self.str_parts(obj)?.1.len as usize),
+    pub(super) fn own_keys(&mut self, object: V, include_symbols: bool) -> Run<Vec<V>> {
+        self.property_keys(object, include_symbols, true)
+    }
+
+    pub(super) fn property_keys(
+        &mut self,
+        object: V,
+        include_symbols: bool,
+        enumerable: bool,
+    ) -> Run<Vec<V>> {
+        if matches!(object, V::UNDEFINED | V::NULL) {
+            return Err(type_error());
+        }
+        let base = self.primitive_value(object)?;
+        let kind = base.reference().map(|(k, _)| k);
+        let mut indexed = BTreeMap::new();
+        let mut keys = Vec::new();
+        let mut symbols = Vec::new();
+        let length = match kind {
+            Some(K::Array) => Some(self.array_length(base)?),
+            Some(K::String) => Some(self.str_parts(base)?.1.len as usize),
             Some(K::TypedArray) => self
                 .typed()?
-                .property(self, obj, b"length")?
+                .property(self, base, b"length")?
                 .and_then(Self::index),
             _ => None,
         };
-        if let Some(len) = len {
-            let mut keys = Vec::new();
-            for i in 0..len {
-                self.spend(1)?;
-                if !self.kind_matches(obj, K::Array) || self.element(obj, i)?.is_some() {
-                    let key = self.text(i.to_string().as_bytes())?;
-                    self.root(key)?;
-                    keys.push(key)
+        if let Some(length) = length {
+            let mut sparse = Vec::new();
+            let dense = kind != Some(K::Array)
+                || self.state.heap.get(base)?.elements != ElementKind::Dictionary;
+            if !dense {
+                for key in self.state.heap.words(base)?.skip(1).step_by(2) {
+                    sparse.push(Self::index(key).ok_or_else(type_error)?);
                 }
             }
-            return Ok(keys);
-        }
-        if obj == V::UNDEFINED || obj == V::NULL {
-            return Err(type_error());
-        }
-        let obj = self.ensure_own_object(obj)?;
-        if !self.kind_matches(obj, K::Object) {
-            return Ok(Vec::new());
-        }
-        let all = self.keys_in_order(obj)?;
-        let len = all.len();
-        self.spend(len as u64)?;
-        let attrs = self
-            .state
-            .attributes
-            .get(&obj.reference().ok_or_else(type_error)?.1);
-        let mut symbols = Vec::new();
-        let mut numeric = Vec::new();
-        let mut keys = Vec::new();
-        for (i, key) in all.into_iter().enumerate() {
-            if attrs
-                .and_then(|a| a.flags.get(&(2 * i + 2)))
-                .is_some_and(|f| f & 2 == 0)
-            {
-                continue;
+            for i in (0..if dense { length } else { 0 }).chain(sparse) {
+                self.spend(1)?;
+                if kind == Some(K::Array) && dense && self.element(base, i)?.is_none() {
+                    continue;
+                }
+                let key = self.text(i.to_string().as_bytes())?;
+                self.root(key)?;
+                indexed.insert(i, key);
             }
-            if !self.kind_matches(key, K::String) {
-                if include_symbols {
+            if !enumerable && matches!(kind, Some(K::Array | K::String)) {
+                let key = self.text(b"length")?;
+                self.root(key)?;
+                keys.push(key);
+            }
+        }
+        let own = if self.kind_matches(object, K::Closure) {
+            self.ordinary_function_own(object)?
+        } else {
+            self.own_object(object)?
+        };
+        if self.kind_matches(own, K::Object) {
+            for (i, key) in self.keys_in_order(own)?.into_iter().enumerate() {
+                self.spend(1)?;
+                if enumerable && self.flags(own, Some(2 * i + 2), 7) & ENUMERATE == 0 {
+                    continue;
+                }
+                let position = self.element_index(key).filter(|&i| i < u32::MAX as usize);
+                if let Some(position) = position {
+                    indexed.insert(position, key);
+                } else if self.kind_matches(key, K::String) {
+                    keys.push(key);
+                } else if include_symbols {
                     symbols.push(key);
                 }
-                continue;
-            }
-            let bytes = self.state.heap.bytes(key)?;
-            if let Some(index) = std::str::from_utf8(bytes)
-                .ok()
-                .and_then(|s| s.parse::<u32>().ok())
-                .filter(|&i| i < u32::MAX && i.to_string().as_bytes() == bytes)
-            {
-                numeric.push((index, key))
-            } else {
-                keys.push(key)
             }
         }
-        numeric.sort_unstable_by_key(|&(i, _)| i);
-        Ok(numeric
-            .into_iter()
-            .map(|(_, k)| k)
-            .chain(keys)
-            .chain(symbols)
-            .collect())
+        Ok(indexed.into_values().chain(keys).chain(symbols).collect())
     }
-    fn same_value(&self, x: V, y: V) -> bool {
+    pub(super) fn same_value(&self, x: V, y: V) -> bool {
         match (x.as_number(), y.as_number()) {
             (Some(a), Some(b)) => a.to_bits() == b.to_bits() || a.is_nan() && b.is_nan(),
             _ => self.equal(x, y),
@@ -304,11 +369,15 @@ impl Realm {
         match name {
             Op::Is => Ok(V::bool(self.same_value(x, y))),
             Op::Create => {
-                if x != V::NULL {
-                    let own = self.own_object(x)?;
-                    self.kind(own, K::Object)?
+                if x != V::NULL && !x.is_object() {
+                    return Err(type_error());
                 }
-                self.instance(x)
+                let object = self.instance(x)?;
+                if y != V::UNDEFINED {
+                    self.root(object)?;
+                    self.define_properties(object, y, host)?;
+                }
+                Ok(object)
             }
             Op::GetPrototypeOf => {
                 if x == V::NULL || x == V::UNDEFINED {
@@ -350,89 +419,24 @@ impl Realm {
                 self.invalidate_prototypes();
                 Ok(x)
             }
-            Op::PreventExtensions => {
-                if x.is_object() {
-                    let own = self.own_object(x)?;
-                    self.materialize_record(own)?;
-                    self.attrs(own)?.sealed_extensions = true;
-                }
-                Ok(x)
+            Op::PreventExtensions => self.set_integrity(x, false, false),
+            Op::Seal => self.set_integrity(x, false, true),
+            Op::Freeze => self.set_integrity(x, true, true),
+            Op::IsExtensible => Ok(V::bool(self.extensible(x)?)),
+            Op::IsFrozen | Op::IsSealed => {
+                Ok(V::bool(self.has_integrity(x, name == Op::IsFrozen)?))
             }
-            Op::IsExtensible => Ok(V::bool(
-                x.is_object()
-                    && !self
-                        .own_object(x)?
-                        .reference()
-                        .and_then(|(_, id)| self.state.attributes.get(&id))
-                        .is_some_and(|a| a.frozen || a.sealed_extensions),
-            )),
-            Op::Freeze => {
-                if x.is_object() {
-                    let own = self.own_object(x)?;
-                    self.materialize_record(own)?;
-                    self.attrs(own)?.frozen = true;
-                    self.changed(own)
-                }
-                Ok(x)
-            }
-            Op::IsFrozen => Ok(V::bool(
-                !x.is_object()
-                    || self
-                        .own_object(x)?
-                        .reference()
-                        .and_then(|(_, id)| self.state.attributes.get(&id))
-                        .is_some_and(|a| a.frozen),
-            )),
-            Op::HasOwn | Op::HasOwnProperty => {
+            Op::HasOwn | Op::HasOwnProperty | Op::PropertyIsEnumerable => {
                 let (obj, key) = if name == Op::HasOwn {
                     (x, y)
                 } else {
                     (recv, x)
                 };
-                let Key::Word(k) = self.property_key(Key::Word(key))? else {
-                    return Err(type_error());
-                };
-                let key = Key::Word(k);
-                let own = if self.kind_matches(obj, K::Closure) {
-                    self.ordinary_function_own(obj)?
-                } else {
-                    self.own_object(obj)?
-                };
-                let base = self.primitive_value(obj)?;
-                if self.kind_matches(own, K::Object) && self.property(own, key)?.is_some() {
-                    return Ok(V::bool(true));
-                }
-                let name = if self.kind_matches(k, K::String) {
-                    self.state.heap.bytes(k)?
-                } else {
-                    &[]
-                };
-                let exists = match base.reference().map(|(k, _)| k) {
-                    Some(K::Array) => {
-                        name == b"length"
-                            || self
-                                .element_index(k)
-                                .map(|i| self.element(base, i))
-                                .transpose()?
-                                .flatten()
-                                .is_some()
-                    }
-                    Some(K::String) => {
-                        name == b"length"
-                            || self.element_index(k).is_some_and(|i| {
-                                i < self.str_parts(base).map_or(0, |(_, idx)| idx.len as usize)
-                            })
-                    }
-                    Some(K::TypedArray) => self
-                        .element_index(k)
-                        .map(|i| self.typed()?.read(self, base, i))
-                        .transpose()?
-                        .flatten()
-                        .is_some(),
-                    _ if matches!(base, V::UNDEFINED | V::NULL) => return Err(type_error()),
-                    _ => false,
-                };
-                Ok(V::bool(exists))
+                let key = self.canonical_key(key)?;
+                let desc = self.own_descriptor(obj, key)?;
+                Ok(V::bool(desc.is_some_and(|p| {
+                    name != Op::PropertyIsEnumerable || p.flags & ENUMERATE != 0
+                })))
             }
             Op::Assign => {
                 for &src in args.iter().skip(1) {
@@ -442,66 +446,22 @@ impl Realm {
                     for key in self.own_keys(src, true)? {
                         let v = self.get_value(src, Key::Word(key), host)?;
                         self.root(v)?;
-                        self.assign_property(x, key, v)?
+                        self.assign_property(x, key, v, host)?
                     }
                 }
                 Ok(x)
             }
-            Op::DefineProperty => {
-                let obj = self.ensure_own_object(x)?;
-                self.materialize_record(obj)?;
-                let desc = arg(args, 2);
-                let Key::Word(key) = self.property_key(Key::Word(y))? else {
-                    return Err(type_error());
-                };
-                let existing = self.property(obj, Key::Word(key))?;
-                let id = obj.reference().ok_or_else(type_error)?.1;
-                let frozen = self.state.attributes.get(&id).is_some_and(|a| a.frozen);
-                let old = existing.map_or(0, |(i, _)| {
-                    self.state
-                        .attributes
-                        .get(&id)
-                        .and_then(|a| a.flags.get(&i))
-                        .copied()
-                        .unwrap_or(7)
-                });
-                let old = if frozen { old & 2 } else { old };
-                let mut flags = old;
-                for (name, bit) in [
-                    (b"writable".as_slice(), 1),
-                    (b"enumerable", 2),
-                    (b"configurable", 4),
-                ] {
-                    if let Some(v) = self.lookup(desc, Key::Name(name))? {
-                        if self.builtin_truthy(v) {
-                            flags |= bit
-                        } else {
-                            flags &= !bit
-                        }
-                    }
+            Op::DefineProperty => self.define_property(x, y, arg(args, 2), host),
+            Op::DefineProperties => self.define_properties(x, y, host),
+            Op::GetOwnPropertyDescriptor => self.get_own_descriptor(x, y),
+            Op::GetOwnPropertyDescriptors => self.get_own_descriptors(x),
+            Op::GetOwnPropertyNames | Op::GetOwnPropertySymbols => {
+                let symbols = name == Op::GetOwnPropertySymbols;
+                let mut keys = self.property_keys(x, symbols, false)?;
+                if symbols {
+                    keys.retain(|&k| self.kind_matches(k, K::Symbol));
                 }
-                let val = self.lookup(desc, Key::Name(b"value"))?;
-                if let Some((_, prior)) = existing {
-                    if old & 4 == 0
-                        && ((flags ^ old) & 6 != 0
-                            || old & 1 == 0
-                                && (flags & 1 != 0
-                                    || val.is_some_and(|v| !self.same_value(v, prior))))
-                    {
-                        return Err(type_error());
-                    }
-                }
-                if let Some((i, _)) = existing {
-                    if let Some(v) = val {
-                        self.put_slot(obj, i, v)?
-                    }
-                } else {
-                    self.store_property(obj, key, val.unwrap_or(V::UNDEFINED))?
-                }
-                let (slot, _) = self.property(obj, Key::Word(key))?.ok_or_else(type_error)?;
-                self.set_flags(obj, slot, flags)?;
-                self.changed(obj);
-                Ok(x)
+                self.record(K::Array, &keys, None)
             }
             Op::Keys | Op::Values | Op::Entries => {
                 let keys = self.own_keys(x, false)?;

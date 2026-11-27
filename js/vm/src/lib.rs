@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Session-owned register VM (LLP 1189).
 mod bytecode;
+mod descriptors;
 mod dispatch;
 mod door;
 mod functions;

@@ -27,8 +27,7 @@ impl Realm {
     pub(super) fn get_value(&mut self, obj: V, key: Key<'_>, host: &mut dyn Host) -> Run<V> {
         let v = self.lookup(obj, key)?.unwrap_or(V::UNDEFINED);
         if self.kind_matches(v, K::Getter) {
-            let f = self.word(v, K::Getter, 0)?;
-            self.callback(f, obj, &[], host)
+            self.read_accessor(v, obj, host)
         } else {
             Ok(v)
         }

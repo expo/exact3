@@ -134,6 +134,8 @@ impl Realm {
             Group::Function => self.function_builtin(name, recv, args, host),
             Group::Global if name == Op::InitializeFunction => self.initialize_function(args),
             Group::Global if name == Op::StrictArguments => self.strict_arguments(x),
+            Group::Global if name == Op::InitializeAccessor => self.initialize_accessor(args),
+            Group::Global if name == Op::InitializeMethod => self.initialize_method(args),
             Group::Global if name == Op::NewFunction => Err(Failure::Thrown(
                 "EvalError: Dynamic code generation is disabled".into(),
             )),

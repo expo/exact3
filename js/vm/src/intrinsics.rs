@@ -185,18 +185,60 @@ impl Realm {
         self.standard_prototype()?;
         let prototype = self.empty_object()?;
         self.root(prototype)?;
-        for member in provider.prototype_members(id) {
-            let function =
-                self.builtin_function(V::typed_method(member.id), member.name, member.length)?;
-            self.named_hidden(prototype, member.name, function)?;
-        }
         let ctor = self.builtin_function(V::typed_method(id), name, 1)?;
         self.root(ctor)?;
+        if id < 2 {
+            self.install_typed_members(prototype, id)?;
+        } else {
+            let (base, parent) = self.typed_array_family(id)?;
+            self.set_direct_proto(prototype, parent)?;
+            self.set_direct_proto(ctor, base)?;
+        }
         self.named_flags(ctor, b"prototype", prototype, 0)?;
         self.named_hidden(prototype, b"constructor", ctor)?;
         self.remember_intrinsic(PROTOTYPE | key, prototype)?;
         self.remember_intrinsic(key, ctor)?;
         Ok((ctor, prototype))
+    }
+
+    fn typed_array_family(&mut self, id: u16) -> Run<(V, V)> {
+        let key = TYPED | u32::from(u16::MAX);
+        if let Some(&ctor) = self.state.intrinsics.get(&key) {
+            let proto = self
+                .state
+                .intrinsics
+                .get(&(PROTOTYPE | key))
+                .copied()
+                .ok_or_else(type_error)?;
+            return Ok((ctor, proto));
+        }
+        let prototype = self.empty_object()?;
+        self.root(prototype)?;
+        let ctor = self.builtin_function(V::typed_method(u16::MAX), b"TypedArray", 0)?;
+        self.root(ctor)?;
+        self.install_typed_members(prototype, id)?;
+        self.named_flags(ctor, b"prototype", prototype, 0)?;
+        self.named_hidden(prototype, b"constructor", ctor)?;
+        self.remember_intrinsic(PROTOTYPE | key, prototype)?;
+        self.remember_intrinsic(key, ctor)?;
+        Ok((ctor, prototype))
+    }
+
+    fn install_typed_members(&mut self, prototype: V, prototype_id: u16) -> Run<()> {
+        for member in self.typed()?.prototype_members(prototype_id) {
+            let identity = V::typed_method(member.id);
+            if member.getter {
+                let mut name = b"get ".to_vec();
+                name.extend(member.name);
+                let function = self.builtin_function(identity, &name, member.length)?;
+                let getter = self.record(K::Getter, &[function, V::UNDEFINED], None)?;
+                self.named_flags(prototype, member.name, getter, 4)?;
+            } else {
+                let function = self.builtin_function(identity, member.name, member.length)?;
+                self.named_hidden(prototype, member.name, function)?;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn box_primitive(&mut self, v: V) -> Run<V> {

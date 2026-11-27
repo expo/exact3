@@ -66,14 +66,40 @@ impl Realm {
         }
         Ok(out)
     }
+    pub(super) fn array_length_writable(&self, a: V) -> bool {
+        a.reference()
+            .and_then(|(_, id)| self.state.attributes.get(&id))
+            .is_none_or(|row| !row.length_read_only)
+    }
     pub(super) fn resize_array(&mut self, a: V, len: usize) -> Run<()> {
-        self.writable(a, None)?;
         let old = self.array_length(a)?;
+        if !self.array_length_writable(a)
+            || len < old && self.flags(a, None, 7) & descriptors::CONFIGURE == 0
+        {
+            return Err(type_error());
+        }
         if len > old {
             return self.array_set(a, len - 1, V::HOLE);
         }
         if len == old {
             return Ok(());
+        }
+        let own = self.own_object(a)?;
+        let mut removals = Vec::new();
+        if own != a {
+            for (i, key) in self.keys_in_order(own)?.into_iter().enumerate() {
+                self.spend(1)?;
+                if self
+                    .element_index(key)
+                    .is_some_and(|i| i >= len && i < u32::MAX as usize)
+                {
+                    let slot = 2 * i + 2;
+                    if self.flags(own, Some(slot), 7) & descriptors::CONFIGURE == 0 {
+                        return Err(type_error());
+                    }
+                    removals.push(slot);
+                }
+            }
         }
         if self.state.heap.get(a)?.elements == ElementKind::Dictionary {
             let mut words = vec![V::number(len as f64)];
@@ -91,11 +117,24 @@ impl Realm {
             let vals = self.state.heap.words(a)?.take(len).collect::<Vec<_>>();
             self.record(K::Array, &vals, Some(a))?;
         }
+        for slot in removals.into_iter().rev() {
+            self.delete_slot(own, slot)?;
+        }
         Ok(())
     }
     pub(super) fn array_set(&mut self, a: V, i: usize, value: V) -> Run<()> {
-        self.writable(a, None)?;
         let old = self.array_length(a)?;
+        let row = a
+            .reference()
+            .and_then(|(_, id)| self.state.attributes.get(&id));
+        if let Some(row) = row {
+            if i >= old && row.length_read_only {
+                return Err(type_error());
+            }
+            if !(value == V::HOLE && self.element(a, i)?.is_none()) {
+                self.writable(a, self.element(a, i)?.is_some().then_some(usize::MAX))?;
+            }
+        }
         let len = i
             .checked_add(1)
             .filter(|&n| n <= u32::MAX as usize)

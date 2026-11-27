@@ -87,7 +87,7 @@ pub(crate) fn encode(s: &Snapshot) -> EncodedSnapshot {
     let calls = &s.call_records;
     let s = &s.state;
     let mut w = b"EXSN".to_vec();
-    w.word(5);
+    w.word(6);
     w.word(2);
     let code = s.program.as_ref().map_or(&[][..], |p| p.0.wire.as_slice());
     w.extend(Sha256::digest(code));
@@ -284,7 +284,9 @@ fn records(s: &mut State) -> Checked<()> {
                         .nth(1)
                         .is_some_and(|v| v == V::NULL || v.is_object())
             }
-            K::Getter => n == 1 && words().next().is_some_and(|v| snapshot_callable(v)),
+            K::Getter => {
+                (n == 1 || n == 2) && words().all(|v| v == V::UNDEFINED || snapshot_callable(v))
+            }
             K::Symbol => n == 1 && words().next().is_some_and(|v| has(v, K::String)),
             K::Cell => n == 1,
             K::Slots => n > 0 && n <= 64 - shape::INLINE,
@@ -445,7 +447,7 @@ pub(crate) fn restore(
     require(r.take(4)? == b"EXSN", "snapshot magic")?;
     let version = r.word()?;
     require(
-        matches!(version, 2..=5) && r.word()? == 2,
+        matches!(version, 2..=6) && r.word()? == 2,
         "snapshot format or page ABI",
     )?;
     let digest = r.array::<32>()?;
