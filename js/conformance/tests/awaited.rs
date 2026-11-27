@@ -66,6 +66,17 @@ fn awaited_primitive_conversion() {
 }
 
 #[test]
+#[ignore = "a TypeError from a cyclic join is awaited"]
+fn awaited_cyclic_join_throws() {
+    let cases = [
+        "const a=[];a.push(a);try{a.join();return false}catch(e){return e instanceof TypeError}",
+        "const a=[1];a.push(a);try{a.join();return false}catch(e){return e instanceof TypeError}",
+    ];
+    let observed = cases.map(|body| js(body, &Shape::Bool, Limits::default()));
+    assert_eq!(observed, cases.map(|_| settled(Value::Bool(true))));
+}
+
+#[test]
 #[ignore = "bounded append fuel is awaited"]
 fn awaited_append_fuel() {
     let cases = [
