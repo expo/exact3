@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Session-owned register VM (LLP 1189).
 mod bytecode;
+mod dispatch;
 mod door;
 mod gc;
 mod ic;
@@ -11,6 +12,7 @@ mod core_builtin;
 mod heap;
 mod heap_image;
 mod object;
+mod reduction;
 mod seam;
 mod snapshot;
 mod string;
@@ -30,9 +32,11 @@ mod verify;
 mod vm;
 mod wire;
 
+use HandleKind as K;
+use JsValue as V;
 use exact_js_value::Shape;
 use exact_js_vm_api::*;
-use heap::{oom, Heap, Payload, Run};
+use heap::{Heap, Payload, Run, oom};
 pub use snapshot::Snapshot;
 use std::{
     cell::Cell,
@@ -40,9 +44,7 @@ use std::{
     rc::Rc,
 };
 pub use value::{HandleKind, JsValue};
-pub use verify::{verify_bytecode, verify_with_units, VerifiedBytecode};
-use HandleKind as K;
-use JsValue as V;
+pub use verify::{VerifiedBytecode, verify_bytecode, verify_with_units};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WeakKind {
@@ -106,6 +108,7 @@ struct Frame {
 }
 pub struct Realm {
     feedback: ic::Feedback,
+    resolved_view: Cell<Option<typed::ResolvedView>>,
     seam_stats: SeamStats,
     callback_depth: u32,
     state: State,
@@ -113,6 +116,8 @@ pub struct Realm {
     generations: Rc<Cell<u64>>,
     retired: bool,
     remaining: u64,
+    #[cfg(test)]
+    block_debits: usize,
     frames: Vec<Frame>,
     regs: Vec<V>,
     roots: Vec<V>,
@@ -166,9 +171,12 @@ impl Realm {
         let reserve = (state.limits.heap_bytes / 64 / 4).min(16384);
         Ok(Self {
             feedback: ic::Feedback::for_shapes(generation),
+            resolved_view: Cell::new(None),
             seam_stats: Default::default(),
             callback_depth: 0,
             remaining: state.limits.call_fuel,
+            #[cfg(test)]
+            block_debits: 0,
             state,
             generations,
             generation: Generation(generation),
@@ -281,8 +289,12 @@ impl Realm {
             .nth(i)
             .ok_or_else(heap::type_error)
     }
+    fn kind_matches(&self, v: V, k: K) -> bool {
+        v.handle_id(k)
+            .is_some_and(|id| self.state.heap.entry_for(id, k).is_some())
+    }
     fn kind(&self, v: V, k: K) -> Run<()> {
-        if self.state.heap.get(v)?.kind == k {
+        if self.kind_matches(v, k) {
             Ok(())
         } else {
             Err(heap::type_error())

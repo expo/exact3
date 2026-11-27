@@ -1,5 +1,5 @@
 use super::*;
-use shape::{ShapeId, DICTIONARY};
+use shape::{DICTIONARY, ShapeId};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct IcStats {
     pub monomorphic_hits: u64,
@@ -64,6 +64,52 @@ impl Realm {
         }
         self.feedback.epoch = self.feedback.epoch.wrapping_add(1);
     }
+    pub(super) fn cached_inline_value(&mut self, receiver: V, key: u32, site: u32) -> Option<V> {
+        let func = self.frames.last()?.func;
+        let cache = self.feedback.functions.get(&func)?.get(site as usize)?;
+        if cache.mega || cache.entries.is_empty() {
+            return None;
+        }
+
+        let heap = &self.state.heap;
+        let slot_word = |bytes: &[u8], index: usize| {
+            let word = bytes.get(index * 8..)?.first_chunk()?;
+            Some(V::word(u64::from_le_bytes(*word)))
+        };
+        let own = if let Some(id) = receiver.handle_id(K::Instance) {
+            let entry = heap.entry_for(id, K::Instance)?;
+            slot_word(heap.entry_bytes(entry).ok()?, 0)?
+        } else {
+            receiver
+        };
+        let entry = heap.entry_for(own.handle_id(K::Object)?, K::Object)?;
+        let bytes = heap.entry_bytes(entry).ok()?;
+        let shape = slot_word(bytes, 0)?;
+        let position = cache
+            .entries
+            .iter()
+            .position(|slot| slot.key == key && shape == V::number(f64::from(slot.shape.0)))?;
+        let slot = cache.entries[position];
+        if slot.shapes_generation != self.feedback.shapes_generation
+            || slot.prototype.is_some()
+            || slot.offset / 2 > shape::INLINE
+        {
+            return None;
+        }
+        let value = slot_word(bytes, slot.offset / 2)?;
+        if value == V::UNDEFINED || value.handle_id(K::Getter).is_some() {
+            // A lazy record view or getter can require work beyond an indexed read.
+            return None;
+        }
+        self.feedback.stats.shape_comparisons += position as u64 + 1;
+        if cache.entries.len() == 1 {
+            self.feedback.stats.monomorphic_hits += 1;
+        } else {
+            self.feedback.stats.polymorphic_hits += 1;
+        }
+        Some(value)
+    }
+
     // The immediate prototype distinguishes objects with identical own layouts.
     // The epoch guards every inherited edge, including changes on distant ancestors.
     pub(crate) fn named_slot(
@@ -116,8 +162,7 @@ impl Realm {
             }
         }
         self.feedback.stats.misses += 1;
-        let exact_js_vm_api::bytecode::Constant::String(name) = &program.constants[key as usize]
-        else {
+        let verify::Literal::String(name) = &program.constants[key as usize] else {
             return Err(heap::type_error());
         };
         let mut current = obj;
@@ -192,6 +237,53 @@ impl Realm {
 mod tests {
     use super::*;
     use exact_js_vm_api::bytecode::{BytecodeArtifact, Constant, Function, Op};
+
+    #[test]
+    fn fast_inline_reads_use_the_current_shape_and_current_slot_value() {
+        let mut read = Function::new("read", 2);
+        read.sites = 1;
+        read.emit(Op::GetProp, &[1, 0, 0, 0]);
+        read.emit(Op::Return, &[1]);
+        let mut p = BytecodeArtifact::new(vec![read]);
+        p.constants.push(Constant::String(b"x".to_vec()));
+        let mut r = Realm::new(Default::default(), Default::default());
+        r.load(Realm::verify_bytecode(&p.encode()).unwrap())
+            .unwrap();
+        let mut host = NoHost;
+        let first = r.empty_object().unwrap();
+        r.named(first, b"x", V::int(17)).unwrap();
+        r.named(first, b"y", V::int(19)).unwrap();
+        assert_eq!(r.run(0, V::UNDEFINED, &[first], &mut host), Ok(V::int(17)));
+        r.named(first, b"x", V::int(31)).unwrap();
+        for size in [8, 64] {
+            let start = std::time::Instant::now();
+            let before = r.ic_stats();
+            for _ in 0..size {
+                assert_eq!(r.run(0, V::UNDEFINED, &[first], &mut host), Ok(V::int(31)));
+            }
+            let after = r.ic_stats();
+            assert_eq!(after.monomorphic_hits - before.monomorphic_hits, size);
+            assert_eq!(after.shape_comparisons - before.shape_comparisons, size);
+            assert_eq!(after.shape_tree_walks, before.shape_tree_walks);
+            println!(
+                "{size} own reads, {size} shape comparisons, {:?}",
+                start.elapsed()
+            );
+        }
+        let second = r.empty_object().unwrap();
+        r.named(second, b"y", V::int(23)).unwrap();
+        r.named(second, b"x", V::int(29)).unwrap();
+        for _ in 0..2 {
+            assert_eq!(r.run(0, V::UNDEFINED, &[second], &mut host), Ok(V::int(29)));
+        }
+    }
+
+    struct NoHost;
+    impl Host for NoHost {
+        fn post(&mut self, _: RequestId, _: u32, _: Vec<HostArg>) {
+            panic!("unexpected post");
+        }
+    }
 
     #[test]
     fn seeded_shape_generation_guards_own_slots_after_restore() {

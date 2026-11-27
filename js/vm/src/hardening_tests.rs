@@ -124,11 +124,12 @@ fn seeded_partial_record_and_invalid_handles() {
     let mut r = realm();
     let bad = V::handle(K::ArrayBuffer, u32::MAX);
     assert!(r.state.heap.buffer_mut(bad).is_err());
-    assert!(r
-        .state
-        .heap
-        .put(K::ArrayBuffer, Payload::Buffer(vec![0].into()), Some(bad))
-        .is_err());
+    assert!(
+        r.state
+            .heap
+            .put(K::ArrayBuffer, Payload::Buffer(vec![0].into()), Some(bad))
+            .is_err()
+    );
     let mut bytes = bad.bits().to_le_bytes().to_vec();
     bytes.push(1);
     let malformed = r
@@ -147,4 +148,94 @@ fn seeded_partial_record_and_invalid_handles() {
             .put(K::ArrayBuffer, Payload::Buffer(vec![1].into()), None),
         Err(oom())
     );
+}
+
+#[test]
+fn kind_predicate_requires_a_live_handle_of_the_right_kind() {
+    let mut r = realm();
+    let text = r.text(b"one").unwrap();
+    let (_, id) = text.reference().unwrap();
+    assert!(r.kind_matches(text, K::String));
+    assert!(!r.kind_matches(text, K::Object));
+    assert!(!r.kind_matches(V::int(1), K::String));
+    assert!(!r.kind_matches(V::handle(K::Object, id), K::Object));
+    r.state.heap.remove(id).unwrap();
+    assert!(!r.kind_matches(text, K::String));
+}
+
+#[test]
+fn packed_dispatch_preserves_literal_bits_wide_immediates_and_targets() {
+    use exact_js_vm_api::bytecode::Constant;
+
+    let mut candidate = Function::new("main", 302);
+    candidate.emit(Op::LoadConst, &[300, 0]);
+    candidate.emit(Op::LoadInt, &[299, (-4i32) as u32]);
+    candidate.emit(Op::Add, &[301, 300, 299]);
+    let jump = candidate.emit_wide(Op::JumpIfTrue, &[301, 0]);
+    candidate.emit(Op::LoadInt, &[301, 42]);
+    let target = candidate.emit(Op::Return, &[301]);
+    candidate.code[jump as usize + 6..jump as usize + 10].copy_from_slice(&target.to_le_bytes());
+    let mut artifact = BytecodeArtifact::new(vec![candidate]);
+    artifact.constants.push(Constant::Number(7.25));
+
+    let mut r = Realm::new(Default::default(), Default::default());
+    r.load(Realm::verify_bytecode(&artifact.encode()).unwrap())
+        .unwrap();
+    let value = r.run(0, V::UNDEFINED, &[], &mut Door).unwrap();
+    assert_eq!(value, V::number(3.25));
+    assert_eq!(r.state.fuel, 5);
+}
+
+#[test]
+fn fuel_blocks_preserve_the_first_unpaid_instruction() {
+    let mut f = Function::new("main", 1);
+    for i in 1..=16 {
+        f.emit(Op::LoadInt, &[0, i]);
+    }
+    f.emit(Op::Return, &[0]);
+    let code = Realm::verify_bytecode(&BytecodeArtifact::new(vec![f]).encode()).unwrap();
+    for fuel in 0..=17 {
+        let mut r = Realm::new(Default::default(), Default::default());
+        r.load(code.clone()).unwrap();
+        r.remaining = fuel;
+        let result = r.run(0, V::UNDEFINED, &[], &mut Door);
+        assert_eq!(r.state.fuel, fuel);
+        if fuel == 17 {
+            assert_eq!(result, Ok(V::int(16)));
+        } else {
+            assert_eq!(result, Err(Failure::Limit(LimitKind::Fuel)));
+            assert_eq!(r.frames[0].pc as u64, fuel);
+            assert_eq!(
+                r.regs[0],
+                if fuel == 0 {
+                    V::UNDEFINED
+                } else {
+                    V::int(fuel as i32)
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn a_straight_line_span_debits_once_at_two_sizes() {
+    for len in [16, 128] {
+        let mut f = Function::new("main", 1);
+        for _ in 0..len {
+            f.emit(Op::LoadInt, &[0, 1]);
+        }
+        f.emit(Op::Return, &[0]);
+        let code = Realm::verify_bytecode(&BytecodeArtifact::new(vec![f]).encode()).unwrap();
+        let mut r = Realm::new(Default::default(), Default::default());
+        r.load(code).unwrap();
+        let start = std::time::Instant::now();
+        assert_eq!(r.run(0, V::UNDEFINED, &[], &mut Door), Ok(V::int(1)));
+        println!(
+            "{len} writes in {:?}, {} debit",
+            start.elapsed(),
+            r.block_debits
+        );
+        assert_eq!(r.state.fuel, len + 1);
+        assert_eq!(r.block_debits, 1);
+    }
 }

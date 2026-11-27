@@ -1,6 +1,7 @@
 use super::*;
-use exact_js_vm_api::bytecode::{Constant, Op};
+use exact_js_vm_api::bytecode::Op;
 use heap::type_error;
+use verify::Literal;
 pub(crate) enum Control {
     Next,
     Return(V),
@@ -18,7 +19,7 @@ impl Realm {
                 .globals
                 .get(2)
                 .copied()
-                .filter(|v| self.kind(*v, K::Object).is_ok())
+                .filter(|v| self.kind_matches(*v, K::Object))
             {
                 if let Some((_, cls)) = self.property(global, seam::Key::Name(name.as_bytes()))? {
                     let proto = self.word(cls, K::Class, 2)?;
@@ -42,7 +43,7 @@ impl Realm {
                 .state
                 .globals
                 .get(2)
-                .is_some_and(|v| self.kind(*v, K::Object).is_ok())
+                .is_some_and(|v| self.kind_matches(*v, K::Object))
         {
             let obj = self.empty_object()?;
             self.root(obj)?;
@@ -124,10 +125,40 @@ impl Realm {
         let boundary = self.frames.len();
         self.frame(func, closure, args, 0)?;
         loop {
-            self.spend(1)?;
+            if self.remaining == 0 {
+                return Err(Failure::Limit(LimitKind::Fuel));
+            }
+            let f = self.frames.last().unwrap();
+            let body = &p.functions[f.func as usize];
+            let start = f.pc as usize;
+            let first = body.code[start];
+            if let Some(index) = first.reduction_index() {
+                if self.reduce_bytes(&body.reductions[index], f.base).is_some() {
+                    continue;
+                }
+            }
+            let span = first.span().min(self.remaining) as usize;
             let f = self.frames.last_mut().unwrap();
-            let inst = p.functions[f.func as usize].code[f.pc as usize];
-            f.pc += 1;
+            let regs = &mut self.regs[f.base..];
+            let mut cold = None;
+            let mut used = span;
+            for (offset, &word) in body.code[start..start + span].iter().enumerate() {
+                f.pc += 1;
+                if !word.step(regs, &self.state.globals, &p.constants, &mut f.pc) {
+                    cold = Some(word);
+                    used = offset + 1;
+                    break;
+                }
+            }
+            // Pure words can run against reserved fuel. Debit only the prefix
+            // used, and include the next instruction before it can call out.
+            #[cfg(test)]
+            {
+                self.block_debits += 1;
+            }
+            self.spend(used as u64)?;
+            let Some(word) = cold else { continue };
+            let inst = body.unpack(word);
             let scratch = self.roots.len();
             let step = self.execute(inst, host);
             self.roots.truncate(scratch);
@@ -180,7 +211,7 @@ impl Realm {
         }
     }
     pub(crate) fn describe(&self, v: V) -> String {
-        if self.kind(v, K::String).is_ok() {
+        if self.kind_matches(v, K::String) {
             String::from_utf8_lossy(self.state.heap.bytes(v).unwrap()).into_owned()
         } else if let Some(n) = v.as_number() {
             exact_js_builtins_core::number_to_string(n)
@@ -197,7 +228,7 @@ impl Realm {
     pub fn builtin_truthy(&self, v: V) -> bool {
         if let Some(n) = v.as_number() {
             n != 0. && !n.is_nan()
-        } else if self.kind(v, K::String).is_ok() {
+        } else if self.kind_matches(v, K::String) {
             !self.state.heap.bytes(v).unwrap().is_empty()
         } else {
             v != V::NULL && v != V::UNDEFINED && v != V::bool(false)
@@ -219,12 +250,13 @@ impl Realm {
     pub(super) fn equal(&self, x: V, y: V) -> bool {
         if let (Some(a), Some(b)) = (x.as_number(), y.as_number()) {
             a == b
-        } else if self.kind(x, K::String).is_ok() && self.kind(y, K::String).is_ok() {
+        } else if self.kind_matches(x, K::String) && self.kind_matches(y, K::String) {
             self.state.heap.bytes(x).unwrap() == self.state.heap.bytes(y).unwrap()
         } else {
             x == y
         }
     }
+    #[inline(never)]
     fn execute(&mut self, inst: verify::Instruction, host: &mut dyn Host) -> Run<Control> {
         use Op::*;
         let [a, b, c, d, e] = inst.args;
@@ -241,8 +273,8 @@ impl Realm {
             LoadBool => V::bool(b != 0),
             Move => reg(b),
             LoadConst => match &self.program()?.constants[b as usize] {
-                Constant::Number(n) => V::number(*n),
-                Constant::String(s) => self.text(s)?,
+                Literal::Word(word) => *word,
+                Literal::String(s) => self.text(s)?,
             },
             Return => return Ok(Control::Return(reg(a))),
             Throw => return Ok(Control::Throw(reg(a))),
@@ -279,7 +311,7 @@ impl Realm {
                 let mut target = reg(b);
                 let (start, len) = if op == Call { (c, d) } else { (d, e) };
                 let mut allocated = None;
-                if self.kind(target, K::Class).is_ok() {
+                if self.kind_matches(target, K::Class) {
                     let ctor = self.word(target, K::Class, 0)?;
                     if !matches!(ctor.native(), Some(("errors", _))) {
                         return Err(type_error());
@@ -289,7 +321,7 @@ impl Realm {
                     allocated = Some(obj);
                     target = ctor;
                 }
-                if self.kind(target, K::NativeFn).is_ok() {
+                if self.kind_matches(target, K::NativeFn) {
                     let arg = if len > 0 {
                         self.regs[base + start as usize]
                     } else {
@@ -430,20 +462,20 @@ impl Realm {
                     same
                 } else if nullish(x) || nullish(y) {
                     nullish(x) && nullish(y)
-                } else if self.kind(x, K::String).is_ok() && self.kind(y, K::String).is_ok() {
+                } else if self.kind_matches(x, K::String) && self.kind_matches(y, K::String) {
                     false
                 } else {
                     self.numeric(x) == self.numeric(y)
                 };
                 V::bool(eq)
             }
-            Add if self.kind(reg(b), K::String).is_ok() || self.kind(reg(c), K::String).is_ok() => {
+            Add if self.kind_matches(reg(b), K::String) || self.kind_matches(reg(c), K::String) => {
                 let x = reg(b);
                 let y = reg(c);
                 self.concat(x, y)?
             }
             Lt | Le | Gt | Ge
-                if self.kind(reg(b), K::String).is_ok() && self.kind(reg(c), K::String).is_ok() =>
+                if self.kind_matches(reg(b), K::String) && self.kind_matches(reg(c), K::String) =>
             {
                 let (x, y) = (reg(b), reg(c));
                 let cost = self.str_parts(x)?.1.len.min(self.str_parts(y)?.1.len);
@@ -458,29 +490,20 @@ impl Realm {
                     _ => order.is_ge(),
                 })
             }
-            Add | Sub | Mul | Div | Mod | BitAnd | BitOr | BitXor | Shl | Shr | UShr | Lt | Le
-            | Gt | Ge => {
+            Add | Sub | Mul | Div | Mod | Lt | Le | Gt | Ge => {
                 let (x, y) = (self.numeric(reg(b)), self.numeric(reg(c)));
-                let (i, j) = (
-                    (x.trunc() % 4294967296.) as i64 as i32,
-                    (y.trunc() % 4294967296.) as i64 as i32,
-                );
+                dispatch::number_binary(op, x, y)
+            }
+            BitAnd | BitOr | BitXor | Shl | Shr | UShr => {
+                let to_int = |v| (self.numeric(v).trunc() % 4294967296.) as i64 as i32;
+                let (i, j) = (to_int(reg(b)), to_int(reg(c)));
                 match op {
-                    Add => V::number(x + y),
-                    Sub => V::number(x - y),
-                    Mul => V::number(x * y),
-                    Div => V::number(x / y),
-                    Mod => V::number(x % y),
                     BitAnd => V::int(i & j),
                     BitOr => V::int(i | j),
                     BitXor => V::int(i ^ j),
                     Shl => V::int(i << (j & 31)),
                     Shr => V::int(i >> (j & 31)),
                     UShr => V::number(((i as u32) >> (j & 31)) as f64),
-                    Lt => V::bool(x < y),
-                    Le => V::bool(x <= y),
-                    Gt => V::bool(x > y),
-                    Ge => V::bool(x >= y),
                     _ => unreachable!(),
                 }
             }

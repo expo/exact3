@@ -20,7 +20,7 @@ impl Realm {
     }
     pub(super) fn get_value(&mut self, obj: V, key: Key<'_>, host: &mut dyn Host) -> Run<V> {
         let v = self.lookup(obj, key)?.unwrap_or(V::UNDEFINED);
-        if self.kind(v, K::Getter).is_ok() {
+        if self.kind_matches(v, K::Getter) {
             let f = self.word(v, K::Getter, 0)?;
             self.callback(f, obj, &[], host)
         } else {
@@ -41,7 +41,7 @@ impl Realm {
             .globals
             .get(4)
             .copied()
-            .filter(|v| self.kind(*v, K::Object).is_ok())
+            .filter(|v| self.kind_matches(*v, K::Object))
         {
             if let Some((_, symbol)) = self.property(registry, Key::Name(b"iterator"))? {
                 let method = self.get_value(value, Key::Word(symbol), host)?;
@@ -131,7 +131,7 @@ impl Realm {
             }
             K::TypedArray => Ok((self.typed()?.read(self, obj, i)?, i.saturating_add(1))),
             K::Map | K::Set => {
-                self.next_row(obj, i, if self.kind(obj, K::Set).is_ok() { 1 } else { 2 })
+                self.next_row(obj, i, if self.kind_matches(obj, K::Set) { 1 } else { 2 })
             }
             K::Iterator => {
                 let target = self.word(obj, K::Iterator, 0)?;

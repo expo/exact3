@@ -1,7 +1,7 @@
 check = "cargo test -p exact-js-compile"
-measured_ms = 329
+measured_ms = 324
 budget_ms = 700
-readings_ms = [317, 318, 312, 313, 329]
+readings_ms = [318, 316, 324, 324, 321]
 
 gate = true
 

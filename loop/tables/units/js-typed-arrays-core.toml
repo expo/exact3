@@ -1,7 +1,7 @@
 check = "cargo test -p exact-js-typed-arrays --lib --test compiled -- --skip seeded_checksum_reads_sixteen_mib"
-measured_ms = 156
+measured_ms = 182
 budget_ms = 400
-readings_ms = [152, 155, 156, 154, 154]
+readings_ms = [177, 174, 179, 180, 182]
 
 gate = true
 

@@ -102,6 +102,9 @@ impl JsValue {
         }
         Some((HandleKind::decode((self.0 >> 32) as u8)?, self.0 as u32))
     }
+    pub(crate) fn handle_id(self, kind: HandleKind) -> Option<u32> {
+        (self.0 >> 32 == (HANDLE >> 32 | kind as u64)).then_some(self.0 as u32)
+    }
     pub fn as_number(self) -> Option<f64> {
         if self.0 >> 32 == 0x7ffc_0000 {
             return Some(self.0 as i32 as f64);

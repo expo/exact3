@@ -1,5 +1,5 @@
 use super::{HandleKind as K, JsValue as V};
-use crate::wire::{invalid, Checked};
+use crate::wire::{Checked, invalid};
 use exact_js_vm_api::{Failure, LimitKind, Refusal};
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
@@ -120,6 +120,7 @@ pub(crate) struct Entry {
 #[derive(Clone)]
 pub(crate) struct Heap {
     pub budget: Rc<Budget>,
+    pub(super) buffer_epoch: u64,
     pub entries: Vec<Option<Entry>>,
     pub free_ids: [Vec<u32>; 15],
     pub live: [usize; 15],
@@ -178,6 +179,7 @@ impl Heap {
                 used: Cell::new(0),
                 limit,
             }),
+            buffer_epoch: 0,
             entries: vec![],
             free_ids: Default::default(),
             live: [0; 15],
@@ -194,11 +196,13 @@ impl Heap {
     }
     pub fn get(&self, v: V) -> Run<&Entry> {
         let (k, id) = v.reference().ok_or_else(type_error)?;
+        self.entry_for(id, k).ok_or_else(type_error)
+    }
+    pub(super) fn entry_for(&self, id: u32, kind: K) -> Option<&Entry> {
         self.entries
             .get(id as usize)
             .and_then(Option::as_ref)
-            .filter(|e| e.kind == k)
-            .ok_or_else(type_error)
+            .filter(|e| e.kind == kind)
     }
     fn page(&self, id: u32) -> Run<&Page> {
         self.pages
@@ -215,7 +219,10 @@ impl Heap {
             .ok_or_else(type_error)
     }
     pub fn bytes(&self, v: V) -> Run<&[u8]> {
-        Ok(match &self.get(v)?.loc {
+        self.entry_bytes(self.get(v)?)
+    }
+    pub(super) fn entry_bytes<'a>(&'a self, entry: &'a Entry) -> Run<&'a [u8]> {
+        Ok(match &entry.loc {
             Location::Large(b) => &b.data,
             Location::PlanText(s) => s.as_bytes(),
             Location::Small { page, slot, len } => {
@@ -420,6 +427,9 @@ impl Heap {
         let id = if let Some(v) = old {
             let (_, id) = v.reference().ok_or_else(type_error)?;
             let old = std::mem::replace(self.entry_mut(v)?, entry);
+            if matches!(kind, K::ArrayBuffer | K::TypedArray) {
+                self.buffer_epoch = self.buffer_epoch.saturating_add(1);
+            }
             self.live[self.pool(&old.loc)?] -= 1;
             let same = matches!((&old.loc,&self.get(v)?.loc),
                 (Location::Small{page:a,slot:b,..},Location::Small{page:c,slot:d,..}) if a==c&&b==d);
@@ -483,7 +493,8 @@ impl Heap {
         })
     }
     pub fn set_word(&mut self, v: V, offset: usize, value: V) -> Run<()> {
-        let loc = &self.get(v)?.loc;
+        let entry = self.get(v)?;
+        let (kind, loc) = (entry.kind, &entry.loc);
         let at = offset.checked_mul(8).ok_or_else(type_error)?;
         let end = at.checked_add(8).ok_or_else(type_error)?;
         let bytes: &mut [u8] = match *loc {
@@ -510,13 +521,19 @@ impl Heap {
             .get_mut(at..end)
             .ok_or_else(type_error)?
             .copy_from_slice(&value.bits().to_le_bytes());
+        if matches!(kind, K::ArrayBuffer | K::TypedArray) {
+            self.buffer_epoch = self.buffer_epoch.saturating_add(1);
+        }
         Ok(())
     }
     pub fn buffer_mut(&mut self, v: V) -> Run<&mut [u8]> {
-        let (K::ArrayBuffer, _) = v.reference().ok_or_else(type_error)? else {
-            return Err(type_error());
-        };
-        let e = self.entry_mut(v)?;
+        let id = v.handle_id(K::ArrayBuffer).ok_or_else(type_error)?;
+        let e = self
+            .entries
+            .get_mut(id as usize)
+            .and_then(Option::as_mut)
+            .filter(|entry| entry.kind == K::ArrayBuffer)
+            .ok_or_else(type_error)?;
         if e.detached {
             return Err(type_error());
         }
@@ -528,6 +545,7 @@ impl Heap {
             // realm version needs a second ticket when the backing splits.
             b.prepare(b.data.len())?;
         }
+        self.buffer_epoch = self.buffer_epoch.saturating_add(1);
         let data = Arc::make_mut(&mut b.data);
         e.host_backing = false;
         Ok(data)
@@ -549,6 +567,7 @@ impl Heap {
         e.detached = true;
         e.host_backing = false;
         self.committed = committed;
+        self.buffer_epoch = self.buffer_epoch.saturating_add(1);
         Ok(())
     }
     pub fn remove(&mut self, id: u32) -> Run<()> {
@@ -557,6 +576,9 @@ impl Heap {
             .get_mut(id as usize)
             .and_then(Option::take)
             .ok_or_else(type_error)?;
+        if matches!(e.kind, K::ArrayBuffer | K::TypedArray) {
+            self.buffer_epoch = self.buffer_epoch.saturating_add(1);
+        }
         let c = self.pool(&e.loc)?;
         self.live[c] -= 1;
         self.release(e.loc, true)?;
