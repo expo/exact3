@@ -27,6 +27,9 @@ const GROUPS: &[(&str, &[&str])] = &[
             "parseInt",
             "parseFloat",
             "queueMicrotask",
+            "Function",
+            "\0function",
+            "\0arguments",
         ],
     ),
     (
@@ -154,6 +157,10 @@ const GROUPS: &[(&str, &[&str])] = &[
             "ReferenceError",
             "AggregateError",
         ],
+    ),
+    (
+        "function",
+        &["", "call", "apply", "bind", "toString", "throwTypeError"],
     ),
 ];
 pub fn resolve(group: &str, name: &[u8]) -> Option<u16> {

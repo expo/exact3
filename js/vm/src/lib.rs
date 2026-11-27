@@ -3,6 +3,7 @@
 mod bytecode;
 mod dispatch;
 mod door;
+mod functions;
 mod gc;
 mod ic;
 mod shape;
@@ -75,6 +76,8 @@ struct State {
     shapes: shape::Shapes,
     layouts: Vec<shape::ShapeId>,
     object_proto: V,
+    function_proto: V,
+    function_ctor: V,
     attributes: BTreeMap<u32, properties::Attributes>,
     attr_bytes: usize,
     views: BTreeMap<u32, views::View>,
@@ -135,6 +138,7 @@ impl State {
         self.heap
             .charge()
             .saturating_add(self.program.as_ref().map_or(0, |p| p.0.feedback_charge()))
+            .saturating_add(usize::from(self.function_proto != V::NULL) * 16)
             .saturating_add(self.attr_bytes)
             .saturating_add(self.view_bytes)
             .saturating_add(self.shapes.charge)

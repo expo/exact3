@@ -13,6 +13,7 @@ pub struct IcStats {
 #[derive(Clone, Copy)]
 struct Slot {
     shape: ShapeId,
+    shape_word: V,
     shapes_generation: u64,
     key: u32,
     offset: usize,
@@ -88,7 +89,7 @@ impl Realm {
         let position = cache
             .entries
             .iter()
-            .position(|slot| slot.key == key && shape == V::number(f64::from(slot.shape.0)))?;
+            .position(|slot| slot.key == key && shape == slot.shape_word)?;
         let slot = cache.entries[position];
         if slot.shapes_generation != self.feedback.shapes_generation
             || slot.prototype.is_some()
@@ -186,6 +187,7 @@ impl Realm {
             if eligible && (owner == own || validity.is_some()) {
                 let slot = Slot {
                     shape,
+                    shape_word: V::number(f64::from(shape.0)),
                     shapes_generation: self.feedback.shapes_generation,
                     key,
                     offset,

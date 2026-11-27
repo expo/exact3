@@ -74,10 +74,17 @@ impl Attributes {
 }
 impl Realm {
     pub(super) fn named_hidden(&mut self, obj: V, key: &[u8], value: V) -> Run<()> {
+        self.named_flags(obj, key, value, 5)
+    }
+    pub(super) fn named_flags(&mut self, obj: V, key: &[u8], value: V, flags: u8) -> Run<()> {
         self.named(obj, key, value)?;
         let own = self.own_object(obj)?;
         let (slot, _) = self.property(own, Key::Name(key))?.ok_or_else(type_error)?;
-        self.hide_property(own, slot)
+        self.set_flags(own, slot, flags)
+    }
+    pub(super) fn set_direct_proto(&mut self, obj: V, proto: V) -> Run<()> {
+        self.attrs(obj)?.prototype = Some(proto);
+        Ok(())
     }
     pub(super) fn hide_property(&mut self, obj: V, slot: usize) -> Run<()> {
         self.set_flags(obj, slot, 5)
@@ -100,7 +107,7 @@ impl Realm {
     }
     pub(super) fn mark_proto(&mut self, obj: V) -> Run<()> {
         if obj != V::NULL {
-            let own = self.own_object(obj)?;
+            let own = self.ensure_own_object(obj)?;
             let id = own.reference().ok_or_else(type_error)?.1;
             let parent = if own != obj {
                 self.word(obj, K::Instance, 1)?
@@ -221,7 +228,7 @@ impl Realm {
         if obj == V::UNDEFINED || obj == V::NULL {
             return Err(type_error());
         }
-        let obj = self.own_object(obj)?;
+        let obj = self.ensure_own_object(obj)?;
         if !self.kind_matches(obj, K::Object) {
             return Ok(Vec::new());
         }
@@ -295,7 +302,11 @@ impl Realm {
                 if x == V::NULL || x == V::UNDEFINED {
                     return Err(type_error());
                 }
-                self.standard_prototype()?;
+                if self.is_callable(x) {
+                    self.function_prototype()?;
+                } else {
+                    self.standard_prototype()?;
+                }
                 self.proto_of(x)
             }
             "setPrototypeOf" => {
@@ -371,7 +382,7 @@ impl Realm {
                     return Err(type_error());
                 };
                 let key = Key::Word(k);
-                let own = self.own_object(obj)?;
+                let own = self.ensure_own_object(obj)?;
                 let exists = if self.kind_matches(own, K::Object) {
                     self.property(own, key)?.is_some()
                 } else {
@@ -423,7 +434,7 @@ impl Realm {
                 Ok(x)
             }
             "defineProperty" => {
-                let obj = self.own_object(x)?;
+                let obj = self.ensure_own_object(x)?;
                 self.materialize_record(obj)?;
                 let desc = arg(args, 2);
                 let Key::Word(key) = self.property_key(Key::Word(y))? else {

@@ -48,6 +48,16 @@ impl Realm {
         args: &[V],
         host: &mut dyn Host,
     ) -> Run<V> {
+        self.callback_with_receiver(cb, receiver, args, false, host)
+    }
+    pub(super) fn callback_with_receiver(
+        &mut self,
+        cb: V,
+        receiver: V,
+        args: &[V],
+        construct: bool,
+        host: &mut dyn Host,
+    ) -> Run<V> {
         if self.callback_depth >= 32 {
             return Err(Failure::Thrown("RangeError: builtin callback depth".into()));
         }
@@ -59,10 +69,17 @@ impl Realm {
         }
         self.callback_depth += 1;
         let res = (|| {
-            if let Some(method) = cb.native() {
+            if self.kind_matches(cb, K::BoundFn) {
+                return self.call_bound(cb, args, construct.then_some(receiver), host);
+            }
+            if !construct && self.kind_matches(cb, K::Class) {
+                return Err(type_error());
+            }
+            let identity = self.builtin_identity(cb)?.unwrap_or(cb);
+            if let Some(method) = identity.native() {
                 return self.core_call(method, receiver, args, host);
             }
-            if let Some(id) = cb.typed_id() {
+            if let Some(id) = identity.typed_id() {
                 return self.typed()?.call(self, id, receiver, args);
             }
             if self.kind_matches(cb, K::NativeFn) {
@@ -87,6 +104,12 @@ impl Realm {
         let x = arg(args, 0);
         self.spend(args.len() as u64)?;
         match group {
+            "function" => self.function_builtin(name, recv, args, host),
+            "global" if name == "\0function" => self.initialize_function(args),
+            "global" if name == "\0arguments" => self.strict_arguments(x),
+            "global" if name == "Function" => Err(Failure::Thrown(
+                "EvalError: Dynamic code generation is disabled".into(),
+            )),
             "global"
                 if matches!(
                     name,

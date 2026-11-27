@@ -87,7 +87,7 @@ pub(crate) fn encode(s: &Snapshot) -> EncodedSnapshot {
     let calls = &s.call_records;
     let s = &s.state;
     let mut w = b"EXSN".to_vec();
-    w.word(3);
+    w.word(4);
     w.word(2);
     let code = s.program.as_ref().map_or(&[][..], |p| p.0.wire.as_slice());
     w.extend(Sha256::digest(code));
@@ -141,6 +141,8 @@ pub(crate) fn encode(s: &Snapshot) -> EncodedSnapshot {
         write_shape(&mut w, &view.layout.shape(), 0).expect("admitted layout");
         w.blob(&view.value.to_bytes());
     }
+    w.long(s.function_proto.bits());
+    w.long(s.function_ctor.bits());
     EncodedSnapshot {
         digest: Sha256::digest(&w).into(),
         bytes: w,
@@ -156,6 +158,17 @@ fn value(r: &mut Reader<'_>, h: &Heap, k: Option<K>) -> Checked<V> {
         )?
     }
     Ok(v)
+}
+fn snapshot_callable(v: V) -> bool {
+    v.native().is_some()
+        || v.typed_id().is_some()
+        || matches!(
+            v.reference(),
+            Some((
+                K::Closure | K::NativeFn | K::BuiltinFn | K::BoundFn | K::Class,
+                _
+            ))
+        )
 }
 fn records(s: &mut State) -> Checked<()> {
     let h = &s.heap;
@@ -264,9 +277,9 @@ fn records(s: &mut State) -> Checked<()> {
                     && words().next().is_some_and(|v| has(v, K::Object))
                     && words()
                         .nth(1)
-                        .is_some_and(|v| v == V::NULL || has(v, K::Instance) || has(v, K::Object))
+                        .is_some_and(|v| v == V::NULL || v.is_object())
             }
-            K::Getter => n == 1 && words().next().is_some_and(|v| has(v, K::Closure)),
+            K::Getter => n == 1 && words().next().is_some_and(|v| snapshot_callable(v)),
             K::Symbol => n == 1 && words().next().is_some_and(|v| has(v, K::String)),
             K::Cell => n == 1,
             K::Slots => n > 0 && n <= 64 - shape::INLINE,
@@ -298,7 +311,37 @@ fn records(s: &mut State) -> Checked<()> {
                 let f = words().next().and_then(V::as_number);
                 f.filter(|&i| i >= 0. && i <= u32::MAX as f64 && i.fract() == 0.)
                     .and_then(|i| s.program.as_ref()?.0.functions.get(i as usize))
-                    .is_some_and(|f| n == 1 + f.captures as usize)
+                    .is_some_and(|f| {
+                        let offset = 1 + f.captures as usize;
+                        if n == offset {
+                            return true;
+                        }
+                        let mut field = words().skip(offset);
+                        n == offset + functions::FUNCTION_FIELDS
+                            && field
+                                .next()
+                                .is_some_and(|v| v == V::UNDEFINED || has(v, K::Object))
+                            && field
+                                .next()
+                                .is_some_and(|v| v == V::UNDEFINED || has(v, K::String))
+                            && field.next().and_then(Realm::index).is_some()
+                            && field
+                                .next()
+                                .is_some_and(|v| v == V::UNDEFINED || has(v, K::String))
+                            && field.next().and_then(V::as_bool).is_some()
+                    })
+            }
+            K::BuiltinFn => {
+                n == 2
+                    && words()
+                        .next()
+                        .is_some_and(|v| v.native().is_some() || v.typed_id().is_some())
+                    && words().nth(1).is_some_and(|v| has(v, K::Object))
+            }
+            K::BoundFn => {
+                n >= 3
+                    && words().next().is_some_and(snapshot_callable)
+                    && words().nth(2).is_some_and(|v| has(v, K::Object))
             }
             K::Map | K::Set => {
                 let size = words()
@@ -383,7 +426,7 @@ pub(crate) fn restore(
     require(r.take(4)? == b"EXSN", "snapshot magic")?;
     let version = r.word()?;
     require(
-        matches!(version, 2 | 3) && r.word()? == 2,
+        matches!(version, 2..=4) && r.word()? == 2,
         "snapshot format or page ABI",
     )?;
     let digest = r.array::<32>()?;
@@ -441,6 +484,8 @@ pub(crate) fn restore(
     )?;
     let mut s = State {
         object_proto,
+        function_proto: V::NULL,
+        function_ctor: V::NULL,
         typed,
         layouts: shapes.layouts(program.as_ref())?,
         shapes,
@@ -688,6 +733,16 @@ pub(crate) fn restore(
             s.view_bytes += charge;
         }
     }
+    if version >= 4 {
+        s.function_proto = value(&mut r, &s.heap, None)?;
+        s.function_ctor = value(&mut r, &s.heap, None)?;
+        require(
+            (s.function_proto == V::NULL && s.function_ctor == V::NULL)
+                || (s.function_proto.handle_id(K::BuiltinFn).is_some()
+                    && s.function_ctor.handle_id(K::BuiltinFn).is_some()),
+            "function intrinsic roots",
+        )?;
+    }
     records(&mut s)?;
     validate_prototypes(&s)?;
     r.end()?;
@@ -729,6 +784,8 @@ fn validate_prototypes(s: &State) -> Checked<()> {
                     .ok_or_else(|| invalid("instance prototype"))?
             } else if let Some(p) = s.attributes.get(&id).and_then(|row| row.prototype) {
                 p
+            } else if snapshot_callable(obj) {
+                s.function_proto
             } else if obj == s.object_proto {
                 V::NULL
             } else {

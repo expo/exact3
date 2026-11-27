@@ -311,6 +311,15 @@ impl<'a> Compiler<'a> {
         }
         self.value(Op::NewClosure, &[idx, base, free.len() as u32])
     }
+    fn internal(&mut self, name: &[u8], args: &[Reg]) -> Reg {
+        let key = self.string(name);
+        let target = self.value(Op::CoreGlobal, &[key]);
+        let base = self.regs(args.len() as u32);
+        for (i, &arg) in args.iter().enumerate() {
+            self.emit(Op::Move, &[base + i as u32, arg]);
+        }
+        self.value(Op::Call, &[target, base, args.len() as u32])
+    }
     fn closure(&mut self, fun: &'a Function) -> Result<Reg> {
         self.frames
             .push(Frame::new("", 1 + fun.params.len() as u32));
@@ -324,6 +333,11 @@ impl<'a> Compiler<'a> {
                 self.write(id, me)
             }
         }
+        if let Some(id) = fun.arguments {
+            let items = self.value(Op::RestArgs, &[1]);
+            let object = self.internal(b"\0arguments", &[items]);
+            self.write(id, object);
+        }
         for (i, p) in fun.params.iter().enumerate() {
             self.bind(p, i as u32 + 1)?
         }
@@ -335,7 +349,20 @@ impl<'a> Compiler<'a> {
         let u = self.value(Op::LoadUndef, &[]);
         self.emit(Op::Return, &[u]);
         let (idx, free) = self.finish()?;
-        Ok(self.make_closure(idx, &free))
+        let closure = self.make_closure(idx, &free);
+        let name = self.text(fun.display_name.as_bytes());
+        let source = self.text(fun.source.as_bytes());
+        let length = self.number(
+            fun.params
+                .iter()
+                .take_while(|p| !matches!(p.kind, PatternKind::Default(..)))
+                .count() as f64,
+        );
+        let constructable = self.value(Op::LoadBool, &[u32::from(fun.constructable)]);
+        Ok(self.internal(
+            b"\0function",
+            &[closure, name, length, source, constructable],
+        ))
     }
     fn module(mut self) -> Result<BytecodeArtifact> {
         self.frames.push(Frame::new("", 0));

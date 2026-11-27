@@ -13,7 +13,10 @@ impl Realm {
             return Ok(v);
         }
         let name = message.split(':').next().unwrap_or(message);
-        if matches!(name, "TypeError" | "RangeError" | "SyntaxError") {
+        if matches!(
+            name,
+            "TypeError" | "RangeError" | "SyntaxError" | "EvalError"
+        ) {
             if let Some(global) = self
                 .state
                 .globals
@@ -159,6 +162,16 @@ impl Realm {
             self.spend(used as u64)?;
             let Some(word) = cold else { continue };
             let inst = body.unpack(word);
+            if inst.op == Op::GetProp {
+                let [a, b, key, site, _] = inst.args;
+                let base = self.frames.last().unwrap().base;
+                if let Some(value) =
+                    self.cached_inline_value(self.regs[base + b as usize], key, site)
+                {
+                    self.regs[base + a as usize] = value;
+                    continue;
+                }
+            }
             let scratch = self.roots.len();
             let step = self.execute(inst, host);
             self.roots.truncate(scratch);
@@ -310,6 +323,19 @@ impl Realm {
             Call | CallMethod | CallConstructor => {
                 let mut target = reg(b);
                 let (start, len) = if op == Call { (c, d) } else { (d, e) };
+                if self.kind_matches(target, K::BoundFn) {
+                    let receiver = (op == CallConstructor).then(|| reg(c));
+                    let args =
+                        self.regs[base + start as usize..base + (start + len) as usize].to_vec();
+                    self.regs[base + a as usize] = self.callback_with_receiver(
+                        target,
+                        receiver.unwrap_or_else(|| if op == Call { V::UNDEFINED } else { reg(c) }),
+                        &args,
+                        receiver.is_some(),
+                        host,
+                    )?;
+                    return Ok(Control::Next);
+                }
                 let mut allocated = None;
                 if self.kind_matches(target, K::Class) {
                     let ctor = self.word(target, K::Class, 0)?;
@@ -330,7 +356,8 @@ impl Realm {
                     self.regs[base + a as usize] = self.call_resolver(target, arg, host)?;
                     return Ok(Control::Next);
                 }
-                if let Some(id) = target.typed_id() {
+                let identity = self.builtin_identity(target)?.unwrap_or(target);
+                if let Some(id) = identity.typed_id() {
                     if (op == CallConstructor) != self.typed()?.is_constructor(id) {
                         return Err(type_error());
                     }
@@ -346,7 +373,7 @@ impl Realm {
                     self.regs[base + a as usize] = self.typed()?.call(self, id, receiver, &args)?;
                     return Ok(Control::Next);
                 }
-                if let Some(method) = target.native() {
+                if let Some(method) = identity.native() {
                     let requires_new = matches!(
                         method,
                         ("global", "Map" | "Set" | "WeakMap" | "WeakSet" | "Promise")
@@ -356,8 +383,10 @@ impl Realm {
                             && !requires_new
                             && !matches!(
                                 method,
-                                ("global", "Object" | "Array" | "String" | "Number")
-                                    | ("errors", _)
+                                (
+                                    "global",
+                                    "Object" | "Array" | "String" | "Number" | "Function"
+                                ) | ("errors", _)
                             )
                     {
                         return Err(type_error());
@@ -447,7 +476,10 @@ impl Realm {
                 } else {
                     match v.reference() {
                         Some((K::String, _)) => "string",
-                        Some((K::Closure | K::Class | K::NativeFn, _)) => "function",
+                        Some((
+                            K::Closure | K::Class | K::NativeFn | K::BuiltinFn | K::BoundFn,
+                            _,
+                        )) => "function",
                         Some((K::Symbol, _)) => "symbol",
                         _ => "object",
                     }
@@ -507,7 +539,7 @@ impl Realm {
                     _ => unreachable!(),
                 }
             }
-            _ => return self.data_instruction(inst, base),
+            _ => return self.data_instruction(inst, base, host),
         };
         self.regs[base + a as usize] = value;
         Ok(Control::Next)

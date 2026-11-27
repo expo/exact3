@@ -16,7 +16,13 @@ impl Realm {
     pub(super) fn is_callable(&self, v: V) -> bool {
         v.native().is_some()
             || v.typed_id().is_some()
-            || matches!(v.reference(), Some((K::Closure | K::NativeFn, _)))
+            || matches!(
+                v.reference(),
+                Some((
+                    K::Closure | K::NativeFn | K::BuiltinFn | K::BoundFn | K::Class,
+                    _
+                ))
+            )
     }
     pub(super) fn get_value(&mut self, obj: V, key: Key<'_>, host: &mut dyn Host) -> Run<V> {
         let v = self.lookup(obj, key)?.unwrap_or(V::UNDEFINED);

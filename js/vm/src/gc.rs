@@ -132,6 +132,8 @@ impl Realm {
         };
         m.mark(self.incoming);
         m.mark(self.state.object_proto);
+        m.mark(self.state.function_proto);
+        m.mark(self.state.function_ctor);
         for &v in extra {
             m.mark(v);
         }

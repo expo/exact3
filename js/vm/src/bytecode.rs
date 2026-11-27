@@ -42,13 +42,15 @@ impl Realm {
         }
         let mut current = receiver;
         while current != V::NULL {
-            let owner = self.own_object(current)?;
-            if let Some((slot, stored)) = self.property(owner, Key::Word(key))? {
-                if self.kind_matches(stored, K::Getter) {
-                    return Err(type_error());
+            let owner = self.ensure_own_object(current)?;
+            if self.kind_matches(owner, K::Object) {
+                if let Some((slot, stored)) = self.property(owner, Key::Word(key))? {
+                    if self.kind_matches(stored, K::Getter) {
+                        return Err(type_error());
+                    }
+                    self.writable(owner, Some(slot))?;
+                    break;
                 }
-                self.writable(owner, Some(slot))?;
-                break;
             }
             current = self.proto_of(current)?;
             if current != V::NULL {
@@ -61,7 +63,8 @@ impl Realm {
         if !self.kind_matches(key, K::Symbol) {
             self.kind(key, K::String)?;
         }
-        let obj = self.own_object(obj)?;
+        let obj = self.ensure_own_object(obj)?;
+        self.kind(obj, K::Object)?;
         self.materialize_record(obj)?;
         let existing = self.property(obj, Key::Word(key))?;
         if let Some((i, _)) = existing {
@@ -161,18 +164,13 @@ impl Realm {
         &mut self,
         inst: verify::Instruction,
         base: usize,
+        host: &mut dyn Host,
     ) -> Run<Control> {
         use Op::*;
         let [a, b, c, d, _] = inst.args;
         let op = inst.op;
         if matches!(op, WeakMapSet | WeakSetAdd | WeakMapGet | WeakRefDeref) {
             self.spend(self.state.weak.len() as u64)?;
-        }
-        if op == GetProp {
-            if let Some(value) = self.cached_inline_value(self.regs[base + b as usize], c, d) {
-                self.regs[base + a as usize] = value;
-                return Ok(Control::Next);
-            }
         }
         let reg = |i: u32| self.regs[base + i as usize];
         let program = self.program()?;
@@ -226,10 +224,14 @@ impl Realm {
                 .unwrap_or(V::UNDEFINED);
                 if self.kind_matches(v, K::Getter) {
                     let getter = self.word(v, K::Getter, 0)?;
-                    self.frame(self.function(getter)?, getter, &[receiver], a)?;
-                    return Ok(Control::Next);
+                    if self.kind_matches(getter, K::Closure) {
+                        self.frame(self.function(getter)?, getter, &[receiver], a)?;
+                        return Ok(Control::Next);
+                    }
+                    self.callback(getter, receiver, &[], host)?
+                } else {
+                    v
                 }
-                v
             }
             SetProp => {
                 let (obj, value) = (reg(a), reg(c));
@@ -241,7 +243,12 @@ impl Realm {
                     )?;
                     return Ok(Control::Next);
                 }
-                if let Some((own, offset)) = self.named_slot(obj, b, d, false)? {
+                let slot = if matches!(obj.reference(), Some((K::Object | K::Instance, _))) {
+                    self.named_slot(obj, b, d, false)?
+                } else {
+                    None
+                };
+                if let Some((own, offset)) = slot {
                     let current = self.slot_value(own, offset)?;
                     if self.kind_matches(current, K::Getter) {
                         return Err(type_error());
@@ -257,12 +264,13 @@ impl Realm {
                 return Ok(Control::Next);
             }
             DeleteProp | DeleteElem => {
-                let obj = self.own_object(reg(b))?;
+                let receiver = reg(b);
                 let k = if op == DeleteProp {
                     Key::Name(key(c))
                 } else {
                     Key::Word(reg(c))
                 };
+                let obj = self.ensure_own_object(receiver)?;
                 self.materialize_record(obj)?;
                 if self.kind_matches(obj, K::Array) {
                     if let Key::Word(k) = k {
@@ -339,6 +347,10 @@ impl Realm {
             StrConcat => self.concat(reg(b), reg(c))?,
             TypedGlobal => V::typed_method(self.typed()?.global(key(b)).ok_or_else(type_error)?),
             ErrorConstructor => V::builtin("errors", key(b)).ok_or_else(type_error)?,
+            CoreGlobal if key(b) == b"Function" => {
+                self.function_prototype()?;
+                self.state.function_ctor
+            }
             CoreGlobal => V::builtin("global", key(b)).unwrap_or(V::UNDEFINED),
             NewArrayBuffer => self.typed_constructor(b"ArrayBuffer", &[reg(b)])?,
             NewUint8Array => self.typed_constructor(b"Uint8Array", &[reg(b)])?,
@@ -528,11 +540,26 @@ impl Realm {
                 self.record(K::Class, &[ctor, parent, proto], None)?
             }
             NewInstance => {
-                let cls = reg(b);
-                if cls.native().is_some() || cls.typed_id().is_some() {
+                let cls = self.unbind_constructor(reg(b))?;
+                if self.builtin_identity(cls)?.is_some() {
                     V::UNDEFINED
                 } else if self.kind_matches(cls, K::Closure) {
-                    self.empty_object()?
+                    if self
+                        .function_fields(cls)?
+                        .is_some_and(|f| f[4] != V::bool(true))
+                    {
+                        return Err(type_error());
+                    }
+                    let own = self.ordinary_function_own(cls)?;
+                    let prototype = self
+                        .property(own, Key::Name(b"prototype"))?
+                        .map(|(_, v)| v)
+                        .filter(|p| p.is_object());
+                    let prototype = match prototype {
+                        Some(v) => v,
+                        None => self.standard_prototype()?,
+                    };
+                    self.instance(prototype)?
                 } else {
                     let proto = self.word(cls, K::Class, 2)?;
                     self.instance(proto)?
@@ -549,17 +576,28 @@ impl Realm {
                 }
             }
             InstanceOf => {
-                let (obj, cls) = (reg(b), reg(c));
-                let proto = self.word(cls, K::Class, 2)?;
-                let mut current = obj;
-                while self.kind_matches(current, K::Instance) {
-                    self.spend(1)?;
-                    current = self.word(current, K::Instance, 1)?;
-                    if current == proto {
-                        break;
-                    }
+                let obj = reg(b);
+                let cls = self.unbind_constructor(reg(c))?;
+                if !self.is_callable(cls) {
+                    return Err(type_error());
                 }
-                V::bool(current == proto && obj != proto)
+                if !obj.is_object() {
+                    self.regs[base + a as usize] = V::bool(false);
+                    return Ok(Control::Next);
+                }
+                let proto = self
+                    .lookup(cls, Key::Name(b"prototype"))?
+                    .filter(|v| v.is_object())
+                    .ok_or_else(type_error)?;
+                if self.is_callable(obj) {
+                    self.function_prototype()?;
+                }
+                let mut current = self.proto_of(obj)?;
+                while current != V::NULL && current != proto {
+                    self.spend(1)?;
+                    current = self.proto_of(current)?;
+                }
+                V::bool(current == proto)
             }
             IteratorStep => {
                 let src = reg(b);

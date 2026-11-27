@@ -23,6 +23,9 @@ fn id(n: &BindingIdentifier) -> usize {
 struct Lower<'s> {
     owner: usize,
     receiver: Option<usize>,
+    arguments: Option<usize>,
+    used_arguments: std::collections::BTreeSet<usize>,
+    source: &'s str,
     superclass: Option<usize>,
     scopes: &'s Scoping,
     symbols: Vec<h::Symbol>,
@@ -56,6 +59,9 @@ pub(super) fn module(p: &Program, s: &Semantic, analysis: Analysis) -> R<h::Modu
     let mut l = Lower {
         owner: scopes.root_scope_id().index(),
         receiver: None,
+        arguments: None,
+        used_arguments: Default::default(),
+        source: p.source_text,
         superclass: None,
         scopes,
         symbols,
@@ -127,10 +133,16 @@ impl Lower<'_> {
             v.declarations
                 .iter()
                 .map(|d| {
-                    Ok((
-                        self.pattern(&d.id)?,
-                        d.init.as_ref().map(|x| self.expr(x)).transpose()?,
-                    ))
+                    let pattern = self.pattern(&d.id)?;
+                    let mut init = d.init.as_ref().map(|x| self.expr(x)).transpose()?;
+                    if let (h::PatternKind::Id(id), Some(init)) = (&pattern.kind, &mut init) {
+                        if let h::ExprKind::Function(f) = &mut init.kind {
+                            if f.display_name.is_empty() {
+                                f.display_name.clone_from(&self.symbols[*id].name);
+                            }
+                        }
+                    }
+                    Ok((pattern, init))
                 })
                 .collect::<R<_>>()?,
             v.kind == VariableDeclarationKind::Var,

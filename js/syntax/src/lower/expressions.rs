@@ -22,14 +22,21 @@ fn string(s: &str, escaped: bool) -> Vec<u8> {
     bytes
 }
 impl Lower<'_> {
-    pub(super) fn reference(&self, r: &IdentifierReference) -> ExprKind {
-        self.scopes
+    pub(super) fn reference(&mut self, r: &IdentifierReference) -> ExprKind {
+        if let Some(id) = self
+            .scopes
             .get_reference(r.reference_id.get().unwrap())
             .symbol_id()
-            .map_or_else(
-                || ExprKind::Global(r.name.to_string()),
-                |i| ExprKind::Local(i.index()),
-            )
+        {
+            return ExprKind::Local(id.index());
+        }
+        if r.name == "arguments" {
+            if let Some(id) = self.arguments {
+                self.used_arguments.insert(id);
+                return self.implicit(id);
+            }
+        }
+        ExprKind::Global(r.name.to_string())
     }
     fn hidden(&mut self, name: &str) -> usize {
         let i = self.symbols.len();
@@ -78,17 +85,32 @@ impl Lower<'_> {
         if f.r#async || f.generator {
             return unsupported(f, "async or generator body");
         }
-        let outer = (self.owner, self.receiver);
+        let outer = (self.owner, self.receiver, self.arguments);
         self.owner = f.scope_id.get().unwrap().index();
         let receiver = self.hidden("this");
         self.receiver = Some(receiver);
+        let arguments = self.symbols.len();
+        self.arguments = Some(self.hidden("arguments"));
         let (params, rest) = self.params(&f.params)?;
         let body = self.stmts(&f.body.as_ref().unwrap().statements)?;
-        (self.owner, self.receiver) = outer;
+        (self.owner, self.receiver, self.arguments) = outer;
+        let arguments = if self.used_arguments.remove(&arguments) {
+            Some(arguments)
+        } else {
+            self.symbols[arguments].owner = usize::MAX;
+            None
+        };
         Ok(h::Function {
             scope: f.scope_id.get().unwrap().index(),
             name: f.id.as_ref().map(id),
             receiver: Some(receiver),
+            arguments,
+            display_name: f
+                .id
+                .as_ref()
+                .map_or_else(String::new, |id| id.name.to_string()),
+            source: self.source[f.span.start as usize..f.span.end as usize].into(),
+            constructable: true,
             params,
             rest,
             body,
@@ -110,8 +132,13 @@ impl Lower<'_> {
             if m.r#static || !m.decorators.is_empty() {
                 return unsupported(el, "static or decorated method");
             }
+            let name = self.name(&m.key, m.computed)?;
+            let mut function = self.function(&m.value)?;
+            function.display_name.clone_from(&name);
+            function.source = self.source[m.span.start as usize..m.span.end as usize].into();
+            function.constructable = m.kind == MethodDefinitionKind::Constructor;
             methods.push(h::Method {
-                name: self.name(&m.key, m.computed)?,
+                name,
                 kind: match m.kind {
                     MethodDefinitionKind::Constructor => "constructor",
                     MethodDefinitionKind::Method => "method",
@@ -119,7 +146,7 @@ impl Lower<'_> {
                     _ => return unsupported(el, "setter"),
                 }
                 .into(),
-                function: self.function(&m.value)?,
+                function,
             });
         }
         self.superclass = outer;
@@ -212,7 +239,20 @@ impl Lower<'_> {
                     } else {
                         Key::Named(self.name(&p.key, false)?)
                     };
-                    fields.push((key, self.expr(&p.value)?));
+                    let mut value = self.expr(&p.value)?;
+                    if let ExprKind::Function(f) = &mut value.kind {
+                        if f.display_name.is_empty() {
+                            if let Key::Named(name) = &key {
+                                f.display_name.clone_from(name);
+                            }
+                        }
+                        if p.method {
+                            f.constructable = false;
+                            f.source =
+                                self.source[p.span.start as usize..p.span.end as usize].into();
+                        }
+                    }
+                    fields.push((key, value));
                 }
                 ExprKind::Object(fields)
             }
@@ -253,6 +293,10 @@ impl Lower<'_> {
                     scope: f.scope_id.get().unwrap().index(),
                     name: None,
                     receiver: None,
+                    arguments: None,
+                    display_name: String::new(),
+                    source: self.source[f.span.start as usize..f.span.end as usize].into(),
+                    constructable: false,
                     params,
                     rest,
                     body,

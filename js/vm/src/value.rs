@@ -24,6 +24,8 @@ pub enum HandleKind {
     Getter,
     Symbol,
     Slots,
+    BuiltinFn,
+    BoundFn,
 }
 impl HandleKind {
     pub(crate) fn decode(n: u8) -> Option<Self> {
@@ -51,6 +53,8 @@ impl HandleKind {
             Getter,
             Symbol,
             Slots,
+            BuiltinFn,
+            BoundFn,
         ]
         .get(n as usize)
         .copied()

@@ -201,6 +201,8 @@ impl JsRealm for Realm {
                 shapes: Default::default(),
                 layouts: Vec::new(),
                 object_proto: V::NULL,
+                function_proto: V::NULL,
+                function_ctor: V::NULL,
                 limits,
                 inputs,
                 random,

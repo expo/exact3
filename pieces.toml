@@ -2401,7 +2401,9 @@ check = "cargo test -p exact-js-vm"
 seeded = "cargo test -p exact-js-vm seeded_"
 interface = "js/vm-api/src/lib.rs"
 ceiling = 9500
-grow = []
+grow = [
+    [340, "Store callable own properties and function metadata in paged records, with strict arguments, binding and checkpoint replay."],
+]
 
 [[piece]]
 path = "js/syntax"

@@ -3,6 +3,7 @@ use super::*;
 use exact_js_syntax::DYNAMIC_FUNCTIONS;
 const CORE: &[&str] = &[
     "Object",
+    "Function",
     "Array",
     "String",
     "Number",
@@ -126,7 +127,11 @@ impl Compiler<'_> {
                     .extend(TYPED.iter().map(|s| s.to_string()))
             }
         }
+        self.dynamics.remove("Function");
         for name in std::mem::take(&mut self.core_globals) {
+            if name == "Function" {
+                self.error_slot("EvalError");
+            }
             let key = self.string(name.as_bytes());
             let v = self.value(
                 if TYPED.contains(&name.as_str()) {

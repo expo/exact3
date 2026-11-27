@@ -27,6 +27,8 @@ impl Realm {
             .and_then(|(_, id)| self.state.attributes.get(&id)?.prototype)
         {
             Ok(p)
+        } else if self.is_callable(obj) {
+            Ok(self.state.function_proto)
         } else if obj == self.state.object_proto {
             Ok(V::NULL)
         } else {
@@ -36,8 +38,27 @@ impl Realm {
     pub(super) fn own_object(&self, obj: V) -> Run<V> {
         if self.kind_matches(obj, K::Instance) {
             self.word(obj, K::Instance, 0)
+        } else if self.kind_matches(obj, K::Closure) {
+            Ok(self.function_fields(obj)?.map_or(obj, |fields| {
+                if fields[0] == V::UNDEFINED {
+                    obj
+                } else {
+                    fields[0]
+                }
+            }))
+        } else if self.kind_matches(obj, K::BuiltinFn) {
+            self.word(obj, K::BuiltinFn, 1)
+        } else if self.kind_matches(obj, K::BoundFn) {
+            self.word(obj, K::BoundFn, 2)
         } else {
             Ok(obj)
+        }
+    }
+    pub(super) fn ensure_own_object(&mut self, obj: V) -> Run<V> {
+        if self.kind_matches(obj, K::Closure) {
+            self.ordinary_function_own(obj)
+        } else {
+            self.own_object(obj)
         }
     }
     pub(super) fn instance(&mut self, proto: V) -> Run<V> {
@@ -47,7 +68,8 @@ impl Realm {
         self.record(K::Instance, &[own, proto], None)
     }
     pub(super) fn constructor(&mut self, mut cls: V) -> Run<V> {
-        if cls.native().is_some() || cls.typed_id().is_some() || self.kind_matches(cls, K::Closure)
+        if self.builtin_identity(cls)?.is_some()
+            || matches!(cls.reference(), Some((K::Closure | K::BoundFn, _)))
         {
             return Ok(cls);
         }
@@ -95,6 +117,22 @@ impl Realm {
             return Err(heap::type_error());
         }
         loop {
+            if matches!(
+                obj.reference(),
+                Some((K::Closure | K::BuiltinFn | K::BoundFn, _))
+            ) {
+                let own = self.ensure_own_object(obj)?;
+                if let Some((_, v)) = self.property(own, key)? {
+                    return Ok(Some(v));
+                }
+                self.function_prototype()?;
+                obj = self.proto_of(obj)?;
+                if obj == V::NULL {
+                    return Ok(None);
+                }
+                self.spend(1)?;
+                continue;
+            }
             match obj.reference().map(|(k, _)| k) {
                 Some(K::Instance) => {
                     self.spend(1)?;
@@ -141,6 +179,11 @@ impl Realm {
                             return self.typed()?.property(self, obj, bytes);
                         }
                         (Some(K::Class), b"prototype") => Some(self.word(obj, K::Class, 2)?),
+                        (Some(K::Class), b"name") => self
+                            .builtin_identity(self.word(obj, K::Class, 0)?)?
+                            .and_then(V::native)
+                            .map(|(_, name)| self.text(name.as_bytes()))
+                            .transpose()?,
                         (Some(K::Array), b"length") => {
                             Some(V::number(self.array_length(obj)? as f64))
                         }
