@@ -69,7 +69,10 @@ impl<'a, 'schema, S: Store> Reader<'a, 'schema, S> {
             return Ok(None);
         }
         let position = self.position(&record.position)?;
-        Ok(Some((position, Arc::new(Held::new(key, record)?))))
+        Ok(Some((
+            position,
+            Arc::new(Held::new(key, record, &mut Vec::new())?),
+        )))
     }
 
     pub fn position(&self, position: &Position) -> Result<Vec<u8>, Refusal> {
@@ -196,6 +199,9 @@ impl<'a, 'schema, S: Store> Reader<'a, 'schema, S> {
 
     pub fn patch(&self, lease: &Lease) -> Result<Rows, Refusal> {
         let mut held = lease.view.rows.as_ref().clone();
+        if lease.points.is_empty() {
+            return Ok(held);
+        }
         for (key, _) in lease.points.iter() {
             if let Some(position) = lease.view.keys.get(key) {
                 held.remove(position);
@@ -217,6 +223,7 @@ impl<'a, 'schema, S: Store> Reader<'a, 'schema, S> {
         .into_iter();
         let low = self.cut(&lease.view.low.cut)?;
         let high = self.cut(&lease.view.high.cut)?;
+        let mut buffer = Vec::new();
         for (key, point) in lease.points.iter() {
             let record = match &point.body {
                 Body::Deleted => continue,
@@ -233,7 +240,10 @@ impl<'a, 'schema, S: Store> Reader<'a, 'schema, S> {
             if record.position.order.starts_with(self.prefix) {
                 let position = self.position(&record.position)?;
                 if low < position && position < high {
-                    held.insert(position, Arc::new(Held::new(key.clone(), record)?));
+                    held.insert(
+                        position,
+                        Arc::new(Held::new(key.clone(), record, &mut buffer)?),
+                    );
                 }
             }
         }
@@ -270,13 +280,14 @@ impl<'a, 'schema, S: Store> Reader<'a, 'schema, S> {
         if records.len() != missing.len() {
             return Err(Refusal::DamagedStore);
         }
+        let mut buffer = Vec::new();
         for ((position, generation, key), value) in missing.into_iter().zip(records) {
             let record =
                 read_primary(self.collection, &key, value)?.ok_or(Refusal::DamagedStore)?;
             if record.generation != generation || self.position(&record.position)? != position {
                 return Err(Refusal::DamagedStore);
             }
-            rows.insert(position, Arc::new(Held::new(key, record)?));
+            rows.insert(position, Arc::new(Held::new(key, record, &mut buffer)?));
         }
         Ok(rows)
     }

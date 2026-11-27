@@ -23,7 +23,7 @@ pub(super) struct Held {
 }
 
 impl Held {
-    pub fn new(key: Vec<u8>, record: PrimaryRecord) -> Result<Self, Refusal> {
+    pub fn new(key: Vec<u8>, record: PrimaryRecord, buffer: &mut Vec<u8>) -> Result<Self, Refusal> {
         let value = Presented {
             at: Located {
                 identity: record.identity,
@@ -31,13 +31,13 @@ impl Held {
             },
             row: record.body,
         };
-        let mut bytes = Vec::new();
-        value.write(&mut bytes).map_err(|_| Refusal::DamagedStore)?;
+        buffer.clear();
+        value.write(buffer).map_err(|_| Refusal::DamagedStore)?;
         Ok(Self {
             key,
             generation: record.generation,
             value,
-            bytes: bytes.len(),
+            bytes: buffer.len(),
         })
     }
 }

@@ -2291,6 +2291,7 @@ grow = [
   [-2, "Gather the entering records directly and fence if a view read loses the store."],
   [5, "Keep ordered run and dirty-key state in the shared container and trap on internal invariants."],
   [229, "Apply committed point records within retained edges, extend missing positions, and expose accepted demand generation."],
+  [11, "Reuse the buffer that measures row sizes and skip point repair setup on an empty queue."],
 ]
 
 [[piece]]
