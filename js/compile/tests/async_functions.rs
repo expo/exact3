@@ -184,3 +184,95 @@ fn seeded_async_generators_queue_and_for_await_closes_the_iterator() {
         CallOutcome::Settled(Ok(Value::Number(32.)))
     );
 }
+
+#[test]
+fn seeded_for_await_uses_promise_resolution_and_preserves_iterator_arguments() {
+    let mut realm = load(
+        r#"
+        export async function main() {
+            const error = new Error('constructor');
+            const poison = Promise.resolve(1);
+            let reads = 0;
+            Object.defineProperty(poison, 'constructor', {get() { reads++; throw error; }});
+            try { await poison; return -1; } catch (e) { if (e !== error) return -2; }
+            try {
+                for await (const item of [poison]) return -3;
+            } catch (e) { if (e !== error) return -4; }
+
+            let next = -1, close = -1, closed = 0;
+            const iterable = { [Symbol.iterator]() {
+                return {
+                    next(...args) { next = args.length; return {value: 7, done: false}; },
+                    return(...args) {
+                        close = args.length;
+                        return {value: {then(resolve) { closed++; resolve(0); }}, done: true};
+                    }
+                };
+            }};
+            let result;
+            for await (const item of iterable) { result = item; break; }
+            if (reads !== 2 || next !== 0 || close !== 0 || closed !== 1) return -5;
+            return result;
+        }
+    "#,
+    );
+    assert_eq!(
+        realm.start_call("main", &[], &[], &Shape::Number, &mut Local),
+        CallOutcome::Settled(Ok(Value::Number(7.)))
+    );
+}
+
+#[test]
+fn async_from_sync_reactions_survive_checkpoints() {
+    pending_after_checkpoint(
+        r#"
+        let reject;
+        const pending = new Promise((_, fail) => { reject = fail; });
+        const reason = new Error('rejected');
+        let closed = 0;
+        const iterable = { [Symbol.iterator]() {
+            return {
+                next() { return {value: pending, done: false}; },
+                return() { closed++; throw new Error('close'); }
+            };
+        }};
+        export async function gather() {
+            try { for await (const item of iterable) return item; }
+            catch (e) { return e === reason ? closed : -1; }
+        }
+        export function signal() { reject(reason); }
+        "#,
+        1.,
+    );
+}
+
+#[test]
+fn seeded_generator_return_closes_destructuring_before_the_outer_iterator() {
+    let mut realm = load(
+        r#"
+        let log = 0;
+        const inner = { [Symbol.iterator]() { return {
+            next() { return {value: undefined, done: false}; },
+            return() { log = log * 10 + 1; return null; }
+        }; }};
+        const outer = { [Symbol.iterator]() { return {
+            next() { return {value: inner, done: false}; },
+            return() { log = log * 10 + 2; return {done: true}; }
+        }; }};
+        async function* sequence() {
+            let bound;
+            for await ([bound = yield 7] of outer) { log = -10; }
+        }
+        export async function main() {
+            const iterator = sequence();
+            if ((await iterator.next()).value !== 7) return -1;
+            try { await iterator.return(); return -2; }
+            catch (e) { return e instanceof TypeError ? log : -3; }
+        }
+    "#,
+    );
+    assert_eq!(
+        realm.start_call("main", &[], &[], &Shape::Number, &mut Local),
+        CallOutcome::Settled(Ok(Value::Number(12.)))
+    );
+}

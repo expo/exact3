@@ -87,7 +87,7 @@ pub(crate) fn encode(s: &Snapshot) -> EncodedSnapshot {
     let calls = &s.call_records;
     let s = &s.state;
     let mut w = b"EXSN".to_vec();
-    w.word(10);
+    w.word(11);
     w.word(2);
     let code = s.program.as_ref().map_or(&[][..], |p| p.0.wire.as_slice());
     w.extend(Sha256::digest(code));
@@ -525,7 +525,10 @@ fn records(s: &mut State, version: u32) -> Checked<()> {
                         .next()
                         .and_then(Realm::index)
                         .is_some_and(|tag| tag <= 8))
-                    && crate::promises::valid_record(words().collect::<Vec<_>>().as_slice())
+                    && crate::promises::valid_record(
+                        words().collect::<Vec<_>>().as_slice(),
+                        version,
+                    )
             }
             K::WeakMap | K::WeakSet | K::WeakRef => n == 0,
             K::FinalizationRegistry => n == 1 && words().next().is_some_and(|v| has(v, K::Closure)),
@@ -584,7 +587,7 @@ pub(crate) fn restore(
     require(r.take(4)? == b"EXSN", "snapshot magic")?;
     let version = r.word()?;
     require(
-        matches!(version, 2..=10) && r.word()? == 2,
+        matches!(version, 2..=11) && r.word()? == 2,
         "snapshot format or page ABI",
     )?;
     let digest = r.array::<32>()?;

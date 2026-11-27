@@ -384,15 +384,17 @@ impl Realm {
                             }
                             Builtin::Yield | Builtin::Await => {
                                 self.resumption()?;
-                                let frame = self.suspend(V::number(a.into()))?;
-                                let value = core_builtin::arg(&args, 0);
+                                let mut value = core_builtin::arg(&args, 0);
                                 let pause = if method.1 == Builtin::Await {
+                                    value = self.await_resolved(value, host)?;
+                                    self.root(value)?;
                                     suspension::Pause::Await
                                 } else {
                                     suspension::Pause::Yield(
                                         core_builtin::arg(&args, 1) == V::bool(true),
                                     )
                                 };
+                                let frame = self.suspend(V::number(a.into()))?;
                                 self.pause = Some((frame, pause));
                                 return Ok(Control::Return(value));
                             }

@@ -91,6 +91,8 @@ impl<'a> Compiler<'a> {
         value: Reg,
     ) -> Result<()> {
         let iterator = self.internal(b"\0iteratorRecord", &[value]);
+        let saved = self.reg();
+        self.frame().finalizers.push((saved, Vec::new()));
         let protected = self.pc();
         self.emit(Op::CheckFuel, &[]);
         for item in items {
@@ -110,6 +112,7 @@ impl<'a> Compiler<'a> {
             self.bind_prepared(pattern, place, value)?;
         }
         let end = self.pc();
+        let (_, transfers) = self.frame().finalizers.pop().unwrap();
         let normal = self.jump(Op::Jump, &[]);
         let error = self.reg();
         self.handler(protected, end, error);
@@ -119,6 +122,11 @@ impl<'a> Compiler<'a> {
         let ignored = self.reg();
         self.handler(close, close_end, ignored);
         self.emit(Op::Throw, &[error]);
+        for (patch, exit) in transfers {
+            self.here(patch);
+            self.internal(b"\0iteratorClose", &[iterator]);
+            self.exit(exit);
+        }
         self.here(normal);
         self.internal(b"\0iteratorClose", &[iterator]);
         Ok(())

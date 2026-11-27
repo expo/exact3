@@ -476,7 +476,7 @@ fn seeded_snapshot_digest_and_rehashed_corruption() {
     );
     assert_eq!(
         format!("{:x}", Sha256::digest(&encoded.bytes)),
-        "55e36fb6914c592ca5dc9feac8c4e2bcd8dbd2b45f565dd1fa4a5b53afd91dc8"
+        "9c3aaf44522c38647632fde750b40a50cca1402727908b1d8c4bc20a5d168e4d"
     );
     // Version 2 ends after the weak table. This fixture has no views or
     // intrinsic roots.

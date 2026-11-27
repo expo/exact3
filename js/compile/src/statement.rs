@@ -490,21 +490,14 @@ impl<'a> Compiler<'a> {
         self.target(labels, true, true);
         let source = self.expr(source)?;
         let iterator = self.internal(b"\0asyncIteratorRecord", &[source]);
-        let native = self.internal(b"\0asyncIteratorProtocol", &[iterator]);
+        let wrap = self.value(Op::LoadBool, &[1]);
         let head = self.pc();
-        let result = self.internal(b"\0asyncIteratorNext", &[iterator]);
-        let sync = self.jump(Op::JumpIfFalse, &[native]);
-        let awaited = self.await_value(result);
-        self.emit(Op::Move, &[result, awaited]);
-        self.here(sync);
+        let result = self.internal(b"\0asyncIteratorNext", &[iterator, wrap]);
+        let result = self.await_value(result);
         self.iterator_object(result);
         let done = self.get(result, "done");
         let end = self.jump(Op::JumpIfTrue, &[done]);
         let value = self.get(result, "value");
-        let native_value = self.jump(Op::JumpIfTrue, &[native]);
-        let awaited = self.await_value(value);
-        self.emit(Op::Move, &[value, awaited]);
-        self.here(native_value);
 
         let saved = self.reg();
         self.frame().finalizers.push((saved, Vec::new()));
@@ -523,14 +516,14 @@ impl<'a> Compiler<'a> {
         let thrown = self.reg();
         self.handler(protected, body_end, thrown);
         let close = self.pc();
-        self.close_async_iterator(iterator);
+        self.close_async_iterator(iterator, wrap);
         let close_end = self.pc();
         let ignored = self.reg();
         self.handler(close, close_end, ignored);
         self.emit(Op::Throw, &[thrown]);
         for (patch, exit) in transfers {
             self.here(patch);
-            self.close_async_iterator(iterator);
+            self.close_async_iterator(iterator, wrap);
             self.exit(exit);
         }
         self.here(end);
@@ -538,8 +531,8 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
-    fn close_async_iterator(&mut self, iterator: Reg) {
-        let result = self.internal(b"\0asyncIteratorClose", &[iterator]);
+    fn close_async_iterator(&mut self, iterator: Reg, wrap: Reg) {
+        let result = self.internal(b"\0asyncIteratorClose", &[iterator, wrap]);
         let result = self.await_value(result);
         self.iterator_object(result);
     }

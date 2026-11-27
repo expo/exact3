@@ -93,7 +93,11 @@ impl Realm {
     ) -> Run<()> {
         self.root(frame)?;
         self.root(value)?;
-        let promise = self.resolved(value, false, host)?;
+        let promise = if matches!(kind, FUNCTION_AWAIT | GENERATOR_AWAIT) {
+            value
+        } else {
+            self.resolved(value, false, host)?
+        };
         self.root(promise)?;
         let callback = self.record(K::NativeFn, &[V::int(kind), owner, frame], None)?;
         self.root(callback)?;

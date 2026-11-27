@@ -11,9 +11,9 @@ impl Host for Door {
     }
 }
 
+use Op::*;
 use exact_js_vm_api::test_fixtures;
 use sha2::{Digest, Sha256};
-use Op::*;
 
 fn body(name: &str, regs: u32, code: &[(Op, &[u32])]) -> Function {
     let mut f = Function::new(name, regs);
@@ -335,7 +335,7 @@ fn seeded_ephemeron_fixpoint_and_ordered_cleanup_replay() {
     assert!(observations.windows(2).all(|pair| pair[0] == pair[1]));
     assert_eq!(
         format!("{:x}", Sha256::digest(&observations[0].2)),
-        "101ab778aea2e7211a28420654be55c1f529950409ae0ba55adaeb9e1ae3d293"
+        "ddead5e48cf3ba40df90a492f96673a0cdc5d4915a92f029b249d6273e09b382"
     );
 }
 

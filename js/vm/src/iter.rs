@@ -39,7 +39,19 @@ impl Realm {
         Ok(V::bool(flag == Some(V::bool(true))))
     }
 
-    pub(super) fn async_iterator_next(&mut self, record: V, host: &mut dyn Host) -> Run<V> {
+    pub(super) fn async_iterator_next(
+        &mut self,
+        record: V,
+        wrap: V,
+        host: &mut dyn Host,
+    ) -> Run<V> {
+        if wrap == V::bool(true) && self.async_iterator_protocol(record)? == V::bool(false) {
+            return self.async_from_sync(record, false, host);
+        }
+        self.iterator_next_result(record, host)
+    }
+
+    fn iterator_next_result(&mut self, record: V, host: &mut dyn Host) -> Run<V> {
         if self.word(record, K::IteratorRecord, 2)? != V::UNDEFINED {
             return self.delegate_next(record, V::int(0), V::UNDEFINED, host);
         }
@@ -48,7 +60,15 @@ impl Realm {
         self.callback(next, iterator, &[], host)
     }
 
-    pub(super) fn async_iterator_close(&mut self, record: V, host: &mut dyn Host) -> Run<V> {
+    pub(super) fn async_iterator_close(
+        &mut self,
+        record: V,
+        wrap: V,
+        host: &mut dyn Host,
+    ) -> Run<V> {
+        if wrap == V::bool(true) && self.async_iterator_protocol(record)? == V::bool(false) {
+            return self.async_from_sync(record, true, host);
+        }
         if self.word(record, K::IteratorRecord, 2)? == V::UNDEFINED {
             let iterator = self.word(record, K::IteratorRecord, 0)?;
             let close = self.get_value(iterator, Key::Name(b"return"), host)?;
@@ -57,6 +77,76 @@ impl Realm {
             }
         }
         self.iterator_result(V::UNDEFINED, true)
+    }
+
+    fn async_from_sync(&mut self, record: V, closing: bool, host: &mut dyn Host) -> Run<V> {
+        let promise = self.promise()?;
+        self.root(promise)?;
+        let mut close_on_rejection = V::UNDEFINED;
+        let step = (|| {
+            let iterator = self.word(record, K::IteratorRecord, 0)?;
+            let indexed = self.word(record, K::IteratorRecord, 2)? != V::UNDEFINED;
+            let result = if closing {
+                let close = if indexed {
+                    V::UNDEFINED
+                } else {
+                    self.get_value(iterator, Key::Name(b"return"), host)?
+                };
+                if matches!(close, V::UNDEFINED | V::NULL) {
+                    let result = self.iterator_result(V::UNDEFINED, true)?;
+                    return self.settle_js(promise, result, false, host);
+                }
+                self.callback(close, iterator, &[], host)?
+            } else {
+                self.iterator_next_result(record, host)?
+            };
+            if !result.is_object() {
+                return Err(type_error());
+            }
+            self.root(result)?;
+            let done = self.get_value(result, Key::Name(b"done"), host)?;
+            let done = self.builtin_truthy(done);
+            let value = self.get_value(result, Key::Name(b"value"), host)?;
+            self.root(value)?;
+            if !closing && !done {
+                close_on_rejection = record;
+            }
+            let wrapped = self.await_resolved(value, host)?;
+            self.root(wrapped)?;
+            let callback = self.record(
+                K::NativeFn,
+                &[
+                    V::int(promises::ASYNC_FROM_SYNC),
+                    V::bool(done),
+                    close_on_rejection,
+                ],
+                None,
+            )?;
+            self.root(callback)?;
+            self.react(wrapped, callback, promise)
+        })();
+        match step {
+            Ok(()) => {}
+            Err(Failure::Thrown(message)) => {
+                let error = self.thrown_value(&message)?;
+                self.root(error)?;
+                self.close_after_rejection(close_on_rejection, host)?;
+                self.settle(promise, error, true)?;
+            }
+            Err(error) => return Err(error),
+        }
+        Ok(promise)
+    }
+
+    pub(super) fn close_after_rejection(&mut self, record: V, host: &mut dyn Host) -> Run<()> {
+        if record != V::UNDEFINED {
+            match self.close_iterator_record(record, host) {
+                Ok(_) => {}
+                Err(Failure::Thrown(_)) => self.thrown = None,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn iterator_record(&mut self, value: V, host: &mut dyn Host) -> Run<V> {

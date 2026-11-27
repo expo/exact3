@@ -2,7 +2,9 @@ use super::*;
 use core_builtin::arg;
 use exact_js_builtins_core::{Group, Operation as Op};
 use heap::type_error;
-pub(super) fn valid_record(w: &[V]) -> bool {
+pub(super) const ASYNC_FROM_SYNC: i32 = 14;
+
+pub(super) fn valid_record(w: &[V], version: u32) -> bool {
     let kind = |i: usize, k| {
         w.get(i)
             .and_then(|v| v.reference())
@@ -17,6 +19,12 @@ pub(super) fn valid_record(w: &[V]) -> bool {
             w.len() == 3
                 && kind(1, K::AsyncGenerator)
                 && (w[2] == V::UNDEFINED || kind(2, K::Suspended))
+        }
+        Some(14) => {
+            version >= 11
+                && w.len() == 3
+                && w[1].as_bool().is_some()
+                && (w[2] == V::UNDEFINED || kind(2, K::IteratorRecord))
         }
         Some(2) => w.len() == 3,
         Some(3) => w.len() == 2,
@@ -118,6 +126,19 @@ impl Realm {
         self.root(p)?;
         self.settle_js(p, v, reject, host)?;
         Ok(p)
+    }
+    pub(super) fn await_resolved(&mut self, value: V, host: &mut dyn Host) -> Run<V> {
+        if !self.kind_matches(value, K::Promise) {
+            return self.resolved(value, false, host);
+        }
+        let constructor = self.get_value(value, seam::Key::Name(b"constructor"), host)?;
+        if constructor == self.core_global(b"Promise")? {
+            return Ok(value);
+        }
+        let promise = self.promise()?;
+        self.root(promise)?;
+        self.settle(promise, value, false)?;
+        Ok(promise)
     }
     pub(super) fn named(&mut self, obj: V, name: &[u8], v: V) -> Run<()> {
         self.root(v)?;
@@ -235,6 +256,15 @@ impl Realm {
             10..=13 => self
                 .async_generator_job(tag, cb, v, err, host)
                 .map(|()| (V::UNDEFINED, false)),
+            14 => {
+                let iterator = self.word(cb, K::NativeFn, 2)?;
+                if err {
+                    self.close_after_rejection(iterator, host)?;
+                    return Ok((v, true));
+                }
+                let done = self.word(cb, K::NativeFn, 1)? == V::bool(true);
+                Ok((self.iterator_result(v, done)?, false))
+            }
             8 => {
                 let p = self.word(cb, K::NativeFn, 1)?;
                 let f = self.word(cb, K::NativeFn, 2)?;
