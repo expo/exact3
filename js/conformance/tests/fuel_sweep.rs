@@ -538,6 +538,18 @@ fn unit_body(holder: &str, name: &str) -> Option<&'static str> {
         ("typed-array", "entries") => "for (const v of @X.entries()) {}",
         ("data", "getUint8") => "DV.getUint8(0)",
         ("data", "setUint8") => "DV.setUint8(0, 1)",
+        ("data", "getInt8") => "DV.getInt8(0)",
+        ("data", "setInt8") => "DV.setInt8(0, -1)",
+        ("data", "getInt16") => "DV.getInt16(0)",
+        ("data", "setInt16") => "DV.setInt16(0, -1)",
+        ("data", "getUint16") => "DV.getUint16(0)",
+        ("data", "setUint16") => "DV.setUint16(0, 1)",
+        ("data", "getFloat16") => "DV.getFloat16(0)",
+        ("data", "setFloat16") => "DV.setFloat16(0, 1.5)",
+        ("data", "getBigInt64") => "DV.getBigInt64(0)",
+        ("data", "setBigInt64") => "DV.setBigInt64(0, -1n)",
+        ("data", "getBigUint64") => "DV.getBigUint64(0)",
+        ("data", "setBigUint64") => "DV.setBigUint64(0, 1n)",
         ("data", "getInt32") => "DV.getInt32(0)",
         ("data", "setInt32") => "DV.setInt32(0, 1)",
         ("data", "getUint32") => "DV.getUint32(0)",
@@ -568,6 +580,13 @@ fn unit_body(holder: &str, name: &str) -> Option<&'static str> {
         ("constructor", "BigInt64Array" | "BigUint64Array") => "new C(B)",
         ("constructor", _) => "new C(A)",
         ("Iterator", "from") => "Iterator.from(A).toArray()",
+        ("Iterator", "concat") => {
+            "Iterator.concat(A.values().take(8), A.values().take(8)).toArray()"
+        }
+        ("Iterator", "zip") => "Iterator.zip([A.values().take(8), A.values().take(8)]).toArray()",
+        ("Iterator", "zipKeyed") => {
+            "Iterator.zipKeyed({x: A.values().take(8), y: A.values().take(8)}).toArray()"
+        }
         ("iterator-prototype", "toArray") => "A.values().toArray()",
         ("iterator-prototype", "reduce") => "A.values().reduce((a) => a)",
         ("iterator-prototype", "every") => "if (!A.values().every(() => true)) throw 0",
@@ -579,6 +598,10 @@ fn unit_body(holder: &str, name: &str) -> Option<&'static str> {
         ("iterator-prototype", "take") => "A.values().take(A.length).toArray()",
         ("iterator-prototype", "drop") => "A.values().drop(1).toArray()",
         ("iterator-prototype", "flatMap") => "A.values().flatMap((x) => [x]).toArray()",
+        ("iterator-prototype", "includes") => "A.values().take(8).includes(-1)",
+        ("iterator-prototype", "join") => "A.values().take(8).join(',')",
+        ("iterator-prototype", "chunks") => "A.values().take(8).chunks(4).toArray()",
+        ("iterator-prototype", "windows") => "A.values().take(8).windows(4).toArray()",
         ("iterator-wrapper", "next") => "Iterator.from({next() { return {done: true} }}).next()",
         ("iterator-wrapper", "return") => {
             "Iterator.from({next() { return {done: true} }}).return()"

@@ -367,6 +367,10 @@ impl Realm {
             Group::Array | Group::StaticArray => self.array_method(name, recv, args, host),
             Group::String | Group::StaticString => self.string_method(name, recv, args, host),
             Group::StaticObject | Group::Object => self.object_builtin(name, recv, args, host),
+            Group::StaticIterator if name == Op::Concat => self.iterator_concat(args, host),
+            Group::StaticIterator if matches!(name, Op::Zip | Op::ZipKeyed) => {
+                self.iterator_zip(name, x, arg(args, 1), host)
+            }
             Group::StaticIterator => self.iterator_from(x, host),
             Group::IteratorPrototype
                 if matches!(

@@ -23,92 +23,8 @@ const TYPES: [&[u8]; 11] = [
 const WIDTH: [usize; 11] = [1, 1, 1, 1, 2, 2, 4, 4, 4, 8, 1];
 const CLAMPED: u8 = 10;
 const BASE: u16 = 16;
-const METHODS: [TypedMember; 14] = [
-    TypedMember {
-        name: b"slice",
-        id: BASE + 0,
-        length: 2,
-        getter: false,
-    },
-    TypedMember {
-        name: b"subarray",
-        id: BASE + 1,
-        length: 2,
-        getter: false,
-    },
-    TypedMember {
-        name: b"fill",
-        id: BASE + 2,
-        length: 1,
-        getter: false,
-    },
-    TypedMember {
-        name: b"set",
-        id: BASE + 3,
-        length: 1,
-        getter: false,
-    },
-    TypedMember {
-        name: b"getUint8",
-        id: BASE + 4,
-        length: 1,
-        getter: false,
-    },
-    TypedMember {
-        name: b"setUint8",
-        id: BASE + 5,
-        length: 2,
-        getter: false,
-    },
-    TypedMember {
-        name: b"getInt32",
-        id: BASE + 6,
-        length: 1,
-        getter: false,
-    },
-    TypedMember {
-        name: b"setInt32",
-        id: BASE + 7,
-        length: 2,
-        getter: false,
-    },
-    TypedMember {
-        name: b"getUint32",
-        id: BASE + 8,
-        length: 1,
-        getter: false,
-    },
-    TypedMember {
-        name: b"setUint32",
-        id: BASE + 9,
-        length: 2,
-        getter: false,
-    },
-    TypedMember {
-        name: b"getFloat32",
-        id: BASE + 10,
-        length: 1,
-        getter: false,
-    },
-    TypedMember {
-        name: b"setFloat32",
-        id: BASE + 11,
-        length: 2,
-        getter: false,
-    },
-    TypedMember {
-        name: b"getFloat64",
-        id: BASE + 12,
-        length: 1,
-        getter: false,
-    },
-    TypedMember {
-        name: b"setFloat64",
-        id: BASE + 13,
-        length: 2,
-        getter: false,
-    },
-];
+const FLOAT16: u8 = 14;
+mod binary16;
 
 const fn member(name: &'static [u8], id: u16, length: i32, getter: bool) -> TypedMember {
     TypedMember {
@@ -137,10 +53,10 @@ const SHARED_BUFFER: &[TypedMember] = &[
     member(b"byteLength", 32, 0, true),
 ];
 const TYPED_ARRAY_PREFIX: [TypedMember; 8] = [
-    METHODS[0],
-    METHODS[1],
-    METHODS[2],
-    METHODS[3],
+    member(b"slice", 0, 2, false),
+    member(b"subarray", 1, 2, false),
+    member(b"fill", 2, 1, false),
+    member(b"set", 3, 1, false),
     TypedMember {
         name: b"length",
         id: BASE + 16,
@@ -213,36 +129,35 @@ typed_methods! {
     With, b"with", 2;
 }
 
-const DATA_VIEW: &[TypedMember] = &[
-    METHODS[4],
-    METHODS[5],
-    METHODS[6],
-    METHODS[7],
-    METHODS[8],
-    METHODS[9],
-    METHODS[10],
-    METHODS[11],
-    METHODS[12],
-    METHODS[13],
-    TypedMember {
-        name: b"byteLength",
-        id: BASE + 20,
-        length: 0,
-        getter: true,
-    },
-    TypedMember {
-        name: b"byteOffset",
-        id: BASE + 21,
-        length: 0,
-        getter: true,
-    },
-    TypedMember {
-        name: b"buffer",
-        id: BASE + 22,
-        length: 0,
-        getter: true,
-    },
-];
+macro_rules! data_view_numbers {
+    ($($kind:expr, $get:literal, $set:literal, $id:literal);* $(;)?) => {
+        pub const DATA_VIEW: &[TypedMember] = &[
+            member(b"byteLength", 20, 0, true),
+            member(b"byteOffset", 21, 0, true),
+            member(b"buffer", 22, 0, true),
+            $(member($get, $id, 1, false), member($set, $id + 1, 2, false),)*
+        ];
+        fn data_view_number(method: u16) -> Option<(u8, bool)> {
+            let kind = match method & !1 {
+                $($id => $kind,)*
+                _ => return None,
+            };
+            Some((kind, method & 1 == 1))
+        }
+    }
+}
+data_view_numbers! {
+    3, b"getUint8", b"setUint8", 4;
+    6, b"getInt32", b"setInt32", 6;
+    7, b"getUint32", b"setUint32", 8;
+    8, b"getFloat32", b"setFloat32", 10;
+    9, b"getFloat64", b"setFloat64", 12;
+    2, b"getInt8", b"setInt8", 34;
+    4, b"getInt16", b"setInt16", 36;
+    5, b"getUint16", b"setUint16", 38;
+    FLOAT16, b"getFloat16", b"setFloat16", 40;
+}
+
 fn range() -> Failure {
     Failure::Thrown("RangeError".into())
 }
@@ -280,7 +195,11 @@ fn kind(v: V) -> Option<K> {
     v.reference().map(|(k, _)| k)
 }
 fn width(kind: u8) -> R<usize> {
-    WIDTH.get(usize::from(kind)).copied().ok_or_else(ty)
+    if kind == FLOAT16 {
+        Ok(2)
+    } else {
+        WIDTH.get(usize::from(kind)).copied().ok_or_else(ty)
+    }
 }
 fn offset(view: BufferView, i: usize, width: usize) -> R<usize> {
     i.checked_mul(width)
@@ -324,6 +243,7 @@ fn decode(kind: u8, bytes: &[u8], little: bool) -> R<f64> {
                 n
             }
         }
+        FLOAT16 => binary16::decode(u as u16),
         _ => return Err(ty()),
     })
 }
@@ -334,6 +254,7 @@ fn encode(kind: u8, n: f64, bytes: &mut [u8], little: bool) -> R<()> {
         8 => u64::from(if n.is_nan() { NAN32 } else { n as f32 }.to_bits()),
         9 => if n.is_nan() { NAN64 } else { n }.to_bits(),
         CLAMPED => n.clamp(0., 255.).round_ties_even() as u64,
+        FLOAT16 => u64::from(binary16::encode(n)),
         _ => return Err(ty()),
     };
     let out = bytes.get_mut(..width).ok_or_else(range)?;
@@ -575,7 +496,9 @@ impl TypedArrays {
         {
             return Err(range());
         }
-        if (source.kind >= 11) != (dest.kind >= 11) {
+        if exact_js_vm::bigint_element_kind(source.kind)
+            != exact_js_vm::bigint_element_kind(dest.kind)
+        {
             return Err(ty());
         }
         if source.kind == dest.kind {
@@ -597,10 +520,67 @@ impl TypedArrays {
         Ok(())
     }
 }
+impl TypedArrays {
+    fn call_data_number(
+        &self,
+        r: &mut Realm,
+        receiver: V,
+        kind: u8,
+        set: bool,
+        args: &[V],
+        host: &mut dyn Host,
+    ) -> R<V> {
+        // ECMA-262 §25.3.1.5 and §25.3.1.6: the index and the value
+        // convert, then the view is witnessed and bounded.
+        if r.view(receiver)?.kind != 1 {
+            return Err(ty());
+        }
+        let at = index(r.builtin_number(args.first().copied().unwrap_or(V::UNDEFINED), host)?)?;
+        let value = if set {
+            Some(r.builtin_number(args.get(1).copied().unwrap_or(V::UNDEFINED), host)?)
+        } else {
+            None
+        };
+        let little = args
+            .get(if set { 2 } else { 1 })
+            .is_some_and(|&v| r.builtin_truthy(v));
+        let len = width(kind)?;
+        let (view, part) = data_range(r, receiver, at, len)?;
+        if let Some(n) = value {
+            let bytes = r
+                .writable_buffer(view.buffer)?
+                .get_mut(part)
+                .ok_or_else(range)?;
+            encode(kind, n, bytes, little)?;
+            Ok(V::UNDEFINED)
+        } else {
+            let bytes = r.buffer_bytes(view.buffer)?.get(part).ok_or_else(range)?;
+            Ok(V::number(decode(kind, bytes, little)?))
+        }
+    }
+}
+
+/// Re-read the DataView after argument conversions and return its byte range.
+pub fn data_range(
+    r: &Realm,
+    receiver: V,
+    at: usize,
+    width: usize,
+) -> R<(BufferView, Range<usize>)> {
+    let (view, bytes) = r.view_bytes(receiver)?;
+    bytes.ok_or_else(ty)?;
+    if byte_range(at, width)?.end > view.length as usize {
+        return Err(range());
+    }
+    Ok((view, byte_range(offset(view, at, 1)?, width)?))
+}
+
 impl TypedArrayProvider for TypedArrays {
     fn constructor_name(&self, id: u16) -> Option<&'static [u8]> {
         if id == SHARED_BUFFER_ID {
             Some(b"SharedArrayBuffer")
+        } else if id == u16::from(FLOAT16) {
+            Some(b"Float16Array")
         } else {
             TYPES.get(usize::from(id)).copied()
         }
@@ -629,6 +609,8 @@ impl TypedArrayProvider for TypedArrays {
     fn global(&self, name: &[u8]) -> Option<u16> {
         if name == b"SharedArrayBuffer" {
             Some(SHARED_BUFFER_ID)
+        } else if name == b"Float16Array" {
+            Some(u16::from(FLOAT16))
         } else {
             TYPES.iter().position(|n| *n == name).map(|i| i as u16)
         }
@@ -740,6 +722,9 @@ impl TypedArrayProvider for TypedArrays {
             }
             return Ok(out);
         }
+        if let Some((kind, set)) = data_view_number(method) {
+            return self.call_data_number(r, recv, kind, set, args, host);
+        }
         if method >= 15 {
             let name = match method {
                 15 if r.buffer_bounds(recv).is_ok_and(|bounds| !bounds.shared) => {
@@ -749,7 +734,7 @@ impl TypedArrayProvider for TypedArrays {
                     TYPED_ARRAY[usize::from(method - 12)].name
                 }
                 20..=22 if kind(recv) == Some(K::TypedArray) && r.view(recv)?.kind == 1 => {
-                    DATA_VIEW[usize::from(method - 10)].name
+                    DATA_VIEW[usize::from(method - 20)].name
                 }
                 _ => return Err(ty()),
             };
@@ -768,40 +753,6 @@ impl TypedArrayProvider for TypedArrays {
                     index(r.builtin_number(args.get(1).copied().unwrap_or(V::UNDEFINED), host)?)?;
                 self.copy(r, recv, *args.first().ok_or_else(ty)?, off, None, host)?;
                 Ok(V::UNDEFINED)
-            }
-            4..=13 if v.kind == 1 => {
-                // ECMA-262 §25.3.1.5 and §25.3.1.6: the index and the value
-                // convert, then the view is witnessed and bounded.
-                let k = [3, 6, 7, 8, 9][((method - 4) / 2) as usize];
-                let set = method % 2 == 1;
-                let i =
-                    index(r.builtin_number(args.first().copied().unwrap_or(V::UNDEFINED), host)?)?;
-                let n = if set {
-                    Some(r.builtin_number(args.get(1).copied().unwrap_or(V::UNDEFINED), host)?)
-                } else {
-                    None
-                };
-                let le = args
-                    .get(if set { 2 } else { 1 })
-                    .is_some_and(|&v| r.builtin_truthy(v));
-                let (v, bytes) = r.view_bytes(recv)?;
-                bytes.ok_or_else(ty)?;
-                let width = width(k)?;
-                if byte_range(i, width)?.end > v.length as usize {
-                    return Err(range());
-                }
-                let part = byte_range(offset(v, i, 1)?, width)?;
-                if let Some(n) = n {
-                    let out = r
-                        .writable_buffer(v.buffer)?
-                        .get_mut(part)
-                        .ok_or_else(range)?;
-                    encode(k, n, out, le)?;
-                    Ok(V::UNDEFINED)
-                } else {
-                    let bytes = r.buffer_bytes(v.buffer)?.get(part).ok_or_else(range)?;
-                    Ok(V::number(decode(k, bytes, le)?))
-                }
             }
             _ => Err(ty()),
         }

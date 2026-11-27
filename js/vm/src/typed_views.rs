@@ -57,7 +57,11 @@ impl Realm {
         let short = matches!(args, [length] if length
             .as_number()
             .is_some_and(|n| (actual.length as f64) < n));
-        if bytes.is_none() || actual.kind == 1 || (actual.kind >= 11) != (kind >= 11) || short {
+        if bytes.is_none()
+            || actual.kind == 1
+            || typed::bigint_element_kind(actual.kind) != typed::bigint_element_kind(kind)
+            || short
+        {
             return Err(type_error());
         }
         Ok(value)
@@ -79,7 +83,7 @@ impl Realm {
         value: V,
         host: &mut dyn Host,
     ) -> Run<V> {
-        if kind >= 11 {
+        if typed::bigint_element_kind(kind) {
             let bits = self.bigint_to_bits64(value, host)?;
             self.bigint_from_bits64(bits, kind == 11)
         } else {

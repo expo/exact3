@@ -23,6 +23,9 @@ fn property(n: &str, o: &Options) -> u32 {
     match n {
         "match" | "matchAll" | "search" => RegExp as u32,
         "normalize" => Normalize as u32,
+        "getBigInt64" | "getBigUint64" | "setBigInt64" | "setBigUint64" => {
+            BigInt as u32 | TypedArrays as u32
+        }
         "toLocaleString" | "localeCompare" if o.declared_locales => Intl as u32,
         _ => 0,
     }

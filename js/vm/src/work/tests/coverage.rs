@@ -9,6 +9,8 @@ pub(super) const OPCODES: &[(Op, Case)] = &[
     (Op::GetElem, Case::ElementIndex),
     (Op::DeleteProp, Case::DictionaryDelete),
     (Op::DeleteElem, Case::DictionaryDelete),
+    (Op::NewModuleNamespace, Case::ModuleNamespace),
+    (Op::CheckImportOptions, Case::ImportOptions),
 ];
 
 pub(super) const BUILTINS: &[(Group, Operation, Case)] = &[
@@ -41,6 +43,9 @@ const PROGRAM_FIXTURES: &[(Group, Operation)] = &[
     (Group::ErrorStack, Operation::GetStack),
     (Group::ErrorStack, Operation::SetStack),
     (Group::StaticIterator, Operation::From),
+    (Group::StaticIterator, Operation::Concat),
+    (Group::StaticIterator, Operation::Zip),
+    (Group::StaticIterator, Operation::ZipKeyed),
     (Group::IteratorPrototype, Operation::IteratorToArray),
     (Group::IteratorPrototype, Operation::Reduce),
     (Group::IteratorPrototype, Operation::Every),
@@ -52,6 +57,10 @@ const PROGRAM_FIXTURES: &[(Group, Operation)] = &[
     (Group::IteratorPrototype, Operation::Take),
     (Group::IteratorPrototype, Operation::Drop),
     (Group::IteratorPrototype, Operation::FlatMap),
+    (Group::IteratorPrototype, Operation::Includes),
+    (Group::IteratorPrototype, Operation::Join),
+    (Group::IteratorPrototype, Operation::Chunks),
+    (Group::IteratorPrototype, Operation::Windows),
     (Group::IteratorWrapper, Operation::Next),
     (Group::IteratorWrapper, Operation::IteratorReturn),
     (Group::IteratorHelper, Operation::Next),

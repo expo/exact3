@@ -39,6 +39,7 @@ const TYPED: &[&str] = &[
     "Int32Array",
     "Uint32Array",
     "Float32Array",
+    "Float16Array",
     "Float64Array",
 ];
 const ERRORS: [&str; 8] = [

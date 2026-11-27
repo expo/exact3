@@ -39,6 +39,7 @@ mod collections;
 mod intrinsics;
 mod iter;
 mod iterator_helpers;
+mod iterator_zip;
 mod json;
 mod promises;
 mod properties;
@@ -47,7 +48,8 @@ mod suspension;
 pub use exact_js_builtins_core::Operation as RegExpOperation;
 pub use regexp::RegExpProvider;
 pub use typed::{
-    BufferBounds, BufferView, BuiltinResult, TypedArrayProvider, TypedMember, SHARED_BUFFER_ID,
+    bigint_element_kind, BufferBounds, BufferView, BuiltinResult, TypedArrayProvider, TypedMember,
+    SHARED_BUFFER_ID,
 };
 pub use typed_array_methods::TypedArrayMethod;
 mod array_iteration;

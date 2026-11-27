@@ -107,6 +107,200 @@ fn seeded_lazy_iterator_helpers_advance_and_close_their_source_once() {
 }
 
 #[test]
+fn seeded_concat_opens_each_source_once_and_replays_the_active_iterator() {
+    let source = r#"
+        let combined, gets, opens, reads, closes;
+        export function prepare(size, early) {
+            gets = opens = reads = closes = 0;
+            const input = [];
+            for (let i = 0; i < size; i++) input.push({
+                get [Symbol.iterator]() {
+                    gets++;
+                    return function() {
+                        opens++;
+                        let step = 0;
+                        return {
+                            next() { reads++; return { done: step++ > 0, value: i }; },
+                            return() { closes++; return { done: true }; }
+                        };
+                    };
+                }
+            });
+            combined = Iterator.concat(...input);
+            if (early) combined.next();
+            return gets === size && opens === 0 && reads === 0 && closes === 0;
+        }
+        export function advance() { return combined.next().value; }
+        export function finish() {
+            combined.return();
+            return combined.next().done && opens === 2 && reads === 3 && closes === 1;
+        }
+    "#;
+    let call = |realm: &mut exact_js_vm::Realm, export, shape| {
+        realm.start_call(export, &[], &[], shape, &mut LocalHost)
+    };
+    for size in [8., 64.] {
+        for early in [false, true] {
+            let mut realm = module(source, Mode::Module, Limits::default()).unwrap();
+            let started = std::time::Instant::now();
+            assert_eq!(
+                realm.start_call(
+                    "prepare",
+                    &[Value::Number(size), Value::Bool(early)],
+                    &[Shape::Number, Shape::Bool],
+                    &Shape::Bool,
+                    &mut LocalHost
+                ),
+                CallOutcome::Settled(Ok(Value::Bool(!early)))
+            );
+            println!("{size} inputs, early {early}: {:?}", started.elapsed());
+            if early {
+                continue;
+            }
+            assert_eq!(
+                call(&mut realm, "advance", &Shape::Number),
+                CallOutcome::Settled(Ok(Value::Number(0.)))
+            );
+            let snapshot = realm.snapshot().unwrap();
+            let mut fork = exact_js_vm::Realm::fork(&snapshot).unwrap();
+            let mut decoded = exact_js_vm::Realm::from_checkpoint(
+                &exact_js_vm::Realm::encode_snapshot(&snapshot),
+                Limits::default(),
+            )
+            .unwrap();
+            for current in [&mut realm, &mut fork, &mut decoded] {
+                assert_eq!(
+                    call(current, "advance", &Shape::Number),
+                    CallOutcome::Settled(Ok(Value::Number(1.)))
+                );
+                assert_eq!(
+                    call(current, "finish", &Shape::Bool),
+                    CallOutcome::Settled(Ok(Value::Bool(true)))
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn seeded_iterator_includes_and_join_preserve_effect_order() {
+    let source = r#"
+        export function run(){
+            let gets = 0, pulls = 0, closes = 0;
+            const source = {
+                get next(){ gets++; return function(){
+                    const index = pulls++;
+                    return {done: index > 2, get value(){if (index === 0) throw 19; return NaN}};
+                } },
+                return(){ closes++; return {} }
+            };
+            if (!Iterator.prototype.includes.call(source, NaN, 1) || gets !== 1 || pulls !== 2 || closes !== 1) return false;
+            try { Iterator.prototype.join.call(source, {toString(){throw 27}}); }
+            catch(e) { if (e !== 27) return false; }
+            return gets === 1 && closes === 2 && ['a', null, undefined, 'b'].values().join('|') === 'a|||b';
+        }
+    "#;
+    let mut realm = module(source, Mode::Module, Limits::default()).unwrap();
+    assert_eq!(
+        realm.start_call("run", &[], &[], &Shape::Bool, &mut LocalHost),
+        CallOutcome::Settled(Ok(Value::Bool(true)))
+    );
+}
+
+#[test]
+fn seeded_windows_keep_one_cursor_and_publish_independent_arrays() {
+    let source = r#"
+        export function run(width, extra) {
+            let reads = 0, closes = 0;
+            const source = {
+                next() { return {done: false, value: reads++}; },
+                return() { closes++; return {}; }
+            };
+            const windows = Iterator.prototype.windows.call(source, width);
+            const first = windows.next().value;
+            first[1] = -1;
+            if (extra) windows.next();
+            const second = windows.next().value;
+            windows.return();
+            return reads === width + 1 && closes === 1 && first !== second &&
+                second.length === width && second[0] === 1 && second[width - 1] === width &&
+                windows.next().done && [2,3].values().chunks(width).next().value.join() === '2,3' &&
+                [2,3].values().windows(width, 'allow-partial').next().value.join() === '2,3';
+        }
+    "#;
+    let mut realm = module(source, Mode::Module, Limits::default()).unwrap();
+    for width in [8., 64.] {
+        for extra in [false, true] {
+            let started = std::time::Instant::now();
+            let before = realm.fuel_spent();
+            let answer = realm.start_call(
+                "run",
+                &[Value::Number(width), Value::Bool(extra)],
+                &[Shape::Number, Shape::Bool],
+                &Shape::Bool,
+                &mut LocalHost,
+            );
+            println!(
+                "width {width}, extra {extra}: {} fuel in {:?}",
+                realm.fuel_spent() - before,
+                started.elapsed()
+            );
+            assert_eq!(answer, CallOutcome::Settled(Ok(Value::Bool(!extra))));
+        }
+    }
+}
+
+#[test]
+fn seeded_zip_reads_each_live_input_once_and_closes_in_reverse_order() {
+    let source = r#"
+        export function run(size, seed) {
+            let reads = 0, closed = '';
+            const sources = [], keyed = {};
+            for (let i = 0; i < size; i++) {
+                let row = 0;
+                sources.push({
+                    next() { reads++; return {done: row >= 2, value: row++ + i}; },
+                    return() { closed += i + ','; return {}; }
+                });
+                keyed['k' + i] = [i, i + 1];
+            }
+            const zipped = Iterator.zip(sources);
+            const first = zipped.next().value;
+            if (seed) zipped.next();
+            const second = zipped.next().value;
+            zipped.return();
+            const result = Array.from(Iterator.zipKeyed(keyed, {mode:'strict'}));
+            let expected = '';
+            for (let i = size - 1; i >= 0; i--) expected += i + ',';
+            return reads === size * 2 && closed === expected && first !== second &&
+                first[size - 1] === size - 1 && second[size - 1] === size &&
+                result.length === 2 && Object.getPrototypeOf(result[0]) === null &&
+                result[1]['k' + (size - 1)] === size;
+        }
+    "#;
+    let mut realm = module(source, Mode::Module, Limits::default()).unwrap();
+    for size in [8., 64.] {
+        for seed in [false, true] {
+            let started = std::time::Instant::now();
+            let before = realm.fuel_spent();
+            let answer = realm.start_call(
+                "run",
+                &[Value::Number(size), Value::Bool(seed)],
+                &[Shape::Number, Shape::Bool],
+                &Shape::Bool,
+                &mut LocalHost,
+            );
+            println!(
+                "zip width {size}, seed {seed}: {} fuel in {:?}",
+                realm.fuel_spent() - before,
+                started.elapsed()
+            );
+            assert_eq!(answer, CallOutcome::Settled(Ok(Value::Bool(!seed))));
+        }
+    }
+}
+
+#[test]
 fn counted_lazy_pipeline_consumes_only_the_requested_prefix() {
     let source = r#"
         export function run(size, seed) {

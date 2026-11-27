@@ -1,5 +1,5 @@
 use super::{range, type_error, BuiltinResult as R};
-use exact_js_typed_arrays::{index, TypedArrays};
+use exact_js_typed_arrays::{data_range, index, TypedArrays, DATA_VIEW};
 use exact_js_vm::{BufferView, HandleKind, JsValue as V, Realm, TypedArrayProvider, TypedMember};
 use exact_js_vm_api::Host;
 
@@ -7,6 +7,80 @@ pub struct BigIntTypedArrays;
 
 const SIGNED: u8 = 11;
 const UNSIGNED: u8 = 12;
+const GET_SIGNED: u16 = 58;
+const SET_SIGNED: u16 = 59;
+const GET_UNSIGNED: u16 = 60;
+const SET_UNSIGNED: u16 = 61;
+const DATA_MEMBERS: [TypedMember; DATA_VIEW.len() + 4] = {
+    const METHODS: [TypedMember; 4] = [
+        data_member(b"getBigInt64", GET_SIGNED, 1),
+        data_member(b"setBigInt64", SET_SIGNED, 2),
+        data_member(b"getBigUint64", GET_UNSIGNED, 1),
+        data_member(b"setBigUint64", SET_UNSIGNED, 2),
+    ];
+    let mut members = [DATA_VIEW[0]; DATA_VIEW.len() + METHODS.len()];
+    let mut i = 0;
+    while i < DATA_VIEW.len() {
+        members[i] = DATA_VIEW[i];
+        i += 1;
+    }
+    let mut method = 0;
+    while method < METHODS.len() {
+        members[i + method] = METHODS[method];
+        method += 1;
+    }
+    members
+};
+
+const fn data_member(name: &'static [u8], id: u16, length: i32) -> TypedMember {
+    TypedMember {
+        name,
+        id,
+        length,
+        getter: false,
+    }
+}
+
+fn call_data(r: &mut Realm, id: u16, receiver: V, args: &[V], host: &mut dyn Host) -> R<V> {
+    if r.view(receiver)?.kind != 1 {
+        return Err(type_error());
+    }
+    let at = index(r.builtin_number(args.first().copied().unwrap_or(V::UNDEFINED), host)?)?;
+    let set = matches!(id, SET_SIGNED | SET_UNSIGNED);
+    let value = if set {
+        Some(r.bigint_to_bits64(args.get(1).copied().unwrap_or(V::UNDEFINED), host)?)
+    } else {
+        None
+    };
+    let little = args
+        .get(if set { 2 } else { 1 })
+        .is_some_and(|&v| r.builtin_truthy(v));
+    let (view, range_in_buffer) = data_range(r, receiver, at, 8)?;
+    if let Some(value) = value {
+        let raw = if little {
+            value.to_le_bytes()
+        } else {
+            value.to_be_bytes()
+        };
+        let out = r
+            .writable_buffer(view.buffer)?
+            .get_mut(range_in_buffer)
+            .ok_or_else(range)?;
+        out.copy_from_slice(&raw);
+        return Ok(V::UNDEFINED);
+    }
+    let bytes = r
+        .buffer_bytes(view.buffer)?
+        .get(range_in_buffer)
+        .ok_or_else(range)?;
+    let raw = bytes.try_into().map_err(|_| range())?;
+    let bits = if little {
+        u64::from_le_bytes(raw)
+    } else {
+        u64::from_be_bytes(raw)
+    };
+    r.bigint_from_bits64(bits, id == GET_SIGNED)
+}
 
 fn bigint_kind(kind: u8) -> bool {
     matches!(kind, SIGNED | UNSIGNED)
@@ -123,7 +197,11 @@ impl TypedArrayProvider for BigIntTypedArrays {
         TypedArrays.constructor_members(id)
     }
     fn prototype_members(&self, id: u16) -> &'static [TypedMember] {
-        TypedArrays.prototype_members(id)
+        if id == 1 {
+            &DATA_MEMBERS
+        } else {
+            TypedArrays.prototype_members(id)
+        }
     }
 
     fn get_f64(&self, r: &mut Realm, view: V, index: V, host: &mut dyn Host) -> R<V> {
@@ -152,6 +230,9 @@ impl TypedArrayProvider for BigIntTypedArrays {
     fn call(&self, r: &mut Realm, id: u16, receiver: V, args: &[V], host: &mut dyn Host) -> R<V> {
         if matches!(id, 11 | 12) {
             return construct(r, id as u8, args, host);
+        }
+        if (GET_SIGNED..=SET_UNSIGNED).contains(&id) {
+            return call_data(r, id, receiver, args, host);
         }
         let Ok(view) = r.view(receiver) else {
             return TypedArrays.call(r, id, receiver, args, host);

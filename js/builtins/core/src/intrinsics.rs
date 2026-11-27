@@ -114,7 +114,8 @@ pub fn members(group: &str) -> impl Iterator<Item = (u16, &'static str, i32)> {
 
 fn method_length(group: &str, name: &str) -> i32 {
     match (group, name) {
-        ("Iterator", "from") => 1,
+        ("Iterator", "from" | "zip" | "zipKeyed") => 1,
+        ("Iterator", "concat") => 0,
         ("iterator-prototype", "toArray") | ("iterator-wrapper" | "iterator-helper", _) => 0,
         ("iterator-prototype", _) => 1,
         (

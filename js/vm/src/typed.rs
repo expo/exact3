@@ -3,6 +3,9 @@
 use super::*;
 pub type BuiltinResult<T> = Result<T, Failure>;
 pub const SHARED_BUFFER_ID: u16 = 13;
+pub fn bigint_element_kind(kind: u8) -> bool {
+    matches!(kind, 11 | 12)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BufferBounds {

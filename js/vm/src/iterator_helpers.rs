@@ -10,7 +10,7 @@ const HELPER_STATE: &[u8] = b"iteratorHelper";
 const WRAPPED_RECORD: &[u8] = b"iteratorRecord";
 
 impl Realm {
-    fn iterator_direct(&mut self, iterator: V, host: &mut dyn Host) -> Run<V> {
+    pub(super) fn iterator_direct(&mut self, iterator: V, host: &mut dyn Host) -> Run<V> {
         if !iterator.is_object() {
             return Err(type_error());
         }
@@ -22,7 +22,12 @@ impl Realm {
         )
     }
 
-    fn iterator_flattenable(&mut self, input: V, strings: bool, host: &mut dyn Host) -> Run<V> {
+    pub(super) fn iterator_flattenable(
+        &mut self,
+        input: V,
+        strings: bool,
+        host: &mut dyn Host,
+    ) -> Run<V> {
         if !(input.is_object() || strings && input.handle_id(K::String).is_some()) {
             return Err(type_error());
         }
@@ -88,6 +93,107 @@ impl Realm {
         let bag = self.private_bag(wrapper)?;
         self.named_hidden(bag, field, state)?;
         Ok(wrapper)
+    }
+
+    pub(super) fn iterator_concat(&mut self, args: &[V], host: &mut dyn Host) -> Run<V> {
+        let symbol = self.well_known_symbol(b"iterator")?;
+        let start = self.roots.len();
+        for &iterable in args {
+            self.spend(1)?;
+            if !iterable.is_object() {
+                return Err(type_error());
+            }
+            let scope = self.roots.len();
+            let method = self.get_value(iterable, Key::Word(symbol), host)?;
+            self.roots.truncate(scope);
+            if !self.is_callable(method) {
+                return Err(type_error());
+            }
+            self.root_all(&[iterable, method])?;
+        }
+        let inputs = self.record_roots(K::Array, start, None)?;
+        self.root(inputs)?;
+        let op = V::builtin("Iterator", b"concat").unwrap();
+        let state = self.record(
+            K::Array,
+            &[V::UNDEFINED, op, inputs, V::int(0), V::bool(false)],
+            None,
+        )?;
+        self.make_iterator_helper(state)
+    }
+
+    pub(super) fn make_iterator_helper(&mut self, state: V) -> Run<V> {
+        self.root(state)?;
+        let base = self.iterator_prototype(false)?;
+        self.iterator_wrapper(
+            base,
+            HELPER_PROTOTYPE,
+            "iterator-helper",
+            HELPER_STATE,
+            state,
+        )
+    }
+
+    fn close_concat(&mut self, state: V) -> Run<()> {
+        self.state.heap.set_word(state, 0, V::UNDEFINED)?;
+        self.state.heap.set_word(state, 2, V::UNDEFINED)
+    }
+
+    fn concat_resume(
+        &mut self,
+        state: V,
+        active: V,
+        method: Op,
+        host: &mut dyn Host,
+    ) -> Run<Option<V>> {
+        if method == Op::IteratorReturn {
+            self.root(active)?;
+            self.close_concat(state)?;
+            if active != V::UNDEFINED {
+                self.close_iterator_record(active, host)?;
+            }
+            return Ok(None);
+        }
+        let result = self.concat_next(state, host);
+        if matches!(result, Err(Failure::Thrown(_))) {
+            self.close_concat(state)?;
+        }
+        result
+    }
+
+    fn concat_next(&mut self, state: V, host: &mut dyn Host) -> Run<Option<V>> {
+        let inputs = self.word(state, K::Array, 2)?;
+        if inputs == V::UNDEFINED {
+            return Ok(None);
+        }
+        let scope = self.roots.len();
+        loop {
+            let mut active = self.word(state, K::Array, 0)?;
+            if active == V::UNDEFINED {
+                let index = Self::index(self.word(state, K::Array, 3)?).ok_or_else(type_error)?;
+                if index == self.array_length(inputs)? {
+                    self.close_concat(state)?;
+                    return Ok(None);
+                }
+                self.spend(1)?;
+                let iterable = self.word(inputs, K::Array, index)?;
+                let method = self.word(inputs, K::Array, index + 1)?;
+                let iterator = self.callback(method, iterable, &[], host)?;
+                self.root(iterator)?;
+                active = self.iterator_direct(iterator, host)?;
+                self.state.heap.set_word(state, 0, active)?;
+                self.state
+                    .heap
+                    .set_word(state, 3, V::number((index + 2) as f64))?;
+                self.roots.truncate(scope);
+            }
+            let value = self.iterator_take(active, true, host)?;
+            self.roots.truncate(scope);
+            if value.is_some() {
+                return Ok(value);
+            }
+            self.state.heap.set_word(state, 0, V::UNDEFINED)?;
+        }
     }
 
     fn iterator_private(&mut self, receiver: V, field: &[u8]) -> Run<V> {
@@ -171,23 +277,15 @@ impl Realm {
         ];
         let count = if method == Op::FlatMap { 6 } else { 5 };
         let state = self.record(K::Array, &words[..count], None)?;
-        self.root(state)?;
-        let base = self.iterator_prototype(false)?;
-        self.iterator_wrapper(
-            base,
-            HELPER_PROTOTYPE,
-            "iterator-helper",
-            HELPER_STATE,
-            state,
-        )
+        self.make_iterator_helper(state)
     }
 
-    fn iterator_bad_argument(
+    fn iterator_bad_argument<T>(
         &mut self,
         receiver: V,
         error: Failure,
         host: &mut dyn Host,
-    ) -> Run<V> {
+    ) -> Run<T> {
         let record = self.record(
             K::IteratorRecord,
             &[receiver, V::UNDEFINED, V::UNDEFINED, V::bool(false)],
@@ -196,6 +294,206 @@ impl Realm {
         self.root(record)?;
         self.close_after_rejection(record, host)?;
         Err(error)
+    }
+
+    fn iterator_includes(
+        &mut self,
+        receiver: V,
+        search: V,
+        skip: V,
+        host: &mut dyn Host,
+    ) -> Run<V> {
+        let Some(mut skip) = (if skip == V::UNDEFINED {
+            Some(0.)
+        } else {
+            skip.as_number()
+        }) else {
+            return self.iterator_bad_argument(receiver, type_error(), host);
+        };
+        if skip.is_nan() || skip.is_finite() && skip.fract() != 0. {
+            return self.iterator_bad_argument(receiver, type_error(), host);
+        }
+        if skip < 0. || skip.is_finite() && skip > 9_007_199_254_740_991. {
+            return self.iterator_bad_argument(receiver, core_builtin::range(), host);
+        }
+        let record = self.iterator_direct(receiver, host)?;
+        self.root(record)?;
+        loop {
+            let scope = self.roots.len();
+            let next = self.iterator_take(record, skip == 0., host)?;
+            let Some(next) = next else {
+                return Ok(V::bool(false));
+            };
+            if skip > 0. {
+                skip -= 1.;
+            } else if self.equal(next, search)?
+                || next.as_number().is_some_and(f64::is_nan)
+                    && search.as_number().is_some_and(f64::is_nan)
+            {
+                self.close_iterator_record(record, host)?;
+                return Ok(V::bool(true));
+            }
+            self.roots.truncate(scope);
+        }
+    }
+
+    fn iterator_join(&mut self, receiver: V, separator: V, host: &mut dyn Host) -> Run<V> {
+        let separator = if separator == V::UNDEFINED {
+            vec![b',' as u16]
+        } else {
+            let text = match self.to_string(separator, host) {
+                Ok(text) => text,
+                Err(error @ Failure::Thrown(_)) => {
+                    let pending = self.thrown.take();
+                    if let Some(value) = pending {
+                        self.root(value)?;
+                    }
+                    let result = self.iterator_bad_argument(receiver, error, host);
+                    self.thrown = pending;
+                    return result;
+                }
+                Err(error) => return Err(error),
+            };
+            self.units_of(text)?
+        };
+        let record = self.iterator_direct(receiver, host)?;
+        self.root(record)?;
+        self.scratch_scope(separator.len() * 2, |r| {
+            let (mut output, mut held, mut first) = (Vec::new(), 0, true);
+            loop {
+                let scope = r.roots.len();
+                let Some(value) = r.iterator_take(record, true, host)? else {
+                    break;
+                };
+                if !first {
+                    r.join_units(&mut output, &separator, &mut held)?;
+                }
+                first = false;
+                if !matches!(value, V::NULL | V::UNDEFINED) {
+                    r.root(value)?;
+                    let text = r.to_string(value, host);
+                    let text = r.iterator_abrupt(record, text, host)?;
+                    let units = r.units_of(text)?;
+                    r.join_units(&mut output, &units, &mut held)?;
+                }
+                r.roots.truncate(scope);
+            }
+            r.from_units(&output)
+        })
+    }
+
+    fn join_units(&mut self, output: &mut Vec<u16>, units: &[u16], held: &mut usize) -> Run<()> {
+        let room = output
+            .len()
+            .checked_add(units.len())
+            .and_then(usize::checked_next_power_of_two)
+            .and_then(|n| n.max(4).checked_mul(2))
+            .ok_or_else(oom)?;
+        self.scratch_grow(held, room)?;
+        self.spend(units.len() as u64)?;
+        output.extend_from_slice(units);
+        Ok(())
+    }
+
+    fn iterator_batches(
+        &mut self,
+        method: Op,
+        receiver: V,
+        size: V,
+        undersized: V,
+        host: &mut dyn Host,
+    ) -> Run<V> {
+        let Some(width) = size.as_number().filter(|width| width.fract() == 0.) else {
+            return self.iterator_bad_argument(receiver, type_error(), host);
+        };
+        if !(1. ..=u32::MAX as f64).contains(&width) {
+            return self.iterator_bad_argument(receiver, core_builtin::range(), host);
+        }
+        let partial = if method == Op::Chunks {
+            true
+        } else if undersized == V::UNDEFINED {
+            false
+        } else if undersized.handle_id(K::String).is_some() {
+            match self.state.heap.bytes(undersized)? {
+                b"only-full" => false,
+                b"allow-partial" => true,
+                _ => return self.iterator_bad_argument(receiver, type_error(), host),
+            }
+        } else {
+            return self.iterator_bad_argument(receiver, type_error(), host);
+        };
+        let record = self.iterator_direct(receiver, host)?;
+        self.root(record)?;
+        let operation =
+            V::builtin("iterator-prototype", method.name().as_bytes()).ok_or_else(type_error)?;
+        let state = self.record(
+            K::Array,
+            &[
+                record,
+                operation,
+                size,
+                V::int(0),
+                V::bool(false),
+                V::bool(partial),
+                V::UNDEFINED,
+            ],
+            None,
+        )?;
+        self.make_iterator_helper(state)
+    }
+
+    // A batch reads each input once. A full window retains one ring, replaces
+    // one slot per input, and pays for the independent array it publishes.
+    fn iterator_batch_next(
+        &mut self,
+        state: V,
+        record: V,
+        op: Op,
+        host: &mut dyn Host,
+    ) -> Run<Option<V>> {
+        let width = Self::index(self.word(state, K::Array, 2)?).ok_or_else(type_error)?;
+        let start = self.roots.len();
+        let ring = self.word(state, K::Array, 6)?;
+        if ring != V::UNDEFINED {
+            match self.iterator_take(record, true, host) {
+                Ok(Some(item)) => {
+                    let head =
+                        Self::index(self.word(state, K::Array, 3)?).ok_or_else(type_error)?;
+                    self.pay_work(width)?;
+                    self.state.heap.set_word(ring, head, item)?;
+                    self.roots.truncate(start);
+                    let head = (head + 1) % width;
+                    self.state.heap.set_word(state, 3, V::number(head as f64))?;
+                    self.ensure(|_| 8 * width)?;
+                    let values = self.state.heap.words(ring)?;
+                    self.roots
+                        .extend(values.clone().skip(head).chain(values.take(head)));
+                }
+                result => {
+                    self.state.heap.set_word(state, 6, V::UNDEFINED)?;
+                    return result;
+                }
+            }
+        } else {
+            for _ in 0..width {
+                let scope = self.roots.len();
+                let item = self.iterator_take(record, true, host)?;
+                self.roots.truncate(scope);
+                let Some(item) = item else { break };
+                self.root(item)?;
+            }
+            let count = self.roots.len() - start;
+            if count == 0 || count < width && self.word(state, K::Array, 5)? != V::bool(true) {
+                return Ok(None);
+            }
+            if count == width && op == Op::Windows {
+                self.pay_work(count)?;
+                let ring = self.record_roots(K::Array, start, None)?;
+                self.state.heap.set_word(state, 6, ring)?;
+            }
+        }
+        self.pay_work(self.roots.len() - start)?;
+        self.record_roots(K::Array, start, None).map(Some)
     }
 
     pub(super) fn iterator_helper_method(
@@ -214,11 +512,17 @@ impl Realm {
             .core_operation()
             .ok_or_else(type_error)?;
         self.state.heap.set_word(state, 4, V::bool(true))?;
-        let result = if method == Op::IteratorReturn {
+        let result = if op == Op::Concat {
+            self.concat_resume(state, record, method, host)
+        } else if matches!(op, Op::Zip | Op::ZipKeyed) {
+            self.zip_resume(state, record, op, method, host)
+        } else if method == Op::IteratorReturn {
             self.close_iterator_helper(state, record, op, host)
                 .map(|_| None)
         } else if op == Op::FlatMap {
             self.iterator_flat_map_next(state, record, host)
+        } else if matches!(op, Op::Chunks | Op::Windows) {
+            self.iterator_batch_next(state, record, op, host)
         } else {
             self.iterator_helper_next(state, record, op, host)
         };
@@ -234,6 +538,9 @@ impl Realm {
         op: Op,
         host: &mut dyn Host,
     ) -> Run<V> {
+        if matches!(op, Op::Chunks | Op::Windows) {
+            self.state.heap.set_word(state, 6, V::UNDEFINED)?;
+        }
         if op == Op::FlatMap {
             let inner = self.word(state, K::Array, 5)?;
             if inner != V::UNDEFINED {
@@ -354,7 +661,12 @@ impl Realm {
         self.iterator_abrupt(record, result, host)
     }
 
-    fn iterator_abrupt<T>(&mut self, record: V, result: Run<T>, host: &mut dyn Host) -> Run<T> {
+    pub(super) fn iterator_abrupt<T>(
+        &mut self,
+        record: V,
+        result: Run<T>,
+        host: &mut dyn Host,
+    ) -> Run<T> {
         match result {
             Err(error @ Failure::Thrown(_)) => {
                 let thrown = self.thrown.take();
@@ -382,6 +694,15 @@ impl Realm {
         let collect = method == Op::IteratorToArray;
         if !receiver.is_object() {
             return Err(type_error());
+        }
+        if method == Op::Includes {
+            return self.iterator_includes(receiver, callback, arg(args, 1), host);
+        }
+        if method == Op::Join {
+            return self.iterator_join(receiver, callback, host);
+        }
+        if matches!(method, Op::Chunks | Op::Windows) {
+            return self.iterator_batches(method, receiver, callback, arg(args, 1), host);
         }
         if !collect && !self.is_callable(callback) {
             return self.iterator_bad_argument(receiver, type_error(), host);

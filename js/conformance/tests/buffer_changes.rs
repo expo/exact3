@@ -291,17 +291,24 @@ fn rows() -> Vec<Row> {
     const GET: &str = "§25.3.1.5 GetViewValue: ToIndex, then the view witness: out of bounds is TypeError, past the view RangeError";
     const SET: &str =
         "§25.3.1.6 SetViewValue: ToIndex and the value's conversion, then the view witness";
-    for (get, set) in [
-        ("getUint8", "setUint8"),
-        ("getInt32", "setInt32"),
-        ("getUint32", "setUint32"),
-        ("getFloat32", "setFloat32"),
-        ("getFloat64", "setFloat64"),
+    for (get, set, argument) in [
+        ("getInt8", "setInt8", "7"),
+        ("getUint8", "setUint8", "7"),
+        ("getInt16", "setInt16", "7"),
+        ("getUint16", "setUint16", "7"),
+        ("getInt32", "setInt32", "7"),
+        ("getUint32", "setUint32", "7"),
+        ("getFloat16", "setFloat16", "7"),
+        ("getFloat32", "setFloat32", "7"),
+        ("getFloat64", "setFloat64", "7"),
+        ("getBigInt64", "setBigInt64", "7n"),
+        ("getBigUint64", "setBigUint64", "7n"),
     ] {
         let get_call: &'static str = Box::leak(format!("x.{get}(@0)").into_boxed_str());
         let set_call: &'static str = Box::leak(format!("x.{set}(@0, @1)").into_boxed_str());
         rows.push(data(DataGet(get), get_call, &["0"], GET));
-        rows.push(data(DataSet(set), set_call, &["0", "7"], SET));
+        let args: &'static [&'static str] = Box::leak(vec!["0", argument].into_boxed_slice());
+        rows.push(data(DataSet(set), set_call, args, SET));
     }
     rows.extend([
         Row {

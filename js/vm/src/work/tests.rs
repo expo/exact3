@@ -10,6 +10,8 @@ enum Case {
     ElementIndex,
     DictionaryDelete,
     EnumerateKeys,
+    ModuleNamespace,
+    ImportOptions,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -105,6 +107,32 @@ fn fixture(entry: Entry, case: Case, size: usize) -> (Realm, Vec<V>, V) {
                 _ => unreachable!(),
             }
         }
+        Case::ModuleNamespace => {
+            let registry = r.empty_object().unwrap();
+            r.state.globals.resize(6, V::UNDEFINED);
+            r.state.globals[4] = registry;
+            let mut args = Vec::new();
+            for i in 0..size {
+                let name = r.text(format!("export{i}").as_bytes()).unwrap();
+                r.root(name).unwrap();
+                args.extend([name, V::int(5)]);
+            }
+            f.reg_count = (args.len() + 4) as u32;
+            f.emit(Op::NewModuleNamespace, &[3, 0, args.len() as u32]);
+            (args, V::number(size as f64))
+        }
+        Case::ImportOptions => {
+            let attrs = dictionary(&mut r, size);
+            r.root(attrs).unwrap();
+            for slot in 1..=size {
+                r.set_flags(attrs, slot * 2, descriptors::WRITE).unwrap();
+            }
+            let options = r.empty_object().unwrap();
+            r.root(options).unwrap();
+            r.named(options, b"with", attrs).unwrap();
+            f.emit(Op::CheckImportOptions, &[0]);
+            (vec![options], V::UNDEFINED)
+        }
     };
     f.emit(Op::Return, &[3]);
     let mut a = BytecodeArtifact::new(vec![f]);
@@ -146,7 +174,18 @@ fn measure(entry: Entry, case: Case, size: usize, fuel: u64) -> (Run<V>, V, Read
                     Ok(answer)
                 }
             }),
-        Entry::Opcode(_) => r.run(0, V::UNDEFINED, &args, &mut Local),
+        Entry::Opcode(_) => r
+            .run(0, V::UNDEFINED, &args, &mut Local)
+            .and_then(|answer| {
+                if matches!(case, Case::ModuleNamespace) {
+                    r.state
+                        .heap
+                        .bytes(answer)
+                        .map(|bytes| V::number((bytes.len() / 16 - 1) as f64))
+                } else {
+                    Ok(answer)
+                }
+            }),
     };
     if fuel == 1 {
         if let Some(before) = before {
@@ -187,7 +226,10 @@ fn seeded_operations_pay_before_work() {
         exercised += 1;
         let sizes = match case {
             Case::StringEqual | Case::ShapeLookup | Case::ElementIndex => [768, 6144],
-            Case::DictionaryDelete | Case::EnumerateKeys => [16, 128],
+            Case::DictionaryDelete
+            | Case::EnumerateKeys
+            | Case::ModuleNamespace
+            | Case::ImportOptions => [16, 128],
         };
         for size in sizes {
             let (result, expected, reading, spent) = measure(entry, case, size, 1_000_000);
