@@ -6,3 +6,5 @@ check = "cargo test -p exact-js-quickjs --lib --test realm"
 gate = true
 package = "exact-js-quickjs"
 paths = ["vendor/quickjs-ng", "js/quickjs"]
+measured_ms = 188
+budget_ms = 400

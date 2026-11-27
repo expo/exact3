@@ -1,0 +1,9 @@
+check = "python3 js/quickjs/scoreboard.py"
+gate = false
+platform = "linux"
+hourly_seconds = 79.13
+package = "exact-js-quickjs"
+paths = ["js/quickjs", "vendor/quickjs-ng", "js/conformance", "js/bench", "apps/web-fixture/data/app.ts", "contract/cli/tests/bell/app", "contract/cli/tests/tide/app", "package.json", "bun.lock"]
+exclusive = ["build-directory", "bun-install"]
+builds = "The scoreboard builds the release candidates, consumes their Cargo artifact paths and runs checked workloads on one logical CPU."
+reason = "The full ECMAScript cases and five warm workload samples run hourly on Linux."
