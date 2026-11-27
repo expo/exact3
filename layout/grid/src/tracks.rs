@@ -1,4 +1,4 @@
-use crate::style::{reads_basis, TrackSize};
+use crate::style::reads_basis;
 use exact_layout::*;
 use std::ops::Range;
 
@@ -37,97 +37,70 @@ pub(crate) enum Breadth {
     Flex(i128),
 }
 
-#[derive(Clone, Copy)]
-enum TrackValue<'a> {
-    Shared(&'a GridTrackSize),
-    Local(&'a TrackSize),
+fn breadth(
+    track: &GridTrackSize,
+    basis: Option<LayoutUnit>,
+    calc: &CalcTable,
+) -> Result<Breadth, UnitDiagnostic> {
+    use Breadth::*;
+    use GridTrackSize as G;
+    Ok(match track {
+        G::Auto | G::MinMax(_) => Auto,
+        G::MinContent => MinContent,
+        G::MaxContent => MaxContent,
+        G::Fr(f) => {
+            if f.is_nan() {
+                return Err(UnitDiagnostic::NanInput);
+            }
+            if f.is_infinite() {
+                return Err(UnitDiagnostic::Saturated);
+            }
+            let factor = if *f > 0. {
+                f.clamp(1. / 1048576., 1048576.)
+            } else {
+                0.
+            };
+            Flex((f64::from(factor) * ONE_FR as f64) as i128)
+        }
+        G::FitContent(v) => {
+            resolve_length(*v, basis, calc)?.map_or(Auto, |v| Fit(v.max(LayoutUnit::ZERO)))
+        }
+        G::Length(v) => {
+            resolve_length(*v, basis, calc)?.map_or(Auto, |v| Fixed(v.max(LayoutUnit::ZERO)))
+        }
+        G::MinLength(lengths) => match resolve_lengths(*lengths, [basis; 2], calc)? {
+            [Some(a), Some(b)] => Fixed(a.min(b).max(LayoutUnit::ZERO)),
+            _ => Auto,
+        },
+    })
 }
 
-impl TrackValue<'_> {
-    fn breadth(
-        self,
-        basis: Option<LayoutUnit>,
-        calc: &CalcTable,
-    ) -> Result<Breadth, UnitDiagnostic> {
-        use Breadth::*;
-        use GridTrackSize as G;
-        use TrackSize as T;
-        let length = match self {
-            Self::Shared(G::Auto) | Self::Local(T::Auto) => return Ok(Auto),
-            Self::Shared(G::MinContent) | Self::Local(T::MinContent) => return Ok(MinContent),
-            Self::Shared(G::MaxContent) | Self::Local(T::MaxContent) => return Ok(MaxContent),
-            Self::Shared(G::Fr(f)) | Self::Local(T::Flex(f)) => {
-                if f.is_nan() {
-                    return Err(UnitDiagnostic::NanInput);
-                }
-                if f.is_infinite() {
-                    return Err(UnitDiagnostic::Saturated);
-                }
-                let factor = if *f > 0. {
-                    f.clamp(1. / 1048576., 1048576.)
-                } else {
-                    0.
-                };
-                return Ok(Flex((f64::from(factor) * ONE_FR as f64) as i128));
-            }
-            Self::Shared(G::Length(v)) => *v,
-            Self::Local(T::Px(v)) => LengthValue::Px(*v),
-            Self::Local(T::Percent(v)) => LengthValue::Percent(*v),
-            Self::Local(T::FitContent(v)) => {
-                return Ok(
-                    resolve_length(*v, basis, calc)?.map_or(Auto, |v| Fit(v.max(LayoutUnit::ZERO)))
-                );
-            }
-            Self::Shared(G::MinMax(_)) | Self::Local(T::MinMax(_)) => return Ok(Auto),
-        };
-        Ok(resolve_length(length, basis, calc)?.map_or(Auto, |v| Fixed(v.max(LayoutUnit::ZERO))))
+fn track_reads_basis(track: &GridTrackSize, calc: &CalcTable) -> bool {
+    let reads = |track: &GridTrackSize| match track {
+        GridTrackSize::Length(v) | GridTrackSize::FitContent(v) => reads_basis(*v, calc),
+        GridTrackSize::MinLength(values) => values.iter().any(|&v| reads_basis(v, calc)),
+        _ => false,
+    };
+    match track {
+        GridTrackSize::MinMax(pair) => reads(&pair.0) || reads(&pair.1),
+        _ => reads(track),
     }
+}
 
-    fn reads_basis(self, calc: &CalcTable) -> bool {
-        use GridTrackSize as G;
-        use TrackSize as T;
-        let length_reads_basis = |value| match value {
-            TrackValue::Shared(G::Length(v)) | TrackValue::Local(T::FitContent(v)) => {
-                reads_basis(*v, calc)
-            }
-            TrackValue::Local(T::Percent(_)) => true,
-            _ => false,
-        };
-        match self {
-            Self::Shared(G::MinMax(pair)) => {
-                length_reads_basis(Self::Shared(&pair.0))
-                    || length_reads_basis(Self::Shared(&pair.1))
-            }
-            Self::Local(T::MinMax(pair)) => {
-                length_reads_basis(Self::Local(&pair.0)) || length_reads_basis(Self::Local(&pair.1))
-            }
-            _ => length_reads_basis(self),
-        }
-    }
-
-    fn bounds(
-        self,
-        basis: Option<LayoutUnit>,
-        calc: &CalcTable,
-    ) -> Result<(Breadth, Breadth), UnitDiagnostic> {
-        let (mut min, max) = match self {
-            Self::Shared(GridTrackSize::MinMax(pair)) => (
-                Self::Shared(&pair.0).breadth(basis, calc)?,
-                Self::Shared(&pair.1).breadth(basis, calc)?,
-            ),
-            Self::Local(TrackSize::MinMax(pair)) => (
-                Self::Local(&pair.0).breadth(basis, calc)?,
-                Self::Local(&pair.1).breadth(basis, calc)?,
-            ),
-            _ => {
-                let breadth = self.breadth(basis, calc)?;
-                (breadth, breadth)
-            }
-        };
-        if matches!(min, Breadth::Flex(_) | Breadth::Fit(_)) {
-            min = Breadth::Auto;
-        }
-        Ok((min, max))
+pub(crate) fn counting_breadth(
+    track: &GridTrackSize,
+    basis: Option<LayoutUnit>,
+    calc: &CalcTable,
+) -> Result<i64, UnitDiagnostic> {
+    let fixed = |track| {
+        Ok(match breadth(track, basis, calc)? {
+            Breadth::Fixed(v) => i64::from(v.raw()),
+            _ => 0,
+        })
+    };
+    match track {
+        GridTrackSize::MinMax(pair) => Ok(fixed(&pair.0)?.max(fixed(&pair.1)?)),
+        _ => fixed(track),
     }
 }
 
@@ -137,26 +110,45 @@ pub(crate) struct Track {
     pub base: LayoutUnit,
     pub limit: Option<LayoutUnit>,
     pub start: i64,
+    pub collapsed: bool,
     growing_limit_group: usize,
 }
 
 impl Track {
     pub fn new(
         index: i64,
-        shared: &[GridTrackSize],
-        local: Option<&[TrackSize]>,
-        implicit: &TrackSize,
+        explicit: (usize, Option<&GridTrackSize>),
+        implicit: &[GridTrackSize],
         basis: Option<LayoutUnit>,
         calc: &CalcTable,
     ) -> Result<(Self, bool), UnitDiagnostic> {
-        let value = usize::try_from(index)
-            .ok()
-            .and_then(|i| match local {
-                Some(tracks) => tracks.get(i).map(TrackValue::Local),
-                None => shared.get(i).map(TrackValue::Shared),
+        let (count, explicit) = explicit;
+        let value = explicit
+            .or_else(|| {
+                if implicit.is_empty() {
+                    return None;
+                }
+                let index = if index < 0 {
+                    index
+                } else {
+                    index - count as i64
+                };
+                implicit.get(index.rem_euclid(implicit.len() as i64) as usize)
             })
-            .unwrap_or(TrackValue::Local(implicit));
-        let (min, max) = value.bounds(basis, calc)?;
+            .unwrap_or(&GridTrackSize::Auto);
+        let (mut min, max) = match value {
+            GridTrackSize::MinMax(pair) => (
+                breadth(&pair.0, basis, calc)?,
+                breadth(&pair.1, basis, calc)?,
+            ),
+            _ => {
+                let value = breadth(value, basis, calc)?;
+                (value, value)
+            }
+        };
+        if matches!(min, Breadth::Flex(_) | Breadth::Fit(_)) {
+            min = Breadth::Auto;
+        }
         let base = if let Breadth::Fixed(v) = min {
             v
         } else {
@@ -174,10 +166,24 @@ impl Track {
                 base,
                 limit,
                 start: 0,
+                collapsed: false,
                 growing_limit_group: 0,
             },
-            basis.is_none() && value.reads_basis(calc),
+            basis.is_none() && track_reads_basis(value, calc),
         ))
+    }
+
+    pub fn collapsed() -> Self {
+        let zero = Breadth::Fixed(LayoutUnit::ZERO);
+        Self {
+            min: zero,
+            max: zero,
+            base: LayoutUnit::ZERO,
+            limit: Some(LayoutUnit::ZERO),
+            start: 0,
+            collapsed: true,
+            growing_limit_group: 0,
+        }
     }
 
     pub fn weight(&self) -> i128 {

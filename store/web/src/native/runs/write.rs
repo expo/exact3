@@ -93,9 +93,9 @@ pub(crate) struct Appends {
     overrun: u64,
     pub(crate) written: [u64; 2],
     seal: u64,
-    /// A seeded job makes its file inline, at these numbers.
+    /// A seeded job makes its file inline, at these numbers, with these identities.
     #[cfg(any(test, feature = "observe"))]
-    inline: Option<(u32, Vec<u32>)>,
+    inline: Option<(u32, Vec<(u32, u64)>)>,
 }
 
 impl Appends {
@@ -127,10 +127,10 @@ impl Appends {
             if let Some((ahead, made)) = &mut self.inline {
                 let number = *ahead;
                 *ahead = number.checked_add(1).ok_or(Refusal::Full)?;
-                files
+                let id = files
                     .create_run(number)
                     .map_err(crate::format::file_error)?;
-                made.push(number);
+                made.push((number, id));
                 self.spare = Some(number);
             }
             match self.spare.take() {
@@ -195,8 +195,7 @@ pub(crate) struct Encoder {
 
 impl Encoder {
     pub(crate) fn new(wide: Rc<crate::format::Wide>) -> Self {
-        let mut tree = Tree::default();
-        tree.wide = Some(wide.clone());
+        let tree = Tree::part(wide.clone());
         Self {
             bytes: header(3),
             block: BlockBuilder::default(),
@@ -213,7 +212,7 @@ impl Encoder {
         if !self.block.bytes.is_empty() {
             let at = self.bytes.len() as u64;
             let block = std::mem::take(&mut self.block);
-            let bytes = block.finish(at, &mut self.tree, Some(&self.wide))?;
+            let bytes = block.finish_part(at, &mut self.tree, Some(&self.wide))?;
             self.bytes.extend(bytes);
         }
         Ok(())
@@ -410,14 +409,16 @@ impl Parts {
         if let Some((ahead, made)) = &out.inline {
             s.ahead = *ahead;
             s.requests.needed = vec![s.ahead];
-            for &number in made {
+            for &(number, id) in made {
                 let end = super::spare::HEADER;
                 let file = RunFile {
                     number,
+                    id,
                     end,
                     referenced: 0,
                 };
                 self.files.insert(number, file);
+                self.checked.borrow_mut().insert(number);
             }
         }
         let held = &mut self.streams[stream];
@@ -818,6 +819,7 @@ impl Parts {
             .map(|f| f.number)
             .collect();
         let layout = Layout {
+            store: self.store,
             tables: self.list.iter().map(|run| run.root).collect(),
             files: (self.files.values().copied())
                 .filter(|f| !dead.contains(&f.number))

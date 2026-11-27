@@ -92,6 +92,33 @@ impl Child {
         self.next = None;
         self.stage = Stage::Band;
     }
+    /// CSS 2 §10.3.3: auto inline margins share the space the band leaves,
+    /// never below zero, and the offset runs from the container's
+    /// inline-start edge, the right one when its direction is rtl.
+    fn inline_offset(&self, f: &BlockFrame, ctx: &StepContext<'_>, width: U) -> U {
+        let s = ctx.tree.style(self.node);
+        let rtl = ctx.tree.style(ctx.node).writing.direction == Direction::Rtl;
+        if f.metrics.inner(0).is_none() {
+            return self.x;
+        }
+        let auto = |i: usize| s.margin[i] == LengthValue::Auto;
+        let (start, end, start_auto, end_auto) = if rtl {
+            (self.m.right, self.m.left, auto(1), auto(3))
+        } else {
+            (self.m.left, self.m.right, auto(3), auto(1))
+        };
+        let spare = self.r - self.l - width - start - end;
+        let start = match (start_auto, end_auto) {
+            (true, true) => U::from_raw(spare.raw() / 2).max(Z),
+            (true, false) => spare.max(Z),
+            _ => start,
+        };
+        if rtl {
+            self.r - start - width
+        } else {
+            self.l + start
+        }
+    }
     fn answer(&mut self, f: &mut BlockFrame, ctx: &StepContext<'_>) -> FrameStep {
         let FrameAnswer::Layout(id) = ctx.child.unwrap().expect("completed block child answer")
         else {
@@ -137,7 +164,12 @@ impl Child {
             }
         }
         f.hold(ctx, id);
-        let p = point(self.x, offset);
+        let x = if self.float {
+            self.x
+        } else {
+            self.inline_offset(f, ctx, frag.size.width)
+        };
+        let p = point(x, offset);
         let mut visual = p;
         if style.position == Position::Relative {
             let basis = self.space.percent_basis;

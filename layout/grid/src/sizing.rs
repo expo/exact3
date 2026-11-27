@@ -1,4 +1,4 @@
-use crate::{style::ContentAlign, tracks::*, GridOptions};
+use crate::{repeat::RepeatPlan, style::ContentAlign, tracks::*};
 use exact_layout::*;
 use std::{collections::BTreeMap, ops::Range};
 
@@ -55,8 +55,8 @@ struct FindFr {
 }
 
 impl FindFr {
-    fn new(range: Range<usize>, target: i64, gap: LayoutUnit) -> Self {
-        let remaining = target - i64::from(gap.raw()) * range.len().saturating_sub(1) as i64;
+    fn new(range: Range<usize>, target: i64, gaps: i64) -> Self {
+        let remaining = target - gaps;
         Self {
             index: range.start,
             range,
@@ -151,6 +151,12 @@ pub(crate) struct AxisSizing {
     max: LayoutUnit,
     min_content: bool,
     align: ContentAlign,
+    pub ratio_minimum: bool,
+    pub fit_range: Option<Range<i64>>,
+    covered: i64,
+    active_count: usize,
+    active_index: usize,
+    gap_count: usize,
     pub inner: LayoutUnit,
     pub cyclic_percentages: bool,
 }
@@ -202,6 +208,12 @@ impl AxisSizing {
             min_content,
             align,
             inner: LayoutUnit::ZERO,
+            ratio_minimum: false,
+            fit_range: None,
+            covered: 0,
+            active_count: 0,
+            active_index: 0,
+            gap_count: 0,
             cyclic_percentages: false,
         }
     }
@@ -238,8 +250,25 @@ impl AxisSizing {
         (start, unit(last.start - start + i64::from(last.base.raw())))
     }
 
+    pub fn positioned_edge(&self, line: i64, start: bool) -> Option<LayoutUnit> {
+        let index = usize::try_from(line - self.first).ok()?;
+        let end = |track: &Track| track.start + i64::from(track.base.raw());
+        let offset = if start {
+            self.tracks
+                .get(index)
+                .map(|track| track.start)
+                .or_else(|| self.tracks.last().map(end))
+        } else {
+            match index.checked_sub(1) {
+                Some(track) => self.tracks.get(track).map(end),
+                None => self.tracks.first().map(|track| track.start),
+            }
+        };
+        offset.map(unit)
+    }
+
     fn gap_sum(&self) -> i64 {
-        i64::from(self.gap.raw()) * self.count.saturating_sub(1) as i64
+        i64::from(self.gap.raw()) * self.gap_count as i64
     }
 
     fn total(&self) -> i64 {
@@ -249,9 +278,10 @@ impl AxisSizing {
     pub fn step(
         &mut self,
         ctx: &StepContext<'_>,
-        options: &GridOptions,
         axis: usize,
         item_count: usize,
+        repeat: &RepeatPlan,
+        coverage: Option<&BTreeMap<i64, i64>>,
     ) -> Progress {
         match self.phase {
             Phase::Initialize => {
@@ -263,24 +293,36 @@ impl AxisSizing {
                     self.phase = Phase::Collect;
                     return Progress::Continue;
                 }
-                let style = &ctx.tree.style(ctx.node).grid;
-                let shared = if axis == 0 {
-                    &style.columns
-                } else {
-                    &style.rows
-                };
-                let track = Track::new(
-                    self.first + self.index as i64,
+                let style = ctx.tree.style(ctx.node);
+                let shared = [&style.grid.columns, &style.grid.rows][axis];
+                let index = self.first + self.index as i64;
+                if let Some(coverage) = coverage {
+                    self.covered += coverage.get(&index).copied().unwrap_or_default();
+                }
+                let explicit = repeat.track(
+                    index,
                     shared,
-                    options.tracks[axis].as_deref(),
-                    &options.auto_tracks[axis],
+                    style.grid_container.auto_repeat[axis].as_ref(),
+                );
+                let track = Track::new(
+                    index,
+                    (repeat.count(shared.len()), explicit),
+                    &style.grid_container.auto_tracks[axis],
                     self.basis,
                     ctx.tree.calc_table(),
                 );
-                let (track, cyclic_percentage) = match track {
+                let (mut track, mut cyclic_percentage) = match track {
                     Ok(track) => track,
                     Err(error) => return Progress::Refused(LayoutRefusal::InvalidLength(error)),
                 };
+                if self.covered == 0 && self.fit_range.as_ref().is_some_and(|r| r.contains(&index))
+                {
+                    track = Track::collapsed();
+                    cyclic_percentage = false;
+                } else {
+                    self.gap_count += usize::from(self.active_count > 0);
+                    self.active_count += 1;
+                }
                 self.cyclic_percentages |= cyclic_percentage;
                 let [intrinsic, flex] = self.counts[self.index];
                 let fixed = matches!(track.min, Breadth::Fixed(_))
@@ -418,7 +460,11 @@ impl AxisSizing {
         if self.free == 0 || self.growth_count == 0 {
             self.index = 0;
             if let Some(basis) = self.basis {
-                self.find_fr = Some(FindFr::new(0..self.count, i64::from(basis.raw()), self.gap));
+                self.find_fr = Some(FindFr::new(
+                    0..self.count,
+                    i64::from(basis.raw()),
+                    self.gap_sum(),
+                ));
                 self.phase = Phase::Flex;
             } else if self.min_content {
                 self.fraction = Fraction::new(0, ONE_FR);
@@ -468,7 +514,8 @@ impl AxisSizing {
                 self.find_fr = None;
             }
         } else if let Some((span, target)) = self.flex_items.pop() {
-            self.find_fr = Some(FindFr::new(span, i64::from(target.raw()), self.gap));
+            let gaps = i64::from(self.gap.raw()) * span.len().saturating_sub(1) as i64;
+            self.find_fr = Some(FindFr::new(span, i64::from(target.raw()), gaps));
         } else {
             self.phase = Phase::Expand;
         }
@@ -497,11 +544,15 @@ impl AxisSizing {
             self.index += 1;
             return;
         }
-        self.inner = self
-            .basis
-            .unwrap_or_else(|| unit(self.total()))
-            .max(self.min)
-            .min(self.max);
+        let used = unit(self.total());
+        let preferred = self.basis.unwrap_or(used);
+        self.inner = if self.ratio_minimum {
+            preferred.max(used)
+        } else {
+            preferred
+        }
+        .max(self.min)
+        .min(self.max);
         self.free = i64::from(self.inner.raw()) - self.total();
         self.index = 0;
         self.offset = 0;
@@ -511,14 +562,18 @@ impl AxisSizing {
     }
 
     fn position(&mut self) {
-        let index = self.index as i128;
-        let count = self.count as i128;
+        let index = self.active_index as i128;
+        let count = self.active_count as i128;
+        let active = !self.tracks[self.index].collapsed;
+        if active && self.active_index > 0 {
+            self.offset += i64::from(self.gap.raw());
+        }
         let positive = self.free.max(0);
         let spacing = match self.align {
             ContentAlign::End => self.free,
             ContentAlign::Center => self.free.div_euclid(2),
             ContentAlign::Between if count > 1 => share(positive, index, count - 1),
-            ContentAlign::Around => share(positive, index * 2 + 1, count * 2),
+            ContentAlign::Around if count > 0 => share(positive, index * 2 + 1, count * 2),
             ContentAlign::Evenly => share(positive, index + 1, count + 1),
             _ => 0,
         };
@@ -530,7 +585,8 @@ impl AxisSizing {
             track.base = track.base + unit(end - self.distributed);
             self.distributed = end;
         }
-        self.offset += i64::from(track.base.raw()) + i64::from(self.gap.raw());
+        self.offset += i64::from(track.base.raw());
+        self.active_index += usize::from(active);
         self.index += 1;
     }
 }

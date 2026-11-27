@@ -46,6 +46,12 @@ enum Phase {
     Publish,
     Release,
 }
+enum FlowChild {
+    Box(NodeKey),
+    Text(NodeKey),
+    Advanced,
+    End,
+}
 struct Bubble {
     fragment: Rc<Fragment>,
     offset: LayoutPoint,
@@ -68,6 +74,8 @@ pub struct BlockFrame {
     metrics: Metrics,
     phase: Phase,
     index: usize,
+    /// display: contents children being walked, with the next index in each.
+    walk: Vec<(NodeKey, usize)>,
     child: Option<Child>,
     paragraph: Option<Paragraph>,
     arena: Option<FragmentArena>,
@@ -109,6 +117,7 @@ impl BlockFrame {
                 env: i.env,
                 percent_basis: i.percent_basis,
                 fixed: [None, i.definite_block.map(|v| (v, Definite(true)))],
+                ignore_own_size: [i.ignore_preferred_inline_size, false],
                 ..Default::default()
             },
             QuestionKind::Layout(s) | QuestionKind::Measure(s) => s.clone(),
@@ -122,6 +131,7 @@ impl BlockFrame {
             metrics: Metrics::default(),
             phase: Phase::Init,
             index: 0,
+            walk: vec![],
             child: None,
             paragraph: None,
             arena: None,
@@ -187,9 +197,7 @@ impl BlockFrame {
     fn child_space(&self, ctx: &StepContext<'_>, n: NodeKey) -> ConstraintSpace {
         let basis = [
             self.metrics.inner(0),
-            self.metrics
-                .inner(1)
-                .filter(|_| self.space.fixed[1].is_none_or(|p| p.1 .0)),
+            self.metrics.inner(1).filter(|_| self.metrics.definite[1]),
         ];
         ConstraintSpace {
             available: [
@@ -231,6 +239,7 @@ impl BlockFrame {
                 env: space.env,
                 percent_basis: space.normalize(ctx.tree.deps(node)).percent_basis,
                 definite_block: space.fixed[1].filter(|v| v.1 .0).map(|v| v.0),
+                ignore_preferred_inline_size: space.ignore_own_size[0],
             }),
         })
     }
@@ -280,6 +289,11 @@ impl BlockFrame {
     fn init(&mut self, ctx: &StepContext<'_>) -> FrameStep {
         self.arena = Some(ctx.arena.clone());
         let s = ctx.tree.style(ctx.node);
+        if s.display == Display::None {
+            // CSS Display 3 §2.6: no box; reached only as a job's root.
+            self.phase = Phase::Publish;
+            return FrameStep::Continue;
+        }
         match Metrics::new(s, &self.space, ctx.tree.calc_table()) {
             Ok(metrics) => self.metrics = metrics,
             Err(error) => return error.into(),
@@ -327,6 +341,7 @@ impl BlockFrame {
                     epoch: ctx.tree.epoch(ctx.node),
                     percent_basis: self.space.percent_basis,
                     definite_block: self.space.fixed[1].map(|p| p.0),
+                    ignore_preferred_inline_size: self.space.ignore_own_size[0],
                 }),
             });
         }
@@ -349,9 +364,45 @@ impl BlockFrame {
             Phase::Publish
         };
     }
+    /// Visit at most one contents edge per frame step. Its anonymous text
+    /// precedes its element children in the parent's flow (CSS Display 3 §2.5).
+    fn peek(&mut self, ctx: &StepContext<'_>) -> FlowChild {
+        let (parent, i) = *self.walk.last().unwrap_or(&(ctx.node, self.index));
+        match ctx.tree.children(parent).get(i).copied() {
+            Some(n) if ctx.tree.style(n).display == Display::Contents => {
+                self.bump();
+                self.walk.push((n, 0));
+                if ctx.tree.text(n).is_empty() {
+                    FlowChild::Advanced
+                } else {
+                    FlowChild::Text(n)
+                }
+            }
+            Some(n) => FlowChild::Box(n),
+            None if !self.walk.is_empty() => {
+                self.walk.pop();
+                FlowChild::Advanced
+            }
+            None => FlowChild::End,
+        }
+    }
+    fn bump(&mut self) {
+        match self.walk.last_mut() {
+            Some((_, i)) => *i += 1,
+            None => self.index += 1,
+        }
+    }
     fn next(&mut self, ctx: &StepContext<'_>) -> FrameStep {
-        let n = ctx.tree.children(ctx.node).get(self.index).copied();
-        if self.own_text || n.is_some_and(|n| is_inline(ctx.tree.style(n))) {
+        let child = if self.own_text {
+            FlowChild::Text(ctx.node)
+        } else {
+            self.peek(ctx)
+        };
+        let text = match child {
+            FlowChild::Text(n) => Some(n),
+            _ => None,
+        };
+        if text.is_some() || matches!(child, FlowChild::Box(n) if is_inline(ctx.tree.style(n))) {
             let y = if self.adjoins {
                 self.cursor()
             } else {
@@ -360,30 +411,44 @@ impl BlockFrame {
             self.paragraph = Some(Paragraph::new(
                 ctx,
                 point(self.metrics.start.x, y),
-                self.own_text,
+                text,
                 self.intrinsic(),
             ));
             self.own_text = false;
             self.phase = Phase::Inline;
             return FrameStep::Continue;
         }
-        let Some(n) = n else {
-            self.complete_flow();
-            return FrameStep::Continue;
+        let n = match child {
+            FlowChild::Box(n) => n,
+            FlowChild::End => {
+                self.complete_flow();
+                return FrameStep::Continue;
+            }
+            FlowChild::Advanced => return FrameStep::Continue,
+            FlowChild::Text(_) => unreachable!(),
         };
-        self.index += 1;
+        self.bump();
         let s = ctx.tree.style(n);
         if s.display == Display::None {
             return FrameStep::Continue;
         }
         if positioned(s) {
             if !self.intrinsic() {
+                let writing = ctx.tree.style(ctx.node).writing;
+                let x = match self.metrics.inner(0) {
+                    Some(inner) if writing.direction == Direction::Rtl => {
+                        self.metrics.start.x + inner
+                    }
+                    _ => self.metrics.start.x,
+                };
                 self.pending_oof.push_back(OutOfFlow {
                     node: n,
                     static_position: point(
-                        self.metrics.start.x,
+                        x,
                         self.cursor() + if self.adjoins { Z } else { sum(self.pending) },
                     ),
+                    static_writing: writing,
+                    containing_block: None,
                 });
             }
         } else if self.intrinsic() {
@@ -400,9 +465,11 @@ impl BlockFrame {
     }
     fn publish(&mut self, ctx: &StepContext<'_>) -> FrameStep {
         if self.intrinsic() {
+            // A contribution keeps a ratio-derived width; only the box's own
+            // used width yields to wider content.
             return FrameStep::Finish(FrameAnswer::Intrinsic(MinMaxSizes {
-                min_content: self.metrics.used(0, self.intrinsics.min_content),
-                max_content: self.metrics.used(0, self.intrinsics.max_content),
+                min_content: self.metrics.preferred(0, self.intrinsics.min_content),
+                max_content: self.metrics.preferred(0, self.intrinsics.max_content),
             }));
         }
         let size = LayoutSize {
@@ -437,7 +504,9 @@ impl BlockFrame {
             lines,
             children: std::mem::take(&mut self.children).into(),
             padding: self.metrics.padding,
-            border: ctx.tree.style(ctx.node).border,
+            border: Some(ctx.tree.style(ctx.node))
+                .filter(|s| s.display != Display::None)
+                .map_or_else(LayoutSides::default, |s| s.border),
             baselines: self.baselines,
             overflow: self.overflow,
             bfc_block_offset: Some(self.space.bfc_offset.map_or(self.resolved_leading, |p| p.y)),
@@ -445,7 +514,9 @@ impl BlockFrame {
             end_margin_strut: end,
             exclusions_out: out,
             out_of_flow: std::mem::take(&mut self.exported).into(),
-            proof: if self.metrics.size[1].is_some() && self.space.fixed[1].is_none_or(|v| v.1 .0) {
+            proof: if self.metrics.size[1].is_some_and(|h| h == self.height)
+                && self.metrics.definite[1]
+            {
                 HeightProof::Definite
             } else if self.measured {
                 HeightProof::Measured
@@ -475,9 +546,12 @@ impl BlockFrame {
             return FrameStep::Continue;
         }
         if let Some(b) = self.bubbles.front_mut() {
-            let mut e = b.fragment.out_of_flow[b.index];
-            e.static_position = translate(e.static_position, b.offset);
-            self.pending_oof.push_back(e);
+            self.pending_oof
+                .push_back(b.fragment.out_of_flow[b.index].forwarded(
+                    b.offset,
+                    &b.fragment,
+                    ctx.tree,
+                ));
             b.index += 1;
             if b.index == b.fragment.out_of_flow.len() {
                 self.bubbles.pop_front();

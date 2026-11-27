@@ -5,14 +5,19 @@
 use super::*;
 use exact_store_web::native::{read_head, read_root, read_selector};
 
-/// A valid store, an earlier image of it, the same history in another partition, and
-/// every row its partition acknowledged.
+/// A valid store, an earlier image of it, the same history in another partition, the same
+/// history's keys and lengths with other values in a third (a twin whose run files have the
+/// same shape), every row its partition acknowledged, and the parts and table roots its
+/// layout names, by file name, offset and length.
 struct Base {
     name: &'static str,
     image: Image,
     earlier: Image,
     donor: Image,
+    twin: Image,
     rows: BTreeMap<Vec<u8>, Vec<u8>>,
+    parts: Vec<(String, usize, usize)>,
+    pages: Vec<(String, usize, usize)>,
 }
 
 #[derive(Clone, Copy)]
@@ -21,19 +26,21 @@ enum Commit {
     Relaxed(u8, usize),
     /// One maintenance slice.
     Slice,
+    /// Maintenance until none is owed.
+    Drain,
 }
 use Commit::*;
 
-/// Writes a history to `partition`, with keys offset by `shift`; returns the tree after
-/// its first commit, the final tree and the rows.
+/// Writes a history to `partition`, with keys offset by `shift` and values' bytes by
+/// `flip`; returns the tree after its first commit, the final tree and the rows.
 fn write(
     partition: u128,
-    shift: u8,
+    (shift, flip): (u8, u8),
     options: Options,
     steps: &[Commit],
 ) -> (Image, Image, BTreeMap<Vec<u8>, Vec<u8>>) {
     let root = tempfile::tempdir().unwrap();
-    let host = NativeDirectory::new(partition, options);
+    let host = NativeDirectory::new(partition, options).with_seal(32 << 10);
     let mut h = host.create(root.path(), 11, 1).unwrap();
     let (mut earlier, mut rows) = (None, BTreeMap::new());
     for &s in steps {
@@ -44,10 +51,16 @@ fn write(
                 h.maintain().unwrap();
                 continue;
             }
+            Drain => {
+                while h.maintain().unwrap() {}
+                continue;
+            }
         };
         let key = [key + shift];
-        h.commit(&put(&key, size), mode).unwrap();
-        rows.insert(key.to_vec(), value(&key, size));
+        let row = vec![key[0] ^ flip; size];
+        let batch = Batch::new([Operation::Put(key.to_vec(), row.clone())]).unwrap();
+        h.commit(&batch, mode).unwrap();
+        rows.insert(key.to_vec(), row);
         earlier.get_or_insert_with(|| Tree::take(root.path()).image());
     }
     host.close(h).unwrap();
@@ -61,7 +74,13 @@ fn bases(keep: &dyn Fn(&str) -> bool) -> Vec<Base> {
         slice_bytes: 4096,
         ..Default::default()
     };
-    let histories: [(&str, Options, Vec<Commit>); 3] = [
+    let layered = Options {
+        freeze_bytes: 1,
+        level_bytes: 200,
+        level_ratio: std::num::NonZeroU64::new(2).unwrap(),
+        ..Default::default()
+    };
+    let histories: [(&str, Options, Vec<Commit>); 4] = [
         (
             "groups",
             Options::default(),
@@ -82,22 +101,234 @@ fn bases(keep: &dyn Fn(&str) -> bool) -> Vec<Base> {
             maintained,
             vec![Strict(1, 20), Slice, Strict(2, 20), Strict(3, 20)],
         ),
+        // Flushes, a join and a merge write parts of two blocks and more into run files.
+        (
+            "parts",
+            layered,
+            vec![
+                Strict(1, 1500),
+                Drain,
+                Strict(2, 1500),
+                Drain,
+                Strict(3, 1500),
+                Drain,
+                Strict(4, 1500),
+                Drain,
+                Strict(5, 20),
+                Drain,
+            ],
+        ),
     ];
     histories
         .into_iter()
         .filter(|(name, ..)| keep(name))
         .map(|(name, options, steps)| {
-            let (earlier, image, rows) = write(PARTITION, 0, options, &steps);
-            let (_, donor, _) = write(PARTITION + 1, 100, options, &steps);
+            let (earlier, image, rows) = write(PARTITION, (0, 0), options, &steps);
+            let (_, donor, _) = write(PARTITION + 1, (100, 0), options, &steps);
+            let (_, twin, _) = write(PARTITION + 2, (0, 0x5a), options, &steps);
+            let (parts, pages) = layout_of(&image);
             Base {
                 name,
                 image,
                 earlier,
                 donor,
+                twin,
                 rows,
+                parts,
+                pages,
             }
         })
         .collect()
+}
+
+/// The parts and table roots an image's layout names, by file name, offset and length,
+/// read by the writer.
+fn layout_of(image: &Image) -> (Vec<(String, usize, usize)>, Vec<(String, usize, usize)>) {
+    let root = materialize(image);
+    let host = NativeDirectory::new(PARTITION, Default::default());
+    let dir = active(image);
+    let mut h = host.open(root.path(), 1).unwrap();
+    let name = |file: u32| format!("{dir}r{file}");
+    let parts = h.layout_tables().unwrap().into_iter().flatten();
+    let parts = parts.map(|p| (name(p.file), p.offset as usize, p.length as usize));
+    let slots = &image[&(dir.clone() + "0")];
+    let store = read_selector(&image["selector"]).unwrap().store;
+    let layout = exact_store_web::native::read_slots(slots, store)
+        .unwrap()
+        .layout;
+    let pages = layout
+        .tables
+        .iter()
+        .map(|r| (name(r.file), r.offset as usize, 4096));
+    (parts.collect(), pages.collect())
+}
+
+/// CRC-32C, as format 1 closes a block.
+fn crc32c(bytes: &[u8]) -> u32 {
+    let mut c = !0u32;
+    for &byte in bytes {
+        c ^= u32::from(byte);
+        for _ in 0..8 {
+            c = if c & 1 == 1 {
+                (c >> 1) ^ 0x82F6_3B78
+            } else {
+                c >> 1
+            };
+        }
+    }
+    !c
+}
+
+/// A part's data blocks, by offset and length within it: from its 16-byte header to where
+/// its index begins, each closed by the CRC-32C of what precedes it.
+fn blocks(part: &[u8]) -> Vec<(usize, usize)> {
+    let footer = part.len() - 40;
+    let index = footer - u32::from_le_bytes(part[footer..footer + 4].try_into().unwrap()) as usize;
+    let (mut out, mut start) = (Vec::new(), 16);
+    let mut end = start + 8;
+    while end + 4 <= index {
+        let closed = u32::from_le_bytes(part[end..end + 4].try_into().unwrap());
+        if crc32c(&part[start..end]) == closed {
+            out.push((start, end + 4 - start));
+            start = end + 4;
+            end = start + 8;
+        } else {
+            end += 1;
+        }
+    }
+    out
+}
+
+/// Run files, parts, data blocks and table pages of another store and of another file of
+/// this store: a whole run file, its header, each part whole and its blocks together, each
+/// block alone and each table root (LLP 1172.026.004.002.001 §5, O5).
+fn run_mutants(base: &Base, push: &mut dyn FnMut(String, String, Image)) {
+    let image = &base.image;
+    let runs: Vec<&String> = files(image)
+        .iter()
+        .filter(|n| file_role(n) == "run")
+        .map(|n| image.get_key_value(n).unwrap().0)
+        .collect();
+    // The same file in another store's image, by its name within the incarnation.
+    let leaf = |name: &str| name.rsplit('/').next().unwrap().to_owned();
+    let same = |other: &'_ Image, name: &str| other.get(&(active(other) + &leaf(name))).cloned();
+    for &name in &runs {
+        for (source, other) in [
+            ("another store", same(&base.donor, name)),
+            ("another store of the same shape", same(&base.twin, name)),
+        ] {
+            let Some(other) = other else { continue };
+            let mut m = image.clone();
+            m.insert(name.clone(), other.clone());
+            push(
+                format!("run file from {source}"),
+                format!("{name} from {source}"),
+                m.clone(),
+            );
+            let mut m = image.clone();
+            let len = 64.min(other.len()).min(image[name].len());
+            m.get_mut(name).unwrap()[..len].copy_from_slice(&other[..len]);
+            push(
+                format!("run file header from {source}"),
+                format!("{name} header from {source}"),
+                m,
+            );
+        }
+        // A header naming another store or another file, under a sum that holds.
+        for (field, at, width) in [("store", 36, 16), ("file", 52, 8)] {
+            let mut m = image.clone();
+            let f = m.get_mut(name).unwrap();
+            f[at..at + width].iter_mut().for_each(|b| *b ^= 0x5a);
+            let sum = crc32(&[&f[..60]]);
+            f[60..64].copy_from_slice(&sum.to_le_bytes());
+            push(
+                format!("run file header naming another {field}, resealed"),
+                format!("{name} header {field} resealed"),
+                m,
+            );
+        }
+        for &other in runs.iter().filter(|o| **o != name) {
+            let mut m = image.clone();
+            m.insert(name.clone(), image[other].clone());
+            push(
+                "run file from another file of this store".into(),
+                format!("{name} replaced by {other}"),
+                m.clone(),
+            );
+            let mut m = image.clone();
+            m.get_mut(name).unwrap()[..64].copy_from_slice(&image[other][..64]);
+            push(
+                "run file header from another file of this store".into(),
+                format!("{name} header from {other}"),
+                m,
+            );
+        }
+    }
+    let twin = |name: &str, at: usize, len: usize| {
+        Some(same(&base.twin, name)?.get(at..at + len)?.to_vec())
+    };
+    for (i, (name, at, len)) in base.parts.iter().enumerate() {
+        let (at, len) = (*at, *len);
+        if let Some(piece) = twin(name, at, len) {
+            let mut m = image.clone();
+            m.get_mut(name).unwrap()[at..at + len].copy_from_slice(&piece);
+            push(
+                "part from another store of the same shape".into(),
+                format!("{name} part {i} from the twin"),
+                m,
+            );
+        }
+        let found = blocks(&image[name][at..at + len]);
+        if let (Some(first), Some(last)) = (found.first(), found.last()) {
+            let span = at + first.0..at + last.0 + last.1;
+            if let Some(piece) = twin(name, span.start, span.len()) {
+                let mut m = image.clone();
+                m.get_mut(name).unwrap()[span].copy_from_slice(&piece);
+                push(
+                    "data blocks of a part from another store of the same shape".into(),
+                    format!("{name} part {i} blocks from the twin"),
+                    m,
+                );
+            }
+        }
+        for (j, &(start, size)) in found.iter().enumerate() {
+            let Some(piece) = twin(name, at + start, size) else {
+                continue;
+            };
+            let mut m = image.clone();
+            m.get_mut(name).unwrap()[at + start..at + start + size].copy_from_slice(&piece);
+            push(
+                "data block from another store of the same shape".into(),
+                format!("{name} part {i} block {j} from the twin"),
+                m,
+            );
+        }
+        // Another part of this store, of the same length, in its place.
+        for (k, (other, from, size)) in base.parts.iter().enumerate() {
+            if k == i || *size != len || (other == name && *from == at) {
+                continue;
+            }
+            let mut m = image.clone();
+            let piece = image[other][*from..*from + len].to_vec();
+            m.get_mut(name).unwrap()[at..at + len].copy_from_slice(&piece);
+            push(
+                "part from another file of this store".into(),
+                format!("{name} part {i} replaced by part {k}"),
+                m,
+            );
+        }
+    }
+    for (i, (name, at, len)) in base.pages.iter().enumerate() {
+        if let Some(piece) = twin(name, *at, *len) {
+            let mut m = image.clone();
+            m.get_mut(name).unwrap()[*at..*at + *len].copy_from_slice(&piece);
+            push(
+                "table page from another store of the same shape".into(),
+                format!("{name} table {i} from the twin"),
+                m,
+            );
+        }
+    }
 }
 
 /// CRC-32 under the reflected IEEE polynomial, as frames, slots and the selector are summed.
@@ -189,6 +420,7 @@ fn mutants(base: &Base, stride: usize, want: &dyn Fn(&str) -> bool, each: &mut d
     };
     let image = &base.image;
     let names = files(image);
+    run_mutants(base, &mut push);
     // Units from another valid image of the same role, or moved within the file.
     for name in &names {
         let b = &image[name];
@@ -944,5 +1176,238 @@ fn format1_store() -> Vec<Violation> {
             reproduction: "format 1 selector-notes added".into(),
             detail: format!("format 1's open answered {:?}", other.map(drop)),
         }],
+    }
+}
+
+/// The run files a history leaves, and the reads of run files an open of it makes: a
+/// history of `batches` strict batches into run files sealed at 16 KiB, run out and closed.
+fn open_reads(batches: u32, seed: exact_store_web::native::runs::Seed) -> (usize, usize) {
+    let root = tempfile::tempdir().unwrap();
+    let options = Options {
+        freeze_bytes: 1,
+        slice_bytes: 4096,
+        ..Default::default()
+    };
+    let host = NativeDirectory::new(PARTITION, options)
+        .with_seal(16 << 10)
+        .with_seed(seed);
+    let mut h = host.create(root.path(), 11, 1).unwrap();
+    for b in 0..batches {
+        let ops = (0..16u32).map(|i| {
+            let key = (b * 16 + i).wrapping_mul(2_654_435_761).to_be_bytes();
+            Operation::Put(key.to_vec(), vec![b as u8; 4000])
+        });
+        h.commit(&Batch::new(ops).unwrap(), Durability::Strict)
+            .unwrap();
+        while h.maintain().unwrap() {}
+    }
+    host.close(h).unwrap();
+    let run = |op: &NativeOp| match op {
+        NativeOp::Read(p) => p
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with('r')),
+        _ => false,
+    };
+    let files = files(&Tree::take(root.path()).image())
+        .iter()
+        .filter(|n| file_role(n) == "run")
+        .count();
+    host.events.take();
+    drop(host.open(root.path(), 2).unwrap());
+    (
+        files,
+        host.events.take().iter().filter(|op| run(op)).count(),
+    )
+}
+
+/// An open reads no run file but its table roots' and its spares' headers and its roots
+/// (LLP 1172.026.004.002.001 §1, item 5, and §5): as many reads at eight times the run
+/// files.
+fn open_reads_hold(seed: exact_store_web::native::runs::Seed) -> Result<String, String> {
+    let (small, large) = (open_reads(4, seed), open_reads(192, seed));
+    let reading = format!("run files and an open's reads of them: {small:?} and {large:?}");
+    if large.0 < 8 * small.0 {
+        return Err(format!("{reading}: the history leaves too few run files"));
+    }
+    match large.1 <= small.1 + 6 {
+        true => Ok(reading),
+        false => Err(reading),
+    }
+}
+
+#[test]
+fn an_open_reads_as_much_at_eight_times_the_run_files() {
+    println!(
+        "{}",
+        open_reads_hold(exact_store_web::native::runs::Seed::None).unwrap()
+    );
+}
+
+#[test]
+fn seeded_open_that_checks_every_run_file_is_refused() {
+    let seed = exact_store_web::native::runs::Seed::OpenChecksAll;
+    println!("{}", open_reads_hold(seed).unwrap_err());
+}
+
+/// A run file whose header is the twin's: both decoders refuse it, and a writer seeded to
+/// check the header's sum but not the identities it states opens the store.
+#[test]
+fn seeded_open_that_checks_only_a_run_files_sum_is_refused() {
+    let base = bases(&|name| name == "parts").remove(0);
+    let (name, _, _) = base.parts.iter().max_by_key(|p| p.2).unwrap();
+    let mut m = base.image.clone();
+    let twin = active(&base.twin) + name.rsplit('/').next().unwrap();
+    m.get_mut(name).unwrap()[..64].copy_from_slice(&base.twin[&twin][..64]);
+    assert!(judge(&base, &m, &super::reader).is_empty());
+    let root = materialize(&m);
+    let seed = exact_store_web::native::runs::Seed::SumOnly;
+    let host = NativeDirectory::new(PARTITION, Default::default()).with_seed(seed);
+    let rows = all_rows(&host.open(root.path(), 100).unwrap()).unwrap();
+    let read = super::reader(&m).unwrap_err();
+    println!("seed: reader {read}, writer {} rows", rows.len());
+}
+
+/// A part whose data block is the twin's: both decoders refuse it, and a writer seeded to
+/// read a part's blocks without the sums its leaf entries state returns the twin's rows.
+#[test]
+fn seeded_part_reader_that_skips_the_leaf_block_sum_is_refused() {
+    let base = bases(&|name| name == "parts").remove(0);
+    let (name, offset, _) = base.parts.iter().max_by_key(|p| p.2).unwrap();
+    let mut m = base.image.clone();
+    let twin = active(&base.twin) + name.rsplit('/').next().unwrap();
+    let (at, length) = blocks(&base.image[name][*offset..])[0];
+    let block = offset + at..offset + at + length;
+    m.get_mut(name).unwrap()[block.clone()].copy_from_slice(&base.twin[&twin][block]);
+    assert!(judge(&base, &m, &super::reader).is_empty());
+    let root = materialize(&m);
+    let seed = exact_store_web::native::runs::Seed::UncheckedBlocks;
+    let host = NativeDirectory::new(PARTITION, Default::default()).with_seed(seed);
+    let rows = all_rows(&host.open(root.path(), 100).unwrap()).unwrap();
+    let (k, _) = rows
+        .iter()
+        .find(|(k, v)| base.rows.get(k) != Some(v))
+        .unwrap();
+    println!("seed: row {k:?} was never acknowledged in this partition");
+}
+
+/// A run file's write fails out of space, a new file's header (`staged`) or an append
+/// past a published end: the call answers `HostFailure`, every later call answers the
+/// same, and a reopen finds every acknowledged batch and nothing else.
+fn failed_run_write(staged: bool, defect: Defect) -> Result<String, String> {
+    use std::{
+        cell::{Cell, RefCell},
+        collections::BTreeSet,
+        rc::Rc,
+    };
+    let root = tempfile::tempdir().unwrap();
+    let options = Options {
+        freeze_bytes: 1,
+        slice_bytes: 4096,
+        ..Default::default()
+    };
+    let host = NativeDirectory::new(PARTITION, options).with_seal(16 << 10);
+    host.medium.borrow_mut().defect = defect;
+    let mut h = host.create(root.path(), 11, 1).unwrap();
+    let header = exact_store_web::native::run_header(0, 0);
+    let (runs, fired) = (
+        Rc::new(RefCell::new(BTreeSet::new())),
+        Rc::new(Cell::new(false)),
+    );
+    let (seen, done) = (runs.clone(), fired.clone());
+    *host.fault.borrow_mut() = Some(Box::new(move |op: &NativeOp| {
+        let hit = match op {
+            NativeOp::Create(ino, to) | NativeOp::Rename(ino, _, to)
+                if file_role(&to.to_string_lossy()) == "run" =>
+            {
+                seen.borrow_mut().insert(*ino);
+                false
+            }
+            NativeOp::Write(_, 0, b) => staged && b[..16] == header[..16],
+            NativeOp::Write(ino, at, _) => !staged && *at >= UNIT && seen.borrow().contains(ino),
+            _ => false,
+        };
+        let fire = hit && !done.replace(true);
+        fire.then_some(std::io::ErrorKind::StorageFull)
+    }));
+    let mut rows = BTreeMap::new();
+    let mut answer = Ok(true);
+    for b in 0..64u32 {
+        let batch: Vec<_> = (0..16u32)
+            .map(|i| {
+                (
+                    (b * 16 + i)
+                        .wrapping_mul(2_654_435_761)
+                        .to_be_bytes()
+                        .to_vec(),
+                    vec![b as u8; 1000],
+                )
+            })
+            .collect();
+        let ops = batch
+            .iter()
+            .map(|(k, v)| Operation::Put(k.clone(), v.clone()));
+        if h.commit(&Batch::new(ops).unwrap(), Durability::Strict)
+            .is_err()
+        {
+            break;
+        }
+        rows.extend(batch);
+        answer = Ok(true);
+        while answer == Ok(true) {
+            answer = h.maintain();
+        }
+        if answer.is_err() {
+            break;
+        }
+    }
+    let Err(first) = answer else {
+        return Err(format!("no run-file write failed: {fired:?}"));
+    };
+    let mut seen = vec![format!("maintain answered {first:?}")];
+    if !matches!(first, Refusal::HostFailure(_)) {
+        return Err(format!("{} after a failed run-file write", seen[0]));
+    }
+    let later = [
+        h.commit(&put(&[PROBE], 20), Durability::Strict).err(),
+        h.get(&[1]).err(),
+        h.maintain().err(),
+    ];
+    if later.iter().any(|a| a.as_ref() != Some(&first)) {
+        return Err(format!("{}, then {later:?}", seen[0]));
+    }
+    drop(h);
+    let again = NativeDirectory::new(PARTITION, options);
+    let found: BTreeMap<_, _> = all_rows(&again.open(root.path(), 2).unwrap())
+        .unwrap()
+        .into_iter()
+        .collect();
+    if found != rows {
+        return Err(format!(
+            "{}; a reopen found {} rows of {}",
+            seen[0],
+            found.len(),
+            rows.len()
+        ));
+    }
+    seen.push(format!(
+        "and every later call the same; a reopen found {} rows",
+        rows.len()
+    ));
+    Ok(seen.join(" "))
+}
+
+#[test]
+fn a_failed_run_file_write_stops_the_writer() {
+    println!("append: {}", failed_run_write(false, Defect::None).unwrap());
+    println!("staged: {}", failed_run_write(true, Defect::None).unwrap());
+}
+
+#[test]
+fn seeded_writer_that_answers_full_after_a_failed_run_file_write_is_refused() {
+    for staged in [false, true] {
+        println!(
+            "seed: {}",
+            failed_run_write(staged, Defect::RunWriteAbsorbed).unwrap_err()
+        );
     }
 }

@@ -108,6 +108,8 @@ impl LineOutput {
                 f.pending_oof.push_back(OutOfFlow {
                     node: a.node,
                     static_position: pos,
+                    static_writing: ctx.tree.style(ctx.node).writing,
+                    containing_block: None,
                 });
             }
             self.atomic += 1;

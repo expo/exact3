@@ -260,7 +260,7 @@ fn refused_block_reads(
             return Some(Difference::NoRefusedBlock);
         };
         let max_key = (fields.4 >> 48) as usize;
-        let Ok(named) = crate::index(run, fields, Seed::Sound) else {
+        let Ok(named) = crate::index(run, fields, false, Seed::Sound) else {
             return Some(Difference::NoRefusedBlock);
         };
         let blocks: Vec<(&[u8], &[u8], &[u8])> = named

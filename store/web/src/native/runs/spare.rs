@@ -13,8 +13,8 @@ use crate::{required_writer, WebStore};
 use exact_store_api::Refusal;
 use exact_store_files::{FileInventory, FileLayer};
 
-/// A run file's header: a spare's whole published length.
-pub(crate) const HEADER: u64 = 16;
+/// A run file's header: a spare's whole published length (`native::RUN_HEADER`).
+pub(crate) const HEADER: u64 = crate::native::RUN_HEADER as u64;
 
 /// A stream's open file and its spare.
 #[derive(Clone, Copy, Debug, Default)]
@@ -78,15 +78,17 @@ impl Parts {
             #[cfg(test)]
             s.defect,
         )?;
-        files.create_run(number).map_err(file_error)?;
+        let id = files.create_run(number).map_err(file_error)?;
         s.ahead = next;
         s.requests.needed = vec![next];
         let file = RunFile {
             number,
+            id,
             end: HEADER,
             referenced: 0,
         };
         self.files.insert(number, file);
+        self.checked.borrow_mut().insert(number);
         self.streams[stream].spare = Some(number);
         #[cfg(any(test, feature = "observe"))]
         {

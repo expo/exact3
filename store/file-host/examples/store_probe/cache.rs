@@ -6,10 +6,7 @@ pub(super) fn snapshot(path: &Path, phase: &str) -> Option<tempfile::TempDir> {
     // to the source or a prior copy cannot keep those inodes resident.
     for attempt in 1..=4 {
         let copy = tempfile::tempdir_in(path.parent().unwrap()).unwrap();
-        for entry in std::fs::read_dir(path).unwrap() {
-            let entry = entry.unwrap();
-            std::fs::copy(entry.path(), copy.path().join(entry.file_name())).unwrap();
-        }
+        crate::workload::copy_files(path, copy.path());
         if evict(copy.path(), phase) {
             if attempt > 1 {
                 eprintln!("cold {phase}: verified on snapshot {attempt}");
@@ -39,13 +36,12 @@ mod android {
 
     pub(super) fn evict(path: &Path, phase: &str) -> io::Result<bool> {
         let mut files = Vec::new();
-        for entry in fs::read_dir(path)? {
-            let entry = entry?;
-            let file = fs::File::open(entry.path())?;
+        for entry in crate::workload::files(path) {
+            let file = fs::File::open(&entry)?;
             let len = usize::try_from(file.metadata()?.len()).map_err(io::Error::other)?;
             if len != 0 {
                 file.sync_all()?;
-                files.push((entry.file_name(), file, len));
+                files.push((entry.strip_prefix(path).unwrap().to_owned(), file, len));
             }
         }
         assert!(!files.is_empty(), "cold verification needs a store image");

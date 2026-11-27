@@ -54,7 +54,7 @@ fn freeze_and_redistribute() {
 #[test]
 fn image_clamps_transferred_height_once() {
     let child = BoxStyle {
-        aspect_ratio: Some(200. / 656.),
+        aspect_ratio: Some(AspectRatio::new(200., 656.)),
         size: [LengthValue::Px(200.), LengthValue::Auto],
         flex_basis: LengthValue::Auto,
         flex_shrink: 0.,
@@ -79,6 +79,197 @@ fn image_clamps_transferred_height_once() {
     assert_eq!(
         result.fragments[result.root.0 as usize].size.height,
         px(130.)
+    );
+}
+
+fn intrinsic_ratio_geometry(
+    direction: FlexDirection,
+    ratio: Option<f32>,
+    cap: f32,
+) -> [LayoutSize; 2] {
+    let parent = BoxStyle {
+        flex_direction: direction,
+        size: [LengthValue::Auto; 2],
+        aspect_ratio: ratio.map(|ratio| AspectRatio::new(ratio, 1.)),
+        max_size: [LengthValue::Auto, LengthValue::Px(cap)],
+        ..container()
+    };
+    let child = BoxStyle {
+        flex_basis: LengthValue::Auto,
+        size: [LengthValue::Px(60.), LengthValue::Percent(0.5)],
+        flex_shrink: 0.,
+        ..item(0.)
+    };
+    let tree = solve(parent, &[child]);
+    [
+        tree.fragments[tree.root.0 as usize].size,
+        children(&tree)[0].1,
+    ]
+}
+
+fn intrinsic_ratio_matches(direction: FlexDirection, ratio: Option<f32>, cap: f32) -> bool {
+    let width = cap.min(60.);
+    intrinsic_ratio_geometry(direction, ratio, cap).map(|s| (s.width, s.height))
+        == [(px(width), px(width)), (px(60.), px(width / 2.))]
+}
+
+#[test]
+fn intrinsic_inline_size_transfers_to_ratio_height_and_percentage_children() {
+    for direction in [FlexDirection::Row, FlexDirection::Column] {
+        for cap in [40., 200.] {
+            assert!(
+                intrinsic_ratio_matches(direction, Some(1.), cap),
+                "{direction:?} with cap {cap}: {:?}",
+                intrinsic_ratio_geometry(direction, Some(1.), cap)
+            );
+        }
+    }
+}
+
+#[test]
+fn intrinsic_ratio_seed_refuses_the_missing_transfer() {
+    assert!(!intrinsic_ratio_matches(FlexDirection::Row, None, 200.));
+}
+
+fn intrinsic_ratio_height(min_height: LengthValue) -> LayoutUnit {
+    let parent = BoxStyle {
+        size: [LengthValue::Auto; 2],
+        min_size: [LengthValue::Auto, min_height],
+        aspect_ratio: Some(AspectRatio::new(1., 1.)),
+        max_size: [LengthValue::Auto, LengthValue::Px(100.)],
+        flex_wrap: FlexWrap::Wrap,
+        align_content: AlignContent::FlexStart,
+        ..container()
+    };
+    let child = BoxStyle {
+        size: [LengthValue::Px(60.), LengthValue::Px(120.)],
+        flex_basis: LengthValue::Auto,
+        ..item(0.)
+    };
+    let tree = solve(parent, &[child]);
+    tree.fragments[tree.root.0 as usize].size.height
+}
+
+#[test]
+fn intrinsic_ratio_height_keeps_the_content_floor() {
+    assert_eq!(intrinsic_ratio_height(LengthValue::Auto), px(100.));
+}
+
+#[test]
+fn intrinsic_ratio_seed_refuses_a_lost_content_floor() {
+    assert_ne!(intrinsic_ratio_height(LengthValue::Px(0.)), px(100.));
+}
+
+fn offered_ratio_width(
+    height: LengthValue,
+    minimum: LengthValue,
+    maximum: LengthValue,
+    ratio: Option<f32>,
+) -> LayoutUnit {
+    let parent = BoxStyle {
+        size: [LengthValue::Auto, height],
+        min_size: [LengthValue::Auto, minimum],
+        max_size: [LengthValue::Auto, maximum],
+        aspect_ratio: ratio.map(|ratio| AspectRatio::new(ratio, 1.)),
+        ..container()
+    };
+    let (tree, root) = flat(parent, &[]);
+    let mut space = ConstraintSpace::default();
+    space.available[0] = Available::Definite(px(400.));
+    let result = run(tree, root, space, flex_factory, 1).0;
+    result.fragments[result.root.0 as usize].size.width
+}
+
+#[test]
+fn flex_available_width_respects_the_definite_ratio_height_and_cap() {
+    for (height, maximum) in [
+        (LengthValue::Px(50.), LengthValue::Auto),
+        (LengthValue::Auto, LengthValue::Px(50.)),
+    ] {
+        assert_eq!(
+            offered_ratio_width(height, LengthValue::Auto, maximum, Some(2.)),
+            px(100.)
+        );
+    }
+}
+
+#[test]
+fn flex_available_width_keeps_the_transferred_block_minimum() {
+    assert_eq!(
+        offered_ratio_width(
+            LengthValue::Auto,
+            LengthValue::Px(210.),
+            LengthValue::Px(100.),
+            Some(2.),
+        ),
+        px(420.)
+    );
+}
+
+#[test]
+fn ratio_width_seed_refuses_stretch_to_the_whole_offer() {
+    assert_ne!(
+        offered_ratio_width(
+            LengthValue::Px(50.),
+            LengthValue::Auto,
+            LengthValue::Auto,
+            None,
+        ),
+        px(100.)
+    );
+    assert_ne!(
+        offered_ratio_width(
+            LengthValue::Auto,
+            LengthValue::Auto,
+            LengthValue::Px(100.),
+            Some(2.),
+        ),
+        px(420.)
+    );
+}
+
+fn ratio_height_with_a_definite_width(
+    direction: FlexDirection,
+    minimum: LengthValue,
+) -> [LayoutUnit; 2] {
+    let parent = BoxStyle {
+        aspect_ratio: Some(AspectRatio::new(2., 1.)),
+        flex_direction: direction,
+        min_size: [LengthValue::Auto, minimum],
+        ..container()
+    };
+    let percentage = BoxStyle {
+        size: [LengthValue::Px(20.), LengthValue::Percent(1.)],
+        flex_basis: LengthValue::Auto,
+        flex_shrink: 0.,
+        ..item(0.)
+    };
+    let tall = BoxStyle {
+        size: [LengthValue::Px(20.), LengthValue::Px(80.)],
+        ..percentage.clone()
+    };
+    let result = solve(parent, &[percentage, tall]);
+    [
+        result.fragments[result.root.0 as usize].size.height,
+        children(&result)[0].1.height,
+    ]
+}
+
+#[test]
+fn ratio_content_floor_preserves_the_definite_percentage_basis() {
+    for (direction, height) in [(FlexDirection::Row, 80.), (FlexDirection::Column, 130.)] {
+        assert_eq!(
+            ratio_height_with_a_definite_width(direction, LengthValue::Auto),
+            [px(height), px(50.)]
+        );
+    }
+}
+
+#[test]
+fn definite_width_ratio_seed_refuses_losing_the_content_floor() {
+    assert_ne!(
+        ratio_height_with_a_definite_width(FlexDirection::Column, LengthValue::Px(0.)),
+        [px(130.), px(50.)]
     );
 }
 
@@ -156,6 +347,140 @@ fn auto_margins_precede_alignment() {
     assert_eq!(result[1].0.x, px(90.));
 }
 
+fn relative_item(position: Position, direction: Direction) -> CanonicalTree {
+    let parent = BoxStyle {
+        size: [LengthValue::Px(100.), LengthValue::Px(50.)],
+        writing: Writing {
+            direction,
+            ..Default::default()
+        },
+        ..container()
+    };
+    let first = BoxStyle {
+        position,
+        inset: [
+            LengthValue::Percent(0.5),
+            LengthValue::Px(7.),
+            LengthValue::Auto,
+            LengthValue::Percent(0.875),
+        ],
+        ..item(20.)
+    };
+    solve(parent, &[first, item(20.)])
+}
+
+#[test]
+fn relative_insets_shift_placement_and_overflow_without_reflow() {
+    let tree = relative_item(Position::Relative, Direction::Ltr);
+    let placed = children(&tree);
+    assert_eq!(
+        placed[0].0,
+        LayoutPoint {
+            x: px(87.5),
+            y: px(25.)
+        }
+    );
+    assert_eq!(
+        placed[1].0,
+        LayoutPoint {
+            x: px(20.),
+            y: px(0.)
+        }
+    );
+    let root = &tree.fragments[tree.root.0 as usize];
+    assert_eq!(root.overflow.width, px(107.5));
+    assert_eq!(root.baselines.first, Some(px(10.)));
+    let rtl = relative_item(Position::Relative, Direction::Rtl);
+    assert_eq!(children(&rtl)[0].0.x, px(73.));
+}
+
+#[test]
+fn relative_inset_seed_refuses_the_unshifted_geometry() {
+    let tree = relative_item(Position::Static, Direction::Ltr);
+    assert_ne!(
+        children(&tree)[0].0,
+        LayoutPoint {
+            x: px(87.5),
+            y: px(25.)
+        }
+    );
+}
+
+#[test]
+fn refusing_or_cancelling_an_inset_keeps_the_accepted_fragment() {
+    let parent = container();
+    let initial = item(20.);
+    let (tree, root) = flat(parent.clone(), &[initial.clone()]);
+    let child = tree.children(root)[0];
+    let mut registry = SolverRegistry::new(|_, _| Err(LayoutRefusal::UnlinkedSolver("block")));
+    exact_layout_flex::register_flex(&mut registry);
+    let mut job = LayoutJob::new(1, 1, tree, registry);
+    let start = |job: &mut LayoutJob| {
+        job.start(root, ConstraintSpace::default(), Solver::Flex)
+            .unwrap();
+    };
+    start(&mut job);
+    let Poll::Done(initial_layout) = job.step(&mut Budget::new(u32::MAX)) else {
+        panic!("initial flex fragment")
+    };
+
+    let moved = BoxStyle {
+        position: Position::Relative,
+        inset: [
+            LengthValue::Auto,
+            LengthValue::Auto,
+            LengthValue::Auto,
+            LengthValue::Px(12.),
+        ],
+        ..initial
+    };
+    let edited = moved.clone();
+    job.write(move |tree| tree.set_style(child, edited));
+    start(&mut job);
+    assert!(matches!(job.step(&mut Budget::new(1)), Poll::Yielded));
+    job.cancel();
+    assert_eq!(job.accepted_root(), Some(initial_layout.root));
+
+    start(&mut job);
+    let Poll::Done(moved_layout) = job.step(&mut Budget::new(u32::MAX)) else {
+        panic!("accepted positioned fragment")
+    };
+    let actual = canonicalize_fragment_tree(job.arena(), moved_layout.root);
+    assert_eq!(children(&actual)[0].0.x, px(12.));
+    let mut fresh = SimpleTree::default();
+    fresh.begin_turn();
+    let fresh_root = fresh.insert(None, parent);
+    fresh.insert(Some(fresh_root), moved.clone());
+    assert_eq!(
+        actual,
+        run(
+            fresh,
+            fresh_root,
+            ConstraintSpace::default(),
+            flex_factory,
+            1
+        )
+        .0
+    );
+
+    start(&mut job);
+    let Poll::Done(cached) = job.step(&mut Budget::new(u32::MAX)) else {
+        panic!("kept positioned fragment")
+    };
+    assert_eq!(cached.root, moved_layout.root);
+
+    let mut invalid = moved;
+    invalid.size[1] = LengthValue::Px(0.);
+    invalid.inset[0] = LengthValue::Percent(f32::INFINITY);
+    job.write(move |tree| tree.set_style(child, invalid));
+    start(&mut job);
+    assert!(matches!(
+        job.step(&mut Budget::new(u32::MAX)),
+        Poll::Refused(LayoutRefusal::InvalidLength(UnitDiagnostic::NanInput))
+    ));
+    assert_eq!(job.accepted_root(), Some(moved_layout.root));
+}
+
 #[test]
 fn synthesized_baselines_share_an_offset() {
     let parent = BoxStyle {
@@ -217,8 +542,53 @@ fn calc_percent_box_edges_and_static_position() {
             static_position: LayoutPoint {
                 x: px(43.),
                 y: px(6.)
-            }
+            },
+            ..Default::default()
         }]
+    );
+}
+
+fn centered_static_position(margin: [LengthValue; 4]) -> LayoutPoint {
+    let parent = BoxStyle {
+        size: [LengthValue::Px(200.), LengthValue::Px(100.)],
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        ..container()
+    };
+    let absolute = BoxStyle {
+        position: Position::Absolute,
+        size: [LengthValue::Px(20.); 2],
+        margin,
+        ..item(0.)
+    };
+    let tree = solve(parent, &[absolute]);
+    tree.fragments[tree.root.0 as usize].out_of_flow[0].static_position
+}
+
+#[test]
+fn centered_absolute_child_exports_the_margin_box_origin() {
+    assert_eq!(
+        centered_static_position([
+            LengthValue::Px(4.),
+            LengthValue::Auto,
+            LengthValue::Auto,
+            LengthValue::Px(10.),
+        ]),
+        LayoutPoint {
+            x: px(85.),
+            y: px(38.)
+        }
+    );
+}
+
+#[test]
+fn static_position_seed_refuses_centering_only_the_border_box() {
+    assert_ne!(
+        centered_static_position([LengthValue::Auto; 4]),
+        LayoutPoint {
+            x: px(85.),
+            y: px(38.)
+        }
     );
 }
 
@@ -301,7 +671,7 @@ fn nested_column_clamps_image_at_130() {
         Some(col),
         BoxStyle {
             display: Display::Flex,
-            aspect_ratio: Some(200. / 656.),
+            aspect_ratio: Some(AspectRatio::new(200., 656.)),
             max_size: [LengthValue::Auto, LengthValue::Px(130.)],
             ..Default::default()
         },
@@ -373,4 +743,75 @@ fn scrollable_extent_includes_the_end_margin_and_padding() {
     let f = &result.fragments[result.root.0 as usize];
     assert_eq!(f.size.width, px(108.));
     assert_eq!(f.overflow.width, px(138.));
+}
+
+#[test]
+fn a_relative_flex_item_unions_shifted_overflow_with_its_in_flow_margin_box() {
+    for factory in [flex_factory, exact_layout_flex::general_flex_factory] {
+        let parent = BoxStyle {
+            overflow: [Overflow::Scroll; 2],
+            ..container()
+        };
+        let child = BoxStyle {
+            flex_shrink: 0.,
+            position: Position::Relative,
+            inset: [
+                LengthValue::Auto,
+                LengthValue::Auto,
+                LengthValue::Auto,
+                LengthValue::Px(30.),
+            ],
+            margin: [
+                LengthValue::Px(0.),
+                LengthValue::Px(20.),
+                LengthValue::Px(0.),
+                LengthValue::Px(0.),
+            ],
+            ..item(100.)
+        };
+        let (tree, root) = flat(parent, &[child]);
+        let tree = run(tree, root, ConstraintSpace::default(), factory, 1).0;
+        assert_eq!(children(&tree)[0].0.x, px(30.));
+        assert_eq!(
+            tree.fragments[tree.root.0 as usize].overflow.width,
+            px(130.)
+        );
+    }
+}
+
+#[test]
+fn insets_use_the_vertical_containing_blocks_logical_start_sides() {
+    for (mode, direction, dx, dy) in [
+        (WritingMode::VerticalRl, Direction::Ltr, -11., 5.),
+        (WritingMode::VerticalRl, Direction::Rtl, -11., -17.),
+        (WritingMode::VerticalLr, Direction::Ltr, 7., 5.),
+        (WritingMode::VerticalLr, Direction::Rtl, 7., -17.),
+    ] {
+        for flex_direction in [
+            FlexDirection::Row,
+            FlexDirection::RowReverse,
+            FlexDirection::ColumnReverse,
+        ] {
+            let writing = Writing { mode, direction };
+            let parent = BoxStyle {
+                writing,
+                flex_direction,
+                size: [LengthValue::Px(100.); 2],
+                ..container()
+            };
+            let child = BoxStyle {
+                writing,
+                position: Position::Relative,
+                inset: [5., 11., 17., 7.].map(LengthValue::Px),
+                ..item(20.)
+            };
+            let plain = BoxStyle {
+                position: Position::Static,
+                ..child.clone()
+            };
+            let before = children(&solve(parent.clone(), &[plain]))[0].0;
+            let after = children(&solve(parent, &[child]))[0].0;
+            assert_eq!((after.x - before.x, after.y - before.y), (px(dx), px(dy)));
+        }
+    }
 }

@@ -3,5 +3,6 @@
 //! merges whole runs; the table's pages are kept in memory and counted.
 mod fills;
 mod jobs;
+mod layout;
 mod model;
 mod tables;

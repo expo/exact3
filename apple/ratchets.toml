@@ -2,15 +2,15 @@
 # apple/ledger.toml attributes these bytes by group. The shared list-maximum code
 # in 03bfc8d0 changes attribution within these totals.
 # Formatted with swift-format; applier_lines excludes host shell, image decoding, accessibility, reports and wake files.
-applier_lines = 6071 # UIKit settlement owns its draft, waits for publications, and keeps Return delivery ordered.
-swift_lines = 8017 # UIKit settlement owns its draft, waits for publications, and keeps Return delivery ordered.
+applier_lines = 6158 # A field waits for its own outstanding edit without holding the other fields.
+swift_lines = 8104 # A field waits for its own outstanding edit without holding the other fields.
 
 # Hello links copied plan boot, the interim adapter and the general presenter with ordered mounts, input gates and content geometry.
 # Link cuts on the runner path for the router, collection and Canvas bring the ceiling to the owed figure.
 [device.hello]
 owed = 3781968
-executable_bytes = 3905832 # why: Reorder cleanup is linked only by a plan that has a reorder, and Hello has none, so its executable holds no cleanup code.
-bundle_bytes = 3907586 # why: Reorder cleanup is linked only by a plan that has a reorder, and Hello has none, so its executable holds no cleanup code.
+executable_bytes = 3889448 # why: The Apple constructors take the reply and seek entries from the registry, so a product with no list links no list code and one with no reply source no fulfilment; every executable is smaller. The typed registry entries, the kept-reply and the posted-observation paths add a few hundred bytes of code and unwind entries to the archives that hold them.
+bundle_bytes = 3891202 # why: The Apple constructors take the reply and seek entries from the registry, so a product with no list links no list code and one with no reply source no fulfilment; every executable is smaller. The typed registry entries, the kept-reply and the posted-observation paths add a few hundred bytes of code and unwind entries to the archives that hold them.
 
 [device.reference]
 executable_bytes = 91880 # Measured stripped device reference; no growth allowance.

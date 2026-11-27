@@ -1,74 +1,4 @@
 use exact_layout::*;
-use std::collections::BTreeMap;
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum FlowAxis {
-    #[default]
-    Row,
-    Column,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum Packing {
-    #[default]
-    Sparse,
-    Dense,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct AutoFlow {
-    pub axis: FlowAxis,
-    pub packing: Packing,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct GridPlacement {
-    /// Track index relative to the explicit grid. Negative indices precede it.
-    pub start: Option<i32>,
-    pub span: u32,
-}
-
-impl Default for GridPlacement {
-    fn default() -> Self {
-        Self {
-            start: None,
-            span: 1,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct GridItemStyle {
-    /// Inline and block placement, in that order.
-    pub placement: [GridPlacement; 2],
-    pub justify_self: AlignSelf,
-    /// Used to preserve the intrinsic dimensions of replaced items.
-    pub replaced: bool,
-}
-
-#[derive(Clone, Debug, Default)]
-pub enum TrackSize {
-    #[default]
-    Auto,
-    MinContent,
-    MaxContent,
-    Px(f32),
-    /// A fraction of the relevant content-box size.
-    Percent(f32),
-    Flex(f32),
-    MinMax(Box<(TrackSize, TrackSize)>),
-    FitContent(LengthValue),
-}
-
-#[derive(Clone, Default)]
-pub struct GridOptions {
-    /// Optional track lists override the shared style's explicit columns and rows.
-    pub tracks: [Option<Vec<TrackSize>>; 2],
-    pub auto_tracks: [TrackSize; 2],
-    pub auto_flow: AutoFlow,
-    pub justify_items: AlignItems,
-    pub items: BTreeMap<NodeKey, GridItemStyle>,
-}
 
 pub(crate) fn reads_basis(value: LengthValue, calc: &CalcTable) -> bool {
     match value {
@@ -86,6 +16,44 @@ pub(crate) fn as_self(value: AlignItems) -> AlignSelf {
         AlignItems::End | AlignItems::FlexEnd => AlignSelf::End,
         AlignItems::Center => AlignSelf::Center,
         AlignItems::Baseline => AlignSelf::Baseline,
+    }
+}
+
+pub(crate) fn resolve_alignment(
+    value: GridAlignment,
+    fallback: AlignSelf,
+    axis: usize,
+    parent: Writing,
+    child: Writing,
+) -> (AlignSelf, bool) {
+    let reversed = if axis == 0 {
+        parent.direction != child.direction
+    } else {
+        (parent.mode == WritingMode::VerticalRl) != (child.mode == WritingMode::VerticalRl)
+    };
+    let edges = if reversed {
+        [AlignSelf::End, AlignSelf::Start]
+    } else {
+        [AlignSelf::Start, AlignSelf::End]
+    };
+    match value {
+        GridAlignment::Standard(AlignSelf::Auto) => (fallback, false),
+        GridAlignment::Standard(align) => (align, false),
+        GridAlignment::Safe(align) => (align, true),
+        GridAlignment::SelfStart { safe } => (edges[0], safe),
+        GridAlignment::SelfEnd { safe } => (edges[1], safe),
+        GridAlignment::Left { safe } | GridAlignment::Right { safe } => {
+            let is_left = matches!(value, GridAlignment::Left { .. });
+            let start = axis == 0
+                && parent.mode == WritingMode::HorizontalTb
+                && (parent.direction == Direction::Ltr) == is_left;
+            let align = if start || axis != 0 || parent.mode != WritingMode::HorizontalTb {
+                AlignSelf::Start
+            } else {
+                AlignSelf::End
+            };
+            (align, safe)
+        }
     }
 }
 

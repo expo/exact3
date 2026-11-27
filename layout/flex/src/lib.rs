@@ -56,8 +56,14 @@ impl SolverFrame for FlexFrame {
             State::Initial(kind) => {
                 let initialized = match kind {
                     QuestionKind::Layout(space) | QuestionKind::Measure(space) => {
-                        layout::Layout::new(ctx.node, space.clone(), ctx, self.enable_fast)
-                            .map(|frame| State::Layout(Box::new(frame)))
+                        layout::Layout::new(
+                            ctx.node,
+                            space.clone(),
+                            ctx,
+                            self.enable_fast,
+                            self.is_replaced,
+                        )
+                        .map(|frame| State::Layout(Box::new(frame)))
                     }
                     QuestionKind::Intrinsic(input) => {
                         intrinsic::Intrinsic::new(ctx.node, *input, ctx)

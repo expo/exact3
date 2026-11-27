@@ -1,6 +1,6 @@
 //! Real-file write workloads, one fresh process per reading.
 
-use super::{workload, FileIo};
+use super::{session::Session, workload, FileIo};
 use exact_store_api::{Batch, Durability, Operation, Store};
 use std::{path::Path, time::Instant};
 
@@ -15,12 +15,7 @@ fn shape(label: &str) -> Shape {
     let (label, scattered) = label
         .strip_suffix("-scattered")
         .map_or((label, false), |label| (label, true));
-    let mixed = label == "mixed";
-    let rows = if mixed {
-        24_000
-    } else {
-        label.parse().unwrap()
-    };
+    let workload::Shape { rows, mixed } = workload::shape(label);
     Shape {
         rows,
         mixed,
@@ -68,7 +63,7 @@ impl Phase {
         }
     }
 
-    fn commit(&mut self, backend: &str, store: &mut impl Store, batch: Batch, mode: Durability) {
+    fn commit(&mut self, store: &mut Session<'_, impl Store>, batch: Batch, mode: Durability) {
         #[cfg(feature = "profile-reads")]
         for (key, value) in batch.entries().filter(|_| self.profile) {
             profile::input(key, value.unwrap());
@@ -77,7 +72,7 @@ impl Phase {
             .entries()
             .map(|(k, v)| k.len() + v.unwrap().len())
             .sum::<usize>();
-        let elapsed = workload::commit_timed(backend, store, &batch, mode);
+        let elapsed = store.commit_timed(&batch, mode);
         self.calls.push(elapsed.as_nanos() as u64);
     }
 
@@ -119,19 +114,18 @@ impl Phase {
     }
 }
 
-pub(super) fn run<S: Store>(
-    backend: &str,
+pub(super) fn run<'a, S: Store + 'a>(
+    _backend: &str,
     mode: &str,
     label: &str,
     path: &Path,
-    open: impl Fn() -> S,
-    take: impl Fn(&S) -> FileIo,
+    open: impl Fn() -> Session<'a, S>,
 ) {
     let shape = shape(label);
     let mut store = open();
-    take(&store);
+    store.take();
     #[cfg(feature = "profile-reads")]
-    let profile = backend == "files" && std::env::var_os("EXACT_STORE_WRITE_PROFILE").is_some();
+    let profile = _backend == "files" && std::env::var_os("EXACT_STORE_WRITE_PROFILE").is_some();
     #[cfg(feature = "profile-reads")]
     if profile {
         exact_store_web::observe::write::start(profile::output);
@@ -148,9 +142,9 @@ pub(super) fn run<S: Store>(
                 let batch =
                     Batch::new((at..shape.rows.min(at + width as u32)).map(|at| shape.put(at, 0)))
                         .unwrap();
-                phase.commit(backend, &mut store, batch, workload::durability(n));
+                phase.commit(&mut store, batch, workload::durability(n));
             }
-            phase.commit(backend, &mut store, Batch::default(), Durability::Strict);
+            phase.commit(&mut store, Batch::default(), Durability::Strict);
         }
         "write-edit" | "write-page" => {
             // The single edit is to a large value in the mixed workload.
@@ -163,7 +157,7 @@ pub(super) fn run<S: Store>(
             let first = shape.rows / 2 + u32::from(width == 1);
             let step = if small { 2 } else { 1 };
             let batch = Batch::new((0..width).map(|at| page.put(first + at * step, 1))).unwrap();
-            phase.commit(backend, &mut store, batch, Durability::Strict);
+            phase.commit(&mut store, batch, Durability::Strict);
         }
         "write-relaxed" | "write-strict" => {
             let (width, count, mode) = if mode == "write-relaxed" {
@@ -180,9 +174,9 @@ pub(super) fn run<S: Store>(
                     .put(at, n + 1)
                 }))
                 .unwrap();
-                phase.commit(backend, &mut store, batch, mode);
+                phase.commit(&mut store, batch, mode);
             }
-            phase.commit(backend, &mut store, Batch::default(), Durability::Strict);
+            phase.commit(&mut store, Batch::default(), Durability::Strict);
         }
         _ => unreachable!("{mode}"),
     }
@@ -191,7 +185,7 @@ pub(super) fn run<S: Store>(
         exact_store_web::observe::write::driver("rest");
     }
     phase.settle(&mut store);
-    let io = take(&store);
+    let io = store.take();
     let wall = super::nanos(phase.start);
     let (_, disk) = workload::disk(path);
     phase.emit(mode, io, disk, wall);

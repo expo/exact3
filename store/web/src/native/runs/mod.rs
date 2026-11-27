@@ -28,7 +28,7 @@ use crate::{Pace, WebStore};
 use exact_store_api::{validate_key, Batch, Durability, Range, Refusal, Space, Store, Value};
 use exact_store_files::{FileInventory, FileLayer, FileNumber, FileRequests};
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 mod clean;
@@ -41,20 +41,26 @@ mod write;
 /// A run file is sealed before an append would carry it past this.
 pub const SEAL: u64 = 16 << 20;
 
-/// A run file the root slot names: its number, the end of what is published in it, and
-/// the bytes of parts and table pages reachable from the root that lie in it.
+/// A run file the root slot names: its number, its identity, the end of what is published
+/// in it, and the bytes of parts and table pages reachable from the root that lie in it.
+/// The identity is 64 random bits drawn when the file is made, which its header unit holds
+/// beside the store's (LLP 1172.026.004.002.001 §5).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RunFile {
     pub number: u32,
+    pub id: u64,
     pub end: u64,
     pub referenced: u64,
 }
 
 /// What the root slot carries beside the logs (§2.6): the table roots, newest first, the
-/// run files, and the last commit the runs hold, which the slot's commit field states.
-/// Format 1's manifest of a store with no format 1 run states first commit 1 throughout.
+/// run files, and the last commit the runs hold, which the slot's commit field states;
+/// and the store's identity, which the slot states before them and each run file's header
+/// holds. Format 1's manifest of a store with no format 1 run states first commit 1
+/// throughout.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Layout {
+    pub store: u128,
     pub tables: Vec<Ref>,
     pub files: Vec<RunFile>,
     pub commit: u64,
@@ -89,9 +95,10 @@ pub trait RunFiles {
         layout: &Layout,
         slot: FileNumber,
     ) -> Result<(), exact_store_files::Refusal>;
-    /// Creates run file `number` as a log is created: its header written and synced, then
-    /// renamed into place and its directory synced. Appends begin at its second unit.
-    fn create_run(&mut self, number: FileNumber) -> Result<(), exact_store_files::Refusal>;
+    /// Creates run file `number` as a log is created: its header, with the store's identity
+    /// and a fresh one of its own, written and synced, then renamed into place and its
+    /// directory synced. Answers the file's identity. Appends begin at its second unit.
+    fn create_run(&mut self, number: FileNumber) -> Result<u64, exact_store_files::Refusal>;
 }
 
 /// A listed run: its parts in key order, its table's root and sums, and its figure of
@@ -111,6 +118,9 @@ pub(crate) struct Parts {
     /// Each run file: the end of what is published, the end of what is appended, and the
     /// bytes reachable in it as last published.
     files: BTreeMap<u32, RunFile>,
+    /// The store's identity, and the run files whose header this session made or checked.
+    store: u128,
+    checked: RefCell<BTreeSet<u32>>,
     /// Each stream's file appends go to and its spare: flushes; joins and level merges;
     /// merges into the oldest run and cleaning.
     streams: [spare::Stream; 3],
@@ -213,6 +223,8 @@ pub enum Seed {
     FreshFile,
     /// An open reads every leaf of each table.
     OpenReadsLeaves,
+    /// A part's read does not compare a block with the sum its leaf entry states.
+    UncheckedBlocks,
     /// A part search takes the next part at a boundary key.
     NextAtBoundary,
     /// A merge publishes once, at its end.
@@ -236,6 +248,10 @@ pub enum Seed {
     /// Cleaning copies a file's parts, leaves its table pages where they are, and retires
     /// the file once its parts are copied.
     PartsOnly,
+    /// A run file's header is checked by its sum alone, not by the identities it holds.
+    SumOnly,
+    /// An open checks the header of every run file the root names.
+    OpenChecksAll,
 }
 
 /// What a host gives the layout beside its files: the key families, and in a
@@ -278,6 +294,8 @@ impl<F: FileLayer + FileInventory + RunFiles> Native<F> {
             list: Vec::new(),
             families: config.families,
             files: layout.files.iter().map(|f| (f.number, *f)).collect(),
+            store: layout.store,
+            checked: RefCell::default(),
             streams: spare::Stream::of(&layout.files),
             cleaning: None,
             stalled: false,
@@ -306,6 +324,16 @@ impl<F: FileLayer + FileInventory + RunFiles> Native<F> {
         #[cfg(any(test, feature = "observe"))]
         if config.slice != 0 {
             parts.slice = config.slice;
+        }
+        // A spare is appended to without being read: its header is checked here.
+        #[allow(unused_mut)]
+        let mut checked: Vec<u32> = parts.streams.iter().filter_map(|s| s.spare).collect();
+        #[cfg(any(test, feature = "observe"))]
+        if parts.seed == Seed::OpenChecksAll {
+            checked = layout.files.iter().map(|f| f.number).collect();
+        }
+        for file in checked {
+            parts.check(store.files.get_mut(), file)?;
         }
         for &root in &layout.tables {
             let sums = parts.root_sums(store.files.get_mut(), root)?;
@@ -391,17 +419,8 @@ impl<F: FileLayer + FileInventory + RunFiles> Native<F> {
         if self.parts.is_none() {
             return self.store.maintain_flushing_log();
         }
-        let more = self.step(true)?;
+        let more = self.slice(true)?;
         Ok(more || self.store.log.end > UNIT)
-    }
-
-    fn step(&mut self, force: bool) -> Result<bool, Refusal> {
-        if let Some(refusal) = &self.store.stopped {
-            return Err(refusal.clone());
-        }
-        let result = self.slice(force);
-        self.store.stopped = result.as_ref().err().cloned();
-        result
     }
 
     /// One call's work: forget files the host removed, then a freeze where one is owed and
@@ -496,7 +515,7 @@ impl<F: FileLayer + FileInventory + RunFiles> Store for Native<F> {
         if self.parts.is_none() {
             return self.store.maintain();
         }
-        self.step(false)
+        self.slice(false)
     }
 
     fn space(&self) -> Result<Space, Refusal> {
@@ -507,6 +526,31 @@ impl<F: FileLayer + FileInventory + RunFiles> Store for Native<F> {
 /// The value the memtables hold for a key: the live one, then the frozen one.
 fn memory<'a, F>(store: &'a WebStore<F>, key: &[u8]) -> Option<Option<&'a [u8]>> {
     store.rows.get(key).or_else(|| store.frozen.get(key))
+}
+
+impl Parts {
+    /// Checks run file `file` before its first use in the session: its header's sum, and
+    /// the store's identity and its own against the root's (LLP 1172.026.004.002.001 §5).
+    /// A file this session made is not read.
+    pub(crate) fn check(&self, files: &mut impl FileLayer, file: u32) -> Result<(), Refusal> {
+        if self.checked.borrow().contains(&file) {
+            return Ok(());
+        }
+        let named = self.files.get(&file);
+        let named = named.ok_or_else(|| damage("a table names a run file the root does not"))?;
+        let mut header = [0; super::RUN_HEADER];
+        files.read(file, 0, &mut header).map_err(file_error)?;
+        #[allow(unused_mut)]
+        let (mut store, mut id) = (self.store, named.id);
+        #[cfg(any(test, feature = "observe"))]
+        if self.seed == Seed::SumOnly {
+            store = u128::from_le_bytes(header[36..52].try_into().expect("16 bytes"));
+            id = u64::from_le_bytes(header[52..60].try_into().expect("8 bytes"));
+        }
+        super::run_file(&header, store, id)?;
+        self.checked.borrow_mut().insert(file);
+        Ok(())
+    }
 }
 
 /// Whether a requested file is created and empty, as format 1 asks of a new log.

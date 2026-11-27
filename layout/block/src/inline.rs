@@ -10,7 +10,7 @@ use std::{collections::HashMap, task::Poll as Ready};
 struct Span {
     node: NodeKey,
     next: usize,
-    style: usize,
+    style: Option<usize>,
 }
 pub(crate) struct Paragraph {
     items: Items,
@@ -44,11 +44,16 @@ pub(crate) enum InlineStep {
     Done,
 }
 impl Paragraph {
-    pub fn new(ctx: &StepContext<'_>, start: LayoutPoint, own: bool, intrinsic: bool) -> Self {
+    pub fn new(
+        ctx: &StepContext<'_>,
+        start: LayoutPoint,
+        text: Option<NodeKey>,
+        intrinsic: bool,
+    ) -> Self {
         let mut p = Self {
             items: Items::default(),
             minimum_items: intrinsic.then(Items::default),
-            styles: vec![ctx.tree.text_style(ctx.node).clone()],
+            styles: vec![baseline(ctx.tree.text_style(ctx.node))],
             stack: vec![],
             atomic: None,
             shrink: None,
@@ -72,8 +77,8 @@ impl Paragraph {
             emit: None,
             balanced: None,
         };
-        if own {
-            p.text_cursor = Some((ctx.node, 0, 0));
+        if let Some(node) = text {
+            p.anonymous_text(ctx, node);
         }
         p
     }
@@ -99,18 +104,32 @@ impl Paragraph {
             m.push_bidi_edge(mode, dir, opening, self.source, style)
         }
     }
-    fn next_node(&mut self, f: &mut BlockFrame, ctx: &StepContext<'_>) -> Option<NodeKey> {
+    fn anonymous_text(&mut self, ctx: &StepContext<'_>, node: NodeKey) {
+        let style = if node == ctx.node {
+            0
+        } else {
+            let style = self.styles.len();
+            self.styles.push(baseline(ctx.tree.text_style(node)));
+            style
+        };
+        self.text_cursor = Some((node, 0, style));
+    }
+    fn next_node(&mut self, f: &mut BlockFrame, ctx: &StepContext<'_>) -> FlowChild {
         if let Some(top) = self.stack.last_mut() {
             let n = ctx.tree.children(top.node).get(top.next).copied();
             top.next += 1;
-            return n;
+            return n.map_or(FlowChild::End, FlowChild::Box);
         }
-        let n = *ctx.tree.children(ctx.node).get(f.index)?;
-        if !is_inline(ctx.tree.style(n)) && ctx.tree.style(n).display != Display::None {
-            return None;
+        match f.peek(ctx) {
+            FlowChild::Box(n) => {
+                if !is_inline(ctx.tree.style(n)) && ctx.tree.style(n).display != Display::None {
+                    return FlowChild::End;
+                }
+                f.bump();
+                FlowChild::Box(n)
+            }
+            other => other,
         }
-        f.index += 1;
-        Some(n)
     }
     fn collect(
         &mut self,
@@ -191,10 +210,29 @@ impl Paragraph {
             }
             self.source += 1;
         }
-        let node = self.next_node(f, ctx);
+        let node = match self.next_node(f, ctx) {
+            FlowChild::Box(n) => Some(n),
+            FlowChild::Text(n) => {
+                self.anonymous_text(ctx, n);
+                return Ok(Some(FrameStep::Continue));
+            }
+            FlowChild::Advanced => return Ok(Some(FrameStep::Continue)),
+            FlowChild::End => None,
+        };
         if let Some(n) = node {
             let s = ctx.tree.style(n);
             if s.display == Display::None {
+                return Ok(Some(FrameStep::Continue));
+            }
+            if s.display == Display::Contents {
+                if !ctx.tree.text(n).is_empty() {
+                    self.anonymous_text(ctx, n);
+                }
+                self.stack.push(Span {
+                    node: n,
+                    next: 0,
+                    style: None,
+                });
                 return Ok(Some(FrameStep::Continue));
             }
             let style = self.styles.len();
@@ -218,7 +256,7 @@ impl Paragraph {
                 self.float = Some(Child::new(f, ctx, n)?);
                 return Ok(Some(FrameStep::Continue));
             }
-            if !matches!(s.display, Display::Inline | Display::Contents) {
+            if s.display != Display::Inline {
                 if f.intrinsic() {
                     self.atomic = Some((n, style));
                     return Ok(Some(f.ask_intrinsic(ctx, n)));
@@ -253,14 +291,23 @@ impl Paragraph {
                 },
                 style,
             );
-            self.text_cursor = Some((n, 0, style));
+            // vertical-align is not inherited: the box shifts its text.
+            let mut text = style;
+            if self.styles[style].vertical_align != VerticalAlign::Baseline {
+                text = self.styles.len();
+                self.styles.push(baseline(&self.styles[style]));
+            }
+            self.text_cursor = Some((n, 0, text));
             self.stack.push(Span {
                 node: n,
                 next: 0,
-                style,
+                style: Some(style),
             });
             Ok(Some(FrameStep::Continue))
         } else if let Some(top) = self.stack.pop() {
+            let Some(style) = top.style else {
+                return Ok(Some(FrameStep::Continue));
+            };
             let s = ctx.tree.style(top.node);
             let basis = f.metrics.inner(0);
             let calc = ctx.tree.calc_table();
@@ -271,9 +318,9 @@ impl Paragraph {
                     border_end: s.border.right,
                     margin_end: sides(s.margin, basis, calc)?.right,
                 },
-                top.style,
+                style,
             );
-            self.bidi(ctx, top.node, top.style, false);
+            self.bidi(ctx, top.node, style, false);
             Ok(Some(FrameStep::Continue))
         } else {
             self.initialized = true;
@@ -431,5 +478,11 @@ impl Paragraph {
                 InlineStep::Done
             }
         }
+    }
+}
+fn baseline(style: &TextStyle) -> TextStyle {
+    TextStyle {
+        vertical_align: VerticalAlign::Baseline,
+        ..style.clone()
     }
 }

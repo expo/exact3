@@ -642,6 +642,7 @@ grow = [
   [176, "Post captured field settlements for ordinary UIKit and check the image publisher claim with the same completion."],
   [340, "Select ordinary UIKit value settlement by its field readers and send its held starting text after composition and acknowledgement."],
   [50, "Retain UIKit settlements by editing session, wait for authoritative publications, and recover stale draft owners."],
+  [186, "Keep each UIKit completion's capture and owner, read its own verdict, and let other fields settle while its edit waits."],
 ]
 # +21 buys shared Swift source/debug/object remapping and a strict generated-path ledger; Rust catalogue paths use the release wrapper.
 # +318 buys the accessibility presenter, linked only by use: Accessibility.swift and its
@@ -1705,6 +1706,7 @@ grow = [
     [1, "The independent reader keeps to a part's listed interval, so it reads a layout with a merge in progress (LLP 1172.026.004.002.000 §3)."],
     [6, "Refuse a selected root at the last commit number and check the successor before replaying each log."],
     [132, "Native format 2's bytes of slice 2 (LLP 1172.026.004.002.001 §2, §5, §6) read from their text: the 64-byte frame header under the log's store and file identities, the chain walk with its session rule, floors and their copies and the witnesses past its end, the zero read past it, CRC-32 enclosing sums, three roots and two heads with two heads of one generation and a root that cannot advance refused, the 212-byte manifest file and the selector without its epoch; the reader is 1,504 counted lines."],
+    [19, "A run file's 64-byte header states the store's identity and its own under a CRC-32, which the reader compares with the root's and with the root's 28-byte entry for the file, and a part's leaf entry carries its block's CRC-32C after the filter, which the reader compares (LLP 1172.026.004.002.001 §5). 1,504 to 1,523 counted lines."],
     [27, "A reader in another process (LLP 1172.026.004.002.001 §2): each log the selected root names read only to the synced end the newer valid head gives it, or to its header; logs named by number alone, with no recovery flag. 1,504 to 1,531 counted lines."],
 ]
 
@@ -1746,6 +1748,7 @@ grow = [
     [266, "Opt-in real-file write profiling counts input and output bytes and times checksums, syncs and slices by compaction job."],
     [2, "Select the native codec only on Unix targets."],
     [23, "A native worker reads both logs' occupancy and requests one forced flush slice for a retained offer."],
+    [215, "A part of native format 2 reads its pages 64 levels up, where a leaf entry carries its block's CRC-32C after its filter, written by the part's encoder and compared before the block is used (LLP 1172.026.004.002.001 §5). Each test of a page's level in the run is a macro that reads as format 1's alone where the native store is not built, so the web's modules stay byte-identical and the macros are written for both. 5,338 to 5,553 counted lines."],
 ]
 
 [[piece]]
@@ -2331,6 +2334,7 @@ grow = [
     [33, "Seal frames under their log's identity and CRC-32, read a copy only at its records' aligned end, read a header's version only under its checksum, and share one root predicate."],
     [81, "Read and write the root slot's layout (LLP 1172.026.004.002.000 §2.6): the table roots, the run-file list with each file's end and referenced bytes, and the layout's commit; a run file's header states its tear unit."],
     [244, "Native format 2's bytes of slice 2 (LLP 1172.026.004.002.001 §2, §5, §6): the 64-byte frame header with store, file and session identities, the chain walk with its session rule and the witnesses past its end, the floor and its copy, CRC-32 enclosing sums, three roots and two heads with the epoch, the manifest's identity and each log's synced end, the 212-byte manifest file, the selector without its epoch, and the seeded chain and head readings its checks refuse. 564 to 808 counted lines."],
+    [23, "A run file's header holds the store's identity and its own under a CRC-32, and the root's run-file list names each file's identity in a 28-byte entry, 138 a slot (LLP 1172.026.004.002.001 §5). 808 to 831 counted lines."],
     [31, "The chain reports whether it ends where a session may begin and its first floor's copy, a close's floor after any group, a manifest shown with the open's epoch and next file number, and no recovery flag bits. 808 to 839 counted lines."],
 ]
 
@@ -2349,6 +2353,7 @@ grow = [
     [9, "The host passes a check's scaled part limits and slice bound to the engine, and the cut explorer runs a history whose merges are sliced."],
     [1, "A run file made at the number of a file no root names replaces it by its rename, and the cleanup of unnamed files no longer unlinks the new one."],
     [147, "Native format 2's bytes of slice 2 (LLP 1172.026.004.002.001 §2, §4, §5): random store, file and session identities, the log allocated in 1 MiB steps before a call's first visible write, a root to the older slot not holding the anchor and its synced first head, a head only where a synced end changed, the owed floor left to maintenance and the close, a recovery log named by its identity until the open is reordered, and the raised epoch's root. 1,412 to 1,559 counted lines."],
+    [20, "A run file is created with its own identity and read at its first use, not at open, and a failed staged or appended write to it stops the writer (LLP 1172.026.004.002.001 §4, §5). 1,559 to 1,579 counted lines."],
     [313, "Native format 2's open of slice 3 (LLP 1172.026.004.002.001 §3): the clean test with its write-free open, certification with its ends, the later head after a first head, the selector published again until a root records it, recovery into l<k> at the next file number with its manifest, root, first head and retirement in that order, removal of unnamed files before allocation and in the first maintenance slice, files made at their final names with no staging name or rename, the close's floor and synced head, the engine read before the open writes and again after a recovery, and the seeds of nine laws; the staging, debris and identity-named recovery code goes. 1,559 to 1,872 counted lines."],
     [9, "The open's cut laws seed a root to the slot holding neither of the two newest, an open resting on its first head, and a clean test that takes a head under any root."],
 ]
@@ -2366,6 +2371,7 @@ grow = [
     [402, "Three run-file streams, spares made ahead of need and cleaning (LLP 1172.026.004.002.000 §2.5, §2.6): each stream's open file and spare, the early seal of a file a third dead, the call that makes a spare and publishes the root naming it, and an open's reading of the spares from the layout (about 120); cleaning's owed rule, the sparsest sealed file, the byte-for-byte copy of its live parts in slices with the rewrite of the table paths that named them, the end of cleaning that frees nothing, and retirement by the root that drops the file (about 200); and the counts by stream, of cleaning and of files at rest with the four seeds the checks refuse (about 80). 1,963 to 2,365 counted lines."],
     [10, "Release the file borrow before a range visitor reads through the same handle, and check the root commit before opening its logs."],
     [11, "Cleaning by the 1.5 rule waits for 4 MiB dead and takes only a file a quarter dead or more, and a maintenance call freezes an owed log before it makes a missing spare (LLP 1172.026.004.002.000 §2.5, §2.6). 2,375 to 2,386 counted lines."],
+    [45, "A run file's identity is drawn at its creation and checked with its sum at its first use, the engine keeps no stop state of its own, and a part's reader names the level its leaf entries are read at, with the three seeds the checks refuse (LLP 1172.026.004.002.001 §4, §5). 2,386 to 2,431 counted lines."],
 ]
 
 # Seeded refusals are kept as tests.
@@ -2414,15 +2420,20 @@ grow = [
 [[piece]]
 path = "layout/flex"
 check = "cargo test -p exact-layout-flex"
-seeded = "cargo test -p exact-layout-flex --test fast_path_equal equality_refuses_dropped_maximum_and_indefinite_stretch -- --exact"
+seeded = "cargo test -p exact-layout-flex --tests -- --exact equality_refuses_dropped_maximum_and_indefinite_stretch intrinsic_ratio_seed_refuses_the_missing_transfer intrinsic_ratio_seed_refuses_a_lost_content_floor ratio_width_seed_refuses_stretch_to_the_whole_offer definite_width_ratio_seed_refuses_losing_the_content_floor static_position_seed_refuses_centering_only_the_border_box relative_inset_seed_refuses_the_unshifted_geometry questions::zero_basis_seed_refuses_the_content_minimum_of_a_nonempty_item questions::column_text_seed_refuses_the_offered_width_in_place_of_fit_content questions::column_text_work_seed_refuses_a_repeated_intrinsic_question"
 interface = "layout/flex/src/lib.rs"
 ceiling = 2500
+# Awaited: content-height probes and definiteness for aspect-ratio items shared with block and grid.
+# Awaited: a standalone flex root needs to consume its absolute descendants when no ancestor solver receives their containing block.
+# Awaited: preserve cyclic percentage and min-content bases in wrapping flex items and intrinsic wrapped columns.
+# Awaited: resolve nested grid fit-content, alignment keywords and root margins with their owning solvers.
+# Awaited: compare scroll extents, host blocks, replaced and control metrics, sticky, fragmentation and paint order when admitted by the ledger.
 
 # Seeded refusals are kept as tests.
 [[piece]]
 path = "layout/grid"
 check = "cargo test -p exact-layout-grid"
-seeded = "cargo test -p exact-layout-grid --tests -- --exact placement::tests::an_occupied_probe_batch_stops_after_64_cells non_finite_fractional_tracks_refuse_before_layout"
+seeded = "cargo test -p exact-layout-grid --tests -- --exact placement::tests::an_occupied_probe_batch_stops_after_64_cells non_finite_fractional_tracks_refuse_before_layout registered_grid_reads_item_placement_and_container_style static_grid_forwards_descendants_at_the_placed_item_offset positioned_grid_uses_its_padding_box_and_rtl_static_rectangle grid_transfers_its_definite_width_through_aspect_ratio grid_stretch_preserves_item_minimum_and_maximum distributed_grid_content_alignment_starts_on_overflow grid_auto_repeat_reserves_fill_tracks_and_collapses_fit_gutters grid_repeat_and_position_work_stays_within_the_charged_track_bound grid_style_edit_matches_a_fresh_solve_and_refusal_preserves_the_old_fragment grid_transfers_item_block_minimum_into_intrinsic_inline_tracks"
 interface = "layout/grid/src/lib.rs"
 ceiling = 2600
 grow = [

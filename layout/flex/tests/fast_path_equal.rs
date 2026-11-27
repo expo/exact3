@@ -99,7 +99,7 @@ fn tree(seed: u64) -> (SimpleTree, NodeKey, ConstraintSpace) {
                 2 => child.align_self = AlignSelf::Baseline,
                 3 => child.order = r.pick(5) as i32 - 2,
                 4 => child.margin[1] = LengthValue::Auto,
-                5 => child.aspect_ratio = Some(1.25),
+                5 => child.aspect_ratio = Some(AspectRatio::new(1.25, 1.)),
                 _ => child.min_size[a] = LengthValue::Auto,
             }
         } else if cross != LengthValue::Auto && r.pick(2) == 0 {
@@ -336,7 +336,7 @@ fn exits_identify_the_owning_css_property() {
         ),
         (
             BoxStyle {
-                aspect_ratio: Some(1.),
+                aspect_ratio: Some(AspectRatio::new(1., 1.)),
                 ..item(5.)
             },
             "aspect-ratio",

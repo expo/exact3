@@ -1,21 +1,22 @@
-//! A leaf reports each distinct question through the job's session-owned shaping boundary.
+//! Flex questions observed before cache lookup and at the leaf boundary.
 use super::*;
 use exact_layout_flex::register_flex;
+use std::{cell::Cell, rc::Rc};
 
 struct Leaf {
     kind: QuestionKind,
-    reported: bool,
+    reports: u8,
 }
 fn leaf(_: NodeKey, kind: &QuestionKind) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
     Ok(Box::new(Leaf {
         kind: kind.clone(),
-        reported: false,
+        reports: 1,
     }))
 }
 impl SolverFrame for Leaf {
     fn step(&mut self, ctx: &mut StepContext<'_>, _: &mut Budget) -> FrameStep {
-        if !self.reported {
-            self.reported = true;
+        if self.reports != 0 {
+            self.reports -= 1;
             let paragraph: std::rc::Rc<str> = format!("{:?}", self.kind).into();
             return FrameStep::Shape(vec![(
                 ctx.node,
@@ -28,15 +29,37 @@ impl SolverFrame for Leaf {
                     level: BidiLevel(0),
                     script: Script(0),
                     lang: Lang(0),
-                    metric_revision: u64::from(ctx.node.index),
+                    metric_revision: u64::from(ctx.node.index) * 2 + u64::from(self.reports),
                 },
             )]);
         }
         let answer = match &self.kind {
-            QuestionKind::Intrinsic(_) => FrameAnswer::Intrinsic(MinMaxSizes {
-                min_content: px(40.),
-                max_content: px(80.),
-            }),
+            QuestionKind::Intrinsic(input) => {
+                let style = ctx.tree.style(ctx.node);
+                let content = if ctx.tree.text(ctx.node).is_empty()
+                    && style.padding.iter().any(|&p| p != LengthValue::Px(0.))
+                {
+                    let calc = ctx.tree.calc_table();
+                    let padding = resolve_lengths(style.padding, [None; 4], calc).unwrap();
+                    let edges = padding[1].unwrap_or_default() + padding[3].unwrap_or_default();
+                    let width = resolve_length(style.size[0], None, calc).unwrap().unwrap();
+                    let size = if input.ignore_preferred_inline_size {
+                        edges
+                    } else {
+                        width + edges
+                    };
+                    MinMaxSizes {
+                        min_content: size,
+                        max_content: size,
+                    }
+                } else {
+                    MinMaxSizes {
+                        min_content: px(40.),
+                        max_content: px(80.),
+                    }
+                };
+                FrameAnswer::Intrinsic(content)
+            }
             QuestionKind::Layout(s) | QuestionKind::Measure(s) => {
                 let size = LayoutSize {
                     width: s.fixed[0].map_or(px(80.), |p| p.0),
@@ -140,7 +163,9 @@ fn automatic_minimum_question_is_deferred_only_for_a_safe_base() {
             flex_basis: basis,
             ..Default::default()
         };
-        let (t, root) = flat(parent, &[child]);
+        let (mut t, root) = flat(parent, &[child]);
+        let child = t.children(root)[0];
+        t.set_text(child, "word".into());
         let (result, requests) = observe(
             t,
             root,
@@ -254,6 +279,216 @@ fn intrinsic_questions_combine_min_and_max_separately() {
     }
 }
 
+fn padded_zero_basis_widths(text: &str, wrap: FlexWrap) -> [LayoutUnit; 2] {
+    let parent = BoxStyle {
+        size: [LengthValue::Auto; 2],
+        flex_wrap: wrap,
+        ..container()
+    };
+    let child = BoxStyle {
+        display: Display::Block,
+        size: [LengthValue::Px(100.), LengthValue::Px(20.)],
+        flex_basis: LengthValue::Px(0.),
+        padding: [LengthValue::Px(10.); 4],
+        ..Default::default()
+    };
+    let (mut tree, root) = flat(parent, &[child]);
+    let child = tree.children(root)[0];
+    tree.set_text(child, text.into());
+    let (result, _) = observe(
+        tree,
+        root,
+        registry(),
+        Solver::Flex,
+        ConstraintSpace::default(),
+    );
+    [
+        result.fragments[result.root.0 as usize].size.width,
+        children(&result)[0].1.width,
+    ]
+}
+
+#[test]
+fn empty_padded_item_keeps_its_zero_content_basis() {
+    assert_eq!(
+        padded_zero_basis_widths("", FlexWrap::Nowrap),
+        [px(20.), px(20.)]
+    );
+    assert_eq!(
+        padded_zero_basis_widths("", FlexWrap::Wrap),
+        [px(120.), px(20.)]
+    );
+}
+
+#[test]
+fn zero_basis_seed_refuses_the_content_minimum_of_a_nonempty_item() {
+    assert_ne!(
+        padded_zero_basis_widths("word", FlexWrap::Nowrap),
+        [px(20.), px(20.)]
+    );
+}
+
+fn column_text_tree(offer: f32, width: LengthValue, count: usize) -> (SimpleTree, NodeKey) {
+    let parent = BoxStyle {
+        size: [LengthValue::Px(offer), LengthValue::Px(100.)],
+        flex_direction: FlexDirection::Column,
+        align_items: AlignItems::FlexEnd,
+        ..container()
+    };
+    let child = BoxStyle {
+        display: Display::Block,
+        size: [width, LengthValue::Auto],
+        min_size: [LengthValue::Px(0.); 2],
+        flex_shrink: 0.,
+        ..Default::default()
+    };
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, parent);
+    for _ in 0..count {
+        let child = tree.insert(Some(root), child.clone());
+        tree.set_text(child, "word".into());
+    }
+    (tree, root)
+}
+
+fn column_text_geometry(offer: f32, width: LengthValue) -> (LayoutUnit, LayoutUnit) {
+    let (tree, root) = column_text_tree(offer, width, 1);
+    let (result, _) = observe(
+        tree,
+        root,
+        registry(),
+        Solver::Flex,
+        ConstraintSpace::default(),
+    );
+    let (point, size) = children(&result)[0];
+    (point.x, size.width)
+}
+
+#[test]
+fn column_text_fits_between_its_intrinsic_widths_before_alignment() {
+    for (offer, width) in [(30., 40.), (65., 65.), (100., 80.)] {
+        assert_eq!(
+            column_text_geometry(offer, LengthValue::Auto),
+            (px(offer - width), px(width)),
+            "offer {offer}"
+        );
+    }
+}
+
+#[test]
+fn column_text_seed_refuses_the_offered_width_in_place_of_fit_content() {
+    assert_ne!(
+        column_text_geometry(100., LengthValue::Percent(1.)),
+        (px(20.), px(80.))
+    );
+}
+
+struct QuestionTap {
+    inner: Box<dyn SolverFrame>,
+    counts: Rc<Cell<[usize; 2]>>,
+    seed: bool,
+    repeated: Option<Question>,
+}
+
+impl SolverFrame for QuestionTap {
+    fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
+        let step = if let Some(question) = self.repeated.take() {
+            FrameStep::Ask(question)
+        } else {
+            let step = self.inner.step(ctx, budget);
+            if self.seed {
+                if let FrameStep::Ask(question) = &step {
+                    if matches!(question.kind, QuestionKind::Intrinsic(_)) {
+                        self.repeated = Some(question.clone());
+                    }
+                }
+            }
+            step
+        };
+        if let FrameStep::Ask(question) = &step {
+            let [intrinsic, total] = self.counts.get();
+            self.counts.set([
+                intrinsic + usize::from(matches!(question.kind, QuestionKind::Intrinsic(_))),
+                total + 1,
+            ]);
+        }
+        step
+    }
+}
+
+fn column_text_work(count: usize, force_general: bool, excess: bool) -> [usize; 2] {
+    let (tree, root) = column_text_tree(65., LengthValue::Auto, count);
+    let space = ConstraintSpace::default();
+    assert_eq!(
+        exact_layout_flex::diagnose_fast_path_exit(&tree, root, &space).unwrap(),
+        None
+    );
+    let mut r = registry();
+    if force_general {
+        r.flex = exact_layout_flex::general_flex_factory;
+    }
+    let counts_at_frame = Rc::new(Cell::new([0; 2]));
+    let tally = counts_at_frame.clone();
+    let factory = r.flex;
+    let r = r.with_configured_factory(move |question| {
+        (question.node == root && question.solver == Solver::Flex).then(|| {
+            factory(question.node, &question.kind).map(|inner| {
+                Box::new(QuestionTap {
+                    inner,
+                    counts: tally.clone(),
+                    seed: excess,
+                    repeated: None,
+                }) as Box<dyn SolverFrame>
+            })
+        })
+    });
+    let start = std::time::Instant::now();
+    let (result, requests) = observe(tree, root, r, Solver::Flex, space);
+    let counts = counts_at_frame.get();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|r| r.starts_with("Intrinsic"))
+            .count(),
+        count
+    );
+    assert_eq!(children(&result).len(), count);
+    assert!(children(&result)
+        .iter()
+        .all(|(_, size)| size.width == px(65.)));
+    println!(
+        "{count} items, general={force_general}, seed={excess}: {counts:?} in {:?}",
+        start.elapsed()
+    );
+    counts
+}
+
+fn column_text_within_work_bound(items: usize, [intrinsic, total]: [usize; 2]) -> bool {
+    intrinsic == items && total <= 3 * items
+}
+
+#[test]
+fn column_text_uses_at_most_three_questions_per_item() {
+    for force_general in [false, true] {
+        for items in [8, 64] {
+            assert!(column_text_within_work_bound(
+                items,
+                column_text_work(items, force_general, false)
+            ));
+        }
+    }
+}
+
+#[test]
+fn column_text_work_seed_refuses_a_repeated_intrinsic_question() {
+    for items in [8, 64] {
+        assert!(!column_text_within_work_bound(
+            items,
+            column_text_work(items, false, true)
+        ));
+    }
+}
+
 #[test]
 fn automatic_minimum_uses_the_replaced_item_size_suggestion() {
     for (replaced, expected) in [(false, 60.), (true, 40.)] {
@@ -263,7 +498,7 @@ fn automatic_minimum_uses_the_replaced_item_size_suggestion() {
         };
         let child = BoxStyle {
             display: Display::Block,
-            aspect_ratio: Some(2.),
+            aspect_ratio: Some(AspectRatio::new(2., 1.)),
             size: [LengthValue::Auto, LengthValue::Px(30.)],
             ..Default::default()
         };

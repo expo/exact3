@@ -103,7 +103,13 @@ record!(Fragmentainer {
 record!(Baselines { first, last });
 record!(OutOfFlow {
     node,
-    static_position
+    static_position,
+    static_writing,
+    containing_block
+});
+record!(PositioningContainer {
+    padding_box,
+    writing
 });
 record!(ExclusionRect { rect, side });
 record!(ExclusionSpace { rects });

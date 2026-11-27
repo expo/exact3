@@ -26,6 +26,7 @@ pub(crate) fn intrinsic_input(
         definite_block: space.fixed[1]
             .filter(|v| v.1 .0 && reads_block)
             .map(|v| v.0),
+        ignore_preferred_inline_size: space.ignore_own_size[0],
     }
 }
 pub(crate) struct Item {
@@ -43,6 +44,7 @@ pub(crate) struct Item {
     pub minimum: Option<U>,
     pub deferred: bool,
     pub cross: Option<U>, // border box
+    cross_size_suggestion: Option<U>,
     pub natural: U,
     pub baseline: U,
     pub final_id: Option<OwnedFragment>,
@@ -107,7 +109,6 @@ impl Item {
                 )
             })
         });
-        let basis_definite = base.is_some();
         let automatic = s.min_size[axis] == LengthValue::Auto
             && matches!(s.overflow[axis], Overflow::Visible | Overflow::Clip);
         let deferred = automatic && specified.is_some() && base == specified;
@@ -127,10 +128,11 @@ impl Item {
             stretch,
             single_line: parent.flex_wrap == FlexWrap::Nowrap,
             base,
-            basis_definite,
+            basis_definite: base.is_some(),
             minimum: (!automatic).then_some(metrics.min[axis] - metrics.edges[axis]),
             deferred,
             cross,
+            cross_size_suggestion: transfer_cross,
             natural: ZERO,
             baseline: ZERO,
             final_id: None,
@@ -151,7 +153,10 @@ impl Item {
                     suggestion = suggestion.min(upper);
                 }
             }
-            if let Some(transferred) = self.cross.and_then(|v| self.metrics.ratio(s, a, v)) {
+            if let Some(transferred) = self
+                .cross_size_suggestion
+                .and_then(|v| self.metrics.ratio(s, a, v))
+            {
                 suggestion = if replaced {
                     suggestion.min(transferred)
                 } else {
@@ -207,6 +212,34 @@ impl Item {
         }
         space
     }
+    pub fn fit_inline_question(
+        &self,
+        s: &BoxStyle,
+        c: Container,
+        ctx: &StepContext<'_>,
+        env: EnvRevision,
+    ) -> Option<(U, Question)> {
+        if self.axis != 1 || self.cross.is_some() || self.stretch {
+            return None;
+        }
+        // A definite preferred main size supplies the cross size through the ratio.
+        if self.metrics.size[1].is_some() && s.aspect_ratio.is_some() {
+            return None;
+        }
+        let mut space = self.base_space(s, c, env);
+        space.ignore_own_size[0] = false;
+        let Available::Definite(offer) = space.available[0] else {
+            return None;
+        };
+        Some((
+            offer,
+            Question {
+                node: self.node,
+                solver: solver(s),
+                kind: QuestionKind::Intrinsic(intrinsic_input(ctx.tree, self.node, &space)),
+            },
+        ))
+    }
     pub fn content_question(
         &self,
         s: &BoxStyle,
@@ -216,9 +249,10 @@ impl Item {
     ) -> Question {
         let mut space = self.base_space(s, c, env);
         let kind = if self.axis == 0 {
+            space.ignore_own_size[0] = self.metrics.size[0].is_some();
             QuestionKind::Intrinsic(intrinsic_input(ctx.tree, self.node, &space))
         } else {
-            space.ignore_own_size[self.axis] = true;
+            space.ignore_own_size[1] = true;
             QuestionKind::Measure(space)
         };
         Question {

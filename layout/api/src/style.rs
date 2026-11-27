@@ -2,6 +2,7 @@
 use crate::{
     shaper::{FeatureSetId, FontId, Lang},
     types::*,
+    AspectRatio,
 };
 use exact_layout_unit::*;
 
@@ -167,11 +168,69 @@ pub enum GridTrackSize {
     Length(LengthValue),
     Fr(f32),
     MinMax(Box<(GridTrackSize, GridTrackSize)>),
+    FitContent(LengthValue),
+    MinLength([LengthValue; 2]),
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GridStyle {
     pub columns: Vec<GridTrackSize>,
     pub rows: Vec<GridTrackSize>,
+}
+keywords! {
+    GridFlowAxis { Row, Column };
+    GridPacking { Sparse, Dense };
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GridAutoFlow {
+    pub axis: GridFlowAxis,
+    pub packing: GridPacking,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GridLine {
+    #[default]
+    Auto,
+    /// CSS grid lines are one-based. Negative lines count from the explicit end.
+    Line(i32),
+    Span(u32),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GridAlignment {
+    Standard(AlignSelf),
+    Safe(AlignSelf),
+    SelfStart { safe: bool },
+    SelfEnd { safe: bool },
+    Left { safe: bool },
+    Right { safe: bool },
+}
+impl Default for GridAlignment {
+    fn default() -> Self {
+        Self::Standard(AlignSelf::Auto)
+    }
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GridContainerStyle {
+    pub auto_flow: GridAutoFlow,
+    /// Implicit track patterns for the inline and block axes.
+    pub auto_tracks: [Vec<GridTrackSize>; 2],
+    pub auto_repeat: [Option<GridAutoRepeat>; 2],
+    pub justify_items: GridAlignment,
+    pub align_items: GridAlignment,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct GridAutoRepeat {
+    /// Index in the fixed template where the repeat is inserted.
+    pub at: usize,
+    pub tracks: Vec<GridTrackSize>,
+    pub fit: bool,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GridItemStyle {
+    /// Start and end lines for the inline and block axes.
+    pub placement: [[GridLine; 2]; 2],
+    pub justify_self: GridAlignment,
+    pub align_self: GridAlignment,
+    /// Preserves the intrinsic dimensions of replaced items.
+    pub replaced: bool,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoxStyle {
@@ -200,8 +259,10 @@ pub struct BoxStyle {
     pub align_content: AlignContent,
     pub gap: [LengthValue; 2],
     pub order: i32,
-    pub aspect_ratio: Option<f32>,
+    pub aspect_ratio: Option<AspectRatio>,
     pub grid: GridStyle,
+    pub grid_container: GridContainerStyle,
+    pub grid_item: GridItemStyle,
     /// Reads discovered when resolving keywords, transferred sizes and viewport units.
     pub resolved_deps: SubtreeDeps,
 }
@@ -235,6 +296,8 @@ impl Default for BoxStyle {
             order: 0,
             aspect_ratio: None,
             grid: GridStyle::default(),
+            grid_container: GridContainerStyle::default(),
+            grid_item: GridItemStyle::default(),
             resolved_deps: SubtreeDeps::default(),
         }
     }
@@ -279,10 +342,23 @@ impl BoxStyle {
             .into_iter()
             .enumerate()
         {
-            let mut stack: Vec<_> = tracks.iter().collect();
+            let mut stack: Vec<_> = tracks
+                .iter()
+                .chain(&self.grid_container.auto_tracks[axis])
+                .chain(
+                    self.grid_container.auto_repeat[axis]
+                        .iter()
+                        .flat_map(|r| &r.tracks),
+                )
+                .collect();
             while let Some(track) = stack.pop() {
                 match track {
-                    GridTrackSize::Length(l) => read(axis, *l),
+                    GridTrackSize::Length(l) | GridTrackSize::FitContent(l) => read(axis, *l),
+                    GridTrackSize::MinLength(values) => {
+                        for &value in values {
+                            read(axis, value);
+                        }
+                    }
                     GridTrackSize::MinMax(pair) => {
                         stack.push(&pair.0);
                         stack.push(&pair.1)

@@ -113,7 +113,7 @@ fn all_fragment_fields_survive_canonical_serialization() {
         end_margin_strut: MarginStrut{positive: u(1), negative: u(-1)} => MarginStrut{positive: u(1), negative: u(-2)},
         exclusions_out: Some(exclusions[0]) => Some(exclusions[1]),
         break_token: Some(breaks[0]) => Some(breaks[1]),
-        out_of_flow: vec![OutOfFlow{node: key(5), static_position: point(1)}].into() => vec![OutOfFlow{node: key(5), static_position: point(2)}].into(),
+        out_of_flow: vec![OutOfFlow{node: key(5), static_position: point(1), ..Default::default()}].into() => vec![OutOfFlow{node: key(5), static_position: point(2), static_writing: Writing { direction: Direction::Rtl, ..Default::default() }, containing_block: Some(PositioningContainer { padding_box: rect(4), writing: Writing::default() })}].into(),
         proof: HeightProof::Measured => HeightProof::Definite,
         provisional: Some(EstimateRevision(1)) => Some(EstimateRevision(2))
     });

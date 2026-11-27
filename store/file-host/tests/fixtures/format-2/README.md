@@ -33,3 +33,7 @@ Slice 3 of the same document regenerated it once more. Creation's last step writ
 recording that the selector is durable, at generation 2, with its first head: `0` holds
 that root and head beside creation's. Nothing else is renamed or staged, so no name
 changes; the logs, the manifest and the selector are as before.
+
+A run file's identity in its header and in the root's 28-byte run-file entries, and a
+part's leaf entries with their blocks' CRC-32C (LLP 1172.026.004.002.001 §5), leave these
+bytes unchanged: the partition holds no run file, and the root's run-file list is empty.

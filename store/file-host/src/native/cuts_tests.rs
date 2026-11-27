@@ -536,7 +536,10 @@ fn restart(
     let files = v.borrow().layout.files.clone();
     let named: Vec<u32> = files.iter().map(|f| f.number).collect();
     // Each of the three streams keeps a spare at rest, kept from before the cut or made again.
-    let spares = files.iter().filter(|f| f.end <= 16 && f.referenced == 0);
+    let header = exact_store_web::native::RUN_HEADER as u64;
+    let spares = files
+        .iter()
+        .filter(|f| f.end <= header && f.referenced == 0);
     if spares.count() != 3 {
         return Err(format!(
             "at rest the layout names other than three spares: {files:?}"

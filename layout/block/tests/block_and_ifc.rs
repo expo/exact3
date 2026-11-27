@@ -193,7 +193,7 @@ fn positioned_descendants_choose_containing_block() {
     t.insert(Some(inner), sized(30., 20.));
     let mut image = BoxStyle {
         position: Position::Absolute,
-        aspect_ratio: Some(200. / 656.),
+        aspect_ratio: Some(AspectRatio::new(200., 656.)),
         size: [LengthValue::Px(200.), LengthValue::Auto],
         ..block()
     };
@@ -697,7 +697,7 @@ fn non_finite_aspect_ratio_refuses_before_layout() {
         job.write(move |tree| {
             let mut style = sized(0., 10.);
             style.size[1] = LengthValue::Auto;
-            style.aspect_ratio = Some(ratio);
+            style.aspect_ratio = Some(AspectRatio::new(ratio, 1.));
             tree.set_style(root, style);
         });
         job.start(root, space(100), Solver::Block).unwrap();

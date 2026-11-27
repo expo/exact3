@@ -35,6 +35,8 @@ pub struct IntrinsicInput {
     pub env: EnvRevision,
     pub percent_basis: [Option<LayoutUnit>; 2],
     pub definite_block: Option<LayoutUnit>,
+    /// Ask for inline content with the box's preferred inline size ignored.
+    pub ignore_preferred_inline_size: bool,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct MinMaxSizes {

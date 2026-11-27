@@ -137,6 +137,7 @@ impl Parts {
                     Some(copy) => copy.clone(),
                     None => {
                         let mut bytes = vec![0; part.length as usize];
+                        self.check(files, part.file)?;
                         files
                             .read(part.file, part.offset, &mut bytes)
                             .map_err(file_error)?;

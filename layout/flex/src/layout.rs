@@ -26,6 +26,7 @@ enum Phase {
     InlineSizeAnswer,
     Collect,
     Base,
+    BaseFitAnswer(U),
     BaseAnswer,
     Line,
     Minimum,
@@ -38,7 +39,7 @@ enum Phase {
     PlaceAnswer,
     Descendants,
     Positioned,
-    PositionedAnswer,
+    PositionedAnswer([i64; 2]),
     Finish,
 }
 
@@ -65,6 +66,7 @@ pub(crate) struct Layout {
     natural_main: U,
     main: U,
     cross: U,
+    ratio_block_floor: bool,
     cross_sum: i64,
     resolution: Option<Lengths>,
     main_cursor: i64,
@@ -87,17 +89,20 @@ impl Layout {
         space: ConstraintSpace,
         ctx: &StepContext<'_>,
         enable_fast: bool,
+        classify: crate::ReplacedItem,
     ) -> Result<Self, UnitDiagnostic> {
         let s = ctx.tree.style(node);
         let c = Container::new(s, &space, ctx.tree.calc_table())?;
         let admission = Admission::new(node, s, c, &space, ctx.tree.calc_table());
         let empty = ctx.tree.children(node).is_empty();
+        let intrinsic_ratio =
+            s.aspect_ratio.is_some() && c.inner[1].is_none() && !space.ignore_own_size[1];
         Ok(Self {
             c,
             space,
             phase: if empty {
                 Phase::Finish
-            } else if c.main == 0 && c.inner[0].is_none() {
+            } else if c.inner[0].is_none() && (c.main == 0 || intrinsic_ratio) {
                 Phase::InlineSize
             } else {
                 Phase::Collect
@@ -116,6 +121,10 @@ impl Layout {
             natural_main: ZERO,
             main: c.used_inner(c.main, ZERO),
             cross: c.used_inner(1 - c.main, ZERO),
+            ratio_block_floor: s.aspect_ratio.is_some()
+                && s.min_size[1] == LengthValue::Auto
+                && matches!(s.overflow[1], Overflow::Visible | Overflow::Clip)
+                && !classify(ctx.tree, node),
             cross_sum: 0,
             resolution: None,
             main_cursor: 0,
@@ -165,6 +174,21 @@ impl Layout {
         l.auto_margins += c.sides(a).iter().filter(|&&i| item.auto[i]).count();
         self.targets.push(target);
     }
+    fn measure_base(&mut self, ctx: &StepContext<'_>) -> FrameStep {
+        let item = self.items.last().unwrap();
+        if item.base.is_none() || (item.minimum.is_none() && !item.deferred) {
+            self.phase = Phase::BaseAnswer;
+            return FrameStep::Ask(item.content_question(
+                ctx.tree.style(item.node),
+                self.c,
+                ctx,
+                self.space.env,
+            ));
+        }
+        self.add_to_line(ctx);
+        self.phase = Phase::Base;
+        FrameStep::Continue
+    }
     fn wrap_limit(&self) -> Option<U> {
         let a = self.c.main;
         self.c.inner[a].or_else(|| {
@@ -188,6 +212,15 @@ impl Layout {
             [self.main, self.cross]
         } else {
             [self.cross, self.main]
+        }
+    }
+    fn used_inner(&self, axis: usize, content: U) -> U {
+        let used = self.c.used_inner(axis, content);
+        if axis == 1 && self.c.ratio_block && self.ratio_block_floor {
+            let m = self.c.metrics;
+            used.max(m.clamp(axis, content + m.edges[axis]) - m.edges[axis])
+        } else {
+            used
         }
     }
     fn collect_cross(&mut self, ctx: &StepContext<'_>, measure: bool) {
@@ -258,7 +291,7 @@ impl Layout {
         self.i = l.start;
         self.phase = Phase::Place;
     }
-    fn place(&mut self, ctx: &StepContext<'_>) {
+    fn place(&mut self, ctx: &StepContext<'_>) -> FrameStep {
         let c = self.c;
         let a = c.main;
         let b = 1 - a;
@@ -300,16 +333,29 @@ impl Layout {
             cross_offset(item.align, c.flex_reverse[b], free_cross)
         };
         pos[b] = self.line_offset + i64::from(item.margin[before].raw()) + delta;
-        let offset = c.point(pos, size, self.inner());
+        let flow_offset = c.point(pos, size, self.inner());
+        let style = ctx.tree.style(item.node);
+        let mut offset = flow_offset;
+        if style.position == Position::Relative {
+            match c.relative_offset(style.inset, self.inner(), ctx.tree.calc_table()) {
+                Ok(shift) => {
+                    offset.x = offset.x + shift.x;
+                    offset.y = offset.y + shift.y;
+                }
+                Err(error) => return error.into(),
+            }
+        }
         self.placed.push(PlacedChild {
             offset,
             fragment: id,
         });
         let aligned = item.align == AlignItems::Baseline && !item.auto[before] && !item.auto[after];
         let block_start = match c.writing.mode {
-            WritingMode::HorizontalTb => offset.y,
-            WritingMode::VerticalLr => offset.x,
-            WritingMode::VerticalRl => self.inner()[1] + c.metrics.edges[1] - offset.x - size[1],
+            WritingMode::HorizontalTb => flow_offset.y,
+            WritingMode::VerticalLr => flow_offset.x,
+            WritingMode::VerticalRl => {
+                self.inner()[1] + c.metrics.edges[1] - flow_offset.x - size[1]
+            }
         };
         if self.line == 0 && (self.baselines.first.is_none() || aligned && !self.first_aligned) {
             self.baselines.first = Some(
@@ -333,16 +379,16 @@ impl Layout {
         }
         self.proved &= f.proof != HeightProof::Unproved;
         let o = f.overflow;
-        let style = ctx.tree.style(item.node);
-        for (axis, (start, extent, overflow_start, overflow_extent)) in [
-            (offset.x, f.size.width, o.x, o.width),
-            (offset.y, f.size.height, o.y, o.height),
+        for (axis, (start, flow_start, extent, overflow_start, overflow_extent)) in [
+            (offset.x, flow_offset.x, f.size.width, o.x, o.width),
+            (offset.y, flow_offset.y, f.size.height, o.y, o.height),
         ]
         .into_iter()
         .enumerate()
         {
             let visible = style.overflow[physical(axis, style.writing)] == Overflow::Visible;
             let start = i64::from(start.raw());
+            let flow_start = i64::from(flow_start.raw());
             let lo = if visible {
                 overflow_start.min(ZERO)
             } else {
@@ -370,32 +416,51 @@ impl Layout {
             };
             let margin_start = -low_margin - i64::from(near_padding.raw());
             let margin_end = i64::from(extent.raw()) + high_margin + i64::from(far_padding.raw());
-            self.bounds[axis] =
-                self.bounds[axis].min(start + i64::from(lo.raw()).min(margin_start));
-            self.bounds[axis + 2] = self.bounds[axis + 2].max(start + hi.max(margin_end));
+            let visual_start = start + i64::from(lo.raw());
+            let visual_end = start + hi.max(i64::from(extent.raw()));
+            self.bounds[axis] = self.bounds[axis]
+                .min(visual_start)
+                .min(flow_start + margin_start);
+            self.bounds[axis + 2] = self.bounds[axis + 2]
+                .max(visual_end)
+                .max(flow_start + margin_end);
         }
         self.descendants = 0;
         self.phase = Phase::Descendants;
+        FrameStep::Continue
     }
-    fn position(&mut self, node: NodeKey, size: [U; 2], ctx: &StepContext<'_>) {
+    fn position(&mut self, node: NodeKey, size: [U; 2], margins: [i64; 2], ctx: &StepContext<'_>) {
         let c = self.c;
         let parent = ctx.tree.style(ctx.node);
         let a = c.main;
         let b = 1 - a;
+        let outer = [0, 1].map(|axis| i64::from(size[axis].raw()) + margins[axis]);
         let mut pos = [0; 2];
         pos[a] = Packing::justify(parent.justify_content, c.flex_reverse[a]).before(
             0,
             1,
-            i64::from(self.main.raw()) - i64::from(size[a].raw()),
+            i64::from(self.main.raw()) - outer[a],
         );
         pos[b] = cross_offset(
             align(parent, ctx.tree.style(node)),
             c.flex_reverse[b],
-            i64::from(self.cross.raw()) - i64::from(size[b].raw()),
+            i64::from(self.cross.raw()) - outer[b],
         );
+        let outer = outer.map(unit);
+        let mut corner = c.point(pos, outer, self.inner());
+        let [right, bottom] = c.writing.reversed_physical_axes();
+        let physical = physical_size(outer, c.writing);
+        if right {
+            corner.x = corner.x + physical.width;
+        }
+        if bottom {
+            corner.y = corner.y + physical.height;
+        }
         self.oof.push(OutOfFlow {
             node,
-            static_position: c.point(pos, size, self.inner()),
+            static_position: corner,
+            static_writing: c.writing,
+            containing_block: None,
         });
         self.i += 1;
         self.phase = Phase::Positioned;
@@ -428,7 +493,14 @@ impl Layout {
                     Available::MaxContent => sizes.max_content,
                     Available::Definite(v) => v.min(sizes.max_content).max(sizes.min_content),
                 };
-                self.c.inner[0] = Some(c.metrics.clamp(0, border) - c.metrics.edges[0]);
+                if let Err(error) = self.c.set_intrinsic_inline(
+                    parent,
+                    border,
+                    !self.space.ignore_own_size[1],
+                    ctx.tree.calc_table(),
+                ) {
+                    return error.into();
+                }
                 self.phase = Phase::Collect;
             }
             Phase::Collect => match self.children.step(ctx.tree) {
@@ -474,18 +546,13 @@ impl Layout {
                         Ok(item) => item,
                         Err(error) => return error.into(),
                     };
-                    let ask = item.base.is_none() || (item.minimum.is_none() && !item.deferred);
+                    let fit = item.fit_inline_question(s, c, ctx, self.space.env);
                     self.items.push(item);
-                    if ask {
-                        self.phase = Phase::BaseAnswer;
-                        return FrameStep::Ask(self.items.last().unwrap().content_question(
-                            s,
-                            c,
-                            ctx,
-                            self.space.env,
-                        ));
+                    if let Some((offer, question)) = fit {
+                        self.phase = Phase::BaseFitAnswer(offer);
+                        return FrameStep::Ask(question);
                     }
-                    self.add_to_line(ctx);
+                    return self.measure_base(ctx);
                 } else {
                     if let Some(l) = self.lines.last() {
                         self.natural_main =
@@ -495,9 +562,20 @@ impl Layout {
                     if let (0, Available::Definite(v)) = (a, self.space.available[a]) {
                         content = content.min((v - c.metrics.edges[a]).max(ZERO));
                     }
-                    self.main = c.used_inner(a, content);
+                    self.main = self.used_inner(a, content);
                     self.phase = Phase::Line;
                 }
+            }
+            Phase::BaseFitAnswer(offer) => {
+                let FrameAnswer::Intrinsic(sizes) = child_answer(ctx) else {
+                    panic!("expected the flex item's intrinsic inline sizes")
+                };
+                let item = self.items.last_mut().unwrap();
+                item.cross = Some(
+                    item.metrics
+                        .clamp(0, offer.min(sizes.max_content).max(sizes.min_content)),
+                );
+                return self.measure_base(ctx);
             }
             Phase::BaseAnswer => {
                 self.proved &= a != 1 || ctx.child_proof != Some(HeightProof::Unproved);
@@ -510,7 +588,7 @@ impl Layout {
             }
             Phase::Line => {
                 if self.line == self.lines.len() {
-                    self.cross = c.used_inner(b, unit(self.cross_sum));
+                    self.cross = self.used_inner(b, unit(self.cross_sum));
                     self.line = 0;
                     self.i = 0;
                     self.phase = if self.lines.is_empty() {
@@ -603,13 +681,15 @@ impl Layout {
                     self.phase = Phase::Line;
                 } else {
                     let item = &self.items[self.i];
+                    let growing_ratio_cross = b == 1 && c.ratio_block && self.ratio_block_floor;
                     let known = if parent.flex_wrap == FlexWrap::Nowrap {
                         c.inner[b]
                     } else {
                         None
                     };
                     let stretch = known.filter(|_| item.stretch).map(|v| (v, c.definite[b]));
-                    let measure = item.stretch && stretch.is_none() && !self.fast;
+                    let measure =
+                        item.stretch && (growing_ratio_cross || (stretch.is_none() && !self.fast));
                     self.phase = Phase::CrossAnswer(measure);
                     return FrameStep::Ask(item.layout_question(
                         ctx.tree.style(item.node),
@@ -646,7 +726,7 @@ impl Layout {
                             false,
                         ));
                     }
-                    self.place(ctx);
+                    return self.place(ctx);
                 }
             }
             Phase::PlaceAnswer => {
@@ -654,19 +734,13 @@ impl Layout {
                     panic!("expected stretched fragment")
                 };
                 self.items[self.i].final_id = Some(OwnedFragment::borrow(ctx.arena, id));
-                self.place(ctx);
+                return self.place(ctx);
             }
             Phase::Descendants => {
                 let last = self.placed.last().unwrap();
                 let child = ctx.arena.get(last.fragment);
                 if let Some(o) = child.out_of_flow.get(self.descendants) {
-                    self.oof.push(OutOfFlow {
-                        node: o.node,
-                        static_position: LayoutPoint {
-                            x: last.offset.x + o.static_position.x,
-                            y: last.offset.y + o.static_position.y,
-                        },
-                    });
+                    self.oof.push(o.forwarded(last.offset, &child, ctx.tree));
                     self.descendants += 1;
                 } else {
                     self.i += 1;
@@ -680,9 +754,10 @@ impl Layout {
                         Ok(item) => item,
                         Err(error) => return error.into(),
                     };
+                    let margins = [0, 1].map(|axis| item.margin_sum(c, axis));
                     if let [Some(w), Some(h)] = item.metrics.size {
                         let sizes = [item.metrics.clamp(0, w), item.metrics.clamp(1, h)];
-                        self.position(node, [sizes[item.swap], sizes[1 ^ item.swap]], ctx);
+                        self.position(node, [sizes[item.swap], sizes[1 ^ item.swap]], margins, ctx);
                     } else {
                         let inner = self.inner();
                         let mut space = item.base_space(s, c, self.space.env);
@@ -692,7 +767,7 @@ impl Layout {
                             Available::Definite(inner[1 ^ item.swap]),
                         ];
                         space.percent_basis = [Some(inner[item.swap]), Some(inner[1 ^ item.swap])];
-                        self.phase = Phase::PositionedAnswer;
+                        self.phase = Phase::PositionedAnswer(margins);
                         return FrameStep::Ask(Question {
                             node,
                             solver: solver(s),
@@ -703,13 +778,14 @@ impl Layout {
                     self.phase = Phase::Finish;
                 }
             }
-            Phase::PositionedAnswer => {
+            Phase::PositionedAnswer(margins) => {
                 let FrameAnswer::Layout(id) = child_answer(ctx) else {
                     panic!("expected positioned size")
                 };
                 self.position(
                     self.positioned[self.i],
                     dimensions(ctx.arena.get(id).size, c.writing),
+                    margins,
                     ctx,
                 );
             }
@@ -726,7 +802,8 @@ impl Layout {
                     width: unit(r.max(i64::from(size.width.raw())) - x),
                     height: unit(b.max(i64::from(size.height.raw())) - y),
                 };
-                let proof = if c.definite[1] {
+                let definite = c.definite[1] && (!c.ratio_block || c.definite[0]);
+                let proof = if definite && c.inner[1] == Some(inner[1]) {
                     HeightProof::Definite
                 } else if self.proved {
                     HeightProof::Measured

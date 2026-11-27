@@ -1,4 +1,4 @@
-//! Geometry ledger: 808 matched, 1,720 differs, 4,426 unsupported, and 749 partial.
+//! Geometry ledger: 1,040 matched, 1,347 differs, 4,406 unsupported and 910 partial.
 #[path = "suite/corpus.rs"]
 mod corpus;
 #[path = "suite/engine.rs"]
@@ -311,4 +311,52 @@ fn overflow_axes_are_computed_together() {
         let style = style::compute(css, None, &mut exact_layout::CalcTable::default()).unwrap();
         assert_eq!(style.style.overflow, expected, "{css}");
     }
+}
+
+#[test]
+fn safe_grid_alignment_reaches_the_solver() {
+    for keyword in ["right", "self-end"] {
+        for (safety, x) in [("safe", 0.), ("unsafe", -20.)] {
+            let case = Case {
+                nodes: vec![
+                    Node::view(
+                        1,
+                        None,
+                        "display:grid;width:100px;height:100px;grid-template-columns:100px".into(),
+                    ),
+                    Node::view(
+                        2,
+                        Some(1),
+                        format!("width:120px;height:20px;justify-self:{safety} {keyword}"),
+                    ),
+                ],
+                expected: vec![
+                    (1, [Some(0.), Some(0.), Some(100.), Some(100.), None, None]),
+                    (2, [Some(x), Some(0.), Some(120.), Some(20.), None, None]),
+                ],
+                ..Default::default()
+            };
+            assert_eq!(
+                engine::evaluate(&case, 0.),
+                Outcome::Matched,
+                "{safety} {keyword}"
+            );
+        }
+    }
+}
+
+#[test]
+fn adapter_names_unsupported_fit_content_tracks() {
+    let case = Case {
+        nodes: vec![Node::view(
+            1,
+            None,
+            "display:grid;grid-template-columns:fit-content(50px)".into(),
+        )],
+        ..Default::default()
+    };
+    assert_eq!(
+        engine::evaluate(&case, 0.),
+        Outcome::unsupported("grid-fit-content-track")
+    );
 }

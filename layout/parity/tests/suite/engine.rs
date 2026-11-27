@@ -1,6 +1,5 @@
 use super::{style::*, Case, ComparisonRule, Outcome};
 use exact_layout::*;
-use exact_layout_grid::{GridFrame, GridOptions};
 use std::{
     collections::{HashMap, HashSet},
     panic::{catch_unwind, AssertUnwindSafe},
@@ -179,7 +178,6 @@ fn judge(
     let mut computed = HashMap::new();
     let mut fonts = HashMap::new();
     let mut faces = Vec::new();
-    let mut grid_options = HashMap::<NodeKey, GridOptions>::new();
     let mut root = None;
     let mut root_solver = Solver::Block;
     for node in &case.nodes {
@@ -236,21 +234,6 @@ fn judge(
                 parent
             };
         let key = tree.insert(parent, s.clone());
-        if let Some((parent_id, parent_key)) = node.parent.zip(parent) {
-            if solver(&computed[&parent_id].style) == Solver::Grid {
-                let item = match grid_item(&computed_style, &computed[&parent_id]) {
-                    Ok(item) => item,
-                    Err(reason) => return Outcome::unsupported(reason),
-                };
-                if item != Default::default() {
-                    grid_options
-                        .entry(parent_key)
-                        .or_default()
-                        .items
-                        .insert(key, item);
-                }
-            }
-        }
         if root.is_none() {
             root = Some(key);
             root_solver = solver(s);
@@ -268,22 +251,6 @@ fn judge(
                 );
                 tree.set_text_style(anon, text_style.clone());
                 anonymous.insert(node.id, anon);
-                if solver(s) == Solver::Grid {
-                    let item = match grid_item(
-                        &compute("", Some(&computed_style), &mut tree.calc).unwrap(),
-                        &computed_style,
-                    ) {
-                        Ok(item) => item,
-                        Err(reason) => return Outcome::unsupported(reason),
-                    };
-                    if item != Default::default() {
-                        grid_options
-                            .entry(key)
-                            .or_default()
-                            .items
-                            .insert(anon, item);
-                    }
-                }
                 anon
             } else {
                 key
@@ -302,18 +269,13 @@ fn judge(
         let faces = Rc::new(faces);
         let metrics = faces.clone();
         let registry = registry.with_configured_factory(move |question| {
-            let frame: Box<dyn SolverFrame> = match question.solver {
-                Solver::Block => Box::new(
+            (question.solver == Solver::Block).then(|| {
+                let frame: Box<dyn SolverFrame> = Box::new(
                     exact_layout_block::BlockFrame::new(&question.kind)
                         .with_font_services(Box::new(Metrics(metrics.clone()))),
-                ),
-                Solver::Grid => {
-                    let options = grid_options.get(&question.node)?;
-                    Box::new(GridFrame::new(&question.kind, options.clone()))
-                }
-                _ => return None,
-            };
-            Some(Ok(frame))
+                );
+                Ok(frame)
+            })
         });
         let mut job = LayoutJob::new(1, 1, tree, configure(registry));
         let mut space = ConstraintSpace::root(case.offer, EnvRevision(1));

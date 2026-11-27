@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 const CELLS_PER_CHARGE: usize = 64;
 pub const MAX_GRID_TRACKS: usize = 4096;
 
-fn track_limit() -> LayoutRefusal {
+pub(crate) fn track_limit() -> LayoutRefusal {
     LayoutRefusal::GridTrackLimit {
         maximum: MAX_GRID_TRACKS,
     }
@@ -19,10 +19,37 @@ fn extent_after(first: i64, end: i64, start: i64, span: i64) -> Result<i64, Layo
     Ok(end)
 }
 
+fn line_index(line: i32, explicit: i64) -> i64 {
+    let line = i64::from(line);
+    if line < 0 {
+        explicit + 1 + line
+    } else {
+        line - 1
+    }
+}
+
+fn placement([start, end]: [GridLine; 2], explicit: i64) -> (Option<i64>, i64) {
+    use GridLine::*;
+    let line = |line| line_index(line, explicit);
+    let span = |span: u32| i64::from(span.max(1));
+    match (start, end) {
+        (Line(a), Line(b)) => {
+            let [a, b] = [line(a), line(b)];
+            (Some(a.min(b)), (a - b).abs().max(1))
+        }
+        (Line(a), Span(n)) => (Some(line(a)), span(n)),
+        (Span(n), Line(b)) => (Some(line(b) - span(n)), span(n)),
+        (Line(a), Auto) => (Some(line(a)), 1),
+        (Auto, Line(b)) => (Some(line(b) - 1), 1),
+        (Span(n), _) | (_, Span(n)) => (None, span(n)),
+        (Auto, Auto) => (None, 1),
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Item {
     pub node: NodeKey,
-    pub style: GridItemStyle,
+    definite: [Option<i64>; 2],
     start: [i64; 2],
     span: [i64; 2],
 }
@@ -70,8 +97,10 @@ enum Phase {
 pub(crate) struct Placement {
     pub items: Vec<Item>,
     pub out_of_flow: Vec<NodeKey>,
+    explicit: [i64; 2],
     pub first: [i64; 2],
     pub end: [i64; 2],
+    pub coverage: [Option<BTreeMap<i64, i64>>; 2],
     phase: Phase,
     ordered: BTreeMap<(i32, usize), Item>,
     queue: [Vec<usize>; 3],
@@ -89,18 +118,20 @@ pub(crate) struct Placement {
 impl Placement {
     pub fn new(
         explicit: [usize; 2],
-        flow: AutoFlow,
+        flow: GridAutoFlow,
         children: usize,
     ) -> Result<Self, LayoutRefusal> {
         if explicit.into_iter().any(|count| count > MAX_GRID_TRACKS) {
             return Err(track_limit());
         }
-        let minor = usize::from(flow.axis == FlowAxis::Column);
+        let minor = usize::from(flow.axis == GridFlowAxis::Column);
         Ok(Self {
             items: Vec::with_capacity(children),
             out_of_flow: Vec::new(),
+            explicit: explicit.map(|n| n as i64),
             first: [0; 2],
             end: explicit.map(|n| n as i64),
+            coverage: Default::default(),
             phase: Phase::Gather(0),
             ordered: BTreeMap::new(),
             queue: Default::default(),
@@ -111,16 +142,30 @@ impl Placement {
             locked_first: 0,
             max_auto_span: 0,
             minor,
-            dense: flow.packing == Packing::Dense,
+            dense: flow.packing == GridPacking::Dense,
             cursor: [0; 2],
         })
     }
 
-    pub fn step(
-        &mut self,
-        ctx: &StepContext<'_>,
-        options: &GridOptions,
-    ) -> Result<bool, LayoutRefusal> {
+    /// Absolute placement uses existing grid lines and the padding edges.
+    pub fn positioned_lines(&self, axis: usize, [start, end]: [GridLine; 2]) -> [Option<i64>; 2] {
+        use GridLine::*;
+        let line = |line| line_index(line, self.explicit[axis]);
+        let [start, end] = match (start, end) {
+            (Line(a), Line(b)) => {
+                let [a, b] = [line(a), line(b)];
+                [Some(a.min(b)), (a != b).then_some(a.max(b))]
+            }
+            (Line(a), Span(n)) => [Some(line(a)), Some(line(a) + i64::from(n.max(1)))],
+            (Span(n), Line(b)) => [Some(line(b) - i64::from(n.max(1))), Some(line(b))],
+            (Line(a), Auto) => [Some(line(a)), None],
+            (Auto, Line(b)) => [None, Some(line(b))],
+            _ => [None; 2],
+        };
+        [start, end].map(|line| line.filter(|v| (self.first[axis]..=self.end[axis]).contains(v)))
+    }
+
+    pub fn step(&mut self, ctx: &StepContext<'_>) -> Result<bool, LayoutRefusal> {
         let minor = self.minor;
         let major = 1 - minor;
         match self.phase {
@@ -138,17 +183,20 @@ impl Placement {
                     self.out_of_flow.push(node);
                     return Ok(false);
                 }
-                let grid = options.items.get(&node).copied().unwrap_or_default();
-                let span = grid.placement.map(|axis| i64::from(axis.span.max(1)));
-                for (axis, placement) in grid.placement.iter().enumerate() {
+                let axes: [_; 2] = std::array::from_fn(|axis| {
+                    placement(style.grid_item.placement[axis], self.explicit[axis])
+                });
+                let definite = axes.map(|(start, _)| start);
+                let span = axes.map(|(_, span)| span);
+                for axis in 0..2 {
                     if span[axis] > MAX_GRID_TRACKS as i64 {
                         return Err(track_limit());
                     }
-                    if let Some(start) = placement.start.map(i64::from) {
+                    if let Some(start) = definite[axis] {
                         self.end[axis] =
                             extent_after(self.first[axis], self.end[axis], start, span[axis])?;
                         self.first[axis] = self.first[axis].min(start);
-                        if axis == minor && grid.placement[major].start.is_some() {
+                        if axis == minor && definite[major].is_some() {
                             self.locked_first = self.locked_first.min(start);
                         }
                     } else if axis == minor {
@@ -159,7 +207,7 @@ impl Placement {
                     (style.order, i),
                     Item {
                         node,
-                        style: grid,
+                        definite,
                         start: [0; 2],
                         span,
                     },
@@ -167,7 +215,7 @@ impl Placement {
             }
             Phase::Sort => {
                 if let Some((_, item)) = self.ordered.pop_first() {
-                    let definite = item.style.placement.map(|p| p.start.is_some());
+                    let definite = item.definite.map(|p| p.is_some());
                     let group = match (definite[major], definite[minor]) {
                         (true, true) => 0,
                         (true, false) => 1,
@@ -200,7 +248,7 @@ impl Placement {
                 };
                 let item = self.items[index];
                 let mut start = self.first;
-                let axes = item.style.placement.map(|p| p.start.map(i64::from));
+                let axes = item.definite;
                 match self.group {
                     0 => {
                         self.phase = Phase::Mark(Candidate::new(axes.map(Option::unwrap)));
@@ -257,6 +305,11 @@ impl Placement {
                         item.start[axis],
                         item.span[axis],
                     )?;
+                    if let Some(coverage) = &mut self.coverage[axis] {
+                        let start = item.start[axis];
+                        *coverage.entry(start).or_default() += 1;
+                        *coverage.entry(start + item.span[axis]).or_default() -= 1;
+                    }
                 }
                 if self.group == 1 && !self.dense {
                     self.phase = Phase::LockRows(item.start[major]);
@@ -318,7 +371,7 @@ impl Placement {
             }
             let (key, bit) = occupancy_location(candidate.cell);
             if self.occupied.get(&key).is_some_and(|bits| bits & bit != 0) {
-                if self.group == 2 && item.style.placement[minor].start.is_some() {
+                if self.group == 2 && item.definite[minor].is_some() {
                     candidate.start[major] += 1;
                 } else {
                     candidate.start[minor] += 1;
@@ -342,7 +395,7 @@ mod tests {
 
     #[test]
     fn an_occupied_probe_batch_stops_after_64_cells() {
-        let mut grid = Placement::new([2_000, 1], AutoFlow::default(), 1).unwrap();
+        let mut grid = Placement::new([2_000, 1], GridAutoFlow::default(), 1).unwrap();
         for column in 0..2_000 {
             let (key, bit) = occupancy_location([column, 0]);
             *grid.occupied.entry(key).or_default() |= bit;
@@ -350,7 +403,7 @@ mod tests {
         grid.group = 2;
         let item = Item {
             node: NodeKey::default(),
-            style: GridItemStyle::default(),
+            definite: [None; 2],
             start: [0, 0],
             span: [1, 1],
         };

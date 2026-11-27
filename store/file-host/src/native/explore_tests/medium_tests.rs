@@ -12,6 +12,8 @@ pub enum Defect {
     ReadStops,
     /// Reads are served after the writer stopped.
     ReadsAfterStop,
+    /// A failed write to a run file does not stop the writer, which answers `Full`.
+    RunWriteAbsorbed,
     /// Admission spends the two units kept for the next floor.
     SpendsKeptUnits,
     /// A head names each log's written end, past what a barrier covered.

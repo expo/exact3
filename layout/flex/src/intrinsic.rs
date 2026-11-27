@@ -59,7 +59,7 @@ impl Intrinsic {
             let mut value = contribution.max(item.metrics.size[a].unwrap_or(ZERO));
             if c.main == 0 {
                 if let Some(base) = basis {
-                    if s.flex_grow == 0. {
+                    if s.flex_grow == 0. && (i == 1 || parent.flex_wrap == FlexWrap::Nowrap) {
                         value = value.min(base);
                     }
                     if s.flex_shrink == 0. {
@@ -115,18 +115,22 @@ impl Intrinsic {
                         Ok(item) => item,
                         Err(error) => return error.into(),
                     };
-                    let space = item.base_space(s, self.c, self.input.env);
-                    let kind = if item.swap == 0 {
-                        QuestionKind::Intrinsic(intrinsic_input(ctx.tree, node, &space))
+                    let question = if self.c.main == 0 && item.swap == 0 && item.minimum.is_none() {
+                        item.content_question(s, self.c, ctx, self.input.env)
                     } else {
-                        QuestionKind::Measure(space)
+                        let space = item.base_space(s, self.c, self.input.env);
+                        Question {
+                            node,
+                            solver: solver(s),
+                            kind: if item.swap == 0 {
+                                QuestionKind::Intrinsic(intrinsic_input(ctx.tree, node, &space))
+                            } else {
+                                QuestionKind::Measure(space)
+                            },
+                        }
                     };
                     self.pending = Some(item);
-                    return FrameStep::Ask(Question {
-                        node,
-                        solver: solver(s),
-                        kind,
-                    });
+                    return FrameStep::Ask(question);
                 }
             }
             return FrameStep::Continue;

@@ -40,7 +40,7 @@ fn mixed(seed: u32) -> (SimpleTree, NodeKey, NodeKey) {
             }
         } else if i % 3 == 0 {
             style.size[0] = LengthValue::Px((random(60) + 2) as f32);
-            style.aspect_ratio = Some(1.5);
+            style.aspect_ratio = Some(AspectRatio::new(1.5, 1.));
         } else if i % 3 == 1 {
             style.size = [
                 LengthValue::Px((random(70) + 2) as f32),
@@ -151,7 +151,10 @@ fn insertion_reuse_without_origin_and_incremental_equals_fresh() {
             "rehydrated seed {seed}"
         );
     }
-    println!("insertion reused {reused}/{total} ({:.3}%), including {moved} with changed parent-relative offsets",100.*reused as f64/total as f64);
+    println!(
+        "insertion reused {reused}/{total} ({:.3}%), including {moved} with changed parent-relative offsets",
+        100. * reused as f64 / total as f64
+    );
     assert!(100 * reused >= 60 * total);
     assert!(moved > 0);
 }

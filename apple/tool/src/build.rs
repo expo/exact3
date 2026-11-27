@@ -1184,7 +1184,8 @@ fn build_at(
             sources.push(root().join("apple/tool/tests/dialog_access/Witness.swift"));
         }
         if navigation && resident.is_none() {
-            sources.push(root().join("apple/tool/tests/navigation/Walk.swift"));
+            let walk = root().join("apple/tool/tests/navigation");
+            sources.extend([walk.join("Walk.swift"), walk.join("WalkFieldReturn.swift")]);
         }
         if nav_pop_acceptance {
             args.extend(strings(&["-D", "NAV_POP_ACCEPTANCE"]));

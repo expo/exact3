@@ -11,33 +11,21 @@ pub(super) struct Positioned {
     m: LayoutSides,
     origin: LayoutPoint,
     bounds: [U; 2],
+    /// The containing block's direction decides an over-constrained axis.
+    rtl: bool,
     stage: Stage,
 }
 impl Positioned {
     fn offset(&self, axis: usize, extent: U, style: &BoxStyle) -> U {
-        let (start, end, ms, me, origin, static_pos) = if axis == 0 {
-            (
-                3,
-                1,
-                self.m.left,
-                self.m.right,
-                self.origin.x,
-                self.entry.static_position.x,
-            )
+        let (start, end, ms, me, origin) = if axis == 0 {
+            (3, 1, self.m.left, self.m.right, self.origin.x)
         } else {
-            (
-                0,
-                2,
-                self.m.top,
-                self.m.bottom,
-                self.origin.y,
-                self.entry.static_position.y,
-            )
+            (0, 2, self.m.top, self.m.bottom, self.origin.y)
         };
         match (self.insets[start], self.insets[end]) {
             (Some(lo), Some(hi)) => {
                 let spare = self.bounds[axis] - lo - hi - extent - ms - me;
-                let rtl = axis == 0 && style.writing.direction == Direction::Rtl;
+                let rtl = axis == 0 && self.rtl;
                 let shift = match (style.margin[start], style.margin[end]) {
                     (LengthValue::Auto, LengthValue::Auto) if axis == 1 || spare >= Z => {
                         U::from_raw(spare.raw() / 2)
@@ -52,7 +40,7 @@ impl Positioned {
             }
             (Some(lo), None) => origin + lo + ms,
             (None, Some(hi)) => origin + self.bounds[axis] - hi - extent - me,
-            (None, None) => static_pos + ms,
+            (None, None) => self.entry.static_offset(axis, extent, self.m),
         }
     }
     fn new(
@@ -61,10 +49,20 @@ impl Positioned {
         entry: OutOfFlow,
     ) -> Result<Self, UnitDiagnostic> {
         let b = ctx.tree.style(ctx.node).border;
-        let bounds = [
-            f.metrics.used(0, f.width) - b.left - b.right,
-            f.height - b.top - b.bottom,
-        ];
+        let (origin, bounds, writing) = match entry.containing_block {
+            Some(cb) => {
+                let r = cb.padding_box;
+                (point(r.x, r.y), [r.width, r.height], cb.writing)
+            }
+            None => (
+                point(b.left, b.top),
+                [
+                    f.metrics.used(0, f.width) - b.left - b.right,
+                    f.height - b.top - b.bottom,
+                ],
+                ctx.tree.style(ctx.node).writing,
+            ),
+        };
         let s = ctx.tree.style(entry.node);
         let calc = ctx.tree.calc_table();
         let [inline, block] = bounds.map(Some);
@@ -94,8 +92,9 @@ impl Positioned {
             space,
             insets,
             m,
-            origin: point(b.left, b.top),
+            origin,
             bounds,
+            rtl: writing.reversed_physical_axes()[0],
             stage: Stage::Start,
         })
     }
@@ -107,7 +106,8 @@ impl BlockFrame {
                 self.phase = Phase::Publish;
                 return FrameStep::Continue;
             };
-            let contains = ctx.tree.parent(ctx.node).is_none()
+            let contains = e.containing_block.is_some()
+                || ctx.tree.parent(ctx.node).is_none()
                 || (ctx.tree.style(ctx.node).position != Position::Static
                     && ctx.tree.style(e.node).position != Position::Fixed);
             if !contains {
@@ -138,14 +138,15 @@ impl BlockFrame {
                 let FrameAnswer::Intrinsic(v) = ctx.child.unwrap().unwrap() else {
                     unreachable!()
                 };
-                let start = p.insets[3].unwrap_or_else(|| {
-                    if p.insets[1].is_none() {
-                        p.entry.static_position.x - p.origin.x
-                    } else {
-                        Z
+                let static_x = p.entry.static_position.x - p.origin.x;
+                let offer = match p.insets {
+                    [_, None, _, None] if p.entry.static_writing.reversed_physical_axes()[0] => {
+                        static_x
                     }
-                });
-                let offer = p.bounds[0] - start - p.insets[1].unwrap_or(Z) - p.m.left - p.m.right;
+                    [_, None, _, None] => p.bounds[0] - static_x,
+                    [_, right, _, left] => p.bounds[0] - left.unwrap_or(Z) - right.unwrap_or(Z),
+                } - p.m.left
+                    - p.m.right;
                 p.space.available[0] =
                     Available::Definite(v.max_content.min(offer).max(v.min_content));
                 p.stage = Stage::Place;

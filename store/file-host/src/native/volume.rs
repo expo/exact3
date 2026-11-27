@@ -3,7 +3,9 @@ use super::*;
 
 pub(super) enum Contents {
     Empty,
-    Run([u8; 16]),
+    /// A run file, with format 1's header a read of its first bytes answers where format 1
+    /// wrote it. The engine checks a run file the root's list names at its first use (§5).
+    Run(Option<[u8; 16]>),
     Log(Log),
 }
 pub(super) struct Entry {
@@ -93,7 +95,10 @@ impl Volume {
             epoch,
             session,
             root: Slot::default(),
-            layout: Layout::default(),
+            layout: Layout {
+                store: selector.store,
+                ..Layout::default()
+            },
             roots: [None; 3],
             heads: [None; 2],
             anchor: None,
@@ -187,21 +192,27 @@ impl Volume {
                 .write(true)
                 .open(&path)
                 .map_err(missing)?;
-            let mut hdr = [0; 16];
-            v.names.read(&path).map_err(host_error)?;
-            file.read_exact_at(&mut hdr, 0).map_err(missing)?;
             let ids = |file| Ids {
                 store: selector.store,
                 file,
                 session: v.session,
             };
-            let contents = match (change_header(&mut hdr, 2, 1)?, id) {
-                (3, None) => Contents::Run(hdr),
-                (2, Some(id)) => {
+            // A run file is read first where it is used, not at open (§5).
+            let named = v.layout.files.iter().find(|f| f.number == n);
+            let contents = match (id, named) {
+                (None, Some(_)) => Contents::Run(None),
+                (Some(id), _) => {
+                    let mut hdr = [0; 16];
+                    v.names.read(&path).map_err(host_error)?;
+                    file.read_exact_at(&mut hdr, 0).map_err(missing)?;
+                    if change_header(&mut hdr, 2, 1)? != 2 {
+                        return Err(damage("manifest names a file of the wrong kind"));
+                    }
                     Contents::Log(Log::load(&fs::read(&path).map_err(missing)?, ids(id))?)
                 }
                 _ => return Err(damage("manifest names a file of the wrong kind")),
             };
+            let id = id.or(named.map(|f| f.id));
             v.files.insert(
                 n,
                 Entry {
@@ -532,7 +543,7 @@ impl Volume {
         }
         for f in &layout.files {
             let e = self.files.get(&f.number).ok_or(io::ErrorKind::NotFound)?;
-            if !e.synced || !e.named || !matches!(e.contents, Contents::Run(_)) {
+            if !e.synced || !e.named || !matches!(e.contents, Contents::Run(_)) || e.id != f.id {
                 return Err(io::ErrorKind::InvalidData.into());
             }
         }
@@ -541,22 +552,24 @@ impl Volume {
         self.write_root(root, layout)?;
         self.cleanup()
     }
-    /// A run file is made at its final name, its header written and synced, and its
-    /// directory synced, before any root names it.
-    pub fn create_run(&mut self, n: u32) -> io::Result<()> {
+    /// A run file is made at its final name, its header with the store's identity and its
+    /// own written and synced, and its directory synced, before any root names it. Answers
+    /// its identity.
+    pub fn create_run(&mut self, n: u32) -> io::Result<u64> {
         if self.files.contains_key(&n) {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
         self.make(n, &format!("r{n}"))?;
         let e = self.files.get_mut(&n).ok_or(io::ErrorKind::NotFound)?;
-        let (two, one) = run_headers();
+        let two = run_header(self.selector.store, e.id);
+        arm_run(&mut self.names);
         self.names.put(&e.file, 0, &two)?;
         self.names.barrier(&e.file)?;
         self.names.directory(&self.dir)?;
         let e = self.files.get_mut(&n).ok_or(io::ErrorKind::NotFound)?;
         (e.named, e.synced) = (true, true);
-        (e.contents, e.length) = (Contents::Run(one), two.len() as u64);
-        Ok(())
+        (e.contents, e.length) = (Contents::Run(None), two.len() as u64);
+        Ok(e.id)
     }
     /// Unlinks the manifests the last publication replaced, once its root has its first
     /// head synced.
@@ -704,7 +717,7 @@ impl FileLayer for Volume {
                 _ => {
                     self.names.read(&e.path).map_err(file_error)?;
                     e.file.read_exact_at(out, at as u64).map_err(file_error)?;
-                    if let Contents::Run(header) = &e.contents {
+                    if let Contents::Run(Some(header)) = &e.contents {
                         if at < 16 {
                             let limit = end.min(16);
                             out[..limit - at].copy_from_slice(&header[at..limit]);
@@ -757,8 +770,11 @@ impl FileLayer for Volume {
                     l.allocated = STEP;
                     e.contents = Contents::Log(l);
                 }
-                3 => e.contents = Contents::Run(b[..16].try_into().unwrap()),
+                3 => e.contents = Contents::Run(b[..16].try_into().ok()),
                 _ => return Err(FileError::Host("expected a log or run header".into())),
+            }
+            if matches!(e.contents, Contents::Run(_)) {
+                arm_run(&mut self.names);
             }
             self.names.put(&e.file, 0, &bytes)
         } else if let Contents::Log(l) = &mut e.contents {
@@ -767,6 +783,7 @@ impl FileLayer for Volume {
             }
             l.append(&e.file, &mut self.names, at, b)
         } else {
+            arm_run(&mut self.names);
             self.names.put(&e.file, at, b)
         }
         .map_err(file_error)?;
@@ -798,6 +815,16 @@ impl FileLayer for Volume {
     fn flush(&mut self, n: u32) -> Result<(), FileError> {
         self.flush_file(n).map_err(file_error)
     }
+}
+
+/// A write to a run file, staged or appended, is visible: its failure stops the writer
+/// (LLP 1172.026.004.002.001 §4).
+fn arm_run(names: &mut Names) {
+    #[cfg(test)]
+    if names.medium.borrow().defect == super::explore_tests::Defect::RunWriteAbsorbed {
+        return;
+    }
+    names.arm();
 }
 
 /// Format 1's view of a manifest that lists no run of format 1: its first commit is 1, and

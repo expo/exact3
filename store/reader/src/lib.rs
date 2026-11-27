@@ -425,7 +425,7 @@ fn recover(files: &Files, manifest: &Manifest, seed: Seed) -> Result<Store, Outc
     #[cfg(test)]
     let listed = [listed, listed.min(4)][usize::from(seed == Seed::ReadsFourRuns)];
     for place in 0..listed {
-        match run(files, manifest, place, &mut bound, &mut rows, seed) {
+        match run(files, manifest, place, &mut bound, &mut rows, (false, seed)) {
             Err(error @ Outcome::CannotRecover(Rule::RunBlock)) => damage = damage.or(Some(error)),
             result => result?,
         }
@@ -688,10 +688,12 @@ fn footer(bytes: &[u8], stated: u32, oldest: bool) -> Option<(Fields<'_>, u64, u
 }
 
 /// §7: every page of the index from the root down, a level at a time, and the blocks the
-/// leaf pages name, in order.
+/// leaf pages name, in order. A part's leaf entries (`summed`) state their block's
+/// checksum after the filter.
 fn index<'a>(
     bytes: &'a [u8],
     (index_at, root, depth, sum, shape): Fields<'a>,
+    summed: bool,
     seed: Seed,
 ) -> Result<Vec<Named<'a>>, Outcome> {
     let (count, max_key) = (shape & (u64::MAX >> 16), (shape >> 48) as usize);
@@ -716,8 +718,13 @@ fn index<'a>(
             else {
                 return refuse(Rule::RunIndex);
             };
-            // Before the key an entry holds its page's checksum or its block's filter.
-            let head = if height > 1 { 18 } else { 30 };
+            // Before the key an entry holds its page's checksum or its block's filter, and in
+            // a part the block's checksum after it.
+            let head = match (height > 1, summed) {
+                (true, _) => 18,
+                (false, false) => 30,
+                (false, true) => 34,
+            };
             while !entries.is_empty() {
                 let entry = (|| {
                     let key_end = head + usize::from(u16_at(entries, 0)?);
@@ -752,10 +759,11 @@ fn index<'a>(
         let mut at = below.first().map_or(low, |named| named.1.max(low));
         // With its checksum, a block is from one entry of a one-byte key to the largest
         // entry, and a page named from above from one entry of a one-byte key, which is
-        // 35 bytes in a leaf page and 23 in a page above the leaves, to a whole page.
+        // 35 bytes in a leaf page (39 in a part's) and 23 in a page above the leaves, to a
+        // whole page.
         let sizes = match height {
             1 => 11..=MAX_BATCH + 4,
-            2 => 35..=BLOCK,
+            2 => 35 + 4 * usize::from(summed)..=BLOCK,
             _ => 23..=BLOCK,
         };
         for &(_, offset, length, _) in &below {
@@ -778,14 +786,16 @@ fn index<'a>(
 
 /// §6 and §7: the run `place` places down the list: its footer and whole index, then its
 /// blocks. `bound` arrives as the manifest's first commit for the newest run and as the
-/// last commit of the run listed before for each other, and leaves as this run's last.
+/// last commit of the run listed before for each other, and leaves as this run's last. A
+/// part of native format 2 is read `summed`: each block closes with the checksum its leaf
+/// entry states.
 fn run(
     files: &Files,
     manifest: &Manifest,
     place: usize,
     bound: &mut u64,
     rows: &mut Rows,
-    seed: Seed,
+    (summed, seed): (bool, Seed),
 ) -> Result<(), Outcome> {
     let (number, length, sum) = manifest.runs[place];
     let bytes = files
@@ -806,7 +816,7 @@ fn run(
     }
     *bound = last;
     let (count, max_key) = (fields.4 & (u64::MAX >> 16), (fields.4 >> 48) as usize);
-    let blocks = index(bytes, fields, seed)?;
+    let blocks = index(bytes, fields, summed, seed)?;
     let (mut found, mut dead, mut greatest, mut longest) = (0u64, 0u64, None, 0);
     let limit = BLOCK;
     #[cfg(test)]
@@ -846,7 +856,10 @@ fn run(
             longest = longest.max(key.len());
             (found, dead) = (found + 1, dead + u64::from(value.is_none()));
         }
-        if stated != filter && seed != Seed::SkipsFilter {
+        let (stated, sum) = stated.split_at(16);
+        if (stated != filter && seed != Seed::SkipsFilter)
+            || (summed && sum != &block[length - 4..])
+        {
             return refuse(Rule::RunBlock);
         }
     }

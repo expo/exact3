@@ -809,3 +809,74 @@ pub unsafe extern "C" fn exact_clock_shown_field_completed(
     });
     session.record(result)
 }
+
+/// # Safety
+/// The pointers have the same requirements as a field completion post. The
+/// writable cursor names the first possible turn of the queued interaction.
+#[cfg(all(exact_native, not(feature = "shown-archive")))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_clock_shown_field_completed_with_cursor(
+    raw: *mut c_void,
+    target: *const Target,
+    shown: *const ShownIdentity,
+    generation: u32,
+    interaction: u32,
+    offset: u32,
+    bytes: *const u8,
+    len: usize,
+    secure_at_capture: bool,
+    queued: *mut bool,
+    cursor: *mut usize,
+) -> bool {
+    let session = &mut *raw.cast::<FieldSession>();
+    let from = session
+        .engine()
+        .map_or(0, |loaded| loaded.engine.retained_turn_count());
+    let accepted = exact_clock_shown_field_completed(
+        raw,
+        target,
+        shown,
+        generation,
+        interaction,
+        offset,
+        bytes,
+        len,
+        secure_at_capture,
+        queued,
+    );
+    if *queued {
+        *cursor = from;
+    }
+    accepted
+}
+
+/// # Safety
+/// The session must be live and exclusive. The writable cursor starts at the
+/// value returned by the post for this interaction. The outcome is written only
+/// when that interaction has run.
+#[cfg(all(exact_native, not(feature = "shown-archive")))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_clock_shown_field_verdict(
+    raw: *mut c_void,
+    interaction: u32,
+    cursor: *mut usize,
+    accepted: *mut bool,
+) -> bool {
+    let session = &mut *raw.cast::<FieldSession>();
+    let Ok(loaded) = session.engine() else {
+        return false;
+    };
+    for turn in loaded.engine.call_turns(*cursor as u64) {
+        *cursor += 1;
+        if let Cause::Event(Event::Observed { record, .. }) = &turn.cause {
+            if record.interaction == interaction
+                && record.kind == exact_scene::Observed::Value as u32
+                && record.phase == exact_scene::Phase::Completed as u32
+            {
+                *accepted = turn.verdict == Verdict::Accepted;
+                return true;
+            }
+        }
+    }
+    false
+}

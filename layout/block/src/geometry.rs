@@ -40,6 +40,9 @@ pub(crate) fn positioned(s: &BoxStyle) -> bool {
 pub(crate) fn separate(s: &BoxStyle) -> bool {
     positioned(s)
         || s.float != FloatSide::None
+        // CSS Box Alignment 3 §5.1: a block container with content
+        // alignment establishes an independent formatting context.
+        || s.align_content != AlignContent::Normal
         || matches!(
             s.display,
             Display::Flex
@@ -67,11 +70,7 @@ pub(crate) fn is_inline(s: &BoxStyle) -> bool {
         && s.float == FloatSide::None
         && matches!(
             s.display,
-            Display::Inline
-                | Display::Contents
-                | Display::InlineBlock
-                | Display::InlineGrid
-                | Display::InlineFlex
+            Display::Inline | Display::InlineBlock | Display::InlineGrid | Display::InlineFlex
         )
 }
 pub(crate) fn point(x: U, y: U) -> LayoutPoint {
@@ -104,8 +103,12 @@ pub(crate) struct Metrics {
     pub start: LayoutPoint,
     pub edges: [U; 2],
     pub size: [Option<U>; 2],
+    pub definite: [bool; 2],
     pub min: [U; 2],
     max: [U; 2],
+    /// An axis whose size the ratio derived and whose automatic minimum is
+    /// the content (css-sizing-4 §5.2): it grows to taller or wider content.
+    pub grows: [bool; 2],
 }
 impl Metrics {
     pub fn new(
@@ -113,12 +116,7 @@ impl Metrics {
         sp: &ConstraintSpace,
         calc: &CalcTable,
     ) -> Result<Self, UnitDiagnostic> {
-        let ratio = match s.aspect_ratio {
-            Some(v) if v.is_nan() => return Err(UnitDiagnostic::NanInput),
-            Some(v) if v.is_infinite() => return Err(UnitDiagnostic::Saturated),
-            Some(v) if v > 0. => Some(f64::from(v)),
-            _ => None,
-        };
+        let ratio = AspectRatio::preferred(s.aspect_ratio)?;
         let padding = sides(s.padding, sp.percent_basis[0], calc)?;
         let start = point(padding.left + s.border.left, padding.top + s.border.top);
         let edges = [
@@ -147,46 +145,78 @@ impl Metrics {
                 border_box(s.size[a], a)?.map(|v| v.min(max[a]).max(min[a]))
             };
         }
-        let transfer = |value: U, to: usize, r: f64| -> Result<U, UnitDiagnostic> {
+        let raw = |value: U, to: usize, ratio: AspectRatio| {
             let e = if s.box_sizing == BoxSizing::ContentBox {
                 edges
             } else {
                 [Z; 2]
             };
-            let n = (value - e[1 - to]).to_f64();
-            let transferred =
-                U::saturating_from_f64(if to == 0 { n * r } else { n / r }, Rounding::Trunc)?;
-            Ok((transferred + e[to]).min(max[to]).max(min[to]))
+            ratio.transfer(value - e[1 - to], to == 0) + e[to]
         };
+        let content_min = |a: usize| {
+            s.min_size[a] == LengthValue::Auto
+                && !s
+                    .overflow
+                    .iter()
+                    .any(|v| !matches!(v, Overflow::Visible | Overflow::Clip))
+        };
+        let mut definite = [0, 1].map(|a| size[a].is_some() && sp.fixed[a].is_none_or(|p| p.1 .0));
+        let mut grows = [false; 2];
         if let (None, Some(h), Some(r)) = (size[0], size[1], ratio) {
-            size[0] = Some(transfer(h, 0, r)?)
+            size[0] = Some(raw(h, 0, r).min(max[0]).max(min[0]));
+            definite[0] = definite[1];
+            grows[0] = content_min(0);
+        }
+        if let (None, None, Some(r)) = (size[0], size[1], ratio) {
+            // Transferred limits (css-sizing-4 §5.3): the block axis's limits,
+            // through the ratio, bound a width that the ratio turns into height.
+            if s.min_size[1] != LengthValue::Auto {
+                min[0] = min[0].max(raw(min[1], 0, r).min(max[0]));
+            }
+            if max[1] != U::MAX {
+                max[0] = max[0].min(raw(max[1], 0, r).max(min[0]));
+            }
         }
         if size[0].is_none() {
             if let Available::Definite(w) = sp.available[0] {
-                size[0] = Some(w.min(max[0]).max(min[0]))
+                size[0] = Some(w.min(max[0]).max(min[0]));
+                definite[0] = true;
             }
         }
         if let (Some(w), None, Some(r)) = (size[0], size[1], ratio) {
-            size[1] = Some(transfer(w, 1, r)?)
+            size[1] = Some(raw(w, 1, r).min(max[1]).max(min[1]));
+            definite[1] = definite[0];
+            grows[1] = content_min(1);
         }
         Ok(Self {
             padding,
             start,
             edges,
             size,
+            definite,
             min,
             max,
+            grows,
         })
     }
     pub fn clamp(&self, axis: usize, border: U) -> U {
         border.min(self.max[axis]).max(self.min[axis])
     }
+    fn natural(&self, axis: usize, content: U) -> U {
+        (content + self.edges[axis])
+            .min(self.max[axis])
+            .max(self.min[axis])
+    }
+    pub fn preferred(&self, axis: usize, content: U) -> U {
+        self.size[axis].unwrap_or_else(|| self.natural(axis, content))
+    }
     pub fn used(&self, axis: usize, content: U) -> U {
-        self.size[axis].unwrap_or_else(|| {
-            (content + self.edges[axis])
-                .min(self.max[axis])
-                .max(self.min[axis])
-        })
+        let natural = self.natural(axis, content);
+        match self.size[axis] {
+            Some(size) if self.grows[axis] => size.max(natural),
+            Some(size) => size,
+            None => natural,
+        }
     }
     pub fn inner(&self, axis: usize) -> Option<U> {
         self.size[axis].map(|n| (n - self.edges[axis]).max(Z))

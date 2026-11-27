@@ -58,6 +58,7 @@ pub(crate) struct BoxMetrics {
     pub min: [U; 2],
     pub max: [U; 2],
     pub sizing: BoxSizing,
+    ratio: Option<AspectRatio>,
 }
 
 impl BoxMetrics {
@@ -91,6 +92,7 @@ impl BoxMetrics {
             border: s.border,
             edges,
             sizing: s.box_sizing,
+            ratio: AspectRatio::preferred(s.aspect_ratio)?,
             size: border_size(s.size)?,
             min: [
                 min_inline.unwrap_or(edges[0]),
@@ -103,19 +105,26 @@ impl BoxMetrics {
         v.min(self.max[axis]).max(self.min[axis])
     }
     pub fn ratio(&self, s: &BoxStyle, to: usize, from: U) -> Option<U> {
-        let ratio = f64::from(s.aspect_ratio.filter(|r| r.is_finite() && *r > 0.)?);
         let edges = if self.sizing == BoxSizing::ContentBox {
             self.edges
         } else {
             [ZERO; 2]
         };
-        let v = (from - edges[1 - to]).to_f64();
-        let value = if physical(to, s.writing) == 0 {
-            v * ratio
-        } else {
-            v / ratio
-        };
-        Some(U::saturating_from_f64(value, Rounding::Trunc).ok()? + edges[to])
+        let width = physical(to, s.writing) == 0;
+        Some(self.ratio?.transfer(from - edges[1 - to], width) + edges[to])
+    }
+    fn constrain_ratio_inline(&self, style: &BoxStyle, mut size: U) -> U {
+        if self.min[1] > self.edges[1] {
+            if let Some(min) = self.ratio(style, 0, self.min[1]) {
+                size = size.max(min);
+            }
+        }
+        if self.max[1] < U::MAX {
+            if let Some(max) = self.ratio(style, 0, self.max[1].max(self.min[1])) {
+                return size.min(max);
+            }
+        }
+        size
     }
 }
 
@@ -124,6 +133,7 @@ pub(crate) struct Container {
     pub metrics: BoxMetrics,
     pub inner: [Option<U>; 2],
     pub definite: [bool; 2],
+    pub ratio_block: bool,
     pub main: usize,
     pub reverse: [bool; 2], // physical reversal by logical axis
     pub flex_reverse: [bool; 2],
@@ -139,19 +149,12 @@ impl Container {
     ) -> Result<Self, UnitDiagnostic> {
         let metrics = BoxMetrics::new(s, space.percent_basis, space.percent_basis[0], calc)?;
         let mut definite = [false; 2];
+        let mut ratio_block = false;
         let mut inner = [0, 1].map(|a| {
             let specified = metrics.size[a].filter(|_| !space.ignore_own_size[a]);
-            let fill = match space.available[a] {
-                Available::Definite(v)
-                    if a == 0 && s.display == Display::Flex && !space.ignore_own_size[a] =>
-                {
-                    Some(v)
-                }
-                _ => None,
-            };
             let used = space.fixed[a]
                 .map(|p| p.0)
-                .or_else(|| specified.or(fill).map(|n| metrics.clamp(a, n)))?;
+                .or_else(|| specified.map(|n| metrics.clamp(a, n)))?;
             definite[a] = space.fixed[a].is_none_or(|p| p.1 .0);
             Some((used - metrics.edges[a]).max(ZERO))
         });
@@ -162,6 +165,17 @@ impl Container {
                 {
                     inner[a] = Some(metrics.clamp(a, v) - metrics.edges[a]);
                     definite[a] = definite[1 - a];
+                    ratio_block = a == 1;
+                } else if a == 0 && s.display == Display::Flex {
+                    if let Available::Definite(offer) = space.available[a] {
+                        let inline = if space.ignore_own_size[1] {
+                            offer
+                        } else {
+                            metrics.constrain_ratio_inline(s, offer)
+                        };
+                        inner[a] = Some(metrics.clamp(a, inline) - metrics.edges[a]);
+                        definite[a] = true;
+                    }
                 }
             }
         }
@@ -190,6 +204,7 @@ impl Container {
             metrics,
             inner,
             definite,
+            ratio_block,
             main,
             reverse,
             flex_reverse,
@@ -201,6 +216,30 @@ impl Container {
         self.inner[axis].unwrap_or_else(|| {
             self.metrics.clamp(axis, content + self.metrics.edges[axis]) - self.metrics.edges[axis]
         })
+    }
+    pub fn set_intrinsic_inline(
+        &mut self,
+        style: &BoxStyle,
+        border: U,
+        transfer_block: bool,
+        calc: &CalcTable,
+    ) -> Result<(), UnitDiagnostic> {
+        let metrics = self.metrics;
+        let mut inline = border;
+        if transfer_block && self.inner[1].is_none() {
+            inline = metrics.clamp(0, metrics.constrain_ratio_inline(style, inline));
+            if let Some(block) = metrics.ratio(style, 1, inline) {
+                let block = metrics.clamp(1, block) - metrics.edges[1];
+                self.inner[1] = Some(block);
+                self.definite[1] = true;
+                self.ratio_block = true;
+                self.gap[1] = resolve_length(style.gap[1], Some(block), calc)?
+                    .unwrap_or(ZERO)
+                    .max(ZERO);
+            }
+        }
+        self.inner[0] = Some(metrics.clamp(0, inline) - metrics.edges[0]);
+        Ok(())
     }
     pub fn basis(&self) -> [Option<U>; 2] {
         [0, 1].map(|a| self.inner[a].filter(|_| self.definite[a]))
@@ -228,6 +267,29 @@ impl Container {
             x: coords[physical(0, self.writing)],
             y: coords[physical(1, self.writing)],
         }
+    }
+    pub fn relative_offset(
+        &self,
+        inset: [LengthValue; 4],
+        inner: [U; 2],
+        calc: &CalcTable,
+    ) -> Result<LayoutPoint, UnitDiagnostic> {
+        let [width, height] = [0, 1].map(|axis| Some(inner[physical(axis, self.writing)]));
+        let [top, right, bottom, left] =
+            resolve_lengths(inset, [height, width, height, width], calc)?;
+        let shift = |axis, low: Option<U>, high: Option<U>| {
+            let axis = physical(axis, self.writing);
+            if self.reverse[axis] ^ self.flex_reverse[axis] {
+                high.map(|v| ZERO - v).or(low)
+            } else {
+                low.or_else(|| high.map(|v| ZERO - v))
+            }
+            .unwrap_or(ZERO)
+        };
+        Ok(LayoutPoint {
+            x: shift(0, left, right),
+            y: shift(1, top, bottom),
+        })
     }
 }
 
