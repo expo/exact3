@@ -16,12 +16,15 @@ serde_json = "1"
 cc = "1"
 
 [dev-dependencies]
+exact-js-bridge = { path = "../bridge" }
 exact-js-vm = { path = "../vm" }
 exact-js-compile = { path = "../compile" }
 exact-js-typed-arrays = { path = "../builtins/typed-arrays" }
 
 [features]
 scoreboard = ["dep:syn","dep:quote"]
+test262 = ["dep:exact-js-test262"]
+small-runtime = ["scoreboard"]
 
 [build-dependencies.syn]
 version = "2"
@@ -44,3 +47,12 @@ required-features = ["scoreboard"]
 [[example]]
 name = "quick_compiler"
 required-features = ["scoreboard"]
+
+[dependencies.exact-js-test262]
+path = "../test262"
+optional = true
+
+[[bin]]
+name = "test262-quickjs"
+required-features = ["test262"]
+test = false

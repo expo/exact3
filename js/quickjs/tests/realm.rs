@@ -4,6 +4,9 @@ use exact_js_vm_api::*;
 #[derive(Default)]
 struct Door(Vec<(RequestId, u32, Vec<HostArg>)>);
 impl Host for Door {
+    fn call_sync(&mut self, op: u32, _: Vec<HostArg>) -> Result<HostValue, String> {
+        panic!("unexpected synchronous host operation {op}")
+    }
     fn post(&mut self, id: RequestId, op: u32, args: Vec<HostArg>) {
         self.0.push((id, op, args));
     }
@@ -187,4 +190,60 @@ fn seeded_caught_heap_refusal() {
         CallOutcome::Settled(Err(Failure::Limit(LimitKind::Heap)))
     );
     assert!(r.is_retired() && host.0.is_empty());
+}
+
+#[test]
+fn typed_bridge_checks_fields_and_preserves_text_and_negative_zero() {
+    use exact_js_bridge::Bridge;
+    let mut r = open(
+        r#"
+        export function echo(x){return x}
+        export function bad(){return { get x(){throw 'getter called'} }}
+        export function extra(){return { x: 3, y: 4 }}
+        export function surrogate(){return '\uD800'}
+        export function float(x){return Object.is(x,-0)}
+    "#,
+    );
+    let mut h = Door::default();
+    let args = [Value::record(vec![
+        Value::str("a\0🧪"),
+        Value::some(Value::Bool(true)),
+    ])];
+    let shape = Shape::Record(vec![
+        ("__proto__".into(), Shape::String),
+        ("a\0".into(), Shape::Option(Box::new(Shape::Bool))),
+    ]);
+    assert_eq!(
+        Bridge::call(
+            &mut r,
+            "echo",
+            &args,
+            std::slice::from_ref(&shape),
+            &shape,
+            &mut h
+        ),
+        CallOutcome::Settled(Ok(args[0].clone()))
+    );
+    assert_eq!(
+        Bridge::call(
+            &mut r,
+            "float",
+            &[Value::Number(-0.)],
+            &[Shape::Number],
+            &Shape::Bool,
+            &mut h
+        ),
+        CallOutcome::Settled(Ok(Value::Bool(true)))
+    );
+    let record = Shape::Record(vec![("x".into(), Shape::Number)]);
+    for (name, answer) in [
+        ("bad", &record),
+        ("extra", &record),
+        ("surrogate", &Shape::String),
+    ] {
+        assert!(
+            matches!(Bridge::call(&mut r, name, &[], &[], answer, &mut h),
+            CallOutcome::Settled(Err(Failure::Refused(e))) if e.code=="Shape")
+        );
+    }
 }

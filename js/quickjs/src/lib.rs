@@ -2,11 +2,16 @@
 //! A single-runtime native implementation of the data module door.
 //! `verify_bytecode` admits UTF-8 ES module source and returns private,
 //! shareable QuickJS bytecode. `load` evaluates it in a fresh context.
-//! The door exchanges declared JSON values and drains one engine job at a
+//! The door exchanges typed plan values and drains one engine job at a
 //! time to quiescence. Stack space is 256 KiB. The interrupt callback
 //! charges up to 10,000 fuel units per invocation, a polling estimate.
 //! Heap snapshots return `SnapshotUnavailable`.
+mod checkpoint;
 mod ffi;
+#[cfg(feature = "test262")]
+pub mod test262;
+mod typed;
+pub use checkpoint::LocalCheckpoint;
 use exact_js_vm_api::*;
 pub use ffi::Module;
 use serde_json::{json, Value as Json};
@@ -25,6 +30,9 @@ pub struct Realm {
     shapes: BTreeMap<CallId, Shape>,
     answers: BTreeMap<CallId, Run<Value>>,
     spent_before_retirement: u64,
+    peak_before_retirement: usize,
+    generation: Generation,
+    checkpoint_owner: Option<std::rc::Rc<std::cell::Cell<usize>>>,
 }
 
 fn shape_error(message: impl Into<String>) -> Failure {
@@ -68,7 +76,7 @@ fn completion(c: Completion) -> Run<(Json, &'static str)> {
         },
     })
 }
-fn snapshots() -> Refusal {
+pub(crate) fn snapshots() -> Refusal {
     Refusal::new(
         "SnapshotUnavailable",
         "open a fresh realm and evaluate its compiled module",
@@ -95,6 +103,8 @@ impl Realm {
     fn finish<T>(&mut self, r: Run<T>) -> Run<T> {
         if matches!(r, Err(Failure::Limit(_))) {
             self.spent_before_retirement = self.fuel_spent();
+            self.peak_before_retirement = self.peak_bytes();
+            self.generation = Generation(self.generation.0 + 1);
             self.engine = None;
             self.shapes.clear();
             self.requests.clear();
@@ -113,20 +123,27 @@ impl Realm {
             }
             job = self.live()?.job();
         }
-        let raw = self.live()?.dispatch(json!(["answers"]))?;
-        let answers: Vec<(u64, bool, String)> =
-            serde_json::from_str(&raw).map_err(|e| shape_error(e.to_string()))?;
-        for (id, success, text) in answers {
-            let id = CallId(id);
+        let engine = self
+            .engine
+            .as_ref()
+            .ok_or_else(|| Refusal::new("Retired", "start a fresh realm"))?;
+        let answers = engine.ready()?;
+        for index in 0..answers.len()? {
+            let row = answers.at(index)?;
+            let id = CallId(row.at(0)?.number() as u64);
             let shape = self
                 .shapes
                 .remove(&id)
                 .ok_or_else(|| shape_error("unexpected settled call"))?;
-            let result = if success {
-                exact_js_value::from_json_text(&text, &shape).map_err(shape_error)
+            let value = row.at(2)?;
+            let result = if row.at(1)?.number() != 0. {
+                value.export(&shape, 0)
             } else {
-                Err(Failure::Thrown(text))
+                Err(Failure::Thrown(value.text(str::to_owned)?))
             };
+            if matches!(result, Err(Failure::Limit(_))) {
+                return result.map(|_| ());
+            }
             self.answers.insert(id, result);
         }
         Ok(())
@@ -171,6 +188,9 @@ impl JsRealm for Realm {
             shapes: BTreeMap::new(),
             answers: BTreeMap::new(),
             spent_before_retirement: 0,
+            peak_before_retirement: 0,
+            generation: Generation(1),
+            checkpoint_owner: None,
         }
     }
     fn verify_bytecode(bytes: &[u8]) -> Result<Module, Refusal> {
@@ -196,15 +216,27 @@ impl JsRealm for Realm {
         }
         let mut engine = self.engine.take().ok_or(Failure::Limit(LimitKind::Heap))?;
         engine.begin(self.limits.call_fuel);
-        let result = engine.load(&code, &self.inputs);
+        let result = if self.limits.call_fuel == 0 {
+            Err(Failure::Limit(LimitKind::Fuel))
+        } else {
+            engine.load(&code, &self.inputs)
+        };
         if result.is_ok() {
             self.loaded = true;
             self.engine = Some(engine);
         } else {
             self.spent_before_retirement = engine.spent();
+            self.peak_before_retirement = engine.peak();
             drop(engine);
             if !matches!(result, Err(Failure::Limit(_))) {
-                self.engine = ffi::Engine::new(self.limits.heap_bytes, STACK).ok();
+                self.engine = ffi::Engine::with_allocator(
+                    self.limits.heap_bytes,
+                    STACK,
+                    self.checkpoint_owner.is_some(),
+                )
+                .ok();
+            } else {
+                self.generation = Generation(self.generation.0 + 1);
             }
         }
         result
@@ -221,18 +253,21 @@ impl JsRealm for Realm {
             if args.len() != shapes.len() {
                 return Err(Refusal::new("Arguments", "supply one shape per argument").into());
             }
-            let args = args
-                .iter()
-                .zip(shapes)
-                .map(|(v, s)| exact_js_value::to_json(v, s))
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(shape_error)?;
             self.begin(self.limits.call_fuel)?;
             let id = CallId(self.next_call + 1);
             if id.0 > 9_007_199_254_740_991 {
                 return Err(Refusal::new("CallId", "open a fresh realm").into());
             }
-            let result = self.dispatch(json!(["start", id.0, export, args]));
+            let result = self
+                .live()?
+                .start_typed(id.0, export, args, shapes)
+                .and_then(|code| {
+                    if code.is_empty() {
+                        Ok(())
+                    } else {
+                        Err(Refusal::new(&code, "check the module export").into())
+                    }
+                });
             if result.is_ok() {
                 self.next_call = id.0;
                 self.shapes.insert(id, answer.clone());
@@ -283,20 +318,20 @@ impl JsRealm for Realm {
         self.turn(host, self.limits.task_fuel, |_| Ok(()))
     }
     fn share_buffer(&mut self, b: HostBuffer) -> Run<BufferHandle> {
-        self.begin(self.limits.call_fuel)?;
-        let r = self
-            .live()?
-            .dispatch(json!(["buffer", 0, b.as_ref()]))
-            .and_then(|s| {
-                s.parse()
-                    .map(BufferHandle)
-                    .map_err(|_| shape_error("invalid buffer handle"))
-            });
+        let r = (|| {
+            self.begin(self.limits.call_fuel)?;
+            self.live()?
+                .dispatch(json!(["buffer", 0, b.as_ref()]))?
+                .parse()
+                .map(BufferHandle)
+                .map_err(|_| shape_error("invalid buffer handle"))
+        })();
         self.finish(r)
     }
     fn detach(&mut self, b: BufferHandle) -> Run<()> {
-        self.begin(self.limits.call_fuel)?;
-        let r = self.dispatch(json!(["detach", b.0]));
+        let r = self
+            .begin(self.limits.call_fuel)
+            .and_then(|()| self.dispatch(json!(["detach", b.0])));
         self.finish(r)
     }
     fn snapshot(&self) -> Result<Snapshot, Refusal> {
@@ -330,7 +365,7 @@ impl JsRealm for Realm {
         self.engine.as_ref().map_or(0, ffi::Engine::charge)
     }
     fn generation(&self) -> Generation {
-        Generation(if self.is_retired() { 2 } else { 1 })
+        self.generation
     }
     fn is_retired(&self) -> bool {
         self.engine.is_none()
@@ -347,6 +382,9 @@ mod cost {
     use super::*;
     struct Door(Vec<RequestId>);
     impl Host for Door {
+        fn call_sync(&mut self, op: u32, _: Vec<HostArg>) -> Result<HostValue, String> {
+            panic!("unexpected synchronous host operation {op}")
+        }
         fn post(&mut self, id: RequestId, _: u32, _: Vec<HostArg>) {
             self.0.push(id)
         }
@@ -387,6 +425,53 @@ mod cost {
         );
         (start_probes, delivery)
     }
+    #[test]
+    fn seeded_typed_visits_stay_linear_in_changed_rows() {
+        let rows = |n: usize| {
+            Value::list(
+                (0..n)
+                    .map(|i| Value::record(vec![Value::Number(i as f64), Value::str("platform")]))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let shape = Shape::List(Box::new(Shape::Record(vec![
+            ("id".into(), Shape::Number),
+            ("name".into(), Shape::String),
+        ])));
+        let mut realm = Realm::new(Default::default(), Default::default());
+        realm
+            .load(Realm::verify_bytecode(b"export function main(rows){return rows}").unwrap())
+            .unwrap();
+        let mut host = Door(vec![]);
+        for n in [64, 512, 4096] {
+            let bound = 2 + 6 * n;
+            let rows = rows(n);
+            let mut measure = |times| {
+                realm.engine.as_ref().unwrap().2.set(0);
+                let start = std::time::Instant::now();
+                for _ in 0..times {
+                    let result = realm.start_call(
+                        "main",
+                        std::slice::from_ref(&rows),
+                        std::slice::from_ref(&shape),
+                        &shape,
+                        &mut host,
+                    );
+                    assert_eq!(result, CallOutcome::Settled(Ok(rows.clone())));
+                }
+                let visits = realm.engine.as_ref().unwrap().2.get();
+                eprintln!(
+                    "{n} rows, {times} transfers: {visits} typed visits, {:?}",
+                    start.elapsed()
+                );
+                visits
+            };
+            assert_eq!(measure(1), bound);
+            // Seed a redundant round trip over the same accepted typed inputs.
+            assert!(measure(2) > bound);
+        }
+    }
+
     #[test]
     fn seeded_job_bound() {
         for n in [8, 64] {

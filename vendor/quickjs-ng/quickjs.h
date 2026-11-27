@@ -390,6 +390,10 @@ static inline bool JS_VALUE_IS_NAN(JSValue v)
 /* allow top-level await in normal script. JS_Eval() returns a
    promise. Only allowed with JS_EVAL_TYPE_GLOBAL */
 #define JS_EVAL_FLAG_ASYNC (1 << 7)
+#ifdef EXACT_TEST262
+#define JS_EVAL_FLAG_DEFER_RESOLUTION (1 << 8)
+JS_EXTERN int JS_Test262LinkModule(JSContext *ctx, JSValueConst obj);
+#endif
 
 typedef JSValue JSCFunction(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
 typedef JSValue JSCFunctionMagic(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic);
@@ -438,6 +442,8 @@ JS_EXTERN JSRuntime *JS_NewRuntime(void);
 JS_EXTERN void JS_SetRuntimeInfo(JSRuntime *rt, const char *info);
 /* use 0 to disable memory limit */
 JS_EXTERN bool JS_HasHitMemoryLimit(JSRuntime *rt);
+JS_EXTERN void JS_MarkMemoryLimit(JSRuntime *rt);
+JS_EXTERN void JS_SetSessionClock(JSRuntime *rt, int64_t clock_ms, int zone_minutes);
 JS_EXTERN void JS_SetMemoryLimit(JSRuntime *rt, size_t limit);
 JS_EXTERN void JS_SetDumpFlags(JSRuntime *rt, uint64_t flags);
 JS_EXTERN uint64_t JS_GetDumpFlags(JSRuntime *rt);

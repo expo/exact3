@@ -2,6 +2,9 @@ use exact_js_quickjs::{Module, Realm};
 use exact_js_vm_api::*;
 struct Door;
 impl Host for Door {
+    fn call_sync(&mut self, op: u32, _: Vec<HostArg>) -> Result<HostValue, String> {
+        panic!("unexpected synchronous host operation {op}")
+    }
     fn post(&mut self, _: RequestId, _: u32, _: Vec<HostArg>) {
         panic!("unexpected effect")
     }

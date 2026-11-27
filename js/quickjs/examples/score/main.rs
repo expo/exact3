@@ -2,8 +2,10 @@ use exact_js_quickjs::Realm as Quick;
 use exact_js_vm::Realm as Rust;
 use exact_js_vm_api::*;
 use std::{fs, path::Path, time::Instant};
+mod bench;
 mod corpus;
 mod shared_cases;
+mod state;
 
 #[derive(Copy, Clone)]
 enum Expect<'a> {
@@ -18,6 +20,9 @@ include!(concat!(env!("OUT_DIR"), "/fixtures.rs"));
 type Check<T> = Result<T, String>;
 struct NoHost;
 impl Host for NoHost {
+    fn call_sync(&mut self, op: u32, _: Vec<HostArg>) -> Result<HostValue, String> {
+        panic!("unexpected synchronous host operation {op}")
+    }
     fn post(&mut self, _: RequestId, op: u32, _: Vec<HostArg>) {
         panic!("unexpected host op {op}")
     }
@@ -284,6 +289,14 @@ fn main() {
     let baseline = rss("VmRSS:");
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let (engine, id) = (&args[0], &args[1]);
+    if args[0] == "state" {
+        state::run(&args[1], &args[2]);
+        return;
+    }
+    if args[0] == "bench" {
+        bench::run(&args[1], &args[2]);
+        return;
+    }
     let result = (|| match (engine.as_str(), id.as_str()) {
         ("quick", "sdk") => shared_cases::sdk::<Quick>(),
         ("rust", "sdk") => shared_cases::sdk::<Rust>(),

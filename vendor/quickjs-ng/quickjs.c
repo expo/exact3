@@ -246,6 +246,9 @@ struct JSRuntime {
     JSMallocFunctions mf;
     JSMallocState malloc_state;
     bool memory_limit_hit;
+    bool use_session_clock;
+    int64_t session_clock_ms;
+    int session_zone_minutes;
     const char *rt_info;
 
     int atom_hash_size; /* power of two */
@@ -1917,6 +1920,18 @@ JSRuntime *JS_NewRuntime(void)
 bool JS_HasHitMemoryLimit(JSRuntime *rt)
 {
     return rt->memory_limit_hit;
+}
+
+void JS_MarkMemoryLimit(JSRuntime *rt)
+{
+    rt->memory_limit_hit = true;
+}
+
+void JS_SetSessionClock(JSRuntime *rt, int64_t clock_ms, int zone_minutes)
+{
+    rt->use_session_clock = true;
+    rt->session_clock_ms = clock_ms;
+    rt->session_zone_minutes = zone_minutes;
 }
 
 void JS_SetMemoryLimit(JSRuntime *rt, size_t limit)
@@ -10249,6 +10264,8 @@ bool JS_IsError(JSContext *ctx, JSValueConst val)
 bool JS_IsUncatchableError(JSContext *ctx, JSValueConst val)
 {
     JSObject *p;
+    if (ctx->rt->memory_limit_hit)
+        return true;
     if (JS_VALUE_GET_TAG(val) != JS_TAG_OBJECT)
         return false;
     p = JS_VALUE_GET_OBJ(val);
@@ -18896,8 +18913,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
         }
     }
  exception:
-    if (needs_backtrace(rt->current_exception)
-    || JS_IsUndefined(ctx->error_back_trace)) {
+    if (!rt->memory_limit_hit && (needs_backtrace(rt->current_exception)
+    || JS_IsUndefined(ctx->error_back_trace))) {
         sf->cur_pc = pc;
         build_backtrace(ctx, rt->current_exception, JS_UNDEFINED,
                         NULL, 0, 0, 0);
@@ -34995,6 +35012,9 @@ static JSValue __JS_EvalInternal(JSContext *ctx, JSValueConst this_obj,
     /* Could add a flag to avoid resolution if necessary */
     if (m) {
         m->func_obj = fun_obj;
+#ifdef EXACT_TEST262
+        if (!(flags & JS_EVAL_FLAG_DEFER_RESOLUTION))
+#endif
         if (js_resolve_module(ctx, m) < 0)
             goto fail1;
         fun_obj = JS_NewModuleValue(ctx, m);
@@ -35116,6 +35136,16 @@ int JS_ResolveModule(JSContext *ctx, JSValueConst obj)
     }
     return 0;
 }
+
+#ifdef EXACT_TEST262
+int JS_Test262LinkModule(JSContext *ctx, JSValueConst obj)
+{
+    JSModuleDef *m = JS_VALUE_GET_PTR(obj);
+    if (JS_ResolveModule(ctx, obj) < 0 || js_create_module_function(ctx, m) < 0)
+        return -1;
+    return js_link_module(ctx, m);
+}
+#endif
 
 /*******************************************************************/
 /* object list */
@@ -40257,8 +40287,10 @@ done:
             goto exception;
         args[0] = ret;
         res = JS_Invoke(ctx, arr, JS_ATOM_set, 1, args);
-        if (check_exception_free(ctx, res))
+        if (check_exception_free(ctx, res)) {
+            JS_FreeValue(ctx, arr);
             goto exception;
+        }
         JS_FreeValue(ctx, ret);
         ret = arr;
     }
@@ -44960,7 +44992,9 @@ static const JSCFunctionListEntry js_math_obj[] = {
 
 /* OS dependent. d = argv[0] is in ms from 1970. Return the difference
    between UTC time and local time 'd' in minutes */
-static int getTimezoneOffset(int64_t time) {
+static int getTimezoneOffset(JSContext *ctx, int64_t time) {
+    if (ctx->rt->use_session_clock)
+        return ctx->rt->session_zone_minutes;
 #if defined(_WIN32)
     DWORD r;
     TIME_ZONE_INFORMATION t;
@@ -51951,7 +51985,7 @@ static __exception int get_date_fields(JSContext *ctx, JSValueConst obj,
     } else {
         d = dval;     /* assuming -8.64e15 <= dval <= -8.64e15 */
         if (is_local) {
-            tz = -getTimezoneOffset(d);
+            tz = -getTimezoneOffset(ctx, d);
             d += tz * 60000;
         }
     }
@@ -51997,7 +52031,7 @@ static double time_clip(double t) {
 
 /* The spec mandates the use of 'double' and it specifies the order
    of the operations */
-static double set_date_fields(double fields[minimum_length(7)], int is_local) {
+static double set_date_fields(JSContext *ctx, double fields[minimum_length(7)], int is_local) {
     double y, m, dt, ym, mn, day, h, s, milli, time, tv;
     int yi, mi, i;
     int64_t days;
@@ -52049,7 +52083,7 @@ static double set_date_fields(double fields[minimum_length(7)], int is_local) {
     /* adjust for local time and clip */
     if (is_local) {
         int64_t ti = tv < INT64_MIN ? INT64_MIN : tv >= 0x1p63 ? INT64_MAX : (int64_t)tv;
-        tv += getTimezoneOffset(ti) * 60000;
+        tv += getTimezoneOffset(ctx, ti) * 60000;
     }
     return time_clip(tv);
 }
@@ -52106,7 +52140,7 @@ static JSValue set_date_field(JSContext *ctx, JSValueConst this_val,
         return JS_NAN;
 
     if (argc > 0)
-        d = set_date_fields(fields, is_local);
+        d = set_date_fields(ctx, fields, is_local);
 
     return JS_SetThisTimeValue(ctx, this_val, d);
 }
@@ -52230,7 +52264,9 @@ static JSValue get_date_string(JSContext *ctx, JSValueConst this_val,
 }
 
 /* OS dependent: return the UTC time in ms since 1970. */
-static int64_t date_now(void) {
+static int64_t date_now(JSContext *ctx) {
+    if (ctx->rt->use_session_clock)
+        return ctx->rt->session_clock_ms;
     return js__gettimeofday_us() / 1000;
 }
 
@@ -52248,7 +52284,7 @@ static JSValue js_date_constructor(JSContext *ctx, JSValueConst new_target,
     }
     n = argc;
     if (n == 0) {
-        val = date_now();
+        val = date_now(ctx);
     } else if (n == 1) {
         JSValue v, dv;
         if (JS_VALUE_GET_TAG(argv[0]) == JS_TAG_OBJECT) {
@@ -52286,7 +52322,7 @@ static JSValue js_date_constructor(JSContext *ctx, JSValueConst new_target,
             if (i == 0 && fields[0] >= 0 && fields[0] < 100)
                 fields[0] += 1900;
         }
-        val = (i == n) ? set_date_fields(fields, 1) : NAN;
+        val = (i == n) ? set_date_fields(ctx, fields, 1) : NAN;
     }
 has_val:
     rv = js_create_from_ctor(ctx, new_target, JS_CLASS_DATE);
@@ -52324,7 +52360,7 @@ static JSValue js_Date_UTC(JSContext *ctx, JSValueConst this_val,
         if (i == 0 && fields[0] >= 0 && fields[0] < 100)
             fields[0] += 1900;
     }
-    return js_float64(set_date_fields(fields, 0));
+    return js_float64(set_date_fields(ctx, fields, 0));
 }
 
 /* Date string parsing */
@@ -52780,7 +52816,7 @@ static JSValue js_Date_parse(JSContext *ctx, JSValueConst this_val,
         if (valid) {
             for(i = 0; i < 7; i++)
                 fields1[i] = fields[i];
-            d = set_date_fields(fields1, is_local) - fields[8] * 60000;
+            d = set_date_fields(ctx, fields1, is_local) - fields[8] * 60000;
             rv = JS_NewFloat64(ctx, d);
         }
     }
@@ -52792,7 +52828,7 @@ static JSValue js_Date_now(JSContext *ctx, JSValueConst this_val,
                            int argc, JSValueConst *argv)
 {
     // now()
-    return js_int64(date_now());
+    return js_int64(date_now(ctx));
 }
 
 static JSValue js_date_Symbol_toPrimitive(JSContext *ctx, JSValueConst this_val,
@@ -52839,7 +52875,7 @@ static JSValue js_date_getTimezoneOffset(JSContext *ctx, JSValueConst this_val,
         return JS_NAN;
     else
         /* assuming -8.64e15 <= v <= -8.64e15 */
-        return js_int64(getTimezoneOffset((int64_t)trunc(v)));
+        return js_int64(getTimezoneOffset(ctx, (int64_t)trunc(v)));
 }
 
 static JSValue js_date_getTime(JSContext *ctx, JSValueConst this_val,

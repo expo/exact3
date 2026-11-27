@@ -2,7 +2,7 @@
 //! The plan-facing door for declared data modules (LLP 1189 E2).
 use exact_js_value::Shape;
 use exact_js_vm::Realm;
-use exact_js_vm_api::{CallOutcome, Failure, Host};
+use exact_js_vm_api::{CallOutcome, Failure, Host, JsRealm, Value};
 use exact_plan::Items;
 
 pub struct Bridge;
@@ -13,6 +13,18 @@ pub struct Cursor<'a> {
     row: Shape,
 }
 impl Bridge {
+    /// Call a module over the realm's typed plan boundary.
+    pub fn call<R: JsRealm>(
+        realm: &mut R,
+        export: &str,
+        args: &[Value],
+        shapes: &[Shape],
+        answer: &Shape,
+        host: &mut dyn Host,
+    ) -> CallOutcome {
+        realm.start_call(export, args, shapes, answer, host)
+    }
+
     pub fn register_shape(realm: &mut Realm, shape: &Shape) -> Result<(), Failure> {
         realm.register_shape(shape)
     }

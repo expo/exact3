@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "allocator.c"
+
 typedef struct Post {
     struct Post *next;
     uint64_t id;
@@ -14,6 +16,7 @@ typedef struct Post {
 
 typedef struct {
     JSRuntime *rt;
+    Allocator alloc;
     JSContext *ctx;
     JSValue door, exports;
     const char *result;
@@ -22,11 +25,18 @@ typedef struct {
     uint8_t seed[32];
     int interrupted, loading, launch_effect;
     Post *head, *tail;
+#ifdef EXACT_TEST262
+    struct Test *test;
+#endif
 } Engine;
+
+static int heap_limit(Engine *e) {
+    return e->alloc.refused || JS_HasHitMemoryLimit(e->rt);
+}
 
 static int interrupt(JSRuntime *rt, void *opaque) {
     Engine *e = opaque;
-    if (JS_HasHitMemoryLimit(rt)) return 1;
+    if (heap_limit(e)) return 1;
     if (!e->remaining) {
         e->interrupted = 1;
         return 1;
@@ -44,7 +54,10 @@ void eq_begin(Engine *e, uint64_t fuel) {
 }
 
 extern double eq_random_at(const uint8_t *, uint64_t);
-void eq_seed(Engine *e, const uint8_t *seed) { memcpy(e->seed, seed, 32); }
+void eq_inputs(Engine *e, const uint8_t *seed, int64_t clock_ms, int zone_minutes) {
+    memcpy(e->seed, seed, 32);
+    JS_SetSessionClock(e->rt, clock_ms, zone_minutes);
+}
 static JSValue random_number(JSContext *ctx, JSValueConst receiver, int argc, JSValueConst *argv) {
     Engine *e = JS_GetContextOpaque(ctx);
     return JS_NewFloat64(ctx, eq_random_at(e->seed, e->random_position++));
@@ -52,7 +65,7 @@ static JSValue random_number(JSContext *ctx, JSValueConst receiver, int argc, JS
 
 static JSValue post(JSContext *ctx, JSValueConst receiver, int argc, JSValueConst *argv) {
     Engine *e = JS_GetContextOpaque(ctx);
-    if (JS_HasHitMemoryLimit(e->rt) || e->interrupted) return JS_ThrowOutOfMemory(ctx);
+    if (heap_limit(e) || e->interrupted) return JS_ThrowOutOfMemory(ctx);
     if (e->loading) {
         e->launch_effect = 1;
         return JS_ThrowTypeError(ctx, "initialization cannot post");
@@ -94,7 +107,14 @@ void eq_pop(Engine *e) {
     js_free(e->ctx, p);
 }
 
+#ifdef EXACT_TEST262
+static void test_free(Engine *e);
+#endif
+
 void eq_free(Engine *e) {
+#ifdef EXACT_TEST262
+    test_free(e);
+#endif
     while (e->head) eq_pop(e);
     if (e->ctx) {
         JS_FreeCString(e->ctx, e->result);
@@ -103,35 +123,39 @@ void eq_free(Engine *e) {
         JS_FreeContext(e->ctx);
     }
     if (e->rt) JS_FreeRuntime(e->rt);
+    free(e->alloc.arena);
     free(e);
 }
 
-size_t eq_charge(Engine *e) {
-    JSMemoryUsage usage;
-    JS_ComputeMemoryUsage(e->rt, &usage);
-    return usage.malloc_size;
-}
+size_t eq_charge(Engine *e) { return e->alloc.live; }
+size_t eq_peak(Engine *e) { return e->alloc.peak; }
 
-Engine *eq_new(size_t limit, size_t stack) {
+static Engine *new_engine(size_t limit, size_t stack, int arena) {
+    // Reserve enough room for the context's infallible intrinsic setup.
+    if (limit < (256u << 10)) return NULL;
     Engine *e = calloc(1, sizeof(*e));
     if (!e) return NULL;
+    e->alloc.limit = limit;
+    if (arena && !(e->alloc.arena = malloc(limit))) goto fail;
     e->door = e->exports = JS_UNDEFINED;
-    if (!(e->rt = JS_NewRuntime())) goto fail;
+    if (!(e->rt = JS_NewRuntime2(&allocator, &e->alloc))) goto fail;
+    e->alloc.rt = e->rt;
     JS_SetMaxStackSize(e->rt, stack);
     if (!(e->ctx = JS_NewContextRaw(e->rt))) goto fail;
     JSContext *c = e->ctx;
     JS_AddIntrinsicBaseObjects(c);
     JS_AddIntrinsicDate(c);
-    JS_AddIntrinsicRegExp(c);
     JS_AddIntrinsicJSON(c);
-    JS_AddIntrinsicProxy(c);
     JS_AddIntrinsicMapSet(c);
-    JS_AddIntrinsicTypedArrays(c);
     JS_AddIntrinsicPromise(c);
+#ifndef EXACT_SMALL_RUNTIME
+    JS_AddIntrinsicRegExp(c);
+    JS_AddIntrinsicProxy(c);
+    JS_AddIntrinsicTypedArrays(c);
     JS_AddIntrinsicBigInt(c);
-    JS_AddIntrinsicWeakRef(c);
-    if (eq_charge(e) > limit) goto fail;
-    JS_SetMemoryLimit(e->rt, limit);
+#endif
+    JS_SetCanBlock(e->rt, false);
+    if (heap_limit(e)) goto fail;
     JS_SetInterruptHandler(e->rt, interrupt, e);
     JS_SetContextOpaque(c, e);
     return e;
@@ -139,6 +163,11 @@ fail:
     eq_free(e);
     return NULL;
 }
+
+Engine *eq_new(size_t limit, size_t stack) { return new_engine(limit, stack, 0); }
+Engine *eq_new_arena(size_t limit, size_t stack) { return new_engine(limit, stack, 1); }
+
+#include "checkpoint.c"
 
 // Only the build-side entry point makes the source compiler reachable.
 void eq_compiler(Engine *e) { JS_AddIntrinsicEval(e->ctx); }
@@ -175,12 +204,12 @@ const char *eq_result(Engine *e, size_t *size) {
 
 int eq_error(Engine *e) {
     JSValue err = JS_GetException(e->ctx);
-    if (JS_HasHitMemoryLimit(e->rt) || e->interrupted) {
+    if (heap_limit(e) || e->interrupted) {
         JS_FreeValue(e->ctx, err);
-        return JS_HasHitMemoryLimit(e->rt) ? 2 : 1;
+        return heap_limit(e) ? 2 : 1;
     }
     int failed = capture(e, err);
-    if (JS_HasHitMemoryLimit(e->rt)) return 2;
+    if (heap_limit(e)) return 2;
     if (e->interrupted) return 1;
     return failed ? 3 : 0;
 }
@@ -188,10 +217,10 @@ int eq_error(Engine *e) {
 int eq_job(Engine *e) {
     JSContext *ctx;
     int result = JS_ExecutePendingJob(e->rt, &ctx);
-    return JS_HasHitMemoryLimit(e->rt) || e->interrupted ? -1 : result;
+    return heap_limit(e) || e->interrupted ? -1 : result;
 }
 
-int eq_load(Engine *e, const uint8_t *bytes, size_t size, int module, const char *inputs) {
+int eq_load(Engine *e, const uint8_t *bytes, size_t size, int module) {
     JSContext *c = e->ctx;
     JSValue code = JS_ReadObject(c, bytes, size, JS_READ_OBJ_BYTECODE);
     if (JS_IsException(code)) return -1;
@@ -200,14 +229,13 @@ int eq_load(Engine *e, const uint8_t *bytes, size_t size, int module, const char
     JSValue v = JS_EvalFunction(c, code);
     if (JS_IsException(v)) return -1;
     if (!module) {
-        JSValue args[] = {JS_NewCFunction(c, post, "post", 2), JS_NewString(c, inputs),
+        JSValue args[] = {JS_NewCFunction(c, post, "post", 2),
                           JS_NewCFunction(c, random_number, "random", 0)};
-        if (!JS_IsException(args[0]) && !JS_IsException(args[1]) && !JS_IsException(args[2]))
-            e->door = JS_Call(c, v, JS_UNDEFINED, 3, args);
+        if (!JS_IsException(args[0]) && !JS_IsException(args[1]))
+            e->door = JS_Call(c, v, JS_UNDEFINED, 2, args);
         else e->door = JS_EXCEPTION;
         JS_FreeValue(c, args[0]);
         JS_FreeValue(c, args[1]);
-        JS_FreeValue(c, args[2]);
         JS_FreeValue(c, v);
         return JS_IsException(e->door) ? -1 : 0;
     }
@@ -232,7 +260,13 @@ int eq_dispatch(Engine *e, const char *wire, size_t size) {
     JSValue v = JS_Call(c, e->door, JS_UNDEFINED, 2, args);
     JS_FreeValue(c, arg);
     int result = capture(e, v);
-    return JS_HasHitMemoryLimit(e->rt) || e->interrupted ? -1 : result;
+    return heap_limit(e) || e->interrupted ? -1 : result;
 }
 
 uint64_t eq_spent(Engine *e) { return e->spent; }
+
+#include "bridge.c"
+
+#ifdef EXACT_TEST262
+#include "test262.c"
+#endif

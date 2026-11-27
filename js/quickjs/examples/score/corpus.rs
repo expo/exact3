@@ -3,6 +3,9 @@ use super::*;
 #[derive(Default)]
 struct Door(Vec<(RequestId, u32, Vec<HostArg>)>);
 impl Host for Door {
+    fn call_sync(&mut self, op: u32, _: Vec<HostArg>) -> Result<HostValue, String> {
+        panic!("unexpected synchronous host operation {op}")
+    }
     fn post(&mut self, id: RequestId, op: u32, args: Vec<HostArg>) {
         self.0.push((id, op, args))
     }

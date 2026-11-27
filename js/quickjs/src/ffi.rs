@@ -10,8 +10,14 @@ use std::{
 };
 
 unsafe extern "C" {
-    fn eq_seed(e: *mut c_void, seed: *const u8);
+    fn eq_inputs(e: *mut c_void, seed: *const u8, clock_ms: i64, zone_minutes: i32);
     fn eq_new(limit: usize, stack: usize) -> *mut c_void;
+    fn eq_new_arena(limit: usize, stack: usize) -> *mut c_void;
+    fn eq_peak(e: *mut c_void) -> usize;
+    fn eq_checkpoint_size(e: *mut c_void) -> usize;
+    fn eq_checkpoint(e: *mut c_void) -> *mut c_void;
+    fn eq_checkpoint_free(image: *mut c_void);
+    fn eq_checkpoint_restore(e: *mut c_void, image: *const c_void);
     fn eq_free(e: *mut c_void);
     fn eq_begin(e: *mut c_void, fuel: u64);
     fn eq_compiler(e: *mut c_void);
@@ -23,13 +29,7 @@ unsafe extern "C" {
         len: *mut usize,
     ) -> *mut u8;
     fn eq_release(e: *mut c_void, bytes: *mut c_void);
-    fn eq_load(
-        e: *mut c_void,
-        bytes: *const u8,
-        size: usize,
-        module: c_int,
-        inputs: *const c_char,
-    ) -> c_int;
+    fn eq_load(e: *mut c_void, bytes: *const u8, size: usize, module: c_int) -> c_int;
     fn eq_dispatch(e: *mut c_void, wire: *const c_char, size: usize) -> c_int;
     fn eq_error(e: *mut c_void) -> c_int;
     fn eq_clear_result(e: *mut c_void);
@@ -41,7 +41,11 @@ unsafe extern "C" {
     fn eq_pop(e: *mut c_void);
 }
 
-pub struct Engine(NonNull<c_void>, #[cfg(test)] pub(crate) usize);
+pub struct Engine(
+    pub(crate) NonNull<c_void>,
+    #[cfg(test)] pub(crate) usize,
+    #[cfg(test)] pub(crate) std::cell::Cell<usize>,
+);
 #[derive(Clone)]
 pub struct Module {
     installer: std::sync::Arc<[u8]>,
@@ -52,6 +56,13 @@ impl Module {
         self.module.len()
     }
 }
+pub(crate) struct Image(NonNull<c_void>);
+impl Drop for Image {
+    fn drop(&mut self) {
+        // SAFETY: this handle owns exactly one native heap image.
+        unsafe { eq_checkpoint_free(self.0.as_ptr()) }
+    }
+}
 impl Drop for Engine {
     fn drop(&mut self) {
         // SAFETY: eq_new transferred this one handle to us.
@@ -60,22 +71,51 @@ impl Drop for Engine {
 }
 impl Engine {
     pub fn new(limit: usize, stack: usize) -> Result<Self, Failure> {
-        // SAFETY: scalar configuration, null means the context could not fit.
-        NonNull::new(unsafe { eq_new(limit, stack) })
+        Self::with_allocator(limit, stack, false)
+    }
+    pub(crate) fn with_allocator(limit: usize, stack: usize, arena: bool) -> Result<Self, Failure> {
+        // SAFETY: scalar configuration. Null means the context could not fit.
+        let ptr = unsafe {
+            if arena {
+                eq_new_arena(limit, stack)
+            } else {
+                eq_new(limit, stack)
+            }
+        };
+        NonNull::new(ptr)
             .map(|p| {
                 Self(
                     p,
                     #[cfg(test)]
                     0,
+                    #[cfg(test)]
+                    std::cell::Cell::new(0),
                 )
             })
             .ok_or(Failure::Limit(LimitKind::Heap))
+    }
+    pub(crate) fn peak(&self) -> usize {
+        // SAFETY: the handle owns the allocator.
+        unsafe { eq_peak(self.0.as_ptr()) }
+    }
+    pub(crate) fn image_size(&self) -> usize {
+        // SAFETY: observation on the engine outside execution.
+        unsafe { eq_checkpoint_size(self.0.as_ptr()) }
+    }
+    pub(crate) fn image(&self) -> Option<Image> {
+        // SAFETY: the engine copies its idle arena into a new owned allocation.
+        NonNull::new(unsafe { eq_checkpoint(self.0.as_ptr()) }).map(Image)
+    }
+    pub(crate) fn restore(&mut self, image: &Image) {
+        // SAFETY: the local checkpoint API only calls this on the original
+        // still-live engine, at a quiescent boundary.
+        unsafe { eq_checkpoint_restore(self.0.as_ptr(), image.0.as_ptr()) };
     }
     pub fn begin(&mut self, fuel: u64) {
         // SAFETY: exclusive access to a live runtime.
         unsafe { eq_begin(self.0.as_ptr(), fuel) }
     }
-    fn result(&mut self) -> String {
+    pub(crate) fn result(&self) -> String {
         let mut len = 0;
         // SAFETY: the native result remains valid until the next mutable call.
         unsafe {
@@ -88,7 +128,7 @@ impl Engine {
             text
         }
     }
-    fn error(&mut self) -> Failure {
+    pub(crate) fn error(&self) -> Failure {
         // SAFETY: only called after a native operation returned an exception.
         match unsafe { eq_error(self.0.as_ptr()) } {
             1 => Failure::Limit(LimitKind::Fuel),
@@ -103,7 +143,7 @@ impl Engine {
             e.begin(1_000_000);
             // SAFETY: this dedicated runtime has no module or executing jobs.
             unsafe { eq_compiler(e.0.as_ptr()) };
-            let mut compile = |src: &[u8], module: bool| {
+            let compile = |src: &[u8], module: bool| {
                 let src = CString::new(src)
                     .map_err(|_| Refusal::new("Source", "remove the embedded NUL"))?;
                 let mut len = 0;
@@ -135,22 +175,20 @@ impl Engine {
         bake(src).map_err(|e| Refusal::new("Source", format!("{e:?}")))
     }
     pub fn load(&mut self, m: &Module, inputs: &SessionInputs) -> Result<(), Failure> {
+        let zone = session_zone(inputs)?;
         // SAFETY: the engine copies exactly the 32 bytes of the session seed.
-        unsafe { eq_seed(self.0.as_ptr(), inputs.random_seed.as_ptr()) };
-        let inputs =
-            CString::new(serde_json::json!({"clock":inputs.clock_ms}).to_string()).unwrap();
+        unsafe {
+            eq_inputs(
+                self.0.as_ptr(),
+                inputs.random_seed.as_ptr(),
+                inputs.clock_ms,
+                zone,
+            )
+        };
         for (bytes, module) in [(&m.installer, 0), (&m.module, 1)] {
             // SAFETY: both private blobs came from this version's compiler.
             // Foreign bytes never enter QuickJS's trusting object reader.
-            match unsafe {
-                eq_load(
-                    self.0.as_ptr(),
-                    bytes.as_ptr(),
-                    bytes.len(),
-                    module,
-                    inputs.as_ptr(),
-                )
-            } {
+            match unsafe { eq_load(self.0.as_ptr(), bytes.as_ptr(), bytes.len(), module) } {
                 0 => (),
                 -2 => {
                     return Err(Refusal::new(
@@ -237,7 +275,54 @@ impl Module {
                 .into(),
         }
     }
+    pub fn linked_launch_fixture(source: &str) -> Self {
+        assert_eq!(
+            source,
+            include_str!(concat!(env!("OUT_DIR"), "/launch.mjs"))
+        );
+        Self {
+            installer: include_bytes!(concat!(env!("OUT_DIR"), "/door.bc"))
+                .as_slice()
+                .into(),
+            module: include_bytes!(concat!(env!("OUT_DIR"), "/launch.bc"))
+                .as_slice()
+                .into(),
+        }
+    }
     pub fn compile_linked_fixture() -> Self {
         Engine::compile_module(include_bytes!("../build/minimal.mjs")).unwrap()
     }
+}
+
+fn session_zone(inputs: &SessionInputs) -> Result<i32, Failure> {
+    if inputs.locale != "en" {
+        return Err(Refusal::new("Locale", "use en with this runtime").into());
+    }
+    if inputs.time_zone == "UTC" {
+        return Ok(0);
+    }
+    let offset = inputs
+        .time_zone
+        .strip_prefix("UTC")
+        .and_then(|s| s.split_at_checked(1))
+        .and_then(|(sign, h_m)| {
+            let (hours, minutes) = h_m.split_once(':')?;
+            if hours.len() != 2
+                || minutes.len() != 2
+                || !h_m.bytes().all(|b| b.is_ascii_digit() || b == b':')
+            {
+                return None;
+            }
+            let hours: i32 = hours.parse().ok()?;
+            let minutes: i32 = minutes.parse().ok()?;
+            if hours > 23 || minutes > 59 {
+                return None;
+            }
+            match sign {
+                "+" => Some(-(hours * 60 + minutes)),
+                "-" => Some(hours * 60 + minutes),
+                _ => None,
+            }
+        });
+    offset.ok_or_else(|| Refusal::new("TimeZone", "use UTC or a fixed UTC±HH:MM offset").into())
 }

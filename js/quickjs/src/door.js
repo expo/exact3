@@ -1,10 +1,9 @@
 // The installer and its dispatch function stay in native handles. The module
 // receives only the posted-call function and the selected realm globals.
-((post, inputsText, random) => {
+((post, random) => {
     "use strict";
     const parse = JSON.parse;
     const stringify = JSON.stringify;
-    const inputs = parse(inputsText);
     const pending = new Map();
     const buffers = new Map();
     const apply = Reflect.apply;
@@ -27,13 +26,8 @@
     globalThis.Function = globalThis.eval = disabled;
     globalThis.queueMicrotask = fn => { then(resolved(), fn); };
     Math.random = random;
-    const NativeDate = Date;
-    Date.now = () => inputs.clock;
-    globalThis.Date = new Proxy(NativeDate, {
-        apply: () => new NativeDate(inputs.clock).toString(),
-        construct: (ctor, args, target) =>
-            Reflect.construct(ctor, args.length ? args : [inputs.clock], target)
-    });
+    delete globalThis.Atomics;
+    delete globalThis.SharedArrayBuffer;
     globalThis.hostCall = (op, ...args) => {
         if (!Number.isInteger(op) || op < 0 || op > 0xffffffff)
             throw new TypeError("expected an unsigned operation number");
@@ -50,20 +44,10 @@
     };
 
     function answer(id, value) {
-        try {
-            const text = stringify(value === undefined ? null : value, (_, v) => {
-                if (v === undefined || typeof v === "function" || typeof v === "symbol" ||
-                    (typeof v === "number" && !Number.isFinite(v)))
-                    throw new TypeError("answer is outside its declared JSON shape");
-                return v;
-            });
-            append(answers, [id, true, text]);
-        } catch (err) {
-            append(answers, [id, false, String(err)]);
-        }
+        append(answers, [id, true, value]);
     }
-    return (exports, wire) => {
-        const [cmd, id, arg, extra] = parse(wire);
+    return (exports, message) => {
+        const [cmd, id, arg, extra] = typeof message === "string" ? parse(message) : message;
         switch (cmd) {
             case "start": {
                 const fn = exports[arg];
@@ -86,9 +70,9 @@
                 return "";
             }
             case "answers": {
-                const wire = stringify(answers);
+                const ready = answers;
                 answers = [];
-                return wire;
+                return ready;
             }
             case "buffer": {
                 const handle = nextBuffer;

@@ -1271,6 +1271,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-js-quickjs"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "exact-js-bridge",
+ "exact-js-builtins-core",
+ "exact-js-compile",
+ "exact-js-syntax",
+ "exact-js-test262",
+ "exact-js-typed-arrays",
+ "exact-js-value",
+ "exact-js-vm",
+ "exact-js-vm-api",
+ "quote",
+ "serde_json",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "exact-js-syntax"
 version = "0.1.0"
 dependencies = [

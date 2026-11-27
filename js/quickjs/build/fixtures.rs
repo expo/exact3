@@ -72,15 +72,15 @@ fn program(f: &ItemFn) -> &Expr {
         _ => panic!("expected one program input"),
     }
 }
-pub fn generate(build: &cc::Build) {
+pub fn generate(build: &cc::Build, archive: &str) {
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     shared_cases(&out);
     let bench = input("../bench/src/main.rs");
     let seam = input("../bench/src/seam.rs");
-    let cases = input("../conformance/tests/conformance.rs");
+    let cases = input("../conformance/tests/hand_written.rs");
     let dirs = binding(
-        &body(function(&cases, "seeded_es2024_core_directories")),
-        "dirs",
+        &body(function(&cases, "seeded_hand_written_core_cases")),
+        "groups",
     );
     let j1 = binding(&body(function(&bench, "j1")), "src");
     let j2 = program(function(&seam, "j2"));
@@ -96,7 +96,7 @@ pub fn generate(build: &cc::Build) {
         .unwrap();
     let prelude = &stmts[..index];
     let fixtures = quote! {
-        fn dirs()->&'static [(&'static str,&'static [(Expect<'static>,&'static str)])]{#dirs dirs}
+        fn dirs()->&'static [(&'static str,&'static [(Expect<'static>,&'static str)])]{#dirs groups}
         fn j1(shapes:u32)->String{#j1 src}
         const J2:&str=#j2;
         const J3:&str=#j3;
@@ -121,17 +121,30 @@ pub fn generate(build: &cc::Build) {
         .get_compiler()
         .to_command()
         .arg("build/bake.c")
-        .arg(out.join("libexact_quickjs.a"))
+        .arg(out.join(archive))
         .args(["-lm", "-o"])
         .arg(&compiler)
         .status()
         .unwrap();
     assert!(status.success(), "link the fixture compiler");
+    let launch = out.join("launch.mjs");
+    let mut text = String::from("const names=[");
+    for i in 0..512 {
+        text.push_str(&format!(
+            "'platform-{i:03}-{}',",
+            "local-express-".repeat(8)
+        ));
+    }
+    text.push_str("];let total=0;for(const name of names)total+=name.length;export function main(){return total}");
+    fs::write(&launch, text).unwrap();
     for (source, kind, target) in [
         ("src/door.js", "global", "door.bc"),
         ("build/minimal.mjs", "module", "minimal.bc"),
+        (launch.to_str().unwrap(), "module", "launch.bc"),
     ] {
-        println!("cargo:rerun-if-changed={source}");
+        if !Path::new(source).starts_with(&out) {
+            println!("cargo:rerun-if-changed={source}");
+        }
         assert!(
             std::process::Command::new(&compiler)
                 .args([Path::new(source), &out.join(target), Path::new(kind)])
@@ -146,7 +159,7 @@ pub fn generate(build: &cc::Build) {
 // Give the original assertions a generic module constructor. The register
 // VM's shape registration is implicit in JsRealm::start_call's shapes.
 fn shared_cases(out: &Path) {
-    let sdk = input("../conformance/tests/sdk_fixtures.rs");
+    let sdk = input("../conformance/tests/stand_in_fixtures.rs");
     let limits = input("../conformance/tests/containment.rs");
     let rec = function(&sdk, "rec");
     let list = function(&sdk, "list");
