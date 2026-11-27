@@ -402,6 +402,20 @@ J4–J6 cannot run with the available fixtures and VM. A bare J4 package import 
 
 **G1 fails.** J1 and J7 miss the throughput floors on the stated workload sizes. J2 misses the seam limit. The §7 throughput geomean and resident-memory requirement remain incomplete with J4–J6 unavailable. The measured J1 and J7 ratios also miss the individual §7 floors.
 
+#### After the hot-path redesign (2026-11-27)
+
+Medians in milliseconds, with ranges for the redesigned VM. Each new median is from five fresh realms timed at call eleven on one logical CPU. The speed ratios use freshly measured baselines on that CPU. The one-minute load was 17.56–20.15.
+
+| Workload | Recorded Exact | After the hot-path redesign | QuickJS-NG | Hermes | Exact / QuickJS-NG speed | Exact / Hermes speed |
+|---|---:|---:|---:|---:|---:|---:|
+| J1, one shape | 7.257 | 2.016 [1.996–2.031] | 0.653 | 0.220 | 0.3239 | 0.1092 |
+| J1, two shapes | 7.152 | 1.999 [1.987–2.011] | 0.654 | 0.343 | 0.3272 | 0.1715 |
+| J1, four shapes | 7.178 | 2.032 [2.014–2.072] | 0.649 | 0.348 | 0.3195 | 0.1714 |
+| J3, 1 MiB | 37.014 | 4.433 [4.401–4.434] | 7.171 | 4.552 | 1.6178 | 1.0268 |
+| J7, 16 MiB | 6,844.725 | 164.734 [160.367–165.246] | 619.445 | 101.578 | 3.7602 | 0.6166 |
+
+**G1 still fails.** J7 meets both throughput floors, as does the 1 MiB J3 fixture. Every J1 shape misses both. The one-shape J1 call costs 246.0 ns per loop iteration against allowances of 79.7 ns from QuickJS-NG and 53.7 ns from Hermes. J7 costs 9.82 ns per element including allocation and fill, under the tighter 12.11 ns allowance. In 7,003 CPU-time samples from 40 J7 calls, 91.5% land in the typed-array fill or its encoder and 7.6% in the byte reduction. The ten largest sites are the call to the fill encoder (44.3%), integer conversion (29.3%), encoder return (7.6%), byte reduction (7.6%), byte store (2.9%), encoder entry (2.5%), width lookup (2.4%), the fill chunk iterator (2.4%), a result branch (0.4%), and buffer construction (0.4%).
+
 ## 10. Not proposed
 
 - **Running Contract on this engine.** The plan has its own interpreter and its own proofs (LLP 1172.005 §5.1).
