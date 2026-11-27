@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -eu
+args=("$@")
+if [[ " $* " == *" --test "* ]]; then
+    for i in "${!args[@]}"; do
+        case "${args[i]}" in
+            */js/vm/src/lib.rs|js/vm/src/lib.rs) args[i]="$(dirname "$0")/src/lib.rs" ;;
+        esac
+    done
+fi
+exec "${args[@]}"
