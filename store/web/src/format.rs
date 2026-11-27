@@ -256,7 +256,7 @@ macro_rules! write_span {
 pub(crate) use write_span;
 
 #[cfg(all(unix, any(target_arch = "aarch64", target_arch = "x86_64")))]
-pub(crate) use native::{checksum, checksum_by};
+pub(crate) use native::{checksum, checksum_by, crc32_instructions};
 
 #[cfg(all(unix, feature = "observe"))]
 thread_local! {

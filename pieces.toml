@@ -1756,6 +1756,7 @@ grow = [
     [215, "A part of native format 2 reads its pages 64 levels up, where a leaf entry carries its block's CRC-32C after its filter, written by the part's encoder and compared before the block is used (LLP 1172.026.004.002.001 §5). Each test of a page's level in the run is a macro that reads as format 1's alone where the native store is not built, so the web's modules stay byte-identical and the macros are written for both. 5,338 to 5,553 counted lines."],
     [84, "Unix arm64 and x86-64 select CRC-32C instructions at runtime, with the portable tables and development byte counts. The wasm checksum path keeps its compiled bytes."],
     [116, "A part's rows hold a value or a 20-byte pointer to a value kept apart (LLP 1172.026.004.002.002 §2.2): the flag, the entry and block encoders and the cursor that read and write a pointer, behind macros that read as format 1's alone where the native store is not built, so the web's modules stay byte-identical. 5,637 to 5,753 counted lines."],
+    [31, "CRC-32 by the processor's instructions where it has them for the polynomial: AArch64's CRC extension, detected as CRC-32C's are and known at compile time on Apple arm64 (LLP 1172.026.004.002.001 §6). 5,753 to 5,784 counted lines."],
 ]
 
 [[piece]]
@@ -2349,6 +2350,7 @@ grow = [
     [26, "A group frame's data is exactly one engine record by its own length field and its complement, with the seeded reading that takes a frame of any length (LLP 1172.026.004.002.001 §6). 862 to 888 counted lines."],
     [53, "The root slot's layout names the run-file list's overflow after at most 137 inline files: the 20-byte reference written and read by both slot readers, and the rule for whether a layout fits the slot (LLP 1172.026.004.002.000 §2.6). 888 to 941 counted lines."],
     [7, "A run file's header and root entry state its kind, parts or values, and an open refuses them differing (LLP 1172.026.004.002.002 §2.3, §5). 941 to 948 counted lines."],
+    [85, "Native format 2's CRC-32 takes eight bytes a step or the processor's instructions, and a replay sums each stored frame once by keeping the copy's frames it read to find the copy, tests a zero tail a word at a time and searches it for no witness, with the seeded chain that reads a copy twice (LLP 1172.026.004.002.001 §2, §6). 948 to 1,033 counted lines."],
 ]
 
 [[piece]]
@@ -2371,6 +2373,7 @@ grow = [
     [9, "The open's cut laws seed a root to the slot holding neither of the two newest, an open resting on its first head, and a clean test that takes a head under any root."],
     [174, "Native format 2's creation and destroy of slice 4 and the counters of slice 5 (LLP 1172.026.004.002.001 §5, §6): the partition directory's renames, the incarnation staged and renamed, the selector, then the root recording it, the content test that judges every leftover before removing any, the partition swept of other incarnations once a root records its selector, format 1's guard by exact names and headers, a refused publication's manifest view restored, and the counters refused at open by name. 1,900 to 2,076 counted lines."],
     [30, "The open reads the run-file list's overflow pages through the host's names and joins their entries to the slot's, a layout is refused at publication where its inline files do not fit the slot, and a check's builder scales the slot's file count (LLP 1172.026.004.002.000 §2.6). 2,076 to 2,106 counted lines."],
+    [120, "An open opens a run file at its first use and asks its length by name, reads a log in one call through one descriptor, and counts its reading file operations by kind of file in development builds, with the seeded open of every run file its law refuses (LLP 1172.026.004.002.001 §1, item 5; LLP 1177.010 W10). 2,106 to 2,226 counted lines."],
 ]
 
 [[piece]]

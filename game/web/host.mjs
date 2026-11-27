@@ -124,7 +124,7 @@ export async function open(canvas, options = {}) {
     media.addEventListener('change', ratioChanged); resized();
   }; ratioChanged(); EMBED && (mountClose.ready = true);
   listen(document, 'visibilitychange', () => { if (document.hidden) release(); request('suspend', { value: document.hidden }).catch(failure); });
-  if (document.hidden) await request('suspend', { value: true });
+  if (document.hidden || workerOptions.hidden) await request('suspend', { value: document.hidden });
   const action = BRIDGE && ((name, down) => {
     if (closing) return Promise.reject(Error('session closed; fix: open a new game'));
     if (!actions.includes(name)) throw Error(`unknown action ${name}; fix: declare the action in the schema`);
@@ -151,7 +151,7 @@ export async function open(canvas, options = {}) {
     advance: n => request('advance', { n }), draw: phase => request('draw', { phase }),
     clock: value => { SOUND && sound?.then(s => s?.clock(value === 'held')); return request('clock', { value }); },
     suspend: value => { if (value) release(); SOUND && sound?.then(s => s?.suspend(value)); return request('suspend', { value }); },
-    state: () => request('state'), save: () => request('save'), load: bytes => request('load', { bytes }),
+    state: () => request('state'), save: () => request('save')/* PAGE_SAVE */, load: bytes => request('load', { bytes }),
     /* PAGE_STORE_API */
     barrier: () => request('barrier'),
     // Test control seam.

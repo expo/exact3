@@ -1,4 +1,44 @@
 use super::*;
+
+/// The text, size and width a size-only measurer reads from a styled request.
+pub(crate) fn sized(r: &exact_scene::text::Measurement<'_>) -> (String, f32, f32) {
+    let width = match r.width {
+        exact_kernel::AxisOffer::Definite(w) => w,
+        exact_kernel::AxisOffer::MinContent => 0.,
+        exact_kernel::AxisOffer::MaxContent => f32::INFINITY,
+    };
+    let text = r.runs.iter().map(|run| run.text.as_ref()).collect();
+    (text, r.runs[0].style.font_size, width)
+}
+
+/// A grid measurer for the crate's own tests: half the size per character, one size a line.
+pub(crate) fn test_host(viewport: Viewport) -> HostInputs {
+    struct Grid;
+    impl exact_scene::text::StyledPlatform for Grid {
+        fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+            let (text, size, width) = sized(r);
+            let advance = size / 2.;
+            let wrap = ((width / advance).floor() as usize).max(1);
+            let (mut widest, mut lines) = (0, 0);
+            for line in text.split('\n') {
+                let n = line.chars().count();
+                widest = widest.max(n.min(wrap));
+                lines += n.max(1).div_ceil(wrap);
+            }
+            Metrics::new(
+                (advance * widest as f32).min(width),
+                size * lines as f32,
+                size - size / 4.,
+            )
+        }
+    }
+    HostInputs {
+        viewport,
+        platform: Box::new(Grid),
+        column: exact_kernel::style::metrics::Column::Web,
+    }
+}
+
 use std::time::Instant;
 
 /// Rows the adapter reads from the core: the reader's and the pending delta's.
@@ -41,7 +81,7 @@ fn host_work_bounds_cover_cold_blocked_idle_and_recovery() {
             height: 640.,
             font: 16.,
         };
-        let mut engine = CoreEngine::new(&plan, 7, viewport).unwrap();
+        let mut engine = CoreEngine::new(&plan, 7, test_host(viewport)).unwrap();
         engine.open("/").unwrap();
         let timed = |e: &mut CoreEngine<'_>, name, expected, operation: fn(&mut CoreEngine<'_>)| {
             let before = observed_reads(e);
@@ -101,20 +141,20 @@ fn host_work_bounds_cover_cold_blocked_idle_and_recovery() {
 }
 
 #[test]
-fn changed_label_reaches_the_host_in_one_side_row() {
+fn a_changed_label_reaches_the_host_at_one_node() {
     for nodes in [8, 64] {
-        let source = format!("component App\n  state name = \"before\"\n  action edit(value: string)\n    name = value\n  view\n    view\n      text \"edit\" testId=\"edit\" input=edit aria-label=name\n{}", "      text \"retained\" aria-label=\"retained\"\n".repeat(nodes - 2));
+        let source = format!("component App\n  state name = \"#112233\"\n  action edit(value: string)\n    name = value\n  view\n    view\n      text \"edit\" testId=\"edit\" input=edit aria-label=name\n{}", "      text \"retained\" aria-label=\"retained\"\n".repeat(nodes - 2));
         let plan = contract::compile(&source).unwrap();
         let mut outputs = Vec::new();
         for seed in [false, true] {
             let mut host = CoreEngine::new(
                 &plan,
                 1,
-                Viewport {
+                test_host(Viewport {
                     width: 320.,
                     height: 640.,
                     font: 16.,
-                },
+                }),
             )
             .unwrap();
             host.open("/").unwrap();
@@ -140,7 +180,7 @@ fn changed_label_reaches_the_host_in_one_side_row() {
             assert_eq!(
                 host.post(Event::Text {
                     node,
-                    text: "after".into()
+                    text: "#345678".into()
                 }),
                 Verdict::Queued
             );
@@ -164,7 +204,7 @@ fn changed_label_reaches_the_host_in_one_side_row() {
             assert_eq!(edit.labels.len(), 1);
             assert_eq!(edit.labels[0].node, node);
             scene.apply(&edit).unwrap();
-            assert_eq!(scene.row::<exact_scene::Label>(node).unwrap().1, "after");
+            assert_eq!(scene.row::<exact_scene::Label>(node).unwrap().1, "#345678");
             assert_eq!(scene.tables().sides.labels.len(), nodes - 1);
             edit.header.generation = 0;
             outputs.push(format!("{edit:?}"));
@@ -202,11 +242,11 @@ fn scroll_reports_do_not_read_the_retained_children() {
         let mut host = CoreEngine::new(
             &plan,
             7,
-            Viewport {
+            test_host(Viewport {
                 width: 320.,
                 height: 640.,
                 font: 16.,
-            },
+            }),
         )
         .unwrap();
         host.open("/").unwrap();
@@ -273,7 +313,7 @@ fn a_shown_input_after_an_unpublished_route_change_reads_every_node() {
             height: 640.,
             font: 16.,
         };
-        let mut host = CoreEngine::new(&plan, 7, viewport).unwrap();
+        let mut host = CoreEngine::new(&plan, 7, test_host(viewport)).unwrap();
         host.open("/").unwrap();
         let cold = host.take_revision().unwrap().unwrap();
         let h = cold.header;
@@ -331,10 +371,10 @@ fn delta_built_revisions_equal_a_cold_projection() {
         height: 640.,
         font: 16.,
     };
-    let mut host = CoreEngine::new(&plan, 7, viewport).unwrap();
+    let mut host = CoreEngine::new(&plan, 7, test_host(viewport)).unwrap();
     host.open("/").unwrap();
     let mut scene = exact_scene::Snapshot::default();
-    let mut present = |host: &mut CoreEngine<'_>, scene: &mut exact_scene::Snapshot| {
+    let present = |host: &mut CoreEngine<'_>, scene: &mut exact_scene::Snapshot| {
         let revision = host.take_revision().unwrap().unwrap();
         scene.apply(&revision).unwrap();
         let h = revision.header;
@@ -359,7 +399,7 @@ fn delta_built_revisions_equal_a_cold_projection() {
         assert!(updates.is_some(), "{value} changes properties only");
         assert_eq!(present(&mut host, &mut scene), 0, "{value}");
         in_place_equals_rebuild(&mut host);
-        let mut cold = CoreEngine::new(&plan, 7, viewport).unwrap();
+        let mut cold = CoreEngine::new(&plan, 7, test_host(viewport)).unwrap();
         cold.open("/").unwrap();
         let typed = Event::Text {
             node: edit,
@@ -372,5 +412,91 @@ fn delta_built_revisions_equal_a_cold_projection() {
             .apply(&cold.take_revision().unwrap().unwrap())
             .unwrap();
         assert_eq!(scene.tables(), fresh.tables(), "{value}");
+    }
+}
+
+#[test]
+fn a_moved_row_republishes_only_the_rows_whose_published_frame_changes() {
+    struct Grid;
+    impl exact_scene::text::StyledPlatform for Grid {
+        fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+            let (text, ..) = sized(r);
+            Metrics::new(10., 24. * text.len().max(1) as f32, 20.)
+        }
+    }
+    for following in [8, 64] {
+        let source = format!(
+            "component App\n  state label = \"a\"\n  action edit(value: string)\n    label = value\n  view\n    column\n      text label input=edit testId=\"edit\"\n{}",
+            "      view height=10\n        view height=4\n        view height=6\n".repeat(following)
+        );
+        let plan = contract::compile(&source).unwrap();
+        for seed in [false, true] {
+            let viewport = Viewport {
+                width: 320.,
+                height: 640.,
+                font: 16.,
+            };
+            let host_inputs = HostInputs {
+                viewport,
+                platform: Box::new(Grid),
+                column: exact_kernel::style::metrics::Column::Web,
+            };
+            let mut host = CoreEngine::new(&plan, 1, host_inputs).unwrap();
+            host.open("/").unwrap();
+            let cold = host.take_revision().unwrap().unwrap();
+            let h = cold.header;
+            host.acknowledge(Acknowledgement::new(1, h.revision, h.generation));
+            let Answered::Node(Some(node)) = host
+                .sync(Question::Find {
+                    test_id: "edit".into(),
+                })
+                .unwrap()
+            else {
+                panic!("missing editor")
+            };
+            let text = Event::Text {
+                node,
+                text: "ab".into(),
+            };
+            assert_eq!(host.post(text), Verdict::Queued);
+            assert_eq!(host.run(), Verdict::Accepted);
+            let before = host.last.as_ref().unwrap().tables.items.clone();
+            let start = Instant::now();
+            if seed {
+                // The adapter's in-place update, given a frame that is new at every call, so
+                // every visited row reads as moved.
+                let core = host.session.as_ref().unwrap().core();
+                let updates = core.pending_updates().unwrap();
+                let calls = std::cell::Cell::new(0u32);
+                let frame = |_: &_| {
+                    calls.set(calls.get() + 1);
+                    [calls.get() as f32; 4]
+                };
+                let mut numbers = host.numbers.clone();
+                let last = host.last.as_ref().unwrap();
+                let next = host.sites.update(core, &mut numbers, last, updates, frame);
+                host.last = Some(next.unwrap());
+            } else {
+                host.take_revision().unwrap().unwrap();
+            }
+            let elapsed = start.elapsed();
+            let last = host.last.as_ref().unwrap();
+            let changed = before
+                .iter()
+                .zip(&last.tables.items)
+                .filter(|(a, b)| a != b)
+                .count();
+            let republished = last.rows.republished();
+            println!(
+                "{following} following subtrees, seed {seed}: {republished} rows republished, {changed} changed, in {} us",
+                elapsed.as_micros()
+            );
+            // The edited text, its moved siblings and the column; the root fills the viewport.
+            assert_eq!(changed, following + 2);
+            assert_eq!(republished == changed, !seed);
+            if !seed {
+                in_place_equals_rebuild(&mut host);
+            }
+        }
     }
 }

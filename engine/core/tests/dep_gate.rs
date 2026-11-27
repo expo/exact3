@@ -14,38 +14,44 @@ fn successful(output: Output) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-fn normal_tree(root: &Path, package: &str, locked: bool) -> Vec<String> {
+/// Cargo separates the roots of a multi-package tree by a blank line.
+fn check_trees(root: &Path, allowed: &[&[&str]], locked: bool) -> Result<(), String> {
     let mut cargo = Command::new(env!("CARGO"));
     cargo.current_dir(root).args([
         "tree",
         "--offline",
-        "-p",
-        package,
         "--target",
         "all",
         "--edges",
         "normal",
         "--prefix",
         "none",
+        "--no-dedupe",
         "--format",
         "{p}",
     ]);
+    for tree in allowed {
+        cargo.args(["-p", tree[0]]);
+    }
     if locked {
         cargo.arg("--locked");
     }
-    successful(cargo.output().unwrap())
-        .lines()
-        .map(|line| line.split_whitespace().next().unwrap().to_owned())
-        .collect()
-}
-
-fn check_tree(root: &Path, package: &str, allowed: &[&str], locked: bool) -> Result<(), String> {
-    let actual = normal_tree(root, package, locked);
+    let output = successful(cargo.output().unwrap());
+    let actual: Vec<Vec<_>> = output
+        .trim_end()
+        .split("\n\n")
+        .map(|group| {
+            group
+                .lines()
+                .map(|line| line.split_whitespace().next().unwrap())
+                .collect()
+        })
+        .collect();
     if actual == allowed {
         Ok(())
     } else {
         Err(format!(
-            "{package} normal dependency tree: {actual:?}, expected {allowed:?}"
+            "normal dependency trees: {actual:?}, expected {allowed:?}"
         ))
     }
 }
@@ -53,11 +59,9 @@ fn check_tree(root: &Path, package: &str, allowed: &[&str], locked: bool) -> Res
 #[test]
 fn core_product_closure() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    check_tree(root, "exact-core", &["exact-core"], true).unwrap();
-    check_tree(
+    check_trees(
         root,
-        "exact-core-http",
-        &["exact-core-http", "exact-core"],
+        &[&["exact-core"], &["exact-core-http", "exact-core"]],
         true,
     )
     .unwrap();
@@ -74,13 +78,13 @@ fn core_product_closure() {
     let manifest = seed.path().join("Cargo.toml");
     let base = "[package]\nname = \"exact-core\"\nversion = \"0.1.0\"\n[lib]\npath = \"lib.rs\"\n";
     fs::write(&manifest, base).unwrap();
-    check_tree(seed.path(), "exact-core", &["exact-core"], false).unwrap();
+    check_trees(seed.path(), &[&["exact-core"]], false).unwrap();
     fs::write(
         &manifest,
         format!("{base}[dependencies]\nextra = {{ path = \"extra\" }}\n"),
     )
     .unwrap();
-    let refusal = check_tree(seed.path(), "exact-core", &["exact-core"], false).unwrap_err();
+    let refusal = check_trees(seed.path(), &[&["exact-core"]], false).unwrap_err();
     assert!(refusal.contains("[\"exact-core\", \"extra\"]"), "{refusal}");
     println!("dependency seed refused: {refusal}");
 }

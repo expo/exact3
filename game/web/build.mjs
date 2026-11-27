@@ -113,7 +113,7 @@ export function assertNoCheckOnly(exports, code) {
   assert.deepEqual(found, [], `a delivery holds what a check build alone may: ${found.join(', ')}; fix: export test and architecture hooks only in their check builds`);
 }
 export const protocolOf = (table, capabilities = []) => Object.fromEntries(Object.entries(table)
-  .filter(([, row]) => !row['@capability'] || capabilities.includes(row['@capability'])).map(([name, { '@capability': _, ...fields }]) => [name, fields]));
+  .filter(([, row]) => !row['@capability'] || capabilities.includes(row['@capability'])).map(([name, { '@capability': _, ...fields }]) => [name, Object.fromEntries(Object.entries(fields).map(([key, kind]) => [key, typeof kind === 'string' ? kind : capabilities.reduce((value, cap) => kind[cap] ?? value, kind.default)]))]));
 export function assertHeard(game, names, exports) {
   const registered = Object.values(names).includes(AUDIO_LIST);
   assert(!registered || exports.includes('sound_new'), `${game} registers sound (exact_game_audio::list()) and its wasm exports no sound hook, so it would play nothing; fix: add exact_game_web_sound::export!(<the game's sounds>); beside exact_game_web::export!`);
@@ -363,7 +363,7 @@ export async function build(argv = process.argv) {
     const lines = (await readFile(`game/web/${file}`, 'utf8')).trimEnd().split('\n').length;
     if (file.endsWith('.rs')) rustLines += lines;
     else if (file === 'build-ledger.mjs') assert(lines <= 90, 'ledger source ceiling: 90 lines');
-    else if (file === 'pages.mjs') assert(lines <= 105, `page description reader ceiling: ${lines}/105 lines`);
+    else if (file === 'pages.mjs') assert(lines <= 112, `page description reader ceiling with the Bun pin: ${lines}/112 lines`);
     else if (file === 'plain.mjs') { assert(lines <= 50, `plain conversion ceiling: ${lines}/50`); shippedJsLines += lines; }
     else if (file === 'head.mjs') assert(lines <= 100, `the head's reader ceiling: ${lines}/${100} lines`);
     else if (file === 'bun-pin.mjs') assert(lines <= 15, `the Bun pin's guard ceiling: ${lines}/15 lines`);
@@ -371,13 +371,13 @@ export async function build(argv = process.argv) {
     else shippedJsLines += lines;
   }
   const count = async file => (await readFile(`game/web/${file}`, 'utf8')).trimEnd().split('\n').length;
-  assert(await count('embed.mjs') <= 150 && await count('host.mjs') + await count('worker.mjs') <= 433, 'embedding source ceiling');
+  assert(await count('embed.mjs') <= 150 && await count('host.mjs') + await count('worker.mjs') <= 478, 'embedding source ceiling');
   const publicationRust = await Promise.all(['core/src/publish.rs', 'session/src/publications.rs', 'web/src/bridge.rs'].map(async path => (await readFile(`game/${path}`, 'utf8')).split(/\n#\[cfg\((?:test|all\(test, debug_assertions\))\)\]\nmod /)[0].split('\n').length));
   assert(publicationRust.reduce((a, b) => a + b, 0) <= 680, 'publication production Rust ceiling: 590 + 90 lines');
   const jsLines = shippedJsLines + buildJsLines;
   // Capability and build ceilings count their source even when a page omits them.
-  // The optional host bridge adds Rust 120, 86 script lines (typed input, callbacks, withdrawals, acknowledged packets, bounded sends, holds reconciled) and this file 11; a page's record kept with its save, 1; a tier allowance, 1; the bake's refusal naming what makes a page's assets, 1; the page host's lifecycle rules (close, stop, loss, suspension and refusals), 6 script lines; one refused save kept for reset, 1 script line; every byte row's numeric tier allowance and the Bun pin, 8 build lines; a refused save kept in the store's own place, never over an earlier one, and held in place when it cannot be, 28 script lines; the Bun pin's guard in a module of its own, which every door imports, and a tier's limit with the record's slack, -1 build line.
-  const ceilings = [946 + 685 + 120 + 120, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1];
+  // The optional host bridge adds Rust 120, 86 script lines (typed input, callbacks, withdrawals, acknowledged packets, bounded sends, holds reconciled) and this file 11; a page's record kept with its save, 1; a tier allowance, 1; the bake's refusal naming what makes a page's assets, 1; the page host's lifecycle rules (close, stop, loss, suspension and refusals), 6 script lines; one refused save kept for reset, 1 script line; every byte row's numeric tier allowance and the Bun pin, 8 build lines; a refused save kept in the store's own place, never over an earlier one, and held in place when it cannot be, 28 script lines; attended wall time and captured save metadata, 27 script lines; a wake retained through recovery, 14 script lines; one usable turn admits every owed absence, 9 script lines; the away topic shape checked before delivery, 1 build line; the Bun pin's guard in a module of its own, which every door imports, and a tier's limit with the record's slack, -1 build line.
+  const ceilings = [946 + 685 + 120 + 120, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1];
   assert(rustLines <= ceilings[0] && shippedJsLines <= ceilings[1] && buildJsLines <= ceilings[2], `source ceiling: Rust ${rustLines}/${ceilings[0]}, shipped JS ${shippedJsLines}/${ceilings[1]}, build.mjs ${buildJsLines}/${ceilings[2]}`);
   assertToolchainsAgree(await readFile('loop/tables/units/engine-game-miri.toml', 'utf8'), await readFile('tools/browser/cargo-check.mjs', 'utf8'));
   const markers = [...deliveryRefusalMarkers, ...(game.refusals?.marker ? [[`${game.name} refusal`, game.refusals.marker]] : [])];
@@ -414,9 +414,10 @@ export async function build(argv = process.argv) {
   const schema = await run(['cargo', 'run', '--manifest-path', 'game/Cargo.toml', '-p', game.package, '--example', 'schema', '--quiet'], schemaEnv);
   const [shapes, namesLine] = schema.split('\nexport const names = ');
   const schemaBuild = `${dist}/.bridge-schema.mjs`;
-  if (game.embed) await writeFile(schemaBuild, shapes);
-  const schemaValues = game.embed && await import(schemaBuild);
-  if (game.embed) await rm(schemaBuild);
+  if (game.embed || game.away) await writeFile(schemaBuild, shapes);
+  const schemaValues = (game.embed || game.away) && await import(schemaBuild);
+  if (game.embed || game.away) await rm(schemaBuild);
+  if (game.away) assert(schemaValues.messagesIn?.[game.away.topic] === 'U64', 'away topic must take U64 milliseconds; fix: export its message shape');
   const sidecar = JSON.parse(namesLine.replace(/;$/, ''));
   await writeFile(`${dist}/names.json`, JSON.stringify(sidecar));
   const exports = WebAssembly.Module.exports(compilerModule).map(e => e.name);
@@ -443,7 +444,7 @@ export async function build(argv = process.argv) {
     await run(bake, native).catch(e => { throw game.made ? new Error(`${e.message}: the page's assets are not all there; fix: \`${game.made}\` makes them and builds the page`) : e; });
   }
   if (!development) assertNoNames(wasm, sidecar, game.namesHeld?.[toolchain.kind] ?? []);
-  const messages = protocolOf(JSON.parse(await readFile('game/web/messages.json', 'utf8')), [...(heard ? ['sound'] : []), ...(bridge ? ['bridge'] : [])]);
+  const messages = protocolOf(JSON.parse(await readFile('game/web/messages.json', 'utf8')), [...(heard ? ['sound'] : []), ...(bridge ? ['bridge'] : []), ...(game.away ? ['away'] : [])]);
   const protocol = rows => `// Generated from messages.json.\nexport const messages = ${JSON.stringify(rows)};\n`;
   const tables = await Promise.all(refusalSources(game).map(async ([path, n]) => refusalTable(await readFile(path, 'utf8'), n)));
   const refusals = Object.assign({}, ...tables);
@@ -488,7 +489,7 @@ export async function build(argv = process.argv) {
   if (game.embed) { await writeFile(`${dist}/embed.html`, await readFile(join(game.dir, game.embed.html), 'utf8')); files.push('embed.html'); }
   let prodSources = baseSources, prodHtml = html, sourceModules;
   if (development) {
-    if (seed.startsWith('publish-') || seed.startsWith('embed-')) (await import('./tests/inject.mjs')).deliverySeed(baseSources, seed);
+    if (seed.startsWith('publish-') || seed.startsWith('embed-') || seed.startsWith('away-') || seed.startsWith('page-')) (await import('./tests/inject.mjs')).deliverySeed(baseSources, seed);
     await mkdir(`${dist}/ring/shared`, { recursive: true });
     await writeFile(`${dist}/index.html`, html);
     for (const [id, code] of Object.entries(baseSources)) { const rel = id.slice(2); await writeFile(`${dist}/${rel}`, marked(code)); files.push(rel); }

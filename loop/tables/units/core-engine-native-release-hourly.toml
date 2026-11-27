@@ -1,7 +1,7 @@
-check = "env RUSTFLAGS='--cfg exact_native --cfg exact_typography' cargo test --release -p exact-core-engine --test comparison -- --skip oracle::"
-builds = "Compile the optimized native field and typography carriers and applied scene reader together."
+check = "env RUSTFLAGS='--cfg exact_native --cfg exact_typography' cargo test --release -p exact-core-engine --test comparison -- --skip oracle:: && env RUSTFLAGS='--cfg exact_native --cfg exact_typography --cfg exact_canvas_images --cfg exact_scene_admission' cargo test --release -p exact-core-engine -p exact-core-plan --test comparison --test census -- --exact app_and_declared_fixture_plans host_comparison_matches_its_ledger styled_routes::image_sources_publish_and_replace_the_selected_image_row"
+builds = "Compile the optimized native field and typography carriers and applied scene reader, then the image-enabled scene catalogue."
 exclusive = ["build-directory"]
 gate = false
 package = "exact-core-engine"
-paths = ["engine/core", "engine/core-plan", "engine/core-regions", "engine/core-route", "engine/core-engine", "engine/api", "engine/host", "engine/interim", "scene"]
-reason = "Compare optimized mounted native input and the applied field, route and navigation chrome rows."
+paths = ["engine/core", "engine/core-plan", "engine/core-regions", "engine/core-route", "engine/core-engine", "engine/api", "engine/host", "engine/interim", "scene", "kernel"]
+reason = "Compare optimized mounted native input and the applied field, route and navigation chrome rows, and verify the image-enabled census, image edits and host ledger."

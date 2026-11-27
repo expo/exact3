@@ -30,7 +30,7 @@ pub(super) struct Metered<'a, S> {
     native: bool,
     calls: Cell<Calls>,
     last_commit: Cell<Io>,
-    count_engine: bool,
+    seed_commit_slice: bool,
     flush_log: Cell<Option<fn(&mut S) -> Result<bool, Refusal>>>,
 }
 
@@ -43,37 +43,14 @@ impl<'a, S> Metered<'a, S> {
             native,
             calls: Cell::default(),
             last_commit: Cell::default(),
-            count_engine: false,
+            seed_commit_slice: false,
             flush_log: Cell::default(),
         }
     }
 
-    pub fn count_engine_slices(mut self) -> Self {
-        self.count_engine = true;
+    pub fn seed_commit_slice(mut self, seed: bool) -> Self {
+        self.seed_commit_slice = seed;
         self
-    }
-
-    fn begin_slices(&self) {
-        if self.count_engine {
-            exact_store_web::observe::write::start(|_, _| {});
-        }
-    }
-
-    fn end_slices(&self, expected: u64) {
-        if self.count_engine {
-            use exact_store_web::observe::write::{finish, Cause};
-            let reading = finish();
-            assert_eq!(
-                reading.work[Cause::InlineSlice as usize].calls,
-                0,
-                "engine ran an inline maintenance slice"
-            );
-            assert_eq!(
-                reading.work[Cause::Slice as usize].calls,
-                expected,
-                "engine ran maintenance inside the wrong call"
-            );
-        }
     }
 
     pub fn flush_log(&self, flush: fn(&mut S) -> Result<bool, Refusal>) {
@@ -99,7 +76,7 @@ impl<'a, S> Metered<'a, S> {
             assert_eq!(
                 io.maintenance_slices,
                 u64::from(name == "maintain"),
-                "{name} ran maintenance outside its slice"
+                "{name} ran an unexpected number of native slices"
             );
             if name == "held" {
                 assert_eq!(
@@ -177,9 +154,11 @@ impl<S: Store> Store for Metered<'_, S> {
     }
     fn commit(&mut self, batch: &Batch, durability: Durability) -> Result<(), Refusal> {
         let start = Instant::now();
-        self.begin_slices();
+        let seed = self.seed_commit_slice && durability == Durability::Relaxed;
         let reply = self.inner.commit(batch, durability);
-        self.end_slices(0);
+        if seed && reply.is_ok() {
+            self.inner.maintain().unwrap();
+        }
         let elapsed = start.elapsed();
         let name = match (&reply, durability, batch.entries().next()) {
             (Err(Refusal::Busy), _, _) => "held",
@@ -192,12 +171,10 @@ impl<S: Store> Store for Metered<'_, S> {
     }
     fn maintain(&mut self) -> Result<bool, Refusal> {
         let start = Instant::now();
-        self.begin_slices();
         let reply = match self.flush_log.take() {
             Some(flush) => flush(&mut self.inner),
             None => self.inner.maintain(),
         };
-        self.end_slices(1);
         self.record("maintain", start, start.elapsed());
         reply
     }

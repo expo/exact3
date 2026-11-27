@@ -2,6 +2,38 @@ use super::*;
 use crate::{demand::ViewQuery, journal::Write, CoreSession, Turn};
 use alloc::boxed::Box;
 
+/// Inputs consumed when booting a fresh layout session.
+pub struct SessionInputs {
+    pub id: u64,
+    pub measure: Option<MeasurePoints>,
+    pub column: named::FontColumn,
+}
+impl From<u64> for SessionInputs {
+    fn from(id: u64) -> Self {
+        Self {
+            id,
+            measure: None,
+            column: Default::default(),
+        }
+    }
+}
+impl SessionInputs {
+    pub fn with_column(id: u64, index: usize) -> Option<Self> {
+        Some(Self {
+            id,
+            measure: None,
+            column: named::FontColumn::from_index(index)?,
+        })
+    }
+    pub fn session(self) -> CoreSession {
+        let mut result = CoreSession::new(self.id);
+        result.layout.column = self.column;
+        result.measurer = self
+            .measure
+            .map(|callback| Box::new(points::PlatformText(callback)) as Box<dyn TextMeasurer>);
+        result
+    }
+}
 impl CoreSession {
     pub fn with_text_measurer(session_id: u64, measurer: Box<dyn TextMeasurer>) -> Self {
         let mut s = Self::new(session_id);
@@ -32,11 +64,38 @@ impl CoreSession {
     pub(crate) fn flush_layout(&mut self) -> Result<(), CoreFault> {
         self.layout.flush(
             &mut self.scratch.journal,
-            self.measurer.as_deref().unwrap_or(&Monospace),
+            self.measurer.as_deref().unwrap_or(&MONOSPACE),
         )
     }
 }
 impl Turn<'_> {
+    /// A missing text binding contributes no run. An authored empty run still has metrics.
+    pub fn text_present(&mut self, id: SlotId, present: bool) -> Result<(), CoreFault> {
+        self.change_kind(id, LayoutKind::AbsentText, LayoutKind::Text, present)
+    }
+    pub(crate) fn field_multiline(&mut self, id: SlotId, multiline: bool) -> Result<(), CoreFault> {
+        self.change_kind(id, LayoutKind::Field, LayoutKind::TextArea, multiline)
+    }
+    fn change_kind(
+        &mut self,
+        id: SlotId,
+        off: LayoutKind,
+        on: LayoutKind,
+        enable: bool,
+    ) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            let Some(row) = s.layout.rows.get(id) else {
+                return Ok(());
+            };
+            if (row.kind == off || row.kind == on) && (row.kind == on) != enable {
+                let j = &mut s.scratch.journal;
+                s.layout.edit(id, j)?.kind = if enable { on } else { off };
+                s.layout.invalidate(id, j)?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn layout_node(
         &mut self,
         text: &str,
@@ -58,19 +117,21 @@ impl Turn<'_> {
                 style: ComputedStyle::default(),
                 inline: InlineStyle::default(),
                 parent,
-                subscribers: [None; 4],
-                inherit_next: [None; 4],
-                inherit_prev: [None; 4],
+                subscribers: [None; 7],
+                inherit_next: [None; 7],
+                inherit_prev: [None; 7],
                 first: None,
                 last: None,
                 prev: None,
                 next: None,
                 available: Available::root(space.validate()?),
                 measured: Measurement::default(),
+                precise: None,
                 rect: Rect::default(),
                 baseline: 0,
                 dirty: false,
                 participates: false,
+                caption: false,
             };
             s.layout.mount(id, row, &mut s.scratch.journal)?;
             if let Some(p) = parent {

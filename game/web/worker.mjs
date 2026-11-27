@@ -109,12 +109,32 @@ const drain = async () => {
 };
 const ran = n => { SOUND && heard?.take(); if (BRIDGE && n && inputCount && wasm.next_tick(pointer) > inputThrough.at) { postMessage(record('inputTaken', { through: inputThrough.id })); inputCount = inputBytes = 0; } };
 const pixels = () => { const o = output(), v = new DataView(o.buffer, o.byteOffset, 8); return [v.getUint32(0, true), v.getUint32(4, true)]; };
+const away = /* PAGE_AWAY */ null;
+// Only a usable turn admits an owed absence, after the device and assets arrive.
+// Show, load and recovery retain that debt until a visible or requested held turn.
+// Nothing ticks, attends or moves the mark before that turn admits the whole gap.
+let wall = 0, attending = false, waking = false;
+const attend = () => { if (away && attending && !suspended && !waking) wall = Math.max(wall, Date.now()); };
+const tellAway = () => {
+  if (!away || !waking) return;
+  const now = Math.max(wall, Date.now());
+  while (wall < now) {
+    const span = Math.min(now - wall, away.most);
+    put(encode({ at: wasm.next_tick(pointer), player: 0, kind: { name: 'Message', 0: { topic: away.topic, payload: [...encode(BigInt(span), 'U64')] } } }, input));
+    invoke('input'); wall += span;
+  }
+  waking = false;
+};
+function usable() {
+  current(); tellAway(); attend();
+}
 const advance = n => { invoke('advance', BigInt(n)); ran(n); };
 const turn = () => { const o = output(), v = new DataView(o.buffer, o.byteOffset, o.byteLength); return { draw: o[0] & 1, rest: o[0] & 2, phase: v.getFloat32(1, true), ticks: v.getUint32(5, true) }; };
 async function draw(phase, inspect = true) {
   current(); repaint = true; if (suspended) return;
   if (recovering) await recover();
   current(); if (recovering) return;
+  if (away && attending) usable();
   try { submitFrame(++submission, 0, phase); }
   catch (error) { if (/device lost/.test(error.message)) { recovering = true; return; } throw error; }
   const digest = inspect ? [...new Uint8Array(await crypto.subtle.digest('SHA-256', recordedFrame(output(), wasm.output_arena_len(pointer))))].map(b => b.toString(16).padStart(2, '0')).join('') : null;
@@ -126,18 +146,23 @@ async function draw(phase, inspect = true) {
   return { digest, report, hash: s.hash, state: s };
 }
 const schedule = () => {
-  if ((!held || repaint) && !suspended && !failed && !stopped && !recovering && callback === undefined) callback = requestAnimationFrame(now => {
+  if ((away || !held || repaint) && !suspended && !failed && !stopped && !recovering && callback === undefined) callback = requestAnimationFrame(now => {
     callback = undefined; enqueue(() => live(now));
   });
 };
 async function live(now) {
-  if ((held && !repaint) || suspended || failed || (stopped || recovering)) return;
-  if (held) { await draw(1, false); return; }
+  if ((!away && held && !repaint) || suspended || failed || (stopped || recovering)) return;
+  if (away) usable();
+  if (held) {
+    if (!away || repaint) await draw(1, false);
+    if (away) schedule();
+    return;
+  }
   invoke('live', now); const turned = turn();
   if (turned.ticks) ran(turned.ticks);
   if (turned.draw || repaint) await draw(repaint ? 1 : turned.phase, false);
   else if (BRIDGE) publish();
-  if (!turned.rest) schedule();
+  if (away || !turned.rest) schedule();
 }
 const wake = () => { invoke('clock', 2); schedule(); };
 const retry = () => { if (++losses >= 5) throw Error('the device was lost five times with no frame shown between; fix: reload the page'); };
@@ -154,17 +179,18 @@ async function arrive(attach, show) {
 }
 async function recover() {
   if (!recovering || suspended || (held && !repaint) || failed || stopped) return;
+  if (away && attending) waking = true;
   try {
     if (ASSETS) await (await wait(import('./assets.mjs'))).arrive(null, null);
     else { retry(); device.poll(); await wait(device.recover()); invoke('rebuild', device.generation()); }
   } catch (error) { if (!error.retry) throw error; enqueue(recover); return; }
-  current(); recovering = false; repaint = true; watchLoss(); wake();
+  current(); recovering = false; repaint = true; if (away && attending) waking = true; watchLoss(); wake();
 }
 function watchLoss() {
   const generation = device.generation();
   device.lost().then(() => {
     if (stopped || failed || generation !== device.generation()) return;
-    recovering = true; stopCallback(); enqueue(recover);
+    recovering = true; if (away && attending) waking = true; stopCallback(); enqueue(recover);
   }).catch(fail);
 }
 const stop = () => {
@@ -202,6 +228,7 @@ async function dispatch(data) {
       if (ASSETS) await assets.make({ wasm, pointer, put, invoke, output, device, decodeReplies, current, retry, signal: lifetime.signal, wait }, bytes); else { put(bytes); invoke('make'); }
       current();
       /* PAGE_STORE_RESTORE */
+      if (away) { const saved = startRefusal ? null : options.stored?.resume, mark = saved?.wall ?? saved?.page?.at; wall = Number.isSafeInteger(mark) && mark >= 0 ? mark : Date.now(); }
       const sound = SOUND && await wait(import('./sound-worker.mjs'));
       SOUND && current();
       SOUND && (heard = sound.worker(wasm, pointer, tickRate));
@@ -212,7 +239,9 @@ async function dispatch(data) {
       // A page shows no frame before the device holds its pictures of `start` (LLP 1183.006 B7).
       const arrived = ASSETS ? await assets.arrive(() => device.attach(0, canvas), () => draw(1)) : await arrive(() => device.attach(0, canvas), null);
       MARKS && performance.mark('start.attached');
-      current(); held = options.held ?? false; device.hold(held); const shown = ASSETS ? arrived : await arrive(null, () => draw(1, false)); recovering = false; watchLoss(); wake();
+      current(); held = options.held ?? false; device.hold(held); const shown = ASSETS ? arrived : await arrive(null, () => draw(1, false)); recovering = false;
+      if (away) { suspended = true; attending = true; device.hold(true); }
+      watchLoss(); wake();
       MARKS && performance.mark('start.drawn');
       return { ...state(), ...(ASSETS ? { first: shown.digest, uploads: shown.uploads } : {}), ...(startRefusal ? { storeError: String(await describe(startRefusal)) } : {}), ...(SOUND ? { sound: true } : {}) };
     }
@@ -223,6 +252,11 @@ async function dispatch(data) {
       if (suspended) throw Error('session suspended; fix: resume before advancing');
       if (!held) throw Error('clock live; fix: hold it before explicit advance');
       if (!Number.isSafeInteger(data.n) || data.n < 0) throw Error('invalid tick count; fix: use a nonnegative integer');
+      if (away) {
+        waking = true; repaint ||= recovering;
+        while (recovering) await recover();
+        usable();
+      }
       advance(data.n); return state();
     case 'draw': return draw(data.phase);
     case 'resize': {
@@ -232,10 +266,21 @@ async function dispatch(data) {
     }
     case 'clock':
       stopCallback(); held = data.value === 'held'; device.hold(held || suspended); invoke('clock', 3); await recover(); schedule(); return state();
-    case 'suspend': stopCallback(); suspended = data.value; device.hold(held || suspended); invoke('clock', 3); if (!suspended) { if (recovering) await recover(); schedule(); } return state();
+    case 'suspend':
+      stopCallback();
+      const returning = suspended && !data.value;
+      if (away && returning) waking = true;
+      suspended = data.value; device.hold(held || suspended); invoke('clock', 3);
+      if (!suspended) {
+        if (recovering) await recover();
+        schedule();
+      }
+      return state();
     case 'state': return state();
-    case 'save': invoke('save'); return [...output()];
-    case 'load': put(Uint8Array.from(data.bytes)); invoke('load'); SOUND && heard?.take(); if (BRIDGE) await draw(1, false); wake(); return state();
+    case 'save': invoke('save'); return away ? { bytes: [...output()], wall } : [...output()];
+    case 'load':
+      if (away && (!data.bytes || !Number.isSafeInteger(data.bytes.wall) || data.bytes.wall < 0 || !Array.isArray(data.bytes.bytes) || data.bytes.bytes.some(n => !Number.isInteger(n) || n < 0 || n > 255))) throw Error('a world needs its wall mark; fix: load the { bytes, wall } pair returned by save()');
+      put(Uint8Array.from(away ? data.bytes.bytes : data.bytes)); invoke('load'); if (away) { wall = data.bytes.wall; waking = true; } SOUND && heard?.take(); if (BRIDGE) await draw(1, false); wake(); return state();
     case 'barrier': return;
     // Test message seam.
     default: if (BRIDGE && data.type === 'publishedAck') { if (data.history !== bridgeHistory) return; bridgeBusy = false; publish(); return; } if (SOUND && data.type === 'sound') return heard.message(data.value); throw Error('unknown message; fix: use the host control surface');

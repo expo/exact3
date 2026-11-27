@@ -10,15 +10,29 @@ pub fn boolean(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
     Ok(())
 }
 pub fn param(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+    if f.depth != 0 {
+        return Err(Trap::BadParam {
+            pc: s.pc,
+            index: s.operand as u16,
+        });
+    }
     f.stack.push(f.scope.param(s.operand as u16, s.pc)?);
     Ok(())
 }
 pub fn index(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-    f.stack.push(f.scope.index(s.operand as u16, s.pc)?);
+    let depth = f.cut.checked_add(s.operand as u16).ok_or(Trap::BadScope {
+        pc: s.pc,
+        depth: u16::MAX,
+    })?;
+    f.stack.push(f.scope.index(depth, s.pc)?);
     Ok(())
 }
 pub fn item(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-    f.stack.push(f.scope.item(s.operand as u16, s.pc)?);
+    let depth = f.cut.checked_add(s.operand as u16).ok_or(Trap::BadScope {
+        pc: s.pc,
+        depth: u16::MAX,
+    })?;
+    f.stack.push(f.scope.item(depth, s.pc)?);
     Ok(())
 }
 
@@ -47,17 +61,33 @@ pub fn concat(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
     f.stack.push(Value::str(&[a, b].concat()));
     Ok(())
 }
-pub fn add(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-    let pc = s.pc;
-    let right = f.pop(pc)?;
-    let (Value::Number(left), Value::Number(right)) = (f.pop(pc)?, right) else {
-        return Err(s.mismatch(Opcode::Add));
+fn arithmetic(
+    f: &mut Frame<'_>,
+    s: &Step,
+    op: Opcode,
+    binary: fn(f64, f64) -> f64,
+) -> Result<(), Trap> {
+    let b = f.pop(s.pc)?;
+    let (Value::Number(a), Value::Number(b)) = (f.pop(s.pc)?, b) else {
+        return Err(s.mismatch(op));
     };
-    f.stack.push(Value::Number(left + right));
+    f.stack.push(Value::Number(binary(a, b)));
+    Ok(())
+}
+pub fn add(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+    arithmetic(f, s, Opcode::Add, |a, b| a + b)
+}
+pub fn mul(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+    arithmetic(f, s, Opcode::Mul, |a, b| a * b)
+}
+pub fn neg(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+    let n = f.pop(s.pc)?.as_number().ok_or(s.mismatch(Opcode::Neg))?;
+    f.stack.push(Value::Number(-n));
     Ok(())
 }
 pub fn equal(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-    let op = if s.operand == 0 {
+    let same_requested = s.operand == 0;
+    let op = if same_requested {
         Opcode::Eq
     } else {
         Opcode::Ne
@@ -65,7 +95,7 @@ pub fn equal(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
     let b = f.pop(s.pc)?;
     let a = f.pop(s.pc)?;
     let same = compare(&a, &b, false).ok_or(s.mismatch(op))?;
-    f.stack.push(Value::Bool(same == (op == Opcode::Eq)));
+    f.stack.push(Value::Bool(same == same_requested));
     Ok(())
 }
 pub(crate) fn compare(a: &Value, b: &Value, bits: bool) -> Option<bool> {

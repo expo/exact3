@@ -3,7 +3,7 @@
 //! selector is unrecorded; otherwise a recovery into a fresh log, published and certified
 //! before the log it replaces is retired.
 use super::log::Log;
-use super::volume::{own_name, Contents, Volume};
+use super::volume::{opened, own_name, Contents, Volume};
 use super::*;
 use exact_store_files::NativeNames;
 
@@ -185,6 +185,7 @@ impl Volume {
         let mut keep: Vec<PathBuf> = self.files.values().map(|e| e.path.clone()).collect();
         keep.push(self.dir.join(format!("m{}", root.manifest)));
         self.names.read(&self.dir)?;
+        super::names::tally(&self.dir, super::names::Op::Listing);
         let mut removed = 0;
         for e in fs::read_dir(&self.dir)? {
             let e = e?;
@@ -233,9 +234,10 @@ impl Volume {
         // The fresh log's allocation: whole steps for its contents and two units for the
         // floor the next close writes, made before anything is written.
         log.allocated = (bytes.len() as u64 + 2 * UNIT as u64).next_multiple_of(STEP);
-        let mut file = self.files[&k].file.try_clone()?;
+        let made = &self.files[&k];
+        let mut file = opened(&made.file, &made.path)?.try_clone()?;
         if self.seeded("RewriteInPlace") {
-            file = old.file.try_clone()?;
+            file = opened(&old.file, &old.path)?.try_clone()?;
         }
         self.names.resize(&file, log.allocated)?;
         if early {
@@ -287,7 +289,8 @@ impl Volume {
                 ..new
             };
             let mut e = self.files.remove(&k).ok_or(io::ErrorKind::NotFound)?;
-            (e.file, e.path) = (old.file.try_clone()?, old.path.clone());
+            let file = opened(&old.file, &old.path)?.try_clone()?;
+            (e.file, e.path) = (file.into(), old.path.clone());
             self.files.insert(live, e);
             self.write_root(new, &layout)?;
             self.names.unlink(&self.dir.join(format!("l{k}")))?;
@@ -311,7 +314,7 @@ impl Volume {
         let live = self.root.logs[1];
         if let Some(e) = self.files.get_mut(&live) {
             if let Contents::Log(l) = &mut e.contents {
-                l.close(&e.file, &mut self.names)?;
+                l.close(opened(&e.file, &e.path)?, &mut self.names)?;
             }
         }
         let ends = self.ends()?;

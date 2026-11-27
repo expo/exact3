@@ -36,7 +36,7 @@ const seeds = [
   ['refusalSink', 'host', ' : console.error(reason)', ' : undefined'],
   ['stopLoss', 'worker', 'stopped = true; lifetime.abort();', 'stopped = false;'],
   ['queuedStop', 'worker', "if (data.type === 'stop') {", 'if (false) {'],
-  ['queuedLoss', 'worker', 'if ((held && !repaint) || suspended || failed || (stopped || recovering)) return;', 'if ((held && !repaint) || suspended || failed || stopped) return;'],
+  ['queuedLoss', 'worker', 'if ((!away && held && !repaint) || suspended || failed || (stopped || recovering)) return;', 'if ((!away && held && !repaint) || suspended || failed || stopped) return;'],
   ['suspended', 'worker', 'if (!held && !suspended && !recovering)', 'if (!held && !recovering)'],
   ['firstLoss', 'worker', 'if (++losses >= 5)', 'if (++losses >= 1)'],
   ['frameRefusal', 'worker', '{ request, refused }', '{ request }'],

@@ -54,6 +54,25 @@ impl<V, B, D> Bindings<V, B, D> {
     pub fn clock_source(&self) -> usize {
         self.readers.len() - 1
     }
+    /// Subscribers woken by the session clock advancing in this candidate.
+    pub fn clock_readers(&self, changed: bool) -> BTreeSet<usize> {
+        if changed {
+            self.readers[self.clock_source()].iter().collect()
+        } else {
+            BTreeSet::new()
+        }
+    }
+    /// Read the candidate value, falling back to the committed source, and subscribe.
+    pub fn read<'a>(
+        &'a self,
+        id: usize,
+        changes: &'a BTreeMap<usize, V>,
+        reads: &mut BTreeSet<usize>,
+    ) -> Option<&'a V> {
+        let slot = self.slots.get(id)?;
+        reads.insert(id);
+        Some(changes.get(&id).unwrap_or(&slot.value))
+    }
     pub fn source(&mut self, core: &mut CoreSession, value: V) -> Result<u32, CoreFault> {
         let id = u32::try_from(self.slots.len()).map_err(|_| CoreFault::OutOfBounds)?;
         let cell = core.source(DemandValue::Bool(false))?;
@@ -103,6 +122,10 @@ impl<V> Default for Candidate<V> {
     }
 }
 impl<V> Candidate<V> {
+    /// Authored slots precede the graph's private derive cells.
+    pub fn written(&self, slots: usize) -> impl Iterator<Item = u32> + '_ {
+        self.changes.range(..slots).map(|(&index, _)| index as u32)
+    }
     pub fn stage<B, D>(
         &mut self,
         sources: &Bindings<V, B, D>,

@@ -17,6 +17,89 @@ pub(super) fn sync(file: &File) -> io::Result<()> {
     }
 }
 
+/// The file operations the host makes that read, by the file they name: opens, positioned
+/// reads and their bytes, length calls and directory listings. Counted in development
+/// builds only (LLP 1177.010 W10).
+#[cfg(any(test, feature = "observe"))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Count {
+    pub opens: u64,
+    pub reads: u64,
+    pub read_bytes: u64,
+    pub lengths: u64,
+    pub listings: u64,
+}
+/// The counts by kind of file: the partition directory and format 1's names in it, the
+/// selector, the slots, a manifest, a log, a run file, the incarnation directory, and the
+/// kernel's generator.
+#[cfg(any(test, feature = "observe"))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Work {
+    pub by: [Count; 8],
+}
+#[cfg(any(test, feature = "observe"))]
+thread_local! {
+    static WORK: std::cell::Cell<Work> = std::cell::Cell::new(Work::default());
+}
+/// A reading file operation, for the count.
+#[derive(Clone, Copy)]
+pub(super) enum Op {
+    Open,
+    Read(usize),
+    Length,
+    Listing,
+}
+/// Counts `op` on `path` in a development build; a production build counts nothing.
+#[inline(always)]
+pub(super) fn tally(_path: &Path, _op: Op) {
+    #[cfg(any(test, feature = "observe"))]
+    WORK.with(|w| {
+        let mut x = w.get();
+        let leaf = _path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        let own = super::volume::own_name(leaf);
+        let kind = match leaf {
+            "urandom" => 7,
+            "selector" => 1,
+            "0" if _path
+                .parent()
+                .and_then(|p| p.file_name())
+                .is_some_and(|p| p.to_str().is_some_and(super::incarnation_name)) =>
+            {
+                2
+            }
+            _ if own && leaf.starts_with('m') => 3,
+            _ if own && leaf.starts_with('l') => 4,
+            _ if own && leaf.starts_with('r') => 5,
+            _ if super::incarnation_name(leaf) => 6,
+            _ => 0,
+        };
+        let c = &mut x.by[kind];
+        match _op {
+            Op::Open => c.opens += 1,
+            Op::Read(n) => (c.reads, c.read_bytes) = (c.reads + 1, c.read_bytes + n as u64),
+            Op::Length => c.lengths += 1,
+            Op::Listing => c.listings += 1,
+        }
+        w.set(x);
+    });
+}
+/// The file operations counted on this thread since the last call.
+#[cfg(any(test, feature = "observe"))]
+pub fn take_work() -> Work {
+    WORK.take()
+}
+/// A whole file read by name: an open, a length and a read, counted.
+pub(super) fn read_whole(path: &Path) -> io::Result<Vec<u8>> {
+    let b = fs::read(path);
+    tally(path, Op::Open);
+    tally(path, Op::Length);
+    tally(path, Op::Read(b.as_ref().map_or(0, Vec::len)));
+    b
+}
+
 /// A test fails the first operation this answers with an error kind, in every `Names` it shares.
 #[cfg(test)]
 pub(super) type Fault =
@@ -300,6 +383,8 @@ impl Names {
             }
             use std::io::Read;
             File::open("/dev/urandom")?.read_exact(&mut b)?;
+            tally(Path::new("/dev/urandom"), Op::Open);
+            tally(Path::new("/dev/urandom"), Op::Read(b.len()));
             let x = u128::from_le_bytes(b);
             if x as u64 != 0 && x >> 64 != 0 {
                 return Ok(x);

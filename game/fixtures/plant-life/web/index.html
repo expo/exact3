@@ -102,7 +102,7 @@ ol { margin: 0; padding-left: 1.2rem; }
 <script type="module">
 import { open } from './host.mjs';
 const $ = selector => document.querySelector(selector), query = new URLSearchParams(location.search);
-const COMMAND = 'plant-life.command', PAGE = 'plant-life.page', HZ = 30, MAX_AWAY = 30 * 24 * 60 * 60 * HZ;
+const COMMAND = 'plant-life.command', PAGE = 'plant-life.page', HZ = 30;
 const state = window.published = {}, DIRS = ['north', 'south', 'east', 'west'], KEYS = { north: 'W', south: 'S', east: 'D', west: 'A' };
 const name = kind => state.catalogue?.crops[kind]?.name ?? `seed ${kind}`;
 const coins = n => `${Number(n).toLocaleString('en')}¢`;
@@ -207,10 +207,7 @@ const bagFrom = first => sent(game?.send(PAGE, first));
 // A backpack's first row past its end is published as the last page's: the page chooses what it was shown.
 let asked;
 const follow = () => { const b = state.backpack, s = state.shown; if (!b || !s || b.first === s.first) asked = undefined; else if (asked !== b.first) bagFrom(asked = b.first); };
-// A save carries the wall time it was taken at, in its own write: never earlier than the time of the save before
-// it, so a clock set back and then corrected invents no time away. A keep refused is said.
-let savedAt = 0;
-const keep = () => game.keep(undefined, { at: savedAt = Math.max(Date.now(), savedAt) }).then(() => true, error => { $('#error').textContent = error.message; return false; });
+const keep = () => game.keep().then(() => true, error => { $('#error').textContent = error.message; return false; });
 window.game = open($('canvas'), {
   held: query.has('held'), keyTarget: $('#garden'), allowFallback: query.has('allow-fallback'),
   onPublish(key, value) { state[key] = value; if (value !== null) render[key]?.(value); if (key === 'backpack' || key === 'shown') queueMicrotask(follow); },
@@ -218,15 +215,6 @@ window.game = open($('canvas'), {
   onError(error) { $('#error').textContent = error; },
 });
 game = await window.game.catch(error => { $('#error').textContent = error.message; throw error; });
-// A garden restored from a save is told the time from that save's wall time to now, once, in spans it accepts, at
-// its first tick; a clock earlier than the save's tells nothing. A reload before the next save restores that save
-// again, and is told the longer span.
-const at = game.record?.at;
-if (Number.isSafeInteger(at)) {
-  savedAt = at;
-  let ticks = Math.floor((Date.now() - at) * HZ / 1000);
-  while (ticks > 0) { const span = Math.min(ticks, MAX_AWAY); await game.send(COMMAND, { name: 'Away', 0: BigInt(span) }); ticks -= span; }
-}
 for (const b of document.querySelectorAll('[data-action]')) {
   const action = b.dataset.action;
   b.addEventListener('click', () => sent((async () => { await game.press(action); await game.release(action); })()));

@@ -28,6 +28,7 @@ mod schema {
         ];
         println!("export const publications = {{{}}};", rows.join(","));
         let commands = [
+            row(Publication::<u64>::named(exact_game_plant_life::AWAY)),
             row(Publication::<Command>::named(
                 exact_game_plant_life::COMMAND,
             )),

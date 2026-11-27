@@ -3,5 +3,5 @@ check = "cargo test --release -p exact-core -p exact-core-http --lib --test stre
 gate = false
 platform = "linux"
 package = "exact-core-http"
-paths = ["engine/core"]
+paths = ["engine/core", "kernel"]
 reason = "Check the compiled storage of core samplers and exercise streamed decoding and publication in the release profile."

@@ -172,9 +172,9 @@ test('a posted message that reads wasm after stop is refused', async () => {
 });
 
 test('a registered timer that reads wasm after stop is refused', async () => {
-  const from = 'recovering = false; watchLoss(); wake();';
+  const from = '      watchLoss(); wake();';
   assert(sources.worker.includes(from));
-  const changed = { ...sources, worker: sources.worker.replaceAll(from, 'recovering = false; watchLoss(); setTimeout(() => wasm.state(pointer), 0); wake();') };
+  const changed = { ...sources, worker: sources.worker.replaceAll(from, '      watchLoss(); setTimeout(() => wasm.state(pointer), 0); wake();') };
   const result = await run('startup', changed, variant(0, changed), -1);
   assert(result.error?.includes('no wasm after free'), result.error);
 });

@@ -5,7 +5,7 @@ use exact_core::{scene_delta::StringProperty, scene_names::HostRow, style_ir::Di
 use exact_core_plan::Site;
 use exact_kernel::{
     bars::{fact, header_bar, Bar, Tree},
-    NodeFacts, NodeType, PropId, PropList, StyleProps,
+    NodeFacts, NodeType, PropId, StyleProps,
 };
 use exact_scene::{FieldHints, Kind, Sides};
 use std::collections::BTreeSet;
@@ -25,23 +25,26 @@ impl Tree for RouteTree<'_> {
 impl Navigation {
     pub fn node(&mut self, host: &HostRow, site: Site<'_>, control: &str) -> Result<(), String> {
         let props_read = &host.row.properties;
-        let mut props = PropList::new();
-        for (key, kind) in [
-            (PropId::SemanticTag, StringProperty::SemanticTag),
-            (PropId::NavigationBar, StringProperty::NavigationBar),
-            (PropId::AccessibilityRole, StringProperty::RoleTokens),
-        ] {
-            if let Some(text) = props_read.owned(kind).map_err(|e| format!("{e:?}"))? {
-                props.set(key, text.into());
-            }
-        }
-        props.set(PropId::Type, control.into());
+        let mut props = super::publication::properties(
+            Some(control),
+            Some(&host.row),
+            &[
+                (PropId::SemanticTag, StringProperty::SemanticTag),
+                (PropId::NavigationBar, StringProperty::NavigationBar),
+                (PropId::AccessibilityRole, StringProperty::RoleTokens),
+            ],
+        )
+        .map_err(|e| format!("{e:?}"))?;
         if let Some(level) = props_read.heading_level() {
             props.set(PropId::AccessibilityHeadingLevel, i64::from(level).into());
         }
         let mut style = StyleProps::default();
         if host.row.layout.is_some_and(|l| l.display == Display::None) {
             style.display = exact_kernel::Display::None;
+        }
+        if host.row.layout.is_some_and(|l| l.appearance == 10) {
+            style.appearance = exact_kernel::Appearance::None;
+            style.written.set(exact_kernel::StyleId::Appearance);
         }
         let node = NodeFacts {
             id: host.node,

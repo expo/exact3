@@ -46,6 +46,8 @@ pub const SEED: u64 = 7;
 
 /// The topic of a [`Command`] sent into the world.
 pub const COMMAND: &str = "plant-life.command";
+/// The host's recorded absence in milliseconds.
+pub const AWAY: &str = "plant-life.away";
 
 /// What an action did, or why it did nothing: a [`Note`].
 pub const NOTE: CueKind = CueKind::named("plant-life.note");
@@ -242,6 +244,19 @@ impl Game for PlantLife {
         }
         schedule::run_due(w, seeded, schedule::now(w));
         for message in input.messages() {
+            if message.topic == AWAY {
+                match message
+                    .value::<u64>()
+                    .ok()
+                    .and_then(|ms| ms.checked_mul(u64::from(balance::HZ)))
+                {
+                    Some(ms) => farm::apply(w, seeded, Command::Away(ms / 1000)),
+                    None => {
+                        w.cue(NOTE, None, Note::new(What::Unreadable));
+                    }
+                }
+                continue;
+            }
             if message.topic != COMMAND {
                 continue;
             }

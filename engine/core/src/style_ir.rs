@@ -18,6 +18,29 @@ impl StylePropId {
     pub const PADDING: Self = Self(9);
     pub const GAP: Self = Self(10);
     pub const BORDER: Self = Self(11);
+    pub const BOX_SIZING: Self = Self(12);
+    pub const SHRINK: Self = Self(13);
+    pub const POSITION: Self = Self(14);
+    pub const TEXT_ALIGN: Self = Self(15);
+    pub const WEIGHT: Self = Self(16);
+    pub const APPEARANCE: Self = Self(17);
+    pub const SHORTHAND: Self = Self(18);
+    pub fn admission_gap(
+        self,
+        value: StyleValue,
+        control: bool,
+        root_or_direct_child: bool,
+    ) -> Option<&'static str> {
+        match (self, value) {
+            (Self::POSITION, StyleValue::Keyword(1)) if !root_or_direct_child => {
+                Some("layout.positioned-paint-order")
+            }
+            (Self::APPEARANCE, StyleValue::Keyword(1)) if control => {
+                Some("layout.native-control-size")
+            }
+            _ => None,
+        }
+    }
     pub fn custom(token: u16) -> Result<Self, CoreFault> {
         if token >= 0x8000 {
             return Err(MalformedStyle);
@@ -26,8 +49,13 @@ impl StylePropId {
     }
     fn accepts(self, v: StyleValue) -> bool {
         use StyleValue::*;
+        if let (Self::FONT_SIZE | Self::SHRINK, Factor(bits)) = (self, v) {
+            let factor = f32::from_bits(bits);
+            return factor.is_finite() && factor >= 0.;
+        }
         match self {
             Self::WIDTH | Self::HEIGHT => matches!(v, Length(_) | Percent(_) | Auto | Calc(_)),
+            Self::FONT_SIZE if matches!(v, NamedFont(id) if named::valid(id)) => true,
             Self::GAP | Self::PADDING | Self::BORDER | Self::FONT_SIZE => {
                 matches!(v, Length(_) | Percent(_) | Calc(_))
             }
@@ -36,6 +64,10 @@ impl StylePropId {
             Self::FLEX_DIRECTION => matches!(v, FlexDirection(_)),
             Self::ALIGN => matches!(v, Align(_)),
             Self::DIRECTION => matches!(v, Direction(_)),
+            Self::WEIGHT => matches!(v, Keyword(1..=1000) | HeadingWeight),
+            Self::TEXT_ALIGN => matches!(v, Keyword(1..=6)),
+            Self::APPEARANCE => matches!(v, Keyword(1..=2)),
+            Self::BOX_SIZING | Self::POSITION | Self::SHORTHAND => matches!(v, Keyword(0 | 1)),
             Self(id) => id >= 0x8000,
         }
     }
@@ -88,6 +120,10 @@ pub enum StyleValue {
     Align(Align),
     Direction(Direction),
     Calc(CalcExpr),
+    Keyword(u16),
+    Factor(u32),
+    NamedFont(u16),
+    HeadingWeight,
 }
 impl StyleValue {
     pub fn length(self, basis: i32) -> Result<Option<i32>, CoreFault> {
@@ -108,6 +144,7 @@ impl StyleValue {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StyleOperand {
     Value(StyleValue),
+    Implied(StyleValue),
     Var {
         token: u16,
         fallback: Option<StyleValue>,
@@ -128,18 +165,36 @@ pub struct StyleRule {
     pub property: StylePropId,
     pub operand: StyleOperand,
 }
+impl StyleOperand {
+    pub fn binding(value: StyleValue, written: bool) -> Self {
+        if written {
+            Self::Value(value)
+        } else {
+            Self::Implied(value)
+        }
+    }
+}
 impl StyleRule {
+    pub fn initial_content_box() -> Self {
+        Self {
+            selector: Default::default(),
+            specificity: 0,
+            order: 0,
+            property: StylePropId::BOX_SIZING,
+            operand: StyleOperand::Implied(StyleValue::Keyword(0)),
+        }
+    }
     fn validate(self) -> Result<(), CoreFault> {
         self.property.validate_operand(self.operand)
     }
 }
 impl StylePropId {
     fn validate_operand(self, operand: StyleOperand) -> Result<(), CoreFault> {
-        if !(Self::WIDTH.0..=Self::BORDER.0).contains(&self.0) && self.0 < 0x8000 {
+        if !(Self::WIDTH.0..=Self::SHORTHAND.0).contains(&self.0) && self.0 < 0x8000 {
             return Err(MalformedStyle);
         }
         let value = match operand {
-            StyleOperand::Value(v) => Some(v),
+            StyleOperand::Value(v) | StyleOperand::Implied(v) => Some(v),
             StyleOperand::Var { token, fallback } => {
                 StylePropId::custom(token)?;
                 fallback
@@ -355,9 +410,12 @@ impl StyleSite {
         state: &SelectorState,
         inline: &InlineStyle,
         parent: Option<&ComputedStyle>,
+        column: named::FontColumn,
     ) -> Result<ComputedStyle, CoreFault> {
         let mut style = ComputedStyle::default();
         if let Some(p) = parent {
+            style.text = p.text;
+            style.text.own_weight = false;
             style.color = p.color;
             style.direction = p.direction;
             style.font_size = p.font_size;
@@ -365,7 +423,7 @@ impl StyleSite {
             style.tokens.extend_from_slice(&p.tokens);
         }
         let rules = self.0.as_ref().map_or(&[][..], |ir| ir.rules.as_slice());
-        let mut winners = [None; StylePropId::BORDER.0 as usize];
+        let mut winners = [None; StylePropId::SHORTHAND.0 as usize];
         let mut custom = Vec::new();
         let cascade = rules
             .iter()
@@ -385,16 +443,37 @@ impl StyleSite {
             let resolved = resolve(token, &custom, parent, &mut Vec::new())?;
             set_token(&mut style.tokens, token, resolved)?;
         }
+        let mut named = None;
+        let mut shorthand = false;
         for (i, operand) in winners.into_iter().enumerate() {
             let Some(op) = operand else { continue };
             let prop = StylePropId(i as u16 + 1);
             let value = match op {
-                StyleOperand::Value(v) => Some(v),
+                StyleOperand::Value(v) | StyleOperand::Implied(v) => Some(v),
                 StyleOperand::Var { token, fallback } => style.token(token).or(fallback),
             };
             if let Some(v) = value.filter(|&v| prop.accepts(v)) {
-                style.apply(prop, v, parent.map_or(16 * 64, |p| p.font_size))?;
+                if !matches!(op, StyleOperand::Implied(_)) {
+                    style.written |= 1 << i;
+                }
+                match (prop, v) {
+                    (StylePropId::FONT_SIZE, StyleValue::NamedFont(id)) => named = Some(id),
+                    (StylePropId::FONT_SIZE, StyleValue::Factor(bits)) => {
+                        let base = parent.map_or(16., |s| s.text.size(s.font_size));
+                        style.set_font_points(base * f32::from_bits(bits))?;
+                    }
+                    (StylePropId::SHORTHAND, StyleValue::Keyword(on)) => shorthand = on == 1,
+                    (StylePropId::WEIGHT, StyleValue::HeadingWeight) => {
+                        if column.heading() != 0 {
+                            style.apply(prop, StyleValue::Keyword(column.heading()), 0)?;
+                        }
+                    }
+                    _ => style.apply(prop, v, parent.map_or(16 * 64, |p| p.font_size))?,
+                }
             }
+        }
+        if let Some(id) = named {
+            style.font_start(column, id, shorthand);
         }
         Ok(style)
     }
@@ -433,7 +512,7 @@ fn resolve(
             return Ok(parent.and_then(|p| p.token(current)).or(fallback));
         };
         match local[i].1 {
-            StyleOperand::Value(v) => return Ok(Some(v)),
+            StyleOperand::Value(v) | StyleOperand::Implied(v) => return Ok(Some(v)),
             StyleOperand::Var { token, fallback: f } => {
                 path.try_reserve(1)?;
                 path.push(current);
@@ -444,8 +523,68 @@ fn resolve(
     }
 }
 
+/// Inherited presence and values used by the scene’s font and paragraph rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextPresentation {
+    pub start: named::FontStart,
+    pub(crate) precise_size: u32,
+    pub font: bool,
+    pub colour: bool,
+    pub directed: bool,
+    pub alignment: u8,
+    pub weight: u16,
+    pub own_weight: bool,
+}
+impl TextPresentation {
+    pub fn size(self, fixed: i32) -> f32 {
+        if self.precise_size == 0 {
+            fixed as f32 / 64.
+        } else {
+            f32::from_bits(self.precise_size)
+        }
+    }
+    pub fn scene_weight(self, heading: bool) -> u16 {
+        if heading {
+            0
+        } else {
+            self.weight
+        }
+    }
+    pub fn alignment(self, direction: Direction) -> u32 {
+        let rtl = direction == Direction::Rtl;
+        match self.alignment {
+            0 if !self.directed => 0,
+            0 | 5 if self.directed => {
+                if rtl {
+                    3
+                } else {
+                    1
+                }
+            }
+            6 => {
+                if rtl {
+                    1
+                } else {
+                    3
+                }
+            }
+            code => u32::from(code),
+        }
+    }
+    pub(crate) fn flags(self) -> u8 {
+        u8::from(self.font)
+            | u8::from(self.colour) << 1
+            | u8::from(self.directed) << 2
+            | u8::from(self.own_weight) << 3
+            | u8::from(self.start != Default::default()) << 4
+            | u8::from(self.precise_size != 0) << 5
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ComputedStyle {
+    pub text: TextPresentation,
+    pub appearance: u8,
     pub width: StyleValue,
     pub height: StyleValue,
     pub padding: StyleValue,
@@ -457,6 +596,10 @@ pub struct ComputedStyle {
     pub display: Display,
     pub flex_direction: FlexDirection,
     pub align: Align,
+    pub border_box: bool,
+    pub relative: bool,
+    pub(crate) shrink_bits: u32,
+    written: u64,
     pub(crate) inherits: u8,
     tokens: Vec<(u16, Option<StyleValue>)>,
 }
@@ -474,12 +617,34 @@ impl Default for ComputedStyle {
             display: Display::Block,
             flex_direction: FlexDirection::Row,
             align: Align::Stretch,
-            inherits: 15,
+            border_box: true,
+            relative: false,
+            shrink_bits: 1f32.to_bits(),
+            text: Default::default(),
+            appearance: 0,
+            written: 0,
+            inherits: 127,
             tokens: Vec::new(),
         }
     }
 }
 impl ComputedStyle {
+    fn set_font_points(&mut self, size: f32) -> Result<(), CoreFault> {
+        self.font_size = crate::layout_seam::point_units(size)?;
+        self.text.font = true;
+        self.text.precise_size = if size == self.font_size as f32 / 64. {
+            0
+        } else {
+            size.to_bits()
+        };
+        Ok(())
+    }
+    pub fn shrink(&self) -> f32 {
+        f32::from_bits(self.shrink_bits)
+    }
+    pub fn written(&self, property: StylePropId) -> bool {
+        (1..=64).contains(&property.0) && self.written & (1 << (property.0 - 1)) != 0
+    }
     pub(crate) fn try_copy(&self) -> Result<Self, CoreFault> {
         Ok(Self {
             tokens: copy_slice(&self.tokens)?,
@@ -494,8 +659,11 @@ impl ComputedStyle {
             && self.border == other.border
             && self.display == other.display
             && self.font_size == other.font_size
+            && self.text.precise_size == other.text.precise_size
             && self.direction == other.direction
             && self.flex_direction == other.flex_direction
+            && self.border_box == other.border_box
+            && self.shrink_bits == other.shrink_bits
             && self.align == other.align
     }
     pub fn token(&self, k: u16) -> Option<StyleValue> {
@@ -505,33 +673,70 @@ impl ComputedStyle {
             .and_then(|i| self.tokens[i].1)
     }
     pub(crate) fn inherited_changes(&self, other: &Self) -> u8 {
-        u8::from(self.color != other.color)
-            | u8::from(self.font_size != other.font_size) << 1
-            | u8::from(self.direction != other.direction) << 2
+        u8::from(self.color != other.color || self.text.colour != other.text.colour)
+            | u8::from(
+                self.font_size != other.font_size
+                    || self.text.precise_size != other.text.precise_size
+                    || self.text.font != other.text.font,
+            ) << 1
+            | u8::from(
+                self.direction != other.direction || self.text.directed != other.text.directed,
+            ) << 2
             | u8::from(self.tokens != other.tokens) << 3
+            | u8::from(self.text.alignment != other.text.alignment) << 4
+            | u8::from(
+                self.text.weight != other.text.weight
+                    || self.text.start.weight != other.text.start.weight
+                    || self.text.start.weight_said != other.text.start.weight_said,
+            ) << 5
+            | u8::from(
+                self.text.start.leading != other.text.start.leading
+                    || self.text.start.leading_said != other.text.start.leading_said,
+            ) << 6
     }
     fn apply(&mut self, p: StylePropId, v: StyleValue, parent_font: i32) -> Result<(), CoreFault> {
         use StylePropId as P;
         match (p, v) {
-            (P::COLOR, _) => self.inherits &= !1,
+            (P::COLOR, _) => {
+                self.text.colour = true;
+                self.inherits &= !1;
+            }
+            (P::TEXT_ALIGN, _) => self.inherits &= !16,
+            (P::WEIGHT, _) => self.inherits &= !32,
             (P::FONT_SIZE, StyleValue::Length(_)) => self.inherits &= !2,
             (P::DIRECTION, _) => self.inherits &= !4,
             _ => {}
         }
         match (p, v) {
+            (P::BOX_SIZING, StyleValue::Keyword(k)) => self.border_box = k == 1,
+            (P::POSITION, StyleValue::Keyword(k)) => self.relative = k == 1,
+            (P::SHRINK, StyleValue::Factor(bits)) => self.shrink_bits = bits,
             (P::WIDTH, v) => self.width = v,
             (P::HEIGHT, v) => self.height = v,
             (P::PADDING, v) => self.padding = v,
             (P::GAP, v) => self.gap = v,
             (P::BORDER, v) => self.border = v,
             (P::COLOR, StyleValue::Color(c)) => self.color = c,
+            (P::TEXT_ALIGN, StyleValue::Keyword(k)) => self.text.alignment = k as u8,
+            (P::WEIGHT, StyleValue::Keyword(k)) => {
+                self.text.weight = k;
+                self.text.start.weight_said = true;
+                self.text.start.weight = k;
+                self.text.own_weight = true;
+            }
+            (P::APPEARANCE, StyleValue::Keyword(k)) => self.appearance = k as u8,
             (P::FONT_SIZE, v) => {
+                self.text.font = true;
+                self.text.precise_size = 0;
                 self.font_size = v.length(parent_font)?.ok_or(MalformedStyle)?.max(0)
             }
             (P::DISPLAY, StyleValue::Display(d)) => self.display = d,
             (P::FLEX_DIRECTION, StyleValue::FlexDirection(d)) => self.flex_direction = d,
             (P::ALIGN, StyleValue::Align(a)) => self.align = a,
-            (P::DIRECTION, StyleValue::Direction(d)) => self.direction = d,
+            (P::DIRECTION, StyleValue::Direction(d)) => {
+                self.text.directed = true;
+                self.direction = d;
+            }
             _ => return Err(MalformedStyle),
         }
         Ok(())
@@ -539,3 +744,4 @@ impl ComputedStyle {
 }
 
 pub mod literal;
+pub mod named;

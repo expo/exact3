@@ -15,13 +15,14 @@ pub enum StringProperty {
     NavigationBar,
     NavigationScroll,
     Id,
+    ImageSource,
 }
 
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 struct Fields {
     role: Option<u32>,
     level: Option<u32>,
-    strings: [Option<Text>; 10],
+    strings: [Option<Text>; 11],
 }
 
 #[derive(Clone, Default)]
@@ -142,10 +143,17 @@ pub enum Field {
     Text,
     Role,
     Heading,
+    Style(crate::style_ir::StylePropId, bool),
     String(StringProperty),
 }
 
 impl Field {
+    /// A refused text or lookup-name binding clears the value. Any other
+    /// binding refusal must abort the transaction.
+    pub fn unsets_on_refusal(self) -> bool {
+        matches!(self, Self::Text | Self::String(StringProperty::TestId))
+    }
+
     pub fn set_string(
         self,
         turn: &mut crate::Turn<'_>,
@@ -175,7 +183,7 @@ impl Field {
                 turn.set_string_property(id, StringProperty::RoleTokens, text)?;
                 turn.set_role(id, role.map(|r| r.1))
             }
-            Self::Heading => Err(CoreFault::TypeMismatch),
+            Self::Style(..) | Self::Heading => Err(CoreFault::TypeMismatch),
         }
     }
 }
@@ -184,7 +192,9 @@ impl Field {
 #[derive(Clone, Copy)]
 pub enum Operand<'a> {
     Text(&'a str),
+    Bool(bool),
     Level(u32),
+    Number(f64),
 }
 impl Field {
     pub fn publish(
@@ -198,14 +208,34 @@ impl Field {
         // The name index changes only after the property write has accepted the node.
         match (self, value) {
             (Self::Heading, Some(Operand::Level(n))) => turn.set_heading_level(id, n),
-            (_, Some(Operand::Level(_))) => Err(CoreFault::TypeMismatch),
+            (Self::Style(property, written), Some(operand)) => {
+                use crate::style_ir::{
+                    literal::{self, Literal},
+                    StyleOperand,
+                };
+                let value = match operand {
+                    Operand::Number(n) => Literal::Number(n),
+                    Operand::Bool(b) => Literal::Bool(b),
+                    Operand::Text(s) => Literal::Str(s),
+                    _ => return Err(CoreFault::TypeMismatch),
+                };
+                let typed = literal::value(property, value).ok_or(CoreFault::MalformedStyle)?;
+                turn.set_style_value(id, property, Some(StyleOperand::binding(typed, written)))
+            }
+            (Self::Style(..), None)
+            | (_, Some(Operand::Number(_) | Operand::Level(_) | Operand::Bool(_))) => {
+                Err(CoreFault::TypeMismatch)
+            }
             (_, Some(Operand::Text(text))) => self.set_string(turn, id, text, roles),
             (Self::Heading, None) => turn.clear_heading_level(id),
             (Self::String(k), None) => turn.clear_string_property(id, k),
             (Self::Text | Self::Role, None) => self.set_string(turn, id, "", roles),
         }?;
         match (self, value) {
-            (Self::Text, text) => names.show(id, text.is_some()),
+            (Self::Text, text) => {
+                turn.text_present(id, text.is_some())?;
+                names.show(id, text.is_some())
+            }
             (Self::String(StringProperty::TestId), Some(Operand::Text(name))) => {
                 names.rename(id, Some(name.into()))
             }
@@ -217,8 +247,9 @@ impl Field {
 
 /// Authored fields interpreted on a displayed text or input node.
 pub struct DisplayFields {
+    pub typography: Option<Typography>,
     pub role: Option<u32>,
-    pub heading: Option<(u32, f32)>,
+    pub heading: Option<(u32, f32, u32)>,
     pub label: Option<alloc::string::String>,
     pub text: Option<alloc::string::String>,
 }
@@ -231,7 +262,10 @@ impl super::TextNode {
             .map(|_| {
                 (
                     props.heading_level().unwrap_or(2),
-                    self.layout.map_or(16., |l| l.font_size as f32 / 64.),
+                    self.layout.map_or(16., |l| l.text.size(l.font_size)),
+                    self.layout
+                        .filter(|l| l.text.start.weight != 0)
+                        .map_or(400, |l| u32::from(l.text.start.weight)),
                 )
             });
         let value = if text {
@@ -242,6 +276,11 @@ impl super::TextNode {
             None
         };
         Ok(DisplayFields {
+            typography: if text || input {
+                self.typography(heading.is_some())
+            } else {
+                None
+            },
             role: props.role(),
             heading,
             label: props.owned(StringProperty::Label)?,
@@ -252,9 +291,91 @@ impl super::TextNode {
         })
     }
     pub fn frame(&self) -> [f32; 4] {
-        let r = self
-            .layout
-            .map_or_else(crate::layout_seam::Rect::default, |l| l.rect);
-        [r.x, r.y, r.width, r.height].map(|n| n as f32 / 64.)
+        let [x, y, w, h, _] = self.layout.map_or([0.; 5], |l| l.points());
+        [x, y, w, h]
     }
+}
+
+impl DisplayFields {
+    pub fn authored_role(&self, default: u32, decorative: bool, none: u32) -> Option<u32> {
+        if decorative
+            && self.role.is_none_or(|r| r == default)
+            && self.label.as_deref().is_none_or(str::is_empty)
+        {
+            Some(none)
+        } else {
+            self.role.filter(|r| *r != default)
+        }
+    }
+}
+pub struct ImageFields {
+    pub kind: u32,
+    pub source: alloc::string::String,
+    pub tint: Option<u32>,
+}
+impl super::TextNode {
+    pub fn image(&self, resolve: fn(&str) -> &str) -> Result<Option<ImageFields>, CoreFault> {
+        let Some(source) = self.properties.owned(StringProperty::ImageSource)? else {
+            return Ok(None);
+        };
+        let symbol = source.strip_prefix("symbol:");
+        let kind = if symbol.is_some() {
+            2
+        } else if source.starts_with("https://") || source.starts_with("http://") {
+            0
+        } else {
+            1
+        };
+        let tint = symbol
+            .and(self.layout)
+            .filter(|l| l.text.colour)
+            .map(|l| l.color);
+        let source = symbol
+            .map(resolve)
+            .map(alloc::string::String::from)
+            .unwrap_or(source);
+        Ok(Some(ImageFields { kind, source, tint }))
+    }
+    fn typography(&self, heading: bool) -> Option<Typography> {
+        let layout = self.layout?;
+        let font = layout.text.size(layout.font_size);
+        let leading = f32::from_bits(layout.text.start.leading);
+        Some(Typography {
+            font: (layout.text.font && !heading).then_some(font),
+            color: layout.text.colour.then_some(layout.color),
+            weight: layout.text.scene_weight(heading).into(),
+            own_weight: layout.text.own_weight.into(),
+            alignment: layout.text.alignment(layout.direction),
+            direction: if layout.text.directed {
+                layout.direction as u32 + 1
+            } else {
+                0
+            },
+            baseline: layout.points()[4],
+            line_height: font * leading,
+            has_line_height: leading != 0.,
+        })
+    }
+    pub fn paint_position(&self) -> Option<(bool, bool)> {
+        let l = self.layout?;
+        l.parent?;
+        let policy = self
+            .properties
+            .string(StringProperty::ImageSource)
+            .is_some_and(|s| s.starts_with("symbol:"));
+        (l.relative || policy).then_some((l.relative, policy))
+    }
+}
+
+/// The resolved typography of one text row in point units.
+pub struct Typography {
+    pub font: Option<f32>,
+    pub color: Option<u32>,
+    pub weight: u32,
+    pub own_weight: u32,
+    pub alignment: u32,
+    pub direction: u32,
+    pub baseline: f32,
+    pub line_height: f32,
+    pub has_line_height: bool,
 }

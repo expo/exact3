@@ -381,25 +381,24 @@ component App
     }
 }
 
-/// Border widths are admitted; border style and colour are not, so neither engine paints.
+/// Border style is not carried, and without it the current engine neither paints nor sizes
+/// a border, so a border width is refused with the style.
 #[test]
-fn a_bordered_view_publishes_what_the_current_engine_paints() {
+fn a_border_width_without_its_style_is_refused() {
     let plan = contract::compile(
         "component App\n  view\n    view border-width=2 testId=\"box\"\n      text \"inside\"\n",
     )
     .unwrap();
-    assert!(exact_core_plan::admit(&plan).unwrap().missing.is_empty());
+    let missing = exact_core_plan::admit(&plan).unwrap().missing;
+    assert_eq!(
+        missing.keys().collect::<Vec<_>>(),
+        ["layout.border-without-style"]
+    );
     let styled = contract::compile(
         "component App\n  view\n    view border-width=2 border-style=\"solid\" border-color=\"#123456\"\n      text \"inside\"\n",
     )
     .unwrap();
     assert!(!exact_core_plan::admit(&styled).unwrap().missing.is_empty());
-    let (mut core, mut interim) = pair(&plan, false).unwrap();
-    let mut run = Run::default();
-    open(&mut run, &mut core, &mut interim);
-    assert!(run.other.is_none(), "{:?}", run.other);
-    let paints = |t: exact_scene::Tables| t.sides.paints;
-    assert_eq!(paints(core.scene.tables()), paints(interim.scene.tables()));
 }
 
 #[test]

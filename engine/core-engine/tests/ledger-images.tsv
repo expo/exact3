@@ -1,0 +1,185 @@
+script	equal	geometry	other	refused
+hello	1	0	0	0
+oracle	169	0	0	1
+plans	10	0	0	0
+hello	hello	equal	applied scenes agree
+plan	hello/app	equal	applied scenes agree
+plan	web-fixture/back-hint/app	equal	applied scenes agree
+plan	web-fixture/counter/app	equal	applied scenes agree
+plan	web-fixture/form/items/app	equal	applied scenes agree
+plan	web-fixture/routes/navigate/app	equal	applied scenes agree
+plan	web-fixture/turn-shop/push-retained/app	equal	applied scenes agree
+plan	web-fixture/turn-startup/independent/app	equal	applied scenes agree
+plan	web-fixture/turn-startup/owned-visit/app	equal	applied scenes agree
+plan	web-fixture/turn-startup/slots/app	equal	applied scenes agree
+plan	web-fixture/wprops/state.contract	equal	applied scenes agree
+corpus/actions	corpus/actions/calls/chain.contract: chain	equal	applied scenes agree
+corpus/actions	corpus/actions/calls/sequence.contract: positions	equal	applied scenes agree
+corpus/actions	corpus/actions/calls/shadow.contract: shadow	equal	applied scenes agree
+corpus/actions	corpus/actions/input-change.contract: typing	equal	applied scenes agree
+corpus/actions	corpus/actions/input-change.contract: retype replaces	equal	applied scenes agree
+corpus/actions	corpus/actions/input-change.contract: tap an input does nothing	equal	applied scenes agree
+corpus/actions	corpus/actions/last-write-wins.contract: last write wins, reads see pre-state	equal	applied scenes agree
+corpus/actions	corpus/actions/last-write-wins.contract: read after write sees old value	equal	applied scenes agree
+corpus/actions	corpus/actions/last-write-wins.contract: chain uses pre-state throughout	equal	applied scenes agree
+corpus/actions	corpus/actions/last-write-wins.contract: three writes	equal	applied scenes agree
+corpus/actions	corpus/actions/record-param.contract: record params	equal	applied scenes agree
+corpus/actions	corpus/actions/swap.contract: swap	equal	applied scenes agree
+corpus/actions	corpus/actions/swap.contract: derive read in action is pre-state	equal	applied scenes agree
+corpus/components	corpus/components/deep-derive.contract: deep	equal	applied scenes agree
+corpus/components	corpus/components/prop-sharing-refused.contract: a shared prop refusal unsets only its display binding	equal	applied scenes agree
+corpus/components	corpus/components/props.contract: props follow	equal	applied scenes agree
+corpus/components	corpus/components/provide-inject.contract: provided values	equal	applied scenes agree
+corpus/counter.contract	corpus/counter.contract: increments	equal	applied scenes agree
+corpus/edge	corpus/edge/action-body-now.contract: body reads the clock	equal	applied scenes agree
+corpus/edge	corpus/edge/handler-arg-now.contract: argument reads the clock	equal	applied scenes agree
+corpus/edge	corpus/edge/input-handler-not-change.contract: events	equal	applied scenes agree
+corpus/edge	corpus/edge/tostring-shortest-tie.contract: tie goes to even digit	equal	applied scenes agree
+corpus/lists	corpus/lists/flat.contract: one level, in order	equal	applied scenes agree
+corpus/lists	corpus/lists/literals.contract: literals	equal	applied scenes agree
+corpus/lists	corpus/lists/range.contract: counts from zero	equal	applied scenes agree
+corpus/lists	corpus/lists/range.contract: a count that is not whole refuses the commit	equal	applied scenes agree
+corpus/lists	corpus/lists/range.contract: past the bound	equal	applied scenes agree
+corpus/logic	corpus/logic/compare-strings.contract: equal	equal	applied scenes agree
+corpus/logic	corpus/logic/compare-strings.contract: edits	equal	applied scenes agree
+corpus/numbers	corpus/numbers/print-stress.contract: printed as JavaScript prints	equal	applied scenes agree
+corpus/options	corpus/options/compare.contract: none none	equal	applied scenes agree
+corpus/options	corpus/options/compare.contract: some vs none	equal	applied scenes agree
+corpus/properties	corpus/properties/false.contract: explored	equal	applied scenes agree
+corpus/properties	corpus/properties/holds.contract: add twice	equal	applied scenes agree
+corpus/properties	corpus/properties/stays.contract: load twice	equal	applied scenes agree
+corpus/records	corpus/records/build-copy.contract: initial	equal	applied scenes agree
+corpus/records	corpus/records/build-copy.contract: copy with one field replaced	equal	applied scenes agree
+corpus/records	corpus/records/build-copy.contract: nested copy	equal	applied scenes agree
+corpus/records	corpus/records/build-copy.contract: record argument	equal	applied scenes agree
+corpus/records	corpus/records/equality.contract: equal records	equal	applied scenes agree
+corpus/records	corpus/records/equality.contract: after a change	equal	applied scenes agree
+corpus/records	corpus/records/nested-equality.contract: nested equality	equal	applied scenes agree
+corpus/routes	corpus/routes/location-values.contract: mixed case capture and text query names	equal	applied scenes agree
+corpus/routes	corpus/routes/location-values.contract: decoded path and query controls are text	equal	applied scenes agree
+corpus/routes	corpus/routes/location-values.contract: unmatched location keeps its path and query	equal	applied scenes agree
+corpus/routes	corpus/routes/location-values.contract: text values exceed the trial byte limit	equal	applied scenes agree
+corpus/text	corpus/text/combining.contract: combining	equal	applied scenes agree
+corpus/text	corpus/text/controls-raw.contract: raw controls	equal	applied scenes agree
+corpus/text	corpus/text/controls.contract: escapes	equal	applied scenes agree
+corpus/text	corpus/text/encode.contract: reserved characters	equal	applied scenes agree
+corpus/text	corpus/text/encode.contract: non-ascii	equal	applied scenes agree
+corpus/text	corpus/text/encode.contract: controls and quotes	equal	applied scenes agree
+corpus/text	corpus/text/length.contract: ascii	equal	applied scenes agree
+corpus/text	corpus/text/length.contract: emoji counts two	equal	applied scenes agree
+corpus/text	corpus/text/length.contract: bmp non-ascii counts one	equal	applied scenes agree
+corpus/text	corpus/text/length.contract: empty	equal	applied scenes agree
+corpus/text	corpus/text/length.contract: family emoji with joiners	equal	applied scenes agree
+corpus/text	corpus/text/replace-all.contract: initial	equal	applied scenes agree
+corpus/text	corpus/text/replace-all.contract: flip	equal	applied scenes agree
+corpus/text	corpus/text/search.contract: suffix	equal	applied scenes agree
+corpus/text	corpus/text/search.contract: prefix and case	equal	applied scenes agree
+corpus/text	corpus/text/search.contract: empty needle	equal	applied scenes agree
+corpus/text	corpus/text/search.contract: needle longer than hay	equal	applied scenes agree
+corpus/text	corpus/text/search.contract: unicode	equal	applied scenes agree
+corpus/text	corpus/text/search.contract: whole string	equal	applied scenes agree
+corpus/text	corpus/text/template-escapes.contract: escapes	equal	applied scenes agree
+corpus/text	corpus/text/templates.contract: templates	equal	applied scenes agree
+corpus/text	corpus/text/trim.contract: ascii	equal	applied scenes agree
+corpus/text	corpus/text/trim.contract: unicode spaces stripped	equal	applied scenes agree
+corpus/text	corpus/text/trim.contract: not stripped	equal	applied scenes agree
+corpus/timers	corpus/timers/derive-now-idle.contract: idle advance	equal	applied scenes agree
+corpus/timers	corpus/timers/derive-now.contract: now in a derive	equal	applied scenes agree
+corpus/timers	corpus/timers/now.contract: marks	equal	applied scenes agree
+corpus/timers	corpus/timers/view-now.contract: view now	equal	applied scenes agree
+corpus/views	corpus/views/button-without-press.contract: a button without a press handler refuses and the next press runs	equal	applied scenes agree
+corpus/views	corpus/views/press-on-child.contract: direct dispatch to a label has no press handler	equal	applied scenes agree
+corpus/views	corpus/views/testid-dynamic.contract: duplicate testId goes to the first	equal	applied scenes agree
+corpus/views	corpus/views/testid-dynamic.contract: after flip	equal	applied scenes agree
+controls	hello	equal	applied scenes agree
+controls	string-slot	equal	applied scenes agree
+controls	number-slot	equal	applied scenes agree
+controls	bool-slot	equal	applied scenes agree
+departures	refused-text-binding	equal	applied scenes agree
+departures	long-decimal	equal	applied scenes agree
+departures	empty-arm-key	refused	both hosts refused the document at boot
+departures	clock-limit-stateless	equal	applied scenes agree
+departures	clock-limit-state	equal	applied scenes agree
+expression	change-label	equal	applied scenes agree
+regions	each	equal	applied scenes agree
+regions	nested	equal	applied scenes agree
+regions	when	equal	applied scenes agree
+arithmetic	multiply-negative	equal	applied scenes agree
+arithmetic	multiply-overflow	equal	applied scenes agree
+events	text-input	equal	applied scenes agree
+events	bound-argument-trap	equal	applied scenes agree
+expression	not-equal	equal	applied scenes agree
+regions	row-owner	equal	applied scenes agree
+roster	toString	equal	applied scenes agree
+roster	length	equal	applied scenes agree
+roster	range	equal	applied scenes agree
+roster	encodeRouteSegment	equal	applied scenes agree
+roster	join	equal	applied scenes agree
+roster	slice	equal	applied scenes agree
+roster	includes	equal	applied scenes agree
+roster	parseNumber	equal	applied scenes agree
+roster	concat	equal	applied scenes agree
+roster	toFixed	equal	applied scenes agree
+roster	at	equal	applied scenes agree
+roster	first	equal	applied scenes agree
+roster	max	equal	applied scenes agree
+roster	trim	equal	applied scenes agree
+roster	min	equal	applied scenes agree
+roster	floor	equal	applied scenes agree
+roster	formatTime	equal	applied scenes agree
+roster	isEmpty	equal	applied scenes agree
+roster	indexOf	equal	applied scenes agree
+roster	round	equal	applied scenes agree
+roster	ceil	equal	applied scenes agree
+roster	startsWith	equal	applied scenes agree
+roster	replaceAll	equal	applied scenes agree
+roster	sortBy	equal	applied scenes agree
+roster	split	equal	applied scenes agree
+roster	encodeURIComponent	equal	applied scenes agree
+roster	endsWith	equal	applied scenes agree
+roster	flat	equal	applied scenes agree
+roster	sum	equal	applied scenes agree
+roster	top	equal	applied scenes agree
+roster	push	equal	applied scenes agree
+roster	go	equal	applied scenes agree
+roster	select	equal	applied scenes agree
+roster	stack	equal	applied scenes agree
+roster	open	equal	applied scenes agree
+roster	back	equal	applied scenes agree
+roster	searchParam	equal	applied scenes agree
+roster	replace	equal	applied scenes agree
+roster	performanceNow	equal	applied scenes agree
+generated/state	state-0	equal	applied scenes agree
+generated/state	state-1	equal	applied scenes agree
+generated/state	state-2	equal	applied scenes agree
+generated/state	state-3	equal	applied scenes agree
+generated/state	state-4	equal	applied scenes agree
+generated/state	state-5	equal	applied scenes agree
+generated/state	state-6	equal	applied scenes agree
+generated/state	state-7	equal	applied scenes agree
+generated/state	state-8	equal	applied scenes agree
+generated/state	state-9	equal	applied scenes agree
+generated/state	state-10	equal	applied scenes agree
+generated/state	state-11	equal	applied scenes agree
+generated/state	state-12	equal	applied scenes agree
+generated/state	state-13	equal	applied scenes agree
+generated/state	state-14	equal	applied scenes agree
+generated/state	state-15	equal	applied scenes agree
+generated/state	state-16	equal	applied scenes agree
+generated/state	state-17	equal	applied scenes agree
+generated/state	state-18	equal	applied scenes agree
+generated/state	state-19	equal	applied scenes agree
+generated/state	state-20	equal	applied scenes agree
+generated/state	state-21	equal	applied scenes agree
+generated/state	state-22	equal	applied scenes agree
+generated/state	state-23	equal	applied scenes agree
+generated/state	state-24	equal	applied scenes agree
+generated/state	state-25	equal	applied scenes agree
+generated/state	state-26	equal	applied scenes agree
+generated/state	state-27	equal	applied scenes agree
+generated/state	state-28	equal	applied scenes agree
+generated/state	state-29	equal	applied scenes agree
+generated/state	state-30	equal	applied scenes agree
+generated/state	state-31	equal	applied scenes agree
+turns	refused-text-binding-turn	equal	applied scenes agree
+turns	refused-row-binding-turn	equal	applied scenes agree

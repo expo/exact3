@@ -1,0 +1,816 @@
+apps	70
+plans	90
+fixtures	16
+plan	apple-alerts	app	13	38	command.preventDefault=1 handlers.event.cancel=1 handlers.event.close=3 layout.flex-shrink=2 opcode.Command=1 prop.alertPart=4 prop.closedby=2 prop.command=9 prop.commandfor=9 prop.destructive=1 prop.disabled=1 prop.placeholder=1 value.style.position_type=3
+plan	apple-appearance	app	9	15	layout.flex-shrink=3 opcode.Not=1 prop.disabled=1 prop.disabledStyled=1 style-binding.computed=1 style.opacity=2 style.pointer_events=2 style.scroll_snap_align=3 style.scroll_snap_type=1
+plan	apple-fields	app	6	7	prop.autocapitalize=1 prop.autocomplete=1 prop.enterKeyHint=1 prop.inputMode=1 prop.placeholder=2 style.placeholder_color=1
+plan	apple-images	app	17	23	completion.fetches=1 layout.flex-min-content=1 layout.flex-shrink=2 layout.image-intrinsics=1 layout.image-paint-order=1 opcode.LoadResource=1 pool.data=5 regions.arm-bindings=1 resource.fetches=1 resources.placeholder_value=1 style.flex_wrap=1 style.object_fit=1 style.tint_color=2 table.fetches=1 table.resources=1 table.sources=1 value.style.text_color=1
+plan	apple-list	app	43	71	completion.fetches=3 completion.timers.interval_ms=1 fetches.params=2 handlers.event.reachend=1 layout.flex-shrink=1 layout.percentage=3 mutations.mode.newest=2 mutations.then=1 node.List=1 opcode.JumpIfNone=1 opcode.LoadResource=2 opcode.Not=4 opcode.PendingMutation=1 opcode.PendingResource=1 opcode.Pop=1 opcode.Send=2 opcode.Unwrap=1 pool.data=12 prop.estimatedItemHeight=1 prop.listRows=1 prop.reachMargin=1 prop.virtualized=1 regions.arm-shape=1 resource.fetches=1 resources.args=1 resources.placeholder_value=1 send.fetches=2 style.flex_basis=1 style.flex_grow=1 style.min_height=1 table.fetch_parts=2 table.fetches=2 table.mutations=2 table.resources=1 table.source_params=2 table.sources=2 table.timers=1 timers.gate=1 timers.gated=1 timers.interval_ms=1 timers.key=1 timers.keyed=1 timers.once=1
+plan	apple-navigation	app	32	55	layout.flex-min-content=1 layout.flex-shrink=2 layout.image-paint-order=1 layout.percentage=4 layout.positioned-paint-order=1 nonuniform.style.padding_bottom=2 nonuniform.style.padding_left=2 nonuniform.style.padding_right=2 nonuniform.style.padding_top=2 opcode.Not=1 prop.accessibilityElementsHidden=1 prop.href=3 prop.viewportFit=1 regions.arm-bindings=1 style-binding.computed=1 style.background_color=2 style.bottom=3 style.flex_basis=1 style.flex_grow=1 style.font_style=1 style.justify_content=1 style.left=3 style.margin_bottom=1 style.margin_top=1 style.max_width=1 style.min_height=1 style.object_fit=1 style.right=3 style.tint_color=1 style.top=3 value.style.position_type=3 value.style.text_color=3
+plan	apple-tabs	app	20	45	completion.fetches=1 layout.flex-shrink=2 layout.percentage=15 opcode.LoadResource=1 pool.data=5 regions.arm-bindings=1 resource.fetches=1 resources.placeholder_value=1 style.background_color=2 style.bottom=2 style.flex_basis=1 style.flex_grow=1 style.left=2 style.right=2 style.top=2 style.z_index=1 table.fetches=1 table.resources=1 table.sources=1 value.style.position_type=2
+plan	apple-text	app	19	27	layout.flex-min-content=2 layout.flex-shrink=2 prop.disabled=1 prop.disabledStyled=1 style.font_style=1 style.font_variant_numeric=1 style.letter_spacing=1 style.line_clamp=1 style.line_height=2 style.opacity=2 style.overflow_x=1 style.overflow_y=1 style.pointer_events=1 style.scroll_snap_align=2 style.scroll_snap_type=1 style.text_decoration_line=2 style.text_overflow=1 style.white_space=3 value.style.text_color=1
+plan	apple-vectors	app	22	57	layout.flex-min-content=1 layout.flex-shrink=1 node.Svg=5 node.SvgCircle=1 node.SvgPath=5 opcode.Not=2 prop.d=5 prop.disabled=1 prop.viewBox=5 regions.arm-shape=1 style.cx=1 style.cy=1 style.fill=5 style.overflow_x=5 style.overflow_y=5 style.r=1 style.stroke=3 style.stroke_linecap=3 style.stroke_linejoin=1 style.stroke_width=3 table.theme=1 value.style.text_color=1
+plan	caltrain	app	117	1415	command.deliveryActivate=1 command.reload=1 command.setScheme=1 completion.endActivity=2 completion.exactActivities=1 completion.exactDelivery=1 completion.exactTime=1 completion.exactViewport=1 completion.sources=7 completion.startActivity=2 completion.timers.interval_ms=1 completion.updateActivity=1 handlers.event.blur=4 handlers.event.focus=12 handlers.event.hover=12 handlers.event.key=4 handlers.event.load=2 handlers.event.message=2 layout.border-without-style=28 layout.flex-min-content=39 layout.flex-shrink=61 layout.image-intrinsics=2 layout.image-paint-order=3 layout.percentage=60 layout.positioned-paint-order=11 mutations.mode.newest=3 node.Canvas=7 node.Head=1 node.WebView=2 nodes.surface=7 nonuniform.style.border_width_bottom=12 nonuniform.style.padding_bottom=16 nonuniform.style.padding_left=4 nonuniform.style.padding_right=2 nonuniform.style.padding_top=16 opcode.Command=3 opcode.Div=110 opcode.Filter=2 opcode.Gt=1 opcode.JumpIfNone=8 opcode.LoadResource=85 opcode.Lt=22 opcode.Not=11 opcode.PendingMutation=4 opcode.Pop=8 opcode.Send=5 opcode.Sub=35 opcode.Unwrap=8 prop.accessibilityElementsHidden=1 prop.accessibilityKeyShortcuts=6 prop.focusGuide=6 prop.headDescription=1 prop.href=1 prop.placeholder=4 prop.sandbox=2 prop.src=2 prop.viewportFit=1 regions.arm-bindings=1 resource.exactActivities=1 resource.exactDelivery=1 resource.exactTime=1 resource.exactViewport=1 resource.sources=7 resources.args=6 send.endActivity=2 send.startActivity=2 send.updateActivity=1 style-binding.computed=39 style.accent_color=1 style.align_self=2 style.background_color=50 style.border_color_bottom=16 style.border_color_left=16 style.border_color_right=16 style.border_color_top=16 style.border_radius_bottom_left=48 style.border_radius_bottom_right=48 style.border_radius_top_left=48 style.border_radius_top_right=48 style.border_style_bottom=16 style.border_style_left=4 style.border_style_right=4 style.border_style_top=4 style.bottom=3 style.color_scheme=3 style.flex_basis=5 style.flex_grow=5 style.font_style=1 style.justify_content=27 style.left=3 style.letter_spacing=22 style.margin_bottom=1 style.margin_top=1 style.max_width=3 style.min_height=1 style.object_fit=3 style.right=3 style.tint_color=1 style.top=3 surfaces.mode.positional=7 table.list_maxima=33 table.mutations=3 table.resources=11 table.source_params=17 table.sources=13 table.surface_args=28 table.surfaces=7 table.timers=1 timers.interval_ms=1 value.style.height=10 value.style.padding_bottom=4 value.style.padding_left=4 value.style.padding_right=4 value.style.padding_top=4 value.style.position_type=3 value.style.text_color=119 value.style.width=6
+plan	caltrain	departure	21	76	completion.exactViewport=1 header.snapshot_entry=1 layout.image-intrinsics=1 layout.image-paint-order=1 opcode.Gt=1 opcode.LoadResource=1 opcode.NativeProps=8 prop.dataset=8 prop.datetime=3 prop.timeFormat=3 regions.arm-bindings=1 resource.exactViewport=1 style.font_variant_numeric=6 style.left=8 style.line_clamp=4 style.right=2 style.top=8 table.activity_slots=8 table.resources=1 table.sources=1 value.style.position_type=8
+plan	caltrain	next-trains	22	45	completion.exactViewport=1 header.snapshot_entry=1 header.snapshot_refresh=1 layout.flex-min-content=1 layout.flex-shrink=1 opcode.Ge=1 opcode.LoadResource=8 opcode.Lt=5 opcode.Not=1 prop.datetime=3 prop.timeFormat=3 regions.style-binding.computed=1 resource.exactViewport=1 style-binding.computed=4 style.flex_basis=1 style.flex_grow=1 style.font_variant_numeric=3 style.justify_content=1 style.line_clamp=3 table.resources=1 table.source_params=1 table.sources=2
+plan	caltrain	service-alert	14	66	header.snapshot_entry=1 layout.image-intrinsics=3 layout.image-paint-order=3 opcode.NativeProps=8 prop.dataset=8 prop.datetime=2 prop.timeFormat=2 style.font_variant_numeric=2 style.left=8 style.line_clamp=3 style.right=2 style.top=8 table.activity_slots=8 value.style.position_type=8
+plan	caltrain	watch	56	126	command.haptic=1 completion.exactTime=1 completion.sources=6 completion.timers.interval_ms=1 layout.flex-min-content=3 layout.flex-shrink=3 layout.image-paint-order=1 layout.percentage=4 layout.positioned-paint-order=1 nonuniform.style.padding_bottom=2 nonuniform.style.padding_left=2 nonuniform.style.padding_right=2 nonuniform.style.padding_top=2 opcode.Command=1 opcode.JumpIfNone=1 opcode.LoadResource=10 opcode.Pop=1 opcode.Sub=2 opcode.Unwrap=1 prop.accessibilityElementsHidden=1 prop.datetime=2 prop.href=1 prop.placeholder=1 prop.timeFormat=2 regions.arm-bindings=1 resource.exactTime=1 resource.sources=6 resources.args=5 style.background_color=3 style.border_radius_bottom_left=2 style.border_radius_bottom_right=2 style.border_radius_top_left=2 style.border_radius_top_right=2 style.bottom=2 style.flex_basis=1 style.flex_grow=1 style.font_style=1 style.font_variant_numeric=2 style.justify_content=1 style.left=2 style.margin_bottom=1 style.margin_top=1 style.max_width=1 style.min_height=1 style.object_fit=1 style.right=2 style.tint_color=1 style.top=2 table.resources=7 table.source_params=8 table.sources=6 table.timers=1 timers.interval_ms=1 value.style.align_items=2 value.style.position_type=2 value.style.text_color=3
+plan	duo-lab	app	130	1550	command.blur=2 command.focus=2 command.showModal=4 completion.exactViewport=3 completion.sources=6 handlers.event.blur=3 handlers.event.focus=2 handlers.event.heightrelease=1 layout.border-without-style=8 layout.flex-min-content=47 layout.flex-shrink=54 layout.image-intrinsics=11 layout.image-paint-order=12 layout.percentage=32 layout.positioned-paint-order=17 node.List=3 nonuniform.style.padding_bottom=11 nonuniform.style.padding_left=13 nonuniform.style.padding_right=13 nonuniform.style.padding_top=17 opcode.Command=8 opcode.Ge=3 opcode.JumpIfNone=1 opcode.LoadResource=39 opcode.Lt=5 opcode.NativeProps=5 opcode.Not=36 opcode.Pop=1 opcode.Rem=2 opcode.Unwrap=1 prop.accessibilityChecked=17 prop.accessibilityControls=7 prop.accessibilityElementsHidden=5 prop.accessibilityHasPopup=4 prop.accessibilityPressed=12 prop.accessibilitySelected=7 prop.alertPart=8 prop.autocomplete=2 prop.autofocus=1 prop.closedby=4 prop.command=8 prop.commandfor=8 prop.dataset=5 prop.destructive=4 prop.estimatedItemHeight=1 prop.groupedAction=6 prop.groupedRowSeparator=18 prop.hatch=12 prop.heightDragFor=1 prop.href=1 prop.interactiveWidget=1 prop.listStyle=2 prop.markup=1 prop.placeholder=13 prop.popover=6 prop.popovertarget=23 prop.popovertargetaction=17 prop.retainFocus=3 prop.viewportFit=1 prop.virtualized=1 regions.arm-bindings=1 resource.exactViewport=3 resource.sources=6 style-binding.computed=50 style.align_self=4 style.background_color=31 style.border_color_bottom=10 style.border_color_left=10 style.border_color_right=10 style.border_color_top=10 style.border_radius_bottom_left=18 style.border_radius_bottom_right=18 style.border_radius_top_left=19 style.border_radius_top_right=19 style.border_style_bottom=10 style.border_style_left=10 style.border_style_right=10 style.border_style_top=10 style.bottom=15 style.corner_shape=8 style.flex_basis=41 style.flex_grow=54 style.flex_wrap=8 style.font_family=13 style.font_style=9 style.font_variant_numeric=4 style.hyphens=13 style.justify_content=1 style.left=16 style.line_height=5 style.margin_bottom=9 style.margin_left=20 style.margin_right=20 style.margin_top=9 style.max_height=1 style.max_width=9 style.min_height=46 style.min_width=20 style.object_fit=2 style.overflow_wrap=19 style.overflow_x=10 style.overflow_y=9 style.position_area=4 style.right=14 style.tint_color=1 style.top=15 style.touch_action=1 style.transition=1 style.white_space=1 table.hatches=4 table.icons=3 table.resources=9 table.sources=7 table.theme=6 value.style.align_items=12 value.style.border_width_bottom=8 value.style.border_width_left=8 value.style.border_width_right=8 value.style.border_width_top=8 value.style.column_gap=18 value.style.font_weight=9 value.style.height=1 value.style.padding_bottom=30 value.style.padding_left=35 value.style.padding_right=35 value.style.padding_top=32 value.style.position_type=22 value.style.row_gap=26 value.style.text_color=51 value.style.width=10
+plan	forma-starter	app	4	4	layout.image-intrinsics=1 layout.image-paint-order=1 prop.accessibilityElementsHidden=1 style.font_variant_numeric=1
+plan	hello	app	0	0
+plan	navigation-forms	app	73	184	command.showModal=3 completion.fetches=3 fetches.body=1 fetches.method=1 fetches.params=2 handlers.event.submit=1 layout.flex-min-content=1 layout.flex-shrink=2 layout.image-paint-order=1 mutations.mode.newest=1 mutations.refreshes=1 nonuniform.style.padding_bottom=2 nonuniform.style.padding_left=2 nonuniform.style.padding_right=2 nonuniform.style.padding_top=2 opcode.Command=3 opcode.FailedMutation=1 opcode.FailedResource=2 opcode.Filter=8 opcode.Gt=2 opcode.JumpIfNone=7 opcode.LoadResource=5 opcode.Lt=1 opcode.Not=19 opcode.PendingMutation=1 opcode.PendingResource=1 opcode.Pop=7 opcode.Send=1 opcode.Unwrap=7 pool.data=5 prop.accessibilityControls=2 prop.accessibilityElementsHidden=1 prop.accessibilityInvalid=2 prop.accessibilityPressed=1 prop.accessibilitySelected=2 prop.closedby=2 prop.command=4 prop.commandfor=4 prop.disabled=1 prop.editable=2 prop.enterKeyHint=1 prop.href=1 prop.inputMode=1 regions.arm-bindings=1 resource.fetches=2 resources.args=1 resources.gate=1 resources.placeholder_value=1 send.fetches=1 style.bottom=4 style.flex_basis=2 style.flex_grow=2 style.font_style=1 style.justify_content=1 style.left=4 style.margin_bottom=1 style.margin_top=1 style.max_width=1 style.min_height=2 style.object_fit=1 style.overflow_y=1 style.right=4 style.tint_color=1 style.top=4 table.fetch_parts=4 table.fetches=3 table.mutation_refreshes=2 table.mutations=1 table.resources=2 table.source_params=4 table.sources=3 value.style.position_type=6 value.style.text_color=3
+plan	notes	app	34	86	completion.fetches=3 fetches.body=1 fetches.method=1 fetches.params=2 layout.percentage=2 mutations.mode.newest=1 mutations.refreshes=1 opcode.FailedMutation=1 opcode.FailedResource=1 opcode.LoadResource=3 opcode.Not=3 opcode.PendingResource=1 opcode.Send=1 pool.data=24 regions.arm-bindings=1 resource.fetches=2 resources.args=1 resources.gate=1 resources.placeholder_value=2 send.fetches=1 style.bottom=3 style.left=3 style.right=3 style.top=3 table.fetch_parts=3 table.fetches=3 table.mutation_refreshes=1 table.mutations=1 table.resources=2 table.source_params=3 table.sources=3 table.theme=1 value.style.position_type=3 value.style.text_color=1
+plan	product-tabs	app	9	19	layout.flex-shrink=1 opcode.Not=5 prop.accessibilityBusy=2 prop.accessibilityChecked=2 prop.accessibilityControls=3 prop.accessibilityElementsHidden=1 prop.accessibilityPressed=1 prop.accessibilitySelected=3 prop.href=1
+plan	studio	app	40	97	completion.fetches=4 completion.timers.interval_ms=1 fetches.body=1 fetches.method=3 fetches.params=3 layout.flex-min-content=1 layout.flex-shrink=1 mutations.mode.newest=2 mutations.refreshes=2 opcode.FailureMutation=2 opcode.Filter=1 opcode.Gt=1 opcode.JumpIfNone=2 opcode.LoadBound=16 opcode.LoadResource=2 opcode.Not=2 opcode.Pop=2 opcode.Refresh=1 opcode.Send=3 opcode.Unwrap=2 regions.arm-shape=1 regions.kind.match=10 resource.fetches=1 send.fetches=3 style.grid_template_columns=1 table.fetch_parts=4 table.fetches=4 table.mutation_refreshes=2 table.mutations=2 table.resources=1 table.source_params=4 table.sources=4 table.timers=1 timers.gate=1 timers.gated=1 timers.interval_ms=1 timers.key=1 timers.keyed=1 timers.once=1 value.style.display=1
+plan	studio	whole.contract	40	97	completion.fetches=4 completion.timers.interval_ms=1 fetches.body=1 fetches.method=3 fetches.params=3 layout.flex-min-content=1 layout.flex-shrink=1 mutations.mode.newest=2 mutations.refreshes=2 opcode.FailureMutation=2 opcode.Filter=1 opcode.Gt=1 opcode.JumpIfNone=2 opcode.LoadBound=16 opcode.LoadResource=2 opcode.Not=2 opcode.Pop=2 opcode.Refresh=1 opcode.Send=3 opcode.Unwrap=2 regions.arm-shape=1 regions.kind.match=10 resource.fetches=1 send.fetches=3 style.grid_template_columns=1 table.fetch_parts=4 table.fetches=4 table.mutation_refreshes=2 table.mutations=2 table.resources=1 table.source_params=4 table.sources=4 table.timers=1 timers.gate=1 timers.gated=1 timers.interval_ms=1 timers.key=1 timers.keyed=1 timers.once=1 value.style.display=1
+plan	web-fixture	app	28	89	completion.timers.interval_ms=1 handlers.event.submit=1 layout.image-paint-order=3 layout.positioned-paint-order=2 node.Head=8 opcode.Filter=1 opcode.Lt=2 opcode.Not=5 prop.accessibilityLive=1 prop.accessibilityPressed=1 prop.fetchpriority=1 prop.headDescription=1 prop.headStatus=2 prop.headTitle=8 prop.href=17 prop.loading=1 prop.markup=2 prop.scope=2 regions.arm-shape=1 routes.render.request=2 style-binding.computed=17 style.font_variant_numeric=4 table.timers=1 timers.gate=1 timers.gated=1 timers.interval_ms=1 timers.key=1 timers.keyed=1
+plan	web-fixture/back-hint	app	0	0
+plan	web-fixture/clock	app	21	25	completion.fetches=1 completion.timers.interval_ms=1 fetches.params=1 opcode.LoadResource=1 pool.data=5 resource.fetches=1 resources.args=1 resources.gate=1 resources.placeholder_value=1 table.fetch_parts=1 table.fetches=1 table.resources=1 table.source_params=1 table.sources=1 table.timers=1 timers.gate=1 timers.gated=1 timers.interval_ms=1 timers.key=1 timers.keyed=1 timers.once=1
+plan	web-fixture/counter	app	0	0
+plan	web-fixture/data	app	10	12	completion.sources=1 opcode.LoadResource=1 prop.href=2 regions.style-binding.computed=1 resource.sources=1 resources.args=1 style-binding.computed=2 table.resources=1 table.source_params=1 table.sources=1
+plan	web-fixture/delivery-mount	app	22	39	completion.fetches=1 layout.flex-shrink=1 layout.positioned-paint-order=2 node.List=1 opcode.LoadResource=2 opcode.Not=2 opcode.PendingResource=1 opcode.Sub=6 pool.data=10 prop.href=1 prop.listRows=1 prop.virtualized=1 regions.arm-shape=1 resource.fetches=1 resources.gate=1 resources.placeholder_value=1 style.min_height=1 style.overflow_x=1 table.fetches=1 table.resources=1 table.sources=1 value.style.text_color=1
+plan	web-fixture/delivery-turn	app	12	21	completion.fetches=1 opcode.LoadResource=1 opcode.PendingResource=1 pool.data=10 prop.href=1 resource.fetches=1 resources.gate=1 resources.placeholder_value=1 table.fetches=1 table.resources=1 table.sources=1 value.style.text_color=1
+plan	web-fixture/delivery-turn/startup	app	19	49	completion.fetches=2 fetches.params=1 opcode.FailedResource=2 opcode.LoadResource=2 opcode.Not=2 opcode.Refresh=2 pool.data=20 prop.href=1 resource.fetches=2 resources.args=1 resources.gate=2 resources.placeholder_value=2 routes.render.request=1 table.fetch_parts=1 table.fetches=2 table.resources=2 table.source_params=1 table.sources=2 value.style.text_color=1
+plan	web-fixture/dialog-command	app	9	12	command.showModal=2 layout.flex-shrink=1 opcode.Command=2 opcode.Div=1 prop.alertPart=2 prop.closedby=1 prop.command=1 prop.commandfor=1 value.style.position_type=1
+plan	web-fixture/draft	app	1	1	layout.flex-shrink=1
+plan	web-fixture/dynamic-controls	app	11	17	completion.fetches=1 opcode.LoadResource=1 opcode.Not=1 pool.data=5 prop.accessibilityControls=3 regions.arm-bindings=1 resource.fetches=1 resources.placeholder_value=1 table.fetches=1 table.resources=1 table.sources=1
+plan	web-fixture/events	app	18	22	completion.fetches=1 handlers.event.blur=1 handlers.event.focus=1 handlers.event.focusin=1 handlers.event.focusout=1 handlers.event.key=1 handlers.event.keycapture=1 handlers.event.keyup=1 handlers.event.scroll=1 opcode.LoadResource=1 pool.data=5 resource.fetches=1 resources.placeholder_value=1 style.overflow_x=1 style.overflow_y=1 table.fetches=1 table.resources=1 table.sources=1
+plan	web-fixture/events	paging.contract	24	29	completion.fetches=1 handlers.event.blur=1 handlers.event.focus=1 handlers.event.focusin=1 handlers.event.focusout=1 handlers.event.key=1 handlers.event.keycapture=1 handlers.event.keyup=1 handlers.event.reachend=1 handlers.event.scroll=1 node.List=1 opcode.LoadResource=2 opcode.Refresh=1 pool.data=5 prop.listRows=1 prop.virtualized=1 regions.container=1 resource.fetches=1 resources.placeholder_value=1 style.overflow_x=1 style.overflow_y=1 table.fetches=1 table.resources=1 table.sources=1
+plan	web-fixture/expr	app	28	91	completion.fetches=1 opcode.Div=3 opcode.FailedResource=1 opcode.FailureResource=1 opcode.Filter=5 opcode.Ge=1 opcode.Gt=14 opcode.JumpIfNone=12 opcode.Le=1 opcode.LoadBound=2 opcode.LoadResource=3 opcode.Lt=3 opcode.Not=2 opcode.PendingResource=1 opcode.Pop=12 opcode.Rem=1 opcode.Sub=2 opcode.Unwrap=12 pool.data=5 regions.arm-shape=1 regions.kind.match=1 resource.fetches=1 resources.placeholder_value=1 stdlib.toLowerCase=1 stdlib.toUpperCase=1 table.fetches=1 table.resources=1 table.sources=1
+plan	web-fixture/feed	app	21	42	completion.fetches=2 fetches.params=1 opcode.FailedResource=2 opcode.FailureResource=2 opcode.LoadBound=2 opcode.LoadResource=3 opcode.Not=1 opcode.PendingResource=2 opcode.Refresh=1 pool.data=10 regions.arm-shape=1 regions.kind.match=2 resource.fetches=2 resources.args=2 resources.gate=1 resources.placeholder_value=2 table.fetch_parts=1 table.fetches=1 table.resources=2 table.source_params=1 table.sources=1
+plan	web-fixture/finite-values	app	11	17	completion.fetches=1 opcode.LoadResource=1 opcode.Not=1 pool.data=5 regions.style-binding.computed=1 resource.fetches=1 resources.placeholder_value=1 style-binding.computed=3 table.fetches=1 table.resources=1 table.sources=1
+plan	web-fixture/form	app	5	13	handlers.event.submit=1 opcode.Gt=1 opcode.Not=5 prop.accessibilityDescribedBy=3 prop.accessibilityInvalid=3
+plan	web-fixture/form/items	app	0	0
+plan	web-fixture/layout-defaults	app	12	29	layout.border-without-style=8 layout.flex-min-content=4 layout.flex-shrink=4 regions.arm-bindings=1 style.border_style_bottom=2 style.border_style_left=2 style.border_style_right=2 style.border_style_top=2 style.margin_bottom=1 style.margin_left=1 style.margin_right=1 style.margin_top=1
+plan	web-fixture/list-default	app	17	22	completion.fetches=1 layout.flex-shrink=1 layout.positioned-paint-order=1 node.List=1 opcode.LoadResource=2 pool.data=5 prop.listRows=1 prop.virtualized=1 regions.arm-shape=1 resource.fetches=1 resources.placeholder_value=1 style.flex_basis=1 style.flex_grow=1 style.min_height=1 table.fetches=1 table.resources=1 table.sources=1
+plan	web-fixture/list-window	app	16	23	handlers.event.reachend=1 layout.flex-min-content=2 layout.flex-shrink=2 layout.positioned-paint-order=1 node.List=1 opcode.Div=1 opcode.Sub=6 prop.estimatedItemHeight=1 prop.href=1 prop.reachMargin=1 prop.virtualized=1 regions.arm-shape=1 style.flex_basis=1 style.flex_grow=1 style.max_height=1 value.style.text_color=1
+plan	web-fixture/navigation-shell	app	15	30	completion.fetches=1 layout.flex-shrink=1 pool.data=10 prop.accessibilityControls=2 regions.arm-bindings=1 resource.fetches=1 resources.placeholder_value=1 style.bottom=2 style.left=2 style.right=2 style.top=2 table.fetches=1 table.resources=1 table.sources=1 value.style.position_type=2
+plan	web-fixture/nodes	app	12	12	node.Svg=1 node.SvgCircle=1 node.SvgPath=1 prop.accessibilityControls=1 prop.accessibilityPressed=1 prop.d=1 prop.disabled=1 prop.placeholder=1 prop.viewBox=1 style.object_fit=1 style.overflow_x=1 style.overflow_y=1
+plan	web-fixture/nodes	live.contract	22	29	completion.fetches=1 layout.percentage=1 node.List=1 node.Svg=1 node.SvgCircle=1 node.SvgPath=1 opcode.LoadResource=1 opcode.Not=1 pool.data=5 prop.accessibilityControls=1 prop.d=1 prop.disabled=2 prop.max=1 prop.viewBox=1 regions.arm-bindings=1 resource.fetches=1 resources.placeholder_value=1 style.overflow_x=2 style.overflow_y=2 table.fetches=1 table.resources=1 table.sources=1
+plan	web-fixture/pages	app	20	61	completion.fetches=2 fetches.params=1 layout.percentage=2 opcode.LoadResource=2 pool.data=24 regions.arm-bindings=1 resource.fetches=2 resources.args=1 resources.gate=1 resources.placeholder_value=2 style.bottom=3 style.left=3 style.right=3 style.top=3 table.fetch_parts=1 table.fetches=2 table.resources=2 table.source_params=1 table.sources=2 value.style.position_type=3
+plan	web-fixture/products	app	11	17	completion.fetches=1 opcode.Filter=1 opcode.LoadResource=1 opcode.Not=1 pool.data=5 prop.href=3 resource.fetches=1 resources.placeholder_value=1 table.fetches=1 table.resources=1 table.sources=1
+plan	web-fixture/reach	app	23	30	completion.fetches=1 fetches.headers=1 handlers.event.reachend=1 node.List=1 opcode.FailedResource=1 opcode.LoadResource=3 opcode.Lt=1 opcode.Not=1 opcode.PendingResource=2 opcode.Refresh=1 pool.data=5 prop.estimatedItemHeight=1 prop.listRows=1 prop.reachMargin=1 prop.virtualized=1 regions.container=1 resource.fetches=1 resources.placeholder_value=1 style.overflow_y=1 table.fetch_parts=1 table.fetches=1 table.resources=1 table.sources=1
+plan	web-fixture/refusals	app	12	20	command.focus=1 completion.fetches=1 layout.image-intrinsics=1 opcode.Command=1 pool.data=9 prop.accessibilityControls=1 regions.arm-bindings=1 resource.fetches=1 resources.placeholder_value=1 table.fetches=1 table.resources=1 table.sources=1
+plan	web-fixture/requests	app	27	52	completion.fetches=2 fetches.body=2 fetches.headers=2 fetches.method=2 fetches.params=2 fetches.pointer=2 mutations.mode.newest=1 mutations.refreshes=1 opcode.FailedMutation=1 opcode.FailureMutation=1 opcode.JumpIfNone=2 opcode.LoadResource=1 opcode.PendingMutation=1 opcode.PendingResource=1 opcode.Pop=2 opcode.Send=1 opcode.Unwrap=2 resource.fetches=1 resources.args=1 send.fetches=1 table.fetch_parts=10 table.fetches=2 table.mutation_refreshes=1 table.mutations=1 table.resources=1 table.source_params=6 table.sources=2
+plan	web-fixture/requests	branches.contract	25	35	completion.fetches=3 fetches.method=1 fetches.params=1 fetches.pointer=2 mutations.mode.newest=1 mutations.refreshes=1 opcode.FailedMutation=1 opcode.FailureMutation=1 opcode.JumpIfNone=2 opcode.LoadResource=1 opcode.Not=1 opcode.PendingMutation=1 opcode.PendingResource=1 opcode.Pop=2 opcode.Send=2 opcode.Unwrap=2 resource.fetches=1 send.fetches=2 table.fetch_parts=1 table.fetches=2 table.mutation_refreshes=1 table.mutations=1 table.resources=1 table.source_params=1 table.sources=2
+plan	web-fixture/requests	joined-handler-index.contract	29	78	completion.fetches=3 fetches.body=1 fetches.method=1 fetches.params=2 layout.percentage=2 mutations.mode.newest=1 mutations.refreshes=1 opcode.FailedMutation=1 opcode.LoadResource=2 opcode.Send=1 pool.data=24 regions.arm-bindings=1 resource.fetches=2 resources.args=1 resources.gate=1 resources.placeholder_value=2 send.fetches=1 style.bottom=3 style.left=3 style.right=3 style.top=3 table.fetch_parts=3 table.fetches=3 table.mutation_refreshes=1 table.mutations=1 table.resources=2 table.source_params=3 table.sources=3 value.style.position_type=3
+plan	web-fixture/requests	joined-index.contract	30	79	completion.fetches=3 fetches.body=1 fetches.method=1 fetches.params=2 layout.percentage=2 mutations.mode.newest=1 mutations.refreshes=1 opcode.FailedMutation=1 opcode.Gt=1 opcode.LoadResource=2 opcode.Send=1 pool.data=24 regions.arm-bindings=1 resource.fetches=2 resources.args=1 resources.gate=1 resources.placeholder_value=2 send.fetches=1 style.bottom=3 style.left=3 style.right=3 style.top=3 table.fetch_parts=3 table.fetches=3 table.mutation_refreshes=1 table.mutations=1 table.resources=2 table.source_params=3 table.sources=3 value.style.position_type=3
+plan	web-fixture/requests	resource.contract	15	17	completion.fetches=1 fetches.body=1 fetches.headers=1 fetches.method=1 fetches.params=1 fetches.pointer=1 opcode.LoadResource=1 opcode.PendingResource=1 resource.fetches=1 resources.args=1 table.fetch_parts=3 table.fetches=1 table.resources=1 table.source_params=1 table.sources=1
+plan	web-fixture/requests	reuse.contract	24	39	completion.fetches=2 fetches.body=1 fetches.method=1 fetches.params=2 mutations.mode.newest=1 mutations.refreshes=1 opcode.FailedResource=1 opcode.LoadResource=1 opcode.PendingResource=1 opcode.Refresh=1 opcode.Send=1 pool.data=10 resource.fetches=1 resources.args=1 resources.gate=1 resources.placeholder_value=1 send.fetches=1 table.fetch_parts=2 table.fetches=2 table.mutation_refreshes=1 table.mutations=1 table.resources=1 table.source_params=2 table.sources=2
+plan	web-fixture/requests	scalar.contract	18	25	completion.fetches=2 fetches.method=1 mutations.mode.newest=1 mutations.refreshes=1 opcode.FailureResource=1 opcode.LoadBound=1 opcode.Send=1 pool.data=5 regions.arm-shape=1 regions.kind.match=1 resource.fetches=1 resources.placeholder_value=1 send.fetches=1 table.fetches=2 table.mutation_refreshes=1 table.mutations=1 table.resources=1 table.sources=2
+plan	web-fixture/routed-items	app	21	50	completion.fetches=2 fetches.params=1 opcode.Filter=1 opcode.LoadBound=3 opcode.LoadResource=4 opcode.Not=1 opcode.PendingResource=1 opcode.Refresh=1 pool.data=10 regions.arm-shape=1 regions.kind.match=1 resource.fetches=2 resources.args=1 resources.each=1 resources.placeholder_value=1 table.fetch_parts=1 table.fetches=2 table.list_maxima=11 table.resources=2 table.source_params=1 table.sources=2
+plan	web-fixture/routes	app	23	38	completion.fetches=2 fetches.params=1 mutations.mode.newest=1 mutations.refreshes=1 opcode.FailedResource=1 opcode.LoadResource=1 opcode.PendingResource=1 opcode.Refresh=1 opcode.Send=1 pool.data=15 prop.disabled=1 resource.fetches=1 resources.args=1 resources.gate=1 resources.placeholder_value=1 send.fetches=1 table.fetch_parts=1 table.fetches=1 table.mutation_refreshes=1 table.mutations=1 table.resources=1 table.source_params=1 table.sources=1
+plan	web-fixture/routes/gates	app	13	50	completion.fetches=2 fetches.params=1 opcode.PendingResource=3 pool.data=30 resource.fetches=2 resources.args=2 resources.gate=2 resources.placeholder_value=2 table.fetch_parts=1 table.fetches=1 table.resources=2 table.source_params=1 table.sources=1
+plan	web-fixture/routes/gates	boolean.contract	13	50	completion.fetches=2 fetches.params=1 opcode.PendingResource=3 pool.data=30 resource.fetches=2 resources.args=2 resources.gate=2 resources.placeholder_value=2 table.fetch_parts=1 table.fetches=1 table.resources=2 table.source_params=1 table.sources=1
+plan	web-fixture/routes/links	app	4	9	prop.href=4 regions.arm-bindings=1 style-binding.computed=2 value.style.text_color=2
+plan	web-fixture/routes/navigate	app	0	0
+plan	web-fixture/saves	app	34	59	completion.fetches=4 fetches.body=1 fetches.method=1 fetches.params=1 mutations.mode.queue=1 mutations.refreshes=1 mutations.then=1 opcode.Div=2 opcode.FailedMutation=1 opcode.FailedResource=1 opcode.FailureMutation=1 opcode.FailureResource=1 opcode.JumpIfNone=1 opcode.LoadBound=7 opcode.LoadResource=2 opcode.Not=1 opcode.PendingMutation=1 opcode.PendingResource=1 opcode.Pop=1 opcode.Send=3 opcode.Unwrap=1 pool.data=5 regions.arm-shape=1 regions.kind.match=3 resource.fetches=1 resources.placeholder_value=1 send.fetches=3 table.fetch_parts=2 table.fetches=2 table.mutation_refreshes=1 table.mutations=1 table.resources=1 table.source_params=2 table.sources=2
+plan	web-fixture/shadow	app	1	1	style.box_shadow=1
+plan	web-fixture/sources	app	17	27	completion.fetches=1 mutations.mode.newest=1 opcode.FailureResource=1 opcode.JumpIfNone=3 opcode.LoadBound=1 opcode.LoadResource=1 opcode.Pop=3 opcode.Unwrap=3 pool.data=5 regions.arm-shape=1 regions.kind.match=1 resource.fetches=1 resources.placeholder_value=1 table.fetches=1 table.mutations=1 table.resources=1 table.sources=1
+plan	web-fixture/src3-constructors	app	5	5	mutations.mode.newest=1 opcode.JumpIfNone=1 opcode.Pop=1 opcode.Unwrap=1 table.mutations=1
+plan	web-fixture/src3-items	app	15	16	completion.fetches=1 fetches.params=1 opcode.FailedResource=1 opcode.Filter=1 opcode.LoadResource=2 opcode.PendingResource=1 opcode.Refresh=1 resource.fetches=1 resources.args=1 resources.each=1 table.fetch_parts=1 table.fetches=1 table.resources=1 table.source_params=1 table.sources=1
+plan	web-fixture/state-inputs	app	11	16	completion.fetches=1 opcode.LoadResource=2 opcode.Not=1 opcode.Refresh=1 pool.data=5 resource.fetches=1 resources.placeholder_value=1 slots.late=1 table.fetches=1 table.resources=1 table.sources=1
+plan	web-fixture/tabs	app	14	28	completion.fetches=1 fetches.params=1 opcode.FailedResource=1 opcode.PendingResource=1 pool.data=15 resource.fetches=1 resources.args=1 resources.gate=1 resources.placeholder_value=1 table.fetch_parts=1 table.fetches=1 table.resources=1 table.source_params=1 table.sources=1
+plan	web-fixture/turn	app	15	18	layout.positioned-paint-order=1 node.List=1 opcode.Filter=1 opcode.JumpIfNone=2 opcode.Not=1 opcode.Pop=2 opcode.Unwrap=2 prop.estimatedItemHeight=1 prop.href=1 prop.listRows=1 prop.virtualized=1 regions.style-binding.computed=1 style-binding.computed=1 style.overflow_y=1 value.style.text_color=1
+plan	web-fixture/turn-journey	app	10	12	layout.flex-shrink=2 opcode.Filter=2 opcode.Ge=1 opcode.JumpIfNone=1 opcode.Lt=1 opcode.Pop=1 opcode.Sub=1 opcode.Unwrap=1 regions.style-binding.computed=1 style-binding.computed=1
+plan	web-fixture/turn-shop	app	21	28	completion.fetches=2 fetches.method=1 mutations.mode.newest=1 mutations.then=1 opcode.Div=1 opcode.JumpIfNone=1 opcode.LoadResource=1 opcode.PendingMutation=1 opcode.PendingResource=1 opcode.Pop=1 opcode.Refresh=1 opcode.Send=1 opcode.Unwrap=1 pool.data=5 resource.fetches=1 resources.placeholder_value=1 send.fetches=1 table.fetches=2 table.mutations=1 table.resources=1 table.sources=2
+plan	web-fixture/turn-shop/back-members	app	11	12	completion.fetches=1 fetches.params=1 opcode.LoadResource=2 resource.fetches=1 resources.args=1 resources.each=1 table.fetch_parts=1 table.fetches=1 table.resources=1 table.source_params=1 table.sources=1
+plan	web-fixture/turn-shop/push-retained	app	0	0
+plan	web-fixture/turn-startup/64	app	13	16	layout.positioned-paint-order=1 node.List=1 opcode.Filter=1 opcode.Ge=1 opcode.JumpIfNone=2 opcode.Not=1 opcode.Pop=2 opcode.Unwrap=2 prop.href=1 regions.style-binding.computed=1 style-binding.computed=1 style.overflow_y=1 value.style.text_color=1
+plan	web-fixture/turn-startup/8	app	13	16	layout.positioned-paint-order=1 node.List=1 opcode.Filter=1 opcode.Ge=1 opcode.JumpIfNone=2 opcode.Not=1 opcode.Pop=2 opcode.Unwrap=2 prop.href=1 regions.style-binding.computed=1 style-binding.computed=1 style.overflow_y=1 value.style.text_color=1
+plan	web-fixture/turn-startup/independent	app	0	0
+plan	web-fixture/turn-startup/owned-visit	app	0	0
+plan	web-fixture/turn-startup/slots	app	0	0
+plan	web-fixture/value-projections	app	5	5	layout.flex-shrink=1 style.font_style=1 style.left=1 style.top=1 value.style.position_type=1
+plan	web-fixture/viewport-pointer	app	6	7	completion.exactViewport=1 opcode.LoadResource=2 resource.exactViewport=1 style-binding.computed=1 table.resources=1 table.sources=1
+plan	web-fixture/viewport-pointer/style	app	6	9	completion.exactViewport=1 opcode.LoadResource=3 resource.exactViewport=1 style-binding.computed=2 table.resources=1 table.sources=1
+plan	web-fixture/wprops	alerts.contract	13	19	completion.fetches=1 layout.flex-shrink=1 opcode.LoadResource=1 pool.data=5 prop.alertPart=3 prop.closedby=1 regions.arm-bindings=1 resource.fetches=1 resources.placeholder_value=1 table.fetches=1 table.resources=1 table.sources=1 value.style.position_type=1
+plan	web-fixture/wprops	app	23	31	completion.fetches=1 layout.flex-shrink=2 layout.image-paint-order=2 layout.positioned-paint-order=1 opcode.LoadResource=1 opcode.Not=1 opcode.Refresh=1 pool.data=5 prop.accessibilityControls=1 prop.alertPart=3 prop.closedby=1 prop.disabled=1 prop.disabledStyled=1 prop.viewportFit=1 regions.arm-bindings=1 resource.fetches=1 resources.placeholder_value=1 style.min_height=1 style.opacity=1 table.fetches=1 table.resources=1 table.sources=1 value.style.position_type=1
+plan	web-fixture/wprops	navigation.contract	3	3	layout.positioned-paint-order=1 style.overflow_x=1 style.overflow_y=1
+plan	web-fixture/wprops	nested.contract	10	14	completion.fetches=1 opcode.LoadResource=1 pool.data=5 prop.accessibilityControls=1 regions.arm-bindings=1 resource.fetches=1 resources.placeholder_value=1 table.fetches=1 table.resources=1 table.sources=1
+plan	web-fixture/wprops	state.contract	0	0
+plan	web-fixture/wprops	symbols-live.contract	10	14	completion.fetches=1 opcode.LoadResource=1 pool.data=5 regions.arm-bindings=1 resource.fetches=1 resources.placeholder_value=1 style.tint_color=1 table.fetches=1 table.resources=1 table.sources=1
+plan	web-fixture/wprops	tint.contract	8	8	node.Svg=1 node.SvgPath=1 prop.d=1 prop.viewBox=1 style.fill=1 style.overflow_x=1 style.overflow_y=1 style.tint_color=1
+app	caltrain	130	1728	command.deliveryActivate=1 command.haptic=1 command.reload=1 command.setScheme=1 completion.endActivity=2 completion.exactActivities=1 completion.exactDelivery=1 completion.exactTime=2 completion.exactViewport=3 completion.sources=13 completion.startActivity=2 completion.timers.interval_ms=2 completion.updateActivity=1 handlers.event.blur=4 handlers.event.focus=12 handlers.event.hover=12 handlers.event.key=4 handlers.event.load=2 handlers.event.message=2 header.snapshot_entry=3 header.snapshot_refresh=1 layout.border-without-style=28 layout.flex-min-content=43 layout.flex-shrink=65 layout.image-intrinsics=6 layout.image-paint-order=8 layout.percentage=64 layout.positioned-paint-order=12 mutations.mode.newest=3 node.Canvas=7 node.Head=1 node.WebView=2 nodes.surface=7 nonuniform.style.border_width_bottom=12 nonuniform.style.padding_bottom=18 nonuniform.style.padding_left=6 nonuniform.style.padding_right=4 nonuniform.style.padding_top=18 opcode.Command=4 opcode.Div=110 opcode.Filter=2 opcode.Ge=1 opcode.Gt=2 opcode.JumpIfNone=9 opcode.LoadResource=104 opcode.Lt=27 opcode.NativeProps=16 opcode.Not=12 opcode.PendingMutation=4 opcode.Pop=9 opcode.Send=5 opcode.Sub=37 opcode.Unwrap=9 prop.accessibilityElementsHidden=2 prop.accessibilityKeyShortcuts=6 prop.dataset=16 prop.datetime=10 prop.focusGuide=6 prop.headDescription=1 prop.href=2 prop.placeholder=5 prop.sandbox=2 prop.src=2 prop.timeFormat=10 prop.viewportFit=1 regions.arm-bindings=3 regions.style-binding.computed=1 resource.exactActivities=1 resource.exactDelivery=1 resource.exactTime=2 resource.exactViewport=3 resource.sources=13 resources.args=11 send.endActivity=2 send.startActivity=2 send.updateActivity=1 style-binding.computed=43 style.accent_color=1 style.align_self=2 style.background_color=53 style.border_color_bottom=16 style.border_color_left=16 style.border_color_right=16 style.border_color_top=16 style.border_radius_bottom_left=50 style.border_radius_bottom_right=50 style.border_radius_top_left=50 style.border_radius_top_right=50 style.border_style_bottom=16 style.border_style_left=4 style.border_style_right=4 style.border_style_top=4 style.bottom=5 style.color_scheme=3 style.flex_basis=7 style.flex_grow=7 style.font_style=2 style.font_variant_numeric=13 style.justify_content=29 style.left=21 style.letter_spacing=22 style.line_clamp=10 style.margin_bottom=2 style.margin_top=2 style.max_width=4 style.min_height=2 style.object_fit=4 style.right=9 style.tint_color=2 style.top=21 surfaces.mode.positional=7 table.activity_slots=16 table.list_maxima=33 table.mutations=3 table.resources=20 table.source_params=26 table.sources=22 table.surface_args=28 table.surfaces=7 table.timers=2 timers.interval_ms=2 value.style.align_items=2 value.style.height=10 value.style.padding_bottom=4 value.style.padding_left=4 value.style.padding_right=4 value.style.padding_top=4 value.style.position_type=21 value.style.text_color=122 value.style.width=6
+app	studio	40	194	completion.fetches=8 completion.timers.interval_ms=2 fetches.body=2 fetches.method=6 fetches.params=6 layout.flex-min-content=2 layout.flex-shrink=2 mutations.mode.newest=4 mutations.refreshes=4 opcode.FailureMutation=4 opcode.Filter=2 opcode.Gt=2 opcode.JumpIfNone=4 opcode.LoadBound=32 opcode.LoadResource=4 opcode.Not=4 opcode.Pop=4 opcode.Refresh=2 opcode.Send=6 opcode.Unwrap=4 regions.arm-shape=2 regions.kind.match=20 resource.fetches=2 send.fetches=6 style.grid_template_columns=2 table.fetch_parts=8 table.fetches=8 table.mutation_refreshes=4 table.mutations=4 table.resources=2 table.source_params=8 table.sources=8 table.timers=2 timers.gate=2 timers.gated=2 timers.interval_ms=2 timers.key=2 timers.keyed=2 timers.once=2 value.style.display=2
+app	web-fixture/events	24	51	completion.fetches=2 handlers.event.blur=2 handlers.event.focus=2 handlers.event.focusin=2 handlers.event.focusout=2 handlers.event.key=2 handlers.event.keycapture=2 handlers.event.keyup=2 handlers.event.reachend=1 handlers.event.scroll=2 node.List=1 opcode.LoadResource=3 opcode.Refresh=1 pool.data=10 prop.listRows=1 prop.virtualized=1 regions.container=1 resource.fetches=2 resources.placeholder_value=2 style.overflow_x=2 style.overflow_y=2 table.fetches=2 table.resources=2 table.sources=2
+app	web-fixture/nodes	25	41	completion.fetches=1 layout.percentage=1 node.List=1 node.Svg=2 node.SvgCircle=2 node.SvgPath=2 opcode.LoadResource=1 opcode.Not=1 pool.data=5 prop.accessibilityControls=2 prop.accessibilityPressed=1 prop.d=2 prop.disabled=3 prop.max=1 prop.placeholder=1 prop.viewBox=2 regions.arm-bindings=1 resource.fetches=1 resources.placeholder_value=1 style.object_fit=1 style.overflow_x=3 style.overflow_y=3 table.fetches=1 table.resources=1 table.sources=1
+app	web-fixture/requests	45	325	completion.fetches=16 fetches.body=6 fetches.headers=3 fetches.method=8 fetches.params=10 fetches.pointer=5 layout.percentage=4 mutations.mode.newest=6 mutations.refreshes=6 opcode.FailedMutation=4 opcode.FailedResource=1 opcode.FailureMutation=2 opcode.FailureResource=1 opcode.Gt=1 opcode.JumpIfNone=4 opcode.LoadBound=1 opcode.LoadResource=8 opcode.Not=1 opcode.PendingMutation=2 opcode.PendingResource=4 opcode.Pop=4 opcode.Refresh=1 opcode.Send=7 opcode.Unwrap=4 pool.data=63 regions.arm-bindings=2 regions.arm-shape=1 regions.kind.match=1 resource.fetches=9 resources.args=5 resources.gate=3 resources.placeholder_value=6 send.fetches=7 style.bottom=6 style.left=6 style.right=6 style.top=6 table.fetch_parts=22 table.fetches=15 table.mutation_refreshes=6 table.mutations=6 table.resources=9 table.source_params=16 table.sources=15 value.style.position_type=6
+app	web-fixture/routes/gates	13	100	completion.fetches=4 fetches.params=2 opcode.PendingResource=6 pool.data=60 resource.fetches=4 resources.args=4 resources.gate=4 resources.placeholder_value=4 table.fetch_parts=2 table.fetches=2 table.resources=4 table.source_params=2 table.sources=2
+app	web-fixture/wprops	31	89	completion.fetches=4 layout.flex-shrink=3 layout.image-paint-order=2 layout.positioned-paint-order=2 node.Svg=1 node.SvgPath=1 opcode.LoadResource=4 opcode.Not=1 opcode.Refresh=1 pool.data=20 prop.accessibilityControls=2 prop.alertPart=6 prop.closedby=2 prop.d=1 prop.disabled=1 prop.disabledStyled=1 prop.viewBox=1 prop.viewportFit=1 regions.arm-bindings=4 resource.fetches=4 resources.placeholder_value=4 style.fill=1 style.min_height=1 style.opacity=1 style.overflow_x=2 style.overflow_y=2 style.tint_color=2 table.fetches=4 table.resources=4 table.sources=4 value.style.position_type=2
+used	command.blur	2
+used	command.deliveryActivate	1
+used	command.focus	3
+used	command.haptic	1
+used	command.preventDefault	1
+used	command.reload	1
+used	command.setScheme	1
+used	command.showModal	9
+used	completion.endActivity	2
+used	completion.exactActivities	1
+used	completion.exactDelivery	1
+used	completion.exactTime	2
+used	completion.exactViewport	8
+used	completion.fetches	78
+used	completion.sources	20
+used	completion.startActivity	2
+used	completion.timers.interval_ms	7
+used	completion.updateActivity	1
+used	fetches.body	11
+used	fetches.headers	4
+used	fetches.method	18
+used	fetches.params	34
+used	fetches.pointer	5
+used	handlers.event.blur	9
+used	handlers.event.cancel	1
+used	handlers.event.change	4
+used	handlers.event.close	3
+used	handlers.event.focus	16
+used	handlers.event.focusin	2
+used	handlers.event.focusout	2
+used	handlers.event.heightrelease	1
+used	handlers.event.hover	12
+used	handlers.event.input	52
+used	handlers.event.key	6
+used	handlers.event.keycapture	2
+used	handlers.event.keyup	2
+used	handlers.event.load	2
+used	handlers.event.message	2
+used	handlers.event.navigate	10
+used	handlers.event.press	556
+used	handlers.event.reachend	4
+used	handlers.event.scroll	2
+used	handlers.event.submit	3
+used	header.app_id	89
+used	header.router	43
+used	header.snapshot_entry	3
+used	header.snapshot_refresh	1
+used	header.surface	90
+used	layout.border-without-style	44
+used	layout.flex-min-content	104
+used	layout.flex-shrink	156
+used	layout.image-intrinsics	20
+used	layout.image-paint-order	29
+used	layout.percentage	127
+used	layout.positioned-paint-order	41
+used	mutations.mode.newest	21
+used	mutations.mode.queue	1
+used	mutations.refreshes	14
+used	mutations.then	3
+used	node.Canvas	7
+used	node.Control	500
+used	node.Head	9
+used	node.Image	37
+used	node.List	13
+used	node.Pressable	130
+used	node.ScrollView	30
+used	node.Svg	8
+used	node.SvgCircle	3
+used	node.SvgPath	8
+used	node.Text	1578
+used	node.TextInput	75
+used	node.View	803
+used	node.WebView	2
+used	nodes.arm	2381
+used	nodes.surface	7
+used	nonuniform.style.border_width_bottom	12
+used	nonuniform.style.padding_bottom	33
+used	nonuniform.style.padding_left	23
+used	nonuniform.style.padding_right	21
+used	nonuniform.style.padding_top	39
+used	opcode.Add	118
+used	opcode.BindLocal	435
+used	opcode.Bool	298
+used	opcode.Call	1201
+used	opcode.Command	19
+used	opcode.Concat	1070
+used	opcode.Div	118
+used	opcode.DropLocal	712
+used	opcode.Eq	615
+used	opcode.FailedMutation	7
+used	opcode.FailedResource	14
+used	opcode.FailureMutation	7
+used	opcode.FailureResource	6
+used	opcode.Field	1603
+used	opcode.Filter	26
+used	opcode.Ge	8
+used	opcode.Gt	22
+used	opcode.Jump	838
+used	opcode.JumpIfFalse	787
+used	opcode.JumpIfNone	51
+used	opcode.Le	1
+used	opcode.List	46
+used	opcode.LoadBound	48
+used	opcode.LoadDerive	956
+used	opcode.LoadIndex	36
+used	opcode.LoadItem	1222
+used	opcode.LoadLocal	889
+used	opcode.LoadParam	159
+used	opcode.LoadResource	218
+used	opcode.LoadSlot	1289
+used	opcode.Lt	40
+used	opcode.Map	20
+used	opcode.Mul	57
+used	opcode.NativeProps	21
+used	opcode.Ne	181
+used	opcode.Neg	61
+used	opcode.None	30
+used	opcode.Not	117
+used	opcode.Number	3188
+used	opcode.PendingMutation	10
+used	opcode.PendingResource	26
+used	opcode.Pop	51
+used	opcode.Record	50
+used	opcode.Refresh	14
+used	opcode.Rem	3
+used	opcode.Return	15259
+used	opcode.Send	27
+used	opcode.Some	11
+used	opcode.StoreSlot	354
+used	opcode.Str	11456
+used	opcode.Sub	52
+used	opcode.Unit	411
+used	opcode.Unwrap	51
+used	pool.code	73688
+used	pool.data	397
+used	pool.strings	6468
+used	prop.accessibilityBusy	2
+used	prop.accessibilityChecked	19
+used	prop.accessibilityControls	22
+used	prop.accessibilityDescribedBy	3
+used	prop.accessibilityElementsHidden	11
+used	prop.accessibilityHasPopup	4
+used	prop.accessibilityHeadingLevel	71
+used	prop.accessibilityInvalid	5
+used	prop.accessibilityKeyShortcuts	6
+used	prop.accessibilityLabel	201
+used	prop.accessibilityLive	1
+used	prop.accessibilityPressed	16
+used	prop.accessibilityRole	775
+used	prop.accessibilitySelected	12
+used	prop.alertPart	20
+used	prop.autocapitalize	1
+used	prop.autocomplete	3
+used	prop.autofocus	1
+used	prop.closedby	11
+used	prop.command	22
+used	prop.commandfor	22
+used	prop.d	8
+used	prop.dataset	21
+used	prop.datetime	10
+used	prop.destructive	5
+used	prop.disabled	10
+used	prop.disabledStyled	3
+used	prop.editable	2
+used	prop.enterKeyHint	2
+used	prop.estimatedItemHeight	5
+used	prop.fetchpriority	1
+used	prop.focusGuide	6
+used	prop.fontShorthand	85
+used	prop.groupedAction	6
+used	prop.groupedRowSeparator	18
+used	prop.hatch	12
+used	prop.headDescription	2
+used	prop.headStatus	2
+used	prop.headTitle	8
+used	prop.heightDragFor	1
+used	prop.href	41
+used	prop.id	83
+used	prop.imageSource	37
+used	prop.inputMode	2
+used	prop.interactiveWidget	1
+used	prop.listRows	6
+used	prop.listStyle	2
+used	prop.loading	1
+used	prop.markup	3
+used	prop.max	1
+used	prop.navigationBack	30
+used	prop.navigationBar	9
+used	prop.navigationKey	73
+used	prop.navigationScroll	5
+used	prop.placeholder	22
+used	prop.popover	6
+used	prop.popovertarget	23
+used	prop.popovertargetaction	17
+used	prop.reachMargin	3
+used	prop.retainFocus	3
+used	prop.sandbox	2
+used	prop.scope	2
+used	prop.semanticTag	146
+used	prop.src	2
+used	prop.testId	1535
+used	prop.text	1568
+used	prop.timeFormat	10
+used	prop.type	503
+used	prop.value	57
+used	prop.viewBox	8
+used	prop.viewportFit	4
+used	prop.virtualized	8
+used	regions.arm-bindings	22
+used	regions.arm-shape	14
+used	regions.container	2
+used	regions.kind.each	156
+used	regions.kind.match	29
+used	regions.kind.when	339
+used	regions.style-binding.computed	7
+used	resource.exactActivities	1
+used	resource.exactDelivery	1
+used	resource.exactTime	2
+used	resource.exactViewport	8
+used	resource.fetches	56
+used	resource.sources	20
+used	resources.args	34
+used	resources.each	3
+used	resources.gate	18
+used	resources.placeholder_value	47
+used	routes.activate.inferred	152
+used	routes.navigation-effect	77
+used	routes.notfound	28
+used	routes.paint.settled	152
+used	routes.parent	40
+used	routes.pattern.literal	86
+used	routes.pattern.parameter	21
+used	routes.pattern.root	43
+used	routes.render.build	21
+used	routes.render.client	128
+used	routes.render.request	3
+used	routes.tab	50
+used	send.endActivity	2
+used	send.fetches	22
+used	send.startActivity	2
+used	send.updateActivity	1
+used	slots.init	296
+used	slots.late	1
+used	slots.owner	18
+used	stdlib.at	6
+used	stdlib.back	7
+used	stdlib.ceil	2
+used	stdlib.concat	8
+used	stdlib.encodeRouteSegment	15
+used	stdlib.encodeURIComponent	1
+used	stdlib.endsWith	1
+used	stdlib.first	9
+used	stdlib.flat	1
+used	stdlib.floor	89
+used	stdlib.formatTime	17
+used	stdlib.go	15
+used	stdlib.includes	11
+used	stdlib.indexOf	3
+used	stdlib.isEmpty	12
+used	stdlib.join	26
+used	stdlib.length	37
+used	stdlib.max	24
+used	stdlib.min	3
+used	stdlib.open	6
+used	stdlib.parseNumber	10
+used	stdlib.performanceNow	3
+used	stdlib.push	34
+used	stdlib.range	18
+used	stdlib.replace	4
+used	stdlib.replaceAll	2
+used	stdlib.round	3
+used	stdlib.searchParam	4
+used	stdlib.select	13
+used	stdlib.slice	15
+used	stdlib.sortBy	2
+used	stdlib.split	2
+used	stdlib.stack	10
+used	stdlib.startsWith	2
+used	stdlib.sum	1
+used	stdlib.toFixed	8
+used	stdlib.toLowerCase	1
+used	stdlib.toString	700
+used	stdlib.toUpperCase	1
+used	stdlib.top	71
+used	stdlib.trim	4
+used	style-binding.computed	126
+used	style-binding.implied	3741
+used	style.accent_color	1
+used	style.align_items	101
+used	style.align_self	6
+used	style.appearance	600
+used	style.background_color	88
+used	style.border_color_bottom	26
+used	style.border_color_left	26
+used	style.border_color_right	26
+used	style.border_color_top	26
+used	style.border_radius_bottom_left	68
+used	style.border_radius_bottom_right	68
+used	style.border_radius_top_left	69
+used	style.border_radius_top_right	69
+used	style.border_style_bottom	28
+used	style.border_style_left	16
+used	style.border_style_right	16
+used	style.border_style_top	16
+used	style.border_width_bottom	30
+used	style.border_width_left	18
+used	style.border_width_right	18
+used	style.border_width_top	18
+used	style.bottom	43
+used	style.box_shadow	1
+used	style.box_sizing	571
+used	style.color_scheme	3
+used	style.column_gap	193
+used	style.corner_shape	8
+used	style.cx	1
+used	style.cy	1
+used	style.display	1154
+used	style.fill	6
+used	style.flex_basis	55
+used	style.flex_direction	644
+used	style.flex_grow	68
+used	style.flex_shrink	59
+used	style.flex_wrap	9
+used	style.font_family	13
+used	style.font_size	338
+used	style.font_style	15
+used	style.font_variant_numeric	23
+used	style.font_weight	200
+used	style.grid_template_columns	2
+used	style.height	172
+used	style.hyphens	13
+used	style.justify_content	32
+used	style.left	61
+used	style.letter_spacing	23
+used	style.line_clamp	11
+used	style.line_height	7
+used	style.margin_bottom	14
+used	style.margin_left	21
+used	style.margin_right	21
+used	style.margin_top	14
+used	style.max_height	2
+used	style.max_width	15
+used	style.min_height	55
+used	style.min_width	20
+used	style.object_fit	10
+used	style.opacity	5
+used	style.overflow_wrap	19
+used	style.overflow_x	24
+used	style.overflow_y	27
+used	style.padding_bottom	178
+used	style.padding_left	170
+used	style.padding_right	167
+used	style.padding_top	185
+used	style.placeholder_color	1
+used	style.pointer_events	3
+used	style.position_area	4
+used	style.position_type	173
+used	style.r	1
+used	style.right	46
+used	style.row_gap	201
+used	style.scroll_snap_align	5
+used	style.scroll_snap_type	2
+used	style.stroke	3
+used	style.stroke_linecap	3
+used	style.stroke_linejoin	1
+used	style.stroke_width	3
+used	style.text_align	109
+used	style.text_color	243
+used	style.text_decoration_line	2
+used	style.text_overflow	1
+used	style.tint_color	9
+used	style.top	60
+used	style.touch_action	1
+used	style.transition	1
+used	style.white_space	4
+used	style.width	219
+used	style.z_index	1
+used	surfaces.mode.positional	7
+used	table.actions	339
+used	table.activity_slots	16
+used	table.args	497
+used	table.arms	892
+used	table.bindings	12751
+used	table.derives	286
+used	table.fetch_parts	53
+used	table.fetches	70
+used	table.fields	800
+used	table.handlers	691
+used	table.hatches	4
+used	table.icons	3
+used	table.list_maxima	44
+used	table.mutation_refreshes	15
+used	table.mutations	22
+used	table.nodes	3203
+used	table.params	278
+used	table.query_params	4
+used	table.regions	524
+used	table.resources	88
+used	table.routes	152
+used	table.slots	296
+used	table.source_params	73
+used	table.sources	102
+used	table.stack_members	720
+used	table.stacks	720
+used	table.surface_args	28
+used	table.surfaces	7
+used	table.theme	8
+used	table.timers	7
+used	table.types	684
+used	table.writes	376
+used	timers.gate	5
+used	timers.gated	5
+used	timers.interval_ms	7
+used	timers.key	5
+used	timers.keyed	5
+used	timers.once	4
+used	types.kind.bool	34
+used	types.kind.list	167
+used	types.kind.number	69
+used	types.kind.option	37
+used	types.kind.record	298
+used	types.kind.string	79
+used	value.style.align_items	14
+used	value.style.border_width_bottom	8
+used	value.style.border_width_left	8
+used	value.style.border_width_right	8
+used	value.style.border_width_top	8
+used	value.style.column_gap	18
+used	value.style.display	2
+used	value.style.font_weight	9
+used	value.style.height	11
+used	value.style.padding_bottom	34
+used	value.style.padding_left	39
+used	value.style.padding_right	39
+used	value.style.padding_top	36
+used	value.style.position_type	75
+used	value.style.row_gap	26
+used	value.style.text_color	192
+used	value.style.width	16
+missing	table.sources	39	102
+missing	table.resources	39	88
+missing	opcode.LoadResource	35	218
+missing	completion.fetches	34	78
+missing	table.fetches	34	70
+missing	resource.fetches	34	56
+missing	pool.data	31	397
+missing	resources.placeholder_value	31	47
+missing	opcode.Not	29	117
+missing	layout.flex-shrink	23	156
+missing	table.source_params	18	73
+missing	table.fetch_parts	17	53
+missing	value.style.text_color	16	192
+missing	prop.href	16	41
+missing	fetches.params	16	34
+missing	resources.args	16	34
+missing	opcode.PendingResource	16	26
+missing	regions.arm-bindings	16	22
+missing	opcode.JumpIfNone	15	51
+missing	opcode.Pop	15	51
+missing	opcode.Unwrap	15	51
+missing	style-binding.computed	14	126
+missing	value.style.position_type	13	75
+missing	regions.arm-shape	13	14
+missing	opcode.Filter	12	26
+missing	resources.gate	12	18
+missing	opcode.Refresh	12	14
+missing	layout.positioned-paint-order	11	41
+missing	style.overflow_y	11	27
+missing	table.mutations	11	22
+missing	opcode.FailedResource	11	14
+missing	node.List	11	13
+missing	layout.flex-min-content	10	104
+missing	style.left	10	61
+missing	style.top	10	60
+missing	mutations.mode.newest	10	21
+missing	layout.percentage	9	127
+missing	style.right	9	46
+missing	style.bottom	9	43
+missing	opcode.Send	9	27
+missing	style.flex_grow	8	68
+missing	style.flex_basis	8	55
+missing	style.min_height	8	55
+missing	layout.image-paint-order	8	29
+missing	prop.accessibilityControls	8	22
+missing	send.fetches	8	22
+missing	prop.disabled	8	10
+missing	prop.virtualized	8	8
+missing	opcode.LoadBound	7	48
+missing	opcode.Lt	7	40
+missing	regions.kind.match	7	29
+missing	style.overflow_x	7	24
+missing	regions.style-binding.computed	7	7
+missing	opcode.Div	6	118
+missing	opcode.Gt	6	22
+missing	opcode.Command	6	19
+missing	fetches.method	6	18
+missing	style.font_style	6	15
+missing	table.mutation_refreshes	6	15
+missing	mutations.refreshes	6	14
+missing	prop.accessibilityElementsHidden	6	11
+missing	opcode.PendingMutation	6	10
+missing	style.object_fit	6	10
+missing	style.tint_color	6	9
+missing	opcode.Ge	6	8
+missing	prop.listRows	6	6
+missing	opcode.Sub	5	52
+missing	style.font_variant_numeric	5	23
+missing	prop.placeholder	5	22
+missing	layout.image-intrinsics	5	20
+missing	prop.accessibilityPressed	5	16
+missing	style.margin_bottom	5	14
+missing	style.margin_top	5	14
+missing	fetches.body	5	11
+missing	prop.closedby	5	11
+missing	completion.timers.interval_ms	5	7
+missing	table.timers	5	7
+missing	timers.interval_ms	5	7
+missing	opcode.FailureResource	5	6
+missing	prop.estimatedItemHeight	5	5
+missing	style.background_color	4	88
+missing	nonuniform.style.padding_top	4	39
+missing	nonuniform.style.padding_bottom	4	33
+missing	style.justify_content	4	32
+missing	nonuniform.style.padding_left	4	23
+missing	prop.command	4	22
+missing	prop.commandfor	4	22
+missing	nonuniform.style.padding_right	4	21
+missing	prop.alertPart	4	20
+missing	style.max_width	4	15
+missing	completion.exactViewport	4	8
+missing	resource.exactViewport	4	8
+missing	opcode.FailedMutation	4	7
+missing	timers.gate	4	5
+missing	timers.gated	4	5
+missing	timers.key	4	5
+missing	timers.keyed	4	5
+missing	handlers.event.reachend	4	4
+missing	prop.viewportFit	4	4
+missing	layout.border-without-style	3	44
+missing	style.border_style_bottom	3	28
+missing	completion.sources	3	20
+missing	resource.sources	3	20
+missing	handlers.event.focus	3	16
+missing	style.border_style_left	3	16
+missing	style.border_style_right	3	16
+missing	style.border_style_top	3	16
+missing	prop.accessibilitySelected	3	12
+missing	command.showModal	3	9
+missing	handlers.event.blur	3	9
+missing	node.Svg	3	8
+missing	node.SvgPath	3	8
+missing	prop.d	3	8
+missing	prop.viewBox	3	8
+missing	table.theme	3	8
+missing	opcode.FailureMutation	3	7
+missing	style.opacity	3	5
+missing	timers.once	3	4
+missing	handlers.event.submit	3	3
+missing	mutations.then	3	3
+missing	prop.disabledStyled	3	3
+missing	prop.reachMargin	3	3
+missing	resources.each	3	3
+missing	style.border_radius_top_left	2	69
+missing	style.border_radius_top_right	2	69
+missing	style.border_radius_bottom_left	2	68
+missing	style.border_radius_bottom_right	2	68
+missing	table.list_maxima	2	44
+missing	value.style.padding_left	2	39
+missing	value.style.padding_right	2	39
+missing	value.style.padding_top	2	36
+missing	value.style.padding_bottom	2	34
+missing	style.border_color_bottom	2	26
+missing	style.border_color_left	2	26
+missing	style.border_color_right	2	26
+missing	style.border_color_top	2	26
+missing	style.letter_spacing	2	23
+missing	opcode.NativeProps	2	21
+missing	prop.dataset	2	21
+missing	style.margin_left	2	21
+missing	style.margin_right	2	21
+missing	prop.accessibilityChecked	2	19
+missing	value.style.width	2	16
+missing	value.style.align_items	2	14
+missing	style.line_clamp	2	11
+missing	value.style.height	2	11
+missing	node.Head	2	9
+missing	style.flex_wrap	2	9
+missing	style.line_height	2	7
+missing	handlers.event.key	2	6
+missing	style.align_self	2	6
+missing	style.fill	2	6
+missing	prop.accessibilityInvalid	2	5
+missing	prop.destructive	2	5
+missing	style.scroll_snap_align	2	5
+missing	fetches.headers	2	4
+missing	style.white_space	2	4
+missing	command.focus	2	3
+missing	node.SvgCircle	2	3
+missing	opcode.Rem	2	3
+missing	prop.autocomplete	2	3
+missing	prop.markup	2	3
+missing	routes.render.request	2	3
+missing	style.pointer_events	2	3
+missing	prop.enterKeyHint	2	2
+missing	prop.headDescription	2	2
+missing	prop.inputMode	2	2
+missing	regions.container	2	2
+missing	style.max_height	2	2
+missing	style.scroll_snap_type	2	2
+missing	table.surface_args	1	28
+missing	value.style.row_gap	1	26
+missing	prop.popovertarget	1	23
+missing	style.min_width	1	20
+missing	style.overflow_wrap	1	19
+missing	prop.groupedRowSeparator	1	18
+missing	value.style.column_gap	1	18
+missing	prop.popovertargetaction	1	17
+missing	table.activity_slots	1	16
+missing	style.font_family	1	13
+missing	style.hyphens	1	13
+missing	handlers.event.hover	1	12
+missing	nonuniform.style.border_width_bottom	1	12
+missing	prop.hatch	1	12
+missing	prop.datetime	1	10
+missing	prop.timeFormat	1	10
+missing	value.style.font_weight	1	9
+missing	prop.headTitle	1	8
+missing	style.corner_shape	1	8
+missing	value.style.border_width_bottom	1	8
+missing	value.style.border_width_left	1	8
+missing	value.style.border_width_right	1	8
+missing	value.style.border_width_top	1	8
+missing	node.Canvas	1	7
+missing	nodes.surface	1	7
+missing	surfaces.mode.positional	1	7
+missing	table.surfaces	1	7
+missing	prop.accessibilityKeyShortcuts	1	6
+missing	prop.focusGuide	1	6
+missing	prop.groupedAction	1	6
+missing	prop.popover	1	6
+missing	fetches.pointer	1	5
+missing	prop.accessibilityHasPopup	1	4
+missing	style.position_area	1	4
+missing	table.hatches	1	4
+missing	handlers.event.close	1	3
+missing	header.snapshot_entry	1	3
+missing	prop.accessibilityDescribedBy	1	3
+missing	prop.retainFocus	1	3
+missing	style.color_scheme	1	3
+missing	style.stroke	1	3
+missing	style.stroke_linecap	1	3
+missing	style.stroke_width	1	3
+missing	table.icons	1	3
+missing	command.blur	1	2
+missing	completion.endActivity	1	2
+missing	completion.exactTime	1	2
+missing	completion.startActivity	1	2
+missing	handlers.event.focusin	1	2
+missing	handlers.event.focusout	1	2
+missing	handlers.event.keycapture	1	2
+missing	handlers.event.keyup	1	2
+missing	handlers.event.load	1	2
+missing	handlers.event.message	1	2
+missing	handlers.event.scroll	1	2
+missing	node.WebView	1	2
+missing	prop.accessibilityBusy	1	2
+missing	prop.editable	1	2
+missing	prop.headStatus	1	2
+missing	prop.listStyle	1	2
+missing	prop.sandbox	1	2
+missing	prop.scope	1	2
+missing	prop.src	1	2
+missing	resource.exactTime	1	2
+missing	send.endActivity	1	2
+missing	send.startActivity	1	2
+missing	style.grid_template_columns	1	2
+missing	style.text_decoration_line	1	2
+missing	value.style.display	1	2
+missing	command.deliveryActivate	1	1
+missing	command.haptic	1	1
+missing	command.preventDefault	1	1
+missing	command.reload	1	1
+missing	command.setScheme	1	1
+missing	completion.exactActivities	1	1
+missing	completion.exactDelivery	1	1
+missing	completion.updateActivity	1	1
+missing	handlers.event.cancel	1	1
+missing	handlers.event.heightrelease	1	1
+missing	header.snapshot_refresh	1	1
+missing	mutations.mode.queue	1	1
+missing	opcode.Le	1	1
+missing	prop.accessibilityLive	1	1
+missing	prop.autocapitalize	1	1
+missing	prop.autofocus	1	1
+missing	prop.fetchpriority	1	1
+missing	prop.heightDragFor	1	1
+missing	prop.interactiveWidget	1	1
+missing	prop.loading	1	1
+missing	prop.max	1	1
+missing	resource.exactActivities	1	1
+missing	resource.exactDelivery	1	1
+missing	send.updateActivity	1	1
+missing	slots.late	1	1
+missing	stdlib.toLowerCase	1	1
+missing	stdlib.toUpperCase	1	1
+missing	style.accent_color	1	1
+missing	style.box_shadow	1	1
+missing	style.cx	1	1
+missing	style.cy	1	1
+missing	style.placeholder_color	1	1
+missing	style.r	1	1
+missing	style.stroke_linejoin	1	1
+missing	style.text_overflow	1	1
+missing	style.touch_action	1	1
+missing	style.transition	1	1
+missing	style.z_index	1	1

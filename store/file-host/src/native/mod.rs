@@ -45,6 +45,7 @@ fn active_path(path: &Path, s: Selector) -> PathBuf {
 fn legacy_version(dir: &Path, names: &mut Names) -> Result<Option<u32>, Refusal> {
     for (n, slots) in [("0", SLOTS as u64), ("1", 1)] {
         names.read(&dir.join(n)).map_err(host_error)?;
+        names::tally(&dir.join(n), names::Op::Open);
         let file = match File::open(dir.join(n)) {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
@@ -53,6 +54,7 @@ fn legacy_version(dir: &Path, names: &mut Names) -> Result<Option<u32>, Refusal>
         for at in (0..slots).map(|i| i * UNIT as u64) {
             let mut b = [0; 16];
             let read = file.read_at(&mut b, at).map_err(host_error)?;
+            names::tally(&dir.join(n), names::Op::Read(read));
             if let Some(v) = header_version(&b[..read]) {
                 return Ok(Some(v.into()));
             }
@@ -217,6 +219,12 @@ impl NativeDirectory {
         self
     }
 
+    /// The file operations that read, counted on this thread since the last call.
+    #[cfg(any(test, feature = "observe"))]
+    pub fn take_work() -> names::Work {
+        names::take_work()
+    }
+
     /// Runs the layout with a seeded mutation its checks refuse.
     #[cfg(any(test, feature = "observe"))]
     pub fn with_seed(mut self, seed: exact_store_web::native::runs::Seed) -> Self {
@@ -279,7 +287,7 @@ impl NativeDirectory {
             return Err(Refusal::UnsupportedFormat { version });
         }
         names.read(&path.join("selector")).map_err(host_error)?;
-        let bytes = fs::read(path.join("selector")).map_err(missing)?;
+        let bytes = names::read_whole(&path.join("selector")).map_err(missing)?;
         let s = read_selector(&bytes)?;
         if s.partition != self.partition {
             return Err(damage("selector names a different partition"));
@@ -291,6 +299,7 @@ impl NativeDirectory {
     }
     fn lock(&self, path: &Path) -> Result<File, Refusal> {
         // The partition directory inode stays in place across every incarnation.
+        names::tally(path, names::Op::Open);
         let fd = File::open(path).map_err(missing)?;
         self.names().claim(&fd, path)?;
         Ok(fd)
@@ -478,5 +487,7 @@ mod laws_tests;
 mod list_tests;
 #[cfg(test)]
 mod names_tests;
+#[cfg(test)]
+mod open_work_tests;
 #[cfg(test)]
 mod opens_tests;

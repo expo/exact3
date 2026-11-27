@@ -17,11 +17,11 @@ test('the host and shipped script source stay within their ceilings', async () =
     if (/^(dist|target)\/|(^|\/)tests\/|(^|\/)page\.mjs$/.test(file) || ['build.mjs', 'build-ledger.mjs', 'pages.mjs', 'head.mjs', 'check.mjs', 'bun-pin.mjs'].includes(file)) continue;
     shipped += await count(file);
   }
-  // Shipped: 1227, and 28 for a refused save kept in the store's own place and held where it is when it cannot be.
-  const accept = (host, shipped) => assert(host <= 435 && shipped <= 1227 + 28, `host ${host}/435; shipped ${shipped}/${1227 + 28}`);
+  const ceiling = { host: 478, shipped: 1304 };
+  const accept = (host, shipped) => assert(host <= ceiling.host && shipped <= ceiling.shipped, `host ${host}/${ceiling.host}; shipped ${shipped}/${ceiling.shipped}`);
   accept(host, shipped);
-  assert.throws(() => accept(436, shipped), /host 436/);
-  assert.throws(() => accept(host, 1227 + 29), /shipped 1256/);
+  assert.throws(() => accept(ceiling.host + 1, shipped), /host/);
+  assert.throws(() => accept(host, ceiling.shipped + 1), /shipped/);
 });
 
 test('the same structural walk converts values and describes their plain forms', () => {

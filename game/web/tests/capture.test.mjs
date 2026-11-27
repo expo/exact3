@@ -19,7 +19,7 @@ async function capture(seed = '') {
     const wasm = { output_arena_len: () => 64 }, pointer = 0;
     const BRIDGE = false; let submission = 0n, growAfterSubmit = false;
     let suspended = false, recovering = false, repaint = false, losses = 0;
-    const current = () => {}, submitFrame = () => {}, drain = async () => true, invoke = () => {};
+    const away = false, attend = () => {}, current = () => {}, submitFrame = () => {}, drain = async () => true, invoke = () => {};
     const decodeReport = () => ({}), state = () => ({ hash: '' });
     ${draw}
     return draw(0.5);

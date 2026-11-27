@@ -32,7 +32,7 @@ export async function hiddenStart(inFlight, seed = false, { choose = chromium, t
   let reached, release;
   const waiting = new Promise(resolve => { reached = resolve; });
   let host = hostSource.replace('PAGE_KEYS_SETUP', 'const keys = {};');
-  if (seed) host = host.replace("if (document.hidden) await request('suspend', { value: true });", '');
+  if (seed) host = host.replace("if (document.hidden || workerOptions.hidden) await request('suspend', { value: document.hidden });", '');
   host = 'const SOUND = false, ASSETS = false, MARKS = false, BRIDGE = false, EMBED = false;\n' + host;
   const owner = new Owner();
   const result = await owner.run(async () => {

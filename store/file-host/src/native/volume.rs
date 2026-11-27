@@ -9,7 +9,9 @@ pub(super) enum Contents {
     Log(Log),
 }
 pub(super) struct Entry {
-    pub(super) file: File,
+    /// The descriptor, opened at the file's first use in this session: an open opens no
+    /// run file (LLP 1172.026.004.002.001 §1, item 5). See `opened`.
+    pub(super) file: std::cell::OnceCell<File>,
     pub(super) path: PathBuf,
     /// The file's identity, drawn when it was made.
     pub(super) id: u64,
@@ -19,6 +21,15 @@ pub(super) struct Entry {
     pub(super) length: u64,
     pub(super) synced: bool,
     pub(super) contents: Contents,
+}
+/// A file's descriptor, opened for reading and writing at its first use.
+pub(super) fn opened<'a>(file: &'a std::cell::OnceCell<File>, path: &Path) -> io::Result<&'a File> {
+    if let Some(f) = file.get() {
+        return Ok(f);
+    }
+    let f = OpenOptions::new().read(true).write(true).open(path)?;
+    names::tally(path, names::Op::Open);
+    Ok(file.get_or_init(|| f))
 }
 impl Entry {
     fn len(&self) -> u64 {
@@ -146,6 +157,8 @@ impl Volume {
             .write(true)
             .open(dir.join("0"))
             .map_err(missing)?;
+        names::tally(&dir.join("0"), names::Op::Open);
+        names::tally(&dir.join("0"), names::Op::Length);
         if slots.metadata().map_err(host_error)?.len() != (SLOTS * UNIT) as u64 {
             return Err(damage("invalid slots file length"));
         }
@@ -154,6 +167,7 @@ impl Volume {
         let mut bytes = vec![0; SLOTS * UNIT];
         v.names.read(&v.dir.join("0")).map_err(host_error)?;
         v.slots.read_exact_at(&mut bytes, 0).map_err(missing)?;
+        names::tally(&v.dir.join("0"), names::Op::Read(bytes.len()));
         let slots = read_slots(&bytes, selector.store)?;
         let root = slots.root;
         // A counter that cannot advance is damage, since no store reaches its maximum
@@ -192,7 +206,7 @@ impl Volume {
             .unwrap_or(0);
         let name = v.dir.join(format!("m{}", root.manifest));
         v.names.read(&name).map_err(host_error)?;
-        let file = fs::read(&name).map_err(missing)?;
+        let file = names::read_whole(&name).map_err(missing)?;
         let mut manifest = manifest_slot(&file, selector.store, root.manifest_id)?;
         let (generation, runs, _, _) = manifest_files(&manifest)?;
         v.manifest_next = u32::from_le_bytes(manifest[32..36].try_into().unwrap());
@@ -230,11 +244,6 @@ impl Volume {
         }
         for (n, leaf, id) in files {
             let path = v.dir.join(&leaf);
-            let file = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&path)
-                .map_err(missing)?;
             let ids = |file| Ids {
                 store: selector.store,
                 file,
@@ -242,24 +251,43 @@ impl Volume {
             };
             // A run file is read first where it is used, not at open (§5).
             let named = v.layout.files.iter().find(|f| f.number == n);
-            let contents = match (id, named) {
-                (None, Some(_)) => Contents::Run(None),
+            let file = std::cell::OnceCell::new();
+            let (contents, length) = match (id, named) {
+                // A run file's length by its name; its descriptor waits for its first use.
+                (None, Some(_)) => {
+                    names::tally(&path, names::Op::Length);
+                    let length = fs::metadata(&path).map_err(missing)?.len();
+                    (Contents::Run(None), length)
+                }
                 (Some(id), _) => {
-                    let mut hdr = [0; 16];
+                    let log = opened(&file, &path).map_err(missing)?;
+                    names::tally(&path, names::Op::Length);
+                    let length = log.metadata().map_err(missing)?.len();
+                    let mut bytes =
+                        vec![0; usize::try_from(length).map_err(|_| damage("log too long"))?];
                     v.names.read(&path).map_err(host_error)?;
-                    file.read_exact_at(&mut hdr, 0).map_err(missing)?;
+                    log.read_exact_at(&mut bytes, 0).map_err(missing)?;
+                    names::tally(&path, names::Op::Read(bytes.len()));
+                    let mut hdr: [u8; 16] = bytes
+                        .get(..16)
+                        .ok_or_else(|| damage("short log header"))?
+                        .try_into()
+                        .unwrap();
                     if change_header(&mut hdr, 2, 1)? != 2 {
                         return Err(damage("manifest names a file of the wrong kind"));
                     }
-                    Contents::Log(Log::load(&fs::read(&path).map_err(missing)?, ids(id))?)
+                    (Contents::Log(Log::load(&bytes, ids(id))?), length)
                 }
                 _ => return Err(damage("manifest names a file of the wrong kind")),
             };
+            if v.seeded("OpensEveryRunFile") {
+                opened(&file, &path).map_err(missing)?;
+            }
             let id = id.or(named.map(|f| f.id));
             v.files.insert(
                 n,
                 Entry {
-                    length: file.metadata().map_err(missing)?.len(),
+                    length,
                     synced: true,
                     file,
                     path,
@@ -302,11 +330,13 @@ impl Volume {
         let Some(Entry {
             contents: Contents::Log(log),
             file,
+            path,
             ..
         }) = self.files.get_mut(&live)
         else {
             return Err(damage("root has no live log"));
         };
+        let file = opened(file, path).map_err(host_error)?;
         let delta =
             log.stream
                 .reservation(log.logical, log.physical, batch, mode == Durability::Strict);
@@ -367,12 +397,11 @@ impl Volume {
     pub fn space(&mut self, retired: &[u32]) -> Result<Space, Refusal> {
         let mut disk = 64u64;
         self.names.read(&self.dir).map_err(host_error)?;
+        names::tally(&self.dir, names::Op::Listing);
         for entry in fs::read_dir(&self.dir).map_err(host_error)? {
-            let length = entry
-                .map_err(host_error)?
-                .metadata()
-                .map_err(host_error)?
-                .len();
+            let entry = entry.map_err(host_error)?;
+            names::tally(&entry.path(), names::Op::Length);
+            let length = entry.metadata().map_err(host_error)?.len();
             disk = disk.checked_add(length).ok_or(Refusal::Full)?;
         }
         let reclaimable =
@@ -380,7 +409,8 @@ impl Volume {
                 .iter()
                 .filter_map(|n| self.files.get(n))
                 .try_fold(0u64, |total, e| {
-                    let len = e.file.metadata().map_err(host_error)?.len();
+                    let len = opened(&e.file, &e.path).map_err(host_error)?.metadata();
+                    let len = len.map_err(host_error)?.len();
                     total.checked_add(len).ok_or(Refusal::Full)
                 })?;
         Ok(Space {
@@ -421,7 +451,7 @@ impl Volume {
         self.files.insert(
             n,
             Entry {
-                file,
+                file: file.into(),
                 path,
                 id,
                 named: false,
@@ -671,8 +701,9 @@ impl Volume {
         let e = self.files.get_mut(&n).ok_or(io::ErrorKind::NotFound)?;
         let two = run_header(self.selector.store, e.id, values);
         arm_run(&mut self.names);
-        self.names.put(&e.file, 0, &two)?;
-        self.names.barrier(&e.file)?;
+        let file = opened(&e.file, &e.path)?;
+        self.names.put(file, 0, &two)?;
+        self.names.barrier(file)?;
         self.names.directory(&self.dir)?;
         let e = self.files.get_mut(&n).ok_or(io::ErrorKind::NotFound)?;
         (e.named, e.synced) = (true, true);
@@ -758,7 +789,7 @@ impl Volume {
         }
         if let Some(e) = self.files.get_mut(&self.root.logs[1]) {
             if let Contents::Log(l) = &mut e.contents {
-                l.seal(&e.file, &mut self.names)?;
+                l.seal(opened(&e.file, &e.path)?, &mut self.names)?;
             }
         }
         Ok(())
@@ -820,9 +851,9 @@ impl Volume {
             if e.named {
                 self.names.arm();
             }
-            l.cover(&e.file, &mut self.names)?;
+            l.cover(opened(&e.file, &e.path)?, &mut self.names)?;
         }
-        self.names.barrier(&e.file)?;
+        self.names.barrier(opened(&e.file, &e.path)?)?;
         e.synced = true;
         if let Contents::Log(l) = &mut e.contents {
             l.settled();
@@ -863,7 +894,9 @@ impl FileLayer for Volume {
                 Contents::Log(l) => l.view(),
                 _ => {
                     self.names.read(&e.path).map_err(file_error)?;
-                    e.file.read_exact_at(out, at as u64).map_err(file_error)?;
+                    let file = opened(&e.file, &e.path).map_err(file_error)?;
+                    file.read_exact_at(out, at as u64).map_err(file_error)?;
+                    names::tally(&e.path, names::Op::Read(out.len()));
                     if let Contents::Run(Some(header)) = &e.contents {
                         if at < 16 {
                             let limit = end.min(16);
@@ -902,6 +935,7 @@ impl FileLayer for Volume {
         }
         let e = self.files.get_mut(&n).ok_or(FileError::NotFound)?;
         e.synced = false;
+        let file = opened(&e.file, &e.path).map_err(file_error)?;
         if at == 0 && matches!(e.contents, Contents::Empty) {
             let mut bytes = b.to_vec();
             match change_header(&mut bytes, 1, 2).map_err(|e| FileError::Host(e.to_string()))? {
@@ -914,7 +948,7 @@ impl FileLayer for Volume {
                     let mut l = Log::new(b, ids);
                     bytes = l.first().map_err(file_error)?;
                     // A fresh log's extent reads zero: a commit's writes land inside it.
-                    self.names.resize(&e.file, STEP).map_err(file_error)?;
+                    self.names.resize(file, STEP).map_err(file_error)?;
                     l.allocated = STEP;
                     e.contents = Contents::Log(l);
                 }
@@ -924,15 +958,15 @@ impl FileLayer for Volume {
             if matches!(e.contents, Contents::Run(_)) {
                 arm_run(&mut self.names);
             }
-            self.names.put(&e.file, 0, &bytes)
+            self.names.put(file, 0, &bytes)
         } else if let Contents::Log(l) = &mut e.contents {
             if e.named {
                 self.names.arm();
             }
-            l.append(&e.file, &mut self.names, at, b)
+            l.append(file, &mut self.names, at, b)
         } else {
             arm_run(&mut self.names);
-            self.names.put(&e.file, at, b)
+            self.names.put(file, at, b)
         }
         .map_err(file_error)?;
         e.length = e.length.max(at + b.len() as u64);
@@ -952,7 +986,9 @@ impl FileLayer for Volume {
             r.logical.resize(end, 0);
             l.logical = len;
         } else if !e.named {
-            self.names.resize(&e.file, len).map_err(file_error)?;
+            self.names
+                .resize(opened(&e.file, &e.path).map_err(file_error)?, len)
+                .map_err(file_error)?;
             e.length = len;
             e.synced = false;
         } else {
@@ -999,6 +1035,8 @@ fn list_past_slot(names: &mut Names, dir: &Path, mut l: Layout) -> Result<Layout
         let mut page = vec![0; exact_store_web::native::runs::list::PAGE];
         let file = File::open(&path).map_err(missing)?;
         file.read_exact_at(&mut page, at.offset).map_err(missing)?;
+        names::tally(&path, names::Op::Open);
+        names::tally(&path, names::Op::Read(page.len()));
         Ok(page)
     };
     let trust = exact_store_web::native::runs::list::Trust::default();

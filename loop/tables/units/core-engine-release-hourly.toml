@@ -1,5 +1,5 @@
 check = "cargo test --release -p exact-core-engine -- --skip oracle::"
 gate = false
 package = "exact-core-engine"
-paths = ["apps/hello", "engine/core", "engine/core-plan", "engine/core-eval", "engine/core-regions", "engine/core-route", "engine/core-link", "engine/core-difftest", "engine/core-engine", "engine/api", "engine/host", "engine/interim", "plan", "contract", "scene", "semantics"]
+paths = ["apps/hello", "engine/core", "engine/core-plan", "engine/core-eval", "engine/core-regions", "engine/core-route", "engine/core-link", "engine/core-difftest", "engine/core-engine", "engine/api", "engine/host", "engine/interim", "plan", "contract", "scene", "semantics", "kernel"]
 reason = "Apply the same format-6 files and host script through the optimized adapter."

@@ -219,6 +219,26 @@ pub struct HostRow {
     pub outlet: Option<u32>,
     pub key: Option<u64>,
 }
+impl HostRow {
+    pub fn update(
+        node: u32,
+        row: crate::scene_delta::TextNode,
+        children: Vec<u32>,
+    ) -> Result<Self, crate::CoreFault> {
+        Ok(Self {
+            node,
+            generation: row
+                .id
+                .generation
+                .checked_add(1)
+                .ok_or(crate::CoreFault::IntegerOverflow)?,
+            children,
+            row,
+            outlet: None,
+            key: None,
+        })
+    }
+}
 impl NodeNumbers {
     /// Resolve a host input captured for a particular mounted generation.
     pub fn target(
@@ -285,3 +305,86 @@ impl NodeNumbers {
 }
 
 pub mod navigation;
+
+/// The host frame a row was published with. A host frame sums its ancestors' origins
+/// in binary32, so a descendant's can change by one unit when only an ancestor moves:
+/// such a descendant is republished, and one whose host frame is unchanged is not.
+#[derive(Default, Clone)]
+pub struct PublishedRows(Directory<(usize, [[u32; 2]; 2])>, usize);
+impl PublishedRows {
+    /// How many rows the last [`Self::changes`] returned.
+    pub fn republished(&self) -> usize {
+        self.1
+    }
+    /// The row's own origin in its parent and its published host origin.
+    fn origins(row: &crate::scene_delta::TextNode, frame: [f32; 4]) -> [[u32; 2]; 2] {
+        let [x, y, ..] = row.frame();
+        [
+            [x.to_bits(), y.to_bits()],
+            [frame[0].to_bits(), frame[1].to_bits()],
+        ]
+    }
+    pub fn insert(&mut self, row: &crate::scene_delta::TextNode, index: usize, frame: [f32; 4]) {
+        self.0
+            .put(row.id.bits(), (index, Self::origins(row, frame)));
+    }
+    /// `frame` is the host frame the adapter publishes for a row.
+    pub fn changes(
+        &mut self,
+        reader: &crate::scene_delta::ReaderProjection,
+        mut updates: Vec<crate::scene_delta::TextNode>,
+        frame: impl Fn(&crate::scene_delta::TextNode) -> [f32; 4],
+    ) -> Result<Vec<(usize, crate::scene_delta::TextNode)>, crate::CoreFault> {
+        let mut moved = Vec::new();
+        for row in &updates {
+            let key = row.id.bits();
+            let &(index, before) = self.0.get(key).ok_or(crate::CoreFault::StaleSlot)?;
+            let after = Self::origins(row, frame(row));
+            if before != after {
+                self.0.put(key, (index, after));
+            }
+            // A row whose own origin moved changes every descendant's ancestor sum.
+            if before[0] != after[0] {
+                moved.push(row.id);
+            }
+        }
+        if !moved.is_empty() {
+            let mut seen: alloc::collections::BTreeSet<_> =
+                updates.iter().map(|row| row.id).collect();
+            let mut stack = moved;
+            let mut children = Vec::new();
+            while let Some(id) = stack.pop() {
+                let order = reader.child_order(id);
+                children.clear();
+                order.children(0, order.len(), &mut children);
+                for &child in &children {
+                    stack.push(child);
+                    if seen.contains(&child) {
+                        continue;
+                    }
+                    let row = reader.get(child).ok_or(crate::CoreFault::StaleSlot)?;
+                    let key = child.bits();
+                    let &(index, before) = self.0.get(key).ok_or(crate::CoreFault::StaleSlot)?;
+                    let after = Self::origins(&row, frame(&row));
+                    if before[1] != after[1] {
+                        self.0.put(key, (index, after));
+                        seen.insert(child);
+                        updates.push(row);
+                    }
+                }
+            }
+        }
+        self.1 = updates.len();
+        updates
+            .into_iter()
+            .map(|row| {
+                let index = self
+                    .0
+                    .get(row.id.bits())
+                    .ok_or(crate::CoreFault::StaleSlot)?
+                    .0;
+                Ok((index, row))
+            })
+            .collect()
+    }
+}

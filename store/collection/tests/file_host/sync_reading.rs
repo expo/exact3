@@ -2,7 +2,7 @@ use super::{
     sync_clock::Input,
     sync_data::Case,
     sync_meter::{Calls, Metered},
-    sync_run::{self, Run},
+    sync_run::{self, Pace, Run},
 };
 use exact_store_api::{
     Batch, Durability, Operation, Range, Refusal, Space, Store, StoreDirectory, Value,
@@ -470,7 +470,7 @@ fn first_sync_reading_child() {
                 None,
             )
         }
-        "native" => native(case, chunk, false),
+        "native" => native(case, chunk, Pace::Wall, false),
         "sqlite" | "sqlite-narrow" => {
             let (result, calls) = sqlite(case, chunk, dir.path(), None);
             let SqliteCalls {
@@ -506,28 +506,27 @@ fn native_worker<'a>() -> sync_run::NativeWorker<Metered<'a, Handle>> {
 fn native(
     case: Case,
     chunk: usize,
-    count_engine: bool,
+    pace: Pace,
+    seed_commit_slice: bool,
 ) -> Result<Run<Calls>, sync_run::BusyAtRest> {
     let dir = tempfile::tempdir().unwrap();
     let directory =
         NativeDirectory::new(1, Default::default()).with_families(super::sync_parts::families());
     drop(directory.create(dir.path(), 1, 1).unwrap());
-    sync_run::run_queued(
+    sync_run::run_paced(
         case,
         chunk,
         || {
-            let store = Metered::new(
+            Metered::new(
                 directory.open(dir.path(), 1).unwrap(),
                 &Handle::take_io,
                 true,
-            );
-            if count_engine {
-                return store.count_engine_slices();
-            }
-            store
+            )
+            .seed_commit_slice(seed_commit_slice)
         },
         Metered::take,
         Some(native_worker()),
+        pace,
     )
 }
 
@@ -545,16 +544,30 @@ fn counted_native_first_sync() {
             scattered: true,
             reverse: false,
         };
-        let run = native(case, chunk, true).unwrap();
+        // Service a held page when it needs room. This puts the control under
+        // log pressure as well as the mixed fills.
+        let run = native(case, chunk, Pace::Counted { slices: 0 }, false).unwrap();
         assert!(run.held_pages > 0 && run.most_slices > 0);
         assert!(run.most_slices <= run.slice_bound);
-        let outside = run.io.total.maintenance_slices - run.work.maintenance as u64;
-        assert_eq!(outside, 0);
+        assert_eq!(run.io.total.maintenance_slices, run.work.maintenance as u64);
         println!(
-            "{rows} rows, {} held pages, {outside} commit slices, {} worker slices, at most {} per held page (bound {}), rest {:?}",
-            run.held_pages, run.work.maintenance, run.most_slices, run.slice_bound, run.rest
+            "{rows} rows, {} held pages, 0 inline slices, {} worker slices, at most {} per held page (bound {}), maintenance {:?}, elapsed {:?}",
+            run.held_pages, run.work.maintenance, run.most_slices, run.slice_bound, run.store.maintenance, run.started.elapsed()
         );
     }
+}
+
+#[test]
+#[ignore = "run beside the counted release first sync"]
+#[should_panic(expected = "relaxed ran an unexpected number of native slices")]
+fn counted_native_first_sync_refuses_a_slice_in_commit() {
+    let case = Case {
+        rows: 3_000,
+        mixed: true,
+        scattered: true,
+        reverse: false,
+    };
+    native(case, 480, Pace::Counted { slices: 0 }, true).unwrap();
 }
 
 #[test]
@@ -581,8 +594,7 @@ fn native_reverse_edit_passes_a_held_page() {
             directory.create(dir.path(), 1, 1).unwrap(),
             &Handle::take_io,
             true,
-        )
-        .count_engine_slices();
+        );
         let result = sync_run::reverse_edit_while_bulk_waits(case, store, native_worker(), seed);
         println!("{rows} rows, reverse edit: {result:?}");
         assert_eq!(result, expected);
@@ -601,7 +613,7 @@ fn native_first_sync_replay_edge() {
                     scattered,
                     reverse,
                 };
-                let run = native(case, chunk, true).unwrap();
+                let run = native(case, chunk, Pace::Wall, false).unwrap();
                 assert!(run.held_pages > 0 && run.most_slices <= run.slice_bound);
                 assert_eq!(run.io.total.maintenance_slices, run.work.maintenance as u64);
                 println!(
@@ -729,7 +741,6 @@ fn first_sync_hourly() {
         ],
         1,
     );
-    counted_native_first_sync();
     native_reverse_edit_passes_a_held_page();
     first_sync_sqlite_checkpoint_law();
     first_sync_sqlite_cut_before_checkpoint();

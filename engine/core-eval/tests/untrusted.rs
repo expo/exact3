@@ -35,6 +35,12 @@ fn table(p: &Plan, operand: Operand) -> Option<usize> {
 
 struct Snapshot;
 impl Scope for Snapshot {
+    fn executable(&self, _: u32) -> Option<std::rc::Rc<[exact_core_eval::Step]>> {
+        None
+    }
+    fn cut(&self, region: Option<u32>) -> Option<u16> {
+        region.is_none().then_some(0)
+    }
     fn slot(&mut self, _: SlotsId, _: usize) -> Result<Value, Trap> {
         Ok(Value::Unit)
     }
@@ -128,4 +134,30 @@ fn seeded_unchecked_string_lookup_is_refused() {
     assert!(failures
         .iter()
         .all(|f| f.starts_with("Str ") && f.ends_with("panicked")));
+}
+
+#[test]
+fn multiplication_and_negation_preserve_signed_zero_and_trap_at_the_operator() {
+    let p = plan();
+    let eval = |bytes: &[u8]| run(&lower(bytes).unwrap(), &p, &mut Snapshot);
+    let n = |v: f64| [vec![Opcode::Number as u8], v.to_le_bytes().to_vec()].concat();
+    for (op, before, pc) in [
+        (Opcode::Neg, vec![Opcode::Unit as u8], 1),
+        (Opcode::Mul, [n(3.), vec![Opcode::Unit as u8]].concat(), 10),
+    ] {
+        assert_eq!(
+            eval(&[before, vec![op as u8, Opcode::Return as u8]].concat()),
+            Err(Trap::TypeMismatch { pc, op })
+        );
+    }
+    let value = eval(
+        &[
+            n(0.),
+            n(3.),
+            vec![Opcode::Mul as u8, Opcode::Neg as u8, Opcode::Return as u8],
+        ]
+        .concat(),
+    )
+    .unwrap();
+    assert_eq!(value.as_number().unwrap().to_bits(), (-0.0f64).to_bits());
 }

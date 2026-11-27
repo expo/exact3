@@ -85,41 +85,36 @@ fn layout(plan: &Plan) -> Vec<exact_core::layout_seam::Rect> {
 fn explicit_content_width_with_padding_requires_content_box() {
     let source = "component App\n  view\n    view width=100 padding=4\n      view\n";
     let plan = compile(source);
-    let gaps = admit(&plan).unwrap().missing;
-    if gaps.is_empty() {
-        let rects = layout(&plan);
-        panic!(
-            "admitted outer={}px and content={}px; format 6 requires 108px and 100px",
-            rects[0].width / 64,
-            rects[1].width / 64,
-        );
-    }
-    assert_eq!(gaps.get("layout.content-box"), Some(&1));
+    let rects = layout(&plan);
+    assert_eq!((rects[0].width, rects[1].width), (108 * 64, 100 * 64));
+    let border = layout(&compile(
+        &source.replace("padding=4", "padding=4 box-sizing=\"border-box\""),
+    ));
+    assert_eq!((border[0].width, border[1].width), (100 * 64, 92 * 64));
     let supported = compile(&source.replace(" padding=4", ""));
     let rects = layout(&supported);
     assert_eq!((rects[0].width, rects[1].width), (100 * 64, 100 * 64));
 }
 
 #[test]
-fn default_shrink_requires_negative_free_space_distribution() {
-    let source = "component App\n  view\n    view display=\"flex\" flex-direction=\"row\" align-items=\"start\" width=100\n      view width=80\n      view width=80\n";
-    let plan = compile(source);
-    let gaps = admit(&plan).unwrap().missing;
-    if gaps.is_empty() {
-        let rects = layout(&plan);
-        panic!(
-            "admitted child widths {}px and {}px; format 6 requires 50px each",
-            rects[1].width / 64,
-            rects[2].width / 64
-        );
-    }
-    assert_eq!(gaps.get("layout.flex-shrink"), Some(&1));
-    let supported = compile(&source.replace("width=100", "width=160"));
-    let rects = layout(&supported);
-    assert_eq!(
-        (rects[1].width, rects[2].width, rects[2].x),
-        (80 * 64, 80 * 64, 80 * 64)
-    );
+fn a_line_that_can_shrink_is_refused_and_an_automatic_column_is_not() {
+    let missing = |source: &str| {
+        exact_core_plan::admit(&compile(source))
+            .unwrap()
+            .missing
+            .contains_key("layout.flex-shrink")
+    };
+    let row =
+        "component App\n  view\n    row width=100\n      view width=80\n      view width=80\n";
+    assert!(missing(row));
+    assert!(!missing(&row.replace("width=100", "width=160")));
+    let column = "component App\n  view\n    column\n      view height=80\n      view height=80\n";
+    assert!(!missing(column));
+    assert!(missing(&column.replace("column", "column height=100")));
+    // A row's stretch can give an automatic column a definite height.
+    assert!(missing(
+        "component App\n  view\n    row height=100\n      column\n        view height=80\n        view height=80\n"
+    ));
 }
 
 #[test]
@@ -137,36 +132,28 @@ fn indefinite_row_alignment_requires_the_flex_line_cross_size() {
             (rects[3].y / 64, rects[3].height / 64),
         )
     };
-    let mut dropped = Vec::new();
-    for (align, definite) in [
-        (" align-items=\"center\"", (40, (15, 10), (5, 30))),
-        (" align-items=\"end\"", (40, (30, 10), (10, 30))),
-        ("", (40, (0, 40), (0, 30))),
+    for (align, intrinsic, definite) in [
+        (
+            " align-items=\"center\"",
+            (30, (10, 10), (0, 30)),
+            (40, (15, 10), (5, 30)),
+        ),
+        (
+            " align-items=\"end\"",
+            (30, (20, 10), (0, 30)),
+            (40, (30, 10), (10, 30)),
+        ),
+        ("", (30, (0, 30), (0, 30)), (40, (0, 40), (0, 30))),
     ] {
-        let plan = row(align);
-        let missing = admit(&plan).unwrap().missing;
-        if missing.is_empty() {
-            dropped.push((align, geometry(&plan)));
-        } else {
-            assert_eq!(missing, [("layout.flex-line-cross-size".into(), 1)].into());
-            let error = exact_core_plan::translate(&plan, Default::default()).unwrap_err();
-            assert!(error.contains("layout.flex-line-cross-size"), "{error}");
-        }
+        assert_eq!(geometry(&row(align)), intrinsic);
         assert_eq!(geometry(&row(&format!("{align} height=40"))), definite);
     }
-    assert!(
-        dropped.is_empty(),
-        "admitted rows (height, child (y, height), child (y, height)) in px: {dropped:?}"
-    );
     assert_eq!(
         geometry(&row(" align-items=\"start\"")),
         (30, (0, 10), (0, 30))
     );
-    let percent = row(" flex-direction=\"row\" align-items=\"center\" height=\"50%\"");
-    assert_eq!(
-        admit(&percent).unwrap().missing,
-        [("layout.flex-line-cross-size".into(), 1)].into()
-    );
+    let tall = row(" flex-direction=\"row\" align-items=\"center\" height=320");
+    assert_eq!(geometry(&tall), (320, (155, 10), (145, 30)));
 }
 
 #[test]
@@ -218,20 +205,81 @@ fn layout_depth_boundary_is_admitted_before_boot() {
 }
 
 #[test]
-fn explicit_color_and_implied_color_have_distinct_admission() {
+fn written_bit_belongs_to_the_winning_color_binding() {
+    use exact_core::style_ir::StylePropId;
     let mut plan = compile("component App\n  view\n    text \"Color\" color=\"#224466\"\n");
     let index = plan
         .bindings
         .iter()
         .position(|b| b.kind == exact_plan::BindingKind::Style)
         .unwrap();
-    let space = exact_core::layout_seam::Constraints::new(640, 640);
-    assert!(exact_core_plan::translate(&plan, space).is_ok());
-    assert!(plan.bindings.get(index).unwrap().written);
-    plan.bindings.to_mut()[index].written = false;
+    for written in [false, true] {
+        plan.bindings.to_mut()[index].written = written;
+        let s = boot(&plan, 1, Default::default()).unwrap();
+        let style = s
+            .core()
+            .computed_style(s.reader().node_at(0).unwrap().id)
+            .unwrap();
+        assert_eq!(style.color, 0x224466ff);
+        assert_eq!(style.written(StylePropId::COLOR), written);
+    }
+}
+
+#[test]
+fn a_dynamic_duplicate_style_requires_ordered_winners() {
+    let mut p =
+        compile("component App\n  state ink = \"#102030\"\n  view\n    text \"value\" color=ink\n");
+    let node = p.node(exact_plan::NodesId(0));
+    let mut bindings: Vec<_> = node.bindings.iter().map(|id| p.binding(id)).collect();
+    let style = *bindings
+        .iter()
+        .find(|b| b.kind == exact_plan::BindingKind::Style && b.written)
+        .unwrap();
+    bindings.push(style);
+    let start = p.bindings.len() as u32;
+    p.nodes.to_mut()[0].bindings = exact_plan::BindingsRange {
+        start,
+        len: bindings.len() as u32,
+    };
+    p.bindings.to_mut().extend(bindings);
+    let p = Plan::decode(&p.encode()).unwrap();
     assert_eq!(
-        admit(&plan).unwrap().missing.get("style-binding.implied"),
+        admit(&p)
+            .unwrap()
+            .missing
+            .get("style-binding.duplicate-computed"),
         Some(&1)
     );
-    assert!(exact_core_plan::translate(&plan, space).is_err());
+    assert!(boot(&p, 1, Default::default())
+        .err()
+        .unwrap()
+        .contains("duplicate-computed"));
+}
+
+#[test]
+fn a_font_percentage_the_compiler_refuses_stays_a_wire_admission_gap() {
+    let p = compile(
+        r#"component App
+  view
+    text "relative" font-size="0.5em"
+"#,
+    );
+    assert!(admit(&p).unwrap().missing.is_empty());
+    let mut encoded = p.encode();
+    let offsets: Vec<_> = encoded
+        .windows(5)
+        .enumerate()
+        .filter_map(|(i, b)| (b == b"0.5em").then_some(i))
+        .collect();
+    assert_eq!(offsets.len(), 1);
+    let index = offsets[0];
+    encoded[index..index + 5].copy_from_slice(b"50.0%");
+    let altered = Plan::decode(&encoded).unwrap();
+    assert_eq!(
+        admit(&altered)
+            .unwrap()
+            .missing
+            .get("value.style.font_size"),
+        Some(&1)
+    );
 }

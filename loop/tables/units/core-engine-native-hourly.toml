@@ -3,5 +3,5 @@ builds = "Compile the native carrier and applied scene reader together."
 exclusive = ["build-directory"]
 gate = false
 package = "exact-core-engine"
-paths = ["engine/core", "engine/core-plan", "engine/core-regions", "engine/core-route", "engine/core-engine", "engine/api", "engine/host", "engine/interim", "scene"]
+paths = ["engine/core", "engine/core-plan", "engine/core-regions", "engine/core-route", "engine/core-engine", "engine/api", "engine/host", "engine/interim", "scene", "kernel"]
 reason = "Compare mounted native input and the applied field, route and navigation chrome rows, and check a refused native publication numbers nothing."

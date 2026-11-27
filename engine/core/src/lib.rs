@@ -180,6 +180,22 @@ impl CoreSession {
         let plan = PlanLoader::load(bytes, &table).map_err(CoreVerdict::InvalidPlan)?;
         self.turn(|turn| turn.execute(&plan, &table, VmBudget::default()))
     }
+    /// Publish the mounted text-presence index in the same order as the layout sites.
+    pub fn boot_named(
+        &mut self,
+        bytes: &[u8],
+        mut shows: impl FnMut(usize) -> bool,
+    ) -> Result<scene_names::Names, CoreVerdict> {
+        let table = vm::text_opcode_table();
+        let plan = PlanLoader::load(bytes, &table).map_err(CoreVerdict::InvalidPlan)?;
+        let mut names = scene_names::Names::default();
+        self.turn(|t| {
+            t.execute_mounted(&plan, &table, VmBudget::default(), |_, i, id| {
+                names.show(id, shows(i))
+            })
+        })?;
+        Ok(names)
+    }
     /// Replace the mounted plan atomically. Only a successful replacement retires UI continuations.
     pub fn reload_plan(&mut self, bytes: &[u8]) -> Result<(), CoreVerdict> {
         let table = vm::text_opcode_table();
@@ -393,9 +409,9 @@ impl CoreSession {
             }
         }
         let geometry = self
-            .layout
-            .touched
-            .iter()
+            .scratch
+            .journal
+            .layout_touched(mark)
             .filter(|id| !self.scratch.journal.node_touched(id.slot));
         for &id in self.scratch.touched[mark.touched..].iter().chain(geometry) {
             #[cfg(debug_assertions)]
@@ -511,6 +527,9 @@ impl Turn<'_> {
         kind: scene_delta::StringProperty,
         value: &str,
     ) -> Result<(), CoreFault> {
+        if kind == scene_delta::StringProperty::SemanticTag {
+            self.field_multiline(id, value == "textarea")?;
+        }
         self.stage(|s| {
             let text = s.text(value)?;
             s.stage(Write::Property(
@@ -524,6 +543,9 @@ impl Turn<'_> {
         id: SlotId,
         kind: scene_delta::StringProperty,
     ) -> Result<(), CoreFault> {
+        if kind == scene_delta::StringProperty::SemanticTag {
+            self.field_multiline(id, false)?;
+        }
         self.stage(|s| {
             s.stage(Write::Property(
                 id,

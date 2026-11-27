@@ -204,7 +204,7 @@ impl ChildOrder {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    fn children(&self, start: u32, len: u32, out: &mut Vec<SlotId>) {
+    pub(crate) fn children(&self, start: u32, len: u32, out: &mut Vec<SlotId>) {
         self.0.visit(start, len, &mut |s, i, n| {
             let Source::Children(ids) = &s.source else {
                 unreachable!()

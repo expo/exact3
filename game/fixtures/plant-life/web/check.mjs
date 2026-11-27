@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { call } from '../../../web/tests/browser.mjs';
 import { assertPresented, checkPage } from '../../../web/tests/page.mjs';
 import { make } from '../art/pin.mjs';
+import { hidden, starting } from './hidden.mjs';
+import { migrate } from './migrate.mjs';
 import { assertBunVersion } from '../../../web/bun-pin.mjs';
 
 assertBunVersion();
@@ -53,7 +55,7 @@ function native(directory, attached, settled) {
 }
 /** The SHA-256 of each encoded frame: the opening garden and the grown one, the same on every build, and with `--seed crop-late`. */
 const PINS = { opening: '41bb7d5cc6c658deb14e9a5325089a0618af0af85a0a9ea4d6d8e9f6d3c2e114', grown: '5c039d31301b389516d54a30c7978309f2cea98adb69f14f0dcbf05850749b62' };
-const KEPT = 'game.keep(undefined, { at: savedAt = Math.max(Date.now(), savedAt) })', LATER = 'savedAt = Math.max(Date.now(), savedAt)';
+const KEPT = 'game.keep()';
 const html = (...edits) => ({ 'index.html': edits });
 /**
  * The page's seeded failures, each a change to a file it serves that this check must refuse:
@@ -63,21 +65,19 @@ const html = (...edits) => ({ 'index.html': edits });
 const SEEDS = {
   'water-button-feeds': html(['await game.press(action); await game.release(action);', "const sends = action === 'water' ? 'feed' : action; await game.press(sends); await game.release(sends);"]),
   'save-keeps-nothing': html([KEPT, 'Promise.resolve()']),
-  'away-untold': html(['while (ticks > 0)', 'while (false)']),
+  'away-untold': { 'worker.mjs': [['while (wall < now)', 'while (false)']] },
   'notes-unheard': html(["if (topic === 'plant-life.note') say(words(value));", '']),
   'view-chosen-unasked': html(['throw error; });\n', "throw error; }); await game.press('overview'); await game.release('overview');\n"]),
-  // The time a paused garden was first saved at, kept for every save after it.
-  'first-save-time-kept': html([LATER, 'savedAt = savedAt || Date.now()']),
-  // A garden told its time away is kept at once, so a reload before the next save is told less.
-  'told-then-kept': html(['ticks -= span; }\n}', 'ticks -= span; }\n  keep();\n}']),
-  // The wall time kept apart from the save, when the keep is asked, and read back from there.
-  'time-written-apart': html([KEPT, `(localStorage.setItem('at', ${LATER}), game.keep())`], ['const at = game.record?.at;', "const at = Number(localStorage.getItem('at')) || undefined;"]),
+  'first-save-time-kept': { 'worker.mjs': [['wall = Math.max(wall, Date.now())', 'wall = wall || Date.now()']] },
+  'told-then-kept': html(["game = await window.game.catch", "window.game.then(g => g.keep());\ngame = await window.game.catch"]),
+  'time-written-apart': { 'store.mjs': [['resume.wall = captured.wall;', 'resume.wall = Date.now();']] },
+  'show-untold': { 'worker.mjs': [['if (returning) tellAway();', '']] },
   // The keeper writes a page's record of any size.
   'record-unbounded': { 'store.mjs': [['256)', '1e9)']] },
   // The page attaches its view a point narrower than its canvas: the native session, attached at the canvas's size, draws another frame.
   'attached-narrower': { 'host.mjs': [['return { width: box.width, height: box.height', 'return { width: box.width - 1, height: box.height']] },
   // A save under a clock set back keeps that clock's time.
-  'clock-back-kept': html([LATER, 'savedAt = Date.now()']),
+  'clock-back-kept': { 'worker.mjs': [['wall = Math.max(wall, Date.now())', 'wall = Date.now()']] },
   'prompt-hidden': html(['<p class="chip" id="prompt"', '<p class="visually-hidden" id="prompt"']),
   'refusal-unshown': html(["$('#error').textContent = error.message; throw error;", 'throw error;']),
   'choices-as-records': html(['<button id="overview" data-action="overview"', '<button id="overview" onclick="window.game.then(g => g.send(\'plant-life.page\', { first: 0, overview: true, smooth: true }))"']),
@@ -115,27 +115,37 @@ const BUILT = process.argv.includes('--seed') ? process.argv[process.argv.indexO
 
 /** Serves the files `SEED` changes, changed. */
 async function serveSeeded(page) {
-  for (const [file, edits] of Object.entries(SEED ? SEEDS[SEED] : {})) await page.route(`**/${file}*`, async route => {
+  const files = { 'worker.mjs': [], ...(SEED ? SEEDS[SEED] : {}) };
+  for (const [file, edits] of Object.entries(files)) await page.route(`**/${file}*`, async route => {
     const response = await route.fetch();
     let body = await response.text();
     for (const [from, to] of edits) {
-      assert.equal(body.split(from).length, 2, `the seed ${SEED} finds no single ${from} in ${file}`);
-      body = body.replace(from, () => to);
+      assert(body.includes(from), `the seed ${SEED} finds no ${from} in ${file}`);
+      body = body.replaceAll(from, () => to);
     }
+    // Only this check supplies the wall clock. It reaches the worker before start
+    // and each change is ordered before the next host request on that worker.
+    if (file === 'worker.mjs') body = `let testWall = ${NOW}; Date.now = () => testWall; addEventListener('message', e => { if (e.data.testClock !== undefined) { testWall = e.data.testClock; e.stopImmediatePropagation(); } });\n` + body;
     await route.fulfill({ response, body });
   });
 }
 
-async function play(browser, origin, profile, directory) {
+async function play(browser, origin, profile, directory, owner) {
   const page = await browser.newPage({ viewport: DESKTOP });
   // A wall clock that stands still, so a reload is away for no time unless the check moves it.
-  await page.addInitScript(now => { Date.now = () => now + Number(sessionStorage.getItem('clock') ?? 0); }, NOW);
+  await page.addInitScript(now => {
+    Date.now = () => now + Number(sessionStorage.getItem('clock') ?? 0);
+    const NativeWorker = Worker; window.workers = [];
+    window.Worker = class extends NativeWorker {
+      constructor(...args) { super(...args); window.workers.push(this); this.postMessage({ testClock: Date.now() }); }
+    };
+  }, NOW);
   // The size the page attaches its view at: the canvas's box as the host reads it, just before it hands the canvas to its worker.
   await page.addInitScript(() => {
     const hand = HTMLCanvasElement.prototype.transferControlToOffscreen;
     HTMLCanvasElement.prototype.transferControlToOffscreen = function () { const b = this.getBoundingClientRect(); window.attachedAt = [b.width, b.height, devicePixelRatio]; return hand.call(this); };
   });
-  const clock = ms => page.evaluate(ms => sessionStorage.setItem('clock', String(ms)), ms);
+  const clock = ms => page.evaluate(ms => { sessionStorage.setItem('clock', String(ms)); for (const w of window.workers) w.postMessage({ testClock: Date.now() }); }, ms);
   await serveSeeded(page);
   const hud = () => page.evaluate(() => Object.fromEntries(['#wallet', '#hand', '#tools', '#prompt', '#size', '#bag-total'].map(s => [s, document.querySelector(s).textContent])));
   const text = selector => page.locator(selector).textContent();
@@ -186,6 +196,7 @@ async function play(browser, origin, profile, directory) {
     await page.click('#forget');
     assert.equal(resetWarning, 'Starting a new garden permanently discards any save that could not be kept. Continue?', `${profile}: New garden warns before reset`);
     const opening = await call(page, 'draw', 1);
+    assert.equal(typeof opening?.digest, 'string', `${profile}: the opening garden returns a drawn frame`);
     const found = { opening: await shot('opening', opening) };
     found.presented = await assertPresented(page, opening, SOIL, `${profile}: the opening garden's soil`);
     captionless(opening, 'opening');
@@ -237,20 +248,16 @@ async function play(browser, origin, profile, directory) {
     // Time away, read from the note of the tick that takes it. The garden stands still unless the check advances it.
     const away = async () => { await advance(1); const said = (await notes()).filter(n => n.startsWith('While you were away')); return said.at(-1) ?? null; };
     const reload = async ms => { await clock(ms); await open(); return away(); };
-    const save = async ms => { await clock(ms); await page.click('#save'); await settle(); };
+    const save = async ms => { await clock(ms); await call(page, 'draw', 1); await page.click('#save'); await settle(); };
     const hash = async () => String((await call(page, 'state')).hash);
     // A paused garden saved three times ten minutes apart, reloaded ten minutes after the last.
     for (const m of [0, 10, 20]) await save(m * MINUTE);
-    const kept = await page.evaluate(() => window.game.then(async g => Array.from(await g.save())));
+    const kept = await page.evaluate(() => window.game.then(async g => await g.save()));
     found.paused = await reload(30 * MINUTE);
     assert.match(found.paused ?? '', /away, 10 min 0 s passed/, `${profile}: a paused garden saved three times is told the time since its last save`);
     // Reloaded again before any save: the save is restored again and told the whole span, once.
     const again = await reload(40 * MINUTE), told = await hash();
-    await page.evaluate(async ([bytes, ticks]) => {
-      const g = await window.game;
-      await g.load(bytes);
-      await g.send('plant-life.command', { name: 'Away', 0: BigInt(ticks) });
-    }, [kept, 20 * 60 * 30]);
+    await page.evaluate(async saved => { await (await window.game).load(saved); }, kept);
     await advance(1);
     found.again = [again, told === await hash()];
     assert.match(again ?? '', /away, 20 min 0 s passed/, `${profile}: a reload before the next save is told the span from the save again`);
@@ -270,8 +277,8 @@ async function play(browser, origin, profile, directory) {
         return put.call(this, value, key);
       };
     });
-    await clock(55 * MINUTE); await page.click('#save');
-    await clock(65 * MINUTE); await page.click('#save'); await settle();
+    await clock(55 * MINUTE); await call(page, 'draw', 1); await page.click('#save');
+    await clock(65 * MINUTE); await call(page, 'draw', 1); await page.click('#save'); await settle();
     const unwritten = await text('#error');
     found.overlap = [unwritten, await reload(75 * MINUTE)];
     assert.match(unwritten, /^E0741/, `${profile}: a keep whose write is refused is said`);
@@ -287,6 +294,55 @@ async function play(browser, origin, profile, directory) {
     await page.click('#save'); await settle();
     found.corrected = await reload(60 * MINUTE);
     assert.match(found.corrected ?? '', /away, 5 min 0 s passed/, `${profile}: a clock set back and corrected is told from the later save`);
+
+    // Hiding and returning without a reload tells the whole hour before a tick.
+    await save(100 * MINUTE);
+    await call(page, 'suspend', true); await clock(160 * MINUTE);
+    const hiddenTick = String((await call(page, 'state')).tick);
+    await page.click('#save'); await settle();
+    await call(page, 'suspend', false);
+    assert.equal(String((await call(page, 'state')).tick), hiddenTick, 'show admits time before any tick');
+    found.hidden = await away();
+    assert.match(found.hidden ?? '', /away, 60 min 0 s passed/, 'hidden save preserves the unattended hour');
+    found.hiddenReload = await reload(170 * MINUTE);
+    assert.match(found.hiddenReload ?? '', /away, 70 min 0 s passed/, 'reload restores the hidden save before its hour was told');
+    // A queued save waits for the earlier write while visible frames continue.
+    await page.evaluate(() => {
+      const transaction = IDBDatabase.prototype.transaction; window.releaseKeep = null;
+      IDBDatabase.prototype.transaction = function (...args) {
+        const tx = transaction.apply(this, args);
+        if (args[0] === 'blobs' && args[1] === 'readwrite' && !window.releaseKeep) {
+          const get = tx.objectStore('blobs'); let waiting = true;
+          window.releaseKeep = () => { waiting = false; };
+          const spin = () => { if (waiting) get.get('plant-life-garden').onsuccess = spin; }; spin();
+        }
+        return tx;
+      };
+      window.firstKeep = window.game.then(g => g.keep());
+    });
+    await page.waitForFunction(() => !!window.releaseKeep);
+    await clock(180 * MINUTE);
+    await page.evaluate(() => { window.secondKeep = window.game.then(g => g.keep()); });
+    await clock(190 * MINUTE); await advance(1);
+    await page.evaluate(async () => { window.releaseKeep(); await window.firstKeep; await window.secondKeep; });
+    found.queued = await reload(200 * MINUTE);
+    assert.match(found.queued ?? '', /away, 10 min 0 s passed/, 'queued save carries the later world and its attended time');
+
+    // A refused write under a temporarily fast clock cannot move the saved baseline.
+    await save(210 * MINUTE); await call(page, 'suspend', true); await clock(1000 * MINUTE);
+    const refused = await page.evaluate(async () => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function () { IDBObjectStore.prototype.put = put; this.transaction.abort(); };
+      return (await window.game).keep().then(() => null, error => error.message);
+    });
+    assert.match(refused ?? '', /^E0741/);
+    await clock(220 * MINUTE); await page.evaluate(() => window.game.then(g => g.keep()));
+    found.refusedFuture = await reload(230 * MINUTE);
+    assert.match(found.refusedFuture ?? '', /away, 20 min 0 s passed/, 'a refused future save changes no restored baseline');
+    found.migration = await migrate(browser, origin);
+    found.visibility = await hidden(origin, owner);
+    found.startup = {};
+    for (const mode of ['hide', 'freeze', 'visible']) found.startup[mode] = await starting(origin, owner, mode);
 
     // A new garden, played to a strawberry planted with none left in the shop, and a step off it.
     await page.evaluate(() => window.game.then(g => g.forget())); await open();

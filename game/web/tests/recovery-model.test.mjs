@@ -54,7 +54,7 @@ const seeds = [
   ['rejected acquisition ignored', s => s.replace('enqueue(recover); return;', 'throw error;'), true, ['loss', 'go-live', 'recover-reject']],
   ['rejected acquisition retried with nothing wanted', s => s.replace(' || (held && !repaint)', ''), false, ['loss', 'hold', 'recover-reject']],
   ['loss during recovery counted twice', s => s.replace('const request = () => ask(options.allowFallback)', 'const request = () => (device.lost().then(retry), ask(options.allowFallback))'), false, ['loss', 'loss', ...Array(4).fill('recover-reject')]],
-  ['recovery reschedule removed', s => s.replace('repaint = true; watchLoss(); wake();', 'repaint = true; watchLoss();'), false, ['loss', 'recover-ok', 'upload-ok']],
+  ['recovery reschedule removed', s => s.replace('watchLoss(); wake();', 'watchLoss();'), false, ['loss', 'recover-ok', 'upload-ok']],
 ];
 for (const [name, mutate, held, sequence] of seeds) test(`the comparison refuses ${name}`, async () => {
   const worker = mutate(sources.worker); assert.notEqual(worker, sources.worker, name);
@@ -76,3 +76,14 @@ test('the comparison refuses uploading to a replacement already lost', async () 
   await assert.rejects(compare({ ...sources, assets }, false, true, word), error => error instanceof assert.AssertionError && error.message.includes(word.join(' ')));
   console.log(JSON.stringify({ seed: 'upload to a lost replacement', refusal: word.join(' ') }));
 });
+
+// Four replacements lost before presentation, then suspension hides the fifth
+// loss. Resuming must exhaust the same budget and report the fatal failure once.
+test('the suspended fifth loss reports one fatal on resume, source and emitted', async () => {
+  for (const shipped of [false, true]) for (const assets of [false, true]) {
+    const bundle = shipped ? await emitted(assets ? 'game/fixtures/easel/web/dist' : 'game/web/dist') : undefined;
+    const word = [...Array(4).fill(['loss', 'recover-ok', ...(assets ? ['upload-ok'] : [])]).flat(), 'suspend', 'loss', 'resume'];
+    const state = await compare({ ...sources, bundle }, false, assets, word);
+    assert(state.dead, 'the fifth loss is fatal on resume');
+  }
+}, 60000);

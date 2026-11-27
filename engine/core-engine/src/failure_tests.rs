@@ -4,9 +4,10 @@
 //! slots, the session journal, mounted rows, pending properties, the reader and the applied
 //! scene must be equal after the failure and after the next operation.
 use super::*;
+use crate::work_tests::test_host;
 use exact_scene::Snapshot;
 
-pub(crate) const FIXTURE: &str = r#"routes nav
+pub(crate) const FIXTURE: &str = r##"routes nav
   home "/"
   detail "/items/:id"
 component App
@@ -27,7 +28,7 @@ component App
       text label aria-label=`${label}${label}${label}${label}` testId=name
       for row in rows key=row
         text row testId="row"
-"#;
+"##;
 
 #[derive(Clone, Debug)]
 pub(crate) enum Op {
@@ -61,7 +62,7 @@ impl<'p> Host<'p> {
             font: 16.,
         };
         Self {
-            engine: CoreEngine::new(plan, 7, viewport).unwrap(),
+            engine: CoreEngine::new(plan, 7, test_host(viewport)).unwrap(),
             scene: Snapshot::default(),
             last: None,
         }
@@ -187,7 +188,9 @@ impl<'p> Host<'p> {
             for i in 0..reader.len() {
                 seen += &format!(
                     "reader {:?}\n",
-                    reader.node_at(i).map(|n| (n.id, n.text, n.properties))
+                    reader
+                        .node_at(i)
+                        .map(|n| (n.id, n.text, n.properties, n.layout))
                 );
             }
         }

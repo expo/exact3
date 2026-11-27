@@ -41,7 +41,12 @@ impl Mirror {
         let mut r = Bytes(bytes);
         while !r.0.is_empty() {
             let raw = r.take(1)?[0];
-            let tag = raw & 0x7f;
+            let tag = raw & 0x1f;
+            let precision = raw & 0x20 != 0;
+            let presentation = raw & 0x40 != 0;
+            if (precision || presentation) && !matches!(tag, 4 | 5 | 7) {
+                return Err(format!("presentation on non-layout tag {tag}"));
+            }
             if tag == 9 {
                 let parent = r.u32()?;
                 let _generation = r.u32()?;
@@ -79,7 +84,47 @@ impl Mirror {
                     let text = String::from_utf8(r.take(len)?.to_vec())
                         .map_err(|_| format!("node {slot} text is not UTF-8"))?;
                     if layout {
-                        r.take(38)?;
+                        let point_size =
+                            f32::from_le_bytes(r.take(38)?[28..32].try_into().unwrap());
+                        if presentation {
+                            let [flags, alignment, appearance, low, high] = *r.take(5)? else {
+                                unreachable!()
+                            };
+                            if flags & 16 != 0 {
+                                let [said, lo, hi, a, b, c, d] = *r.take(7)? else {
+                                    unreachable!()
+                                };
+                                let leading = f32::from_le_bytes([a, b, c, d]);
+                                if said > 3
+                                    || u16::from_le_bytes([lo, hi]) > 1000
+                                    || !leading.is_finite()
+                                    || leading < 0.
+                                {
+                                    return Err("malformed named font".into());
+                                }
+                            }
+                            if flags & 32 != 0 {
+                                if flags & 1 == 0 || !point_size.is_finite() || point_size <= 0. {
+                                    return Err("invalid point font size".into());
+                                }
+                            }
+                            if flags > 63
+                                || alignment > 6
+                                || appearance & !15 != 0
+                                || appearance & 3 == 3
+                                || u16::from_le_bytes([low, high]) > 1000
+                            {
+                                return Err("malformed layout presentation".into());
+                            }
+                        }
+                        if precision {
+                            for i in 0..5 {
+                                let n = f32::from_bits(r.u32()?);
+                                if !n.is_finite() || i >= 2 && n < 0. {
+                                    return Err("invalid host geometry".into());
+                                }
+                            }
+                        }
                     }
                     Some(text)
                 }
@@ -87,10 +132,10 @@ impl Mirror {
             self.ids.remove(&slot);
             if raw & 0x80 != 0 {
                 let mask = u16::from_le_bytes(r.take(2)?.try_into().unwrap());
-                if mask & !0xfff != 0 {
+                if mask & !0x1fff != 0 {
                     return Err(format!("unknown property mask {mask}"));
                 }
-                for bit in 0..12 {
+                for bit in 0..13 {
                     if mask & (1 << bit) == 0 {
                         continue;
                     }

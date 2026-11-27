@@ -8,11 +8,45 @@ const VIEWPORT: Viewport = Viewport {
     font: 16.,
 };
 
+/// A grid measurer: half the size per character, one size a line.
+fn host(viewport: Viewport) -> exact_core_engine::HostInputs {
+    struct Grid;
+    impl exact_engine_api::StyledPlatform for Grid {
+        fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> exact_engine_api::Metrics {
+            let width = match r.width {
+                exact_scene::text::AxisOffer::Definite(w) => w,
+                exact_scene::text::AxisOffer::MinContent => 0.,
+                exact_scene::text::AxisOffer::MaxContent => f32::INFINITY,
+            };
+            let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+            let size = r.runs[0].style.font_size;
+            let advance = size / 2.;
+            let wrap = ((width / advance).floor() as usize).max(1);
+            let (mut widest, mut lines) = (0, 0);
+            for line in text.split('\n') {
+                let n = line.chars().count();
+                widest = widest.max(n.min(wrap));
+                lines += n.max(1).div_ceil(wrap);
+            }
+            exact_engine_api::Metrics::new(
+                (advance * widest as f32).min(width),
+                size * lines as f32,
+                size - size / 4.,
+            )
+        }
+    }
+    exact_core_engine::HostInputs {
+        viewport,
+        platform: Box::new(Grid),
+        column: exact_kernel::style::metrics::Column::Web,
+    }
+}
+
 #[test]
 fn a_host_presents_hello_and_can_refuse_its_frozen_revision() {
     let hello = include_str!("../../../apps/hello/app.contract");
     let plan = Plan::decode(&contract::compile(hello).unwrap().encode()).unwrap();
-    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, VIEWPORT).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
     assert_eq!(engine.open("/").unwrap(), "/");
     let revision = engine.take_revision().unwrap().unwrap();
     let header = revision.header;
@@ -50,7 +84,7 @@ fn receipt(h: exact_scene::Header) -> Acknowledgement {
 #[test]
 fn host_acknowledges_the_taken_image_and_gets_the_suffix_afterward() {
     let plan = hello();
-    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, VIEWPORT).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
     let mut scene = Snapshot::default();
     engine.open("/").unwrap();
     let first = received(&mut engine, &mut scene);
@@ -80,7 +114,7 @@ fn host_acknowledges_the_taken_image_and_gets_the_suffix_afterward() {
     assert_eq!(engine.refuse(first), Verdict::OutOfOrder);
     assert!(engine.take_revision().unwrap().is_none());
 
-    let mut cold = exact_core_engine::CoreEngine::new(&plan, 1, sample(40.)).unwrap();
+    let mut cold = exact_core_engine::CoreEngine::new(&plan, 1, host(sample(40.))).unwrap();
     cold.open("/").unwrap();
     let mut fresh = Snapshot::default();
     received(&mut cold, &mut fresh);
@@ -90,7 +124,7 @@ fn host_acknowledges_the_taken_image_and_gets_the_suffix_afterward() {
 #[test]
 fn host_refusal_after_a_later_turn_keeps_the_latest_committed_reader() {
     let plan = hello();
-    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, VIEWPORT).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
     let first = received(&mut engine, &mut scene);
@@ -111,7 +145,7 @@ fn host_refusal_after_a_later_turn_keeps_the_latest_committed_reader() {
     assert_eq!(engine.acknowledge(receipt(whole.header)), Verdict::Accepted);
     assert!(engine.take_revision().unwrap().is_none());
 
-    let mut cold = exact_core_engine::CoreEngine::new(&plan, 1, sample(40.)).unwrap();
+    let mut cold = exact_core_engine::CoreEngine::new(&plan, 1, host(sample(40.))).unwrap();
     cold.open("/").unwrap();
     let mut fresh = Snapshot::default();
     received(&mut cold, &mut fresh);
@@ -122,7 +156,7 @@ fn host_refusal_after_a_later_turn_keeps_the_latest_committed_reader() {
 fn host_cold_route_refusal_keeps_the_session_unopened() {
     let source = "routes nav\n  tab home \"/\"\n    post \"/p/:id\"\n\ncomponent App\n  view\n    text \"home\"\n";
     let plan = contract::compile(source).unwrap();
-    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, VIEWPORT).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
     assert_eq!(
         engine.open("/missing").unwrap_err().reason,
         exact_location::Reason::UnknownRoute
@@ -157,7 +191,7 @@ fn host_cold_route_refusal_keeps_the_session_unopened() {
 fn host_bounded_input_drains_in_order_without_effects() {
     use exact_engine_api::{Answered, Deadlines, Event, Question};
     let plan = hello();
-    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, VIEWPORT).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
     engine.open("/").unwrap();
     for step in 0..16 {
         assert_eq!(
@@ -198,7 +232,7 @@ fn host_resize_aborts_layout_overflow_and_retries_from_the_committed_viewport() 
     let plan =
         contract::compile("component App\n  view\n    text \"ab\" font-size=20000000\n").unwrap();
     let wide = sample(25_000_000.);
-    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, wide).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(wide)).unwrap();
     engine.open("/").unwrap();
 
     let mut held = Snapshot::default();
@@ -215,7 +249,7 @@ fn host_resize_aborts_layout_overflow_and_retries_from_the_committed_viewport() 
     assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
     assert_eq!(engine.url(), "/");
 
-    let mut cold = exact_core_engine::CoreEngine::new(&plan, 1, next).unwrap();
+    let mut cold = exact_core_engine::CoreEngine::new(&plan, 1, host(next)).unwrap();
     cold.open("/").unwrap();
     let mut expected = Snapshot::default();
     received(&mut cold, &mut expected);
@@ -231,11 +265,11 @@ fn host_selected_session_uses_its_generated_bodies_and_rejects_a_foreign_plan() 
     let mut selected = exact_core_engine::CoreEngine::selected(
         &plan,
         1,
-        VIEWPORT,
+        host(VIEWPORT),
         include!("../../core-link/tests/fixtures/body.expr"),
     )
     .unwrap();
-    let mut dynamic = exact_core_engine::CoreEngine::new(&plan, 1, VIEWPORT).unwrap();
+    let mut dynamic = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
     selected.open("/").unwrap();
     dynamic.open("/").unwrap();
     let mut a = Snapshot::default();
@@ -250,7 +284,7 @@ fn host_selected_session_uses_its_generated_bodies_and_rejects_a_foreign_plan() 
     let mut foreign = exact_core_engine::CoreEngine::selected(
         &plan,
         1,
-        VIEWPORT,
+        host(VIEWPORT),
         include!("../../core-link/tests/fixtures/body.expr"),
     )
     .unwrap();
@@ -266,8 +300,8 @@ fn host_selected_session_uses_its_generated_bodies_and_rejects_a_foreign_plan() 
 #[test]
 fn a_receipt_another_construction_issued_is_refused() {
     let plan = hello();
-    let mut first = exact_core_engine::CoreEngine::new(&plan, 7, VIEWPORT).unwrap();
-    let mut second = exact_core_engine::CoreEngine::new(&plan, 7, VIEWPORT).unwrap();
+    let mut first = exact_core_engine::CoreEngine::new(&plan, 7, host(VIEWPORT)).unwrap();
+    let mut second = exact_core_engine::CoreEngine::new(&plan, 7, host(VIEWPORT)).unwrap();
     let (mut a, mut b) = (Snapshot::default(), Snapshot::default());
     first.open("/").unwrap();
     second.open("/").unwrap();
@@ -285,7 +319,7 @@ fn a_receipt_another_construction_issued_is_refused() {
 #[test]
 fn a_refused_resize_runs_the_input_queued_before_it() {
     let plan = hello();
-    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, VIEWPORT).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
     engine.open("/").unwrap();
     let before = engine.turns(0).len();
     assert_eq!(
@@ -300,7 +334,7 @@ fn a_refused_resize_runs_the_input_queued_before_it() {
 #[test]
 fn recovery_right_after_a_refusal_presents_the_turn_committed_during_the_flight() {
     let plan = hello();
-    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, VIEWPORT).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
     let first = received(&mut engine, &mut scene);

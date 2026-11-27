@@ -906,6 +906,7 @@ dependencies = [
 name = "exact-core"
 version = "0.1.0"
 dependencies = [
+ "exact-kernel",
  "exact-model",
  "tempfile",
 ]
@@ -955,6 +956,7 @@ name = "exact-core-eval"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core",
  "exact-core-route",
  "exact-num",
  "exact-plan",

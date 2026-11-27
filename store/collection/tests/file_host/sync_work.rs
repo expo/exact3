@@ -75,6 +75,11 @@ pub(super) struct Work {
 
 impl Work {
     pub fn record(&mut self, name: &str, counts: Counts, limit: Limit) -> Result<(), String> {
+        assert_eq!(
+            counts.maintenance,
+            usize::from(name == "store maintenance slice"),
+            "{name} ran an unexpected number of maintenance calls"
+        );
         let actual = Limit::observed(counts);
         limit.check(name, actual)?;
         self.actual.add(actual);

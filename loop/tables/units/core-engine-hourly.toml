@@ -1,5 +1,5 @@
 check = "cargo test -p exact-core-engine -- --skip oracle::"
 gate = false
 package = "exact-core-engine"
-paths = ["apps/hello", "engine/core", "engine/core-plan", "engine/core-eval", "engine/core-regions", "engine/core-route", "engine/core-link", "engine/core-difftest", "engine/core-engine", "engine/api", "engine/host", "engine/interim", "plan", "contract", "scene", "semantics"]
+paths = ["apps/hello", "engine/core", "engine/core-plan", "engine/core-eval", "engine/core-regions", "engine/core-route", "engine/core-link", "engine/core-difftest", "engine/core-engine", "engine/api", "engine/host", "engine/interim", "plan", "contract", "scene", "semantics", "kernel", "color/src/named.rs"]
 reason = "Compare the adapter's applied scenes, journal and host outcomes with the current engine over every admitted oracle program."

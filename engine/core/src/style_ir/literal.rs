@@ -1,5 +1,6 @@
 //! Compiles a literal operand to the exact fixed-point representation of its style row.
 pub enum Literal<'a> {
+    Bool(bool),
     Number(f64),
     Str(&'a str),
 }
@@ -43,6 +44,42 @@ fn basis_points(s: &str) -> Option<i32> {
 
 pub fn value(property: P, value: Literal<'_>) -> Option<V> {
     match (property, value) {
+        (P::SHORTHAND, Literal::Bool(value)) => Some(V::Keyword(u16::from(value))),
+        (P::WEIGHT, Literal::Str("-exact-heading-title-weight")) => Some(V::HeadingWeight),
+        (P::APPEARANCE, Literal::Str("auto")) => Some(V::Keyword(1)),
+        (P::APPEARANCE, Literal::Str("none")) => Some(V::Keyword(2)),
+        (P::TEXT_ALIGN, Literal::Str(s)) => ["left", "center", "right", "justify", "start", "end"]
+            .iter()
+            .position(|&v| v == s)
+            .map(|i| V::Keyword(i as u16 + 1)),
+        (P::WEIGHT, Literal::Str("normal")) => Some(V::Keyword(400)),
+        (P::WEIGHT, Literal::Str("bold")) => Some(V::Keyword(700)),
+        (P::WEIGHT, Literal::Str(s)) => s
+            .parse::<u16>()
+            .ok()
+            .filter(|n| (1..=1000).contains(n))
+            .map(V::Keyword),
+        (P::WEIGHT, Literal::Number(n))
+            if (1. ..=1000.).contains(&n) && n == f64::from(n as u16) =>
+        {
+            Some(V::Keyword(n as u16))
+        }
+        (P::FONT_SIZE, Literal::Str(s)) if s.trim_start().starts_with('-') => {
+            super::named::id(s).map(V::NamedFont)
+        }
+        (P::FONT_SIZE, Literal::Str(s)) if s.ends_with("em") => {
+            let factor = s.strip_suffix("em")?.parse::<f32>().ok()?;
+            (factor >= 0. && factor.is_finite()).then(|| V::Factor(factor.to_bits()))
+        }
+        (P::BOX_SIZING, Literal::Str("content-box")) | (P::POSITION, Literal::Str("static")) => {
+            Some(V::Keyword(0))
+        }
+        (P::BOX_SIZING, Literal::Str("border-box")) | (P::POSITION, Literal::Str("relative")) => {
+            Some(V::Keyword(1))
+        }
+        (P::SHRINK, Literal::Number(n)) if n == 0. || (1. / 1048576. ..=1048576.).contains(&n) => {
+            Some(V::Factor((n as f32).to_bits()))
+        }
         (
             P::WIDTH | P::HEIGHT | P::FONT_SIZE | P::PADDING | P::GAP | P::BORDER,
             Literal::Number(n),

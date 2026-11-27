@@ -1,16 +1,15 @@
 use super::*;
-use exact_core::scene_delta::TextNode;
+use exact_core::scene_delta::{StringProperty, TextNode};
 use exact_core::scene_names::{HostRow, NodeNumbers};
-use exact_core::{style_ir::Direction, SlotId};
+use exact_core::SlotId;
 use exact_core_plan::Site;
-use exact_kernel::{ControlKind, NodeType, PropId, PropList, TextAlign};
+use exact_kernel::{ControlKind, NodeType, PropId, PropList};
 use exact_scene::{ClipRect, Font, Item, Kind, Node, Tables, Text, TextColour, TextStyle};
-use std::collections::BTreeMap;
 
 pub(super) struct Sites<'p> {
     authored: Vec<(Kind, Site<'p>)>,
     pub roots: Vec<SlotId>,
-    region: Option<(Kind, Site<'p>)>,
+    plan: &'p Plan,
     #[cfg(exact_native)]
     navigation: bool,
 }
@@ -22,27 +21,35 @@ pub(super) fn insert<R: exact_scene::Side>(sides: &mut exact_scene::Sides, row: 
     R::of_mut(sides).insert(row.key(), (row, text));
 }
 
+pub(super) fn properties(
+    control: Option<&str>,
+    row: Option<&TextNode>,
+    fields: &[(PropId, StringProperty)],
+) -> Result<PropList, exact_core::CoreFault> {
+    let mut props = PropList::new();
+    if let Some(control) = control {
+        props.set(PropId::Type, control.into());
+    }
+    if let Some(row) = row {
+        for &(id, field) in fields {
+            if let Some(value) = row.properties.owned(field)? {
+                props.set(id, value.into());
+            }
+        }
+    }
+    Ok(props)
+}
+
 impl<'p> Sites<'p> {
     pub fn new(plan: &'p Plan, _uses: &exact_core_plan::Counts) -> Result<Self, String> {
         let mut authored = Vec::new();
         let mut roots = Vec::new();
         for s in exact_core_plan::sites(plan) {
-            let ty = NodeType::from_wire(s.node_type).ok_or("unknown node type")?;
-            let mut props = PropList::new();
-            if let Some(control) = s.control {
-                props.set(PropId::Type, control.into());
-            }
             if s.root {
                 roots.push(SlotId::initial(authored.len() as u32));
             }
-            let kind = exact_scene::kind_of(ty, ControlKind::of(ty, &props))
-                .ok_or("unmapped node type")?;
-            authored.push((kind, s));
+            authored.push(Self::kind(s, None).map_err(fault)?);
         }
-        let text = Site {
-            node_type: NodeType::Text as u8,
-            ..Site::default()
-        };
         #[cfg(exact_native)]
         let chrome = [
             "prop.navigationKey",
@@ -52,13 +59,40 @@ impl<'p> Sites<'p> {
         Ok(Self {
             authored,
             roots,
-            region: (!plan.regions.is_empty()).then_some((Kind::Text, text)),
+            plan,
             #[cfg(exact_native)]
             navigation: chrome.iter().any(|key| _uses.contains_key(*key)),
         })
     }
-    pub(super) fn site(&self, id: SlotId) -> Option<(Kind, Site<'p>)> {
-        self.authored.get(id.slot as usize).copied().or(self.region)
+    fn kind(
+        s: Site<'p>,
+        row: Option<&TextNode>,
+    ) -> Result<(Kind, Site<'p>), exact_core::CoreFault> {
+        use exact_core::scene_delta::StringProperty::{RoleTokens, Value};
+        let missing = exact_core::CoreFault::InvalidPlan;
+        let ty = NodeType::from_wire(s.node_type).ok_or(missing)?;
+        let props = properties(
+            s.control,
+            row.filter(|_| ty == NodeType::Control),
+            &[
+                (PropId::AccessibilityRole, RoleTokens),
+                (PropId::Value, Value),
+            ],
+        )?;
+        Ok((
+            exact_scene::kind_of(ty, ControlKind::of(ty, &props)).ok_or(missing)?,
+            s,
+        ))
+    }
+    pub(super) fn site(
+        &self,
+        core: &exact_core::CoreSession,
+        id: SlotId,
+    ) -> Option<(Kind, Site<'p>)> {
+        self.authored.get(id.slot as usize).copied().or_else(|| {
+            let declared = exact_plan::NodesId(core.declaration(id)?);
+            Self::kind(Site::of(self.plan, declared), None).ok()
+        })
     }
 
     pub(super) fn project(
@@ -72,13 +106,13 @@ impl<'p> Sites<'p> {
             roots: numbers.numbers(self.roots.iter().copied()).map_err(fault)?,
             ..Tables::default()
         };
-        let mut at = BTreeMap::new();
+        let mut rows = exact_core::scene_names::PublishedRows::default();
         tables.sides.entries.clone_from(&entries.rows);
         #[cfg(exact_native)]
         let mut navigation = self.navigation.then(crate::native::Navigation::default);
         for record in numbers.walk(&reader, &self.roots, !entries.rows.is_empty()) {
             let host = record.map_err(fault)?;
-            let (kind, authored) = self.settled(&host.row)?;
+            rows.insert(&host.row, tables.items.len(), core.host_frame(&host.row));
             if let Some((outlet, (entry, _))) = host
                 .outlet
                 .zip(host.key.and_then(|key| tables.sides.entries.get_mut(&key)))
@@ -90,14 +124,10 @@ impl<'p> Sites<'p> {
             }
             #[cfg(exact_native)]
             if let Some(tree) = &mut navigation {
-                tree.node(&host, authored, authored.control.unwrap_or("text"))?;
+                let (_, site) = self.site(core, host.row.id).ok_or("missing mounted site")?;
+                tree.node(&host, site, site.control.unwrap_or("text"))?;
             }
-            let node = self.row(core, &host, kind, authored, &mut tables.sides)?;
-            at.insert(host.node, tables.items.len());
-            tables.items.push(Item {
-                node,
-                children: host.children,
-            });
+            tables.items.push(self.row(core, host, &mut tables.sides)?);
         }
         #[cfg(exact_native)]
         if let Some(tree) = navigation {
@@ -106,7 +136,7 @@ impl<'p> Sites<'p> {
         if tables.items.len() != reader.len() as usize {
             return Err("publish every core node in a rooted scene tree".into());
         }
-        Ok(Projection { tables, at })
+        Ok(Projection { tables, rows })
     }
 
     /// Whether a revision can be built from the pending delta alone: no route, entry or
@@ -126,57 +156,50 @@ impl<'p> Sites<'p> {
         numbers: &mut NodeNumbers,
         last: &Projection,
         updates: Vec<exact_core::scene_delta::TextNode>,
+        frame: impl Fn(&exact_core::scene_delta::TextNode) -> [f32; 4],
     ) -> Result<Projection, String> {
-        let mut next = Projection {
-            tables: last.tables.clone(),
-            at: last.at.clone(),
-        };
-        for row in updates {
+        let mut next = last.clone();
+        let changes = next.rows.changes(&core.reader(), updates, frame);
+        for (at, row) in changes.map_err(fault)? {
             let node = numbers.number(row.id).map_err(fault)?;
-            let at = *next.at.get(&node).ok_or("update a published node")?;
             let children = std::mem::take(&mut next.tables.items[at].children);
             remove_rows(&mut next.tables.sides, node);
-            let (kind, authored) = self.settled(&row)?;
-            let generation = row.id.generation + 1;
-            let (outlet, key) = (None, None);
-            let host = HostRow {
-                node,
-                generation,
-                children,
-                row,
-                outlet,
-                key,
-            };
-            let item = self.row(core, &host, kind, authored, &mut next.tables.sides)?;
-            next.tables.items[at] = Item {
-                node: item,
-                children: host.children,
-            };
+            let host = HostRow::update(node, row, children).map_err(fault)?;
+            next.tables.items[at] = self.row(core, host, &mut next.tables.sides)?;
         }
         Ok(next)
-    }
-
-    fn settled(&self, row: &TextNode) -> Result<(Kind, Site<'p>), String> {
-        let (kind, authored) = self
-            .site(row.id)
-            .ok_or("publish a scene kind for every core node")?;
-        Ok((settled_kind(kind, authored, row).map_err(fault)?, authored))
     }
 
     /// One node's item and side rows.
     fn row(
         &self,
         core: &exact_core::CoreSession,
-        host: &HostRow,
-        kind: Kind,
-        authored: Site<'p>,
+        host: HostRow,
         sides: &mut exact_scene::Sides,
-    ) -> Result<Node, String> {
-        let points = |units: i32| units as f32 / 64.;
+    ) -> Result<Item, String> {
+        let (kind, site) = self.site(core, host.row.id).ok_or("missing mounted site")?;
+        let kind = if site.node_type == NodeType::Control as u8 {
+            Self::kind(site, Some(&host.row)).map_err(fault)?.0
+        } else {
+            kind
+        };
         let (row, node) = (&host.row, host.node);
         #[cfg(exact_native)]
-        crate::native::field(sides, node, kind, authored.control.unwrap_or("text"))?;
-        let [x, y, width, height] = row.frame();
+        crate::native::field(sides, node, kind, site.control.unwrap_or("text"))?;
+        let [x, y, width, height] = core.host_frame(row);
+        if let Some((positioned, policy)) = row.paint_position() {
+            use exact_kernel::paint_order::{rank, Own};
+            let own = Own {
+                positioned,
+                stacks: policy,
+                policy,
+                ..Default::default()
+            };
+            side(
+                sides,
+                exact_scene::PaintOrder::new(node, rank(&own, false), 0, policy.into()),
+            );
+        }
         let flags = kind.flags();
         if flags & exact_scene::flag::SCROLLS != 0 && !host.children.is_empty() {
             let p = core
@@ -200,62 +223,78 @@ impl<'p> Sites<'p> {
         let fields = row
             .display_fields(kind == Kind::Text, kind == Kind::Field)
             .map_err(fault)?;
-        if let Some(role) = fields.role.filter(|r| *r != kind.role() as u32) {
+        #[cfg(exact_canvas_images)]
+        if kind == Kind::Image {
+            if let Some(image) = row.image(exact_kernel::apple_symbol_name).map_err(fault)? {
+                insert(
+                    sides,
+                    exact_scene::ImageSource::new(node, image.kind),
+                    image.source,
+                );
+                if let Some(tint) = image.tint {
+                    side(sides, exact_scene::ImageStyle::new(node, 0, 1, tint, tint));
+                }
+            }
+        }
+        if let Some(role) = fields.authored_role(
+            kind.role() as u32,
+            kind.decorative_when_unnamed(),
+            exact_scene::Role::None as u32,
+        ) {
             side(sides, exact_scene::Authored::new(node, role, 0, 0));
         }
         if let Some(label) = fields.label {
             insert(sides, exact_scene::Label::new(node), label);
         }
-        if let Some((level, size)) = fields.heading {
-            side(sides, exact_scene::Heading::new(node, level, size, 400));
+        if let Some((level, size, weight)) = fields.heading {
+            side(sides, exact_scene::Heading::new(node, level, size, weight));
         }
         if let Some(text) = fields.text {
             insert(sides, Text::new(node), text);
         }
-        if let Some(layout) = row
-            .layout
-            .filter(|_| matches!(kind, Kind::Text | Kind::Field))
-        {
-            if authored.font && fields.heading.is_none() {
-                side(sides, Font::new(node, points(layout.font_size)));
+        if let Some(text) = fields.typography {
+            if let Some(font) = text.font {
+                side(sides, Font::new(node, font));
             }
-            if authored.colour {
-                side(sides, TextColour::new(node, layout.color, layout.color));
+            if let Some(color) = text.color {
+                side(sides, TextColour::new(node, color, color));
             }
-            if authored.direction || cfg!(exact_typography) {
-                let mut style = TextStyle {
+            if text.weight != 0 || text.alignment != 0 || cfg!(exact_typography) {
+                let style = TextStyle {
                     node,
+                    alignment: text.alignment,
+                    weight: text.weight,
+                    own_weight: text.own_weight,
                     ..Default::default()
                 };
-                if authored.direction {
-                    style.alignment = match layout.direction {
-                        Direction::Ltr => TextAlign::Left,
-                        Direction::Rtl => TextAlign::Right,
-                    } as u32
-                        + 1;
-                }
                 #[cfg(exact_typography)]
-                {
-                    if authored.direction {
-                        style.direction = layout.direction as u32 + 1;
-                    }
-                    if authored.node_type == NodeType::TextInput as u8 {
-                        style.whitespace = exact_kernel::WhiteSpace::PreWrap as u32;
-                    }
-                    style.baseline = points(layout.baseline);
-                }
+                let style = TextStyle {
+                    direction: text.direction,
+                    whitespace: if site.node_type == NodeType::TextInput as u8 {
+                        exact_kernel::WhiteSpace::PreWrap as u32
+                    } else {
+                        0
+                    },
+                    baseline: text.baseline,
+                    line_height_set: text.has_line_height.into(),
+                    line_height: text.line_height,
+                    ..style
+                };
                 side(sides, style);
             }
         }
-        Ok(item)
+        Ok(Item {
+            node: item,
+            children: host.children,
+        })
     }
 }
 
 /// The last projection: its tables and each host node's place among their items.
 #[derive(Clone)]
 pub(super) struct Projection {
+    pub(super) rows: exact_core::scene_names::PublishedRows,
     pub tables: Tables,
-    at: BTreeMap<u32, usize>,
 }
 
 fn fault(e: exact_core::CoreFault) -> String {
@@ -266,32 +305,6 @@ fn fault(e: exact_core::CoreFault) -> String {
 fn remove_rows(sides: &mut exact_scene::Sides, node: u32) {
     let node = u64::from(node);
     include!(concat!(env!("OUT_DIR"), "/sides_remove.rs"));
-}
-
-/// A control's kind follows its settled type, role and value, as a cold walk derives it.
-fn settled_kind(
-    kind: Kind,
-    site: Site<'_>,
-    row: &exact_core::scene_delta::TextNode,
-) -> Result<Kind, exact_core::CoreFault> {
-    use exact_core::scene_delta::StringProperty::{RoleTokens, Value};
-    if site.node_type != NodeType::Control as u8 {
-        return Ok(kind);
-    }
-    let mut props = PropList::new();
-    if let Some(control) = site.control {
-        props.set(PropId::Type, control.into());
-    }
-    for (id, property) in [
-        (PropId::AccessibilityRole, RoleTokens),
-        (PropId::Value, Value),
-    ] {
-        if let Some(text) = row.properties.owned(property)? {
-            props.set(id, text.into());
-        }
-    }
-    let control = ControlKind::of(NodeType::Control, &props);
-    Ok(exact_scene::kind_of(NodeType::Control, control).unwrap_or(kind))
 }
 
 impl CoreEngine<'_> {

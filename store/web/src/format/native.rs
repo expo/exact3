@@ -1,7 +1,7 @@
 //! CRC-32C instructions are enabled only for the functions reached through detection.
 use super::{Checksum, Wide};
 #[cfg(target_arch = "aarch64")]
-use core::arch::aarch64::{__crc32cb, __crc32cd};
+use core::arch::aarch64::{__crc32b, __crc32cb, __crc32cd, __crc32d};
 #[cfg(target_arch = "x86_64")]
 use core::arch::x86_64::{_mm_crc32_u64, _mm_crc32_u8};
 
@@ -49,6 +49,46 @@ fn update(mut sum: u32, bytes: &[u8]) -> u32 {
     }
     for &byte in words.remainder() {
         sum = _mm_crc32_u8(sum, byte);
+    }
+    sum
+}
+
+/// CRC-32 under the IEEE polynomial by the processor's instructions, where it has them
+/// for this polynomial: AArch64's CRC extension, detected at run time as CRC-32C's is, and
+/// known at compile time where the target guarantees it. x86-64's instruction sums
+/// CRC-32C only.
+pub(crate) fn crc32_instructions() -> Option<Instructions> {
+    #[cfg(target_arch = "aarch64")]
+    return available();
+    #[cfg(target_arch = "x86_64")]
+    None
+}
+
+#[cfg(target_arch = "aarch64")]
+impl Instructions {
+    #[allow(unsafe_code)]
+    pub(crate) fn update_crc32(&self, sum: u32, bytes: &[u8]) -> u32 {
+        // Only detection constructs Instructions, so this processor supports the call.
+        unsafe { update_crc32(sum, bytes) }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+impl Instructions {
+    pub(crate) fn update_crc32(&self, _: u32, _: &[u8]) -> u32 {
+        unreachable!("x86-64 has no instruction for CRC-32")
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "crc")]
+fn update_crc32(mut sum: u32, bytes: &[u8]) -> u32 {
+    let mut words = bytes.chunks_exact(8);
+    for word in &mut words {
+        sum = __crc32d(sum, u64::from_le_bytes(word.try_into().unwrap()));
+    }
+    for &byte in words.remainder() {
+        sum = __crc32b(sum, byte);
     }
     sum
 }

@@ -71,13 +71,70 @@ const CRC32: [u32; 256] = {
     }
     table
 };
+/// The table and seven more, each a byte further on, so that a step takes eight bytes.
+#[cfg(all(unix, any(target_arch = "aarch64", target_arch = "x86_64")))]
+const CRC32_EIGHT: [[u32; 256]; 8] = {
+    let mut tables = [CRC32; 8];
+    let mut t = 1;
+    while t < 8 {
+        let mut i = 0;
+        while i < 256 {
+            let prior = tables[t - 1][i];
+            tables[t][i] = (prior >> 8) ^ CRC32[(prior & 0xFF) as usize];
+            i += 1;
+        }
+        t += 1;
+    }
+    tables
+};
+#[cfg(any(test, feature = "observe"))]
+thread_local! {
+    static CRC32_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+/// The bytes CRC-32 summed on this thread since the last call.
+#[cfg(any(test, feature = "observe"))]
+pub fn take_crc32_bytes() -> u64 {
+    CRC32_BYTES.take()
+}
+/// CRC-32 of `parts` in order: on a native target by the processor's instructions where
+/// it has them for this polynomial, else eight bytes a step; elsewhere a byte a step.
+#[cfg(all(unix, any(target_arch = "aarch64", target_arch = "x86_64")))]
+pub fn crc32(parts: &[&[u8]]) -> u32 {
+    #[cfg(any(test, feature = "observe"))]
+    CRC32_BYTES.with(|c| c.set(c.get() + parts.iter().map(|p| p.len() as u64).sum::<u64>()));
+    let instructions = super::format::crc32_instructions();
+    let mut sum = !0;
+    for part in parts {
+        sum = match &instructions {
+            Some(i) => i.update_crc32(sum, part),
+            None => crc32_eight(sum, part),
+        };
+    }
+    !sum
+}
+#[cfg(not(all(unix, any(target_arch = "aarch64", target_arch = "x86_64"))))]
 pub fn crc32(parts: &[&[u8]]) -> u32 {
     !parts
         .iter()
         .flat_map(|p| p.iter())
         .fold(!0, |c, &b| CRC32[usize::from(c as u8 ^ b)] ^ (c >> 8))
 }
-
+/// The running sum `c` over `bytes`, eight bytes a step.
+#[cfg(all(unix, any(target_arch = "aarch64", target_arch = "x86_64")))]
+fn crc32_eight(mut c: u32, bytes: &[u8]) -> u32 {
+    let t = &CRC32_EIGHT;
+    let mut words = bytes.chunks_exact(8);
+    for word in &mut words {
+        let x = u64::from_le_bytes(word.try_into().unwrap()) ^ u64::from(c);
+        let at = |k: u32| usize::from((x >> (8 * k)) as u8);
+        c = t[7][at(0)] ^ t[6][at(1)] ^ t[5][at(2)] ^ t[4][at(3)];
+        c ^= t[3][at(4)] ^ t[2][at(5)] ^ t[1][at(6)] ^ t[0][at(7)];
+    }
+    for &b in words.remainder() {
+        c = t[0][usize::from(c as u8 ^ b)] ^ (c >> 8);
+    }
+    c
+}
 fn finish(mut b: Vec<u8>, size: usize) -> Vec<u8> {
     b.resize(size - 4, 0);
     b.extend(crc32(&[&b]).to_le_bytes());
@@ -586,5 +643,7 @@ pub fn validate_options<H: super::Host>(options: &super::Options) -> Result<(), 
     )
 }
 
+#[cfg(all(test, unix, any(target_arch = "aarch64", target_arch = "x86_64")))]
+mod crc_tests;
 #[cfg(test)]
 mod heads_tests;

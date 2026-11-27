@@ -12,7 +12,17 @@ import { pageSeeds } from './inject.mjs';
  */
 const LANTERN = 'game/fixtures/lantern-field/web/check.mjs', BELFRY = 'game/fixtures/belfry/web/check.mjs';
 const HOST = 'game/fixtures/bridge/web/check.mjs';
+const PLANT = 'game/fixtures/plant-life/web/check.mjs';
 export const expectations = {
+  'away-untold': { check: PLANT, reason: /a paused garden saved three times is told the time since its last save/ },
+  'away-show-untold': { check: PLANT, reason: /a paused garden saved three times is told the time since its last save/ },
+  'away-clock-back': { check: PLANT, reason: /a clock set back and corrected is told from the later save/ },
+  'away-first-wall': { check: PLANT, reason: /a paused garden saved three times is told the time since its last save/ },
+  'away-write-time': { check: PLANT, reason: /of two keeps in flight, the one written is told its own time/ },
+  'away-hidden-start': { check: PLANT, reason: /(?:development|nightly|stable)\.check: deadline 60000 ms waiting for acceptance group/ },
+  'away-start-show': { check: PLANT, reason: /the opening garden returns a drawn frame/ },
+  'page-record-unbounded': { check: PLANT, reason: /a record over its limit is refused/ },
+  'page-narrower': { check: PLANT, reason: /the first and the opening frame drawn natively/ },
   'publish-every-frame': { check: HOST, reason: /ten simulated seconds at rest call no record/ },
   'publish-change-only': { check: HOST, reason: /equal-byte load must restate/ },
   'publish-unchecked-send': { check: HOST, reason: /wrong shape refused with topic before worker/ },

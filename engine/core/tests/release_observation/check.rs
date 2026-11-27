@@ -8,9 +8,9 @@ fn release_sampler_storage_is_absent() {
     // These 64-bit release sizes include the owners and independently
     // allocated containers that embed the development samplers.
     let sizes = [
-        ("CoreSession", size_of::<CoreSession>(), 1608),
+        ("CoreSession", size_of::<CoreSession>(), 1528),
         ("CompletionDoor", size_of::<CompletionDoor>(), 104),
-        ("LayoutSeam", size_of::<layout_seam::LayoutSeam>(), 80),
+        ("LayoutSeam", size_of::<layout_seam::LayoutSeam>(), 64),
         ("DemandGraph", size_of::<demand::DemandGraph>(), 48),
         ("Scene", size_of::<Scene>(), 376),
         ("KeyedCollection", size_of::<keyed::KeyedCollection>(), 160),

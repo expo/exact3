@@ -6,6 +6,12 @@ fn compile(source: &str) -> Plan {
     Plan::decode(&contract::compile(source).unwrap().encode()).unwrap()
 }
 
+pub(super) fn subtree_size(rows: &[exact_core::keyed::tree::Node<Value>]) -> usize {
+    rows.iter()
+        .map(|node| 1 + subtree_size(&node.children))
+        .sum()
+}
+
 #[test]
 fn slot_write_updates_the_scene_and_its_reader_only() {
     for size in [8, 64] {
@@ -88,61 +94,66 @@ fn abort_before_settlement_keeps_the_staged_scene_and_slot_private() {
 #[test]
 fn region_work_skips_retained_rows_on_an_unrelated_write() {
     for size in [8, 64] {
-        let source=format!("component App\n  state rows = range({size})\n  state spare = \"old\"\n  action unrelated\n    spare = \"new\"\n  action append\n    rows = rows.concat([{size}])\n  view\n    view\n      for item in rows key=item\n        text item.toString()\n");
-        let p = compile(&source);
-        for seed in [false, true] {
-            let mut s = crate::boot(&p, 2, Default::default()).unwrap();
-            let parent = s.reader().node_at(0).unwrap().id;
-            let counts = |s: &Session<'_>| {
-                let c = s.core.collection(parent).unwrap();
-                (c.row_reads(), c.visits())
-            };
-            let (reads, visits) = counts(&s);
-            let before = s.state.as_ref().unwrap().evaluations;
-            let start = std::time::Instant::now();
-            s.action_with(ActionsId(0), &[], |turn, _| {
-                if seed {
-                    let collection = turn.collection(parent).unwrap();
-                    for id in collection.iter() {
-                        std::hint::black_box(collection.row(id));
+        for (shape, per_row) in [
+            ("text item.toString()", 1),
+            ("view\n          view\n            text item.toString()", 3),
+        ] {
+            let source=format!("component App\n  state rows = range({size})\n  state spare = \"old\"\n  action unrelated\n    spare = \"new\"\n  action append\n    rows = rows.concat([{size}])\n  view\n    view\n      for item in rows key=item\n        {shape}\n");
+            let p = compile(&source);
+            for seed in [false, true] {
+                let mut s = crate::boot(&p, 2, Default::default()).unwrap();
+                let parent = s.reader().node_at(0).unwrap().id;
+                let counts = |s: &Session<'_>| {
+                    let c = s.core.collection(parent).unwrap();
+                    (c.row_reads(), c.visits())
+                };
+                let (reads, visits) = counts(&s);
+                let before = s.state.as_ref().unwrap().evaluations;
+                let start = std::time::Instant::now();
+                s.action_with(ActionsId(0), &[], |turn, _| {
+                    if seed {
+                        let collection = turn.collection(parent).unwrap();
+                        for id in collection.iter() {
+                            std::hint::black_box(collection.row(id));
+                        }
                     }
+                    Ok(())
+                })
+                .unwrap();
+                let idle = start.elapsed();
+                assert_eq!(s.state.as_ref().unwrap().evaluations, before);
+                let (read, visit) = counts(&s);
+                if cfg!(debug_assertions) {
+                    assert_eq!((read - reads == 0 && visit - visits == 0), !seed);
                 }
-                Ok(())
-            })
-            .unwrap();
-            let idle = start.elapsed();
-            assert_eq!(s.state.as_ref().unwrap().evaluations, before);
-            let (read, visit) = counts(&s);
-            if cfg!(debug_assertions) {
-                assert_eq!((read - reads == 0 && visit - visits == 0), !seed);
+                let start = std::time::Instant::now();
+                s.action(ActionsId(1), &[]).unwrap();
+                let elapsed = start.elapsed();
+                let (after, done) = counts(&s);
+                assert_eq!(
+                    s.state.as_ref().unwrap().evaluations - before,
+                    (size as usize + 1) * per_row
+                );
+                println!("{size} rows of {per_row} nodes seed={seed}: unrelated reads/edits {}/{} in {idle:?}, append {}/{} in {elapsed:?}",read-reads,visit-visits,after-read,done-visit);
+                if cfg!(debug_assertions) {
+                    assert!(after - read <= size + 1);
+                    assert_eq!(done - visit, 1);
+                }
+                let children = s.reader().child_order(parent);
+                assert_eq!(children.len(), size as u32 + 1);
+                let reader = s.reader();
+                let mut last = children.get(size as u32).unwrap();
+                for _ in 1..per_row {
+                    last = reader.child_order(last).get(0).unwrap();
+                }
+                assert_eq!(reader.get(last).unwrap().text, size.to_string().as_str());
+                let last = s.reader();
+                let refused =
+                    s.action_with(ActionsId(1), &[], |_, _| Err(CoreFault::BudgetExceeded));
+                assert!(matches!(refused, Err(ActionError::Core(_))));
+                assert_eq!(s.reader().epoch(), last.epoch());
+                assert_eq!(s.reader().child_order(parent).len(), children.len());
             }
-            let start = std::time::Instant::now();
-            s.action(ActionsId(1), &[]).unwrap();
-            let elapsed = start.elapsed();
-            let (after, done) = counts(&s);
-            assert_eq!(
-                s.state.as_ref().unwrap().evaluations - before,
-                size as usize + 1
-            );
-            println!("{size} rows seed={seed}: unrelated reads/edits {}/{} in {idle:?}, append {}/{} in {elapsed:?}",read-reads,visit-visits,after-read,done-visit);
-            if cfg!(debug_assertions) {
-                assert!(after - read <= size + 1);
-                assert_eq!(done - visit, 1);
-            }
-            let children = s.reader().child_order(parent);
-            assert_eq!(children.len(), size as u32 + 1);
-            assert_eq!(
-                s.reader()
-                    .get(children.get(size as u32).unwrap())
-                    .unwrap()
-                    .text,
-                size.to_string().as_str()
-            );
-            let last = s.reader();
-            let refused = s.action_with(ActionsId(1), &[], |_, _| Err(CoreFault::BudgetExceeded));
-            assert!(matches!(refused, Err(ActionError::Core(_))));
-            assert_eq!(s.reader().epoch(), last.epoch());
-            assert_eq!(s.reader().child_order(parent).len(), children.len());
         }
     }
 }

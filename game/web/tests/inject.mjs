@@ -21,10 +21,10 @@ const nativeAdvance = advance;
   const capture = '(() => { counts.recording = true; try { const frame = recordedFrame(output(), wasm.output_arena_len(pointer)); counts.frame = [...frame]; return frame; } finally { counts.recording = false; } })()';
   worker = worker.replace('recordedFrame(output(), wasm.output_arena_len(pointer))', capture);
   worker = worker.replace('async function live(now) {', 'async function live(now) { counts.callbacks++;');
-  worker = worker.replace('if (!turned.rest) schedule();', `if (counts.wakeCallbacks?.length < 2) counts.wakeCallbacks.push({ ticks: counts.ticks - counts.wakeStart, time: now });
+  worker = worker.replace('if (away || !turned.rest) schedule();', `if (counts.wakeCallbacks?.length < 2) counts.wakeCallbacks.push({ ticks: counts.ticks - counts.wakeStart, time: now });
   if (captureResume === 'next') { counts.firstResumed = state(); held = true; captureResume = false; }
-  if (!turned.rest) schedule();`);
-  worker = worker.replace("case 'suspend': stopCallback();", "case 'suspend': if (captureResume) captureResume = data.value ? 'hidden' : 'next'; stopCallback();");
+  if (away || !turned.rest) schedule();`);
+  worker = worker.replace("case 'suspend':", "case 'suspend': if (captureResume) captureResume = data.value ? 'hidden' : 'next';");
   worker = worker.replace(/(case 'input':[\s\S]*?invoke\('input'\);)/, '$1 if (!held && !counts.wakeCallbacks) { counts.wakeCallbacks = []; counts.wakeStart = counts.ticks; } counts.events.push(data.kind);');
   worker = worker.replace('if (!await drain()) return;', `if (growAfterSubmit) {
     growAfterSubmit = false; const buffer = wasm.memory.buffer;
@@ -124,7 +124,7 @@ const nativeAdvance = advance;
   if (seed === 'resize') host = host.replace('ratio: devicePixelRatio }', 'ratio: 1 }');
   if (seed === 'loss') replace("invoke('rebuild', device.generation());", '/* missing rebuild */');
   if (seed === 'panic') replace('losses >= 5 || wasm?.panicked(pointer)', 'losses >= 5');
-  if (seed === 'save') replace("put(Uint8Array.from(data.bytes)); invoke('load');", 'put(Uint8Array.from(data.bytes)); /* ignored load */');
+  if (seed === 'save') replace("invoke('load'); if (away)", "/* ignored load */ if (away)");
   // When each tick ran, on the clock every page and worker shares.
   replace('const ran = n => {', 'const ran = n => { counts.ran.push([Number(wasm.next_tick(pointer)), performance.timeOrigin + performance.now()]); if (counts.ran.length > 3000) counts.ran.shift();');
   // The page's sound glue stands behind the build's `SOUND`, here set: a seed removes the whole statement.
@@ -200,7 +200,7 @@ export function probing(host, worker, html, module) {
 }
 
 /** Seeds any game's browser check must refuse: the first key of its description's table does nothing, its start drops its last argument, or no frame reaches the canvas (`ringSeed`). */
-export const pageSeeds = ['key-does-nothing', 'start-dropped', 'unpresented', 'resume-always', 'publish-every-frame', 'publish-change-only', 'publish-unchecked-send', 'publish-canvas-keys', 'embed-stale-values', 'embed-call-publication', 'embed-ack-early', 'embed-post-await', 'embed-ready-early', 'embed-close-await'];
+export const pageSeeds = ['away-untold', 'away-show-untold', 'away-clock-back', 'away-first-wall', 'away-write-time', 'away-hidden-start', 'away-start-show', 'page-record-unbounded', 'page-narrower', 'key-does-nothing', 'start-dropped', 'unpresented', 'resume-always', 'publish-every-frame', 'publish-change-only', 'publish-unchecked-send', 'publish-canvas-keys', 'embed-stale-values', 'embed-call-publication', 'embed-ack-early', 'embed-post-await', 'embed-ready-early', 'embed-close-await'];
 export function pageSeed(game, seed) {
   if (seed === 'resume-always') return { ...game, package: 'exact-game-web-fixture', entry: 'kept' };
   if (seed === 'key-does-nothing') { const [[code]] = Object.entries(game.keys); return { ...game, keys: { ...game.keys, [code]: 'seeded-nothing' } }; }
@@ -218,6 +218,19 @@ export function deliverySeed(sources, seed) {
   // A host that takes any early worker, or that leaves the worker of a start that failed running (`tests/start.mjs`).
   const host = (from, to) => { if (!sources['./host.mjs'].includes(from)) throw Error(`seed source missing: ${seed}`); sources['./host.mjs'] = sources['./host.mjs'].replace(from, to); };
   const worker = (from, to) => { if (!sources['./worker.mjs'].includes(from)) throw Error(`seed source missing: ${seed}`); sources['./worker.mjs'] = sources['./worker.mjs'].replace(from, to); };
+  if (seed === 'away-untold') worker('while (wall < now)', 'while (false)');
+  if (seed === 'away-show-untold') worker('current(); tellAway(); attend();', 'current(); attend();');
+  if (seed === 'away-clock-back') worker('wall = Math.max(wall, Date.now())', 'wall = Date.now()');
+  if (seed === 'away-first-wall') worker('wall = Math.max(wall, Date.now())', 'wall = wall || Date.now()');
+  if (seed === 'away-hidden-start') worker('wall = Number.isSafeInteger(mark)', 'suspended = !!options.hidden; wall = Number.isSafeInteger(mark)');
+  if (seed === 'away-start-show') host('ready = true; await request', 'ready = true; if (document.hidden) await request');
+  if (seed === 'page-narrower') host('return { width: box.width, height: box.height', 'return { width: box.width - 1, height: box.height');
+  if (seed === 'away-write-time' || seed === 'page-record-unbounded') {
+    const from = seed === 'away-write-time' ? 'resume.wall = captured.wall;' : 'text.length > 256';
+    const to = seed === 'away-write-time' ? 'resume.wall = Date.now();' : 'text.length > 1e9';
+    if (!sources['./store.mjs']?.includes(from)) throw Error(`seed source missing: ${seed}`);
+    sources['./store.mjs'] = sources['./store.mjs'].replaceAll(from, to);
+  }
   if (seed === 'publish-every-frame') worker("true && publish();", "if (bridge) bridge = wasm.bridge_new(pointer, true); true && publish();");
   if (seed === 'publish-canvas-keys') sources['./host.mjs'] = sources['./host.mjs'].replaceAll('options.keyTarget ?? canvas', 'canvas');
   if (seed === 'publish-unchecked-send') host('size = encodedSize(value,', "if (topic === 'add' && typeof value?.amount !== 'number') value = { amount: 0 }; size = encodedSize(value,");
@@ -234,5 +247,5 @@ export function deliverySeed(sources, seed) {
   if (seed === 'embed-close-await') embed('const close = () => {', 'const close = async () => {');
   if (seed === 'early-any') host('if (worker?.url !== url) {', 'if (!worker) {');
   if (seed === 'start-kept') host('abort.abort(); worker.terminate(); throw error;', 'throw error;');
-  return ['publish-every-frame', 'publish-change-only', 'publish-unchecked-send', 'publish-canvas-keys', 'embed-stale-values', 'embed-call-publication', 'embed-ack-early', 'embed-post-await', 'embed-ready-early', 'embed-close-await', 'drop-barrier-case', 'rename-advance-field', 'early-any', 'start-kept'].includes(seed);
+  return seed.startsWith('away-') || seed.startsWith('page-') || ['publish-every-frame', 'publish-change-only', 'publish-unchecked-send', 'publish-canvas-keys', 'embed-stale-values', 'embed-call-publication', 'embed-ack-early', 'embed-post-await', 'embed-ready-early', 'embed-close-await', 'drop-barrier-case', 'rename-advance-field', 'early-any', 'start-kept'].includes(seed);
 }

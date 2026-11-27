@@ -60,6 +60,17 @@ fn each_keeps_handles_and_disambiguates_repeated_keys() {
     assert_ne!(repeated.get(0), repeated.get(1));
 }
 #[test]
+fn scroll_contains_the_retained_keyed_rows() {
+    let p = compile(&EACH.replace("    view\n", "    scroll height=100\n"));
+    let mut s = boot(&p, 1, Default::default()).unwrap();
+    let root = s.reader().node_at(0).unwrap().id;
+    let first = s.reader().child_order(root).get(0);
+    s.action(ActionsId(0), &[]).unwrap();
+    assert_eq!(visible(&s), ["c", "a", "new"]);
+    assert_eq!(s.reader().child_order(root).get(1), first);
+}
+
+#[test]
 fn when_publishes_just_the_selected_arm() {
     let p = compile(WHEN);
     let mut s = boot(&p, 1, Default::default()).unwrap();
@@ -155,6 +166,20 @@ fn an_at_read_derive_uses_its_own_row_frame_after_reorder() {
     assert!(s.derive(exact_plan::DerivesId(0)).is_none());
     s.action(ActionsId(0), &[]).unwrap();
     assert_eq!(visible(&s), ["c", "a", "new"]);
+    // A computed reader can invoke the same row twice in one expression.
+    let mut computed = p.clone();
+    let mut wire = vec![Opcode::LoadDerive as u8, 0, 0, 0, 0];
+    wire.extend_from_within(..);
+    wire.extend([Opcode::Concat as u8, Opcode::Return as u8]);
+    computed.bindings.to_mut()[binding.0 as usize].expr = Code {
+        offset: computed.code.len() as u32,
+        len: wire.len() as u32,
+    };
+    computed.code.to_mut().extend(wire);
+    let mut s = boot(&computed, 2, Default::default()).unwrap();
+    assert_eq!(visible(&s), ["aa", "bb", "cc"]);
+    s.action(ActionsId(0), &[]).unwrap();
+    assert_eq!(visible(&s), ["cc", "aa", "newnew"]);
     let mut bad = p.clone();
     bad.derives[0].owner = None;
     assert!(!admit(&bad).unwrap().missing.is_empty());
@@ -185,4 +210,114 @@ fn rows_showing_one_large_string_are_bounded_together() {
     let cold = compile(&source.replace("state n = 10", "state n = 2000"));
     let refused = boot(&cold, 2, Default::default()).err().unwrap();
     assert!(refused.contains("ValueTooLarge"), "{refused}");
+}
+
+#[test]
+fn a_nested_row_reads_a_derive_at_its_declared_depth() {
+    use exact_plan::{Code, DerivesRow, Opcode, TypeKind, TypesId};
+    let p = compile(
+        r#"component App
+  state rows = ["a", "b"]
+  view
+    view
+      for outer in rows key=outer
+        text outer
+        for inner in ["x"] key=inner
+          text inner
+"#,
+    );
+    let mut p = p.clone();
+    let mut rows = p
+        .nodes
+        .iter()
+        .filter(|n| n.arm.is_some())
+        .map(|n| {
+            let binding = n
+                .bindings
+                .iter()
+                .find(|id| p.code(p.binding(*id).expr)[0] == Opcode::LoadItem as u8)
+                .unwrap();
+            (n.arm.unwrap(), binding)
+        })
+        .collect::<Vec<_>>();
+    rows.sort_by_key(|(arm, _)| arm.0);
+    let [(outer, original), (inner, target)] = rows[..] else {
+        panic!("two authored bindings")
+    };
+    let ty = TypesId(
+        p.types
+            .iter()
+            .position(|t| t.kind == TypeKind::String)
+            .unwrap() as u32,
+    );
+    p.derives.push(DerivesRow {
+        name: p.slots[0].name,
+        ty,
+        body: p.binding(original).expr,
+        owner: Some(outer),
+        unsettled: true,
+    });
+    p.bindings.to_mut()[target.0 as usize].expr = Code {
+        offset: p.code.len() as u32,
+        len: 6,
+    };
+    p.code
+        .to_mut()
+        .extend([Opcode::LoadDerive as u8, 0, 0, 0, 0, Opcode::Return as u8]);
+    let render = |plan: &Plan| visible(&boot(plan, 13, Default::default()).unwrap());
+    assert_eq!(render(&p), ["a", "a", "b", "b"]);
+    p.derives[0].owner = Some(inner);
+    assert_eq!(
+        render(&p),
+        ["a", "x", "b", "x"],
+        "the inner-owner seed must change the displayed text"
+    );
+}
+
+#[test]
+fn regions_under_separate_containers_keep_their_order_and_parent() {
+    let source = r#"component App
+  state rows = ["old"]
+  action change
+    rows = ["next","last"]
+  view
+    view
+      text "before"
+      view testId="left"
+        for x in rows key=x
+          text x
+      text "middle"
+      view testId="right"
+        for x in rows key=x
+          text x
+      text "after"
+"#;
+    let p = compile(source);
+    let mut s = boot(&p, 17, Default::default()).unwrap();
+    let left = s.target("left").unwrap();
+    let right = s.target("right").unwrap();
+    let children = |s: &exact_core_plan::Session<'_>, id| {
+        let reader = s.reader();
+        reader
+            .texts(Some(id), |i| s.role(i).is_some_and(|r| r.0))
+            .unwrap()
+    };
+    for id in [left, right] {
+        assert_eq!(children(&s, id), ["old"]);
+    }
+    s.action(ActionsId(0), &[]).unwrap();
+    for id in [left, right] {
+        assert_eq!(children(&s, id), ["next", "last"]);
+    }
+    let whole = children(&s, s.reader().node_at(0).unwrap().id);
+    assert_eq!(
+        whole,
+        ["before", "next", "last", "middle", "next", "last", "after"]
+    );
+    let cold = compile(&source.replace("rows = [\"old\"]", "rows = [\"next\",\"last\"]"));
+    let rebuilt = boot(&cold, 18, Default::default()).unwrap();
+    assert_eq!(
+        whole,
+        children(&rebuilt, rebuilt.reader().node_at(0).unwrap().id)
+    );
 }

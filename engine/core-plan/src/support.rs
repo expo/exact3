@@ -12,6 +12,27 @@ pub(crate) enum Lower {
     Style(P),
     Edge(P, usize),
 }
+impl Lower {
+    pub(super) fn style(self) -> Option<P> {
+        match self {
+            Self::Style(p) | Self::Edge(p, _) => Some(p),
+            _ => None,
+        }
+    }
+    pub(super) fn edge(self) -> Option<(P, usize)> {
+        match self {
+            Self::Edge(p, s) => Some((p, s)),
+            _ => None,
+        }
+    }
+    pub(super) fn field(self, written: bool) -> Option<Field> {
+        match self {
+            Self::Style(p) | Self::Edge(p, _) => Some(Field::Style(p, written)),
+            Self::Property(f) => Some(f),
+            _ => None,
+        }
+    }
+}
 pub(super) use exact_core::scene_delta::Field;
 use exact_core::scene_delta::StringProperty as S;
 use Field::{Heading, Role, String as StrField};

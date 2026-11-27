@@ -12,6 +12,19 @@ pub(crate) struct Scan {
     pub instructions: usize,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Value {
+    Bool(bool),
+    Number(f64),
+    Str(StrId),
+}
+
+#[derive(Debug)]
+pub(crate) enum ExpressionError {
+    Opcode(Opcode),
+    Shape,
+}
+
 impl Scan {
     pub fn walk(&mut self, bytes: &[u8], mut f: impl FnMut(Instruction)) {
         // Called only on a row range accepted by Plan::validate.
@@ -35,21 +48,7 @@ impl Scan {
             f(i);
         }
     }
-}
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Value {
-    Number(f64),
-    Str(StrId),
-}
-
-#[derive(Debug)]
-pub(crate) enum ExpressionError {
-    Opcode(Opcode),
-    Shape,
-}
-
-impl Scan {
     pub fn literal(&mut self, bytes: &[u8]) -> Result<Value, ExpressionError> {
         let (mut count, mut value, mut returned) = (0, None, false);
         let mut error = ExpressionError::Shape;
@@ -57,6 +56,7 @@ impl Scan {
             count += 1;
             returned = i.op == Opcode::Return;
             match i.op {
+                Opcode::Bool => value = Some(Value::Bool(i.operand != 0)),
                 Opcode::Str => value = i.string.map(Value::Str),
                 Opcode::Number => value = Some(Value::Number(f64::from_bits(i.operand))),
                 Opcode::Return => {}

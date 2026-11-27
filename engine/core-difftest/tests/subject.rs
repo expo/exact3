@@ -100,6 +100,16 @@ fn programs(root: &Path) -> Vec<(String, Scripted)> {
     ] {
         programs.push(("regions".into(), scripted(fixture(name, source))));
     }
+    for (name, expression) in [
+        ("multiply-negative", "-(a * b)"),
+        ("multiply-overflow", "a * b * 1e308"),
+    ] {
+        let source = format!("component App\n  state a = 3\n  state b = 4\n  state out = 0\n  action edit(value: string)\n    out = {expression}\n  view\n    text out.toString() input=edit testId=\"out\"\n");
+        let mut case = fixture(name, &source);
+        case.events
+            .push(diff::script::Event::Type("out".into(), String::new()));
+        programs.push(("arithmetic".into(), scripted(case)));
+    }
     let mut change = fixture(
         "text-input",
         r#"component App
@@ -750,4 +760,32 @@ fn switching_arms_reordering_and_repeating_keys_match_lean_turns() {
             leanrun::run_module(&module, &diff::work_dir(), &format!("core-{name}")).unwrap();
         assert_eq!(first_difference(&observed, &expected), None, "{name}");
     }
+}
+
+#[test]
+fn encoded_relative_font_refuses_a_nonfinite_point_size() {
+    let plan = contract::compile(
+        r#"component App
+  view
+    view font-size=13.125
+      text "word" font-size="0.8125em"
+"#,
+    )
+    .unwrap();
+    let mut session = exact_core_plan::boot(&plan, 1, Default::default()).unwrap();
+    let mut bytes = session.take_revision().unwrap().delta.encode().unwrap();
+    mirror::Mirror::default().apply(&bytes).unwrap();
+    let expected = (13.125_f32 * 0.8125).to_le_bytes();
+    let offsets: Vec<_> = bytes
+        .windows(4)
+        .enumerate()
+        .filter_map(|(i, b)| (b == expected).then_some(i))
+        .collect();
+    assert_eq!(offsets.len(), 1, "one fractional font in this revision");
+    let at = offsets[0];
+    bytes[at..at + 4].copy_from_slice(&f32::NAN.to_le_bytes());
+    assert_eq!(
+        mirror::Mirror::default().apply(&bytes),
+        Err("invalid point font size".into())
+    );
 }

@@ -8,7 +8,7 @@ use exact_store_web::{
 use std::path::Path;
 
 #[path = "../../../web/tests/measure/mod.rs"]
-mod measure;
+pub(crate) mod measure;
 
 fn key(n: u64) -> [u8; 8] {
     n.to_be_bytes()

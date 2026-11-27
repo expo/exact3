@@ -3,14 +3,9 @@
 pub mod template;
 use exact_core_eval::{Scope, Step, Trap};
 use exact_plan::{Plan, Value};
-pub struct TextArm {
-    pub text: Vec<Step>,
-    pub test_id: Option<Vec<Step>>,
-}
-pub struct Region {
-    pub subject: Vec<Step>,
-    pub key: Option<Vec<Step>>,
-    pub arms: Vec<Option<TextArm>>,
+struct Region {
+    subject: Vec<Step>,
+    key: Option<Vec<Step>>,
 }
 pub use exact_core::keyed::text::{attach, find, role, views};
 pub type Row = exact_core::keyed::text::Row<Value>;
@@ -26,6 +21,7 @@ use exact_plan::{Opcode, SlotsId};
 use std::collections::BTreeMap;
 
 struct Item<'a> {
+    region: Option<u32>,
     value: Option<&'a Value>,
     index: usize,
     outer: &'a mut dyn Scope,
@@ -44,6 +40,16 @@ impl Scope for Item<'_> {
     }
     fn derive(&mut self, id: u32, pc: usize) -> Result<Value, Trap> {
         self.outer.derive(id, pc)
+    }
+    fn executable(&self, id: u32) -> Option<std::rc::Rc<[Step]>> {
+        self.outer.executable(id)
+    }
+    fn cut(&self, region: Option<u32>) -> Option<u16> {
+        if region.is_some() && self.region == region {
+            Some(0)
+        } else {
+            self.outer.cut(region)?.checked_add(1)
+        }
     }
     fn clock(&mut self) -> Option<f64> {
         self.outer.clock()
@@ -104,41 +110,12 @@ fn text(
     budget.charge(value.text_len(), body)?;
     Ok(Some(value))
 }
-impl TextArm {
-    fn row(
-        &self,
-        key: String,
-        p: &Plan,
-        scope: &mut dyn Scope,
-        budget: &mut Budget,
-    ) -> Result<Row, Trap> {
-        let shown = text(&self.text, p, scope, budget)?;
-        let test_id = match &self.test_id {
-            Some(body) => text(body, p, scope, budget)?,
-            None => None,
-        };
-        Ok(Row {
-            key,
-            text: shown,
-            test_id,
-        })
-    }
-}
 impl Region {
-    pub fn rows(&self, p: &Plan, scope: &mut dyn Scope) -> Result<Vec<Row>, Trap> {
-        let mut rows = Vec::new();
-        self.visit(p, scope, &mut Budget(0), |branch, key, frame, budget| {
-            if let Some(Some(arm)) = self.arms.get(branch) {
-                rows.push(arm.row(key, p, frame, budget)?);
-            }
-            Ok(())
-        })?;
-        Ok(rows)
-    }
     fn visit(
         &self,
         p: &Plan,
         scope: &mut dyn Scope,
+        region: Option<u32>,
         budget: &mut Budget,
         mut emit: impl FnMut(usize, String, &mut Item<'_>, &mut Budget) -> Result<(), Trap>,
     ) -> Result<(), Trap> {
@@ -153,6 +130,7 @@ impl Region {
                 branch,
                 branch.to_string(),
                 &mut Item {
+                    region,
                     value: None,
                     index: 0,
                     outer: scope,
@@ -168,6 +146,7 @@ impl Region {
         let mut repeats = BTreeMap::new();
         for (index, value) in items.iter().enumerate() {
             let mut frame = Item {
+                region,
                 value: Some(value),
                 index,
                 outer: scope,

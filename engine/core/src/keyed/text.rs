@@ -6,7 +6,7 @@ pub struct Row<V> {
     pub text: Option<V>,
     pub test_id: Option<V>,
 }
-const fn field(id: u16, wire_kind: WireKind) -> FieldDesc {
+pub(super) const fn field(id: u16, wire_kind: WireKind) -> FieldDesc {
     FieldDesc {
         id,
         wire_kind,
@@ -29,7 +29,7 @@ const ROW: RowSchema = RowSchema {
     key_field: 0,
 };
 impl<V> Row<V> {
-    fn fields(self, text: fn(&V) -> &str) -> Vec<Scalar> {
+    pub(super) fn fields(self, text: fn(&V) -> &str) -> Vec<Scalar> {
         vec![
             Scalar::Utf8(self.key),
             Scalar::Utf8(self.text.as_ref().map_or("", text).into()),
@@ -58,6 +58,7 @@ pub fn attach(turn: &mut Turn<'_>, parent: SlotId) -> Result<(), CoreFault> {
             text_field: 1,
             render_with_position: None,
             named_text: true,
+            declared_kind: None,
         },
     )
 }
@@ -70,21 +71,39 @@ pub fn reconcile<V>(
     turn.replace_keyed(parent, rows.into_iter().map(|r| r.fields(text)).collect())
 }
 pub fn role(core: &CoreSession, parent: SlotId, id: SlotId) -> Option<(bool, Option<&str>)> {
-    match core.collection(parent)?.row(id)?.fields() {
-        [_, _, Scalar::Bool(named), Scalar::Utf8(name), Scalar::Bool(shown)] => {
-            Some((*shown, named.then_some(name.as_str())))
+    core.collection(parent)?.row(id)?.text_role()
+}
+impl KeyedRow {
+    pub fn text_role(&self) -> Option<(bool, Option<&str>)> {
+        match self.fields() {
+            [_, _, Scalar::Bool(named), Scalar::Utf8(name), Scalar::Bool(shown), ..] => {
+                Some((*shown, named.then_some(name.as_str())))
+            }
+            _ => None,
         }
-        _ => None,
     }
 }
-fn named(core: &CoreSession, parent: SlotId) -> impl Iterator<Item = (SlotId, &str)> {
-    core.collection(parent).into_iter().flat_map(|collection| {
-        collection
-            .iter()
-            .filter_map(move |id| match collection.row(id)?.fields() {
-                [_, _, Scalar::Bool(true), Scalar::Utf8(name), _] => Some((id, name.as_str())),
-                _ => None,
-            })
+fn named(core: &CoreSession, parent: SlotId) -> impl Iterator<Item = (SlotId, &str, bool)> {
+    let mut stack: Vec<_> = core
+        .collection(parent)
+        .map(|c| (c, c.iter()))
+        .into_iter()
+        .collect();
+    core::iter::from_fn(move || loop {
+        let (c, cursor) = stack.last_mut()?;
+        let Some(id) = cursor.next() else {
+            stack.pop();
+            continue;
+        };
+        let row = c.row(id)?;
+        if let Some(children) = core.collection(id) {
+            stack.push((children, children.iter()));
+        }
+        if let [_, _, Scalar::Bool(true), Scalar::Utf8(name), Scalar::Bool(shown), ..] =
+            row.fields()
+        {
+            return Some((id, name.as_str(), *shown));
+        }
     })
 }
 pub fn views(
@@ -92,20 +111,17 @@ pub fn views(
     parent: SlotId,
 ) -> impl Iterator<Item = (&str, Option<crate::scene_delta::Text>)> {
     let scene = core.reader();
-    named(core, parent).map(move |(id, name)| {
+    named(core, parent).map(move |(id, name, shown)| {
         (
             name,
-            role(core, parent, id)
-                .filter(|r| r.0)
-                .and_then(|_| scene.get(id))
-                .map(|n| n.text),
+            shown.then(|| scene.get(id).expect("mounted row").text),
         )
     })
 }
 pub fn find(core: &CoreSession, parent: SlotId, test_id: &str) -> Option<SlotId> {
     named(core, parent)
-        .find(|(_, name)| *name == test_id)
-        .map(|(id, _)| id)
+        .find(|(_, name, _)| *name == test_id)
+        .map(|(id, ..)| id)
 }
 
 impl Turn<'_> {
@@ -115,11 +131,15 @@ impl Turn<'_> {
         fields: &[Scalar],
     ) -> Result<(), CoreFault> {
         use crate::scene_delta::StringProperty::TestId;
+        let Some(Scalar::Bool(shown)) = fields.get(4) else {
+            return Err(CoreFault::TypeMismatch);
+        };
+        self.text_present(id, *shown)?;
         match fields {
-            [_, _, Scalar::Bool(true), Scalar::Utf8(name), _] => {
+            [_, _, Scalar::Bool(true), Scalar::Utf8(name), _, ..] => {
                 self.set_string_property(id, TestId, name)
             }
-            [_, _, Scalar::Bool(false), _, _] => self.clear_string_property(id, TestId),
+            [_, _, Scalar::Bool(false), _, _, ..] => self.clear_string_property(id, TestId),
             _ => Err(CoreFault::TypeMismatch),
         }
     }

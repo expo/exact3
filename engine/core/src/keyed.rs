@@ -5,6 +5,7 @@ pub mod instances;
 mod replace;
 pub mod schedule;
 pub mod text;
+pub mod tree;
 use crate::{
     codec::{KeyedIndex, TypeDesc, WireKind},
     directory::Directory,
@@ -80,6 +81,7 @@ type RowText = fn(&str, i64, u32) -> Result<String, CoreFault>;
 pub struct RowBinding {
     text_field: u32,
     named_text: bool,
+    declared_kind: Option<u8>,
     render_with_position: Option<RowText>,
 }
 impl RowBinding {
@@ -96,6 +98,7 @@ impl RowBinding {
         Self {
             text_field: Self::field_index(text_field),
             named_text: false,
+            declared_kind: None,
             render_with_position: None,
         }
     }
@@ -104,6 +107,7 @@ impl RowBinding {
         Self {
             text_field: Self::field_index(text_field),
             named_text: false,
+            declared_kind: None,
             render_with_position: Some(render),
         }
     }
@@ -431,13 +435,20 @@ impl Turn<'_> {
                     let text = c.label(&fields, at, 0)?;
                     let named = c.binding.named_text;
                     let anchor = c.order.select_logical(at).ok();
-                    let id = self.layout_node(
-                        &text,
-                        Some(p),
-                        LayoutKind::Text,
-                        Constraints::default(),
-                        StyleSite::default(),
-                    )?;
+                    let (kind, site) = if let Some(index) = c.binding.declared_kind {
+                        let Some(Scalar::U32(tag)) = fields.get(usize::from(index)) else {
+                            return Err(CoreFault::TypeMismatch);
+                        };
+                        let kind = LayoutKind::wire(*tag).ok_or(CoreFault::InvalidPlan)?;
+                        let site = StyleSite::new(crate::style_ir::StyleIr::compile(&[
+                            crate::style_ir::StyleRule::initial_content_box(),
+                        ])?);
+                        (kind, site)
+                    } else {
+                        (LayoutKind::Text, StyleSite::default())
+                    };
+                    let id =
+                        self.layout_node(&text, Some(p), kind, Constraints::default(), site)?;
                     if named {
                         self.stage_row_name(id, &fields)?;
                     }
@@ -493,6 +504,9 @@ impl Turn<'_> {
                     #[cfg(debug_assertions)]
                     {
                         c.visits += 1;
+                    }
+                    if self.collection(id).is_some() {
+                        self.replace_keyed(id, Vec::new())?;
                     }
                     self.stage(|s| s.stage(crate::journal::Write::Remove(id)))?;
                     positions = at..n - 1;

@@ -23,6 +23,7 @@ export default {
   },
   // Stable keeps what the engine's crates link and nightly's rebuilt library drops: slice sorts, and floats formatted in panic messages.
   allowances: { stable: { sort: 13_629, float: 18_787 } },
+  away: { topic: 'plant-life.away', most: 30 * 24 * 60 * 60 * 1000 },
   store: { save: 'plant-life-garden', settings: 'plant-life-settings', persist: true },
   // A build that asks for its lit view with no lit post: the page shows the session's refusal.
   // A build whose carrots' models never arrive: a carrot planted draws the placeholder.

@@ -1,5 +1,5 @@
 //! Place a repeated child interval in a validated, acyclic declaration tree.
-use alloc::{collections::BTreeMap, vec::Vec};
+use alloc::{collections::BTreeMap, vec, vec::Vec};
 #[derive(Clone, Copy)]
 pub struct Interval<I> {
     pub parent: I,
@@ -19,6 +19,51 @@ impl<I: Copy + Eq> Interval<I> {
             span.last = span.last.max(order);
         }
         Some(span)
+    }
+    /// The narrowest child interval containing every declaration. Ascending
+    /// from a child keeps its order at each candidate ancestor.
+    pub fn common(
+        mut sites: impl Iterator<Item = (Option<I>, u32)>,
+        parent: impl Fn(I) -> (Option<I>, u32),
+    ) -> Option<Self>
+    where
+        I: Ord,
+    {
+        let (mut node, mut order) = sites.next()?;
+        let mut chain = Vec::new();
+        let mut spans = BTreeMap::new();
+        while let Some(id) = node {
+            chain.push(id);
+            spans.insert(id, (1usize, order, order));
+            (node, order) = parent(id);
+        }
+        let mut count = 1;
+        for (mut node, mut order) in sites {
+            count += 1;
+            while let Some(id) = node {
+                if let Some((hits, first, last)) = spans.get_mut(&id) {
+                    *hits += 1;
+                    *first = (*first).min(order);
+                    *last = (*last).max(order);
+                }
+                (node, order) = parent(id);
+            }
+        }
+        chain.into_iter().find_map(|parent| {
+            let (hits, first, last) = spans[&parent];
+            (hits == count).then_some(Self {
+                parent,
+                first,
+                last,
+            })
+        })
+    }
+    pub fn map<T>(self, id: impl FnOnce(I) -> T) -> Interval<T> {
+        Interval {
+            parent: id(self.parent),
+            first: self.first,
+            last: self.last,
+        }
     }
     pub fn contains(&self, parent: Option<I>, order: u32) -> bool {
         parent == Some(self.parent) && (self.first..=self.last).contains(&order)
@@ -55,4 +100,98 @@ pub fn schedule<I: Copy + Ord>(
         }
     }
     (order, marker)
+}
+
+/// A declaration contributes to its parent node or, for an arm root, its arm.
+#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
+pub enum Group {
+    Node(u32),
+    Arm(u32),
+}
+#[derive(Clone, Copy)]
+pub enum Site {
+    Node(u32),
+    Branch(u32),
+}
+#[derive(Clone, Copy)]
+pub struct Place {
+    pub arm: Option<u32>,
+    pub parent: Option<u32>,
+    pub order: u32,
+}
+impl Place {
+    fn group(self) -> Option<Group> {
+        self.parent
+            .map(Group::Node)
+            .or_else(|| self.arm.map(Group::Arm))
+    }
+}
+pub struct Topology {
+    groups: BTreeMap<Group, Vec<(u32, Site)>>,
+    pub root: Group,
+}
+impl Topology {
+    pub fn new(
+        span: Interval<u32>,
+        nodes: &[Place],
+        regions: &[Place],
+    ) -> Result<Self, &'static str> {
+        let root = Group::Node(span.parent);
+        let mut groups = BTreeMap::<Group, Vec<(u32, Site)>>::new();
+        for (index, r) in regions.iter().enumerate() {
+            if r.parent.is_some_and(|n| nodes[n as usize].arm != r.arm) {
+                return Err("regions.container");
+            }
+            groups
+                .entry(r.group().ok_or("regions.container")?)
+                .or_default()
+                .push((r.order, Site::Branch(index as u32)));
+        }
+        for (index, n) in nodes.iter().enumerate() {
+            if n.arm.is_none() && n.parent == Some(span.parent) && !span.contains(n.parent, n.order)
+            {
+                continue;
+            }
+            if let Some(group) = n.group() {
+                groups
+                    .entry(group)
+                    .or_default()
+                    .push((n.order, Site::Node(index as u32)));
+            }
+        }
+        for sites in groups.values_mut() {
+            sites.sort_by_key(|s| s.0);
+        }
+        Ok(Self { root, groups })
+    }
+    pub fn children(&self, group: Group) -> &[(u32, Site)] {
+        self.groups
+            .get(&group)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+    pub fn descendants(
+        &self,
+        arms: impl Fn(u32) -> core::ops::Range<u32>,
+    ) -> Result<Vec<u32>, &'static str> {
+        let mut stack = vec![(self.root, 0)];
+        let mut nodes = Vec::new();
+        while let Some((group, depth)) = stack.pop() {
+            if depth > 128 {
+                return Err("regions.depth");
+            }
+            for (_, site) in self.children(group) {
+                match *site {
+                    Site::Node(id) => {
+                        nodes.push(id);
+                        stack.push((Group::Node(id), depth + 1));
+                    }
+                    Site::Branch(id) => {
+                        stack.extend(arms(id).map(|id| (Group::Arm(id), depth + 1)))
+                    }
+                }
+            }
+        }
+        Ok(nodes)
+    }
 }

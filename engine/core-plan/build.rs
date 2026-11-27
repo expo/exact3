@@ -6,16 +6,19 @@ use std::{env, fmt::Write, fs, path::PathBuf};
 
 macro_rules! admission {
     (lowered { $($prop:ident => $rule:expr,)* } refused { $($no:ident,)* } constructs { $(($key:literal, $lower:expr),)* }) => {
-        fn admission() -> String {
+        fn admission(image_nodes: bool) -> String {
             let mut out = String::from("pub(crate) const SUPPORT: &[(&str, Lower)] = &[\n");
             for prop in PropId::ALL {
+                if prop == PropId::ImageSource && !image_nodes {continue;}
                 let rule = match prop {
                     $(PropId::$prop => stringify!($rule),)*
                     $(PropId::$no)|* => continue,
                 };
                 writeln!(out, "(\"prop.{}\", {rule}),", prop.name()).unwrap();
             }
-            $(writeln!(out, "({:?}, {}),", $key, stringify!($lower)).unwrap();)*
+            $(if image_nodes || $key != "node.Image" {
+                writeln!(out, "({:?}, {}),", $key, stringify!($lower)).unwrap();
+            })*
             out.push_str("];\n");
             out
         }
@@ -26,7 +29,6 @@ include!("tables/admission.in");
 fn main() {
     println!("cargo:rerun-if-changed=tables/admission.in");
     let output = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    fs::write(output.join("admission.rs"), admission()).unwrap();
     let schema = "../../plan/tables/format.json";
     println!("cargo:rerun-if-changed={schema}");
     let format: Value = serde_json::from_slice(&fs::read(schema).unwrap()).unwrap();
@@ -43,8 +45,13 @@ fn main() {
     let level = rows(&heading["fields"]).find(|f| f[0] == "level").unwrap();
     let bounds = &level[2];
     writeln!(out, "pub const HEADING_LEVEL: [u32; 2] = {bounds};").unwrap();
-    out.push_str("pub const ROLES: &[(&str, u32)] = &[");
     let images = env::var_os("CARGO_CFG_EXACT_CANVAS_IMAGES").is_some();
+    let image_nodes = images
+        && (env::var_os("CARGO_CFG_EXACT_VECTORS").is_none()
+            || env::var_os("CARGO_CFG_EXACT_VECTOR_IMAGES").is_some());
+    fs::write(output.join("admission.rs"), admission(image_nodes)).unwrap();
+    writeln!(out, "pub const IMAGE_NODES: bool = {image_nodes};").unwrap();
+    out.push_str("pub const ROLES: &[(&str, u32)] = &[");
     let selected = |role: &&Value| images || role["feature"] != "images";
     for (i, role) in rows(&table["roles"]).filter(selected).enumerate() {
         for token in

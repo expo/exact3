@@ -60,7 +60,7 @@ macro_rules! roster {
         $(pub fn $name(f: &mut Frame<'_>, step: &Step) -> Result<(), Trap> {
             let n = Stdlib::$id.arity();
             let at = f.stack.len().checked_sub(n).ok_or(Trap::Arity { pc: step.pc, expected: n })?;
-            let value = Args { scope: f.scope, values: &f.stack[at..], pc: step.pc, steps: &mut f.list_steps }.$name()?;
+            let value = Args { scope: f.scope, values: &f.stack[at..], pc: step.pc, steps: &mut f.fuel.lists }.$name()?;
             f.stack.truncate(at);
             f.stack.push(value);
             Ok(())
@@ -322,7 +322,10 @@ impl Args<'_> {
         }
     }
     fn parse_number(&mut self) -> Result<Value, Trap> {
-        let parsed = super::numeral::parse_number(self.text(0)?);
+        let parsed =
+            exact_core::vm::decimal::finite_decimal(self.text(0)?.trim_matches(js_space), |s| {
+                exact_num::parse_f64(s).ok()
+            });
         Ok(parsed.map_or(Value::NONE, |n| Value::some(Value::Number(n))))
     }
     fn concat(&mut self) -> Result<Value, Trap> {

@@ -43,6 +43,10 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
                 .get(byte(input)? as usize)
                 .ok_or(MalformedStyle)?,
         ),
+        12 => V::Keyword(short(input)?),
+        14 => V::NamedFont(short(input)?),
+        15 => V::HeadingWeight,
+        13 => V::Factor(u32::from_le_bytes(bytes(input)?)),
         9 if byte(input)? == 1 => V::Calc(CalcExpr {
             length: i32::from_le_bytes(bytes(input)?),
             basis_points: i32::from_le_bytes(bytes(input)?),
@@ -83,7 +87,11 @@ fn read_rule(input: &mut &[u8]) -> Result<StyleRule, CoreFault> {
             },
         }
     } else {
-        StyleOperand::Value(read_value(tag, &mut r)?)
+        if tag == 11 {
+            StyleOperand::Implied(read_value(byte(&mut r)?, &mut r)?)
+        } else {
+            StyleOperand::Value(read_value(tag, &mut r)?)
+        }
     };
     if !r.is_empty() {
         return Err(MalformedStyle);
@@ -114,6 +122,19 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
         V::FlexDirection(d) => out.extend_from_slice(&[6, d as u8]),
         V::Align(a) => out.extend_from_slice(&[7, a as u8]),
         V::Direction(d) => out.extend_from_slice(&[8, d as u8]),
+        V::Keyword(k) => {
+            out.push(12);
+            out.extend_from_slice(&k.to_le_bytes());
+        }
+        V::NamedFont(id) => {
+            out.push(14);
+            out.extend_from_slice(&id.to_le_bytes());
+        }
+        V::HeadingWeight => out.push(15),
+        V::Factor(bits) => {
+            out.push(13);
+            out.extend_from_slice(&bits.to_le_bytes());
+        }
         V::Calc(c) => {
             out.extend_from_slice(&[9, 1]);
             out.extend_from_slice(&c.length.to_le_bytes());
@@ -186,6 +207,10 @@ impl StyleIr {
             }
             match rule.operand {
                 StyleOperand::Value(v) => write_value(&mut out, v),
+                StyleOperand::Implied(v) => {
+                    out.push(11);
+                    write_value(&mut out, v);
+                }
                 StyleOperand::Var { token, fallback } => {
                     out.push(10);
                     out.extend_from_slice(&token.to_le_bytes());

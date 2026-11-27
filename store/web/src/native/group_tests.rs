@@ -221,3 +221,62 @@ fn a_frame_holding_more_than_its_record_is_not_read() {
     assert!(records(Chain::AnyLength).is_ok_and(|n| n == 1));
     println!("seed: a reading that takes any frame length replays the padded record");
 }
+
+/// A log of `groups` groups of one session, every eighth uncopied (twenty records of 4,000
+/// bytes, 80 KB) and the rest copied (four records of 1,000 bytes), then a floor, in a
+/// 1 MiB step; the records' bytes.
+fn groups_of(groups: usize) -> (Vec<u8>, usize) {
+    let mut log = first();
+    let mut g = Group::new(ids(9));
+    let (mut logical, mut records) = (UNIT as u64, 0);
+    for k in 0..groups {
+        logical = logical.next_multiple_of(UNIT as u64);
+        let (count, entries) = if k % 8 == 7 { (20, 4_000) } else { (4, 1_000) };
+        for _ in 0..count {
+            let r = record_of(logical, entries, k as u8);
+            let (at, bytes) = g.append(logical, &r);
+            put(&mut log, at, &bytes);
+            (logical, records) = (logical + r.len() as u64, records + r.len());
+        }
+        if let Some((at, bytes)) = g.barrier() {
+            put(&mut log, at, &bytes);
+        }
+        g.settled();
+    }
+    let (at, bytes) = g.close(logical).unwrap();
+    put(&mut log, at, &bytes);
+    log.resize(log.len().next_multiple_of(1 << 20), 0);
+    (log, records)
+}
+
+/// The bytes a replay sums by CRC-32 against the bytes of the log up to its chain's end:
+/// each stored frame, primary and copy, is summed once, at 8 and at 64 groups.
+fn summed_once(chain: Chain) -> Result<String, String> {
+    let mut out = Vec::new();
+    for groups in [8, 64] {
+        let (log, records) = groups_of(groups);
+        crate::native::take_crc32_bytes();
+        let start = std::time::Instant::now();
+        let r = replay_by(&log, &ids(0), chain).map_err(|e| format!("{e:?}"))?;
+        let (summed, time) = (crate::native::take_crc32_bytes(), start.elapsed());
+        assert_eq!(r.records.len(), groups / 8 * 20 + (groups - groups / 8) * 4);
+        assert!(r.fresh && r.zero);
+        let reading = format!(
+            "{groups} groups: {records} B of records, chain end {}, CRC-32 {summed} B, {time:?}",
+            r.end
+        );
+        if summed > r.end as u64 {
+            return Err(format!("summed more than the stored frames: {reading}"));
+        }
+        out.push(reading);
+    }
+    Ok(out.join("; "))
+}
+
+#[test]
+fn a_replay_sums_each_stored_frame_once() {
+    println!("{}", summed_once(Chain::Sound).unwrap());
+    let refusal = summed_once(Chain::CopyTwice).unwrap_err();
+    assert!(refusal.starts_with("summed more"), "{refusal}");
+    println!("seed: {refusal}");
+}

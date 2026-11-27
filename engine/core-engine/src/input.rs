@@ -1,5 +1,4 @@
 use super::*;
-use exact_core::scene_delta::StringProperty;
 use exact_plan::Value;
 
 /// What a secure field's typed value is recorded as.
@@ -54,7 +53,7 @@ impl CoreEngine<'_> {
             return false;
         };
         let id = self.numbers.resolve(&session.reader(), node);
-        id.and_then(|id| self.sites.site(id))
+        id.and_then(|id| self.sites.site(session.core(), id))
             .is_some_and(|(_, site)| secure(site))
     }
 
@@ -64,39 +63,25 @@ impl CoreEngine<'_> {
         let session = self.session.as_ref().ok_or(Verdict::Ended)?;
         let reader = session.reader();
         let root = self.numbers.resolve(&reader, node);
-        let mut out = Vec::new();
-        for mounted in reader.preorder(root.as_slice()) {
-            let (row, _) = mounted.map_err(|_| Verdict::AppRefused)?;
-            let text = match self.sites.site(row.id) {
-                Some((Kind::Text, _)) if session.role(row.id).is_some_and(|r| r.0) => {
-                    row.text.try_string()
-                }
-                Some((Kind::Field, site)) => match row.properties.owned(StringProperty::Value) {
-                    Ok(Some(value)) if secure(site) && !value.is_empty() => Ok(MASKED.into()),
-                    Ok(Some(value)) => Ok(value),
-                    Ok(None) => continue,
-                    Err(e) => Err(e),
-                },
-                _ => continue,
-            };
-            out.push(text.map_err(|_| Verdict::AppRefused)?);
-        }
-        Ok(out)
+        use exact_core::scene_delta::TextQuery;
+        reader
+            .shown_texts(root, |id| match self.sites.site(session.core(), id) {
+                Some((Kind::Text, _)) => session.role(id)?.0.then_some(TextQuery::Text),
+                Some((Kind::Field, site)) => Some(TextQuery::Field {
+                    mask: secure(site).then_some(MASKED),
+                }),
+                _ => None,
+            })
+            .map_err(|_| Verdict::AppRefused)
     }
 
     pub(super) fn drain(&mut self) {
         while self.run() != Verdict::Idle {}
     }
 
-    /// A shown input's target: mounted now at the generation shown, displayed in the held
-    /// revision, taking input, and not covered by a route change not yet published.
-    pub(super) fn shown(&mut self, target: Target) -> bool {
-        self.displayed(target, |scene, t| scene.accepts_target(t))
-    }
-
     /// A navigation's target: as a shown input's, but a link need not take input.
     #[cfg(exact_native)]
-    pub(super) fn navigable(&mut self, target: Target) -> bool {
+    pub(super) fn navigable(&self, target: Target) -> Option<exact_core::SlotId> {
         self.displayed(target, |scene, t| {
             let held = scene.header.revision;
             t.revision != 0
@@ -109,32 +94,29 @@ impl CoreEngine<'_> {
         })
     }
 
-    fn displayed(
-        &mut self,
+    pub(super) fn displayed(
+        &self,
         mut target: Target,
         accepts: impl Fn(&exact_scene::Snapshot, &Target) -> bool,
-    ) -> bool {
-        let Some(s) = &self.session else {
-            return false;
-        };
+    ) -> Option<exact_core::SlotId> {
+        let s = self.session.as_ref()?;
         let reader = s.reader();
-        let id = self.numbers.target(&reader, target.node, target.generation);
-        if id.is_none() || self.publication.recovering() || !accepts(self.scene.snapshot(), &target)
-        {
-            return false;
+        let id = self
+            .numbers
+            .target(&reader, target.node, target.generation)?;
+        if self.publication.recovering() || !accepts(self.scene.snapshot(), &target) {
+            return None;
         }
         if self.publication.dirty() && self.plan.router.is_some() {
             let tables = self
                 .sites
                 .project(s.core(), &self.entries, &mut self.numbers.clone());
-            let current = Producer::new(self.scene.session(), self.generation).and_then(|mut p| {
-                p.walked(tables?.tables)?;
-                Ok(p)
-            });
-            target.revision = current.as_ref().map_or(0, |p| p.snapshot().header.revision);
-            return current.is_ok_and(|p| accepts(p.snapshot(), &target));
+            let mut producer = Producer::new(self.scene.session(), self.generation).ok()?;
+            producer.walked(tables.ok()?.tables).ok()?;
+            target.revision = producer.snapshot().header.revision;
+            return accepts(producer.snapshot(), &target).then_some(id);
         }
-        true
+        Some(id)
     }
 
     pub(super) fn dispatch(&mut self, event: &mut Event, writes: &mut Vec<Write>) -> Verdict {
@@ -160,17 +142,12 @@ impl CoreEngine<'_> {
                 Verdict::Accepted
             }
             Event::Press { node } | Event::Text { node, .. } => {
-                use exact_plan::EventKind::{Change, Input, Press};
+                use exact_plan::EventKind::{Input, Press};
                 let Some(id) = self.numbers.resolve(&session.reader(), *node) else {
                     return Verdict::CommitRefused;
                 };
                 let (kind, payload) = if let Event::Text { text, .. } = event {
-                    let kind = if session.handler(id, Input).is_some() {
-                        Input
-                    } else {
-                        Change
-                    };
-                    (kind, Some(Value::str(text)))
+                    (Input, Some(Value::str(text)))
                 } else {
                     (Press, None)
                 };
@@ -202,15 +179,11 @@ impl CoreEngine<'_> {
                 value,
                 ..
             } => {
-                let target = *target;
-                if !self.navigable(target) {
-                    return Verdict::Dropped;
-                }
-                let session = self.session.as_ref().expect("open document");
-                let reader = session.reader();
-                let Some(id) = self.numbers.target(&reader, target.node, target.generation) else {
+                let Some(id) = self.navigable(*target) else {
                     return Verdict::Dropped;
                 };
+                let session = self.session.as_ref().expect("displayed document");
+                let reader = session.reader();
                 let kind = exact_plan::EventKind::Navigate;
                 if let Some(id) = reader.ancestor(id, |i| session.handler(i, kind).is_some()) {
                     let payload = Some(Value::str(value));
@@ -255,7 +228,7 @@ impl CoreEngine<'_> {
             .numbers
             .resolve(&reader, node)
             .ok_or(Verdict::AppRefused)?;
-        if !matches!(self.sites.site(id), Some((Kind::Scroll, _))) {
+        if !matches!(self.sites.site(session.core(), id), Some((Kind::Scroll, _))) {
             return Err(Verdict::AppRefused);
         }
         if self.scene.snapshot().inert(node) {

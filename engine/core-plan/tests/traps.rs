@@ -11,6 +11,12 @@ struct Inputs<'a> {
     frames: &'a [vm::Frame],
 }
 impl Scope for Inputs<'_> {
+    fn executable(&self, _: u32) -> Option<std::rc::Rc<[exact_core_eval::Step]>> {
+        None
+    }
+    fn cut(&self, region: Option<u32>) -> Option<u16> {
+        region.is_none().then_some(0)
+    }
     fn slot(&mut self, _: SlotsId, pc: usize) -> Result<Value, Trap> {
         Err(Trap::Malformed { pc })
     }

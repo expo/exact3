@@ -198,7 +198,7 @@ fn outer_size_propagates_and_repositions_siblings() {
 fn intrinsic_horizontal_flex_uses_actual_content_constraints() {
     use std::{cell::RefCell, rc::Rc};
     struct Instrument(Rc<RefCell<Vec<i32>>>);
-    impl TextMeasurer for Instrument {
+    impl GridMeasure for Instrument {
         fn measure(&self, text: &str, _: i32, width: i32) -> Result<Measurement, CoreFault> {
             self.0.borrow_mut().push(width);
             Ok(Measurement {
@@ -209,7 +209,7 @@ fn intrinsic_horizontal_flex_uses_actual_content_constraints() {
         }
     }
     let calls = Rc::new(RefCell::new(Vec::new()));
-    let mut s = CoreSession::with_text_measurer(7, Box::new(Instrument(calls.clone())));
+    let mut s = CoreSession::with_text_measurer(7, Box::new(Grid(Instrument(calls.clone()))));
     let style = StyleSite::new(
         StyleIr::compile(&[
             property(StylePropId::DISPLAY, StyleValue::Display(Display::Flex)),
@@ -270,7 +270,7 @@ fn intrinsic_horizontal_flex_uses_actual_content_constraints() {
 #[test]
 fn baseline_alone_crosses_the_boundary_and_reaches_the_host() {
     struct Font;
-    impl TextMeasurer for Font {
+    impl GridMeasure for Font {
         fn measure(&self, text: &str, _: i32, _: i32) -> Result<Measurement, CoreFault> {
             Ok(Measurement {
                 width: 512,
@@ -279,7 +279,7 @@ fn baseline_alone_crosses_the_boundary_and_reaches_the_host() {
             })
         }
     }
-    let mut s = CoreSession::with_text_measurer(13, Box::new(Font));
+    let mut s = CoreSession::with_text_measurer(13, Box::new(Grid(Font)));
     let (root, rows) = seeds::list(&mut s, 3);
     let before = observed(&s, root);
     s.turn(|t| t.set_text(rows[0], "b")).unwrap();
@@ -421,7 +421,7 @@ fn host_measurer_can_drop_a_retained_text_handle() {
         bytes: Cell<usize>,
     }
     struct Host(Rc<HostState>);
-    impl TextMeasurer for Host {
+    impl GridMeasure for Host {
         fn measure(&self, text: &str, size: i32, width: i32) -> Result<Measurement, CoreFault> {
             drop(self.0.retained.borrow_mut().take());
             self.0.calls.set(self.0.calls.get() + 1);
@@ -432,7 +432,7 @@ fn host_measurer_can_drop_a_retained_text_handle() {
 
     for n in [10, 100] {
         let host = Rc::new(HostState::default());
-        let mut s = CoreSession::with_text_measurer(1, Box::new(Host(host.clone())));
+        let mut s = CoreSession::with_text_measurer(1, Box::new(Grid(Host(host.clone()))));
         let (retained, leaf) = s
             .turn(|t| {
                 let retained = t.create_text("retained")?;
@@ -571,4 +571,59 @@ fn oversized_rtl_column_honors_signed_cross_axis_alignment() {
             .unwrap();
         assert_eq!(observed(&s, leaf).rect.x, x, "{align:?}");
     }
+}
+
+#[test]
+fn inherited_font_changes_within_one_grid_unit_remeasure_and_rollback() {
+    let mut inputs = SessionInputs::from(1);
+    inputs.measure = Some(std::rc::Rc::new(|r: &TextRequest<'_>| {
+        [r.size, r.size, r.size]
+    }));
+    let mut s = inputs.session();
+    let site = |factor: f32| {
+        StyleSite::new(
+            StyleIr::compile(&[property(
+                StylePropId::FONT_SIZE,
+                StyleValue::Factor(factor.to_bits()),
+            )])
+            .unwrap(),
+        )
+    };
+    let (root, text) = s
+        .turn(|turn| {
+            let root = turn.layout_node(
+                "",
+                None,
+                LayoutKind::Container,
+                Constraints::new(20480, 40960),
+                site(1.00001),
+            )?;
+            let text = turn.layout_node(
+                "label",
+                Some(root),
+                LayoutKind::Text,
+                Constraints::default(),
+                StyleSite::default(),
+            )?;
+            Ok((root, text))
+        })
+        .unwrap();
+    let held = s.reader();
+    let before = observed(&s, text);
+    s.turn(|turn| turn.set_layout_style(root, site(1.00002)))
+        .unwrap();
+    let after = observed(&s, text);
+    assert_eq!(before.font_size, after.font_size);
+    assert_eq!(before.points()[3], 16. * 1.00001);
+    assert_eq!(after.points()[3], 16. * 1.00002);
+    assert_eq!(held.get(text).unwrap().layout, Some(before));
+    let refused = s.turn(|turn| {
+        turn.set_layout_style(root, site(1.00003))?;
+        turn.into_view(|q| {
+            q.layout(text)?;
+            Err::<(), _>(CoreFault::BudgetExceeded)
+        })
+    });
+    assert!(refused.is_err());
+    assert_eq!(observed(&s, text), after);
 }

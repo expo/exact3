@@ -6,7 +6,6 @@ pub mod calls;
 mod expressions;
 #[path = "../../../runner/src/lists.rs"]
 mod lists;
-mod numeral;
 pub use exact_core_route as routes;
 #[path = "../../../runner/src/strings.rs"]
 mod strings;
@@ -29,6 +28,8 @@ pub enum Trap {
     PathParameter { pc: usize },
     IterationLimit { pc: usize },
     Arity { pc: usize, expected: usize },
+    CallDepth { pc: usize },
+    CallLimit { pc: usize },
     NoResult,
 }
 
@@ -48,12 +49,7 @@ impl Trap {
     }
 }
 
-#[derive(Clone, Copy)]
-pub enum ValueError {
-    Type,
-    NonFinite,
-    StringTooLong,
-}
+pub use exact_core::vm::action::ValueError;
 
 /// Values crossing a state or authored argument boundary must be finite.
 /// A compiler capture keeps the expression's ordinary type.
@@ -91,6 +87,10 @@ pub trait Scope {
     fn derive(&mut self, _index: u32, pc: usize) -> Result<Value, Trap> {
         Err(Trap::Malformed { pc })
     }
+    /// A derive's lowered body, which the scope that owns the plan's derives holds.
+    fn executable(&self, id: u32) -> Option<std::rc::Rc<[Step]>>;
+    /// The frame depth a region's owner sits at; `None` region names the root.
+    fn cut(&self, region: Option<u32>) -> Option<u16>;
     fn param(&self, index: u16, pc: usize) -> Result<Value, Trap> {
         Err(Trap::BadParam { pc, index })
     }
@@ -126,7 +126,9 @@ pub struct Frame<'a> {
     pub scope: &'a mut dyn Scope,
     stack: Vec<Value>,
     next: usize,
-    list_steps: usize,
+    fuel: &'a mut Fuel,
+    depth: usize,
+    cut: u16,
     result: Option<Value>,
 }
 impl Frame<'_> {
@@ -148,6 +150,21 @@ impl Frame<'_> {
 }
 
 pub fn run(steps: &[Step], plan: &Plan, scope: &mut dyn Scope) -> Result<Value, Trap> {
+    evaluate(steps, plan, scope, &mut Fuel::default(), 0, 0)
+}
+#[derive(Default)]
+struct Fuel {
+    lists: usize,
+    calls: usize,
+}
+fn evaluate(
+    steps: &[Step],
+    plan: &Plan,
+    scope: &mut dyn Scope,
+    fuel: &mut Fuel,
+    depth: usize,
+    cut: u16,
+) -> Result<Value, Trap> {
     let mut f = Frame {
         steps,
         callbacks: Vec::new(),
@@ -156,7 +173,9 @@ pub fn run(steps: &[Step], plan: &Plan, scope: &mut dyn Scope) -> Result<Value, 
         scope,
         stack: Vec::new(),
         next: 0,
-        list_steps: 0,
+        fuel,
+        depth,
+        cut,
         result: None,
     };
     loop {
@@ -194,16 +213,49 @@ pub mod op {
     }
     pub fn load_slot(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let slot = f.index(s, f.plan.slots.len())?;
+        if f.depth != 0 {
+            if let Some(owner) = f.plan.slot(SlotsId(slot)).owner {
+                let region = f.plan.arm(owner).region.0;
+                if !f.scope.cut(Some(region)).is_some_and(|cut| cut >= f.cut) {
+                    return Err(Trap::BadScope { pc: s.pc, depth: 0 });
+                }
+            }
+        }
         f.stack.push(f.scope.slot(SlotsId(slot), s.pc)?);
         Ok(())
     }
     pub fn load_derive(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let derive = f.index(s, f.plan.derives.len())?;
-        f.stack.push(f.scope.derive(derive, s.pc)?);
+        let value = if let Some(row) = f.plan.unsettled_body(derive) {
+            let region = row.owner.map(|id| f.plan.arm(id).region.0);
+            let cut = f
+                .scope
+                .cut(region)
+                .filter(|cut| *cut >= f.cut)
+                .ok_or(Trap::BadScope { pc: s.pc, depth: 0 })?;
+            if f.depth >= 64 {
+                return Err(Trap::CallDepth { pc: s.pc });
+            }
+            f.fuel.calls += 1;
+            if f.fuel.calls > 65_536 {
+                return Err(Trap::CallLimit { pc: s.pc });
+            }
+            let body = f
+                .scope
+                .executable(derive)
+                .ok_or(Trap::Malformed { pc: s.pc })?;
+            evaluate(&body, f.plan, f.scope, f.fuel, f.depth + 1, cut)?
+        } else {
+            f.scope.derive(derive, s.pc)?
+        };
+        f.stack.push(value);
         Ok(())
     }
     pub fn store_slot(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let slot = f.index(s, f.plan.slots.len())?;
+        if f.depth != 0 {
+            return Err(Trap::WriteNotDeclared { pc: s.pc, slot });
+        }
         let value = f.pop(s.pc)?;
         f.scope.store(SlotsId(slot), value, s.pc)
     }
@@ -235,7 +287,7 @@ macro_rules! handlers {
 handlers! {
     Number => number, Str => string, LoadSlot => load_slot,
     LoadDerive => load_derive, StoreSlot => store_slot, Return => finish,
-    Unit => unit, Bool => boolean, Add => add, Field => field, Concat => concat, Eq => equal, Ne => equal,
+    Unit => unit, Bool => boolean, Add => add, Mul => mul, Neg => neg, Field => field, Concat => concat, Eq => equal, Ne => equal,
     Jump => jump, JumpIfFalse => conditional, LoadItem => item, LoadIndex => index, LoadParam => param,
     BindLocal => bind, LoadLocal => local, DropLocal => drop_local, Map => map,
     Record => record, List => list, Some => some, None => none,

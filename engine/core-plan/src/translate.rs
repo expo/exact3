@@ -6,12 +6,11 @@ use crate::{
 };
 use exact_core::style_ir::literal as styles;
 use exact_core::{
-    layout_seam::Constraints,
-    style_ir::{StyleIr, StyleOperand, StylePropId, StyleRule, StyleValue},
-    vm::{compile_text_layout, LayoutDescriptor},
+    layout_seam::{Constraints, LayoutKind},
+    style_ir::{StyleOperand, StylePropId, StyleRule, StyleValue},
+    vm::LayoutProgram,
 };
 use exact_plan::{NodesId, Plan, StrId};
-use std::collections::HashMap;
 
 pub(super) enum Binding {
     Text(StrId),
@@ -30,6 +29,7 @@ pub(super) fn binding(plan: &Plan, rule: Lower, v: Value) -> Option<Binding> {
         (Lower::Property(Field::Text), Value::Str(s)) => Some(Binding::Text(s)),
         (Lower::Style(id) | Lower::Edge(id, _), v) => {
             let value = match v {
+                Value::Bool(b) => styles::Literal::Bool(b),
                 Value::Number(n) => styles::Literal::Number(n),
                 Value::Str(s) => styles::Literal::Str(plan.str(s)),
             };
@@ -62,23 +62,20 @@ pub(super) fn scene(
     nodes: &[NodesId],
 ) -> Result<Vec<u8>, String> {
     let mut indices = vec![0; p.nodes.len()];
-    let mut constants = HashMap::new();
-    let mut texts = Vec::new();
-    let mut refs = Vec::with_capacity(p.nodes.len());
-    let mut layouts = Vec::with_capacity(p.nodes.len());
-    for &id in nodes {
+    let mut program = LayoutProgram::new(space);
+    for (index, &id) in nodes.iter().enumerate() {
         let n = p.node(id);
         let key = super::ordinal("node", catalog::NODES, n.node_type.into());
         let Some(Lower::Node(kind)) = lookup(&key) else {
             return Err(key);
         };
-        indices[id.0 as usize] = layouts.len() as u32;
+        indices[id.0 as usize] = index as u32;
         let parent = n.parent.map(|p| indices[p.0 as usize]);
         let mut text = None;
-        let mut rules = Vec::new();
+        let mut rules = vec![StyleRule::initial_content_box()];
         for binding_id in n.bindings.iter() {
             let b = p.binding(binding_id);
-            if defer_properties && b.kind == exact_plan::BindingKind::Prop {
+            if defer_properties {
                 continue;
             }
             let key = binding_name(&b);
@@ -97,31 +94,22 @@ pub(super) fn scene(
                     specificity: 0,
                     order: rules.len() as u32,
                     property,
-                    operand: StyleOperand::Value(value),
+                    operand: StyleOperand::binding(value, b.written),
                 }),
             }
         }
-        layouts.push((
-            kind,
-            parent,
-            StyleIr::compile(&rules).map_err(|e| format!("style: {e:?}"))?,
-        ));
-        refs.push(*constants.entry(text).or_insert_with(|| {
-            let index = texts.len();
-            texts.push(text.map_or("", |id| p.str(id)));
-            index
-        }));
+        let kind = match kind {
+            LayoutKind::Text if text.is_none() => LayoutKind::AbsentText,
+            _ if crate::sites::button(p, &n) => LayoutKind::Button,
+            _ => kind,
+        };
+        program
+            .push(kind, parent, text.map_or("", |id| p.str(id)), &rules)
+            .map_err(|e| format!("style: {e:?}"))?;
     }
-    let descriptors = layouts
-        .iter()
-        .map(|(kind, parent, style)| LayoutDescriptor {
-            kind: *kind,
-            parent: *parent,
-            space,
-            style,
-        })
-        .collect::<Vec<_>>();
-    compile_text_layout(&texts, &refs, &descriptors).map_err(|e| format!("core descriptor: {e:?}"))
+    program
+        .compile()
+        .map_err(|e| format!("core descriptor: {e:?}"))
 }
 
 /// Parents precede children, with siblings in declared order on the validated plan.

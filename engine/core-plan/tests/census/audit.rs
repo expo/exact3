@@ -87,7 +87,12 @@ pub fn check(p: &Plan, bytes: &[u8], usage: &Counts, schema: &Value) {
     assert_eq!(total("style."), styles);
     // Ownership restrictions are separate from the prop's wire identity.
     assert_eq!(
-        total("prop.") - usage.get("prop.text.non-text-node").unwrap_or(&0),
+        total("prop.")
+            - usage.get("prop.text.non-text-node").copied().unwrap_or(0)
+            - usage
+                .get("prop.imageSource.non-image-node")
+                .copied()
+                .unwrap_or(0),
         p.bindings.len() - styles
     );
 }

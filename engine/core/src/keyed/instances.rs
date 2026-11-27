@@ -7,6 +7,7 @@ pub type LocalWrites<V> = BTreeMap<String, BTreeMap<u32, V>>;
 #[derive(Clone)]
 pub struct Context<V>(Option<Rc<Frame<V>>>);
 struct Frame<V> {
+    region: Option<u32>,
     outer: Context<V>,
     address: String,
     item: Option<V>,
@@ -19,6 +20,19 @@ impl<V> Default for Context<V> {
     }
 }
 impl<V> Context<V> {
+    /// Number of frames between this occurrence and the requested lexical owner.
+    pub fn cut(&self, region: Option<u32>) -> Option<u16> {
+        let mut frame = self.0.as_deref();
+        let mut depth = 0u16;
+        while let Some(f) = frame {
+            if region.is_some() && region == f.region {
+                return Some(depth);
+            }
+            depth = depth.checked_add(1)?;
+            frame = f.outer.0.as_deref();
+        }
+        region.is_none().then_some(depth)
+    }
     pub fn owner_slot(&self, id: u32) -> Option<(&str, &V)> {
         let mut frame = self.0.as_deref();
         while let Some(f) = frame {
@@ -55,12 +69,15 @@ impl<V> Context<V> {
 }
 /// Only frames with locals and sites that take input need an index.
 pub struct Instances<V> {
+    pub(super) fields:
+        BTreeMap<crate::SlotId, alloc::vec::Vec<(crate::scene_delta::Field, Option<V>)>>,
     frames: BTreeMap<String, Rc<Frame<V>>>,
     sites: BTreeMap<String, (u32, Context<V>)>,
 }
 impl<V> Default for Instances<V> {
     fn default() -> Self {
         Self {
+            fields: BTreeMap::new(),
             frames: BTreeMap::new(),
             sites: BTreeMap::new(),
         }
@@ -77,6 +94,19 @@ impl<V: Clone> Instances<V> {
         index: usize,
         init: impl FnOnce() -> Result<BTreeMap<u32, V>, E>,
     ) -> Result<Context<V>, E> {
+        self.enter_in(previous, writes, outer, address, item, index, None, init)
+    }
+    pub fn enter_in<E>(
+        &mut self,
+        previous: &Self,
+        writes: &LocalWrites<V>,
+        outer: &Context<V>,
+        address: String,
+        item: Option<V>,
+        index: usize,
+        region: Option<u32>,
+        init: impl FnOnce() -> Result<BTreeMap<u32, V>, E>,
+    ) -> Result<Context<V>, E> {
         let mut locals = match previous.frames.get(&address) {
             Some(frame) => frame.locals.clone(),
             None => init()?,
@@ -86,6 +116,7 @@ impl<V: Clone> Instances<V> {
         }
         let has_locals = !locals.is_empty();
         let frame = Rc::new(Frame {
+            region,
             outer: outer.clone(),
             address,
             item,

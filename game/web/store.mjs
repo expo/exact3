@@ -1,3 +1,4 @@
+const AWAY = /* PAGE_AWAY_ENABLED */ true;
 const NAME = /^(?!\.)[A-Za-z0-9._-]{1,64}$/;
 
 export function refusal(kind, size = 0) {
@@ -44,6 +45,7 @@ export function unpack(bytes) {
   if (n > bytes.length - 4) throw refusal('fault');
   try {
     const resume = JSON.parse(new TextDecoder().decode(bytes.slice(4 + n)));
+    if (AWAY && resume?.wall !== undefined && (!Number.isSafeInteger(resume.wall) || resume.wall < 0)) throw refusal('fault');
     if (resume?.settings === undefined || settingsValid(resume.settings)) return { save: bytes.slice(4, 4 + n), resume };
   } catch {}
   throw refusal('fault');
@@ -124,12 +126,15 @@ export async function page(keys, config, supplied) {
           }
           if (text.length > 256) throw Error('record over 256 characters; fix: keep less');
           const resume = { ...snapshot(held, contacts), page };
-          const save = Uint8Array.from(await request('save'));
+          const captured = await request('save');
+          if (AWAY && captured.wall !== undefined) resume.wall = captured.wall;
+          const save = Uint8Array.from(AWAY ? captured.bytes ?? captured : captured);
           await write({ save, resume }, settings(), name);
         }),
         stopDuringKeep: () => enqueue(async () => {
           const resume = snapshot(held, contacts);
-          const save = await request('save');
+          const captured = await request('save'), save = AWAY ? captured.bytes ?? captured : captured;
+          if (AWAY && captured.wall !== undefined) resume.wall = captured.wall;
           const put = storage.interruptedPut(config.save, pack(save, resume));
           stop();
           await put;

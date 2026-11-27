@@ -187,7 +187,14 @@ fn census() {
     for (apps, uses, key) in rank {
         writeln!(ledger, "missing\t{key}\t{}\t{}", apps.0, uses.0).unwrap();
     }
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/census.tsv");
+    let catalogue = if exact_core_plan::IMAGE_NODES {
+        "census-images.tsv"
+    } else {
+        "census.tsv"
+    };
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join(catalogue);
     let stored = fs::read_to_string(&path).unwrap();
     if let Some(out) = std::env::var_os("EXACT_CORE_PLAN_CENSUS_OUTPUT") {
         let out = PathBuf::from(out);

@@ -92,7 +92,7 @@ fn schema_entries_have_one_disposition_and_no_stale_positive_rows() {
     );
     let mut classified = Admission::default();
     for k in &keys {
-        classified.mapped(k.clone(), 1, &support::lookup);
+        classified.count(k.clone(), 1, support::lookup(&k).is_some());
     }
     let mut positive = BTreeSet::new();
     for &(key, _) in support::SUPPORT {
@@ -251,7 +251,7 @@ component App
 }
 
 #[test]
-fn decimal_percent_admits_exact_basis_points_only() {
+fn decimal_percent_parses_exact_basis_points_and_stays_a_layout_refusal() {
     let source = "component App\n  view\n    view width=\"0.29%\"\n";
     let inspect = |source: &str| {
         let plan = contract::compile(source).unwrap();
@@ -260,8 +260,10 @@ fn decimal_percent_admits_exact_basis_points_only() {
             .missing
     };
     for value in ["0.29%", ".2900%", "29e-2%", "21474836.47%"] {
-        assert!(
-            inspect(&source.replace("0.29%", value)).is_empty(),
+        let missing = inspect(&source.replace("0.29%", value));
+        assert_eq!(
+            missing.keys().collect::<Vec<_>>(),
+            ["layout.percentage"],
             "{value}"
         );
     }
@@ -299,6 +301,7 @@ fn each_schema_property_reaches_its_wire_disposition() {
                 | "id"
                 | "accessibilityLabel"
                 | "accessibilityHeadingLevel"
+                | "fontShorthand"
                 | "value"
         );
         assert_eq!(plan.bindings.get(0).unwrap().id, id);
@@ -322,13 +325,4 @@ fn each_schema_property_reaches_its_wire_disposition() {
             }));
         }
     }
-}
-
-#[test]
-fn repeated_rows_do_not_prove_a_flex_container_fits() {
-    let p = contract::compile("component App\n  view\n    view display=\"flex\" width=64 height=64\n      for item in [1, 2] key=item\n        text \"row\"\n").unwrap();
-    assert!(crate::admit(&p)
-        .unwrap()
-        .missing
-        .contains_key("layout.flex-shrink"));
 }

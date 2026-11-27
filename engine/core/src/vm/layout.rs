@@ -28,12 +28,71 @@ const LAYOUT: TypeDesc = TypeDesc {
         field(5, WireKind::Bytes, 16, u32::MAX),
     ],
 };
+const KINDS: TypeDesc = TypeDesc {
+    tag: LAYOUT.tag,
+    version: 2,
+    fields: &[
+        field(1, WireKind::U32, 0, 4),
+        LAYOUT.fields[1],
+        LAYOUT.fields[2],
+        LAYOUT.fields[3],
+        LAYOUT.fields[4],
+    ],
+};
 pub struct LayoutDescriptor<'a> {
     pub kind: LayoutKind,
     pub parent: Option<u32>,
     pub space: Constraints,
     pub style: &'a StyleIr,
 }
+/// Lower a sequence of mounted nodes, interning each distinct text once.
+pub struct LayoutProgram<'a> {
+    space: Constraints,
+    constants: alloc::collections::BTreeMap<&'a str, usize>,
+    texts: Vec<&'a str>,
+    refs: Vec<usize>,
+    nodes: Vec<(LayoutKind, Option<u32>, StyleIr)>,
+}
+impl<'a> LayoutProgram<'a> {
+    pub fn new(space: Constraints) -> Self {
+        Self {
+            space,
+            constants: Default::default(),
+            texts: Vec::new(),
+            refs: Vec::new(),
+            nodes: Vec::new(),
+        }
+    }
+    pub fn push(
+        &mut self,
+        kind: LayoutKind,
+        parent: Option<u32>,
+        text: &'a str,
+        rules: &[crate::style_ir::StyleRule],
+    ) -> Result<(), CoreFault> {
+        self.nodes.push((kind, parent, StyleIr::compile(rules)?));
+        self.refs
+            .push(*self.constants.entry(text).or_insert_with(|| {
+                self.texts.push(text);
+                self.texts.len() - 1
+            }));
+        Ok(())
+    }
+    pub fn compile(self) -> Result<Vec<u8>, CoreFault> {
+        let descriptors = self
+            .nodes
+            .iter()
+            .map(|(kind, parent, style)| LayoutDescriptor {
+                kind: *kind,
+                parent: *parent,
+                space: self.space,
+                style,
+            })
+            .collect::<Vec<_>>();
+        compile_text_layout(&self.texts, &self.refs, &descriptors)
+    }
+}
+
 pub(crate) struct NodeLayout {
     pub kind: LayoutKind,
     pub parent: Option<u32>,
@@ -54,20 +113,25 @@ pub fn compile_layout_plan(
     out.try_reserve_exact(v1.len().checked_add(4).ok_or(CoreFault::OutOfBounds)?)?;
     out.extend_from_slice(v1);
     out[4..8].copy_from_slice(&2u32.to_le_bytes());
-    out.extend_from_slice(b"LAY1");
+    let extended = nodes.iter().any(|n| n.kind as u32 > 1);
+    out.extend_from_slice(if extended { b"LAY2" } else { b"LAY1" });
     let codec = BinaryCodec::default();
     for (i, node) in nodes.iter().enumerate() {
         if node
             .parent
-            .is_some_and(|p| p as usize >= i || nodes[p as usize].kind != LayoutKind::Container)
+            .is_some_and(|p| p as usize >= i || nodes[p as usize].kind.is_text())
         {
             return Err(CoreFault::InvalidPlan);
         }
         let style = node.style.encode()?;
         let record = codec.encode(
-            &LAYOUT,
+            if extended { &KINDS } else { &LAYOUT },
             &[
-                FieldValue::Bool(node.kind == LayoutKind::Text),
+                if extended {
+                    FieldValue::U32(node.kind as u32)
+                } else {
+                    FieldValue::Bool(node.kind == LayoutKind::Text)
+                },
                 FieldValue::U32(node.parent.unwrap_or(u32::MAX)),
                 FieldValue::U32(
                     node.space
@@ -97,16 +161,20 @@ struct BorrowedNode<'a> {
     space: Constraints,
     style: &'a [u8],
 }
-fn record<'a>(input: &mut &'a [u8], i: usize) -> Result<BorrowedNode<'a>, CoreFault> {
+fn record<'a>(
+    input: &mut &'a [u8],
+    i: usize,
+    desc: &'static TypeDesc,
+) -> Result<BorrowedNode<'a>, CoreFault> {
     use FieldValue::*;
     let (length, rest) = input
         .split_at_checked(4)
         .ok_or(CoreFault::MalformedRecord)?;
     let n = u32::from_le_bytes(length.try_into().map_err(|_| CoreFault::MalformedRecord)?) as usize;
     let (bytes, tail) = rest.split_at_checked(n).ok_or(CoreFault::MalformedRecord)?;
-    let view = BinaryCodec::validate(&LAYOUT, bytes)?;
+    let view = BinaryCodec::validate(desc, bytes)?;
     let mut f = view.fields();
-    let (Some(Bool(text)), Some(U32(p)), Some(U32(w)), Some(U32(h)), Some(Bytes(style))) =
+    let (Some(tag), Some(U32(p)), Some(U32(w)), Some(U32(h)), Some(Bytes(style))) =
         (f.next(), f.next(), f.next(), f.next(), f.next())
     else {
         return Err(CoreFault::MalformedRecord);
@@ -121,21 +189,27 @@ fn record<'a>(input: &mut &'a [u8], i: usize) -> Result<BorrowedNode<'a>, CoreFa
     );
     *input = tail;
     Ok(BorrowedNode {
-        kind: if text {
-            LayoutKind::Text
-        } else {
-            LayoutKind::Container
-        },
+        kind: match tag {
+            Bool(text) => LayoutKind::wire(u32::from(text)),
+            U32(code) => LayoutKind::wire(code),
+            _ => None,
+        }
+        .ok_or(CoreFault::InvalidPlan)?,
         parent,
         space,
         style,
     })
 }
 pub(super) fn load(input: &[u8], count: usize) -> Result<Vec<NodeLayout>, CoreFault> {
-    let mut input = input.strip_prefix(b"LAY1").ok_or(CoreFault::InvalidPlan)?;
+    let (prefix, mut input) = input.split_at_checked(4).ok_or(CoreFault::InvalidPlan)?;
+    let desc = match prefix {
+        b"LAY1" => &LAYOUT,
+        b"LAY2" => &KINDS,
+        _ => return Err(CoreFault::InvalidPlan),
+    };
     let mut probe = input;
     for i in 0..count {
-        StyleIr::validate(record(&mut probe, i)?.style)?;
+        StyleIr::validate(record(&mut probe, i, desc)?.style)?;
     }
     if !probe.is_empty() {
         return Err(CoreFault::MalformedRecord);
@@ -143,10 +217,8 @@ pub(super) fn load(input: &[u8], count: usize) -> Result<Vec<NodeLayout>, CoreFa
     let mut nodes: Vec<NodeLayout> = Vec::new();
     nodes.try_reserve_exact(count)?;
     for i in 0..count {
-        let n = record(&mut input, i)?;
-        if n.parent
-            .is_some_and(|p| nodes[p as usize].kind != LayoutKind::Container)
-        {
+        let n = record(&mut input, i, desc)?;
+        if n.parent.is_some_and(|p| nodes[p as usize].kind.is_text()) {
             return Err(CoreFault::InvalidPlan);
         }
         nodes.push(NodeLayout {

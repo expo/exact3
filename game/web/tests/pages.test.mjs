@@ -69,6 +69,8 @@ describe('a description is refused before anything compiles', () => {
         ['no crate beside', good, /names the package exact-game-web-fixture, and the crate beside it \(.*\/Cargo\.toml\) is absent; fix: put page\.mjs beside/, ''],
         ['start', good.replace('options => ({ bodies: options.bodies ?? 64 })', 'o => ({ bodies: 1 })'), /start is not written options => \(\{ \.\.\. \}\); fix: write it so/],
         ['keys', good.replace("{ Space: 'gust' }", "{ Space: \"it's\" }"),/keys are not key codes to action names; fix: write keys:/],
+        ['away without store', good.replace('  keys:', "  away: { topic: 'away', most: 1 },\n  keys:"), null],
+        ['zero away span', good.replace('  keys:', "  store: { save: 'save', settings: 'settings', persist: false }, away: { topic: 'away', most: 0 },\n  keys:"), /away is invalid/],
         ['same store names', good.replace('  keys:', "  store: { save: 'slot', settings: 'slot', persist: false },\n  keys:"), /store save and settings names are the same; fix: give each a distinct name/],
       ];
       // Each seed is a directory of its own: a module is read once by its path.
@@ -133,12 +135,12 @@ describe('a description is refused before anything compiles', () => {
 
   test('a page\'s seams are written once, as its description writes them; a missing or doubled seam is refused', async () => {
     const drift = await selectGame(['--game', 'drift', '--check', '--store']);
-    const sources = { './host.mjs': 'PAGE_KEYS_SETUP /* PAGE_STORE_OPTIONS */ /* PAGE_STORE_STARTED */ /* PAGE_STORE_API */ /* PAGE_STORE_CLOSE */', './worker.mjs': '/* PAGE_STORE_RESTORE */ PAGE_START' };
+    const sources = { './host.mjs': 'PAGE_KEYS_SETUP /* PAGE_STORE_OPTIONS */ /* PAGE_STORE_STARTED */ /* PAGE_STORE_API */ /* PAGE_STORE_CLOSE */ /* PAGE_SAVE */', './worker.mjs': '/* PAGE_STORE_RESTORE */ /* PAGE_AWAY */ null PAGE_START' };
     pageSeams(sources, drift);
     assert.match(sources['./host.mjs'], /import\('\.\/store\.mjs'\).*worker\.terminate.*reject.*keeper\.controls.*keeper\.close/);
     assert.match(sources['./worker.mjs'], /import\('\.\/store\.mjs'\).*options\.stored.*bodies: options\.bodies/);
     assert.throws(() => pageSeams({ './host.mjs': 'const keys = {};', './worker.mjs': 'PAGE_START' }, drift), /host\.mjs holds no single PAGE_KEYS_SETUP/);
-    assert.throws(() => pageSeams({ './host.mjs': 'PAGE_KEYS_SETUP /* PAGE_STORE_OPTIONS */ /* PAGE_STORE_STARTED */ /* PAGE_STORE_API */ /* PAGE_STORE_CLOSE */', './worker.mjs': '/* PAGE_STORE_RESTORE */ PAGE_START PAGE_START' }, drift), /worker\.mjs holds no single PAGE_START/);
+    assert.throws(() => pageSeams({ './host.mjs': 'PAGE_KEYS_SETUP /* PAGE_STORE_OPTIONS */ /* PAGE_STORE_STARTED */ /* PAGE_STORE_API */ /* PAGE_STORE_CLOSE */ /* PAGE_SAVE */', './worker.mjs': '/* PAGE_STORE_RESTORE */ PAGE_START PAGE_START' }, drift), /worker\.mjs holds no single PAGE_START/);
     for (const file of ['host.mjs', 'worker.mjs']) assert.doesNotMatch(await readFile(`game/web/${file}`, 'utf8'), /'(?:right|gust|ring)'|bodies:/, `${file} holds a game's keys or arguments`);
   });
 });

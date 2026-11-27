@@ -24,6 +24,7 @@ function credits(seed, liveClock) {
   const live = liveSource;
   const ran = variable(worker, wt, 'ran').replace(seed ? ' && wasm.next_tick(pointer) > inputThrough.at' : /$^/, '');
   return new Function(`
+    const away = null, attend = () => {};
     const BRIDGE = true, SOUND = false, pointer = 0, messagesIn = { add: 'U8' }, input = {}, levels = new Set();
     let inputCount = 0, inputBytes = 0, inputThrough = { id: 0, at: 0n }, tick = 0n, paused = true, held = ${!liveClock}, suspended = false, failed = false, stopped = false, recovering = false, repaint = false;
     const packets = [], queued = [], wasm = { next_tick: () => tick };

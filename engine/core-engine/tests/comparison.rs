@@ -42,6 +42,31 @@ impl Platform for Measurer {
     }
 }
 
+/// The comparison's host inputs: the viewport, the measurer both engines receive and the
+/// column the current engine shows.
+fn measured() -> exact_core_engine::HostInputs {
+    exact_core_engine::HostInputs {
+        viewport: VIEWPORT,
+        platform: Box::new(SizeOnly(Measurer)),
+        column: exact_kernel::style::metrics::column(),
+    }
+}
+
+/// A size-only platform read from the styled request, as the current engine's own adapter
+/// reads it: the runs' text, the first run's size and the offered width.
+struct SizeOnly<P>(P);
+impl<P: Platform> StyledPlatform for SizeOnly<P> {
+    fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+        let width = match r.width {
+            exact_scene::text::AxisOffer::Definite(w) => w,
+            exact_scene::text::AxisOffer::MinContent => 0.,
+            exact_scene::text::AxisOffer::MaxContent => f32::INFINITY,
+        };
+        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+        self.0.measure(&text, r.runs[0].style.font_size, width)
+    }
+}
+
 struct Host<E> {
     engine: E,
     scene: Snapshot,
@@ -336,11 +361,11 @@ fn hosts(plan: &Plan, selected: bool) -> Result<(Host<CoreEngine<'_>>, Host<Inte
         CoreEngine::selected(
             plan,
             7,
-            VIEWPORT,
+            measured(),
             include!(concat!(env!("OUT_DIR"), "/hello.links.rs")),
         )
     } else {
-        CoreEngine::new(plan, 7, VIEWPORT)
+        CoreEngine::new(plan, 7, measured())
     }
     .map_err(|e| format!("core constructor: {e}"))?;
     let interim = Interim::from_plan(&plan.encode(), 7, Box::new(Measurer), VIEWPORT, Links::ALL)
@@ -666,7 +691,12 @@ fn host_publishes_authored_inherited_text_properties() {
 fn census_plans() -> Vec<(String, Run)> {
     let apps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
     let mut runs = Vec::new();
-    for row in include_str!("../../core-plan/tests/census.tsv").lines() {
+    let catalogue = if exact_core_plan::IMAGE_NODES {
+        include_str!("../../core-plan/tests/census-images.tsv")
+    } else {
+        include_str!("../../core-plan/tests/census.tsv")
+    };
+    for row in catalogue.lines() {
         let fields: Vec<_> = row.split('\t').collect();
         if fields.first() != Some(&"plan") || fields[3] != "0" {
             continue;
@@ -797,7 +827,14 @@ fn host_comparison_matches_its_ledger() {
         .join()
         .unwrap();
     if let Some(path) = std::env::var_os("EXACT_CORE_HOST_LEDGER_OUTPUT") {
-        let stored = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/ledger.tsv");
+        let name = if exact_core_plan::IMAGE_NODES {
+            "ledger-images.tsv"
+        } else {
+            "ledger.tsv"
+        };
+        let stored = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join(name);
         assert_ne!(
             Path::new(&path).canonicalize().ok(),
             stored.canonicalize().ok()
@@ -805,8 +842,16 @@ fn host_comparison_matches_its_ledger() {
         std::fs::write(path, &actual).unwrap();
     }
     println!("applied scenes {counts:?}");
-    check_ledger(&actual, include_str!("ledger.tsv")).unwrap();
+    let expected = if exact_core_plan::IMAGE_NODES {
+        include_str!("ledger-images.tsv")
+    } else {
+        include_str!("ledger.tsv")
+    };
+    check_ledger(&actual, expected).unwrap();
 }
+
+#[path = "comparison/styled_routes.rs"]
+mod styled_routes;
 
 #[test]
 fn applied_scene_updates_the_named_nodes_role_and_label() {
@@ -1383,3 +1428,8 @@ mod navigation;
 mod boundary;
 #[path = "comparison/seeds.rs"]
 mod seeds;
+
+#[path = "comparison/generated.rs"]
+mod generated;
+#[path = "comparison/styles.rs"]
+mod styles;

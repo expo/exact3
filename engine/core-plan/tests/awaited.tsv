@@ -1,17 +1,12 @@
 # A missing admission key, an input that exposes it, and what closes it.
-layout.content-box	View width=100 with padding=4 needs a 100 px content box and a 108 px outer box	Lower explicit content dimensions separately from outer dimensions.
-layout.flex-shrink	A 100 px row with two 80 px empty views needs two 50 px children	Distribute negative main-axis free space with the format-6 flex rules.
-layout.flex-line-cross-size	An auto-height flex row with 10 px and 30 px children needs cross-axis offsets or stretch to 30 px	Compute the flex line's cross size before aligning its children.
 layout.depth	A chain of 129 visible View nodes fits format 6 and exceeds the core solver limit	Support the format-6 site depth with a bounded layout traversal.
-style-binding.implied	Equal text_color operands with opposite written bits differ in authoredness	Carry written through the style representation and its consumers.
 census.fixture-inventory	web/tests/clock-tabs.contract boots in the runner suite outside the app tree	Declare repository-wide standalone fixture roots and compile each with its test's entry mode.
 admission.validation-decodes	For 8 and 64 shared two-instruction bindings, repeating Plan::validate leaves the observed 32 and 256 scan decodes unchanged	Expose per-invocation instruction counts from the format-6 validator and include them in the admission bound and repeated-validation seed.
-derives.computed-or-scoped	An expression reads an at-read derive as an operand	Evaluate nested calls in the owning frame with a shared call budget.
-regions.derive-owner	A text binding calls an at-read derive owned by a different arm	Select the lexical frame prefix for the called body.
-style-binding.computed	A style binding reads a slot	Feed the typed evaluated style and its dependencies to layout.
-regions.container	A root-level region lacks a plain View parent	Retain the surrounding layout site and the root contribution.
-regions.arm-shape	A region arm contains a layout container	Mount and retire the arm's full descriptor range.
-regions.arm-bindings	A text row has a style or another property	Evaluate the row's selected style and property links.
+derives.computed-or-scoped	A root at-read derive directly requests a row item or index	Provide a lexical owner for the row read.
+style-binding.computed	A style value or box dimension reads a slot: the current engine parses every form its parsers take and clears an invalid declaration in a committed turn, and the core takes six- and eight-digit colours and sizes on the 1/64 grid and refuses the turn	Parse with the current engine's tables, clear an invalid declaration in the committed turn, and prove the layout closure across admitted dimensions.
+regions.container	A region has no shared retained layout container, or its parent is an unsupported node kind such as a virtualized list	Supply the root contribution or the parent layout kind.
+regions.arm-shape	An arm contains a node with no selected layout kind or a region kind without a mapped branch schedule	Link the node or branch lowering.
+regions.arm-bindings	An arm uses a binding the retained row cannot publish	Implement its typed field and host publication.
 derives.cycle	Two derived bodies refer back to each other	Settle a guarded cycle only when its active reads are acyclic.
 derives.alias-type	The type declared for a direct derive differs from its input slot	Check compatibility and validate each resulting value.
 stdlib.toLowerCase	A plan calls toLowerCase or toUpperCase; both are refused at admission because the only bounded case mapping is the copied kernel's, which the core's dependency closure excludes	Move bounded Unicode case mapping into a shared leaf crate, select it as its own link, and add case mappings to the reference to compare its results.
@@ -28,3 +23,11 @@ native.secure-record	Typing into a password field on the current engine with no 
 layout.control-metrics	A checkbox control lays out 320 px wide in the core and 38 px in the current engine, so a hit at the current engine's control centre selects nothing in the core's scene; the host comparison classes it other	Size a control's mark from the schema's metrics in the core's layout
 host.producer-tables	A one-label edit reads one core row at 8 and 64 nodes, and the scene producer still copies and compares whole tables (128 and 327 us in development)	A receipt input to exact-scene that takes the delta's rows
 host.shown-route-walk	A shown input or navigation after an unpublished route change checks its target against a fresh projection of all N published nodes, as the current engine's reader does when visits differ: the input reads 15 and 71 core rows at N = 8 and 64	Publish the route change's coverage as a delta the target check can read
+layout.positioned-paint-order	Relative non-root boxes can change sibling ranks and isolation	Publish the positioned subtree's paint order.
+layout.flex-min-content	A shrinking row contains wrapping text	Supply the min-content question and its measured receipt for a nonempty row item.
+style.box_shadow	A pressable binds a shadow	Publish the shadow through a declared scene row.
+regions.style-binding.computed	A style in a repeated row reads a changing value	Subscribe the individual mounted style and retain its reads across a keyed move.
+layout.flex-shrink	A flex line with a definite main size whose items are not proved to fit: the current engine shrinks in binary32, and a fixed-point share off the 1/64 grid gives a different frame	Carry the current engine's shrink arithmetic and its binary32 frames, with one implementation for both.
+layout.percentage	A percentage width or height: the current engine resolves it in binary32, and one against an automatic size as automatic	Resolve a percentage from the parent's definite size and publish its binary32 frame.
+layout.border-without-style	A border width with no border style: the current engine neither sizes nor draws the border	Carry border style beside its width.
+layout.hidden-subtree	A child of a hidden box: the current engine gives it an empty frame	Give every descendant of a hidden box an empty frame.

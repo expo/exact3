@@ -1,99 +1,184 @@
 script	equal	geometry	other	refused
-hello	0	1	0	0
-oracle	0	91	0	1
-plans	0	2	0	0
-hello	hello	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-plan	hello/app	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-plan	web-fixture/back-hint/app	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-corpus/text	corpus/text/combining.contract: combining	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-corpus/timers	corpus/timers/derive-now-idle.contract: idle advance	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-controls	hello	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-controls	string-slot	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-controls	number-slot	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-controls	bool-slot	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-departures	refused-text-binding	geometry	open	node 1 height: core 16.0, interim 0.0
-departures	long-decimal	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
+hello	1	0	0	0
+oracle	169	0	0	1
+plans	9	0	0	0
+hello	hello	equal	applied scenes agree
+plan	hello/app	equal	applied scenes agree
+plan	web-fixture/back-hint/app	equal	applied scenes agree
+plan	web-fixture/counter/app	equal	applied scenes agree
+plan	web-fixture/form/items/app	equal	applied scenes agree
+plan	web-fixture/routes/navigate/app	equal	applied scenes agree
+plan	web-fixture/turn-shop/push-retained/app	equal	applied scenes agree
+plan	web-fixture/turn-startup/independent/app	equal	applied scenes agree
+plan	web-fixture/turn-startup/owned-visit/app	equal	applied scenes agree
+plan	web-fixture/turn-startup/slots/app	equal	applied scenes agree
+corpus/actions	corpus/actions/calls/chain.contract: chain	equal	applied scenes agree
+corpus/actions	corpus/actions/calls/sequence.contract: positions	equal	applied scenes agree
+corpus/actions	corpus/actions/calls/shadow.contract: shadow	equal	applied scenes agree
+corpus/actions	corpus/actions/input-change.contract: typing	equal	applied scenes agree
+corpus/actions	corpus/actions/input-change.contract: retype replaces	equal	applied scenes agree
+corpus/actions	corpus/actions/input-change.contract: tap an input does nothing	equal	applied scenes agree
+corpus/actions	corpus/actions/last-write-wins.contract: last write wins, reads see pre-state	equal	applied scenes agree
+corpus/actions	corpus/actions/last-write-wins.contract: read after write sees old value	equal	applied scenes agree
+corpus/actions	corpus/actions/last-write-wins.contract: chain uses pre-state throughout	equal	applied scenes agree
+corpus/actions	corpus/actions/last-write-wins.contract: three writes	equal	applied scenes agree
+corpus/actions	corpus/actions/record-param.contract: record params	equal	applied scenes agree
+corpus/actions	corpus/actions/swap.contract: swap	equal	applied scenes agree
+corpus/actions	corpus/actions/swap.contract: derive read in action is pre-state	equal	applied scenes agree
+corpus/components	corpus/components/deep-derive.contract: deep	equal	applied scenes agree
+corpus/components	corpus/components/prop-sharing-refused.contract: a shared prop refusal unsets only its display binding	equal	applied scenes agree
+corpus/components	corpus/components/props.contract: props follow	equal	applied scenes agree
+corpus/components	corpus/components/provide-inject.contract: provided values	equal	applied scenes agree
+corpus/counter.contract	corpus/counter.contract: increments	equal	applied scenes agree
+corpus/edge	corpus/edge/action-body-now.contract: body reads the clock	equal	applied scenes agree
+corpus/edge	corpus/edge/handler-arg-now.contract: argument reads the clock	equal	applied scenes agree
+corpus/edge	corpus/edge/input-handler-not-change.contract: events	equal	applied scenes agree
+corpus/edge	corpus/edge/tostring-shortest-tie.contract: tie goes to even digit	equal	applied scenes agree
+corpus/lists	corpus/lists/flat.contract: one level, in order	equal	applied scenes agree
+corpus/lists	corpus/lists/literals.contract: literals	equal	applied scenes agree
+corpus/lists	corpus/lists/range.contract: counts from zero	equal	applied scenes agree
+corpus/lists	corpus/lists/range.contract: a count that is not whole refuses the commit	equal	applied scenes agree
+corpus/lists	corpus/lists/range.contract: past the bound	equal	applied scenes agree
+corpus/logic	corpus/logic/compare-strings.contract: equal	equal	applied scenes agree
+corpus/logic	corpus/logic/compare-strings.contract: edits	equal	applied scenes agree
+corpus/numbers	corpus/numbers/print-stress.contract: printed as JavaScript prints	equal	applied scenes agree
+corpus/options	corpus/options/compare.contract: none none	equal	applied scenes agree
+corpus/options	corpus/options/compare.contract: some vs none	equal	applied scenes agree
+corpus/properties	corpus/properties/false.contract: explored	equal	applied scenes agree
+corpus/properties	corpus/properties/holds.contract: add twice	equal	applied scenes agree
+corpus/properties	corpus/properties/stays.contract: load twice	equal	applied scenes agree
+corpus/records	corpus/records/build-copy.contract: initial	equal	applied scenes agree
+corpus/records	corpus/records/build-copy.contract: copy with one field replaced	equal	applied scenes agree
+corpus/records	corpus/records/build-copy.contract: nested copy	equal	applied scenes agree
+corpus/records	corpus/records/build-copy.contract: record argument	equal	applied scenes agree
+corpus/records	corpus/records/equality.contract: equal records	equal	applied scenes agree
+corpus/records	corpus/records/equality.contract: after a change	equal	applied scenes agree
+corpus/records	corpus/records/nested-equality.contract: nested equality	equal	applied scenes agree
+corpus/routes	corpus/routes/location-values.contract: mixed case capture and text query names	equal	applied scenes agree
+corpus/routes	corpus/routes/location-values.contract: decoded path and query controls are text	equal	applied scenes agree
+corpus/routes	corpus/routes/location-values.contract: unmatched location keeps its path and query	equal	applied scenes agree
+corpus/routes	corpus/routes/location-values.contract: text values exceed the trial byte limit	equal	applied scenes agree
+corpus/text	corpus/text/combining.contract: combining	equal	applied scenes agree
+corpus/text	corpus/text/controls-raw.contract: raw controls	equal	applied scenes agree
+corpus/text	corpus/text/controls.contract: escapes	equal	applied scenes agree
+corpus/text	corpus/text/encode.contract: reserved characters	equal	applied scenes agree
+corpus/text	corpus/text/encode.contract: non-ascii	equal	applied scenes agree
+corpus/text	corpus/text/encode.contract: controls and quotes	equal	applied scenes agree
+corpus/text	corpus/text/length.contract: ascii	equal	applied scenes agree
+corpus/text	corpus/text/length.contract: emoji counts two	equal	applied scenes agree
+corpus/text	corpus/text/length.contract: bmp non-ascii counts one	equal	applied scenes agree
+corpus/text	corpus/text/length.contract: empty	equal	applied scenes agree
+corpus/text	corpus/text/length.contract: family emoji with joiners	equal	applied scenes agree
+corpus/text	corpus/text/replace-all.contract: initial	equal	applied scenes agree
+corpus/text	corpus/text/replace-all.contract: flip	equal	applied scenes agree
+corpus/text	corpus/text/search.contract: suffix	equal	applied scenes agree
+corpus/text	corpus/text/search.contract: prefix and case	equal	applied scenes agree
+corpus/text	corpus/text/search.contract: empty needle	equal	applied scenes agree
+corpus/text	corpus/text/search.contract: needle longer than hay	equal	applied scenes agree
+corpus/text	corpus/text/search.contract: unicode	equal	applied scenes agree
+corpus/text	corpus/text/search.contract: whole string	equal	applied scenes agree
+corpus/text	corpus/text/template-escapes.contract: escapes	equal	applied scenes agree
+corpus/text	corpus/text/templates.contract: templates	equal	applied scenes agree
+corpus/text	corpus/text/trim.contract: ascii	equal	applied scenes agree
+corpus/text	corpus/text/trim.contract: unicode spaces stripped	equal	applied scenes agree
+corpus/text	corpus/text/trim.contract: not stripped	equal	applied scenes agree
+corpus/timers	corpus/timers/derive-now-idle.contract: idle advance	equal	applied scenes agree
+corpus/timers	corpus/timers/derive-now.contract: now in a derive	equal	applied scenes agree
+corpus/timers	corpus/timers/now.contract: marks	equal	applied scenes agree
+corpus/timers	corpus/timers/view-now.contract: view now	equal	applied scenes agree
+corpus/views	corpus/views/button-without-press.contract: a button without a press handler refuses and the next press runs	equal	applied scenes agree
+corpus/views	corpus/views/press-on-child.contract: direct dispatch to a label has no press handler	equal	applied scenes agree
+corpus/views	corpus/views/testid-dynamic.contract: duplicate testId goes to the first	equal	applied scenes agree
+corpus/views	corpus/views/testid-dynamic.contract: after flip	equal	applied scenes agree
+controls	hello	equal	applied scenes agree
+controls	string-slot	equal	applied scenes agree
+controls	number-slot	equal	applied scenes agree
+controls	bool-slot	equal	applied scenes agree
+departures	refused-text-binding	equal	applied scenes agree
+departures	long-decimal	equal	applied scenes agree
 departures	empty-arm-key	refused	both hosts refused the document at boot
-departures	clock-limit-stateless	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-departures	clock-limit-state	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-expression	change-label	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-regions	each	geometry	open	node 1 height: core 48.0, interim 57.60000228881836
-regions	nested	geometry	open	node 1 height: core 144.0, interim 172.79998779296875
-regions	when	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-events	text-input	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-events	bound-argument-trap	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-expression	not-equal	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-regions	row-owner	geometry	open	node 1 height: core 64.0, interim 76.80000305175781
-roster	toString	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	length	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	range	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	encodeRouteSegment	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	join	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	slice	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	includes	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	parseNumber	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	concat	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	toFixed	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	at	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	first	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	max	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	trim	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	min	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	floor	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	formatTime	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	isEmpty	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	indexOf	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	round	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	ceil	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	startsWith	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	replaceAll	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	sortBy	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	split	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	encodeURIComponent	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	endsWith	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	flat	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	sum	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	top	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	push	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	go	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	select	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	stack	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	open	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	back	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	searchParam	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	replace	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-roster	performanceNow	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-0	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-1	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-2	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-3	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-4	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-5	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-6	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-7	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-8	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-9	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-10	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-11	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-12	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-13	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-14	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-15	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-16	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-17	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-18	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-19	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-20	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-21	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-22	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-23	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-24	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-25	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-26	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-27	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-28	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-29	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-30	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-generated/state	state-31	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-turns	refused-text-binding-turn	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
-turns	refused-row-binding-turn	geometry	open	node 1 height: core 16.0, interim 19.200000762939453
+departures	clock-limit-stateless	equal	applied scenes agree
+departures	clock-limit-state	equal	applied scenes agree
+expression	change-label	equal	applied scenes agree
+regions	each	equal	applied scenes agree
+regions	nested	equal	applied scenes agree
+regions	when	equal	applied scenes agree
+arithmetic	multiply-negative	equal	applied scenes agree
+arithmetic	multiply-overflow	equal	applied scenes agree
+events	text-input	equal	applied scenes agree
+events	bound-argument-trap	equal	applied scenes agree
+expression	not-equal	equal	applied scenes agree
+regions	row-owner	equal	applied scenes agree
+roster	toString	equal	applied scenes agree
+roster	length	equal	applied scenes agree
+roster	range	equal	applied scenes agree
+roster	encodeRouteSegment	equal	applied scenes agree
+roster	join	equal	applied scenes agree
+roster	slice	equal	applied scenes agree
+roster	includes	equal	applied scenes agree
+roster	parseNumber	equal	applied scenes agree
+roster	concat	equal	applied scenes agree
+roster	toFixed	equal	applied scenes agree
+roster	at	equal	applied scenes agree
+roster	first	equal	applied scenes agree
+roster	max	equal	applied scenes agree
+roster	trim	equal	applied scenes agree
+roster	min	equal	applied scenes agree
+roster	floor	equal	applied scenes agree
+roster	formatTime	equal	applied scenes agree
+roster	isEmpty	equal	applied scenes agree
+roster	indexOf	equal	applied scenes agree
+roster	round	equal	applied scenes agree
+roster	ceil	equal	applied scenes agree
+roster	startsWith	equal	applied scenes agree
+roster	replaceAll	equal	applied scenes agree
+roster	sortBy	equal	applied scenes agree
+roster	split	equal	applied scenes agree
+roster	encodeURIComponent	equal	applied scenes agree
+roster	endsWith	equal	applied scenes agree
+roster	flat	equal	applied scenes agree
+roster	sum	equal	applied scenes agree
+roster	top	equal	applied scenes agree
+roster	push	equal	applied scenes agree
+roster	go	equal	applied scenes agree
+roster	select	equal	applied scenes agree
+roster	stack	equal	applied scenes agree
+roster	open	equal	applied scenes agree
+roster	back	equal	applied scenes agree
+roster	searchParam	equal	applied scenes agree
+roster	replace	equal	applied scenes agree
+roster	performanceNow	equal	applied scenes agree
+generated/state	state-0	equal	applied scenes agree
+generated/state	state-1	equal	applied scenes agree
+generated/state	state-2	equal	applied scenes agree
+generated/state	state-3	equal	applied scenes agree
+generated/state	state-4	equal	applied scenes agree
+generated/state	state-5	equal	applied scenes agree
+generated/state	state-6	equal	applied scenes agree
+generated/state	state-7	equal	applied scenes agree
+generated/state	state-8	equal	applied scenes agree
+generated/state	state-9	equal	applied scenes agree
+generated/state	state-10	equal	applied scenes agree
+generated/state	state-11	equal	applied scenes agree
+generated/state	state-12	equal	applied scenes agree
+generated/state	state-13	equal	applied scenes agree
+generated/state	state-14	equal	applied scenes agree
+generated/state	state-15	equal	applied scenes agree
+generated/state	state-16	equal	applied scenes agree
+generated/state	state-17	equal	applied scenes agree
+generated/state	state-18	equal	applied scenes agree
+generated/state	state-19	equal	applied scenes agree
+generated/state	state-20	equal	applied scenes agree
+generated/state	state-21	equal	applied scenes agree
+generated/state	state-22	equal	applied scenes agree
+generated/state	state-23	equal	applied scenes agree
+generated/state	state-24	equal	applied scenes agree
+generated/state	state-25	equal	applied scenes agree
+generated/state	state-26	equal	applied scenes agree
+generated/state	state-27	equal	applied scenes agree
+generated/state	state-28	equal	applied scenes agree
+generated/state	state-29	equal	applied scenes agree
+generated/state	state-30	equal	applied scenes agree
+generated/state	state-31	equal	applied scenes agree
+turns	refused-text-binding-turn	equal	applied scenes agree
+turns	refused-row-binding-turn	equal	applied scenes agree

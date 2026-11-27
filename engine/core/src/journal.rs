@@ -40,7 +40,7 @@ pub(crate) enum Undo {
 pub struct TxnJournal {
     records: Vec<Undo>,
     cells: Vec<CellState>,
-    layout_rows: Vec<Option<(u32, LayoutRow)>>,
+    layout_rows: Vec<(SlotId, Option<(u32, LayoutRow)>)>,
     layout_marks: Pages<TouchStamp>,
     // A mark covers a preimage only while its record survives in this turn.
     stamp: TouchStamp,
@@ -122,11 +122,12 @@ impl TxnJournal {
     }
     pub(crate) fn before_layout(
         &mut self,
-        slot: u32,
+        id: SlotId,
         rows: &mut PagedColumn<LayoutRow>,
-    ) -> Result<bool, CoreFault> {
+    ) -> Result<(), CoreFault> {
+        let slot = id.slot;
         let Some(mark) = Self::first(&mut self.layout_marks, slot, self.stamp)? else {
-            return Ok(false);
+            return Ok(());
         };
         self.records.try_reserve(2)?;
         self.layout_rows.try_reserve(1)?;
@@ -138,10 +139,15 @@ impl TxnJournal {
             Some((generation, row)) => Some((*generation, row.try_copy()?)),
             None => None,
         };
-        self.layout_rows.push(old);
+        self.layout_rows.push((id, old));
         self.records.push(Undo::Layout(slot, *mark));
         *mark = self.stamp;
-        Ok(true)
+        Ok(())
+    }
+    pub(crate) fn layout_touched(&self, mark: Watermark) -> impl Iterator<Item = &SlotId> {
+        self.layout_rows[mark.layout_rows..]
+            .iter()
+            .map(|(id, _)| id)
     }
     pub(crate) fn before_node(
         &mut self,
@@ -185,7 +191,7 @@ impl TxnJournal {
                 Undo::Layout(slot, previous) => {
                     session.layout.rollback_row(
                         slot,
-                        self.layout_rows.pop().ok_or(CoreFault::InvalidPlan)?,
+                        self.layout_rows.pop().ok_or(CoreFault::InvalidPlan)?.1,
                     )?;
                     *self
                         .layout_marks

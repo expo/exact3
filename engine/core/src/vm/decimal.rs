@@ -1,8 +1,9 @@
-//! `parseNumber` by the runner's rule (`runner/src/stdlib.rs`): a numeral of
-//! more significant digits than a double can need is read short first,
-//! because `exact_num` stops accumulating an exponent at 65,536.
-pub fn parse_number(text: &str) -> Option<f64> {
-    let t = text.trim_matches(super::calls::js_space);
+//! The Contract VM accepts a finite decimal with a nonzero result for a nonzero mantissa.
+use alloc::{
+    string::{String, ToString},
+    vec::Vec,
+};
+pub fn finite_decimal(t: &str, parse: impl Fn(&str) -> Option<f64>) -> Option<f64> {
     let b = t.as_bytes();
     let mut i = usize::from(matches!(b.first(), Some(b'+' | b'-')));
     let digits = |i: &mut usize| {
@@ -38,9 +39,9 @@ pub fn parse_number(text: &str) -> Option<f64> {
     // of more digits than that can outrun (`0.`, 65,535 zeros, `1e655360`
     // is past the largest finite), so a long one is read short first.
     let n = if whole + fraction <= SHORT_DIGITS {
-        exact_num::parse_f64(t).ok()?
+        parse(t)?
     } else {
-        exact_num::parse_f64(&short_numeral(b, mantissa_end)).ok()?
+        parse(&short_numeral(b, mantissa_end))?
     };
     let nonzero = b[..mantissa_end].iter().any(|c| (b'1'..=b'9').contains(c));
     (n.is_finite() && (n != 0.0 || !nonzero)).then_some(n)

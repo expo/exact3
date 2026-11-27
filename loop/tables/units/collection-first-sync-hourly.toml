@@ -1,8 +1,8 @@
-check = "cargo test --release -p exact-store-file-host --features observe --test collection -- sync_reading::first_sync_hourly --exact --ignored --nocapture"
+check = "cargo test --release -p exact-store-file-host --features observe --test collection -- sync_reading::first_sync_hourly sync_reading::counted_native_first_sync --ignored --nocapture --test-threads=1"
 
 gate = false
 hourly_seconds = 490
 package = "exact-collection"
 paths = ["store/file-host/tests/comparison/vfs.rs"]
 requires = ["test \"$(uname -s)\" = Darwin || test \"$(uname -s)\" = Linux"]
-reason = "Format 1, format 2 and SQLite run first sync beside scheduled input. Format 2 bounds slices per held page. SQLite counts checkpoints per call and recovers a cut before checkpointing."
+reason = "Format 1, format 2 and SQLite run first sync beside scheduled input. Format 2 counts slices only in worker calls, bounds slices per held page and refuses a seeded slice inside a commit. SQLite counts checkpoints per call and recovers a cut before checkpointing."

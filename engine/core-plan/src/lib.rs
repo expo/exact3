@@ -3,6 +3,8 @@
 //! Pools count strings or bytes. A positive mapping can have a separate value
 //! or ownership restriction, so a partially supported binding is never lost.
 mod catalog;
+/// Whether the selected scene catalogue publishes image nodes.
+pub use catalog::IMAGE_NODES;
 mod code;
 mod field;
 mod regions;
@@ -13,15 +15,15 @@ pub use state::{boot_selected, direct, needs_session, ActionError, Session};
 #[derive(Clone, Copy)]
 pub struct Links {
     pub body: BodyLink,
-    pub routes: Option<
-        fn(&Plan, &str) -> Result<(exact_core_eval::routes::Routes, exact_plan::Value), String>,
-    >,
-    /// Present exactly when the plan has a keyed text region.
+    pub routes: Option<LaunchRoute>,
+    /// Present exactly when the plan has a keyed region.
     pub regions: Option<RegionLinks>,
 }
+pub type LaunchRoute =
+    fn(&Plan, &str) -> Result<(exact_core_eval::routes::Routes, exact_plan::Value), String>;
 pub type BodyLink = fn(&[u8]) -> Result<Vec<exact_core_eval::Step>, String>;
 pub type RegionShape = fn(&Plan) -> Result<(), &'static str>;
-/// The keyed text region operations; a product without a region names none.
+/// The keyed region operations; a product without a region names none.
 #[derive(Clone, Copy)]
 pub struct RegionLinks {
     pub shape: RegionShape,
@@ -54,39 +56,7 @@ use exact_plan::{BindingKind, BindingsRow, Opcode, Plan, SlotsId};
 use std::collections::BTreeMap;
 use support::Lower;
 
-pub type Counts = BTreeMap<String, usize>;
-
-#[derive(Debug, Default)]
-pub struct Admission {
-    pub used: Counts,
-    pub missing: Counts,
-}
-
-impl Admission {
-    pub fn require_supported(&self) -> Result<(), String> {
-        if self.missing.is_empty() {
-            Ok(())
-        } else {
-            Err(format!(
-                "implement missing format-6 constructs: {:?}",
-                self.missing
-            ))
-        }
-    }
-    fn mapped(&mut self, key: String, n: usize, lookup: &impl Fn(&str) -> Option<Lower>) {
-        let supported = lookup(&key).is_some();
-        self.count(key, n, supported);
-    }
-
-    fn count(&mut self, key: String, count: usize, supported: bool) {
-        if count > 0 {
-            if !supported {
-                *self.missing.entry(key.clone()).or_default() += count;
-            }
-            *self.used.entry(key).or_default() += count;
-        }
-    }
-}
+pub use exact_core::vm::{Admission, Counts};
 
 fn binding_name(b: &BindingsRow) -> String {
     let (kind, rows) = match b.kind {
@@ -120,7 +90,10 @@ fn inspect(
     }
     let mut a = Admission::default();
     let sources = Sources::new(p);
-    let mut mapped = |key: String, n| a.mapped(key, n, &lookup);
+    let mut mapped = |key: String, n| {
+        let supported = lookup(&key).is_some();
+        a.count(key, n, supported);
+    };
     for (key, n) in catalog::tables(p) {
         mapped(format!("table.{key}"), n);
     }
@@ -133,13 +106,9 @@ fn inspect(
     }
     catalog::header(p, &mut |key| mapped(format!("header.{key}"), 1));
     catalog::features(p, &mut |key| mapped(key, 1));
-    let mut derive_reads = vec![0usize; p.derives.len()];
     p.each_code(&mut |body| {
         scan.walk(p.code(body), |i| {
             mapped(format!("opcode.{:?}", i.op), 1);
-            if i.op == Opcode::LoadDerive {
-                derive_reads[i.operand as usize] += 1;
-            }
             if let Some(f) = i.function {
                 mapped(format!("stdlib.{}", f.name()), 1);
             }
@@ -147,10 +116,10 @@ fn inspect(
                 mapped(format!("command.{}", p.str(i.string.unwrap())), 1);
             }
             if i.op == exact_plan::Opcode::Send {
-                let source = p.str(i.string.unwrap());
-                let kind = sources.kind(source);
-                mapped(format!("send.{kind}"), 1);
-                mapped(format!("completion.{kind}"), 1);
+                let kind = sources.kind(p.str(i.string.unwrap()));
+                for prefix in ["send", "completion"] {
+                    mapped(format!("{prefix}.{kind}"), 1);
+                }
             }
         });
     });
@@ -187,15 +156,11 @@ fn inspect(
         mapped(format!("completion.{kind}"), 1);
     }
     mapped("completion.module_events".into(), p.module_events.len());
-    mapped(
-        "completion.sequences.ended".into(),
-        p.sequences.iter().filter(|r| r.ended.is_some()).count(),
-    );
+    let ended = p.sequences.iter().filter(|r| r.ended.is_some()).count();
+    mapped("completion.sequences.ended".into(), ended);
     if let Some(router) = p.router {
-        mapped(
-            "routes.navigation-effect".into(),
-            p.writes.iter().filter(|r| r.slot == router).count(),
-        );
+        let writes = p.writes.iter().filter(|r| r.slot == router).count();
+        mapped("routes.navigation-effect".into(), writes);
     }
     for r in &p.routes {
         if p.str(r.pattern) == "/" {
@@ -213,43 +178,18 @@ fn inspect(
             );
         }
     }
-    if p.nodes.is_empty() {
-        mapped("nodes.empty-revision".into(), 1);
-    }
-    let node_limit = (exact_core::vm::VmBudget::default().steps as usize / 2)
-        .min(exact_core::slot::SLOT_LIMIT as usize);
-    mapped(
-        "nodes.boot-budget".into(),
-        p.nodes.len().saturating_sub(node_limit),
-    );
-    let node_key = |id: u8| ordinal("node", catalog::NODES, id.into());
-    let text_node = |id| {
-        matches!(
-            lookup(&node_key(id)),
-            Some(Lower::Node(exact_core::layout_seam::LayoutKind::Text))
-        )
-    };
-    for n in p.nodes.iter() {
-        mapped(node_key(n.node_type), 1);
-        if n.parent
-            .is_some_and(|parent| text_node(p.node(parent).node_type))
-        {
-            mapped("nodes.parent.non-container".into(), 1);
-        }
-        mapped("nodes.arm".into(), usize::from(n.arm.is_some()));
-        mapped("nodes.surface".into(), usize::from(n.surface.is_some()));
-    }
-    if !p.regions.is_empty() {
-        for b in p.bindings.iter() {
-            if let Some(id) = state::direct(p.code(b.expr), Opcode::LoadDerive) {
-                derive_reads[id as usize] -= 1;
-            }
-        }
-    }
-    for (row, other_reads) in p.derives.iter().zip(derive_reads) {
+    let nodes = p.nodes.len();
+    let limit = exact_core::vm::VmBudget::default().mount_limit();
+    mapped("nodes.empty-revision".into(), usize::from(nodes == 0));
+    mapped("nodes.boot-budget".into(), nodes.saturating_sub(limit));
+    for row in &p.derives {
         let alias = state::direct(p.code(row.body), Opcode::LoadSlot).map(SlotsId);
-        if row.unsettled && other_reads != 0 {
-            mapped("derives.computed-or-scoped".into(), 1);
+        if row.unsettled && row.owner.is_none() {
+            scan.walk(p.code(row.body), |i| {
+                if matches!(i.op, Opcode::LoadItem | Opcode::LoadIndex) {
+                    mapped("derives.computed-or-scoped".into(), 1);
+                }
+            });
         } else if let Some(slot) = alias.filter(|_| !row.unsettled) {
             if p.slot(slot).ty != row.ty {
                 mapped("derives.alias-type".into(), 1);
@@ -283,8 +223,10 @@ fn inspect(
                 }
                 Err(code::ExpressionError::Shape) => mapped("expression.literal-shape".into(), 1),
                 Err(code::ExpressionError::Opcode(op)) => {
-                    if !matches!(rule, Lower::Property(_)) && exact_core_eval::supported_opcode(op)
-                    {
+                    // A computed style value would need the current engine's parsers and
+                    // its clearing of an invalid value; the core has neither.
+                    let computed = matches!(rule, Lower::Property(_));
+                    if !computed && exact_core_eval::supported_opcode(op) {
                         mapped("style-binding.computed".into(), 1);
                     }
                 }
@@ -292,50 +234,41 @@ fn inspect(
         }
         bindings.push((key, rule, constant));
     }
+    use exact_core::layout_seam::eligibility::{tree_gaps, BindingUse, BoxKind, BoxStyle};
     let mut boxes = Vec::with_capacity(p.nodes.len());
     for n in p.nodes.iter() {
-        let mut box_style = exact_core::layout_seam::eligibility::BoxStyle::default();
-        let is_text = text_node(n.node_type);
-        let mut edges = BTreeMap::new();
-        for index in n.bindings.iter() {
-            let (key, rule, value) = &bindings[index.0 as usize];
-            if let Some(translate::Binding::Style(prop, value)) = value {
-                box_style.apply(*prop, *value);
+        let key = ordinal("node", catalog::NODES, n.node_type.into());
+        let text = matches!(lookup(&key), Some(Lower::Node(k)) if k.is_text());
+        let name = catalog::name(catalog::NODES, n.node_type.into());
+        mapped(key, 1);
+        mapped("nodes.arm".into(), usize::from(n.arm.is_some()));
+        mapped("nodes.surface".into(), usize::from(n.surface.is_some()));
+        let kind = BoxKind {
+            text,
+            button: sites::button(p, &n),
+            control: name == Some("Control"),
+            image: name == Some("Image"),
+        };
+        let declarations = n.bindings.iter().map(|id| {
+            let (key, rule, literal) = &bindings[id.0 as usize];
+            let value = match literal {
+                Some(translate::Binding::Style(_, v)) => Some(*v),
+                _ => None,
+            };
+            BindingUse {
+                name: key,
+                style: rule.and_then(|r| r.style()).map(|p| (p, value)),
+                edge: rule.and_then(|r| r.edge()),
+                text: matches!(rule, Some(Lower::Property(support::Field::Text))),
             }
-            if matches!(rule, Some(Lower::Property(support::Field::Text))) && !is_text {
-                mapped("prop.text.non-text-node".into(), 1);
-            }
-            if let Some(Lower::Edge(id, side)) = rule {
-                // An omitted side is zero. The core stores one scalar per group.
-                let size = if *id == exact_core::style_ir::StylePropId::GAP {
-                    2
-                } else {
-                    4
-                };
-                let group = edges.entry(id).or_insert_with(|| {
-                    (
-                        vec![Some(exact_core::style_ir::StyleValue::Length(0)); size],
-                        Vec::new(),
-                    )
-                });
-                group.0[*side] = match value {
-                    Some(translate::Binding::Style(_, v)) => Some(*v),
-                    _ => None,
-                };
-                group.1.push(key);
-            }
-        }
-        boxes.push(box_style);
-        for (values, keys) in edges.values() {
-            let mut known = values.iter().flatten();
-            if known.next().is_some_and(|first| known.any(|v| v != first)) {
-                for key in keys {
-                    mapped(format!("nonuniform.{key}"), 1);
-                }
-            }
-        }
+        });
+        let parent = exact_core_regions::template::layout_parent;
+        let direct_child = parent(p, &n).is_none_or(|id| parent(p, &p.node(id)).is_none());
+        boxes.push(BoxStyle::inspect(kind, direct_child, declarations, |key| {
+            mapped(key, 1)
+        }));
     }
-    exact_core::layout_seam::eligibility::tree_gaps(
+    tree_gaps(
         &boxes,
         |i| {
             p.node(exact_plan::NodesId(i as u32))

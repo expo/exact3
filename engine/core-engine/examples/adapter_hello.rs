@@ -1,5 +1,5 @@
-use exact_core_engine::CoreEngine;
-use exact_engine_api::{Acknowledgement, Engine, Verdict, Viewport};
+use exact_core_engine::{CoreEngine, HostInputs};
+use exact_engine_api::{Acknowledgement, Engine, Metrics, StyledPlatform, Verdict, Viewport};
 use exact_plan::Plan;
 
 fn main() {
@@ -10,10 +10,22 @@ fn main() {
         height: 640.,
         font: 16.,
     };
+    struct Fixed;
+    impl StyledPlatform for Fixed {
+        fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+            let size = r.runs[0].style.font_size;
+            Metrics::new(size * r.runs[0].text.len() as f32 / 2., size, size * 0.75)
+        }
+    }
+    let host = HostInputs {
+        viewport,
+        platform: Box::new(Fixed),
+        column: exact_kernel::style::metrics::Column::Web,
+    };
     let mut engine = CoreEngine::selected(
         &plan,
         1,
-        viewport,
+        host,
         include!(concat!(env!("OUT_DIR"), "/hello.links.rs")),
     )
     .unwrap();

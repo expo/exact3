@@ -226,6 +226,12 @@ fn packet(b: &[u8], ids: &Ids, chain: Chain, start: usize) -> Option<Packet> {
     let (any, lengths) = (chain == Chain::ForeignFrames, chain != Chain::AnyLength);
     #[cfg(not(any(test, feature = "observe")))]
     let (any, lengths) = (false, chain == Chain::Sound);
+    // At a unit boundary a frame's tag is its first eight bytes: anything else is no frame,
+    // known before any byte is copied or summed.
+    let tagged = |t: &[u8]| [FIRST, MORE, FLOOR].iter().any(|tag| t == &tag[..]);
+    if start.is_multiple_of(UNIT) && !b.get(start..start + 8).is_some_and(tagged) {
+        return None;
+    }
     let mut pos = start;
     let mut take = |mut count| {
         let mut out = Vec::with_capacity(count);
@@ -309,6 +315,9 @@ pub enum Chain {
     /// A group frame is read whatever its data holds past or short of one engine record.
     #[cfg(any(test, feature = "observe"))]
     AnyLength,
+    /// A copy's frames are read again after the reading that found the copy.
+    #[cfg(any(test, feature = "observe"))]
+    CopyTwice,
 }
 
 /// Replays the log `ids.file` of store `ids.store` by its chain (§2); the session is
@@ -339,18 +348,29 @@ fn group_at(
     let primary = packet(b, ids, chain, place).filter(|p| fits(p, FIRST, session));
     let known = primary.as_ref().map(|p| p.session).or(session);
     // A copy is read only where its own frames place it: at their aligned end.
+    // The copy's frames read while finding it are kept by place, so each is summed once.
+    let mut kept: Vec<(usize, Packet)> = Vec::new();
     let copy = (1..=PROBE)
         .map(|k| place + k * UNIT)
         .take_while(|&c| c < b.len())
         .find_map(|c| {
             let p = packet(b, ids, chain, c).filter(|p| fits(p, FIRST, known))?;
-            let mut end = p.end;
-            while let Some(q) =
-                packet(b, ids, chain, end).filter(|q| fits(q, MORE, Some(p.session)))
+            let (mut end, session) = (p.end, p.session);
+            let mut frames = vec![(c, p)];
+            while let Some(q) = packet(b, ids, chain, end).filter(|q| fits(q, MORE, Some(session)))
             {
-                end = q.end;
+                let at = std::mem::replace(&mut end, q.end);
+                frames.push((at, q));
             }
-            ((place + end - c).next_multiple_of(UNIT) == c).then_some((c, p.session))
+            let found = (place + end - c).next_multiple_of(UNIT) == c;
+            #[cfg(any(test, feature = "observe"))]
+            let found_kept = found && chain != Chain::CopyTwice;
+            #[cfg(not(any(test, feature = "observe")))]
+            let found_kept = found;
+            if found_kept {
+                kept = frames;
+            }
+            found.then_some((c, session))
         });
     let Some(session) = primary.as_ref().map(|p| p.session).or(copy.map(|c| c.1)) else {
         return Ok(None);
@@ -359,10 +379,19 @@ fn group_at(
     let (mut records, mut offset, mut equal) = (Vec::new(), 0, true);
     loop {
         let tag = if offset == 0 { FIRST } else { MORE };
-        let read = |base: usize| {
-            packet(b, ids, chain, base + offset).filter(|p| fits(p, tag, Some(session)))
+        let mut read = |base: usize| {
+            let at = base + offset;
+            let held = (base != place)
+                .then(|| kept.iter().position(|(k, _)| *k == at))
+                .flatten();
+            let p = match held {
+                Some(i) => Some(kept.swap_remove(i).1),
+                None => packet(b, ids, chain, at),
+            };
+            p.filter(|p| fits(p, tag, Some(session)))
         };
-        let (one, two) = (read(place), copy.and_then(read));
+        let one = read(place);
+        let two = copy.and_then(&mut read);
         if let (Some(a), Some(c)) = (&one, &two) {
             if a.logical != c.logical || a.data != c.data {
                 return Err(bad());
@@ -466,7 +495,9 @@ pub fn replay_by(b: &[u8], ids: &Ids, chain: Chain) -> Result<Replay, Refusal> {
     } else {
         place
     };
-    for at in (place..b.len()).step_by(UNIT) {
+    // Bytes that read zero hold no frame, so a zero tail has no witness to look for.
+    let zero = b.get(place..).is_none_or(zeros);
+    for at in (place..b.len()).step_by(UNIT).filter(|_| !zero) {
         if let Some(p) = packet(b, ids, chain, at) {
             let own = p.tag != *MORE && p.origin == at;
             if own && (fresh || Some(p.session) == session) {
@@ -479,10 +510,17 @@ pub fn replay_by(b: &[u8], ids: &Ids, chain: Chain) -> Result<Replay, Refusal> {
         records,
         group_starts,
         end: place,
-        zero: b.get(place..).is_none_or(|t| t.iter().all(|&x| x == 0)),
+        zero,
         fresh,
         floor: first_floor,
     })
+}
+
+/// Whether every byte of `b` is zero, a word at a time: the clean test's read of a log's
+/// allocated extent past its chain (§2, Clean).
+fn zeros(b: &[u8]) -> bool {
+    let (words, rest) = b.as_chunks::<8>();
+    words.iter().all(|w| u64::from_ne_bytes(*w) == 0) && rest.iter().all(|&x| x == 0)
 }
 
 impl Group {

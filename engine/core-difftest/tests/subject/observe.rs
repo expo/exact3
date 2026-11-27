@@ -36,11 +36,18 @@ pub struct Observation {
     pub gap: Option<(usize, Gap)>,
 }
 
-fn refusal(error: exact_core_plan::ActionError) -> String {
+fn refusal(
+    error: exact_core_plan::ActionError,
+    records: &[exact_core::journal::TurnRecord],
+) -> String {
     use exact_core_eval::Trap;
     use exact_core_plan::ActionError;
     use exact_core_regions::mounted::EventError;
     match error {
+        // Argument validation has the same named error and runs before opening a turn.
+        ActionError::NonFiniteValue { .. } if matches!(records, [record] if record.refusal == Some(exact_core::RefusalCause::Fault(exact_core::CoreFault::TypeMismatch))) => {
+            "# refused: a write of a number that is not finite".into()
+        }
         ActionError::Trap(Trap::RangeCount {
             non_finite: false, ..
         })
@@ -49,6 +56,38 @@ fn refusal(error: exact_core_plan::ActionError) -> String {
         })) => "# refused: `range` of a count that is not a whole number at least 0".into(),
         other => format!("#! {other:?}"),
     }
+}
+
+#[test]
+fn a_nonfinite_argument_and_write_with_the_same_name_have_distinct_evidence() {
+    use exact_plan::{ActionsId, Value};
+    let plan = contract::compile(
+        r#"component App
+  state n = 0
+  state other = 0
+  action input(n: number)
+    other = n
+  action edit(v: number)
+    n = v * v
+  view
+    text n.toString()
+"#,
+    )
+    .unwrap();
+    let mut session = exact_core_plan::boot(&plan, 1, Default::default()).unwrap();
+    let mut run = |action, n| {
+        let before = session.core().outcomes().len();
+        let error = session
+            .action(ActionsId(action), &[Value::Number(n)])
+            .unwrap_err();
+        refusal(error, &session.core().outcomes()[before..])
+    };
+    assert!(run(0, f64::INFINITY).starts_with("#! NonFiniteValue"));
+    assert_eq!(
+        run(1, f64::MAX),
+        "# refused: a write of a number that is not finite"
+    );
+    assert_eq!(session.slot(SlotsId(0)), Some(&Value::Number(0.)));
 }
 
 pub fn observe(plan: &Plan, case: &Case, seed: Seed) -> Observation {
@@ -101,7 +140,9 @@ pub fn observe(plan: &Plan, case: &Case, seed: Seed) -> Observation {
         let mut cause = None;
         let mut argument_refusal = false;
         let result = match event {
-            Event::Clock(ms) | Event::TestClock(ms) => session.advance(*ms).map_err(refusal),
+            Event::Clock(ms) | Event::TestClock(ms) => {
+                session.advance(*ms).map_err(|e| refusal(e, &[]))
+            }
             Event::Tap(name) | Event::Type(name, _) if !seed.skip_delivery => {
                 let text = match event {
                     Event::Type(_, s) => Some(s),
@@ -121,6 +162,7 @@ pub fn observe(plan: &Plan, case: &Case, seed: Seed) -> Observation {
                         };
                         use exact_core_plan::ActionError;
                         use exact_core_regions::mounted::EventError;
+                        let before = session.core().outcomes().len();
                         let result = session.dispatch_at(
                             id,
                             kind,
@@ -132,7 +174,9 @@ pub fn observe(plan: &Plan, case: &Case, seed: Seed) -> Observation {
                         if argument_refusal || !matches!(result, Err(ActionError::Event(_))) {
                             handler = session.handler(id, kind);
                         }
-                        result.map(drop).map_err(refusal)
+                        result
+                            .map(drop)
+                            .map_err(|e| refusal(e, &session.core().outcomes()[before..]))
                     })
             }
             Event::Land | Event::InputLand if plan.mutations.is_empty() => Ok(()),

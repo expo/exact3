@@ -8,6 +8,8 @@ use super::*;
 pub enum Defect {
     #[default]
     None,
+    /// An open opens every run file the root names.
+    OpensEveryRunFile,
     /// A failed read stops the writer before the call's first visible write.
     ReadStops,
     /// Reads are served after the writer stopped.

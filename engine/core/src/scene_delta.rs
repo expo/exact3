@@ -21,6 +21,9 @@ impl Text {
     pub fn try_string(&self) -> Result<String, CoreFault> {
         self.0.read(|s| owned_text(s))
     }
+    pub fn starts_with(&self, prefix: &str) -> bool {
+        self.0.read(|s| s.starts_with(prefix))
+    }
     fn len(&self) -> usize {
         self.0.read(String::len)
     }
@@ -288,6 +291,11 @@ pub struct ReaderProjection {
     directed: Option<Tree<SlotId>>,
     orders: crate::directory::Directory<ChildOrder>,
 }
+pub enum TextQuery<'a> {
+    Text,
+    Field { mask: Option<&'a str> },
+}
+
 impl ReaderProjection {
     pub fn child_order(&self, parent: SlotId) -> ChildOrder {
         self.orders.get(parent.bits()).cloned().unwrap_or_default()
@@ -328,14 +336,35 @@ impl ReaderProjection {
         root: Option<SlotId>,
         mut include: impl FnMut(SlotId) -> bool,
     ) -> Result<Vec<String>, CoreFault> {
-        let mut text = Vec::new();
+        self.shown_texts(root, |id| include(id).then_some(TextQuery::Text))
+    }
+
+    /// Read visible text and field values in display order. Secure fields supply
+    /// their replacement string so their contents never leave the reader.
+    pub fn shown_texts<'a>(
+        &self,
+        root: Option<SlotId>,
+        mut role: impl FnMut(SlotId) -> Option<TextQuery<'a>>,
+    ) -> Result<Vec<String>, CoreFault> {
+        let mut texts = Vec::new();
         for mounted in self.preorder(root.as_slice()) {
             let (row, _) = mounted?;
-            if include(row.id) {
-                text.push(row.text.try_string()?);
-            }
+            let text = match role(row.id) {
+                Some(TextQuery::Text) => row.text.try_string()?,
+                Some(TextQuery::Field { mask }) => {
+                    let Some(value) = row.properties.string(StringProperty::Value) else {
+                        continue;
+                    };
+                    match mask.filter(|_| value != "") {
+                        Some(mask) => owned_text(mask)?,
+                        None => value.try_string()?,
+                    }
+                }
+                None => continue,
+            };
+            texts.push(text);
         }
-        Ok(text)
+        Ok(texts)
     }
     pub fn ancestor(
         &self,
@@ -405,10 +434,10 @@ impl NodeEdit {
     fn encoded_len(&self) -> usize {
         match self {
             Self::Created(n) => {
-                17 + n.text.len() + n.properties.bytes() + n.layout.map_or(0, |_| 38)
+                17 + n.text.len() + n.properties.bytes() + n.layout.map_or(0, |l| l.wire_size())
             }
             Self::Updated(n) => {
-                13 + n.text.len() + n.properties.bytes() + n.layout.map_or(0, |_| 38)
+                13 + n.text.len() + n.properties.bytes() + n.layout.map_or(0, |l| l.wire_size())
             }
             Self::Removed(_) => 13,
         }
@@ -588,6 +617,22 @@ impl SceneDelta {
             };
             bytes.push(
                 fields
+                    | match &edit {
+                        NodeEdit::Created(n) | NodeEdit::Updated(n)
+                            if n.layout.is_some_and(|l| l.precise.is_some()) =>
+                        {
+                            0x20
+                        }
+                        _ => 0,
+                    }
+                    | match &edit {
+                        NodeEdit::Created(n) | NodeEdit::Updated(n)
+                            if n.layout.is_some_and(|l| l.has_presentation()) =>
+                        {
+                            0x40
+                        }
+                        _ => 0,
+                    }
                     | match edit {
                         NodeEdit::Created(ref n) if splice.is_none() => {
                             if n.layout.is_some() {
@@ -627,12 +672,37 @@ impl SceneDelta {
                         layout.rect.width,
                         layout.rect.height,
                         layout.baseline,
-                        layout.font_size,
+                        if layout.text.precise_size == 0 {
+                            layout.font_size
+                        } else {
+                            layout.text.precise_size as i32
+                        },
                     ] {
                         bytes.extend_from_slice(&v.to_le_bytes());
                     }
                     bytes.extend_from_slice(&layout.color.to_le_bytes());
                     bytes.extend_from_slice(&[layout.direction as u8, layout.display as u8]);
+                    if layout.has_presentation() {
+                        bytes.extend_from_slice(&[
+                            layout.text.flags(),
+                            layout.text.alignment,
+                            layout.appearance | u8::from(layout.relative) << 2,
+                        ]);
+                        bytes.extend_from_slice(&layout.text.weight.to_le_bytes());
+                        let start = layout.text.start;
+                        if start != Default::default() {
+                            bytes.push(
+                                u8::from(start.weight_said) | u8::from(start.leading_said) << 1,
+                            );
+                            bytes.extend_from_slice(&start.weight.to_le_bytes());
+                            bytes.extend_from_slice(&start.leading.to_le_bytes());
+                        }
+                    }
+                    if let Some(frame) = layout.precise {
+                        for v in frame.0 {
+                            bytes.extend_from_slice(&v.to_le_bytes());
+                        }
+                    }
                 }
                 n.properties.encode(&mut bytes);
             }

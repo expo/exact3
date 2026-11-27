@@ -74,8 +74,8 @@ pub fn map(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
 }
 fn begin(f: &mut Frame<'_>) -> Result<(), Trap> {
     let c = f.callbacks.last().unwrap();
-    f.list_steps += 1;
-    if f.list_steps > 65536 {
+    f.fuel.lists += 1;
+    if f.fuel.lists > 65536 {
         return Err(Trap::IterationLimit { pc: c.pc });
     }
     let Value::List(items) = &c.items else {

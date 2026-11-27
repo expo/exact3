@@ -1,11 +1,15 @@
 //! Candidate layout in slot pages. Geometry is relative to the parent content
 //! node's border-box origin. Each root has independent available space.
 pub mod eligibility;
+mod points;
+use points::{points, PointFlow};
+pub use points::{MeasurePoints, PointFrame, TextRequest};
 mod session;
 use crate::{
     journal::TxnJournal, scene_delta::Text, slot::PagedColumn, style_ir::*, CoreFault, SlotId,
 };
 use alloc::vec::Vec;
+pub use session::SessionInputs;
 /// Number of layout levels, including the root, supported by the solver.
 pub const MAX_LAYOUT_DEPTH: u16 = 128;
 
@@ -48,12 +52,94 @@ pub struct Measurement {
     pub height: i32,
     pub baseline: i32,
 }
+pub(crate) fn point_units(v: f32) -> Result<i32, CoreFault> {
+    let scaled = f64::from(v) * 64. + 0.5;
+    (v >= 0. && scaled < f64::from(i32::MAX) + 1.)
+        .then_some(scaled as i32)
+        .ok_or(CoreFault::OutOfBounds)
+}
+/// The fixed layout input, and the resolved text style a point-space host measures with:
+/// its exact size, effective weight and line height.
+#[derive(Clone, Copy)]
+pub struct FontSize {
+    pub units: i32,
+    pub points: f32,
+    pub weight: u16,
+    /// A named style's leading times the size; `None` is normal.
+    pub leading: Option<f32>,
+}
+/// The host boundary of text measurement. Every method is the host's to answer; a hostless
+/// grid measurer answers through [`Grid`].
 pub trait TextMeasurer {
-    /// Width, font size, result and baseline all use 1/64 px.
+    /// A text node's measurement, with its exact point receipt when the host has one.
+    fn receipt(
+        &self,
+        text: &str,
+        size: FontSize,
+        width: i32,
+    ) -> Result<(Measurement, Option<[f32; 3]>), CoreFault>;
+    /// A field's measurement from its one- or two-line sample.
+    fn field_receipt(
+        &self,
+        multiline: bool,
+        size: FontSize,
+        width: i32,
+    ) -> Result<(Measurement, Option<[f32; 3]>), CoreFault>;
+    /// A measurement without wrapping.
+    fn unwrapped(
+        &self,
+        text: &str,
+        size: FontSize,
+        available: i32,
+    ) -> Result<(Measurement, Option<[f32; 3]>), CoreFault>;
+    /// The host answers in points, and positions follow its receipts.
+    fn point_geometry(&self) -> bool;
+}
+/// A hostless measurer on the 1/64 grid: one question, no point receipts.
+pub trait GridMeasure {
     fn measure(&self, text: &str, font_size: i32, width: i32) -> Result<Measurement, CoreFault>;
 }
+/// Field samples a measurer answers for a one- and two-line field.
+pub const FIELD_SAMPLES: [&str; 2] = [
+    "00000000000000000000",
+    "00000000000000000000\n00000000000000000000",
+];
+/// A grid measurer at the host boundary.
+pub struct Grid<M>(pub M);
+impl<M: GridMeasure> TextMeasurer for Grid<M> {
+    fn receipt(
+        &self,
+        text: &str,
+        size: FontSize,
+        width: i32,
+    ) -> Result<(Measurement, Option<[f32; 3]>), CoreFault> {
+        Ok((self.0.measure(text, size.units, width)?, None))
+    }
+    fn field_receipt(
+        &self,
+        multiline: bool,
+        size: FontSize,
+        width: i32,
+    ) -> Result<(Measurement, Option<[f32; 3]>), CoreFault> {
+        let sample = FIELD_SAMPLES[usize::from(multiline)];
+        Ok((self.0.measure(sample, size.units, width)?, None))
+    }
+    fn unwrapped(
+        &self,
+        text: &str,
+        size: FontSize,
+        available: i32,
+    ) -> Result<(Measurement, Option<[f32; 3]>), CoreFault> {
+        Ok((self.0.measure(text, size.units, available)?, None))
+    }
+    fn point_geometry(&self) -> bool {
+        false
+    }
+}
+/// The hostless fixtures' measurer.
+pub const MONOSPACE: Grid<Monospace> = Grid(Monospace);
 pub struct Monospace;
-impl TextMeasurer for Monospace {
+impl GridMeasure for Monospace {
     fn measure(&self, text: &str, font_size: i32, width: i32) -> Result<Measurement, CoreFault> {
         let advance = (font_size / 2).max(1);
         let wrap = (width / advance).max(1) as usize;
@@ -86,9 +172,34 @@ fn inset(n: i32, pad: i32) -> i32 {
     n.saturating_sub(pad).max(0)
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
 pub enum LayoutKind {
     Container,
     Text,
+    Field,
+    Button,
+    AbsentText,
+    TextArea,
+}
+impl LayoutKind {
+    pub fn is_text(self) -> bool {
+        matches!(
+            self,
+            Self::Text | Self::Field | Self::AbsentText | Self::TextArea
+        )
+    }
+    pub(crate) fn wire(n: u32) -> Option<Self> {
+        [
+            Self::Container,
+            Self::Text,
+            Self::Field,
+            Self::Button,
+            Self::AbsentText,
+            Self::TextArea,
+        ]
+        .get(n as usize)
+        .copied()
+    }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LayoutCounters {
@@ -97,6 +208,7 @@ pub struct LayoutCounters {
     pub boundary_short_circuits: u64,
     pub rollback_records_replayed: u64,
     pub child_visits: u64,
+    pub line_item_reads: u64,
     pub restyle_visits: u64,
 }
 /// A committed scroll container's inner clip and furthest vertical offset in pixels.
@@ -108,6 +220,10 @@ pub struct ScrollPort {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LayoutOutput {
+    pub precise: Option<PointFrame>,
+    pub text: crate::style_ir::TextPresentation,
+    pub appearance: u8,
+    pub relative: bool,
     pub parent: Option<SlotId>,
     pub rect: Rect,
     pub baseline: i32,
@@ -116,9 +232,21 @@ pub struct LayoutOutput {
     pub direction: Direction,
     pub display: Display,
 }
+impl LayoutOutput {
+    pub(crate) fn wire_size(self) -> usize {
+        38 + usize::from(self.precise.is_some()) * 20
+            + usize::from(self.has_presentation()) * 5
+            + usize::from(self.text.start != Default::default()) * 7
+    }
+    pub(crate) fn has_presentation(self) -> bool {
+        self.text != Default::default() || self.relative || self.appearance != 0
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Available {
+    assigned: [Option<i32>; 2],
     space: Constraints,
+    flex_item: bool,
     fill_width: bool,
     fill_height: bool,
 }
@@ -126,6 +254,8 @@ impl Available {
     fn root(space: Constraints) -> Self {
         Self {
             space,
+            assigned: [None; 2],
+            flex_item: false,
             fill_width: true,
             fill_height: false,
         }
@@ -145,15 +275,17 @@ pub(crate) struct LayoutRow {
     prev: Option<SlotId>,
     next: Option<SlotId>,
     // Each inherited input has its own list of direct consumers.
-    subscribers: [Option<SlotId>; 4],
-    inherit_prev: [Option<SlotId>; 4],
-    inherit_next: [Option<SlotId>; 4],
+    subscribers: [Option<SlotId>; 7],
+    inherit_prev: [Option<SlotId>; 7],
+    inherit_next: [Option<SlotId>; 7],
     available: Available,
     measured: Measurement,
+    precise: Option<PointFrame>,
     rect: Rect,
     baseline: i32,
     dirty: bool,
     participates: bool,
+    caption: bool,
 }
 impl LayoutRow {
     pub(crate) fn try_copy(&self) -> Result<Self, CoreFault> {
@@ -168,6 +300,13 @@ impl LayoutRow {
     }
     fn output(&self) -> LayoutOutput {
         LayoutOutput {
+            precise: self.precise,
+            text: self.style.text,
+            appearance: self.style.appearance
+                | (u8::from(
+                    self.style.appearance != 0 && self.style.written(StylePropId::APPEARANCE),
+                ) << 3),
+            relative: self.style.relative,
             parent: self.parent,
             rect: self.rect,
             baseline: self.baseline,
@@ -187,9 +326,9 @@ impl LayoutRow {
 }
 #[derive(Default)]
 pub struct LayoutSeam {
+    column: named::FontColumn,
     pub(crate) rows: PagedColumn<LayoutRow>,
     dirty: Vec<SlotId>,
-    pub(crate) touched: Vec<SlotId>,
     #[cfg(debug_assertions)]
     counters: LayoutCounters,
 }
@@ -199,11 +338,10 @@ impl LayoutSeam {
         {
             self.counters = LayoutCounters::default();
         }
-        debug_assert!(self.dirty.is_empty() && self.touched.is_empty());
+        debug_assert!(self.dirty.is_empty());
     }
     pub(crate) fn commit(&mut self) {
         self.dirty.clear();
-        self.touched.clear();
     }
     pub(crate) fn rollback_row(
         &mut self,
@@ -242,7 +380,7 @@ impl LayoutSeam {
         self.rows.get(id).map(|r| &r.style)
     }
     pub(crate) fn require_container(&self, id: SlotId) -> Result<(), CoreFault> {
-        if self.row(id)?.kind != LayoutKind::Container {
+        if self.row(id)?.kind.is_text() {
             return Err(CoreFault::TypeMismatch);
         }
         Ok(())
@@ -251,11 +389,7 @@ impl LayoutSeam {
         self.rows.get(id).ok_or(CoreFault::StaleSlot)
     }
     fn log(&mut self, id: SlotId, j: &mut TxnJournal) -> Result<(), CoreFault> {
-        if j.before_layout(id.slot, &mut self.rows)? {
-            self.touched.try_reserve(1)?;
-            self.touched.push(id);
-        }
-        Ok(())
+        j.before_layout(id, &mut self.rows)
     }
     fn edit(&mut self, id: SlotId, j: &mut TxnJournal) -> Result<&mut LayoutRow, CoreFault> {
         self.log(id, j)?;
@@ -283,7 +417,7 @@ impl LayoutSeam {
     ) -> Result<(), CoreFault> {
         if let Some(p) = row.parent {
             let parent = self.row(p)?;
-            if parent.kind != LayoutKind::Container {
+            if parent.kind.is_text() {
                 return Err(CoreFault::TypeMismatch);
             }
             row.prev = parent.last;
@@ -305,6 +439,7 @@ impl LayoutSeam {
             &row.state,
             &row.inline,
             row.parent.and_then(|p| self.style(p)),
+            self.column,
         )?;
         self.log(id, j)?;
         let inherits = row.style.inherits;
@@ -358,6 +493,7 @@ impl LayoutSeam {
                         if forward { next } else { Some(id) },
                         if forward { before } else { next },
                         r.rect.y,
+                        r.points()[1],
                         container.style.gap,
                         basis,
                     )
@@ -403,7 +539,7 @@ impl LayoutSeam {
                 self.last(l, true, j)?
             }
         }
-        if let Some((mut cursor, stop, mut y, gap, basis)) = patch {
+        if let Some((mut cursor, stop, mut y, mut point_y, gap, basis)) = patch {
             let gap = dimension(gap, basis)?;
             while cursor != stop {
                 let h = cursor.ok_or(CoreFault::StaleBase)?;
@@ -415,11 +551,16 @@ impl LayoutSeam {
                 cursor = row.next;
                 if row.participates {
                     let height = row.rect.height;
-                    if row.rect.y != y {
-                        self.edit(h, j)?.rect.y = y;
+                    let mut frame = row.points();
+                    if row.rect.y != y || frame[1] != point_y {
+                        frame[1] = point_y;
+                        let row = self.edit(h, j)?;
+                        row.rect.y = y;
+                        row.precise = PointFrame::pack(frame, row.rect, row.baseline);
                     }
                     if cursor != stop {
                         y = add(add(y, height)?, gap)?;
+                        point_y += frame[3] + points(gap);
                     }
                 }
             }
@@ -452,8 +593,8 @@ impl LayoutSeam {
         }
         while let Some(c) = child {
             let row = self.edit(c, j)?;
-            row.inherit_next = [None; 4];
-            row.inherit_prev = [None; 4];
+            row.inherit_next = [None; 7];
+            row.inherit_prev = [None; 7];
             child = row.next;
             row.parent = None;
             row.prev = None;
@@ -476,7 +617,7 @@ impl LayoutSeam {
         if self
             .rows
             .get(id)
-            .is_some_and(|r| r.kind == LayoutKind::Text && r.text != *text)
+            .is_some_and(|r| r.kind.is_text() && r.text != *text)
         {
             self.edit(id, j)?.text = text.clone();
             self.invalidate(id, j)?;
@@ -503,7 +644,7 @@ impl LayoutSeam {
         let Some(parent) = self.row(id)?.parent else {
             return Ok(());
         };
-        for port in 0..4 {
+        for port in 0..7 {
             let bit = 1 << port;
             if (old ^ new) & bit == 0 {
                 continue;
@@ -547,6 +688,7 @@ impl LayoutSeam {
                 &row.state,
                 &row.inline,
                 row.parent.and_then(|p| self.style(p)),
+                self.column,
             )?;
             if new == row.style {
                 continue;
@@ -597,10 +739,16 @@ impl LayoutSeam {
                 continue;
             };
             let (parent, before, available) = (row.parent, row.outer(), row.available);
+            let previous_points = row.points();
             let was_visible = row.participates;
+            let assigned = available.assigned.iter().any(Option::is_some);
             let after = self.solve(id, available, j, measurer, 0)?;
             if let Some(p) = parent {
-                if was_visible == self.row(id)?.participates && same(before, after) {
+                if !assigned
+                    && previous_points[2..] == self.row(id)?.points()[2..]
+                    && was_visible == self.row(id)?.participates
+                    && same(before, after)
+                {
                     #[cfg(debug_assertions)]
                     {
                         self.counters.boundary_short_circuits += 1;
@@ -635,38 +783,74 @@ impl LayoutSeam {
         let row = self.row(id)?;
         let style = &row.style;
         let space = available.space;
-        let width = style
-            .width
-            .length(space.width)?
-            .map(|v| v.max(0))
-            .or(available.fill_width.then_some(space.width));
-        let height = style
-            .height
-            .length(space.height)?
-            .map(|v| v.max(0))
-            .or(available.fill_height.then_some(space.height));
         let edge = add(
             dimension(style.padding, space.width)?,
             dimension(style.border, space.width)?,
         )?;
         let edges = mul(edge, 2)?;
+        let outer = |size: StyleValue, axis, basis, fill: bool| -> Result<Option<i32>, CoreFault> {
+            if let Some(size) = available.assigned[axis] {
+                return Ok(Some(size));
+            }
+            Ok(match size.length(basis)? {
+                Some(n) if style.border_box => Some(n.max(edges)),
+                Some(n) => Some(add(n.max(0), edges)?),
+                None => fill.then_some(basis),
+            })
+        };
+        let fill_width =
+            available.fill_width && (available.flex_item || row.kind != LayoutKind::Button);
+        let width = outer(style.width, 0usize, space.width, fill_width)?;
+        let height = outer(style.height, 1usize, space.height, available.fill_height)?;
         let content = Constraints::new(
             inset(width.unwrap_or(space.width), edges),
             inset(height.unwrap_or(space.height), edges),
         );
-        let hidden = style.display == Display::None;
-        let measured = if hidden {
-            Measurement::default()
-        } else if row.kind == LayoutKind::Text {
+        let caption = row
+            .parent
+            .and_then(|p| self.rows.get(p))
+            .is_some_and(|p| p.kind == LayoutKind::Button || p.caption);
+        let hidden = style.display == Display::None || caption;
+        let (measured, precise) = if hidden {
+            (Measurement::default(), None)
+        } else if row.kind == LayoutKind::Button {
+            let [width, height] = named::BUTTON_SIZE;
+            (
+                Measurement {
+                    width,
+                    height,
+                    baseline: height,
+                },
+                None,
+            )
+        } else if row.kind == LayoutKind::AbsentText && measurer.point_geometry() {
+            (Measurement::default(), None)
+        } else if row.kind.is_text() {
             let text = row.text.try_string()?;
-            let result = measurer.measure(&text, style.font_size, content.width)?;
+            let points = style.text.size(style.font_size);
+            let start = style.text.start;
+            let size = FontSize {
+                units: style.font_size,
+                points,
+                weight: match (style.text.weight, start.weight) {
+                    (0, 0) => 400,
+                    (0, start) => start,
+                    (own, _) => own,
+                },
+                leading: (start.leading != 0).then(|| f32::from_bits(start.leading) * points),
+            };
+            let (result, precise) = match row.kind {
+                LayoutKind::Field => measurer.field_receipt(false, size, content.width)?,
+                LayoutKind::TextArea => measurer.field_receipt(true, size, content.width)?,
+                _ => measurer.receipt(&text, size, content.width)?,
+            };
             if result.width < 0
                 || result.height < 0
                 || !(0..=result.height).contains(&result.baseline)
             {
                 return Err(CoreFault::OutOfBounds);
             }
-            result
+            (result, precise)
         } else {
             let flow = Flow {
                 row: style.display == Display::Flex && style.flex_direction == FlexDirection::Row,
@@ -684,10 +868,12 @@ impl LayoutSeam {
                 edge,
                 content,
                 definite_height: height.is_some(),
+                flex: style.display == Display::Flex,
             };
             self.flow(row.first, flow, j, measurer, depth + 1)?
         };
         let row = self.edit(id, j)?;
+        let [x, y, ..] = row.points();
         row.measured = measured;
         row.rect.width = if hidden {
             0
@@ -710,11 +896,91 @@ impl LayoutSeam {
         } else {
             add(edge, measured.baseline)?.min(row.rect.height)
         };
+        let [natural_w, natural_h, natural_b] = precise.unwrap_or([
+            points(measured.width),
+            points(measured.height),
+            points(measured.baseline),
+        ]);
+        let outer = |grid, fixed: Option<i32>, natural| {
+            if hidden || fixed.is_some() {
+                points(grid)
+            } else {
+                natural + points(edges)
+            }
+        };
+        let w = outer(row.rect.width, width, natural_w);
+        let h = outer(row.rect.height, height, natural_h);
+        let b = if hidden {
+            0.
+        } else {
+            (points(edge) + natural_b).min(h)
+        };
+        row.precise = PointFrame::pack([x, y, w, h, b], row.rect, row.baseline);
         row.available = available;
         row.dirty = false;
         row.participates = !hidden;
+        row.caption = caption;
         Ok(row.outer())
     }
+    fn flex_items(
+        &mut self,
+        first: Option<SlotId>,
+        flow: &Flow,
+        j: &mut TxnJournal,
+        measurer: &dyn TextMeasurer,
+        depth: u16,
+    ) -> Result<(Vec<(SlotId, Measurement)>, i32), CoreFault> {
+        let offer = Available {
+            space: flow.content,
+            assigned: [None; 2],
+            flex_item: flow.flex,
+            fill_width: !flow.row && flow.align == Align::Stretch,
+            fill_height: flow.row && flow.align == Align::Stretch && flow.definite_height,
+        };
+        let mut children = Vec::new();
+        let mut child = first;
+        let mut total = 0;
+        let mut cross = 0;
+        while let Some(id) = child {
+            #[cfg(debug_assertions)]
+            {
+                self.counters.child_visits += 1;
+            }
+            let size = self.solve(id, offer, j, measurer, depth)?;
+            let row = self.row(id)?;
+            child = row.next;
+            if !row.participates {
+                continue;
+            }
+            if !children.is_empty() {
+                total = add(total, flow.gap)?;
+            }
+            total = add(total, if flow.row { size.width } else { size.height })?;
+            cross = cross.max(size.height);
+            children.try_reserve(1)?;
+            children.push((id, size));
+        }
+        let line = if flow.definite_height {
+            flow.content.height
+        } else {
+            cross
+        };
+        if flow.row && flow.align == Align::Stretch && !flow.definite_height {
+            #[cfg(debug_assertions)]
+            {
+                self.counters.line_item_reads += children.len() as u64;
+            }
+            for (id, size) in &mut children {
+                if self.row(*id)?.style.height == StyleValue::Auto && size.height != line {
+                    let mut offer = self.row(*id)?.available;
+                    offer.assigned[1] = Some(line);
+                    *size = self.solve(*id, offer, j, measurer, depth)?;
+                }
+            }
+        }
+        Ok((children, line))
+    }
+
     fn flow(
         &mut self,
         first: Option<SlotId>,
@@ -722,7 +988,7 @@ impl LayoutSeam {
         j: &mut TxnJournal,
         measurer: &dyn TextMeasurer,
         depth: u16,
-    ) -> Result<Measurement, CoreFault> {
+    ) -> Result<(Measurement, Option<[f32; 3]>), CoreFault> {
         #[cfg(debug_assertions)]
         {
             self.counters.containers_laid_out += 1;
@@ -731,33 +997,33 @@ impl LayoutSeam {
         let mut cross = 0;
         let mut baseline = 0;
         let mut occupied = false;
-        let mut child = first;
-        while let Some(id) = child {
+        let (children, cross_extent) = self.flex_items(first, &flow, j, measurer, depth)?;
+        #[cfg(debug_assertions)]
+        {
+            self.counters.line_item_reads += children.len() as u64;
+        }
+        let precise = measurer.point_geometry();
+        let mut point_flow = PointFlow::default();
+        let point_extent = if precise && flow.row && !flow.definite_height {
             #[cfg(debug_assertions)]
             {
-                self.counters.child_visits += 1;
+                self.counters.line_item_reads += children.len() as u64;
             }
-            let size = self.solve(
-                id,
-                Available {
-                    space: flow.content,
-                    fill_width: !flow.row && flow.align == Align::Stretch,
-                    fill_height: flow.row && flow.align == Align::Stretch && flow.definite_height,
-                },
-                j,
-                measurer,
-                depth,
-            )?;
+            children.iter().try_fold(0f32, |h, (id, _)| {
+                Ok::<_, CoreFault>(h.max(self.row(*id)?.points()[3]))
+            })?
+        } else if flow.row {
+            points(cross_extent)
+        } else {
+            points(flow.content.width)
+        };
+        for (id, size) in children {
             let row = self.row(id)?;
-            child = row.next;
-            if row.style.display == Display::None {
-                continue;
-            }
             if occupied {
                 cursor = add(cursor, flow.gap)?;
             }
             let (main_size, cross_size, cross_space) = if flow.row {
-                (size.width, size.height, flow.content.height)
+                (size.width, size.height, cross_extent)
             } else {
                 (size.height, size.width, flow.content.width)
             };
@@ -765,8 +1031,8 @@ impl LayoutSeam {
                 .checked_sub(cross_size)
                 .ok_or(CoreFault::IntegerOverflow)?;
             let offset = match flow.align {
-                Align::Center if !flow.row || flow.definite_height => free / 2,
-                Align::End if !flow.row || flow.definite_height => free,
+                Align::Center => free / 2,
+                Align::End => free,
                 _ => 0,
             };
             let (x, y) = if flow.row {
@@ -783,10 +1049,20 @@ impl LayoutSeam {
                 x
             };
             let (x, y) = (add(flow.edge, x)?, add(flow.edge, y)?);
-            if (row.rect.x, row.rect.y) != (x, y) {
+            let packed = if precise {
+                let mut frame = row.points();
+                point_flow.observe(row.precise.is_some());
+                let pos = point_flow.place(frame, &flow, occupied, point_extent);
+                frame[..2].copy_from_slice(&pos);
+                PointFrame::pack(frame, Rect { x, y, ..row.rect }, row.baseline)
+            } else {
+                None
+            };
+            if (row.rect.x, row.rect.y, row.precise) != (x, y, packed) {
                 let r = self.edit(id, j)?;
                 r.rect.x = x;
                 r.rect.y = y;
+                r.precise = packed;
             }
             if !occupied {
                 baseline = add(y - flow.edge, size.baseline)?;
@@ -800,11 +1076,14 @@ impl LayoutSeam {
         } else {
             (cross, cursor)
         };
-        Ok(Measurement {
-            width,
-            height,
-            baseline,
-        })
+        Ok((
+            Measurement {
+                width,
+                height,
+                baseline,
+            },
+            point_flow.result(flow.row),
+        ))
     }
 }
 fn dimension(v: StyleValue, basis: i32) -> Result<i32, CoreFault> {
@@ -818,6 +1097,7 @@ struct Flow {
     edge: i32,
     content: Constraints,
     definite_height: bool,
+    flex: bool,
 }
 
 #[cfg(test)]
@@ -836,7 +1116,7 @@ mod tests {
         let c = seeds::edit_list(|t| {
             let s = &mut t.session;
             s.layout
-                .flush_boundaries(&mut s.scratch.journal, &Monospace, |_, _| false)
+                .flush_boundaries(&mut s.scratch.journal, &MONOSPACE, |_, _| false)
         });
         assert!(!seeds::isolated(c));
         assert_eq!((c.containers_laid_out, c.child_visits), (1, 10_000));
