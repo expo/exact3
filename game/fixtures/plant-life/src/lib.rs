@@ -9,6 +9,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod art;
 pub mod balance;
 pub mod drawn;
 pub mod farm;

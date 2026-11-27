@@ -4,9 +4,9 @@ use crate::disk::{claim, file_error};
 use exact_store_files::{FileLayer, Refusal as FileError};
 use exact_store_web::native::runs::Layout;
 use exact_store_web::native::{
-    change_header, header_version, identity, layout_slot_bytes, manifest_files, manifest_logs,
-    read_layout, read_root, read_selector, read_slot, run_headers, selector_bytes, slot_bytes,
-    Group, Selector, Slot, SLOT_FILES, UNIT,
+    change_header, header_version, layout_slot_bytes, manifest_file, manifest_files, manifest_logs,
+    manifest_slot, read_selector, read_slots, run_headers, selector_bytes, slot_bytes, Group, Ids,
+    Selector, Slot, RECOVERED, SELECTED, SLOTS, SLOT_FILES, UNIT,
 };
 use std::{
     collections::BTreeMap,
@@ -19,6 +19,7 @@ use std::{
 mod log;
 mod names;
 mod volume;
+use log::STEP;
 use names::Names;
 pub(crate) use volume::Volume;
 
@@ -36,11 +37,11 @@ fn data_error(e: Refusal) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, e)
 }
 fn active_path(path: &Path, s: Selector) -> PathBuf {
-    path.join(format!("{:032x}", s.incarnation))
+    path.join(format!("{:032x}", s.store))
 }
 /// The first header that holds among format 1's two slots and format 2's four.
 fn legacy_version(dir: &Path, names: &mut Names) -> Result<Option<u32>, Refusal> {
-    for (n, slots) in [("0", 4), ("1", 1)] {
+    for (n, slots) in [("0", SLOTS as u64), ("1", 1)] {
         names.read(&dir.join(n)).map_err(host_error)?;
         let file = match File::open(dir.join(n)) {
             Ok(f) => f,
@@ -107,8 +108,15 @@ fn abandoned(dir: &Path, names: &mut Names) -> Result<bool, Refusal> {
         let e = e.map_err(host_error)?;
         let name = e.file_name();
         let name = name.to_str().unwrap_or_default();
-        let len = e.metadata().map_err(host_error)?.len();
-        let record = name.starts_with('r') || (name.starts_with('l') && len > UNIT as u64);
+        // A log holds a record when a frame begins its second unit.
+        let mut tag = [0; 8];
+        let framed = name.starts_with('l')
+            && File::open(e.path())
+                .and_then(|f| f.read_at(&mut tag, UNIT as u64))
+                .map_err(host_error)?
+                != 0
+            && tag != [0; 8];
+        let record = name.starts_with('r') || framed;
         if record || !(name == "0" || volume::own_name(name)) {
             return Ok(false);
         }
@@ -127,6 +135,8 @@ pub struct NativeDirectory {
     events: std::rc::Rc<std::cell::RefCell<Vec<exact_store_faults::NativeOp>>>,
     #[cfg(test)]
     medium: std::rc::Rc<std::cell::RefCell<explore_tests::Medium>>,
+    #[cfg(any(test, feature = "observe"))]
+    draws: std::rc::Rc<std::cell::Cell<u64>>,
 }
 
 impl NativeDirectory {
@@ -143,7 +153,22 @@ impl NativeDirectory {
             events: Default::default(),
             #[cfg(test)]
             medium: Default::default(),
+            // The instruments draw a sequence of their own, which differs by partition.
+            #[cfg(any(test, feature = "observe"))]
+            draws: std::rc::Rc::new(std::cell::Cell::new(if cfg!(test) {
+                partition as u64 ^ 0x5eed
+            } else {
+                0
+            })),
         }
+    }
+
+    /// Draws identities from a sequence that starts at `seed` instead of the kernel's
+    /// generator, for a check that compares bytes; zero restores the kernel's.
+    #[cfg(any(test, feature = "observe"))]
+    pub fn with_draws(self, seed: u64) -> Self {
+        self.draws.set(seed);
+        self
     }
     /// The first key of each key family the store's parts keep apart (LLP
     /// 1172.026.004.002.000 §2.1), ascending. A store told none has one family.
@@ -186,6 +211,10 @@ impl NativeDirectory {
             names.by_name = self.by_name.clone();
             names.events = self.events.clone();
             names.medium = self.medium.clone();
+        }
+        #[cfg(any(test, feature = "observe"))]
+        {
+            names.draws = self.draws.clone();
         }
         names
     }
@@ -254,30 +283,32 @@ impl NativeDirectory {
             }
             names.directory(path).map_err(host_error)?;
         }
+        let _ = incarnation;
+        self.initialize(path, lease, epoch)
+    }
+    /// Makes a store with a fresh identity: its incarnation directory, slots file and
+    /// first log, then the selector naming it.
+    fn initialize(&self, path: &Path, lease: File, epoch: Epoch) -> Result<Handle, Refusal> {
+        let mut names = self.names();
         let s = Selector {
             partition: self.partition,
-            incarnation,
-            epoch,
+            store: names.draw().map_err(host_error)?,
         };
-        self.initialize(path, s, lease)
-    }
-    fn initialize(&self, path: &Path, s: Selector, lease: File) -> Result<Handle, Refusal> {
         let active = active_path(path, s);
-        let mut names = self.names();
         names.mkdir(&active).map_err(host_error)?;
         names.directory(path).map_err(host_error)?;
         // A root of generation 0 names nothing and identifies the format before any root does.
         let mut slots = slot_bytes(
             Slot {
-                incarnation: s.incarnation,
+                store: s.store,
                 ..Slot::default()
             },
             false,
         );
-        slots.resize(4 * UNIT, 0);
+        slots.resize(SLOTS * UNIT, 0);
         names.bytes(&active.join("0"), &slots).map_err(host_error)?;
-        let volume = Volume::blank(active, s, lease, self.names())?;
-        let handle = self.attach(volume, s.epoch)?;
+        let volume = Volume::blank(active, s, lease, self.names(), epoch)?;
+        let handle = self.attach(volume, epoch)?;
         names
             .bytes(&path.join("selector"), &selector_bytes(s))
             .map_err(host_error)?;
@@ -301,20 +332,23 @@ impl StoreDirectory for NativeDirectory {
     type Handle = Handle;
     fn open(&self, path: &Path, epoch: Epoch) -> Result<Handle, Refusal> {
         let lease = self.lock(path)?;
-        let mut s = self.selected(path)?;
-        if epoch < s.epoch {
-            return Err(Refusal::Superseded {
-                requested: epoch,
-                recorded: s.epoch,
-            });
-        }
-        let v = Volume::load(active_path(path, s), s, lease, self.names())?;
-        let handle = self.attach(v, epoch)?;
-        if s.epoch != epoch {
-            s.epoch = epoch;
+        let s = self.selected(path)?;
+        let v = Volume::load(active_path(path, s), s, lease, self.names(), epoch)?;
+        // An epoch above the root's is in a synced root and its synced first head before
+        // the open returns. Until a root records that its selector is durable, such an open
+        // first publishes the selector again, as it did when the selector held the epoch:
+        // before any root can carry the epoch, so an open that fails here repeats it.
+        let raised = v.root.epoch < epoch;
+        if raised {
             self.names()
                 .bytes(&path.join("selector"), &selector_bytes(s))
                 .map_err(host_error)?;
+        }
+        let handle = self.attach(v, epoch)?;
+        if raised {
+            handle.disk.begin(false)?;
+            let granted = handle.disk.grant();
+            handle.disk.settle(false, granted)?;
         }
         Ok(handle)
     }
@@ -333,25 +367,15 @@ impl StoreDirectory for NativeDirectory {
             old,
             lease.try_clone().map_err(host_error)?,
             self.names(),
-        )?;
-        drop(verified);
-        let mut incarnation = old.incarnation.checked_add(1).ok_or(Refusal::Full)?;
-        let mut names = self.names();
-        while names
-            .exists(&active_path(path, Selector { incarnation, ..old }))
-            .map_err(host_error)?
-        {
-            incarnation = incarnation.checked_add(1).ok_or(Refusal::Full)?;
+            0,
+        );
+        match verified {
+            Ok(v) => drop(v),
+            Err(Refusal::Superseded { .. }) => {}
+            Err(e) => return Err(e),
         }
-        let h = self.initialize(
-            path,
-            Selector {
-                incarnation,
-                epoch: 0,
-                ..old
-            },
-            lease,
-        )?;
+        let mut names = self.names();
+        let h = self.initialize(path, lease, 0)?;
         names.read(&active).map_err(host_error)?;
         for e in fs::read_dir(&active).map_err(host_error)? {
             names
@@ -371,5 +395,7 @@ mod cuts_tests;
 mod explore_tests;
 #[cfg(test)]
 mod fence_tests;
+#[cfg(test)]
+mod laws_tests;
 #[cfg(test)]
 mod names_tests;

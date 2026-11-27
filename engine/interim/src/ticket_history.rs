@@ -36,24 +36,6 @@ impl<S: Answering> Interim<S> {
     }
 
     #[inline(always)]
-    pub(super) fn turn_effects(&mut self, cause: &Cause<Firing<S>>) -> (Vec<Ticket>, Vec<Ticket>) {
-        if S::CALLS {
-            if let (Cause::Deliver(ticket), Some(runner)) = (cause, self.runner.as_mut()) {
-                if self.at.issued.get(ticket) == Some(&Verdict::Consumed) {
-                    Self::retire_ticket(
-                        &mut self.at,
-                        &mut self.replies,
-                        runner,
-                        *ticket,
-                        Verdict::Consumed,
-                    );
-                }
-            }
-        }
-        self.effects()
-    }
-
-    #[inline(always)]
     pub(super) fn keep_cancelled(
         at: &mut Ledger,
         replies: &mut Option<Box<ReplyBook<S::Clock>>>,
@@ -70,7 +52,7 @@ impl<S: Answering> Interim<S> {
         }
     }
 
-    fn retire_ticket(
+    pub(super) fn retire_ticket(
         at: &mut Ledger,
         replies: &mut Option<Box<ReplyBook<S::Clock>>>,
         runner: &mut Runner<S>,

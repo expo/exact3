@@ -170,21 +170,21 @@ fn every_cut_file_operation_reopens() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// The newest head names a root this open published, a whole log's end and its last commit.
+/// The newest head names a root this open published and a synced end within its log.
 fn advertises_root(path: &Path, host: &NativeDirectory) -> bool {
     use exact_store_web::native::read_slot;
     let active = host.active(path).unwrap();
     let slots = fs::read(active.join("0")).unwrap();
     let selector = fs::read(path.join("selector")).unwrap();
     let head = exact_store_reader::native_head(&selector, &slots).unwrap();
-    let log = active.join(format!("l{}-{}", head.logs[1], head.versions[1]));
-    (0..2)
+    (0..3)
         .filter_map(|i| read_slot(&slots[i * UNIT..(i + 1) * UNIT], false))
         .any(|root| {
-            (head.manifest, head.logs, head.versions) == (root.manifest, root.logs, root.versions)
+            let log = active.join(root.log_name(1));
+            (head.root, head.manifest, head.logs, head.identities)
+                == (root.generation, root.manifest, root.logs, root.ids)
+                && fs::metadata(log).is_ok_and(|m| head.ends[1] <= m.len())
         })
-        && Some(head.ends[1]) == fs::metadata(log).ok().map(|m| m.len())
-        && Ok(head.commit) == reader(path, host)
 }
 
 /// No space while a reopen rewrites its log or publishes it refuses the open whole.
@@ -237,17 +237,17 @@ fn reopen_without_space_writes_no_head_and_no_selector() {
         // The loaded log stays as it was until its rewrite is published.
         let lease = host.lock(path).unwrap();
         let s = host.selected(path).unwrap();
-        let mut v = Volume::load(active_path(path, s), s, lease, host.names()).unwrap();
+        let mut v = Volume::load(active_path(path, s), s, lease, host.names(), 1_000).unwrap();
         let live = v.root.logs[1];
         let state = |v: &Volume| match &v.files[&live] {
             Entry {
                 path,
-                version,
+                id,
                 contents: Contents::Log(l),
                 ..
             } => (
                 path.clone(),
-                *version,
+                *id,
                 l.physical,
                 l.logical,
                 l.last,
@@ -258,7 +258,7 @@ fn reopen_without_space_writes_no_head_and_no_selector() {
         let loaded = state(&v);
         fail_at(&host.fault, k, io::ErrorKind::StorageFull, allocates());
         // Once a synced root names the new log, the volume holds that log.
-        if v.flush(live).is_err() && v.root.versions[1] == loaded.1 && state(&v) != loaded {
+        if v.flush(live).is_err() && v.root.ids[1] == loaded.1 && state(&v) != loaded {
             failures.push(format!(
                 "operation {k}: a refused rewrite replaced the loaded log"
             ));

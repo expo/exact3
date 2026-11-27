@@ -36,7 +36,7 @@ mod text;
 use exact_game_core::components;
 use exact_game_core::math::Vec3;
 
-pub use producer::models::{ModelArrival, ModelAssets, ModelLook};
+pub use producer::models::{ArrivalFault, ModelArrival, ModelAssets, ModelLook};
 pub use producer::Solids;
 #[doc(hidden)]
 pub use producer::SolidsFault;

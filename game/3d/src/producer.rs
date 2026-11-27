@@ -158,6 +158,9 @@ pub enum SolidsFault {
     DeclinedCasts,
     /// A material that declines the sun's shadow receives it.
     DeclinedReceives,
+    /// A move that turns an owner's handedness leaves its model counted in the
+    /// winding it was drawn in.
+    TurnsUncounted,
 }
 
 /// A shape as it is drawn: where its indices, as given and reversed, and its

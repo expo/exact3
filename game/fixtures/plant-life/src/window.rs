@@ -99,9 +99,19 @@ pub fn lines(read: &Read, at: Vec3) -> (String, String) {
     (status.to_uppercase(), prompt.to_uppercase())
 }
 
-/// The window's producers: the page's, and the captions' text.
-pub fn producers(renderer: &mut exact_game_render_core::Renderer) {
+/// The directory the art's bake wrote, which a window reads.
+pub fn baked() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/art/baked")
+}
+
+/// The window's producers: the page's, its art with every group written before
+/// the first frame, and the captions' text.
+pub fn producers(
+    art: &(Vec<u8>, Vec<(u64, Vec<u8>)>),
+    renderer: &mut exact_game_render_core::Renderer,
+) {
     crate::host::producers(renderer);
+    crate::art::arrive_all(renderer, &art.0, &art.1).expect("the baked art arrives");
     renderer.add(Sprites::new(Atlas::flat(1, 1, &[[255; 4]])).text());
 }
 
@@ -131,16 +141,25 @@ fn heard(run: Run, reader: Reader) -> Consumer {
     )))
 }
 
+/// A window's start of game `G`, which plays as [`Drawn`]: the drawn garden's
+/// identity, seed, producers with its art (refused while the art is not baked)
+/// and sound.
+pub fn start<G: Game<Args = Args>>() -> Result<exact_game_native::Start<G>, String> {
+    let art = crate::art::baked(&baked())?;
+    Ok(
+        exact_game_native::Start::new(crate::IDENTITY, Args::default())
+            .seed(crate::SEED)
+            .producers(move |r| producers(&art, r))
+            .consumer(heard),
+    )
+}
+
 /// Plant Life in a window: the page's picture and keys, its captions, and sound.
-pub fn window() -> exact_game_native::Options<Windowed> {
-    let start = exact_game_native::Start::new(crate::IDENTITY, Args::default())
-        .seed(crate::SEED)
-        .producers(producers)
-        .consumer(heard);
-    exact_game_native::Options {
+pub fn window() -> Result<exact_game_native::Options<Windowed>, String> {
+    Ok(exact_game_native::Options {
         title: "Plant Life",
-        start,
+        start: start()?,
         bindings: Some(crate::drawn::bindings()),
         size: [1024.0, 640.0],
-    }
+    })
 }

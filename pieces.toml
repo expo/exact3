@@ -1701,6 +1701,7 @@ grow = [
     [345, "Read format 2's root slot (LLP 1172.026.004.002.000 §2.6): six table roots, the run-file list, and each table's pages under their checksums; refuse a part outside its listed file or end, two parts that overlap, a family's parts out of key order, and referenced bytes that disagree with the parts; decode every part as a run and let the newest decide a key; with the seed that does not check overlap."],
     [1, "The independent reader keeps to a part's listed interval, so it reads a layout with a merge in progress (LLP 1172.026.004.002.000 §3)."],
     [6, "Refuse a selected root at the last commit number and check the successor before replaying each log."],
+    [132, "Native format 2's bytes of slice 2 (LLP 1172.026.004.002.001 §2, §5, §6) read from their text: the 64-byte frame header under the log's store and file identities, the chain walk with its session rule, floors and their copies and the witnesses past its end, the zero read past it, CRC-32 enclosing sums, three roots and two heads with two heads of one generation and a root that cannot advance refused, the 212-byte manifest file and the selector without its epoch; the reader is 1,504 counted lines."],
 ]
 
 [[piece]]
@@ -2307,6 +2308,7 @@ ceiling = 450
 grow = [
     [33, "Seal frames under their log's identity and CRC-32, read a copy only at its records' aligned end, read a header's version only under its checksum, and share one root predicate."],
     [81, "Read and write the root slot's layout (LLP 1172.026.004.002.000 §2.6): the table roots, the run-file list with each file's end and referenced bytes, and the layout's commit; a run file's header states its tear unit."],
+    [244, "Native format 2's bytes of slice 2 (LLP 1172.026.004.002.001 §2, §5, §6): the 64-byte frame header with store, file and session identities, the chain walk with its session rule and the witnesses past its end, the floor and its copy, CRC-32 enclosing sums, three roots and two heads with the epoch, the manifest's identity and each log's synced end, the 212-byte manifest file, the selector without its epoch, and the seeded chain and head readings its checks refuse. 564 to 808 counted lines."],
 ]
 
 [[piece]]
@@ -2322,6 +2324,7 @@ grow = [
     [97, "Publish a layout to the root slot after syncing the appended run files, keep format 1's view of a manifest with no runs at first commit 1, and pass the parts' families, seed and seal to the engine; the cut explorer and the publication counts run over the layout."],
     [152, "Route every sync, directory sync and read through one seam the instruments replace, set free space at open and charge it as files grow, and keep one stop record per call: a refusal before the first visible write leaves the files unchanged, a failure after it answers every later call until reopen, files a failed call made are unlinked before it returns, and admission keeps two units for the close's floor."],
     [9, "The host passes a check's scaled part limits and slice bound to the engine, and the cut explorer runs a history whose merges are sliced."],
+    [147, "Native format 2's bytes of slice 2 (LLP 1172.026.004.002.001 §2, §4, §5): random store, file and session identities, the log allocated in 1 MiB steps before a call's first visible write, a root to the older slot not holding the anchor and its synced first head, a head only where a synced end changed, the owed floor left to maintenance and the close, a recovery log named by its identity until the open is reordered, and the raised epoch's root. 1,412 to 1,559 counted lines."],
 ]
 
 [[piece]]

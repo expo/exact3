@@ -3,7 +3,7 @@
 
 #[path = "../../asset/tests/models/mod.rs"]
 mod files;
-use exact_game_3d::{ModelAssets, ModelLook, Solids};
+use exact_game_3d::{ArrivalFault, ModelAssets, ModelLook, Solids};
 use exact_game_asset::{model, Catalogue, Cells, Entry, Kind, Model, Sampling, Shelf};
 use exact_game_core::*;
 use exact_game_render_core::*;
@@ -45,6 +45,17 @@ fn digest(bytes: &[u8]) -> u64 {
 }
 
 fn records(warn: bool) -> (Vec<u8>, Vec<(u64, Vec<u8>)>) {
+    records_with(warn, 256)
+}
+
+/// Texel bytes of a picture of `side` on a side with its mips.
+fn texels(side: u32) -> u32 {
+    (side * side * 4 - 1) / 3 * 4
+}
+
+/// Two models of one and three triangles, and with `warn` a picture of `side`
+/// on a side, with its mips, which they name in a slot not drawn.
+fn records_with(warn: bool, side: u32) -> (Vec<u8>, Vec<(u64, Vec<u8>)>) {
     let triangle = files::triangle();
     let source = model::ModelRecord::read(&triangle).unwrap();
     let mut material = source.material(0).unwrap();
@@ -88,15 +99,16 @@ fn records(warn: bool) -> (Vec<u8>, Vec<(u64, Vec<u8>)>) {
         records.push((digest(&bytes), bytes));
     }
     if warn {
-        let bytes = exact_game_asset::model_picture::write(256, false, &vec![255; 349524]).unwrap();
+        let pixels = vec![255; texels(side) as usize];
+        let bytes = exact_game_asset::model_picture::write(side, false, &pixels).unwrap();
         entries.push(Entry {
             handle: 3,
             digest: digest(&bytes),
             bytes: bytes.len() as u32,
             kind: Kind::ModelPicture,
             sampling: Sampling::Linear,
-            size: [256; 2],
-            cells: Cells::Grid([9, 1]),
+            size: [side; 2],
+            cells: Cells::Grid([side.trailing_zeros() + 1, 1]),
             ..entries[0]
         });
         records.push((digest(&bytes), bytes));
@@ -275,4 +287,84 @@ fn unsupported_slots_warn_once_per_model_across_repeated_arrivals() {
             .count(),
         2
     );
+}
+
+/// Steps a group of two models and a picture of `side` on a side, with its
+/// mips, under `bound` until it has arrived: the steps it took and the bytes it
+/// wrote, or the first step that wrote more than the bound, the last included.
+fn steps(side: u32, bound: u32, fault: Option<ArrivalFault>) -> Result<(u32, u32), String> {
+    let (catalogue, records) = records_with(true, side);
+    let assets = ModelAssets::new(Shelf::default(), &catalogue).unwrap();
+    let mut solids = Solids::new();
+    solids.models(assets.clone());
+    let mut r = Renderer::new(Default::default(), 1, 1);
+    r.add(solids);
+    let mut arrival = assets.group("start", bound).unwrap();
+    if let Some(fault) = fault {
+        arrival.inject(fault);
+    }
+    loop {
+        let Some(digest) = arrival.wanted().next() else {
+            break;
+        };
+        let bytes = records.iter().find(|v| v.0 == digest).unwrap().1.clone();
+        arrival.record(digest, bytes).unwrap();
+    }
+    let (mut steps, mut written) = (0, 0);
+    loop {
+        let done = arrival.step(&mut r).unwrap();
+        steps += 1;
+        if arrival.written() > bound {
+            let over = arrival.written();
+            return Err(format!(
+                "step {steps} wrote {over} bytes, over a bound of {bound}"
+            ));
+        }
+        written += arrival.written();
+        if done {
+            return Ok((steps, written));
+        }
+    }
+}
+
+/// A group arrives in steps of its bound: its bytes over the bound, and a
+/// step for each of its three records' ends that ends a step short of it, at
+/// two bounds and at two pictures sixteenfold apart.
+fn bounded(fault: Option<ArrivalFault>) -> Result<(), String> {
+    for side in [256, 1024] {
+        for bound in [65_536, 8_192] {
+            let (steps, written) = steps(side, bound, fault)?;
+            if written < texels(side) {
+                return Err(format!("{written} bytes written of a picture of {side}"));
+            }
+            let most = written.div_ceil(bound) + 3;
+            if steps > most {
+                return Err(format!(
+                    "{steps} steps for a picture of {side} at a bound of {bound}, over {most}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_group_arrives_in_steps_of_its_bound_at_two_sizes() {
+    bounded(None).unwrap();
+}
+
+#[test]
+fn seeded_last_record_written_whole_is_refused() {
+    let refused = bounded(Some(ArrivalFault::LastWhole));
+    if cfg!(debug_assertions) {
+        assert!(refused.unwrap_err().contains("over a bound"));
+    }
+}
+
+#[test]
+fn seeded_picture_written_a_row_a_step_is_refused() {
+    let refused = bounded(Some(ArrivalFault::RowAStep));
+    if cfg!(debug_assertions) {
+        assert!(refused.unwrap_err().contains("steps for a picture of 256"));
+    }
 }

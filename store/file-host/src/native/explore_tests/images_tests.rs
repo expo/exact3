@@ -3,7 +3,7 @@
 //! frame, a field at zero, one or its maximum, a file cut short, a name added, missing
 //! or made a directory), each opened by the writer and the independent reader.
 use super::*;
-use exact_store_web::native::{identity, read_selector};
+use exact_store_web::native::{read_head, read_root, read_selector};
 
 /// A valid store, an earlier image of it, the same history in another partition, and
 /// every row its partition acknowledged.
@@ -100,22 +100,7 @@ fn bases(keep: &dyn Fn(&str) -> bool) -> Vec<Base> {
         .collect()
 }
 
-/// CRC-32C, as slots and the selector seal their bytes.
-fn crc32c(b: &[u8]) -> u32 {
-    let mut c = !0u32;
-    for &byte in b {
-        c ^= u32::from(byte);
-        for _ in 0..8 {
-            c = if c & 1 == 1 {
-                (c >> 1) ^ 0x82F6_3B78
-            } else {
-                c >> 1
-            };
-        }
-    }
-    !c
-}
-/// CRC-32 under the reflected IEEE polynomial, as a frame is summed.
+/// CRC-32 under the reflected IEEE polynomial, as frames, slots and the selector are summed.
 fn crc32(parts: &[&[u8]]) -> u32 {
     let mut c = !0u32;
     for &byte in parts.iter().flat_map(|p| p.iter()) {
@@ -137,11 +122,11 @@ const TAGS: [&[u8; 8]; 3] = [b"ExGroup2", b"ExEntry2", b"ExFloor2"];
 fn frames(b: &[u8]) -> Vec<(usize, usize, usize)> {
     let mut out = Vec::new();
     for at in
-        (UNIT..b.len().saturating_sub(32)).filter(|&i| TAGS.iter().any(|t| b[i..i + 8] == **t))
+        (UNIT..b.len().saturating_sub(64)).filter(|&i| TAGS.iter().any(|t| b[i..i + 8] == **t))
     {
-        let n = u32::from_le_bytes(b[at + 24..at + 28].try_into().unwrap()) as usize;
+        let n = u32::from_le_bytes(b[at + 56..at + 60].try_into().unwrap()) as usize;
         let (mut pos, mut first) = (at, true);
-        for mut count in [32, n] {
+        for mut count in [64, n] {
             while count != 0 {
                 if !first && pos.is_multiple_of(UNIT) {
                     pos += 8;
@@ -159,20 +144,9 @@ fn frames(b: &[u8]) -> Vec<(usize, usize, usize)> {
     out
 }
 
-/// The identity a log's frames are summed under, from its name and the selector.
-fn log_identity(image: &Image, name: &str) -> Option<[u8; 28]> {
-    let s = read_selector(image.get("selector")?).ok()?;
-    let (n, v) = name
-        .rsplit('/')
-        .next()?
-        .strip_prefix('l')?
-        .split_once('-')?;
-    Some(identity(s.incarnation, n.parse().ok()?, v.parse().ok()?))
-}
-
 fn active(image: &Image) -> String {
     let s = read_selector(&image["selector"]).unwrap();
-    format!("{:032x}/", s.incarnation)
+    format!("{:032x}/", s.store)
 }
 
 /// A damaged image, the class it counts in and its reproduction.
@@ -274,9 +248,10 @@ fn mutants(base: &Base, stride: usize, want: &dyn Fn(&str) -> bool, each: &mut d
                     m,
                 );
             }
-            if role == "slots" && u < 4 {
-                // A root slot in a head's place and the converse, and the other parity.
-                for v in [u ^ 2, u ^ 1] {
+            if role == "slots" && u < 5 {
+                // A root slot in a head's place and the converse, and another of its kind.
+                let others = if u < 3 { [3, (u + 1) % 3] } else { [0, 7 - u] };
+                for v in others {
                     let mut m = image.clone();
                     m.get_mut(name).unwrap()[v * UNIT..(v + 1) * UNIT]
                         .copy_from_slice(&b[range.clone()]);
@@ -287,7 +262,7 @@ fn mutants(base: &Base, stride: usize, want: &dyn Fn(&str) -> bool, each: &mut d
                     );
                 }
                 // A slot's header from another slot, its own checksum left in place.
-                for v in (0..4).filter(|&v| v != u) {
+                for v in (0..5).filter(|&v| v != u) {
                     let mut m = image.clone();
                     m.get_mut(name)
                         .unwrap()
@@ -345,9 +320,6 @@ fn mutants(base: &Base, stride: usize, want: &dyn Fn(&str) -> bool, each: &mut d
     // resealed inside a valid frame, and fields at zero, one and their maximum.
     for name in names.iter().filter(|n| file_role(n) == "log") {
         let b = &image[name];
-        let Some(id) = log_identity(image, name) else {
-            continue;
-        };
         for (i, &(at, end, n)) in frames(b).iter().enumerate() {
             for (source, other) in [
                 ("another partition", base.donor.get(name)),
@@ -364,7 +336,7 @@ fn mutants(base: &Base, stride: usize, want: &dyn Fn(&str) -> bool, each: &mut d
                     m,
                 );
             }
-            if at % UNIT + 32 + n > UNIT {
+            if at % UNIT + 64 + n > UNIT {
                 continue;
             }
             let original = &b[at..end];
@@ -372,31 +344,31 @@ fn mutants(base: &Base, stride: usize, want: &dyn Fn(&str) -> bool, each: &mut d
                 .filter(|&o| o != at && &b[o..o + (end - at)] == original)
                 .collect();
             let reseal = |header: &mut Vec<u8>, data: &[u8]| {
-                let sum = crc32(&[&header[..28], &id, data]);
-                header[28..32].copy_from_slice(&sum.to_le_bytes());
+                let sum = crc32(&[&header[..60], data]);
+                header[60..64].copy_from_slice(&sum.to_le_bytes());
             };
             for (what, extra) in [
                 ("one byte 0x55", vec![0x55]),
                 ("ten zero bytes", vec![0; 10]),
                 ("sixteen zero bytes", vec![0; 16]),
             ] {
-                if at % UNIT + 32 + n + extra.len() > UNIT {
+                if at % UNIT + 64 + n + extra.len() > UNIT {
                     continue;
                 }
-                let mut header = b[at..at + 32].to_vec();
-                header[24..28].copy_from_slice(&((n + extra.len()) as u32).to_le_bytes());
-                let mut data = b[at + 32..at + 32 + n].to_vec();
+                let mut header = b[at..at + 64].to_vec();
+                header[56..60].copy_from_slice(&((n + extra.len()) as u32).to_le_bytes());
+                let mut data = b[at + 64..at + 64 + n].to_vec();
                 data.extend(&extra);
                 reseal(&mut header, &data);
                 for both in [false, true] {
                     let mut m = image.clone();
                     let f = m.get_mut(name).unwrap();
                     for o in std::iter::once(at).chain(copies.iter().copied().filter(|_| both)) {
-                        if f.len() < o + 32 + data.len() {
-                            f.resize(o + 32 + data.len(), 0);
+                        if f.len() < o + 64 + data.len() {
+                            f.resize(o + 64 + data.len(), 0);
                         }
-                        f[o..o + 32].copy_from_slice(&header);
-                        f[o + 32..o + 32 + data.len()].copy_from_slice(&data);
+                        f[o..o + 64].copy_from_slice(&header);
+                        f[o + 64..o + 64 + data.len()].copy_from_slice(&data);
                     }
                     let copies = if both { " and its copy" } else { "" };
                     push(
@@ -408,13 +380,13 @@ fn mutants(base: &Base, stride: usize, want: &dyn Fn(&str) -> bool, each: &mut d
             }
             // A further frame of the group after this one, carrying only zero bytes.
             for (what, zeros) in [("ten zero bytes", 10), ("sixteen zero bytes", 16)] {
-                if end % UNIT + 32 + zeros > UNIT || end % UNIT == 0 {
+                if end % UNIT + 64 + zeros > UNIT || end % UNIT == 0 {
                     continue;
                 }
                 let mut header = b"ExEntry2".to_vec();
-                header.extend(&b[at + 8..at + 16]);
+                header.extend(&b[at + 8..at + 48]);
                 let logical =
-                    u64::from_le_bytes(b[at + 16..at + 24].try_into().unwrap()) + n as u64;
+                    u64::from_le_bytes(b[at + 48..at + 56].try_into().unwrap()) + n as u64;
                 header.extend(logical.to_le_bytes());
                 header.extend((zeros as u32).to_le_bytes());
                 header.extend([0; 4]);
@@ -426,11 +398,11 @@ fn mutants(base: &Base, stride: usize, want: &dyn Fn(&str) -> bool, each: &mut d
                     let shift = end - at;
                     for o in std::iter::once(at).chain(copies.iter().copied().filter(|_| both)) {
                         let o = o + shift;
-                        if f.len() < o + 32 + zeros {
-                            f.resize(o + 32 + zeros, 0);
+                        if f.len() < o + 64 + zeros {
+                            f.resize(o + 64 + zeros, 0);
                         }
-                        f[o..o + 32].copy_from_slice(&header);
-                        f[o + 32..o + 32 + zeros].copy_from_slice(&data);
+                        f[o..o + 64].copy_from_slice(&header);
+                        f[o + 64..o + 64 + zeros].copy_from_slice(&data);
                     }
                     let copies = if both { " and its copy" } else { "" };
                     push(
@@ -441,16 +413,17 @@ fn mutants(base: &Base, stride: usize, want: &dyn Fn(&str) -> bool, each: &mut d
                 }
             }
             for (field, offset, width) in [
-                ("origin", 8, 8),
-                ("logical offset", 16, 8),
-                ("length", 24, 4),
+                ("session", 32, 8),
+                ("origin", 40, 8),
+                ("logical offset", 48, 8),
+                ("length", 56, 4),
             ] {
                 for (v, value) in [("zero", 0u64), ("one", 1), ("maximum", u64::MAX)] {
-                    let mut header = b[at..at + 32].to_vec();
+                    let mut header = b[at..at + 64].to_vec();
                     header[offset..offset + width].copy_from_slice(&value.to_le_bytes()[..width]);
-                    reseal(&mut header, &b[at + 32..at + 32 + n]);
+                    reseal(&mut header, &b[at + 64..at + 64 + n]);
                     let mut m = image.clone();
-                    m.get_mut(name).unwrap()[at..at + 32].copy_from_slice(&header);
+                    m.get_mut(name).unwrap()[at..at + 64].copy_from_slice(&header);
                     push(
                         format!("frame {field} at {v}, resealed"),
                         format!("{name} frame {i} {field} {v}"),
@@ -462,21 +435,24 @@ fn mutants(base: &Base, stride: usize, want: &dyn Fn(&str) -> bool, each: &mut d
     }
     // Slot and selector fields at zero, one and their maximum, resealed.
     let slots = active(image) + "0";
-    let fields: [(&str, &str, usize, usize, usize); 10] = [
+    let fields: [(&str, &str, usize, usize, usize); 13] = [
         ("slot", "generation", 32, 8, UNIT),
-        ("slot", "manifest serial", 40, 8, UNIT),
-        ("slot", "frozen log", 48, 4, UNIT),
-        ("slot", "live log", 52, 4, UNIT),
-        ("slot", "frozen version", 56, 8, UNIT),
-        ("slot", "live version", 64, 8, UNIT),
-        ("slot", "live end", 80, 8, UNIT),
+        ("slot", "epoch", 40, 8, UNIT),
+        ("slot", "manifest number", 48, 4, UNIT),
+        ("slot", "flags", 52, 4, UNIT),
+        ("slot", "manifest identity", 56, 8, UNIT),
+        ("slot", "frozen log", 64, 4, UNIT),
+        ("slot", "live log", 68, 4, UNIT),
+        ("slot", "frozen identity", 72, 8, UNIT),
+        ("slot", "live identity", 80, 8, UNIT),
         ("slot", "commit", 88, 8, UNIT),
-        ("selector", "epoch", 48, 8, 64),
-        ("selector", "incarnation", 32, 8, 64),
+        ("slot", "root generation or first table", 96, 8, UNIT),
+        ("slot", "live end or table", 112, 8, UNIT),
+        ("selector", "store", 32, 8, 64),
     ];
     for (kind, field, offset, width, size) in fields {
         let targets: Vec<(String, usize)> = if kind == "slot" {
-            (0..4).map(|s| (slots.clone(), s * UNIT)).collect()
+            (0..5).map(|s| (slots.clone(), s * UNIT)).collect()
         } else {
             vec![("selector".into(), 0)]
         };
@@ -485,10 +461,10 @@ fn mutants(base: &Base, stride: usize, want: &dyn Fn(&str) -> bool, each: &mut d
                 let mut m = image.clone();
                 let f = &mut m.get_mut(&name).unwrap()[start..start + size];
                 f[offset..offset + width].copy_from_slice(&value.to_le_bytes()[..width]);
-                let sum = crc32c(&f[..size - 4]);
+                let sum = crc32(&[&f[..size - 4]]);
                 f[size - 4..].copy_from_slice(&sum.to_le_bytes());
                 let which = if kind == "slot" {
-                    ["root", "root", "head", "head"][start / UNIT]
+                    ["root", "root", "root", "head", "head"][start / UNIT]
                 } else {
                     ""
                 };
@@ -520,8 +496,9 @@ fn mutants(base: &Base, stride: usize, want: &dyn Fn(&str) -> bool, each: &mut d
         "0.stage",
         "m99.stage",
         "m18446744073709551615.stage",
-        "t2-99",
-        "l2-99",
+        "t99",
+        "l99",
+        "l2-0000000000000063",
         "r99",
     ];
     for extra in ["selector-notes", "selector.stage", "x"]
@@ -779,19 +756,39 @@ fn explore(stride: usize, only: Option<&[&str]>) -> (Vec<Violation>, usize) {
                                 .into_iter()
                                 .map(|(law, detail)| (law, m.class.clone(), detail))
                                 .collect();
-                        // Recovery never reads a head slot: damage confined to one leaves the store whole.
+                        // Damage confined to the head slots leaves the store whole, except where
+                        // it leaves two valid heads of one generation or the newer valid head above
+                        // every root: both decoders refuse those (§6).
                         let slots = active(&base.image) + "0";
                         let heads_only = m.image.len() == base.image.len()
                             && m.image
                                 .iter()
                                 .all(|(k, v)| *k == slots || base.image.get(k) == Some(v))
                             && m.image.get(&slots).is_some_and(|v| {
-                                v.len() == 4 * UNIT
-                                    && v[..2 * UNIT] == base.image[&slots][..2 * UNIT]
+                                v.len() == 5 * UNIT
+                                    && v[..3 * UNIT] == base.image[&slots][..3 * UNIT]
                             });
+                        let refused = heads_only && {
+                            let v = &m.image[&slots];
+                            let store = read_selector(&m.image["selector"]).unwrap().store;
+                            let unit = |s: usize| &v[s * UNIT..(s + 1) * UNIT];
+                            let heads: Vec<_> =
+                                (3..5).filter_map(|s| read_head(unit(s), store)).collect();
+                            let newest = (0..3)
+                                .filter_map(|s| read_root(unit(s)))
+                                .map(|r| r.generation)
+                                .max();
+                            let head = heads.iter().max_by_key(|h| h.generation);
+                            (heads.len() == 2 && heads[0].generation == heads[1].generation)
+                                || head.is_some_and(|h| Some(h.root) > newest)
+                        };
+                        let read = super::reader(&m.image).map(|r| r.0);
                         if heads_only
-                            && super::reader(&m.image).map(|r| r.0)
-                                != Ok(base.rows.clone().into_iter().collect())
+                            && if refused {
+                                read.is_ok()
+                            } else {
+                                read != Ok(base.rows.clone().into_iter().collect())
+                            }
                         {
                             broken.push((
                                 "head-damage-refused",

@@ -1,4 +1,5 @@
 use super::*;
+use exact_runner::runner::RequestLinks;
 use exact_runner::RunnerLinks;
 use std::ops::{Deref, DerefMut};
 
@@ -9,8 +10,25 @@ type InstallInputBindings = fn(&mut host::Host);
 #[derive(Clone, Copy)]
 pub struct Links {
     pub router: Option<fn(&RouterSelection) -> SelectedRouter>,
+    pub requests: Option<SelectedRequests>,
     #[doc(hidden)]
     pub runner: RunnerLinks,
+}
+
+/// The request protocol and committed-work collector for the plain host.
+#[derive(Clone, Copy)]
+pub struct SelectedRequests {
+    pub(super) protocol: &'static RequestLinks,
+    pub(super) declared: ReplyLinks<Declared>,
+}
+
+impl SelectedRequests {
+    const fn linked(protocol: &'static RequestLinks) -> Self {
+        Self {
+            protocol,
+            declared: ReplyLinks::LINKED,
+        }
+    }
 }
 
 /// Whether this plan needs a selected router's live input bindings.
@@ -30,11 +48,13 @@ pub struct SelectedRouter {
 impl Links {
     pub const CORE: Self = Self {
         router: None,
+        requests: None,
         runner: RunnerLinks::CORE,
     };
 
     pub const ALL: Self = Self {
         router: Some(checked_router),
+        requests: Some(SelectedRequests::linked(&RequestLinks::LINKED)),
         runner: RunnerLinks {
             router: None,
             ..RunnerLinks::ALL
@@ -65,6 +85,7 @@ impl From<RunnerLinks> for Links {
     fn from(runner: RunnerLinks) -> Self {
         Self {
             router: runner.router.map(|_| checked_router as _),
+            requests: runner.requests.map(SelectedRequests::linked),
             runner: RunnerLinks {
                 router: None,
                 ..runner

@@ -175,14 +175,20 @@
     "total": 268603,
     "grow": [
       {"bytes": 1075, "for": "the bridge and the render core's seams as they land: a world's publications and a page's controls"},
-      {"bytes": 2519, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"}
+      {"bytes": 28111, "for": "the art as models from files: model looks and their producer, the catalogue, each group's arrival, the asset shell's calls"},
+      {"bytes": 1673, "for": "a host's bound given to the art's arrival, its calls under the session's guard, a catalogue that lacks a model refused naming its file, a winding drawn only while an owner draws in it, unripe fruit recoloured and growth through each stage"},
+      {"bytes": 2519, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"},
+      {"bytes": 254, "for": "a plant drawn as its soil mound and its model on it, the orchard's trees with theirs"}
     ]
   },
   "plant-life-stable": {
     "total": 317055,
     "grow": [
       {"bytes": 1445, "for": "the bridge and the render core's seams as they land: a world's publications and a page's controls"},
-      {"bytes": 2502, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"}
+      {"bytes": 30846, "for": "the art as models from files: model looks and their producer, the catalogue, each group's arrival, the asset shell's calls"},
+      {"bytes": 2012, "for": "a host's bound given to the art's arrival, its calls under the session's guard, a catalogue that lacks a model refused naming its file, a winding drawn only while an owner draws in it, unripe fruit recoloured and growth through each stage"},
+      {"bytes": 2502, "for": "local lights in a lit view and an app's mount of a world: what a page reads with the view's buffers, the clusters and the bounded bridge in the tree"},
+      {"bytes": 84, "for": "a plant drawn as its soil mound and its model on it, the orchard's trees with theirs"}
     ]
   }
 }

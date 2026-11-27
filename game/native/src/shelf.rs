@@ -36,7 +36,7 @@ pub(crate) fn make<G: Game>(
     let arrive = [exact_game_2d::arrive, decodes_itself][usize::from(itself)];
     session.shelve(read("catalogue")?, add, arrive)?;
     let named = |refused: Refusal| named(baked, refused.into());
-    for digest in session.wanted() {
+    for digest in session.wanted().map_err(named)? {
         let Ok(bytes) = read(&format!("records/{digest:016x}")) else {
             return Err(named(session.absent()));
         };

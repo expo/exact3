@@ -3,7 +3,9 @@
 mod build;
 mod checked;
 mod links;
-pub use links::{checked_router, CheckedRouterRequest, Links, RouterSelection, SelectedRouter};
+pub use links::{
+    checked_router, CheckedRouterRequest, Links, RouterSelection, SelectedRequests, SelectedRouter,
+};
 mod input;
 #[cfg(test)]
 mod input_identity_tests;
@@ -54,20 +56,56 @@ impl From<RunnerLinks> for Linked {
         Links::from(links).into()
     }
 }
-/// A registry's links with the seek entry typed for its data source.
+/// A registry's links with interpreter and reply entries typed for its data source.
 pub struct SelectedLinks<S: Answering = Declared> {
     router: Option<fn(&RouterSelection) -> SelectedRouter>,
     publish: Publish,
     runner: RunnerSelection<S>,
+    replies: Option<ReplyLinks<S>>,
 }
 
-impl<S: Answering> From<Linked> for SelectedLinks<S> {
+impl From<Linked> for SelectedLinks {
     #[inline(always)]
-    fn from(Linked(links, publish): Linked) -> Self {
+    fn from(linked: Linked) -> Self {
+        Self::for_plan_inputs::<true>(linked)
+    }
+}
+
+impl SelectedLinks {
+    #[inline(always)]
+    fn for_plan_inputs<const INPUTS: bool>(linked: Linked) -> Self {
+        Self::with_replies(linked, INPUTS, |entry| entry.declared)
+    }
+}
+
+impl<S: Answering> SelectedLinks<S> {
+    #[inline(always)]
+    fn for_answers(linked: Linked) -> Self {
+        Self::with_replies(linked, true, |_| ReplyLinks::LINKED)
+    }
+
+    #[inline(always)]
+    fn with_replies(
+        Linked(links, publish): Linked,
+        clock_inputs: bool,
+        select: impl FnOnce(SelectedRequests) -> ReplyLinks<S>,
+    ) -> Self {
+        let (requests, replies) = match links.requests {
+            Some(link) => {
+                let reply = select(link);
+                (Some(link.protocol), Some(reply))
+            }
+            None => (None, None),
+        };
         Self {
             router: links.router,
             publish,
-            runner: links.runner.into(),
+            runner: RunnerSelection::with_reply_driver(
+                links.runner,
+                requests,
+                clock_inputs.then(Runner::reply_driver),
+            ),
+            replies,
         }
     }
 }
@@ -194,7 +232,7 @@ impl<S: Answering> Calls for Calling<S> {
             .unwrap_or_default()
     }
 }
-use replies::ReplyBook;
+use replies::{ReplyBook, ReplyLinks};
 #[derive(Clone, Debug)]
 pub struct Capability {
     ticket: Ticket,
@@ -213,6 +251,7 @@ type Edit<S> = fn(&mut Interim<S>, String, String) -> Result<Answered, Verdict>;
 pub struct Interim<S: Answering = Declared> {
     app: PathBuf,
     replies: Option<Box<ReplyBook<S::Clock>>>,
+    reply_links: Option<ReplyLinks<S>>,
     plan: Plan,
     links: RunnerSelection<S>,
     input: Input<S>,
@@ -261,6 +300,8 @@ struct Ledger {
     issued: BTreeMap<Ticket, Verdict>,
     #[cfg(test)]
     reply_cost: [usize; 3],
+    #[cfg(test)]
+    request_collections: usize,
     work: Vec<Work<Capability>>,
     cancelled: Vec<Ticket>,
     url: String,
@@ -311,7 +352,7 @@ impl Interim<Declared> {
             session,
             host,
             viewport,
-            links,
+            SelectedLinks::for_plan_inputs::<INPUTS>(links.into()),
             Self::select_input::<INPUTS>(Self::host_input::<INPUTS>()),
         )
     }
@@ -343,7 +384,7 @@ impl Interim<Declared> {
             session,
             platform,
             viewport,
-            links.into().into(),
+            SelectedLinks::for_plan_inputs::<INPUTS>(links.into()),
         )
     }
 
@@ -414,7 +455,7 @@ impl<S: Answering> Interim<S> {
             session,
             host,
             viewport,
-            links,
+            SelectedLinks::for_answers(links.into()),
             Self::select_input::<true>(Self::host_input::<true>()),
         )
     }
@@ -424,12 +465,11 @@ impl<S: Answering> Interim<S> {
         session: u64,
         host: Box<dyn Platform>,
         viewport: Viewport,
-        links: impl Into<Linked>,
+        links: SelectedLinks<S>,
         input: SelectedInput<S>,
     ) -> Result<Self, String> {
         let plan = Plan::decode(plan).map_err(|e| e.to_string())?;
         let host: std::rc::Rc<dyn Platform> = host.into();
-        let links = links.into().into();
         Self::planned(
             plan,
             session,
@@ -451,6 +491,7 @@ impl<S: Answering> Interim<S> {
             router,
             publish,
             runner,
+            replies,
         } = links;
         let router = links::resolve_router(router, &plan);
         let links = runner.with_router(router.as_ref().map(|selected| selected.factory), &plan)?;
@@ -485,6 +526,7 @@ impl<S: Answering> Interim<S> {
             input,
             app: PathBuf::new(),
             replies: None,
+            reply_links: replies,
             plan,
             links,
             map: None,
@@ -588,7 +630,11 @@ impl<S: Answering> Interim<S> {
         target: Option<String>,
         handler: Option<String>,
     ) -> Verdict {
-        let (released, cancelled) = self.turn_effects(&cause);
+        let delivered = match &cause {
+            Cause::Deliver(ticket) if S::CALLS => Some(*ticket),
+            _ => None,
+        };
+        let (released, cancelled) = self.effects(delivered);
         if verdict == Verdict::CommitRefused {
             layout::invalidate_unfinished_input(&mut self.scene, &self.plan, self.runner.as_ref());
         }
@@ -657,9 +703,16 @@ impl<S: Answering> Interim<S> {
     }
     /// Collect the runner's committed effects. The route and its presentation are
     /// published from the same accepted change.
-    fn effects(&mut self) -> (Vec<Ticket>, Vec<Ticket>) {
+    fn effects(&mut self, delivered: Option<Ticket>) -> (Vec<Ticket>, Vec<Ticket>) {
+        if let Some(links) = self.reply_links {
+            return (links.collect)(self, delivered);
+        }
+        self.retain_routes();
+        (Vec::new(), Vec::new())
+    }
+
+    fn retain_routes(&mut self) {
         let at = &mut self.at;
-        let (mut released, mut cancelled) = (vec![], vec![]);
         if let Some(runner) = self.runner.as_mut() {
             let changed = runner.take_router_change();
             let routes_changed = changed.is_some();
@@ -674,53 +727,7 @@ impl<S: Answering> Interim<S> {
                 ..at.scene_facts()
             };
             layout::retain_input(&mut self.scene, runner, &facts);
-            for out in runner.take_requests() {
-                let ticket = out.ticket;
-                let mut capability = Capability {
-                    ticket,
-                    session: self.scene.session(),
-                    generation: 1,
-                    owner: 0,
-                    stamp: None,
-                };
-                at.issued.insert(ticket, Verdict::Queued);
-                released.push(ticket);
-                if S::CALLS {
-                    self.replies
-                        .get_or_insert_with(Default::default)
-                        .issue(&mut capability);
-                }
-                if record::call_issued!(self, runner, out, capability, S) {
-                    continue;
-                }
-                at.work.push(Work {
-                    capability,
-                    target: out.target,
-                    method: out.request.method,
-                    url: out.request.url,
-                    headers: out.request.headers,
-                    body: out.request.body,
-                    forced: out.forced,
-                });
-            }
-            for (ticket, status) in &mut at.issued {
-                #[cfg(test)]
-                {
-                    at.reply_cost[0] += 1;
-                }
-                if Self::ticket_cancelled(runner, *ticket, *status) {
-                    *status = Verdict::Cancelled;
-                    cancelled.push(*ticket);
-                }
-            }
         }
-        Self::keep_cancelled(
-            at,
-            &mut self.replies,
-            self.runner.as_mut(),
-            record::settled!(self, cancelled),
-        );
-        (released, cancelled)
     }
     fn texts(&self, node: Node) -> Result<Vec<String>, Verdict> {
         let kernel = self.runner.as_ref().ok_or(Verdict::Ended)?.kernel();

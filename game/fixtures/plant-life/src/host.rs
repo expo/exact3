@@ -7,14 +7,15 @@
 //! delivered), and a page is told each note as an event; neither changes what the
 //! world emits, so its hash and its saves are the simulation's.
 
+use crate::art::Models;
 use crate::hud::{Note, What};
 use crate::{FED, NOTE, PICKED, PLANTED, REFILLED, WATERED};
-use exact_game_3d::Shadows;
 use exact_game_audio::{
     Audio, BusId, Envelope, Gain, Noise, Oscillator, Pitch, Play, SoundId, Source, Wave, PLAY,
 };
 use exact_game_core::data;
 use exact_game_core::{Cue, CueKey, Outbound};
+use exact_game_session::Arrives;
 use exact_game_session::{Entry, Unread};
 
 /// The actions a page presses: the simulation's, and the view's.
@@ -147,17 +148,56 @@ pub fn with_heard<R>(unread: Unread<'_>, take: impl FnOnce(Unread<'_>) -> R) -> 
     })
 }
 
-/// The garden's producers: its lit solids with the sun's shadows, and the lit
-/// post that exposes and tone-maps the scene, which its view asks for.
+/// The garden's producers before its art arrives: the lit post that exposes
+/// and tone-maps the scene, which its view asks for. Its solids, which draw the
+/// art, are added when the art's catalogue is shelved (`art::add`).
 pub fn producers(renderer: &mut exact_game_render_core::Renderer) {
-    let mut solids = crate::look::solids();
-    solids.shadows(Shadows::new().cascades(2).size(2048).distance(40.0));
-    renderer.add(solids);
     // A page built with the seed `unlit-post` has no lit post, so its lit view is refused at attach.
     #[cfg(not(plant_life_seed_unlit))]
     renderer.add(exact_game_post::Post::builtins().lit());
     // Both hosts attach the garden's view as view 0.
     renderer.light(exact_game_core::ViewId(0));
+}
+
+/// A page's shelving of the art (the asset shell's `shelve`): adds the solids
+/// that draw it from the catalogue in the input, and leaves in the output the
+/// digests of every record to fetch, as little-endian `u64`s.
+pub fn shelve(s: &mut exact_game_web::Session) -> u32 {
+    let catalogue = std::mem::take(&mut s.bytes);
+    let done = s.shared().shelve_with(catalogue, crate::art::add);
+    let wanted = s.shared().arrives(|m: &mut Models| m.wanted());
+    s.output.clear();
+    wanted
+        .unwrap_or_default()
+        .iter()
+        .for_each(|d| s.output.extend(d.to_le_bytes()));
+    s.done(done)
+}
+
+fn missed((why, handle): exact_game_asset::Missed) -> exact_game_session::Refusal {
+    exact_game_session::refusal::asset(handle, why.code(), why.fix())
+}
+
+/// Gives the record in the input, fetched by `digest`.
+pub fn record(s: &mut exact_game_web::Session, digest: u64) -> u32 {
+    let bytes = std::mem::take(&mut s.bytes);
+    let done = s.shared().arrives(|m: &mut Models| m.record(digest, bytes));
+    s.done(done.and_then(|r| r.map_err(missed)))
+}
+
+/// Refuses arrival, naming the first record that has not come.
+pub fn absent(s: &mut exact_game_web::Session) -> u32 {
+    let first = s.shared().arrives(|m: &mut Models| m.missing());
+    let refused =
+        first.and_then(|h| Err(missed((exact_game_asset::Refused::Absent, h.unwrap_or(0)))));
+    s.done(refused)
+}
+
+/// Leaves in the output the frame that writes the last step of arrival.
+pub fn upload(s: &mut exact_game_web::Session) -> u32 {
+    let done = s.shared().upload();
+    let done = done.map(|frame| s.encode(frame, false));
+    s.done(done)
 }
 
 impl exact_game_web::WebGame for crate::Drawn {
@@ -264,8 +304,18 @@ mod page {
     use super::Told;
     use exact_game_web_sound::Sound;
 
-    exact_game_web::export!(crate::Drawn);
+    exact_game_web::export!(crate::Drawn, supplied);
     exact_game_web_store::export!();
+
+    // The asset shell's calls, arriving the art as `art::Models` does.
+    exact_game_web::calls! {
+        shelve(s) -> u32 = super::shelve(s);
+        record(s, digest: u64) -> u32 = super::record(s, digest);
+        absent(s) -> u32 = super::absent(s);
+        arrived(s) -> u32 = u32::from(s.shared().arrived());
+        upload(s) -> u32 = super::upload(s);
+        pictures_facts(_s) -> u64 = <exact_game_asset::Facts as exact_game_core::Component>::ID;
+    }
 
     exact_game_web::calls! {
         bridge_new(s, publications: bool) -> *mut Told = Box::into_raw(Box::new(Told::new(s, publications)));

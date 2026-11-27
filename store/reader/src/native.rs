@@ -1,19 +1,56 @@
-//! Independent decoding of the native selector, root and group envelopes.
+//! Independent decoding of the native selector, slots, manifest file and log chain (LLP
+//! 1172.026.004.002.001 §2, §5 and §6).
 use super::*;
 use alloc::{format, string::String};
 
 type Image = BTreeMap<String, Vec<u8>>;
+const SELECTOR: u8 = 4;
+const ROOT: u8 = 5;
+const HEAD: u8 = 6;
+/// The slots file: three roots, then two heads.
+const SLOTS: usize = 5;
+/// The run files a slot names: what fits a head, whose layout begins at byte 120.
+const SLOT_FILES: usize = (UNIT - 4 - 220) / 20;
+/// The engine's manifest slot, the store and file identities and a CRC-32.
+const MANIFEST_FILE: usize = SLOT + 28;
+const FRAME: usize = 64;
+const COPY_LIMIT: usize = 65536;
+const MAX_FRAME: usize = 5 * 1024 * 1024;
+const FIRST: &[u8; 8] = b"ExGroup2";
+const MORE: &[u8; 8] = b"ExEntry2";
+const FLOOR: &[u8; 8] = b"ExFloor2";
+
 fn record_header(b: &[u8], kind: u8) -> bool {
     b.get(..8) == Some(&MAGIC)
         && b.get(8..12) == Some(&[2, 0, kind, if kind == LOG { 12 } else { 0 }])
         && b.get(..16).and_then(sealed).is_some()
 }
-fn fixed(b: &[u8], kind: u8, n: usize, fields: usize) -> bool {
-    b.len() == n
-        && record_header(b, kind)
-        && sealed(b).is_some()
-        && b[fields..n - 4].iter().all(|v| *v == 0)
+
+/// CRC-32 (reflected 0xEDB88320), the sum that encloses a self-summed region: under the
+/// CRC-32C its records and headers end in, a region and its own sum would cancel.
+fn crc32(parts: &[&[u8]]) -> u32 {
+    let mut c = !0u32;
+    for &byte in parts.iter().flat_map(|p| p.iter()) {
+        c ^= u32::from(byte);
+        for _ in 0..8 {
+            c = if c & 1 == 1 {
+                (c >> 1) ^ 0xEDB8_8320
+            } else {
+                c >> 1
+            };
+        }
+    }
+    !c
 }
+
+/// Bytes closed by a CRC-32 of everything before their last four.
+fn closed(b: &[u8]) -> bool {
+    let Some(at) = b.len().checked_sub(4) else {
+        return false;
+    };
+    u32_at(b, at) == Some(crc32(&[&b[..at]]))
+}
+
 fn common(mut b: Vec<u8>, kind: u8) -> Result<Vec<u8>, Outcome> {
     if !record_header(&b, kind) {
         return refuse(Rule::Header);
@@ -23,66 +60,158 @@ fn common(mut b: Vec<u8>, kind: u8) -> Result<Vec<u8>, Outcome> {
     b[12..16].copy_from_slice(&sum.to_le_bytes());
     Ok(b)
 }
+
+/// The store identity a valid selector names, whatever its partition.
+fn selector_store(selector: &[u8]) -> Option<[u8; 16]> {
+    let valid = selector.len() == 64
+        && record_header(selector, SELECTOR)
+        && u32_at(selector, 48) == Some(2)
+        && selector[52..60].iter().all(|v| *v == 0)
+        && closed(selector);
+    bytes_at(selector, 32).filter(|s| valid && *s != [0; 16])
+}
+
 pub fn native_directory(partition: u128, selector: &[u8]) -> Option<String> {
-    (fixed(selector, 4, 64, 60)
-        && bytes_at(selector, 16) == Some(partition.to_le_bytes())
-        && u32_at(selector, 56) == Some(2))
-    .then(|| {
-        format!(
-            "{:032x}",
-            u128::from_le_bytes(bytes_at(selector, 32).unwrap())
-        )
+    let store = selector_store(selector)?;
+    (bytes_at(selector, 16) == Some(partition.to_le_bytes()))
+        .then(|| format!("{:032x}", u128::from_le_bytes(store)))
+}
+
+/// A valid root's generation: its fields as §2 states them and its layout within the slot.
+fn root_generation(b: &[u8]) -> Option<u64> {
+    if b.len() != UNIT || !record_header(b, ROOT) || !closed(b) {
+        return None;
+    }
+    let l = layout(b)?;
+    let flags = u32_at(b, 52)?;
+    let log = |j: usize| u32_at(b, 64 + 4 * j).unwrap_or(0);
+    let id = |j: usize| u64_at(b, 72 + 8 * j).unwrap_or(0);
+    let named = |j: usize| (log(j) == 0) == (id(j) == 0) && (log(j) != 0 || flags & (2 << j) == 0);
+    let generation = u64_at(b, 32)?;
+    (generation >= 1
+        && u32_at(b, 48)? >= 1
+        && u64_at(b, 56)? != 0
+        && flags & !7 == 0
+        && log(1) != 0
+        && named(0)
+        && named(1)
+        && l.files.len() <= SLOT_FILES
+        && b[l.used..UNIT - 4].iter().all(|v| *v == 0))
+    .then_some(generation)
+}
+
+/// The most recent complete advertisement, for offline inspection of the slots file.
+#[derive(Debug, PartialEq, Eq)]
+pub struct NativeHead {
+    pub generation: u64,
+    /// The generation of the root the head was written under.
+    pub root: u64,
+    pub manifest: u32,
+    pub logs: [u32; 2],
+    pub identities: [u64; 2],
+    /// Each log's synced end.
+    pub ends: [u64; 2],
+    pub commit: u64,
+}
+
+/// A head of this store whose generation can still advance; any other is ignored.
+fn head_slot(b: &[u8], store: &[u8; 16]) -> Option<NativeHead> {
+    if b.len() != UNIT || !record_header(b, HEAD) || !closed(b) || b[16..32] != store[..] {
+        return None;
+    }
+    let generation = u64_at(b, 32).filter(|&g| g >= 1 && g != u64::MAX)?;
+    Some(NativeHead {
+        generation,
+        root: u64_at(b, 96)?,
+        manifest: u32_at(b, 48)?,
+        logs: [u32_at(b, 64)?, u32_at(b, 68)?],
+        identities: [u64_at(b, 72)?, u64_at(b, 80)?],
+        ends: [u64_at(b, 104)?, u64_at(b, 112)?],
+        commit: u64_at(b, 88)?,
     })
+}
+
+/// The newer valid head; `Err` when the two valid heads share a generation.
+fn newer_head(store: &[u8; 16], slots: &[u8]) -> Result<Option<NativeHead>, Outcome> {
+    let mut heads: Vec<NativeHead> = slots[3 * UNIT..SLOTS * UNIT]
+        .chunks_exact(UNIT)
+        .filter_map(|b| head_slot(b, store))
+        .collect();
+    heads.sort_by_key(|h| h.generation);
+    if heads.len() == 2 && heads[0].generation == heads[1].generation {
+        return refuse(Rule::Manifest);
+    }
+    Ok(heads.pop())
+}
+
+pub fn native_head(selector: &[u8], slots: &[u8]) -> Option<NativeHead> {
+    let store = selector_store(selector)?;
+    if slots.len() != SLOTS * UNIT {
+        return None;
+    }
+    newer_head(&store, slots).ok()?
 }
 
 /// The image contains names relative to the selected incarnation directory.
 pub fn read_native(partition: u128, selector: &[u8], files: &BTreeMap<String, Vec<u8>>) -> Outcome {
     decode(partition, selector, files).unwrap_or_else(|e| e)
 }
+
+/// The epoch the root records; an open at a higher epoch publishes a root that carries it.
+fn epoch_of(root: &[u8], _selector: &[u8]) -> u64 {
+    u64_at(root, 40).unwrap_or(0)
+}
+
 fn decode(partition: u128, selector: &[u8], files: &Image) -> Result<Outcome, Outcome> {
     native_directory(partition, selector).ok_or(Outcome::CannotRecover(Rule::Missing))?;
+    let owner = selector_store(selector).ok_or(Outcome::CannotRecover(Rule::Missing))?;
     let file = |s: &str| files.get(s).ok_or(Outcome::CannotRecover(Rule::Missing));
     let slots = file("0")?;
-    if slots.len() != 4 * UNIT {
+    if slots.len() != SLOTS * UNIT {
         return refuse(Rule::Manifest);
     }
-    // A root's generation names its slot by parity; it names a manifest and a live log,
-    // and a version exactly where it names a log.
-    let mut roots = slots[..2 * UNIT]
-        .chunks_exact(UNIT)
-        .zip(0..)
-        .filter(|(b, i)| {
-            let at = |o: usize| u64_at(b, o).unwrap_or(0);
-            let log = |j: usize| u32_at(b, 48 + 4 * j).unwrap_or(0);
-            layout(b).is_some_and(|l| fixed(b, 5, UNIT, l.used))
-                && at(32).checked_sub(1).is_some_and(|g| g % 2 == *i)
-                && at(40) != 0
-                && log(1) != 0
-                && (0..2).all(|j| (log(j) == 0) == (at(56 + 8 * j) == 0))
-        })
-        .map(|(b, _)| b)
-        .collect::<Vec<_>>();
-    roots.sort_by_key(|b| u64_at(b, 32));
-    let root = roots
+    // Every valid root is this store's; the newest is selected, and no two share a generation.
+    let mut roots = Vec::new();
+    for b in slots[..3 * UNIT].chunks_exact(UNIT) {
+        if let Some(generation) = root_generation(b) {
+            if b[16..32] != owner {
+                return refuse(Rule::Manifest);
+            }
+            roots.push((generation, b));
+        }
+    }
+    roots.sort_by_key(|r| r.0);
+    let (generation, root) = roots
         .pop()
         .ok_or(Outcome::CannotRecover(Rule::NoManifest))?;
-    if roots.last().is_some_and(|b| b[32..40] == root[32..40]) || root[16..32] != selector[32..48] {
+    if roots.last().is_some_and(|r| r.0 == generation) {
         return refuse(Rule::Manifest);
     }
-    if u64_at(root, 88) == Some(u64::MAX) {
+    // A head follows its root's sync, and the anchor's slot is not written while a head is
+    // under it: a head above every valid root says that root was damaged after its sync.
+    if newer_head(&owner, slots)?.is_some_and(|h| h.root > generation) {
+        return refuse(Rule::Manifest);
+    }
+    // A counter that cannot advance is damage (§6, Counters).
+    if u64_at(root, 88) == Some(u64::MAX) || generation == u64::MAX {
         return refuse(Rule::Sequence);
     }
-    let manifest = common(
-        file(&format!("m{}", u64_at(root, 40).unwrap()))?.clone(),
-        MANIFEST,
-    )?;
+    let named = file(&format!("m{}", u32_at(root, 48).unwrap()))?;
+    if named.len() != MANIFEST_FILE
+        || !closed(named)
+        || named[SLOT..SLOT + 16] != owner
+        || named[SLOT + 16..SLOT + 24] != root[56..64]
+    {
+        return refuse(Rule::Manifest);
+    }
+    let manifest = common(named[..SLOT].to_vec(), MANIFEST)?;
     if let Some(m) = bare(&manifest) {
         return parted(root, selector, &m, files);
     }
     let Slot::Valid(m) = slot(&manifest, Seed::Sound) else {
         return refuse(Rule::Manifest);
     };
-    let logs = [u32_at(root, 48).unwrap(), u32_at(root, 52).unwrap()];
+    let logs = [u32_at(root, 64).unwrap(), u32_at(root, 68).unwrap()];
     if m.logs.is_empty()
         || logs
             .iter()
@@ -99,36 +228,40 @@ fn decode(partition: u128, selector: &[u8], files: &Image) -> Result<Outcome, Ou
     }
     logs_of(root, files, &mut virtual_files)?;
     let mut store = recover(&virtual_files, &m, Seed::Sound)?;
-    store.epoch = store.epoch.max(u64_at(selector, 48).unwrap());
+    store.epoch = store.epoch.max(epoch_of(root, selector));
     Ok(Outcome::Store(store))
 }
 
-/// The logs a root names, each unpacked to format 1's log, into `virtual_files`.
+/// The logs a root names, each unpacked to format 1's log, into `virtual_files`. A log is
+/// `l<n>`, or `l<n>-<its identity in 16 hex digits>` where the root's flag says a
+/// recovery wrote it.
 fn logs_of(root: &[u8], files: &Image, virtual_files: &mut Files) -> Result<Vec<u32>, Outcome> {
     let mut named = Vec::new();
+    let flags = u32_at(root, 52).unwrap_or(0);
     for i in 0..2 {
-        let n = u32_at(root, 48 + 4 * i).unwrap();
+        let n = u32_at(root, 64 + 4 * i).unwrap();
         if n == 0 {
             continue;
         }
-        let version = u64_at(root, 56 + 8 * i).unwrap();
-        let mut id = root[16..32].to_vec();
-        id.extend(n.to_le_bytes());
-        id.extend(version.to_le_bytes());
+        let id = u64_at(root, 72 + 8 * i).unwrap();
+        let name = if flags & (2 << i) != 0 {
+            format!("l{n}-{id:016x}")
+        } else {
+            format!("l{n}")
+        };
         let bytes = files
-            .get(&format!("l{n}-{version}"))
+            .get(&name)
             .ok_or(Outcome::CannotRecover(Rule::Missing))?;
-        virtual_files.insert(n, unpack_log(bytes, &id)?);
+        let mut ids = [0; 24];
+        ids[..16].copy_from_slice(&root[16..32]);
+        ids[16..].copy_from_slice(&id.to_le_bytes());
+        virtual_files.insert(n, unpack_log(bytes, &ids, Chain::Sound)?);
         named.push(n);
     }
     Ok(named)
 }
 
-struct Record2 {
-    next: usize,
-    offset: usize,
-    data: Vec<u8>,
-}
+/// `count` bytes from `at`, skipping the eight zero bytes that begin each later unit.
 fn field(data: &[u8], mut at: usize, start: usize, count: usize) -> Option<(usize, Vec<u8>)> {
     let mut b = Vec::new();
     while b.len() < count {
@@ -144,190 +277,238 @@ fn field(data: &[u8], mut at: usize, start: usize, count: usize) -> Option<(usiz
     }
     Some((at, b))
 }
-/// A frame is summed by CRC-32 (reflected 0xEDB88320), not the CRC-32C its records end in:
-/// under one polynomial a record followed by its own checksum would cancel.
-fn frame_crc(bytes: &[u8]) -> u32 {
-    let mut c = !0u32;
-    for &byte in bytes {
-        c ^= u32::from(byte);
-        for _ in 0..8 {
-            c = if c & 1 == 1 {
-                (c >> 1) ^ 0xEDB8_8320
-            } else {
-                c >> 1
-            };
-        }
-    }
-    !c
+
+struct Frame {
+    tag: [u8; 8],
+    session: u64,
+    origin: usize,
+    offset: usize,
+    data: Vec<u8>,
+    next: usize,
 }
-fn entry(data: &[u8], id: &[u8], at: usize, origin: usize, tag: &[u8]) -> Option<Record2> {
-    let (cursor, mut h) = field(data, at, at, 32)?;
-    if &h[..8] != tag || u64_at(&h, 8)? != origin as u64 {
+
+/// A whole frame of this log (`ids`: its store and file identities) at `at`.
+fn frame(b: &[u8], ids: &[u8; 24], at: usize) -> Option<Frame> {
+    let (cursor, h) = field(b, at, at, FRAME)?;
+    let tag: [u8; 8] = h[..8].try_into().ok()?;
+    if ![FIRST, MORE, FLOOR].contains(&&tag) || h[8..32] != ids[..] {
         return None;
     }
-    let n = u32_at(&h, 24)? as usize;
-    if n > 5 * 1024 * 1024 || (n == 0) != (tag == b"ExFloor2") {
+    let n = u32_at(&h, 56)? as usize;
+    if n > MAX_FRAME || n > b.len() - at || (tag == *FLOOR) != (n == 0) {
         return None;
     }
-    let offset = usize::try_from(u64_at(&h, 16)?).ok()?;
-    let (next, payload) = field(data, cursor, at, n)?;
-    let sum = u32_at(&h, 28)?;
-    h.truncate(28);
-    h.extend(id);
-    h.extend(&payload);
-    (frame_crc(&h) == sum).then_some(Record2 {
+    let (next, data) = field(b, cursor, at, n)?;
+    if crc32(&[&h[..60], &data]) != u32_at(&h, 60)? {
+        return None;
+    }
+    Some(Frame {
+        tag,
+        session: u64_at(&h, 32)?,
+        origin: usize::try_from(u64_at(&h, 40)?).ok()?,
+        offset: usize::try_from(u64_at(&h, 48)?).ok()?,
+        data,
         next,
-        offset,
-        data: payload,
     })
 }
-/// A log's first unit carries the incarnation, number and version its frames are sealed under.
-fn unpack_log(b: &[u8], id: &[u8]) -> Result<Vec<u8>, Outcome> {
-    let mut out = common(
-        b.get(..UNIT)
-            .ok_or(Outcome::CannotRecover(Rule::FirstUnit))?
-            .to_vec(),
-        LOG,
-    )?;
-    if out[36..64] != *id {
-        return refuse(Rule::FirstUnit);
+
+/// A frame of `tag` at a unit boundary `at`, tested by its first bytes before it is read.
+fn frame_at(b: &[u8], ids: &[u8; 24], at: usize, tag: &[u8; 8]) -> Option<Frame> {
+    if b.get(at..at + 8) != Some(&tag[..]) {
+        return None;
     }
-    out[36..64].fill(0);
-    let mut groups = BTreeMap::<usize, Vec<usize>>::new();
-    let mut floors = BTreeMap::new();
-    for at in (UNIT..b.len()).step_by(UNIT) {
-        if let Some(s) = entry(b, id, at, at, b"ExFloor2") {
-            floors.insert(at, s.offset);
-            continue;
-        }
-        if b.get(at..at + 8) != Some(b"ExGroup2") {
-            continue;
-        }
-        let Some(origin) = u64_at(b, at + 8)
-            .and_then(|v| usize::try_from(v).ok())
-            .filter(|v| *v >= UNIT && *v <= at && v.is_multiple_of(UNIT))
-        else {
-            continue;
+    frame(b, ids, at).filter(|f| f.tag == *tag)
+}
+
+/// What a chain admits as a change of session.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Chain {
+    /// Only at unit 1 or directly after a floor's copy.
+    Sound,
+    /// At any place: a seeded chain the session check refuses.
+    #[cfg(test)]
+    AnySession,
+}
+
+/// A group read at `place`: its session, data at the view offset `start`, whether it was
+/// read whole with its copy where it has one, and the place after it.
+struct Group {
+    session: u64,
+    data: Vec<u8>,
+    whole: bool,
+    next: usize,
+}
+
+fn group(
+    b: &[u8],
+    ids: &[u8; 24],
+    place: usize,
+    allowed: Option<u64>,
+    start: usize,
+) -> Result<Option<Group>, Outcome> {
+    let fits = |s: u64, want: Option<u64>| want.is_none_or(|w| w == s);
+    let first =
+        frame_at(b, ids, place, FIRST).filter(|f| f.origin == place && fits(f.session, allowed));
+    let want = first.as_ref().map(|f| f.session).or(allowed);
+    // The copy counts only at the unit boundary after the end its own frames describe.
+    let limit = place.saturating_add(4 * COPY_LIMIT + UNIT);
+    let copy = (place + UNIT..=limit)
+        .step_by(UNIT)
+        .take_while(|&c| c < b.len())
+        .find_map(|c| {
+            let f = frame_at(b, ids, c, FIRST)
+                .filter(|f| f.origin == place && fits(f.session, want))?;
+            let mut used = f.next - c;
+            while let Some(g) = frame(b, ids, c + used)
+                .filter(|g| g.tag == *MORE && g.origin == place && g.session == f.session)
+            {
+                used = g.next - c;
+            }
+            ((place + used).next_multiple_of(UNIT) == c).then_some((c, f.session))
+        });
+    let Some(session) = first.as_ref().map(|f| f.session).or(copy.map(|c| c.1)) else {
+        return Ok(None);
+    };
+    let copy = copy.map(|c| c.0);
+    let (mut used, mut both, mut data) = (0, true, Vec::new());
+    loop {
+        let tag = if used == 0 { FIRST } else { MORE };
+        let read = |base: usize| {
+            frame(b, ids, base + used)
+                .filter(|f| f.tag == *tag && f.origin == place && f.session == session)
         };
-        if entry(b, id, at, origin, b"ExGroup2").is_some() {
-            groups.entry(origin).or_default().push(at);
+        let (left, right) = (read(place), copy.and_then(read));
+        if let (Some(a), Some(c)) = (&left, &right) {
+            if a.offset != c.offset || a.data != c.data {
+                return refuse(Rule::Sequence);
+            }
         }
+        let (f, base) = match (left, right) {
+            (None, None) => break,
+            (Some(a), right) => {
+                both &= right.is_some();
+                (a, place)
+            }
+            (None, Some(c)) => {
+                both = false;
+                (c, copy.unwrap())
+            }
+        };
+        if f.offset != start + data.len() {
+            return refuse(Rule::Sequence);
+        }
+        used = f.next - base;
+        data.extend(f.data);
     }
-    let mut expected = UNIT;
-    let mut proven = true;
-    for (origin, locations) in groups {
-        if let Some(floor) = floors.remove(&expected) {
-            if floor != out.len() {
+    let boundary = (place + used).next_multiple_of(UNIT);
+    let (whole, next) = if data.len() > COPY_LIMIT {
+        if copy.is_some() {
+            return refuse(Rule::Sequence);
+        }
+        (true, boundary)
+    } else {
+        if copy.is_some_and(|c| c < boundary) {
+            return refuse(Rule::Sequence);
+        }
+        let next = (boundary + used).next_multiple_of(UNIT);
+        (both && copy == Some(boundary), next)
+    };
+    Ok(Some(Group {
+        session,
+        data,
+        whole,
+        next,
+    }))
+}
+
+/// The chain of §2, from unit 1: groups of the current session, or of any session at unit
+/// 1 or directly after a floor's copy, and floors of the current session after one of its
+/// groups. Past the end, a group's first frame or a floor at its own origin that the
+/// session rule would place is a later barrier's witness, and the log is refused.
+fn walk(b: &[u8], ids: &[u8; 24], out: &mut Vec<u8>, chain: Chain) -> Result<usize, Outcome> {
+    let (mut place, mut session, mut fresh) = (UNIT, None::<u64>, true);
+    let (mut since, mut whole) = (false, true);
+    loop {
+        let allowed = if fresh || chain != Chain::Sound {
+            None
+        } else {
+            session
+        };
+        let start = out.len().next_multiple_of(UNIT);
+        if let Some(g) = group(b, ids, place, allowed, start)? {
+            if !whole {
                 return refuse(Rule::LostFlushed);
             }
-            expected += UNIT;
+            out.resize(start, 0);
+            out.extend(g.data);
+            (session, fresh, since, whole, place) = (Some(g.session), false, true, g.whole, g.next);
+            continue;
         }
-        if !proven || origin != expected {
+        if since {
+            let length = out.len();
+            let floor = |at: usize| {
+                frame(b, ids, at).filter(|f| {
+                    f.tag == *FLOOR
+                        && f.origin == place
+                        && Some(f.session) == session
+                        && f.offset == length
+                })
+            };
+            let stands = floor(place).is_some()
+                || (frame(b, ids, place).is_none() && floor(place + UNIT).is_some());
+            if stands {
+                if !whole {
+                    return refuse(Rule::LostFlushed);
+                }
+                (place, fresh, since, whole) = (place + 2 * UNIT, true, false, true);
+                continue;
+            }
+        }
+        break;
+    }
+    for at in (place..b.len()).step_by(UNIT) {
+        let witness = [FIRST, FLOOR].into_iter().any(|tag| {
+            frame_at(b, ids, at, tag)
+                .is_some_and(|f| f.origin == at && (fresh || Some(f.session) == session))
+        });
+        if witness {
             return refuse(Rule::LostFlushed);
         }
-        // The copy counts only where the length it holds puts it.
-        let second = locations.iter().copied().find(|&s| {
-            let mut used = 0;
-            while let Some(r) = entry(
-                b,
-                id,
-                s + used,
-                origin,
-                if used == 0 { b"ExGroup2" } else { b"ExEntry2" },
-            ) {
-                used = r.next - s;
-            }
-            s != origin && (origin + used).next_multiple_of(UNIT) == s
-        });
-        out.resize(out.len().next_multiple_of(UNIT), 0);
-        let start = out.len();
-        let mut used = 0;
-        proven = true;
-        loop {
-            let tag = if used == 0 { b"ExGroup2" } else { b"ExEntry2" };
-            let left = entry(b, id, origin + used, origin, tag);
-            let right = second.and_then(|s| entry(b, id, s + used, origin, tag));
-            if let (Some(a), Some(c)) = (&left, &right) {
-                if a.offset != c.offset || a.data != c.data {
-                    return refuse(Rule::Sequence);
-                }
-            }
-            let chosen = match (left, right) {
-                (None, None) => break,
-                (Some(a), Some(_)) => (a, origin),
-                (Some(a), None) => {
-                    proven = false;
-                    (a, origin)
-                }
-                (None, Some(c)) => {
-                    proven = false;
-                    (c, second.unwrap())
-                }
-            };
-            if chosen.0.offset != out.len() {
-                return refuse(Rule::Sequence);
-            }
-            used = chosen.0.next - chosen.1;
-            out.extend(chosen.0.data);
-        }
-        let boundary = (origin + used).next_multiple_of(UNIT);
-        if out.len() - start > 65536 {
-            if second.is_some() {
-                return refuse(Rule::Sequence);
-            }
-            expected = boundary;
-            proven = true;
-        } else {
-            if second.is_some_and(|s| s < boundary) {
-                return refuse(Rule::Sequence);
-            }
-            proven &= second == Some(boundary);
-            expected = (boundary + used).next_multiple_of(UNIT);
-        }
     }
-    if !floors.is_empty() && (floors.len() != 1 || floors.get(&expected) != Some(&out.len())) {
-        return refuse(Rule::LostFlushed);
+    Ok(place)
+}
+
+/// A log's first unit carries the store and file identities its frames are sealed under,
+/// closed by a CRC-32; the engine's view of it is format 1's unit.
+fn unpack_log(b: &[u8], ids: &[u8; 24], chain: Chain) -> Result<Vec<u8>, Outcome> {
+    let first = b
+        .get(..UNIT)
+        .ok_or(Outcome::CannotRecover(Rule::FirstUnit))?;
+    let mut out = common(first.to_vec(), LOG)?;
+    if !closed(first) || first[36..60] != ids[..] || first[60..UNIT - 4].iter().any(|v| *v != 0) {
+        return refuse(Rule::FirstUnit);
     }
+    out[36..].fill(0);
+    walk(b, ids, &mut out, chain)?;
     Ok(out)
 }
 
-/// The most recent complete advertisement, for offline inspection of the slots file.
-#[derive(Debug, PartialEq, Eq)]
-pub struct NativeHead {
-    pub generation: u64,
-    pub manifest: u64,
-    pub logs: [u32; 2],
-    pub versions: [u64; 2],
-    pub ends: [u64; 2],
-    pub commit: u64,
-}
-pub fn native_head(selector: &[u8], slots: &[u8]) -> Option<NativeHead> {
-    if !fixed(selector, 4, 64, 60) || slots.len() != 4 * UNIT {
-        return None;
+/// Where a log's chain ends, and whether every byte from there to the file's end reads
+/// zero: the zero read past the floor that tells a clean log (§2).
+pub fn native_log_end(store: [u8; 16], file: u64, b: &[u8]) -> Result<(usize, bool), Outcome> {
+    let mut ids = [0; 24];
+    ids[..16].copy_from_slice(&store);
+    ids[16..].copy_from_slice(&file.to_le_bytes());
+    let first = b
+        .get(..UNIT)
+        .ok_or(Outcome::CannotRecover(Rule::FirstUnit))?;
+    let mut out = common(first.to_vec(), LOG)?;
+    if !closed(first) || first[36..60] != ids[..] {
+        return refuse(Rule::FirstUnit);
     }
-    slots[2 * UNIT..]
-        .chunks_exact(UNIT)
-        .enumerate()
-        .filter_map(|(i, b)| {
-            if !layout(b).is_some_and(|l| fixed(b, 6, UNIT, l.used))
-                || b[16..32] != selector[32..48]
-            {
-                return None;
-            }
-            let generation = u64_at(b, 32)?;
-            if generation.checked_sub(1)? % 2 != i as u64 {
-                return None;
-            }
-            Some(NativeHead {
-                generation,
-                manifest: u64_at(b, 40)?,
-                logs: [u32_at(b, 48)?, u32_at(b, 52)?],
-                versions: [u64_at(b, 56)?, u64_at(b, 64)?],
-                ends: [u64_at(b, 72)?, u64_at(b, 80)?],
-                commit: u64_at(b, 88)?,
-            })
-        })
-        .max_by_key(|h| h.generation)
+    out[36..].fill(0);
+    let end = walk(b, &ids, &mut out, Chain::Sound)?;
+    Ok((end, b[end.min(b.len())..].iter().all(|&x| x == 0)))
 }
 
 /// The root slot's layout after its first 96 bytes (LLP 1172.026.004.002.000 §2.6): six
@@ -612,7 +793,7 @@ fn parted(root: &[u8], selector: &[u8], m: &Manifest, files: &Image) -> Result<O
         .collect();
     Ok(Outcome::Store(Store {
         rows,
-        epoch: epoch.max(u64_at(selector, 48).unwrap()),
+        epoch: epoch.max(epoch_of(root, selector)),
         last_commit,
         // Each run by the file holding its table's root, newest first.
         runs: l.tables.iter().map(|t| t.0).collect(),
@@ -697,3 +878,7 @@ mod part_checks {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "native_chain_tests.rs"]
+mod chain_checks;

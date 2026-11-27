@@ -8,15 +8,14 @@
 //! - The gardener's scope draws them and the outline of the plot underfoot.
 //! - The sky's scope reads the tick, so it reruns every tick.
 
+use crate::art;
 use crate::balance::{self, crop};
 use crate::drawn::{shown, Shown};
 use crate::farm::Plots;
-use crate::garden::{
-    fruit_offset, plant_anchor, tile_center, Fruit, Plant, Sky, Weather, MATURE, TILE,
-};
+use crate::garden::{plant_anchor, tile_center, Fruit, Plant, Sky, Weather, MATURE, TILE};
 use crate::gardener::{Gardener, Gesture};
 use crate::hud::{self, Tended, BARREL};
-use crate::look::{self, rgb, v, Held, Part, BALL, CUBE, PLANE, ROD};
+use crate::look::{self, rgb, v, Held, Part, Piece, CUBE};
 use crate::schedule::GardenClock;
 use exact_game_3d::{Environment, Fill, Fog, Sun};
 use exact_game_audio::{BusId, Voice};
@@ -35,15 +34,19 @@ struct PartOf {
     part: u8,
 }
 
-fn draw(out: &mut Out<'_>, owner: Entity, frame: Pose, parts: &[Part]) {
-    for (n, part) in parts.iter().enumerate() {
-        let key = PartOf {
-            owner,
-            part: n as u8,
-        };
-        out.instance(&key)
-            .look(Place(part.placed(frame)))
-            .look(part.solid());
+/// Declares an instance's place and its look: a model, or a primitive.
+fn declare(instance: Instance<'_>, frame: Pose, piece: &Piece) {
+    let instance = instance.look(Place(frame.compose(piece.pose())));
+    match piece {
+        Piece::Model(_, model) => drop(instance.look(model.clone())),
+        Piece::Part(part) => drop(instance.look(part.solid())),
+    }
+}
+
+fn draw(out: &mut Out<'_>, owner: Entity, frame: Pose, pieces: &[Piece]) {
+    for (n, piece) in pieces.iter().enumerate() {
+        let part = n as u8;
+        declare(out.instance(&PartOf { owner, part }), frame, piece);
     }
 }
 
@@ -65,16 +68,17 @@ fn fraction(now: u64, since: u64, until: u64) -> f32 {
     (now.saturating_sub(since)) as f32 / (until - since) as f32
 }
 
-fn plant_parts(p: &Plant, grown: f32) -> Vec<Part> {
-    look::plant(p.kind, p.stage, grown, p.watered)
-}
-
+/// Where a fruit is drawn: on its plant's art, turned with it, or where the
+/// world placed it once its plant is gone.
 fn fruit_frame(read: &Read, e: Entity, f: &Fruit) -> Pose {
-    let anchor = read
-        .get::<Plant>(f.plant)
-        .map(|p| plant_anchor(p.tile) + fruit_offset(f.kind, f.slot));
-    let world = read.get::<WorldPose>(e).map(|p| p.0.translation);
-    at(world.or(anchor).unwrap_or(Vec3::ZERO))
+    let on = read.get::<Plant>(f.plant).map(|p| {
+        let frame = look::plant_frame(plant_anchor(p.tile), p.tile);
+        at(frame
+            .compose(at(look::fruit_offset(f.kind, f.slot)))
+            .translation)
+    });
+    let world = read.get::<WorldPose>(e).map(|p| at(p.0.translation));
+    on.or(world).unwrap_or(Pose::IDENTITY)
 }
 
 /// Every look of the picture.
@@ -87,12 +91,21 @@ pub fn present(read: &Read, present: &mut Present) {
         stepped(fraction(now, since, until))
     };
     present.each::<Plant>(read, |e, p, out| {
-        let grown = if p.stage < MATURE && shown(read).smooth {
-            grown(out, p.planted, p.planted + p.grow)
+        // How far through its stage the plant is, of the growth from seed to mature its
+        // stages divide in quarters (`Plant::next_stage`); drawn at its stage's size when not smooth.
+        let within = if p.stage < MATURE && shown(read).smooth {
+            let grown = grown(out, p.planted, p.planted + p.grow);
+            grown * f32::from(MATURE) - f32::from(p.stage)
         } else {
-            f32::from(p.stage) / f32::from(MATURE)
+            0.0
         };
-        draw(out, e, at(plant_anchor(p.tile)), &plant_parts(p, grown));
+        let pieces = look::plant(p.kind, p.stage, within, p.watered);
+        draw(
+            out,
+            e,
+            look::plant_frame(plant_anchor(p.tile), p.tile),
+            &pieces,
+        );
     });
     present.each::<Fruit>(read, |e, f, out| {
         let ripened = if !f.ripe && shown(read).smooth {
@@ -101,8 +114,8 @@ pub fn present(read: &Read, present: &mut Present) {
             0.5
         };
         let size = exact_game_core::math::sqrt(f.weight / crop(f.kind).weight);
-        let part = look::fruit(f.kind, f.ripe, f.muts, size, ripened);
-        draw(out, e, fruit_frame(read, e, f), &[part]);
+        let piece = look::fruit(f.kind, f.ripe, f.muts, size, ripened);
+        draw(out, e, fruit_frame(read, e, f), &[piece]);
     });
     present.each::<Gardener>(read, |e, g, out| {
         let feet = read.require::<Transform>(e).0.translation;
@@ -124,7 +137,7 @@ pub fn present(read: &Read, present: &mut Present) {
             rotation: Quat::from_axis_angle(Vec3::Y, g.heading),
             ..Pose::IDENTITY
         };
-        let mut parts = look::gardener(g.stride, g.pace, reach, held);
+        let mut pieces = look::gardener(g.stride, g.pace, reach, held);
         let care = hud::care(read, feet);
         if let Some((tile, tended)) = care.plot {
             let colour = match tended {
@@ -148,11 +161,80 @@ pub fn present(read: &Read, present: &mut Present) {
                 let mut edge = Part::scenery(CUBE, colour).at(at, v(sx, 0.04, sz));
                 edge.pose.rotation = undo;
                 edge.glow = 0.8;
-                parts.push(edge);
+                pieces.push(Piece::Part(edge));
             }
         }
-        draw(out, e, frame, &parts);
+        draw(out, e, frame, &pieces);
     });
+}
+
+/// The stall, west of the plots, facing them.
+const STALL: Vec3 = v(-5.0, 0.0, -3.0);
+
+/// The trees around the meadow, outside the fence: the mature tree, the side
+/// (north, west, east), how far along it, metres out and the scale.
+const ORCHARD: [(u8, u8, f32, f32, f32); 12] = [
+    (7, 0, 0.05, 6.0, 2.3),
+    (12, 0, 0.3, 9.0, 2.6),
+    (7, 0, 0.55, 5.5, 2.1),
+    (9, 0, 0.75, 8.0, 1.9),
+    (12, 0, 0.95, 7.0, 2.4),
+    (7, 1, 0.85, 6.5, 2.2),
+    (9, 1, 0.6, 11.0, 2.0),
+    (12, 1, 0.0, 12.0, 2.5),
+    (7, 1, 0.25, 7.0, 2.0),
+    (7, 2, 0.2, 7.0, 2.3),
+    (12, 2, 0.65, 9.0, 2.6),
+    (9, 2, 0.95, 6.0, 1.8),
+];
+
+/// A hash of `i` and `k` as a fraction: where scenery is scattered.
+fn scatter(i: u32, k: u32) -> f32 {
+    (i.wrapping_mul(2_654_435_761)
+        .wrapping_add(k.wrapping_mul(40_503))
+        >> 8) as f32
+        / 16_777_216.0
+}
+
+/// The fence at the bounds the gardener walks within, a post every two metres
+/// with a rail between, and a lantern every fourth post hung over the garden;
+/// tufts of grass and flowers and patches of long grass outside it.
+fn fence(span: f32, pieces: &mut Vec<Piece>) {
+    let posts = (span as u32).max(1);
+    let model = |m, at, yaw| Piece::model(m, at, yaw, Vec3::ONE);
+    for side in 0..4u32 {
+        let turn = side as f32 * core::f32::consts::FRAC_PI_2;
+        let (sin, cos) = sin_cos(turn);
+        let (along, out_of) = (v(cos, 0.0, sin), v(-sin, 0.0, cos) * span);
+        for n in 0..posts {
+            let t = -1.0 + 2.0 * n as f32 / posts as f32;
+            let post = out_of + along * (t * span);
+            pieces.push(model(art::FENCE_POST, post, 0.0));
+            pieces.push(model(art::FENCE_RAIL, post + along, -turn));
+            if n % 4 == 2 {
+                pieces.push(model(
+                    art::LANTERN,
+                    post,
+                    core::f32::consts::FRAC_PI_2 - turn,
+                ));
+            }
+        }
+        for n in 0..posts {
+            let i = side * posts + n;
+            let t = -1.0 + 2.0 * (n as f32 + scatter(i, 1)) / posts as f32;
+            let at = out_of * (1.0 + (1.0 + scatter(i, 2) * 8.0) / span) + along * (t * span);
+            let tuft = [art::TUFT_0, art::TUFT_1, art::TUFT_2, art::TUFT_3][(i % 4) as usize];
+            let scale = Vec3::splat(0.8 + scatter(i, 3) * 0.7);
+            let yaw = scatter(i, 4) * core::f32::consts::TAU;
+            pieces.push(Piece::model(tuft, at, yaw, scale));
+        }
+        for n in 0..(posts / 5).max(1) {
+            let t = -1.0 + 2.0 * (n as f32 + 0.5) / (posts / 5).max(1) as f32;
+            let at = out_of * (1.0 + 9.0 / span) + along * (t * span) - v(0.0, 0.02, 0.0);
+            let grass = [art::GRASS_0, art::GRASS_1][((side + n) % 2) as usize];
+            pieces.push(model(grass, at, -turn));
+        }
+    }
 }
 
 fn scenery(read: &Read, present: &mut Present) {
@@ -161,54 +243,64 @@ fn scenery(read: &Read, present: &mut Present) {
         let span = f32::from(size) * TILE;
         let half = (f32::from(size) - 1.0) * TILE / 2.0;
         let middle = v(half, 0.0, -half);
-        let part = |shape, colour, at, size| Part::scenery(shape, colour).at(at, size);
-        let meadow = v(4.0 * span + 80.0, 1.0, 4.0 * span + 80.0);
-        let (slab, blue, rim) = (rgb(110, 78, 50), rgb(50, 100, 190), rgb(70, 140, 220));
-        let mut parts = vec![
-            part(PLANE, rgb(95, 150, 70), v(0.0, -0.06, 0.0), meadow),
-            part(CUBE, slab, middle - v(0.0, 0.05, 0.0), v(span, 0.1, span)),
-            part(ROD, blue, BARREL + v(0.0, 0.45, 0.0), v(0.8, 0.9, 0.8)),
-            part(ROD, rim, BARREL + v(0.0, 0.9, 0.0), v(0.7, 0.02, 0.7)),
+        let slab = rgb(110, 78, 50);
+        let meadow = ((4.0 * span + 80.0) / 600.0).max(1.0);
+        let mut pieces = vec![
+            Piece::model(
+                art::MEADOW,
+                middle - v(0.0, 0.06, 0.0),
+                0.0,
+                v(meadow, 1.0, meadow),
+            ),
+            Piece::Part(
+                Part::scenery(CUBE, slab).at(middle - v(0.0, 0.05, 0.0), v(span, 0.1, span)),
+            ),
+            Piece::model(
+                art::BARREL,
+                BARREL + v(0.0, 0.45, 0.0),
+                0.0,
+                v(0.7, 0.9, 0.7),
+            ),
         ];
-        // The seed stall, west of the plots: a counter, posts and a striped roof.
-        let stall = v(-5.0, 0.0, -3.0);
-        let (counter, post) = (rgb(150, 105, 60), rgb(120, 85, 50));
-        let counter = part(CUBE, counter, stall + v(0.0, 0.5, 0.0), v(1.0, 1.0, 2.2));
-        parts.push(counter);
-        for (x, z) in [(-0.5, -1.1), (-0.5, 1.1), (0.5, -1.1), (0.5, 1.1)] {
-            parts.push(part(ROD, post, stall + v(x, 1.1, z), v(0.1, 2.2, 0.1)));
+        // The stall faces the plots; its keeper stands behind the counter.
+        let facing = core::f32::consts::FRAC_PI_2;
+        pieces.push(Piece::model(art::STALL, STALL, facing, Vec3::ONE));
+        let turn = Quat::from_axis_angle(Vec3::Y, facing);
+        let keeper = Pose {
+            translation: STALL + turn.rotate(v(-0.4, 0.0, -0.62)),
+            rotation: turn,
+            ..Pose::IDENTITY
+        };
+        for piece in look::keeper() {
+            let pose = keeper.compose(piece.pose());
+            let Piece::Model(_, model) = piece else {
+                continue;
+            };
+            pieces.push(Piece::Model(pose, model));
         }
-        let (red, white) = (rgb(210, 50, 50), rgb(240, 235, 225));
-        for (n, colour) in [red, white, red].into_iter().enumerate() {
-            let at = stall + v(0.0, 2.25, -0.8 + 0.8 * n as f32);
-            parts.push(part(CUBE, colour, at, v(1.4, 0.1, 0.8)));
+        // Stepping stones from the stall to the plots.
+        for (n, path) in [art::PATH_0, art::PATH_1, art::PATH_2]
+            .into_iter()
+            .enumerate()
+        {
+            let at = STALL + v(1.8 + 1.1 * n as f32, 0.01, 0.4 * n as f32);
+            pieces.push(Piece::model(path, at, n as f32, Vec3::ONE));
         }
-        for n in 0..4 {
-            let at = stall + v(-0.2, 1.08, -0.75 + 0.5 * n as f32);
-            parts.push(part(BALL, look::fruit_colour(n * 3), at, Vec3::splat(0.22)));
+        fence(span, &mut pieces);
+        let (x0, x1, z0, z1) = (-span, span, -span, span);
+        for (n, &(kind, side, t, out_of, scale)) in ORCHARD.iter().enumerate() {
+            let at = match side {
+                0 => v(x0 + t * (x1 - x0), 0.0, z0 - out_of),
+                1 => v(x0 - out_of, 0.0, z1 - t * (z1 - z0)),
+                _ => v(x1 + out_of, 0.0, z1 - t * (z1 - z0)),
+            };
+            let (tree, yaw) = (art::PLANTS[usize::from(kind)][4], n as f32 * 1.7);
+            let top = at + v(0.0, look::MOUND_TOP * scale, 0.0);
+            pieces.push(Piece::model(look::mound(kind), at, yaw, Vec3::splat(scale)));
+            pieces.push(Piece::model(tree, top, yaw, Vec3::splat(scale)));
         }
-        // The fence at the bounds the gardener walks within.
-        let posts = (size / 2).clamp(3, 32);
-        for side in 0..4 {
-            let (sin, cos) = sin_cos(side as f32 * core::f32::consts::FRAC_PI_2);
-            let along = v(cos, 0.0, sin);
-            let out_of = v(-sin, 0.0, cos) * span;
-            for height in [0.45, 0.85] {
-                let at = out_of + v(0.0, height, 0.0);
-                let mut rail = part(CUBE, rgb(225, 215, 195), at, v(2.0 * span, 0.08, 0.05));
-                rail.pose.rotation = Quat::from_axis_angle(Vec3::Y, -atan2(along.z, along.x));
-                parts.push(rail);
-            }
-            for n in 0..posts {
-                let t = -1.0 + 2.0 * n as f32 / f32::from(posts);
-                let at = out_of + along * (t * span) + v(0.0, 0.55, 0.0);
-                parts.push(part(CUBE, rgb(235, 225, 205), at, v(0.12, 1.1, 0.12)));
-            }
-        }
-        for (n, part) in parts.iter().enumerate() {
-            out.instance(&(n as u32))
-                .look(Place(part.pose))
-                .look(part.solid());
+        for (n, piece) in pieces.iter().enumerate() {
+            declare(out.instance(&(n as u32)), Pose::IDENTITY, piece);
         }
     });
 }

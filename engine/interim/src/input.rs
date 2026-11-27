@@ -1021,6 +1021,7 @@ impl<S: Answering> Interim<S> {
             clock.retire();
         } else {
             self.input = Self::live_input;
+            runner.select_wake_replies();
         }
         runner.set_live_clock(Some(sample));
         Verdict::Accepted
@@ -1388,6 +1389,7 @@ where
     CapturedInputs<CLOCK, SHOWN>: Answering,
 {
     /// Construct from a plan with the captured receivers named by the source type.
+    #[inline(always)]
     pub fn from_captured_plan<const INPUTS: bool>(
         plan: &[u8],
         session: u64,
@@ -1400,7 +1402,7 @@ where
             session,
             host,
             viewport,
-            links,
+            SelectedLinks::for_answers(links.into()),
             Self::select_input::<INPUTS>(Self::host_input::<INPUTS>()),
         )
     }

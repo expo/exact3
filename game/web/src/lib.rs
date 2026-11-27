@@ -151,15 +151,15 @@ impl Session {
 
     /// Adds the input bytes to the source the world's supplied content resolves
     /// from (LLP 1183.004 K19) and leaves their digest in the output, as a
-    /// little-endian `u64`: content a later edit or load names.
+    /// little-endian `u64`, or refuses a world whose game registers no content.
     #[inline]
     pub fn supply(&mut self) -> u32 {
         let bytes = &self.bytes;
         let done = self.session.read(|sim| {
-            let source = sim.content().expect("a game exported as supplying content");
-            source.add(bytes.as_slice())
+            let source = sim.content().ok_or_else(refusal::no_content);
+            source.map(|source| source.add(bytes.as_slice()))
         });
-        let done = done.map(|digest| self.put(&digest.to_le_bytes()));
+        let done = done.and_then(|d| d.map(|digest| self.put(&digest.to_le_bytes())));
         self.code(done)
     }
 
