@@ -87,7 +87,7 @@ pub(crate) fn encode(s: &Snapshot) -> EncodedSnapshot {
     let calls = &s.call_records;
     let s = &s.state;
     let mut w = b"EXSN".to_vec();
-    w.word(4);
+    w.word(5);
     w.word(2);
     let code = s.program.as_ref().map_or(&[][..], |p| p.0.wire.as_slice());
     w.extend(Sha256::digest(code));
@@ -143,6 +143,11 @@ pub(crate) fn encode(s: &Snapshot) -> EncodedSnapshot {
     }
     w.long(s.function_proto.bits());
     w.long(s.function_ctor.bits());
+    w.word(s.intrinsics.len() as u32);
+    for (&id, &value) in &s.intrinsics {
+        w.word(id);
+        w.long(value.bits());
+    }
     EncodedSnapshot {
         digest: Sha256::digest(&w).into(),
         bytes: w,
@@ -338,6 +343,16 @@ fn records(s: &mut State) -> Checked<()> {
                         .is_some_and(|v| v.native().is_some() || v.typed_id().is_some())
                     && words().nth(1).is_some_and(|v| has(v, K::Object))
             }
+            K::PrimitiveBox => {
+                n == 2
+                    && words().next().is_some_and(|v| {
+                        v.as_number().is_some()
+                            || v.as_bool().is_some()
+                            || has(v, K::String)
+                            || has(v, K::Symbol)
+                    })
+                    && words().nth(1).is_some_and(|v| has(v, K::Object))
+            }
             K::BoundFn => {
                 n >= 3
                     && words().next().is_some_and(snapshot_callable)
@@ -376,8 +391,12 @@ fn records(s: &mut State) -> Checked<()> {
                         has(v, K::Map)
                             || has(v, K::Set)
                             || (v == V::UNDEFINED && s.views.contains_key(&(id as u32)))
+                            || words().nth(1) == Some(V::int(3))
                     })
-                    && words().nth(1).and_then(Realm::index).is_some_and(|n| n < 3)
+                    && words()
+                        .nth(1)
+                        .and_then(Realm::index)
+                        .is_some_and(|n| n <= 3)
                     && words().nth(2).and_then(Realm::index).is_some()
             }
             K::NativeFn => crate::promises::valid_record(words().collect::<Vec<_>>().as_slice()),
@@ -395,7 +414,7 @@ fn records(s: &mut State) -> Checked<()> {
                                 words().nth(1).is_some_and(|v| has(v, K::Promise))
                             }) && words().skip(2).enumerate().all(|(i, w)| {
                                 if i % 2 == 0 {
-                                    w == V::UNDEFINED || has(w, K::Closure) || has(w, K::NativeFn)
+                                    w == V::UNDEFINED || snapshot_callable(w)
                                 } else {
                                     has(w, K::Promise)
                                 }
@@ -426,7 +445,7 @@ pub(crate) fn restore(
     require(r.take(4)? == b"EXSN", "snapshot magic")?;
     let version = r.word()?;
     require(
-        matches!(version, 2..=4) && r.word()? == 2,
+        matches!(version, 2..=5) && r.word()? == 2,
         "snapshot format or page ABI",
     )?;
     let digest = r.array::<32>()?;
@@ -486,6 +505,7 @@ pub(crate) fn restore(
         object_proto,
         function_proto: V::NULL,
         function_ctor: V::NULL,
+        intrinsics: BTreeMap::new(),
         typed,
         layouts: shapes.layouts(program.as_ref())?,
         shapes,
@@ -553,6 +573,13 @@ pub(crate) fn restore(
         if let Some(p) = row.prototype {
             s.heap.valid(p)?;
             require(p == V::NULL || p.is_object(), "prototype object")?;
+        }
+        if let Some(own) = row.own {
+            s.heap.valid(own)?;
+            require(
+                version >= 5 && own.handle_id(K::Object).is_some() && e.kind != K::Object,
+                "object property storage",
+            )?;
         }
         s.attr_bytes = s
             .attr_bytes
@@ -742,6 +769,28 @@ pub(crate) fn restore(
                     && s.function_ctor.handle_id(K::BuiltinFn).is_some()),
             "function intrinsic roots",
         )?;
+    }
+    if version >= 5 {
+        let count = r.word()? as usize;
+        require(
+            count <= 96 && count <= room(&s)? / 24,
+            "intrinsic table length",
+        )?;
+        let mut previous = None;
+        for _ in 0..count {
+            let id = r.word()?;
+            require(
+                id < (1 << 19) && previous.is_none_or(|last| id > last),
+                "intrinsic identity order",
+            )?;
+            let intrinsic = value(&mut r, &s.heap, None)?;
+            require(
+                intrinsic.is_object() && intrinsic.reference().is_some(),
+                "intrinsic object",
+            )?;
+            s.intrinsics.insert(id, intrinsic);
+            previous = Some(id);
+        }
     }
     records(&mut s)?;
     validate_prototypes(&s)?;

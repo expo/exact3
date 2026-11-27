@@ -335,7 +335,7 @@ fn seeded_ephemeron_fixpoint_and_ordered_cleanup_replay() {
     assert!(observations.windows(2).all(|pair| pair[0] == pair[1]));
     assert_eq!(
         format!("{:x}", Sha256::digest(&observations[0].2)),
-        "f9ead2825e2a6451b3b4322147e1d67beb45a54d1148bf6df3a01ae308c84445"
+        "50ce00283ff1ef698f81cacb0ec1e8ffdb067b825f0c1c7106339ecc445b25ca"
     );
 }
 

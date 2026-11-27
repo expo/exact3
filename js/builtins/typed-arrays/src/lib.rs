@@ -2,6 +2,7 @@
 //! Fixed-width views share a realm-owned byte buffer.
 use exact_js_vm::{
     BufferView, BuiltinResult as R, HandleKind as K, JsValue as V, Realm, TypedArrayProvider,
+    TypedMember,
 };
 use exact_js_vm_api::Failure;
 use std::ops::Range;
@@ -19,24 +20,84 @@ const TYPES: [&[u8]; 10] = [
     b"Float64Array",
 ];
 const WIDTH: [usize; 10] = [1, 1, 1, 1, 2, 2, 4, 4, 4, 8];
-const METHODS: [&[u8]; 15] = [
-    b"slice",
-    b"subarray",
-    b"fill",
-    b"set",
-    b"getUint8",
-    b"setUint8",
-    b"getInt32",
-    b"setInt32",
-    b"getUint32",
-    b"setUint32",
-    b"getFloat32",
-    b"setFloat32",
-    b"getFloat64",
-    b"setFloat64",
-    b"bufferSlice",
-];
 const BASE: u16 = 16;
+const METHODS: [TypedMember; 15] = [
+    TypedMember {
+        name: b"slice",
+        id: BASE + 0,
+        length: 2,
+    },
+    TypedMember {
+        name: b"subarray",
+        id: BASE + 1,
+        length: 2,
+    },
+    TypedMember {
+        name: b"fill",
+        id: BASE + 2,
+        length: 1,
+    },
+    TypedMember {
+        name: b"set",
+        id: BASE + 3,
+        length: 1,
+    },
+    TypedMember {
+        name: b"getUint8",
+        id: BASE + 4,
+        length: 1,
+    },
+    TypedMember {
+        name: b"setUint8",
+        id: BASE + 5,
+        length: 2,
+    },
+    TypedMember {
+        name: b"getInt32",
+        id: BASE + 6,
+        length: 1,
+    },
+    TypedMember {
+        name: b"setInt32",
+        id: BASE + 7,
+        length: 2,
+    },
+    TypedMember {
+        name: b"getUint32",
+        id: BASE + 8,
+        length: 1,
+    },
+    TypedMember {
+        name: b"setUint32",
+        id: BASE + 9,
+        length: 2,
+    },
+    TypedMember {
+        name: b"getFloat32",
+        id: BASE + 10,
+        length: 1,
+    },
+    TypedMember {
+        name: b"setFloat32",
+        id: BASE + 11,
+        length: 2,
+    },
+    TypedMember {
+        name: b"getFloat64",
+        id: BASE + 12,
+        length: 1,
+    },
+    TypedMember {
+        name: b"setFloat64",
+        id: BASE + 13,
+        length: 2,
+    },
+    TypedMember {
+        name: b"slice",
+        id: BASE + 14,
+        length: 2,
+    },
+];
 fn range() -> Failure {
     Failure::Thrown("RangeError".into())
 }
@@ -281,6 +342,19 @@ impl TypedArrays {
     }
 }
 impl TypedArrayProvider for TypedArrays {
+    fn constructor_name(&self, id: u16) -> Option<&'static [u8]> {
+        TYPES.get(usize::from(id)).copied()
+    }
+    fn prototype_members(&self, id: u16) -> &'static [TypedMember] {
+        match id {
+            0 => &METHODS[14..],
+            1 => &METHODS[4..14],
+            _ => &METHODS[..4],
+        }
+    }
+    fn get_f64(&self, r: &mut Realm, view: V, index: V) -> R<V> {
+        self.call(r, BASE + 12, view, &[index, V::bool(true)])
+    }
     fn is_constructor(&self, id: u16) -> bool {
         usize::from(id) < TYPES.len()
     }
@@ -301,7 +375,6 @@ impl TypedArrayProvider for TypedArrays {
                 b"byteLength" => Some(V::number(
                     r.buffer_bytes(receiver).map_or(0, <[u8]>::len) as f64
                 )),
-                b"slice" => Some(V::typed_method(BASE + 14)),
                 _ => None,
             });
         }
@@ -319,11 +392,7 @@ impl TypedArrayProvider for TypedArrays {
             })),
             b"byteOffset" => Some(V::number(if live { v.offset } else { 0 } as f64)),
             b"buffer" => Some(v.buffer),
-            _ => METHODS[..14]
-                .iter()
-                .position(|&n| n == name)
-                .filter(|&i| (i >= 4) == (v.kind == 1))
-                .map(|i| V::typed_method(BASE + i as u16)),
+            _ => None,
         })
     }
     fn read(&self, r: &Realm, view: V, i: usize) -> R<Option<V>> {

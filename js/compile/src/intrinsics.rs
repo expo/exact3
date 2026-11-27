@@ -7,6 +7,7 @@ const CORE: &[&str] = &[
     "Array",
     "String",
     "Number",
+    "Boolean",
     "Math",
     "JSON",
     "Map",

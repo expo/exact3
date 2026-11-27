@@ -1,21 +1,22 @@
-pub fn math(name: &str, args: &[f64]) -> Option<f64> {
+use super::Operation as Op;
+pub fn math(name: Op, args: &[f64]) -> Option<f64> {
     let x = args.first().copied().unwrap_or(f64::NAN);
     let y = args.get(1).copied().unwrap_or(f64::NAN);
     let u = |x: f64| (x.trunc() % 4294967296.) as i64 as u32;
     Some(match name {
-        "abs" => x.abs(),
-        "floor" => libm::floor(x),
-        "ceil" => libm::ceil(x),
-        "trunc" => libm::trunc(x),
-        "sqrt" => libm::sqrt(x),
-        "pow" => {
+        Op::Abs => x.abs(),
+        Op::Floor => libm::floor(x),
+        Op::Ceil => libm::ceil(x),
+        Op::Trunc => libm::trunc(x),
+        Op::Sqrt => libm::sqrt(x),
+        Op::Pow => {
             if x.abs() == 1. && !y.is_finite() {
                 f64::NAN
             } else {
                 libm::pow(x, y)
             }
         }
-        "round" => {
+        Op::Round => {
             let lo = x.floor();
             if (-0.5..0.).contains(&x) {
                 -0.
@@ -25,16 +26,16 @@ pub fn math(name: &str, args: &[f64]) -> Option<f64> {
                 lo
             }
         }
-        "sin" => libm::sin(x),
-        "cos" => libm::cos(x),
-        "tan" => libm::tan(x),
-        "atan2" => libm::atan2(x, y),
-        "log" => libm::log(x),
-        "log2" => libm::log2(x),
-        "log10" => libm::log10(x),
-        "exp" => libm::exp(x),
-        "min" | "max" => {
-            let min = name == "min";
+        Op::Sin => libm::sin(x),
+        Op::Cos => libm::cos(x),
+        Op::Tan => libm::tan(x),
+        Op::Atan2 => libm::atan2(x, y),
+        Op::Log => libm::log(x),
+        Op::Log2 => libm::log2(x),
+        Op::Log10 => libm::log10(x),
+        Op::Exp => libm::exp(x),
+        Op::Min | Op::Max => {
+            let min = name == Op::Min;
             let mut v = if min {
                 f64::INFINITY
             } else {
@@ -52,16 +53,16 @@ pub fn math(name: &str, args: &[f64]) -> Option<f64> {
             }
             v
         }
-        "sign" => {
+        Op::Sign => {
             if x == 0. || x.is_nan() {
                 x
             } else {
                 x.signum()
             }
         }
-        "clz32" => u(x).leading_zeros() as f64,
-        "imul" => u(x).wrapping_mul(u(y)) as i32 as f64,
-        "hypot" => args.iter().copied().fold(0., libm::hypot),
+        Op::Clz32 => u(x).leading_zeros() as f64,
+        Op::Imul => u(x).wrapping_mul(u(y)) as i32 as f64,
+        Op::Hypot => args.iter().copied().fold(0., libm::hypot),
         _ => return None,
     })
 }

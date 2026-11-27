@@ -61,8 +61,13 @@ impl Marker<'_> {
         }
         e.scanned = true;
         let kind = e.kind;
-        if let Some(p) = self.attributes.get(&id).and_then(|a| a.prototype) {
-            self.mark(p);
+        if let Some(attr) = self.attributes.get(&id) {
+            if let Some(proto) = attr.prototype {
+                self.mark(proto);
+            }
+            if let Some(own) = attr.own {
+                self.mark(own);
+            }
         }
         self.visit()?;
         if matches!(kind, K::ArrayBuffer | K::String) {
@@ -150,6 +155,7 @@ impl Realm {
             .chain(&self.kept)
             .chain(&self.state.globals)
             .chain(&self.state.shared)
+            .chain(self.state.intrinsics.values())
             .chain(self.state.pending.values())
         {
             m.mark(v);

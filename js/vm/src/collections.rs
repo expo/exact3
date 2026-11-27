@@ -2,6 +2,7 @@
 //! a deleted row keeps its position so active iterators retain their cursor.
 use super::*;
 use core_builtin::arg;
+use exact_js_builtins_core::Operation as Op;
 use heap::type_error;
 fn hash(bytes: &[u8]) -> usize {
     let mut h = 2166136261u32;
@@ -121,7 +122,7 @@ impl Realm {
         self.record(k, &words, Some(obj))?;
         Ok(())
     }
-    fn weak_operation(&mut self, name: &str, obj: V, key: V, val: V) -> Run<V> {
+    fn weak_operation(&mut self, name: Op, obj: V, key: V, val: V) -> Run<V> {
         let set = self.kind_matches(obj, K::WeakSet);
         self.spend(self.state.weak.len() as u64)?;
         let found = self
@@ -130,9 +131,9 @@ impl Realm {
             .iter()
             .position(|r| r.owner == obj && r.key == key);
         match name {
-            "get" => Ok(found.map_or(V::UNDEFINED, |i| self.state.weak[i].value)),
-            "has" => Ok(V::bool(found.is_some())),
-            "delete" => {
+            Op::Get => Ok(found.map_or(V::UNDEFINED, |i| self.state.weak[i].value)),
+            Op::Has => Ok(V::bool(found.is_some())),
+            Op::Delete => {
                 if let Some(i) = found {
                     self.state.weak.remove(i);
                 }
@@ -156,11 +157,11 @@ impl Realm {
             }
         }
     }
-    pub(super) fn collection_new(&mut self, name: &str, input: V, host: &mut dyn Host) -> Run<V> {
+    pub(super) fn collection_new(&mut self, name: Op, input: V, host: &mut dyn Host) -> Run<V> {
         let k = match name {
-            "Map" => K::Map,
-            "Set" => K::Set,
-            "WeakMap" => K::WeakMap,
+            Op::NewMap => K::Map,
+            Op::NewSet => K::Set,
+            Op::NewWeakMap => K::WeakMap,
             _ => K::WeakSet,
         };
         let weak = matches!(k, K::WeakMap | K::WeakSet);
@@ -182,7 +183,7 @@ impl Realm {
                     (self.array_element(item, 0)?, self.array_element(item, 1)?)
                 };
                 if weak {
-                    self.weak_operation("set", obj, key, val)?;
+                    self.weak_operation(Op::Set, obj, key, val)?;
                 } else {
                     self.insert_row(obj, key, val)?
                 }
@@ -215,7 +216,7 @@ impl Realm {
     }
     pub(super) fn collection_method(
         &mut self,
-        name: &str,
+        name: Op,
         obj: V,
         args: &[V],
         host: &mut dyn Host,
@@ -235,18 +236,18 @@ impl Realm {
             return Err(type_error());
         }
         match name {
-            "set" | "add" => {
+            Op::Set | Op::Add => {
                 self.insert_row(obj, key, if k == K::Set { key } else { val })?;
                 Ok(obj)
             }
-            "get" | "has" | "delete" => {
+            Op::Get | Op::Has | Op::Delete => {
                 let (_, slot) = self.probe(obj, key)?;
-                if name == "get" {
+                if name == Op::Get {
                     return Ok(slot
                         .and_then(|i| self.state.heap.words(obj).ok()?.nth(i + 1))
                         .unwrap_or(V::UNDEFINED));
                 }
-                if name == "delete" {
+                if name == Op::Delete {
                     if let Some(i) = slot {
                         let n = self.collection_size(obj)? - 1;
                         self.state.heap.set_word(obj, i, V::HOLE)?;
@@ -256,7 +257,7 @@ impl Realm {
                 }
                 Ok(V::bool(slot.is_some()))
             }
-            "clear" => {
+            Op::Clear => {
                 let (cap, n) = self.layout(obj)?;
                 for row in 0..n {
                     self.spend(1)?;
@@ -267,7 +268,7 @@ impl Realm {
                 self.state.heap.set_word(obj, 0, V::int(0))?;
                 Ok(V::UNDEFINED)
             }
-            "forEach" => {
+            Op::ForEach => {
                 let mut i = 0;
                 loop {
                     let start = self.roots.len();
@@ -294,8 +295,8 @@ impl Realm {
                 &[
                     obj,
                     V::int(match name {
-                        "keys" => 0,
-                        "values" => 1,
+                        Op::Keys => 0,
+                        Op::Values => 1,
                         _ => 2,
                     }),
                     V::int(0),

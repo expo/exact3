@@ -476,13 +476,13 @@ fn seeded_snapshot_digest_and_rehashed_corruption() {
     );
     assert_eq!(
         format!("{:x}", Sha256::digest(&encoded.bytes)),
-        "f3aef05cad3c31208234d94ea3e0b7c9ecb52c91950ae65f2f15e9947e51e3e3"
+        "3be16e148f060ee2e4060df8d84770972c359f183830fb6273fe5b55ccbe2166"
     );
     // Version 2 ends after the weak table. This fixture has no views or
-    // function intrinsics.
+    // intrinsic roots.
     let mut previous = encoded.bytes.clone();
     previous[4..8].copy_from_slice(&2u32.to_le_bytes());
-    previous.truncate(previous.len() - 20);
+    previous.truncate(previous.len() - 24);
     assert_eq!(
         format!("{:x}", Sha256::digest(&previous)),
         "fcb9ac11322cb2877ef2d1c5f17a5f234e30ccfd61cbca7ed6ce377bd89bf505"

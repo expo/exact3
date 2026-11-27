@@ -1,5 +1,6 @@
 use super::*;
 use core_builtin::arg;
+use exact_js_builtins_core::Operation as Op;
 use heap::type_error;
 use seam::Key;
 use wire::{require, Checked, Reader, WriteWire};
@@ -8,6 +9,7 @@ pub(super) struct Attributes {
     frozen: bool,
     sealed_extensions: bool,
     pub(super) prototype: Option<V>,
+    pub(super) own: Option<V>,
     // Bit zero is writable, bit one enumerable and bit two configurable.
     flags: BTreeMap<usize, u8>,
     cell: Option<u32>,
@@ -19,13 +21,17 @@ impl Attributes {
             self.frozen as u8
                 | (self.cell.is_some() as u8) << 1
                 | (self.sealed_extensions as u8) << 2
-                | (self.prototype.is_some() as u8) << 3,
+                | (self.prototype.is_some() as u8) << 3
+                | (self.own.is_some() as u8) << 4,
         );
         if let Some(id) = self.cell {
             w.word(id)
         }
         if let Some(p) = self.prototype {
             w.long(p.bits());
+        }
+        if let Some(obj) = self.own {
+            w.long(obj.bits());
         }
         w.word(self.epoch);
         w.word(self.flags.len() as u32);
@@ -36,9 +42,14 @@ impl Attributes {
     }
     pub(super) fn decode(r: &mut Reader<'_>, size: usize, room: usize) -> Checked<Self> {
         let bits = r.byte()?;
-        require(bits < 16, "object flags")?;
+        require(bits < 32, "object flags")?;
         let cell = if bits & 2 != 0 { Some(r.word()?) } else { None };
         let prototype = if bits & 8 != 0 {
+            Some(V::word(r.long()?))
+        } else {
+            None
+        };
+        let own = if bits & 16 != 0 {
             Some(V::word(r.long()?))
         } else {
             None
@@ -63,6 +74,7 @@ impl Attributes {
             frozen: bits & 1 != 0,
             sealed_extensions: bits & 4 != 0,
             prototype,
+            own,
             cell,
             epoch,
             flags,
@@ -97,7 +109,7 @@ impl Realm {
         self.attrs(obj)?.flags.insert(slot, flags);
         Ok(())
     }
-    fn attrs(&mut self, obj: V) -> Run<&mut Attributes> {
+    pub(super) fn attrs(&mut self, obj: V) -> Run<&mut Attributes> {
         let id = obj.reference().ok_or_else(type_error)?.1;
         if !self.state.attributes.contains_key(&id) {
             self.reserve(48)?;
@@ -282,7 +294,7 @@ impl Realm {
     }
     pub(super) fn object_builtin(
         &mut self,
-        name: &str,
+        name: Op,
         recv: V,
         args: &[V],
         host: &mut dyn Host,
@@ -290,26 +302,21 @@ impl Realm {
         let x = arg(args, 0);
         let y = arg(args, 1);
         match name {
-            "is" => Ok(V::bool(self.same_value(x, y))),
-            "create" => {
+            Op::Is => Ok(V::bool(self.same_value(x, y))),
+            Op::Create => {
                 if x != V::NULL {
                     let own = self.own_object(x)?;
                     self.kind(own, K::Object)?
                 }
                 self.instance(x)
             }
-            "getPrototypeOf" => {
+            Op::GetPrototypeOf => {
                 if x == V::NULL || x == V::UNDEFINED {
                     return Err(type_error());
                 }
-                if self.is_callable(x) {
-                    self.function_prototype()?;
-                } else {
-                    self.standard_prototype()?;
-                }
-                self.proto_of(x)
+                self.resolved_proto(x)
             }
-            "setPrototypeOf" => {
+            Op::SetPrototypeOf => {
                 if x == V::UNDEFINED || x == V::NULL || (y != V::NULL && !y.is_object()) {
                     return Err(type_error());
                 }
@@ -317,9 +324,9 @@ impl Realm {
                     return Ok(x);
                 }
                 self.standard_prototype()?;
-                let own = self.own_object(x)?;
+                let own = self.ensure_own_object(x)?;
                 self.materialize_record(own)?;
-                if self.proto_of(x)? == y {
+                if self.resolved_proto(x)? == y {
                     return Ok(x);
                 }
                 if x == self.state.object_proto {
@@ -332,7 +339,7 @@ impl Realm {
                     if p == x {
                         return Err(type_error());
                     }
-                    p = self.proto_of(p)?;
+                    p = self.resolved_proto(p)?;
                 }
                 self.mark_proto(y)?;
                 if self.kind_matches(x, K::Instance) {
@@ -343,7 +350,7 @@ impl Realm {
                 self.invalidate_prototypes();
                 Ok(x)
             }
-            "preventExtensions" => {
+            Op::PreventExtensions => {
                 if x.is_object() {
                     let own = self.own_object(x)?;
                     self.materialize_record(own)?;
@@ -351,7 +358,7 @@ impl Realm {
                 }
                 Ok(x)
             }
-            "isExtensible" => Ok(V::bool(
+            Op::IsExtensible => Ok(V::bool(
                 x.is_object()
                     && !self
                         .own_object(x)?
@@ -359,7 +366,7 @@ impl Realm {
                         .and_then(|(_, id)| self.state.attributes.get(&id))
                         .is_some_and(|a| a.frozen || a.sealed_extensions),
             )),
-            "freeze" => {
+            Op::Freeze => {
                 if x.is_object() {
                     let own = self.own_object(x)?;
                     self.materialize_record(own)?;
@@ -368,7 +375,7 @@ impl Realm {
                 }
                 Ok(x)
             }
-            "isFrozen" => Ok(V::bool(
+            Op::IsFrozen => Ok(V::bool(
                 !x.is_object()
                     || self
                         .own_object(x)?
@@ -376,51 +383,58 @@ impl Realm {
                         .and_then(|(_, id)| self.state.attributes.get(&id))
                         .is_some_and(|a| a.frozen),
             )),
-            "hasOwn" | "hasOwnProperty" => {
-                let (obj, key) = if name == "hasOwn" { (x, y) } else { (recv, x) };
+            Op::HasOwn | Op::HasOwnProperty => {
+                let (obj, key) = if name == Op::HasOwn {
+                    (x, y)
+                } else {
+                    (recv, x)
+                };
                 let Key::Word(k) = self.property_key(Key::Word(key))? else {
                     return Err(type_error());
                 };
                 let key = Key::Word(k);
-                let own = self.ensure_own_object(obj)?;
-                let exists = if self.kind_matches(own, K::Object) {
-                    self.property(own, key)?.is_some()
+                let own = if self.kind_matches(obj, K::Closure) {
+                    self.ordinary_function_own(obj)?
                 } else {
-                    let name = if self.kind_matches(k, K::String) {
-                        self.state.heap.bytes(k)?
-                    } else {
-                        &[]
-                    };
-                    match own.reference().map(|(k, _)| k) {
-                        Some(K::Array) => {
-                            name == b"length"
-                                || self
-                                    .element_index(k)
-                                    .map(|i| self.element(own, i))
-                                    .transpose()?
-                                    .flatten()
-                                    .is_some()
-                        }
-                        Some(K::String) => {
-                            name == b"length"
-                                || self.element_index(k).is_some_and(|i| {
-                                    i < self.str_parts(own).map_or(0, |(_, idx)| idx.len as usize)
-                                })
-                        }
-                        Some(K::TypedArray) => self
-                            .element_index(k)
-                            .map(|i| self.typed()?.read(self, own, i))
-                            .transpose()?
-                            .flatten()
-                            .is_some(),
-                        Some(K::Class) => name == b"prototype",
-                        _ if own == V::UNDEFINED || own == V::NULL => return Err(type_error()),
-                        _ => own.native().is_some() && self.lookup(own, key)?.is_some(),
+                    self.own_object(obj)?
+                };
+                let base = self.primitive_value(obj)?;
+                if self.kind_matches(own, K::Object) && self.property(own, key)?.is_some() {
+                    return Ok(V::bool(true));
+                }
+                let name = if self.kind_matches(k, K::String) {
+                    self.state.heap.bytes(k)?
+                } else {
+                    &[]
+                };
+                let exists = match base.reference().map(|(k, _)| k) {
+                    Some(K::Array) => {
+                        name == b"length"
+                            || self
+                                .element_index(k)
+                                .map(|i| self.element(base, i))
+                                .transpose()?
+                                .flatten()
+                                .is_some()
                     }
+                    Some(K::String) => {
+                        name == b"length"
+                            || self.element_index(k).is_some_and(|i| {
+                                i < self.str_parts(base).map_or(0, |(_, idx)| idx.len as usize)
+                            })
+                    }
+                    Some(K::TypedArray) => self
+                        .element_index(k)
+                        .map(|i| self.typed()?.read(self, base, i))
+                        .transpose()?
+                        .flatten()
+                        .is_some(),
+                    _ if matches!(base, V::UNDEFINED | V::NULL) => return Err(type_error()),
+                    _ => false,
                 };
                 Ok(V::bool(exists))
             }
-            "assign" => {
+            Op::Assign => {
                 for &src in args.iter().skip(1) {
                     if src == V::NULL || src == V::UNDEFINED {
                         continue;
@@ -433,7 +447,7 @@ impl Realm {
                 }
                 Ok(x)
             }
-            "defineProperty" => {
+            Op::DefineProperty => {
                 let obj = self.ensure_own_object(x)?;
                 self.materialize_record(obj)?;
                 let desc = arg(args, 2);
@@ -489,15 +503,15 @@ impl Realm {
                 self.changed(obj);
                 Ok(x)
             }
-            "keys" | "values" | "entries" => {
+            Op::Keys | Op::Values | Op::Entries => {
                 let keys = self.own_keys(x, false)?;
                 let mut out = Vec::new();
                 for key in keys {
-                    let v = if name == "keys" {
+                    let v = if name == Op::Keys {
                         key
                     } else {
                         let val = self.get_value(x, Key::Word(key), host)?;
-                        if name == "entries" {
+                        if name == Op::Entries {
                             self.record(K::Array, &[key, val], None)?
                         } else {
                             val

@@ -65,7 +65,12 @@ impl Realm {
         }
         self.feedback.epoch = self.feedback.epoch.wrapping_add(1);
     }
-    pub(super) fn cached_inline_value(&mut self, receiver: V, key: u32, site: u32) -> Option<V> {
+    pub(super) fn cached_inline_value(
+        &mut self,
+        receiver: V,
+        key: u32,
+        site: u32,
+    ) -> Option<(V, u32)> {
         let func = self.frames.last()?.func;
         let cache = self.feedback.functions.get(&func)?.get(site as usize)?;
         if cache.mega || cache.entries.is_empty() {
@@ -77,11 +82,14 @@ impl Realm {
             let word = bytes.get(index * 8..)?.first_chunk()?;
             Some(V::word(u64::from_le_bytes(*word)))
         };
-        let own = if let Some(id) = receiver.handle_id(K::Instance) {
-            let entry = heap.entry_for(id, K::Instance)?;
-            slot_word(heap.entry_bytes(entry).ok()?, 0)?
+        let instance = if let Some(id) = receiver.handle_id(K::Instance) {
+            Some(heap.entry_bytes(heap.entry_for(id, K::Instance)?).ok()?)
         } else {
-            receiver
+            None
+        };
+        let own = match instance {
+            Some(bytes) => slot_word(bytes, 0)?,
+            None => receiver,
         };
         let entry = heap.entry_for(own.handle_id(K::Object)?, K::Object)?;
         let bytes = heap.entry_bytes(entry).ok()?;
@@ -92,11 +100,26 @@ impl Realm {
             .position(|slot| slot.key == key && shape == slot.shape_word)?;
         let slot = cache.entries[position];
         if slot.shapes_generation != self.feedback.shapes_generation
-            || slot.prototype.is_some()
             || slot.offset / 2 > shape::INLINE
         {
             return None;
         }
+        let bytes = if let Some((prototype, owner, epoch)) = slot.prototype {
+            if (epoch >> 32) as u32 != self.feedback.epoch {
+                return None;
+            }
+            let actual = match instance {
+                Some(bytes) => slot_word(bytes, 1)?,
+                None => self.proto_of(receiver).ok()?,
+            };
+            if actual != prototype {
+                return None;
+            }
+            heap.entry_bytes(heap.entry_for(owner.handle_id(K::Object)?, K::Object)?)
+                .ok()?
+        } else {
+            bytes
+        };
         let value = slot_word(bytes, slot.offset / 2)?;
         if value == V::UNDEFINED || value.handle_id(K::Getter).is_some() {
             // A lazy record view or getter can require work beyond an indexed read.
@@ -108,7 +131,7 @@ impl Realm {
         } else {
             self.feedback.stats.polymorphic_hits += 1;
         }
-        Some(value)
+        Some((value, slot.hops))
     }
 
     // The immediate prototype distinguishes objects with identical own layouts.
@@ -171,6 +194,9 @@ impl Realm {
         let mut hops = 0u32;
         loop {
             let owner = self.own_object(current)?;
+            if !self.kind_matches(owner, K::Object) {
+                return Ok(None);
+            }
             eligible &= self.object_shape(owner)? != DICTIONARY;
             let Some((offset, _)) = self.property(owner, seam::Key::Name(name))? else {
                 if !inherit {

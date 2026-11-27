@@ -26,6 +26,7 @@ pub enum HandleKind {
     Slots,
     BuiltinFn,
     BoundFn,
+    PrimitiveBox,
 }
 impl HandleKind {
     pub(crate) fn decode(n: u8) -> Option<Self> {
@@ -55,6 +56,7 @@ impl HandleKind {
             Slots,
             BuiltinFn,
             BoundFn,
+            PrimitiveBox,
         ]
         .get(n as usize)
         .copied()
@@ -80,10 +82,24 @@ impl JsValue {
         Self(if n.is_nan() { NAN } else { n.to_bits() })
     }
     pub(super) fn builtin(group: &str, name: &[u8]) -> Option<Self> {
-        exact_js_builtins_core::resolve(group, name).map(|id| Self(NATIVE + u64::from(id)))
+        exact_js_builtins_core::resolve(group, name).map(Self::core_method)
+    }
+    pub(super) fn core_method(id: u16) -> Self {
+        Self(NATIVE + u64::from(id))
+    }
+    pub(super) fn core_id(self) -> Option<u16> {
+        self.0.checked_sub(NATIVE)?.try_into().ok()
+    }
+    pub(super) fn core_operation(
+        self,
+    ) -> Option<(
+        exact_js_builtins_core::Group,
+        exact_js_builtins_core::Operation,
+    )> {
+        exact_js_builtins_core::identity(self.core_id()?)
     }
     pub(super) fn native(self) -> Option<(&'static str, &'static str)> {
-        exact_js_builtins_core::method(self.0.checked_sub(NATIVE)?.try_into().ok()?)
+        exact_js_builtins_core::method(self.core_id()?)
     }
     pub fn typed_method(id: u16) -> Self {
         Self(NATIVE + 0x10000 + u64::from(id))

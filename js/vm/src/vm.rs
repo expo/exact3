@@ -1,4 +1,5 @@
 use super::*;
+use exact_js_builtins_core::Group;
 use exact_js_vm_api::bytecode::Op;
 use heap::type_error;
 use verify::Literal;
@@ -165,11 +166,28 @@ impl Realm {
             if inst.op == Op::GetProp {
                 let [a, b, key, site, _] = inst.args;
                 let base = self.frames.last().unwrap().base;
-                if let Some(value) =
+                if let Some((value, hops)) =
                     self.cached_inline_value(self.regs[base + b as usize], key, site)
                 {
+                    if hops != 0 {
+                        self.spend(u64::from(hops))?;
+                    }
                     self.regs[base + a as usize] = value;
                     continue;
+                }
+            }
+            if inst.op == Op::GetElem {
+                let [a, b, c, _, _] = inst.args;
+                let base = self.frames.last().unwrap().base;
+                let obj = self.regs[base + b as usize];
+                let key = self.regs[base + c as usize];
+                if obj.handle_id(K::Array).is_some() {
+                    if let Some(index) = Self::index(key) {
+                        if let Some(value) = self.element(obj, index)? {
+                            self.regs[base + a as usize] = value;
+                            continue;
+                        }
+                    }
                 }
             }
             let scratch = self.roots.len();
@@ -339,7 +357,7 @@ impl Realm {
                 let mut allocated = None;
                 if self.kind_matches(target, K::Class) {
                     let ctor = self.word(target, K::Class, 0)?;
-                    if !matches!(ctor.native(), Some(("errors", _))) {
+                    if !matches!(ctor.core_operation(), Some((Group::Errors, _))) {
                         return Err(type_error());
                     }
                     let obj = self.instance(self.word(target, K::Class, 2)?)?;
@@ -373,24 +391,7 @@ impl Realm {
                     self.regs[base + a as usize] = self.typed()?.call(self, id, receiver, &args)?;
                     return Ok(Control::Next);
                 }
-                if let Some(method) = identity.native() {
-                    let requires_new = matches!(
-                        method,
-                        ("global", "Map" | "Set" | "WeakMap" | "WeakSet" | "Promise")
-                    );
-                    if requires_new && op != CallConstructor
-                        || op == CallConstructor
-                            && !requires_new
-                            && !matches!(
-                                method,
-                                (
-                                    "global",
-                                    "Object" | "Array" | "String" | "Number" | "Function"
-                                ) | ("errors", _)
-                            )
-                    {
-                        return Err(type_error());
-                    }
+                if let Some(method) = identity.core_operation() {
                     let receiver = allocated.unwrap_or_else(|| {
                         if op != Call {
                             self.regs[base + c as usize]
@@ -400,7 +401,8 @@ impl Realm {
                     });
                     let args =
                         self.regs[base + start as usize..base + (start + len) as usize].to_vec();
-                    let val = self.core_call(method, receiver, &args, host)?;
+                    let val =
+                        self.call_core(method, receiver, &args, op == CallConstructor, host)?;
                     self.regs[base + a as usize] = val;
                     return Ok(Control::Next);
                 }

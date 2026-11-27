@@ -33,6 +33,36 @@ impl Realm {
             Ok(v)
         }
     }
+    pub(super) fn array_like_length(&mut self, object: V, host: &mut dyn Host) -> Run<usize> {
+        if self.kind_matches(object, K::Array) {
+            return self.array_length(object);
+        }
+        let value = self.get_value(object, Key::Name(b"length"), host)?;
+        Ok(self
+            .numeric(value)
+            .max(0.)
+            .trunc()
+            .min(9_007_199_254_740_991.) as usize)
+    }
+    pub(super) fn array_iterator_next(&mut self, iter: V, host: &mut dyn Host) -> Run<Option<V>> {
+        let object = self.word(iter, K::Iterator, 0)?;
+        if object == V::UNDEFINED {
+            return Ok(None);
+        }
+        let cursor = self
+            .word(iter, K::Iterator, 2)?
+            .as_number()
+            .ok_or_else(type_error)? as usize;
+        if cursor >= self.array_like_length(object, host)? {
+            self.state.heap.set_word(iter, 0, V::UNDEFINED)?;
+            return Ok(None);
+        }
+        self.state
+            .heap
+            .set_word(iter, 2, V::number(cursor as f64 + 1.))?;
+        self.get_value(object, Key::Word(V::number(cursor as f64)), host)
+            .map(Some)
+    }
     pub(super) fn iterator(
         &mut self,
         value: V,

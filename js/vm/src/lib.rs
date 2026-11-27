@@ -23,12 +23,13 @@ mod views;
 pub use arrays::ElementKind;
 pub use views::SeamStats;
 mod collections;
+mod intrinsics;
 mod iter;
 mod json;
 mod promises;
 mod properties;
 mod strings;
-pub use typed::{BufferView, BuiltinResult, TypedArrayProvider};
+pub use typed::{BufferView, BuiltinResult, TypedArrayProvider, TypedMember};
 mod verify;
 mod vm;
 mod wire;
@@ -78,6 +79,7 @@ struct State {
     object_proto: V,
     function_proto: V,
     function_ctor: V,
+    intrinsics: BTreeMap<u32, V>,
     attributes: BTreeMap<u32, properties::Attributes>,
     attr_bytes: usize,
     views: BTreeMap<u32, views::View>,
@@ -139,6 +141,7 @@ impl State {
             .charge()
             .saturating_add(self.program.as_ref().map_or(0, |p| p.0.feedback_charge()))
             .saturating_add(usize::from(self.function_proto != V::NULL) * 16)
+            .saturating_add(self.intrinsics.len() * 24)
             .saturating_add(self.attr_bytes)
             .saturating_add(self.view_bytes)
             .saturating_add(self.shapes.charge)

@@ -1,6 +1,7 @@
 //! JSON strings are decoded as UTF-16, including isolated surrogate escapes.
 use super::*;
 use core_builtin::arg;
+use exact_js_builtins_core::Operation as Op;
 use heap::type_error;
 use seam::Key;
 fn syntax() -> Failure {
@@ -250,10 +251,10 @@ impl Realm {
         }
         self.callback(f, parent, &[key, v], host)
     }
-    pub(super) fn json_builtin(&mut self, name: &str, args: &[V], host: &mut dyn Host) -> Run<V> {
+    pub(super) fn json_builtin(&mut self, name: Op, args: &[V], host: &mut dyn Host) -> Run<V> {
         let input = arg(args, 0);
         let callback = arg(args, 1);
-        if name == "parse" {
+        if name == Op::Parse {
             let text = self.to_text(input)?;
             self.root(text)?;
             self.spend(self.state.heap.bytes(text)?.len() as u64)?;
@@ -481,13 +482,7 @@ impl Writer {
             self.ascii(r, if b { "true" } else { "false" })?
         } else if r.kind_matches(v, K::String) {
             self.quote(r, v)?
-        } else if v == V::UNDEFINED
-            || matches!(
-                v.reference(),
-                Some((K::Closure | K::Symbol | K::NativeFn, _))
-            )
-            || v.native().is_some()
-        {
+        } else if v == V::UNDEFINED || r.kind_matches(v, K::Symbol) || r.is_callable(v) {
             return Ok(false);
         } else if v.is_object() {
             if self.ancestors.contains(&v) {

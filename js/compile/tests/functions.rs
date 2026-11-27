@@ -70,3 +70,39 @@ fn seeded_wrong_function_property_is_refused() {
     assert_ne!(source, FUNCTIONS);
     check(&mut realm(&source));
 }
+
+const INTRINSICS: &str = r#"
+export function main() {
+    const a = [2, 3];
+    const original = Array.prototype.pop;
+    Array.prototype.pop = function () { return 41; };
+    return Object.getPrototypeOf(a) === Array.prototype
+        && Array.isArray(Array.prototype) && Array.prototype.length === 0
+        && a.constructor === Array && a.pop() === 41 && original.call(a) === 3
+        && Array.prototype.join.call({0: 'a', 1: 'b', length: 2}, '-') === 'a-b'
+        && Function.prototype.constructor === Function
+        && Object.prototype.constructor === Object
+        && Object.getPrototypeOf(Function.prototype) === Object.prototype
+        && Object.getPrototypeOf(Map.prototype) === Object.prototype
+        && Object.getPrototypeOf(new TypeError('x')) === TypeError.prototype
+        && TypeError.prototype.constructor === TypeError
+        && 'abc'.constructor === String && String.prototype.slice.call('abc', 1) === 'bc'
+        && (11).constructor === Number && true.constructor === Boolean
+        && Symbol('x').constructor === Symbol
+        && (new Map()).constructor === Map && (new Set()).constructor === Set
+        && Promise.resolve(1).constructor === Promise;
+}
+"#;
+
+#[test]
+fn intrinsics_use_replaceable_prototype_methods() {
+    check(&mut realm(INTRINSICS));
+}
+
+#[test]
+#[should_panic(expected = "assertion `left == right` failed")]
+fn seeded_wrong_prototype_lookup_is_refused() {
+    let source = INTRINSICS.replace("a.pop() === 41", "a.pop() === 3");
+    assert_ne!(source, INTRINSICS);
+    check(&mut realm(&source));
+}

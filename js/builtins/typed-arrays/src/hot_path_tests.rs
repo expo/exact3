@@ -77,6 +77,15 @@ struct CountReads {
     borrows: AtomicUsize,
 }
 impl TypedArrayProvider for CountReads {
+    fn constructor_name(&self, id: u16) -> Option<&'static [u8]> {
+        TypedArrays.constructor_name(id)
+    }
+    fn prototype_members(&self, id: u16) -> &'static [TypedMember] {
+        TypedArrays.prototype_members(id)
+    }
+    fn get_f64(&self, r: &mut Realm, view: V, index: V) -> R<V> {
+        TypedArrays.get_f64(r, view, index)
+    }
     fn is_constructor(&self, id: u16) -> bool {
         TypedArrays.is_constructor(id)
     }

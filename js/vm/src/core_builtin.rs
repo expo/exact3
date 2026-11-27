@@ -1,4 +1,5 @@
 use super::*;
+use exact_js_builtins_core::{Group, Operation as Op};
 use heap::type_error;
 use seam::Key;
 pub(super) fn arg(args: &[V], i: usize) -> V {
@@ -8,39 +9,6 @@ pub(super) fn range() -> Failure {
     Failure::Thrown("RangeError".into())
 }
 impl Realm {
-    pub(super) fn object_method(&self, key: Key<'_>) -> Run<Option<V>> {
-        let bytes = match key {
-            Key::Name(b) => b,
-            Key::Word(v) if self.kind_matches(v, K::String) => self.state.heap.bytes(v)?,
-            _ => return Ok(None),
-        };
-        Ok(V::builtin("object", bytes))
-    }
-    pub(super) fn core_member(&self, obj: V, name: &[u8]) -> Run<Option<V>> {
-        let group = if let Some(("global", group)) = obj.native() {
-            group
-        } else if obj.as_number().is_some() {
-            "number"
-        } else {
-            match obj.reference().map(|(k, _)| k) {
-                Some(K::Array) => "array",
-                Some(K::String) => "string",
-                Some(K::Promise) => "promise",
-                Some(K::Map) => "map",
-                Some(K::Iterator) => "iterator",
-                Some(K::Set) => "set",
-                Some(K::WeakMap) => "weakMap",
-                Some(K::WeakSet) => "weakSet",
-                _ => return Ok(None),
-            }
-        };
-        if matches!(group, "map" | "set") && name == b"size" {
-            return Ok(Some(V::number(self.collection_size(obj)? as f64)));
-        }
-        Ok(exact_js_builtins_core::constant(group, name)
-            .map(V::number)
-            .or_else(|| V::builtin(group, name)))
-    }
     pub(super) fn callback(
         &mut self,
         cb: V,
@@ -72,15 +40,26 @@ impl Realm {
             if self.kind_matches(cb, K::BoundFn) {
                 return self.call_bound(cb, args, construct.then_some(receiver), host);
             }
-            if !construct && self.kind_matches(cb, K::Class) {
-                return Err(type_error());
+            if self.kind_matches(cb, K::Class) {
+                let ctor = self.word(cb, K::Class, 0)?;
+                let method = ctor
+                    .core_operation()
+                    .filter(|(group, _)| *group == Group::Errors)
+                    .ok_or_else(type_error)?;
+                let object = self.instance(self.word(cb, K::Class, 2)?)?;
+                self.root(object)?;
+                return self.core_call(method, object, args, host);
             }
             let identity = self.builtin_identity(cb)?.unwrap_or(cb);
-            if let Some(method) = identity.native() {
-                return self.core_call(method, receiver, args, host);
+            if let Some(method) = identity.core_operation() {
+                return self.call_core(method, receiver, args, construct, host);
             }
             if let Some(id) = identity.typed_id() {
-                return self.typed()?.call(self, id, receiver, args);
+                let typed = self.typed()?;
+                if typed.is_constructor(id) != construct {
+                    return Err(type_error());
+                }
+                return typed.call(self, id, receiver, args);
             }
             if self.kind_matches(cb, K::NativeFn) {
                 return self.call_resolver(cb, arg(args, 0), host);
@@ -94,9 +73,57 @@ impl Realm {
         self.roots.truncate(base);
         res
     }
-    pub(super) fn core_call(
+    pub(super) fn call_core(
         &mut self,
-        (group, name): (&str, &str),
+        method: (Group, Op),
+        receiver: V,
+        args: &[V],
+        construct: bool,
+        host: &mut dyn Host,
+    ) -> Run<V> {
+        let requires_new = matches!(
+            method,
+            (
+                Group::Global,
+                Op::NewMap | Op::NewSet | Op::NewWeakMap | Op::NewWeakSet | Op::NewPromise
+            )
+        );
+        if requires_new && !construct
+            || construct
+                && !requires_new
+                && !matches!(
+                    method,
+                    (
+                        Group::Global,
+                        Op::NewObject
+                            | Op::NewArray
+                            | Op::NewString
+                            | Op::NewNumber
+                            | Op::NewBoolean
+                            | Op::NewFunction
+                    ) | (Group::Errors, _)
+                )
+        {
+            return Err(type_error());
+        }
+        let value = self.core_call(method, receiver, args, host)?;
+        if construct
+            && matches!(
+                method,
+                (
+                    Group::Global,
+                    Op::NewBoolean | Op::NewNumber | Op::NewString
+                )
+            )
+        {
+            self.box_primitive(value)
+        } else {
+            Ok(value)
+        }
+    }
+    fn core_call(
+        &mut self,
+        (group, name): (Group, Op),
         recv: V,
         args: &[V],
         host: &mut dyn Host,
@@ -104,43 +131,45 @@ impl Realm {
         let x = arg(args, 0);
         self.spend(args.len() as u64)?;
         match group {
-            "function" => self.function_builtin(name, recv, args, host),
-            "global" if name == "\0function" => self.initialize_function(args),
-            "global" if name == "\0arguments" => self.strict_arguments(x),
-            "global" if name == "Function" => Err(Failure::Thrown(
+            Group::Function => self.function_builtin(name, recv, args, host),
+            Group::Global if name == Op::InitializeFunction => self.initialize_function(args),
+            Group::Global if name == Op::StrictArguments => self.strict_arguments(x),
+            Group::Global if name == Op::NewFunction => Err(Failure::Thrown(
                 "EvalError: Dynamic code generation is disabled".into(),
             )),
-            "global"
+            Group::Global
                 if matches!(
                     name,
-                    "Object"
-                        | "Array"
-                        | "Map"
-                        | "Set"
-                        | "WeakMap"
-                        | "WeakSet"
-                        | "Promise"
-                        | "Symbol"
-                        | "queueMicrotask"
+                    Op::NewObject
+                        | Op::NewArray
+                        | Op::NewMap
+                        | Op::NewSet
+                        | Op::NewWeakMap
+                        | Op::NewWeakSet
+                        | Op::NewPromise
+                        | Op::NewSymbol
+                        | Op::QueueMicrotask
                 ) =>
             {
                 match name {
-                    "Object" => {
+                    Op::NewObject => {
                         if x.is_object() {
                             Ok(x)
-                        } else {
+                        } else if matches!(x, V::NULL | V::UNDEFINED) {
                             self.empty_object()
+                        } else {
+                            self.box_primitive(x)
                         }
                     }
-                    "Array" if args.len() == 1 && x.as_number().is_some() => {
+                    Op::NewArray if args.len() == 1 && x.as_number().is_some() => {
                         let n = Self::index(x).ok_or_else(range)?;
                         let a = self.record(K::Array, &[], None)?;
                         self.root(a)?;
                         self.resize_array(a, n)?;
                         Ok(a)
                     }
-                    "Array" => self.record(K::Array, args, None),
-                    "Symbol" => {
+                    Op::NewArray => self.record(K::Array, args, None),
+                    Op::NewSymbol => {
                         let desc = if x == V::UNDEFINED {
                             self.text(b"")?
                         } else {
@@ -149,7 +178,7 @@ impl Realm {
                         self.root(desc)?;
                         self.record(K::Symbol, &[desc], None)
                     }
-                    "queueMicrotask" => {
+                    Op::QueueMicrotask => {
                         if !self.is_callable(x) {
                             return Err(type_error());
                         }
@@ -162,17 +191,17 @@ impl Realm {
                         });
                         Ok(V::UNDEFINED)
                     }
-                    "Promise" => self.promise_construct(x, host),
+                    Op::NewPromise => self.promise_construct(x, host),
                     _ => self.collection_new(name, x, host),
                 }
             }
-            "errors" => {
+            Group::Errors => {
                 let obj = recv;
                 if !obj.is_object() {
                     return Err(type_error());
                 }
-                let start = usize::from(name == "AggregateError");
-                let mut header = name.as_bytes().to_vec();
+                let start = usize::from(name == Op::NewAggregateError);
+                let mut header = name.name().as_bytes().to_vec();
                 let msg = arg(args, start);
                 if msg != V::UNDEFINED {
                     let msg = self.to_text(msg)?;
@@ -199,9 +228,9 @@ impl Realm {
                 self.named_hidden(obj, b"stack", stack)?;
                 Ok(obj)
             }
-            "Symbol" => {
+            Group::StaticSymbol => {
                 let registry = *self.state.globals.get(3).ok_or_else(type_error)?;
-                if name == "keyFor" {
+                if name == Op::KeyFor {
                     self.kind(x, K::Symbol)?;
                     let key = self.word(x, K::Symbol, 0)?;
                     Ok(
@@ -226,12 +255,16 @@ impl Realm {
                     Ok(v)
                 }
             }
-            "array" | "Array" => self.array_method(name, recv, args, host),
-            "string" | "String" => self.string_method(name, recv, args, host),
-            "Object" | "object" => self.object_builtin(name, recv, args, host),
-            "iterator" => {
+            Group::Array | Group::StaticArray => self.array_method(name, recv, args, host),
+            Group::String | Group::StaticString => self.string_method(name, recv, args, host),
+            Group::StaticObject | Group::Object => self.object_builtin(name, recv, args, host),
+            Group::Iterator => {
                 self.kind(recv, K::Iterator)?;
-                let (val, _) = self.iterator_step(recv, 0)?;
+                let val = if self.word(recv, K::Iterator, 1)? == V::int(3) {
+                    self.array_iterator_next(recv, host)?
+                } else {
+                    self.iterator_step(recv, 0)?.0
+                };
                 self.root(val.unwrap_or(V::UNDEFINED))?;
                 let result = self.empty_object()?;
                 self.root(result)?;
@@ -239,11 +272,24 @@ impl Realm {
                 self.named(result, b"value", val.unwrap_or(V::UNDEFINED))?;
                 Ok(result)
             }
-            "map" | "set" | "weakMap" | "weakSet" => self.collection_method(name, recv, args, host),
-            "Promise" | "promise" => self.promise_builtin(group, name, recv, args, host),
-            "JSON" => self.json_builtin(name, args, host),
-            "Math" => {
-                if name == "random" {
+            Group::Map | Group::Set | Group::WeakMap | Group::WeakSet => {
+                self.kind(
+                    recv,
+                    match group {
+                        Group::Map => K::Map,
+                        Group::Set => K::Set,
+                        Group::WeakMap => K::WeakMap,
+                        _ => K::WeakSet,
+                    },
+                )?;
+                self.collection_method(name, recv, args, host)
+            }
+            Group::StaticPromise | Group::Promise => {
+                self.promise_builtin(group, name, recv, args, host)
+            }
+            Group::JSON => self.json_builtin(name, args, host),
+            Group::Math => {
+                if name == Op::Random {
                     self.allow_session_access()?;
                     let v = exact_js_builtins_core::random(
                         &self.state.random,
@@ -258,14 +304,18 @@ impl Realm {
                     exact_js_builtins_core::math(name, &numbers).ok_or_else(type_error)?,
                 ))
             }
-            "number" => {
+            Group::Number => {
+                let recv = self.primitive_value(recv)?;
                 let n = recv.as_number().ok_or_else(type_error)?;
+                if name == Op::ValueOf {
+                    return Ok(recv);
+                }
                 let precision = if x == V::UNDEFINED {
                     0.
                 } else {
                     self.numeric(x).trunc()
                 };
-                let s = if name == "toFixed" {
+                let s = if name == Op::ToFixed {
                     if !(0. ..=100.).contains(&precision) && !precision.is_nan() {
                         return Err(range());
                     }
@@ -284,23 +334,47 @@ impl Realm {
                 };
                 self.text(s.as_bytes())
             }
-            "Number" | "global" => {
-                let n = if group == "global" {
+            Group::Boolean => {
+                let value = self
+                    .primitive_value(recv)?
+                    .as_bool()
+                    .ok_or_else(type_error)?;
+                if name == Op::ToString {
+                    self.text(if value { b"true" } else { b"false" })
+                } else {
+                    Ok(V::bool(value))
+                }
+            }
+            Group::Symbol => {
+                let value = self.primitive_value(recv)?;
+                self.kind(value, K::Symbol)?;
+                if name == Op::ToString {
+                    let desc = self.word(value, K::Symbol, 0)?;
+                    let mut bytes = b"Symbol(".to_vec();
+                    bytes.extend(self.state.heap.bytes(desc)?);
+                    bytes.push(b')');
+                    self.text(&bytes)
+                } else {
+                    Ok(value)
+                }
+            }
+            Group::StaticNumber | Group::Global => {
+                let n = if group == Group::Global {
                     self.numeric(x)
                 } else {
                     x.as_number().unwrap_or(f64::NAN)
                 };
                 Ok(match name {
-                    "isNaN" => {
-                        V::bool((group == "global" || x.as_number().is_some()) && n.is_nan())
+                    Op::IsNaN => {
+                        V::bool((group == Group::Global || x.as_number().is_some()) && n.is_nan())
                     }
-                    "isFinite" => V::bool(n.is_finite()),
-                    "isInteger" => V::bool(n.fract() == 0.),
-                    "isSafeInteger" => V::bool(n.fract() == 0. && n.abs() <= 9007199254740991.),
-                    "parseInt" | "parseFloat" => {
+                    Op::IsFinite => V::bool(n.is_finite()),
+                    Op::IsInteger => V::bool(n.fract() == 0.),
+                    Op::IsSafeInteger => V::bool(n.fract() == 0. && n.abs() <= 9007199254740991.),
+                    Op::ParseInt | Op::ParseFloat => {
                         let s = self.describe(x);
                         self.spend(s.len() as u64)?;
-                        V::number(if name == "parseInt" {
+                        V::number(if name == Op::ParseInt {
                             exact_js_builtins_core::parse_int(
                                 &s,
                                 (self.numeric(arg(args, 1)).trunc() % 4294967296.) as i64 as i32,
@@ -309,13 +383,13 @@ impl Realm {
                             exact_js_builtins_core::parse_float(&s)
                         })
                     }
-                    "Number" => V::number(if args.is_empty() { 0. } else { n }),
-                    "String" if args.is_empty() => return self.text(b""),
-                    "String" => return self.to_text(x),
+                    Op::NewNumber => V::number(if args.is_empty() { 0. } else { n }),
+                    Op::NewBoolean => V::bool(self.builtin_truthy(x)),
+                    Op::NewString if args.is_empty() => return self.text(b""),
+                    Op::NewString => return self.to_text(x),
                     _ => return Err(type_error()),
                 })
             }
-            _ => Err(type_error()),
         }
     }
     pub(super) fn to_text(&mut self, v: V) -> Run<V> {

@@ -1,5 +1,6 @@
 use super::*;
 use core_builtin::{arg, range};
+use exact_js_builtins_core::Operation as Op;
 use heap::type_error;
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -239,18 +240,37 @@ impl Realm {
         }
         self.text(&string::encode(units.into_iter()))
     }
+    fn join_array_like(&mut self, object: V, sep: &[u16], host: &mut dyn Host) -> Run<V> {
+        let length = self.array_like_length(object, host)?;
+        let mut units = Vec::new();
+        for i in 0..length {
+            self.spend(1)?;
+            let start = self.roots.len();
+            if i != 0 {
+                self.extend_units(&mut units, sep)?;
+            }
+            let value = self.get_value(object, seam::Key::Word(V::number(i as f64)), host)?;
+            self.root(value)?;
+            if !matches!(value, V::UNDEFINED | V::NULL) {
+                let text = self.units_of(value)?;
+                self.extend_units(&mut units, &text)?;
+            }
+            self.roots.truncate(start);
+        }
+        self.text(&string::encode(units.into_iter()))
+    }
     pub(super) fn array_method(
         &mut self,
-        name: &str,
+        name: Op,
         a: V,
         args: &[V],
         host: &mut dyn Host,
     ) -> Run<V> {
         let x = arg(args, 0);
-        if name == "isArray" {
+        if name == Op::IsArray {
             return Ok(V::bool(self.kind_matches(x, K::Array)));
         }
-        if name == "from" {
+        if name == Op::From {
             let map = arg(args, 1);
             if map != V::UNDEFINED && !self.is_callable(map) {
                 return Err(type_error());
@@ -269,16 +289,26 @@ impl Realm {
             }
             return self.record(K::Array, &vals, None);
         }
-        let len = self.array_length(a)?;
-        if name == "join" {
+        if name == Op::Values {
+            if matches!(a, V::NULL | V::UNDEFINED) {
+                return Err(type_error());
+            }
+            return self.record(K::Iterator, &[a, V::int(3), V::int(0)], None);
+        }
+        if name == Op::Join {
             let sep = if x == V::UNDEFINED {
                 vec![44]
             } else {
                 self.units_of(x)?
             };
-            return self.join_array(a, &sep);
+            return if self.kind_matches(a, K::Array) {
+                self.join_array(a, &sep)
+            } else {
+                self.join_array_like(a, &sep, host)
+            };
         }
-        if name == "push" {
+        let len = self.array_length(a)?;
+        if name == Op::Push {
             for &v in args {
                 self.push(a, v)?
             }
@@ -286,28 +316,35 @@ impl Realm {
         }
         if matches!(
             name,
-            "map" | "filter" | "reduce" | "forEach" | "find" | "findIndex" | "some" | "every"
+            Op::Map
+                | Op::Filter
+                | Op::Reduce
+                | Op::ForEach
+                | Op::Find
+                | Op::FindIndex
+                | Op::Some
+                | Op::Every
         ) {
             if !self.is_callable(x) {
                 return Err(type_error());
             }
             let mut out = Vec::new();
-            if matches!(name, "map" | "filter") {
+            if matches!(name, Op::Map | Op::Filter) {
                 self.reserve(len.checked_mul(8).ok_or_else(oom)?)?
             }
             let mut acc = args.get(1).copied();
             for i in 0..len {
                 self.spend(1)?;
                 let elem = self.element(a, i)?;
-                if elem.is_none() && !matches!(name, "find" | "findIndex") {
-                    if name == "map" {
+                if elem.is_none() && !matches!(name, Op::Find | Op::FindIndex) {
+                    if name == Op::Map {
                         out.push(V::HOLE)
                     }
                     continue;
                 }
                 let v = elem.unwrap_or(V::UNDEFINED);
                 let idx = V::number(i as f64);
-                if name == "reduce" {
+                if name == Op::Reduce {
                     let next = if let Some(prev) = acc {
                         self.callback(x, V::UNDEFINED, &[prev, v, idx, a], host)?
                     } else {
@@ -320,43 +357,43 @@ impl Realm {
                 let result = self.callback(x, arg(args, 1), &[v, idx, a], host)?;
                 let ok = self.builtin_truthy(result);
                 match name {
-                    "map" => {
+                    Op::Map => {
                         self.root(result)?;
                         out.push(result)
                     }
-                    "filter" if ok => {
+                    Op::Filter if ok => {
                         self.root(v)?;
                         out.push(v)
                     }
-                    "find" if ok => return Ok(v),
-                    "findIndex" if ok => return Ok(idx),
-                    "some" if ok => return Ok(V::bool(true)),
-                    "every" if !ok => return Ok(V::bool(false)),
+                    Op::Find if ok => return Ok(v),
+                    Op::FindIndex if ok => return Ok(idx),
+                    Op::Some if ok => return Ok(V::bool(true)),
+                    Op::Every if !ok => return Ok(V::bool(false)),
                     _ => {}
                 }
             }
             return match name {
-                "reduce" => acc.ok_or_else(type_error),
-                "map" | "filter" => self.record(K::Array, &out, None),
-                "some" | "every" => Ok(V::bool(name == "every")),
-                "findIndex" => Ok(V::int(-1)),
+                Op::Reduce => acc.ok_or_else(type_error),
+                Op::Map | Op::Filter => self.record(K::Array, &out, None),
+                Op::Some | Op::Every => Ok(V::bool(name == Op::Every)),
+                Op::FindIndex => Ok(V::int(-1)),
                 _ => Ok(V::UNDEFINED),
             };
         }
         if matches!(
             name,
-            "sort" | "pop" | "shift" | "unshift" | "splice" | "reverse"
+            Op::Sort | Op::Pop | Op::Shift | Op::Unshift | Op::Splice | Op::Reverse
         ) {
             self.writable(a, None)?
         }
         let mut vals = self.materialize(a)?;
         let ret = match name {
-            "slice" => {
+            Op::Slice => {
                 let start = self.rel(args, 0, len, 0);
                 let end = self.rel(args, 1, len, len).max(start);
                 return self.record(K::Array, &vals[start..end], None);
             }
-            "splice" => {
+            Op::Splice => {
                 let start = self.rel(args, 0, len, 0);
                 let n = match args.len() {
                     0 => 0,
@@ -371,26 +408,26 @@ impl Realm {
                 );
                 removed
             }
-            "shift" | "pop" => {
+            Op::Shift | Op::Pop => {
                 if vals.is_empty() {
                     V::UNDEFINED
-                } else if name == "shift" {
+                } else if name == Op::Shift {
                     vals.remove(0)
                 } else {
                     vals.pop().unwrap()
                 }
             }
-            "unshift" => {
+            Op::Unshift => {
                 vals.splice(0..0, args.iter().copied());
                 V::number(vals.len() as f64)
             }
-            "reverse" => {
+            Op::Reverse => {
                 vals.reverse();
                 a
             }
-            "sort" => {
-                if x != V::UNDEFINED && x.native().is_none() {
-                    self.kind(x, K::Closure)?
+            Op::Sort => {
+                if x != V::UNDEFINED && !self.is_callable(x) {
+                    return Err(type_error());
                 }
                 for &v in &vals {
                     self.root(v)?
@@ -398,7 +435,7 @@ impl Realm {
                 self.sorted(&mut vals, x, host)?;
                 a
             }
-            "concat" => {
+            Op::Concat => {
                 for &v in args {
                     if self.kind_matches(v, K::Array) {
                         vals.extend(self.materialize(v)?)
@@ -408,22 +445,22 @@ impl Realm {
                 }
                 return self.record(K::Array, &vals, None);
             }
-            "indexOf" | "includes" => {
+            Op::IndexOf | Op::Includes => {
                 let start = self.rel(args, 1, len, 0);
                 let found = vals.iter().enumerate().skip(start).find(|(_, v)| {
                     self.equal(**v, x)
-                        || (name == "includes"
+                        || (name == Op::Includes
                             && ((**v == V::HOLE && x == V::UNDEFINED)
                                 || (v.as_number().is_some_and(f64::is_nan)
                                     && x.as_number().is_some_and(f64::is_nan))))
                 });
-                return Ok(if name == "includes" {
+                return Ok(if name == Op::Includes {
                     V::bool(found.is_some())
                 } else {
                     V::number(found.map_or(-1., |(i, _)| i as f64))
                 });
             }
-            "flat" => {
+            Op::Flat => {
                 let depth = if x == V::UNDEFINED {
                     1
                 } else {

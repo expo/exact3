@@ -118,54 +118,6 @@ impl<'a> Compiler<'a> {
         Ok((self.value(Op::GetSuper, &[proto, key, receiver]), receiver))
     }
     fn call(&mut self, callee: &'a Expr, args: &'a [Expr], new: bool) -> Result<Reg> {
-        if let ExprKind::Global(name) = &callee.kind {
-            match name.as_str() {
-                "Boolean" | "String" | "Number" if !new => {
-                    let (base, n) = self.arguments(args)?;
-                    let arg = if n > 0 {
-                        base
-                    } else {
-                        self.value(Op::LoadUndef, &[])
-                    };
-                    return Ok(match name.as_str() {
-                        "Boolean" => {
-                            let v = self.value(Op::Not, &[arg]);
-                            self.value(Op::Not, &[v])
-                        }
-                        "String" => {
-                            let s = self.text(b"");
-                            if n == 0 {
-                                s
-                            } else {
-                                self.value(Op::StrConcat, &[s, arg])
-                            }
-                        }
-                        _ => {
-                            if n == 0 {
-                                self.number(0.)
-                            } else {
-                                self.value(Op::ToNumber, &[arg])
-                            }
-                        }
-                    });
-                }
-                _ => {}
-            }
-        }
-        if let ExprKind::Member(obj, Key::Named(k)) = &callee.kind {
-            if matches!(&obj.kind,ExprKind::Global(g) if g=="Symbol") && k == "for" && !new {
-                let (base, n) = self.arguments(args)?;
-                let key = if n == 0 {
-                    self.value(Op::LoadUndef, &[])
-                } else {
-                    base
-                };
-                let s = self.text(b"");
-                let key = self.value(Op::StrConcat, &[s, key]);
-                let map = self.value(Op::LoadGlobal, &[SYMBOL_REGISTRY]);
-                return Ok(self.value(Op::RegistrySymbol, &[map, key]));
-            }
-        }
         let (target, receiver) = if let ExprKind::SuperMember(base, receiver, key) = &callee.kind {
             self.super_member(base, receiver, key)?
         } else if let ExprKind::Member(..) = &callee.kind {
@@ -237,14 +189,6 @@ impl<'a> Compiler<'a> {
                     val = self.value(Op::StrConcat, &[val, r]);
                 }
                 val
-            }
-            ExprKind::Member(obj, Key::Named(key))
-                if matches!(&obj.kind,ExprKind::Global(n) if n=="Symbol")
-                    && matches!(key.as_str(), "iterator" | "toStringTag") =>
-            {
-                let registry = self.value(Op::LoadGlobal, &[WELL_KNOWN]);
-                let s = self.text(key.as_bytes());
-                self.value(Op::RegistrySymbol, &[registry, s])
             }
             ExprKind::Member(..) => {
                 let p = self.place(x)?;

@@ -17,7 +17,16 @@ pub(super) struct ResolvedView {
     backing: u32,
     detached: bool,
 }
+#[derive(Clone, Copy)]
+pub struct TypedMember {
+    pub id: u16,
+    pub name: &'static [u8],
+    pub length: i32,
+}
 pub trait TypedArrayProvider: Sync {
+    fn constructor_name(&self, id: u16) -> Option<&'static [u8]>;
+    fn prototype_members(&self, id: u16) -> &'static [TypedMember];
+    fn get_f64(&self, r: &mut Realm, view: JsValue, index: JsValue) -> BuiltinResult<JsValue>;
     fn is_constructor(&self, id: u16) -> bool;
     fn global(&self, name: &[u8]) -> Option<u16>;
     fn property(&self, r: &Realm, receiver: JsValue, name: &[u8])

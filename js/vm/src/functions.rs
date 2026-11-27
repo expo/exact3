@@ -1,5 +1,6 @@
 use super::*;
 use core_builtin::arg;
+use exact_js_builtins_core::Operation as Op;
 use heap::type_error;
 use seam::Key;
 
@@ -146,20 +147,21 @@ impl Realm {
         let poison = V::builtin("function", b"throwTypeError").ok_or_else(type_error)?;
         let getter = self.record(K::Getter, &[poison], None)?;
         self.named_flags(own, b"callee", getter, 0)?;
+        self.install_array_iterator(own)?;
         Ok(own)
     }
 
     pub(super) fn function_builtin(
         &mut self,
-        name: &str,
+        name: Op,
         recv: V,
         args: &[V],
         host: &mut dyn Host,
     ) -> Run<V> {
-        if name == "throwTypeError" {
+        if name == Op::ThrowTypeError {
             return Err(type_error());
         }
-        if name == "" {
+        if name == Op::FunctionPrototype {
             return Ok(V::UNDEFINED);
         }
         if !self.is_callable(recv) {
@@ -168,8 +170,8 @@ impl Realm {
         let this = arg(args, 0);
         let suffix = args.get(1..).unwrap_or_default();
         match name {
-            "call" => self.callback(recv, this, suffix, host),
-            "apply" => {
+            Op::Call => self.callback(recv, this, suffix, host),
+            Op::Apply => {
                 let list = arg(args, 1);
                 if list == V::NULL || list == V::UNDEFINED {
                     return self.callback(recv, this, &[], host);
@@ -196,7 +198,7 @@ impl Realm {
                 }
                 self.callback(recv, this, &values, host)
             }
-            "bind" => {
+            Op::Bind => {
                 let own = self.empty_object()?;
                 self.root(own)?;
                 let length = self.get_value(recv, Key::Name(b"length"), host)?;
@@ -216,7 +218,7 @@ impl Realm {
                 words.extend_from_slice(suffix);
                 self.record(K::BoundFn, &words, None)
             }
-            "toString" => {
+            Op::ToString => {
                 if self.kind_matches(recv, K::Closure) {
                     if let Some([_, _, _, source, _]) = self.function_fields(recv)? {
                         if source != V::UNDEFINED {

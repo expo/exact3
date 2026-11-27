@@ -1,0 +1,282 @@
+use super::*;
+use exact_js_builtins_core as core;
+use heap::type_error;
+use seam::Key;
+
+const TYPED: u32 = 1 << 16;
+const PROTOTYPE: u32 = 1 << 17;
+const ITERATOR: u32 = 1 << 18;
+
+impl Realm {
+    fn remember_intrinsic(&mut self, key: u32, value: V) -> Run<()> {
+        self.root(value)?;
+        self.reserve(24)?;
+        self.state.intrinsics.insert(key, value);
+        Ok(())
+    }
+
+    pub(super) fn core_global(&mut self, name: &[u8]) -> Run<V> {
+        let value = V::builtin("global", name).ok_or_else(type_error)?;
+        if name.starts_with(b"\0") {
+            return Ok(value);
+        }
+        if name == b"Function" {
+            self.function_prototype()?;
+            return Ok(self.state.function_ctor);
+        }
+        if name == b"Object" {
+            self.standard_prototype()?;
+        }
+        if let Some(family) = core::FAMILIES
+            .iter()
+            .find(|f| f.constructor.as_bytes() == name)
+        {
+            return self.core_family(*family).map(|(ctor, _)| ctor);
+        }
+        let key = u32::from(value.core_id().ok_or_else(type_error)?);
+        if let Some(&existing) = self.state.intrinsics.get(&key) {
+            return Ok(existing);
+        }
+        let (_, name) = value.native().ok_or_else(type_error)?;
+        let object = if matches!(name, "Math" | "JSON") {
+            let object = self.empty_object()?;
+            self.root(object)?;
+            self.install_core_members(object, name)?;
+            object
+        } else {
+            self.builtin_function(
+                value,
+                name.as_bytes(),
+                if name == "parseInt" { 2 } else { 1 },
+            )?
+        };
+        self.remember_intrinsic(key, object)?;
+        Ok(object)
+    }
+
+    pub(super) fn install_core_members(&mut self, object: V, group: &str) -> Run<()> {
+        for (id, name, length) in core::members(group) {
+            let member = self.builtin_function(V::core_method(id), name.as_bytes(), length)?;
+            self.named_hidden(object, name.as_bytes(), member)?;
+        }
+        for (name, value) in core::constants(group) {
+            self.named_flags(object, name.as_bytes(), V::number(value), 0)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn install_object_family(&mut self) -> Run<()> {
+        self.core_family(core::FAMILIES[0])?;
+        Ok(())
+    }
+    fn core_family(&mut self, family: core::Family) -> Run<(V, V)> {
+        let name = family.constructor.as_bytes();
+        let identity = V::builtin("global", name).ok_or_else(type_error)?;
+        let key = u32::from(identity.core_id().ok_or_else(type_error)?);
+        if let Some(&ctor) = self.state.intrinsics.get(&key) {
+            return Ok((
+                ctor,
+                self.state
+                    .intrinsics
+                    .get(&(PROTOTYPE | key))
+                    .copied()
+                    .ok_or_else(type_error)?,
+            ));
+        }
+        let proto = if name == b"Object" {
+            self.state.object_proto
+        } else {
+            self.standard_prototype()?;
+            match name {
+                b"Array" => self.record(K::Array, &[], None)?,
+                b"String" => {
+                    let primitive = self.text(b"")?;
+                    self.box_primitive(primitive)?
+                }
+                b"Number" => self.box_primitive(V::int(0))?,
+                b"Boolean" => self.box_primitive(V::bool(false))?,
+                _ => self.empty_object()?,
+            }
+        };
+        self.root(proto)?;
+        // The prototype object has its own prototype even when it carries
+        // primitive or indexed storage.
+        if name != b"Object" {
+            self.set_direct_proto(proto, self.state.object_proto)?;
+        }
+        let ctor = self.builtin_function(identity, name, family.length)?;
+        self.root(ctor)?;
+        self.install_core_members(ctor, family.constructor)?;
+        self.install_core_members(proto, family.methods)?;
+        self.named_flags(ctor, b"prototype", proto, 0)?;
+        self.named_hidden(proto, b"constructor", ctor)?;
+        let own = self.own_object(proto)?;
+        if name == b"Array" {
+            self.install_array_iterator(own)?;
+        }
+        if name == b"Symbol" {
+            for name in [
+                b"iterator".as_slice(),
+                b"toStringTag",
+                b"toPrimitive",
+                b"hasInstance",
+            ] {
+                let symbol = self.well_known_symbol(name)?;
+                self.named_flags(ctor, name, symbol, 0)?;
+            }
+        }
+        self.remember_intrinsic(PROTOTYPE | key, proto)?;
+        self.remember_intrinsic(key, ctor)?;
+        Ok((ctor, proto))
+    }
+
+    pub(super) fn well_known_symbol(&mut self, name: &[u8]) -> Run<V> {
+        let registry = self.state.globals.get(4).copied().ok_or_else(type_error)?;
+        if let Some((_, value)) = self.property(registry, Key::Name(name))? {
+            return Ok(value);
+        }
+        let key = self.text(name)?;
+        self.root(key)?;
+        let symbol = self.record(K::Symbol, &[key], None)?;
+        self.root(symbol)?;
+        self.store_property(registry, key, symbol)?;
+        Ok(symbol)
+    }
+
+    pub(super) fn install_array_iterator(&mut self, obj: V) -> Run<()> {
+        if !self
+            .state
+            .globals
+            .get(4)
+            .is_some_and(|&v| self.kind_matches(v, K::Object))
+        {
+            return Ok(());
+        }
+        let iterator = self.well_known_symbol(b"iterator")?;
+        let (_, member) =
+            if let Some((slot, existing)) = self.property(obj, Key::Name(b"values"))? {
+                (slot, existing)
+            } else {
+                let id = V::builtin("array", b"values").ok_or_else(type_error)?;
+                (0, self.builtin_function(id, b"values", 0)?)
+            };
+        self.root(member)?;
+        self.store_property(obj, iterator, member)?;
+        let (slot, _) = self
+            .property(obj, Key::Word(iterator))?
+            .ok_or_else(type_error)?;
+        self.hide_property(obj, slot)
+    }
+
+    pub(super) fn typed_global(&mut self, id: u16) -> Run<(V, V)> {
+        let key = TYPED | u32::from(id);
+        if let Some(&ctor) = self.state.intrinsics.get(&key) {
+            return Ok((
+                ctor,
+                self.state
+                    .intrinsics
+                    .get(&(PROTOTYPE | key))
+                    .copied()
+                    .ok_or_else(type_error)?,
+            ));
+        }
+        let provider = self.typed()?;
+        let name = provider.constructor_name(id).ok_or_else(type_error)?;
+        self.standard_prototype()?;
+        let prototype = self.empty_object()?;
+        self.root(prototype)?;
+        for member in provider.prototype_members(id) {
+            let function =
+                self.builtin_function(V::typed_method(member.id), member.name, member.length)?;
+            self.named_hidden(prototype, member.name, function)?;
+        }
+        let ctor = self.builtin_function(V::typed_method(id), name, 1)?;
+        self.root(ctor)?;
+        self.named_flags(ctor, b"prototype", prototype, 0)?;
+        self.named_hidden(prototype, b"constructor", ctor)?;
+        self.remember_intrinsic(PROTOTYPE | key, prototype)?;
+        self.remember_intrinsic(key, ctor)?;
+        Ok((ctor, prototype))
+    }
+
+    pub(super) fn box_primitive(&mut self, v: V) -> Run<V> {
+        self.root(v)?;
+        let own = self.empty_object()?;
+        self.record(K::PrimitiveBox, &[v, own], None)
+    }
+
+    pub(super) fn primitive_value(&self, v: V) -> Run<V> {
+        if self.kind_matches(v, K::PrimitiveBox) {
+            self.word(v, K::PrimitiveBox, 0)
+        } else {
+            Ok(v)
+        }
+    }
+
+    pub(super) fn resolved_proto(&mut self, v: V) -> Run<V> {
+        if matches!(v, V::NULL | V::UNDEFINED) || v == self.state.object_proto {
+            return Ok(V::NULL);
+        }
+        let kind = v.reference().map(|(k, _)| k);
+        if kind == Some(K::Instance)
+            || v.reference().is_some_and(|(_, id)| {
+                self.state
+                    .attributes
+                    .get(&id)
+                    .is_some_and(|a| a.prototype.is_some())
+            })
+        {
+            return self.proto_of(v);
+        }
+        if self.is_callable(v) {
+            if kind == Some(K::Class) {
+                let parent = self.word(v, K::Class, 1)?;
+                if parent != V::NULL {
+                    return Ok(parent);
+                }
+            }
+            return self.function_prototype();
+        }
+        let base = self.primitive_value(v)?;
+        let constructor = if base.as_number().is_some() {
+            "Number"
+        } else if base.as_bool().is_some() {
+            "Boolean"
+        } else {
+            match base.reference().map(|(kind, _)| kind) {
+                Some(K::String) => "String",
+                Some(K::Symbol) => "Symbol",
+                Some(K::Array) => "Array",
+                Some(K::Map) => "Map",
+                Some(K::Set) => "Set",
+                Some(K::Promise) => "Promise",
+                Some(K::WeakMap) => "WeakMap",
+                Some(K::WeakSet) => "WeakSet",
+                Some(K::TypedArray | K::ArrayBuffer) => {
+                    let id = if self.kind_matches(v, K::ArrayBuffer) {
+                        0
+                    } else {
+                        u16::from(self.view(v)?.kind)
+                    };
+                    return self.typed_global(id).map(|(_, p)| p);
+                }
+                Some(K::Iterator) => {
+                    if let Some(&p) = self.state.intrinsics.get(&ITERATOR) {
+                        return Ok(p);
+                    }
+                    let p = self.empty_object()?;
+                    self.root(p)?;
+                    self.install_core_members(p, "iterator")?;
+                    self.remember_intrinsic(ITERATOR, p)?;
+                    return Ok(p);
+                }
+                _ => return self.standard_prototype(),
+            }
+        };
+        let family = core::FAMILIES
+            .iter()
+            .find(|f| f.constructor == constructor)
+            .ok_or_else(type_error)?;
+        self.core_family(*family).map(|(_, proto)| proto)
+    }
+}

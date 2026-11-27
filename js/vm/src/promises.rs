@@ -1,5 +1,6 @@
 use super::*;
 use core_builtin::arg;
+use exact_js_builtins_core::{Group, Operation as Op};
 use heap::type_error;
 pub(super) fn valid_record(w: &[V]) -> bool {
     let kind = |i: usize, k| {
@@ -119,16 +120,16 @@ impl Realm {
     }
     pub(super) fn promise_builtin(
         &mut self,
-        group: &str,
-        name: &str,
+        group: Group,
+        name: Op,
         p: V,
         args: &[V],
         host: &mut dyn Host,
     ) -> Run<V> {
         let x = arg(args, 0);
-        if group == "Promise" {
-            if matches!(name, "resolve" | "reject") {
-                return self.resolved(x, name == "reject", host);
+        if group == Group::StaticPromise {
+            if matches!(name, Op::Resolve | Op::Reject) {
+                return self.resolved(x, name == Op::Reject, host);
             }
             let result = self.promise()?;
             self.root(result)?;
@@ -139,8 +140,8 @@ impl Realm {
                 let count = self.record(K::Cell, &[V::int(0)], None)?;
                 self.root(count)?;
                 let mode = match name {
-                    "all" => 4,
-                    "race" => 5,
+                    Op::All => 4,
+                    Op::Race => 5,
                     _ => 6,
                 };
                 let mut n = 0usize;
@@ -185,9 +186,9 @@ impl Realm {
         let child = self.promise()?;
         self.root(child)?;
         let cb = match name {
-            "finally" => self.record(K::NativeFn, &[V::int(3), x], None)?,
+            Op::Finally => self.record(K::NativeFn, &[V::int(3), x], None)?,
             _ => {
-                let (ok, err) = if name == "catch" {
+                let (ok, err) = if name == Op::Catch {
                     (V::UNDEFINED, x)
                 } else {
                     (x, arg(args, 1))

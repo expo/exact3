@@ -52,7 +52,11 @@ impl Realm {
                     break;
                 }
             }
-            current = self.proto_of(current)?;
+            current = if self.kind_matches(current, K::Object) {
+                self.proto_of(current)?
+            } else {
+                self.resolved_proto(current)?
+            };
             if current != V::NULL {
                 self.spend(1)?;
             }
@@ -211,12 +215,7 @@ impl Realm {
                 {
                     match self.named_slot(obj, c, d, true)? {
                         Some((owner, offset)) => Some(self.slot_value(owner, offset)?),
-                        None if self.state.object_proto == V::NULL
-                            && self.kind_matches(obj, K::Object) =>
-                        {
-                            self.object_method(k)?
-                        }
-                        None => None,
+                        None => self.lookup(obj, k)?,
                     }
                 } else {
                     self.lookup(obj, k)?
@@ -272,16 +271,16 @@ impl Realm {
                 };
                 let obj = self.ensure_own_object(receiver)?;
                 self.materialize_record(obj)?;
-                if self.kind_matches(obj, K::Array) {
+                if self.kind_matches(receiver, K::Array) {
                     if let Key::Word(k) = k {
                         if let Some(i) = self.element_index(k) {
-                            if self.element(obj, i)?.is_some() {
-                                self.array_set(obj, i, V::HOLE)?
+                            if self.element(receiver, i)?.is_some() {
+                                self.array_set(receiver, i, V::HOLE)?
                             }
+                            self.regs[base + a as usize] = V::bool(true);
+                            return Ok(Control::Next);
                         }
                     }
-                    self.regs[base + a as usize] = V::bool(true);
-                    return Ok(Control::Next);
                 }
                 let k = self.property_key(k)?;
                 if let Some((i, _)) = self.property(obj, k)? {
@@ -293,9 +292,9 @@ impl Realm {
                 let obj = reg(a);
                 let k = reg(b);
                 let v = reg(c);
-                if self.kind_matches(obj, K::Array) {
+                if self.kind_matches(obj, K::Array) && self.element_index(k).is_some() {
                     self.array_set(obj, self.element_index(k).ok_or_else(type_error)?, v)?
-                } else if self.kind_matches(obj, K::TypedArray) {
+                } else if self.kind_matches(obj, K::TypedArray) && self.element_index(k).is_some() {
                     self.typed_set(obj, k, v)?
                 } else {
                     let Key::Word(k) = self.property_key(Key::Word(k))? else {
@@ -345,13 +344,12 @@ impl Realm {
                 self.text(&out)?
             }
             StrConcat => self.concat(reg(b), reg(c))?,
-            TypedGlobal => V::typed_method(self.typed()?.global(key(b)).ok_or_else(type_error)?),
-            ErrorConstructor => V::builtin("errors", key(b)).ok_or_else(type_error)?,
-            CoreGlobal if key(b) == b"Function" => {
-                self.function_prototype()?;
-                self.state.function_ctor
+            TypedGlobal => {
+                let id = self.typed()?.global(key(b)).ok_or_else(type_error)?;
+                self.typed_global(id)?.0
             }
-            CoreGlobal => V::builtin("global", key(b)).unwrap_or(V::UNDEFINED),
+            ErrorConstructor => V::builtin("errors", key(b)).ok_or_else(type_error)?,
+            CoreGlobal => self.core_global(key(b))?,
             NewArrayBuffer => self.typed_constructor(b"ArrayBuffer", &[reg(b)])?,
             NewUint8Array => self.typed_constructor(b"Uint8Array", &[reg(b)])?,
             BufferByteLen => {
@@ -372,15 +370,10 @@ impl Realm {
             }
             DataViewGetF64 => {
                 let (buf, index) = (reg(b), reg(c));
-                let args = [index, V::bool(true)];
                 let provider = self.typed()?;
                 let view = self.typed_constructor(b"DataView", &[buf])?;
                 self.root(view)?;
-                let method = provider
-                    .property(self, view, b"getFloat64")?
-                    .and_then(V::typed_id)
-                    .ok_or_else(type_error)?;
-                provider.call(self, method, view, &args)?
+                provider.get_f64(self, view, index)?
             }
             NewPromise => self.promise()?,
             ResolvePromise | RejectPromise => {
@@ -537,7 +530,29 @@ impl Realm {
                 };
                 let proto = self.instance(proto)?;
                 self.root(proto)?;
-                self.record(K::Class, &[ctor, parent, proto], None)?
+                let cls = self.record(K::Class, &[ctor, parent, proto], None)?;
+                self.root(cls)?;
+                self.named_flags(cls, b"prototype", proto, 0)?;
+                self.named_hidden(proto, b"constructor", cls)?;
+                let error = ctor.native().filter(|(group, _)| *group == "errors");
+                let (name, length) = if let Some((_, name)) = error {
+                    (
+                        self.text(name.as_bytes())?,
+                        if name == "AggregateError" { 2 } else { 1 },
+                    )
+                } else {
+                    let length = if ctor == V::UNDEFINED {
+                        0
+                    } else {
+                        self.function_fields(ctor)?
+                            .and_then(|f| Self::index(f[2]))
+                            .unwrap_or(0) as i32
+                    };
+                    (self.text(b"")?, length)
+                };
+                self.named_flags(cls, b"name", name, 4)?;
+                self.named_flags(cls, b"length", V::int(length), 4)?;
+                cls
             }
             NewInstance => {
                 let cls = self.unbind_constructor(reg(b))?;
@@ -589,13 +604,10 @@ impl Realm {
                     .lookup(cls, Key::Name(b"prototype"))?
                     .filter(|v| v.is_object())
                     .ok_or_else(type_error)?;
-                if self.is_callable(obj) {
-                    self.function_prototype()?;
-                }
-                let mut current = self.proto_of(obj)?;
+                let mut current = self.resolved_proto(obj)?;
                 while current != V::NULL && current != proto {
                     self.spend(1)?;
-                    current = self.proto_of(current)?;
+                    current = self.resolved_proto(current)?;
                 }
                 V::bool(current == proto)
             }

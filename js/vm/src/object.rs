@@ -6,16 +6,9 @@ impl Realm {
         if self.state.object_proto == V::NULL {
             let obj = self.empty_object()?;
             self.root(obj)?;
-            let key = self.text(b"hasOwnProperty")?;
-            self.root(key)?;
-            self.store_property(
-                obj,
-                key,
-                V::builtin("object", b"hasOwnProperty").ok_or_else(heap::type_error)?,
-            )?;
-            self.hide_property(obj, 2)?;
             self.mark_proto(obj)?;
             self.state.object_proto = obj;
+            self.install_object_family()?;
         }
         Ok(self.state.object_proto)
     }
@@ -46,20 +39,34 @@ impl Realm {
                     fields[0]
                 }
             }))
-        } else if self.kind_matches(obj, K::BuiltinFn) {
-            self.word(obj, K::BuiltinFn, 1)
+        } else if matches!(obj.reference(), Some((K::BuiltinFn | K::PrimitiveBox, _))) {
+            let (kind, _) = obj.reference().unwrap();
+            self.word(obj, kind, 1)
         } else if self.kind_matches(obj, K::BoundFn) {
             self.word(obj, K::BoundFn, 2)
         } else {
-            Ok(obj)
+            Ok(obj
+                .reference()
+                .and_then(|(_, id)| self.state.attributes.get(&id)?.own)
+                .unwrap_or(obj))
         }
     }
     pub(super) fn ensure_own_object(&mut self, obj: V) -> Run<V> {
         if self.kind_matches(obj, K::Closure) {
-            self.ordinary_function_own(obj)
-        } else {
-            self.own_object(obj)
+            return self.ordinary_function_own(obj);
         }
+        let existing = self.own_object(obj)?;
+        if existing != obj
+            || self.kind_matches(obj, K::Object)
+            || obj.reference().is_none()
+            || !obj.is_object()
+        {
+            return Ok(existing);
+        }
+        let own = self.empty_object()?;
+        self.root(own)?;
+        self.attrs(obj)?.own = Some(own);
+        Ok(own)
     }
     pub(super) fn instance(&mut self, proto: V) -> Run<V> {
         self.mark_proto(proto)?;
@@ -94,130 +101,86 @@ impl Realm {
         Ok(key)
     }
     pub(super) fn lookup(&mut self, mut obj: V, key: Key<'_>) -> Run<Option<V>> {
-        if let Key::Word(k) = key {
-            if let Some(i) = self.element_index(k) {
-                match obj.reference().map(|(k, _)| k) {
-                    Some(K::Array) => return self.element(obj, i),
-                    Some(K::TypedArray) => return self.typed()?.read(self, obj, i),
-                    _ => {}
+        if obj == V::NULL || obj == V::UNDEFINED {
+            return Err(heap::type_error());
+        }
+        if let Key::Word(v) = key {
+            if let Some(i) = self.element_index(v) {
+                if self.kind_matches(obj, K::Array) {
+                    if let Some(value) = self.element(obj, i)? {
+                        return Ok(Some(value));
+                    }
+                } else if self.kind_matches(obj, K::TypedArray) {
+                    return self.typed()?.read(self, obj, i);
                 }
             }
         }
         let key = self.property_key(key)?;
-        if obj.native() == Some(("global", "Object")) {
-            let proto = match key {
-                Key::Name(n) => n == b"prototype",
-                Key::Word(v) => self.state.heap.bytes(v)? == b"prototype",
-            };
-            if proto {
-                return Ok(Some(self.standard_prototype()?));
-            }
-        }
-        if obj == V::NULL || obj == V::UNDEFINED {
-            return Err(heap::type_error());
-        }
         loop {
-            if matches!(
-                obj.reference(),
-                Some((K::Closure | K::BuiltinFn | K::BoundFn, _))
-            ) {
-                let own = self.ensure_own_object(obj)?;
-                if let Some((_, v)) = self.property(own, key)? {
-                    return Ok(Some(v));
-                }
-                self.function_prototype()?;
-                obj = self.proto_of(obj)?;
-                if obj == V::NULL {
-                    return Ok(None);
-                }
-                self.spend(1)?;
-                continue;
-            }
-            match obj.reference().map(|(k, _)| k) {
-                Some(K::Instance) => {
-                    self.spend(1)?;
-                    let own = self.word(obj, K::Instance, 0)?;
-                    if let Some((_, v)) = self.property(own, key)? {
-                        return Ok(Some(v));
-                    }
-                    obj = self.word(obj, K::Instance, 1)?;
-                    if obj == V::NULL {
-                        return Ok(None);
-                    }
-                }
-                Some(K::Object) => {
-                    if let Some((_, v)) = self.property(obj, key)? {
-                        return Ok(Some(v));
-                    }
-                    let proto = self.proto_of(obj)?;
-                    if proto == V::NULL {
-                        return if self.state.object_proto == V::NULL {
-                            self.object_method(key)
-                        } else {
-                            Ok(None)
-                        };
-                    }
-                    self.spend(1)?;
-                    obj = proto;
-                }
-                kind => {
-                    let bytes = match key {
-                        Key::Name(n) => n,
-                        Key::Word(w) if self.kind_matches(w, K::String) => {
-                            self.state.heap.bytes(w)?
-                        }
-                        _ => return Ok(None),
-                    };
-                    if bytes == b"hasOwnProperty" {
-                        return self.object_method(key);
-                    }
-                    if let Some(v) = self.core_member(obj, bytes)? {
-                        return Ok(Some(v));
-                    }
-                    let val = match (kind, bytes) {
-                        (Some(K::TypedArray | K::ArrayBuffer), _) => {
-                            return self.typed()?.property(self, obj, bytes);
-                        }
-                        (Some(K::Class), b"prototype") => Some(self.word(obj, K::Class, 2)?),
-                        (Some(K::Class), b"name") => self
-                            .builtin_identity(self.word(obj, K::Class, 0)?)?
-                            .and_then(V::native)
-                            .map(|(_, name)| self.text(name.as_bytes()))
-                            .transpose()?,
-                        (Some(K::Array), b"length") => {
-                            Some(V::number(self.array_length(obj)? as f64))
-                        }
-                        (Some(K::String), b"length") => {
-                            Some(V::number(self.str_parts(obj)?.1.len as f64))
-                        }
-                        (Some(K::Array | K::String), _) => {
-                            let Some(i) = std::str::from_utf8(bytes)
-                                .ok()
-                                .and_then(|s| s.parse::<u32>().ok())
-                                .filter(|i| i.to_string().as_bytes() == bytes)
-                            else {
-                                return Ok(None);
-                            };
-                            if kind == Some(K::Array) {
-                                self.element(obj, i as usize)?
-                            } else {
-                                let unit = self
-                                    .str_parts(obj)?
-                                    .1
-                                    .units(self.state.heap.bytes(obj)?, i)
-                                    .next();
-                                if let Some(u) = unit {
-                                    Some(self.text(&string::encode(std::iter::once(u)))?)
-                                } else {
-                                    None
-                                }
-                            }
-                        }
-                        _ => None,
-                    };
-                    return Ok(val);
+            let base = self.primitive_value(obj)?;
+            let kind = obj.reference().map(|(k, _)| k);
+            let own = if kind == Some(K::Closure) {
+                self.ordinary_function_own(obj)?
+            } else {
+                self.own_object(obj)?
+            };
+            if self.kind_matches(own, K::Object) {
+                if let Some((_, value)) = self.property(own, key)? {
+                    return Ok(Some(value));
                 }
             }
+            let name = match key {
+                Key::Name(name) => Some(name),
+                Key::Word(v) if self.kind_matches(v, K::String) => Some(self.state.heap.bytes(v)?),
+                _ => None,
+            };
+            if let Some(name) = name {
+                let index = || {
+                    std::str::from_utf8(name)
+                        .ok()
+                        .and_then(|s| s.parse::<u32>().ok())
+                        .filter(|i| i.to_string().as_bytes() == name)
+                };
+                if kind == Some(K::Array) {
+                    if name == b"length" {
+                        return Ok(Some(V::number(self.array_length(obj)? as f64)));
+                    }
+                    if let Some(i) = index() {
+                        if let Some(value) = self.element(obj, i as usize)? {
+                            return Ok(Some(value));
+                        }
+                    }
+                } else if self.kind_matches(base, K::String) {
+                    let (bytes, offsets) = self.str_parts(base)?;
+                    if name == b"length" {
+                        return Ok(Some(V::number(offsets.len as f64)));
+                    }
+                    if let Some(i) = index() {
+                        let unit = offsets.units(bytes, i).next();
+                        if let Some(unit) = unit {
+                            return Ok(Some(self.text(&string::encode(std::iter::once(unit)))?));
+                        }
+                    }
+                } else if matches!(kind, Some(K::TypedArray | K::ArrayBuffer)) {
+                    let typed = self.typed()?;
+                    if let Some(i) = index() {
+                        if kind == Some(K::TypedArray) {
+                            return typed.read(self, obj, i as usize);
+                        }
+                    }
+                    if let Some(value) = typed.property(self, obj, name)? {
+                        return Ok(Some(value));
+                    }
+                } else if matches!(kind, Some(K::Map | K::Set)) && name == b"size" {
+                    return Ok(Some(V::number(self.collection_size(obj)? as f64)));
+                }
+            }
+            let prototype = self.resolved_proto(obj)?;
+            if prototype == V::NULL {
+                return Ok(None);
+            }
+            self.spend(1)?;
+            obj = prototype;
         }
     }
 }
