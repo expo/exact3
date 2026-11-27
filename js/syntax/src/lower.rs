@@ -299,6 +299,24 @@ impl Lower<'_> {
                 body: Box::new(self.stmt(&f.body)?),
                 post: false,
             },
+            A::ForInStatement(f) => {
+                let target = match &f.left {
+                    ForStatementLeft::VariableDeclaration(v) => h::ForInTarget::Binding(
+                        self.pattern(&v.declarations[0].id)?,
+                        v.kind != VariableDeclarationKind::Var,
+                    ),
+                    left => {
+                        let target = left
+                            .as_assignment_target()
+                            .and_then(AssignmentTarget::as_simple_assignment_target);
+                        let Some(target) = target else {
+                            return unsupported(left, "destructuring assignment in for-in");
+                        };
+                        h::ForInTarget::Assignment(self.target(target)?)
+                    }
+                };
+                StmtKind::ForIn(target, self.expr(&f.right)?, Box::new(self.stmt(&f.body)?))
+            }
             A::ForOfStatement(f) if !f.r#await => {
                 let (p, fresh) = match &f.left {
                     ForStatementLeft::VariableDeclaration(v) => (

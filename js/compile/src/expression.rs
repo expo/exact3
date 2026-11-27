@@ -26,6 +26,11 @@ impl<'a> Compiler<'a> {
             place => place,
         })
     }
+    pub(super) fn assign_existing(&mut self, reference: &'a Expr, value: Reg) -> Result<()> {
+        let place = self.assignment_place(reference)?;
+        self.store(&place, value);
+        Ok(())
+    }
     fn read_place(&mut self, p: &Place) -> Reg {
         match p {
             Place::Binding(id) => self.read(*id),

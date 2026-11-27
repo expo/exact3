@@ -79,6 +79,7 @@ operations! {
     PropertyIsEnumerable => "propertyIsEnumerable",
     SymbolToPrimitive => "[Symbol.toPrimitive]",
     ConvertPropertyKey => "\0propertyKey",
+    EnumerateProperties => "\0forIn",
     Seal => "seal",
     IsSealed => "isSealed",
     NewBoolean => "Boolean",
@@ -229,6 +230,7 @@ const GROUPS: &[(Group, &str, &[Operation])] = &[
             Operation::InitializeAccessor,
             Operation::InitializeMethod,
             Operation::ConvertPropertyKey,
+            Operation::EnumerateProperties,
         ],
     ),
     (

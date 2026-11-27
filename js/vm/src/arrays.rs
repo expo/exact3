@@ -34,8 +34,10 @@ impl Realm {
         if entry.kind != K::Array {
             return Err(type_error());
         }
+        let bytes = self.state.heap.entry_bytes(entry)?;
+        let value = |word: &[u8; 8]| V::word(u64::from_le_bytes(*word));
         if entry.elements == ElementKind::Dictionary {
-            let mut words = self.state.heap.words(a)?.skip(1);
+            let mut words = bytes.as_chunks::<8>().0.iter().map(value).skip(1);
             while let Some(key) = words.next() {
                 let value = words.next();
                 if key.as_number() == Some(i as f64) {
@@ -44,12 +46,8 @@ impl Realm {
             }
             Ok(None)
         } else {
-            let v = self.state.heap.words(a)?.nth(i);
-            if entry.elements == ElementKind::Holey {
-                Ok(v.filter(|&v| v != V::HOLE))
-            } else {
-                Ok(v)
-            }
+            let word = bytes.as_chunks::<8>().0.get(i).map(value);
+            Ok(word.filter(|&v| v != V::HOLE))
         }
     }
     pub(super) fn materialize(&mut self, a: V) -> Run<Vec<V>> {

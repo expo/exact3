@@ -287,6 +287,19 @@ impl Realm {
         include_symbols: bool,
         enumerable: bool,
     ) -> Run<Vec<V>> {
+        Ok(self
+            .property_key_slots(object, include_symbols, enumerable)?
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect())
+    }
+
+    pub(super) fn property_key_slots(
+        &mut self,
+        object: V,
+        include_symbols: bool,
+        enumerable: bool,
+    ) -> Run<Vec<(V, Option<usize>)>> {
         if matches!(object, V::UNDEFINED | V::NULL) {
             return Err(type_error());
         }
@@ -320,12 +333,12 @@ impl Realm {
                 }
                 let key = self.text(i.to_string().as_bytes())?;
                 self.root(key)?;
-                indexed.insert(i, key);
+                indexed.insert(i, (key, None));
             }
             if !enumerable && matches!(kind, Some(K::Array | K::String)) {
                 let key = self.text(b"length")?;
                 self.root(key)?;
-                keys.push(key);
+                keys.push((key, None));
             }
         }
         let own = if self.kind_matches(object, K::Closure) {
@@ -339,13 +352,14 @@ impl Realm {
                 if enumerable && self.flags(own, Some(2 * i + 2), 7) & ENUMERATE == 0 {
                     continue;
                 }
+                let entry = (key, Some(2 * i + 2));
                 let position = self.element_index(key).filter(|&i| i < u32::MAX as usize);
                 if let Some(position) = position {
-                    indexed.insert(position, key);
+                    indexed.insert(position, entry);
                 } else if self.kind_matches(key, K::String) {
-                    keys.push(key);
+                    keys.push(entry);
                 } else if include_symbols {
-                    symbols.push(key);
+                    symbols.push(entry);
                 }
             }
         }

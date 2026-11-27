@@ -218,6 +218,41 @@ fn guarded<'a>(
     }
     false
 }
+// A realm without BigInt cannot produce a BigInt operand. A type-dispatched
+// arm can use that optional unit if no preceding arm can enter it directly.
+fn type_dispatched_bigint<'a>(span: Span, ancestors: impl Iterator<Item = AstKind<'a>>) -> bool {
+    for ancestor in ancestors {
+        let switch = match ancestor {
+            AstKind::SwitchStatement(switch) => switch,
+            // A declaration in the switch can have callers outside its arm.
+            AstKind::Function(_) | AstKind::ArrowFunctionExpression(_) => return false,
+            _ => continue,
+        };
+        if !matches!(switch.discriminant.get_inner_expression(),
+            Expression::UnaryExpression(u) if u.operator.as_str() == "typeof")
+        {
+            continue;
+        }
+        for (i, case) in switch.cases.iter().enumerate() {
+            let is_bigint = case.test.as_ref().is_some_and(|test| {
+                matches!(test.get_inner_expression(), Expression::StringLiteral(tag) if tag.value == "bigint")
+            });
+            let in_body = case.consequent.iter().any(|stmt| {
+                let body = stmt.span();
+                body.start <= span.start && span.end <= body.end
+            });
+            let no_fallthrough = i == 0
+                || matches!(
+                    switch.cases[i - 1].consequent.last(),
+                    Some(Statement::BreakStatement(b)) if b.label.is_none()
+                );
+            if is_bigint && in_body && no_fallthrough {
+                return true;
+            }
+        }
+    }
+    false
+}
 fn restricted(obj: &Expression, name: &str, s: &Semantic) -> bool {
     if name == "callee" && obj.is_specific_id("arguments") {
         return true;
@@ -353,7 +388,9 @@ pub(super) fn check(s: &Semantic, o: &Options, errors: &mut Vec<Diagnostic>) -> 
                     continue;
                 }
                 let n = i.name.as_str();
-                units |= unit(n);
+                if n != "BigInt" || !type_dispatched_bigint(span, s.nodes().ancestor_kinds(id)) {
+                    units |= unit(n);
+                }
                 if host(n) {
                     absent = Some(n);
                 }

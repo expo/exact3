@@ -200,3 +200,91 @@ fn seeded_wrong_primitive_hint_is_refused() {
     assert_ne!(source, CONVERSIONS);
     check(&mut realm(&source));
 }
+
+const ENUMERATION: &str = r#"
+export function main() {
+    const parent = {8: 0, shadowed: 0, first: 0, last: 0};
+    const value = Object.create(parent);
+    value[3] = 0;
+    value[1] = 0;
+    value.removed = 0;
+    value["\0forIn"] = 0;
+    Object.defineProperty(value, 'shadowed', {value: true, enumerable: false});
+    value[Symbol('private')] = true;
+    let order = '';
+    outer: for (const key in value) {
+        if (key === '1') delete value.removed;
+        order += key + '|';
+        if (key === '3') continue outer;
+    }
+    const holder = {};
+    for (holder.key in {a: 0, b: 0}) {}
+    let stringKeys = '';
+    for (let i in 'ab') { stringKeys += i; }
+    let absent = true;
+    for (const k in null) { absent = false; }
+    return order === '1|3|\0forIn|8|first|last|' && holder.key === 'b'
+        && stringKeys === '01' && absent;
+}
+"#;
+
+#[test]
+fn for_in_orders_keys_and_remembers_non_enumerable_shadowing() {
+    let mut cold = realm(ENUMERATION);
+    check(&mut cold);
+    let snapshot = cold.snapshot().unwrap();
+    let encoded = Realm::encode_snapshot(&snapshot);
+    let mut fork = Realm::fork(&snapshot).unwrap();
+    let mut restored = Realm::from_checkpoint(&encoded, Limits::default()).unwrap();
+    for realm in [&mut cold, &mut fork, &mut restored] {
+        check(realm);
+    }
+    for other in [&fork, &restored] {
+        assert_eq!(
+            (cold.charged_bytes(), cold.fuel_spent()),
+            (other.charged_bytes(), other.fuel_spent())
+        );
+        assert_eq!(
+            Realm::encode_snapshot(&cold.snapshot().unwrap()).digest,
+            Realm::encode_snapshot(&other.snapshot().unwrap()).digest,
+        );
+    }
+}
+
+#[test]
+#[should_panic(expected = "assertion `left == right` failed")]
+fn seeded_missing_shadow_is_refused() {
+    let source = ENUMERATION.replace("enumerable: false", "enumerable: true");
+    assert_ne!(source, ENUMERATION);
+    check(&mut realm(&source));
+}
+
+const TYPE_GUARDED_BUILTIN: &str = r#"
+export function main() {
+    const input = 12;
+    let output = false;
+    switch (typeof input) {
+        case 'number': output = true; break;
+        case 'bigint': output = input === BigInt(12); break;
+    }
+    return output;
+}
+"#;
+
+#[test]
+fn a_type_dispatched_case_keeps_an_unreached_optional_unit_unlinked() {
+    check(&mut realm(TYPE_GUARDED_BUILTIN));
+}
+
+#[test]
+fn seeded_switch_fallthrough_requires_the_optional_unit() {
+    let source = TYPE_GUARDED_BUILTIN.replace("output = true; break;", "output = true;");
+    assert_ne!(source, TYPE_GUARDED_BUILTIN);
+    let errors = compile_and_verify::<Realm>(&source, Mode::Module, &Default::default())
+        .err()
+        .expect("a fallthrough reaches BigInt");
+    assert_eq!(errors[0].code, "s2.verification");
+    assert!(errors[0]
+        .message
+        .contains("MissingBuiltin: install units [BigInt]"));
+}

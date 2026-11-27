@@ -476,7 +476,7 @@ fn seeded_snapshot_digest_and_rehashed_corruption() {
     );
     assert_eq!(
         format!("{:x}", Sha256::digest(&encoded.bytes)),
-        "b99bb7eb50f5983784d9c233d4f22d200f368b9b661eaab32670dac5125b0906"
+        "6b70dc975d887803f1bd5550eb58b128d7d3c6960f8936af620978b1857e7570"
     );
     // Version 2 ends after the weak table. This fixture has no views or
     // intrinsic roots.
@@ -504,7 +504,7 @@ fn seeded_snapshot_digest_and_rehashed_corruption() {
     };
     for i in [0, 4, 8, 12, 44, 48] {
         let mut b = encoded.bytes.clone();
-        b[i] ^= 1;
+        b[i] ^= if i == 4 { 0x80 } else { 1 };
         assert!(Realm::from_checkpoint(&reseal(b), Limits::default()).is_err())
     }
     for end in 0..encoded.bytes.len() {

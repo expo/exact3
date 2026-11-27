@@ -156,6 +156,7 @@ impl<'a> Compiler<'a> {
                 &s.kind,
                 StmtKind::Loop { .. }
                     | StmtKind::ForOf(..)
+                    | StmtKind::ForIn(..)
                     | StmtKind::Switch(..)
                     | StmtKind::Label(..)
             )
@@ -275,6 +276,33 @@ impl<'a> Compiler<'a> {
                 if let Some(p) = end {
                     self.here(p)
                 }
+                self.close();
+            }
+            StmtKind::ForIn(target, source, body) => {
+                self.target(labels, true, true);
+                let source = self.expr(source)?;
+                let iterator = self.internal(b"\0forIn", &[source]);
+                let cursor = self.number(0.);
+                let value = self.reg();
+                let done = self.reg();
+                let head = self.pc();
+                self.emit(Op::IteratorStep, &[value, iterator, cursor, done]);
+                let end = self.jump(Op::JumpIfTrue, &[done]);
+                match target {
+                    ForInTarget::Binding(pattern, fresh) => {
+                        if *fresh {
+                            self.fresh(pattern, false);
+                        }
+                        self.bind(pattern, value)?;
+                    }
+                    ForInTarget::Assignment(reference) => {
+                        self.assign_existing(reference, value)?;
+                    }
+                }
+                self.stmt(body, vec![])?;
+                self.continues();
+                self.back(head);
+                self.here(end);
                 self.close();
             }
             StmtKind::ForOf(p, x, body, fresh) => {

@@ -169,7 +169,7 @@ impl Lower<'_> {
     fn boxed(&mut self, x: &Expression) -> R<Box<h::Expr>> {
         self.expr(x).map(Box::new)
     }
-    fn target(&mut self, t: &SimpleAssignmentTarget) -> R<h::Expr> {
+    pub(super) fn target(&mut self, t: &SimpleAssignmentTarget) -> R<h::Expr> {
         Ok(at(
             t,
             match t {

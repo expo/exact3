@@ -32,6 +32,12 @@ pub type Expr = Node<ExprKind>;
 pub type Stmt = Node<StmtKind>;
 pub type Pattern = Node<PatternKind>;
 #[derive(Debug, Clone)]
+pub enum ForInTarget {
+    Binding(Pattern, bool),
+    Assignment(Expr),
+}
+
+#[derive(Debug, Clone)]
 pub enum PatternKind {
     Id(Id),
     Object(Vec<(String, Pattern)>),
@@ -105,6 +111,7 @@ pub enum StmtKind {
         post: bool,
     },
     ForOf(Pattern, Expr, Box<Stmt>, bool),
+    ForIn(ForInTarget, Expr, Box<Stmt>),
     Switch(Expr, Vec<(Option<Expr>, Vec<Stmt>)>),
     Label(String, Box<Stmt>),
     Break(Option<String>),

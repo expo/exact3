@@ -168,6 +168,7 @@ impl Realm {
             K::Map | K::Set => {
                 self.next_row(obj, i, if self.kind_matches(obj, K::Set) { 1 } else { 2 })
             }
+            K::Enumeration => Ok((self.enumeration_next(obj)?, i.saturating_add(1))),
             K::Iterator => {
                 let target = self.word(obj, K::Iterator, 0)?;
                 let mode = Self::index(self.word(obj, K::Iterator, 1)?).ok_or_else(type_error)?;

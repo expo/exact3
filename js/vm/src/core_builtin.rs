@@ -144,6 +144,7 @@ impl Realm {
             Group::Global if name == Op::InitializeMethod => self.initialize_method(args, host),
             Group::Global if name == Op::ConvertPropertyKey && x.as_number().is_some() => Ok(x),
             Group::Global if name == Op::ConvertPropertyKey => self.to_property_key(x, host),
+            Group::Global if name == Op::EnumerateProperties => self.enumeration(x),
             Group::Global if name == Op::NewFunction => Err(Failure::Thrown(
                 "EvalError: Dynamic code generation is disabled".into(),
             )),

@@ -87,7 +87,7 @@ pub(crate) fn encode(s: &Snapshot) -> EncodedSnapshot {
     let calls = &s.call_records;
     let s = &s.state;
     let mut w = b"EXSN".to_vec();
-    w.word(6);
+    w.word(7);
     w.word(2);
     let code = s.program.as_ref().map_or(&[][..], |p| p.0.wire.as_slice());
     w.extend(Sha256::digest(code));
@@ -175,7 +175,7 @@ fn snapshot_callable(v: V) -> bool {
             ))
         )
 }
-fn records(s: &mut State) -> Checked<()> {
+fn records(s: &mut State, version: u32) -> Checked<()> {
     let h = &s.heap;
     for (id, e) in h.entries.iter().enumerate() {
         let Some(e) = e else { continue };
@@ -345,6 +345,36 @@ fn records(s: &mut State) -> Checked<()> {
                         .is_some_and(|v| v.native().is_some() || v.typed_id().is_some())
                     && words().nth(1).is_some_and(|v| has(v, K::Object))
             }
+            K::Enumeration if version >= 7 => {
+                let mut words = words();
+                let cursor = words.next().and_then(Realm::index);
+                let seen = words.next().and_then(Realm::index);
+                if let (Some(cursor), Some(seen)) = (cursor, seen) {
+                    let tail = n.saturating_sub(enumeration::HEADER);
+                    if seen <= tail
+                        && (tail - seen).is_multiple_of(enumeration::CANDIDATE)
+                        && cursor <= (tail - seen) / enumeration::CANDIDATE
+                        && words.by_ref().take(seen).all(|v| v.as_bool().is_some())
+                    {
+                        words
+                            .enumerate()
+                            .all(|(i, v)| match i % enumeration::CANDIDATE {
+                                0 => !matches!(v, V::NULL | V::UNDEFINED),
+                                1 => has(v, K::String),
+                                2 => Realm::index(v).is_some_and(|group| group < seen),
+                                _ => {
+                                    v == V::UNDEFINED
+                                        || Realm::index(v)
+                                            .is_some_and(|slot| slot >= 2 && slot % 2 == 0)
+                                }
+                            })
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            }
             K::PrimitiveBox => {
                 n == 2
                     && words().next().is_some_and(|v| {
@@ -447,7 +477,7 @@ pub(crate) fn restore(
     require(r.take(4)? == b"EXSN", "snapshot magic")?;
     let version = r.word()?;
     require(
-        matches!(version, 2..=6) && r.word()? == 2,
+        matches!(version, 2..=7) && r.word()? == 2,
         "snapshot format or page ABI",
     )?;
     let digest = r.array::<32>()?;
@@ -794,7 +824,7 @@ pub(crate) fn restore(
             previous = Some(id);
         }
     }
-    records(&mut s)?;
+    records(&mut s, version)?;
     validate_prototypes(&s)?;
     r.end()?;
     if let Some(i) = inputs {

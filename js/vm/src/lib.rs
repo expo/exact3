@@ -4,6 +4,7 @@ mod bytecode;
 mod descriptors;
 mod dispatch;
 mod door;
+mod enumeration;
 mod functions;
 mod gc;
 mod ic;
@@ -125,6 +126,8 @@ pub struct Realm {
     remaining: u64,
     #[cfg(test)]
     block_debits: usize,
+    #[cfg(test)]
+    enumeration_work: [usize; 3],
     frames: Vec<Frame>,
     regs: Vec<V>,
     roots: Vec<V>,
@@ -186,6 +189,8 @@ impl Realm {
             remaining: state.limits.call_fuel,
             #[cfg(test)]
             block_debits: 0,
+            #[cfg(test)]
+            enumeration_work: [0; 3],
             state,
             generations,
             generation: Generation(generation),
