@@ -1,0 +1,6 @@
+check = "cargo test -p exact-core-http"
+
+gate = false
+package = "exact-core-http"
+paths = ["engine/core"]
+reason = "The complete suite checks streamed replies and the decoding and reconciliation work controls through ten thousand retained rows."

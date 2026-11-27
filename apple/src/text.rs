@@ -151,6 +151,34 @@ impl Session {
             links,
         )?)
     }
+    fn boot_styled_selected<const INPUTS: bool>(
+        bytes: &[u8],
+        id: u64,
+        viewport: Viewport,
+        measure: Box<dyn StyledPlatform>,
+        links: crate::links::Registry,
+    ) -> Result<Self, String> {
+        #[cfg(any(exact_apple_canvas, exact_app_calls))]
+        {
+            return Self::boot_styled_inputs::<true, INPUTS>(
+                bytes,
+                id,
+                viewport.width,
+                viewport.height,
+                viewport.font,
+                measure,
+                links.linked,
+            );
+        }
+        #[cfg(not(any(exact_apple_canvas, exact_app_calls)))]
+        Self::prepared::<true>(Interim::from_styled_plan_selected::<INPUTS>(
+            bytes,
+            id,
+            measure,
+            viewport,
+            links.selected(),
+        )?)
+    }
 }
 /// # Safety
 /// Same ownership as exact_session_create; the styled callback borrows its inputs.
@@ -163,16 +191,18 @@ pub unsafe fn create_styled<const INPUTS: bool>(
     measure: StyledMeasure,
     links: *mut c_void,
 ) -> *mut c_void {
-    let links = *Box::from_raw(links.cast::<exact_engine_interim::Linked>());
+    let links = super::links::Registry::take(links);
     let result = if bytes.is_null() || len == 0 {
         Err("empty plan; embed a compiled plan".into())
     } else {
-        Session::boot_styled_inputs::<true, INPUTS>(
+        Session::boot_styled_selected::<INPUTS>(
             slice::from_raw_parts(bytes, len),
             id,
-            width,
-            height,
-            font,
+            Viewport {
+                width,
+                height,
+                font,
+            },
             Box::new(PlatformStyledMeasure(measure)),
             links,
         )

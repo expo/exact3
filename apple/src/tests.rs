@@ -46,7 +46,12 @@ fn hello_at(id: u64, width: f32, height: f32, font: f32) -> Session {
 
 /// The selection the generated registry starts every app with, and hello keeps.
 fn registry() -> Linked {
-    unsafe { *Box::from_raw(crate::links::exact_links_create().cast::<Linked>()) }
+    unsafe {
+        crate::links::Registry::<exact_engine_interim::Declared>::take(
+            crate::links::exact_links_create(),
+        )
+        .linked
+    }
 }
 
 /// What a counter publishes over its boot, two presses, a resize, and a refusal's whole resend.
@@ -642,7 +647,7 @@ fn selected(plan: &[u8]) -> Linked {
         )* };
     }
     apple_links!(select);
-    unsafe { *Box::from_raw(raw.cast::<Linked>()) }
+    unsafe { crate::links::Registry::<exact_engine_interim::Declared>::take(raw).linked }
 }
 
 #[test]

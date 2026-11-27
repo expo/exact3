@@ -1,0 +1,17 @@
+# App-relative standalone fixture entries compiled by repository checks.
+studio/whole.contract
+web-fixture/events/paging.contract
+web-fixture/nodes/live.contract
+web-fixture/requests/branches.contract
+web-fixture/requests/joined-handler-index.contract
+web-fixture/requests/joined-index.contract
+web-fixture/requests/resource.contract
+web-fixture/requests/reuse.contract
+web-fixture/requests/scalar.contract
+web-fixture/routes/gates/boolean.contract
+web-fixture/wprops/alerts.contract
+web-fixture/wprops/navigation.contract
+web-fixture/wprops/nested.contract
+web-fixture/wprops/state.contract
+web-fixture/wprops/symbols-live.contract
+web-fixture/wprops/tint.contract

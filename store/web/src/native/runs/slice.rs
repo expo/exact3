@@ -43,7 +43,7 @@ impl Parts {
     /// The bytes after which a slice stops at a part's end: three quarters of its bound,
     /// a quarter of a run file's seal, so the parts it releases last and its table pages
     /// stay within the bound.
-    fn stop(&self) -> u64 {
+    pub(crate) fn stop(&self) -> u64 {
         #[cfg(any(test, feature = "observe"))]
         if self.seed == super::Seed::PublishAtEnd {
             return u64::MAX;

@@ -4,7 +4,7 @@ mod fixture;
 use crate::{captured, transport};
 use exact_engine_api::*;
 use exact_engine_interim::{Interim, Lifecycle, DEFAULT_VIEWPORT};
-use fixture::{foreign_reply, held_reply, links, measure, raw_links, request, Measure};
+use fixture::{foreign_reply, held_reply, links, measure, request, Measure};
 use std::ffi::c_void;
 
 extern "C" {
@@ -25,6 +25,18 @@ extern "C" {
 type Take = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
 type Ack = unsafe extern "C" fn(*mut c_void, *const Acknowledgement) -> bool;
 
+#[cfg(all(not(feature = "captured-carrier"), not(exact_apple_canvas)))]
+#[test]
+fn requests_use_the_source_of_the_archive_allocator() {
+    use std::any::TypeId;
+
+    assert_eq!(
+        TypeId::of::<crate::ArchiveRegistry>(),
+        TypeId::of::<exact_apple_session::links::Registry<captured::both::Source>>(),
+        "the requests writer and allocator must agree under --no-default-features"
+    );
+}
+
 unsafe fn show(raw: *mut c_void, take: Take, ack: Ack) {
     let revision = take(raw);
     assert!(!revision.is_null());
@@ -40,7 +52,7 @@ unsafe fn show(raw: *mut c_void, take: Take, ack: Ack) {
 fn captured_carrier_refuses_a_foreign_ticket_without_spending_the_owners_ticket() {
     use captured::both::*;
     let bytes = request(false);
-    let make = |id| unsafe {
+    let make = |id, links| unsafe {
         let raw = plain(
             bytes.as_ptr(),
             bytes.len(),
@@ -49,14 +61,16 @@ fn captured_carrier_refuses_a_foreign_ticket_without_spending_the_owners_ticket(
             100.,
             17.,
             Some(measure),
-            raw_links(&bytes),
+            links,
         );
         show(raw, exact_session_take, exact_session_acknowledge);
         raw
     };
     unsafe {
-        let owner = make(7);
-        let other = make(8);
+        let links = captured::exact_links_create();
+        transport::requests::exact_links_requests(links);
+        let owner = make(7, links);
+        let other = make(8, fixture::raw_links::<Source>(&bytes));
         foreign_reply(
             owner,
             other,
@@ -85,7 +99,7 @@ fn transport_refuses_a_foreign_ticket_without_spending_the_owners_ticket() {
             100.,
             17.,
             Some(measure),
-            raw_links(&bytes),
+            fixture::raw_links::<exact_engine_interim::Declared>(&bytes),
         );
         show(raw, exact_session_take, exact_session_acknowledge);
         raw

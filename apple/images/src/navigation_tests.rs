@@ -49,7 +49,7 @@ impl Host {
                 v.height,
                 v.font,
                 Some(measure),
-                Box::into_raw(Box::new(links)).cast(),
+                exact_apple_session::links::Registry::<Source>::new(links).into_raw(),
             )
         };
         assert!(!raw.is_null());

@@ -1099,6 +1099,7 @@ fn list_scroll_from_a_replaced_publication_is_refused() {
     );
 }
 
+#[cfg(not(exact_apple_canvas))]
 #[path = "suspension_carrier_tests.rs"]
 mod suspension_carrier;
 

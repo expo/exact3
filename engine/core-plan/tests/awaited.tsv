@@ -1,0 +1,8 @@
+# A missing admission key, an input that exposes it, and what closes it.
+layout.content-box	View width=100 with padding=4 needs a 100 px content box and a 108 px outer box	Lower explicit content dimensions separately from outer dimensions.
+layout.flex-shrink	A 100 px row with two 80 px empty views needs two 50 px children	Distribute negative main-axis free space with the format-6 flex rules.
+layout.flex-line-cross-size	An auto-height flex row with 10 px and 30 px children needs cross-axis offsets or stretch to 30 px	Compute the flex line's cross size before aligning its children.
+layout.depth	A chain of 129 visible View nodes fits format 6 and exceeds the core solver limit	Support the format-6 site depth with a bounded layout traversal.
+style-binding.implied	Equal text_color operands with opposite written bits differ in authoredness	Carry written through the style representation and its consumers.
+census.fixture-inventory	web/tests/clock-tabs.contract boots in the runner suite outside the app tree	Declare repository-wide standalone fixture roots and compile each with its test's entry mode.
+admission.validation-decodes	For 8 and 64 shared two-instruction bindings, repeating Plan::validate leaves the observed 32 and 256 scan decodes unchanged	Expose per-invocation instruction counts from the format-6 validator and include them in the admission bound and repeated-validation seed.

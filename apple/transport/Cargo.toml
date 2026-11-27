@@ -8,7 +8,7 @@ build = false
 autotests = false
 
 [lib]
-path = "carrier.rs"
+path = "lib.rs"
 crate-type = ["staticlib"]
 
 [dependencies]

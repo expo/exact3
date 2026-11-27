@@ -2,9 +2,7 @@
 use exact_apple_session::*;
 use exact_engine_api::{Acknowledgement, Engine, Event, Metrics, Platform, Verdict};
 use exact_scene::{state, Authored, Revision, Role, Snapshot};
-extern "C" {
-    fn exact_links_create() -> *mut std::ffi::c_void;
-}
+extern "C" {}
 struct Measured;
 impl Platform for Measured {
     fn measure(&self, text: &str, size: f32, width: f32) -> Metrics {
@@ -24,11 +22,11 @@ fn boot(select: Option<unsafe extern "C" fn(*mut std::ffi::c_void)>) -> Session 
     );
     let plan = contract::compile_path(std::path::Path::new(path)).unwrap();
     let links = unsafe {
-        let raw = exact_links_create();
+        let raw = exact_apple_session::links::exact_links_create();
         if let Some(select) = select {
             select(raw);
         }
-        *Box::from_raw(raw.cast::<exact_engine_interim::Linked>())
+        exact_apple_session::links::Registry::<exact_engine_interim::Declared>::take(raw).linked
     };
     Session::boot::<true>(
         &plan.encode(),

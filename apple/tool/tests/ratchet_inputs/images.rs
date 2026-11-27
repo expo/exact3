@@ -25,20 +25,20 @@ unsafe extern "C" fn measure(_: *const u8, _: usize, size: f32, _: f32, out: *mu
 fn main() {
     let plan = std::fs::read(std::env::args().nth(1).expect("supply an image plan")).unwrap();
     unsafe {
-        let raw = std::hint::black_box(exact_images_clock_shown_create)(
-            plan.as_ptr(),
-            plan.len(),
-            7,
-            390.,
-            844.,
-            17.,
-            Some(measure),
-            Box::into_raw(Box::new(exact_engine_interim::Linked(
-                exact_engine_interim::Links::CORE,
-                exact_engine_interim::WALK,
-            )))
-            .cast(),
-        );
+        let raw =
+            std::hint::black_box(exact_images_clock_shown_create)(
+                plan.as_ptr(),
+                plan.len(),
+                7,
+                390.,
+                844.,
+                17.,
+                Some(measure),
+                exact_apple_session::links::Registry::<
+                    exact_apple_images_shown::captured::shown::Source,
+                >::core()
+                .into_raw(),
+            );
         let revision = std::hint::black_box(exact_images_clock_shown_take)(raw);
         assert!(!revision.is_null());
         let held = snapshot::exact_snapshot_create();

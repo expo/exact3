@@ -1,5 +1,5 @@
 use exact_apple_images::{
-    captured::both::{exact_session_resize, E},
+    captured::both::{exact_session_resize, Source, E},
     exact_images_acknowledge, exact_images_create, exact_images_free, exact_images_take, revision,
 };
 use exact_engine_api::*;
@@ -27,7 +27,7 @@ fn image_publisher_settles_the_same_committed_revision_while_suspended() {
             viewport.height,
             viewport.font,
             Some(measure),
-            raw_links(&bytes),
+            raw_links::<Source>(&bytes),
         );
         assert!(!raw.is_null());
         let show = || {

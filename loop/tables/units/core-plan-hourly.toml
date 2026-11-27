@@ -1,0 +1,9 @@
+check = "cargo test -p exact-core-plan"
+
+gate = false
+
+package = "exact-core-plan"
+
+paths = ["apps", "engine/core", "engine/core-plan", "plan", "kernel/tables/schema.json", "contract"]
+
+reason = "Run the plan admission and boot fixtures and the census of every app and declared entry against the wire, runner and ranked admission ledger."

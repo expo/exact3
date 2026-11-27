@@ -1,0 +1,426 @@
+//! Persistent AVL ropes for child identities and for the surviving spans of a
+//! publication base. A freeze retains the identity root and starts one base span.
+use crate::{CoreFault, SlotId};
+use alloc::{rc::Rc, vec::Vec};
+
+#[derive(Clone)]
+enum Source {
+    Base,
+    Insert,
+    Children(Rc<[SlotId]>),
+}
+#[derive(Clone)]
+struct Span {
+    source: Source,
+    start: u32,
+    len: u32,
+}
+impl Span {
+    fn part(&self, offset: u32, len: u32) -> Self {
+        Self {
+            source: self.source.clone(),
+            start: if matches!(self.source, Source::Insert) {
+                0
+            } else {
+                self.start + offset
+            },
+            len,
+        }
+    }
+    fn joins(&self, r: &Self) -> bool {
+        match (&self.source, &r.source) {
+            (Source::Insert, Source::Insert) => true,
+            (Source::Base, Source::Base) => self.start + self.len == r.start,
+            (Source::Children(a), Source::Children(b)) => {
+                Rc::ptr_eq(a, b) && self.start + self.len == r.start
+            }
+            _ => false,
+        }
+    }
+}
+#[derive(Default, Clone)]
+struct Rope(Option<Rc<Node>>);
+struct Node {
+    len: u32,
+    height: u8,
+    retains: u32,
+    inserted: u32,
+    first_base: Option<u32>,
+    end_base: Option<u32>,
+    monotone: bool,
+    kind: Kind,
+}
+enum Kind {
+    Leaf(Span),
+    Fork(Rope, Rope),
+}
+impl Rope {
+    fn leaf(span: Span) -> Self {
+        if span.len == 0 {
+            return Self::default();
+        }
+        Self(Some(Rc::new(Node {
+            len: span.len,
+            height: 1,
+            retains: u32::from(matches!(span.source, Source::Base)),
+            inserted: if matches!(span.source, Source::Insert) {
+                span.len
+            } else {
+                0
+            },
+            first_base: matches!(span.source, Source::Base).then_some(span.start),
+            end_base: matches!(span.source, Source::Base).then(|| span.start + span.len),
+            monotone: true,
+            kind: Kind::Leaf(span),
+        })))
+    }
+    fn len(&self) -> u32 {
+        self.0.as_ref().map_or(0, |n| n.len)
+    }
+    fn height(&self) -> u8 {
+        self.0.as_ref().map_or(0, |n| n.height)
+    }
+    fn fork(a: Self, b: Self) -> Self {
+        let Some(l) = &a.0 else { return b };
+        let Some(r) = &b.0 else { return a };
+        Self(Some(Rc::new(Node {
+            len: l.len + r.len,
+            height: 1 + l.height.max(r.height),
+            retains: l.retains + r.retains,
+            inserted: l.inserted + r.inserted,
+            first_base: l.first_base.or(r.first_base),
+            end_base: r.end_base.or(l.end_base),
+            monotone: l.monotone
+                && r.monotone
+                && l.end_base.zip(r.first_base).is_none_or(|(l, r)| l <= r),
+            kind: Kind::Fork(a, b),
+        })))
+    }
+    fn children(&self) -> (&Self, &Self) {
+        let Kind::Fork(l, r) = &self.0.as_ref().unwrap().kind else {
+            unreachable!()
+        };
+        (l, r)
+    }
+    fn balance(a: Self, b: Self) -> Self {
+        if a.height() > b.height() + 1 {
+            let (l, r) = a.children();
+            if r.height() > l.height() {
+                let (x, y) = r.children();
+                return Self::fork(Self::fork(l.clone(), x.clone()), Self::fork(y.clone(), b));
+            }
+            return Self::fork(l.clone(), Self::fork(r.clone(), b));
+        }
+        if b.height() > a.height() + 1 {
+            let (l, r) = b.children();
+            if l.height() > r.height() {
+                let (x, y) = l.children();
+                return Self::fork(Self::fork(a, x.clone()), Self::fork(y.clone(), r.clone()));
+            }
+            return Self::fork(Self::fork(a, l.clone()), r.clone());
+        }
+        Self::fork(a, b)
+    }
+    fn join(a: Self, b: Self) -> Self {
+        if a.height() > b.height() + 1 {
+            let (l, r) = a.children();
+            Self::balance(l.clone(), Self::join(r.clone(), b))
+        } else if b.height() > a.height() + 1 {
+            let (l, r) = b.children();
+            Self::balance(Self::join(a, l.clone()), r.clone())
+        } else {
+            Self::fork(a, b)
+        }
+    }
+    fn end(&self, last: bool) -> Option<&Span> {
+        let mut node = self.0.as_deref()?;
+        loop {
+            match &node.kind {
+                Kind::Leaf(s) => return Some(s),
+                Kind::Fork(l, r) => node = (if last { r } else { l }).0.as_deref().unwrap(),
+            }
+        }
+    }
+    fn concat(a: Self, b: Self) -> Self {
+        if let (Some(x), Some(y)) = (a.end(true), b.end(false)) {
+            if x.joins(y) {
+                let middle = Self::leaf(x.part(0, x.len + y.len));
+                return Self::join(
+                    Self::join(a.split(a.len() - x.len).0, middle),
+                    b.split(y.len).1,
+                );
+            }
+        }
+        Self::join(a, b)
+    }
+    fn split(&self, index: u32) -> (Self, Self) {
+        if index == 0 {
+            return (Self::default(), self.clone());
+        }
+        if index == self.len() {
+            return (self.clone(), Self::default());
+        }
+        match &self.0.as_ref().unwrap().kind {
+            Kind::Leaf(s) => (
+                Self::leaf(s.part(0, index)),
+                Self::leaf(s.part(index, s.len - index)),
+            ),
+            Kind::Fork(l, r) if index <= l.len() => {
+                let (a, b) = l.split(index);
+                (a, Self::join(b, r.clone()))
+            }
+            Kind::Fork(l, r) => {
+                let (a, b) = r.split(index - l.len());
+                (Self::join(l.clone(), a), b)
+            }
+        }
+    }
+    fn replace(&mut self, index: u32, count: u32, new: Self) -> Self {
+        let (left, rest) = self.split(index);
+        let (cut, right) = rest.split(count);
+        *self = Self::concat(Self::concat(left, new), right);
+        cut
+    }
+    fn visit(&self, start: u32, len: u32, f: &mut impl FnMut(&Span, u32, u32)) {
+        if len == 0 {
+            return;
+        }
+        match &self.0.as_ref().unwrap().kind {
+            Kind::Leaf(s) => f(s, start, len),
+            Kind::Fork(l, r) => {
+                let n = l.len().saturating_sub(start).min(len);
+                l.visit(start, n, f);
+                r.visit(start.saturating_sub(l.len()), len - n, f);
+            }
+        }
+    }
+}
+#[derive(Default, Clone)]
+pub struct ChildOrder(Rope);
+impl ChildOrder {
+    pub fn len(&self) -> u32 {
+        self.0.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    fn children(&self, start: u32, len: u32, out: &mut Vec<SlotId>) {
+        self.0.visit(start, len, &mut |s, i, n| {
+            let Source::Children(ids) = &s.source else {
+                unreachable!()
+            };
+            let i = (s.start + i) as usize;
+            out.extend_from_slice(&ids[i..i + n as usize]);
+        })
+    }
+    pub fn get(&self, index: u32) -> Option<SlotId> {
+        if index >= self.len() {
+            return None;
+        }
+        let mut value = None;
+        self.0.visit(index, 1, &mut |s, i, _| {
+            let Source::Children(ids) = &s.source else {
+                unreachable!()
+            };
+            value = Some(ids[(s.start + i) as usize]);
+        });
+        value
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SceneBase {
+    pub acknowledged: u64,
+    pub frozen: Option<u64>,
+    pub head: u64,
+}
+#[derive(Clone, Debug)]
+pub enum SpliceEdit {
+    Require {
+        index: u32,
+        handle: SlotId,
+    },
+    Replace {
+        index: u32,
+        remove: u32,
+        insert: Vec<SlotId>,
+    },
+    Move {
+        index: u32,
+        count: u32,
+        dest_after_removal: u32,
+    },
+}
+pub struct TurnSplices<'a> {
+    pub base: SceneBase,
+    pub parent: SlotId,
+    pub anchors: &'a [(u32, SlotId)],
+    pub edits: &'a [SpliceEdit],
+    pub head: u64,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct D2Splice {
+    pub parent: SlotId,
+    pub index: u32,
+    pub remove_count: u32,
+    pub inserted_slice: Vec<SlotId>,
+}
+#[derive(Clone)]
+pub struct PendingSplices {
+    pub(crate) base: SceneBase,
+    parent: SlotId,
+    base_len: u32,
+    order: ChildOrder,
+    spans: Rope,
+    // Preserve original identities while base spans are temporarily out of order.
+    moved: Option<Rope>,
+}
+impl PendingSplices {
+    pub fn new(base: SceneBase, parent: SlotId, order: ChildOrder) -> Self {
+        let base_len = order.len();
+        Self {
+            base,
+            parent,
+            base_len,
+            moved: None,
+            order,
+            spans: Rope::leaf(Span {
+                source: Source::Base,
+                start: 0,
+                len: base_len,
+            }),
+        }
+    }
+    pub fn order(&self) -> &ChildOrder {
+        &self.order
+    }
+    pub fn encoded_len(&self) -> usize {
+        let Some(n) = &self.spans.0 else {
+            return usize::from(self.base_len > 0) * 21;
+        };
+        let first = self.spans.end(false).unwrap();
+        let last = self.spans.end(true).unwrap();
+        let head = matches!(first.source, Source::Base) && first.start == 0;
+        let tail = matches!(last.source, Source::Base) && last.start + last.len == self.base_len;
+        let records = n.retains + 1 - u32::from(head) - u32::from(tail);
+        records as usize * 21 + n.inserted as usize * 8
+    }
+    pub fn records(&self) -> Vec<D2Splice> {
+        let mut out = Vec::new();
+        let (mut old, mut pos, mut kept) = (0, 0, 0);
+        let mut emit = |start: u32, end: u32, remove: u32| {
+            if remove != 0 || start != end {
+                let mut inserted_slice = Vec::with_capacity((end - start) as usize);
+                self.order.children(start, end - start, &mut inserted_slice);
+                out.push(D2Splice {
+                    parent: self.parent,
+                    index: start,
+                    remove_count: remove,
+                    inserted_slice,
+                });
+            }
+        };
+        self.spans.visit(0, self.spans.len(), &mut |s, _, len| {
+            if matches!(s.source, Source::Base) {
+                emit(kept, pos, s.start - old);
+                old = s.start + len;
+                kept = pos + len;
+            }
+            pos += len;
+        });
+        emit(kept, pos, self.base_len - old);
+        out
+    }
+}
+pub fn coalesce_splices(
+    pending: &PendingSplices,
+    turn: TurnSplices<'_>,
+) -> Result<PendingSplices, CoreFault> {
+    if pending.base != turn.base
+        || pending.parent != turn.parent
+        || turn.head < turn.base.head
+        || turn
+            .anchors
+            .iter()
+            .any(|&(i, h)| pending.order.get(i) != Some(h))
+    {
+        return Err(CoreFault::StaleBase);
+    }
+    let mut p = pending.clone();
+    for edit in turn.edits {
+        if let SpliceEdit::Require { index, handle } = edit {
+            if p.order.get(*index) != Some(*handle) {
+                return Err(CoreFault::StaleBase);
+            }
+            continue;
+        }
+        let (index, count) = match edit {
+            SpliceEdit::Require { .. } => unreachable!(),
+            SpliceEdit::Replace { index, remove, .. } => (*index, *remove),
+            SpliceEdit::Move { index, count, .. } => (*index, *count),
+        };
+        if index
+            .checked_add(count)
+            .is_none_or(|end| end > p.order.len())
+        {
+            return Err(CoreFault::StaleBase);
+        }
+        match edit {
+            SpliceEdit::Require { .. } => unreachable!(),
+            SpliceEdit::Replace { insert, .. } => {
+                let len = u32::try_from(insert.len()).map_err(|_| CoreFault::IntegerOverflow)?;
+                (p.order.len() - count)
+                    .checked_add(len)
+                    .ok_or(CoreFault::IntegerOverflow)?;
+                let new = Rope::leaf(Span {
+                    source: Source::Children(Rc::from(insert.as_slice())),
+                    start: 0,
+                    len,
+                });
+                p.order.0.replace(index, count, new);
+                let insertion = Rope::leaf(Span {
+                    source: Source::Insert,
+                    start: 0,
+                    len,
+                });
+                if let Some(origins) = &mut p.moved {
+                    origins.replace(index, count, insertion.clone());
+                }
+                p.spans.replace(index, count, insertion);
+            }
+            SpliceEdit::Move {
+                dest_after_removal: dest,
+                ..
+            } => {
+                if *dest > p.order.len() - count {
+                    return Err(CoreFault::StaleBase);
+                }
+                if *dest == index || count == 0 {
+                    continue;
+                }
+                let origins = p.moved.get_or_insert_with(|| p.spans.clone());
+                let carried = origins.replace(index, count, Rope::default());
+                origins.replace(*dest, 0, carried);
+                let cut = p.order.0.replace(index, count, Rope::default());
+                p.order.0.replace(*dest, 0, cut);
+                p.spans.replace(index, count, Rope::default());
+                p.spans.replace(
+                    *dest,
+                    0,
+                    Rope::leaf(Span {
+                        source: Source::Insert,
+                        start: 0,
+                        len: count,
+                    }),
+                );
+            }
+        }
+    }
+    if p.moved
+        .as_ref()
+        .is_some_and(|r| r.0.as_ref().is_none_or(|n| n.monotone))
+    {
+        p.spans = p.moved.take().unwrap();
+    }
+    p.base.head = turn.head;
+    Ok(p)
+}

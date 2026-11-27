@@ -845,6 +845,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-core"
+version = "0.1.0"
+dependencies = [
+ "exact-model",
+ "tempfile",
+]
+
+[[package]]
+name = "exact-core-http"
+version = "0.1.0"
+dependencies = [
+ "exact-core",
+]
+
+[[package]]
+name = "exact-core-plan"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-core",
+ "exact-kernel",
+ "exact-plan",
+ "exact-runner",
+ "serde_json",
+]
+
+[[package]]
 name = "exact-data"
 version = "0.1.0"
 dependencies = [

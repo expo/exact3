@@ -1,10 +1,14 @@
 //! Direct UIKit publications borrow a construction token from their selected engine.
 use exact_apple_session::captured_session::{read, Session};
-use exact_apple_session::{
-    Measure, PlatformMeasure, PlatformStyledMeasure, SessionLoader, StyledMeasure,
-};
+#[cfg(not(exact_apple_canvas))]
+use exact_apple_session::links::Registry;
+use exact_apple_session::SessionLoader;
+#[cfg(not(exact_apple_canvas))]
+use exact_apple_session::{Measure, PlatformMeasure, PlatformStyledMeasure, StyledMeasure};
 use exact_engine_api::*;
-use exact_engine_interim::{Answering, Calling, Linked};
+#[cfg(not(exact_apple_canvas))]
+use exact_engine_interim::SelectedLinks;
+use exact_engine_interim::{Answering, Calling};
 use exact_loader::Exchange;
 use exact_scene::Target;
 use serde_json::json;
@@ -19,6 +23,29 @@ pub type SelectedSource<const CLOCK: bool, const SHOWN: bool> =
 pub type Selected<const CLOCK: bool, const SHOWN: bool> = Calling<SelectedSource<CLOCK, SHOWN>>;
 pub type Now = unsafe extern "C" fn() -> f64;
 
+type Source = SelectedSource<{ !cfg!(feature = "shown-archive") }, true>;
+#[cfg(not(exact_apple_canvas))]
+pub type ArchiveRegistry = Registry<Source>;
+#[cfg(exact_apple_canvas)]
+pub type ArchiveRegistry = exact_apple_session::links::FixedRegistry;
+
+/// # Safety
+/// Transfer the returned registry once to the captured constructor.
+#[cfg(not(exact_apple_canvas))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_links_create() -> *mut c_void {
+    ArchiveRegistry::core().into_raw()
+}
+
+/// # Safety
+/// Selection belongs to this captured archive and is live and exclusive.
+#[cfg(not(exact_apple_canvas))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_links_list_seek(raw: *mut c_void) {
+    (*raw.cast::<ArchiveRegistry>()).select_seek();
+}
+
+#[cfg(not(exact_apple_canvas))]
 fn create<S: Answering>(engine: Result<Calling<S>, String>) -> *mut c_void {
     let session = engine
         .and_then(Session::prepared::<true>)
@@ -26,12 +53,13 @@ fn create<S: Answering>(engine: Result<Calling<S>, String>) -> *mut c_void {
     Box::into_raw(Box::new(session)).cast()
 }
 
-unsafe fn engine_from_plan<E>(
+#[cfg(not(exact_apple_canvas))]
+unsafe fn engine_from_plan<S: Answering, E>(
     (bytes, len): (*const u8, usize),
     links: *mut c_void,
-    construct: impl FnOnce(&[u8], Linked) -> Result<E, String>,
+    construct: impl FnOnce(&[u8], SelectedLinks<S>) -> Result<E, String>,
 ) -> Result<E, String> {
-    let links = *Box::from_raw(links.cast::<Linked>());
+    let links = Registry::<S>::take(links).selected();
     if bytes.is_null() || len == 0 {
         Err("empty plan; embed a compiled plan".into())
     } else {
@@ -41,6 +69,7 @@ unsafe fn engine_from_plan<E>(
 
 /// # Safety
 /// Plan bytes and callback are live. Links transfers exactly once.
+#[cfg(not(exact_apple_canvas))]
 pub unsafe fn unstyled_engine<S: Answering, const SCROLL: bool>(
     plan: (*const u8, usize),
     id: u64,
@@ -50,7 +79,7 @@ pub unsafe fn unstyled_engine<S: Answering, const SCROLL: bool>(
 ) -> Result<Calling<S>, String> {
     engine_from_plan(plan, links, |bytes, links| {
         let measure = measure.ok_or("missing text measurer; supply the platform callback")?;
-        Calling::from_plan_inputs::<SCROLL>(
+        Calling::from_plan_selected::<SCROLL>(
             bytes,
             id,
             Box::new(PlatformMeasure(measure)),
@@ -62,6 +91,7 @@ pub unsafe fn unstyled_engine<S: Answering, const SCROLL: bool>(
 
 /// # Safety
 /// Plan bytes and callback are live. Links transfers exactly once.
+#[cfg(not(exact_apple_canvas))]
 pub unsafe fn styled_engine<S: Answering, const SCROLL: bool>(
     plan: (*const u8, usize),
     id: u64,
@@ -70,7 +100,7 @@ pub unsafe fn styled_engine<S: Answering, const SCROLL: bool>(
     links: *mut c_void,
 ) -> Result<Calling<S>, String> {
     engine_from_plan(plan, links, |bytes, links| {
-        Calling::from_styled_plan_inputs::<SCROLL>(
+        Calling::from_styled_plan_selected::<SCROLL>(
             bytes,
             id,
             Box::new(PlatformStyledMeasure(measure)),
@@ -266,13 +296,14 @@ pub fn live_alert_target<S: Answering>(engine: &Calling<S>, target: Target) -> b
         .unwrap_or(false)
 }
 
+#[cfg(not(exact_apple_canvas))]
 macro_rules! constructors {
     ($prefix:literal, $($name:ident: $suffix:literal, $factory:ident, $measure:ty, $scroll:literal $(, $select:path)?);+ $(;)?) => {
         $(
             /// # Safety
             /// Nonempty plan bytes must be readable for `len` bytes during this call, and a supplied
             /// measurement callback must remain callable on the session thread until the session is freed.
-            /// Transfer an owned `Linked` pointer from `Box::into_raw` exactly once.
+            /// Transfer an owned registry from this archive exactly once.
             #[export_name = concat!($prefix, $suffix)]
             pub unsafe extern "C" fn $name(
                 bytes: *const u8,
@@ -466,6 +497,7 @@ macro_rules! host {
             #[cfg(exact_native)]
             exact_apple_session::viewport_entries!($prefix, E);
             $(enable!($extra, $prefix $(, $flag)?);)*
+            #[cfg(not(exact_apple_canvas))]
             constructors!($prefix,
                 plain: "create", unstyled_engine, Option<Measure>, false;
                 styled: "create_styled", styled_engine, StyledMeasure, false;
@@ -578,6 +610,7 @@ mod dialogs {
 
     macro_rules! constructor {
         ($name:ident, $factory:ident, $measure:ty, $scroll:literal) => {
+            #[cfg(not(exact_apple_canvas))]
             #[no_mangle]
             unsafe extern "C" fn $name(
                 bytes: *const u8,
@@ -671,6 +704,7 @@ pub fn select_back_guard_carrier<S: Answering>(
     Ok(engine)
 }
 
+#[cfg(not(exact_apple_canvas))]
 mod back_guards {
     use super::*;
     type Source = SelectedSource<{ !cfg!(feature = "shown-archive") }, true>;

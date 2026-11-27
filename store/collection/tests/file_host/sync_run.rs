@@ -17,6 +17,45 @@ use std::{
 
 pub(super) type Session<S> = Engine<'static, SessionStore<S>>;
 
+/// How a first sync's inputs and maintenance are paced.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Pace {
+    /// The wall clock places demands and edits; one maintenance slice follows each
+    /// accepted commit. A reading, whose history moves with the machine's load.
+    Wall,
+    /// A counted clock, advanced 8 ms by each background step, places demands and edits;
+    /// `slices` maintenance calls follow each accepted commit while it owes work (0 leaves
+    /// maintenance to admission's refusals and the end, `usize::MAX` runs it out). The
+    /// same commits and maintenance calls on every run and every machine.
+    Counted { slices: usize },
+}
+
+/// The counted clock's advance a background step.
+const TICK: Duration = Duration::from_millis(8);
+
+/// The clock a driver reads: the wall's since the first fill, or the counted one.
+enum Clock {
+    Wall(Instant),
+    Counted(Duration),
+}
+
+impl Clock {
+    fn now(&self) -> Duration {
+        match self {
+            Self::Wall(started) => started.elapsed(),
+            Self::Counted(now) => *now,
+        }
+    }
+
+    /// `at`, a reading of the wall, on this clock.
+    fn at(&self, at: Instant) -> Duration {
+        match self {
+            Self::Wall(started) => at.duration_since(*started),
+            Self::Counted(now) => *now,
+        }
+    }
+}
+
 pub(super) fn accepted(reply: ApplyReply) -> Ack {
     let ApplyReply::Accepted(ack) = reply else {
         panic!("first sync source refused: {reply:?}");
@@ -160,6 +199,8 @@ pub(super) struct Run<Io> {
     pub held_pages: usize,
     pub most_slices: usize,
     pub slice_bound: usize,
+    /// The edits applied, each a strict commit between the pages.
+    pub edits: usize,
 }
 
 #[derive(Debug)]
@@ -215,6 +256,10 @@ struct Driver<S> {
     slice_bound: usize,
     idle: bool,
     blocked: Option<BusyAtRest>,
+    clock: Clock,
+    per_commit: usize,
+    owed: usize,
+    edits_applied: usize,
 }
 
 impl<S: Store> Driver<S> {
@@ -223,6 +268,7 @@ impl<S: Store> Driver<S> {
         mut engine: Session<S>,
         chunk: usize,
         worker: Option<NativeWorker<S>>,
+        pace: Pace,
     ) -> Self {
         let demand = demand(Anchor::Start);
         let receipt = engine.open_for(GRANT, demand.clone()).unwrap();
@@ -258,7 +304,23 @@ impl<S: Store> Driver<S> {
             slice_bound: 0,
             idle: false,
             blocked: None,
+            clock: match pace {
+                Pace::Wall => Clock::Wall(Instant::now()),
+                Pace::Counted { .. } => Clock::Counted(Duration::ZERO),
+            },
+            per_commit: match pace {
+                Pace::Wall => 1,
+                Pace::Counted { slices } => slices,
+            },
+            owed: 0,
+            edits_applied: 0,
         }
+    }
+
+    /// Owes the maintenance slices the pace runs after an accepted commit.
+    fn accepted_commit(&mut self) {
+        self.owed = self.per_commit;
+        self.slice_due = self.owed > 0;
     }
 
     fn fill(&mut self, count: usize, durability: Durability) {
@@ -371,10 +433,10 @@ impl<S: Store> Driver<S> {
         }
         self.ledger.accept_captured(rows, page.capture);
         self.most_slices = self.most_slices.max(page.slices);
-        self.slice_due = true;
+        self.accepted_commit();
     }
 
-    fn edit(&mut self) -> Option<Instant> {
+    fn edit(&mut self) -> Option<Duration> {
         let at = if self.case.reverse {
             self.case.rows - 1
         } else {
@@ -386,7 +448,7 @@ impl<S: Store> Driver<S> {
             [delta(DeltaEdit::Put(self.case.row(at, changed)))],
         );
         let ack = self.engine.source_grant(GRANT).apply(&input);
-        let replied = Instant::now();
+        let replied = self.clock.at(Instant::now());
         let counts = self.engine.store().take();
         self.edit_request = (
             4 + 2 * counts.submitted + counts.submitted_bytes,
@@ -410,27 +472,27 @@ impl<S: Store> Driver<S> {
         self.ledger.edit = Some((at, ack.seq, changed));
         assert_eq!(counts.maintenance, 0);
         self.idle = false;
-        self.slice_due = true;
+        self.edits_applied += 1;
+        self.accepted_commit();
         Some(replied)
     }
 
-    fn service(&mut self, start: Instant, due: Due) {
+    fn service(&mut self, due: Due) {
         if self.blocked.is_some() {
             return;
         }
-        let issued = start.elapsed();
+        let issued = self.clock.now();
         match due.input {
             Input::Demand => {
                 self.refills.push_back(due);
                 if self.ledger.cursor > 0 {
-                    self.refill(start);
+                    self.refill();
                 }
             }
             Input::Edit => {
                 if self.ledger.cursor > 0 && self.edits.is_empty() {
                     if let Some(reply) = self.edit() {
-                        self.samples
-                            .push(due.reply(issued, reply.duration_since(start)));
+                        self.samples.push(due.reply(issued, reply));
                         return;
                     }
                 }
@@ -439,15 +501,14 @@ impl<S: Store> Driver<S> {
         }
     }
 
-    fn refill(&mut self, start: Instant) {
+    fn refill(&mut self) {
         let due = self.refills.pop_front().unwrap();
-        let issued = start.elapsed();
+        let issued = self.clock.now();
         let reply = self.demand(due.at.as_millis());
-        self.samples
-            .push(due.reply(issued, reply.duration_since(start)));
+        self.samples.push(due.reply(issued, reply));
     }
 
-    fn demand(&mut self, due_ms: u128) -> Instant {
+    fn demand(&mut self, due_ms: u128) -> Duration {
         let visible = self
             .case
             .target(self.ledger.cursor, (due_ms / 250).is_multiple_of(2));
@@ -496,7 +557,7 @@ impl<S: Store> Driver<S> {
         self.work
             .record("window move", counts, Limit::window(e, g))
             .unwrap();
-        presented
+        self.clock.at(presented)
     }
 
     fn maintenance(&mut self, flush_log: bool) -> bool {
@@ -523,19 +584,21 @@ impl<S: Store> Driver<S> {
         more
     }
 
-    fn background(&mut self, started: Instant) -> bool {
+    fn background(&mut self) -> bool {
         if self.blocked.is_some() {
             return false;
         }
+        if let Clock::Counted(now) = &mut self.clock {
+            *now += TICK;
+        }
         if self.ledger.cursor > 0 && !self.refills.is_empty() {
-            self.refill(started);
+            self.refill();
         } else if let Some(&(due, issued)) = self.edits.front().filter(|_| self.ledger.cursor > 0) {
             let held =
                 self.edit_request.0 != 0 && self.held(self.edit_request.0, self.edit_request.1);
             if !held {
                 if let Some(reply) = self.edit() {
-                    self.samples
-                        .push(due.reply(issued, reply.duration_since(started)));
+                    self.samples.push(due.reply(issued, reply));
                     self.edits.pop_front();
                     return true;
                 }
@@ -550,7 +613,7 @@ impl<S: Store> Driver<S> {
         } else if self.ledger.cursor == self.case.rows && self.barrier.is_none() && !self.held(4, 0)
         {
             self.engine.store().barrier();
-            self.barrier = Some(started.elapsed());
+            self.barrier = Some(self.clock.now());
             let counts = self.engine.store().take();
             assert_eq!((counts.commits, counts.barriers), (1, 1));
             self.work
@@ -561,8 +624,9 @@ impl<S: Store> Driver<S> {
             // Keep the next bulk batch behind the owed work. The queue can
             // still present a demand or attempt a strict edit between slices.
             let more = self.maintenance(false);
-            self.slice_due =
-                more && (self.worker.is_none() || self.ledger.cursor == self.case.rows);
+            self.owed = self.owed.saturating_sub(1);
+            self.slice_due = more
+                && (self.owed > 0 || self.worker.is_none() || self.ledger.cursor == self.case.rows);
         } else if self.ledger.cursor != self.case.rows {
             self.bulk += 1;
             let durability = if self.bulk.is_multiple_of(10) {
@@ -647,11 +711,26 @@ pub(super) fn run_queued<S: Store, Io>(
     meter: impl Fn(&S) -> Io,
     worker: Option<NativeWorker<S>>,
 ) -> Result<Run<Io>, BusyAtRest> {
-    let mut driver = Driver::new(case, setup(open()), chunk, worker);
+    run_paced(case, chunk, open, meter, worker, Pace::Wall)
+}
+
+/// A first sync whose inputs and maintenance `pace` places.
+pub(super) fn run_paced<S: Store, Io>(
+    case: Case,
+    chunk: usize,
+    open: impl Fn() -> S,
+    meter: impl Fn(&S) -> Io,
+    worker: Option<NativeWorker<S>>,
+    pace: Pace,
+) -> Result<Run<Io>, BusyAtRest> {
+    let mut driver = Driver::new(case, setup(open()), chunk, worker, pace);
     driver.engine.store().observe(&meter);
     let setup_time = driver.engine.store().time();
     driver.engine.store().schedule_maintenance();
     let started = Instant::now();
+    if pace == Pace::Wall {
+        driver.clock = Clock::Wall(started);
+    }
     // One initial batch gives the first demand a runway. Its time is charged
     // to the first inputs, and every later fill and slice passes the queue.
     let runway = chunk.max(VISIBLE + 2);
@@ -666,11 +745,11 @@ pub(super) fn run_queued<S: Store, Io>(
     driver.bulk = 1;
     let rest = sync_clock::drive(
         &mut driver,
-        |_| started.elapsed(),
-        |driver, due| driver.service(started, due),
+        |driver| driver.clock.now(),
+        |driver, due| driver.service(due),
         |driver| {
             let before = driver.work.maintenance;
-            let more = driver.background(started);
+            let more = driver.background();
             assert!(driver.work.maintenance - before <= 1);
             more
         },
@@ -713,6 +792,7 @@ pub(super) fn run_queued<S: Store, Io>(
         held_pages: driver.held_pages,
         most_slices: driver.most_slices,
         slice_bound: driver.slice_bound,
+        edits: driver.edits_applied,
     })
 }
 
@@ -762,7 +842,7 @@ pub(super) fn reverse_edit_while_bulk_waits<'a>(
     seed_extra_slice: bool,
 ) -> Result<(), &'static str> {
     use super::sync_meter::Metered;
-    let mut driver = Driver::new(case, setup(store), case.chunk(), Some(worker));
+    let mut driver = Driver::new(case, setup(store), case.chunk(), Some(worker), Pace::Wall);
     driver.engine.store().schedule_maintenance();
     driver.fill(VISIBLE + 2, Durability::Relaxed);
     assert!(driver.page.is_none(), "edit runway was held");

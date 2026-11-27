@@ -38,10 +38,18 @@ impl Random {
     }
 }
 
-/// Every get and range agrees with an in-memory map after every maintenance call of a
-/// history (LLP 1172.026.004.002.000 §4): sequential, scattered and deleting batches, with
-/// a small level size and seal so every kind of job, file creation and retirement occur.
+/// Every get and range agrees with an in-memory map after every maintenance call of two
+/// histories (LLP 1172.026.004.002.000 §4). The second has a cleaned file hold a table page
+/// that no changed part's path reaches, which the first, of mostly one-page tables, lacks.
 fn agrees(seed: exact_store_web::native::runs::Seed) -> Result<String, String> {
+    let first = agrees_from(seed, 0x1172_0264)?;
+    let second = agrees_from(seed, 0x1172_026a)?;
+    Ok(format!("{first}; then {second}"))
+}
+
+/// One history from `start`: sequential, scattered and deleting batches, with a small level
+/// size and seal so every kind of job, file creation and retirement occur.
+fn agrees_from(seed: exact_store_web::native::runs::Seed, start: u64) -> Result<String, String> {
     use exact_store_api::Bound;
     let root = tempfile::tempdir().unwrap();
     let host = NativeDirectory::new(
@@ -64,7 +72,8 @@ fn agrees(seed: exact_store_web::native::runs::Seed) -> Result<String, String> {
     );
     let mut h = host.create(root.path(), 11, 1).unwrap();
     let mut map = BTreeMap::<Vec<u8>, Vec<u8>>::new();
-    let (mut r, mut checks, mut midway) = (Random(0x1172_0264), 0, 0);
+    let (mut r, mut checks, mut midway) = (Random(start), 0, 0);
+    let mut midway_cleaning = false;
     for batch in 0..400u64 {
         let mut ops = Vec::new();
         for i in 0..1 + r.below(40) {
@@ -82,10 +91,28 @@ fn agrees(seed: exact_store_web::native::runs::Seed) -> Result<String, String> {
                 ops.push(Operation::Put(key, value));
             }
         }
-        h.commit(&Batch::new(ops).unwrap(), Durability::Relaxed)
-            .map_err(|e| format!("{e:?}"))?;
-        loop {
-            let more = h.maintain().map_err(|e| format!("{e:?}"))?;
+        let batch_ops = Batch::new(ops).unwrap();
+        // A commit the log has no room for waits on a maintenance call.
+        while let Err(e) = h.commit(&batch_ops, Durability::Relaxed) {
+            if e != Refusal::Busy && e != Refusal::Full {
+                return Err(format!("{e:?}"));
+            }
+            h.maintain().map_err(|e| format!("{e:?}"))?;
+        }
+        // Most batches stop maintenance after a slice of cleaning, so the next batch's
+        // jobs fall due beside a cleaning in progress.
+        let rest = batch % 8 == 7;
+        for call in 0.. {
+            let (cleaned, emptied) = (h.layout_counts().cleanings, h.layout_counts().emptied);
+            // After a stop within a cleaning, the first call freezes the log, so a flush and
+            // the merges it makes due follow beside it.
+            let more = match (call, midway_cleaning) {
+                (0, true) => h.maintain_for_commit(),
+                _ => h.maintain(),
+            };
+            let more = more.map_err(|e| format!("{e:?}"))?;
+            let stop = !rest && h.layout_counts().cleanings > cleaned;
+            midway_cleaning = stop;
             for (key, value) in map.iter().skip(r.below(29) as usize).step_by(29) {
                 if h.get(key).map_err(|e| format!("{e:?}"))?.as_ref() != Some(value) {
                     return Err(format!("batch {batch}: get of {key:?} disagrees"));
@@ -128,8 +155,9 @@ fn agrees(seed: exact_store_web::native::runs::Seed) -> Result<String, String> {
                     ));
                 }
             }
-            // A layout with a merge in progress, as the independent reader reads it.
-            if h.layout_counts().merging {
+            // A layout with a merge in progress or after cleaning retired a file, as the
+            // independent reader reads it.
+            if h.layout_counts().merging || h.layout_counts().emptied > emptied {
                 midway += 1;
                 let exact_store_reader::Outcome::Store(s) = reference(root.path()) else {
                     return Err(format!(
@@ -142,22 +170,42 @@ fn agrees(seed: exact_store_web::native::runs::Seed) -> Result<String, String> {
                 }
             }
             checks += 1;
-            if !more {
+            // The floor on real parts (§2.3), at the scaled limits, after every publication.
+            if h.layout_counts().short > 0 {
+                return Err(format!(
+                    "batch {batch}: {} short parts written",
+                    h.layout_counts().short
+                ));
+            }
+            if !more || stop {
                 break;
             }
         }
     }
+    while h.maintain().map_err(|e| format!("{e:?}"))? {}
     let counts = h.layout_counts();
+    let (runs, referenced) = (run_bytes(root.path()), counts.files[1]);
     let reading = format!(
-        "{checks} checks of {} rows, {midway} of them read midway by the reader; jobs {:?}, {} publications of jobs, {} parts narrowed",
+        "{checks} checks of {} rows, {midway} of them read midway by the reader; jobs {:?}, {} publications of jobs and cleaning, {} parts narrowed; {} cleaning publications emptied {} files, {} merges began beside a cleaning; run files {runs} B at rest over {referenced} B referenced",
         map.len(),
         counts.jobs,
         counts.slices,
         counts.narrowed,
+        counts.cleanings,
+        counts.emptied,
+        counts.beside,
     );
     let jobs: u64 = counts.jobs.iter().sum();
     if counts.slices < jobs + 20 || counts.narrowed < 20 || midway < 20 {
         return Err(format!("{reading}: too few merges were sliced"));
+    }
+    let cleaned = seed == exact_store_web::native::runs::Seed::NoCleaning;
+    if !cleaned && (counts.emptied < 10 || counts.beside < 5) {
+        return Err(format!("{reading}: too little cleaning"));
+    }
+    // At rest the run files hold at most 1.5 times what they reference plus a seal.
+    if runs * 2 > referenced * 3 + 2 * (256 << 10) {
+        return Err(format!("{reading}: the run files hold too much at rest"));
     }
     // The floor on real parts (§2.3), at the scaled limits: every part but one a family
     // that a publication lists is at least the floor, less what a pair repacks.
@@ -172,6 +220,38 @@ fn agrees(seed: exact_store_web::native::runs::Seed) -> Result<String, String> {
 fn every_get_and_range_agrees_with_a_map_through_every_job() {
     let reading = agrees(exact_store_web::native::runs::Seed::None).unwrap();
     println!("{reading}");
+}
+
+#[test]
+#[ignore = "a seed refused only late in its history, hourly"]
+fn seeded_cleaning_that_leaves_a_table_naming_its_retired_file_is_refused() {
+    let seed = exact_store_web::native::runs::Seed::PartsOnly;
+    let refusal = agrees(seed).unwrap_err();
+    assert!(refusal.contains("the reader refused"), "{refusal}");
+    println!("{refusal}");
+}
+
+#[test]
+#[ignore = "a seed refused only late in its history, hourly"]
+fn seeded_store_without_cleaning_is_refused() {
+    let seed = exact_store_web::native::runs::Seed::NoCleaning;
+    let refusal = agrees(seed).unwrap_err();
+    assert!(refusal.contains("too much at rest"), "{refusal}");
+    println!("{refusal}");
+}
+
+/// The bytes of the run files under `dir`.
+fn run_bytes(dir: &Path) -> u64 {
+    fs::read_dir(dir).map_or(0, |entries| {
+        entries
+            .flatten()
+            .map(|e| match e.metadata() {
+                Ok(m) if m.is_dir() => run_bytes(&e.path()),
+                Ok(m) if e.file_name().to_string_lossy().starts_with('r') => m.len(),
+                _ => 0,
+            })
+            .sum()
+    })
 }
 
 #[test]
@@ -219,6 +299,7 @@ fn size(dir: &Path) -> u64 {
 }
 
 thread_local!(static LARGEST: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
+thread_local!(static REFERENCED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
 
 /// A bare fill (LLP 1172.026.004.002.000 §1): `rows` 200-byte values under 4-byte keys in
 /// strict batches of 1,000, sequential or scattered, each batch's maintenance run out.
@@ -267,6 +348,7 @@ fn fill(
                 h.commit(b, Durability::Strict).unwrap();
                 while h.maintain().unwrap() {}
                 LARGEST.with(|l| l.set(l.get().max(h.layout_counts().largest)));
+                REFERENCED.with(|r| r.set(h.layout_counts().files[1]));
                 h.take_io().write_bytes
             },
             root.path(),
@@ -285,9 +367,19 @@ fn fill(
         if scattered { " scattered" } else { "" },
         started.elapsed()
     );
-    // No publication writes more than a slice's bound (LLP 1172.026.004.002.000 §3).
-    let seeded = seed == exact_store_web::native::runs::Seed::PublishAtEnd;
+    // No publication writes more than a slice's bound (LLP 1172.026.004.002.000 §3). A
+    // seeded fill is judged by its own test.
+    let seeded = seed != exact_store_web::native::runs::Seed::None;
     assert!(format1 || seeded || largest <= 4 << 20, "{reading}");
+    // At rest the run files hold at most 1.5 times what they reference plus 16 MiB (§2.5).
+    let (runs, referenced) = (
+        run_bytes(root.path()),
+        REFERENCED.with(std::cell::Cell::take),
+    );
+    assert!(
+        format1 || runs * 2 <= referenced * 3 + (32 << 20),
+        "{reading}: run files {runs} B at rest over {referenced} B referenced"
+    );
     (ratio, peak, rest, reading)
 }
 

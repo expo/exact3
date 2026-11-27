@@ -100,10 +100,11 @@ pub use source::{
 mod delivery;
 mod links;
 mod request_links;
+#[doc(hidden)]
+pub use into_view::SeekDriver;
 pub use links::{
     CanvasLink, FormatLink, GeometryLink, RouterLink, RunnerLinks, RunnerSelection, SurfaceAnswer,
 };
-#[doc(hidden)]
 pub use reply::ReplyDriver;
 pub use request_links::RequestLinks;
 pub use text_axes::TextAxesLink;

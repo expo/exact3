@@ -264,17 +264,20 @@ pub fn swift(bytes: &[u8]) -> Result<(String, String)> {
 
 pub(crate) fn swift_registry(bytes: &[u8]) -> Result<((String, String), bool)> {
     let required = Interim::required_links(bytes)?;
-    macro_rules! select {
-        ($($name:ident => $field:ident [$($selection:tt)*]),*) => {
-            [$(apple_links!(@required required, $field [$($selection)*]).then_some(stringify!($name))),*]
-        };
-    }
-    let selected: Vec<_> = apple_links!(select).into_iter().flatten().collect();
+    let selected = required_rows(&required);
     let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
     Ok((
         emit(&selected, accessibility(&plan))?,
         required.router.is_some(),
     ))
+}
+fn required_rows(required: &exact_engine_interim::Links) -> Vec<&'static str> {
+    macro_rules! select {
+        ($($name:ident => $field:ident [$($selection:tt)*]),*) => {
+            [$(apple_links!(@required required, $field [$($selection)*]).then_some(stringify!($name))),*]
+        };
+    }
+    apple_links!(select).into_iter().flatten().collect()
 }
 fn emit(selected: &[&str], accessible: bool) -> Result<(String, String)> {
     let mut header = "void *exact_links_create(void);\n".to_string();
