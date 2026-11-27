@@ -1,0 +1,17 @@
+[package]
+name = "exact-gpu-painter"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+exact-gpu-device = { path = "../device" }
+
+[dev-dependencies]
+exact-gpu-bake = { path = "../bake" }
+exact-gpu-manifest = { path = "../manifest" }
+exact-gpu-metal = { path = "../metal" }
+exact-gpu-web-fixture = { path = "../web/fixture" }
+exact-gpu-wgpu = { path = "../wgpu" }
+pollster = "0.4"
+tiny-skia = { version = "=0.12.0", default-features = false, features = ["std", "simd"] }

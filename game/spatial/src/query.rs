@@ -347,7 +347,7 @@ impl<'a> View<'a> {
         self.found(requests, |r, e| out[r].push(e));
     }
 
-    fn found<Q: Ask>(&self, requests: &[Q], mut each: impl FnMut(usize, Entity)) {
+    pub(crate) fn found<Q: Ask>(&self, requests: &[Q], mut each: impl FnMut(usize, Entity)) {
         let mut s = self.scratch();
         Q::touched(self, requests, &mut s);
         for &found in &s.found {

@@ -1067,7 +1067,7 @@ extension FrameObserver {
           edit.selectedTextRange = edit.textRange(from: edit.endOfDocument, to: edit.endOfDocument)
           edit.sendActions(for: .editingChanged)
           if step["completion-seed"] == "each-edit" { h.fieldCompletion(edit, .end) }
-          if step["complete-before-ack"] != nil {
+          if step["complete-before-ack"] != nil || step["return-before-ack"] != nil {
             let checkpoint = walk.count - 1
             DispatchQueue.main.async {
               if h.acknowledgement != nil {
@@ -1076,6 +1076,10 @@ extension FrameObserver {
               if let next = step["edit-before-ack"], let ack = h.acknowledgement {
                 let loop = CFRunLoopGetMain()
                 CFRunLoopRemoveObserver(loop, ack, .commonModes)
+                if step["return-before-ack"] != nil {
+                  self.walk[checkpoint]["returnBeforeAck"] =
+                    edit.delegate?.textFieldShouldReturn?(edit) == false
+                }
                 edit.text = next
                 edit.sendActions(for: .editingChanged)
                 self.completeField(edit, h, seed: nil)
@@ -1182,49 +1186,7 @@ extension FrameObserver {
         field.text = secret
         field.sendActions(for: .editingChanged)
       }
-      if let name = step["keyboard-return"] {
-        guard
-          let field = h.views.values.compactMap({ $0 as? UITextField })
-            .first(where: { $0.accessibilityLabel == name })
-        else {
-          throw NSError(domain: "Return needs a mounted editor named \(name)", code: 1)
-        }
-        let id = UInt32(clamping: field.tag)
-        #if FIELD_CHANGE && (CAPTURED_SHOWN || CANVAS_FIELD_EVENTS)
-          if step["expire-field-draft"] != nil {
-            guard let draft = h.changeDrafts[id], var owner = draft.owner,
-              owner.target.generation == h.snapshot?.node(id)?.generation
-            else { throw NSError(domain: "stale draft needs a current owner first", code: 1) }
-            owner.target.generation &+= 1
-            h.changeDrafts[id] = FieldChangeDraft(
-              original: draft.original, owner: owner, capture: draft.capture)
-            walk[walk.count - 1]["staleDraftGeneration"] = owner.target.generation
-          }
-        #endif
-        let baseline = h.fieldValues[id]
-        let omitSettlement = step["omit-return-settlement"] != nil
-        if omitSettlement {
-          guard let baseline, let value = field.text, value != baseline else {
-            throw NSError(domain: "the Return seed needs an undispatched draft", code: 1)
-          }
-          h.fieldValues[id] = value
-        }
-        if let seed = step["unposted-capture-seed"] {
-          guard h.unpostedFieldCapture(field, matching: field.text ?? "")?.isSecure == true else {
-            throw NSError(domain: "the Return seed needs the held buffer", code: 1)
-          }
-          if seed == "drop" { h.clearUnpostedFieldCapture(field) }
-        }
-        walk[walk.count - 1]["keepsUIKitReturn"] =
-          field.delegate?.textFieldShouldReturn?(field) ?? true
-        if step["repeat-return"] != nil { _ = field.delegate?.textFieldShouldReturn?(field) }
-        if let value = step["inspect-unposted-capture"] {
-          walk[walk.count - 1]["unpostedCapture"] =
-            h.unpostedFieldCapture(field, matching: value) != nil
-          walk[walk.count - 1]["returnRefusal"] = h.failure?.text
-        }
-        if omitSettlement { h.fieldValues[id] = baseline }
-      }
+      if let name = step["keyboard-return"] { try walkFieldReturn(name, step, h) }
     #endif
     #if CLOCK
       if step["wake"] != nil { wakeClock() }
@@ -1338,6 +1300,37 @@ extension FrameObserver {
         throw NSError(domain: "walk control covered: \(name)", code: 1)
       }
       c.sendActions(for: .touchUpInside)
+      #if FIELD
+        if let waiting = step["press-before-ack"] {
+          guard
+            let button = h.views.values.compactMap({ $0 as? UIControl }).first(where: {
+              $0.accessibilityLabel == waiting
+            }), let editor = editField(h), editor.isFirstResponder
+          else {
+            throw NSError(
+              domain: "the waiting publication needs a button and focused editor", code: 1)
+          }
+          let checkpoint = walk.count - 1
+          DispatchQueue.main.async {
+            guard let ack = h.acknowledgement else { return }
+            let loop = CFRunLoopGetMain()
+            CFRunLoopRemoveObserver(loop, ack, .commonModes)
+            self.walk[checkpoint]["pressHeldRevision"] = h.snapshot?.header.revision
+            let returns = step["return-before-waiting-press"] != nil
+            if returns {
+              self.walk[checkpoint]["returnBeforeWaitingPress"] =
+                editor.delegate?.textFieldShouldReturn?(editor) == false
+            }
+            button.sendActions(for: .touchUpInside)
+            if !returns { self.completeField(editor, h, seed: nil) }
+            DispatchQueue.main.async {
+              self.walk[checkpoint]["pressRanBeforeAck"] =
+                h.acknowledgement != nil && h.postedRuns == 0
+              CFRunLoopAddObserver(loop, ack, .commonModes)
+            }
+          }
+        }
+      #endif
     }
   }
   #if NATIVE_HINTS && (!CAPTURED_SESSION || CAPTURED_SHOWN)

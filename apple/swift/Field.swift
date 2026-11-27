@@ -21,6 +21,8 @@ extension SessionView {
   func cancelFieldCompletion<T>(_ id: T) -> Bool { false }
   @inline(__always)
   func fieldCompletionInputsDrained<T>(_ remaining: T) {}
+  @inline(__always)
+  func fieldCompletionInputSettled<T>(_ id: T) {}
 }
 extension SessionView: UITextFieldDelegate {
   #if CANVAS_FIELD_EVENTS || FIELD_KEYS || (FIELD_CHANGE && CAPTURED_SHOWN)
@@ -200,7 +202,10 @@ extension SessionView: UITextFieldDelegate {
         }
       }
     #endif
-    for (id, delivered) in dirtyFields where !queued.contains(id) { settleField(id, delivered) }
+    for (id, delivered) in dirtyFields where !queued.contains(id) {
+      settleField(id, delivered)
+      fieldCompletionInputSettled(id)
+    }
   }
   private func settleField(_ id: UInt32, _ delivered: String?) {
     worked("field-settle", id)

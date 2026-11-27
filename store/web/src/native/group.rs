@@ -67,6 +67,8 @@ pub struct Group {
     closed: Option<bool>,
     /// The last group whose barrier succeeded was uncopied: a floor is owed.
     owes: bool,
+    /// A group's barrier succeeded since the session began or its last floor.
+    since: bool,
 }
 impl Group {
     pub fn new(ids: Ids) -> Self {
@@ -82,10 +84,19 @@ impl Group {
             copy: Vec::new(),
             closed: None,
             owes: false,
+            since: false,
         }
     }
     pub fn owes(&self) -> bool {
         self.owes
+    }
+    /// Where the session's next group begins, at a unit boundary.
+    pub fn place(&self) -> u64 {
+        self.end
+    }
+    /// Whether a group is open: records written that no barrier has covered.
+    pub fn open(&self) -> bool {
+        self.payload != 0
     }
 }
 
@@ -154,12 +165,26 @@ impl Group {
     pub fn settled(&mut self) {
         if let Some(uncopied) = self.closed.take() {
             self.owes = uncopied;
+            self.since = true;
         }
     }
     /// The owed floor and its copy in the next unit, written under a barrier of their own;
     /// none while a group is open.
     pub fn floor(&mut self, logical: u64) -> Option<(u64, Vec<u8>)> {
-        if !self.owes || self.payload != 0 {
+        self.floor_if(self.owes, logical)
+    }
+    /// The floor a close writes after any group of its session since the last floor, so
+    /// the log ends where the next open may begin a session (§3, what other calls write).
+    pub fn close(&mut self, logical: u64) -> Option<(u64, Vec<u8>)> {
+        self.floor_if(self.since, logical)
+    }
+    /// A floor whether or not a group precedes it: a seed the clean test refuses.
+    #[cfg(any(test, feature = "observe"))]
+    pub fn floor_anyway(&mut self, logical: u64) -> Option<(u64, Vec<u8>)> {
+        self.floor_if(true, logical)
+    }
+    fn floor_if(&mut self, due: bool, logical: u64) -> Option<(u64, Vec<u8>)> {
+        if !due || self.payload != 0 {
             return None;
         }
         let at = self.end;
@@ -169,7 +194,7 @@ impl Group {
         bytes.extend(one);
         self.start = at + 2 * UNIT as u64;
         self.end = self.start;
-        self.owes = false;
+        (self.owes, self.since) = (false, false);
         Some((at, bytes))
     }
 }
@@ -183,6 +208,10 @@ pub struct Replay {
     /// Where the chain ended, and whether every byte from there to the file's end is zero.
     pub end: usize,
     pub zero: bool,
+    /// Whether the chain ended where a session may begin: unit 1 or after a floor's copy.
+    pub fresh: bool,
+    /// The end of the first floor's copy, which a barrier covered with all before it.
+    pub floor: Option<usize>,
 }
 struct Packet {
     tag: [u8; 8],
@@ -361,6 +390,7 @@ pub fn replay_by(b: &[u8], ids: &Ids, chain: Chain) -> Result<Replay, Refusal> {
     let mut logical = log_view(b, ids.store, ids.file)?;
     let (mut records, mut group_starts) = (Vec::new(), Vec::new());
     let (mut place, mut session, mut fresh, mut since, mut whole) = (UNIT, None, true, false, true);
+    let mut first_floor = None;
     loop {
         #[cfg(any(test, feature = "observe"))]
         let open = fresh || chain == Chain::SessionAnywhere;
@@ -391,6 +421,7 @@ pub fn replay_by(b: &[u8], ids: &Ids, chain: Chain) -> Result<Replay, Refusal> {
                     return Err(witness());
                 }
                 (place, fresh, since) = (place + 2 * UNIT, true, false);
+                first_floor.get_or_insert(place);
                 continue;
             }
         }
@@ -418,6 +449,8 @@ pub fn replay_by(b: &[u8], ids: &Ids, chain: Chain) -> Result<Replay, Refusal> {
         group_starts,
         end: place,
         zero: b.get(place..).is_none_or(|t| t.iter().all(|&x| x == 0)),
+        fresh,
+        floor: first_floor,
     })
 }
 

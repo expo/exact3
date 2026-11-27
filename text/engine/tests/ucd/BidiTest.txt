@@ -1,0 +1,1101 @@
+# BidiTest-18.0.0.txt
+# Date: 2026-02-03, 23:09:43 GMT
+# © 2026 Unicode®, Inc.
+# Unicode and the Unicode Logo are registered trademarks of Unicode, Inc. in the U.S. and other countries.
+# For terms of use and license, see https://www.unicode.org/terms_of_use.html
+# Subset. See README.md for the selection.
+@Levels:	x
+@Reorder:
+LRE; 7
+LRO; 7
+RLE; 7
+RLO; 7
+PDF; 7
+BN; 7
+@Levels:	0
+@Reorder:	0
+L; 3
+EN; 3
+@Levels:	0 x x
+@Reorder:	0
+ET PDF BN; 3
+@Levels:	1 2
+@Reorder:	1 0
+R EN; 7
+@Levels:	1 x x
+@Reorder:	0
+FSI PDF BN; 4
+@Levels:	x 2 x
+@Reorder:	1
+LRO AN PDF; 7
+@Levels:	x x 3
+@Reorder:	2
+LRE RLE ET; 7
+@Levels:	x x x x
+@Reorder:
+RLO RLE LRO RLE; 7
+@Levels:	0 0 x
+@Reorder:	0 1
+NSM WS LRE; 3
+@Levels:	0 x 0
+@Reorder:	0 2
+ET RLE WS; 3
+@Levels:	0 x 2
+@Reorder:	0 2
+PDI RLE AN; 3
+@Levels:	0 x x x
+@Reorder:	0
+ET BN BN LRE; 3
+ON RLO RLO PDF; 3
+@Levels:	1 0 x
+@Reorder:	0 1
+R RLI RLE; 2
+@Levels:	1 2 x
+@Reorder:	1 0
+AL AN LRE; 7
+@Levels:	1 x 1
+@Reorder:	2 0
+LRI PDF PDI; 4
+@Levels:	1 x x x
+@Reorder:	0
+R BN PDF PDF; 7
+NSM RLO RLO RLE; 4
+RLI LRO RLE LRE; 4
+@Levels:	2 x 0
+@Reorder:	0 2
+AN PDF S; 3
+@Levels:	x 0 0
+@Reorder:	1 2
+LRE S RLI; 3
+@Levels:	x 0 x x
+@Reorder:	1
+LRO RLI BN LRE; 3
+BN L RLO PDF; 3
+@Levels:	x 1 1
+@Reorder:	2 1
+PDF ES WS; 4
+@Levels:	x 1 x x
+@Reorder:	1
+RLE AL LRE RLE; 2
+RLO PDI BN LRE; 4
+@Levels:	x 2 0
+@Reorder:	1 2
+LRO R WS; 2
+@Levels:	x 2 x x
+@Reorder:	1
+LRO EN LRO RLE; 7
+@Levels:	x 3 6
+@Reorder:	2 1
+RLO RLI L; 4
+@Levels:	x x 0 x
+@Reorder:	2
+LRE RLE RLI RLE; 3
+PDF LRO FSI LRE; 3
+@Levels:	x x 1 x
+@Reorder:	2
+LRO PDF LRI PDF; 4
+PDF BN R RLE; 7
+@Levels:	x x 2 x
+@Reorder:	2
+PDF PDF EN LRE; 4
+@Levels:	x x 4 x
+@Reorder:	2
+LRE LRE ON PDF; 7
+@Levels:	x x x 0
+@Reorder:	3
+LRE RLO BN LRI; 3
+PDF LRO RLO WS; 3
+@Levels:	x x x 1
+@Reorder:	3
+LRO RLO BN FSI; 4
+PDF RLO BN FSI; 4
+@Levels:	x x x 2
+@Reorder:	3
+BN PDF BN AN; 7
+@Levels:	x x x 4
+@Reorder:	3
+RLO LRO LRO R; 2
+@Levels:	x x x 6
+@Reorder:	3
+RLO RLO LRE CS; 4
+@Levels:	0 0 0
+@Reorder:	0 1 2
+NSM ES RLI; 3
+@Levels:	0 0 1
+@Reorder:	0 1 2
+ET L R; 3
+@Levels:	0 0 x x
+@Reorder:	0 1
+L PDI RLE PDF; 3
+ET EN LRO RLE; 3
+NSM ET LRE LRE; 3
+WS CS PDF PDF; 3
+RLI S RLO RLE; 3
+@Levels:	0 1 0
+@Reorder:	0 1 2
+NSM R L; 2
+@Levels:	0 1 x x
+@Reorder:	0 1
+ON R LRE LRE; 2
+@Levels:	0 2 x x
+@Reorder:	0 1
+L AN LRE RLE; 3
+@Levels:	0 3 4
+@Reorder:	0 2 1
+LRI R EN; 3
+@Levels:	0 x 0 x
+@Reorder:	0 2
+ES PDF PDI PDF; 3
+S LRE RLI RLE; 3
+LRI RLO LRI LRE; 3
+@Levels:	0 x 1 x
+@Reorder:	0 2
+EN RLO L PDF; 3
+RLI PDF ON RLE; 3
+@Levels:	0 x 2 x
+@Reorder:	0 2
+S LRE ES LRE; 3
+@Levels:	0 x 3 x
+@Reorder:	0 2
+LRI RLO AL PDF; 3
+@Levels:	0 x x 0
+@Reorder:	0 3
+EN LRE RLO LRI; 3
+CS RLE LRE WS; 3
+WS RLO PDF EN; 3
+FSI LRO RLE B; 3
+@Levels:	0 x x 1
+@Reorder:	0 3
+WS PDF RLE ES; 3
+@Levels:	0 x x 2
+@Reorder:	0 3
+WS RLO LRE L; 3
+@Levels:	0 x x 3
+@Reorder:	0 3
+S RLO RLO ON; 3
+@Levels:	0 x x 4
+@Reorder:	0 3
+LRI PDF BN AN; 3
+@Levels:	1 0 x x
+@Reorder:	0 1
+R ES RLE RLE; 2
+@Levels:	1 1 1
+@Reorder:	2 1 0
+AL AL RLI; 5
+WS CS ET; 4
+@Levels:	1 1 2
+@Reorder:	2 1 0
+PDI S AN; 4
+@Levels:	1 1 x x
+@Reorder:	1 0
+AL LRI LRO RLE; 5
+ET FSI LRE LRE; 4
+NSM PDI PDF PDF; 4
+ON AL RLO RLE; 5
+FSI FSI RLE LRE; 4
+@Levels:	1 2 1
+@Reorder:	2 1 0
+FSI ON LRI; 4
+@Levels:	1 2 x x
+@Reorder:	1 0
+S L LRO RLE; 4
+@Levels:	1 3 1
+@Reorder:	2 1 0
+FSI AL WS; 4
+@Levels:	1 x 0 x
+@Reorder:	0 2
+R PDF S RLE; 2
+@Levels:	1 x 1 x
+@Reorder:	2 0
+AL RLO ON LRE; 2
+CS PDF FSI PDF; 4
+ON LRE LRI RLE; 4
+PDI LRO PDI LRE; 4
+@Levels:	1 x 2 x
+@Reorder:	2 0
+NSM LRO R PDF; 5
+@Levels:	1 x 3 x
+@Reorder:	2 0
+AL RLO ES RLE; 5
+RLI BN R LRE; 4
+@Levels:	1 x 5 x
+@Reorder:	2 0
+RLI RLO ET PDF; 4
+@Levels:	1 x x 1
+@Reorder:	3 0
+R BN RLO ES; 2
+ET BN PDF FSI; 4
+WS LRO LRO RLI; 4
+RLI PDF RLO LRI; 4
+@Levels:	1 x x 2
+@Reorder:	3 0
+CS LRE PDF AN; 4
+@Levels:	1 x x 3
+@Reorder:	3 0
+CS LRE RLE R; 5
+@Levels:	1 x x 4
+@Reorder:	3 0
+ET LRE LRE ES; 4
+@Levels:	1 x x 5
+@Reorder:	3 0
+ES RLO RLO ON; 4
+@Levels:	2 0 0
+@Reorder:	0 1 2
+AN WS B; 3
+@Levels:	2 1 2
+@Reorder:	2 1 0
+L FSI L; 4
+@Levels:	2 1 x x
+@Reorder:	1 0
+AN AL LRE BN; 7
+@Levels:	2 2 x x
+@Reorder:	0 1
+ET EN LRE RLO; 4
+@Levels:	2 x 1 x
+@Reorder:	2 0
+EN BN ON LRO; 4
+@Levels:	2 x 3 x
+@Reorder:	0 2
+L RLO ET BN; 4
+@Levels:	2 x x 1
+@Reorder:	3 0
+EN LRO PDF R; 5
+@Levels:	2 x x 3
+@Reorder:	0 3
+EN LRO RLO CS; 4
+@Levels:	x 0 0 x
+@Reorder:	1 2
+LRO FSI PDI LRO; 3
+PDF S LRI BN; 3
+BN ON ES RLO; 3
+@Levels:	x 0 2 x
+@Reorder:	1 2
+BN ET AN LRO; 3
+@Levels:	x 0 x 0
+@Reorder:	1 3
+RLO S RLE WS; 3
+BN EN RLE LRI; 3
+@Levels:	x 0 x 1
+@Reorder:	1 3
+BN S RLE ON; 3
+@Levels:	x 0 x 4
+@Reorder:	1 3
+PDF LRI LRO R; 3
+@Levels:	x 1 1 x
+@Reorder:	2 1
+LRE S LRI RLO; 4
+RLE PDI FSI LRO; 4
+PDF R ON BN; 5
+BN ES AL RLO; 5
+@Levels:	x 1 2 x
+@Reorder:	2 1
+RLE LRI ON LRO; 3
+@Levels:	x 1 3 x
+@Reorder:	2 1
+BN RLI AL BN; 4
+@Levels:	x 1 x 0
+@Reorder:	1 3
+RLO ON BN PDI; 3
+@Levels:	x 1 x 1
+@Reorder:	3 1
+RLE FSI RLE S; 4
+PDF ON RLO LRI; 4
+@Levels:	x 1 x 2
+@Reorder:	3 1
+RLE AL BN L; 2
+@Levels:	x 1 x 3
+@Reorder:	3 1
+LRO S RLO ES; 4
+BN PDI RLO L; 4
+@Levels:	x 2 0 x
+@Reorder:	1 2
+LRO R WS RLE; 2
+@Levels:	x 2 1 x
+@Reorder:	2 1
+LRO ET S LRE; 4
+@Levels:	x 2 2 x
+@Reorder:	1 2
+LRE ON L PDF; 7
+BN EN EN RLE; 4
+@Levels:	x 2 x 0
+@Reorder:	1 3
+LRO R RLE PDI; 2
+@Levels:	x 2 x 1
+@Reorder:	3 1
+LRE ON RLO S; 4
+@Levels:	x 2 x 2
+@Reorder:	1 3
+LRE PDI BN CS; 7
+@Levels:	x 2 x 4
+@Reorder:	1 3
+LRE L LRO ET; 7
+@Levels:	x 3 1 x
+@Reorder:	2 1
+RLE R LRI PDF; 5
+@Levels:	x 3 3 x
+@Reorder:	2 1
+RLE ON ES RLE; 4
+@Levels:	x 3 4 x
+@Reorder:	2 1
+RLE FSI EN LRE; 4
+@Levels:	x 3 x 1
+@Reorder:	3 1
+RLO AL RLO B; 5
+@Levels:	x 3 x 4
+@Reorder:	3 1
+RLO EN LRO AL; 5
+@Levels:	x 4 0 x
+@Reorder:	1 2
+LRE AN PDI BN; 3
+@Levels:	x x 0 0
+@Reorder:	2 3
+LRE RLO RLI RLI; 3
+RLO LRE PDI LRI; 3
+BN PDF L ON; 3
+@Levels:	x x 0 4
+@Reorder:	2 3
+LRE LRE S L; 3
+@Levels:	x x 1 1
+@Reorder:	3 2
+LRO LRE WS B; 4
+RLO PDF ES B; 4
+BN LRE PDI LRI; 4
+@Levels:	x x 1 2
+@Reorder:	3 2
+PDF BN ES AN; 4
+@Levels:	x x 2 0
+@Reorder:	2 3
+RLO LRO R S; 2
+@Levels:	x x 2 1
+@Reorder:	3 2
+BN LRO AN WS; 4
+@Levels:	x x 2 2
+@Reorder:	2 3
+BN LRE NSM ES; 7
+@Levels:	x x 3 0
+@Reorder:	2 3
+RLE RLO NSM PDI; 3
+@Levels:	x x 3 3
+@Reorder:	3 2
+LRE RLO NSM R; 7
+BN RLE ES ES; 4
+@Levels:	x x 4 0
+@Reorder:	2 3
+LRO LRO AL S; 2
+@Levels:	x x 4 4
+@Reorder:	2 3
+LRE LRO EN L; 7
+@Levels:	x x 4 6
+@Reorder:	2 3
+RLE LRE FSI NSM; 4
+@Levels:	x x 5 7
+@Reorder:	3 2
+RLO RLE RLI NSM; 4
+@Levels:	0 0 0 x
+@Reorder:	0 1 2
+L FSI S BN; 3
+ES L L RLO; 3
+ET EN S LRO; 3
+CS ES FSI BN; 3
+NSM CS CS RLO; 3
+S NSM RLI LRO; 3
+WS WS ES BN; 3
+ON ON ON RLO; 3
+PDI L ES LRO; 3
+@Levels:	0 0 1 x
+@Reorder:	0 1 2
+L RLI ES BN; 3
+S S AL RLO; 2
+@Levels:	0 0 2 x
+@Reorder:	0 1 2
+EN FSI ET LRO; 3
+WS PDI AN BN; 3
+@Levels:	0 0 x 0
+@Reorder:	0 1 3
+L NSM LRO RLI; 3
+EN FSI RLE LRI; 3
+ET CS LRO WS; 3
+CS RLI LRE S; 3
+S ET LRO B; 3
+WS ON PDF PDI; 3
+LRI LRI PDF FSI; 3
+PDI NSM PDF RLI; 3
+@Levels:	0 0 x 1
+@Reorder:	0 1 3
+ES ON RLO AL; 2
+WS EN RLO ON; 3
+@Levels:	0 0 x 2
+@Reorder:	0 1 3
+L PDI BN AN; 3
+CS ON LRE CS; 3
+ON CS LRE L; 3
+@Levels:	0 0 x 3
+@Reorder:	0 1 3
+NSM LRI RLO EN; 3
+@Levels:	0 0 x 4
+@Reorder:	0 1 3
+PDI LRI LRE ON; 3
+@Levels:	0 1 0 x
+@Reorder:	0 1 2
+S AL FSI RLO; 2
+@Levels:	0 1 1 x
+@Reorder:	0 2 1
+WS AL R LRO; 2
+@Levels:	0 1 2 x
+@Reorder:	0 2 1
+RLI FSI ET BN; 3
+@Levels:	0 1 x 0
+@Reorder:	0 1 3
+WS AL BN S; 2
+@Levels:	0 1 x 1
+@Reorder:	0 3 1
+ON AL RLO ON; 2
+@Levels:	0 1 x 3
+@Reorder:	0 3 1
+ON AL LRE AL; 2
+@Levels:	0 2 0 x
+@Reorder:	0 1 2
+WS AN LRI BN; 3
+@Levels:	0 2 1 x
+@Reorder:	0 2 1
+FSI AN R RLO; 3
+@Levels:	0 2 3 x
+@Reorder:	0 1 2
+LRI RLI AL LRO; 3
+@Levels:	0 2 x 0
+@Reorder:	0 1 3
+LRI EN LRO RLI; 3
+@Levels:	0 2 x 2
+@Reorder:	0 1 3
+EN AN LRO AL; 2
+@Levels:	0 2 x 4
+@Reorder:	0 1 3
+LRI ET LRE ON; 3
+@Levels:	0 3 x 4
+@Reorder:	0 3 1
+LRI R PDF AN; 3
+@Levels:	0 x 0 0
+@Reorder:	0 2 3
+EN RLE RLI B; 3
+ET RLE PDI PDI; 3
+NSM RLO LRI FSI; 3
+WS RLO PDI RLI; 3
+LRI RLO PDI ET; 3
+PDI PDF RLI WS; 3
+@Levels:	0 x 0 2
+@Reorder:	0 2 3
+L LRO S AL; 3
+@Levels:	0 x 0 4
+@Reorder:	0 2 3
+FSI LRO S EN; 3
+@Levels:	0 x 1 0
+@Reorder:	0 2 3
+NSM BN R ES; 2
+@Levels:	0 x 1 1
+@Reorder:	0 3 2
+L PDF R R; 3
+S RLE AL ON; 2
+@Levels:	0 x 1 2
+@Reorder:	0 3 2
+EN RLE ES EN; 3
+@Levels:	0 x 2 0
+@Reorder:	0 2 3
+L LRE EN RLI; 3
+S LRE ES S; 3
+PDI PDF AN S; 3
+@Levels:	0 x 2 2
+@Reorder:	0 2 3
+ET LRO AN AL; 2
+ON LRO ET CS; 3
+@Levels:	0 x 2 3
+@Reorder:	0 2 3
+WS LRE WS R; 2
+@Levels:	0 x 3 0
+@Reorder:	0 2 3
+WS LRE AL LRI; 2
+@Levels:	0 x 3 3
+@Reorder:	0 3 2
+FSI RLE R NSM; 3
+@Levels:	0 x 4 3
+@Reorder:	0 3 2
+RLI RLE L ON; 3
+@Levels:	1 0 0 x
+@Reorder:	0 1 2
+R WS ET LRO; 2
+AL PDI PDI BN; 2
+@Levels:	1 0 x 0
+@Reorder:	0 1 3
+AL L BN EN; 2
+@Levels:	1 0 x 3
+@Reorder:	0 1 3
+R S LRE AL; 2
+@Levels:	1 1 1 x
+@Reorder:	2 1 0
+R CS NSM BN; 5
+AL NSM FSI RLO; 5
+ES WS CS LRO; 4
+ET ON LRI BN; 4
+CS FSI RLI RLO; 4
+S R ET LRO; 5
+WS AL ON BN; 5
+ON ET AL RLO; 5
+RLI LRI FSI LRO; 4
+PDI WS NSM BN; 4
+@Levels:	1 1 2 x
+@Reorder:	2 1 0
+ES LRI ES RLO; 4
+S ON EN LRO; 4
+PDI FSI NSM BN; 4
+@Levels:	1 1 4 x
+@Reorder:	2 1 0
+ON RLI L RLO; 4
+@Levels:	1 1 x 1
+@Reorder:	3 1 0
+R WS RLE ET; 2
+AL LRI PDF RLI; 5
+ET ES PDF S; 4
+CS ON LRO PDI; 4
+S AL PDF NSM; 5
+WS WS LRO RLI; 4
+LRI S PDF LRI; 4
+PDI CS LRO WS; 4
+@Levels:	1 1 x 2
+@Reorder:	3 1 0
+AL PDI LRE NSM; 5
+NSM LRI BN EN; 4
+PDI CS LRE ES; 4
+@Levels:	1 1 x 3
+@Reorder:	3 1 0
+ET NSM RLO AN; 4
+WS WS RLO L; 4
+@Levels:	1 1 x 4
+@Reorder:	3 1 0
+ES FSI LRO ET; 4
+@Levels:	1 1 x 5
+@Reorder:	3 1 0
+NSM FSI RLE R; 4
+@Levels:	1 2 1 x
+@Reorder:	2 1 0
+ES EN ON RLO; 4
+WS EN FSI LRO; 4
+PDI AN FSI BN; 4
+@Levels:	1 2 2 x
+@Reorder:	1 2 0
+LRI WS NSM RLO; 4
+@Levels:	1 2 5 x
+@Reorder:	1 2 0
+FSI LRI R LRO; 4
+@Levels:	1 2 x 1
+@Reorder:	3 1 0
+CS EN BN ON; 4
+FSI L LRO B; 4
+@Levels:	1 2 x 2
+@Reorder:	1 3 0
+WS L BN L; 4
+@Levels:	1 2 x 3
+@Reorder:	1 3 0
+LRI ET RLE ET; 4
+@Levels:	1 2 x 5
+@Reorder:	1 3 0
+FSI FSI RLO CS; 4
+@Levels:	1 3 3 x
+@Reorder:	2 1 0
+FSI AL AL BN; 4
+@Levels:	1 3 x 3
+@Reorder:	3 1 0
+LRI AL RLO CS; 4
+@Levels:	1 4 1 x
+@Reorder:	2 1 0
+RLI EN LRI RLO; 4
+@Levels:	1 x 0 0
+@Reorder:	0 2 3
+R LRO RLI WS; 2
+@Levels:	1 x 0 4
+@Reorder:	0 2 3
+AL PDF FSI AN; 2
+@Levels:	1 x 1 1
+@Reorder:	3 2 0
+R BN WS NSM; 5
+ES PDF WS ET; 4
+CS PDF ON ON; 4
+S PDF FSI S; 4
+ON BN R R; 5
+FSI BN S PDI; 4
+@Levels:	1 x 1 2
+@Reorder:	3 2 0
+ET PDF LRI ON; 4
+@Levels:	1 x 1 3
+@Reorder:	3 2 0
+CS BN FSI R; 4
+@Levels:	1 x 2 1
+@Reorder:	3 2 0
+R LRO NSM WS; 5
+NSM PDF L AL; 4
+PDI PDF AN R; 5
+@Levels:	1 x 2 2
+@Reorder:	2 3 0
+CS LRO EN L; 4
+LRI PDF NSM ET; 4
+@Levels:	1 x 2 4
+@Reorder:	2 3 0
+ET LRO FSI ON; 4
+@Levels:	1 x 3 1
+@Reorder:	3 2 0
+ET RLO CS PDI; 4
+FSI RLO CS FSI; 4
+@Levels:	1 x 3 3
+@Reorder:	3 2 0
+ET RLO AN CS; 4
+LRI RLE R ES; 4
+@Levels:	1 x 3 4
+@Reorder:	3 2 0
+S RLE NSM EN; 4
+@Levels:	1 x 4 1
+@Reorder:	3 2 0
+NSM RLE AN PDI; 4
+@Levels:	1 x 4 4
+@Reorder:	2 3 0
+CS RLE L AN; 4
+@Levels:	1 x 5 1
+@Reorder:	3 2 0
+RLI RLO AL LRI; 4
+@Levels:	2 0 0 x
+@Reorder:	0 1 2
+AN S NSM LRO; 3
+@Levels:	2 0 x 0
+@Reorder:	0 1 3
+AN ON PDF NSM; 3
+@Levels:	2 1 1 x
+@Reorder:	2 1 0
+L ES FSI RLO; 4
+EN WS CS LRO; 4
+AN RLI RLI BN; 4
+@Levels:	2 1 4 x
+@Reorder:	2 1 0
+EN RLI AN RLO; 4
+@Levels:	2 1 x 1
+@Reorder:	3 1 0
+EN S LRE LRI; 4
+AN FSI LRE WS; 4
+@Levels:	2 1 x 3
+@Reorder:	3 1 0
+EN WS RLO L; 4
+@Levels:	2 2 1 x
+@Reorder:	2 0 1
+L EN PDI RLO; 4
+@Levels:	2 2 2 x
+@Reorder:	0 1 2
+L PDI L LRO; 4
+@Levels:	2 2 x 1
+@Reorder:	3 0 1
+ET EN BN RLI; 4
+@Levels:	2 2 x 3
+@Reorder:	0 1 3
+AN AN RLE AL; 5
+@Levels:	2 x 1 1
+@Reorder:	3 2 0
+L RLO FSI WS; 4
+AN RLO CS R; 2
+@Levels:	2 x 2 0
+@Reorder:	0 2 3
+AN LRO NSM B; 3
+@Levels:	2 x 2 2
+@Reorder:	0 2 3
+L PDF EN L; 4
+@Levels:	2 x 3 1
+@Reorder:	3 0 2
+EN RLE ON B; 4
+@Levels:	2 x 3 5
+@Reorder:	0 3 2
+L RLO RLI ON; 4
+@Levels:	x 0 0 0
+@Reorder:	1 2 3
+RLE FSI PDI WS; 3
+PDF CS CS EN; 3
+PDF PDI WS S; 3
+BN NSM RLI PDI; 3
+@Levels:	x 0 0 1
+@Reorder:	1 2 3
+PDF CS RLI ES; 3
+@Levels:	x 0 0 2
+@Reorder:	1 2 3
+BN NSM LRI CS; 3
+@Levels:	x 0 1 0
+@Reorder:	1 2 3
+BN RLI CS LRI; 3
+@Levels:	x 0 2 0
+@Reorder:	1 2 3
+PDF CS AN EN; 3
+@Levels:	x 0 2 2
+@Reorder:	1 2 3
+BN FSI ET CS; 3
+@Levels:	x 1 0 0
+@Reorder:	1 2 3
+RLO ET S FSI; 3
+@Levels:	x 1 0 2
+@Reorder:	1 2 3
+BN AL LRI ON; 2
+@Levels:	x 1 1 0
+@Reorder:	2 1 3
+RLO CS AN B; 3
+@Levels:	x 1 1 1
+@Reorder:	3 2 1
+RLE R WS ES; 2
+RLO R NSM ES; 2
+RLO WS NSM AL; 2
+PDF ES PDI PDI; 4
+PDF LRI FSI FSI; 4
+BN CS NSM RLI; 4
+BN PDI LRI LRI; 4
+@Levels:	x 1 1 2
+@Reorder:	3 2 1
+PDF ON FSI ET; 4
+@Levels:	x 1 1 3
+@Reorder:	3 2 1
+BN CS RLI AL; 4
+@Levels:	x 1 2 1
+@Reorder:	3 2 1
+RLE R EN R; 2
+BN FSI EN LRI; 4
+@Levels:	x 1 2 2
+@Reorder:	2 3 1
+BN LRI NSM EN; 4
+@Levels:	x 1 3 2
+@Reorder:	2 3 1
+LRE S AL ES; 5
+@Levels:	x 1 4 1
+@Reorder:	3 2 1
+LRE S AN LRI; 4
+@Levels:	x 2 0 0
+@Reorder:	1 2 3
+LRO NSM RLI S; 3
+@Levels:	x 2 1 1
+@Reorder:	3 2 1
+LRE EN FSI LRI; 4
+PDF EN CS ON; 4
+@Levels:	x 2 1 2
+@Reorder:	3 2 1
+PDF AN FSI ON; 4
+@Levels:	x 2 2 0
+@Reorder:	1 2 3
+LRO ES L PDI; 3
+@Levels:	x 2 2 1
+@Reorder:	3 1 2
+LRE WS L WS; 4
+RLE L AN CS; 3
+@Levels:	x 2 2 2
+@Reorder:	1 2 3
+LRE PDI PDI CS; 7
+LRO NSM EN CS; 7
+@Levels:	x 2 2 3
+@Reorder:	1 2 3
+LRO ES RLI ES; 7
+@Levels:	x 2 3 1
+@Reorder:	3 1 2
+LRE RLI NSM PDI; 4
+@Levels:	x 2 4 1
+@Reorder:	3 1 2
+LRE FSI EN FSI; 4
+@Levels:	x 3 0 0
+@Reorder:	1 2 3
+LRE AL PDI B; 2
+@Levels:	x 3 1 4
+@Reorder:	3 2 1
+RLE ES S L; 4
+@Levels:	x 3 3 1
+@Reorder:	3 2 1
+RLO AL ES B; 5
+@Levels:	x 3 3 3
+@Reorder:	3 2 1
+RLE CS R CS; 5
+RLO ET AN NSM; 4
+@Levels:	x 3 3 4
+@Reorder:	3 2 1
+RLE CS AL L; 5
+@Levels:	x 3 4 1
+@Reorder:	3 2 1
+RLE FSI ET LRI; 4
+@Levels:	x 3 5 1
+@Reorder:	3 2 1
+RLO RLI ON LRI; 4
+@Levels:	x 4 3 1
+@Reorder:	3 2 1
+RLE L ES PDI; 4
+@Levels:	0 0 0 0
+@Reorder:	0 1 2 3
+L EN S LRI; 3
+L WS LRI WS; 3
+EN ET EN EN; 3
+EN RLI S B; 3
+ES CS S PDI; 3
+ES PDI FSI FSI; 3
+ET S EN CS; 3
+CS EN CS LRI; 3
+CS WS WS ES; 3
+NSM ES PDI EN; 3
+NSM LRI RLI B; 3
+S CS CS PDI; 3
+S PDI ON NSM; 3
+WS NSM PDI CS; 3
+ON EN ES LRI; 3
+ON WS NSM ES; 3
+RLI WS LRI S; 3
+PDI EN PDI L; 3
+PDI ON EN B; 3
+@Levels:	0 0 0 1
+@Reorder:	0 1 2 3
+EN ON WS R; 2
+NSM L FSI AL; 3
+ON ET RLI ON; 3
+@Levels:	0 0 0 2
+@Reorder:	0 1 2 3
+EN ET FSI L; 3
+CS ON LRI NSM; 3
+ON ES RLI L; 3
+@Levels:	0 0 0 4
+@Reorder:	0 1 2 3
+CS NSM FSI AN; 3
+@Levels:	0 0 1 0
+@Reorder:	0 1 2 3
+ES RLI R B; 3
+S L R B; 3
+RLI PDI AL FSI; 2
+@Levels:	0 0 1 1
+@Reorder:	0 1 3 2
+CS RLI NSM R; 3
+@Levels:	0 0 1 2
+@Reorder:	0 1 3 2
+EN RLI WS EN; 3
+@Levels:	0 0 2 0
+@Reorder:	0 1 2 3
+L NSM AN FSI; 3
+CS S AN ES; 3
+ON S AN S; 3
+@Levels:	0 0 2 1
+@Reorder:	0 1 3 2
+PDI RLI AN ET; 3
+@Levels:	0 0 2 2
+@Reorder:	0 1 2 3
+S FSI ET ON; 3
+@Levels:	0 0 2 4
+@Reorder:	0 1 2 3
+L LRI ET AN; 3
+@Levels:	0 0 3 4
+@Reorder:	0 1 3 2
+ON LRI AL AN; 3
+@Levels:	0 1 0 0
+@Reorder:	0 1 2 3
+ES AL L ON; 2
+S AL L EN; 2
+FSI R RLI B; 3
+@Levels:	0 1 0 2
+@Reorder:	0 1 2 3
+WS AL FSI NSM; 2
+@Levels:	0 1 1 0
+@Reorder:	0 2 1 3
+RLI ET R PDI; 3
+@Levels:	0 1 1 1
+@Reorder:	0 3 2 1
+RLI ES ES ET; 3
+@Levels:	0 1 1 2
+@Reorder:	0 3 2 1
+RLI R LRI ON; 3
+@Levels:	0 1 2 0
+@Reorder:	0 2 1 3
+ON AL AN ON; 2
+@Levels:	0 1 2 2
+@Reorder:	0 2 3 1
+PDI AL EN NSM; 2
+@Levels:	0 2 0 0
+@Reorder:	0 1 2 3
+ET AN PDI ES; 3
+LRI NSM WS S; 3
+@Levels:	0 2 0 2
+@Reorder:	0 1 2 3
+ES AN LRI ET; 3
+@Levels:	0 2 1 1
+@Reorder:	0 3 2 1
+RLI AN AL ET; 3
+@Levels:	0 2 2 0
+@Reorder:	0 1 2 3
+RLI EN L FSI; 3
+@Levels:	0 2 2 2
+@Reorder:	0 1 2 3
+LRI WS L ES; 3
+@Levels:	0 2 2 4
+@Reorder:	0 1 2 3
+LRI L LRI EN; 3
+@Levels:	0 2 3 3
+@Reorder:	0 1 3 2
+FSI FSI R NSM; 3
+@Levels:	0 2 4 5
+@Reorder:	0 1 2 3
+LRI FSI FSI AL; 3
+@Levels:	0 4 2 0
+@Reorder:	0 1 2 3
+FSI AN EN B; 3
+@Levels:	1 0 0 0
+@Reorder:	0 1 2 3
+R S ON LRI; 2
+AL ET ON LRI; 2
+@Levels:	1 0 0 1
+@Reorder:	0 1 2 3
+AL L EN R; 2
+@Levels:	1 0 1 2
+@Reorder:	0 1 3 2
+R S PDI EN; 2
+@Levels:	1 0 3 2
+@Reorder:	0 1 2 3
+R LRI AL ET; 2
+@Levels:	1 1 0 2
+@Reorder:	1 0 2 3
+R NSM LRI CS; 2
+@Levels:	1 1 1 1
+@Reorder:	3 2 1 0
+R ES CS RLI; 5
+R ON WS ET; 5
+AL ET PDI ES; 5
+AL PDI ES WS; 5
+ES NSM NSM R; 5
+ET R ON B; 5
+ET S PDI NSM; 4
+CS ES ES RLI; 4
+CS ON NSM ET; 4
+NSM ET ON ON; 4
+NSM PDI R WS; 5
+S NSM ET R; 5
+WS R S B; 5
+WS S ON FSI; 4
+ON ES R RLI; 5
+ON ON ET ET; 4
+RLI FSI RLI WS; 4
+PDI ES ON WS; 4
+PDI ON PDI S; 4
+@Levels:	1 1 1 2
+@Reorder:	3 2 1 0
+AL NSM CS EN; 7
+ET WS S L; 4
+NSM PDI R AN; 5
+ON AL ET EN; 5
+PDI PDI ON EN; 4
+@Levels:	1 1 1 3
+@Reorder:	3 2 1 0
+ON AL RLI R; 5
+@Levels:	1 1 2 0
+@Reorder:	2 1 0 3
+R ES EN S; 2
+@Levels:	1 1 2 1
+@Reorder:	3 2 1 0
+AL CS EN CS; 5
+ET S EN R; 5
+NSM ON L ET; 4
+WS LRI CS LRI; 4
+PDI NSM AN PDI; 4
+@Levels:	1 1 2 2
+@Reorder:	2 3 1 0
+ET ES L EN; 4
+WS CS ET EN; 4
+@Levels:	1 1 2 3
+@Reorder:	2 3 1 0
+CS FSI RLI R; 4
+@Levels:	1 1 3 1
+@Reorder:	3 2 1 0
+AL RLI ON RLI; 5
+@Levels:	1 1 3 3
+@Reorder:	3 2 1 0
+ES LRI AL AL; 4
+@Levels:	1 1 3 4
+@Reorder:	3 2 1 0
+CS RLI ON L; 4
+@Levels:	1 1 4 3
+@Reorder:	3 2 1 0
+R RLI L R; 5
+@Levels:	1 2 0 2
+@Reorder:	1 0 2 3
+R EN LRI NSM; 2
+@Levels:	1 2 1 1
+@Reorder:	3 2 1 0
+AL AN WS RLI; 5
+CS EN WS LRI; 4
+S AN WS ON; 4
+LRI EN PDI WS; 4
+PDI AN LRI B; 4
+@Levels:	1 2 1 2
+@Reorder:	3 2 1 0
+LRI WS PDI AN; 4
+@Levels:	1 2 2 1
+@Reorder:	3 1 2 0
+R AN AN B; 5
+WS L EN S; 4
+FSI NSM CS S; 4
+@Levels:	1 2 2 2
+@Reorder:	1 2 3 0
+LRI L CS NSM; 4
+@Levels:	1 2 2 3
+@Reorder:	1 2 3 0
+LRI L ON AL; 4
+@Levels:	1 2 3 1
+@Reorder:	3 1 2 0
+FSI RLI ON PDI; 4
+@Levels:	1 2 4 4
+@Reorder:	1 2 3 0
+LRI LRI L EN; 4
+@Levels:	1 3 1 1
+@Reorder:	3 2 1 0
+RLI ON LRI B; 4
+@Levels:	1 3 3 1
+@Reorder:	3 2 1 0
+FSI AL ES RLI; 4
+@Levels:	1 3 3 4
+@Reorder:	3 2 1 0
+RLI AL ES L; 4
+@Levels:	1 3 4 3
+@Reorder:	3 2 1 0
+RLI WS AN ES; 4
+@Levels:	1 4 1 2
+@Reorder:	3 2 1 0
+LRI AN S EN; 4
+@Levels:	1 4 4 2
+@Reorder:	1 2 3 0
+FSI AN NSM ON; 4
+@Levels:	2 0 0 0
+@Reorder:	0 1 2 3
+AN S L WS; 3
+@Levels:	2 0 0 2
+@Reorder:	0 1 2 3
+AN EN PDI AN; 3
+@Levels:	2 1 0 0
+@Reorder:	1 0 2 3
+AN R L ES; 2
+@Levels:	2 1 1 1
+@Reorder:	3 2 1 0
+L ES LRI B; 4
+L PDI R PDI; 4
+EN WS ET NSM; 4
+AN ES S RLI; 4
+AN FSI FSI LRI; 4
+@Levels:	2 1 1 2
+@Reorder:	3 2 1 0
+AN ET S EN; 4
+@Levels:	2 1 2 1
+@Reorder:	3 2 1 0
+L WS AN WS; 4
+@Levels:	2 1 2 2
+@Reorder:	2 3 1 0
+L LRI L ES; 4
+@Levels:	2 1 3 1
+@Reorder:	3 2 1 0
+AN LRI AL FSI; 4
+@Levels:	2 2 0 0
+@Reorder:	0 1 2 3
+AN NSM ES PDI; 3
+@Levels:	2 2 1 1
+@Reorder:	3 2 0 1
+EN EN CS NSM; 4
+AN AN WS CS; 4
+@Levels:	2 2 2 1
+@Reorder:	3 0 1 2
+L L EN ES; 4
+@Levels:	2 2 2 2
+@Reorder:	0 1 2 3
+L L ET EN; 4

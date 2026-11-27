@@ -1,0 +1,11 @@
+check = "cargo test -p exact-layout-block --test paid_by_use -- --ignored --nocapture"
+
+builds = "The link-map check builds and runs three release examples with the GNU-flavor LLD linker."
+exclusive = ["build-directory"]
+
+gate = false
+platform = "linux"
+
+package = "exact-layout-block"
+
+reason = "Hand-built examples check that flex and grid contribute sections and symbols only when the example registers their solver."

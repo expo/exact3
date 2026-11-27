@@ -1,0 +1,7 @@
+check = "cargo test -p exact-layout-unit"
+
+gate = false
+platform = "linux"
+package = "exact-layout-unit"
+
+reason = "Layout lengths, saturation, rounding and distribution."

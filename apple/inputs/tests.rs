@@ -482,8 +482,9 @@ fn post_field(
 ) -> (bool, bool) {
     let arena = format!("{FIELD_STARTING_TEXT}{text}");
     let mut queued = false;
+    let mut cursor = 0;
     let accepted = unsafe {
-        captured::exact_clock_shown_field_completed(
+        captured::exact_clock_shown_field_completed_with_cursor(
             raw,
             &target,
             &shown,
@@ -494,6 +495,7 @@ fn post_field(
             arena.len(),
             secure,
             &mut queued,
+            &mut cursor,
         )
     };
     (accepted, queued)
@@ -521,6 +523,8 @@ fn captured_field_completion_refuses_foreign_and_stale_owners() {
         target.node,
         target.generation.wrapping_add(1),
     );
+    let mut cursor = from as usize;
+    let mut accepted = true;
     for (target, generation) in [
         (stale, ack.generation),
         (target, ack.generation.wrapping_sub(1)),
@@ -529,7 +533,14 @@ fn captured_field_completion_refuses_foreign_and_stale_owners() {
             post_field(raw, shown, target, generation, "not shown", false),
             (true, true)
         );
+        assert!(!unsafe {
+            captured::exact_clock_shown_field_verdict(raw, 1, &mut cursor, &mut accepted)
+        });
         assert_eq!(session.engine().unwrap().run(), Verdict::Dropped);
+        assert!(unsafe {
+            captured::exact_clock_shown_field_verdict(raw, 1, &mut cursor, &mut accepted)
+        });
+        assert!(!accepted);
         assert!(session
             .engine()
             .unwrap()
@@ -544,6 +555,14 @@ fn captured_field_completion_refuses_foreign_and_stale_owners() {
     );
     let mut ran = false;
     assert!(unsafe { captured::both::run_shown(raw, &mut ran) } && ran);
+    let mut wrong_cursor = cursor;
+    assert!(!unsafe {
+        captured::exact_clock_shown_field_verdict(raw, 2, &mut wrong_cursor, &mut accepted)
+    });
+    assert!(unsafe {
+        captured::exact_clock_shown_field_verdict(raw, 1, &mut cursor, &mut accepted)
+    });
+    assert!(accepted);
     assert_eq!(
         field_slots(&mut session),
         [r#""""#, r#""current""#, "0", "1"]

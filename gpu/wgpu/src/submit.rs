@@ -114,7 +114,23 @@ impl WgpuDevice {
             }));
             return;
         }
-        let changes = match validate(frame, &self.table).and_then(|changes| {
+        #[cfg(not(target_arch = "wasm32"))]
+        let checked = match self.shader_sources.as_ref() {
+            Some(sources) => {
+                validate_native(frame, &self.table, |command, _| {
+                    if let Command::CreateBakedShaderModule(_, key, _) = command
+                        && !sources.contains_key(key)
+                    {
+                        return Err("unknown baked shader key; fix: register_shaders before creating module".into());
+                    }
+                    Ok(())
+                })
+            }
+            None => validate(frame, &self.table),
+        };
+        #[cfg(target_arch = "wasm32")]
+        let checked = validate(frame, &self.table);
+        let changes = match checked.and_then(|changes| {
             self.check_limits(frame, &self.raw.limits())
                 .map(|()| changes)
         }) {

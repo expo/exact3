@@ -122,6 +122,9 @@ final class SessionView: UIView {
     #endif
     var operationWork: [String: Int] = [:]
     var navigationTrace: [[String: Any]] = []
+    func countCompletionVerdictReads(_ count: Int) {
+      operationWork["field-verdict-reads", default: 0] += count
+    }
     var afterPresentation: (() -> Void)?
     var presentationIsSettled: Bool {
       #if RESIDENT && CANVAS && IMAGES
@@ -528,6 +531,7 @@ final class SessionView: UIView {
   func dispose() {
     if let acknowledgement = acknowledgement { CFRunLoopObserverInvalidate(acknowledgement) }
     acknowledgement = nil
+    fieldCompletionAcknowledged(false)
     #if DIALOG_COMMANDS
       heldDialogPresses.removeAll()
     #endif

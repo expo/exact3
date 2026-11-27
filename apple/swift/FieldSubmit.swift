@@ -56,7 +56,8 @@ extension SessionView {
   @objc func textFieldShouldReturn(_ field: UITextField) -> Bool {
     let id = UInt32(clamping: field.tag)
     if fieldCompletion(field, .returnKey) {
-      return (snapshot?.node(id)?.flags ?? 0) & SceneFlag.fieldSubmit == 0
+      return field.markedTextRange != nil
+        || (snapshot?.node(id)?.flags ?? 0) & SceneFlag.fieldSubmit == 0
     }
     guard views[id] === field, session != nil, let snapshot, let node = snapshot.node(id),
       node.flags & SceneFlag.fieldSubmit != 0, !snapshot.inert(id),

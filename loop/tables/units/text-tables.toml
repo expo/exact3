@@ -1,0 +1,7 @@
+check = "cargo test -p exact-text-tables"
+
+gate = false
+platform = "linux"
+package = "exact-text-tables"
+
+reason = "Unicode table invariants and the table byte ceiling."

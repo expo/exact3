@@ -1,0 +1,14 @@
+check = "cargo test -j 4 --manifest-path gpu/Cargo.toml -p exact-gpu-bake -p exact-gpu-manifest -p exact-gpu-metal -p exact-gpu-painter -- --skip layer_presents_on_the_frame_command_buffer --skip transient_contents_stay_in_the_pass"
+
+builds = "Cargo runs the standalone GPU workspace's conformance suites."
+exclusive = ["build-directory"]
+
+gate = false
+
+platform = "macos"
+
+paths = ["gpu/bake", "gpu/manifest", "gpu/metal", "gpu/painter", "gpu/device", "gpu/wgpu", "gpu/measurements"]
+
+requires = ["xcrun -sdk macosx -f metal"]
+
+reason = "Run the full shader, executor and painter fixtures apart from the display population and measurement bars."

@@ -370,6 +370,7 @@ const FREE_FUNCTIONS: &[(&str, bool)] = &[
     ("engine::insert", true),
     ("engine::marks", true),
     ("engine::remove", true),
+    ("engine::resource_digest", true),
     ("first_difference", false),
     ("first_difference_shallow", false),
     ("first_order_dependence", false),

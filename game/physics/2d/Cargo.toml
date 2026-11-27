@@ -1,0 +1,30 @@
+[package]
+name = "exact-game-physics-2d"
+description = "Deterministic planar rigid-body simulation."
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+exact-game-core.workspace = true
+exact-game-data.workspace = true
+exact-game-math.workspace = true
+exact-game-collide.workspace = true
+exact-game-spatial.workspace = true
+exact-game-physics-core.workspace = true
+
+[dev-dependencies]
+exact-game-replay.workspace = true
+
+[[example]]
+name = "physics_planar"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "planar_digest"
+path = "tests/architecture/native.rs"
+
+[[example]]
+name = "planar_digest_wasm"
+path = "tests/architecture/wasm.rs"
+crate-type = ["cdylib"]

@@ -1,0 +1,14 @@
+check = "cargo test -j 4 --manifest-path gpu/Cargo.toml -p exact-gpu-metal --lib tests::empty_frame_commits_nothing -- --exact"
+
+builds = "Cargo builds the package-local Metal unit tests in the standalone GPU workspace target."
+exclusive = ["build-directory"]
+
+gate = false
+
+platform = "macos"
+
+paths = ["gpu/metal", "gpu/device", "gpu/manifest", "gpu/bake"]
+
+requires = ['''xcrun swift -module-cache-path gpu/target/metal-probe -e 'import Metal; import Darwin; guard #available(macOS 14.0, *), let d = MTLCreateSystemDefaultDevice(), d.supportsTextureSampleCount(4), d.makeCommandQueue() != nil, d.makeSharedEvent() != nil, d.makeBuffer(length: 256 << 10, options: .storageModeShared) != nil else { fputs("baseline Metal device unavailable\n", stderr); exit(1) }'''']
+
+reason = "Check the empty submission law on a real Metal device without compiling the parity fixtures."

@@ -1,0 +1,14 @@
+check = "cargo test -j 4 --release --manifest-path gpu/Cargo.toml -p exact-gpu-metal --test lifecycle transient_contents_stay_in_the_pass -- --nocapture"
+
+builds = "Cargo builds the release memory measurement in the standalone GPU workspace target."
+exclusive = ["build-directory"]
+
+gate = false
+
+platform = "macos"
+
+paths = ["gpu/metal", "gpu/device", "gpu/bake"]
+
+requires = ["xcrun -sdk macosx -f metal"]
+
+reason = "Measure the transient attachment saving in five isolated native processes."

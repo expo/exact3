@@ -9,6 +9,7 @@ component App
   state changes = 0
   state submitted = ""
   state submits = 0
+  state publications = 0
   state secure = true
   state mounted = true
   state disabled = false
@@ -16,14 +17,20 @@ component App
   action edit(text: string)
     value = text == "Raw" ? "Normalised" : text
     edits = edits + 1
+    if text == "Private Return"
+      secure = false
   action change(text: string)
     changed = text
     changes = changes + 1
   action submit
     submitted = changed
     submits = submits + 1
+  action publish
+    publications = publications + 1
   action reveal
     secure = false
+  action conceal
+    secure = true
   action assign
     value = "Assigned"
   action remove
@@ -44,6 +51,8 @@ component App
           text `Submits: ${submits}`
           button press=reveal aria-label="Reveal"
             text "Reveal"
+          button press=conceal aria-label="Conceal"
+            text "Conceal"
           button press=assign aria-label="Assign"
             text "Assign"
           button press=remove aria-label="Remove"
@@ -52,3 +61,6 @@ component App
             text "Disable"
           button press=lock aria-label="Read only"
             text "Read only"
+          button press=publish aria-label="Publish"
+            text "Publish"
+          text `Publications: ${publications}`

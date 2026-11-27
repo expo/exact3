@@ -1,7 +1,7 @@
-check = "bun test gpu/ring/tests/blocks.test.mjs gpu/ring/tests/session.test.mjs gpu/ring/tests/bytes.test.mjs gpu/ring/tests/uploads.test.mjs gpu/ring/tests/upload-fixes.test.mjs gpu/ring/tests/upload-confirmation.test.mjs gpu/ring/tests/upload-allocations.test.mjs gpu/ring/tests/presentation.test.mjs gpu/ring/tests/replay.test.mjs"
-measured_ms = 5622
-budget_ms = 11300
-readings_ms = [5130, 5622, 5408, 4234, 4125]
+check = "bun test gpu/ring/tests/blocks.test.mjs gpu/ring/tests/session.test.mjs gpu/ring/tests/bytes.test.mjs gpu/ring/tests/uploads.test.mjs gpu/ring/tests/upload-fixes.test.mjs gpu/ring/tests/upload-confirmation.test.mjs gpu/ring/tests/upload-allocations.test.mjs gpu/ring/tests/presentation.test.mjs gpu/ring/tests/replay.test.mjs gpu/ring/tests/version5.test.mjs"
+measured_ms = 2187
+budget_ms = 4400
+readings_ms = [2187, 2129, 2141, 2006, 2137]
 
 gate = true
 

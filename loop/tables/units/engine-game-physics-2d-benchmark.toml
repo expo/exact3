@@ -1,0 +1,7 @@
+check = "cargo test --manifest-path game/physics/2d/Cargo.toml --release --test benchmark benchmark -- --ignored --nocapture"
+
+gate = false
+
+paths = ["game/physics/2d"]
+
+reason = "The release benchmark measures checkpoint, idle and active rigid-body ticks at fixed contact density."

@@ -1,0 +1,17 @@
+[package]
+name = "exact-layout-block"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+exact-layout-unit = { path = "../unit" }
+exact-layout = { path = "../api" }
+exact-text = { path = "../../text/engine" }
+
+[dev-dependencies]
+exact-layout-flex = { path = "../flex" }
+exact-layout-grid = { path = "../grid" }
+exact-layout-shapes = { path = "../shapes" }
+exact-text-balance = { path = "../../text/balance" }

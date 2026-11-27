@@ -1,0 +1,15 @@
+check = "game/physics/scripts/three-architectures"
+
+builds = "The fixed tick traces are built as native executables and as Wasm modules."
+
+exclusive = ["build-directory"]
+
+gate = false
+
+platform = "macos"
+
+requires = ["command -v bun", "arch -x86_64 /usr/bin/true"]
+
+paths = ["game/physics", "game/collide", "game/spatial", "game/core", "game/math", "game/data"]
+
+reason = "The pinned planar and spatial traces are compared on arm64, x86-64 and Wasm."

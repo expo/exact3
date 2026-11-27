@@ -1,0 +1,13 @@
+check = "bun game/physics/3d/tests/wasm-bytes.mjs"
+
+builds = "The fixture builds stripped release Wasm with and without physics."
+exclusive = ["build-directory"]
+
+gate = false
+awaited = { reason = "The exercised planar and spatial modules add about 85.6 kB and 99.5 kB Brotli against budgets of 35,840 B and 61,440 B; the record keeps each run's per-module deltas.", until = "Both exercised modules are within their Brotli budgets and pass the shipment checks.", diagnostic = "error: an exercised physics module exceeds its Brotli budget" }
+
+requires = ["command -v bun", "command -v c++filt"]
+
+paths = ["game/physics", "game/core", "game/web/build-ledger.mjs", "gpu/ring/tests/wasm-bytes.mjs"]
+
+reason = "The shipment fixture checks byte identity for unused physics and measures both exercised modules against their Brotli budgets."

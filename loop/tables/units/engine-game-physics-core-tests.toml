@@ -1,0 +1,10 @@
+check = "cargo test -j 4 --manifest-path game/physics/core/Cargo.toml --lib --test admission --test registration --test state"
+measured_ms = 123
+budget_ms = 300
+readings_ms = [122, 123, 120, 121, 122]
+
+gate = true
+
+paths = ["game/physics/core"]
+
+reason = "Arithmetic, admission, registration and saved schemas block changes to shared rigid-body code."

@@ -400,3 +400,80 @@ fn seeded_pipeline_entry_refusal_leaves_replay_handles_available() {
     assert_eq!(device.uploaded_bytes(), 0);
     check_pixels(&draw(&mut device, &good)).unwrap();
 }
+
+#[test]
+fn baked_shader_matches_the_wgsl_quad_fixture() {
+    let mut device = open();
+    let mut frame = scene(device.generation());
+    let (handle, source, requires) = frame
+        .commands
+        .iter()
+        .find_map(|c| {
+            if let Command::CreateShaderModule(handle, range, requires) = c {
+                Some((*handle, *range, *requires))
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    let wgsl = std::str::from_utf8(arena(&frame, source).unwrap())
+        .unwrap()
+        .to_owned();
+    let expected = draw(&mut device, &frame);
+    check_pixels(&expected).unwrap();
+    let key = ShaderKey([0x5a; 32]);
+    for command in &mut frame.commands {
+        if matches!(command, Command::CreateShaderModule(..)) {
+            *command = Command::CreateBakedShaderModule(handle, key, requires);
+        }
+    }
+    let mut baked =
+        pollster::block_on(WgpuDevice::new_native_comparison(Capabilities::default())).unwrap();
+    baked.submit(SubmissionId(1), &frame);
+    assert!(
+        matches!(&baked.poll()[0].body, ReplyBody::Refused(r) if r.reason.starts_with("unknown baked shader key"))
+    );
+
+    let reflection = ShaderReflection {
+        key,
+        entries: vec![
+            ShaderEntryReflection {
+                name: "vs".into(),
+                stage: Stages::Vertex,
+                bindings: vec![ShaderBindingReflection {
+                    group: 0,
+                    binding: 0,
+                    visibility: Stages::Vertex,
+                    kind: BindingKind::Uniform,
+                    min_binding_size: 16,
+                }],
+                vertex_inputs: vec![0, 1, 2],
+            },
+            ShaderEntryReflection {
+                name: "fs".into(),
+                stage: Stages::Fragment,
+                bindings: vec![],
+                vertex_inputs: vec![],
+            },
+        ],
+    };
+    baked
+        .register_shaders(vec![exact_gpu_wgpu::WgpuShaderSource { wgsl, reflection }])
+        .unwrap();
+    frame.bytes[source.offset as usize..(source.offset + source.length) as usize].fill(0xff);
+    assert_eq!(
+        draw(&mut baked, &decode(&encode(&frame)).unwrap()),
+        expected
+    );
+
+    baked.simulate_loss();
+    baked.recover().unwrap();
+    let generation = baked.generation();
+    let mut rebuilt = scene(generation);
+    for command in &mut rebuilt.commands {
+        if let Command::CreateShaderModule(handle, _, requires) = command {
+            *command = Command::CreateBakedShaderModule(*handle, key, *requires);
+        }
+    }
+    assert_eq!(draw(&mut baked, &rebuilt), expected);
+}

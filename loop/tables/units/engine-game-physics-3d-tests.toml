@@ -1,0 +1,10 @@
+check = "cargo test -j 4 --manifest-path game/physics/3d/Cargo.toml --lib"
+measured_ms = 125
+budget_ms = 300
+readings_ms = [123, 125, 114, 115, 116]
+
+gate = true
+
+paths = ["game/physics/3d", "game/physics/core"]
+
+reason = "The solver unit tests block changes to the rigid-body crate."

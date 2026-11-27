@@ -4,7 +4,7 @@ extension SessionView {
   @inline(__always)
   func fieldCompletionAcknowledged<T>(_ accepted: T) {}
   @inline(__always)
-  func fieldCompletionDidRun<T>(_ accepted: T) {}
+  func fieldCompletionDidRun<T>(_ session: T, reported: Bool? = nil) {}
 
   #if RESIDENT
     func takeOpening(_ attempt: OpenPresentation) {
@@ -36,6 +36,7 @@ extension SessionView {
       wake.rearm(self)
     #endif
     guard acknowledgement == nil, let session = session else { return }
+    fieldCompletionDidRun(session)
     #if RESIDENT
       opening?.attempts += 1
     #endif
@@ -421,7 +422,7 @@ extension SessionView {
         #if FIELD && DEVELOPMENT
           self.worked("input-turn", 0)
         #endif
-        self.fieldCompletionDidRun(accepted && publish)
+        self.fieldCompletionDidRun(session, reported: accepted && publish)
         if publish { self.take() }
         if accepted && publish && observeClose { self.recordListCloseWake() }
         #if FIELD

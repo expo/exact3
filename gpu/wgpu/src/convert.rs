@@ -190,6 +190,8 @@ pub(crate) fn features_inner(
 pub(crate) fn samples(s: d::SampleCount) -> u32 {
     match s {
         d::SampleCount::One => 1,
+        #[cfg(not(target_arch = "wasm32"))]
+        d::SampleCount::Two => 2,
         d::SampleCount::Four => 4,
     }
 }

@@ -1,0 +1,6 @@
+[package]
+name = "exact-layout-unit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false

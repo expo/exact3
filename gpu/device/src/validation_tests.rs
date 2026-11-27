@@ -282,3 +282,225 @@ fn seeded_validator_skips_layer_bounds() {
             .contains("texture write layer")
     );
 }
+
+fn refusal(frame: &Frame, table: &ResourceTable, index: u32, reason: &str) {
+    let error = validate(frame, table).unwrap_err();
+    assert_eq!(error.command_index, index, "{error:?}");
+    assert!(error.reason.starts_with(reason), "{error:?}");
+}
+
+fn color_texture(usage: TextureUsage) -> TextureDesc {
+    TextureDesc {
+        size: Size {
+            width: 4,
+            height: 4,
+        },
+        format: Format::Rgba8Unorm,
+        usage,
+        samples: SampleCount::One,
+        layers: 0,
+    }
+}
+
+fn color_pass() -> PassDesc {
+    PassDesc {
+        pass: 0,
+        colors: vec![ColorAttachment {
+            view: Handle::new(0, 1),
+            resolve: None,
+            load: ColorLoad::Clear([Scalar(0); 4]),
+            store: Store::Discard,
+        }],
+        depth: None,
+        reads: vec![],
+    }
+}
+
+#[cfg(debug_assertions)]
+fn pipeline_desc() -> PipelineDesc {
+    PipelineDesc {
+        layout: Handle::new(0, 1),
+        shader: Handle::new(0, 1),
+        vertex_entry: ByteRange {
+            offset: 0,
+            length: 2,
+        },
+        fragment_entry: Some(ByteRange {
+            offset: 2,
+            length: 2,
+        }),
+        vertices: vec![],
+        targets: vec![ColorTarget {
+            format: Format::Rgba8Unorm,
+            blend: None,
+            write_mask: 15,
+        }],
+        depth: None,
+        topology: Topology::TriangleList,
+        strip_index: None,
+        samples: SampleCount::One,
+        cull: Cull::None,
+        front: FrontFace::Ccw,
+    }
+}
+
+#[test]
+fn portable_texture_write_keeps_the_row_diagnostic() {
+    let region = Rect {
+        x: 0,
+        y: 0,
+        width: u32::MAX,
+        height: u32::MAX,
+    };
+    let bytes = ByteRange {
+        offset: 0,
+        length: 0,
+    };
+    let texture = Handle::new(0, 1);
+    let mut frame = Frame {
+        commands: vec![
+            Command::CreateTexture(
+                texture,
+                TextureDesc {
+                    size: Size {
+                        width: region.width,
+                        height: region.height,
+                    },
+                    format: Format::Rgba16Float,
+                    ..color_texture(TextureUsage::COPY_DST)
+                },
+            ),
+            Command::WriteTexture(texture, region.clone(), bytes, u32::MAX, 0),
+        ],
+        bytes: vec![],
+    };
+    let table = ResourceTable::new(1, Capabilities(0));
+    refusal(
+        &frame,
+        &table,
+        1,
+        "texture byte layout; fix: supply complete rows",
+    );
+    frame.commands[1] = Command::WriteTextureMip(texture, region, bytes, u32::MAX, 0, 0);
+    refusal(
+        &frame,
+        &table,
+        1,
+        "texture byte layout; fix: supply complete rows",
+    );
+}
+
+#[test]
+fn portable_resolve_keeps_the_four_sample_diagnostic() {
+    use Command::*;
+    let mut pass = color_pass();
+    pass.colors[0].resolve = Some(Handle::new(1, 1));
+    let frame = Frame {
+        commands: vec![
+            CreateTexture(
+                Handle::new(0, 1),
+                color_texture(TextureUsage::RENDER_ATTACHMENT),
+            ),
+            CreateTexture(
+                Handle::new(1, 1),
+                color_texture(TextureUsage::RENDER_ATTACHMENT),
+            ),
+            CreateTextureView(Handle::new(0, 1), Handle::new(0, 1)),
+            CreateTextureView(Handle::new(1, 1), Handle::new(1, 1)),
+            BeginRenderPass(pass),
+            EndRenderPass,
+        ],
+        bytes: vec![],
+    };
+    let error = validate(&frame, &ResourceTable::new(1, Capabilities(0))).unwrap_err();
+    assert_eq!(error.command_index, 4);
+    assert_eq!(
+        error.reason,
+        "resolve format, size or samples; fix: resolve four samples into a matching single-sample attachment"
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn portable_draw_visits_the_same_entries_with_large_retained_tables() {
+    use Command::*;
+    let desc = PipelineDesc {
+        vertices: vec![VertexLayout {
+            stride: 4,
+            step: VertexStep::Vertex,
+            attributes: vec![],
+        }],
+        ..pipeline_desc()
+    };
+    for n in [100, 6400] {
+        let mut table = retained(n);
+        let buffer = Handle::new(n, 1);
+        let color = Handle::new(0, 1);
+        let pipeline = Handle::new(0, 1);
+        let group = Handle::new(0, 1);
+        let layout = Handle::new(0, 1);
+        let setup = Frame {
+            commands: vec![
+                CreateBuffer(
+                    buffer,
+                    BufferDesc {
+                        size: 16,
+                        usage: BufferUsage::UNIFORM | BufferUsage::VERTEX,
+                    },
+                ),
+                CreateBindGroupLayout(
+                    layout,
+                    vec![BindingLayout {
+                        binding: 0,
+                        kind: BindingKind::Uniform,
+                        visibility: Stages::Vertex,
+                    }],
+                ),
+                CreateBindGroup(
+                    group,
+                    layout,
+                    vec![Binding {
+                        binding: 0,
+                        resource: BindingResource::Buffer(buffer, 0, 16),
+                    }],
+                ),
+                CreateShaderModule(desc.shader, desc.vertex_entry, Capabilities(0)),
+                CreatePipelineLayout(desc.layout, vec![layout]),
+                CreateRenderPipeline(pipeline, desc.clone()),
+                CreateTexture(color, color_texture(TextureUsage::RENDER_ATTACHMENT)),
+                CreateTextureView(Handle::new(0, 1), color),
+            ],
+            bytes: b"vsfs".to_vec(),
+        };
+        table.commit(validate(&setup, &table).unwrap());
+        let mut frame = Frame {
+            commands: vec![
+                BeginRenderPass(color_pass()),
+                SetPipeline(pipeline),
+                SetBindGroup(0, group),
+                SetVertexBuffer(0, buffer, 0, 16),
+                EndRenderPass,
+            ],
+            bytes: vec![],
+        };
+        let start = std::time::Instant::now();
+        let setup_visits = validate(&frame, &table).unwrap().entries_visited();
+        frame.commands.insert(
+            4,
+            Draw(Span { start: 0, end: 1 }, Span { start: 0, end: 1 }),
+        );
+        let total = validate(&frame, &table).unwrap().entries_visited();
+        eprintln!(
+            "DRAW retained={n} setup_visits={setup_visits} draw_visits={} elapsed={:?}",
+            total - setup_visits,
+            start.elapsed()
+        );
+        let within_law = |count| (setup_visits, count) == (6, 12);
+        assert!(within_law(total));
+        let copied = validate_inner(&frame, &table, true, false)
+            .unwrap()
+            .entries_visited();
+        assert!(!within_law(copied) && copied >= total + u64::from(n));
+        eprintln!("DRAW retained={n} seeded_total={copied} bound={total}");
+    }
+}

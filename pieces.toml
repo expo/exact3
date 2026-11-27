@@ -642,6 +642,7 @@ grow = [
   [176, "Post captured field settlements for ordinary UIKit and check the image publisher claim with the same completion."],
   [340, "Select ordinary UIKit value settlement by its field readers and send its held starting text after composition and acknowledgement."],
   [50, "Retain UIKit settlements by editing session, wait for authoritative publications, and recover stale draft owners."],
+  [186, "Keep each UIKit completion's capture and owner, read its own verdict, and let other fields settle while its edit waits."],
 ]
 # +21 buys shared Swift source/debug/object remapping and a strict generated-path ledger; Rust catalogue paths use the release wrapper.
 # +318 buys the accessibility presenter, linked only by use: Accessibility.swift and its
@@ -654,6 +655,7 @@ grow = [
 # host's `scroll` and `clock` answers; the build's selection of both and the list fixture's check.
 # +323 (typography) buys the optional typography catalogue's records, reader and Swift, selected by authored bindings.
 ceiling = 6784 # Counted on the merged tree.
+
 
 [[piece]]
 path = "apple/transport"
@@ -1582,7 +1584,6 @@ grow = [
   [12, "Verify publication against the ledger, record and archive target on either signing host, and check native compatibility at installation."],
   [-1, "Keep the target remedy when naming a refused cache entry."],
 ]
-
 [[piece]]
 path = "vector"
 check = "cargo test -p exact-vector"
@@ -1705,6 +1706,7 @@ grow = [
     [1, "The independent reader keeps to a part's listed interval, so it reads a layout with a merge in progress (LLP 1172.026.004.002.000 §3)."],
     [6, "Refuse a selected root at the last commit number and check the successor before replaying each log."],
     [132, "Native format 2's bytes of slice 2 (LLP 1172.026.004.002.001 §2, §5, §6) read from their text: the 64-byte frame header under the log's store and file identities, the chain walk with its session rule, floors and their copies and the witnesses past its end, the zero read past it, CRC-32 enclosing sums, three roots and two heads with two heads of one generation and a root that cannot advance refused, the 212-byte manifest file and the selector without its epoch; the reader is 1,504 counted lines."],
+    [27, "A reader in another process (LLP 1172.026.004.002.001 §2): each log the selected root names read only to the synced end the newer valid head gives it, or to its header; logs named by number alone, with no recovery flag. 1,504 to 1,531 counted lines."],
 ]
 
 [[piece]]
@@ -1810,37 +1812,46 @@ grow = [
 ]
 
 # The standalone GPU workspace contains separately listed runtime pieces.
-
 [[piece]]
 path = "gpu"
 check = "cargo test --manifest-path gpu/device/Cargo.toml"
 seeded = "cargo test --manifest-path gpu/device/Cargo.toml seeded_"
 interface = "gpu/Cargo.toml"
 ceiling = 0
-grow = []
+grow = [
+  [283, "Standalone fixture generation, registration and readback programs for GPU measurements."],
+  [-10, "Use the canonical manifest constructor in the matched GPU measurements."],
+  [14, "Persist the bake-produced digests in the matched fixture inputs and include their sidecars in the size reading."],
+]
 
 # The backend-neutral GPU command stream and its validation.
-
 [[piece]]
 path = "gpu/device"
 check = "cargo test --manifest-path gpu/device/Cargo.toml"
 seeded = "cargo test --manifest-path gpu/device/Cargo.toml seeded_"
 interface = "gpu/device/src/lib.rs"
 ceiling = 1998
-grow = []
+grow = [
+  [26, "Retain reflected buffer minimums per pipeline and validate draw bindings and scissor extents before encoding."],
+  [283, "Count the remaining wire additions and shared resource and frame validation on top of the existing record."],
+  [28, "Keep native wire choices out of the browser schema and opt into stricter Metal preflight."],
+  [232, "Reconcile 310 portable lines already present in the base and remove 78 counted lines here by moving native checks and keeping corpus selection at generation."],
+]
 
 # The native and browser WebGPU executor for device commands.
-
 [[piece]]
 path = "gpu/wgpu"
 check = "cargo test --manifest-path gpu/wgpu/Cargo.toml"
 seeded = "cargo test --manifest-path gpu/wgpu/Cargo.toml seeded_"
 interface = "gpu/wgpu/src/lib.rs"
 ceiling = 1815
-grow = []
+grow = [
+  [52, "Replay baked shader records, use packed upload ranges and measure the matched reference fixture."],
+  [15, "Keep experimental shader replay and extra sampling grants native-only while preserving the reference upload belt."],
+  [791, "Reconcile 740 reference lines already in the base and count 51 additional lines for opt-in native comparison and the original portable capability mask."],
+]
 
 # The WebGPU worker boundary and its generated reply protocol.
-
 [[piece]]
 path = "gpu/web"
 check = "cargo test --manifest-path gpu/web/Cargo.toml"
@@ -1850,17 +1861,19 @@ ceiling = 815
 grow = []
 
 # The shared-memory ring transport over the generated device command reader.
-
 [[piece]]
 path = "gpu/ring"
 check = "cargo test --manifest-path gpu/device/Cargo.toml every_declared_command_and_descriptor_round_trips"
 seeded = "cargo test --manifest-path gpu/device/Cargo.toml seeded_wire_variant_or_field_is_dropped"
 interface = "gpu/ring/ring.mjs"
 ceiling = 1196
-grow = []
+grow = [
+  [9, "Carry the added device wire records and reject them where the ring does not execute them."],
+  [-9, "Generate the original ring reader and reply schema without native-only choices."],
+  [223, "Reconcile 222 ring lines already in the base and run the native wire refusals through the hourly browser driver."],
+]
 
 # The standalone game workspace contains separately listed engine pieces.
-
 [[piece]]
 path = "game"
 check = "cargo test --manifest-path game/core/Cargo.toml"
@@ -1870,7 +1883,6 @@ ceiling = 40
 grow = []
 
 # Canonical game data, shapes, strings, sequences and hashes.
-
 [[piece]]
 path = "game/data"
 check = "cargo test --manifest-path game/data/Cargo.toml"
@@ -1880,7 +1892,6 @@ ceiling = 1043
 grow = []
 
 # The Data derive and component-list macros.
-
 [[piece]]
 path = "game/derive"
 check = "cargo test --manifest-path game/store/Cargo.toml derive_marked_preserves_hashes_restores_and_last_word_presence"
@@ -1890,7 +1901,6 @@ ceiling = 431
 grow = []
 
 # A host's small durable store: whole blobs by name, and the fault store both hosts are held to.
-
 [[piece]]
 path = "game/durable"
 check = "cargo test --manifest-path game/durable/Cargo.toml"
@@ -1900,7 +1910,6 @@ ceiling = 240
 grow = []
 
 # Deterministic vectors, quaternions, poses and transcendental functions.
-
 [[piece]]
 path = "game/math"
 check = "cargo test --manifest-path game/math/Cargo.toml transcendental_functions_have_pinned_bits"
@@ -1910,7 +1919,6 @@ ceiling = 485
 grow = []
 
 # The paged component store, queries, holds and change counters.
-
 [[piece]]
 path = "game/store"
 check = "cargo test --manifest-path game/store/Cargo.toml"
@@ -1920,7 +1928,6 @@ ceiling = 2852
 grow = []
 
 # The deterministic world, simulation, saves, input and presentation model.
-
 [[piece]]
 path = "game/core"
 check = "cargo test --manifest-path game/core/Cargo.toml"
@@ -1930,7 +1937,6 @@ ceiling = 6247
 grow = []
 
 # Change-driven render records, passes, poses and producer boundaries.
-
 [[piece]]
 path = "game/render-core"
 check = "cargo test --manifest-path game/render-core/Cargo.toml"
@@ -1940,7 +1946,6 @@ ceiling = 3609
 grow = []
 
 # Sprite, text and shape production through one quad pipeline.
-
 [[piece]]
 path = "game/2d"
 check = "cargo test --manifest-path game/2d/Cargo.toml"
@@ -1950,7 +1955,6 @@ ceiling = 1354
 grow = []
 
 # Registered unlit mesh models, parts and shared materials.
-
 [[piece]]
 path = "game/mesh"
 check = "cargo test --manifest-path game/mesh/Cargo.toml"
@@ -1960,7 +1964,6 @@ ceiling = 358
 grow = []
 
 # Solids of a physically based material, lit by a sun, a fill and the environment in a lit view's float scene.
-
 [[piece]]
 path = "game/3d"
 check = "cargo test --manifest-path game/3d/Cargo.toml"
@@ -1970,7 +1973,6 @@ ceiling = 1400
 grow = []
 
 # The drift game exercised by the engine's end-to-end acceptance slice.
-
 [[piece]]
 path = "game/fixtures/drift"
 check = "cargo test --manifest-path game/core/Cargo.toml the_hash_after_600_ticks_is_pinned"
@@ -1980,7 +1982,6 @@ ceiling = 395
 grow = []
 
 # Hostless hierarchy, join and copy measurements with counted work laws.
-
 [[piece]]
 path = "game/bench"
 check = "cargo test --manifest-path game/bench/Cargo.toml"
@@ -1990,7 +1991,6 @@ ceiling = 914
 grow = []
 
 # Recorded capsules, replay and rollback input delivery.
-
 [[piece]]
 path = "game/replay"
 check = "cargo test --manifest-path game/replay/Cargo.toml"
@@ -2000,7 +2000,6 @@ ceiling = 2090
 grow = []
 
 # Deterministic audio commands, voices and mixing.
-
 [[piece]]
 path = "game/audio"
 check = "cargo test --manifest-path game/audio/Cargo.toml"
@@ -2010,7 +2009,6 @@ ceiling = 1992
 grow = []
 
 # Device input binding, quantization and player hubs.
-
 [[piece]]
 path = "game/input"
 check = "cargo test --manifest-path game/input/Cargo.toml"
@@ -2020,7 +2018,6 @@ ceiling = 1037
 grow = []
 
 # Deterministic spatial indexing, refreshes and queries.
-
 [[piece]]
 path = "game/spatial"
 check = "cargo test --manifest-path game/spatial/Cargo.toml"
@@ -2030,7 +2027,6 @@ ceiling = 1945
 grow = []
 
 # View-owned follow, orbit, framing, shake and blend rigs.
-
 [[piece]]
 path = "game/camera"
 check = "cargo test --manifest-path game/camera/Cargo.toml"
@@ -2040,7 +2036,6 @@ ceiling = 1611
 grow = []
 
 # Tick-owned clips, presentation samples, blends, springs and retargeting.
-
 [[piece]]
 path = "game/clips"
 check = "cargo test --manifest-path game/clips/Cargo.toml"
@@ -2050,21 +2045,18 @@ ceiling = 1891
 grow = []
 
 # The comparison experiment remains a trial and cannot become the production base.
-
 [[piece]]
 path = "game/trials/compare"
 exception = "trial"
 reason = "The experiment compares fixed simulations and cost laws before production depends on its result."
 
 # The trial of a world of cells remains a trial and cannot become the production crate.
-
 [[piece]]
 path = "game/trials/cells"
 exception = "trial"
 reason = "The trial reads whether a sleeping world of cells equals a step of every chunk and what a step costs, before a crate depends on its result."
 
 # Exact shape tests, collider-derived rows and spatial queries.
-
 [[piece]]
 path = "game/collide"
 check = "cargo test --manifest-path game/collide/Cargo.toml"
@@ -2074,7 +2066,6 @@ ceiling = 2300
 grow = []
 
 # Saved trigger pairs and deterministic kinematic character movement.
-
 [[piece]]
 path = "game/kinematic"
 check = "cargo test --manifest-path game/kinematic/Cargo.toml"
@@ -2084,7 +2075,6 @@ ceiling = 1300
 grow = []
 
 # Hostless scenario drives, observations, pins, saves and reports.
-
 [[piece]]
 path = "game/scenario"
 check = "cargo test --manifest-path game/scenario/Cargo.toml"
@@ -2094,7 +2084,6 @@ ceiling = 1850
 grow = []
 
 # The scene checker: a game's content text checked against its authoring description, natively.
-
 [[piece]]
 path = "game/scene-text"
 check = "cargo test --manifest-path game/scene-text/Cargo.toml"
@@ -2104,7 +2093,6 @@ ceiling = 3300
 grow = [[512, "The bake: includes and parameters expanded to nodes and rows in the engine's codec, charged before any row is written"]]
 
 # What a game links for pictures and sounds from files: typed handles, the two records' readers, the catalogue and the facts.
-
 [[piece]]
 path = "game/asset"
 check = "cargo test --manifest-path game/asset/Cargo.toml"
@@ -2114,7 +2102,6 @@ ceiling = 960
 grow = []
 
 # The bake's asset part: decoders, layout, name checks, the catalogue and budgets. No game links it.
-
 [[piece]]
 path = "game/asset-bake"
 check = "cargo test --manifest-path game/asset-bake/Cargo.toml"
@@ -2124,7 +2111,6 @@ ceiling = 2400
 grow = []
 
 # The harness that holds a game's kept saves to an expected report and hash. No game links it.
-
 [[piece]]
 path = "game/save-check"
 check = "cargo test --manifest-path game/save-check/Cargo.toml"
@@ -2134,7 +2120,6 @@ ceiling = 120
 grow = []
 
 # A baked scene bundle as content: its form, its resolve to a build's layout, and its validation.
-
 [[piece]]
 path = "game/scene"
 check = "cargo test --manifest-path game/scene/Cargo.toml"
@@ -2144,7 +2129,6 @@ ceiling = 1400
 grow = []
 
 # Tile layers as chunks in a paged map: queries, one-way platforms, and a producer that rebuilds what changed.
-
 [[piece]]
 path = "game/tiles"
 check = "cargo test --manifest-path game/tiles/Cargo.toml"
@@ -2154,7 +2138,6 @@ ceiling = 1100
 grow = []
 
 # One session both hosts hold: a world, its renderer, views, clock, deliveries and poison.
-
 [[piece]]
 path = "game/session"
 check = "cargo test --manifest-path game/session/Cargo.toml"
@@ -2164,7 +2147,6 @@ ceiling = 1650
 grow = [[110, "The device rules both hosts share: the hub, what is held with its resume data, focus loss and a pointer's units"]]
 
 # Post effects a view names: the schedule composed from them, their parameters and the built-in effects.
-
 [[piece]]
 path = "game/post"
 check = "cargo test --manifest-path game/post/Cargo.toml"
@@ -2174,7 +2156,6 @@ ceiling = 1000
 grow = []
 
 # The audio thread's player: batches in, a tick rendered at a time on the audio clock.
-
 [[piece]]
 path = "game/player"
 check = "cargo test --manifest-path game/player/Cargo.toml"
@@ -2184,7 +2165,6 @@ ceiling = 450
 grow = []
 
 # The window host's sound output: a device behind a small interface and a ring the callback never waits on.
-
 [[piece]]
 path = "game/native/sound"
 check = "cargo test --manifest-path game/native/sound/Cargo.toml"
@@ -2194,7 +2174,6 @@ ceiling = 1250
 grow = []
 
 # Pure steering: behaviours, blends and schooling over the spatial index.
-
 [[piece]]
 path = "game/steer"
 check = "cargo test --manifest-path game/steer/Cargo.toml"
@@ -2204,7 +2183,6 @@ ceiling = 1260
 grow = []
 
 # The native host: a game in a window, the world on its own thread, and held runs with no window.
-
 [[piece]]
 path = "game/native"
 check = "cargo test --manifest-path game/native/Cargo.toml"
@@ -2214,7 +2192,6 @@ ceiling = 1750
 grow = []
 
 # The first whole game: a keeper, lanterns and moth swarms, with its scenarios and page.
-
 [[piece]]
 path = "game/fixtures/lantern-field"
 check = "cargo test --manifest-path game/fixtures/lantern-field/Cargo.toml"
@@ -2224,7 +2201,6 @@ ceiling = 800
 grow = []
 
 # The author's guide's examples, compiled and run.
-
 [[piece]]
 path = "game/guide"
 check = "cargo test --manifest-path game/guide/Cargo.toml"
@@ -2234,7 +2210,6 @@ ceiling = 700
 grow = []
 
 # The Wasm host boundary and bounded refusal reports.
-
 [[piece]]
 path = "game/web"
 check = "cargo test --manifest-path game/web/fixture/Cargo.toml native_script_matches_the_pin"
@@ -2357,6 +2332,7 @@ grow = [
     [33, "Seal frames under their log's identity and CRC-32, read a copy only at its records' aligned end, read a header's version only under its checksum, and share one root predicate."],
     [81, "Read and write the root slot's layout (LLP 1172.026.004.002.000 §2.6): the table roots, the run-file list with each file's end and referenced bytes, and the layout's commit; a run file's header states its tear unit."],
     [244, "Native format 2's bytes of slice 2 (LLP 1172.026.004.002.001 §2, §5, §6): the 64-byte frame header with store, file and session identities, the chain walk with its session rule and the witnesses past its end, the floor and its copy, CRC-32 enclosing sums, three roots and two heads with the epoch, the manifest's identity and each log's synced end, the 212-byte manifest file, the selector without its epoch, and the seeded chain and head readings its checks refuse. 564 to 808 counted lines."],
+    [31, "The chain reports whether it ends where a session may begin and its first floor's copy, a close's floor after any group, a manifest shown with the open's epoch and next file number, and no recovery flag bits. 808 to 839 counted lines."],
 ]
 
 [[piece]]
@@ -2374,6 +2350,8 @@ grow = [
     [9, "The host passes a check's scaled part limits and slice bound to the engine, and the cut explorer runs a history whose merges are sliced."],
     [1, "A run file made at the number of a file no root names replaces it by its rename, and the cleanup of unnamed files no longer unlinks the new one."],
     [147, "Native format 2's bytes of slice 2 (LLP 1172.026.004.002.001 §2, §4, §5): random store, file and session identities, the log allocated in 1 MiB steps before a call's first visible write, a root to the older slot not holding the anchor and its synced first head, a head only where a synced end changed, the owed floor left to maintenance and the close, a recovery log named by its identity until the open is reordered, and the raised epoch's root. 1,412 to 1,559 counted lines."],
+    [313, "Native format 2's open of slice 3 (LLP 1172.026.004.002.001 §3): the clean test with its write-free open, certification with its ends, the later head after a first head, the selector published again until a root records it, recovery into l<k> at the next file number with its manifest, root, first head and retirement in that order, removal of unnamed files before allocation and in the first maintenance slice, files made at their final names with no staging name or rename, the close's floor and synced head, the engine read before the open writes and again after a recovery, and the seeds of nine laws; the staging, debris and identity-named recovery code goes. 1,559 to 1,872 counted lines."],
+    [9, "The open's cut laws seed a root to the slot holding neither of the two newest, an open resting on its first head, and a clean test that takes a head under any root."],
 ]
 
 [[piece]]
@@ -2391,6 +2369,122 @@ grow = [
     [11, "Cleaning by the 1.5 rule waits for 4 MiB dead and takes only a file a quarter dead or more, and a maintenance call freezes an owed log before it makes a missing spare (LLP 1172.026.004.002.000 §2.5, §2.6). 2,375 to 2,386 counted lines."],
 ]
 
+# Seeded refusals are kept as tests.
+[[piece]]
+path = "layout"
+check = "cargo test -p exact-layout-unit -p exact-layout -p exact-layout-block -p exact-layout-flex -p exact-layout-grid -p exact-layout-shapes -p exact-text -p exact-text-tables -p exact-text-balance -p exact-layout-parity --tests -- --exact conversion_and_saturation_edges exact_distribution_in_css_order style::tests::authored_lengths_resolve_with_one_rounding_rule inline_edges_atomic_baseline_and_async_advances missing_nested_solver_refuses_and_keeps_the_accepted_root stable_order_and_reverse_wrap sized_tracks_fit_limits_and_stretch shape_margin_expands_the_circle line_break bidi_characters tests::version_and_table_budget tests::minimizes_squared_slack_at_fixed_count tests::resumes_inside_row_and_honors_limit comparison_refuses_an_offset inverted_shaping_range_is_provisional_and_never_cached unordered_clusters_are_provisional_and_never_cached direct_preparation_refuses_a_cluster_at_paragraph_end infinite_percentage_with_zero_basis_refuses_in_flex_job nan_padding_refuses_in_fast_path_diagnostic lines::tests::paint_progress_refuses_a_deferred_traversal lines::tests::a_whole_joining_run_is_charged_even_when_only_one_glyph_paints no_process_state_and_interleaved_sessions"
+seeded = "cargo test -p exact-layout-block -p exact-layout-grid --tests -- --exact receipt_edits_moves_removals_and_cached_return non_finite_aspect_ratio_refuses_before_layout non_finite_fractional_tracks_refuse_before_layout"
+interface = "layout/api/src/lib.rs"
+ceiling = 0
+
+# Seeded refusals are kept as tests.
+[[piece]]
+path = "layout/unit"
+check = "cargo test -p exact-layout-unit"
+seeded = "cargo test -p exact-layout-unit grouping_independence_refuses_a_narrow_accumulator"
+interface = "layout/unit/src/lib.rs"
+ceiling = 600
+
+# Seeded refusals are kept as tests.
+[[piece]]
+path = "layout/api"
+check = "cargo test -p exact-layout"
+seeded = "cargo test -p exact-layout cached_root_return_removal_and_same_offset_reorder_refuse_seeded_receipts"
+interface = "layout/api/src/lib.rs"
+ceiling = 2600
+grow = [
+    [139, "Record 2,739 counted lines for the interface, interim transport, jobs, fragments and receipts."],
+    [162, "Share authored-length resolution and diagnostics, count development flex selections, and refuse invalid jobs and shaping replies."],
+    [31, "Validate request and reply order at the shaping boundary and carry authored-length errors through the solver frames."],
+    [21, "A job-owned factory supplies grid options for each grid question in the geometry corpus."],
+    [3, "Share ordered glyph validation with a resumable line reshape."],
+]
+
+# Seeded refusals are kept as tests.
+[[piece]]
+path = "layout/block"
+check = "cargo test -p exact-layout-block"
+seeded = "cargo test -p exact-layout-block --tests -- --exact receipt_edits_moves_removals_and_cached_return non_finite_aspect_ratio_refuses_before_layout"
+interface = "layout/block/src/lib.rs"
+ceiling = 2400
+grow = [
+    [1, "Refuse non-finite aspect ratios and propagate ratio conversion failures."],
+]
+
+# Seeded refusals are kept as tests.
+[[piece]]
+path = "layout/flex"
+check = "cargo test -p exact-layout-flex"
+seeded = "cargo test -p exact-layout-flex --test fast_path_equal equality_refuses_dropped_maximum_and_indefinite_stretch -- --exact"
+interface = "layout/flex/src/lib.rs"
+ceiling = 2500
+
+# Seeded refusals are kept as tests.
+[[piece]]
+path = "layout/grid"
+check = "cargo test -p exact-layout-grid"
+seeded = "cargo test -p exact-layout-grid --tests -- --exact placement::tests::an_occupied_probe_batch_stops_after_64_cells non_finite_fractional_tracks_refuse_before_layout"
+interface = "layout/grid/src/lib.rs"
+ceiling = 2600
+grow = [
+    [6, "Refuse non-finite fractional track weights before sizing."],
+]
+
+# Seeded refusals are kept as tests.
+[[piece]]
+path = "layout/shapes"
+check = "cargo test -p exact-layout-shapes"
+seeded = "cargo test -p exact-layout-shapes shape_margin_expands_the_circle"
+interface = "layout/shapes/src/lib.rs"
+ceiling = 700
+
+# Seeded refusals are kept as tests.
+[[piece]]
+path = "text"
+check = "cargo test -p exact-layout-unit -p exact-layout -p exact-layout-block -p exact-layout-flex -p exact-layout-grid -p exact-layout-shapes -p exact-text -p exact-text-tables -p exact-text-balance -p exact-layout-parity --tests -- --exact conversion_and_saturation_edges exact_distribution_in_css_order style::tests::authored_lengths_resolve_with_one_rounding_rule inline_edges_atomic_baseline_and_async_advances missing_nested_solver_refuses_and_keeps_the_accepted_root stable_order_and_reverse_wrap sized_tracks_fit_limits_and_stretch shape_margin_expands_the_circle line_break bidi_characters tests::version_and_table_budget tests::minimizes_squared_slack_at_fixed_count tests::resumes_inside_row_and_honors_limit comparison_refuses_an_offset inverted_shaping_range_is_provisional_and_never_cached unordered_clusters_are_provisional_and_never_cached direct_preparation_refuses_a_cluster_at_paragraph_end infinite_percentage_with_zero_basis_refuses_in_flex_job nan_padding_refuses_in_fast_path_diagnostic lines::tests::paint_progress_refuses_a_deferred_traversal lines::tests::a_whole_joining_run_is_charged_even_when_only_one_glyph_paints no_process_state_and_interleaved_sessions"
+seeded = "cargo test -p exact-text -- --exact bracket_stack_overflow_discards_preceding_pairs harness_rejects_seeded_rule_failures law_refuses_a_full_preparation_window direct_preparation_refuses_a_cluster_at_paragraph_end lines::tests::paint_progress_refuses_a_deferred_traversal"
+interface = "text/engine/src/lib.rs"
+ceiling = 0
+
+# Seeded refusals are kept as tests.
+[[piece]]
+path = "text/tables"
+check = "cargo test -p exact-text-tables"
+seeded = "cargo test -p exact-text-tables unicode_full_table_roundtrip -- --ignored"
+interface = "text/tables/src/lib.rs"
+ceiling = 3000
+
+# Seeded refusals are kept as tests.
+[[piece]]
+path = "text/engine"
+check = "cargo test -p exact-text"
+seeded = "cargo test -p exact-text -- --exact bracket_stack_overflow_discards_preceding_pairs harness_rejects_seeded_rule_failures law_refuses_a_full_preparation_window direct_preparation_refuses_a_cluster_at_paragraph_end lines::tests::paint_progress_refuses_a_deferred_traversal"
+interface = "text/engine/src/lib.rs"
+ceiling = 2800
+grow = [
+    [602, "Record 3,402 counted lines for Unicode processing, shaping, line layout and incremental edits."],
+    [477, "Resume line painting, refitting and visual ordering while charging the traversal, keep the deferred-traversal seed, and discard bidi bracket pairs on overflow."],
+    [50, "Share synchronous shape validation and retain the refusal on prepared text and line output."],
+    [179, "Charge shaping preparation, reply validation and glyph projection within line paint polls."],
+    [14, "Check that a virtual joining edge has the same line geometry with bounded local paint work."],
+]
+
+# Seeded refusals are kept as tests.
+[[piece]]
+path = "text/balance"
+check = "cargo test -p exact-text-balance"
+seeded = "cargo test -p exact-text-balance minimizes_squared_slack_at_fixed_count"
+interface = "text/balance/src/lib.rs"
+ceiling = 300
+
+# Seeded refusals are kept as tests.
+[[piece]]
+path = "layout/parity"
+check = "cargo test --release -p exact-layout-parity --test parity recorded_geometry_full"
+seeded = "cargo test --release -p exact-layout-parity --test parity -- --exact comparison_refuses_an_offset engine::tests::cross_axis_seed_exposes_missing_capture"
+interface = "layout/api/src/style.rs"
+ceiling = 75
+grow = []
 [[piece]]
 path = "engine/core/src/vm"
 # The slot identity target runs in core-hourly.
@@ -2443,6 +2537,90 @@ ceiling = 1450
 grow = [
     [197, "Share text constants, bound static layout admission, and count active format-6 features and exact percentages."],
     [28, "Refuse flex rows whose cross-axis alignment needs an unproven line height."],
+]
+
+# Shared rigid-body schemas, deterministic arithmetic and saved manifold maps.
+[[piece]]
+path = "game/physics/core"
+# Shared saved schemas, limits and registration. The step contracts live in the two tiers.
+# An independent step interface and interim are pending. Acceptance seeds are kept as tests.
+check = "cargo test --manifest-path game/physics/core/Cargo.toml"
+seeded = "cargo test --manifest-path game/physics/core/Cargo.toml seeded_"
+interface = "game/physics/core/src/lib.rs"
+ceiling = 900
+grow = [
+  [36, "Validate quaternion normalization and signed-zero impact bytes at decode"],
+  [16, "Validate saved pair endpoint slots and store the accepted settings receipt"],
+  [30, "Diff saved pair map roots so live and reloaded steps validate the same changed keys"],
+]
+
+# Planar rigid bodies, deterministic constraint solving and swept contacts.
+[[piece]]
+path = "game/physics/2d"
+# Planar step and report. Callers link this tier to compile against its step contract.
+# An independent step interface and interim are pending. Acceptance seeds are kept as tests.
+check = "cargo test --manifest-path game/physics/2d/Cargo.toml"
+seeded = "cargo test --manifest-path game/physics/2d/Cargo.toml seeded_"
+interface = "game/physics/2d/src/lib.rs"
+ceiling = 1800
+grow = [
+  [72, "Rebuild after refusal, tighten sleeping leaves, and guard swept responses and saved counts"],
+  [142, "Refresh sealed shapes, validate live slot needs, meter gathers and preserve accepted solver settings"],
+  [70, "Saved shape-table receipt, setter joint-seed discard, held inactive targets, D2 scalar row order and a kept step report"],
+]
+
+# Spatial rigid bodies, sealed geometry and bilateral swept contacts.
+[[piece]]
+path = "game/physics/3d"
+# Spatial step and report. Callers link this tier to compile against its step contract.
+# An independent step interface and interim are pending. Acceptance seeds are kept as tests.
+check = "cargo test --manifest-path game/physics/3d/Cargo.toml"
+seeded = "cargo test --manifest-path game/physics/3d/Cargo.toml seeded_"
+interface = "game/physics/3d/src/lib.rs"
+ceiling = 4900
+grow = [
+  [55, "Validate live slot needs, meter actual gathers and recover pending settings edits"],
+]
+[[piece]]
+path = "gpu/manifest"
+check = "cargo test --manifest-path gpu/manifest/Cargo.toml"
+seeded = "cargo test --manifest-path gpu/manifest/Cargo.toml seeded_"
+interface = "gpu/manifest/src/lib.rs"
+ceiling = 400
+grow = [
+  [102, "Encode one canonical digest input covering the native artifact, reflection, stage slots, layout and ABI."],
+]
+
+[[piece]]
+path = "gpu/bake"
+check = "cargo test --manifest-path gpu/bake/Cargo.toml"
+seeded = "cargo test --manifest-path gpu/bake/Cargo.toml seeded_"
+interface = "gpu/bake/src/lib.rs"
+ceiling = 900
+grow = [
+  [-2, "Construct the sealed native registration record through its manifest interface."],
+]
+
+# LLP 1187 D7: 14 unsafe blocks in src/ffi.rs.
+[[piece]]
+path = "gpu/metal"
+check = "cargo test --manifest-path gpu/metal/Cargo.toml"
+seeded = "cargo test --manifest-path gpu/metal/Cargo.toml --lib seeded_"
+interface = "gpu/metal/src/lib.rs"
+ceiling = 2200
+grow = [
+  [199, "Count the moved attachment, reflection and direct-draw preflight in the executor with the fixture digest loader."],
+]
+
+[[piece]]
+path = "gpu/painter"
+check = "cargo test --manifest-path gpu/painter/Cargo.toml"
+seeded = "cargo test --manifest-path gpu/painter/Cargo.toml seeded_"
+interface = "gpu/painter/src/lib.rs"
+ceiling = 1800
+grow = [
+  [4, "Use the existing source shader command on the web so native shader keys do not enter the browser wire."],
+  [5, "Load the measured fixture with its persisted digest and remove the small-atlas test hook."],
 ]
 
 [[piece]]

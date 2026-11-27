@@ -133,21 +133,16 @@ pub struct Slot {
     pub root: u64,
     pub ends: [u64; 2],
 }
-/// The root's flag that its store's selector is durable (slice 4 sets it).
+/// The root's flag that its store's selector is durable (LLP 1172.026.004.002.001 §5).
 pub const SELECTED: u32 = 1;
-/// The flag that a log, frozen then live, is a recovery's, named `l<n>-<identity>`.
-pub const RECOVERED: [u32; 2] = [2, 4];
 pub const SLOTS: usize = 5;
 const ROOT: usize = 96;
 const HEAD: usize = 120;
 
 impl Slot {
-    /// A log's name within its incarnation.
+    /// A log's name within its incarnation: its file number.
     pub fn log_name(&self, i: usize) -> String {
-        match self.flags & RECOVERED[i] {
-            0 => format!("l{}", self.logs[i]),
-            _ => format!("l{}-{:016x}", self.logs[i], self.ids[i]),
-        }
+        format!("l{}", self.logs[i])
     }
 }
 
@@ -259,8 +254,7 @@ pub fn read_slot(b: &[u8], head: bool) -> Option<Slot> {
         },
     };
     let named = |i: usize| (s.logs[i] == 0) == (s.ids[i] == 0);
-    let flags = s.flags & !(SELECTED | RECOVERED[0] | RECOVERED[1]) == 0
-        && (0..2).all(|i| s.logs[i] != 0 || s.flags & RECOVERED[i] == 0);
+    let flags = s.flags & !SELECTED == 0;
     (s.generation > 0
         && s.manifest > 0
         && s.manifest_id != 0
@@ -412,11 +406,25 @@ pub fn run_headers() -> (Vec<u8>, [u8; 16]) {
 /// that names the manifest names the logs a publication of runs left (LLP
 /// 1172.026.004.002.000 §2.6). `None` where the manifest lists a run of format 1.
 pub fn manifest_logs(b: &[u8], logs: [u32; 2], first: u64) -> Option<Vec<u8>> {
+    manifest_with(b, logs, first, u64_at(b, 24)?, u32_at(b, 32)?)
+}
+
+/// As `manifest_logs`, stating also the epoch and the next file number: what an open shows
+/// the engine, and what a recovery's manifest records (LLP 1172.026.004.002.001 §3).
+pub fn manifest_with(
+    b: &[u8],
+    logs: [u32; 2],
+    first: u64,
+    epoch: u64,
+    next: u32,
+) -> Option<Vec<u8>> {
     use super::manifest::MAX_BYTES;
     if b.len() != MAX_BYTES || u32_at(b, 36) != Some(0) {
         return None;
     }
     let mut out = b[..40].to_vec();
+    out[24..32].copy_from_slice(&epoch.to_le_bytes());
+    out[32..36].copy_from_slice(&next.to_le_bytes());
     change_header(&mut out, 2, 1).ok()?;
     let named: Vec<u32> = logs.into_iter().filter(|&n| n != 0).collect();
     out.extend((named.len() as u32).to_le_bytes());

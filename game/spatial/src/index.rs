@@ -342,13 +342,16 @@ impl Index {
         if checked && !aabb.finite() {
             box_refused(e, pose, half);
         }
+        self.box_entry(e, aabb, layers.map_or(Layers::ALL.0, |l| l.0))
+    }
+
+    pub(crate) fn box_entry(&self, e: Entity, aabb: Aabb, layers: u32) -> Entry {
         let (lo, hi) = aabb.wide();
         let (lo, hi) = self.cells_of(lo, hi);
         let reached = (0..3).map(|i| (hi[i] as i64 - lo[i] as i64 + 1) as u64);
         let reached = reached.fold(1u64, |n, d| n.saturating_mul(d));
         let far = (0..3).any(|i| lo[i] < -LIMIT || hi[i] > LIMIT);
         let span = (!far && reached <= self.coarse_cells).then_some((lo, hi));
-        let layers = layers.map_or(Layers::ALL.0, |l| l.0);
         Entry {
             entity: e,
             aabb,
@@ -361,7 +364,7 @@ impl Index {
     /// Makes an index's entry what is given: moving it between cells when the
     /// cells its box reaches or its layers changed, and otherwise writing its new
     /// box over the one each of its cells keeps.
-    fn set(&mut self, index: u32, entry: Option<Entry>) {
+    pub(crate) fn set(&mut self, index: u32, entry: Option<Entry>) {
         let i = index as usize;
         let old = self.entries.get(i).copied().flatten();
         let unchanged = match (&old, &entry) {

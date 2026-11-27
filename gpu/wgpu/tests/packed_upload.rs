@@ -6,30 +6,9 @@ use exact_gpu_device::*;
 use exact_gpu_wgpu::WgpuDevice;
 use std::time::{Duration, Instant};
 
-const RECORDS: u32 = 64_000;
-const RECORD_BYTES: usize = 40;
-const BUF_BYTES: usize = RECORDS as usize * RECORD_BYTES;
-const WIDTH: u32 = 800;
-
-const READBACK_WGSL: &str = r#"
-@group(0) @binding(0) var<storage, read> data: array<u32>;
-@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
-    let x = f32(i32(i & 1u) * 4 - 1);
-    let y = f32(i32(i & 2u) * 2 - 1);
-    return vec4f(x, y, 0.0, 1.0);
-}
-@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-    let idx = u32(pos.y) * 800u + u32(pos.x);
-    let w = data[idx];
-    return vec4f(
-        f32(w & 255u),
-        f32((w >> 8u) & 255u),
-        f32((w >> 16u) & 255u),
-        f32((w >> 24u) & 255u),
-    ) / 255.0;
-}
-"#;
-
+#[path = "fixtures/packed_upload.rs"]
+mod fixtures;
+use fixtures::*;
 fn open_device(test_name: &str) -> Option<WgpuDevice> {
     match pollster::block_on(WgpuDevice::new(Capabilities::default())) {
         Ok(device) => Some(device),
@@ -76,110 +55,15 @@ fn wait_replies(
     }
 }
 
-fn readback_height(records: u32) -> u32 {
-    let words = records * (RECORD_BYTES as u32 / 4);
-    assert_eq!(
-        words % WIDTH,
-        0,
-        "record words must fill whole texture rows"
-    );
-    words / WIDTH
-}
-
 fn setup_readback(device: &mut WgpuDevice, records: u32) -> (Handle<Buffer>, Handle<Texture>, u32) {
     let g = device.generation();
-    let buf_bytes = records as u64 * RECORD_BYTES as u64;
-    let height = readback_height(records);
-    let buf = Handle::new(0, g);
-    let tex = Handle::new(0, g);
-    let view = Handle::new(0, g);
-    let shader = Handle::new(0, g);
-    let bgl = Handle::new(0, g);
-    let bg = Handle::new(0, g);
-    let pl = Handle::new(0, g);
-    let pipe = Handle::new(0, g);
-
-    let mut bytes = Vec::new();
-    let mut push = |s: &[u8]| {
-        let range = ByteRange {
-            offset: bytes.len() as u32,
-            length: s.len() as u32,
-        };
-        bytes.extend_from_slice(s);
-        range
-    };
-    let wgsl = push(READBACK_WGSL.as_bytes());
-    let vs = push(b"vs");
-    let fs = push(b"fs");
-
-    let frame = Frame {
-        commands: vec![
-            Command::CreateBuffer(
-                buf,
-                BufferDesc {
-                    size: buf_bytes,
-                    usage: BufferUsage::STORAGE | BufferUsage::COPY_DST,
-                },
-            ),
-            Command::CreateTexture(
-                tex,
-                TextureDesc {
-                    size: Size {
-                        width: WIDTH,
-                        height,
-                    },
-                    format: Format::Rgba8Unorm,
-                    usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::COPY_SRC,
-                    samples: SampleCount::One,
-                    layers: 0,
-                },
-            ),
-            Command::CreateTextureView(view, tex),
-            Command::CreateShaderModule(shader, wgsl, Capabilities::default()),
-            Command::CreateBindGroupLayout(
-                bgl,
-                vec![BindingLayout {
-                    binding: 0,
-                    visibility: Stages::Fragment,
-                    kind: BindingKind::StorageRead,
-                }],
-            ),
-            Command::CreateBindGroup(
-                bg,
-                bgl,
-                vec![Binding {
-                    binding: 0,
-                    resource: BindingResource::Buffer(buf, 0, buf_bytes),
-                }],
-            ),
-            Command::CreatePipelineLayout(pl, vec![bgl]),
-            Command::CreateRenderPipeline(
-                pipe,
-                PipelineDesc {
-                    layout: pl,
-                    shader,
-                    vertex_entry: vs,
-                    fragment_entry: Some(fs),
-                    vertices: vec![],
-                    topology: Topology::TriangleList,
-                    strip_index: None,
-                    front: FrontFace::Ccw,
-                    cull: Cull::None,
-                    depth: None,
-                    samples: SampleCount::One,
-                    targets: vec![ColorTarget {
-                        format: Format::Rgba8Unorm,
-                        blend: None,
-                        write_mask: 15,
-                    }],
-                },
-            ),
-        ],
-        bytes,
-    };
-    device.submit(SubmissionId(1), &frame);
+    device.submit(SubmissionId(1), &setup(g, records));
     wait_replies(device, None);
-    (buf, tex, height)
+    (
+        Handle::new(0, g),
+        Handle::new(0, g),
+        readback_height(records),
+    )
 }
 
 fn readback(
@@ -189,107 +73,9 @@ fn readback(
     sub: u64,
     id: ReadbackId,
 ) -> Vec<u8> {
-    let g = device.generation();
-    let frame = Frame {
-        commands: vec![
-            Command::BeginRenderPass(PassDesc {
-                pass: 0,
-                colors: vec![ColorAttachment {
-                    view: Handle::new(0, g),
-                    resolve: None,
-                    load: ColorLoad::Clear([
-                        Scalar::new(0.0),
-                        Scalar::new(0.0),
-                        Scalar::new(0.0),
-                        Scalar::new(0.0),
-                    ]),
-                    store: Store::Store,
-                }],
-                depth: None,
-                reads: vec![],
-            }),
-            Command::SetPipeline(Handle::new(0, g)),
-            Command::SetBindGroup(0, Handle::new(0, g)),
-            Command::Draw(Span { start: 0, end: 3 }, Span { start: 0, end: 1 }),
-            Command::EndRenderPass,
-            Command::ReadTexture {
-                texture: tex,
-                into: id,
-            },
-        ],
-        bytes: vec![],
-    };
+    let frame = draw(device.generation(), tex, id);
     device.submit(SubmissionId(sub), &frame);
     wait_replies(device, Some((id, height))).expect("readback reply")
-}
-
-fn fill_record(dst: &mut [u8], index: u32, tag: u32) {
-    let mut x = index
-        .wrapping_mul(0x9e37_79b9)
-        .wrapping_add(tag.wrapping_mul(0x85eb_ca6b));
-    for word in dst.chunks_exact_mut(4) {
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        word.copy_from_slice(&x.to_le_bytes());
-    }
-}
-
-fn base_bytes(records: u32) -> Vec<u8> {
-    let mut out = vec![0u8; records as usize * RECORD_BYTES];
-    for i in 0..records {
-        fill_record(
-            &mut out[i as usize * RECORD_BYTES..(i as usize + 1) * RECORD_BYTES],
-            i,
-            1,
-        );
-    }
-    out
-}
-
-/// Builds a frame writing every second record in `0..records` as a disjoint
-/// 40-byte `WriteBuffer`, optionally followed by overlapping overwrites so the
-/// later bytes in the same frame must win.
-fn half_dirty_frame(
-    buf: Handle<Buffer>,
-    records: u32,
-    tag: u32,
-    overwrites: &[u32],
-    expected: &mut [u8],
-) -> Frame {
-    let dirty = records.div_ceil(2) as usize + overwrites.len();
-    let mut commands = Vec::with_capacity(dirty);
-    let mut bytes = Vec::with_capacity(dirty * RECORD_BYTES);
-    let mut rec = [0u8; RECORD_BYTES];
-    for i in (0..records).step_by(2) {
-        fill_record(&mut rec, i, tag);
-        let at = bytes.len() as u32;
-        bytes.extend_from_slice(&rec);
-        commands.push(Command::WriteBuffer {
-            buffer: buf,
-            offset: i as u64 * RECORD_BYTES as u64,
-            bytes: ByteRange {
-                offset: at,
-                length: RECORD_BYTES as u32,
-            },
-        });
-        expected[i as usize * RECORD_BYTES..(i as usize + 1) * RECORD_BYTES].copy_from_slice(&rec);
-    }
-    for (k, &i) in overwrites.iter().enumerate() {
-        fill_record(&mut rec, i, tag + 100 + k as u32);
-        let at = bytes.len() as u32;
-        bytes.extend_from_slice(&rec);
-        commands.push(Command::WriteBuffer {
-            buffer: buf,
-            offset: i as u64 * RECORD_BYTES as u64,
-            bytes: ByteRange {
-                offset: at,
-                length: RECORD_BYTES as u32,
-            },
-        });
-        expected[i as usize * RECORD_BYTES..(i as usize + 1) * RECORD_BYTES].copy_from_slice(&rec);
-    }
-    Frame { commands, bytes }
 }
 
 /// Submits every `WriteBuffer` of `frame` as its own single-command frame so
@@ -709,5 +495,49 @@ fn measure_packed_vs_unpacked_half_dirty_upload() {
     assert!(
         pm * 3 <= um,
         "packed median {pm:?} exceeded 1/3 of unpacked median {um:?}"
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn completed_small_upload_reuses_the_chunk_for_a_larger_upload() {
+    let mut device = pollster::block_on(WgpuDevice::new(Capabilities::default()))
+        .expect("native adapter for the upload belt");
+    let buffer = Handle::new(0, device.generation());
+    device.submit(
+        SubmissionId(1),
+        &Frame {
+            commands: vec![Command::CreateBuffer(
+                buffer,
+                BufferDesc {
+                    size: 64 * 1024,
+                    usage: BufferUsage::COPY_DST,
+                },
+            )],
+            bytes: vec![],
+        },
+    );
+    wait_replies(&mut device, None);
+    let mut allocations = vec![device.staging_allocations()];
+    for (submission, length) in [(2, 16 * 1024), (3, 64 * 1024)] {
+        device.submit(
+            SubmissionId(submission),
+            &Frame {
+                commands: vec![Command::WriteBuffer {
+                    buffer,
+                    offset: 0,
+                    bytes: ByteRange { offset: 0, length },
+                }],
+                bytes: vec![0x5a; length as usize],
+            },
+        );
+        wait_replies(&mut device, None);
+        allocations.push(device.staging_allocations());
+    }
+    eprintln!("upload allocations (initial, after 16 KiB, after 64 KiB): {allocations:?}");
+    assert_eq!(
+        allocations,
+        [0, 1, 1],
+        "completed uploads share a belt chunk"
     );
 }

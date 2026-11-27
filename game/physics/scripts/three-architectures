@@ -1,0 +1,60 @@
+#!/bin/sh
+# The two fixed 300-tick traces have one digest on all three architectures.
+set -eu
+cd "$(dirname "$0")/../../.."
+manifest=game/Cargo.toml
+pins=game/physics/scripts/digests.txt
+target=$(cargo metadata --format-version 1 --no-deps --manifest-path "$manifest" |
+    bun -e 'console.log(JSON.parse(await Bun.stdin.text()).target_directory)')
+
+build() {
+    cargo build --quiet --release --manifest-path "$manifest" \
+        -p exact-game-physics-2d -p exact-game-physics-3d "$@"
+}
+native() {
+    directory=$1
+    shift
+    build --example planar_digest --example spatial_digest "$@" || return
+    planar=$("$directory/planar_digest") || return
+    spatial=$("$directory/spatial_digest") || return
+    printf '2d %s\n3d %s\n' "$planar" "$spatial"
+}
+wasm() {
+    triple=wasm32-unknown-unknown
+    build --example planar_digest_wasm --example spatial_digest_wasm --target "$triple" || return
+    directory="$target/$triple/release/examples"
+    bun game/physics/3d/tests/architecture/digest-wasm.mjs \
+        "$directory/planar_digest_wasm.wasm" "$directory/spatial_digest_wasm.wasm"
+}
+status=0
+leg() {
+    architecture=$1
+    shift
+    if digests=$("$@"); then
+        printf '%s\n%s\n' "$architecture" "$digests"
+        if ! printf '%s\n' "$digests" | diff -u "$pins" -; then
+            status=1
+        fi
+    else
+        printf '%s: unable to build or run the digest\n' "$architecture" >&2
+        status=1
+    fi
+}
+
+case "$(uname -sm)" in
+    'Darwin arm64')
+        leg arm64 native "$target/release/examples"
+        triple=x86_64-apple-darwin
+        leg x86-64 native "$target/$triple/release/examples" --target "$triple"
+        ;;
+    'Linux x86_64')
+        leg x86-64 native "$target/release/examples"
+        printf '%s\n' 'arm64: requires the arm64 macOS host for all three legs'
+        ;;
+    *)
+        printf '%s\n' 'Use arm64 macOS for three legs or x86-64 Linux for native and Wasm.' >&2
+        exit 2
+        ;;
+esac
+leg wasm32 wasm
+exit "$status"
