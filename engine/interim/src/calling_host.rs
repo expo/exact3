@@ -21,15 +21,32 @@ impl<S: Answering> Calling<S> {
         viewport: Viewport,
         links: impl Into<Linked>,
     ) -> Result<Self, String> {
+        Self::from_styled_plan_selected::<INPUTS>(
+            plan,
+            session,
+            platform,
+            viewport,
+            SelectedLinks::for_answers(links.into()),
+        )
+    }
+
+    /// Construct the calling engine from the product's typed registry.
+    #[inline(always)]
+    pub fn from_styled_plan_selected<const INPUTS: bool>(
+        plan: &[u8],
+        session: u64,
+        platform: Box<dyn StyledPlatform>,
+        viewport: Viewport,
+        links: SelectedLinks<S>,
+    ) -> Result<Self, String> {
         let platform: std::rc::Rc<dyn StyledPlatform> = platform.into();
-        let links = links.into();
         let plan = Plan::decode(plan).map_err(|e| e.to_string())?;
         Interim::planned(
             plan,
             session,
             Box::new(move || Box::new(host::StyledMeasure(platform.clone()))),
             viewport,
-            SelectedLinks::for_answers(links),
+            links,
             Interim::select_input::<INPUTS>(Interim::host_input::<INPUTS>()),
         )
         .map(Self)
@@ -44,12 +61,30 @@ impl<S: Answering> Calling<S> {
         viewport: Viewport,
         links: impl Into<Linked>,
     ) -> Result<Self, String> {
-        Interim::calling_with_input(
+        Self::from_plan_selected::<INPUTS>(
             plan,
             session,
             platform,
             viewport,
             SelectedLinks::for_answers(links.into()),
+        )
+    }
+
+    /// Construct the calling engine from the product's typed registry.
+    #[inline(always)]
+    pub fn from_plan_selected<const INPUTS: bool>(
+        plan: &[u8],
+        session: u64,
+        platform: Box<dyn Platform>,
+        viewport: Viewport,
+        links: SelectedLinks<S>,
+    ) -> Result<Self, String> {
+        Interim::calling_with_input(
+            plan,
+            session,
+            platform,
+            viewport,
+            links,
             Interim::select_input::<INPUTS>(Interim::host_input::<INPUTS>()),
         )
         .map(Self)

@@ -18,7 +18,7 @@ fn image_fixture_selects_its_native_sources_and_styles() {
 #[test]
 fn image_catalogue_owns_refusals_and_a_successful_turn_clears_them() {
     use exact_apple_images::*;
-    use exact_engine_interim::{Interim, Linked, Links, WALK};
+    use exact_engine_interim::Interim;
     unsafe extern "C" fn measure(
         _: *const u8,
         _: usize,
@@ -51,7 +51,7 @@ fn image_catalogue_owns_refusals_and_a_successful_turn_clears_them() {
             844.,
             17.,
             Some(measure),
-            Box::into_raw(Box::new(Linked(Links::CORE, WALK))).cast(),
+            exact_apple_session::links::Registry::<captured::both::Source>::core().into_raw(),
         );
         assert!(!raw.is_null());
         assert!(!exact_images_sizes(

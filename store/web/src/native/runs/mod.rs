@@ -12,9 +12,11 @@
 //! rows of at most the cutter's three parts. A merge between levels is published in slices
 //! (`slice`); a flush is published whole.
 //!
-//! Not built: cleaning by copy (a run file is unlinked only once nothing reachable lies in
-//! it), the rule for scattered keys, and large values. One append stream serves every job;
-//! a file is sealed at 16 MiB.
+//! Parts and table pages go to three append streams by expected lifetime (`STREAMS`), each
+//! with the file it appends to and a spare made ahead of need by a maintenance call of its
+//! own (`spare`). Cleaning (`clean`) copies the live parts and pages of the sparsest sealed
+//! file once the run files hold too much that nothing reaches. Not built: the rule for
+//! scattered keys, and large values.
 //!
 //! A host whose [`RunFiles::layout`] answers `None` keeps format 1 throughout: every call
 //! goes to the [`WebStore`] as it is.
@@ -29,9 +31,11 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+mod clean;
 mod policy;
 mod read;
 mod slice;
+mod spare;
 mod write;
 
 /// A run file is sealed before an append would carry it past this.
@@ -107,8 +111,13 @@ pub(crate) struct Parts {
     /// Each run file: the end of what is published, the end of what is appended, and the
     /// bytes reachable in it as last published.
     files: BTreeMap<u32, RunFile>,
-    /// The file appends go to.
-    open: Option<u32>,
+    /// Each stream's file appends go to and its spare: flushes; joins and level merges;
+    /// merges into the oldest run and cleaning.
+    streams: [spare::Stream; 3],
+    /// The file cleaning empties, and the bytes nothing reached when it was chosen.
+    cleaning: Option<(u32, u64)>,
+    /// Set when cleaning a file left no fewer dead bytes; an ordinary job clears it.
+    stalled: bool,
     /// The last commit of the frozen log, from its freeze or from the live log's header.
     frozen_last: Option<u64>,
     /// The last commit the runs hold.
@@ -131,6 +140,9 @@ pub(crate) struct Parts {
     pub(crate) counts: Cell<Counts>,
     #[cfg(any(test, feature = "observe"))]
     pub(crate) seed: Seed,
+    /// The stream that last appended to each file this session.
+    #[cfg(any(test, feature = "observe"))]
+    pub(crate) origin: RefCell<BTreeMap<u32, usize>>,
 }
 
 /// What a development build counts of the layout's work.
@@ -161,6 +173,23 @@ pub struct Counts {
     pub slack: i64,
     /// Parts a job wrote under the floor less 128 bytes beyond one a family.
     pub short: u64,
+    /// Run files made ahead of need, and appends that found no spare and went on past the
+    /// seal.
+    pub created: u64,
+    pub overrun: u64,
+    /// Bytes cleaning appended, its publications, and the files it emptied.
+    pub cleaned: u64,
+    pub cleanings: u64,
+    pub emptied: u64,
+    /// Bytes appended by stream, and at the last publication the bytes nothing reached by
+    /// the stream that wrote their file, the last for files an earlier session wrote.
+    pub streams: [u64; 3],
+    pub dead: [u64; 4],
+    /// At the last publication, the run files' published bytes and the bytes reachable in
+    /// them.
+    pub files: [u64; 2],
+    /// Merges begun while a file's cleaning was in progress.
+    pub beside: u64,
 }
 
 /// The mutations the layout's checks refuse (LLP 1177.010 W1), compiled only where a
@@ -180,7 +209,7 @@ pub enum Seed {
     SlotBeforeSync,
     /// An append begins below the published end, at the start of its tear unit.
     AppendBelowEnd,
-    /// Every job begins a fresh run file, so every publication renames one.
+    /// A job makes its run file inline, so its publication renames one.
     FreshFile,
     /// An open reads every leaf of each table.
     OpenReadsLeaves,
@@ -200,6 +229,13 @@ pub enum Seed {
     FirstKeyOnly,
     /// The cutter applies no floor.
     NoFloor,
+    /// No cleaning.
+    NoCleaning,
+    /// Cleaning takes the densest sealed file.
+    DensestFirst,
+    /// Cleaning copies a file's parts, leaves its table pages where they are, and retires
+    /// the file once its parts are copied.
+    PartsOnly,
 }
 
 /// What a host gives the layout beside its files: the key families, and in a
@@ -242,7 +278,9 @@ impl<F: FileLayer + FileInventory + RunFiles> Native<F> {
             list: Vec::new(),
             families: config.families,
             files: layout.files.iter().map(|f| (f.number, *f)).collect(),
-            open: None,
+            streams: spare::Stream::of(&layout.files),
+            cleaning: None,
+            stalled: false,
             frozen_last: None,
             commit: layout.commit,
             merging: None,
@@ -258,6 +296,8 @@ impl<F: FileLayer + FileInventory + RunFiles> Native<F> {
             counts: Cell::default(),
             #[cfg(any(test, feature = "observe"))]
             seed: config.seed,
+            #[cfg(any(test, feature = "observe"))]
+            origin: RefCell::default(),
         };
         #[cfg(any(test, feature = "observe"))]
         if config.seal != 0 {
@@ -342,6 +382,8 @@ impl<F: FileLayer + FileInventory + RunFiles> Native<F> {
             || (s.pressed && s.log.end > UNIT)
             || !s.requests.finished.is_empty()
             || parts.merge_job(&s.options).is_some()
+            || parts.lacking().is_some()
+            || parts.cleaning_owed()
     }
 
     /// One worker slice with a freeze owed below the usual bound.
@@ -362,19 +404,17 @@ impl<F: FileLayer + FileInventory + RunFiles> Native<F> {
         result
     }
 
-    /// One call's work: forget files the host removed, then the flush of a frozen log,
-    /// then a freeze where one is owed, then a merge between levels.
+    /// One call's work: forget files the host removed, then a freeze where one is owed and
+    /// no log is frozen, then a stream's spare where one is missing, then the flush of a
+    /// frozen log, then a merge between levels, then cleaning. A freeze appends no part, so
+    /// it goes before the spare and keeps the time it falls due.
     fn slice(&mut self, force: bool) -> Result<bool, Refusal> {
         let parts = self.parts.as_mut().expect("a layout");
         let s = &mut self.store;
         let present = s.files.get_mut().present();
         s.requests.finished.retain(|n| present.contains(n));
-        if s.state.frozen.is_some() {
-            let job = parts.flush_job(&s.options);
-            let job = job.or_else(|| parts.merge_job(&s.options)).expect("a job");
-            return parts.run_job(s, job).map(|()| true);
-        }
-        if (force || s.freeze_due() || s.pressed) && s.log.end > UNIT {
+        let frozen = s.state.frozen.is_some();
+        if !frozen && (force || s.freeze_due() || s.pressed) && s.log.end > UNIT {
             let last = s.log.number;
             let done = write::freeze(s)?;
             if done {
@@ -383,8 +423,19 @@ impl<F: FileLayer + FileInventory + RunFiles> Native<F> {
             // A freeze not yet made waits on the log it asked the host for.
             return Ok(true);
         }
+        if let Some(stream) = parts.lacking() {
+            return parts.make_spare(s, stream).map(|()| true);
+        }
+        if s.state.frozen.is_some() {
+            let job = parts.flush_job(&s.options);
+            let job = job.or_else(|| parts.merge_job(&s.options)).expect("a job");
+            return parts.run_job(s, job).map(|()| true);
+        }
         if let Some(job) = parts.merge_job(&s.options) {
             return parts.run_job(s, job).map(|()| true);
+        }
+        if parts.cleaning_owed() {
+            return parts.clean(s).map(|()| true);
         }
         s.pressed = false;
         Ok(!s.requests.finished.is_empty())

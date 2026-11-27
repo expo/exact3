@@ -312,31 +312,46 @@ fn flush_publication_pays_for_its_new_and_retired_names() {
         h.commit(&batch, Durability::Strict).unwrap();
         events(&h);
         let t = std::time::Instant::now();
-        while h.maintain().unwrap() {}
-        let ops = events(&h);
-        let mut syncs = 0;
-        let mut directories = 0;
-        let mut retired = 0;
-        let mut renamed = 0;
-        for e in ops {
-            match e {
-                NativeOp::Sync(_) => syncs += 1,
-                NativeOp::Directory(_) => directories += 1,
-                NativeOp::Unlink(_) => retired += 1,
-                NativeOp::Rename(..) => renamed += 1,
-                _ => {}
+        let (mut counted, mut spares) = ([0; 4], 0);
+        loop {
+            let more = h.maintain().unwrap();
+            let mut call = [0; 4];
+            let mut spare = false;
+            for e in events(&h) {
+                match e {
+                    NativeOp::Sync(_) => call[0] += 1,
+                    NativeOp::Rename(_, _, to) => {
+                        call[1] += 1;
+                        spare |= run_file(&to);
+                    }
+                    NativeOp::Directory(_) => call[2] += 1,
+                    NativeOp::Unlink(_) => call[3] += 1,
+                    _ => {}
+                }
+            }
+            // A call that makes a run file ahead of need does nothing else: its header's
+            // sync, rename and directory sync, then the root naming it and its first head.
+            if spare {
+                assert_eq!(call, [3, 1, 1, 0], "a spare's call");
+                spares += 1;
+            } else {
+                (0..4).for_each(|i| counted[i] += call[i]);
+            }
+            if !more {
+                break;
             }
         }
         // Freeze publishes a log and manifest, syncs one root and its first head, and
-        // retires the old manifest. The flush creates its run file, syncs what it appended
-        // and then the root alone and its first head (LLP 1172.026.004.002.000 §2.6), and
-        // retires the frozen log.
+        // retires the old manifest. The flush syncs what it appended and then the root alone
+        // and its first head (LLP 1172.026.004.002.000 §2.6), and retires the frozen log.
+        // Three streams' spares are made first, and the flush's stream makes its next.
         assert_eq!(
-            (syncs, renamed, directories, retired),
-            (8, 3, 5, 2),
+            (counted, spares),
+            ([7, 2, 4, 2], 4),
             "freeze and flush barriers"
         );
-        println!("freeze and flush {size} entries: {syncs} file syncs, {renamed} renames, {directories} directory syncs, {retired} unlinks in {:?}",t.elapsed());
+        let [syncs, renamed, directories, retired] = counted;
+        println!("freeze and flush {size} entries: {syncs} file syncs, {renamed} renames, {directories} directory syncs, {retired} unlinks, and {spares} spares in {:?}",t.elapsed());
     }
 }
 
@@ -519,7 +534,15 @@ fn restart(
     let Disk::Two(v) = &h.disk else {
         unreachable!()
     };
-    let named: Vec<u32> = v.borrow().layout.files.iter().map(|f| f.number).collect();
+    let files = v.borrow().layout.files.clone();
+    let named: Vec<u32> = files.iter().map(|f| f.number).collect();
+    // Each of the three streams keeps a spare at rest, kept from before the cut or made again.
+    let spares = files.iter().filter(|f| f.end <= 16 && f.referenced == 0);
+    if spares.count() != 3 {
+        return Err(format!(
+            "at rest the layout names other than three spares: {files:?}"
+        ));
+    }
     let active = host.active(root.path()).unwrap();
     for e in fs::read_dir(active).unwrap() {
         let name = e.unwrap().file_name().to_string_lossy().into_owned();
@@ -580,6 +603,16 @@ fn explore(
 /// write and sync under every mode the model gives. Answers the images explored and the
 /// work covered.
 fn layout_cuts(seed: exact_store_web::native::runs::Seed, sliced: bool) -> Result<String, String> {
+    layout_cuts_with(seed, sliced, false)
+}
+
+/// The explorer, with `early` the seeded mutation of the order a call's operations reach the
+/// model: each run file's unlink before the root slot's last sync ahead of it.
+fn layout_cuts_with(
+    seed: exact_store_web::native::runs::Seed,
+    sliced: bool,
+    early: bool,
+) -> Result<String, String> {
     let options = Options {
         freeze_bytes: 1,
         level_bytes: 200,
@@ -602,6 +635,9 @@ fn layout_cuts(seed: exact_store_web::native::runs::Seed, sliced: bool) -> Resul
         host = host.with_families(starts).with_parts(limits, 1);
     }
     let mut h = host.create(root.path(), 11, 1).unwrap();
+    let slots = fs::metadata(host.active(root.path()).unwrap().join("0"))
+        .unwrap()
+        .ino();
     let (mut images, mut seen, mut created, mut retired) = (0, BTreeSet::new(), 0, 0);
     let started = std::time::Instant::now();
     for n in 1..=20u8 {
@@ -611,7 +647,10 @@ fn layout_cuts(seed: exact_store_web::native::runs::Seed, sliced: bool) -> Resul
         h.commit(&Batch::new([row]).unwrap(), Durability::Strict)
             .unwrap();
         while h.maintain().map_err(|e| format!("{e:?}"))? {}
-        let ops = events(&h);
+        let mut ops = events(&h);
+        if early {
+            unlink_early(&mut ops, slots);
+        }
         for op in &ops {
             match op {
                 NativeOp::Rename(_, _, to) if run_file(to) => created += 1,
@@ -629,17 +668,44 @@ fn layout_cuts(seed: exact_store_web::native::runs::Seed, sliced: bool) -> Resul
     }
     let counts = h.layout_counts();
     let reading = format!(
-        "{images} images, {} restarts; jobs {:?}, {} publications of jobs; {created} run files created, {retired} retired; {:?}",
+        "{images} images, {} restarts; jobs {:?}, {} publications of jobs and cleaning; {created} run files created, {retired} retired; {} cleaning publications emptied {} files; {:?}",
         seen.len(),
         counts.jobs,
         counts.slices,
+        counts.cleanings,
+        counts.emptied,
         started.elapsed()
     );
     let jobs: u64 = counts.jobs.iter().sum();
     if sliced && counts.slices < jobs + 8 {
         return Err(format!("{reading}: too few merges were sliced"));
     }
+    if counts.emptied == 0 || counts.created < 4 {
+        return Err(format!("{reading}: too little cleaning or file creation"));
+    }
     Ok(reading)
+}
+
+/// Moves each run file's unlink before the sync of the last root written ahead of it. A
+/// root is written to one of the slots file's first three units, and its first head after
+/// its sync.
+fn unlink_early(ops: &mut Vec<NativeOp>, slots: u64) {
+    let mut at = 0;
+    while at < ops.len() {
+        if matches!(&ops[at], NativeOp::Unlink(path) if run_file(path)) {
+            let root = ops[..at].iter().rposition(
+                |op| matches!(op, NativeOp::Write(id, to, _) if *id == slots && *to < 3 * UNIT),
+            );
+            let synced = root.and_then(|r| {
+                (r..at).find(|&i| matches!(&ops[i], NativeOp::Sync(id) if *id == slots))
+            });
+            if let Some(to) = synced {
+                let op = ops.remove(at);
+                ops.insert(to, op);
+            }
+        }
+        at += 1;
+    }
 }
 
 #[test]
@@ -669,15 +735,21 @@ fn seeded_root_slot_before_its_appended_file_is_synced_is_refused() {
 }
 
 #[test]
+fn seeded_unlink_before_the_root_that_drops_its_file_is_synced_is_refused() {
+    let seed = exact_store_web::native::runs::Seed::None;
+    println!("{}", layout_cuts_with(seed, false, true).unwrap_err());
+}
+
+#[test]
 fn seeded_append_below_the_published_end_is_refused() {
     let seed = exact_store_web::native::runs::Seed::AppendBelowEnd;
     println!("{}", layout_cuts(seed, false).unwrap_err());
 }
 
-/// A publication that creates no file (LLP 1172.026.004.002.000 §2.6) makes one barrier a
-/// run file it appended to and one for the slot, with no rename and no directory sync
-/// beyond a retirement's; one append stream begins a run file only once the open one
-/// holds half its seal. Answers the publications seen and the run files created.
+/// A publication that appends parts creates no file (LLP 1172.026.004.002.000 §2.6): it
+/// makes one barrier a run file it appended to and one for the slot, with no rename and no
+/// directory sync beyond a retirement's. A run file is made by a call that appends nothing.
+/// Answers the publications seen and the run files created.
 fn publications(seed: exact_store_web::native::runs::Seed) -> Result<String, String> {
     let options = Options {
         freeze_bytes: 1,
@@ -695,9 +767,7 @@ fn publications(seed: exact_store_web::native::runs::Seed) -> Result<String, Str
         .unwrap()
         .ino();
     events(&h);
-    let (mut runs, mut created, mut ends) = (BTreeSet::new(), 0, Vec::<(u64, u64)>::new());
-    let mut early = 0;
-    let mut plain = 0;
+    let (mut runs, mut created, mut plain) = (BTreeSet::new(), 0, 0);
     for n in 1..=40u8 {
         put(&mut h, n, Durability::Strict);
         events(&h);
@@ -706,23 +776,18 @@ fn publications(seed: exact_store_web::native::runs::Seed) -> Result<String, Str
             let ops = events(&h);
             let (mut appended, mut renames, mut dirs, mut unlinks, mut syncs) =
                 (BTreeSet::new(), 0, 0, 0, 0);
-            let mut slot = false;
+            let (mut slot, mut made) = (false, 0);
             for op in &ops {
                 match op {
                     NativeOp::Rename(id, _, to) => {
                         renames += 1;
                         if run_file(to) {
                             runs.insert(*id);
-                            created += 1;
-                            early += usize::from(ends.last().is_some_and(|e| e.1 < seal / 2));
-                            ends.push((*id, 0));
+                            (created, made) = (created + 1, made + 1);
                         }
                     }
-                    NativeOp::Write(id, at, b) if runs.contains(id) && *at >= UNIT => {
+                    NativeOp::Write(id, at, _) if runs.contains(id) && *at >= UNIT => {
                         appended.insert(*id);
-                        if let Some(e) = ends.iter_mut().find(|e| e.0 == *id) {
-                            e.1 = e.1.max((at + b.len()) as u64);
-                        }
                     }
                     NativeOp::Sync(id) => {
                         syncs += 1;
@@ -733,14 +798,23 @@ fn publications(seed: exact_store_web::native::runs::Seed) -> Result<String, Str
                     _ => {}
                 }
             }
-            if slot && !appended.is_empty() && renames == 0 {
+            if !appended.is_empty() && (renames > 0 || dirs != unlinks) {
+                return Err(format!(
+                    "a call appending to {} run files made {renames} renames and {} directory syncs beyond its retirements",
+                    appended.len(),
+                    dirs - unlinks
+                ));
+            }
+            if made > 1 {
+                return Err(format!("a call made {made} run files"));
+            }
+            if slot && !appended.is_empty() {
                 plain += 1;
                 // Each appended file, the root, and the root's first head.
-                if syncs != appended.len() + 2 || dirs != unlinks {
+                if syncs != appended.len() + 2 {
                     return Err(format!(
-                        "a publication appending to {} files made {syncs} barriers and {} directory syncs",
+                        "a publication appending to {} files made {syncs} barriers",
                         appended.len(),
-                        dirs - unlinks
                     ));
                 }
             }
@@ -749,11 +823,9 @@ fn publications(seed: exact_store_web::native::runs::Seed) -> Result<String, Str
             }
         }
     }
-    let reading = format!("{plain} publications created no file; {created} run files created");
-    if plain == 0 || early > 0 {
-        return Err(format!(
-            "{reading}, {early} before the open one held half its seal"
-        ));
+    let reading = format!("{plain} publications appended parts and created no file; {created} run files made ahead of need");
+    if plain == 0 || created < 4 {
+        return Err(format!("{reading}: too few"));
     }
     Ok(reading)
 }
@@ -765,7 +837,9 @@ fn a_publication_that_creates_no_file_renames_nothing() {
 }
 
 #[test]
-fn seeded_fresh_file_each_publication_is_refused() {
+fn seeded_job_making_its_file_inline_is_refused() {
     let seed = exact_store_web::native::runs::Seed::FreshFile;
-    println!("{}", publications(seed).unwrap_err());
+    let refusal = publications(seed).unwrap_err();
+    assert!(refusal.contains("renames"), "{refusal}");
+    println!("{refusal}");
 }

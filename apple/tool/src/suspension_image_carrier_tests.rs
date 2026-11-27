@@ -1,4 +1,5 @@
 use super::suspension_reply_fixture as fixture;
+use exact_apple_images::captured::both::Source;
 use exact_apple_images::captured::both::E;
 use exact_engine_api::*;
 use exact_engine_images::ImageScene;
@@ -34,7 +35,7 @@ fn image_companion_refuses_a_foreign_ticket_without_spending_the_owners_ticket()
             100.,
             17.,
             Some(measure),
-            raw_links(&bytes),
+            raw_links::<Source>(&bytes),
         );
         assert!(!raw.is_null());
         let revision = exact_images_take(raw);

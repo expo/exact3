@@ -144,10 +144,10 @@ fn list_plan(command: &str) -> Vec<u8> {
     count = count + 1
 {command}  view
     column
-      button "Go" press=go
+      button "Go" press=go testId="go"
       list id="feed" virtualized=true width=180 height=80 estimated-item-height=20
         for i in range(81) key=i
-          text `${{i}}` height=20
+          text `${{i}}` height=20 testId=`row-${{i}}`
 "#
     );
     contract::compile(&source).unwrap().encode()
@@ -220,14 +220,36 @@ fn list_seek_registry_seed_reverses_the_rows() {
 
 #[test]
 fn list_seek_registry_refuses_a_replacement_that_adds_a_seek() {
+    use exact_apple_images::captured;
     use exact_apple_session as session;
-    use exact_engine_api::Metrics;
-    use std::ffi::c_void;
+    use exact_engine_api::{Acknowledgement, Answered, Engine, Event, Metrics, Question, Verdict};
+    use session::links::{exact_links_create, list_seek, lists};
 
-    extern "C" {
-        fn exact_links_create() -> *mut c_void;
-        fn exact_links_lists(links: *mut c_void);
-        fn exact_links_list_seek(links: *mut c_void);
+    fn seek_last_row<E: Engine>(engine: &mut E) {
+        let find = |engine: &mut E, name: &str| {
+            engine
+                .sync(Question::Find {
+                    test_id: name.into(),
+                })
+                .unwrap()
+        };
+        let first = engine.take_revision().unwrap().unwrap().header;
+        assert_eq!(
+            engine.acknowledge(Acknowledgement::new(
+                first.session,
+                first.revision,
+                first.generation
+            )),
+            Verdict::Accepted
+        );
+        assert!(matches!(find(engine, "row-80"), Answered::Node(None)));
+        let Answered::Node(Some(node)) = find(engine, "go") else {
+            panic!("find the seek button");
+        };
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        assert!(matches!(find(engine, "row-80"), Answered::Node(Some(_))));
+        assert!(engine.take_revision().unwrap().is_some());
     }
 
     unsafe extern "C" fn measure(_: *const u8, _: usize, size: f32, _: f32, out: *mut Metrics) {
@@ -241,11 +263,11 @@ fn list_seek_registry_refuses_a_replacement_that_adds_a_seek() {
     let original = list_plan("");
     let replacement = list_plan(ROW_SEEK);
     check_list_calls(&swift(&original).unwrap(), &["lists"]);
-    let load = |plan: &[u8], include_seek: bool| unsafe {
+    type Row = unsafe extern "C" fn(*mut std::ffi::c_void);
+    let load = |plan: &[u8], rows: &[Row], seek: bool| unsafe {
         let links = exact_links_create();
-        exact_links_lists(links);
-        if include_seek {
-            exact_links_list_seek(links);
+        for select in rows {
+            select(links);
         }
         let raw = session::create::<true>(
             (plan.as_ptr(), plan.len()),
@@ -261,24 +283,54 @@ fn list_seek_registry_refuses_a_replacement_that_adds_a_seek() {
         let error = std::str::from_utf8(std::slice::from_raw_parts(error, len))
             .unwrap()
             .to_owned();
-        let revision = session::exact_session_take(raw);
-        if !revision.is_null() {
+        let saw_revision = if seek {
+            seek_last_row((&mut *raw.cast::<session::Session>()).engine().unwrap());
+            true
+        } else {
+            let revision = session::exact_session_take(raw);
             session::exact_revision_release(revision);
-        }
+            !revision.is_null()
+        };
         session::exact_session_free(raw);
-        (error, !revision.is_null())
+        (error, saw_revision)
     };
-    assert_eq!(load(&original, false), (String::new(), true));
+    let window: &[Row] = &[lists::select];
+    let replaced_seek: &[Row] = &[list_seek::select, lists::select];
+    for rows in [window, replaced_seek] {
+        assert_eq!(load(&original, rows, false), (String::new(), true));
+        assert_eq!(
+            load(&replacement, rows, false),
+            (
+                "missing links: seek; supply these capability links".into(),
+                false
+            )
+        );
+    }
     assert_eq!(
-        load(&replacement, false),
-        (
-            "missing links: seek; supply these capability links".into(),
-            false
-        )
+        load(&replacement, &[lists::select, list_seek::select], true),
+        (String::new(), true)
     );
-    assert_eq!(load(&replacement, true), (String::new(), true));
+    unsafe {
+        let links = captured::exact_links_create();
+        lists::select(links);
+        captured::exact_links_list_seek(links);
+        let raw = captured::both::plain_scroll(
+            replacement.as_ptr(),
+            replacement.len(),
+            2,
+            390.,
+            700.,
+            17.,
+            Some(measure),
+            links,
+        );
+        type Captured = session::captured_session::Session<captured::both::E>;
+        seek_last_row((&mut *raw.cast::<Captured>()).engine().unwrap());
+        captured::both::exact_session_free(raw);
+    }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "builds and links the release session archive with the Linux linker"]
 fn list_seek_registry_archive_keeps_seek_code_outside_the_window_row() {
@@ -366,6 +418,305 @@ fn list_seek_registry_archive_keeps_seek_code_outside_the_window_row() {
         .iter()
         .any(|symbol| symbol.ends_with("IntoView>::queue_command")));
 }
+#[cfg(target_os = "macos")]
+const DRIVER_SYMBOLS: [(&str, &str); 4] = [
+    ("fulfill_reported", "16fulfill_reported"),
+    ("drive_seek", "10drive_seek"),
+    ("apply_into_views", "16apply_into_views"),
+    ("LiveUndo::restore", "8LiveUndo7restore"),
+];
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds the Canvas input archive with its drawing configuration"]
+fn canvas_input_archive_omits_the_captured_constructors() {
+    use std::process::Command;
+
+    let root = crate::root();
+    let target = root.join("target");
+    let build = Command::new("cargo")
+        .current_dir(&root)
+        .env("CARGO_INCREMENTAL", "0")
+        .env(
+            "RUSTFLAGS",
+            "--cfg exact_native --cfg exact_canvas_draw --cfg exact_apple_canvas",
+        )
+        .args([
+            "build",
+            "--locked",
+            "-p",
+            "exact-apple-inputs",
+            "--lib",
+            "--features",
+            "exact-apple-session/canvas-draw",
+            "--target-dir",
+        ])
+        .arg(&target)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let nm = Command::new("xcrun")
+        .args(["nm", "--no-llvm-bc", "-gUj"])
+        .arg(target.join("debug/libexact_apple_inputs.a"))
+        .output()
+        .unwrap();
+    assert!(
+        nm.status.success(),
+        "{}",
+        String::from_utf8_lossy(&nm.stderr)
+    );
+    let symbols = String::from_utf8(nm.stdout).unwrap();
+    assert!(symbols
+        .lines()
+        .any(|symbol| symbol == "_exact_links_create"));
+    let constructors: Vec<_> = symbols
+        .lines()
+        .filter(|symbol| symbol.starts_with("_exact_clock_shown_create"))
+        .collect();
+    assert!(
+        constructors.is_empty(),
+        "drawing archive exports {constructors:?}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+fn driver_bytes(map: &[u8]) -> [u64; 4] {
+    let map = String::from_utf8_lossy(map);
+    let (_, symbols) = map
+        .split_once("# Symbols:\n# Address\tSize    \tFile  Name\n")
+        .expect("live link-map symbols");
+    let mut bytes = [0; 4];
+    for line in symbols
+        .lines()
+        .take_while(|line| *line != "# Dead Stripped Symbols:")
+        .filter(|line| line.starts_with("0x"))
+    {
+        let (_, row) = line.split_once('\t').expect("symbol address");
+        let (size, name) = row.split_once('\t').expect("symbol size");
+        let (_, name) = name.split_once("] ").expect("symbol object");
+        if name.starts_with("__RNvM") && name.contains("12exact_runner") {
+            for (index, (_, encoded)) in DRIVER_SYMBOLS.iter().enumerate() {
+                if name.contains(encoded) {
+                    bytes[index] += u64::from_str_radix(size.trim_start_matches("0x"), 16)
+                        .expect("hexadecimal symbol size");
+                }
+            }
+        }
+    }
+    bytes
+}
+
+#[cfg(target_os = "macos")]
+fn check_driver_selection(bytes: [u64; 4], reply: bool, seek: bool) -> Vec<String> {
+    // Ordinary document commits also restore their live-time records on refusal.
+    [
+        (Some(reply), bytes[0]),
+        (Some(seek), bytes[1]),
+        (None, bytes[2]),
+    ]
+    .into_iter()
+    .enumerate()
+    .filter_map(|(i, (present, bytes))| {
+        let wrong = present.map_or(!seek && bytes != 0, |present| present != (bytes != 0));
+        wrong.then(|| format!("{}: {bytes} B", DRIVER_SYMBOLS[i].0))
+    })
+    .collect()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "links optimized Apple session archives with the release linker"]
+fn hello_session_archives_omit_unselected_reply_and_seek() {
+    use std::{fs, process::Command};
+
+    fn run(command: &mut Command) {
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{command:?}: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let root = crate::root();
+    let target = root.join("target");
+    let work = target.join(format!("apple-constructor-links-{}", std::process::id()));
+    fs::create_dir(&work).unwrap();
+    let hello = contract::compile_path(&root.join("apps/hello/app.contract"))
+        .unwrap()
+        .encode();
+    let reply_plan = contract::compile(include_str!(
+        "../../../engine/interim/tests/fixtures/one_reply.contract"
+    ))
+    .unwrap()
+    .encode();
+    let window = list_plan("");
+    let seek_plan = list_plan(ROW_SEEK);
+    let mut failures = Vec::new();
+    for (name, package, archive, prefix) in [
+        ("fixed", "exact-apple-session", "session", "exact_session"),
+        (
+            "fixed-transport",
+            "exact-apple-transport",
+            "transport",
+            "exact_session",
+        ),
+        (
+            "captured",
+            "exact-apple-inputs",
+            "inputs",
+            "exact_clock_shown",
+        ),
+        ("shown", "exact-apple-shown", "shown", "exact_clock_shown"),
+    ] {
+        run(Command::new("cargo")
+            .current_dir(&root)
+            .env("CARGO_INCREMENTAL", "0")
+            .args([
+                "build",
+                "--locked",
+                "-p",
+                package,
+                "--lib",
+                "--release",
+                "--config",
+                "apple/tool/release.toml",
+                "--target-dir",
+            ])
+            .arg(&target));
+        for (product, bytes, reply, seek) in [
+            ("hello", &hello, false, false),
+            ("reply", &reply_plan, true, false),
+            ("window", &window, false, false),
+            ("seek", &seek_plan, false, true),
+        ] {
+            if (name == "fixed-transport") != reply && matches!(name, "fixed" | "fixed-transport") {
+                continue;
+            }
+            let stem = format!("{name}-{product}");
+            let plan = work.join(format!("{stem}.plan"));
+            let source = work.join(format!("{stem}.c"));
+            let binary = work.join(&stem);
+            let map = work.join(format!("{stem}.map"));
+            fs::write(&plan, bytes).unwrap();
+            let rows = required_rows(&Interim::required_links(bytes).unwrap());
+            let (header, _) = emit(&rows, false).unwrap();
+            let calls: String = rows
+                .iter()
+                .map(|name| format!("exact_links_{name}(links);\n"))
+                .collect();
+            fs::write(
+                &source,
+                format!("{header}\nstatic void select_links(void *links) {{\n{calls}}}\n{PROBE}"),
+            )
+            .unwrap();
+            let constructor = if prefix == "exact_clock_shown" && rows.contains(&"lists") {
+                "create_inputs"
+            } else {
+                "create"
+            };
+            run(Command::new("xcrun")
+                .arg("clang")
+                .arg(&source)
+                .args([
+                    format!("-DCREATE={prefix}_{constructor}"),
+                    format!("-DTAKE={prefix}_take"),
+                    format!("-DERROR={prefix}_error"),
+                    format!("-DFREE={prefix}_free"),
+                    format!("-Wl,-dead_strip,-map,{}", map.display()),
+                ])
+                .arg(target.join(format!("release/libexact_apple_{archive}.a")))
+                .args(["-liconv", "-o"])
+                .arg(&binary));
+            run(Command::new(&binary).arg(&plan));
+            if let Some((replacement, missing)) = match product {
+                "hello" => Some((&reply_plan, "requests")),
+                "window" => Some((&seek_plan, "seek")),
+                _ => None,
+            } {
+                fs::write(&plan, replacement).unwrap();
+                let refusal = Command::new(&binary).arg(&plan).output().unwrap();
+                let message = String::from_utf8_lossy(&refusal.stderr);
+                let expected = format!("missing links: {missing}; supply these capability links");
+                if refusal.status.code() != Some(1) || message != expected {
+                    failures.push(format!(
+                        "{stem} replacement: expected {expected}, got {message}"
+                    ));
+                }
+            }
+            let sizes = driver_bytes(&fs::read(map).unwrap());
+            for ((symbol, _), bytes) in DRIVER_SYMBOLS.iter().zip(sizes) {
+                println!("{stem} {symbol}: {bytes} B");
+            }
+            failures.extend(
+                check_driver_selection(sizes, reply, seek)
+                    .into_iter()
+                    .map(|s| format!("{stem} {s}")),
+            );
+            if reply || seek {
+                let refusal = check_driver_selection(sizes, false, false).join(", ");
+                let entry = DRIVER_SYMBOLS[usize::from(seek)].0;
+                if !refusal.contains(entry) {
+                    failures.push(format!("{stem} seed accepted without {entry}"));
+                }
+                println!("{stem} seed refused the extra entry: {refusal}");
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[cfg(target_os = "macos")]
+const PROBE: &str = r#"
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+struct metrics { float width, height, baseline; };
+typedef void (*measure)(const uint8_t *, size_t, float, float, struct metrics *);
+extern void *CREATE(const uint8_t *, size_t, uint64_t, float, float, float, measure, void *);
+extern void *TAKE(void *);
+extern const uint8_t *ERROR(void *, size_t *);
+extern void FREE(void *);
+extern void exact_revision_release(void *);
+
+static void measure_text(const uint8_t *text, size_t len, float size, float width, struct metrics *out) {
+    *out = (struct metrics){size, size, size * 0.8};
+}
+
+int main(int argc, char **argv) {
+    assert(argc == 2);
+    FILE *plan = fopen(argv[1], "rb");
+    assert(plan && fseek(plan, 0, SEEK_END) == 0);
+    long size = ftell(plan);
+    assert(size > 0 && fseek(plan, 0, SEEK_SET) == 0);
+    uint8_t *bytes = malloc((size_t)size);
+    assert(bytes && fread(bytes, 1, (size_t)size, plan) == (size_t)size);
+    fclose(plan);
+    void *links = exact_links_create();
+    select_links(links);
+    void *session = CREATE(bytes, (size_t)size, 1, 390, 700, 17, measure_text, links);
+    free(bytes);
+    size_t len = 0;
+    const uint8_t *error = ERROR(session, &len);
+    if (len) {
+        fwrite(error, 1, len, stderr);
+        FREE(session);
+        return 1;
+    }
+    void *revision = TAKE(session);
+    assert(revision);
+    exact_revision_release(revision);
+    FREE(session);
+}
+"#;
+
 #[test]
 fn unknown_admission_name_refuses_generation() {
     assert!(emit(&["unrecognised"], false).is_err());

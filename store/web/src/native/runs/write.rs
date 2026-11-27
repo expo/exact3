@@ -79,23 +79,43 @@ pub(crate) fn freeze<F: FileLayer + FileInventory>(s: &mut WebStore<F>) -> Resul
     Ok(true)
 }
 
-/// Where a job's bytes go: the open run file from the next tear unit past its published
-/// end, and a fresh file before an append would carry it past 16 MiB.
+/// Where a job's bytes go: its stream's open file from the next tear unit past its
+/// published end, and the stream's spare once an append would carry the open file past its
+/// seal. With no spare left, appends go on in the file they are in.
 pub(crate) struct Appends {
     file: u32,
     end: u64,
+    spare: Option<u32>,
     /// The files this job appended to, each with the end of what it appended, which its
-    /// publication syncs; and the files it created.
+    /// publication syncs.
     pub(crate) touched: Vec<(u32, u64)>,
-    created: Vec<u32>,
-    ahead: u32,
+    /// Appends past the seal for want of a spare.
+    overrun: u64,
     pub(crate) written: [u64; 2],
     seal: u64,
+    /// A seeded job makes its file inline, at these numbers.
+    #[cfg(any(test, feature = "observe"))]
+    inline: Option<(u32, Vec<u32>)>,
 }
 
 impl Appends {
-    /// Appends `bytes`, beginning a fresh run file where the open one would pass 16 MiB,
-    /// and answers their place.
+    /// Where nothing is appended: a publication of the list alone.
+    pub(crate) fn none() -> Self {
+        Self {
+            file: 0,
+            end: 0,
+            spare: None,
+            touched: Vec::new(),
+            overrun: 0,
+            written: [0; 2],
+            seal: 0,
+            #[cfg(any(test, feature = "observe"))]
+            inline: None,
+        }
+    }
+
+    /// Appends `bytes`, going on in the spare where the open file would pass its seal, and
+    /// answers their place.
     pub(crate) fn append<F: FileLayer + RunFiles>(
         &mut self,
         files: &mut F,
@@ -103,11 +123,21 @@ impl Appends {
         cause: Cause,
     ) -> Result<(u32, u64), Refusal> {
         if self.file == 0 || (self.end + bytes.len() as u64 > self.seal && self.end > UNIT) {
-            let number = self.ahead;
-            self.ahead = number.checked_add(1).ok_or(Refusal::Full)?;
-            files.create_run(number).map_err(file_error)?;
-            self.created.push(number);
-            (self.file, self.end) = (number, UNIT);
+            #[cfg(any(test, feature = "observe"))]
+            if let Some((ahead, made)) = &mut self.inline {
+                let number = *ahead;
+                *ahead = number.checked_add(1).ok_or(Refusal::Full)?;
+                files
+                    .create_run(number)
+                    .map_err(crate::format::file_error)?;
+                made.push(number);
+                self.spare = Some(number);
+            }
+            match self.spare.take() {
+                Some(number) => (self.file, self.end) = (number, UNIT),
+                None if self.file != 0 => self.overrun += 1,
+                None => return Err(crate::format::damage("a run stream has no file")),
+            }
         }
         let (file, at) = (self.file, self.end);
         crate::write_span!(Write, bytes.len(), files.write(file, at, bytes)).map_err(file_error)?;
@@ -266,7 +296,8 @@ impl Parts {
             .collect();
         #[cfg(any(test, feature = "observe"))]
         let kind = self.kind(job, &s.options);
-        let mut out = self.appends(s.ahead);
+        let stream = self.stream(job);
+        let mut out = self.appends(stream, s.ahead);
         // A merge, and a flush that merges into runs, are published in slices.
         if job.to > job.from {
             let frozen = job.frozen.then(|| Frozen::of(&s.frozen));
@@ -277,7 +308,7 @@ impl Parts {
                 frozen: job.frozen && ended,
                 ..job
             };
-            self.finish_job(s, &out, published)?;
+            self.finish_job(s, &out, published, stream)?;
             #[cfg(any(test, feature = "observe"))]
             self.count_job(kind, &out, started);
             let _ = started;
@@ -316,29 +347,37 @@ impl Parts {
             (merging.from, merging.to) = (merging.from + added, merging.to + added);
         }
         self.list.splice(0..0, run);
-        self.finish_job(s, &out, job)?;
+        self.finish_job(s, &out, job, stream)?;
         #[cfg(any(test, feature = "observe"))]
         self.count_job(kind, &out, true);
         Ok(())
     }
 
-    /// Where a job's bytes go: the open run file from the next tear unit past its end.
-    fn appends(&self, ahead: u32) -> Appends {
-        let open = self.open.and_then(|n| self.files.get(&n));
+    /// Where a job of `stream` appends: its open file from the next tear unit past its end,
+    /// unless a third of what it holds past its header is dead, which seals it; then its
+    /// spare.
+    pub(crate) fn appends(&mut self, stream: usize, _ahead: u32) -> Appends {
+        let open = self.streams[stream].open.and_then(|n| self.files.get(&n));
+        let open = open.filter(|f| f.referenced * 3 >= super::clean::used(f) * 2);
         #[cfg(any(test, feature = "observe"))]
         let open = open.filter(|_| self.seed != super::Seed::FreshFile);
         let (file, end) = match open {
             Some(f) => (f.number, self.start(f.end)),
             None => (0, 0),
         };
+        if file == 0 {
+            self.streams[stream].open = None;
+        }
         Appends {
             file,
             end,
+            spare: self.streams[stream].spare,
             touched: Vec::new(),
-            created: Vec::new(),
-            ahead,
+            overrun: 0,
             written: [0; 2],
             seal: self.seal,
+            #[cfg(any(test, feature = "observe"))]
+            inline: (self.seed == super::Seed::FreshFile).then(|| (_ahead, Vec::new())),
         }
     }
 
@@ -358,29 +397,48 @@ impl Parts {
         Ok(Run::new(root, sums, Some(parts)))
     }
 
-    /// Lists the files a job created, publishes the list, and charges what it wrote.
-    fn finish_job<F: FileLayer + FileInventory + RunFiles>(
+    /// Takes the stream's spare where the job went on in it, publishes the list, and
+    /// charges what it wrote.
+    pub(crate) fn finish_job<F: FileLayer + FileInventory + RunFiles>(
         &mut self,
         s: &mut WebStore<F>,
         out: &Appends,
         job: Job,
+        stream: usize,
     ) -> Result<(), Refusal> {
-        // The table's pages may begin a file too; the next file the host makes follows both.
-        s.ahead = out.ahead;
-        s.requests.needed = vec![s.ahead];
-        for &number in &out.created {
-            let file = RunFile {
-                number,
-                end: 16,
-                referenced: 0,
-            };
-            self.files.insert(number, file);
+        #[cfg(any(test, feature = "observe"))]
+        if let Some((ahead, made)) = &out.inline {
+            s.ahead = *ahead;
+            s.requests.needed = vec![s.ahead];
+            for &number in made {
+                let end = super::spare::HEADER;
+                let file = RunFile {
+                    number,
+                    end,
+                    referenced: 0,
+                };
+                self.files.insert(number, file);
+            }
         }
+        let held = &mut self.streams[stream];
         if out.file != 0 {
-            self.open = Some(out.file);
+            if held.spare == Some(out.file) {
+                held.spare = None;
+            }
+            held.open = Some(out.file);
         }
+        self.stalled = false;
         self.publish(s, out, job)?;
         s.written.1 += out.written[0] + out.written[1];
+        #[cfg(any(test, feature = "observe"))]
+        {
+            let mut counts = self.counts.get();
+            counts.overrun += out.overrun;
+            counts.streams[stream] += out.written[0] + out.written[1];
+            self.counts.set(counts);
+            let mut origin = self.origin.borrow_mut();
+            origin.extend(out.touched.iter().map(|&(file, _)| (file, stream)));
+        }
         Ok(())
     }
 
@@ -390,6 +448,7 @@ impl Parts {
         counts.written[kind] += out.written[0];
         counts.written[4] += out.written[1];
         counts.jobs[kind] += u64::from(started);
+        counts.beside += u64::from(started && kind != 0 && self.cleaning.is_some());
         counts.slices += 1;
         counts.merging = self.merging.is_some();
         counts.largest = counts.largest.max(out.written[0] + out.written[1]);
@@ -717,7 +776,7 @@ impl Parts {
 
     /// Syncs each run file the job appended to, then writes and syncs the root slot naming
     /// the list; then hands the host the files no root reaches.
-    fn publish<F: FileLayer + FileInventory + RunFiles>(
+    pub(crate) fn publish<F: FileLayer + FileInventory + RunFiles>(
         &mut self,
         s: &mut WebStore<F>,
         out: &Appends,
@@ -752,11 +811,10 @@ impl Parts {
         let slot = 1 - s.slot;
         manifest::write(files, slot, state)?;
         // A file nothing reaches leaves the layout that retires it.
-        let open = self.open;
         let dead: Vec<u32> = self
             .files
             .values()
-            .filter(|f| f.referenced == 0 && Some(f.number) != open)
+            .filter(|f| f.referenced == 0 && !self.in_use(f.number))
             .map(|f| f.number)
             .collect();
         let layout = Layout {
@@ -786,7 +844,26 @@ impl Parts {
                 .retain(|place, _| place.0 != *number);
         }
         s.requests.finished.extend(retired.into_iter().chain(dead));
+        #[cfg(any(test, feature = "observe"))]
+        self.count_files();
         Ok(())
+    }
+
+    /// The run files' bytes and those reachable, and the dead bytes by stream.
+    #[cfg(any(test, feature = "observe"))]
+    fn count_files(&self) {
+        let mut counts = self.counts.get();
+        counts.files = [0; 2];
+        counts.dead = [0; 4];
+        let origin = self.origin.borrow();
+        for f in self.files.values() {
+            let end = f.end;
+            counts.files[0] += end;
+            counts.files[1] += f.referenced;
+            let stream = origin.get(&f.number).copied().unwrap_or(3);
+            counts.dead[stream] += end.saturating_sub(f.referenced + UNIT);
+        }
+        self.counts.set(counts);
     }
 
     /// Each run file's referenced bytes: the parts and table pages the list reaches in it.
@@ -804,6 +881,14 @@ impl Parts {
                 out: None,
             };
             let pages = Table::new(io).pages(self.list[at].root)?;
+            // Seeded: cleaning leaves pages behind and retires their file all the same.
+            #[cfg(any(test, feature = "observe"))]
+            let pages: Vec<_> = match (self.seed, self.emptying()) {
+                (super::Seed::PartsOnly, Some(file)) => {
+                    pages.into_iter().filter(|r| r.file != file).collect()
+                }
+                _ => pages,
+            };
             reached.extend(pages.iter().map(|r| (r.file, PAGE as u64)));
             held.extend(pages.iter().map(|r| (r.file, r.offset)));
         }

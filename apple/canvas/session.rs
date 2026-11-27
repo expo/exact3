@@ -5,7 +5,7 @@ use exact_engine_api::{
     Viewport,
 };
 use exact_engine_carrier::{DrawCarrier, DrawWork};
-use exact_engine_interim::{Drawing, DrawingCapability, Linked};
+use exact_engine_interim::{Declared, Drawing, DrawingCapability};
 use std::{
     collections::VecDeque,
     sync::{
@@ -228,7 +228,7 @@ pub unsafe fn create<D: exact_engine_carrier::DrawingSource>(
         signal,
         release,
     };
-    let links: Linked = *Box::from_raw(links.cast());
+    let links = crate::links::Registry::<Declared>::take(links).linked;
     let bytes = slice::from_raw_parts(bytes, len);
     let made = (|| -> Result<Session, String> {
         let executable = std::env::current_exe().map_err(|error| error.to_string())?;

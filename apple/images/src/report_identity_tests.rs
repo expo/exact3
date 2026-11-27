@@ -26,7 +26,8 @@ impl Host {
                 844.,
                 17.,
                 Some(measure),
-                Box::into_raw(Box::new(Linked(Links::ALL, WALK))).cast(),
+                exact_apple_session::links::Registry::<Source>::new(Linked(Links::ALL, WALK))
+                    .into_raw(),
             )
         });
         assert!(!host.0.is_null());

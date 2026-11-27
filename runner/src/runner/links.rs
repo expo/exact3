@@ -71,17 +71,25 @@ impl<D: DataSource> RunnerSelection<D> {
     /// Build the selection with the reply entry installed by the host registry.
     #[inline(always)]
     pub fn with_reply_driver(
+        links: RunnerLinks,
+        requests: Option<&'static RequestLinks>,
+        reply: Option<ReplyDriver<D>>,
+    ) -> Self {
+        let seek = links.lists.is_some_and(crate::ListLinks::has_seek);
+        Self::with_entries(links, requests, reply, seek.then(Runner::seek_driver))
+    }
+
+    /// Use the two typed entries supplied by the product registry.
+    pub fn with_entries(
         mut links: RunnerLinks,
         requests: Option<&'static RequestLinks>,
         reply: Option<ReplyDriver<D>>,
+        seek: Option<SeekDriver<D>>,
     ) -> Self {
         links.requests = requests;
         Self {
             links,
-            seek: links
-                .lists
-                .is_some_and(crate::ListLinks::has_seek)
-                .then_some(Runner::drive_seek),
+            seek,
             reply: requests.and(reply),
         }
     }
