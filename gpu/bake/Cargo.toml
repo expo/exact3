@@ -1,0 +1,16 @@
+[package]
+name = "exact-gpu-bake"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+exact-gpu-device = { path = "../device" }
+exact-gpu-manifest = { path = "../manifest" }
+naga = { version = "=30.0.2", features = ["wgsl-in", "msl-out"] }
+naga-types = "=30.0.2"
+
+[dev-dependencies]
+exact-gpu-web-fixture = { path = "../web/fixture" }
+exact-gpu-wgpu = { path = "../wgpu" }
+pollster = "0.4"

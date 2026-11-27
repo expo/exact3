@@ -86,12 +86,13 @@ fn root_generation(b: &[u8]) -> Option<u64> {
     let flags = u32_at(b, 52)?;
     let log = |j: usize| u32_at(b, 64 + 4 * j).unwrap_or(0);
     let id = |j: usize| u64_at(b, 72 + 8 * j).unwrap_or(0);
-    let named = |j: usize| (log(j) == 0) == (id(j) == 0) && (log(j) != 0 || flags & (2 << j) == 0);
+    // The one flag is `selected`.
+    let named = |j: usize| (log(j) == 0) == (id(j) == 0);
     let generation = u64_at(b, 32)?;
     (generation >= 1
         && u32_at(b, 48)? >= 1
         && u64_at(b, 56)? != 0
-        && flags & !7 == 0
+        && flags & !1 == 0
         && log(1) != 0
         && named(0)
         && named(1)
@@ -157,6 +158,41 @@ pub fn read_native(partition: u128, selector: &[u8], files: &BTreeMap<String, Ve
     decode(partition, selector, files).unwrap_or_else(|e| e)
 }
 
+/// What a reader in another process reads: each log the selected root names only to the
+/// synced end the newer valid head gives it, or to its header where no head names it
+/// (LLP 1172.026.004.002.001 §2, the slots), so no row it returns rests on a page a
+/// failed writeback can drop.
+pub fn read_native_synced(partition: u128, selector: &[u8], files: &Image) -> Outcome {
+    let mut synced = files.clone();
+    let owner = selector_store(selector);
+    let slots = files.get("0").filter(|s| s.len() == SLOTS * UNIT);
+    if let (Some(owner), Some(slots)) = (owner, slots) {
+        let root = slots[..3 * UNIT]
+            .chunks_exact(UNIT)
+            .filter_map(|b| Some((root_generation(b)?, b)))
+            .max_by_key(|r| r.0);
+        let head = newer_head(&owner, slots).ok().flatten();
+        if let Some((_, b)) = root {
+            for i in 0..2 {
+                let (n, id) = (
+                    u32_at(b, 64 + 4 * i).unwrap(),
+                    u64_at(b, 72 + 8 * i).unwrap(),
+                );
+                let named = head.as_ref().and_then(|h| {
+                    (0..2)
+                        .find(|&j| (h.logs[j], h.identities[j]) == (n, id))
+                        .map(|j| h.ends[j])
+                });
+                let end = usize::try_from(named.unwrap_or(UNIT as u64)).unwrap_or(usize::MAX);
+                if let Some(log) = synced.get_mut(&format!("l{n}")) {
+                    log.truncate(end);
+                }
+            }
+        }
+    }
+    read_native(partition, selector, &synced)
+}
+
 /// The epoch the root records; an open at a higher epoch publishes a root that carries it.
 fn epoch_of(root: &[u8], _selector: &[u8]) -> u64 {
     u64_at(root, 40).unwrap_or(0)
@@ -181,12 +217,12 @@ fn decode(partition: u128, selector: &[u8], files: &Image) -> Result<Outcome, Ou
         }
     }
     roots.sort_by_key(|r| r.0);
+    if roots.windows(2).any(|w| w[0].0 == w[1].0) {
+        return refuse(Rule::Manifest);
+    }
     let (generation, root) = roots
         .pop()
         .ok_or(Outcome::CannotRecover(Rule::NoManifest))?;
-    if roots.last().is_some_and(|r| r.0 == generation) {
-        return refuse(Rule::Manifest);
-    }
     // A head follows its root's sync, and the anchor's slot is not written while a head is
     // under it: a head above every valid root says that root was damaged after its sync.
     if newer_head(&owner, slots)?.is_some_and(|h| h.root > generation) {
@@ -233,22 +269,16 @@ fn decode(partition: u128, selector: &[u8], files: &Image) -> Result<Outcome, Ou
 }
 
 /// The logs a root names, each unpacked to format 1's log, into `virtual_files`. A log is
-/// `l<n>`, or `l<n>-<its identity in 16 hex digits>` where the root's flag says a
-/// recovery wrote it.
+/// `l<n>`, its file number.
 fn logs_of(root: &[u8], files: &Image, virtual_files: &mut Files) -> Result<Vec<u32>, Outcome> {
     let mut named = Vec::new();
-    let flags = u32_at(root, 52).unwrap_or(0);
     for i in 0..2 {
         let n = u32_at(root, 64 + 4 * i).unwrap();
         if n == 0 {
             continue;
         }
         let id = u64_at(root, 72 + 8 * i).unwrap();
-        let name = if flags & (2 << i) != 0 {
-            format!("l{n}-{id:016x}")
-        } else {
-            format!("l{n}")
-        };
+        let name = format!("l{n}");
         let bytes = files
             .get(&name)
             .ok_or(Outcome::CannotRecover(Rule::Missing))?;

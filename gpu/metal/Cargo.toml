@@ -1,0 +1,34 @@
+[package]
+name = "exact-gpu-metal"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+exact-gpu-device = { path = "../device" }
+exact-gpu-manifest = { path = "../manifest" }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+objc2 = { version = "0.6.5", features = ["exception"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSString", "NSError", "NSURL", "std"] }
+objc2-metal = { version = "0.3.2", default-features = false, features = [
+    "std", "block2", "MTLDrawable", "dispatch2", "MTLDevice", "MTLCommandQueue", "MTLCommandBuffer", "MTLCommandEncoder",
+    "MTLBlitCommandEncoder", "MTLRenderCommandEncoder", "MTLRenderPass", "MTLRenderPipeline",
+    "MTLAllocation", "MTLResource", "MTLBuffer", "MTLTexture", "MTLSampler", "MTLDepthStencil",
+    "MTLBinaryArchive", "MTLLibrary", "MTLEvent", "MTLPixelFormat", "MTLTypes", "MTLArgument",
+] }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CALayer", "CAMetalLayer", "objc2-core-foundation", "objc2-core-graphics", "objc2-metal"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFCGTypes"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGColorSpace"] }
+dispatch2 = "0.3.1"
+block2 = "0.6.2"
+
+[dev-dependencies]
+exact-gpu-bake = { path = "../bake" }
+exact-gpu-wgpu = { path = "../wgpu" }
+exact-gpu-web-fixture = { path = "../web/fixture" }
+pollster = "0.4"
+exact-gpu-ring-fixture = { path = "../ring/fixture" }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-metal = { version = "0.3.2", default-features = false, features = ["MTLCaptureManager"] }

@@ -1705,6 +1705,7 @@ grow = [
     [1, "The independent reader keeps to a part's listed interval, so it reads a layout with a merge in progress (LLP 1172.026.004.002.000 §3)."],
     [6, "Refuse a selected root at the last commit number and check the successor before replaying each log."],
     [132, "Native format 2's bytes of slice 2 (LLP 1172.026.004.002.001 §2, §5, §6) read from their text: the 64-byte frame header under the log's store and file identities, the chain walk with its session rule, floors and their copies and the witnesses past its end, the zero read past it, CRC-32 enclosing sums, three roots and two heads with two heads of one generation and a root that cannot advance refused, the 212-byte manifest file and the selector without its epoch; the reader is 1,504 counted lines."],
+    [27, "A reader in another process (LLP 1172.026.004.002.001 §2): each log the selected root names read only to the synced end the newer valid head gives it, or to its header; logs named by number alone, with no recovery flag. 1,504 to 1,531 counted lines."],
 ]
 
 [[piece]]
@@ -1816,7 +1817,11 @@ check = "cargo test --manifest-path gpu/device/Cargo.toml"
 seeded = "cargo test --manifest-path gpu/device/Cargo.toml seeded_"
 interface = "gpu/Cargo.toml"
 ceiling = 0
-grow = []
+grow = [
+  [283, "Standalone fixture generation, registration and readback programs for GPU measurements."],
+  [-10, "Use the canonical manifest constructor in the matched GPU measurements."],
+  [14, "Persist the bake-produced digests in the matched fixture inputs and include their sidecars in the size reading."],
+]
 
 # The backend-neutral GPU command stream and its validation.
 [[piece]]
@@ -1825,7 +1830,12 @@ check = "cargo test --manifest-path gpu/device/Cargo.toml"
 seeded = "cargo test --manifest-path gpu/device/Cargo.toml seeded_"
 interface = "gpu/device/src/lib.rs"
 ceiling = 1998
-grow = []
+grow = [
+  [26, "Retain reflected buffer minimums per pipeline and validate draw bindings and scissor extents before encoding."],
+  [283, "Count the remaining wire additions and shared resource and frame validation on top of the existing record."],
+  [28, "Keep native wire choices out of the browser schema and opt into stricter Metal preflight."],
+  [232, "Reconcile 310 portable lines already present in the base and remove 78 counted lines here by moving native checks and keeping corpus selection at generation."],
+]
 
 # The native and browser WebGPU executor for device commands.
 [[piece]]
@@ -1834,7 +1844,11 @@ check = "cargo test --manifest-path gpu/wgpu/Cargo.toml"
 seeded = "cargo test --manifest-path gpu/wgpu/Cargo.toml seeded_"
 interface = "gpu/wgpu/src/lib.rs"
 ceiling = 1815
-grow = []
+grow = [
+  [52, "Replay baked shader records, use packed upload ranges and measure the matched reference fixture."],
+  [15, "Keep experimental shader replay and extra sampling grants native-only while preserving the reference upload belt."],
+  [791, "Reconcile 740 reference lines already in the base and count 51 additional lines for opt-in native comparison and the original portable capability mask."],
+]
 
 # The WebGPU worker boundary and its generated reply protocol.
 [[piece]]
@@ -1852,7 +1866,11 @@ check = "cargo test --manifest-path gpu/device/Cargo.toml every_declared_command
 seeded = "cargo test --manifest-path gpu/device/Cargo.toml seeded_wire_variant_or_field_is_dropped"
 interface = "gpu/ring/ring.mjs"
 ceiling = 1196
-grow = []
+grow = [
+  [9, "Carry the added device wire records and reject them where the ring does not execute them."],
+  [-9, "Generate the original ring reader and reply schema without native-only choices."],
+  [223, "Reconcile 222 ring lines already in the base and run the native wire refusals through the hourly browser driver."],
+]
 
 # The standalone game workspace contains separately listed engine pieces.
 [[piece]]
@@ -2313,6 +2331,7 @@ grow = [
     [33, "Seal frames under their log's identity and CRC-32, read a copy only at its records' aligned end, read a header's version only under its checksum, and share one root predicate."],
     [81, "Read and write the root slot's layout (LLP 1172.026.004.002.000 §2.6): the table roots, the run-file list with each file's end and referenced bytes, and the layout's commit; a run file's header states its tear unit."],
     [244, "Native format 2's bytes of slice 2 (LLP 1172.026.004.002.001 §2, §5, §6): the 64-byte frame header with store, file and session identities, the chain walk with its session rule and the witnesses past its end, the floor and its copy, CRC-32 enclosing sums, three roots and two heads with the epoch, the manifest's identity and each log's synced end, the 212-byte manifest file, the selector without its epoch, and the seeded chain and head readings its checks refuse. 564 to 808 counted lines."],
+    [31, "The chain reports whether it ends where a session may begin and its first floor's copy, a close's floor after any group, a manifest shown with the open's epoch and next file number, and no recovery flag bits. 808 to 839 counted lines."],
 ]
 
 [[piece]]
@@ -2330,6 +2349,8 @@ grow = [
     [9, "The host passes a check's scaled part limits and slice bound to the engine, and the cut explorer runs a history whose merges are sliced."],
     [1, "A run file made at the number of a file no root names replaces it by its rename, and the cleanup of unnamed files no longer unlinks the new one."],
     [147, "Native format 2's bytes of slice 2 (LLP 1172.026.004.002.001 §2, §4, §5): random store, file and session identities, the log allocated in 1 MiB steps before a call's first visible write, a root to the older slot not holding the anchor and its synced first head, a head only where a synced end changed, the owed floor left to maintenance and the close, a recovery log named by its identity until the open is reordered, and the raised epoch's root. 1,412 to 1,559 counted lines."],
+    [313, "Native format 2's open of slice 3 (LLP 1172.026.004.002.001 §3): the clean test with its write-free open, certification with its ends, the later head after a first head, the selector published again until a root records it, recovery into l<k> at the next file number with its manifest, root, first head and retirement in that order, removal of unnamed files before allocation and in the first maintenance slice, files made at their final names with no staging name or rename, the close's floor and synced head, the engine read before the open writes and again after a recovery, and the seeds of nine laws; the staging, debris and identity-named recovery code goes. 1,559 to 1,872 counted lines."],
+    [9, "The open's cut laws seed a root to the slot holding neither of the two newest, an open resting on its first head, and a clean test that takes a head under any root."],
 ]
 
 [[piece]]
@@ -2649,3 +2670,44 @@ seeded = "cargo test -p exact-js-conformance --test containment seeded_byte_cap_
 interface = "js/vm-api/src/bytecode.rs"
 ceiling = 50
 grow = []
+[[piece]]
+path = "gpu/manifest"
+check = "cargo test --manifest-path gpu/manifest/Cargo.toml"
+seeded = "cargo test --manifest-path gpu/manifest/Cargo.toml seeded_"
+interface = "gpu/manifest/src/lib.rs"
+ceiling = 400
+grow = [
+  [102, "Encode one canonical digest input covering the native artifact, reflection, stage slots, layout and ABI."],
+]
+
+[[piece]]
+path = "gpu/bake"
+check = "cargo test --manifest-path gpu/bake/Cargo.toml"
+seeded = "cargo test --manifest-path gpu/bake/Cargo.toml seeded_"
+interface = "gpu/bake/src/lib.rs"
+ceiling = 900
+grow = [
+  [-2, "Construct the sealed native registration record through its manifest interface."],
+]
+
+# LLP 1187 D7: 14 unsafe blocks in src/ffi.rs.
+[[piece]]
+path = "gpu/metal"
+check = "cargo test --manifest-path gpu/metal/Cargo.toml"
+seeded = "cargo test --manifest-path gpu/metal/Cargo.toml --lib seeded_"
+interface = "gpu/metal/src/lib.rs"
+ceiling = 2200
+grow = [
+  [199, "Count the moved attachment, reflection and direct-draw preflight in the executor with the fixture digest loader."],
+]
+
+[[piece]]
+path = "gpu/painter"
+check = "cargo test --manifest-path gpu/painter/Cargo.toml"
+seeded = "cargo test --manifest-path gpu/painter/Cargo.toml seeded_"
+interface = "gpu/painter/src/lib.rs"
+ceiling = 1800
+grow = [
+  [4, "Use the existing source shader command on the web so native shader keys do not enter the browser wire."],
+  [5, "Load the measured fixture with its persisted digest and remove the small-atlas test hook."],
+]

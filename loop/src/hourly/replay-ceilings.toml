@@ -65,9 +65,12 @@ grow = [
   [606, "The format 2 parts row runs the layout's cut explorer, the map agreement and the 512,000-row first syncs and page replaces in the shared Cargo directory."],
   [1, "The 2D, particle and render rows extend the cold replay."],
   [270, "The file host's conformance and killed-writer row runs on its own beside its explorations, on the critical path."],
+  [16, "The GPU corpus, surface, transient-memory, admission and byte readings extend the cold replay to 12204.962 seconds."],
+  [1, "Three-process GPU admission readings and the revised native conformance cycle bring the cold replay to 12235.772 seconds."],
   [34, "The rigid-body benchmarks, architecture digest and Wasm size check extend the cold replay."],
   [200, "The format 2 parts row adds the aged stores at 64,000 and 512,000 rows and their cleaning seeds, read at 900 seconds: the cold replay reads 12388.568 seconds."],
   [30, "The measured serial UIKit field unit adds the settlement schedules to the cold simulator path."],
+  [254, "Measured GPU browser qualification, native conformance and release build rows bring the integrated cold replay to 12689.560 seconds."],
 ]
 
 [shared_writers]
@@ -126,6 +129,8 @@ grow = [
   [1, "The window host's and the particles crate's rows add writers that each build in their own workspace's build directory."],
   [1, "The format 2 parts row builds the file host's observed tests in the shared Cargo directory."],
   [1, "The file host's hourly row splits in two, and its conformance and killed-writer half builds in the shared Cargo directory."],
+  [8, "Three short GPU checks and five hourly checks build in the standalone GPU workspace."],
+  [-1, "Consolidate the portable GPU checks and run the package-local Metal law hourly."],
   [7, "The three rigid-body suites and four hourly checks build in the game workspace."],
 ]
 

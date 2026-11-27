@@ -20,6 +20,30 @@ pub enum Defect {
     RootOverAnchor,
     /// A commit writes the floor it owes before its group.
     FloorFirst,
+    /// An open of a clean store writes a later head.
+    OpenWritesHead,
+    /// A recovery that keeps no record writes a floor after the header.
+    EmptyFloor,
+    /// An open after an uncertified recovery root recovers the log again.
+    RecoverAgain,
+    /// A certification writes its root and head without a barrier.
+    UnsyncedCertification,
+    /// A recovery unlinks the replaced log before it publishes its root.
+    RetireEarly,
+    /// A recovery allocates its log before it removes what no root names.
+    AllocateBeforeRemove,
+    /// The session's first maintenance slice lists nothing and removes nothing.
+    NoSweep,
+    /// A later head is written over the anchor's first head.
+    HeadOverFirst,
+    /// A recovery writes the kept records over the log it read, in place.
+    RewriteInPlace,
+    /// A root is written to the slot holding neither of the two newest valid roots.
+    NeitherNewest,
+    /// An open whose newest head is its root's first rests on it unsynced.
+    RestsOnFirstHead,
+    /// The clean test takes a head under any root as under the selected one.
+    AnyRootsHead,
 }
 
 pub struct Medium {
@@ -34,6 +58,8 @@ pub struct Medium {
     pub refused: bool,
     /// Bytes charged to each file, by inode, in whole units.
     held: BTreeMap<u64, u64>,
+    /// Inodes a reader in another process holds: unlinked, they stay charged.
+    pub pinned: Vec<u64>,
 }
 impl Default for Medium {
     fn default() -> Self {
@@ -44,6 +70,7 @@ impl Default for Medium {
             free: None,
             refused: false,
             held: BTreeMap::new(),
+            pinned: Vec::new(),
         }
     }
 }
@@ -85,7 +112,7 @@ impl Medium {
         let Ok(meta) = fs::metadata(path) else {
             return;
         };
-        if meta.is_file() {
+        if meta.is_file() && !self.pinned.contains(&meta.ino()) {
             let held = *self.charged(meta.ino(), meta.len());
             self.held.remove(&meta.ino());
             self.free = self.free.map(|f| f + held);

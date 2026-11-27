@@ -1,3 +1,5 @@
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ShaderKey;
 use crate::{
     DecodeError,
     wire::{Wire, record, variants},
@@ -33,7 +35,7 @@ impl<K> Wire for Handle<K> {
         Ok(Self::new(u32::get(r)?, u32::get(r)?))
     }
     #[cfg(any(test, not(target_arch = "wasm32")))]
-    fn examples() -> Vec<Self> {
+    fn examples_for(_browser: bool) -> Vec<Self> {
         vec![
             Self::new(0, 1),
             Self::new(1, 0),
@@ -82,7 +84,7 @@ impl Wire for Scalar {
         Ok(Self(u32::get(r)?))
     }
     #[cfg(any(test, not(target_arch = "wasm32")))]
-    fn examples() -> Vec<Self> {
+    fn examples_for(_browser: bool) -> Vec<Self> {
         vec![Self(0), Self(0x80000000), Self(0x7fc00001), Self::new(1.0)]
     }
 }
@@ -98,14 +100,14 @@ macro_rules! flags {
             fn get(r: &mut crate::wire::Reader<'_>) -> Result<Self, DecodeError> {
                 Ok(Self(u32::get(r)?))
             }
-            #[cfg(any(test, not(target_arch = "wasm32")))] fn examples() -> Vec<Self> { vec![Self(0), $(Self::$flag),*, Self(u32::MAX)] }
+            #[cfg(any(test, not(target_arch = "wasm32")))] fn examples_for(_browser: bool) -> Vec<Self> { vec![Self(0), $(Self::$flag),*, Self(u32::MAX)] }
         }
     };
 }
 flags!(BufferUsage { COPY_SRC=1, COPY_DST=2, INDEX=4, VERTEX=8, UNIFORM=16, STORAGE=32, INDIRECT=64 });
 flags!(TextureUsage { COPY_SRC=1, COPY_DST=2, TEXTURE_BINDING=4, RENDER_ATTACHMENT=8, TRANSIENT=16 });
-flags!(Capabilities { INDIRECT_FIRST_INSTANCE=1, MULTI_DRAW_INDIRECT=2, MULTI_DRAW_INDIRECT_COUNT=4, TRANSIENT_ATTACHMENTS=8, SHADER_F16=16, TEXTURE_COMPRESSION_ASTC=32, TEXTURE_COMPRESSION_BC=64, TEXTURE_COMPRESSION_ETC2=128, TIMESTAMP_QUERIES=256 });
-variants!(Capability { IndirectFirstInstance=0, MultiDrawIndirect=1, MultiDrawIndirectCount=2, TransientAttachments=3, ShaderF16=4, TextureCompressionAstc=5, TextureCompressionBc=6, TextureCompressionEtc2=7, TimestampQueries=8 });
+flags!(Capabilities { INDIRECT_FIRST_INSTANCE=1, MULTI_DRAW_INDIRECT=2, MULTI_DRAW_INDIRECT_COUNT=4, TRANSIENT_ATTACHMENTS=8, SHADER_F16=16, TEXTURE_COMPRESSION_ASTC=32, TEXTURE_COMPRESSION_BC=64, TEXTURE_COMPRESSION_ETC2=128, TIMESTAMP_QUERIES=256, FRAMEBUFFER_FETCH=512, BASE_INSTANCE=1024, SAMPLE_COUNT_TWO=2048 });
+variants!(Capability { IndirectFirstInstance=0, MultiDrawIndirect=1, MultiDrawIndirectCount=2, TransientAttachments=3, ShaderF16=4, TextureCompressionAstc=5, TextureCompressionBc=6, TextureCompressionEtc2=7, TimestampQueries=8, FramebufferFetch=9, BaseInstance=10, SampleCountTwo=11 });
 impl Capabilities {
     pub fn has(self, capability: Capability) -> bool {
         self.0 & (1 << capability as u32) != 0
@@ -121,7 +123,7 @@ impl Format {
         }
     }
 }
-variants!(SampleCount { One=1, Four=4 });
+variants!(SampleCount { One=1, #[native_only = "wasm32"] Two=2, Four=4 });
 variants!(VertexStep { Vertex=0, Instance=1 });
 variants!(VertexFormat { Float32=0, Float32x2=1, Float32x3=2, Float32x4=3, Uint32=4, Unorm8x4=5 });
 variants!(Topology { PointList=0, LineList=1, LineStrip=2, TriangleList=3, TriangleStrip=4 });
@@ -268,8 +270,8 @@ impl Wire for SurfaceId {
         Ok(Self(u32::get(r)?))
     }
     #[cfg(any(test, not(target_arch = "wasm32")))]
-    fn examples() -> Vec<Self> {
-        u32::examples().into_iter().map(Self).collect()
+    fn examples_for(_browser: bool) -> Vec<Self> {
+        u32::examples_for(_browser).into_iter().map(Self).collect()
     }
 }
 variants!(PresentTarget { Surface {surface:SurfaceId, texture:Handle<Texture>}=0, SharedTexture(texture:Handle<Texture>)=1, CompletedImage(image:CompletedImage)=2 });
@@ -299,7 +301,9 @@ variants!(Command {
     EndRenderPass=23, ReadTexture {texture:Handle<Texture>, into:ReadbackId}=24,
     Present {target:PresentTarget}=25,
     CreateMipTexture(handle:Handle<Texture>, desc:TextureDesc, levels:u32)=26,
-    WriteTextureMip(texture:Handle<Texture>, region:Rect, bytes:ByteRange, bytes_per_row:u32, layer:u32, mip:u32)=27
+    WriteTextureMip(texture:Handle<Texture>, region:Rect, bytes:ByteRange, bytes_per_row:u32, layer:u32, mip:u32)=27,
+    #[native_only = "wasm32"]
+    CreateBakedShaderModule(handle:Handle<ShaderModule>, key:ShaderKey, requires:Capabilities)=28
 });
 record!(Frame { commands:Vec<Command>, bytes:Vec<u8> });
 macro_rules! copies { ($($t:ty),*) => { $(impl Copy for $t {})* }; }

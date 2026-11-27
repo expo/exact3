@@ -1,0 +1,103 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Painter canvas pixel reference</title>
+<pre id="rgba"></pre>
+<script>
+const blue = "rgb(32 95 221)";
+const orange = "rgb(244 130 12 / 0.9019607843137255)";
+const rows = [];
+function record(draw) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext("2d", {willReadFrequently: rows.length >= 128});
+  draw(ctx);
+  const data = ctx.getImageData(0, 0, 64, 64).data;
+  for (let offset = 0; offset < data.length; offset += 256) {
+    rows.push(Array.from(data.subarray(offset, offset + 256),
+      byte => byte.toString(16).padStart(2, "0")).join(""));
+  }
+}
+function rect(x, y, w, h) {
+  const path = new Path2D();
+  path.rect(x, y, w, h);
+  return path;
+}
+function rounded(x, y, w, h, radii) {
+  const path = new Path2D();
+  path.roundRect(x, y, w, h, radii);
+  return path;
+}
+function star() {
+  const path = new Path2D();
+  path.moveTo(30, 3);
+  path.lineTo(48, 53);
+  path.lineTo(4, 22);
+  path.lineTo(57, 20);
+  path.lineTo(13, 52);
+  path.closePath();
+  return path;
+}
+function fill(ctx, color, ...shape) {
+  ctx.fillStyle = color;
+  ctx.fill(...shape);
+}
+record(ctx => {
+  fill(ctx, blue, rect(3, 4, 20, 27));
+  ctx.strokeStyle = orange;
+  ctx.lineWidth = 4;
+  ctx.strokeRect(29, 7, 28, 23);
+  fill(ctx, orange, rounded(3, 34, 24, 27, [7, 3, 9, 6]));
+  ctx.strokeStyle = blue;
+  ctx.lineWidth = 3;
+  ctx.stroke(rounded(34, 37, 21, 20, [5, 5, 5, 5]));
+});
+for (const rule of ["nonzero", "evenodd"]) record(ctx => {
+  fill(ctx, orange, star(), rule);
+  ctx.globalAlpha = 0.56;
+  fill(ctx, blue, rect(16, 14, 25, 33), rule);
+});
+for (const [cap, join] of [["butt", "miter"], ["round", "round"], ["square", "bevel"]]) {
+  record(ctx => {
+    const path = new Path2D();
+    path.moveTo(3, 50);
+    path.lineTo(10, 16);
+    path.lineTo(16, 90);
+    ctx.scale(3, 0.5);
+    ctx.lineCap = cap;
+    ctx.lineJoin = join;
+    ctx.miterLimit = 4;
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = blue;
+    ctx.stroke(path);
+  });
+}
+record(ctx => {
+  ctx.save();
+  ctx.clip(rect(7, 11, 45, 39));
+  ctx.clip(star(), "evenodd");
+  fill(ctx, blue, rect(0, 0, 64, 64));
+  ctx.restore();
+  fill(ctx, orange, rect(1, 1, 8, 13));
+});
+for (const [op, empty, clipped] of [
+  ["destination-out", false, true],
+  ["copy", false, false], ["copy", true, false],
+  ["copy", false, true], ["copy", true, true],
+]) record(ctx => {
+  fill(ctx, blue, rect(0, 0, 64, 64));
+  if (clipped) {
+    ctx.clip(rect(12.5, 5.25, 32, 44.5));
+    ctx.clip(star());
+  }
+  ctx.globalCompositeOperation = op;
+  ctx.globalAlpha = 0.75;
+  fill(ctx, orange, empty ? new Path2D() : rect(9.5, 2, 26, 38.5));
+});
+record(ctx => {
+  fill(ctx, blue, rect(0, 0, 64, 64));
+  const path = star();
+  ctx.clip(path, "evenodd");
+  fill(ctx, orange, path, "evenodd");
+});
+document.getElementById("rgba").textContent = rows.join("\n") + "\n";
+</script>

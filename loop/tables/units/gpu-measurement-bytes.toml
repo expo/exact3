@@ -1,0 +1,14 @@
+check = "python3 gpu/measurements/bytes.py"
+
+builds = "The matched examples, fixture bake and link maps are written under gpu/target."
+exclusive = ["build-directory"]
+
+gate = false
+
+platform = "macos"
+
+paths = ["gpu/measurements", "gpu/metal", "gpu/wgpu", "gpu/painter", "gpu/bake"]
+
+requires = ["xcrun -sdk macosx -f metal"]
+
+reason = "Read the stripped fixture sizes, own text and translator link maps outside the gate."

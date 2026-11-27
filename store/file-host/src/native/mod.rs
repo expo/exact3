@@ -5,8 +5,8 @@ use exact_store_files::{FileLayer, Refusal as FileError};
 use exact_store_web::native::runs::Layout;
 use exact_store_web::native::{
     change_header, header_version, layout_slot_bytes, manifest_file, manifest_files, manifest_logs,
-    manifest_slot, read_selector, read_slots, run_headers, selector_bytes, slot_bytes, Group, Ids,
-    Selector, Slot, RECOVERED, SELECTED, SLOTS, SLOT_FILES, UNIT,
+    manifest_slot, manifest_with, read_selector, read_slots, run_headers, selector_bytes,
+    slot_bytes, Group, Ids, Selector, Slot, SELECTED, SLOTS, SLOT_FILES, UNIT,
 };
 use std::{
     collections::BTreeMap,
@@ -18,9 +18,11 @@ use std::{
 };
 mod log;
 mod names;
+mod open;
 mod volume;
 use log::STEP;
 use names::Names;
+pub(crate) use open::Opened;
 pub(crate) use volume::Volume;
 
 fn damage(s: &str) -> Refusal {
@@ -80,6 +82,8 @@ pub(super) fn legacy_guard(dir: &Path) -> Result<(), Refusal> {
     if version == Some(2) {
         return Err(Refusal::UnsupportedFormat { version: 2 });
     }
+    // Every name is read before the answer, which the directory's order does not decide.
+    let mut incarnation = false;
     for entry in fs::read_dir(dir).map_err(host_error)? {
         let entry = entry.map_err(host_error)?;
         let name = entry.file_name();
@@ -87,15 +91,13 @@ pub(super) fn legacy_guard(dir: &Path) -> Result<(), Refusal> {
         if name.starts_with("selector") || volume::own_name(name) {
             return Err(Refusal::UnsupportedFormat { version: 2 });
         }
-        // An interrupted creation or lost selector can leave just its incarnation directory.
-        if version.is_none()
-            && incarnation_name(name)
-            && entry.file_type().map_err(host_error)?.is_dir()
-        {
-            return Err(damage("incarnation directory has no partition selector"));
-        }
+        incarnation |= incarnation_name(name) && entry.file_type().map_err(host_error)?.is_dir();
     }
-    Ok(())
+    // An interrupted creation or lost selector can leave just its incarnation directory.
+    match incarnation && version.is_none() {
+        true => Err(damage("incarnation directory has no partition selector")),
+        false => Ok(()),
+    }
 }
 /// Only the selector names an incarnation; without one, an incarnation that holds no record
 /// is a creation that did not finish.
@@ -308,23 +310,28 @@ impl NativeDirectory {
         slots.resize(SLOTS * UNIT, 0);
         names.bytes(&active.join("0"), &slots).map_err(host_error)?;
         let volume = Volume::blank(active, s, lease, self.names(), epoch)?;
-        let handle = self.attach(volume, epoch)?;
+        let (handle, _) = self.attach(volume, epoch, true)?;
         names
             .bytes(&path.join("selector"), &selector_bytes(s))
             .map_err(host_error)?;
+        // The root records that the selector is durable (LLP 1172.026.004.002.001 §5).
+        handle.disk.begin(false)?;
+        let certified = handle.disk.select();
+        handle.disk.settle(false, certified)?;
         Ok(handle)
     }
-    fn attach(&self, v: Volume, epoch: Epoch) -> Result<Handle, Refusal> {
+    /// The engine reads the store, then the open settles what it writes (§3).
+    fn attach(&self, v: Volume, epoch: Epoch, rested: bool) -> Result<(Handle, Opened), Refusal> {
         let active = v.dir.clone();
         let disk = Disk::Two(Rc::new(RefCell::new(v)));
         let mut directory = Directory::with_options(self.options);
         directory.parts = self.parts.clone();
         let h = directory.open_disk(disk, &active, epoch)?;
-        // A failure the engine absorbed refuses the open before its head is written.
+        // A failure the engine absorbed refuses the open before anything is written.
         h.disk.settle(false, Ok(()))?;
-        let head = h.disk.head();
-        h.disk.settle(false, head)?;
-        Ok(h)
+        let opened = h.disk.settle_open(rested);
+        let opened = h.disk.settle(false, opened)?;
+        Ok((h, opened))
     }
 }
 
@@ -333,30 +340,27 @@ impl StoreDirectory for NativeDirectory {
     fn open(&self, path: &Path, epoch: Epoch) -> Result<Handle, Refusal> {
         let lease = self.lock(path)?;
         let s = self.selected(path)?;
-        let v = Volume::load(active_path(path, s), s, lease, self.names(), epoch)?;
-        // An epoch above the root's is in a synced root and its synced first head before
-        // the open returns. Until a root records that its selector is durable, such an open
-        // first publishes the selector again, as it did when the selector held the epoch:
-        // before any root can carry the epoch, so an open that fails here repeats it.
-        let raised = v.root.epoch < epoch;
-        if raised {
-            self.names()
-                .bytes(&path.join("selector"), &selector_bytes(s))
-                .map_err(host_error)?;
+        let dir = active_path(path, s);
+        let held = lease.try_clone().map_err(host_error)?;
+        let v = Volume::load(dir.clone(), s, held, self.names(), epoch)?;
+        let (handle, opened) = self.attach(v, epoch, false)?;
+        if opened == Opened::Read {
+            return Ok(handle);
         }
-        let handle = self.attach(v, epoch)?;
-        if raised {
-            handle.disk.begin(false)?;
-            let granted = handle.disk.grant();
-            handle.disk.settle(false, granted)?;
+        // A recovery published a fresh log: the engine reads the store it left.
+        drop(handle);
+        let v = Volume::load(dir, s, lease, self.names(), epoch)?;
+        match self.attach(v, epoch, true)? {
+            (handle, Opened::Read) => Ok(handle),
+            _ => Err(damage("a recovered log did not open clean")),
         }
-        Ok(handle)
     }
-    /// A stopped writer's close answers the stop, writes nothing and releases the lease.
+    /// A close leaves the store clean (§3); a stopped writer's close answers the stop,
+    /// writes nothing and releases the lease.
     fn close(&self, h: Handle) -> Result<(), Refusal> {
         h.disk.begin(false)?;
-        let sealed = h.disk.seal();
-        h.disk.settle(false, sealed)
+        let closed = h.disk.close();
+        h.disk.settle(false, closed)
     }
     fn destroy(&self, path: &Path) -> Result<(), Refusal> {
         let lease = self.lock(path)?;
@@ -390,6 +394,8 @@ impl StoreDirectory for NativeDirectory {
 }
 
 #[cfg(test)]
+mod clean_tests;
+#[cfg(test)]
 mod cuts_tests;
 #[cfg(test)]
 mod explore_tests;
@@ -399,3 +405,5 @@ mod fence_tests;
 mod laws_tests;
 #[cfg(test)]
 mod names_tests;
+#[cfg(test)]
+mod opens_tests;

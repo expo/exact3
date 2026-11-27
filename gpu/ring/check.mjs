@@ -32,7 +32,7 @@ if(process.argv.includes('--seeds')) {
 let browser,server;
 try {
   await run(['bun','gpu/ring/tests/blocks.test.mjs']);
-  await run(['bun','test','gpu/ring/tests/reply-corpus.test.mjs']);
+  await run(['bun','test','gpu/ring/tests/reply-corpus.test.mjs','gpu/ring/tests/version5-legacy.test.mjs']);
   await run(['bun','gpu/ring/tests/session.test.mjs']);
   await run(['bun','gpu/ring/tests/session.test.mjs','--seeds']);
   await run(['bun','gpu/ring/build.mjs']);
@@ -44,6 +44,7 @@ try {
   const {readerCheck}=await import('./tests/reader.mjs');report.generatedHotCases=await readerCheck(seed);
   await run(['bun','gpu/web/build.mjs']);
   await run(['bun','gpu/web/build.mjs','--check']);
+  if(process.argv.includes('--functional')) await run(['bun','gpu/ring/tests/wire-browser.mjs']);
   await run(['bun','gpu/ring/tests/artifacts.test.mjs']);
   await run(['bun','gpu/ring/tests/compression.test.mjs']);
   await run(['bun','gpu/ring/tests/compression.test.mjs','--seeds']);

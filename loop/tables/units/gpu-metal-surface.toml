@@ -1,0 +1,12 @@
+check = "cargo test -j 4 --manifest-path gpu/Cargo.toml -p exact-gpu-metal --test surface layer_presents_on_the_frame_command_buffer -- --nocapture"
+
+builds = "Cargo uses the standalone GPU workspace target."
+exclusive = ["build-directory"]
+
+gate = false
+
+platform = "macos"
+
+paths = ["gpu/metal", "gpu/device"]
+
+reason = "The real layer presents 600 drawn and 600 present-only frames at the display's pace."

@@ -152,7 +152,7 @@ impl WgpuDevice {
         requested: Capabilities,
     ) -> Result<Self, (String, Box<WindowSurface>)> {
         let instance = window.instance.clone();
-        let mut device = match Self::on(instance, Some(&window.surface), requested).await {
+        let mut device = match Self::on(instance, Some(&window.surface), requested, false).await {
             Ok(device) => device,
             Err(e) => return Err((e, Box::new(window))),
         };

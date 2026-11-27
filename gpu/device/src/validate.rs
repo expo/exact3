@@ -33,6 +33,12 @@ impl ResourceTable {
             retired: BTreeSet::new(),
         }
     }
+    /// Discards live and retired handles without detaching surfaces.
+    pub fn reset(&mut self, generation: u32) {
+        self.generation = generation;
+        self.live.clear();
+        self.retired.clear();
+    }
     /// Supplies the producer adapter identity required by completed-image presentation.
     pub fn with_adapter(mut self, adapter: AdapterIdentity) -> Self {
         self.adapter = Some(adapter);
@@ -208,6 +214,8 @@ pub fn create_key(c: &Command) -> Option<(Kind, u32)> {
         CreateTextureView(h, _) => (Kind::TextureView, h.index),
         CreateSampler(h, _) => (Kind::Sampler, h.index),
         CreateShaderModule(h, _, _) => (Kind::ShaderModule, h.index),
+        #[cfg(not(target_arch = "wasm32"))]
+        CreateBakedShaderModule(h, _, _) => (Kind::ShaderModule, h.index),
         CreateBindGroupLayout(h, _) => (Kind::BindGroupLayout, h.index),
         CreateBindGroup(h, _, _) => (Kind::BindGroup, h.index),
         CreatePipelineLayout(h, _) => (Kind::PipelineLayout, h.index),
@@ -230,6 +238,64 @@ pub fn validate(frame: &Frame, table: &ResourceTable) -> Result<ResourceChanges,
 fn validate_inner(
     frame: &Frame,
     table: &ResourceTable,
+    #[cfg(test)] clone_retained: bool,
+    #[cfg(test)] skip_bounds: bool,
+) -> Result<ResourceChanges, Refusal> {
+    validate_with(
+        frame,
+        table,
+        &mut Portable,
+        #[cfg(test)]
+        clone_retained,
+        #[cfg(test)]
+        skip_bounds,
+    )
+}
+
+/// Validates native wire choices and calls the executor's preflight after each shared check.
+/// The callback receives frame-local state and must keep any changes staged until submission.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn validate_native(
+    frame: &Frame,
+    table: &ResourceTable,
+    check: impl FnMut(&Command, ValidationView<'_, '_>) -> Result<(), String>,
+) -> Result<ResourceChanges, Refusal> {
+    validate_with(
+        frame,
+        table,
+        &mut Native(check),
+        #[cfg(test)]
+        false,
+        #[cfg(test)]
+        false,
+    )
+}
+
+trait Validation {
+    const NATIVE: bool;
+    fn check(&mut self, command: &Command, view: ValidationView<'_, '_>) -> Result<(), String>;
+}
+struct Portable;
+impl Validation for Portable {
+    const NATIVE: bool = false;
+    fn check(&mut self, _: &Command, _: ValidationView<'_, '_>) -> Result<(), String> {
+        Ok(())
+    }
+}
+#[cfg(not(target_arch = "wasm32"))]
+struct Native<F>(F);
+#[cfg(not(target_arch = "wasm32"))]
+impl<F: FnMut(&Command, ValidationView<'_, '_>) -> Result<(), String>> Validation for Native<F> {
+    const NATIVE: bool = true;
+    fn check(&mut self, command: &Command, view: ValidationView<'_, '_>) -> Result<(), String> {
+        (self.0)(command, view)
+    }
+}
+
+fn validate_with<V: Validation>(
+    frame: &Frame,
+    table: &ResourceTable,
+    extension: &mut V,
     #[cfg(test)] clone_retained: bool,
     #[cfg(test)] skip_bounds: bool,
 ) -> Result<ResourceChanges, Refusal> {
@@ -264,7 +330,13 @@ fn validate_inner(
         indexed: None,
     };
     for (i, c) in frame.commands.iter().enumerate() {
-        if let Err(mut reason) = v.command(c) {
+        let result = v.command::<V>(c);
+        let result = if V::NATIVE {
+            result.and_then(|()| extension.check(c, ValidationView(&v)))
+        } else {
+            result
+        };
+        if let Err(mut reason) = result {
             if reason.starts_with("unknown ") {
                 for later in &frame.commands[i + 1..] {
                     if let Some((kind, index)) = create_key(later) {
@@ -299,8 +371,48 @@ struct Validator<'a> {
     vertices: BTreeSet<u32>,
     indexed: Option<IndexFormat>,
 }
+pub struct ValidationView<'a, 'frame>(
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))] &'a Validator<'frame>,
+);
+#[cfg(not(target_arch = "wasm32"))]
+impl<'a> ValidationView<'a, '_> {
+    pub fn texture(&self, h: &Handle<Texture>) -> Result<&'a TextureDesc, String> {
+        self.0.table.texture(h)
+    }
+    pub fn attachment(&self, view: &Handle<TextureView>) -> Result<&'a TextureDesc, String> {
+        self.texture(&self.0.table.view(view)?)
+    }
+    pub fn layout(
+        &self,
+        h: &Handle<PipelineLayout>,
+    ) -> Result<&'a [Handle<BindGroupLayout>], String> {
+        match self.0.table.get(Kind::PipelineLayout, h)? {
+            Live::PipelineLayout(groups) => Ok(groups),
+            _ => unreachable!(),
+        }
+    }
+    pub fn bindings(&self, h: &Handle<BindGroupLayout>) -> Result<&'a [BindingLayout], String> {
+        match self.0.table.get(Kind::BindGroupLayout, h)? {
+            Live::Layout(layout) => Ok(layout),
+            _ => unreachable!(),
+        }
+    }
+    pub fn group(&self, slot: u32) -> Result<&'a [Binding], String> {
+        match self.0.table.get(Kind::BindGroup, &self.0.groups[&slot])? {
+            Live::Group(_, entries) => Ok(entries),
+            _ => unreachable!(),
+        }
+    }
+    pub fn drawing(&self) -> (&'a PassDesc, &'a PipelineDesc) {
+        (
+            self.0.pass.as_ref().expect("shared draw check"),
+            self.0.pipeline.as_ref().expect("shared draw check"),
+        )
+    }
+}
+
 impl Validator<'_> {
-    fn command(&mut self, c: &Command) -> Result<(), String> {
+    fn command<V: Validation>(&mut self, c: &Command) -> Result<(), String> {
         use Command::*;
         let in_pass = matches!(
             c,
@@ -337,6 +449,8 @@ impl Validator<'_> {
                     d.size.width > 0 && d.size.height > 0 && d.usage.0 != 0 && d.usage.0 & !31 == 0,
                     "invalid texture descriptor; fix: supply size and supported usages",
                 )?;
+                #[cfg(not(target_arch = "wasm32"))]
+                self.samples::<V>(d.samples)?;
                 if d.layers > 0 {
                     require(
                         d.samples == SampleCount::One
@@ -374,6 +488,15 @@ impl Validator<'_> {
                     "ungranted shader capability; fix: request required capabilities",
                 )?;
                 text(self.frame, *source)?;
+                self.table.add(Kind::ShaderModule, h, Live::Shader)?;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            CreateBakedShaderModule(h, _, requires) => {
+                require(V::NATIVE, "baked shader module requires a native executor")?;
+                require(
+                    self.table.capabilities.contains(*requires),
+                    "ungranted shader capability; fix: request required capabilities",
+                )?;
                 self.table.add(Kind::ShaderModule, h, Live::Shader)?;
             }
             CreateBindGroupLayout(h, entries) => {
@@ -461,6 +584,8 @@ impl Validator<'_> {
                 )?;
             }
             CreateRenderPipeline(h, d) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.samples::<V>(d.samples)?;
                 self.table.get(Kind::PipelineLayout, &d.layout)?;
                 self.table.get(Kind::ShaderModule, &d.shader)?;
                 text(self.frame, d.vertex_entry)?;
@@ -595,13 +720,29 @@ impl Validator<'_> {
                         let to = self.table.texture(&target)?;
                         let source = self.table.view(&a.view)?;
                         let from = self.table.texture(&source)?;
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let two = V::NATIVE
+                            && self
+                                .table
+                                .capabilities
+                                .contains(Capabilities::SAMPLE_COUNT_TWO);
+                        #[cfg(target_arch = "wasm32")]
+                        let two = false;
+                        let multisampled = from.samples == SampleCount::Four;
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let multisampled =
+                            multisampled || (two && from.samples == SampleCount::Two);
                         require(
-                            from.samples == SampleCount::Four
+                            multisampled
                                 && to.samples == SampleCount::One
                                 && from.size == to.size
                                 && from.format == to.format
                                 && to.usage.contains(TextureUsage::RENDER_ATTACHMENT),
-                            "resolve format, size or samples; fix: resolve four samples into a matching single-sample attachment",
+                            if two {
+                                "resolve format, size or samples; fix: resolve two or four samples into a matching single-sample attachment"
+                            } else {
+                                "resolve format, size or samples; fix: resolve four samples into a matching single-sample attachment"
+                            },
                         )?;
                         require(
                             writes.insert(target.index),
@@ -768,6 +909,20 @@ impl Validator<'_> {
                     )?,
                 }
             }
+        }
+        Ok(())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn samples<V: Validation>(&self, samples: SampleCount) -> Result<(), String> {
+        if samples == SampleCount::Two {
+            require(
+                V::NATIVE
+                    && self
+                        .table
+                        .capabilities
+                        .contains(Capabilities::SAMPLE_COUNT_TWO),
+                "ungranted SampleCountTwo; fix: request the capability or use one or four samples",
+            )?;
         }
         Ok(())
     }

@@ -1,10 +1,10 @@
-check = "cargo test -j 4 --manifest-path gpu/Cargo.toml"
-measured_ms = 11396
-budget_ms = 22800
-readings_ms = [10774, 11396, 10054, 9808, 9698]
+check = "cargo test -j 4 --manifest-path gpu/Cargo.toml --workspace --exclude exact-gpu-bake --exclude exact-gpu-manifest --exclude exact-gpu-metal --exclude exact-gpu-painter"
+measured_ms = 10930
+budget_ms = 21900
+readings_ms = [10916, 10930, 10663, 10645, 10533]
 
 gate = true
 
 paths = ["gpu/Cargo.toml", "gpu/Cargo.lock", "gpu/device", "gpu/wgpu", "gpu/web", "gpu/ring"]
 
-reason = "Every GPU crate's development tests block; browser execution remains in the hourly tier."
+reason = "The reference executor, device, web and ring keep their development suites in the blocking tier."

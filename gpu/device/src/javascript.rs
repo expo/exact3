@@ -12,7 +12,7 @@ pub fn frame_schema() -> String {
 pub fn frame_corpus() -> String {
     use std::fmt::Write;
     let mut out = String::new();
-    for command in Command::examples() {
+    for command in Command::examples_for(true) {
         let bytes = encode(&Frame {
             commands: vec![command],
             bytes: vec![0, 1, 255],

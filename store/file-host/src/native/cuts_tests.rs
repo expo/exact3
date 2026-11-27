@@ -320,19 +320,17 @@ fn flush_publication_pays_for_its_new_and_retired_names() {
             for e in events(&h) {
                 match e {
                     NativeOp::Sync(_) => call[0] += 1,
-                    NativeOp::Rename(_, _, to) => {
-                        call[1] += 1;
-                        spare |= run_file(&to);
-                    }
+                    NativeOp::Create(_, to) => spare |= run_file(&to),
+                    NativeOp::Rename(..) => call[1] += 1,
                     NativeOp::Directory(_) => call[2] += 1,
                     NativeOp::Unlink(_) => call[3] += 1,
                     _ => {}
                 }
             }
             // A call that makes a run file ahead of need does nothing else: its header's
-            // sync, rename and directory sync, then the root naming it and its first head.
+            // sync and directory sync, then the root naming it and its first head.
             if spare {
-                assert_eq!(call, [3, 1, 1, 0], "a spare's call");
+                assert_eq!(call, [3, 0, 1, 0], "a spare's call");
                 spares += 1;
             } else {
                 (0..4).for_each(|i| counted[i] += call[i]);
@@ -341,13 +339,14 @@ fn flush_publication_pays_for_its_new_and_retired_names() {
                 break;
             }
         }
-        // Freeze publishes a log and manifest, syncs one root and its first head, and
-        // retires the old manifest. The flush syncs what it appended and then the root alone
-        // and its first head (LLP 1172.026.004.002.000 §2.6), and retires the frozen log.
-        // Three streams' spares are made first, and the flush's stream makes its next.
+        // Freeze publishes a log and manifest, made at their final names, syncs one root
+        // and its first head, and retires the old manifest. The flush syncs what it
+        // appended and then the root alone and its first head (LLP 1172.026.004.002.000
+        // §2.6), and retires the frozen log. Three streams' spares are made first, and the
+        // flush's stream makes its next. Nothing is renamed.
         assert_eq!(
             (counted, spares),
-            ([7, 2, 4, 2], 4),
+            ([7, 0, 4, 2], 4),
             "freeze and flush barriers"
         );
         let [syncs, renamed, directories, retired] = counted;
@@ -748,8 +747,8 @@ fn seeded_append_below_the_published_end_is_refused() {
 
 /// A publication that appends parts creates no file (LLP 1172.026.004.002.000 §2.6): it
 /// makes one barrier a run file it appended to and one for the slot, with no rename and no
-/// directory sync beyond a retirement's. A run file is made by a call that appends nothing.
-/// Answers the publications seen and the run files created.
+/// directory sync beyond a retirement's. A run file is made, at its final name, by a call
+/// that appends nothing. Answers the publications seen and the run files created.
 fn publications(seed: exact_store_web::native::runs::Seed) -> Result<String, String> {
     let options = Options {
         freeze_bytes: 1,
@@ -779,13 +778,11 @@ fn publications(seed: exact_store_web::native::runs::Seed) -> Result<String, Str
             let (mut slot, mut made) = (false, 0);
             for op in &ops {
                 match op {
-                    NativeOp::Rename(id, _, to) => {
-                        renames += 1;
-                        if run_file(to) {
-                            runs.insert(*id);
-                            (created, made) = (created + 1, made + 1);
-                        }
+                    NativeOp::Create(id, to) if run_file(to) => {
+                        runs.insert(*id);
+                        (created, made) = (created + 1, made + 1);
                     }
+                    NativeOp::Rename(..) => renames += 1,
                     NativeOp::Write(id, at, _) if runs.contains(id) && *at >= UNIT => {
                         appended.insert(*id);
                     }

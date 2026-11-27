@@ -28,3 +28,8 @@ the fixture it replaced, byte by byte:
   (0..8), the store (8..24), the file (24..32), the session (32..40), the origin (40..48),
   the logical offset (48..56), the data's length (56..60) and a CRC-32 over the header's
   first 60 bytes and the data (60..64); the identity is written, not only summed.
+
+Slice 3 of the same document regenerated it once more. Creation's last step writes a root
+recording that the selector is durable, at generation 2, with its first head: `0` holds
+that root and head beside creation's. Nothing else is renamed or staged, so no name
+changes; the logs, the manifest and the selector are as before.

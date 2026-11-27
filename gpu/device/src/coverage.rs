@@ -1,7 +1,37 @@
 use crate::{wire::Wire, *};
+fn command_cases() -> Vec<Command> {
+    let cases = Command::examples();
+    #[cfg(not(target_arch = "wasm32"))]
+    for (name, expected) in [
+        ("baked shader tag", 21),
+        ("two-sample textures", 1),
+        ("two-sample mip textures", 1),
+        ("two-sample pipelines", 1),
+    ] {
+        let count = cases
+            .iter()
+            .filter(|command| match (name, command) {
+                ("baked shader tag", Command::CreateBakedShaderModule(..)) => true,
+                ("two-sample textures", Command::CreateTexture(_, d)) => {
+                    d.samples == SampleCount::Two
+                }
+                ("two-sample mip textures", Command::CreateMipTexture(_, d, _)) => {
+                    d.samples == SampleCount::Two
+                }
+                ("two-sample pipelines", Command::CreateRenderPipeline(_, d)) => {
+                    d.samples == SampleCount::Two
+                }
+                _ => false,
+            })
+            .count();
+        assert_eq!(count, expected, "{name}: native examples");
+    }
+    cases
+}
+
 #[test]
 fn every_declared_command_and_descriptor_round_trips() {
-    let cases = Command::examples();
+    let cases = command_cases();
     eprintln!("GENERATED WIRE CASES: {}", cases.len());
     for command in cases {
         let frame = Frame {
@@ -20,7 +50,7 @@ fn round_trip(frame: &Frame, fault: u8) -> bool {
 }
 #[test]
 fn seeded_wire_variant_or_field_is_dropped() {
-    for command in Command::examples() {
+    for command in command_cases() {
         let frame = Frame {
             commands: vec![command],
             bytes: vec![255],
