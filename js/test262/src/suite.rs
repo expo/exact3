@@ -144,15 +144,60 @@ pub fn selected(path: &str) -> bool {
 }
 
 /// The sample rule ([`SAMPLE_EVERY`]) over the selected list below `root`.
+/// A drawn test that cannot be checked in under the repository's text
+/// rules ([`fits`]) is replaced by the next selected test that can.
 pub fn sample(root: &Path, selected: &[String]) -> Vec<String> {
-    let late = |path: &str| {
+    let (mut out, mut owed) = (Vec::new(), 0);
+    for (i, path) in selected.iter().enumerate() {
         let text = std::fs::read_to_string(root.join(path)).unwrap_or_default();
-        crate::meta::parse(&text)
-            .is_ok_and(|m| m.negative.is_some_and(|n| n.phase != crate::Phase::Parse))
-    };
-    let pick =
-        |(i, path): (usize, &String)| (i % SAMPLE_EVERY == 0 || late(path)).then(|| path.clone());
-    selected.iter().enumerate().filter_map(pick).collect()
+        let meta = crate::meta::parse(&text).unwrap_or_default();
+        let late = meta
+            .negative
+            .is_some_and(|n| n.phase != crate::Phase::Parse);
+        if i % SAMPLE_EVERY == 0 || late {
+            owed += 1;
+        }
+        if owed > 0 && fits(root, path, &text, &meta.includes) {
+            out.push(path.clone());
+            owed -= 1;
+        }
+    }
+    out
+}
+
+/// A test fits when it, the module fixtures it names and the harness files
+/// it includes each have at most 1,500 lines and no line with a pull-request
+/// or issue URL or a dotted number in a private address range.
+fn fits(root: &Path, path: &str, text: &str, includes: &[String]) -> bool {
+    let ok = |t: &str| t.lines().count() <= 1500 && !t.lines().any(flagged);
+    let dir = root.join(path);
+    let dir = dir.parent().unwrap();
+    let fixtures = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.contains("_FIXTURE") && text.contains(&name)
+        });
+    let read = |p: PathBuf| std::fs::read_to_string(p).unwrap_or_default();
+    ok(text)
+        && fixtures.into_iter().all(|e| ok(&read(e.path())))
+        && includes
+            .iter()
+            .all(|h| ok(&read(root.join("harness").join(h))))
+}
+
+fn flagged(line: &str) -> bool {
+    if line.contains("/pull/") || line.contains("/issues/") {
+        return true;
+    }
+    line.split(|c: char| !c.is_ascii_digit() && c != '.')
+        .any(|token| {
+            let parts: Vec<u32> = token.split('.').map_while(|p| p.parse().ok()).collect();
+            parts.len() >= 4
+                && matches!(parts[..2], [10, _] | [127, _] | [192, 168] | [172, 16..=31])
+        })
 }
 
 /// A directory laid out as the suite is: `harness/` and `test/`.

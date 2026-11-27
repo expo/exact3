@@ -1,7 +1,7 @@
 # Test262 states per directory for rust-vm: passed failed refused trapped timed-out unsupported
 annexB/built-ins 0 0 1 0 0 1
 annexB/language 0 5 0 0 0 10
-built-ins/Array 0 20 4 0 0 0
+built-ins/Array 0 19 5 0 0 0
 built-ins/ArrayBuffer 0 1 1 0 0 0
 built-ins/AsyncDisposableStack 0 0 1 0 0 0
 built-ins/AsyncFunction 0 1 0 0 0 0
@@ -44,7 +44,7 @@ intl402/Intl 0 0 1 0 0 0
 intl402/ListFormat 0 0 1 0 0 0
 intl402/Locale 0 0 1 0 0 0
 intl402/NumberFormat 0 0 2 0 0 0
-intl402/PluralRules 0 0 1 0 0 0
+intl402/RelativeTimeFormat 0 0 1 0 0 0
 intl402/Segmenter 0 0 1 0 0 0
 intl402/Temporal 0 4 12 0 0 0
 language/arguments-object 0 1 1 0 0 0

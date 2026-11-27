@@ -67,11 +67,12 @@ pub enum End {
     RunRefused(String, String),
 }
 
-/// What one run produced: how it ended and what it printed.
+/// What one run produced: how it ended and what it printed, when the realm
+/// could still answer `printed`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run {
     pub end: End,
-    pub printed: String,
+    pub printed: Option<String>,
 }
 
 /// Decides one run's state from the metadata. The suite's rule is [`judge`];
@@ -218,7 +219,7 @@ pub fn run_program<E: Engine>(
         path,
         fixture: &fixture,
     };
-    let mut printed = String::new();
+    let mut printed = None;
     let end = catch_unwind(AssertUnwindSafe(|| {
         let unit = match engine.compile(&program) {
             Ok(u) => u,
@@ -242,7 +243,7 @@ pub fn run_program<E: Engine>(
             if let CallOutcome::Settled(Ok(v)) =
                 realm.start_call("printed", &[], &[], &Shape::String, &mut host)
             {
-                printed = v.as_str().unwrap_or_default().to_string();
+                printed = Some(v.as_str().unwrap_or_default().to_string());
             }
         }
         end
@@ -285,7 +286,12 @@ impl Host for Refusing {
 /// The suite's rule for one run.
 pub fn judge(meta: &Meta, run: &Run) -> State {
     let expected = meta.negative.as_ref();
-    let harness_loaded = meta.flag("raw") || run.printed.lines().any(|l| l == HARNESS_LOADED);
+    // Unread output makes no claim about the harness.
+    let harness_loaded = meta.flag("raw")
+        || run
+            .printed
+            .as_ref()
+            .is_none_or(|p| p.lines().any(|l| l == HARNESS_LOADED));
     match &run.end {
         End::Refused(Refused::Unsupported { code, detail, .. }) => {
             State::Refused(code.clone(), detail.clone())
@@ -315,7 +321,7 @@ pub fn judge(meta: &Meta, run: &Run) -> State {
         }
         End::Completed => match expected {
             Some(n) => State::Failed(format!("expected runtime {}, completed", n.name)),
-            None if meta.flag("async") => async_state(&run.printed),
+            None if meta.flag("async") => async_state(run.printed.as_deref().unwrap_or("")),
             None => State::Passed,
         },
     }

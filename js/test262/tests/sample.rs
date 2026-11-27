@@ -27,7 +27,8 @@ fn sample_runs() -> &'static [(String, Runs)] {
             pinned.commit.starts_with("4db99ac4"),
             "the sample was drawn at 4db99ac4; redraw it with `sample`"
         );
-        // 52,314 selected: 409 by position and 74 late negatives, 1 of them both.
+        // 52,314 selected: 409 by position and 74 late negatives, 1 of them both,
+        // a drawn test that does not fit replaced by the next that does.
         assert_eq!(SAMPLE_EVERY, 128);
         assert_eq!(tests.len(), SAMPLED, "the sample's size follows its rule");
         let files = Dir(dir);

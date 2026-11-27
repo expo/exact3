@@ -9,7 +9,7 @@ use exact_js_test262::{Phase, Refused};
 fn run(end: End, printed: &str) -> Run {
     Run {
         end,
-        printed: printed.to_string(),
+        printed: Some(printed.to_string()),
     }
 }
 
@@ -177,6 +177,11 @@ fn a_throw_before_the_harness_loaded_is_the_harness() {
     assert!(
         matches!(judge(&raw, &run(threw("TypeError"), "")), State::Failed(d) if d.starts_with("threw "))
     );
+    let unread = Run {
+        end: threw("TypeError"),
+        printed: None,
+    };
+    assert!(matches!(judge(&meta, &unread), State::Failed(d) if d.starts_with("threw ")));
 }
 
 #[test]
