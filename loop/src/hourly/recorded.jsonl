@@ -627,17 +627,17 @@
 {"command":"cargo test --release -p exact-store-file-host --features observe --test conformance --test native_conformance -- --nocapture && cargo test --release -p exact-store-file-host --test process process_death -- --ignored --nocapture","seconds":271.51,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test --release -p exact-store-file-host --features observe --lib --test files --test collection --test native_collection --test comparison -- --nocapture","seconds":110.2,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-js-vm-api","seconds":0.144754,"build_seconds":3.150492}
-{"command":"cargo test -p exact-js-vm","seconds":0.288763,"build_seconds":0.26708}
+{"command":"cargo test -p exact-js-vm","seconds":0.289627,"build_seconds":0.287669}
 {"command":"cargo test -p exact-js-builtins-core","seconds":0.133165,"build_seconds":0.109178}
-{"command":"cargo test -p exact-js-typed-arrays","seconds":3.497784,"build_seconds":0.369615}
-{"command":"cargo test -p exact-js-bridge","seconds":1.922433,"build_seconds":0.534588}
-{"command":"cargo test -p exact-js-conformance","seconds":0.822574,"build_seconds":0.523291}
-{"command":"cargo test -p exact-js-bench","seconds":0.14069,"build_seconds":0.499322}
-{"command":"prepare: cargo build --locked --release -p exact-js-bench --bins\ncheck: target/release/core_only && target/release/core_plus_typed && wc -c target/release/core_only target/release/core_plus_typed","seconds":0.004061,"build_seconds":0.144196}
-{"command":"prepare: cd js/conformance && bun install --frozen-lockfile --ignore-scripts --cache-dir ../../target/js-sdk-cache && bun bundle.mjs ../../target/js-sdk-bundles\ncheck: S2_BUNDLES=\"$PWD/target/js-sdk-bundles\" cargo test -p exact-js-syntax --test bundles pinned_sdk_admission -- --ignored --exact","seconds":0.292769,"build_seconds":0.854865}
-{"command":"cargo test -p exact-js-compile","seconds":0.246144,"build_seconds":0.139889}
-{"command":"cargo test -p exact-js-syntax","seconds":0.188855,"build_seconds":0.138604}
-{"command":"cargo test -p exact-js-vm --lib --test ic --test s1_core","seconds":0.150284,"build_seconds":0.114003}
-{"command":"cargo test -p exact-js-typed-arrays --lib --test compiled -- --skip seeded_checksum_reads_sixteen_mib","seconds":0.169809,"build_seconds":0.137651}
-{"command":"prepare: cargo build --locked --release -p exact-js-bench --bins\ncheck: target/release/exact-js-bench","seconds":7.341853,"build_seconds":0.144196}
+{"command":"cargo test -p exact-js-typed-arrays","seconds":3.355187,"build_seconds":0.375167}
+{"command":"cargo test -p exact-js-bridge","seconds":1.928082,"build_seconds":0.518407}
+{"command":"cargo test -p exact-js-conformance","seconds":0.870056,"build_seconds":0.51224}
+{"command":"cargo test -p exact-js-bench","seconds":0.143594,"build_seconds":0.498167}
+{"command":"prepare: cargo build --locked --release -p exact-js-bench --bins\ncheck: target/release/core_only && target/release/core_plus_typed && wc -c target/release/core_only target/release/core_plus_typed","seconds":0.005505,"build_seconds":0.186227}
+{"command":"prepare: cd js/conformance && bun install --frozen-lockfile --ignore-scripts --cache-dir ../../target/js-sdk-cache && bun bundle.mjs ../../target/js-sdk-bundles\ncheck: S2_BUNDLES=\"$PWD/target/js-sdk-bundles\" cargo test -p exact-js-syntax --test bundles pinned_sdk_admission -- --ignored --exact","seconds":0.288264,"build_seconds":0.792353}
+{"command":"cargo test -p exact-js-compile","seconds":0.26331,"build_seconds":0.139722}
+{"command":"cargo test -p exact-js-syntax","seconds":0.193711,"build_seconds":0.138716}
+{"command":"cargo test -p exact-js-vm --lib --test ic --test s1_core","seconds":0.148613,"build_seconds":0.115081}
+{"command":"cargo test -p exact-js-typed-arrays --lib --test compiled -- --skip seeded_checksum_reads_sixteen_mib","seconds":0.17993,"build_seconds":0.153445}
+{"command":"prepare: cargo build --locked --release -p exact-js-bench --bins\ncheck: target/release/exact-js-bench","seconds":7.291568,"build_seconds":0.186227}
 {"command":"cargo test -p exact-apple-tool --test fields -- --ignored --nocapture --test-threads=1","seconds":308.43,"build_seconds":0.87,"evidence":"measured"}
