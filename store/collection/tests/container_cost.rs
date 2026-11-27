@@ -87,7 +87,13 @@ fn mark(span: Span) -> Delta {
 }
 
 fn accepted(engine: &mut Engine<'_, impl Store>, input: &Batch) -> Counts {
-    match engine.source_grant(1).apply(input) {
+    let mut reply = engine.source_grant(1).apply(input);
+    if reply == ApplyReply::Refused(Refusal::Busy) {
+        // Give the worker its maintenance turns before retrying the same batch.
+        while engine.maintain().unwrap() {}
+        reply = engine.source_grant(1).apply(input);
+    }
+    match reply {
         ApplyReply::Accepted(ack) => ack.counts,
         reply => panic!("batch {} did not commit: {reply:?}", input.seq),
     }

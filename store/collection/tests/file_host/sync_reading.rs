@@ -613,21 +613,42 @@ fn native_first_sync_replay_edge() {
                     scattered,
                     reverse,
                 };
-                let run = native(case, chunk, Pace::Wall, false).unwrap();
-                assert!(run.held_pages > 0 && run.most_slices <= run.slice_bound);
-                assert_eq!(run.io.total.maintenance_slices, run.work.maintenance as u64);
-                println!(
-                    "{} rows/page {chunk}, {} slices, {}/{} max/bound, rest {:?}, largest {:?}",
-                    case.label(),
-                    run.work.maintenance,
-                    run.most_slices,
-                    run.slice_bound,
-                    run.rest,
-                    run.io.longest
-                );
+                replay_edge(case, chunk, false);
             }
         }
     }
+}
+
+fn replay_edge(case: Case, chunk: usize, seed_commit_slice: bool) {
+    // Leave service to held pages so the log-room edge is exercised on every machine.
+    let run = native(case, chunk, Pace::Counted { slices: 0 }, seed_commit_slice).unwrap();
+    assert!(
+        run.held_pages > 0 && run.most_slices > 0,
+        "replay edge held no page for log room"
+    );
+    assert!(run.most_slices <= run.slice_bound);
+    assert_eq!(run.io.total.maintenance_slices, run.work.maintenance as u64);
+    println!(
+        "{} rows/page {chunk}, {} record bytes, {} held pages, {} worker slices, {}/{} max/bound, maintenance {:?}, elapsed {:?}",
+        case.label(), run.max_record, run.held_pages, run.work.maintenance, run.most_slices,
+        run.slice_bound, run.store.maintenance, run.started.elapsed()
+    );
+}
+
+#[test]
+#[ignore = "run beside the native replay edge"]
+#[should_panic(expected = "relaxed ran an unexpected number of native slices")]
+fn native_first_sync_replay_edge_refuses_a_slice_in_commit() {
+    replay_edge(
+        Case {
+            rows: 3_000,
+            mixed: true,
+            scattered: false,
+            reverse: false,
+        },
+        370,
+        true,
+    );
 }
 
 fn peak_bytes(report: &str) -> Option<u64> {
