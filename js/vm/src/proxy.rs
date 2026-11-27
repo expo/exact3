@@ -650,7 +650,8 @@ mod tests {
             r.root(key).unwrap();
             r.standard_prototype().unwrap();
 
-            let check = |spent| spent == (2 + 7 + 2) * size;
+            let inherited_names = r.field_count(r.state.object_proto).unwrap() as u64;
+            let check = |spent| spent == (2 + inherited_names + 2) * size;
             let start = Instant::now();
             let before = r.fuel_spent();
             let read = |r: &mut Realm| {

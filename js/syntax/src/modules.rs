@@ -73,7 +73,7 @@ pub(super) struct Request {
 }
 
 pub(super) struct Import {
-    pub local: hir::Id,
+    pub binding: hir::Id,
     pub name: Option<String>,
     pub request: usize,
     pub span: Span,
@@ -343,7 +343,7 @@ fn link_impl(
             } else {
                 namespace_ids[&target]
             };
-            aliases.insert(import.local, id);
+            aliases.insert(import.binding, id);
         }
     }
     for (index, failure) in failures {
@@ -434,7 +434,7 @@ fn resolve_export(
     }
     let part = &parts[index];
     if let Some((_, binding)) = part.exports.iter().find(|(key, _)| key == name) {
-        return match part.links.imports.iter().find(|i| i.local == *binding) {
+        return match part.links.imports.iter().find(|i| i.binding == *binding) {
             Some(import) => {
                 let Some(target) = part.target(import.request) else {
                     return Resolution::Missing;

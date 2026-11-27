@@ -1,0 +1,8 @@
+check = "cargo test -p exact-js-normalize"
+
+gate = false
+
+package = "exact-js-normalize"
+paths = ["js/builtins/normalize", "js/vm"]
+
+reason = "The optional normalization unit builds the pinned Unicode tables and checks full decomposition, composition exclusions, combining classes and compatibility mappings."

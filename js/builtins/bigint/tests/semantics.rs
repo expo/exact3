@@ -326,7 +326,7 @@ fn scratch_within_heap(maximum: usize, operands: usize, heap: usize, charged: us
 
 #[test]
 fn seeded_scratch_is_reserved_within_what_the_realm_has_left() {
-    let source = "export function grow() { const x = 1n << 400000n; return String(x * 3n > x); }
+    let source = "export function grow() { const x = 1n << 320000n; return String(x * 3n > x); }
         export function next() { return String(2n ** 3n); }";
     let module = parse(source, Mode::Module, &Default::default()).unwrap();
     let artifact = compile_artifact(&module).unwrap();
@@ -350,17 +350,18 @@ fn seeded_scratch_is_reserved_within_what_the_realm_has_left() {
         CallOutcome::Settled(Ok(Value::str("true")))
     );
     let maximum = probe.maximum.load(Relaxed);
-    // The largest grant came for `x * 3n`, after `x` (50,004 bytes) existed.
+    // The largest grant came for `x * 3n`, after `x` existed.
+    let operand = 40_004;
     assert!(
-        scratch_within_heap(maximum, 50_004 + 8, heap, charged + 50_004),
+        scratch_within_heap(maximum, operand + 8, heap, charged + operand),
         "{maximum}"
     );
     // Seed: the whole cap, as the realm granted before, is refused.
     assert!(!scratch_within_heap(
         heap / 4,
-        50_004 + 8,
+        operand + 8,
         heap,
-        charged + 50_004
+        charged + operand
     ));
     // A result larger than the realm can hold throws, and the realm lives.
     let big = "export function f() { try { return String(1n << 8000000n); } catch (e) { return e.constructor.name; } }";

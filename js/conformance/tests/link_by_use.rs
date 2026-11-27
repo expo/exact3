@@ -65,6 +65,16 @@ fn seeded_normalization_is_selected_replayed_and_bounded_by_input() {
             CallOutcome::Settled(Ok(Value::Unit))
         );
         let expected = CallOutcome::Settled(Ok(Value::str(&format!("q{low}{high}"))));
+        assert_eq!(
+            realm.start_call(
+                "run",
+                &[Value::Bool(false)],
+                &[Shape::Bool],
+                &Shape::String,
+                &mut LocalHost
+            ),
+            expected
+        );
         let snapshot = realm.snapshot().unwrap();
         let encoded = Realm::encode_snapshot(&snapshot);
         assert!(fresh()

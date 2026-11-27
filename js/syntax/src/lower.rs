@@ -157,12 +157,12 @@ impl Lower<'_> {
         });
         id
     }
-    fn add_import(&mut self, local: usize, name: Option<String>, request: usize, span: h::Span) {
-        let symbol = self.symbol_mut(local);
+    fn add_import(&mut self, binding: usize, name: Option<String>, request: usize, span: h::Span) {
+        let symbol = self.symbol_mut(binding);
         symbol.immutable = true;
         symbol.lexical = true;
         self.links.as_mut().unwrap().imports.push(Import {
-            local,
+            binding,
             name,
             request,
             span,
@@ -178,9 +178,20 @@ impl Lower<'_> {
             use ImportDeclarationSpecifier as I;
             let (local, name) = match spec {
                 I::ImportSpecifier(spec) if spec.import_kind.is_type() => continue,
-                I::ImportSpecifier(spec) => (&spec.local, Some(spec.imported.name().to_string())),
-                I::ImportDefaultSpecifier(spec) => (&spec.local, Some("default".into())),
-                I::ImportNamespaceSpecifier(spec) => (&spec.local, None),
+                I::ImportSpecifier(spec) => {
+                    let ImportSpecifier {
+                        local, imported, ..
+                    } = &**spec;
+                    (local, Some(imported.name().to_string()))
+                }
+                I::ImportDefaultSpecifier(spec) => {
+                    let ImportDefaultSpecifier { local, .. } = &**spec;
+                    (local, Some("default".into()))
+                }
+                I::ImportNamespaceSpecifier(spec) => {
+                    let ImportNamespaceSpecifier { local, .. } = &**spec;
+                    (local, None)
+                }
             };
             self.add_import(self.id(local), name, request, spec.span().into());
         }
