@@ -1,0 +1,8 @@
+check = "cargo test -p exact-js-quickjs --lib --test realm"
+measured_ms = 234
+budget_ms = 500
+readings_ms = [229, 230, 233, 234, 228]
+gate = true
+package = "exact-js-quickjs"
+paths = ["vendor/quickjs-ng", "js/quickjs", "js/bridge"]
+reason = "Run the native realm's typed boundary, refusal, and job counts."
