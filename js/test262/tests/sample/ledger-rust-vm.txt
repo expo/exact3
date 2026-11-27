@@ -52,7 +52,7 @@ language/asi 1 0 0 0 0 0
 language/block-scope 1 0 0 0 0 0
 language/computed-property-names 1 0 0 0 0 0
 language/eval-code 0 3 0 0 0 3
-language/expressions 38 1 46 0 0 2
+language/expressions 41 2 42 0 0 2
 language/function-code 1 1 0 0 0 0
 language/global-code 0 2 0 0 0 0
 language/identifier-resolution 0 0 1 0 0 0
@@ -62,5 +62,5 @@ language/line-terminators 7 0 0 0 0 0
 language/literals 3 0 1 0 0 1
 language/module-code 1 3 38 0 0 0
 language/reserved-words 1 0 0 0 0 0
-language/statements 26 4 55 0 0 1
+language/statements 33 6 46 0 0 1
 language/types 1 0 0 0 0 0

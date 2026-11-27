@@ -1,4 +1,4 @@
-use crate::{hir as h, Analysis, Diagnostic, Result};
+use crate::{Analysis, Diagnostic, Result, hir as h};
 use oxc_ast::ast::*;
 use oxc_semantic::{Scoping, Semantic};
 use oxc_span::GetSpan;
@@ -27,6 +27,13 @@ struct Lower<'s> {
     used_arguments: std::collections::BTreeSet<usize>,
     source: &'s str,
     superclass: Option<usize>,
+    super_home: Option<usize>,
+    derived_class: Option<usize>,
+    new_target: Option<usize>,
+    used_new_target: std::collections::BTreeSet<usize>,
+    checked_receivers: std::collections::BTreeSet<usize>,
+    private_names: Vec<std::collections::BTreeMap<String, usize>>,
+    class_bindings: Vec<(usize, usize)>,
     scopes: &'s Scoping,
     symbols: Vec<h::Symbol>,
     exports: Vec<(String, usize)>,
@@ -63,6 +70,13 @@ pub(super) fn module(p: &Program, s: &Semantic, analysis: Analysis) -> R<h::Modu
         used_arguments: Default::default(),
         source: p.source_text,
         superclass: None,
+        super_home: None,
+        derived_class: None,
+        new_target: None,
+        used_new_target: Default::default(),
+        checked_receivers: Default::default(),
+        private_names: Vec::new(),
+        class_bindings: Vec::new(),
         scopes,
         symbols,
         exports: vec![],
@@ -169,8 +183,8 @@ impl Lower<'_> {
         })
     }
     fn stmt(&mut self, s: &Statement) -> R<h::Stmt> {
-        use h::{ExprKind, PatternKind, StmtKind};
         use Statement as A;
+        use h::{ExprKind, PatternKind, StmtKind};
         let block = |l: &mut Self, x: &BlockStatement| l.stmts(&x.body);
         let kind = match s {
             A::ExportDeclaration(e) => {

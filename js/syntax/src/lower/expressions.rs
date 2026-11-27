@@ -28,7 +28,14 @@ impl Lower<'_> {
             .get_reference(r.reference_id.get().unwrap())
             .symbol_id()
         {
-            return ExprKind::Local(id.index());
+            let id = id.index();
+            let binding = self
+                .class_bindings
+                .iter()
+                .rev()
+                .find_map(|&(outer, inner)| (outer == id).then_some(inner))
+                .unwrap_or(id);
+            return self.implicit(binding);
         }
         if r.name == "arguments" {
             if let Some(id) = self.arguments {
@@ -82,18 +89,33 @@ impl Lower<'_> {
         Ok((items, rest))
     }
     pub(super) fn function(&mut self, f: &Function) -> R<h::Function> {
+        self.function_with_receiver(f, false)
+    }
+    fn function_with_receiver(&mut self, f: &Function, derived: bool) -> R<h::Function> {
         if f.r#async || f.generator {
             return unsupported(f, "async or generator body");
         }
-        let outer = (self.owner, self.receiver, self.arguments);
+        let outer = (self.owner, self.receiver, self.arguments, self.new_target);
         self.owner = f.scope_id.get().unwrap().index();
         let receiver = self.hidden("this");
         self.receiver = Some(receiver);
+        if derived {
+            self.checked_receivers.insert(receiver);
+        }
+        let new_target = self.hidden("new.target");
+        self.new_target = Some(new_target);
         let arguments = self.symbols.len();
         self.arguments = Some(self.hidden("arguments"));
         let (params, rest) = self.params(&f.params)?;
         let body = self.stmts(&f.body.as_ref().unwrap().statements)?;
-        (self.owner, self.receiver, self.arguments) = outer;
+        (self.owner, self.receiver, self.arguments, self.new_target) = outer;
+        self.checked_receivers.remove(&receiver);
+        let new_target = if self.used_new_target.remove(&new_target) {
+            Some(new_target)
+        } else {
+            self.symbols[new_target].owner = usize::MAX;
+            None
+        };
         let arguments = if self.used_arguments.remove(&arguments) {
             Some(arguments)
         } else {
@@ -104,7 +126,9 @@ impl Lower<'_> {
             scope: f.scope_id.get().unwrap().index(),
             name: f.id.as_ref().map(id),
             receiver: Some(receiver),
+            derived_constructor: derived,
             arguments,
+            new_target,
             display_name: f
                 .id
                 .as_ref()
@@ -117,52 +141,218 @@ impl Lower<'_> {
         })
     }
     pub(super) fn class(&mut self, c: &Class) -> R<ExprKind> {
-        let outer = self.superclass;
+        if !c.decorators.is_empty() {
+            return unsupported(c, "class decorators");
+        }
+        let outer = (self.superclass, self.super_home, self.derived_class);
+        let binding = c.id.as_ref().map(|name| {
+            let local = self.hidden(name.name.as_str());
+            self.symbols[local].lexical = true;
+            self.class_bindings.push((id(name), local));
+            local
+        });
         let heritage = if let Some(h) = &c.heritage {
             Some((self.hidden("super"), self.boxed(&h.expression)?))
         } else {
             None
         };
-        self.superclass = heritage.as_ref().map(|(id, _)| *id);
-        let mut methods = vec![];
-        for el in &c.body.body {
-            let ClassElement::MethodDefinition(m) = el else {
-                return unsupported(el, "class field");
+        let value = self.hidden("class");
+        let prototype = self.hidden("class prototype");
+        let mut scope = std::collections::BTreeMap::new();
+        for element in &c.body.body {
+            let key = match element {
+                ClassElement::MethodDefinition(m) => &m.key,
+                ClassElement::PropertyDefinition(f) => &f.key,
+                _ => continue,
             };
-            if m.r#static || !m.decorators.is_empty() {
-                return unsupported(el, "static or decorated method");
+            if let PropertyKey::PrivateIdentifier(name) = key {
+                scope
+                    .entry(name.name.to_string())
+                    .or_insert_with(|| self.hidden(name.name.as_str()));
             }
-            let name = self.name(&m.key, m.computed)?;
-            let mut function = self.function(&m.value)?;
-            function.display_name = match m.kind {
-                MethodDefinitionKind::Get => format!("get {name}"),
-                MethodDefinitionKind::Set => format!("set {name}"),
-                _ => name.clone(),
-            };
-            function.source = self.source[m.span.start as usize..m.span.end as usize].into();
-            function.constructable = m.kind == MethodDefinitionKind::Constructor;
-            methods.push(h::Method {
-                name,
-                kind: match m.kind {
-                    MethodDefinitionKind::Constructor => "constructor",
-                    MethodDefinitionKind::Method => "method",
-                    MethodDefinitionKind::Get => "get",
-                    MethodDefinitionKind::Set => "set",
-                }
-                .into(),
-                function,
-            });
         }
-        self.superclass = outer;
-        Ok(ExprKind::Class(methods, heritage))
+        let private_names = scope.iter().map(|(name, &id)| (name.clone(), id)).collect();
+        self.private_names.push(scope);
+        let name =
+            c.id.as_ref()
+                .map_or_else(String::new, |id| id.name.to_string());
+        let mut constructor = None;
+        let mut elements = Vec::new();
+        let init_scope = usize::MAX - self.symbols.len() - 1;
+        let mut init_receiver = None;
+        let mut initializers = Vec::new();
+        for element in &c.body.body {
+            match element {
+                ClassElement::MethodDefinition(m) => {
+                    if !m.decorators.is_empty() {
+                        return unsupported(m.as_ref(), "method decorators");
+                    }
+                    let key = self.class_key(&m.key, m.computed)?;
+                    let is_constructor = m.kind == MethodDefinitionKind::Constructor;
+                    self.superclass = if is_constructor {
+                        heritage.as_ref().map(|(id, _)| *id)
+                    } else {
+                        None
+                    };
+                    self.super_home = Some(if m.r#static { value } else { prototype });
+                    self.derived_class = self.superclass.map(|_| value);
+                    let mut function =
+                        self.function_with_receiver(&m.value, self.derived_class.is_some())?;
+                    function.source =
+                        self.source[m.span.start as usize..m.span.end as usize].into();
+                    function.constructable = is_constructor;
+                    (self.superclass, self.super_home, self.derived_class) = outer;
+                    if is_constructor {
+                        constructor = Some(function);
+                        continue;
+                    }
+                    let accessor = match m.kind {
+                        MethodDefinitionKind::Get => Some(true),
+                        MethodDefinitionKind::Set => Some(false),
+                        _ => None,
+                    };
+                    elements.push(h::ClassElement::Method {
+                        key,
+                        accessor,
+                        is_static: m.r#static,
+                        function,
+                    });
+                }
+                ClassElement::PropertyDefinition(f) => {
+                    if !f.decorators.is_empty() {
+                        return unsupported(f.as_ref(), "field decorators");
+                    }
+                    if f.declare {
+                        continue;
+                    }
+                    let key = self.class_key(&f.key, f.computed)?;
+                    let captured_key = if !f.r#static && matches!(key, Key::Computed(_)) {
+                        Some(self.hidden("field key"))
+                    } else {
+                        None
+                    };
+                    let scope = (self.owner, self.receiver, self.new_target, self.super_home);
+                    self.new_target = None;
+                    self.super_home = Some(if f.r#static { value } else { prototype });
+                    let static_value = if f.r#static {
+                        self.receiver = Some(value);
+                        Some(self.field_value(f)?)
+                    } else {
+                        self.owner = init_scope;
+                        let receiver = *init_receiver.get_or_insert_with(|| self.hidden("this"));
+                        self.receiver = Some(receiver);
+                        let init_key = if let Some(id) = captured_key {
+                            Key::Computed(Box::new(at(&f.key, self.implicit(id))))
+                        } else {
+                            if let Key::Private(id) = key {
+                                self.implicit(id);
+                            }
+                            key.clone()
+                        };
+                        let init = self.field_value(f)?;
+                        initializers.push(at(
+                            f.as_ref(),
+                            h::StmtKind::Expr(at(
+                                f.as_ref(),
+                                ExprKind::DefineField(
+                                    Box::new(at(f.as_ref(), ExprKind::Local(receiver))),
+                                    init_key,
+                                    Box::new(init),
+                                ),
+                            )),
+                        ));
+                        None
+                    };
+                    (self.owner, self.receiver, self.new_target, self.super_home) = scope;
+                    elements.push(h::ClassElement::Field {
+                        key,
+                        captured_key,
+                        static_value,
+                    });
+                }
+                ClassElement::StaticBlock(block) => {
+                    let scope = (self.receiver, self.new_target, self.super_home);
+                    (self.receiver, self.new_target, self.super_home) =
+                        (Some(value), None, Some(value));
+                    elements.push(h::ClassElement::Block(self.stmts(&block.body)?));
+                    (self.receiver, self.new_target, self.super_home) = scope;
+                }
+                _ => return unsupported(element, "class element"),
+            }
+        }
+        self.private_names.pop();
+        if binding.is_some() {
+            self.class_bindings.pop();
+        }
+        let initializer = init_receiver.map(|receiver| h::Function {
+            scope: init_scope,
+            name: None,
+            receiver: Some(receiver),
+            derived_constructor: false,
+            arguments: None,
+            new_target: None,
+            display_name: String::new(),
+            source: String::new(),
+            constructable: false,
+            params: Vec::new(),
+            rest: None,
+            body: initializers,
+        });
+        Ok(ExprKind::Class(Box::new(h::Class {
+            name,
+            binding,
+            prototype,
+            value,
+            heritage,
+            private_names,
+            constructor,
+            initializer,
+            elements,
+        })))
+    }
+    fn field_value(&mut self, field: &PropertyDefinition) -> R<h::Expr> {
+        match &field.value {
+            Some(x) => self.expr(x),
+            None => Ok(at(field, ExprKind::Undefined)),
+        }
+    }
+    fn class_key(&mut self, key: &PropertyKey, computed: bool) -> R<Key> {
+        Ok(match key {
+            PropertyKey::PrivateIdentifier(name) => Key::Private(self.private_name(name)?),
+            _ if computed => Key::Computed(self.boxed(key.to_expression())?),
+            _ => Key::Named(self.name(key, false)?),
+        })
+    }
+    fn private_name(&mut self, name: &PrivateIdentifier) -> R<usize> {
+        let Some(id) = self
+            .private_names
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name.name.as_str()).copied())
+        else {
+            return unsupported(name, "undeclared private name");
+        };
+        self.implicit(id);
+        Ok(id)
+    }
+    fn this_value(&mut self) -> ExprKind {
+        let Some(id) = self.receiver else {
+            return ExprKind::Undefined;
+        };
+        let reference = self.implicit(id);
+        if self.checked_receivers.contains(&id) {
+            ExprKind::CheckedThis(id)
+        } else {
+            reference
+        }
     }
     fn super_member(&mut self, x: &Expression, key: Key) -> R<ExprKind> {
-        let (Some(base), Some(receiver)) = (self.superclass, self.receiver) else {
+        let Some(home) = self.super_home else {
             return unsupported(x, "super without a class receiver");
         };
         Ok(ExprKind::SuperMember(
-            Box::new(at(x, self.implicit(base))),
-            Box::new(at(x, self.implicit(receiver))),
+            Box::new(at(x, self.implicit(home))),
+            Box::new(at(x, self.this_value())),
             key,
         ))
     }
@@ -182,6 +372,10 @@ impl Lower<'_> {
                     self.boxed(&m.object)?,
                     Key::Computed(self.boxed(&m.expression)?),
                 ),
+                SimpleAssignmentTarget::PrivateFieldExpression(m) => ExprKind::Member(
+                    self.boxed(&m.object)?,
+                    Key::Private(self.private_name(&m.field)?),
+                ),
                 _ => return unsupported(t, "assignment target"),
             },
         ))
@@ -198,9 +392,15 @@ impl Lower<'_> {
         use Expression as A;
         let kind = match x.get_inner_expression() {
             A::Identifier(i) => self.reference(i),
-            A::ThisExpression(_) => self
-                .receiver
-                .map_or(ExprKind::Undefined, |i| self.implicit(i)),
+            A::ThisExpression(_) => self.this_value(),
+            A::NewTarget(_) => {
+                if let Some(id) = self.new_target {
+                    self.used_new_target.insert(id);
+                    self.implicit(id)
+                } else {
+                    ExprKind::Undefined
+                }
+            }
             A::Super(_) => return unsupported(x, "standalone super"),
             A::BigIntLiteral(n) => ExprKind::Call(
                 Box::new(at(x, ExprKind::Global("BigInt".into()))),
@@ -303,7 +503,9 @@ impl Lower<'_> {
                     scope: f.scope_id.get().unwrap().index(),
                     name: None,
                     receiver: None,
+                    derived_constructor: false,
                     arguments: None,
+                    new_target: None,
                     display_name: String::new(),
                     source: self.source[f.span.start as usize..f.span.end as usize].into(),
                     constructable: false,
@@ -366,6 +568,13 @@ impl Lower<'_> {
                 self.boxed(&m.object)?,
                 Key::Computed(self.boxed(&m.expression)?),
             ),
+            A::PrivateFieldExpression(m) => ExprKind::Member(
+                self.boxed(&m.object)?,
+                Key::Private(self.private_name(&m.field)?),
+            ),
+            A::PrivateInExpression(m) => {
+                ExprKind::PrivateIn(self.private_name(&m.left)?, self.boxed(&m.right)?)
+            }
             A::CallExpression(c) if matches!(c.callee, A::Super(_)) => {
                 let parent = self.superclass.ok_or_else(|| {
                     vec![Diagnostic::new(
@@ -375,11 +584,19 @@ impl Lower<'_> {
                     )]
                 })?;
                 let receiver = self.receiver.unwrap();
-                ExprKind::SuperCall(
-                    Box::new(at(x, self.implicit(parent))),
-                    Box::new(at(x, self.implicit(receiver))),
-                    self.args(&c.arguments)?,
-                )
+                let new_target = self.new_target.unwrap();
+                let class = self.derived_class.unwrap();
+                for id in [parent, receiver, new_target, class] {
+                    self.implicit(id);
+                }
+                self.used_new_target.insert(new_target);
+                ExprKind::SuperCall {
+                    parent,
+                    receiver,
+                    new_target,
+                    class,
+                    args: self.args(&c.arguments)?,
+                }
             }
             A::CallExpression(c) => {
                 ExprKind::Call(self.boxed(&c.callee)?, self.args(&c.arguments)?, false)

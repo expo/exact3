@@ -68,9 +68,12 @@ impl Realm {
         frame
     }
     pub(crate) fn run(&mut self, func: u32, closure: V, args: &[V], host: &mut dyn Host) -> Run<V> {
-        let p = self.program()?;
         let boundary = self.frames.len();
         self.frame(func, closure, args, 0)?;
+        self.run_current(boundary, host)
+    }
+    pub(super) fn run_current(&mut self, boundary: usize, host: &mut dyn Host) -> Run<V> {
+        let p = self.program()?;
         loop {
             if self.remaining == 0 {
                 return Err(Failure::Limit(LimitKind::Fuel));

@@ -1,11 +1,12 @@
 #![forbid(unsafe_code)]
 //! Ahead-of-time register compiler for the strict module profile (LLP 1189).
-use exact_js_syntax::{hir::*, Diagnostic, Mode, Options, Result};
+use exact_js_syntax::{Diagnostic, Mode, Options, Result, hir::*};
 use exact_js_vm_api::{
-    bytecode::{BytecodeArtifact, Constant, Function as Body, HandlerRange, Op},
     JsRealm,
+    bytecode::{BytecodeArtifact, Constant, Function as Body, HandlerRange, Op},
 };
 use std::collections::BTreeMap;
+mod classes;
 mod expression;
 mod intrinsics;
 mod statement;
@@ -72,6 +73,7 @@ struct Frame {
     since_check: u32,
     targets: Vec<Target>,
     finalizers: Vec<(Reg, Vec<(Patch, Exit)>)>,
+    derived_receiver: Option<Id>,
 }
 impl Frame {
     fn new(name: &str, args: u32) -> Self {
@@ -83,6 +85,7 @@ impl Frame {
             since_check: 1024,
             targets: vec![],
             finalizers: vec![],
+            derived_receiver: None,
         }
     }
 }
@@ -323,6 +326,7 @@ impl<'a> Compiler<'a> {
     fn closure(&mut self, fun: &'a Function) -> Result<Reg> {
         self.frames
             .push(Frame::new("", 1 + fun.params.len() as u32));
+        self.frame().derived_receiver = fun.receiver.filter(|_| fun.derived_constructor);
         self.prepare(fun.scope);
         if let Some(id) = fun.receiver {
             self.write(id, 0)
@@ -338,6 +342,10 @@ impl<'a> Compiler<'a> {
             let object = self.internal(b"\0arguments", &[items]);
             self.write(id, object);
         }
+        if let Some(id) = fun.new_target {
+            let target = self.internal(b"\0newTarget", &[]);
+            self.write(id, target);
+        }
         for (i, p) in fun.params.iter().enumerate() {
             self.bind(p, i as u32 + 1)?
         }
@@ -347,7 +355,7 @@ impl<'a> Compiler<'a> {
         }
         self.block(&fun.body)?;
         let u = self.value(Op::LoadUndef, &[]);
-        self.emit(Op::Return, &[u]);
+        self.return_value(u);
         let (idx, free) = self.finish()?;
         let closure = self.make_closure(idx, &free);
         let name = self.text(fun.display_name.as_bytes());

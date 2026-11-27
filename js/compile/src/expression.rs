@@ -3,6 +3,7 @@ enum Place {
     Binding(Id),
     Named(Reg, String),
     Index(Reg, Reg),
+    Private(Reg, Reg),
 }
 impl<'a> Compiler<'a> {
     fn place(&mut self, x: &'a Expr) -> Result<Place> {
@@ -13,6 +14,7 @@ impl<'a> Compiler<'a> {
                 Ok(match k {
                     Key::Named(n) => Place::Named(obj, n.clone()),
                     Key::Computed(k) => Place::Index(obj, self.expr(k)?),
+                    Key::Private(id) => Place::Private(obj, self.read(*id)),
                 })
             }
             _ => self.err(x.span, "Expected a writable reference"),
@@ -36,6 +38,7 @@ impl<'a> Compiler<'a> {
             Place::Binding(id) => self.read(*id),
             Place::Named(o, k) => self.get(*o, k),
             Place::Index(o, k) => self.value(Op::GetElem, &[*o, *k]),
+            Place::Private(o, k) => self.internal(b"\0privateGet", &[*o, *k]),
         }
     }
     fn store(&mut self, p: &Place, v: Reg) {
@@ -52,6 +55,9 @@ impl<'a> Compiler<'a> {
             }
             Place::Named(o, k) => self.set(*o, k, v),
             Place::Index(o, k) => self.emit(Op::SetElem, &[*o, *k, v]),
+            Place::Private(o, k) => {
+                self.internal(b"\0privateSet", &[*o, *k, v]);
+            }
         }
     }
     fn binary(&mut self, op: &str, a: Reg, b: Reg, span: Span) -> Result<Reg> {
@@ -97,23 +103,23 @@ impl<'a> Compiler<'a> {
             _ => return None,
         })
     }
-    fn arguments(&mut self, args: &'a [Expr]) -> Result<(Reg, u32)> {
-        let n = args.len() as u32;
+    fn arguments(&mut self, prefix: &[Reg], args: &'a [Expr]) -> Result<(Reg, u32)> {
+        let n = (prefix.len() + args.len()) as u32;
         let base = self.regs(n);
+        for (i, &r) in prefix.iter().enumerate() {
+            self.emit(Op::Move, &[base + i as u32, r]);
+        }
         for (i, x) in args.iter().enumerate() {
             let r = self.expr(x)?;
-            self.emit(Op::Move, &[base + i as u32, r]);
+            self.emit(Op::Move, &[base + (prefix.len() + i) as u32, r]);
         }
         Ok((base, n))
     }
-    fn invoke_constructor(&mut self, cls: Reg, obj: Reg, base: Reg, n: u32) -> Reg {
-        let ctor = self.value(Op::Constructor, &[cls]);
-        let result = self.value(Op::Move, &[obj]);
-        let skip = self.jump(Op::JumpIfFalse, &[ctor]);
-        let val = self.value(Op::CallConstructor, &[ctor, obj, base, n]);
-        self.emit(Op::ConstructorResult, &[result, val, obj]);
-        self.here(skip);
-        result
+    fn construct(&mut self, target: Reg, new_target: Reg, args: &'a [Expr]) -> Result<Reg> {
+        let (base, n) = self.arguments(&[target, new_target], args)?;
+        let key = self.string(b"\0construct");
+        let helper = self.value(Op::CoreGlobal, &[key]);
+        Ok(self.value(Op::Call, &[helper, base, n]))
     }
     fn super_member(
         &mut self,
@@ -122,11 +128,12 @@ impl<'a> Compiler<'a> {
         key: &'a Key,
     ) -> Result<(Reg, Reg)> {
         let class = self.expr(base)?;
-        let proto = self.get(class, "prototype");
+        let proto = self.internal(b"\0superBase", &[class]);
         let receiver = self.expr(receiver)?;
         let key = match key {
             Key::Named(n) => self.text(n.as_bytes()),
             Key::Computed(k) => self.expr(k)?,
+            Key::Private(_) => unreachable!("private super member"),
         };
         Ok((self.value(Op::GetSuper, &[proto, key, receiver]), receiver))
     }
@@ -136,31 +143,38 @@ impl<'a> Compiler<'a> {
         } else if let ExprKind::Member(..) = &callee.kind {
             let place = self.place(callee)?;
             let receiver = match place {
-                Place::Named(r, _) | Place::Index(r, _) => r,
+                Place::Named(r, _) | Place::Index(r, _) | Place::Private(r, _) => r,
                 _ => unreachable!(),
             };
             (self.read_place(&place), receiver)
         } else {
             (self.expr(callee)?, self.value(Op::LoadUndef, &[]))
         };
-        let (base, n) = self.arguments(args)?;
-        Ok(if new {
-            let obj = self.value(Op::NewInstance, &[target]);
-            self.invoke_constructor(target, obj, base, n)
+        if new {
+            self.construct(target, target, args)
         } else {
-            self.value(Op::CallMethod, &[target, receiver, base, n])
-        })
+            let (base, n) = self.arguments(&[], args)?;
+            Ok(self.value(Op::CallMethod, &[target, receiver, base, n]))
+        }
     }
-    fn property_name(&mut self, key: &'a Key) -> Result<Reg> {
+    pub(super) fn property_name(&mut self, key: &'a Key) -> Result<Reg> {
         match key {
             Key::Named(name) => Ok(self.text(name.as_bytes())),
             Key::Computed(key) => {
                 let key = self.expr(key)?;
                 Ok(self.internal(b"\0propertyKey", &[key]))
             }
+            Key::Private(id) => Ok(self.read(*id)),
         }
     }
-    fn define_accessor(&mut self, obj: Reg, key: Reg, f: Reg, getter: bool, enumerable: bool) {
+    pub(super) fn define_accessor(
+        &mut self,
+        obj: Reg,
+        key: Reg,
+        f: Reg,
+        getter: bool,
+        enumerable: bool,
+    ) {
         let getter = self.value(Op::LoadBool, &[u32::from(getter)]);
         let enumerable = self.value(Op::LoadBool, &[u32::from(enumerable)]);
         self.internal(b"\0accessor", &[obj, key, f, getter, enumerable]);
@@ -201,6 +215,7 @@ impl<'a> Compiler<'a> {
                             let val = self.expr(x)?;
                             self.set(obj, n, val)
                         }
+                        Key::Private(_) => unreachable!("private object key"),
                         Key::Computed(key) => {
                             let key = self.expr(key)?;
                             let key = self.internal(b"\0propertyKey", &[key]);
@@ -238,38 +253,39 @@ impl<'a> Compiler<'a> {
             }
             ExprKind::Call(c, args, new) => self.call(c, args, *new)?,
             ExprKind::SuperMember(base, receiver, key) => self.super_member(base, receiver, key)?.0,
-            ExprKind::SuperCall(cls, recv, args) => {
-                let cls = self.expr(cls)?;
-                let obj = self.expr(recv)?;
-                let (base, n) = self.arguments(args)?;
-                self.invoke_constructor(cls, obj, base, n)
+            ExprKind::SuperCall {
+                parent,
+                receiver,
+                new_target,
+                class,
+                args,
+            } => {
+                let target = self.read(*parent);
+                let new_target = self.read(*new_target);
+                let obj = self.construct(target, new_target, args)?;
+                let prior = self.raw_read(*receiver);
+                self.internal(b"\0bindDerivedThis", &[prior]);
+                self.write(*receiver, obj);
+                let class = self.read(*class);
+                self.internal(b"\0initializeInstance", &[class, obj]);
+                obj
             }
-            ExprKind::Class(methods, parent) => {
-                let parent = if let Some((id, x)) = parent {
-                    let r = self.expr(x)?;
-                    self.write(*id, r);
-                    r
-                } else {
-                    self.value(Op::LoadNull, &[])
-                };
-                let ctor = if let Some(m) = methods.iter().find(|m| m.kind == "constructor") {
-                    self.closure(&m.function)?
-                } else {
-                    self.value(Op::LoadUndef, &[])
-                };
-                let cls = self.value(Op::NewClass, &[ctor, parent]);
-                let proto = self.get(cls, "prototype");
-                for m in methods.iter().filter(|m| m.kind != "constructor") {
-                    let f = self.closure(&m.function)?;
-                    let key = self.text(m.name.as_bytes());
-                    if m.kind == "get" || m.kind == "set" {
-                        self.define_accessor(proto, key, f, m.kind == "get", false);
-                    } else {
-                        self.internal(b"\0method", &[proto, key, f]);
-                    }
-                }
-                cls
+            ExprKind::CheckedThis(id) => {
+                let object = self.raw_read(*id);
+                self.internal(b"\0checkedThis", &[object])
             }
+            ExprKind::PrivateIn(id, object) => {
+                let key = self.read(*id);
+                let object = self.expr(object)?;
+                self.internal(b"\0privateHas", &[object, key])
+            }
+            ExprKind::DefineField(object, key, value) => {
+                let object = self.expr(object)?;
+                let name = self.property_name(key)?;
+                let value = self.expr(value)?;
+                self.define_field(object, key, name, value)
+            }
+            ExprKind::Class(class) => self.class(class)?,
             ExprKind::Conditional(c, a, b) => {
                 let c = self.expr(c)?;
                 let alt = self.jump(Op::JumpIfFalse, &[c]);
@@ -364,11 +380,7 @@ impl<'a> Compiler<'a> {
                 let one = self.number(1.);
                 let new = self.value(if op == "++" { Op::Add } else { Op::Sub }, &[old, one]);
                 self.store(&p, new);
-                if *prefix {
-                    new
-                } else {
-                    old
-                }
+                if *prefix { new } else { old }
             }
         })
     }

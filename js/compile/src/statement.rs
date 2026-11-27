@@ -139,7 +139,7 @@ impl<'a> Compiler<'a> {
             return;
         }
         match exit {
-            Exit::Return(r) => self.emit(Op::Return, &[r]),
+            Exit::Return(r) => self.return_value(r),
             Exit::Break(i) => {
                 let p = self.jump(Op::Jump, &[]);
                 self.frame().targets[i].breaks.push(p)
@@ -149,6 +149,13 @@ impl<'a> Compiler<'a> {
                 self.frame().targets[i].continues.push(p)
             }
         }
+    }
+    pub(super) fn return_value(&mut self, mut value: Reg) {
+        if let Some(id) = self.frame().derived_receiver {
+            let receiver = self.raw_read(id);
+            value = self.internal(b"\0derivedResult", &[value, receiver]);
+        }
+        self.emit(Op::Return, &[value]);
     }
     fn stmt(&mut self, s: &'a Stmt, mut labels: Vec<String>) -> Result<()> {
         if !labels.is_empty()

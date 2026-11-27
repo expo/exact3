@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! Stable identities for frozen methods and namespaces in the Core unit.
 mod intrinsics;
-pub use intrinsics::{constants, members, Family, FAMILIES};
+pub use intrinsics::{FAMILIES, Family, constants, members};
 mod math;
 pub use exact_num::js as number_to_string;
 mod number;
@@ -80,6 +80,22 @@ operations! {
     SymbolToPrimitive => "[Symbol.toPrimitive]",
     ConvertPropertyKey => "\0propertyKey",
     EnumerateProperties => "\0forIn",
+    ClassDefinition => "\0classDefinition",
+    ClassMethod => "\0classMethod",
+    ClassInitializer => "\0classInitializer",
+    InitializeInstance => "\0initializeInstance",
+    PublicField => "\0publicField",
+    PrivateName => "\0privateName",
+    PrivateField => "\0privateField",
+    PrivateGet => "\0privateGet",
+    PrivateSet => "\0privateSet",
+    PrivateHas => "\0privateHas",
+    Construct => "\0construct",
+    NewTarget => "\0newTarget",
+    SuperBase => "\0superBase",
+    CheckedThis => "\0checkedThis",
+    BindDerivedThis => "\0bindDerivedThis",
+    DerivedResult => "\0derivedResult",
     Seal => "seal",
     IsSealed => "isSealed",
     NewBoolean => "Boolean",
@@ -231,6 +247,22 @@ const GROUPS: &[(Group, &str, &[Operation])] = &[
             Operation::InitializeMethod,
             Operation::ConvertPropertyKey,
             Operation::EnumerateProperties,
+            Operation::ClassDefinition,
+            Operation::ClassMethod,
+            Operation::ClassInitializer,
+            Operation::InitializeInstance,
+            Operation::PublicField,
+            Operation::PrivateName,
+            Operation::PrivateField,
+            Operation::PrivateGet,
+            Operation::PrivateSet,
+            Operation::PrivateHas,
+            Operation::Construct,
+            Operation::NewTarget,
+            Operation::SuperBase,
+            Operation::CheckedThis,
+            Operation::BindDerivedThis,
+            Operation::DerivedResult,
         ],
     ),
     (

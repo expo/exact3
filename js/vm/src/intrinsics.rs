@@ -283,7 +283,7 @@ impl Realm {
         if self.is_callable(v) {
             if kind == Some(K::Class) {
                 let parent = self.word(v, K::Class, 1)?;
-                if parent != V::NULL {
+                if parent != V::NULL && parent != V::UNDEFINED {
                     return Ok(parent);
                 }
             }

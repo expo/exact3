@@ -127,7 +127,7 @@ impl Realm {
             Ok(value)
         }
     }
-    fn core_call(
+    pub(super) fn core_call(
         &mut self,
         (group, name): (Group, Op),
         recv: V,
@@ -140,6 +140,29 @@ impl Realm {
             Group::Function => self.function_builtin(name, recv, args, host),
             Group::Global if name == Op::InitializeFunction => self.initialize_function(args),
             Group::Global if name == Op::StrictArguments => self.strict_arguments(x),
+            Group::Global
+                if matches!(
+                    name,
+                    Op::ClassDefinition
+                        | Op::ClassMethod
+                        | Op::ClassInitializer
+                        | Op::InitializeInstance
+                        | Op::PublicField
+                        | Op::PrivateName
+                        | Op::PrivateField
+                        | Op::PrivateGet
+                        | Op::PrivateSet
+                        | Op::PrivateHas
+                        | Op::Construct
+                        | Op::NewTarget
+                        | Op::SuperBase
+                        | Op::CheckedThis
+                        | Op::BindDerivedThis
+                        | Op::DerivedResult
+                ) =>
+            {
+                self.class_operation(name, args, host)
+            }
             Group::Global if name == Op::InitializeAccessor => self.initialize_accessor(args, host),
             Group::Global if name == Op::InitializeMethod => self.initialize_method(args, host),
             Group::Global if name == Op::ConvertPropertyKey && x.as_number().is_some() => Ok(x),
@@ -407,7 +430,7 @@ impl Realm {
                     Op::NewBoolean => V::bool(self.builtin_truthy(x)),
                     Op::NewString if args.is_empty() => return self.text(b""),
                     Op::NewString if x.handle_id(K::Symbol).is_some() => {
-                        return self.symbol_string(x)
+                        return self.symbol_string(x);
                     }
                     Op::NewString => return self.to_string(x, host),
                     _ => return Err(type_error()),

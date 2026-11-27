@@ -204,6 +204,7 @@ impl JsRealm for Realm {
                 function_proto: V::NULL,
                 function_ctor: V::NULL,
                 intrinsics: BTreeMap::new(),
+                private: BTreeMap::new(),
                 limits,
                 inputs,
                 random,

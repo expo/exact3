@@ -49,7 +49,9 @@ pub struct Function {
     pub scope: Id,
     pub name: Option<Id>,
     pub receiver: Option<Id>,
+    pub derived_constructor: bool,
     pub arguments: Option<Id>,
+    pub new_target: Option<Id>,
     pub display_name: String,
     pub source: String,
     pub constructable: bool,
@@ -61,12 +63,34 @@ pub struct Function {
 pub enum Key {
     Named(String),
     Computed(Box<Expr>),
+    Private(Id),
 }
 #[derive(Debug, Clone)]
-pub struct Method {
+pub struct Class {
     pub name: String,
-    pub kind: String,
-    pub function: Function,
+    pub binding: Option<Id>,
+    pub prototype: Id,
+    pub value: Id,
+    pub heritage: Option<(Id, Box<Expr>)>,
+    pub private_names: Vec<(String, Id)>,
+    pub constructor: Option<Function>,
+    pub initializer: Option<Function>,
+    pub elements: Vec<ClassElement>,
+}
+#[derive(Debug, Clone)]
+pub enum ClassElement {
+    Method {
+        key: Key,
+        accessor: Option<bool>,
+        is_static: bool,
+        function: Function,
+    },
+    Field {
+        key: Key,
+        captured_key: Option<Id>,
+        static_value: Option<Expr>,
+    },
+    Block(Vec<Stmt>),
 }
 #[derive(Debug, Clone)]
 pub enum ExprKind {
@@ -78,11 +102,20 @@ pub enum ExprKind {
     Local(Id),
     Global(String),
     Function(Box<Function>),
-    Class(Vec<Method>, Option<(Id, Box<Expr>)>),
+    Class(Box<Class>),
     Object(Vec<(Key, Expr, Option<bool>)>),
     Array(Vec<Option<Expr>>),
     SuperMember(Box<Expr>, Box<Expr>, Key),
-    SuperCall(Box<Expr>, Box<Expr>, Vec<Expr>),
+    SuperCall {
+        parent: Id,
+        receiver: Id,
+        new_target: Id,
+        class: Id,
+        args: Vec<Expr>,
+    },
+    CheckedThis(Id),
+    PrivateIn(Id, Box<Expr>),
+    DefineField(Box<Expr>, Key, Box<Expr>),
     Member(Box<Expr>, Key),
     Call(Box<Expr>, Vec<Expr>, bool),
     Unary(String, Box<Expr>),

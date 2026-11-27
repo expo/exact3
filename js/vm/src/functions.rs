@@ -9,7 +9,7 @@ use seam::Key;
 pub(super) const FUNCTION_FIELDS: usize = 5;
 
 impl Realm {
-    fn function_offset(&self, f: V) -> Run<usize> {
+    pub(super) fn function_offset(&self, f: V) -> Run<usize> {
         let body = self.function(f)? as usize;
         Ok(1 + self.program()?.functions[body].captures as usize)
     }
@@ -258,6 +258,17 @@ impl Realm {
         Ok(f)
     }
 
+    pub(super) fn bound_arguments(&mut self, f: V, args: &[V]) -> Run<Vec<V>> {
+        let len = self.state.heap.bytes(f)?.len() / 8 - 3;
+        self.spend(len as u64)?;
+        let size = len.checked_add(args.len()).ok_or_else(oom)?;
+        self.reserve(size.checked_mul(8).ok_or_else(oom)?)?;
+        let mut all = Vec::with_capacity(size);
+        all.extend(self.state.heap.words(f)?.skip(3));
+        all.extend_from_slice(args);
+        Ok(all)
+    }
+
     pub(super) fn call_bound(
         &mut self,
         f: V,
@@ -267,13 +278,7 @@ impl Realm {
     ) -> Run<V> {
         let target = self.bound_target(f)?;
         let this = receiver.unwrap_or(self.word(f, K::BoundFn, 1)?);
-        let len = self.state.heap.bytes(f)?.len() / 8 - 3;
-        self.spend(len as u64)?;
-        let size = len.checked_add(args.len()).ok_or_else(oom)?;
-        self.reserve(size.checked_mul(8).ok_or_else(oom)?)?;
-        let mut all = Vec::with_capacity(size);
-        all.extend(self.state.heap.words(f)?.skip(3));
-        all.extend_from_slice(args);
+        let all = self.bound_arguments(f, args)?;
         if receiver.is_some() && self.kind_matches(target, K::Class) {
             let ctor = self.constructor(target)?;
             if ctor == V::UNDEFINED {

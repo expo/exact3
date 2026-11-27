@@ -87,7 +87,7 @@ pub(crate) fn encode(s: &Snapshot) -> EncodedSnapshot {
     let calls = &s.call_records;
     let s = &s.state;
     let mut w = b"EXSN".to_vec();
-    w.word(7);
+    w.word(8);
     w.word(2);
     let code = s.program.as_ref().map_or(&[][..], |p| p.0.wire.as_slice());
     w.extend(Sha256::digest(code));
@@ -147,6 +147,11 @@ pub(crate) fn encode(s: &Snapshot) -> EncodedSnapshot {
     for (&id, &value) in &s.intrinsics {
         w.word(id);
         w.long(value.bits());
+    }
+    w.word(s.private.len() as u32);
+    for (&owner, &bag) in &s.private {
+        w.word(owner);
+        w.long(bag.bits());
     }
     EncodedSnapshot {
         digest: Sha256::digest(&w).into(),
@@ -266,16 +271,24 @@ fn records(s: &mut State, version: u32) -> Checked<()> {
                 valid
             }
             K::Class => {
-                n == 3
+                (n == 3 || version >= 8 && n == 5)
                     && words().next().is_some_and(|v| {
                         v == V::UNDEFINED
                             || has(v, K::Closure)
                             || matches!(v.native(), Some(("errors", _)))
                     })
-                    && words()
-                        .nth(1)
-                        .is_some_and(|v| v == V::NULL || has(v, K::Class))
+                    && words().nth(1).is_some_and(|v| {
+                        v == V::NULL
+                            || has(v, K::Class)
+                            || n == 5 && (v == V::UNDEFINED || snapshot_callable(v))
+                    })
                     && words().nth(2).is_some_and(|v| has(v, K::Instance))
+                    && words()
+                        .nth(3)
+                        .is_none_or(|v| v == V::UNDEFINED || has(v, K::Closure))
+                    && words()
+                        .nth(4)
+                        .is_none_or(|v| v == V::UNDEFINED || has(v, K::Object))
             }
             K::Instance => {
                 n == 2
@@ -477,7 +490,7 @@ pub(crate) fn restore(
     require(r.take(4)? == b"EXSN", "snapshot magic")?;
     let version = r.word()?;
     require(
-        matches!(version, 2..=7) && r.word()? == 2,
+        matches!(version, 2..=8) && r.word()? == 2,
         "snapshot format or page ABI",
     )?;
     let digest = r.array::<32>()?;
@@ -538,6 +551,7 @@ pub(crate) fn restore(
         function_proto: V::NULL,
         function_ctor: V::NULL,
         intrinsics: BTreeMap::new(),
+        private: BTreeMap::new(),
         typed,
         layouts: shapes.layouts(program.as_ref())?,
         shapes,
@@ -821,6 +835,32 @@ pub(crate) fn restore(
                 "intrinsic object",
             )?;
             s.intrinsics.insert(id, intrinsic);
+            previous = Some(id);
+        }
+    }
+    if version >= 8 {
+        let count = r.word()? as usize;
+        require(count <= room(&s)? / 24, "private storage length")?;
+        let mut previous = None;
+        for _ in 0..count {
+            let id = r.word()?;
+            require(
+                previous.is_none_or(|last| id > last),
+                "private storage order",
+            )?;
+            let owner = s
+                .heap
+                .entries
+                .get(id as usize)
+                .and_then(Option::as_ref)
+                .ok_or_else(|| invalid("private storage owner"))?;
+            require(
+                V::handle(owner.kind, id).is_object(),
+                "private storage receiver",
+            )?;
+            let bag = value(&mut r, &s.heap, Some(K::Object))?;
+            s.private.insert(id, bag);
+            s.attr_bytes += 24;
             previous = Some(id);
         }
     }

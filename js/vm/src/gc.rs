@@ -3,6 +3,7 @@ use heap::Location;
 struct Marker<'a> {
     heap: &'a mut Heap,
     attributes: &'a BTreeMap<u32, properties::Attributes>,
+    private: &'a BTreeMap<u32, V>,
     stack: &'a mut Vec<u32>,
     overflow: bool,
     visits: u64,
@@ -69,6 +70,9 @@ impl Marker<'_> {
                 self.mark(own);
             }
         }
+        if let Some(&bag) = self.private.get(&id) {
+            self.mark(bag);
+        }
         self.visit()?;
         if matches!(kind, K::ArrayBuffer | K::String) {
             return Ok(());
@@ -129,6 +133,7 @@ impl Realm {
         let mut m = Marker {
             heap: &mut self.state.heap,
             attributes: &self.state.attributes,
+            private: &self.state.private,
             stack: &mut self.mark_stack,
             overflow: false,
             visits: 0,
@@ -162,6 +167,9 @@ impl Realm {
         }
         for f in &self.frames {
             m.mark(f.closure);
+        }
+        for &(_, target) in &self.constructors {
+            m.mark(target);
         }
         for (v, _) in self.state.calls.values() {
             m.mark(*v);
@@ -237,6 +245,9 @@ impl Realm {
                 }
                 if let Some(row) = self.state.attributes.remove(&(id as u32)) {
                     self.state.attr_bytes -= row.charge()
+                }
+                if self.state.private.remove(&(id as u32)).is_some() {
+                    self.state.attr_bytes -= 24;
                 }
                 self.state.heap.remove(id as u32)?
             }

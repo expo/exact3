@@ -128,7 +128,7 @@ impl Realm {
         if obj != V::NULL {
             let own = self.ensure_own_object(obj)?;
             let id = own.reference().ok_or_else(type_error)?.1;
-            let parent = if own != obj {
+            let parent = if self.kind_matches(obj, K::Instance) {
                 self.word(obj, K::Instance, 1)?
             } else {
                 V::NULL

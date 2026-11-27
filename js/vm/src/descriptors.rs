@@ -298,6 +298,27 @@ impl Realm {
         Ok(object)
     }
 
+    pub(super) fn define_class_data(
+        &mut self,
+        object: V,
+        key: V,
+        value: V,
+        flags: u8,
+        host: &mut dyn Host,
+    ) -> Run<()> {
+        self.define_own(
+            object,
+            key,
+            Descriptor {
+                value: Some(value),
+                flags,
+                specified: CONFIGURE | WRITE | ENUMERATE,
+                ..Default::default()
+            },
+            host,
+        )
+    }
+
     fn define_own(&mut self, object: V, key: V, desc: Descriptor, host: &mut dyn Host) -> Run<()> {
         if !object.is_object() {
             return Err(type_error());

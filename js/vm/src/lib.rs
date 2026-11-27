@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Session-owned register VM (LLP 1189).
 mod bytecode;
+mod classes;
 mod descriptors;
 mod dispatch;
 mod door;
@@ -38,9 +39,11 @@ mod verify;
 mod vm;
 mod wire;
 
+use HandleKind as K;
+use JsValue as V;
 use exact_js_value::Shape;
 use exact_js_vm_api::*;
-use heap::{oom, Heap, Payload, Run};
+use heap::{Heap, Payload, Run, oom};
 pub use snapshot::Snapshot;
 use std::{
     cell::Cell,
@@ -48,9 +51,7 @@ use std::{
     rc::Rc,
 };
 pub use value::{HandleKind, JsValue};
-pub use verify::{verify_bytecode, verify_with_units, VerifiedBytecode};
-use HandleKind as K;
-use JsValue as V;
+pub use verify::{VerifiedBytecode, verify_bytecode, verify_with_units};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WeakKind {
@@ -84,6 +85,7 @@ struct State {
     function_proto: V,
     function_ctor: V,
     intrinsics: BTreeMap<u32, V>,
+    private: BTreeMap<u32, V>,
     attributes: BTreeMap<u32, properties::Attributes>,
     attr_bytes: usize,
     views: BTreeMap<u32, views::View>,
@@ -130,6 +132,7 @@ pub struct Realm {
     #[cfg(test)]
     enumeration_work: [usize; 3],
     frames: Vec<Frame>,
+    constructors: Vec<(usize, V)>,
     regs: Vec<V>,
     roots: Vec<V>,
     incoming: V,
@@ -197,6 +200,7 @@ impl Realm {
             generation: Generation(generation),
             retired: false,
             frames: vec![],
+            constructors: vec![],
             regs: vec![],
             roots: vec![],
             incoming: V::UNDEFINED,
@@ -213,6 +217,7 @@ impl Realm {
         self.state.charge().saturating_add(
             8 * (self.regs.len() + self.roots.len() + self.kept.len() + self.posted.len())
                 + 48 * self.frames.len()
+                + 16 * self.constructors.len()
                 + 32 * self.jobs.len(),
         )
     }
@@ -341,6 +346,7 @@ impl Realm {
             self.state.call_shapes = 0;
         }
         self.frames = Vec::new();
+        self.constructors = Vec::new();
         self.regs = Vec::new();
         self.roots = Vec::new();
         self.kept = Vec::new();
