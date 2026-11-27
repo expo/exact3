@@ -1,0 +1,25 @@
+check = "cargo test -p exact-layout-unit -p exact-layout -p exact-layout-block -p exact-layout-flex -p exact-layout-grid -p exact-layout-shapes -p exact-text -p exact-text-tables -p exact-text-balance -p exact-layout-parity --tests -- --exact conversion_and_saturation_edges exact_distribution_in_css_order style::tests::authored_lengths_resolve_with_one_rounding_rule inline_edges_atomic_baseline_and_async_advances missing_nested_solver_refuses_and_keeps_the_accepted_root stable_order_and_reverse_wrap sized_tracks_fit_limits_and_stretch shape_margin_expands_the_circle line_break bidi_characters tests::version_and_table_budget tests::minimizes_squared_slack_at_fixed_count tests::resumes_inside_row_and_honors_limit comparison_refuses_an_offset inverted_shaping_range_is_provisional_and_never_cached unordered_clusters_are_provisional_and_never_cached direct_preparation_refuses_a_cluster_at_paragraph_end infinite_percentage_with_zero_basis_refuses_in_flex_job nan_padding_refuses_in_fast_path_diagnostic lines::tests::paint_progress_refuses_a_deferred_traversal lines::tests::a_whole_joining_run_is_charged_even_when_only_one_glyph_paints no_process_state_and_interleaved_sessions"
+measured_ms = 248
+budget_ms = 500
+readings_ms = [243, 244, 248, 245, 241]
+
+gate = true
+paths = [
+    "layout/unit",
+    "layout/api",
+    "layout/block",
+    "layout/flex",
+    "layout/grid",
+    "layout/shapes",
+    "layout/parity",
+    "text/engine",
+    "text/tables",
+    "text/balance",
+    "kernel/tests/it/fixtures",
+    "kernel/tests/it/layout_equality.rs",
+    "kernel/tests/it/layout_equality",
+    "kernel/tests/it/support/reader.rs",
+    "textflow/tests/corpus/breaks.txt",
+]
+
+reason = "A bounded suite links the layout and text libraries and exercises solver and host refusals, counted line paint, process-state checks and the parity comparator."

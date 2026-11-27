@@ -12,7 +12,7 @@ fn hash(bytes: &[u8]) -> usize {
 }
 impl Realm {
     fn hash_key(&self, key: V) -> Run<usize> {
-        if self.kind(key, K::String).is_ok() {
+        if self.kind_matches(key, K::String) {
             Ok(hash(self.state.heap.bytes(key)?))
         } else {
             let bits = if let Some(n) = key.as_number() {
@@ -122,7 +122,7 @@ impl Realm {
         Ok(())
     }
     fn weak_operation(&mut self, name: &str, obj: V, key: V, val: V) -> Run<V> {
-        let set = self.kind(obj, K::WeakSet).is_ok();
+        let set = self.kind_matches(obj, K::WeakSet);
         self.spend(self.state.weak.len() as u64)?;
         let found = self
             .state

@@ -351,6 +351,7 @@ fn secure_field_text_links_follow_the_compiled_type() {
                     selected: CapturedInputs::for_plan(&plan, false, false, false, false),
                     companion: crate::selection::native(&plan, "Image"),
                     submit: false,
+                    completion: false,
                     image_queue_probe: false,
                     secure: crate::selection::secure_field_text(&plan),
                     shown: true,
@@ -380,6 +381,7 @@ fn canvas_capture_requires_the_secure_field_and_shown_text() {
                 selected: None,
                 companion: false,
                 submit: false,
+                completion: false,
                 image_queue_probe: false,
                 secure,
                 shown,
@@ -402,6 +404,7 @@ pub(super) struct FieldEntries {
     pub selected: Option<CapturedInputs>,
     pub companion: bool,
     pub submit: bool,
+    pub completion: bool,
     pub image_queue_probe: bool,
     pub secure: bool,
     pub shown: bool,
@@ -416,6 +419,7 @@ pub(super) fn emit_field_entries(
         selected,
         companion,
         submit,
+        completion,
         image_queue_probe,
         secure,
         shown,
@@ -454,6 +458,14 @@ pub(super) fn emit_field_entries(
         }
     });
     emit_field_capture(header, swift, shown, capture_symbol, submit);
+    if completion && !canvas && !companion {
+        assert!(shown);
+        sources.push(root.join("apple/swift/FieldCompletion.swift"));
+        if !submit {
+            sources.push(root.join("apple/swift/FieldCompletionReturn.swift"));
+        }
+        emit_field_completion_entries(header, swift, selected.is_some_and(|inputs| inputs.clock));
+    }
     *swift += "extension SessionView { @inline(__always) func discardFieldDraft<T>(_ id: T, retainingCapture: Bool) {} }\n";
     if !submit {
         *swift += "extension SessionView { func rememberFieldDelivery(_ id: UInt32, _ value: String) {}; func settleFieldDelivery(_ id: UInt32, _ field: UITextField) {} }\n";
@@ -468,6 +480,34 @@ pub(super) fn emit_field_entries(
         "bool {symbol}(void *, const ExactSceneTarget *, const ExactShownIdentity *, bool *);\n"
     );
     *swift += &format!("let postFieldSubmit = {symbol}\n");
+}
+
+fn emit_field_completion_entries(header: &mut String, swift: &mut String, clock: bool) {
+    if clock {
+        *header += "bool exact_clock_shown_field_completed_with_cursor(void *, const ExactSceneTarget *, const ExactShownIdentity *, uint32_t, uint32_t, uint32_t, const uint8_t *, size_t, bool, bool *, size_t *);\n";
+        *header += "bool exact_clock_shown_field_verdict(void *, uint32_t, size_t *, bool *);\n";
+        *swift += "let postFieldCompletion = exact_clock_shown_field_completed_with_cursor\n";
+        *swift += r#"
+func readFieldCompletion(_ session: UnsafeMutableRawPointer, _ interaction: UInt32,
+    _ cursor: inout Int, _ reported: Bool?) -> Bool? {
+  var accepted = false
+  return exact_clock_shown_field_verdict(session, interaction, &cursor, &accepted) ? accepted : nil
+}
+"#;
+    } else {
+        *header += "bool exact_clock_shown_field_completed(void *, const ExactSceneTarget *, const ExactShownIdentity *, uint32_t, uint32_t, uint32_t, const uint8_t *, size_t, bool, bool *);\n";
+        *swift += r#"
+func postFieldCompletion(_ session: UnsafeMutableRawPointer, _ target: UnsafePointer<ExactSceneTarget>,
+    _ owner: OpaquePointer, _ generation: UInt32, _ interaction: UInt32, _ offset: UInt32,
+    _ bytes: UnsafePointer<UInt8>?, _ count: Int, _ secure: Bool,
+    _ queued: UnsafeMutablePointer<Bool>, _ cursor: UnsafeMutablePointer<Int>) -> Bool {
+  exact_clock_shown_field_completed(session, target, owner, generation, interaction, offset,
+      bytes, count, secure, queued)
+}
+func readFieldCompletion(_ session: UnsafeMutableRawPointer, _ interaction: UInt32,
+    _ cursor: inout Int, _ reported: Bool?) -> Bool? { reported }
+"#;
+    }
 }
 
 fn emit_field_capture(
@@ -759,6 +799,10 @@ mod field_observation_selection {
             ("input=edit change=edit", false),
             ("type=\"password\" input=edit", false),
             ("input=edit focus=focused blur=blurred", true),
+            (
+                "input=edit aria-label=\"Draft\"\n      input change=edit",
+                false,
+            ),
         ] {
             for image in [false, true] {
                 let mut source = format!(
@@ -778,12 +822,14 @@ mod field_observation_selection {
                 assert!(crate::selection::style_refusals(&plan).is_empty());
                 crate::recorded_canvas::check_plan(&plan).unwrap();
 
-                for development in [false, true] {
+                for (development, clock) in
+                    [(false, false), (true, false), (false, true), (true, true)]
+                {
                     let ((mut header, mut swift), _) =
                         crate::selection::swift_registry(&plan.encode()).unwrap();
                     header.insert_str(0, COMMON_HEADER);
                     let selected =
-                        CapturedInputs::for_plan(&plan, false, false, companion, false).unwrap();
+                        CapturedInputs::for_plan(&plan, clock, false, companion, false).unwrap();
                     selected.emit(
                         &mut header,
                         &mut swift,
@@ -812,6 +858,7 @@ mod field_observation_selection {
                             selected: Some(selected),
                             companion,
                             submit: false,
+                            completion: crate::selection::field_completion(&plan),
                             image_queue_probe: false,
                             secure: crate::selection::secure_field_text(&plan),
                             shown: selected.shown,
@@ -825,6 +872,20 @@ mod field_observation_selection {
                     assert!(header.contains(&format!("{prefix}text(")));
                     assert!(swift.contains(&format!("let exact_session_text = {prefix}text")));
                     assert!(swift.contains("func postFieldText"));
+                    let completion = handlers == "input=edit change=edit" && !companion;
+                    assert_eq!(
+                        header.contains("exact_clock_shown_field_completed"),
+                        completion
+                    );
+                    assert_eq!(
+                        swift.contains("func postFieldCompletion("),
+                        completion && !clock
+                    );
+                    assert_eq!(
+                        header.contains("exact_clock_shown_field_verdict"),
+                        completion && clock
+                    );
+                    assert_eq!(swift.contains("func readFieldCompletion("), completion);
                     check_ordinary(&header, &swift).unwrap_or_else(|reason| {
                         panic!("{handlers}, image={image}, development={development}: {reason}")
                     });
@@ -832,7 +893,7 @@ mod field_observation_selection {
                 }
             }
         }
-        assert_eq!(count, 20);
+        assert_eq!(count, 48);
         let refused = Err("an ordinary field selects the Canvas focus entry");
         assert_eq!(check_ordinary(CANVAS_HEADER, ""), refused);
         assert_eq!(check_ordinary("", canvas_call), refused);

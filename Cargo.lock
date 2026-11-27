@@ -845,6 +845,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-core"
+version = "0.1.0"
+dependencies = [
+ "exact-model",
+ "tempfile",
+]
+
+[[package]]
+name = "exact-core-http"
+version = "0.1.0"
+dependencies = [
+ "exact-core",
+]
+
+[[package]]
+name = "exact-core-plan"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-core",
+ "exact-kernel",
+ "exact-plan",
+ "exact-runner",
+ "serde_json",
+]
+
+[[package]]
 name = "exact-data"
 version = "0.1.0"
 dependencies = [
@@ -1239,6 +1266,7 @@ dependencies = [
  "exact-js-value",
  "exact-js-vm",
  "exact-js-vm-api",
+ "exact-js-vm-fixtures",
  "exact-plan",
 ]
 
@@ -1259,6 +1287,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-js-test262"
+version = "0.1.0"
+dependencies = [
+ "exact-js-compile",
+ "exact-js-syntax",
+ "exact-js-typed-arrays",
+ "exact-js-value",
+ "exact-js-vm",
+ "exact-js-vm-api",
+ "exact-plan",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "exact-js-typed-arrays"
 version = "0.1.0"
 dependencies = [
@@ -1267,6 +1309,7 @@ dependencies = [
  "exact-js-value",
  "exact-js-vm",
  "exact-js-vm-api",
+ "exact-js-vm-fixtures",
  "exact-plan",
  "sha2 0.10.9",
 ]
@@ -1287,6 +1330,7 @@ dependencies = [
  "exact-js-builtins-core",
  "exact-js-value",
  "exact-js-vm-api",
+ "exact-js-vm-fixtures",
  "exact-plan",
  "sha2 0.10.9",
 ]
@@ -1297,6 +1341,13 @@ version = "0.1.0"
 dependencies = [
  "exact-js-value",
  "exact-plan",
+]
+
+[[package]]
+name = "exact-js-vm-fixtures"
+version = "0.1.0"
+dependencies = [
+ "exact-js-vm-api",
 ]
 
 [[package]]
@@ -1316,6 +1367,68 @@ dependencies = [
  "smol_str",
  "taffy",
 ]
+
+[[package]]
+name = "exact-layout"
+version = "0.1.0"
+dependencies = [
+ "exact-layout-unit",
+]
+
+[[package]]
+name = "exact-layout-block"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-layout-flex",
+ "exact-layout-grid",
+ "exact-layout-shapes",
+ "exact-layout-unit",
+ "exact-text",
+ "exact-text-balance",
+]
+
+[[package]]
+name = "exact-layout-flex"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-layout-unit",
+]
+
+[[package]]
+name = "exact-layout-grid"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-layout-unit",
+]
+
+[[package]]
+name = "exact-layout-parity"
+version = "0.1.0"
+dependencies = [
+ "exact-kernel",
+ "exact-layout",
+ "exact-layout-block",
+ "exact-layout-flex",
+ "exact-layout-grid",
+ "quote",
+ "serde",
+ "serde_json",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "exact-layout-shapes"
+version = "0.1.0"
+dependencies = [
+ "exact-layout-unit",
+]
+
+[[package]]
+name = "exact-layout-unit"
+version = "0.1.0"
 
 [[package]]
 name = "exact-loader"
@@ -1428,7 +1541,7 @@ version = "0.1.0"
 dependencies = [
  "arcstr",
  "exact-num",
- "miniserde",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "triomphe",
@@ -1855,6 +1968,27 @@ dependencies = [
 
 [[package]]
 name = "exact-svg-filter"
+version = "0.1.0"
+
+[[package]]
+name = "exact-text"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-layout-unit",
+ "exact-text-tables",
+]
+
+[[package]]
+name = "exact-text-balance"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-layout-unit",
+]
+
+[[package]]
+name = "exact-text-tables"
 version = "0.1.0"
 
 [[package]]
@@ -2519,28 +2653,6 @@ name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
-
-[[package]]
-name = "mini-internal"
-version = "0.1.46"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "34dea53b00d87f21b1535cbef93765c75f159dbbfeef16152f0b6b3bf28f3bb6"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.4",
-]
-
-[[package]]
-name = "miniserde"
-version = "0.1.46"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8f82621301d3b99a1542736de96e5df69865b235987d6470b28c7aa670cfeb1"
-dependencies = [
- "itoa",
- "mini-internal",
- "zmij",
-]
 
 [[package]]
 name = "miniz_oxide"

@@ -1,0 +1,10 @@
+check = "cargo test -j 4 --manifest-path gpu/Cargo.toml -p exact-gpu-manifest -p exact-gpu-bake -p exact-gpu-painter --lib --test coverage_oracle"
+measured_ms = 139
+budget_ms = 300
+readings_ms = [139, 128, 128, 128, 127]
+
+gate = true
+
+paths = ["gpu/manifest", "gpu/bake", "gpu/device", "gpu/painter", "gpu/metal", "gpu/wgpu"]
+
+reason = "Check shader artifacts and the painter's CPU coverage without a platform compiler or GPU."

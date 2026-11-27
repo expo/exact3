@@ -1,0 +1,7 @@
+check = "cargo test -p exact-layout"
+
+gate = false
+platform = "linux"
+package = "exact-layout"
+
+reason = "Canonical fragments, frame stacks, receipts and job acceptance."

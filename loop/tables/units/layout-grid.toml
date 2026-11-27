@@ -1,0 +1,7 @@
+check = "cargo test -p exact-layout-grid"
+
+gate = false
+platform = "linux"
+package = "exact-layout-grid"
+
+reason = "Grid placement, track sizing, intrinsic questions and bounded probe batches."

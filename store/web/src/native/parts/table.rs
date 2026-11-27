@@ -107,6 +107,9 @@ enum Node {
 /// every other page at its address.
 pub struct Table<P> {
     pub pages: P,
+    /// A file a rewrite empties of this table's pages: a page in it is rewritten with its
+    /// ancestors even where none of its parts changes.
+    pub moving: Option<u32>,
     #[cfg(any(test, feature = "observe"))]
     pub(crate) seed: Seed,
 }
@@ -115,6 +118,7 @@ impl<P: Pages> Table<P> {
     pub fn new(pages: P) -> Self {
         Self {
             pages,
+            moving: None,
             #[cfg(any(test, feature = "observe"))]
             seed: Seed::None,
         }
@@ -234,7 +238,7 @@ impl<P: Pages> Table<P> {
             let (mine, rest) = remove.split_at(remove.partition_point(|k| below(k)));
             let (new, more) = insert.split_at(insert.partition_point(|p| below(&p.first)));
             (remove, insert) = (rest, more);
-            let keep = mine.is_empty() && new.is_empty();
+            let keep = mine.is_empty() && new.is_empty() && !self.reaches(child.at)?;
             #[cfg(any(test, feature = "observe"))]
             let keep = keep && self.seed != Seed::WholeTable;
             match keep {
@@ -243,6 +247,24 @@ impl<P: Pages> Table<P> {
             }
         }
         Ok((level, self.inner(level, out)?))
+    }
+
+    /// Whether a page of the subtree at `at` lies in the file being emptied.
+    fn reaches(&mut self, at: Ref) -> Result<bool, Refusal> {
+        let Some(file) = self.moving else {
+            return Ok(false);
+        };
+        if at.file == file {
+            return Ok(true);
+        }
+        if let Node::Inner(children) = self.read(at)?.2 {
+            for child in children {
+                if self.reaches(child.at)? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     fn leaves(&mut self, parts: Vec<Part>) -> Result<Vec<Child>, Refusal> {

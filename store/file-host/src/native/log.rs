@@ -16,7 +16,10 @@ pub(super) struct Log {
     /// The file's length: its allocated extent.
     pub allocated: u64,
     pub image: Vec<u8>,
+    /// The chain as an open read it, until the open settles the log.
     pub repair: Option<Replay>,
+    /// The engine's open cut a record the chain holds.
+    pub cut: bool,
 }
 impl Log {
     pub fn new(b: &[u8], ids: Ids) -> Self {
@@ -30,6 +33,7 @@ impl Log {
             last: before(b),
             image: b.to_vec(),
             repair: None,
+            cut: false,
         }
     }
     /// The log as its chain gives it; `ids` carries the session that would append to it.
@@ -58,6 +62,16 @@ impl Log {
             allocated: self.allocated,
             image: self.image.clone(),
             repair: self.repair.clone(),
+            cut: self.cut,
+        }
+    }
+    /// The open found the log clean: its session appends after the chain's end, which a
+    /// head names as synced, and the engine reads what the chain gave it.
+    pub fn resume(&mut self) {
+        if let Some(r) = self.repair.take() {
+            self.stream = Group::at(self.ids, r.end as u64);
+            (self.physical, self.synced) = (r.end as u64, r.end as u64);
+            self.image = r.logical;
         }
     }
     pub fn view(&self) -> &[u8] {
@@ -94,7 +108,30 @@ impl Log {
             io.arm();
             self.put(file, io, at, &bytes)?;
             io.barrier(file)?;
-            self.synced = self.physical;
+            self.floored();
+        }
+        Ok(())
+    }
+    /// A floor and its copy are synced: the log ends after the copy's unit, where the next
+    /// session may begin.
+    fn floored(&mut self) {
+        self.physical = self.stream.place();
+        self.synced = self.physical;
+    }
+    /// A close: an open group covered as a strict commit's is, then a floor with its copy
+    /// under its own barrier after any group since the last floor (§3).
+    pub fn close(&mut self, file: &File, io: &mut Names) -> io::Result<()> {
+        if self.stream.open() {
+            io.arm();
+            self.cover(file, io)?;
+            io.barrier(file)?;
+            self.settled();
+        }
+        if let Some((at, bytes)) = self.stream.close(self.logical) {
+            io.arm();
+            self.put(file, io, at, &bytes)?;
+            io.barrier(file)?;
+            self.floored();
         }
         Ok(())
     }
@@ -102,35 +139,56 @@ impl Log {
     pub fn first(&self) -> io::Result<Vec<u8>> {
         log_first(&self.image, self.ids.store, self.ids.file).map_err(data_error)
     }
-    /// Writes the kept records to `file`, whose identity is `id`, in the groups they were
-    /// read in, and the floor the last owes; the caller syncs the file.
-    pub fn rewrite(&mut self, file: &File, io: &mut Names, id: u64) -> io::Result<()> {
+    /// The kept records in the groups they were read in, each with its copy where it has
+    /// one, then a floor with its copy, as the bytes of a fresh log whose identity is `id`
+    /// (LLP 1172.026.004.002.001 §3, step 4). Keeping none, the first unit alone.
+    pub fn rewrite(&mut self, id: u64, _floor_anyway: bool) -> io::Result<Vec<u8>> {
         let r = self.repair.take().ok_or(io::ErrorKind::InvalidData)?;
         self.ids.file = id;
         self.stream = Group::new(self.ids);
         self.last = before(&self.image);
-        let first = self.first()?;
-        self.put(file, io, 0, &first)?;
+        let mut out = self.first()?;
+        let mut put = |at: u64, b: &[u8]| {
+            let end = at as usize + b.len();
+            out.resize(out.len().max(end), 0);
+            out[at as usize..end].copy_from_slice(b);
+        };
         let limit = self.logical;
         let mut starts = r.group_starts.into_iter().skip(1).peekable();
+        let mut end = 0;
         for (at, n) in r.records {
             if (at + n) as u64 > limit {
                 break;
             }
+            end = at + n;
             if starts.next_if_eq(&at).is_some() {
-                self.cover(file, io)?;
+                if let Some((at, b)) = self.stream.barrier() {
+                    put(at, &b);
+                }
                 self.stream.settled();
             }
-            self.append(file, io, at as u64, &r.logical[at..at + n])?;
+            let data = &r.logical[at..at + n];
+            self.last = commit_at(data, at as u64).ok_or(io::ErrorKind::InvalidData)?;
+            let (offset, bytes) = self.stream.append(at as u64, data);
+            put(offset, &bytes);
         }
-        self.cover(file, io)?;
-        // The new root will witness this log. Include the large-group floor in its file sync.
+        if let Some((at, b)) = self.stream.barrier() {
+            put(at, &b);
+        }
         self.stream.settled();
-        if let Some((at, b)) = self.stream.floor(self.logical) {
-            self.put(file, io, at, &b)?;
+        if let Some((at, b)) = self.stream.close(end as u64) {
+            put(at, &b);
         }
+        // A seeded recovery that keeps nothing still writes a floor.
+        #[cfg(any(test, feature = "observe"))]
+        if _floor_anyway && end == 0 {
+            if let Some((at, b)) = self.stream.floor_anyway(limit) {
+                put(at, &b);
+            }
+        }
+        self.physical = self.stream.place();
         self.logical = limit;
-        Ok(())
+        Ok(out)
     }
 }
 

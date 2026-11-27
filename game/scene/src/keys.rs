@@ -10,10 +10,9 @@
 //! answers are a function of the `Key` column alone.
 
 use crate::Key;
-use exact_game_core::data::{fnv1a, DecodeError, KeyMap, Reader, Writer};
+use exact_game_core::data::{fnv1a, KeyMap};
 use exact_game_core::engine::{self, EngineKey};
-use exact_game_core::{Capability, Cost, Entity, Revision, RollKey, World};
-use std::any::Any;
+use exact_game_core::{Capability, Entity, Revision, RollKey, World};
 
 /// A key rolls as its path (K4): `w.roll(key, p)` is `w.roll("west/light", p)`.
 impl RollKey for Key {
@@ -213,29 +212,9 @@ pub fn inject(w: &mut World, seed: SpawnSeed) {
     w.capability_mut::<Keyed>().index.seeds |= 1 << seed as u32;
 }
 
-impl Capability for Keyed {
-    fn name(&self) -> &'static str {
-        "scene"
-    }
-    fn checkpoint(&self) -> Box<dyn Any> {
-        Box::new(())
-    }
-    /// Starts the index over: it is built whole when next asked.
-    fn restore(&mut self, _: &dyn Any) {
+impl engine::DerivedCapability for Keyed {
+    const NAME: &'static str = "scene";
+    fn invalidate(&mut self) {
         self.index.since = None;
-    }
-    fn save(&self, _: &mut Writer) {}
-    fn load(&mut self, _: &mut Reader) -> Result<(), DecodeError> {
-        self.index.since = None;
-        Ok(())
-    }
-    fn checkpoint_cost(&self) -> Cost {
-        Cost::Bytes(0)
-    }
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn Any {
-        self
     }
 }

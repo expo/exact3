@@ -18,7 +18,11 @@ pub(crate) trait Wire: Sized {
     fn put(&self, out: &mut Vec<u8>);
     fn get(input: &mut Reader<'_>) -> Result<Self, DecodeError>;
     #[cfg(any(test, not(target_arch = "wasm32")))]
-    fn examples() -> Vec<Self>;
+    fn examples_for(browser: bool) -> Vec<Self>;
+    #[cfg(test)]
+    fn examples() -> Vec<Self> {
+        Self::examples_for(false)
+    }
     #[cfg(any(test, not(target_arch = "wasm32")))]
     fn schema() -> String;
 }
@@ -30,7 +34,7 @@ macro_rules! number {
                 Ok(Self::from_le_bytes(r.take(size_of::<Self>())?.try_into().map_err(|_| DecodeError("number"))?))
             }
             #[cfg(any(test, not(target_arch = "wasm32")))]
-            fn examples() -> Vec<Self> { vec![0, 1, Self::MAX] }
+            fn examples_for(_browser: bool) -> Vec<Self> { vec![0, 1, Self::MAX] }
             #[cfg(any(test, not(target_arch = "wasm32")))]
             fn schema() -> String { format!("{:?}", stringify!($t)) }
         }
@@ -53,7 +57,7 @@ impl Wire for bool {
         }
     }
     #[cfg(any(test, not(target_arch = "wasm32")))]
-    fn examples() -> Vec<Self> {
+    fn examples_for(_browser: bool) -> Vec<Self> {
         vec![false, true]
     }
 }
@@ -76,8 +80,8 @@ impl<T: Wire> Wire for Vec<T> {
         (0..n).map(|_| T::get(r)).collect()
     }
     #[cfg(any(test, not(target_arch = "wasm32")))]
-    fn examples() -> Vec<Self> {
-        vec![vec![], T::examples()]
+    fn examples_for(_browser: bool) -> Vec<Self> {
+        vec![vec![], T::examples_for(_browser)]
     }
 }
 impl<T: Wire> Wire for Option<T> {
@@ -99,9 +103,9 @@ impl<T: Wire> Wire for Option<T> {
         }
     }
     #[cfg(any(test, not(target_arch = "wasm32")))]
-    fn examples() -> Vec<Self> {
+    fn examples_for(_browser: bool) -> Vec<Self> {
         std::iter::once(None)
-            .chain(T::examples().into_iter().map(Some))
+            .chain(T::examples_for(_browser).into_iter().map(Some))
             .collect()
     }
 }
@@ -123,12 +127,12 @@ impl<T: Wire, const N: usize> Wire for [T; N] {
             .map_err(|_| DecodeError("array"))
     }
     #[cfg(any(test, not(target_arch = "wasm32")))]
-    fn examples() -> Vec<Self> {
-        let mut out = vec![std::array::from_fn(|_| T::examples().remove(0))];
+    fn examples_for(_browser: bool) -> Vec<Self> {
+        let mut out = vec![std::array::from_fn(|_| T::examples_for(_browser).remove(0))];
         for field in 0..N {
-            for value in 0..T::examples().len() {
+            for value in 0..T::examples_for(_browser).len() {
                 out.push(std::array::from_fn(|i| {
-                    T::examples().swap_remove(if i == field { value } else { 0 })
+                    T::examples_for(_browser).swap_remove(if i == field { value } else { 0 })
                 }));
             }
         }
@@ -148,10 +152,10 @@ macro_rules! record {
             fn put(&self, out: &mut Vec<u8>) { let Self { $($field),* } = self; $($field.put(out);)* }
             fn get(r: &mut crate::wire::Reader<'_>) -> Result<Self, DecodeError> { Ok(Self { $($field: <$ty as crate::wire::Wire>::get(r)?),* }) }
             #[cfg(any(test, not(target_arch = "wasm32")))]
-            fn examples() -> Vec<Self> {
-                let base = Self { $($field: <$ty as crate::wire::Wire>::examples().remove(0)),* };
+            fn examples_for(_browser: bool) -> Vec<Self> {
+                let base = Self { $($field: <$ty as crate::wire::Wire>::examples_for(_browser).remove(0)),* };
                 let mut all = vec![base.clone()];
-                $(for value in <$ty as crate::wire::Wire>::examples() { let mut next = base.clone(); next.$field = value; all.push(next); })*
+                $(for value in <$ty as crate::wire::Wire>::examples_for(_browser) { let mut next = base.clone(); next.$field = value; all.push(next); })*
                 all
             }
         }
@@ -159,57 +163,69 @@ macro_rules! record {
 }
 #[cfg(any(test, not(target_arch = "wasm32")))]
 macro_rules! variant_cases {
-    ($out:ident, $name:ident, $variant:ident, [$($field:ident:$ty:ty),*];) => {};
-    ($out:ident, $name:ident, $variant:ident, [$($field:ident:$ty:ty),*]; $next:ident:$next_ty:ty $(,$rest:ident:$rest_ty:ty)*) => {
-        for value in <$next_ty as crate::wire::Wire>::examples() {
-            $(let $field=<$ty as crate::wire::Wire>::examples().remove(0); let _=&$field;)*
+    ($out:ident, $name:ident, $variant:ident, $browser:ident, [$($field:ident:$ty:ty),*];) => {};
+    ($out:ident, $name:ident, $variant:ident, $browser:ident, [$($field:ident:$ty:ty),*]; $next:ident:$next_ty:ty $(,$rest:ident:$rest_ty:ty)*) => {
+        for value in <$next_ty as crate::wire::Wire>::examples_for($browser) {
+            $(let $field=<$ty as crate::wire::Wire>::examples_for($browser).remove(0); let _=&$field;)*
             let $next=value;
             $out.push($name::$variant($($field),*));
         }
-        crate::wire::variant_cases!($out,$name,$variant,[$($field:$ty),*];$($rest:$rest_ty),*);
+        crate::wire::variant_cases!($out,$name,$variant,$browser,[$($field:$ty),*];$($rest:$rest_ty),*);
     };
 }
 #[cfg(any(test, not(target_arch = "wasm32")))]
 macro_rules! named_cases {
-    ($out:ident, $name:ident, $variant:ident, [$($field:ident:$ty:ty),*];) => {};
-    ($out:ident, $name:ident, $variant:ident, [$($field:ident:$ty:ty),*]; $next:ident:$next_ty:ty $(,$rest:ident:$rest_ty:ty)*) => {
-        for value in <$next_ty as crate::wire::Wire>::examples() {
-            $(let $field=<$ty as crate::wire::Wire>::examples().remove(0); let _=&$field;)*
+    ($out:ident, $name:ident, $variant:ident, $browser:ident, [$($field:ident:$ty:ty),*];) => {};
+    ($out:ident, $name:ident, $variant:ident, $browser:ident, [$($field:ident:$ty:ty),*]; $next:ident:$next_ty:ty $(,$rest:ident:$rest_ty:ty)*) => {
+        for value in <$next_ty as crate::wire::Wire>::examples_for($browser) {
+            $(let $field=<$ty as crate::wire::Wire>::examples_for($browser).remove(0); let _=&$field;)*
             let $next=value;
             $out.push($name::$variant {$($field),*});
         }
-        crate::wire::named_cases!($out,$name,$variant,[$($field:$ty),*];$($rest:$rest_ty),*);
+        crate::wire::named_cases!($out,$name,$variant,$browser,[$($field:$ty),*];$($rest:$rest_ty),*);
     };
 }
 macro_rules! variants {
     (@ignore $field:ident) => { _ };
-    ($name:ident { $($variant:ident $(($($field:ident : $ty:ty),*))? $({$($key:ident : $kind:ty),*})? = $tag:literal),* $(,)? }) => {
+    (@web [] $entry:expr) => { Some($entry) };
+    (@web [$target:literal] $entry:expr) => { None };
+    (@include [] $browser:ident) => { true };
+    (@include [$target:literal] $browser:ident) => { !$browser };
+    ($name:ident { $($(#[native_only = $target:literal])? $variant:ident $(($($field:ident : $ty:ty),*))? $({$($key:ident : $kind:ty),*})? = $tag:literal),* $(,)? }) => {
         #[doc = concat!(stringify!($name), " is a closed wire choice; unknown tags are refused by decode.")]
         #[derive(Clone, Debug, PartialEq, Eq)]
-        pub enum $name { $($variant $(($($ty),*))? $({$($key:$kind),*})?),* }
+        pub enum $name { $($(#[cfg(not(target_arch = $target))])? $variant $(($($ty),*))? $({$($key:$kind),*})?),* }
         impl crate::wire::Wire for $name {
             #[cfg(any(test, not(target_arch = "wasm32")))]
             fn schema() -> String {
-                format!("{{\"variants\":[{}]}}", [$({
+                format!("{{\"variants\":[{}]}}", [$(crate::wire::variants!(@web [$($target)?] {
                     let fields: Vec<String> = vec![$($(format!("[{:?},{}]", stringify!($field), <$ty as crate::wire::Wire>::schema())),*)? $($(format!("[{:?},{}]", stringify!($key), <$kind as crate::wire::Wire>::schema())),*)?];
                     format!("[{}, {:?}, [{}]]", $tag, stringify!($variant), fields.join(","))
-                }),*].join(","))
+                })),*].into_iter().flatten().collect::<Vec<_>>().join(","))
             }
             fn put(&self, out: &mut Vec<u8>) {
-                let tag: u32 = match self { $(Self::$variant $(( $(crate::wire::variants!(@ignore $field)),* ))? $({$($key: _),*})? => $tag),* };
+                let tag: u32 = match self { $($(#[cfg(not(target_arch = $target))])? Self::$variant $(( $(crate::wire::variants!(@ignore $field)),* ))? $({$($key: _),*})? => $tag),* };
                 tag.put(out);
-                match self { $(Self::$variant $(($($field),*))? $({$($key),*})? => { $($($field.put(out);)*)? $($($key.put(out);)*)? }),* }
+                match self { $($(#[cfg(not(target_arch = $target))])? Self::$variant $(($($field),*))? $({$($key),*})? => { $($($field.put(out);)*)? $($($key.put(out);)*)? }),* }
             }
             fn get(r: &mut crate::wire::Reader<'_>) -> Result<Self, DecodeError> {
-                match <u32 as crate::wire::Wire>::get(r)? { $($tag => Ok(Self::$variant $(( $(<$ty as crate::wire::Wire>::get(r)?),* ))? $({$($key:<$kind as crate::wire::Wire>::get(r)?),*})?)),*, _ => Err(DecodeError(stringify!($name))) }
+                match <u32 as crate::wire::Wire>::get(r)? { $($(#[cfg(not(target_arch = $target))])? $tag => Ok(Self::$variant $(( $(<$ty as crate::wire::Wire>::get(r)?),* ))? $({$($key:<$kind as crate::wire::Wire>::get(r)?),*})?)),*, _ => Err(DecodeError(stringify!($name))) }
             }
             #[cfg(any(test, not(target_arch = "wasm32")))]
-            fn examples() -> Vec<Self> {
-                #[allow(unused_mut)] // Payload-free enums have no field mutations.
-                let mut all = vec![$(Self::$variant $(($(<$ty as crate::wire::Wire>::examples().remove(0)),*))? $({$($key:<$kind as crate::wire::Wire>::examples().remove(0)),*})?),*];
+            fn examples_for(_browser: bool) -> Vec<Self> {
+                let mut all = Vec::new();
                 $(
-                    $(crate::wire::variant_cases!(all,Self,$variant,[$($field:$ty),*];$($field:$ty),*);)?
-                    $(crate::wire::named_cases!(all,Self,$variant,[$($key:$kind),*];$($key:$kind),*);)?
+                    $(#[cfg(not(target_arch = $target))])?
+                    if crate::wire::variants!(@include [$($target)?] _browser) {
+                        all.push(Self::$variant $(($(<$ty as crate::wire::Wire>::examples_for(_browser).remove(0)),*))? $({$($key:<$kind as crate::wire::Wire>::examples_for(_browser).remove(0)),*})?);
+                    }
+                )*
+                $(
+                    $(#[cfg(not(target_arch = $target))])?
+                    if crate::wire::variants!(@include [$($target)?] _browser) {
+                        $(crate::wire::variant_cases!(all,Self,$variant,_browser,[$($field:$ty),*];$($field:$ty),*);)?
+                        $(crate::wire::named_cases!(all,Self,$variant,_browser,[$($key:$kind),*];$($key:$kind),*);)?
+                    }
                 )*
                 all
             }

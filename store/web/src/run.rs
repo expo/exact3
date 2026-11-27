@@ -117,17 +117,17 @@ fn admits(filter: &[u8], key: &[u8]) -> bool {
 
 /// The entry at `at` of a page's entries, and where the next begins.
 fn entry(entries: &[u8], at: usize, level: usize) -> Option<(Entry<'_>, usize)> {
-    let head = if level > 1 { UPPER } else { LEAF };
+    let head = head!(level);
     let end = at + head + u16::from_le_bytes(word(entries, at)?) as usize;
     let found = Entry {
         offset: u64_at(entries, at + 2)?,
         length: u32_at(entries, at + 10)?,
         sum: if level > 1 {
-            u32_at(entries, at + 14)?
+            u32_at(entries, at + sum_at!(level))?
         } else {
             0
         },
-        filter: entries.get(at + 14..at + head)?,
+        filter: entries.get(at + 14..at + filter_end!(level, head))?,
         first: entries.get(at + head..end)?,
     };
     Some((found, end))
@@ -165,8 +165,8 @@ fn verify(
         .filter(|entries| !checked || u32_at(page, entries.len()) == Some(sum))
         .ok_or_else(|| damage("run index page checksum failed"))?;
     // A page of one entry under a one-byte key: a leaf page below level 2, or a page above.
-    let (span, sizes) = if level > 1 {
-        let entry = if level > 2 { UPPER } else { LEAF };
+    let (span, sizes) = if upper!(level) {
+        let entry = child!(level);
         (index_at..=at, entry + 1 + CHECKSUM..=BLOCK_BYTES)
     } else {
         (HEADER..=index_at, 11..=MAX_BATCH_BYTES + CHECKSUM)
@@ -292,7 +292,7 @@ impl Path {
     pub(crate) fn block(&self) -> Option<(Entry<'_>, Option<&[u8]>)> {
         let (page, at) = self.steps[..self.len].last()?.as_ref()?;
         let block = entry(&page.entries, *at, page.level)?.0;
-        (page.level == 1).then(|| (block, self.next(self.len)))
+        leaf!(page.level).then(|| (block, self.next(self.len)))
     }
 }
 
@@ -414,7 +414,7 @@ impl Run {
     pub(crate) fn open(
         files: &mut impl FileLayer,
         file: File,
-        (newer, oldest): (Result<u64, u64>, bool),
+        order!(newer, oldest, lift): Order,
         cache: usize,
         #[cfg(test)] defect: Defect,
     ) -> Result<Self, Refusal> {
@@ -457,7 +457,7 @@ impl Run {
             Some((
                 index_at,
                 root,
-                depth,
+                lifted!(depth, lift),
                 u32_at(&footer, 8)?,
                 u64_at(&footer, 12)?,
                 u64_at(&footer, 20)?,
@@ -507,9 +507,9 @@ impl Run {
         // The root is the last page of its level, so what it names ends where it begins.
         // The root of a run of one page names every block.
         let whole = match named {
-            Some((_, end)) if depth > 1 => end == root_at,
+            Some((_, end)) if upper!(depth) => end == root_at,
             Some(named) => named == (HEADER, index_at) && root_at == index_at,
-            None => depth == 1 && (index_at, root_at) == (HEADER, HEADER),
+            None => leaf!(depth) && (index_at, root_at) == (HEADER, HEADER),
         };
         if !whole || (rows == 0) != named.is_none() {
             return Err(invalid());
@@ -656,7 +656,7 @@ impl Run {
                 else {
                     return Ok(false);
                 };
-                if page.level == 1 {
+                if leaf!(page.level) {
                     return Ok(true);
                 }
                 let (child, _) = entry(&page.entries, *at, page.level).ok_or_else(invalid)?;
@@ -1004,7 +1004,7 @@ impl Run {
         if previous.is_some_and(|last| next.is_some_and(|next| order(last, next).is_ge())) {
             return Err(bounds());
         }
-        let same = filter == block.filter;
+        let same = same!(filter == block.filter, self, block, bytes);
         #[cfg(test)]
         let same = same || defect == Defect::UncheckedFilter;
         if previous.is_none() || !same {
@@ -1095,7 +1095,7 @@ impl Tree {
     fn push(&mut self, first: &[u8], offset: u64, length: usize, filter: &[u8]) {
         #[cfg(test)]
         let _part = crate::checks::span(crate::checks::Part::Index);
-        if self.leaves.len() - self.open + LEAF + first.len() + CHECKSUM > BLOCK_BYTES {
+        if self.leaves.len() - self.open + before!(filter) + first.len() + CHECKSUM > BLOCK_BYTES {
             self.seal();
         }
         put(&mut self.leaves, first, offset, length, filter);
@@ -1103,7 +1103,7 @@ impl Tree {
 
     fn seal(&mut self) {
         let page = &self.leaves[self.open..];
-        let first = entry(page, 0, 1).map_or(&[][..], |(first, _)| first.first);
+        let first = entry(page, 0, bottom!(self.depth)).map_or(&[][..], |(first, _)| first.first);
         let sum = checksum_by(self.wide.as_deref(), page);
         let length = page.len() + CHECKSUM;
         let named = sum.to_le_bytes();
@@ -1120,7 +1120,7 @@ impl Tree {
     pub(crate) fn page(&mut self, offset: u64) -> Option<Vec<u8>> {
         #[cfg(test)]
         let _part = crate::checks::span(crate::checks::Part::Index);
-        let leaves = self.depth == 0;
+        let leaves = real!(self.depth) == 0;
         if leaves {
             self.seal();
             (self.index_at, self.start) = (offset, offset);
@@ -1174,11 +1174,11 @@ impl Tree {
         max_key: usize,
         last: u64,
     ) -> Option<(Vec<u8>, u32)> {
-        let (root, _) = entry(&self.below, 0, 2).filter(|_| self.depth <= MAX_DEPTH)?;
+        let (root, _) = entry(&self.below, 0, 2).filter(|_| real!(self.depth) <= MAX_DEPTH)?;
         let mut bytes = Vec::with_capacity(FOOTER);
         bytes.extend(u32::try_from(end - self.index_at).ok()?.to_le_bytes());
         bytes.extend((root.length as u16).to_le_bytes());
-        bytes.extend((self.depth as u16).to_le_bytes());
+        bytes.extend((real!(self.depth) as u16).to_le_bytes());
         bytes.extend(root.sum.to_le_bytes());
         // The index has a 32-bit byte length, so 48 bits suffice for the row count.
         let shape = rows | ((max_key as u64) << ROW_BITS);
@@ -1487,3 +1487,7 @@ impl Cursor {
         }
     }
 }
+
+// A part of native format 2 reads its pages higher up (`levels`).
+mod levels;
+pub(crate) use levels::*;

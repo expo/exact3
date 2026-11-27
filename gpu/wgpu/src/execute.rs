@@ -76,6 +76,22 @@ impl WgpuDevice {
                     }),
                 );
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            CreateBakedShaderModule(h, key, _) => {
+                self.resources.shaders.insert(
+                    h.index,
+                    self.raw.create_shader_module(wgpu::ShaderModuleDescriptor {
+                        label: None,
+                        source: wgpu::ShaderSource::Wgsl(
+                            self.shader_sources
+                                .as_ref()
+                                .expect("validated native comparison")[key]
+                                .as_str()
+                                .into(),
+                        ),
+                    }),
+                );
+            }
             CreateBindGroupLayout(h, entries) => {
                 self.resources.layouts.insert(
                     h.index,

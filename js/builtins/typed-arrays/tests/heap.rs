@@ -9,9 +9,13 @@ impl Host for Door {
     fn post(&mut self, id: RequestId, op: u32, args: Vec<HostArg>) {
         self.0.push((id, op, args))
     }
+
+    fn call_sync(&mut self, op: u32, _: Vec<HostArg>) -> Result<HostValue, String> {
+        panic!("unexpected synchronous host operation {op}")
+    }
 }
 
-use exact_js_vm_api::test_fixtures;
+use exact_js_vm_fixtures::sparse;
 use sha2::{Digest, Sha256};
 use Op::*;
 
@@ -161,7 +165,7 @@ fn seeded_sparse_pages_keep_their_committed_charge() {
         ..Default::default()
     };
     let pages = 32;
-    let mut r = load(test_fixtures::sparse(pages), limits);
+    let mut r = load(sparse(pages), limits);
     let mut door = Door::default();
     for class in ["fill96", "fill128"] {
         call(&mut r, class, &[], &Shape::Unit, &mut door).unwrap();

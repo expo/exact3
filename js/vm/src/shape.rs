@@ -114,9 +114,7 @@ impl Shapes {
             .map(|fields| {
                 let mut id = ShapeId(0);
                 for &k in fields {
-                    let exact_js_vm_api::bytecode::Constant::String(bytes) =
-                        &p.0.constants[k as usize]
-                    else {
+                    let verify::Literal::String(bytes) = &p.0.constants[k as usize] else {
                         return Err(invalid("shape key"));
                     };
                     if let Some(next) = self.edges.get(&(id, Arc::from(bytes.as_slice()))) {

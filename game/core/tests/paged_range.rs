@@ -79,3 +79,37 @@ fn seeded_range_from_the_first_key_is_refused() {
     eprintln!("refused: {why}");
     assert!(why.contains("entries, the model holds"), "{why}");
 }
+
+#[test]
+fn streaming_updates_revalidate_relocated_and_reused_rows() {
+    let mut map = PagedMap::new();
+    for k in 0..1300u32 {
+        map.insert(k, k);
+    }
+    let frozen = map.clone();
+    let hint = |k| frozen.sorted_reader()(&k).unwrap().1;
+    let mut scan = frozen.sorted_reader();
+    for k in [0, 2, 699, 700, 1299] {
+        assert_eq!(scan(&k), Some((k, hint(k))));
+    }
+    assert_eq!(scan(&1300), None);
+    map.remove(&7);
+    map.insert(2000, 0);
+    map.insert_hinted(
+        [
+            (7, 17, hint(7)),
+            (700, 42, hint(700)),
+            (1299, 11, hint(1299)),
+            (3000, 5, u32::MAX),
+        ]
+        .into_iter(),
+    );
+    for (k, v) in [(7, 17), (700, 42), (1299, 11), (2000, 0), (3000, 5)] {
+        assert_eq!(map.get(&k), Some(&v));
+    }
+    assert_eq!(frozen.get(&7), Some(&7));
+    assert_eq!(frozen.get(&1299), Some(&1299));
+    let mut set = PagedMap::new();
+    set.insert_hinted([(8u32, (), 0), (9, (), u32::MAX), (8, (), 0)].into_iter());
+    assert_eq!(set.len(), 2);
+}

@@ -1,0 +1,26 @@
+[package]
+name = "exact-js-test262"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# Test262 over any engine behind the realm interface (LLP 1189 §7). Test-only:
+# no product depends on this crate.
+[lib]
+doctest = false
+test = false
+
+[[bin]]
+name = "test262-rust-vm"
+test = false
+
+[dependencies]
+exact-plan = { path = "../../plan" }
+exact-js-value = { path = "../value" }
+exact-js-vm-api = { path = "../vm-api" }
+exact-js-vm = { path = "../vm" }
+exact-js-compile = { path = "../compile" }
+exact-js-syntax = { path = "../syntax" }
+exact-js-typed-arrays = { path = "../builtins/typed-arrays" }
+sha2 = "0.10"

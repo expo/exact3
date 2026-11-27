@@ -1,0 +1,10 @@
+[package]
+name = "exact-text-balance"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+exact-layout-unit = { path = "../../layout/unit" }
+exact-layout = { path = "../../layout/api" }

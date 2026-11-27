@@ -1,11 +1,8 @@
 check = "cargo test -p exact-js-syntax"
-measured_ms = 195
-budget_ms = 400
-readings_ms = [194, 192, 192, 192, 195]
 
-gate = true
+gate = false
 
 package = "exact-js-syntax"
-paths = ["js/conformance"]
+paths = ["js/conformance/matrix.toml"]
 
-reason = "Profile tests share the pinned SDK admission inventory with the bundle replay."
+reason = "The full syntax suite includes the profile tests and compiles the ignored SDK harness, which reads the admission matrix."

@@ -70,6 +70,7 @@ impl<F: FileLayer + super::RunFiles> Pages for PageIo<'_, F> {
             return Ok(page.to_vec());
         }
         let mut page = vec![0; PAGE];
+        self.parts.check(self.files, at.file)?;
         self.files
             .read(at.file, at.offset, &mut page)
             .map_err(file_error)?;
@@ -160,6 +161,15 @@ impl Parts {
         table.lookup(self.list[at].root, key)
     }
 
+    /// How far up a part's pages are read: a part's leaf entries carry their blocks' sums.
+    fn lift(&self) -> usize {
+        #[cfg(any(test, feature = "observe"))]
+        if self.seed == super::Seed::UncheckedBlocks {
+            return 2 * crate::run::LIFT;
+        }
+        crate::run::LIFT
+    }
+
     fn next_at_boundary(&self) -> bool {
         #[cfg(any(test, feature = "observe"))]
         return self.seed == super::Seed::NextAtBoundary;
@@ -178,6 +188,7 @@ impl Parts {
             return Ok(run.clone());
         }
         self.count_read(1);
+        self.check(files, part.file)?;
         let mut window = window(files, part);
         let file = crate::run::File {
             number: part.file,
@@ -187,7 +198,7 @@ impl Parts {
         let run = Rc::new(Image::open(
             &mut window,
             file,
-            (Ok(u64::MAX), false),
+            (Ok(u64::MAX), false, self.lift()),
             PART_CACHE,
             #[cfg(test)]
             Defect::None,

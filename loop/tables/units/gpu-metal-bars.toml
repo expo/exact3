@@ -1,0 +1,14 @@
+check = "cargo test -j 4 --release --manifest-path gpu/Cargo.toml -p exact-gpu-metal --test bars -- --ignored interleaved_frame_cpu first_frame_24_pipelines --test-threads=1 --nocapture"
+
+builds = "Cargo builds the release admission readings in the standalone GPU workspace target."
+exclusive = ["build-directory"]
+
+gate = false
+
+platform = "macos"
+
+paths = ["gpu/metal", "gpu/device", "gpu/wgpu", "gpu/bake"]
+
+requires = ["xcrun -sdk macosx -f metal"]
+
+reason = "Read frame CPU, frame wall time and first-ready pipeline time without selecting the native executor."

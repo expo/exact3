@@ -133,21 +133,16 @@ pub struct Slot {
     pub root: u64,
     pub ends: [u64; 2],
 }
-/// The root's flag that its store's selector is durable (slice 4 sets it).
+/// The root's flag that its store's selector is durable (LLP 1172.026.004.002.001 §5).
 pub const SELECTED: u32 = 1;
-/// The flag that a log, frozen then live, is a recovery's, named `l<n>-<identity>`.
-pub const RECOVERED: [u32; 2] = [2, 4];
 pub const SLOTS: usize = 5;
 const ROOT: usize = 96;
 const HEAD: usize = 120;
 
 impl Slot {
-    /// A log's name within its incarnation.
+    /// A log's name within its incarnation: its file number.
     pub fn log_name(&self, i: usize) -> String {
-        match self.flags & RECOVERED[i] {
-            0 => format!("l{}", self.logs[i]),
-            _ => format!("l{}-{:016x}", self.logs[i], self.ids[i]),
-        }
+        format!("l{}", self.logs[i])
     }
 }
 
@@ -157,8 +152,8 @@ pub fn slot_bytes(s: Slot, head: bool) -> Vec<u8> {
 
 /// A root's 96 bytes, then the part layout (LLP 1172.026.004.002.000 §2.6): six table
 /// roots of 16 bytes (file, offset, checksum; file 0 for none), the count of run files,
-/// and each run file's number, published end and referenced bytes. A head puts the root's
-/// generation and the logs' synced ends before the same layout.
+/// and each run file's number, identity, published end and referenced bytes, 28 bytes. A
+/// head puts the root's generation and the logs' synced ends before the same layout.
 pub fn layout_slot_bytes(s: Slot, head: bool, layout: &runs::Layout) -> Vec<u8> {
     let mut b = header(if head { 6 } else { 5 });
     b.extend(s.store.to_le_bytes());
@@ -186,14 +181,18 @@ pub fn layout_slot_bytes(s: Slot, head: bool, layout: &runs::Layout) -> Vec<u8> 
     b.extend((layout.files.len() as u32).to_le_bytes());
     for f in &layout.files {
         b.extend(f.number.to_le_bytes());
+        b.extend(f.id.to_le_bytes());
         b.extend(f.end.to_le_bytes());
         b.extend(f.referenced.to_le_bytes());
     }
     finish(b, UNIT)
 }
 
-/// The most run files a slot names: what fits a head between its list and the checksum.
-pub const SLOT_FILES: usize = (UNIT - 4 - HEAD - 100) / 20;
+/// A run file's entry in the layout.
+const RUN_ENTRY: usize = 28;
+/// The most run files a slot names: what fits a head between its list and the checksum,
+/// 138.
+pub const SLOT_FILES: usize = (UNIT - 4 - HEAD - 100) / RUN_ENTRY;
 
 fn layout_at(b: &[u8], base: usize) -> Option<runs::Layout> {
     let count = u32_at(b, base + 96)? as usize;
@@ -201,6 +200,7 @@ fn layout_at(b: &[u8], base: usize) -> Option<runs::Layout> {
         return None;
     }
     let mut layout = runs::Layout {
+        store: u128::from_le_bytes(word(b, 16)?),
         commit: u64_at(b, 88)?,
         ..runs::Layout::default()
     };
@@ -218,11 +218,12 @@ fn layout_at(b: &[u8], base: usize) -> Option<runs::Layout> {
         }
     }
     for i in 0..count {
-        let at = base + 100 + 20 * i;
+        let at = base + 100 + RUN_ENTRY * i;
         layout.files.push(runs::RunFile {
             number: u32_at(b, at)?,
-            end: u64_at(b, at + 4)?,
-            referenced: u64_at(b, at + 12)?,
+            id: u64_at(b, at + 4)?,
+            end: u64_at(b, at + 12)?,
+            referenced: u64_at(b, at + 20)?,
         });
     }
     Some(layout)
@@ -236,7 +237,7 @@ pub fn read_layout(b: &[u8]) -> Option<runs::Layout> {
 pub fn read_slot(b: &[u8], head: bool) -> Option<Slot> {
     let base = if head { HEAD } else { ROOT };
     let count = u32_at(b, base + 96)? as usize;
-    let used = base + 100 + 20 * count.min(SLOT_FILES);
+    let used = base + 100 + RUN_ENTRY * count.min(SLOT_FILES);
     if b.len() != UNIT || !valid(b, if head { 6 } else { 5 }, UNIT, used) {
         return None;
     }
@@ -259,8 +260,7 @@ pub fn read_slot(b: &[u8], head: bool) -> Option<Slot> {
         },
     };
     let named = |i: usize| (s.logs[i] == 0) == (s.ids[i] == 0);
-    let flags = s.flags & !(SELECTED | RECOVERED[0] | RECOVERED[1]) == 0
-        && (0..2).all(|i| s.logs[i] != 0 || s.flags & RECOVERED[i] == 0);
+    let flags = s.flags & !SELECTED == 0;
     (s.generation > 0
         && s.manifest > 0
         && s.manifest_id != 0
@@ -396,27 +396,68 @@ pub fn manifest_slot(b: &[u8], store: u128, id: u64) -> Result<Vec<u8>, Refusal>
     Ok(b[..slot].to_vec())
 }
 
-/// A run file's first unit: format 2's header of a run, written and synced before the file
-/// is named, and format 1's, which a read of its first bytes answers.
-pub fn run_headers() -> (Vec<u8>, [u8; 16]) {
-    let mut one = [0; 16];
-    one.copy_from_slice(&super::format::header(3));
+/// A run file's header, in its first unit: format 2's header of a run, the store identity
+/// at bytes 36 to 52 and the file's own at 52 to 60, where a log's first unit holds them,
+/// and a CRC-32 of the 60 bytes before it (LLP 1172.026.004.002.001 §5). Appends begin at
+/// the second unit.
+pub const RUN_HEADER: usize = 64;
+
+/// A run file's header, written and synced before the file is named.
+pub fn run_header(store: u128, id: u64) -> Vec<u8> {
     let mut two = header(3);
     two[11] = 12;
     let sum = checksum(&[&two[..12]]);
     two[12..16].copy_from_slice(&sum.to_le_bytes());
-    (two, one)
+    two.resize(36, 0);
+    two.extend(store.to_le_bytes());
+    two.extend(id.to_le_bytes());
+    let sum = crc32(&[&two]);
+    two.extend(sum.to_le_bytes());
+    two
+}
+
+/// Checks a run file's header against what names it: its sum, and the store's and the
+/// file's identities compared directly, so a run file of another store, or another file of
+/// this store at the same number, is never read as this one's.
+pub fn run_file(b: &[u8], store: u128, id: u64) -> Result<(), Refusal> {
+    let h = b
+        .get(..RUN_HEADER)
+        .ok_or_else(|| damage("run file header is cut short"))?;
+    if version_kind(h, 2) != Ok(3)
+        || h[16..36].iter().any(|&x| x != 0)
+        || u32_at(h, 60) != Some(crc32(&[&h[..60]]))
+    {
+        return Err(damage("invalid native run file header"));
+    }
+    if h[36..52] != store.to_le_bytes() || h[52..60] != id.to_le_bytes() {
+        return Err(damage("run file is not the one the root names"));
+    }
+    Ok(())
 }
 
 /// A format 2 manifest's bytes naming `logs` and `first` in place of its own: the root
 /// that names the manifest names the logs a publication of runs left (LLP
 /// 1172.026.004.002.000 §2.6). `None` where the manifest lists a run of format 1.
 pub fn manifest_logs(b: &[u8], logs: [u32; 2], first: u64) -> Option<Vec<u8>> {
+    manifest_with(b, logs, first, u64_at(b, 24)?, u32_at(b, 32)?)
+}
+
+/// As `manifest_logs`, stating also the epoch and the next file number: what an open shows
+/// the engine, and what a recovery's manifest records (LLP 1172.026.004.002.001 §3).
+pub fn manifest_with(
+    b: &[u8],
+    logs: [u32; 2],
+    first: u64,
+    epoch: u64,
+    next: u32,
+) -> Option<Vec<u8>> {
     use super::manifest::MAX_BYTES;
     if b.len() != MAX_BYTES || u32_at(b, 36) != Some(0) {
         return None;
     }
     let mut out = b[..40].to_vec();
+    out[24..32].copy_from_slice(&epoch.to_le_bytes());
+    out[32..36].copy_from_slice(&next.to_le_bytes());
     change_header(&mut out, 2, 1).ok()?;
     let named: Vec<u32> = logs.into_iter().filter(|&n| n != 0).collect();
     out.extend((named.len() as u32).to_le_bytes());

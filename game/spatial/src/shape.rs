@@ -292,9 +292,18 @@ impl Aabb {
     }
 
     /// Whether the two boxes share a point; touching faces share one.
+    #[inline]
     pub fn intersects(&self, other: &Aabb) -> bool {
         (0..3).all(|i| {
             axis(self.min, i) <= axis(other.max, i) && axis(other.min, i) <= axis(self.max, i)
+        })
+    }
+
+    /// Whether this box encloses both corners of the other box.
+    #[inline]
+    pub fn contains(&self, other: &Aabb) -> bool {
+        (0..3).all(|i| {
+            axis(self.min, i) <= axis(other.min, i) && axis(self.max, i) >= axis(other.max, i)
         })
     }
 

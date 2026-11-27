@@ -1,5 +1,5 @@
 use super::*;
-use exact_js_vm_api::bytecode::{Constant, Op};
+use exact_js_vm_api::bytecode::Op;
 use heap::type_error;
 use seam::Key;
 use vm::Control;
@@ -13,11 +13,11 @@ impl Realm {
         ))
     }
     pub(crate) fn concat(&mut self, mut x: V, mut y: V) -> Run<V> {
-        if self.kind(x, K::String).is_err() {
+        if !self.kind_matches(x, K::String) {
             x = self.text(self.describe(x).as_bytes())?;
             self.root(x)?
         }
-        if self.kind(y, K::String).is_err() {
+        if !self.kind_matches(y, K::String) {
             y = self.text(self.describe(y).as_bytes())?;
             self.root(y)?
         }
@@ -35,7 +35,7 @@ impl Realm {
         self.text(&string::encode(ai.units(a, 0).chain(bi.units(b, 0))))
     }
     pub(super) fn assign_property(&mut self, receiver: V, key: V, value: V) -> Run<()> {
-        if self.kind(receiver, K::Array).is_ok() {
+        if self.kind_matches(receiver, K::Array) {
             if let Some(i) = self.element_index(key) {
                 return self.array_set(receiver, i, value);
             }
@@ -44,7 +44,7 @@ impl Realm {
         while current != V::NULL {
             let owner = self.own_object(current)?;
             if let Some((slot, stored)) = self.property(owner, Key::Word(key))? {
-                if self.kind(stored, K::Getter).is_ok() {
+                if self.kind_matches(stored, K::Getter) {
                     return Err(type_error());
                 }
                 self.writable(owner, Some(slot))?;
@@ -58,7 +58,7 @@ impl Realm {
         self.store_property(receiver, key, value)
     }
     pub(super) fn store_property(&mut self, obj: V, key: V, value: V) -> Run<()> {
-        if self.kind(key, K::Symbol).is_err() {
+        if !self.kind_matches(key, K::Symbol) {
             self.kind(key, K::String)?;
         }
         let obj = self.own_object(obj)?;
@@ -74,7 +74,7 @@ impl Realm {
         self.ensure(|r| r.state.heap.additional(len, false, Some(obj)))?;
         let parent = self.object_shape(obj)?;
         self.writable(obj, None)?;
-        let next = if self.kind(key, K::String).is_ok() {
+        let next = if self.kind_matches(key, K::String) {
             self.transition(parent, &self.state.heap.bytes(key)?.to_vec())?
         } else {
             shape::DICTIONARY
@@ -102,7 +102,7 @@ impl Realm {
         if let Some(i) = Self::index(key) {
             return Some(i);
         }
-        if self.kind(key, K::String).is_err() {
+        if !self.kind_matches(key, K::String) {
             return None;
         }
         let bytes = self.state.heap.bytes(key).ok()?;
@@ -133,13 +133,13 @@ impl Realm {
         Ok(())
     }
     pub(super) fn weak_key(&mut self, v: V) -> Run<()> {
-        if self.kind(v, K::Symbol).is_ok() {
+        if self.kind_matches(v, K::Symbol) {
             if let Some(registry) = self
                 .state
                 .globals
                 .get(3)
                 .copied()
-                .filter(|&r| self.kind(r, K::Object).is_ok())
+                .filter(|&r| self.kind_matches(r, K::Object))
             {
                 let key = self.word(v, K::Symbol, 0)?;
                 if self
@@ -168,10 +168,16 @@ impl Realm {
         if matches!(op, WeakMapSet | WeakSetAdd | WeakMapGet | WeakRefDeref) {
             self.spend(self.state.weak.len() as u64)?;
         }
+        if op == GetProp {
+            if let Some(value) = self.cached_inline_value(self.regs[base + b as usize], c, d) {
+                self.regs[base + a as usize] = value;
+                return Ok(Control::Next);
+            }
+        }
         let reg = |i: u32| self.regs[base + i as usize];
         let program = self.program()?;
         let key = |i: u32| {
-            let Constant::String(s) = &program.constants[i as usize] else {
+            let verify::Literal::String(s) = &program.constants[i as usize] else {
                 unreachable!()
             };
             s
@@ -208,7 +214,7 @@ impl Realm {
                     match self.named_slot(obj, c, d, true)? {
                         Some((owner, offset)) => Some(self.slot_value(owner, offset)?),
                         None if self.state.object_proto == V::NULL
-                            && self.kind(obj, K::Object).is_ok() =>
+                            && self.kind_matches(obj, K::Object) =>
                         {
                             self.object_method(k)?
                         }
@@ -218,7 +224,7 @@ impl Realm {
                     self.lookup(obj, k)?
                 }
                 .unwrap_or(V::UNDEFINED);
-                if self.kind(v, K::Getter).is_ok() {
+                if self.kind_matches(v, K::Getter) {
                     let getter = self.word(v, K::Getter, 0)?;
                     self.frame(self.function(getter)?, getter, &[receiver], a)?;
                     return Ok(Control::Next);
@@ -227,7 +233,7 @@ impl Realm {
             }
             SetProp => {
                 let (obj, value) = (reg(a), reg(c));
-                if self.kind(obj, K::Array).is_ok() && key(b) == b"length" {
+                if self.kind_matches(obj, K::Array) && key(b) == b"length" {
                     self.resize_array(
                         obj,
                         Self::index(V::number(self.numeric(value)))
@@ -237,7 +243,7 @@ impl Realm {
                 }
                 if let Some((own, offset)) = self.named_slot(obj, b, d, false)? {
                     let current = self.slot_value(own, offset)?;
-                    if self.kind(current, K::Getter).is_ok() {
+                    if self.kind_matches(current, K::Getter) {
                         return Err(type_error());
                     }
                     self.writable(own, Some(offset))?;
@@ -258,7 +264,7 @@ impl Realm {
                     Key::Word(reg(c))
                 };
                 self.materialize_record(obj)?;
-                if self.kind(obj, K::Array).is_ok() {
+                if self.kind_matches(obj, K::Array) {
                     if let Key::Word(k) = k {
                         if let Some(i) = self.element_index(k) {
                             if self.element(obj, i)?.is_some() {
@@ -279,9 +285,9 @@ impl Realm {
                 let obj = reg(a);
                 let k = reg(b);
                 let v = reg(c);
-                if self.kind(obj, K::Array).is_ok() {
+                if self.kind_matches(obj, K::Array) {
                     self.array_set(obj, self.element_index(k).ok_or_else(type_error)?, v)?
-                } else if self.kind(obj, K::TypedArray).is_ok() {
+                } else if self.kind_matches(obj, K::TypedArray) {
                     self.typed_set(obj, k, v)?
                 } else {
                     let Key::Word(k) = self.property_key(Key::Word(k))? else {
@@ -525,7 +531,7 @@ impl Realm {
                 let cls = reg(b);
                 if cls.native().is_some() || cls.typed_id().is_some() {
                     V::UNDEFINED
-                } else if self.kind(cls, K::Closure).is_ok() {
+                } else if self.kind_matches(cls, K::Closure) {
                     self.empty_object()?
                 } else {
                     let proto = self.word(cls, K::Class, 2)?;
@@ -546,7 +552,7 @@ impl Realm {
                 let (obj, cls) = (reg(b), reg(c));
                 let proto = self.word(cls, K::Class, 2)?;
                 let mut current = obj;
-                while self.kind(current, K::Instance).is_ok() {
+                while self.kind_matches(current, K::Instance) {
                     self.spend(1)?;
                     current = self.word(current, K::Instance, 1)?;
                     if current == proto {

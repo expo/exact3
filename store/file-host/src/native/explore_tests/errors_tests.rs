@@ -366,8 +366,10 @@ impl<'a> Run<'a> {
             return;
         }
         if let (Some(first), Err(e)) = (self.definite.take(), answer) {
-            // Out of space, a call may be refused again for want of it.
-            if (&first, e) != (&Refusal::Full, &Refusal::Full) {
+            // Out of space, a call may be refused again for want of it: a commit's `Busy`
+            // for the debt of a refused slice is followed by that slice's `Full`.
+            let starved = *e == Refusal::Full && (first == Refusal::Full || self.space.is_some());
+            if !starved {
                 self.violation(
                     "answer-after-failure",
                     format!("step {i} {what} answered {e:?} after the definite {first:?}"),
@@ -566,8 +568,12 @@ impl<'a> Run<'a> {
                     fs::write(&slots, b).unwrap();
                 }
                 if let Err(e) = &answer {
+                    // From its first visible write on, an open's outcome is unknown (§4):
+                    // it may have changed the store, which the next open reads whole.
+                    let unknown =
+                        matches!(e, Refusal::HostFailure(t) if t.ends_with("reopen the store"));
                     let changed = changed(&before, &published(self.path()));
-                    if !changed.is_empty() {
+                    if !changed.is_empty() && !unknown {
                         self.violation(
                             "refused-open-changed",
                             format!("step {i} open answered {e:?} and changed {changed:?}"),

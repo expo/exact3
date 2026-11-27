@@ -1,0 +1,8 @@
+check = "cargo test -p exact-js-vm --test overhead_bound"
+
+gate = false
+
+package = "exact-js-vm-fixtures"
+paths = ["js/vm", "js/vm-api"]
+
+reason = "The sparse-page fixture drives the VM's allocator readings and counter seed."

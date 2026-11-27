@@ -46,7 +46,7 @@ impl Realm {
             self.root(err)?;
             return self.settle(p, err, true);
         }
-        if !reject && v.is_object() && self.kind(v, K::Promise).is_err() {
+        if !reject && v.is_object() && !self.kind_matches(v, K::Promise) {
             match self.get_value(v, seam::Key::Name(b"then"), host) {
                 Ok(f) if self.is_callable(f) => {
                     self.root(f)?;
@@ -103,7 +103,7 @@ impl Realm {
         Ok(p)
     }
     fn resolved(&mut self, v: V, reject: bool, host: &mut dyn Host) -> Run<V> {
-        if !reject && self.kind(v, K::Promise).is_ok() {
+        if !reject && self.kind_matches(v, K::Promise) {
             return Ok(v);
         }
         let p = self.promise()?;

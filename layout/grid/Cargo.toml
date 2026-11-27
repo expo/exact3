@@ -1,0 +1,10 @@
+[package]
+name = "exact-layout-grid"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+exact-layout-unit = { path = "../unit" }
+exact-layout = { path = "../api" }

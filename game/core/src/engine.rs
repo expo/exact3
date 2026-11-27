@@ -178,6 +178,16 @@ pub fn marks<'w>(w: &'w World, _key: &EngineKey) -> Marks<'w> {
     Marks { world: w }
 }
 
+/// The canonical digest of a saved resource, including whether it is set.
+pub fn resource_digest<R: crate::Resource>(w: &World, _key: &EngineKey) -> u64 {
+    w.resources.hash(
+        w.resources.slot_index::<R>(),
+        &mut crate::data::Writer::new(),
+        true,
+        &w.store,
+    )
+}
+
 /// What a world's history records ([`marks`]).
 #[derive(Clone, Copy)]
 pub struct Marks<'w> {
@@ -225,6 +235,11 @@ impl<'w> Marks<'w> {
         self.world.store.revision()
     }
 
+    /// The current identity at a marked row, if the entity still lives.
+    pub fn entity(&self, index: u32) -> Option<Entity> {
+        self.world.store.at(index)
+    }
+
     /// The entities whose `C` was marked after `since`, in entity order. Each
     /// consumer keeps the revision it has read up to. Nothing is allocated.
     pub fn changed<C: Stored>(&self, since: Revision) -> impl Iterator<Item = Entity> + 'w {
@@ -236,6 +251,11 @@ impl<'w> Marks<'w> {
     /// replaced yields every row it holds. Nothing is allocated.
     pub fn marked<C: Stored>(&self, since: Revision) -> impl Iterator<Item = u32> + 'w {
         self.world.store.marked::<C>(since)
+    }
+
+    /// Changed hierarchy links, including edits awaiting propagation.
+    pub fn marked_links(&self, since: Revision) -> impl Iterator<Item = u32> + 'w {
+        self.marked::<crate::hier::Links>(since)
     }
 
     /// Allocator marks, including deaths and index reuse, with each current identity.
@@ -319,4 +339,37 @@ pub fn remove<C: Stored>(w: &mut World, key: &EngineKey, e: Entity) -> Option<C>
 pub fn get_mut<'w, C: Stored>(w: &'w World, key: &EngineKey, e: Entity) -> Option<Mut<'w, C>> {
     owned::<C>(w, key);
     w.store.get_mut(e)
+}
+
+/// A capability whose entire continuation is already in saved columns and resources.
+pub trait DerivedCapability: 'static {
+    const NAME: &'static str;
+    /// Invalidate every derived value that cannot survive a restore or load.
+    fn invalidate(&mut self);
+}
+
+impl<T: DerivedCapability> crate::Capability for T {
+    fn name(&self) -> &'static str {
+        Self::NAME
+    }
+    fn checkpoint(&self) -> Box<dyn std::any::Any> {
+        Box::new(())
+    }
+    fn checkpoint_cost(&self) -> crate::Cost {
+        crate::Cost::Bytes(0)
+    }
+    fn restore(&mut self, _: &dyn std::any::Any) {
+        self.invalidate();
+    }
+    fn save(&self, _: &mut crate::data::Writer) {}
+    fn load(&mut self, _: &mut crate::data::Reader) -> Result<(), crate::data::DecodeError> {
+        self.invalidate();
+        Ok(())
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
 }

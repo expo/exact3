@@ -9,8 +9,12 @@ const ROOT: u8 = 5;
 const HEAD: u8 = 6;
 /// The slots file: three roots, then two heads.
 const SLOTS: usize = 5;
-/// The run files a slot names: what fits a head, whose layout begins at byte 120.
-const SLOT_FILES: usize = (UNIT - 4 - 220) / 20;
+/// The run files a slot names: what fits a head, whose layout begins at byte 120, at 28
+/// bytes a file.
+const SLOT_FILES: usize = (UNIT - 4 - 220) / 28;
+/// A run file's header: format 2's header of a run, the store and file identities at
+/// bytes 36 to 60, as a log's first unit holds them, and a CRC-32 of the bytes before it.
+const RUN_HEADER: usize = 64;
 /// The engine's manifest slot, the store and file identities and a CRC-32.
 const MANIFEST_FILE: usize = SLOT + 28;
 const FRAME: usize = 64;
@@ -86,12 +90,13 @@ fn root_generation(b: &[u8]) -> Option<u64> {
     let flags = u32_at(b, 52)?;
     let log = |j: usize| u32_at(b, 64 + 4 * j).unwrap_or(0);
     let id = |j: usize| u64_at(b, 72 + 8 * j).unwrap_or(0);
-    let named = |j: usize| (log(j) == 0) == (id(j) == 0) && (log(j) != 0 || flags & (2 << j) == 0);
+    // The one flag is `selected`.
+    let named = |j: usize| (log(j) == 0) == (id(j) == 0);
     let generation = u64_at(b, 32)?;
     (generation >= 1
         && u32_at(b, 48)? >= 1
         && u64_at(b, 56)? != 0
-        && flags & !7 == 0
+        && flags & !1 == 0
         && log(1) != 0
         && named(0)
         && named(1)
@@ -157,6 +162,41 @@ pub fn read_native(partition: u128, selector: &[u8], files: &BTreeMap<String, Ve
     decode(partition, selector, files).unwrap_or_else(|e| e)
 }
 
+/// What a reader in another process reads: each log the selected root names only to the
+/// synced end the newer valid head gives it, or to its header where no head names it
+/// (LLP 1172.026.004.002.001 §2, the slots), so no row it returns rests on a page a
+/// failed writeback can drop.
+pub fn read_native_synced(partition: u128, selector: &[u8], files: &Image) -> Outcome {
+    let mut synced = files.clone();
+    let owner = selector_store(selector);
+    let slots = files.get("0").filter(|s| s.len() == SLOTS * UNIT);
+    if let (Some(owner), Some(slots)) = (owner, slots) {
+        let root = slots[..3 * UNIT]
+            .chunks_exact(UNIT)
+            .filter_map(|b| Some((root_generation(b)?, b)))
+            .max_by_key(|r| r.0);
+        let head = newer_head(&owner, slots).ok().flatten();
+        if let Some((_, b)) = root {
+            for i in 0..2 {
+                let (n, id) = (
+                    u32_at(b, 64 + 4 * i).unwrap(),
+                    u64_at(b, 72 + 8 * i).unwrap(),
+                );
+                let named = head.as_ref().and_then(|h| {
+                    (0..2)
+                        .find(|&j| (h.logs[j], h.identities[j]) == (n, id))
+                        .map(|j| h.ends[j])
+                });
+                let end = usize::try_from(named.unwrap_or(UNIT as u64)).unwrap_or(usize::MAX);
+                if let Some(log) = synced.get_mut(&format!("l{n}")) {
+                    log.truncate(end);
+                }
+            }
+        }
+    }
+    read_native(partition, selector, &synced)
+}
+
 /// The epoch the root records; an open at a higher epoch publishes a root that carries it.
 fn epoch_of(root: &[u8], _selector: &[u8]) -> u64 {
     u64_at(root, 40).unwrap_or(0)
@@ -181,12 +221,12 @@ fn decode(partition: u128, selector: &[u8], files: &Image) -> Result<Outcome, Ou
         }
     }
     roots.sort_by_key(|r| r.0);
+    if roots.windows(2).any(|w| w[0].0 == w[1].0) {
+        return refuse(Rule::Manifest);
+    }
     let (generation, root) = roots
         .pop()
         .ok_or(Outcome::CannotRecover(Rule::NoManifest))?;
-    if roots.last().is_some_and(|r| r.0 == generation) {
-        return refuse(Rule::Manifest);
-    }
     // A head follows its root's sync, and the anchor's slot is not written while a head is
     // under it: a head above every valid root says that root was damaged after its sync.
     if newer_head(&owner, slots)?.is_some_and(|h| h.root > generation) {
@@ -233,22 +273,16 @@ fn decode(partition: u128, selector: &[u8], files: &Image) -> Result<Outcome, Ou
 }
 
 /// The logs a root names, each unpacked to format 1's log, into `virtual_files`. A log is
-/// `l<n>`, or `l<n>-<its identity in 16 hex digits>` where the root's flag says a
-/// recovery wrote it.
+/// `l<n>`, its file number.
 fn logs_of(root: &[u8], files: &Image, virtual_files: &mut Files) -> Result<Vec<u32>, Outcome> {
     let mut named = Vec::new();
-    let flags = u32_at(root, 52).unwrap_or(0);
     for i in 0..2 {
         let n = u32_at(root, 64 + 4 * i).unwrap();
         if n == 0 {
             continue;
         }
         let id = u64_at(root, 72 + 8 * i).unwrap();
-        let name = if flags & (2 << i) != 0 {
-            format!("l{n}-{id:016x}")
-        } else {
-            format!("l{n}")
-        };
+        let name = format!("l{n}");
         let bytes = files
             .get(&name)
             .ok_or(Outcome::CannotRecover(Rule::Missing))?;
@@ -513,10 +547,11 @@ pub fn native_log_end(store: [u8; 16], file: u64, b: &[u8]) -> Result<(usize, bo
 
 /// The root slot's layout after its first 96 bytes (LLP 1172.026.004.002.000 §2.6): six
 /// table roots, newest run first, then the run files with their published ends and
-/// referenced bytes.
+/// referenced bytes, and each one's identity.
 struct Layout {
     tables: Vec<(u32, u64, u32)>,
     files: Vec<(u32, u64, u64)>,
+    ids: Vec<u64>,
     used: usize,
 }
 
@@ -532,14 +567,16 @@ fn layout(b: &[u8]) -> Option<Layout> {
         }
     }
     let count = u32_at(b, 192)? as usize;
-    let used = 196usize.checked_add(count.checked_mul(20)?)?;
-    let files = (196..used.min(UNIT - 4))
-        .step_by(20)
-        .map(|at| Some((u32_at(b, at)?, u64_at(b, at + 4)?, u64_at(b, at + 12)?)))
+    let used = 196usize.checked_add(count.checked_mul(28)?)?;
+    let at = || (196..used.min(UNIT - 4)).step_by(28);
+    let files = at()
+        .map(|at| Some((u32_at(b, at)?, u64_at(b, at + 12)?, u64_at(b, at + 20)?)))
         .collect::<Option<Vec<_>>>()?;
+    let ids = at().map(|at| u64_at(b, at + 4)).collect::<Option<_>>()?;
     (used <= UNIT - 4).then_some(Layout {
         tables,
         files,
+        ids,
         used,
     })
 }
@@ -622,6 +659,7 @@ fn table(
     let start = usize::try_from(offset).ok()?;
     let page = image.get(&file)?.get(start..start.checked_add(PAGE)?)?;
     if offset.checked_add(PAGE as u64)? > *ends.get(&file)?
+        || start < UNIT
         || crc(&page[..PAGE - 4]) != sum
         || u32_at(page, PAGE - 4) != Some(sum)
         || level.is_some_and(|l| page[0] != l)
@@ -673,7 +711,7 @@ fn checked(
     for run in runs {
         for (at, part) in run.iter().enumerate() {
             let ordered = part.first <= part.last && (at == 0 || run[at - 1].last < part.first);
-            let within = part.offset >= 16
+            let within = part.offset >= UNIT as u64
                 && ends
                     .get(&part.file)
                     .is_some_and(|&end| part.offset + u64::from(part.length) <= end);
@@ -704,14 +742,22 @@ fn checked(
 fn parted(root: &[u8], selector: &[u8], m: &Manifest, files: &Image) -> Result<Outcome, Outcome> {
     let l = layout(root).ok_or(Outcome::CannotRecover(Rule::Manifest))?;
     let mut image = BTreeMap::new();
-    for &(n, end, _) in &l.files {
+    for (&(n, end, _), id) in l.files.iter().zip(&l.ids) {
         let bytes = files
             .get(&format!("r{n}"))
             .ok_or(Outcome::CannotRecover(Rule::Missing))?;
-        let header = bytes
-            .get(..16)
-            .filter(|h| h[..8] == MAGIC && h[8..12] == [2, 0, RUN, 12] && sealed(h).is_some());
-        if header.is_none() || (bytes.len() as u64) < end {
+        // A run file of another store, or another of this store's files at the same
+        // number, is refused by the identities it holds, not only by its sum.
+        let header = bytes.get(..RUN_HEADER).filter(|h| {
+            h[..8] == MAGIC
+                && h[8..12] == [2, 0, RUN, 12]
+                && sealed(&h[..16]).is_some()
+                && h[16..36].iter().all(|&b| b == 0)
+                && h[36..52] == root[16..32]
+                && h[52..60] == id.to_le_bytes()
+                && u32_at(h, 60) == Some(crc32(&[&h[..60]]))
+        });
+        if header.is_none() || (bytes.len() as u64) < end.max(RUN_HEADER as u64) {
             return refuse(Rule::Header);
         }
         image.insert(n, bytes.as_slice());
@@ -753,7 +799,7 @@ fn parted(root: &[u8], selector: &[u8], m: &Manifest, files: &Image) -> Result<O
             0,
             &mut (last + 1),
             &mut own,
-            Seed::Sound,
+            (true, Seed::Sound),
         )?;
         // A merge in progress lists a part it stopped within from its first row above
         // what its output holds: the rows below its interval are not the part's.

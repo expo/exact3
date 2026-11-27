@@ -24,9 +24,12 @@ for candidate do
         cc="$bin/aarch64-linux-android28-clang"
         ar="$bin/llvm-ar"
         if [ -x "$cc" ] && [ -x "$ar" ]; then
-            CC_aarch64_linux_android="$cc" AR_aarch64_linux_android="$ar" \
-                exec cargo check --locked --target aarch64-linux-android \
-                    -p exact-store-sqlite -p exact-store-file-host
+            export CC_aarch64_linux_android="$cc" AR_aarch64_linux_android="$ar"
+            export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$cc"
+            cargo check --locked --target aarch64-linux-android \
+                -p exact-store-sqlite -p exact-store-file-host
+            exec cargo build --locked --release -p exact-store-file-host \
+                --features profile-reads --example store-probe --target aarch64-linux-android
         fi
     done
 done
@@ -34,7 +37,7 @@ echo "Install the Android NDK with its arm64 API 28 compiler, or set ANDROID_NDK
 exit 77
 '''
 gate = false
-hourly_seconds = 120.0
+hourly_seconds = 48.0
 unavailable_exit = 77
 paths = ["store/sqlite", "store/file-host"]
-reason = "Compile both native stores for Android, including the bundled SQLite C dependency."
+reason = "Compile both native stores and link the device probe with its three backends for Android, including the bundled SQLite C dependency."

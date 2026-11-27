@@ -161,10 +161,16 @@ impl<D: DataSource> Runner<D> {
     }
 }
 
-pub(super) type SeekDriver<D> =
+#[doc(hidden)]
+pub type SeekDriver<D> =
     fn(&mut Runner<D>, &[IntoView], bool) -> Result<CommitReceipt, RunnerError>;
 
 impl<D: DataSource> Runner<D> {
+    #[doc(hidden)]
+    pub const fn seek_driver() -> SeekDriver<D> {
+        Self::drive_seek
+    }
+
     pub(super) fn dispatch_seek(
         &mut self,
         requests: &[IntoView],

@@ -15,18 +15,51 @@ pub struct Links {
     pub runner: RunnerLinks,
 }
 
-/// The request protocol and committed-work collector for the plain host.
+/// The selected request protocol.
 #[derive(Clone, Copy)]
 pub struct SelectedRequests {
     pub(super) protocol: &'static RequestLinks,
-    pub(super) declared: ReplyLinks<Declared>,
 }
 
 impl SelectedRequests {
     const fn linked(protocol: &'static RequestLinks) -> Self {
+        Self { protocol }
+    }
+}
+
+/// The requests row's committed-work collector and fulfilment entry.
+#[doc(hidden)]
+pub struct ReplyEntry<S: Answering> {
+    collect: ReplyLinks<S>,
+    driver: exact_runner::runner::ReplyDriver<S>,
+}
+
+impl<S: Answering> ReplyEntry<S> {
+    pub const LINKED: Self = Self {
+        collect: ReplyLinks::LINKED,
+        driver: Runner::reply_driver(),
+    };
+}
+
+impl<S: Answering> SelectedLinks<S> {
+    /// The seek row installs this entry for the engine the product constructs.
+    #[doc(hidden)]
+    pub const SEEK: SeekDriver<S> = Runner::seek_driver();
+
+    /// Assemble a product's entry selection without taking either driver's address.
+    #[doc(hidden)]
+    pub fn from_registry(
+        Linked(links, publish): Linked,
+        reply: Option<ReplyEntry<S>>,
+        seek: Option<SeekDriver<S>>,
+    ) -> Self {
+        let (replies, driver) = reply.map(|entry| (entry.collect, entry.driver)).unzip();
+        let requests = replies.and(links.requests).map(|link| link.protocol);
         Self {
-            protocol,
-            declared: ReplyLinks::LINKED,
+            router: links.router,
+            publish,
+            runner: RunnerSelection::with_entries(links.runner, requests, driver, seek),
+            replies,
         }
     }
 }

@@ -7,7 +7,7 @@ publish = false
 
 [dependencies]
 exact-plan = { path = "../../plan" }
-exact-js-value = { path = "../value", default-features = false }
+exact-js-value = { path = "../value" }
 exact-js-vm-api = { path = "../vm-api" }
 exact-js-vm = { path = "../vm" }
 exact-js-compile = { path = "../compile" }
@@ -16,4 +16,4 @@ exact-js-typed-arrays = { path = "../builtins/typed-arrays" }
 
 [dev-dependencies]
 exact-js-bridge = { path = "../bridge" }
-exact-js-vm-api = { path = "../vm-api", features = ["test-fixtures"] }
+exact-js-vm-fixtures = { path = "../vm-fixtures" }

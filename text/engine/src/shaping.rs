@@ -1,0 +1,391 @@
+use crate::itemize::Run;
+use exact_layout::{
+    BidiLevel, FeatureSetId, FontId, Glyph, Lang, Script, ShapeFailure, ShapeRequest, ShapedRun,
+    Shaper, ShaperCapabilities, TextStyle,
+};
+use std::{num::NonZeroU32, ops::Range, task::Poll};
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Joining {
+    VirtualJoiner,
+    #[default]
+    WholeRun,
+}
+pub fn runs_glyph_equal(a: &ShapedRun, b: &ShapedRun) -> bool {
+    a.font == b.font
+        && a.glyphs.len() == b.glyphs.len()
+        && a.glyphs.iter().zip(&b.glyphs).all(|(a, b)| {
+            a.id == b.id
+                && a.cluster == b.cluster
+                && a.advance.to_bits() == b.advance.to_bits()
+                && a.x_offset.to_bits() == b.x_offset.to_bits()
+                && a.y_offset.to_bits() == b.y_offset.to_bits()
+        })
+}
+pub fn joining_run(run: &Run) -> bool {
+    use exact_text_tables::Script::*;
+    matches!(
+        run.script,
+        Arabic
+            | Syriac
+            | Mongolian
+            | Nko
+            | Mandaic
+            | PhagsPa
+            | Manichaean
+            | PsalterPahlavi
+            | Adlam
+            | HanifiRohingya
+            | Sogdian
+            | OldUyghur
+    )
+}
+fn hidden(c: char) -> bool {
+    matches!(c,'\u{ad}'|'\u{200b}'|'\u{2060}'|'\u{feff}'|'\u{61c}'|'\u{200e}'|'\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Edges {
+    pub join_start: bool,
+    pub join_end: bool,
+    pub hyphen: bool,
+}
+/// Shape with isolated context. Virtual edge characters and invisible controls have no
+/// source glyph; every retained cluster is translated back to its paragraph byte.
+pub fn isolated(
+    shaper: &mut dyn Shaper,
+    text: &str,
+    run: &Run,
+    style: &TextStyle,
+    range: Range<usize>,
+    edges: Edges,
+) -> Result<ShapedRun, ShapeFailure> {
+    IsolatedShape::new(run, style, range.clone(), range, edges).finish(shaper, text)
+}
+
+enum ShapeStage {
+    Start,
+    Scan,
+    Build,
+    Request,
+    Validate,
+    Project,
+}
+
+#[derive(Default)]
+struct ShapeBuffer {
+    text: String,
+    sources: Vec<Option<NonZeroU32>>,
+}
+
+impl ShapeBuffer {
+    fn push(&mut self, ch: char, source: Option<u32>) {
+        self.text.push(ch);
+        self.sources
+            .push(source.and_then(|byte| NonZeroU32::new(byte + 1)));
+        self.sources
+            .extend(std::iter::repeat_n(None, ch.len_utf8() - 1));
+    }
+}
+
+pub(crate) struct IsolatedShape {
+    target: Range<usize>,
+    selected: Range<usize>,
+    edges: Edges,
+    font: FontId,
+    level: BidiLevel,
+    script: Script,
+    lang: Lang,
+    features: FeatureSetId,
+    stage: ShapeStage,
+    cursor: usize,
+    buffer: Option<ShapeBuffer>,
+    substituted: bool,
+    reply: Option<ShapedRun>,
+    projected: Vec<Glyph>,
+}
+
+impl IsolatedShape {
+    fn new(
+        run: &Run,
+        style: &TextStyle,
+        target: Range<usize>,
+        selected: Range<usize>,
+        edges: Edges,
+    ) -> Self {
+        Self {
+            cursor: target.start,
+            target,
+            selected,
+            edges,
+            font: run.font,
+            level: run.level,
+            script: Script(run.script as u32),
+            lang: style.lang,
+            features: style.font.features,
+            stage: ShapeStage::Start,
+            buffer: None,
+            substituted: false,
+            reply: None,
+            projected: Vec::new(),
+        }
+    }
+
+    fn request<'a>(&'a self, text: &'a str) -> ShapeRequest<'a> {
+        let (paragraph, target) = self.buffer.as_ref().map_or_else(
+            || (text, self.target.clone()),
+            |buffer| (buffer.text.as_str(), 0..buffer.text.len()),
+        );
+        ShapeRequest {
+            paragraph,
+            context: target.clone(),
+            target,
+            font: self.font,
+            features: self.features,
+            level: self.level,
+            script: self.script,
+            lang: self.lang,
+        }
+    }
+
+    fn build(&mut self) {
+        let mut buffer = ShapeBuffer {
+            text: String::with_capacity(self.target.len().saturating_add(6)),
+            sources: Vec::with_capacity(self.target.len().saturating_add(6)),
+        };
+        if self.edges.join_start {
+            buffer.push('\u{200d}', None);
+        }
+        self.cursor = self.target.start;
+        self.buffer = Some(buffer);
+        self.stage = ShapeStage::Build;
+    }
+
+    pub(crate) fn step(
+        &mut self,
+        shaper: &mut dyn Shaper,
+        text: &str,
+    ) -> Poll<Result<ShapedRun, ShapeFailure>> {
+        match self.stage {
+            ShapeStage::Start => {
+                if !self.request(text).is_valid() {
+                    return Poll::Ready(Err(ShapeFailure::InvalidReply));
+                }
+                if self.edges.join_start || self.edges.join_end {
+                    self.build();
+                } else {
+                    self.stage = ShapeStage::Scan;
+                }
+            }
+            ShapeStage::Scan => match text[self.cursor..self.target.end].chars().next() {
+                Some(ch) if hidden(ch) => self.build(),
+                Some(ch) => self.cursor += ch.len_utf8(),
+                None => self.stage = ShapeStage::Request,
+            },
+            ShapeStage::Build => {
+                let buffer = self.buffer.as_mut().unwrap();
+                if let Some(ch) = text[self.cursor..self.target.end].chars().next() {
+                    let source = self.cursor;
+                    self.cursor += ch.len_utf8();
+                    let hyphen =
+                        self.edges.hyphen && ch == '\u{ad}' && self.cursor == self.target.end;
+                    if hyphen || !hidden(ch) {
+                        buffer.push(if hyphen { '‐' } else { ch }, Some(source as u32));
+                    }
+                } else {
+                    if self.edges.join_end {
+                        buffer.push('\u{200d}', None);
+                    }
+                    self.stage = ShapeStage::Request;
+                }
+            }
+            ShapeStage::Request => {
+                let request = self.request(text);
+                if !request.is_valid() {
+                    return Poll::Ready(Err(ShapeFailure::InvalidReply));
+                }
+                self.reply = Some(shaper.shape(&request));
+                self.cursor = 0;
+                self.stage = ShapeStage::Validate;
+            }
+            ShapeStage::Validate => {
+                let reply = self.reply.as_ref().unwrap();
+                if let Some(glyph) = reply.glyphs.get(self.cursor) {
+                    let previous = self.cursor.checked_sub(1).map(|i| reply.glyphs[i].cluster);
+                    if !self.request(text).accepts_glyph(glyph, previous) {
+                        return Poll::Ready(Err(ShapeFailure::InvalidReply));
+                    }
+                    self.cursor += 1;
+                } else if !self.substituted && reply.font != self.font {
+                    self.substituted = true;
+                    self.font = reply.font;
+                    self.stage = ShapeStage::Request;
+                } else if self.buffer.is_none() && self.target == self.selected {
+                    return Poll::Ready(Ok(self.reply.take().unwrap()));
+                } else {
+                    self.cursor = 0;
+                    self.stage = ShapeStage::Project;
+                }
+            }
+            ShapeStage::Project => {
+                let reply = self.reply.as_ref().unwrap();
+                if let Some(glyph) = reply.glyphs.get(self.cursor) {
+                    self.cursor += 1;
+                    let byte = glyph.cluster;
+                    let source = self.buffer.as_ref().map_or(Some(byte), |buffer| {
+                        buffer.sources[byte as usize].map(|byte| byte.get() - 1)
+                    });
+                    if let Some(source) =
+                        source.filter(|&source| self.selected.contains(&(source as usize)))
+                    {
+                        let mut glyph = glyph.clone();
+                        glyph.cluster = source;
+                        self.projected.push(glyph);
+                    }
+                } else {
+                    let mut reply = self.reply.take().unwrap();
+                    reply.glyphs = std::mem::take(&mut self.projected).into_boxed_slice();
+                    reply.unsafe_to_break = None;
+                    reply.unsafe_to_concat = None;
+                    return Poll::Ready(Ok(reply));
+                }
+            }
+        }
+        Poll::Pending
+    }
+
+    fn finish(mut self, shaper: &mut dyn Shaper, text: &str) -> Result<ShapedRun, ShapeFailure> {
+        loop {
+            if let Poll::Ready(result) = self.step(shaper, text) {
+                return result;
+            }
+        }
+    }
+}
+pub(crate) fn empty_run(font: FontId) -> ShapedRun {
+    ShapedRun {
+        font,
+        glyphs: Box::default(),
+        unsafe_to_break: None,
+        unsafe_to_concat: None,
+    }
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct CachedRun {
+    pub run: Run,
+    pub shaped: ShapedRun,
+    pub clusters: Vec<usize>,
+}
+impl CachedRun {
+    pub fn new(run: Run, shaped: ShapedRun) -> Self {
+        let mut clusters: Vec<_> = shaped.glyphs.iter().map(|g| g.cluster as usize).collect();
+        clusters.sort_unstable();
+        clusters.dedup();
+        clusters.push(run.bytes.end);
+        Self {
+            run,
+            shaped,
+            clusters,
+        }
+    }
+    pub fn cluster_start(&self, byte: usize) -> usize {
+        self.clusters
+            .partition_point(|&c| c <= byte)
+            .checked_sub(1)
+            .map_or(self.run.bytes.start, |i| self.clusters[i])
+    }
+    pub fn safe_at(&self, byte: usize) -> bool {
+        if byte == self.run.bytes.start || byte == self.run.bytes.end {
+            return true;
+        }
+        let Ok(i) = self.clusters.binary_search(&byte) else {
+            return false;
+        };
+        [&self.shaped.unsafe_to_break, &self.shaped.unsafe_to_concat]
+            .into_iter()
+            .all(|bits| bits.as_ref().is_some_and(|v| v.get(i) == Some(&false)))
+    }
+    fn glyph_range(&self, range: Range<usize>) -> Range<usize> {
+        let gs = &self.shaped.glyphs;
+        if self.run.level.0 & 1 == 0 {
+            gs.partition_point(|g| (g.cluster as usize) < range.start)
+                ..gs.partition_point(|g| (g.cluster as usize) < range.end)
+        } else {
+            gs.partition_point(|g| g.cluster as usize >= range.end)
+                ..gs.partition_point(|g| g.cluster as usize >= range.start)
+        }
+    }
+    pub fn on_line(
+        &self,
+        shaper: &mut dyn Shaper,
+        text: &str,
+        style: &TextStyle,
+        range: Range<usize>,
+        joining: Joining,
+        edges: Edges,
+    ) -> Result<ShapedRun, ShapeFailure> {
+        match self.line_source(style, range, joining, edges, shaper.capabilities()) {
+            LineSource::Cached(indices) => Ok(ShapedRun {
+                font: self.shaped.font,
+                glyphs: self.shaped.glyphs[indices].into(),
+                unsafe_to_break: None,
+                unsafe_to_concat: None,
+            }),
+            LineSource::Shape(shape) => shape.finish(shaper, text),
+        }
+    }
+
+    pub(crate) fn line_source(
+        &self,
+        style: &TextStyle,
+        range: Range<usize>,
+        joining: Joining,
+        edges: Edges,
+        caps: ShaperCapabilities,
+    ) -> LineSource {
+        let whole = joining == Joining::WholeRun && (edges.join_start || edges.join_end);
+        let left_safe = range.start == self.run.bytes.start
+            || caps.unsafe_to_break && caps.unsafe_to_concat && self.safe_at(range.start);
+        let right_safe = range.end == self.run.bytes.end
+            || caps.unsafe_to_break && caps.unsafe_to_concat && self.safe_at(range.end);
+        if !edges.hyphen
+            && (left_safe || whole && edges.join_start)
+            && (right_safe || whole && edges.join_end)
+            && (whole || !edges.join_start && !edges.join_end)
+        {
+            return LineSource::Cached(self.glyph_range(range));
+        }
+        if whole {
+            // Keep the ordinary edge isolated even when the opposite edge joins.
+            let start = if edges.join_start {
+                self.run.bytes.start
+            } else {
+                range.start
+            };
+            let end = if edges.join_end {
+                self.run.bytes.end
+            } else {
+                range.end
+            };
+            return LineSource::Shape(IsolatedShape::new(
+                &self.run,
+                style,
+                start..end,
+                range,
+                Edges {
+                    hyphen: edges.hyphen,
+                    ..Default::default()
+                },
+            ));
+        }
+        LineSource::Shape(IsolatedShape::new(
+            &self.run,
+            style,
+            range.clone(),
+            range,
+            edges,
+        ))
+    }
+}
+pub(crate) enum LineSource {
+    Cached(Range<usize>),
+    Shape(IsolatedShape),
+}

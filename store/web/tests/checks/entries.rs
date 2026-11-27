@@ -135,7 +135,7 @@ fn read(keys: [[u8; 2]; 2], patch: Option<u8>, defect: Defect) -> Result<(), Ref
         length,
         checksum,
     };
-    let run = crate::run::Run::open(&mut files, file, (Err(2), false), 0, defect)?;
+    let run = crate::run::Run::open(&mut files, file, (Err(2), false, 0), 0, defect)?;
     let mut cursor = crate::run::Cursor::new(false, false, [None, None], 0);
     let all = (
         exact_store_api::Bound::Unbounded,
@@ -437,7 +437,7 @@ fn rewritten(wrote: Wrote) -> Result<Vec<String>, Refusal> {
         length,
         checksum,
     };
-    let (newer, cache) = ((Err(last + 1), true), store.options.index_cache_bytes);
+    let (newer, cache) = ((Err(last + 1), true, 0), store.options.index_cache_bytes);
     let run = crate::run::Run::open(
         &mut *store.files.borrow_mut(),
         file,

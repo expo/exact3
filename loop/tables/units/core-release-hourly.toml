@@ -1,0 +1,7 @@
+check = "cargo test --release -p exact-core -p exact-core-http --lib --test streaming -- --exact release_observation::release_sampler_storage_is_absent demand::tests::release_cell_omits_body_counter_storage release_decodes_and_publishes_without_observation_work oversized_tokens_refuse_after_bounded_input schemas_field_order_duplicates_reorders_and_deletions"
+
+gate = false
+platform = "linux"
+package = "exact-core-http"
+paths = ["engine/core"]
+reason = "Check the compiled storage of core samplers and exercise streamed decoding and publication in the release profile."

@@ -30,6 +30,9 @@ members = [
     "data/host",
     "diag",
     "engine/api",
+    "engine/core",
+    "engine/core-http",
+    "engine/core-plan",
     "engine/api/images",
     "engine/images",
     "engine/calls",
@@ -56,6 +59,7 @@ members = [
     "host/web-js/motion",
     "js/value",
     "js/vm-api",
+    "js/vm-fixtures",
     "js/vm",
     "js/builtins/core",
     "js/builtins/typed-arrays",
@@ -64,122 +68,4 @@ members = [
     "js/bridge",
     "js/conformance",
     "js/bench",
-    "js/quickjs",
-    "kernel",
-    "location",
-    "loader",
-    "logic/abi",
-    "loop",
-    "markdown",
-    "markdown/editor",
-    "model",
-    "motion",
-    "num",
-    "plan",
-    "painted",
-    "route",
-    "runner",
-    "scene",
-    "scene/focus",
-    "scene/images",
-    "session",
-    "session/api",
-    "session/web",
-    "session/host",
-    "session/host/interim",
-    "session/host/tests/conformance",
-    "session/verify",
-    "session/verify/api",
-    "session/ios",
-    "store/api",
-    "store/collection",
-    "store/collection-api",
-    "store/collection-host",
-    "store/conformance",
-    "store/faults",
-    "store/file-host",
-    "store/files",
-    "store/memory",
-    "store/reader",
-    "store/sqlite",
-    "store/web",
-    "store/web-host",
-    "studio",
-    "studio/api",
-    "studio/server",
-    "semantics/difftest",
-    "svg-filter",
-    "textflow",
-    "toolchain",
-    "toolchain/api",
-    "toolchain/web-bake",
-    "vector",
-    "web",
-    "web/tests/routes",
-]
-exclude = ["vendor", "gpu", "game"]
-resolver = "2"
-
-[workspace.package]
-edition = "2021"
-version = "0.1.0"
-license = "MIT"
-
-# Taffy 0.14.0 with this repository's patches, listed in
-# vendor/taffy/EXACT-PATCHES.md.
-[patch.crates-io]
-taffy = { path = "vendor/taffy" }
-
-[profile.release]
-opt-level = 3
-lto = "thin"
-codegen-units = 1
-strip = true
-panic = "abort"
-
-# Build scripts and proc macros load as dylibs, and a stripped one can fail to
-# load under a macOS deployment target. Nothing of theirs ships.
-[profile.release.build-override]
-strip = false
-
-# The wasm shipped to browsers: every byte is fetch, parse and compile.
-[profile.web]
-inherits = "release"
-opt-level = "z"
-lto = "fat"
-
-[profile.dev]
-opt-level = 0
-# File and line for panics and backtraces, without variables and types for a
-# debugger. For lldb, build with `CARGO_PROFILE_DEV_DEBUG=true`.
-debug = "line-tables-only"
-
-# Dependencies outside the workspace are optimized: tests spend much of their
-# time in them, and nobody steps through them.
-[profile.dev.package."*"]
-opt-level = 3
-
-# Number text's tests hold parsing and printing to std's bits over tens of
-# thousands of seeded inputs each.
-[profile.dev.package.exact-num]
-opt-level = 3
-
-# The runner's tests encode strings at the 64 MiB string limit, byte by byte.
-[profile.dev.package.exact-route]
-opt-level = 3
-
-# Forma folds a design per frame of a dragged value, and its bounded-stack
-# tests are written for optimized frames.
-[profile.dev.package.exact-forma]
-opt-level = 3
-
-# Development native builds: release's optimizations without whole-graph LTO,
-# so one touched line rebuilds in seconds.
-[profile.host-dev]
-inherits = "release"
-lto = false
-codegen-units = 16
-incremental = true
-strip = false
-[profile.host-dev.build-override]
-strip = false
+    "js/test262",

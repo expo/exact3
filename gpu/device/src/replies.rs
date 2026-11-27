@@ -11,7 +11,7 @@ impl Wire for String {
         String::from_utf8(Vec::<u8>::get(r)?).map_err(|_| DecodeError("reply UTF-8"))
     }
     #[cfg(any(test, not(target_arch = "wasm32")))]
-    fn examples() -> Vec<Self> {
+    fn examples_for(_browser: bool) -> Vec<Self> {
         vec![String::new(), "repair descriptor".into(), "λ".into()]
     }
 }
@@ -27,8 +27,8 @@ impl Wire for SubmissionId {
         Ok(Self(u64::get(r)?))
     }
     #[cfg(any(test, not(target_arch = "wasm32")))]
-    fn examples() -> Vec<Self> {
-        u64::examples().into_iter().map(Self).collect()
+    fn examples_for(_browser: bool) -> Vec<Self> {
+        u64::examples_for(_browser).into_iter().map(Self).collect()
     }
 }
 const MAGIC: &[u8; 4] = b"EGRP";
@@ -46,7 +46,7 @@ pub fn reply_schema() -> String {
 /// Generated field mutations cover every reply variant, including nested formats.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn reply_examples() -> Vec<Reply> {
-    Reply::examples()
+    Reply::examples_for(true)
 }
 /// Encodes an ordered reply batch with a version and checksum; identities are preserved.
 pub fn encode_replies(replies: &[Reply]) -> Vec<u8> {
@@ -123,4 +123,19 @@ mod tests {
         checksum(&trailing).put(&mut trailing);
         assert!(decode_replies(&trailing).is_err());
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn present_skipped_preserves_its_surface() {
+    let reply = Reply {
+        submission: SubmissionId(42),
+        generation: 3,
+        body: ReplyBody::PresentSkipped {
+            surface: SurfaceId(17),
+        },
+    };
+    let bytes = encode_replies(std::slice::from_ref(&reply));
+    assert_eq!(&bytes[28..32], &7u32.to_le_bytes());
+    assert_eq!(decode_replies(&bytes).unwrap(), [reply]);
 }

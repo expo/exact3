@@ -1,0 +1,8 @@
+check = "cargo test -p exact-js-vm"
+
+gate = false
+
+package = "exact-js-vm"
+paths = ["js/vm-fixtures", "js/vm-api", "js/builtins/core", "js/value", "plan", "num"]
+
+reason = "The whole VM package runs hourly: the library, inline caches, verifier, checkpoint, host door and the counting-allocator overhead bound."

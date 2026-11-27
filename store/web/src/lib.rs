@@ -419,7 +419,12 @@ impl<H: Host> WebDirectory<H> {
             runs.push(run::Run::open(
                 &mut files,
                 file,
-                (newer, runs.len() + 1 == listed),
+                (
+                    newer,
+                    runs.len() + 1 == listed,
+                    #[cfg(unix)]
+                    0,
+                ),
                 self.options.index_cache_bytes,
                 #[cfg(test)]
                 self.defect,

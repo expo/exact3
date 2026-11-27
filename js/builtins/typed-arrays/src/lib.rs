@@ -327,13 +327,17 @@ impl TypedArrayProvider for TypedArrays {
         })
     }
     fn read(&self, r: &Realm, view: V, i: usize) -> R<Option<V>> {
-        let v = r.view(view)?;
+        let (v, bytes) = r.view_bytes(view)?;
         if i >= v.length as usize || v.kind == 1 {
             return Ok(None);
         }
-        let Ok(bytes) = r.buffer_bytes(v.buffer) else {
+        let Some(bytes) = bytes else {
             return Ok(None);
         };
+        if v.kind == 3 {
+            let byte = *bytes.get(v.offset as usize + i).ok_or_else(range)?;
+            return Ok(Some(V::number(f64::from(byte))));
+        }
         let width = width(v.kind)?;
         let part = byte_range(offset(v, i, width)?, width)?;
         Ok(Some(V::number(decode(
@@ -341,6 +345,14 @@ impl TypedArrayProvider for TypedArrays {
             bytes.get(part).ok_or_else(range)?,
             true,
         )?)))
+    }
+    fn uint8_elements<'a>(&self, r: &'a Realm, view: V) -> Option<&'a [u8]> {
+        let (v, bytes) = r.view_bytes(view).ok()?;
+        if v.kind != 3 {
+            return None;
+        }
+        let start = v.offset as usize;
+        bytes?.get(start..start + v.length as usize)
     }
     fn write(&self, r: &mut Realm, view: V, i: usize, value: V) -> R<()> {
         let v = r.view(view)?;
@@ -521,3 +533,6 @@ mod tests {
         assert_eq!(encode(u8::MAX, 0., &mut [], true), Err(ty()));
     }
 }
+
+#[cfg(test)]
+mod hot_path_tests;

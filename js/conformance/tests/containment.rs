@@ -73,7 +73,7 @@ fn seeded_byte_cap_sparse_pages() {
         Default::default(),
         &exact_js_typed_arrays::TypedArrays,
     );
-    r.load(Realm::verify_bytecode(&test_fixtures::sparse(pages).encode()).unwrap())
+    r.load(Realm::verify_bytecode(&exact_js_vm_fixtures::sparse(pages).encode()).unwrap())
         .unwrap();
     for class in ["fill96", "fill128"] {
         assert_eq!(invoke(&mut r, class), CallOutcome::Settled(Ok(Value::Unit)))

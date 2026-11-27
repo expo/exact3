@@ -9,6 +9,14 @@ pub struct BufferView {
     pub offset: u32,
     pub length: u32,
 }
+#[derive(Clone, Copy)]
+pub(super) struct ResolvedView {
+    receiver: V,
+    epoch: u64,
+    view: BufferView,
+    backing: u32,
+    detached: bool,
+}
 pub trait TypedArrayProvider: Sync {
     fn is_constructor(&self, id: u16) -> bool;
     fn global(&self, name: &[u8]) -> Option<u16>;
@@ -22,6 +30,8 @@ pub trait TypedArrayProvider: Sync {
         args: &[JsValue],
     ) -> BuiltinResult<JsValue>;
     fn read(&self, r: &Realm, view: JsValue, index: usize) -> BuiltinResult<Option<JsValue>>;
+    /// An attached Uint8Array's entire indexed range, if available as bytes.
+    fn uint8_elements<'a>(&self, r: &'a Realm, view: JsValue) -> Option<&'a [u8]>;
     fn write(
         &self,
         r: &mut Realm,
@@ -97,27 +107,62 @@ impl Realm {
         )
     }
     pub fn view(&self, v: V) -> Run<BufferView> {
-        let word = |i| {
-            Self::index(self.word(v, K::TypedArray, i)?)
+        self.view_bytes(v).map(|(view, _)| view)
+    }
+    pub fn view_bytes(&self, v: V) -> Run<(BufferView, Option<&[u8]>)> {
+        let heap = &self.state.heap;
+        let epoch = heap.buffer_epoch;
+        // Saturation disables cache hits, including a hit after an epoch wrap.
+        if let Some(cached) = self
+            .resolved_view
+            .get()
+            .filter(|cache| epoch != u64::MAX && cache.epoch == epoch && cache.receiver == v)
+        {
+            let bytes = if cached.detached {
+                None
+            } else {
+                let entry = heap
+                    .entry_for(cached.backing, K::ArrayBuffer)
+                    .ok_or_else(heap::type_error)?;
+                Some(heap.entry_bytes(entry)?)
+            };
+            return Ok((cached.view, bytes));
+        }
+
+        self.kind(v, K::TypedArray)?;
+        let mut words = heap.words(v)?;
+        let buffer = words.next().ok_or_else(heap::type_error)?;
+        let mut word = || {
+            words
+                .next()
+                .and_then(Self::index)
                 .map(|n| n as u32)
                 .ok_or_else(heap::type_error)
         };
         let view = BufferView {
-            buffer: self.word(v, K::TypedArray, 0)?,
-            kind: word(1)?.try_into().map_err(|_| heap::type_error())?,
-            offset: word(2)?,
-            length: word(3)?,
+            buffer,
+            kind: word()?.try_into().map_err(|_| heap::type_error())?,
+            offset: word()?,
+            length: word()?,
         };
-        self.kind(view.buffer, K::ArrayBuffer)?;
-        let backing = self.state.heap.get(view.buffer)?;
-        if !self.typed()?.valid(
-            view,
-            self.state.heap.bytes(view.buffer)?.len(),
-            backing.detached,
-        ) {
+        let backing = buffer
+            .handle_id(K::ArrayBuffer)
+            .ok_or_else(heap::type_error)?;
+        let entry = heap
+            .entry_for(backing, K::ArrayBuffer)
+            .ok_or_else(heap::type_error)?;
+        let bytes = heap.entry_bytes(entry)?;
+        if !self.typed()?.valid(view, bytes.len(), entry.detached) {
             return Err(heap::type_error());
         }
-        Ok(view)
+        self.resolved_view.set(Some(ResolvedView {
+            receiver: v,
+            epoch,
+            view,
+            backing,
+            detached: entry.detached,
+        }));
+        Ok((view, (!entry.detached).then_some(bytes)))
     }
     pub fn array_length(&self, v: V) -> Run<usize> {
         self.kind(v, K::Array)?;

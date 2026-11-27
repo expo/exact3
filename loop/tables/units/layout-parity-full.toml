@@ -1,0 +1,42 @@
+check = "cargo test --release -p exact-layout-parity --test parity recorded_geometry_full"
+measured_ms = 7534
+budget_ms = 15100
+readings_ms = [6629, 7534, 6632, 6646, 6949]
+
+gate = false
+package = "exact-layout-parity"
+paths = [
+    "layout/parity",
+    "layout/api",
+    "layout/unit",
+    "layout/block",
+    "layout/flex",
+    "layout/grid",
+    "text/engine",
+    "text/tables",
+    "kernel/src",
+    "kernel/tables",
+    "kernel/build.rs",
+    "textflow",
+    "vendor/taffy",
+    "kernel/tests/it/browser_cases.rs",
+    "kernel/tests/it/browser_columns.rs",
+    "kernel/tests/it/browser_controls.rs",
+    "kernel/tests/it/browser_flex.rs",
+    "kernel/tests/it/browser_host_block.rs",
+    "kernel/tests/it/browser_paint_order.rs",
+    "kernel/tests/it/browser_position.rs",
+    "kernel/tests/it/browser_ratio.rs",
+    "kernel/tests/it/browser_replaced.rs",
+    "kernel/tests/it/browser_replaced_constraints.rs",
+    "kernel/tests/it/browser_replaced_minimum.rs",
+    "kernel/tests/it/browser_scroll_padding.rs",
+    "kernel/tests/it/browser_sticky.rs",
+    "kernel/tests/it/browser_zoom.rs",
+    "kernel/tests/it/fixtures",
+    "kernel/tests/it/layout_equality.rs",
+    "kernel/tests/it/layout_equality",
+    "kernel/tests/it/support/reader.rs",
+]
+
+reason = "All recorded layouts and generated mutation sequences run against their geometry oracles."

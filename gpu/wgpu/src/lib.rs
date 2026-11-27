@@ -34,6 +34,13 @@ struct Resources {
     pipeline_layouts: BTreeMap<u32, wgpu::PipelineLayout>,
     pipelines: BTreeMap<u32, wgpu::RenderPipeline>,
 }
+/// Interim WGSL source and the reflection produced by the shader bake.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct WgpuShaderSource {
+    pub wgsl: String,
+    pub reflection: ShaderReflection,
+}
+
 /// Executes validated frames; poll uses PollType::Poll and never waits for GPU completion.
 /// Requests fail if any requested capability is unavailable. Recovery is explicit.
 /// On wasm32, poll drives creation scopes and queued submissions on later browser turns.
@@ -45,6 +52,8 @@ pub struct WgpuDevice {
     queue: wgpu::Queue,
     adapter: wgpu::AdapterInfo,
     table: ResourceTable,
+    #[cfg(not(target_arch = "wasm32"))]
+    shader_sources: Option<BTreeMap<ShaderKey, String>>,
     resources: Resources,
     replies: Vec<Reply>,
     tx: mpsc::Sender<Reply>,
@@ -88,13 +97,20 @@ impl WgpuDevice {
     /// Requests one headless adapter and exactly the requested capabilities; absence is an error.
     pub async fn new(requested: Capabilities) -> Result<Self, String> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        Self::on(instance, None, requested).await
+        Self::on(instance, None, requested, false).await
+    }
+    /// Opens the offscreen comparison executor with the experimental wire choices enabled.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn new_native_comparison(requested: Capabilities) -> Result<Self, String> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        Self::on(instance, None, requested, true).await
     }
     /// A device on `instance`, whose adapter can present to `compatible` when given.
     async fn on(
         instance: wgpu::Instance,
         compatible: Option<&wgpu::Surface<'static>>,
         requested: Capabilities,
+        _native_comparison: bool,
     ) -> Result<Self, String> {
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -103,6 +119,13 @@ impl WgpuDevice {
             })
             .await
             .map_err(|e| format!("no adapter; fix: install a GPU driver: {e}"))?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let features = if _native_comparison {
+            comparison_features(requested, &adapter)?
+        } else {
+            convert::features(requested, adapter.features())?
+        };
+        #[cfg(target_arch = "wasm32")]
         let features = convert::features(requested, adapter.features())?;
         let (raw, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
@@ -120,6 +143,8 @@ impl WgpuDevice {
             queue,
             adapter: adapter.get_info(),
             table: ResourceTable::new(1, requested),
+            #[cfg(not(target_arch = "wasm32"))]
+            shader_sources: _native_comparison.then(BTreeMap::new),
             resources: Resources::default(),
             replies: vec![],
             tx,
@@ -162,6 +187,18 @@ impl WgpuDevice {
         out.table = out.table.with_adapter(identity);
         out.callbacks();
         Ok(out)
+    }
+    /// Registers source and reflection together for subsequent baked shader commands.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn register_shaders(&mut self, entries: Vec<WgpuShaderSource>) -> Result<(), String> {
+        let sources = self
+            .shader_sources
+            .as_mut()
+            .ok_or("baked shader registration requires a native comparison device")?;
+        for entry in entries {
+            sources.insert(entry.reflection.key, entry.wgsl);
+        }
+        Ok(())
     }
     fn callbacks(&mut self) {
         let tx = self.tx.clone();
@@ -326,7 +363,17 @@ impl WgpuDevice {
         let compatible = self.a_window();
         #[cfg(target_arch = "wasm32")]
         let compatible = None;
-        let mut next = Self::on(self.instance.clone(), compatible, self.capabilities()).await?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let native_comparison = self.shader_sources.is_some();
+        #[cfg(target_arch = "wasm32")]
+        let native_comparison = false;
+        let mut next = Self::on(
+            self.instance.clone(),
+            compatible,
+            self.capabilities(),
+            native_comparison,
+        )
+        .await?;
         #[cfg(debug_assertions)]
         if std::mem::take(&mut self.fail_recovery) {
             return Err("forced recovery failure; fix: retry recovery on this session".into());
@@ -342,6 +389,10 @@ impl WgpuDevice {
             next.table.attach(*surface);
         }
         next.table.generation = generation;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            next.shader_sources = std::mem::take(&mut self.shader_sources);
+        }
         next.callbacks();
         *self = next;
         Ok(())
@@ -370,6 +421,33 @@ impl WgpuDevice {
         self.presented = None;
         Ok(())
     }
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn comparison_features(
+    requested: Capabilities,
+    adapter: &wgpu::Adapter,
+) -> Result<wgpu::Features, String> {
+    let extra = Capabilities::BASE_INSTANCE | Capabilities::SAMPLE_COUNT_TWO;
+    let mut features = convert::features(Capabilities(requested.0 & !extra.0), adapter.features())?;
+    if requested.has(Capability::SampleCountTwo) {
+        let rgba = adapter.get_texture_format_features(wgpu::TextureFormat::Rgba8Unorm);
+        let depth = adapter.get_texture_format_features(wgpu::TextureFormat::Depth32Float);
+        if !adapter
+            .features()
+            .contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
+            || !rgba
+                .flags
+                .contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE)
+            || !rgba.flags.sample_count_supported(2)
+            || !depth.flags.sample_count_supported(2)
+        {
+            return Err(
+                "unavailable capability SampleCountTwo; fix: request one or four samples".into(),
+            );
+        }
+        features |= wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
+    }
+    Ok(features)
 }
 impl Device for WgpuDevice {
     fn capabilities(&self) -> Capabilities {

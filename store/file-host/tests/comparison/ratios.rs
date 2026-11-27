@@ -1,7 +1,7 @@
 use std::{path::Path, process::Command};
 
 const PHASES: [&str; 4] = ["gets", "gathers", "forward", "reverse"];
-const BACKENDS: [&str; 2] = ["files", "sqlite"];
+const CONTROL: [&str; 2] = ["files", "sqlite"];
 const REPEATS: usize = 3;
 const MARGIN: f64 = 1.40;
 
@@ -26,6 +26,9 @@ fn timed(exe: &Path, backend: &str, shape: &str, run: usize, path: &Path) -> [f6
     let mut times = [None; 4];
     let run = run.to_string();
     for line in String::from_utf8(output.stdout).unwrap().lines() {
+        if line.starts_with("PROFILE,") {
+            continue;
+        }
         let mut fields = line.split(',');
         for wanted in ["ROW", backend, shape, &run] {
             assert_eq!(fields.next(), Some(wanted));
@@ -51,22 +54,28 @@ pub(super) fn run() {
     let exe = std::env::current_exe().unwrap();
     let mut failures = Vec::new();
     for (shape, baseline) in RATIOS {
-        let paths = BACKENDS.map(|backend| root.path().join(format!("{shape}-{backend}")));
-        for (backend, path) in BACKENDS.into_iter().zip(&paths) {
+        let paths = CONTROL.map(|backend| root.path().join(format!("{shape}-{backend}")));
+        for (backend, path) in CONTROL.into_iter().zip(&paths) {
             super::workload::child(&exe, "fill", backend, shape, 0, path);
         }
-        let mut times = [[[0.0; REPEATS]; 4]; 2];
+        let mut times = [[[0.0; REPEATS]; 4]; CONTROL.len()];
         for run in 0..REPEATS {
-            for side in [0, 1].map(|at| (at + run) % 2) {
-                let reading = timed(&exe, BACKENDS[side], shape, run, &paths[side]);
+            for side in [0, 1].map(|at| (at + run) % CONTROL.len()) {
+                let reading = timed(&exe, CONTROL[side], shape, run, &paths[side]);
                 for (phase, elapsed) in reading.into_iter().enumerate() {
                     times[side][phase][run] = elapsed;
                 }
             }
         }
+        // Keep the two sides of the existing timing limit adjacent.
+        let native_path = root.path().join(format!("{shape}-native"));
+        super::workload::child(&exe, "fill", "native", shape, 0, &native_path);
+        let native_times =
+            std::array::from_fn(|run| timed(&exe, "native", shape, run, &native_path));
         for (at, phase) in PHASES.into_iter().enumerate() {
             let files = median(times[0][at]);
             let sqlite = median(times[1][at]);
+            let native = median(native_times.map(|time| time[at]));
             let ratio = files / sqlite;
             let limit = baseline[at] * MARGIN;
             let limit = if shape == "mixed" {
@@ -75,7 +84,8 @@ pub(super) fn run() {
                 limit.min(1.25)
             };
             println!(
-                "{shape} {phase}: {files:.2} ms, SQLite {sqlite:.2} ms, {ratio:.3}x (limit {limit:.3}x)"
+                "{shape} {phase}: files {files:.2} ms ({ratio:.3}x, limit {limit:.3}x), native {native:.2} ms ({:.3}x), SQLite {sqlite:.2} ms",
+                native / sqlite
             );
             if ratio > limit {
                 failures.push(format!(
@@ -86,6 +96,7 @@ pub(super) fn run() {
         for path in paths {
             std::fs::remove_dir_all(path).unwrap();
         }
+        std::fs::remove_dir_all(native_path).unwrap();
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

@@ -36,7 +36,7 @@ impl Realm {
             self.feedback.stats.shape_tree_walks += 1;
             let name = match key {
                 Key::Name(b) => b,
-                Key::Word(v) if self.kind(v, K::String).is_ok() => self.state.heap.bytes(v)?,
+                Key::Word(v) if self.kind_matches(v, K::String) => self.state.heap.bytes(v)?,
                 _ => return Ok(None),
             };
             return self
@@ -49,7 +49,7 @@ impl Realm {
         self.feedback.stats.dictionary_lookups += 1;
         let heap = &self.state.heap;
         if let Key::Word(symbol) = key {
-            if self.kind(symbol, K::Symbol).is_ok() {
+            if self.kind_matches(symbol, K::Symbol) {
                 let mut words = heap.words(obj)?.skip(1);
                 let mut index = 2;
                 while let Some(name) = words.next() {

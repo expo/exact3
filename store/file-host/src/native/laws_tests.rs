@@ -202,7 +202,9 @@ fn the_writer_never_writes_over_the_anchor() {
     let writes = history_of_roots(Defect::None).unwrap();
     let seeded = history_of_roots(Defect::RootOverAnchor)
         .expect_err("the seeded root over the anchor must be refused");
-    println!("{writes} writes to the slots file; seed: {seeded}");
+    let head = history_of_roots(Defect::HeadOverFirst)
+        .expect_err("the seeded head over the anchor's first head must be refused");
+    println!("{writes} writes to the slots file; seeds: {seeded}; {head}");
 }
 
 /// The store's partition image, with names relative to the partition.

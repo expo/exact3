@@ -1,0 +1,249 @@
+use super::*;
+use exact_plan::{Code, Opcode, Stdlib};
+use std::{collections::BTreeSet, path::Path};
+
+fn hello() -> Plan {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello/app.contract");
+    Plan::decode(&contract::compile_path(&path).unwrap().encode()).unwrap()
+}
+
+#[test]
+fn seeded_opcode_claim_is_refused_by_translation() {
+    let mut p = hello();
+    let start = p.code.len();
+    p.code
+        .to_mut()
+        .extend([Opcode::Bool as u8, 1, Opcode::Return as u8]);
+    p.bindings.to_mut()[0].expr = Code {
+        offset: start as u32,
+        len: 3,
+    };
+    let plan = Plan::decode(&p.encode()).unwrap();
+    let report = admit(&plan).unwrap();
+    assert_eq!(report.missing, Counts::from([("opcode.Bool".into(), 1)]));
+    let claimed = |key: &str| {
+        if key == "opcode.Bool" {
+            Some(Lower::Literal)
+        } else {
+            support::lookup(key)
+        }
+    };
+    assert!(inspect(&plan, claimed, &mut code::Scan::default())
+        .unwrap()
+        .missing
+        .is_empty());
+    let reason = translate::with_support(
+        &plan,
+        Constraints::new(640, 640),
+        claimed,
+        &mut code::Scan::default(),
+    )
+    .unwrap_err();
+    assert_eq!(reason, "translation lacks opcode.Bool");
+    println!("{reason}");
+}
+
+#[test]
+fn schema_entries_have_one_disposition_and_no_stale_positive_rows() {
+    let format: serde_json::Value =
+        serde_json::from_str(include_str!("../../../plan/tables/format.json")).unwrap();
+    let p = hello();
+    let mut keys = BTreeSet::new();
+    for (kind, group) in [
+        ("opcode", "opcodes"),
+        ("stdlib", "stdlib"),
+        ("table", "tables"),
+        ("header", "header"),
+    ] {
+        for row in format[group].as_array().unwrap() {
+            assert!(keys.insert(format!("{kind}.{}", row["name"].as_str().unwrap())));
+        }
+    }
+    for (kind, schema) in [
+        ("node", catalog::NODES),
+        ("style", catalog::STYLES),
+        ("prop", catalog::PROPS),
+    ] {
+        for &(id, name) in schema {
+            assert!(keys.insert(ordinal(kind, schema, id)));
+            assert_eq!(catalog::name(schema, id), Some(name));
+        }
+    }
+    keys.extend(["pool.code", "pool.strings", "pool.data"].map(String::from));
+    for op in Opcode::ALL {
+        assert!(keys.contains(&format!("opcode.{op:?}")));
+    }
+    for f in Stdlib::ALL {
+        assert!(keys.contains(&format!("stdlib.{}", f.name())));
+    }
+    assert_eq!(
+        catalog::tables(&p).len(),
+        format["tables"].as_array().unwrap().len()
+    );
+    let mut classified = Admission::default();
+    for k in &keys {
+        classified.mapped(k.clone(), 1, &support::lookup);
+    }
+    let mut positive = BTreeSet::new();
+    for &(key, _) in support::SUPPORT {
+        assert!(keys.contains(key), "stale support declaration {key}");
+        assert!(
+            positive.insert(key.to_owned()),
+            "duplicate support declaration {key}"
+        );
+    }
+    assert_eq!(classified.used.len(), keys.len());
+    assert_eq!(
+        classified.missing.keys().cloned().collect::<BTreeSet<_>>(),
+        keys.difference(&positive).cloned().collect()
+    );
+}
+
+#[test]
+fn census_and_lowering_counts_charge_each_reference_to_a_shared_body() {
+    let mut p = hello();
+    let one = p.bindings.get(0).unwrap();
+    for n in [8, 64] {
+        p.bindings.to_mut().resize(n, one);
+        p.nodes.to_mut()[0].bindings.len = n as u32;
+        // For I instructions across referenced bodies and B in mapped binding
+        // rows, the census and literal check decode I+B after Plan::validate.
+        // Translation adds the N instructions attached to emitted nodes.
+        let mut scan = code::Scan::default();
+        let start = std::time::Instant::now();
+        let usage = inspect(&p, support::lookup, &mut scan).unwrap().used;
+        assert_eq!(usage["opcode.Str"] + usage["opcode.Return"], 2 * n);
+        let within_admission = |scan: &code::Scan| scan.instructions <= 4 * n;
+        assert!(within_admission(&scan));
+        assert_eq!(scan.instructions, 4 * n);
+        println!(
+            "{n} shared bindings, {} census and literal decodes after validation, {:?}",
+            scan.instructions,
+            start.elapsed()
+        );
+        p.each_code(&mut |c| scan.walk(p.code(c), |_| {}));
+        assert!(
+            !within_admission(&scan),
+            "a second census of every body exceeds I+B"
+        );
+        let mut scan = code::Scan::default();
+        let start = std::time::Instant::now();
+        translate::with_support(&p, Constraints::new(640, 640), support::lookup, &mut scan)
+            .unwrap();
+        assert_eq!(scan.instructions, 6 * n);
+        println!(
+            "{n} shared bindings, {} census and lowering decodes after validation, {:?}",
+            scan.instructions,
+            start.elapsed()
+        );
+    }
+}
+
+#[test]
+fn schema_mismatch_and_out_of_catalog_ordinals_are_named() {
+    let mut p = hello();
+    p.nodes.to_mut()[0].node_type = 255;
+    p.bindings.to_mut()[0].id = u16::MAX;
+    let gaps = admit(&p).unwrap().missing;
+    assert_eq!(gaps.get("node.unknown-255"), Some(&1));
+    assert_eq!(gaps.get("prop.unknown-65535"), Some(&1));
+    p.kernel_schema_digest ^= 1;
+    assert!(admit(&p).unwrap_err().contains("kernel schema digest"));
+}
+
+#[test]
+fn shared_text_uses_one_wire_constant() {
+    let mut plan = hello();
+    let text = "a".repeat(32 * 1024);
+    let binding = plan.bindings.get(0).unwrap();
+    let code = plan.code(binding.expr);
+    let string = u32::from_le_bytes(code[1..5].try_into().unwrap()) as usize;
+    plan.strings.set(string, text.clone());
+    let node = plan.nodes.get(0).unwrap();
+    for n in [8, 128] {
+        let mut candidate = plan.clone();
+        let nodes = candidate.nodes.to_mut();
+        nodes.resize(n, node);
+        for (order, node) in nodes.iter_mut().enumerate() {
+            node.order = order as u32;
+        }
+        let candidate = Plan::decode(&candidate.encode()).unwrap();
+        let start = std::time::Instant::now();
+        let bytes = translate(&candidate, Constraints::new(640, 640)).unwrap();
+        let pool = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+        assert_eq!(pool, text.len() + 5, "one constant for {n} references");
+        assert_eq!(
+            u32::from_le_bytes(bytes[16..20].try_into().unwrap()),
+            10 * n as u32
+        );
+        println!(
+            "{n} text references, {pool} pool bytes, {n} constant loads, {:?}",
+            start.elapsed()
+        );
+    }
+}
+
+#[test]
+fn request_and_timer_features_follow_active_plan_fields() {
+    let source = r#"shape Result
+  value: string
+
+source get() as shape Result
+  url "https://requests.example/read"
+
+component App
+  state tick = 0
+  resource result = get() as shape Result
+  action advance
+    tick = tick + 1
+  task beat mount
+    every(1000, advance)
+  view
+    text result.value
+"#;
+    let inspect = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        admit(&Plan::decode(&plan.encode()).unwrap()).unwrap().used
+    };
+    let plain = inspect(source);
+    let request = source.replace(
+        "read\"\n",
+        "read\"\n  method \"POST\"\n  header \"X-Client\" \"page\"\n  body json\n  pointer \"/value\"\n",
+    );
+    let active =
+        inspect(&request.replace("task beat mount\n", "task beat when tick < 2 key=tick\n"));
+    for feature in [
+        "fetches.method",
+        "fetches.headers",
+        "fetches.body",
+        "fetches.pointer",
+        "timers.gate",
+        "timers.key",
+    ] {
+        assert_eq!(plain.get(feature), None, "plain {feature}");
+        assert_eq!(active.get(feature), Some(&1), "active {feature}");
+    }
+}
+
+#[test]
+fn decimal_percent_admits_exact_basis_points_only() {
+    let source = "component App\n  view\n    view width=\"0.29%\"\n";
+    let inspect = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        admit(&Plan::decode(&plan.encode()).unwrap())
+            .unwrap()
+            .missing
+    };
+    for value in ["0.29%", ".2900%", "29e-2%", "21474836.47%"] {
+        assert!(
+            inspect(&source.replace("0.29%", value)).is_empty(),
+            "{value}"
+        );
+    }
+    for value in ["0.291%", "21474836.48%"] {
+        assert!(
+            inspect(&source.replace("0.29%", value)).contains_key("value.style.width"),
+            "{value}"
+        );
+    }
+}

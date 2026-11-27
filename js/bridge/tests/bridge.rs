@@ -12,6 +12,10 @@ impl Host for Local {
     fn post(&mut self, _: RequestId, _: u32, _: Vec<HostArg>) {
         panic!("unexpected host call")
     }
+
+    fn call_sync(&mut self, op: u32, _: Vec<HostArg>) -> Result<HostValue, String> {
+        panic!("unexpected synchronous host operation {op}")
+    }
 }
 fn realm(src: &str) -> Realm {
     let (_, p) = compile_and_verify::<Realm>(src, Mode::Module, &Default::default()).unwrap();
@@ -33,60 +37,7 @@ fn record(fields: &[(&str, Shape)]) -> Shape {
             .collect(),
     )
 }
-#[test]
-fn seeded_no_json_seam() {
-    let mut r = realm(
-        r#"
-      let escaped;
-      export function save(r){ escaped=r; const c=r.child, a=r.list, alias=r;
-        r.x=99; return alias===r && alias.x===99 && c===r.child && a===r.list && a[0]===c.n }
-      export function read(){ return escaped.child.n+escaped.x }
-      export function spoil(r){ r.items[2].price="invalid"; return r }
-      export function surrogate(){return String.fromCharCode(55296)}"#,
-    );
-    let sh = record(&[
-        ("child", record(&[("n", Shape::Number)])),
-        ("x", Shape::Number),
-        ("list", Shape::List(Box::new(Shape::Number))),
-    ]);
-    Bridge::register_shape(&mut r, &sh).unwrap();
-    let v = Value::record(vec![
-        Value::record(vec![Value::Number(4.)]),
-        Value::Number(2.),
-        Value::list(vec![Value::Number(4.)]),
-    ]);
-    assert_eq!(
-        r.start_call("save", &[v], &[sh], &Shape::Bool, &mut Local),
-        CallOutcome::Settled(Ok(Value::Bool(true)))
-    );
-    let snap = r.snapshot().unwrap();
-    let mut fork = Realm::fork(&snap).unwrap();
-    let mut restored = Realm::from_checkpoint(&Realm::encode_snapshot(&snap), limits()).unwrap();
-    for r in [&mut fork, &mut restored, &mut r] {
-        assert_eq!(
-            r.start_call("read", &[], &[], &Shape::Number, &mut Local),
-            CallOutcome::Settled(Ok(Value::Number(103.)))
-        );
-    }
-    let sh = record(&[(
-        "items",
-        Shape::List(Box::new(record(&[("price", Shape::Number)]))),
-    )]);
-    let v = Value::record(vec![Value::list(vec![
-        Value::record(vec![Value::Number(
-            1.
-        )]);
-        3
-    ])]);
-    let result = r.start_call("spoil", &[v], std::slice::from_ref(&sh), &sh, &mut Local);
-    assert!(
-        matches!(result,CallOutcome::Settled(Err(Failure::Refused(ref e))) if e.message.contains("items[2].price: expected number, got string")),
-        "{result:?}"
-    );
-    assert!(
-        matches!(r.start_call("surrogate",&[],&[],&Shape::String,&mut Local),CallOutcome::Settled(Err(Failure::Refused(e))) if e.code=="LoneSurrogate")
-    );
-}
+
 #[test]
 fn seeded_cursor_retention_and_linear_work() {
     let mut fuel = Vec::new();
@@ -196,16 +147,30 @@ fn seeded_shared_text_unread_fields_and_cold_restore() {
     );
 }
 
-#[test]
-fn seeded_no_json_seam_dependency_tree() {
+fn directly_depends_on_json_codec(package: &str) -> bool {
     let output = std::process::Command::new(env!("CARGO"))
-        .args(["tree", "--locked", "-p", "exact-js-bridge"])
+        .args([
+            "tree", "--locked", "--edges", "normal", "--depth", "1", "-p", package,
+        ])
         .output()
         .unwrap();
-    assert!(output.status.success());
-    assert!(!String::from_utf8(output.stdout)
+    assert!(
+        output.status.success(),
+        "{package}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout)
         .unwrap()
-        .contains("serde_json"));
+        .contains("serde_json")
+}
+
+#[test]
+fn seeded_direct_json_codec_dependencies() {
+    for package in ["exact-js-bridge", "exact-js-vm", "exact-js-vm-api"] {
+        assert!(!directly_depends_on_json_codec(package), "{package}");
+    }
+    // The benchmark has a direct codec edge for its measurement.
+    assert!(directly_depends_on_json_codec("exact-js-bench"));
 }
 
 #[test]

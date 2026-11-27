@@ -1,0 +1,8 @@
+check = "cargo test -p exact-layout-grid --test grid_solver checkpointed_dense_grid_matches_unlimited_and_charges_probes -- --exact --ignored --nocapture"
+
+gate = false
+platform = "linux"
+
+package = "exact-layout-grid"
+
+reason = "Dense placement of 2,000 items compares sliced and unlimited geometry and checks probe charges against sparse placement."

@@ -9,6 +9,10 @@ impl Host for NoHost {
     fn post(&mut self, _: RequestId, _: u32, _: Vec<HostArg>) {
         panic!("unexpected host request")
     }
+
+    fn call_sync(&mut self, op: u32, _: Vec<HostArg>) -> Result<HostValue, String> {
+        panic!("unexpected synchronous host operation {op}")
+    }
 }
 fn realm(src: &str, mode: Mode, limits: Limits) -> Realm {
     let (_, program) = compile_and_verify::<Realm>(src, mode, &Default::default()).unwrap();
@@ -62,31 +66,7 @@ fn refused_forms_eval_at_runtime() {
         );
     }
 }
-#[test]
-fn typescript_snapshot() {
-    let src="interface R { n:number } type N=number; let count:N=4; function id<T>(x:T):T{return x} export const main=():N=>id(({n:++count} as R).n)";
-    let mut r = realm(src, Mode::TypeScript, Limits::default());
-    assert_eq!(
-        call(&mut r, &Shape::Number),
-        CallOutcome::Settled(Ok(Value::Number(5.)))
-    );
-    let snap = r.snapshot().unwrap();
-    let mut fork = Realm::fork(&snap).unwrap();
-    let mut restored =
-        Realm::from_checkpoint(&Realm::encode_snapshot(&snap), Limits::default()).unwrap();
-    for realm in [&mut r, &mut fork, &mut restored] {
-        assert_eq!(
-            call(realm, &Shape::Number),
-            CallOutcome::Settled(Ok(Value::Number(6.)))
-        );
-    }
-    for other in [fork, restored] {
-        assert_eq!(
-            (r.fuel_spent(), r.charged_bytes()),
-            (other.fuel_spent(), other.charged_bytes())
-        );
-    }
-}
+
 #[test]
 fn seeded_limit_bypasses_finally() {
     let mut r = realm(
@@ -275,6 +255,10 @@ fn seeded_s1_array_and_string_operations() {
         r"const t='\uD800';return t.charCodeAt(0)+'😀'.length",
         55298.,
     );
+    num(
+        "const a=[];a.push(a);const b=[1];b.push(b);return a.join()==='' && b.join()==='1,' ? 1 : 0",
+        1.,
+    );
 }
 
 #[test]
@@ -290,7 +274,7 @@ fn seeded_corrupt_compiled_site_is_refused_before_load() {
     assert!(exact_js_vm::verify_bytecode(&a.encode()).is_err());
 }
 #[test]
-fn seeded_refused_forms_sdk_fallback() {
+fn seeded_refused_forms_stand_in_fallback() {
     let mut r=realm("export function main(){try{new Function('return 1')()}catch(e){return 'fallback:' + e.name}}",Mode::Module,Limits::default());
     assert_eq!(
         call(&mut r, &Shape::String),

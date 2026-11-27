@@ -197,7 +197,12 @@ impl<K: Data + Copy + Ord + 'static, V: Data + Copy + 'static> PagedMap<K, V> {
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
         self.check();
         self.poisoned = true;
-        let old = if let Some((_, &at)) = self.index.get(&key) {
+        let old = self.insert_row(key, value);
+        self.poisoned = false;
+        old
+    }
+    fn insert_row(&mut self, key: K, value: V) -> Option<V> {
+        if let Some((_, &at)) = self.index.get(&key) {
             Some(match Self::SET {
                 true => self.unit.replace(value).expect("a set's value"),
                 false => std::mem::replace(&mut self.rows_mut().get_mut(at).unwrap().value, value),
@@ -213,9 +218,7 @@ impl<K: Data + Copy + Ord + 'static, V: Data + Copy + 'static> PagedMap<K, V> {
             }
             self.index = index;
             None
-        };
-        self.poisoned = false;
-        old
+        }
     }
     pub fn remove(&mut self, key: &K) -> Option<V> {
         self.check();
@@ -444,3 +447,5 @@ impl<K: Data, V: Data> Data for Entry<K, V> {
 #[cfg(test)]
 #[path = "../tests/paged/registration.rs"]
 mod registration_tests;
+
+mod stream;

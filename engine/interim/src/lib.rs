@@ -4,7 +4,8 @@ mod build;
 mod checked;
 mod links;
 pub use links::{
-    checked_router, CheckedRouterRequest, Links, RouterSelection, SelectedRequests, SelectedRouter,
+    checked_router, CheckedRouterRequest, Links, ReplyEntry, RouterSelection, SelectedRequests,
+    SelectedRouter,
 };
 mod input;
 #[cfg(test)]
@@ -32,6 +33,7 @@ use exact_engine_host as host;
 use exact_kernel::Kernel;
 use exact_location::Reason;
 use exact_plan::{Plan, Value};
+pub use exact_runner::runner::SeekDriver;
 use exact_runner::runner::{router::Routing, ControlValue, Event as Raw, RunnerError};
 pub use exact_runner::LISTS_WITHOUT_SEEK;
 use exact_runner::{
@@ -74,27 +76,20 @@ impl From<Linked> for SelectedLinks {
 impl SelectedLinks {
     #[inline(always)]
     fn for_plan_inputs<const INPUTS: bool>(linked: Linked) -> Self {
-        Self::with_replies(linked, INPUTS, |entry| entry.declared)
+        Self::with_replies(linked, INPUTS)
     }
 }
 
 impl<S: Answering> SelectedLinks<S> {
     #[inline(always)]
     fn for_answers(linked: Linked) -> Self {
-        Self::with_replies(linked, true, |_| ReplyLinks::LINKED)
+        Self::with_replies(linked, true)
     }
 
     #[inline(always)]
-    fn with_replies(
-        Linked(links, publish): Linked,
-        clock_inputs: bool,
-        select: impl FnOnce(SelectedRequests) -> ReplyLinks<S>,
-    ) -> Self {
+    fn with_replies(Linked(links, publish): Linked, clock_inputs: bool) -> Self {
         let (requests, replies) = match links.requests {
-            Some(link) => {
-                let reply = select(link);
-                (Some(link.protocol), Some(reply))
-            }
+            Some(link) => (Some(link.protocol), Some(ReplyLinks::LINKED)),
             None => (None, None),
         };
         Self {
@@ -347,12 +342,30 @@ impl Interim<Declared> {
         viewport: Viewport,
         links: impl Into<Linked>,
     ) -> Result<Self, String> {
-        Self::calling_with_input(
+        Self::from_plan_selected::<INPUTS>(
             plan,
             session,
             host,
             viewport,
             SelectedLinks::for_plan_inputs::<INPUTS>(links.into()),
+        )
+    }
+
+    /// Construct with the registry's typed selection, before the plan is opened.
+    #[inline(always)]
+    pub fn from_plan_selected<const INPUTS: bool>(
+        plan: &[u8],
+        session: u64,
+        host: Box<dyn Platform>,
+        viewport: Viewport,
+        links: SelectedLinks,
+    ) -> Result<Self, String> {
+        Self::calling_with_input(
+            plan,
+            session,
+            host,
+            viewport,
+            links,
             Self::select_input::<INPUTS>(Self::host_input::<INPUTS>()),
         )
     }

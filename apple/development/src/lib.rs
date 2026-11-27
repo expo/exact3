@@ -467,7 +467,8 @@ macro_rules! session_constructor {
             measure: exact_apple_session::$measure,
             links: *mut c_void,
         ) -> *mut c_void {
-            let links = *Box::from_raw(links.cast::<exact_engine_interim::Linked>());
+            let links =
+                exact_apple_session::links::Registry::<ResidentSource>::take(links).selected();
             let result = exact_apple_images::resident_image_session::<ResidentSource>(id, || {
                 let engine = exact_apple_images::captured::both::E::$boot::<true>(
                     slice::from_raw_parts(bytes, len),
@@ -498,13 +499,13 @@ session_constructor!(
     exact_host_session,
     Measure,
     PlatformMeasure,
-    from_plan_inputs
+    from_plan_selected
 );
 session_constructor!(
     exact_host_styled_session,
     StyledMeasure,
     PlatformStyledMeasure,
-    from_styled_plan_inputs
+    from_styled_plan_selected
 );
 #[cfg(exact_app_calls)]
 mod calls;

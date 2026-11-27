@@ -463,7 +463,7 @@ impl exact_store_web::native::runs::RunFiles for Disk {
                 .map_err(file_error),
         }
     }
-    fn create_run(&mut self, n: FileNumber) -> Result<(), FileError> {
+    fn create_run(&mut self, n: FileNumber) -> Result<u64, FileError> {
         match self {
             Self::One(_) => Err(FileError::Host("format 1 lists no parts".into())),
             Self::Two(v) => v.borrow_mut().create_run(n).map_err(file_error),
@@ -497,10 +497,23 @@ impl Disk {
         }
         Ok(())
     }
-    /// A root at the open's epoch where it is above the root's.
-    pub fn grant(&self) -> Result<(), Refusal> {
+    /// What an open writes once the engine has read the store.
+    pub fn settle_open(&self, rested: bool) -> Result<crate::native::Opened, Refusal> {
+        match self {
+            Self::One(_) => Ok(crate::native::Opened::Read),
+            Self::Two(v) => v.borrow_mut().settle_open(rested).map_err(host_error),
+        }
+    }
+    /// A root that records the selector, certified, where the root lacks it.
+    pub fn select(&self) -> Result<(), Refusal> {
         if let Self::Two(v) = self {
-            v.borrow_mut().grant().map_err(host_error)?;
+            v.borrow_mut().select().map_err(host_error)?;
+        }
+        Ok(())
+    }
+    pub fn close(&self) -> Result<(), Refusal> {
+        if let Self::Two(v) = self {
+            v.borrow_mut().close().map_err(host_error)?;
         }
         Ok(())
     }

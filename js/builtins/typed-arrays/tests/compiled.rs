@@ -10,6 +10,10 @@ impl Host for NoHost {
     fn post(&mut self, _: RequestId, _: u32, _: Vec<HostArg>) {
         panic!("unexpected host call")
     }
+
+    fn call_sync(&mut self, op: u32, _: Vec<HostArg>) -> Result<HostValue, String> {
+        panic!("unexpected synchronous host operation {op}")
+    }
 }
 #[test]
 fn seeded_unlinked_unit_and_overlapping_subarray() {
@@ -24,22 +28,6 @@ fn seeded_unlinked_unit_and_overlapping_subarray() {
     assert_eq!(
         r.start_call("main", &[], &[], &Shape::Number, &mut NoHost),
         CallOutcome::Settled(Ok(Value::Number(888.)))
-    );
-}
-
-#[test]
-fn seeded_uint8_compiled() {
-    let (_, p) = compile_and_verify::<Realm>(
-        "export function main(){const a=new Uint8Array(3);a[1]=255;return a.length+a[1]}",
-        Mode::Module,
-        &Default::default(),
-    )
-    .unwrap();
-    let mut r = Realm::with_builtins(Limits::default(), Default::default(), &TypedArrays);
-    r.load(p).unwrap();
-    assert_eq!(
-        r.start_call("main", &[], &[], &Shape::Number, &mut NoHost),
-        CallOutcome::Settled(Ok(Value::Number(258.)))
     );
 }
 

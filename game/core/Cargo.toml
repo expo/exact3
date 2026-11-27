@@ -18,3 +18,7 @@ exact-game-drift.workspace = true
 [[example]]
 name = "dense_digest"
 crate-type = ["cdylib"]
+
+[[example]]
+name = "physics_baseline"
+crate-type = ["cdylib"]

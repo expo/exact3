@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { chromium } from '../../../tools/browser/launch.mjs';
 import { serve } from '../../../game/web/build.mjs';
 import { Steps } from '../../../game/web/tests/steps.mjs';
+import { nativeOnlyFrames } from './native-only-frames.mjs';
 
 // Run after both GPU web profiles and the ring have been built.
 const rows = (await readFile(new URL('wire-bounds.hex', import.meta.url), 'utf8')).trim().split('\n').map(row => row.split(' '));
@@ -17,7 +18,7 @@ try {
   const browser = await steps.launch(selected.executable, 'wire');
   const page = await browser.newPage();
   await page.goto(`http://127.0.0.1:${server.port}`);
-  const counts = await steps.group('wire.bounds', () => page.evaluate(async rows => {
+  const counts = await steps.group('wire.bounds', () => page.evaluate(async ({ rows, native }) => {
     const { decodeReplies } = await import('/gpu/web/shared/replies.mjs');
     const { RingDevice, testAccess, hash } = await import('/gpu/ring/dist/tests/ring-test.mjs');
     const check = (ok, message) => { if (!ok) throw Error(message); };
@@ -64,8 +65,47 @@ try {
         } finally { device.free(); }
       }
     }
+    for (const [mode, folder] of [['ring-release', ''], ['ring-development', 'development/']]) {
+      const { RingDevice: PublishedRing } = await import(`/gpu/ring/dist/${folder}ring.mjs`);
+      counts[mode] = 0;
+      for (const [name, bytes, baseline] of native) {
+        const adapter = await navigator.gpu.requestAdapter();
+        check(adapter, 'native-tag preflight needs a real WebGPU adapter');
+        let calls = 0;
+        const tracked = raw => new Proxy(raw, {
+          get(target, key) {
+            const value = Reflect.get(target, key, target);
+            if (key === 'queue') return tracked(value);
+            if (typeof value !== 'function') return value;
+            return (...args) => {
+              if (key !== 'destroy') calls++;
+              return Reflect.apply(value, target, args);
+            };
+          },
+        });
+        const device = new PublishedRing(tracked(await adapter.requestDevice()));
+        try {
+          device.submit_bytes(7n, Uint8Array.from(bytes));
+          const [reply, ...rest] = await drain(device);
+          check(!rest.length && reply?.body.name === 'Refused', `${name}: decode refusal`);
+          check(reply.body.refusal.reason.includes('unknown wire tag'), `${name}: unknown wire tag`);
+          check(calls === 0, `${name}: ${calls} native GPU calls before refusal`);
+          counts[mode]++;
+        } finally { device.free(); }
+        const controlAdapter = await navigator.gpu.requestAdapter();
+        check(controlAdapter, 'positive control needs a fresh WebGPU adapter');
+        const control = new PublishedRing(await controlAdapter.requestDevice());
+        try {
+          control.submit_bytes(8n, Uint8Array.from(baseline));
+          const replies = await drain(control);
+          const terminal = replies.filter(r => ['Committed', 'Refused', 'Fault'].includes(r.body.name));
+          check(terminal.length === 1 && terminal[0].submission === 8n && terminal[0].body.name === 'Committed',
+            `${mode}/${name}: positive control was not committed`);
+        } finally { control.free(); }
+      }
+    }
     return counts;
-  }, rows));
+  }, { rows, native: nativeOnlyFrames().map(([name, bytes, baseline]) => [name, [...bytes], [...baseline]]) }));
   console.log(JSON.stringify({ status: 'PASS', counts }));
 } finally {
   await steps.close('wire');

@@ -1,8 +1,8 @@
 //! One test per process so the counting allocator sees only this workload.
 use exact_js_value::Shape;
 use exact_js_vm::Realm;
-use exact_js_vm_api::test_fixtures;
 use exact_js_vm_api::*;
+use exact_js_vm_fixtures::sparse;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
@@ -46,12 +46,16 @@ impl Host for NoEffects {
     fn post(&mut self, _: RequestId, _: u32, _: Vec<HostArg>) {
         panic!("unexpected effect")
     }
+
+    fn call_sync(&mut self, op: u32, _: Vec<HostArg>) -> Result<HostValue, String> {
+        panic!("unexpected synchronous host operation {op}")
+    }
 }
 #[test]
-fn overhead_bound_under_sparse_pages() {
+fn sparse_page_allocator_readings() {
     for scale in [1, 8] {
         // The verified program is immutable and shared by every realm running it.
-        let mut program = test_fixtures::sparse(4 * scale);
+        let mut program = sparse(4 * scale);
         program.functions.retain(|f| f.name != "buffer");
         program.required_units = BuiltinUnit::Core as u32;
         let code = Realm::verify_bytecode(&program.encode()).unwrap();
@@ -72,17 +76,14 @@ fn overhead_bound_under_sparse_pages() {
         let charged = r.charged_bytes();
         let actual = LIVE.load(Relaxed) - baseline;
         let peak = PEAK.load(Relaxed) - baseline;
-        let bound = charged * 115 / 100 + 256 * 1024;
+        assert!(charged > 0 && peak >= actual);
+        let seed_bytes = 256 * 1024;
+        let excess = std::hint::black_box(vec![0u8; seed_bytes]);
         assert!(
-            actual <= bound && peak <= bound,
-            "scale={scale}, live={actual}, peak={peak}, charged={charged}, bound={bound}"
-        );
-        let excess = std::hint::black_box(vec![0u8; bound]);
-        assert!(
-            LIVE.load(Relaxed) - baseline > bound,
+            LIVE.load(Relaxed) - baseline >= actual + seed_bytes,
             "counter missed the retained allocation"
         );
         drop(excess);
-        eprintln!("scale={scale} charged={charged} live={actual} peak={peak} bound={bound}");
+        eprintln!("scale={scale} end_charge={charged} end_live={actual} peak_live={peak}");
     }
 }

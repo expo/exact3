@@ -4,14 +4,22 @@ fn whitespace(u: u16) -> bool {
     matches!(u,9..=13|32|0xa0|0x1680|0x2000..=0x200a|0x2028|0x2029|0x202f|0x205f|0x3000|0xfeff)
 }
 impl Realm {
-    pub(super) fn units_of(&mut self, v: V) -> Run<Vec<u16>> {
+    pub(super) fn prepare_units(&mut self, v: V) -> Run<V> {
         let s = self.to_text(v)?;
         self.root(s)?;
         let n = self.str_parts(s)?.1.len as usize;
         self.reserve(n.checked_mul(2).ok_or_else(oom)?)?;
         self.spend(n as u64)?;
+        Ok(s)
+    }
+    pub(super) fn units_of(&mut self, v: V) -> Run<Vec<u16>> {
+        let s = self.prepare_units(v)?;
         let (b, idx) = self.str_parts(s)?;
-        Ok(idx.units(b, 0).collect())
+        if idx.offsets.is_empty() {
+            Ok(b.iter().copied().map(u16::from).collect())
+        } else {
+            Ok(idx.units(b, 0).collect())
+        }
     }
     pub(super) fn extend_units(&mut self, out: &mut Vec<u16>, s: &[u16]) -> Run<()> {
         let n = out

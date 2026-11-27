@@ -285,3 +285,16 @@ fn undeclared_f16_is_backend_refusal_and_retry_commits() {
             .any(|r| matches!(r.body, ReplyBody::Committed))
     );
 }
+
+#[test]
+fn reference_entry_refuses_experimental_capability_bits() {
+    for bits in [1024, 512, 2048] {
+        match pollster::block_on(WgpuDevice::new(Capabilities(bits))) {
+            Err(reason) => assert_eq!(
+                reason,
+                "unknown capability; fix: request listed capabilities"
+            ),
+            Ok(_) => panic!("reference device granted experimental bit {bits}"),
+        }
+    }
+}

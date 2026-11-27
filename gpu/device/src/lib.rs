@@ -1,11 +1,13 @@
 //! Session GPU commands are owned data. Validation precedes execution on every backend.
 #![forbid(unsafe_code)]
 mod lifecycle;
+mod shader;
 mod types;
 mod validate;
 mod wire;
 pub use {
     lifecycle::*,
+    shader::*,
     types::*,
     validate::*,
     wire::{DecodeError, decode, encode},
@@ -35,7 +37,9 @@ variants!(ReplyBody {
     PipelineReady(handle: Handle<RenderPipeline>) = 3,
     PassTime { pass: u32, nanos: Option<u64> } = 4,
     DeviceLost { generation: u32 } = 5,
-    Refused(refusal: Refusal) = 6
+    Refused(refusal: Refusal) = 6,
+    #[native_only = "wasm32"]
+    PresentSkipped { surface: SurfaceId } = 7
 });
 /// One session's executor. Poll drains replies without waiting for GPU completion.
 /// On wasm32, poll drives staged creation scopes and the frames queued behind them.

@@ -1,0 +1,8 @@
+check = "cargo test -p exact-layout-flex --test fast_path_equal fast_path_equal_600_trees -- --exact --ignored --nocapture"
+
+gate = false
+platform = "linux"
+
+package = "exact-layout-flex"
+
+reason = "Six hundred generated flex trees compare selected and general layout paths."

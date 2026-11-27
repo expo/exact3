@@ -21,7 +21,7 @@ fn main() {
         [directory, mode, backend, shape, run] if matches!(mode.as_str(), "store" | "maintenance") => {
             store(Path::new(directory), mode, backend, shape, run.parse().unwrap());
         }
-        _ => panic!("usage: store-probe DIRECTORY barrier|loaded CASE LAYOUT or store-probe DIRECTORY store|maintenance BACKEND SHAPE SESSION"),
+        _ => panic!("usage: store-probe DIRECTORY barrier|loaded CASE LAYOUT or store-probe DIRECTORY store|maintenance files|native|sqlite SHAPE SESSION"),
     }
 }
 

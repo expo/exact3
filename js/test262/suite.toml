@@ -1,0 +1,7 @@
+# The pinned test262 checkout (LLP 1189 §7). The digest is SHA-256 over one
+# `path<TAB>size<TAB>sha256-of-contents<LF>` line per file below test/ and
+# harness/, sorted by path.
+repository = "https://github.com/tc39/test262"
+commit = "4db99ac4dc8924279ae07ed3246385924e878519"
+files = 54159
+digest = "1ff827d626969ccff1f8eb4c4a9f7eca36def2b3a1e39628e60cc522ea8f50e4"

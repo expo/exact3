@@ -1,0 +1,13 @@
+[package]
+name = "exact-game-physics-core"
+description = "Shared saved schemas and deterministic arithmetic for rigid bodies."
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+exact-game-core.workspace = true
+exact-game-data.workspace = true
+exact-game-math.workspace = true
+exact-game-collide.workspace = true
+exact-game-spatial.workspace = true

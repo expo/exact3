@@ -1,7 +1,7 @@
 # The game engine: an optional engine in its own workspace (LLP 1183). Nothing in the
 # root workspace depends on a crate here, and nothing here depends on the root workspace.
 [workspace]
-members = ["tiles", "data", "derive", "math", "store", "core", "audio", "camera", "input", "render-core", "2d", "mesh", "fixtures/drift", "fixtures/lantern-field", "fixtures/belfry", "guide", "replay", "spatial", "clips", "collide", "kinematic", "scenario", "steer", "audio/web", "player", "sound", "web/sound", "web/sounding", "bench", "trials/compare", "trials/cells", "session", "web", "web/fixture", "native", "native/sound", "scene-text", "scene", "post", "asset", "asset-bake", "replay/page", "fixtures/easel", "web/pictures", "trials/compare/browser", "3d", "save-check", "durable", "web/store", "fixtures/plant-life", "fx", "fixtures/bridge"]
+members = ["tiles", "data", "derive", "math", "store", "core", "audio", "camera", "input", "render-core", "2d", "mesh", "fixtures/drift", "fixtures/lantern-field", "fixtures/belfry", "guide", "replay", "spatial", "clips", "collide", "kinematic", "physics/core", "physics/2d", "physics/3d", "scenario", "steer", "audio/web", "player", "sound", "web/sound", "web/sounding", "bench", "trials/compare", "trials/cells", "session", "web", "web/fixture", "native", "native/sound", "scene-text", "scene", "post", "asset", "asset-bake", "replay/page", "fixtures/easel", "web/pictures", "trials/compare/browser", "3d", "save-check", "durable", "web/store", "fixtures/plant-life", "fx", "fixtures/bridge"]
 resolver = "2"
 
 [workspace.package]
@@ -34,6 +34,9 @@ exact-game-replay = { path = "replay" }
 exact-game-spatial = { path = "spatial" }
 exact-game-collide = { path = "collide" }
 exact-game-clips = { path = "clips" }
+exact-game-physics-core = { path = "physics/core" }
+exact-game-physics-3d = { path = "physics/3d" }
+exact-game-physics-2d = { path = "physics/2d" }
 exact-game-physics-kinematic = { path = "kinematic" }
 exact-game-scenario = { path = "scenario" }
 exact-game-steer = { path = "steer" }

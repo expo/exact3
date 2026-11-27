@@ -1,4 +1,4 @@
-use crate::{string::Index, wire::*};
+use crate::{dispatch::Word, reduction::Reduction, string::Index, wire::*, V};
 use exact_js_vm_api::{bytecode::*, BuiltinUnit, Refusal};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -12,19 +12,33 @@ pub(crate) struct Instruction {
     pub op: Op,
     pub args: [u32; 5],
 }
+pub(super) enum Literal {
+    Word(V),
+    String(Vec<u8>),
+}
 pub(crate) struct Body {
     pub sites: u32,
     pub registers: u32,
     pub preserve_args: bool,
     pub captures: u32,
-    pub code: Vec<Instruction>,
+    pub code: Vec<Word>,
+    pub wide: Vec<Instruction>,
+    pub reductions: Vec<Reduction>,
     pub handlers: Vec<HandlerRange>,
+}
+impl Body {
+    pub(super) fn unpack(&self, word: Word) -> Instruction {
+        let scalar = word
+            .reduction_index()
+            .map_or(word, |index| self.reductions[index].original);
+        scalar.unpack(&self.wide)
+    }
 }
 pub(crate) struct Program {
     pub feedback_sites: usize,
     pub units: u32,
     pub wire: Vec<u8>,
-    pub constants: Vec<Constant>,
+    pub constants: Vec<Literal>,
     pub shapes: Vec<Vec<u32>>,
     pub functions: Vec<Body>,
     pub exports: BTreeMap<String, u32>,
@@ -77,12 +91,12 @@ pub fn verify_with_units(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode>
                     crate::JsValue::number(n).bits() == bits,
                     "noncanonical numeric constant",
                 )?;
-                Constant::Number(n)
+                Literal::Word(V::number(n))
             }
             1 => {
                 let b = r.blob()?;
                 Index::measure(b)?;
-                Constant::String(b.to_vec())
+                Literal::String(b.to_vec())
             }
             _ => return Err(invalid("constant tag")),
         });
@@ -94,11 +108,11 @@ pub fn verify_with_units(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode>
         .iter()
         .enumerate()
         .map(|(i, c)| match c {
-            Constant::String(s) => *first.entry(s.as_slice()).or_insert(i as u32),
-            Constant::Number(_) => 0,
+            Literal::String(s) => *first.entry(s.as_slice()).or_insert(i as u32),
+            Literal::Word(_) => 0,
         })
         .collect::<Vec<_>>();
-    let key = |k: u32| matches!(constants.get(k as usize), Some(Constant::String(_)));
+    let key = |k: u32| matches!(constants.get(k as usize), Some(Literal::String(_)));
     let mut shapes = Vec::new();
     for _ in 0..r.word()? {
         let mut keys = Vec::new();
@@ -106,7 +120,7 @@ pub fn verify_with_units(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode>
         for _ in 0..r.word()? {
             let k = r.word()?;
             require(key(k), "shape property key")?;
-            let Constant::String(name) = &constants[k as usize] else {
+            let Literal::String(name) = &constants[k as usize] else {
                 unreachable!()
             };
             require(seen.insert(name), "duplicate shape field")?;
@@ -208,7 +222,7 @@ pub fn verify_with_units(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode>
                 };
             }
             if matches!(op, Op::CoreGlobal | Op::ErrorConstructor) {
-                let Constant::String(name) = &constants[args[1] as usize] else {
+                let Literal::String(name) = &constants[args[1] as usize] else {
                     return Err(invalid("builtin key"));
                 };
                 require(
@@ -280,20 +294,32 @@ pub fn verify_with_units(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode>
             )?;
             stack.push((start, end));
         }
+        let preserve_args = code
+            .iter()
+            .any(|i| matches!(i.op, Op::RestArgs | Op::CallExport));
+        let mut wide = Vec::new();
+        let mut words: Vec<_> = code
+            .iter()
+            .copied()
+            .map(|inst| Word::pack(inst, &mut wide))
+            .collect();
+        let reductions = Reduction::lower(&code, &mut words);
+        Word::set_spans(&mut words);
         functions.push(Body {
             sites,
-            preserve_args: code
-                .iter()
-                .any(|i| matches!(i.op, Op::RestArgs | Op::CallExport)),
+            preserve_args,
             registers,
             captures,
-            code,
+            code: words,
+            wide,
+            reductions,
             handlers,
         })
     }
     r.end()?;
     for body in &functions {
-        for inst in &body.code {
+        for word in &body.code {
+            let inst = body.unpack(*word);
             if inst.op == Op::NewClosure {
                 require(
                     inst.args[3] == functions[inst.args[1] as usize].captures,

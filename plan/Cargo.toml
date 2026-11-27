@@ -25,10 +25,10 @@ arcstr = { version = "1.2", default-features = false }
 triomphe = { version = "0.1.16", default-features = false }
 
 [build-dependencies]
-miniserde = "0.1.45"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 sha2 = "0.10"
 
 [dev-dependencies]
-miniserde = "0.1.45"
 serde_json = "1.0"
 sha2 = "0.10"

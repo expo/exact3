@@ -1,4 +1,3 @@
-#![forbid(unsafe_code)]
 //! Values across the seam as JSON, directed by the plan's declared shapes
 //! (LLP 1027 D2): records are objects keyed by their declared field names,
 //! lists are arrays, `option` is `null` or the value, numbers are finite.
@@ -11,9 +10,9 @@ use std::rc::Rc;
 mod decode;
 pub mod json;
 mod parse;
-pub use decode::{from_json_text, Rows};
-#[cfg(feature = "native-json")]
-pub use decode::{reply_from_json_slice, reply_from_json_text, reply_reusing, Reply};
+pub use decode::{
+    from_json_text, reply_from_json_slice, reply_from_json_text, reply_reusing, Reply, Rows,
+};
 
 /// A declared shape, owned: what one `TypesId` in a plan denotes.
 #[derive(Debug, Clone, PartialEq)]
@@ -84,13 +83,11 @@ impl Shape {
 }
 
 /// A value as the module sees it, in serde_json's form (native callers).
-#[cfg(feature = "native-json")]
 pub fn to_json(v: &Value, shape: &Shape) -> Result<serde_json::Value, String> {
     json::encode(v, shape).map(Into::into)
 }
 
 /// A value as the runner needs it, from serde_json's form (native callers).
-#[cfg(feature = "native-json")]
 pub fn from_json(j: &serde_json::Value, shape: &Shape) -> Result<Value, String> {
     decode_tree(j, shape, false)
 }
@@ -98,7 +95,6 @@ pub fn from_json(j: &serde_json::Value, shape: &Shape) -> Result<Value, String> 
 /// A value read from a server's JSON into `shape` (LLP 1162.001 D2): a
 /// record reads the fields it declares and ignores the rest, and a field
 /// that is absent is `none` for an `option`; everything else as [`from_json`].
-#[cfg(feature = "native-json")]
 pub fn project_json(j: &serde_json::Value, shape: &Shape) -> Result<Value, String> {
     decode_tree(j, shape, true)
 }
@@ -150,7 +146,6 @@ impl Tree for json::Json {
     }
 }
 
-#[cfg(feature = "native-json")]
 impl Tree for serde_json::Value {
     fn kind(&self) -> Kind<'_, Self> {
         match self {

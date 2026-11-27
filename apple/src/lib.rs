@@ -10,7 +10,8 @@ pub mod accessibility;
 mod drive;
 #[doc(hidden)]
 pub mod identifiers;
-mod links;
+#[doc(hidden)]
+pub mod links;
 mod revision;
 mod snapshot;
 pub use drive::*;
@@ -84,6 +85,35 @@ impl Session {
                 font,
             },
             links,
+        )?)
+    }
+
+    fn boot_selected<const INPUTS: bool>(
+        bytes: &[u8],
+        id: u64,
+        viewport: Viewport,
+        measure: Box<dyn Platform>,
+        links: crate::links::Registry,
+    ) -> Result<Self, String> {
+        #[cfg(any(exact_apple_canvas, exact_app_calls))]
+        {
+            return Self::boot_inputs::<true, INPUTS>(
+                bytes,
+                id,
+                viewport.width,
+                viewport.height,
+                viewport.font,
+                measure,
+                links.linked,
+            );
+        }
+        #[cfg(not(any(exact_apple_canvas, exact_app_calls)))]
+        Self::prepared::<true>(Interim::from_plan_selected::<INPUTS>(
+            bytes,
+            id,
+            measure,
+            viewport,
+            links.selected(),
         )?)
     }
     fn prepared<const OPEN: bool>(engine: Interim) -> Result<Self, String> {
@@ -181,16 +211,18 @@ pub unsafe fn create<const INPUTS: bool>(
     measure: Option<Measure>,
     links: *mut c_void,
 ) -> *mut c_void {
-    let links = *Box::from_raw(links.cast::<exact_engine_interim::Linked>());
+    let links = links::Registry::take(links);
     let result = if bytes.is_null() || len == 0 {
         Err("empty plan; embed a compiled plan".into())
     } else if let Some(m) = measure {
-        Session::boot_inputs::<true, INPUTS>(
+        Session::boot_selected::<INPUTS>(
             slice::from_raw_parts(bytes, len),
             id,
-            width,
-            height,
-            font,
+            Viewport {
+                width,
+                height,
+                font,
+            },
             Box::new(PlatformMeasure(m)),
             links,
         )

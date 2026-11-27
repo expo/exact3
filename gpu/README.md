@@ -112,14 +112,15 @@ the portability check; browser execution is checked by `bun gpu/web/check.mjs`.
 
 ## Slice limits
 
-WGSL baking, reflection, persistent pipeline manifests, window swapchains, device
-sharing and cross-device transport are outside this slice. Pipelines are created
-during submission. MultiDrawIndirect, TransientAttachments and TimestampQueries
-are refused until the executor implements them. Other capabilities require the
-adapter's corresponding feature, on both native and browser targets. Only granted
-capabilities are reported. WGSL is interpreted solely by backend validation; the
-command's requires field checks its declared capabilities.
+Pipelines are created during submission. Portable wire v5 carries WGSL shader
+commands. Native recordings also carry baked shader keys and can request
+two-sample textures. The browser ring refuses these tags before calling WebGPU.
+The explicit native wgpu comparison entry can resolve baked keys to WGSL and
+requires adapter format support for two samples. Ordinary wgpu construction
+keeps the portable capability mask. The shader command checks its declared
+capabilities before creating the module. Metal additionally checks 256-byte
+alignment for buffer binding offsets.
 
 The frame still owns its byte arena. Lending client memory without that copy is
-reserved for later measurement. There is no compute, frame graph, native backend
-replacement, pass timer or script command ring.
+reserved for later measurement. No product selects the native Metal executor
+or painter.

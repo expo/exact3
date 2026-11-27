@@ -11,8 +11,50 @@ use exact_engine_interim::{
 };
 use exact_session_verify::api::{Evidence, Fact, Outcome, Receipt};
 use exact_session_verify::{verify, Built, Options};
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
+
+use exact_apple_inputs::captured::ArchiveRegistry as Registry;
+
+struct RegistryAllocation {
+    raw: *mut u8,
+    allocated: Layout,
+    freed: Option<Layout>,
+}
+
+thread_local! {
+    static REGISTRY_ALLOCATION: Cell<Option<RegistryAllocation>> = const { Cell::new(None) };
+}
+
+struct CheckRegistryLayout;
+
+#[global_allocator]
+static ALLOCATOR: CheckRegistryLayout = CheckRegistryLayout;
+
+unsafe impl GlobalAlloc for CheckRegistryLayout {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        System.alloc(layout)
+    }
+
+    unsafe fn dealloc(&self, raw: *mut u8, layout: Layout) {
+        let actual = REGISTRY_ALLOCATION.try_with(|record| {
+            let allocation = record.take();
+            let (actual, allocation) = match allocation {
+                Some(mut item) if item.raw == raw && item.freed.is_none() => {
+                    item.freed = Some(layout);
+                    (item.allocated, Some(item))
+                }
+                other => (layout, other),
+            };
+            record.set(allocation);
+            actual
+        });
+        // Forward the correct layout to System even when the regression is present.
+        System.dealloc(raw, actual.unwrap_or(layout));
+    }
+}
 
 include!("../../../apple/link_table.rs");
 macro_rules! registry {
@@ -32,12 +74,28 @@ macro_rules! registry {
             unsafe {
                 let raw = exact_links_create();
                 $(if apple_links!(@required required, $field [$($selection)*]) { $name(raw) })*
-                Ok(*Box::from_raw(raw.cast::<Linked>()))
+                Ok(take_links(raw))
             }
         }
     };
 }
 apple_links!(registry);
+
+unsafe fn take_links(raw: *mut c_void) -> Linked {
+    Registry::take(raw).linked
+}
+
+#[test]
+fn device_registry_is_freed_with_its_allocation_layout() {
+    let allocated = Layout::new::<Registry>();
+    let freed = REGISTRY_ALLOCATION.with(|record| unsafe {
+        let raw = exact_links_create();
+        record.set(Some(RegistryAllocation { raw: raw.cast(), allocated, freed: None }));
+        take_links(raw);
+        record.take().unwrap().freed
+    });
+    assert_eq!(freed, Some(allocated), "the device walk frees the captured registry");
+}
 
 /// Every character one half of the font size wide, on one line.
 struct Fixed;
