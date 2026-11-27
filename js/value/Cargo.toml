@@ -10,8 +10,4 @@ exact-num = { path = "../../num" }
 exact-plan = { path = "../../plan" }
 # The native adapters (to_json, from_json, Reply) hold serde_json's values;
 # the web's path (json::*) reaches none of it.
-serde_json = { version = "1.0", optional = true }
-
-[features]
-default = ["native-json"]
-native-json = ["dep:serde_json"]
+serde_json = "1.0"

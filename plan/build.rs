@@ -5,15 +5,13 @@
 //! The generator fails closed: a table or codec it cannot validate is a build
 //! error. Output goes to `OUT_DIR/format.rs` and is never committed.
 
-use miniserde::Deserialize;
+use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
 #[path = "build/digest.rs"]
 mod format_digest;
-#[path = "build/schema.rs"]
-mod schema;
 
 const SCHEMA_PATH: &str = "tables/format.json";
 const LENT_TABLES: &[&str] = &["bindings", "nodes"];
@@ -24,6 +22,7 @@ struct Schema {
     format_version: u32,
     /// Extra header fields after the four fixed integers, in declaration
     /// order (LLP 1023 D5: `app_id`; LLP 1038 D2: `router`).
+    #[serde(default)]
     header: Vec<Field>,
     tables: Vec<Table>,
     enums: BTreeMap<String, Vec<String>>,
@@ -34,7 +33,9 @@ struct Schema {
 #[derive(Deserialize)]
 struct Table {
     name: String,
+    #[serde(default)]
     omit_empty_tail: bool,
+    #[serde(default)]
     format_extension: bool,
     fields: Vec<Field>,
 }
@@ -60,9 +61,11 @@ struct StdlibEntry {
     /// only `Number.MAX_VALUE`, an index past any end, since a plan's
     /// number constants are finite; for a literal choice only `""`, which
     /// no call can write (LLP 1116 D8: `formatNumber`'s currency code).
+    #[serde(default)]
     optional: Vec<String>,
     /// Whether a call carries the format locale after its parameters, a
     /// string the compiler fills and no call writes (LLP 1054.000.003 D6).
+    #[serde(default)]
     locale: bool,
     returns: String,
 }
@@ -532,10 +535,8 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=build/digest.rs");
     let text = std::fs::read_to_string(SCHEMA_PATH).expect("read tables/format.json");
-    println!("cargo:rerun-if-changed=build/schema.rs");
-    let value: miniserde::json::Value =
-        miniserde::json::from_str(&text).expect("format.json parses");
-    let schema = schema::read(value.clone());
+    let value: serde_json::Value = serde_json::from_str(&text).expect("format.json parses");
+    let schema: Schema = serde_json::from_value(value.clone()).expect("format.json shape");
     validate(&schema);
     // Only format declarations define compatibility: discard keys beginning
     // with `_` at every depth before hashing, so prose edits preserve it.

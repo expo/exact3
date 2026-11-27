@@ -196,16 +196,30 @@ fn seeded_shared_text_unread_fields_and_cold_restore() {
     );
 }
 
-#[test]
-fn seeded_no_json_seam_dependency_tree() {
+fn directly_depends_on_json_codec(package: &str) -> bool {
     let output = std::process::Command::new(env!("CARGO"))
-        .args(["tree", "--locked", "-p", "exact-js-bridge"])
+        .args([
+            "tree", "--locked", "--edges", "normal", "--depth", "1", "-p", package,
+        ])
         .output()
         .unwrap();
-    assert!(output.status.success());
-    assert!(!String::from_utf8(output.stdout)
+    assert!(
+        output.status.success(),
+        "{package}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout)
         .unwrap()
-        .contains("serde_json"));
+        .contains("serde_json")
+}
+
+#[test]
+fn seeded_no_json_seam_codec_dependency() {
+    for package in ["exact-js-bridge", "exact-js-vm", "exact-js-vm-api"] {
+        assert!(!directly_depends_on_json_codec(package), "{package}");
+    }
+    // The benchmark explicitly links the JSON codec for the comparison leg.
+    assert!(directly_depends_on_json_codec("exact-js-bench"));
 }
 
 #[test]
