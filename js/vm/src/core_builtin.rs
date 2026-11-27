@@ -181,6 +181,23 @@ impl Realm {
             Group::Global if name == Op::DelegateNext => {
                 self.delegate_next(x, arg(args, 1), arg(args, 2), host)
             }
+            Group::Global
+                if matches!(
+                    name,
+                    Op::AppendIterable
+                        | Op::CallArray
+                        | Op::ConstructArray
+                        | Op::CopyDataProperties
+                        | Op::IteratorRest
+                        | Op::ObjectRest
+                        | Op::RequireCoercible
+                        | Op::Power
+                        | Op::TemplateObject
+                        | Op::MemberName
+                ) =>
+            {
+                self.literal_operation(name, args, host)
+            }
             Group::Generator => self.generator_method(name, recv, x, host),
             Group::AsyncGenerator => self.async_generator_method(name, recv, x, host),
             Group::Global if name == Op::InitializeAccessor => self.initialize_accessor(args, host),

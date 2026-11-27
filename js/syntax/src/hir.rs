@@ -40,9 +40,10 @@ pub enum ForInTarget {
 #[derive(Debug, Clone)]
 pub enum PatternKind {
     Id(Id),
-    Object(Vec<(String, Pattern)>),
-    Array(Vec<Option<Pattern>>),
+    Object(Vec<(Key, Pattern)>, Option<Box<Pattern>>),
+    Array(Vec<Option<Pattern>>, Option<Box<Pattern>>),
     Default(Box<Pattern>, Expr),
+    Reference(Box<Expr>),
 }
 #[derive(Debug, Clone)]
 pub struct Function {
@@ -95,6 +96,16 @@ pub enum ClassElement {
     Block(Vec<Stmt>),
 }
 #[derive(Debug, Clone)]
+pub enum ObjectEntry {
+    Property(Key, Expr, Option<bool>),
+    Spread(Expr),
+}
+#[derive(Debug, Clone)]
+pub struct TemplatePart {
+    pub cooked: Option<Vec<u8>>,
+    pub raw: Vec<u8>,
+}
+#[derive(Debug, Clone)]
 pub enum ExprKind {
     Number(f64),
     String(Vec<u8>),
@@ -105,8 +116,9 @@ pub enum ExprKind {
     Global(String),
     Function(Box<Function>),
     Class(Box<Class>),
-    Object(Vec<(Key, Expr, Option<bool>)>),
+    Object(Vec<ObjectEntry>),
     Array(Vec<Option<Expr>>),
+    Spread(Box<Expr>),
     SuperMember(Box<Expr>, Box<Expr>, Key),
     SuperCall {
         parent: Id,
@@ -122,13 +134,18 @@ pub enum ExprKind {
     Await(Box<Expr>),
     Member(Box<Expr>, Key),
     Call(Box<Expr>, Vec<Expr>, bool),
+    Chain(Box<Expr>),
+    OptionalMember(Box<Expr>, Key),
+    OptionalCall(Box<Expr>, Vec<Expr>),
     Unary(String, Box<Expr>),
     Binary(String, Box<Expr>, Box<Expr>),
     Update(String, Box<Expr>, bool),
     Assign(String, Box<Expr>, Box<Expr>),
+    Destructure(Box<Pattern>, Box<Expr>),
     Conditional(Box<Expr>, Box<Expr>, Box<Expr>),
     Sequence(Vec<Expr>),
     Template(Vec<Expr>),
+    TaggedTemplate(Box<Expr>, Vec<TemplatePart>, Vec<Expr>),
 }
 #[derive(Debug, Clone)]
 pub enum StmtKind {
@@ -164,9 +181,20 @@ impl Pattern {
     pub fn bindings(&self, out: &mut Vec<Id>) {
         match &self.kind {
             PatternKind::Id(i) => out.push(*i),
-            PatternKind::Object(fields) => fields.iter().for_each(|(_, p)| p.bindings(out)),
-            PatternKind::Array(items) => items.iter().flatten().for_each(|p| p.bindings(out)),
+            PatternKind::Object(fields, rest) => {
+                fields.iter().for_each(|(_, p)| p.bindings(out));
+                if let Some(rest) = rest {
+                    rest.bindings(out);
+                }
+            }
+            PatternKind::Array(items, rest) => {
+                items.iter().flatten().for_each(|p| p.bindings(out));
+                if let Some(rest) = rest {
+                    rest.bindings(out);
+                }
+            }
             PatternKind::Default(p, _) => p.bindings(out),
+            PatternKind::Reference(_) => {}
         }
     }
 }

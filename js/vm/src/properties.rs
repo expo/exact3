@@ -4,7 +4,7 @@ use descriptors::{CONFIGURE, ENUMERATE, WRITE};
 use exact_js_builtins_core::Operation as Op;
 use heap::type_error;
 use seam::Key;
-use wire::{require, Checked, Reader, WriteWire};
+use wire::{Checked, Reader, WriteWire, require};
 #[derive(Clone, Default)]
 pub(super) struct Attributes {
     frozen: bool,
@@ -212,7 +212,7 @@ impl Realm {
         }
         Ok(())
     }
-    fn set_integrity(&mut self, object: V, freeze: bool, seal: bool) -> Run<V> {
+    pub(super) fn set_integrity(&mut self, object: V, freeze: bool, seal: bool) -> Run<V> {
         if object.is_object() {
             let own = self.ensure_own_object(object)?;
             self.materialize_record(own)?;

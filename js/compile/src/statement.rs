@@ -3,25 +3,81 @@ impl<'a> Compiler<'a> {
     pub(super) fn bind(&mut self, p: &'a Pattern, v: Reg) -> Result<()> {
         match &p.kind {
             PatternKind::Id(id) => self.write(*id, v),
-            PatternKind::Object(fields) => {
-                for (n, p) in fields {
-                    let val = self.get(v, n);
-                    self.bind(p, val)?
-                }
+            PatternKind::Object(fields, rest) => {
+                self.bind_properties(fields, rest.as_deref(), v)?
             }
-            PatternKind::Array(items) => {
-                self.bind_iterator(items, v)?;
+            PatternKind::Array(items, rest) => self.bind_iterator(items, rest.as_deref(), v)?,
+            PatternKind::Default(pattern, initializer) => {
+                let value = self.default_value(v, initializer)?;
+                self.bind(pattern, value)?;
             }
-            PatternKind::Default(p, x) => {
-                let u = self.value(Op::LoadUndef, &[]);
-                let missing = self.value(Op::StrictEq, &[v, u]);
-                let r = self.value(Op::Move, &[v]);
-                let skip = self.jump(Op::JumpIfFalse, &[missing]);
-                let default = self.expr(x)?;
-                self.emit(Op::Move, &[r, default]);
-                self.here(skip);
-                self.bind(p, r)?
+            PatternKind::Reference(reference) => self.assign_existing(reference, v)?,
+        }
+        Ok(())
+    }
+    fn bind_properties(
+        &mut self,
+        fields: &'a [(Key, Pattern)],
+        rest: Option<&'a Pattern>,
+        source: Reg,
+    ) -> Result<()> {
+        self.internal(b"\0requireCoercible", &[source]);
+        let excluded = rest.map(|_| self.value(Op::NewArray, &[]));
+        for (key, pattern) in fields {
+            let key = self.property_name(key)?;
+            let place = self.prepared_reference(pattern)?;
+            let value = self.value(Op::GetElem, &[source, key]);
+            if let Some(excluded) = excluded {
+                self.emit(Op::ArrayPush, &[excluded, key]);
             }
+            self.bind_prepared(pattern, place, value)?;
+        }
+        if let (Some(pattern), Some(excluded)) = (rest, excluded) {
+            let place = self.prepared_reference(pattern)?;
+            let value = self.internal(b"\0objectRest", &[source, excluded]);
+            self.bind_prepared(pattern, place, value)?;
+        }
+        Ok(())
+    }
+
+    fn default_value(&mut self, value: Reg, initializer: &'a Expr) -> Result<Reg> {
+        let undef = self.value(Op::LoadUndef, &[]);
+        let missing = self.value(Op::StrictEq, &[value, undef]);
+        let out = self.value(Op::Move, &[value]);
+        let skip = self.jump(Op::JumpIfFalse, &[missing]);
+        let initializer = self.expr(initializer)?;
+        self.emit(Op::Move, &[out, initializer]);
+        self.here(skip);
+        Ok(out)
+    }
+
+    pub(super) fn prepared_reference(
+        &mut self,
+        pattern: &'a Pattern,
+    ) -> Result<Option<expression::Place>> {
+        let part = match &pattern.kind {
+            PatternKind::Default(part, _) => part,
+            _ => pattern,
+        };
+        match &part.kind {
+            PatternKind::Reference(reference) => self.assignment_place(reference).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    pub(super) fn bind_prepared(
+        &mut self,
+        pattern: &'a Pattern,
+        place: Option<expression::Place>,
+        mut value: Reg,
+    ) -> Result<()> {
+        if let Some(place) = place {
+            if let PatternKind::Default(_, initializer) = &pattern.kind {
+                value = self.default_value(value, initializer)?;
+            }
+            self.store(&place, value);
+        } else {
+            self.bind(pattern, value)?;
         }
         Ok(())
     }
@@ -45,16 +101,17 @@ impl<'a> Compiler<'a> {
         match &p.kind {
             PatternKind::Id(i) => self.fresh_id(*i, copy),
             PatternKind::Default(p, _) => self.fresh(p, copy),
-            PatternKind::Array(ps) => {
-                for p in ps.iter().flatten() {
+            PatternKind::Array(ps, rest) => {
+                for p in ps.iter().flatten().chain(rest.as_deref()) {
                     self.fresh(p, copy)
                 }
             }
-            PatternKind::Object(ps) => {
-                for (_, p) in ps {
+            PatternKind::Object(ps, rest) => {
+                for p in ps.iter().map(|(_, p)| p).chain(rest.as_deref()) {
                     self.fresh(p, copy)
                 }
             }
+            PatternKind::Reference(_) => {}
         }
     }
     fn scope(&mut self, statements: impl Iterator<Item = &'a Stmt> + Clone) -> Result<()> {

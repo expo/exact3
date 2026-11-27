@@ -2,7 +2,7 @@
 //! every admitted plan value imports as a defined JavaScript value.
 use super::*;
 use exact_plan::{Items, Value};
-use shape::{ShapeId, DICTIONARY};
+use shape::{DICTIONARY, ShapeId};
 
 /// Per-realm work counters for the seam's eightfold scaling check.
 #[derive(Clone, Copy, Default)]
@@ -198,7 +198,7 @@ impl Realm {
                     let child = self.import_layout(v, inner)?;
                     self.root(child)?;
                 }
-                self.record_roots(K::Array, base)?
+                self.record_roots(K::Array, base, None)?
             }
             (Value::Record(items), Layout::Record(id, fields)) if items.len() == fields.len() => {
                 let obj = if *id == DICTIONARY {

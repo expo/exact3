@@ -1,6 +1,7 @@
 use super::*;
-enum Place {
+pub(super) enum Place {
     Binding(Id),
+    Global(Reg, String),
     Named(Reg, String),
     Index(Reg, Reg),
     Private(Reg, Reg),
@@ -9,18 +10,25 @@ impl<'a> Compiler<'a> {
     fn place(&mut self, x: &'a Expr) -> Result<Place> {
         match &x.kind {
             ExprKind::Local(i) => Ok(Place::Binding(*i)),
+            ExprKind::Global(n) => {
+                let object = self.value(Op::LoadGlobal, &[GLOBAL_OBJECT]);
+                Ok(Place::Global(object, n.clone()))
+            }
             ExprKind::Member(obj, k) => {
                 let obj = self.expr(obj)?;
-                Ok(match k {
-                    Key::Named(n) => Place::Named(obj, n.clone()),
-                    Key::Computed(k) => Place::Index(obj, self.expr(k)?),
-                    Key::Private(id) => Place::Private(obj, self.read(*id)),
-                })
+                self.member_place(obj, k)
             }
             _ => self.err(x.span, "Expected a writable reference"),
         }
     }
-    fn assignment_place(&mut self, x: &'a Expr) -> Result<Place> {
+    fn member_place(&mut self, object: Reg, key: &'a Key) -> Result<Place> {
+        Ok(match key {
+            Key::Named(name) => Place::Named(object, name.clone()),
+            Key::Computed(key) => Place::Index(object, self.expr(key)?),
+            Key::Private(id) => Place::Private(object, self.read(*id)),
+        })
+    }
+    pub(super) fn assignment_place(&mut self, x: &'a Expr) -> Result<Place> {
         Ok(match self.place(x)? {
             Place::Index(object, key) => {
                 Place::Index(object, self.internal(b"\0propertyKey", &[key]))
@@ -36,12 +44,13 @@ impl<'a> Compiler<'a> {
     fn read_place(&mut self, p: &Place) -> Reg {
         match p {
             Place::Binding(id) => self.read(*id),
+            Place::Global(_, name) => self.global(name, false),
             Place::Named(o, k) => self.get(*o, k),
             Place::Index(o, k) => self.value(Op::GetElem, &[*o, *k]),
             Place::Private(o, k) => self.internal(b"\0privateGet", &[*o, *k]),
         }
     }
-    fn store(&mut self, p: &Place, v: Reg) {
+    pub(super) fn store(&mut self, p: &Place, v: Reg) {
         match p {
             Place::Binding(id) if self.m.symbols[*id].immutable => {
                 let err = self.error("TypeError", "Assignment to a constant binding");
@@ -53,6 +62,15 @@ impl<'a> Compiler<'a> {
                 }
                 self.write(*id, v)
             }
+            Place::Global(object, name) => {
+                let key = self.text(name.as_bytes());
+                let has = self.value(Op::HasProperty, &[key, *object]);
+                let found = self.jump(Op::JumpIfTrue, &[has]);
+                let error = self.error("ReferenceError", &format!("{name} is not defined"));
+                self.emit(Op::Throw, &[error]);
+                self.here(found);
+                self.set(*object, name, v);
+            }
             Place::Named(o, k) => self.set(*o, k, v),
             Place::Index(o, k) => self.emit(Op::SetElem, &[*o, *k, v]),
             Place::Private(o, k) => {
@@ -62,6 +80,9 @@ impl<'a> Compiler<'a> {
     }
     fn binary(&mut self, op: &str, a: Reg, b: Reg, span: Span) -> Result<Reg> {
         use Op::*;
+        if op == "**" {
+            return Ok(self.internal(b"\0power", &[a, b]));
+        }
         let opcode = match op {
             "+" => Add,
             "-" => Sub,
@@ -115,7 +136,35 @@ impl<'a> Compiler<'a> {
         }
         Ok((base, n))
     }
+    fn spread_arguments(&mut self, prefix: &[Reg], args: &'a [Expr]) -> Result<Reg> {
+        let array = self.value(Op::NewArray, &[]);
+        for value in prefix {
+            self.emit(Op::ArrayPush, &[array, *value]);
+        }
+        for argument in args {
+            self.append_element(array, argument)?;
+        }
+        Ok(array)
+    }
+    fn append_element(&mut self, array: Reg, element: &'a Expr) -> Result<()> {
+        if let ExprKind::Spread(value) = &element.kind {
+            let value = self.expr(value)?;
+            self.internal(b"\0appendIterable", &[array, value]);
+        } else {
+            let value = self.expr(element)?;
+            self.emit(Op::ArrayPush, &[array, value]);
+        }
+        Ok(())
+    }
+    fn has_spread(args: &[Expr]) -> bool {
+        args.iter()
+            .any(|argument| matches!(argument.kind, ExprKind::Spread(_)))
+    }
     fn construct(&mut self, target: Reg, new_target: Reg, args: &'a [Expr]) -> Result<Reg> {
+        if Self::has_spread(args) {
+            let args = self.spread_arguments(&[], args)?;
+            return Ok(self.internal(b"\0constructArray", &[target, new_target, args]));
+        }
         let (base, n) = self.arguments(&[target, new_target], args)?;
         let key = self.string(b"\0construct");
         let helper = self.value(Op::CoreGlobal, &[key]);
@@ -137,25 +186,163 @@ impl<'a> Compiler<'a> {
         };
         Ok((self.value(Op::GetSuper, &[proto, key, receiver]), receiver))
     }
-    fn call(&mut self, callee: &'a Expr, args: &'a [Expr], new: bool) -> Result<Reg> {
-        let (target, receiver) = if let ExprKind::SuperMember(base, receiver, key) = &callee.kind {
-            self.super_member(base, receiver, key)?
-        } else if let ExprKind::Member(..) = &callee.kind {
+    fn call_target(&mut self, callee: &'a Expr) -> Result<(Reg, Reg)> {
+        if let ExprKind::Chain(expression) = &callee.kind {
+            return self.chain(expression, false);
+        }
+        if let ExprKind::SuperMember(base, receiver, key) = &callee.kind {
+            return self.super_member(base, receiver, key);
+        }
+        if let ExprKind::Member(..) = &callee.kind {
             let place = self.place(callee)?;
             let receiver = match place {
                 Place::Named(r, _) | Place::Index(r, _) | Place::Private(r, _) => r,
                 _ => unreachable!(),
             };
-            (self.read_place(&place), receiver)
+            Ok((self.read_place(&place), receiver))
         } else {
-            (self.expr(callee)?, self.value(Op::LoadUndef, &[]))
-        };
+            Ok((self.expr(callee)?, self.value(Op::LoadUndef, &[])))
+        }
+    }
+
+    fn call_value(
+        &mut self,
+        target: Reg,
+        receiver: Reg,
+        prefix: &[Reg],
+        args: &'a [Expr],
+    ) -> Result<Reg> {
+        if Self::has_spread(args) {
+            let args = self.spread_arguments(prefix, args)?;
+            Ok(self.internal(b"\0callArray", &[target, receiver, args]))
+        } else {
+            let (base, n) = self.arguments(prefix, args)?;
+            Ok(self.value(Op::CallMethod, &[target, receiver, base, n]))
+        }
+    }
+
+    fn call(&mut self, callee: &'a Expr, args: &'a [Expr], new: bool) -> Result<Reg> {
+        let (target, receiver) = self.call_target(callee)?;
         if new {
             self.construct(target, target, args)
         } else {
-            let (base, n) = self.arguments(&[], args)?;
-            Ok(self.value(Op::CallMethod, &[target, receiver, base, n]))
+            self.call_value(target, receiver, &[], args)
         }
+    }
+    fn chain(&mut self, expression: &'a Expr, delete: bool) -> Result<(Reg, Reg)> {
+        let mut short = Vec::new();
+        let result = if delete {
+            self.value(Op::LoadBool, &[1])
+        } else {
+            self.value(Op::LoadUndef, &[])
+        };
+        let receiver = self.value(Op::LoadUndef, &[]);
+        let (value, base) = self.chain_part(expression, &mut short, delete)?;
+        self.emit(Op::Move, &[result, value]);
+        if let Some(base) = base {
+            self.emit(Op::Move, &[receiver, base]);
+        }
+        for patch in short {
+            self.here(patch);
+        }
+        Ok((result, receiver))
+    }
+
+    fn chain_part(
+        &mut self,
+        expression: &'a Expr,
+        short: &mut Vec<Patch>,
+        delete: bool,
+    ) -> Result<(Reg, Option<Reg>)> {
+        match &expression.kind {
+            ExprKind::Member(object, key) | ExprKind::OptionalMember(object, key) => {
+                let (object, _) = self.chain_part(object, short, false)?;
+                if matches!(expression.kind, ExprKind::OptionalMember(..)) {
+                    short.push(self.jump_if_nullish(object));
+                }
+                let place = self.member_place(object, key)?;
+                if delete {
+                    Ok((self.delete_place(&place, expression.span)?, None))
+                } else {
+                    Ok((self.read_place(&place), Some(object)))
+                }
+            }
+            ExprKind::Call(callee, args, false) | ExprKind::OptionalCall(callee, args) => {
+                let (callee, receiver) = self.chain_part(callee, short, false)?;
+                if matches!(expression.kind, ExprKind::OptionalCall(..)) {
+                    short.push(self.jump_if_nullish(callee));
+                }
+                let receiver = receiver.unwrap_or_else(|| self.value(Op::LoadUndef, &[]));
+                let result = self.call_value(callee, receiver, &[], args)?;
+                Ok((
+                    if delete {
+                        self.value(Op::LoadBool, &[1])
+                    } else {
+                        result
+                    },
+                    None,
+                ))
+            }
+            ExprKind::SuperMember(base, receiver, key) => {
+                let (value, receiver) = self.super_member(base, receiver, key)?;
+                Ok((value, Some(receiver)))
+            }
+            ExprKind::Chain(expression) => {
+                let (value, receiver) = self.chain(expression, delete)?;
+                Ok((value, Some(receiver)))
+            }
+            _ => {
+                let value = self.expr(expression)?;
+                Ok((
+                    if delete {
+                        self.value(Op::LoadBool, &[1])
+                    } else {
+                        value
+                    },
+                    None,
+                ))
+            }
+        }
+    }
+
+    fn jump_if_nullish(&mut self, value: Reg) -> Patch {
+        let null = self.value(Op::LoadNull, &[]);
+        let nullish = self.value(Op::Eq, &[value, null]);
+        self.jump(Op::JumpIfTrue, &[nullish])
+    }
+
+    fn delete_place(&mut self, place: &Place, span: Span) -> Result<Reg> {
+        Ok(match place {
+            Place::Named(object, name) => {
+                let key = self.string(name.as_bytes());
+                self.value(Op::DeleteProp, &[*object, key])
+            }
+            Place::Index(object, key) => self.value(Op::DeleteElem, &[*object, *key]),
+            _ => return self.err(span, "Cannot delete the reference"),
+        })
+    }
+
+    fn template_strings(&mut self, parts: &[TemplatePart]) -> Reg {
+        let slot = self.p.globals;
+        self.p.globals += 1;
+        let strings = self.value(Op::LoadGlobal, &[slot]);
+        let ready = self.jump(Op::JumpIfTrue, &[strings]);
+        let cooked = self.value(Op::NewArray, &[]);
+        let raw = self.value(Op::NewArray, &[]);
+        for part in parts {
+            let cooked_string = match &part.cooked {
+                Some(cooked) => self.text(cooked),
+                None => self.value(Op::LoadUndef, &[]),
+            };
+            self.emit(Op::ArrayPush, &[cooked, cooked_string]);
+            let raw_string = self.text(&part.raw);
+            self.emit(Op::ArrayPush, &[raw, raw_string]);
+        }
+        let object = self.internal(b"\0templateObject", &[cooked, raw]);
+        self.emit(Op::StoreGlobal, &[slot, object]);
+        self.emit(Op::Move, &[strings, object]);
+        self.here(ready);
+        strings
     }
     pub(super) fn property_name(&mut self, key: &'a Key) -> Result<Reg> {
         match key {
@@ -179,6 +366,53 @@ impl<'a> Compiler<'a> {
         let enumerable = self.value(Op::LoadBool, &[u32::from(enumerable)]);
         self.internal(b"\0accessor", &[obj, key, f, getter, enumerable]);
     }
+    fn object_literal(&mut self, fields: &'a [ObjectEntry]) -> Result<Reg> {
+        let dynamic = fields
+            .iter()
+            .any(|field| !matches!(field, ObjectEntry::Property(Key::Named(_), _, None)));
+        let shape = self.shape(fields.iter().filter_map(|field| match field {
+            ObjectEntry::Property(Key::Named(name), _, None) if !dynamic => Some(name.as_str()),
+            _ => None,
+        }));
+        let object = self.value(Op::NewObject, &[shape]);
+        for field in fields {
+            match field {
+                ObjectEntry::Property(key, value, accessor) if dynamic => {
+                    let infer_name = matches!(key, Key::Computed(_))
+                        && matches!(&value.kind,
+                        ExprKind::Function(function) if function.display_name.is_empty());
+                    let key = self.property_name(key)?;
+                    let value = self.expr(value)?;
+                    if infer_name {
+                        let kind = self.value(
+                            Op::LoadInt,
+                            &[match accessor {
+                                None => 0,
+                                Some(true) => 1,
+                                Some(false) => 2,
+                            }],
+                        );
+                        self.internal(b"\0memberName", &[value, key, kind]);
+                    }
+                    if let Some(getter) = accessor {
+                        self.define_accessor(object, key, value, *getter, true);
+                    } else {
+                        self.internal(b"\0publicField", &[object, key, value]);
+                    }
+                }
+                ObjectEntry::Property(Key::Named(key), value, None) => {
+                    let value = self.expr(value)?;
+                    self.set(object, key, value);
+                }
+                ObjectEntry::Spread(source) => {
+                    let source = self.expr(source)?;
+                    self.internal(b"\0copyDataProperties", &[object, source]);
+                }
+                ObjectEntry::Property(..) => unreachable!(),
+            }
+        }
+        Ok(object)
+    }
     pub(super) fn expr(&mut self, x: &'a Expr) -> Result<Reg> {
         Ok(match &x.kind {
             ExprKind::Number(n) => self.number(*n),
@@ -189,54 +423,23 @@ impl<'a> Compiler<'a> {
             ExprKind::Local(id) => self.read(*id),
             ExprKind::Global(n) => self.global(n, false),
             ExprKind::Function(f) => self.closure(f)?,
-            ExprKind::Object(fields) => {
-                let shape = self.shape(fields.iter().filter_map(|(k, _, _)| match k {
-                    Key::Named(n) => Some(n.as_str()),
-                    _ => None,
-                }));
-                let obj = self.value(Op::NewObject, &[shape]);
-                let has_accessors = fields.iter().any(|(_, _, accessor)| accessor.is_some());
-                for (key, x, accessor) in fields {
-                    if let Some(getter) = accessor {
-                        let key = self.property_name(key)?;
-                        let f = self.expr(x)?;
-                        self.define_accessor(obj, key, f, *getter, true);
-                        continue;
-                    }
-                    if has_accessors {
-                        let key = self.property_name(key)?;
-                        let value = self.expr(x)?;
-                        let enumerable = self.value(Op::LoadBool, &[1]);
-                        self.internal(b"\0method", &[obj, key, value, enumerable]);
-                        continue;
-                    }
-                    match key {
-                        Key::Named(n) => {
-                            let val = self.expr(x)?;
-                            self.set(obj, n, val)
-                        }
-                        Key::Private(_) => unreachable!("private object key"),
-                        Key::Computed(key) => {
-                            let key = self.expr(key)?;
-                            let key = self.internal(b"\0propertyKey", &[key]);
-                            let val = self.expr(x)?;
-                            self.emit(Op::SetElem, &[obj, key, val]);
-                        }
-                    }
-                }
-                obj
-            }
+            ExprKind::Object(fields) => self.object_literal(fields)?,
             ExprKind::Array(xs) => {
                 let arr = self.value(Op::NewArray, &[]);
                 for x in xs {
                     if let Some(x) = x {
-                        let v = self.expr(x)?;
-                        self.emit(Op::ArrayPush, &[arr, v])
+                        self.append_element(arr, x)?;
                     } else {
                         self.emit(Op::ArrayHole, &[arr])
                     }
                 }
                 arr
+            }
+            ExprKind::Spread(_) => return self.err(x.span, "Spread needs an argument or literal"),
+            ExprKind::TaggedTemplate(tag, parts, values) => {
+                let (tag, receiver) = self.call_target(tag)?;
+                let strings = self.template_strings(parts);
+                self.call_value(tag, receiver, &[strings], values)?
             }
             ExprKind::Template(parts) => {
                 let mut parts = parts.iter();
@@ -252,6 +455,10 @@ impl<'a> Compiler<'a> {
                 self.read_place(&p)
             }
             ExprKind::Call(c, args, new) => self.call(c, args, *new)?,
+            ExprKind::Chain(expression) => self.chain(expression, false)?.0,
+            ExprKind::OptionalMember(..) | ExprKind::OptionalCall(..) => {
+                return self.err(x.span, "Optional operation needs its chain");
+            }
             ExprKind::SuperMember(base, receiver, key) => self.super_member(base, receiver, key)?.0,
             ExprKind::SuperCall {
                 parent,
@@ -310,21 +517,17 @@ impl<'a> Compiler<'a> {
                 }
                 r
             }
-            ExprKind::Unary(op, arg) if op == "delete" => {
-                if matches!(&arg.kind, ExprKind::Member(..)) {
-                    match self.place(arg)? {
-                        Place::Named(obj, n) => {
-                            let k = self.string(n.as_bytes());
-                            self.value(Op::DeleteProp, &[obj, k])
-                        }
-                        Place::Index(obj, key) => self.value(Op::DeleteElem, &[obj, key]),
-                        _ => unreachable!(),
-                    }
-                } else {
+            ExprKind::Unary(op, arg) if op == "delete" => match &arg.kind {
+                ExprKind::Member(..) => {
+                    let place = self.place(arg)?;
+                    self.delete_place(&place, arg.span)?
+                }
+                ExprKind::Chain(expression) => self.chain(expression, true)?.0,
+                _ => {
                     self.expr(arg)?;
                     self.value(Op::LoadBool, &[1])
                 }
-            }
+            },
             ExprKind::Unary(op, arg) => {
                 let r = match (&arg.kind, op.as_str()) {
                     (ExprKind::Global(n), "typeof") => self.global(n, true),
@@ -354,6 +557,11 @@ impl<'a> Compiler<'a> {
                     let b = self.expr(b)?;
                     self.binary(op, a, b, x.span)?
                 }
+            }
+            ExprKind::Destructure(pattern, rhs) => {
+                let value = self.expr(rhs)?;
+                self.bind(pattern, value)?;
+                value
             }
             ExprKind::Assign(op, lhs, rhs) => {
                 let p = self.assignment_place(lhs)?;

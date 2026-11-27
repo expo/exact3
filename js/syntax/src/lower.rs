@@ -101,22 +101,29 @@ impl Lower<'_> {
             p,
             match p {
                 BindingPattern::BindingIdentifier(i) => Id(id(i)),
-                BindingPattern::ObjectPattern(o) if o.rest.is_none() => Object(
+                BindingPattern::ObjectPattern(o) => Object(
                     o.properties
                         .iter()
-                        .map(|k| Ok((self.name(&k.key, k.computed)?, self.pattern(&k.value)?)))
+                        .map(|k| Ok((self.class_key(&k.key, k.computed)?, self.pattern(&k.value)?)))
                         .collect::<R<_>>()?,
+                    o.rest
+                        .as_ref()
+                        .map(|rest| self.pattern(&rest.argument).map(Box::new))
+                        .transpose()?,
                 ),
-                BindingPattern::ArrayPattern(a) if a.rest.is_none() => Array(
+                BindingPattern::ArrayPattern(a) => Array(
                     a.elements
                         .iter()
                         .map(|p| p.as_ref().map(|p| self.pattern(p)).transpose())
                         .collect::<R<_>>()?,
+                    a.rest
+                        .as_ref()
+                        .map(|rest| self.pattern(&rest.argument).map(Box::new))
+                        .transpose()?,
                 ),
                 BindingPattern::AssignmentPattern(a) => {
                     Default(Box::new(self.pattern(&a.left)?), self.expr(&a.right)?)
                 }
-                _ => return unsupported(p, "rest destructuring"),
             },
         ))
     }
@@ -339,13 +346,12 @@ impl Lower<'_> {
                         self.pattern(&v.declarations[0].id)?,
                         v.kind != VariableDeclarationKind::Var,
                     ),
-                    ForStatementLeft::AssignmentTargetIdentifier(r) => {
-                        let h::ExprKind::Local(i) = self.reference(r) else {
-                            return unsupported(s, "unbound loop target");
+                    left => {
+                        let Some(target) = left.as_assignment_target() else {
+                            return unsupported(s, "loop target");
                         };
-                        (at(r.as_ref(), PatternKind::Id(i)), false)
+                        (self.assignment_pattern(target)?, false)
                     }
-                    _ => return unsupported(s, "loop target"),
                 };
                 StmtKind::ForOf(
                     p,

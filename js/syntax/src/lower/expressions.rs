@@ -330,7 +330,7 @@ impl Lower<'_> {
             None => Ok(at(field, ExprKind::Undefined)),
         }
     }
-    fn class_key(&mut self, key: &PropertyKey, computed: bool) -> R<Key> {
+    pub(super) fn class_key(&mut self, key: &PropertyKey, computed: bool) -> R<Key> {
         Ok(match key {
             PropertyKey::PrivateIdentifier(name) => Key::Private(self.private_name(name)?),
             _ if computed => Key::Computed(self.boxed(key.to_expression())?),
@@ -394,14 +394,129 @@ impl Lower<'_> {
             },
         ))
     }
+    pub(super) fn assignment_pattern(&mut self, target: &AssignmentTarget) -> R<h::Pattern> {
+        use h::PatternKind as P;
+        let kind = match target {
+            AssignmentTarget::ArrayAssignmentTarget(array) => P::Array(
+                array
+                    .elements
+                    .iter()
+                    .map(|item| {
+                        item.as_ref()
+                            .map(|item| self.assignment_default(item))
+                            .transpose()
+                    })
+                    .collect::<R<_>>()?,
+                array
+                    .rest
+                    .as_ref()
+                    .map(|r| self.assignment_pattern(&r.target).map(Box::new))
+                    .transpose()?,
+            ),
+            AssignmentTarget::ObjectAssignmentTarget(object) => P::Object(
+                object
+                    .properties
+                    .iter()
+                    .map(|property| match property {
+                        AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(p) => {
+                            let name = Key::Named(p.binding.name.to_string());
+                            let reference = at(&p.binding, self.reference(&p.binding));
+                            let reference = at(p.as_ref(), P::Reference(Box::new(reference)));
+                            let value = match &p.init {
+                                Some(init) => at(
+                                    p.as_ref(),
+                                    P::Default(Box::new(reference), self.expr(init)?),
+                                ),
+                                None => reference,
+                            };
+                            Ok((name, value))
+                        }
+                        AssignmentTargetProperty::AssignmentTargetPropertyProperty(p) => Ok((
+                            self.class_key(&p.name, p.computed)?,
+                            self.assignment_default(&p.binding)?,
+                        )),
+                    })
+                    .collect::<R<_>>()?,
+                object
+                    .rest
+                    .as_ref()
+                    .map(|r| self.assignment_pattern(&r.target).map(Box::new))
+                    .transpose()?,
+            ),
+            _ => P::Reference(Box::new(self.target(target.to_simple_assignment_target())?)),
+        };
+        Ok(at(target, kind))
+    }
+
+    fn assignment_default(&mut self, target: &AssignmentTargetMaybeDefault) -> R<h::Pattern> {
+        match target {
+            AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(item) => Ok(at(
+                item.as_ref(),
+                h::PatternKind::Default(
+                    Box::new(self.assignment_pattern(&item.binding)?),
+                    self.expr(&item.init)?,
+                ),
+            )),
+            _ => self.assignment_pattern(target.to_assignment_target()),
+        }
+    }
+
     fn args(&mut self, a: &[Argument]) -> R<Vec<h::Expr>> {
         a.iter()
             .map(|x| match x.as_expression() {
                 Some(x) => self.expr(x),
-                None => unsupported(x, "spread argument"),
+                None => {
+                    let Argument::SpreadElement(spread) = x else {
+                        return unsupported(x, "argument");
+                    };
+                    Ok(at(x, ExprKind::Spread(self.boxed(&spread.argument)?)))
+                }
             })
             .collect()
     }
+    fn member(&mut self, object: &Expression, key: Key, optional: bool) -> R<ExprKind> {
+        if matches!(object, Expression::Super(_)) {
+            return self.super_member(object, key);
+        }
+        let object = self.boxed(object)?;
+        Ok(if optional {
+            ExprKind::OptionalMember(object, key)
+        } else {
+            ExprKind::Member(object, key)
+        })
+    }
+
+    fn call_expression(&mut self, call: &CallExpression) -> R<ExprKind> {
+        let callee = self.boxed(&call.callee)?;
+        let args = self.args(&call.arguments)?;
+        Ok(if call.optional {
+            ExprKind::OptionalCall(callee, args)
+        } else {
+            ExprKind::Call(callee, args, false)
+        })
+    }
+
+    fn chain(&mut self, chain: &ChainExpression) -> R<ExprKind> {
+        let kind = match &chain.expression {
+            ChainElement::CallExpression(call) => self.call_expression(call)?,
+            ChainElement::StaticMemberExpression(member) => self.member(
+                &member.object,
+                Key::Named(member.property.name.to_string()),
+                member.optional,
+            )?,
+            ChainElement::ComputedMemberExpression(member) => {
+                let key = Key::Computed(self.boxed(&member.expression)?);
+                self.member(&member.object, key, member.optional)?
+            }
+            ChainElement::PrivateFieldExpression(member) => {
+                let key = Key::Private(self.private_name(&member.field)?);
+                self.member(&member.object, key, member.optional)?
+            }
+            ChainElement::TSNonNullExpression(member) => self.expr(&member.expression)?.kind,
+        };
+        Ok(ExprKind::Chain(Box::new(at(&chain.expression, kind))))
+    }
+
     pub(super) fn expr(&mut self, x: &Expression) -> R<h::Expr> {
         use Expression as A;
         let kind = match x.get_inner_expression() {
@@ -439,15 +554,24 @@ impl Lower<'_> {
                     .map(|e| match e.as_expression() {
                         Some(x) => self.expr(x).map(Some),
                         None if matches!(e, ArrayExpressionElement::Elision(_)) => Ok(None),
-                        None => unsupported(e, "array spread"),
+                        None => {
+                            let ArrayExpressionElement::SpreadElement(spread) = e else {
+                                return unsupported(e, "array element");
+                            };
+                            Ok(Some(at(e, ExprKind::Spread(self.boxed(&spread.argument)?))))
+                        }
                     })
                     .collect::<R<_>>()?,
             ),
             A::ObjectExpression(o) => {
                 let mut fields = vec![];
                 for p in &o.properties {
-                    let ObjectPropertyKind::ObjectProperty(p) = p else {
-                        return unsupported(p, "object spread");
+                    let p = match p {
+                        ObjectPropertyKind::ObjectProperty(p) => p,
+                        ObjectPropertyKind::SpreadProperty(spread) => {
+                            fields.push(h::ObjectEntry::Spread(self.expr(&spread.argument)?));
+                            continue;
+                        }
                     };
                     let accessor = match p.kind {
                         PropertyKind::Init => None,
@@ -476,9 +600,32 @@ impl Lower<'_> {
                                 self.source[p.span.start as usize..p.span.end as usize].into();
                         }
                     }
-                    fields.push((key, value, accessor));
+                    fields.push(h::ObjectEntry::Property(key, value, accessor));
                 }
                 ExprKind::Object(fields)
+            }
+            A::TaggedTemplateExpression(t) => {
+                let tag = self.boxed(&t.tag)?;
+                let strings = t
+                    .quasi
+                    .quasis
+                    .iter()
+                    .map(|q| h::TemplatePart {
+                        raw: q.value.raw.as_bytes().to_vec(),
+                        cooked: q
+                            .value
+                            .cooked
+                            .as_ref()
+                            .map(|value| string(value.as_str(), q.lone_surrogates)),
+                    })
+                    .collect();
+                let values = t
+                    .quasi
+                    .expressions
+                    .iter()
+                    .map(|v| self.expr(v))
+                    .collect::<R<_>>()?;
+                ExprKind::TaggedTemplate(tag, strings, values)
             }
             A::TemplateLiteral(t) => {
                 let mut parts = vec![];
@@ -555,14 +702,18 @@ impl Lower<'_> {
                 self.boxed(&b.right)?,
             ),
             A::AssignmentExpression(a) => {
-                let Some(t) = a.left.as_simple_assignment_target() else {
-                    return unsupported(x, "destructuring assignment");
-                };
-                ExprKind::Assign(
-                    a.operator.as_str().into(),
-                    Box::new(self.target(t)?),
-                    self.boxed(&a.right)?,
-                )
+                if let Some(target) = a.left.as_simple_assignment_target() {
+                    ExprKind::Assign(
+                        a.operator.as_str().into(),
+                        Box::new(self.target(target)?),
+                        self.boxed(&a.right)?,
+                    )
+                } else {
+                    ExprKind::Destructure(
+                        Box::new(self.assignment_pattern(&a.left)?),
+                        self.boxed(&a.right)?,
+                    )
+                }
             }
             A::ConditionalExpression(c) => ExprKind::Conditional(
                 self.boxed(&c.test)?,
@@ -575,25 +726,20 @@ impl Lower<'_> {
                     .map(|e| self.expr(e))
                     .collect::<R<_>>()?,
             ),
-            A::StaticMemberExpression(m) if matches!(m.object, A::Super(_)) => {
-                self.super_member(x, Key::Named(m.property.name.to_string()))?
-            }
-            A::ComputedMemberExpression(m) if matches!(m.object, A::Super(_)) => {
-                let key = Key::Computed(self.boxed(&m.expression)?);
-                self.super_member(x, key)?
-            }
-            A::StaticMemberExpression(m) => ExprKind::Member(
-                self.boxed(&m.object)?,
+            A::ChainExpression(chain) => self.chain(chain)?,
+            A::StaticMemberExpression(m) => self.member(
+                &m.object,
                 Key::Named(m.property.name.to_string()),
-            ),
-            A::ComputedMemberExpression(m) => ExprKind::Member(
-                self.boxed(&m.object)?,
-                Key::Computed(self.boxed(&m.expression)?),
-            ),
-            A::PrivateFieldExpression(m) => ExprKind::Member(
-                self.boxed(&m.object)?,
-                Key::Private(self.private_name(&m.field)?),
-            ),
+                m.optional,
+            )?,
+            A::ComputedMemberExpression(m) => {
+                let key = Key::Computed(self.boxed(&m.expression)?);
+                self.member(&m.object, key, m.optional)?
+            }
+            A::PrivateFieldExpression(m) => {
+                let key = Key::Private(self.private_name(&m.field)?);
+                self.member(&m.object, key, m.optional)?
+            }
             A::PrivateInExpression(m) => {
                 ExprKind::PrivateIn(self.private_name(&m.left)?, self.boxed(&m.right)?)
             }
@@ -620,9 +766,7 @@ impl Lower<'_> {
                     args: self.args(&c.arguments)?,
                 }
             }
-            A::CallExpression(c) => {
-                ExprKind::Call(self.boxed(&c.callee)?, self.args(&c.arguments)?, false)
-            }
+            A::CallExpression(c) => self.call_expression(c)?,
             A::NewExpression(c) => {
                 ExprKind::Call(self.boxed(&c.callee)?, self.args(&c.arguments)?, true)
             }

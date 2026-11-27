@@ -64,6 +64,13 @@ impl Realm {
             .ok_or_else(type_error)? as u32)
     }
     fn pop(&mut self) -> Frame {
+        if self
+            .constructors
+            .last()
+            .is_some_and(|entry| entry.depth == self.frames.len())
+        {
+            self.constructors.pop();
+        }
         let frame = self.frames.pop().unwrap();
         self.regs.truncate(frame.base);
         frame
@@ -109,7 +116,9 @@ impl Realm {
             {
                 self.block_debits += 1;
             }
-            self.spend(used as u64)?;
+            let used = used as u64;
+            self.remaining -= used;
+            self.state.fuel = self.state.fuel.saturating_add(used);
             let Some(word) = cold else { continue };
             let inst = body.unpack(word);
             if inst.op == Op::GetProp {
@@ -143,6 +152,12 @@ impl Realm {
             let thrown = match step {
                 Ok(Control::Next) => continue,
                 Ok(Control::Return(value)) => {
+                    let value = match self.constructors.last() {
+                        Some(entry) if self.frames.len() == entry.depth && !value.is_object() => {
+                            entry.receiver
+                        }
+                        _ => value,
+                    };
                     let frame = self.pop();
                     if self.frames.len() > boundary {
                         let caller = self.frames.last().unwrap();
@@ -357,6 +372,9 @@ impl Realm {
                             }
                             Builtin::AsyncStart => {
                                 return Ok(Control::Return(self.async_start(host)?));
+                            }
+                            Builtin::Construct if self.direct_constructor(&args, a, host)? => {
+                                return Ok(Control::Next);
                             }
                             Builtin::Yield | Builtin::Await => {
                                 self.resumption()?;

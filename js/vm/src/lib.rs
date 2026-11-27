@@ -11,6 +11,7 @@ mod functions;
 mod gc;
 mod generators;
 mod ic;
+mod literals;
 mod shape;
 pub use ic::IcStats;
 mod arrays;
@@ -120,6 +121,11 @@ struct Frame {
     closure: V,
     dest: u32,
 }
+struct Construction {
+    depth: usize,
+    target: V,
+    receiver: V,
+}
 pub struct Realm {
     feedback: ic::Feedback,
     resolved_view: Cell<Option<typed::ResolvedView>>,
@@ -136,8 +142,10 @@ pub struct Realm {
     enumeration_work: [usize; 3],
     #[cfg(test)]
     suspension_words: [usize; 2],
+    #[cfg(test)]
+    spread_words: [usize; 3],
     frames: Vec<Frame>,
-    constructors: Vec<(usize, V)>,
+    constructors: Vec<Construction>,
     resumptions: Vec<(usize, suspension::Resume)>,
     pause: Option<(V, suspension::Pause)>,
     regs: Vec<V>,
@@ -204,6 +212,8 @@ impl Realm {
             enumeration_work: [0; 3],
             #[cfg(test)]
             suspension_words: [0; 2],
+            #[cfg(test)]
+            spread_words: [0; 3],
             state,
             generations,
             generation: Generation(generation),
@@ -228,7 +238,8 @@ impl Realm {
         self.state.charge().saturating_add(
             8 * (self.regs.len() + self.roots.len() + self.kept.len() + self.posted.len())
                 + 48 * self.frames.len()
-                + 16 * (self.constructors.len() + self.resumptions.len())
+                + 24 * self.constructors.len()
+                + 16 * self.resumptions.len()
                 + 32 * self.jobs.len(),
         )
     }
@@ -264,12 +275,12 @@ impl Realm {
         self.ensure_roots(words, old, |r| r.state.heap.additional(bytes, false, old))?;
         self.state.heap.put(kind, Payload::Words(words), old)
     }
-    fn record_roots(&mut self, kind: K, start: usize) -> Run<V> {
+    fn record_roots(&mut self, kind: K, start: usize, old: Option<V>) -> Run<V> {
         let len = (self.roots.len() - start) * 8;
-        self.ensure(|r| r.state.heap.additional(len, false, None))?;
+        self.ensure(|r| r.state.heap.additional(len, false, old))?;
         self.state
             .heap
-            .put(kind, Payload::Words(&self.roots[start..]), None)
+            .put(kind, Payload::Words(&self.roots[start..]), old)
     }
     fn buffer(&mut self, bytes: HostBuffer, host_backing: bool) -> Run<V> {
         self.ensure(|r| r.state.heap.additional(bytes.len(), true, None))?;
@@ -383,5 +394,7 @@ fn debit(remaining: &mut u64, spent: &mut u64, amount: u64) -> Run<()> {
 
 #[cfg(test)]
 mod hardening_tests;
+#[cfg(test)]
+mod literal_tests;
 #[cfg(test)]
 mod suspension_tests;

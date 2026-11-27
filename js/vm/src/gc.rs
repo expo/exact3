@@ -168,8 +168,9 @@ impl Realm {
         for f in &self.frames {
             m.mark(f.closure);
         }
-        for &(_, target) in &self.constructors {
-            m.mark(target);
+        for construction in &self.constructors {
+            m.mark(construction.target);
+            m.mark(construction.receiver);
         }
         for (v, _) in self.state.calls.values() {
             m.mark(*v);

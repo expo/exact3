@@ -84,16 +84,30 @@ impl<'a> Compiler<'a> {
         value
     }
 
-    pub(super) fn bind_iterator(&mut self, items: &'a [Option<Pattern>], value: Reg) -> Result<()> {
+    pub(super) fn bind_iterator(
+        &mut self,
+        items: &'a [Option<Pattern>],
+        rest: Option<&'a Pattern>,
+        value: Reg,
+    ) -> Result<()> {
         let iterator = self.internal(b"\0iteratorRecord", &[value]);
         let protected = self.pc();
         self.emit(Op::CheckFuel, &[]);
         for item in items {
+            let place = match item {
+                Some(pattern) => self.prepared_reference(pattern)?,
+                None => None,
+            };
             let used = self.value(Op::LoadBool, &[u32::from(item.is_some())]);
             let value = self.internal(b"\0iteratorNextValue", &[iterator, used]);
             if let Some(pattern) = item {
-                self.bind(pattern, value)?;
+                self.bind_prepared(pattern, place, value)?;
             }
+        }
+        if let Some(pattern) = rest {
+            let place = self.prepared_reference(pattern)?;
+            let value = self.internal(b"\0iteratorRest", &[iterator]);
+            self.bind_prepared(pattern, place, value)?;
         }
         let end = self.pc();
         let normal = self.jump(Op::Jump, &[]);

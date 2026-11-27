@@ -48,8 +48,8 @@ impl Realm {
             Op::NewTarget => Ok(self
                 .constructors
                 .last()
-                .filter(|(depth, _)| *depth == self.frames.len())
-                .map_or(V::UNDEFINED, |(_, target)| *target)),
+                .filter(|entry| entry.depth == self.frames.len())
+                .map_or(V::UNDEFINED, |entry| entry.target)),
             Op::CheckedThis => Self::initialized_this(object),
             Op::BindDerivedThis => {
                 if object != V::UNDEFINED {
@@ -132,27 +132,7 @@ impl Realm {
         let placement = Self::index(arg(args, 4)).ok_or_else(type_error)?;
         let private = placement != 0;
         let key = self.to_property_key(key, host)?;
-        self.kind(function, K::Closure)?;
-        let mut name = match kind {
-            0 => Vec::new(),
-            1 => b"get ".to_vec(),
-            2 => b"set ".to_vec(),
-            _ => return Err(type_error()),
-        };
-        if key.handle_id(K::Symbol).is_some() {
-            let description = self.word(key, K::Symbol, 0)?;
-            name.push(if private { b'#' } else { b'[' });
-            name.extend(self.state.heap.bytes(description)?);
-            if !private {
-                name.push(b']');
-            }
-        } else {
-            self.kind(key, K::String)?;
-            name.extend(self.state.heap.bytes(key)?);
-        }
-        let name = self.text(&name)?;
-        let offset = self.function_offset(function)? + 1;
-        self.state.heap.set_word(function, offset, name)?;
+        self.set_member_name(function, key, kind, private, host)?;
         let object = match placement {
             0 => owner,
             1 => self.private_bag(owner)?,
@@ -176,6 +156,45 @@ impl Realm {
                 &[object, key, function, V::bool(kind == 1), V::bool(false)],
                 host,
             )?;
+        }
+        Ok(function)
+    }
+
+    pub(super) fn set_member_name(
+        &mut self,
+        function: V,
+        key: V,
+        kind: usize,
+        private: bool,
+        host: &mut dyn Host,
+    ) -> Run<V> {
+        self.kind(function, K::Closure)?;
+        let mut name = match kind {
+            0 => Vec::new(),
+            1 => b"get ".to_vec(),
+            2 => b"set ".to_vec(),
+            _ => return Err(type_error()),
+        };
+        if key.handle_id(K::Symbol).is_some() {
+            let description = self.word(key, K::Symbol, 0)?;
+            name.push(if private { b'#' } else { b'[' });
+            name.extend(self.state.heap.bytes(description)?);
+            if !private {
+                name.push(b']');
+            }
+        } else {
+            self.kind(key, K::String)?;
+            name.extend(self.state.heap.bytes(key)?);
+        }
+        let name = self.text(&name)?;
+        self.root(name)?;
+        let fields = self.function_fields(function)?.ok_or_else(type_error)?;
+        let offset = self.function_offset(function)? + 1;
+        self.state.heap.set_word(function, offset, name)?;
+        if fields[0] != V::UNDEFINED {
+            let property = self.text(b"name")?;
+            self.root(property)?;
+            self.define_class_data(function, property, name, CONFIGURE, host)?;
         }
         Ok(function)
     }
@@ -307,7 +326,13 @@ impl Realm {
         Err(type_error())
     }
 
-    fn construct(&mut self, target: V, new_target: V, args: &[V], host: &mut dyn Host) -> Run<V> {
+    pub(super) fn construct(
+        &mut self,
+        target: V,
+        new_target: V,
+        args: &[V],
+        host: &mut dyn Host,
+    ) -> Run<V> {
         if self.callback_depth >= 32 {
             return Err(Failure::Thrown("RangeError: constructor depth".into()));
         }
@@ -402,6 +427,70 @@ impl Realm {
         Ok(object)
     }
 
+    pub(super) fn direct_constructor(
+        &mut self,
+        args: &[V],
+        dest: u32,
+        host: &mut dyn Host,
+    ) -> Run<bool> {
+        let target = arg(args, 0);
+        let new_target = arg(args, 1);
+        let class = target.handle_id(K::Class).is_some();
+        let ctor = if class {
+            self.word(target, K::Class, 0)?
+        } else {
+            target
+        };
+        if ctor.handle_id(K::Closure).is_none() {
+            return Ok(false);
+        }
+        self.spend(args.len() as u64)?;
+        self.require_constructor(target)?;
+        let derived = class
+            && self.state.heap.words(target)?.nth(3).is_some()
+            && self.word(target, K::Class, 1)? != V::UNDEFINED;
+        let receiver = if derived {
+            V::UNDEFINED
+        } else {
+            let prototype = self.constructor_prototype(new_target, host)?;
+            let receiver = self.instance(prototype)?;
+            self.root(receiver)?;
+            if class {
+                self.initialize_instance(target, receiver, host)?;
+            }
+            receiver
+        };
+        self.constructor_frame(
+            ctor,
+            new_target,
+            receiver,
+            args.get(2..).unwrap_or_default(),
+            dest,
+        )?;
+        Ok(true)
+    }
+
+    fn constructor_frame(
+        &mut self,
+        ctor: V,
+        new_target: V,
+        receiver: V,
+        args: &[V],
+        dest: u32,
+    ) -> Run<()> {
+        let mut argv = Vec::with_capacity(args.len() + 1);
+        argv.push(receiver);
+        argv.extend_from_slice(args);
+        self.reserve(24)?;
+        self.frame(self.function(ctor)?, ctor, &argv, dest)?;
+        self.constructors.push(Construction {
+            depth: self.frames.len(),
+            target: new_target,
+            receiver,
+        });
+        Ok(())
+    }
+
     fn run_constructor(
         &mut self,
         ctor: V,
@@ -410,16 +499,8 @@ impl Realm {
         args: &[V],
         host: &mut dyn Host,
     ) -> Run<V> {
-        let mut argv = Vec::with_capacity(args.len() + 1);
-        argv.push(receiver);
-        argv.extend_from_slice(args);
         let boundary = self.frames.len();
-        self.reserve(16)?;
-        self.frame(self.function(ctor)?, ctor, &argv, 0)?;
-        self.constructors.push((self.frames.len(), new_target));
-        let value = self.run_current(boundary, host);
-        self.constructors.pop();
-        let value = value?;
-        Ok(if value.is_object() { value } else { receiver })
+        self.constructor_frame(ctor, new_target, receiver, args, 0)?;
+        self.run_current(boundary, host)
     }
 }

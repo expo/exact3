@@ -74,14 +74,14 @@ impl Realm {
         )
     }
 
-    pub(super) fn iterator_next_value(
+    pub(super) fn iterator_take(
         &mut self,
         record: V,
         used: bool,
         host: &mut dyn Host,
-    ) -> Run<V> {
+    ) -> Run<Option<V>> {
         if self.word(record, K::IteratorRecord, 3)? == V::bool(true) {
-            return Ok(V::UNDEFINED);
+            return Ok(None);
         }
         let iterator = self.word(record, K::IteratorRecord, 0)?;
         let cursor = self.word(record, K::IteratorRecord, 2)?;
@@ -112,9 +112,19 @@ impl Realm {
         if matches!(step, Ok(None) | Err(Failure::Thrown(_))) {
             self.state.heap.set_word(record, 3, V::bool(true))?;
         }
-        step.map(|value| value.unwrap_or(V::UNDEFINED))
+        step
     }
 
+    pub(super) fn iterator_next_value(
+        &mut self,
+        record: V,
+        used: bool,
+        host: &mut dyn Host,
+    ) -> Run<V> {
+        Ok(self
+            .iterator_take(record, used, host)?
+            .unwrap_or(V::UNDEFINED))
+    }
     pub(super) fn close_iterator_record(&mut self, record: V, host: &mut dyn Host) -> Run<V> {
         if self.word(record, K::IteratorRecord, 3)? == V::bool(true) {
             return Ok(V::UNDEFINED);
