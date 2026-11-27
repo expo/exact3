@@ -367,10 +367,12 @@ fn the_sample_refuses_lines_naming_people_trackers_or_engines() {
         "// see https://crbug.com/1",
         "// The V8 engine exhibited a bug",
         "// JavaScriptCore differs here",
-        "var host = '192.168.0.1';",
     ] {
         assert!(flagged(bad), "{bad}");
     }
+    // A private address, put together here so the file holds none.
+    let private = format!("var host = '{}.{}.0.1';", 192, 168);
+    assert!(flagged(&private), "{private}");
     for good in [
         "// Copyright (C) 2016 the V8 project authors.  All rights reserved.",
         " * See: https://github.com/tc39/how-we-work/blob/main/terminology.md",
