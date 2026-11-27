@@ -2,7 +2,7 @@ use super::*;
 use core_builtin::arg;
 use heap::type_error;
 use seam::Key;
-use wire::{require, Checked, Reader, WriteWire};
+use wire::{Checked, Reader, WriteWire, require};
 #[derive(Clone, Default)]
 pub(super) struct Attributes {
     frozen: bool,
@@ -210,7 +210,7 @@ impl Realm {
             let mut keys = Vec::new();
             for i in 0..len {
                 self.spend(1)?;
-                if self.kind(obj, K::Array).is_err() || self.element(obj, i)?.is_some() {
+                if !self.kind_matches(obj, K::Array) || self.element(obj, i)?.is_some() {
                     let key = self.text(i.to_string().as_bytes())?;
                     self.root(key)?;
                     keys.push(key)
@@ -222,7 +222,7 @@ impl Realm {
             return Err(type_error());
         }
         let obj = self.own_object(obj)?;
-        if self.kind(obj, K::Object).is_err() {
+        if !self.kind_matches(obj, K::Object) {
             return Ok(Vec::new());
         }
         let all = self.keys_in_order(obj)?;
@@ -242,7 +242,7 @@ impl Realm {
             {
                 continue;
             }
-            if self.kind(key, K::String).is_err() {
+            if !self.kind_matches(key, K::String) {
                 if include_symbols {
                     symbols.push(key);
                 }
@@ -324,7 +324,7 @@ impl Realm {
                     p = self.proto_of(p)?;
                 }
                 self.mark_proto(y)?;
-                if self.kind(x, K::Instance).is_ok() {
+                if self.kind_matches(x, K::Instance) {
                     self.state.heap.set_word(x, 1, y)?
                 } else {
                     self.attrs(x)?.prototype = Some(y);
@@ -372,10 +372,10 @@ impl Realm {
                 };
                 let key = Key::Word(k);
                 let own = self.own_object(obj)?;
-                let exists = if self.kind(own, K::Object).is_ok() {
+                let exists = if self.kind_matches(own, K::Object) {
                     self.property(own, key)?.is_some()
                 } else {
-                    let name = if self.kind(k, K::String).is_ok() {
+                    let name = if self.kind_matches(k, K::String) {
                         self.state.heap.bytes(k)?
                     } else {
                         &[]

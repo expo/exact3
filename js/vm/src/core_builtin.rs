@@ -11,7 +11,7 @@ impl Realm {
     pub(super) fn object_method(&self, key: Key<'_>) -> Run<Option<V>> {
         let bytes = match key {
             Key::Name(b) => b,
-            Key::Word(v) if self.kind(v, K::String).is_ok() => self.state.heap.bytes(v)?,
+            Key::Word(v) if self.kind_matches(v, K::String) => self.state.heap.bytes(v)?,
             _ => return Ok(None),
         };
         Ok(V::builtin("object", bytes))
@@ -65,7 +65,7 @@ impl Realm {
             if let Some(id) = cb.typed_id() {
                 return self.typed()?.call(self, id, receiver, args);
             }
-            if self.kind(cb, K::NativeFn).is_ok() {
+            if self.kind_matches(cb, K::NativeFn) {
                 return self.call_resolver(cb, arg(args, 0), host);
             }
             let f = self.function(cb)?;
@@ -296,9 +296,9 @@ impl Realm {
         }
     }
     pub(super) fn to_text(&mut self, v: V) -> Run<V> {
-        if self.kind(v, K::Array).is_ok() {
+        if self.kind_matches(v, K::Array) {
             self.join_array(v, &[44])
-        } else if self.kind(v, K::String).is_ok() {
+        } else if self.kind_matches(v, K::String) {
             Ok(v)
         } else {
             self.text(self.describe(v).as_bytes())

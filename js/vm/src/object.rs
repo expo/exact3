@@ -20,7 +20,7 @@ impl Realm {
         Ok(self.state.object_proto)
     }
     pub(super) fn proto_of(&self, obj: V) -> Run<V> {
-        if self.kind(obj, K::Instance).is_ok() {
+        if self.kind_matches(obj, K::Instance) {
             self.word(obj, K::Instance, 1)
         } else if let Some(p) = obj
             .reference()
@@ -34,7 +34,7 @@ impl Realm {
         }
     }
     pub(super) fn own_object(&self, obj: V) -> Run<V> {
-        if self.kind(obj, K::Instance).is_ok() {
+        if self.kind_matches(obj, K::Instance) {
             self.word(obj, K::Instance, 0)
         } else {
             Ok(obj)
@@ -47,7 +47,7 @@ impl Realm {
         self.record(K::Instance, &[own, proto], None)
     }
     pub(super) fn constructor(&mut self, mut cls: V) -> Run<V> {
-        if cls.native().is_some() || cls.typed_id().is_some() || self.kind(cls, K::Closure).is_ok()
+        if cls.native().is_some() || cls.typed_id().is_some() || self.kind_matches(cls, K::Closure)
         {
             return Ok(cls);
         }
@@ -125,7 +125,7 @@ impl Realm {
                 kind => {
                     let bytes = match key {
                         Key::Name(n) => n,
-                        Key::Word(w) if self.kind(w, K::String).is_ok() => {
+                        Key::Word(w) if self.kind_matches(w, K::String) => {
                             self.state.heap.bytes(w)?
                         }
                         _ => return Ok(None),
@@ -138,7 +138,7 @@ impl Realm {
                     }
                     let val = match (kind, bytes) {
                         (Some(K::TypedArray | K::ArrayBuffer), _) => {
-                            return self.typed()?.property(self, obj, bytes)
+                            return self.typed()?.property(self, obj, bytes);
                         }
                         (Some(K::Class), b"prototype") => Some(self.word(obj, K::Class, 2)?),
                         (Some(K::Array), b"length") => {

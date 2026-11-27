@@ -124,11 +124,12 @@ fn seeded_partial_record_and_invalid_handles() {
     let mut r = realm();
     let bad = V::handle(K::ArrayBuffer, u32::MAX);
     assert!(r.state.heap.buffer_mut(bad).is_err());
-    assert!(r
-        .state
-        .heap
-        .put(K::ArrayBuffer, Payload::Buffer(vec![0].into()), Some(bad))
-        .is_err());
+    assert!(
+        r.state
+            .heap
+            .put(K::ArrayBuffer, Payload::Buffer(vec![0].into()), Some(bad))
+            .is_err()
+    );
     let mut bytes = bad.bits().to_le_bytes().to_vec();
     bytes.push(1);
     let malformed = r
@@ -147,4 +148,17 @@ fn seeded_partial_record_and_invalid_handles() {
             .put(K::ArrayBuffer, Payload::Buffer(vec![1].into()), None),
         Err(oom())
     );
+}
+
+#[test]
+fn kind_predicate_requires_a_live_handle_of_the_right_kind() {
+    let mut r = realm();
+    let text = r.text(b"one").unwrap();
+    let (_, id) = text.reference().unwrap();
+    assert!(r.kind_matches(text, K::String));
+    assert!(!r.kind_matches(text, K::Object));
+    assert!(!r.kind_matches(V::int(1), K::String));
+    assert!(!r.kind_matches(V::handle(K::Object, id), K::Object));
+    r.state.heap.remove(id).unwrap();
+    assert!(!r.kind_matches(text, K::String));
 }

@@ -224,7 +224,7 @@ impl Realm {
             }
             stack.push((a, i + 1, len));
             if let Some(v) = self.element(a, i)? {
-                if self.kind(v, K::Array).is_ok() {
+                if self.kind_matches(v, K::Array) {
                     if active.insert(v.bits()) {
                         self.reserve(stack.len().checked_mul(64).ok_or_else(oom)?)?;
                         stack.push((v, 0, self.array_length(v)?));
@@ -248,7 +248,7 @@ impl Realm {
     ) -> Run<V> {
         let x = arg(args, 0);
         if name == "isArray" {
-            return Ok(V::bool(self.kind(x, K::Array).is_ok()));
+            return Ok(V::bool(self.kind_matches(x, K::Array)));
         }
         if name == "from" {
             let map = arg(args, 1);
@@ -400,7 +400,7 @@ impl Realm {
             }
             "concat" => {
                 for &v in args {
-                    if self.kind(v, K::Array).is_ok() {
+                    if self.kind_matches(v, K::Array) {
                         vals.extend(self.materialize(v)?)
                     } else {
                         vals.push(v)
@@ -438,7 +438,7 @@ impl Realm {
                     self.spend(1)?;
                     stack.push((arr, i + 1, d));
                     if let Some(v) = self.element(arr, i)? {
-                        if d > 0 && self.kind(v, K::Array).is_ok() {
+                        if d > 0 && self.kind_matches(v, K::Array) {
                             self.reserve(stack.len() * 24)?;
                             stack.push((v, 0, d - 1))
                         } else {

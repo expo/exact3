@@ -30,9 +30,11 @@ mod verify;
 mod vm;
 mod wire;
 
+use HandleKind as K;
+use JsValue as V;
 use exact_js_value::Shape;
 use exact_js_vm_api::*;
-use heap::{oom, Heap, Payload, Run};
+use heap::{Heap, Payload, Run, oom};
 pub use snapshot::Snapshot;
 use std::{
     cell::Cell,
@@ -40,9 +42,7 @@ use std::{
     rc::Rc,
 };
 pub use value::{HandleKind, JsValue};
-pub use verify::{verify_bytecode, verify_with_units, VerifiedBytecode};
-use HandleKind as K;
-use JsValue as V;
+pub use verify::{VerifiedBytecode, verify_bytecode, verify_with_units};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WeakKind {
@@ -281,8 +281,12 @@ impl Realm {
             .nth(i)
             .ok_or_else(heap::type_error)
     }
+    fn kind_matches(&self, v: V, k: K) -> bool {
+        v.handle_id(k)
+            .is_some_and(|id| self.state.heap.entry_for(id, k).is_some())
+    }
     fn kind(&self, v: V, k: K) -> Run<()> {
-        if self.state.heap.get(v)?.kind == k {
+        if self.kind_matches(v, k) {
             Ok(())
         } else {
             Err(heap::type_error())

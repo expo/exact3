@@ -180,7 +180,7 @@ impl Realm {
             for k in self.own_keys(v, false)? {
                 let child = self.revive(v, k, f, host, depth + 1)?;
                 self.root(child)?;
-                if self.kind(v, K::Array).is_ok() {
+                if self.kind_matches(v, K::Array) {
                     let i = self.numeric(k) as usize;
                     self.array_set(
                         v,
@@ -228,7 +228,7 @@ impl Realm {
         let gap = arg(args, 2);
         let indent = if let Some(n) = gap.as_number() {
             vec![32; (n as usize).min(10)]
-        } else if self.kind(gap, K::String).is_ok() {
+        } else if self.kind_matches(gap, K::String) {
             self.str_parts(gap)?
                 .1
                 .units(self.state.heap.bytes(gap)?, 0)
@@ -238,12 +238,12 @@ impl Realm {
             vec![]
         };
         let mut keys = None;
-        if self.kind(callback, K::Array).is_ok() {
+        if self.kind_matches(callback, K::Array) {
             let mut list = Vec::new();
             for i in 0..self.array_length(callback)? {
                 self.spend(1)?;
                 let v = self.array_element(callback, i)?;
-                if v.as_number().is_some() || self.kind(v, K::String).is_ok() {
+                if v.as_number().is_some() || self.kind_matches(v, K::String) {
                     let k = self.to_text(v)?;
                     self.root(k)?;
                     self.spend(list.len() as u64)?;
@@ -348,7 +348,7 @@ impl Writer {
             )?
         } else if let Some(b) = v.as_bool() {
             self.ascii(r, if b { "true" } else { "false" })?
-        } else if r.kind(v, K::String).is_ok() {
+        } else if r.kind_matches(v, K::String) {
             self.quote(r, v)?
         } else if v == V::UNDEFINED
             || matches!(
@@ -366,7 +366,7 @@ impl Writer {
                 return Err(Failure::Thrown("RangeError".into()));
             }
             self.ancestors.push(v);
-            let arr = r.kind(v, K::Array).is_ok();
+            let arr = r.kind_matches(v, K::Array);
             self.ascii(r, if arr { "[" } else { "{" })?;
             let keys = if matches!(v.reference(), Some((K::Object | K::Instance, _))) {
                 if self.keys.is_none() {

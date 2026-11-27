@@ -37,7 +37,7 @@ impl Realm {
         self.resolve(p, value, reject)
     }
     fn resolve(&mut self, p: V, mut value: V, mut reject: bool) -> Run<()> {
-        if !reject && self.kind(value, K::Promise).is_ok() {
+        if !reject && self.kind_matches(value, K::Promise) {
             if value == p {
                 value = self.text(b"TypeError: promise cycle")?;
                 self.root(value)?;
@@ -78,7 +78,7 @@ impl Realm {
             }
             self.jobs.pop_front();
             let mut reject = job.reject;
-            let internal = self.kind(job.callback, K::NativeFn).is_ok()
+            let internal = self.kind_matches(job.callback, K::NativeFn)
                 && self
                     .word(job.callback, K::NativeFn, 0)?
                     .as_number()
@@ -122,7 +122,7 @@ impl Realm {
         Ok(())
     }
     fn answer(&mut self, value: V, shape: &Shape) -> Run<Option<Value>> {
-        if self.kind(value, K::Promise).is_ok() {
+        if self.kind_matches(value, K::Promise) {
             let (status, v) = self.status(value)?;
             match status {
                 0 | 3 => Ok(None),

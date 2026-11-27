@@ -1,5 +1,5 @@
 use super::{HandleKind as K, JsValue as V};
-use crate::wire::{invalid, Checked};
+use crate::wire::{Checked, invalid};
 use exact_js_vm_api::{Failure, LimitKind, Refusal};
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
@@ -194,11 +194,13 @@ impl Heap {
     }
     pub fn get(&self, v: V) -> Run<&Entry> {
         let (k, id) = v.reference().ok_or_else(type_error)?;
+        self.entry_for(id, k).ok_or_else(type_error)
+    }
+    pub(super) fn entry_for(&self, id: u32, kind: K) -> Option<&Entry> {
         self.entries
             .get(id as usize)
             .and_then(Option::as_ref)
-            .filter(|e| e.kind == k)
-            .ok_or_else(type_error)
+            .filter(|e| e.kind == kind)
     }
     fn page(&self, id: u32) -> Run<&Page> {
         self.pages
