@@ -215,7 +215,10 @@ impl Realm {
                 self.iterator_result_shape = Some(shape);
                 self.spend(2)?;
                 let pairs = [V::UNDEFINED, value, V::UNDEFINED, V::bool(done)];
-                return self.pack_object(shape, &pairs, None);
+                let result = self.pack_object(shape, &pairs, None)?;
+                // Callers allocate again before they store the result.
+                self.root(result)?;
+                return Ok(result);
             }
         }
         let result = self.empty_object()?;
