@@ -35,10 +35,36 @@ const TOP: u8 = 5;
 
 /// `checks[j](r.<key>)` into `d`: r3 holds `checks`, the call window is r10.
 fn check_call(a: &mut Asm, site: u16, j: u8, d: u8) {
-    a.op(Op::GetIdxI { d: 12, o: 3, i: j })
-        .op(Op::Mov { d: 10, s: 3 })
-        .op(Op::GetProp { d: 11, o: 1, site })
-        .op(Op::CallM { d, f: 12, s: 10, argc: 1 });
+    check_call_at(a, 1, 10, site, j, d);
+}
+
+/// The same with the record in register `o` and the window at `win`.
+fn check_call_at(a: &mut Asm, o: u8, win: u8, site: u16, j: u8, d: u8) {
+    a.op(Op::GetIdxI { d: win + 2, o: 3, i: j })
+        .op(Op::Mov { d: win, s: 3 })
+        .op(Op::GetProp { d: win + 1, o, site })
+        .op(Op::CallM { d, f: win + 2, s: win, argc: 1 });
+}
+
+/// `leaf(r.<key>)` inlined into `d`: r4 the leaf record, a..d in r10..r13,
+/// r5 zero, the window at r14.
+fn inline_leaf(a: &mut Asm, p: &mut crate::asm::Program, rec: u8, key: &'static str, d: u8, lit: u16) {
+    let (null, done) = (a.label(), a.label());
+    let site = p.site(key);
+    a.op(Op::GetProp { d: 4, o: rec, site });
+    for (j, k) in ["a", "b", "c", "d"].into_iter().enumerate() {
+        let site = p.site(k);
+        check_call_at(a, 4, 14, site, j as u8, 10 + j as u8);
+    }
+    a.op(Op::LoadI { d: 5, i: 0 });
+    for r in 10..13 {
+        a.jump(Op::JLt { a: r, b: 5, t: 0 }, null);
+    }
+    a.op(Op::NewObj { d, lit, first: 10 });
+    a.jump(Op::Jmp { t: 0 }, done);
+    a.bind(null);
+    a.op(Op::LoadNull { d });
+    a.bind(done);
 }
 
 pub fn k_schema(fuse: bool) -> (Vm, Value) {
@@ -115,13 +141,41 @@ pub fn k_schema(fuse: bool) -> (Vm, Value) {
             a.op(Op::LoadNull { d: 10 }).op(Op::Ret { s: 10 });
         })
     };
-    let mid = level(&mut b, "mid", LEAF, ["x", "y", "z", "n"], 0);
+    // SPIKE_INLINE=1: leaf inlined into mid and top into main, as a compiler
+    // that inlines module functions called once a site would emit.
+    let inline = std::env::var("SPIKE_INLINE").is_ok_and(|v| v == "1");
+    let mid = if inline {
+        b.func("mid", 1, 20, Kind::Normal, |a, p| {
+            let lit = p.lit(&["a", "b", "c", "d"]);
+            let mlit = p.lit(&["x", "y", "z", "n"]);
+            let null = a.label();
+            a.op(Op::GetEnv { d: 2 }).op(Op::LoadEnv { d: 3, e: 2, i: CHECKS });
+            for (j, key) in ["x", "y", "z"].into_iter().enumerate() {
+                inline_leaf(a, p, 1, key, 6 + j as u8, lit);
+            }
+            let site = p.site("n");
+            check_call_at(a, 1, 14, site, 0, 9);
+            a.op(Op::LoadNull { d: 5 });
+            for r in 6..9 {
+                a.jump(Op::JStrictEq { a: r, b: 5, t: 0 }, null);
+            }
+            a.op(Op::LoadI { d: 5, i: 0 });
+            a.jump(Op::JLt { a: 9, b: 5, t: 0 }, null);
+            a.op(Op::NewObj { d: 14, lit: mlit, first: 6 }).op(Op::Ret { s: 14 });
+            a.bind(null);
+            a.op(Op::LoadNull { d: 14 }).op(Op::Ret { s: 14 });
+        })
+    } else {
+        level(&mut b, "mid", LEAF, ["x", "y", "z", "n"], 0)
+    };
     let top = level(&mut b, "top", MID, ["p", "q", "u", "n"], 1);
     // main: r3 i, r4 n, r5 input, r6 top, r7 null, window r10.
     let k = kernel("k-schema").unwrap();
     let mut a = Asm::new(fuse);
     let p = &mut b.p;
     let (sp, sx, sa, sn) = (p.site("p"), p.site("x"), p.site("a"), p.site("n"));
+    let st = [p.site("p"), p.site("q"), p.site("u"), p.site("n")];
+    let a_lit_top = p.lit(&["p", "q", "u", "n"]);
     main_loop(
         &mut a,
         3,
@@ -133,11 +187,32 @@ pub fn k_schema(fuse: bool) -> (Vm, Value) {
             a.op(Op::LoadNull { d: 7 });
         },
         |a, bad| {
-            a.op(Op::LoadEnv { d: 6, e: 1, i: TOP })
-                .op(Op::LoadEnv { d: 5, e: 1, i: INPUT })
-                .op(Op::GetIdx { d: 11, o: 5, i: 3 })
-                .op(Op::Call { d: 8, f: 6, s: 10, argc: 1 });
-            a.jump(Op::JStrictEq { a: 8, b: 7, t: 0 }, bad);
+            if inline {
+                // top(input[i]) inlined: r5 the record, p,q,u,n in r10..r13,
+                // the window at r14; the result in r8.
+                let tlit = a_lit_top;
+                a.op(Op::LoadEnv { d: 5, e: 1, i: INPUT }).op(Op::GetIdx { d: 5, o: 5, i: 3 }).op(Op::LoadEnv { d: 6, e: 1, i: MID });
+                for (j, site) in st[..3].iter().enumerate() {
+                    a.op(Op::GetProp { d: 15, o: 5, site: *site }).op(Op::Call { d: 10 + j as u8, f: 6, s: 14, argc: 1 });
+                }
+                a.op(Op::LoadEnv { d: 6, e: 1, i: CHECKS })
+                    .op(Op::GetIdxI { d: 16, o: 6, i: 1 })
+                    .op(Op::Mov { d: 14, s: 6 })
+                    .op(Op::GetProp { d: 15, o: 5, site: st[3] })
+                    .op(Op::CallM { d: 13, f: 16, s: 14, argc: 1 });
+                for r in 10..13 {
+                    a.jump(Op::JStrictEq { a: r, b: 7, t: 0 }, bad);
+                }
+                a.op(Op::LoadI { d: 6, i: 0 });
+                a.jump(Op::JLt { a: 13, b: 6, t: 0 }, bad);
+                a.op(Op::NewObj { d: 8, lit: tlit, first: 10 });
+            } else {
+                a.op(Op::LoadEnv { d: 6, e: 1, i: TOP })
+                    .op(Op::LoadEnv { d: 5, e: 1, i: INPUT })
+                    .op(Op::GetIdx { d: 11, o: 5, i: 3 })
+                    .op(Op::Call { d: 8, f: 6, s: 10, argc: 1 });
+                a.jump(Op::JStrictEq { a: 8, b: 7, t: 0 }, bad);
+            }
             a.op(Op::GetProp { d: 9, o: 8, site: sp })
                 .op(Op::GetProp { d: 9, o: 9, site: sx })
                 .op(Op::GetProp { d: 9, o: 9, site: sa })
@@ -146,7 +221,7 @@ pub fn k_schema(fuse: bool) -> (Vm, Value) {
                 .op(Op::Add { d: 2, a: 2, b: 9 });
         },
     );
-    b.funcs.push(a.finish("main", 0, 16, Kind::Normal));
+    b.funcs.push(a.finish("main", 0, 20, Kind::Normal));
     let main = (b.funcs.len() - 1) as u16;
     let (mut vm, env, m) = b.realm(6, main, &[]);
     let checks: Vec<Value> = [c0, c1, c2, c3].iter().map(|f| vm.closure(*f as usize, env)).collect();
