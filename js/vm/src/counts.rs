@@ -108,12 +108,19 @@ pub const MISS_REASONS: [&str; 10] = [
     "site holds 3 other shapes",
     "site holds 4 other shapes",
 ];
+#[cfg(debug_assertions)]
 pub(crate) const MISS_FIRST: u8 = 0;
+#[cfg(debug_assertions)]
 pub(crate) const MISS_MEGA: u8 = 1;
+#[cfg(debug_assertions)]
 pub(crate) const MISS_GENERATION: u8 = 2;
+#[cfg(debug_assertions)]
 pub(crate) const MISS_PROTOTYPE_OWN_READ: u8 = 3;
+#[cfg(debug_assertions)]
 pub(crate) const MISS_PROTOTYPE_DIFFERS: u8 = 4;
+#[cfg(debug_assertions)]
 pub(crate) const MISS_PROTOTYPE_EPOCH: u8 = 5;
+#[cfg(debug_assertions)]
 pub(crate) const MISS_OTHER_SHAPES: u8 = 6;
 pub const MISS_OUTCOMES: [&str; 7] = [
     "holder is not an ordinary object",
@@ -124,12 +131,19 @@ pub const MISS_OUTCOMES: [&str; 7] = [
     "a prototype in dictionary mode, not cacheable",
     "found on a prototype without an epoch, not cacheable",
 ];
+#[cfg(debug_assertions)]
 pub(crate) const FOUND_NOT_OBJECT: u8 = 0;
+#[cfg(debug_assertions)]
 pub(crate) const FOUND_ABSENT: u8 = 1;
+#[cfg(debug_assertions)]
 pub(crate) const FOUND_CACHED_OWN: u8 = 2;
+#[cfg(debug_assertions)]
 pub(crate) const FOUND_CACHED_PROTOTYPE: u8 = 3;
+#[cfg(debug_assertions)]
 pub(crate) const FOUND_OWN_DICTIONARY: u8 = 4;
+#[cfg(debug_assertions)]
 pub(crate) const FOUND_PROTOTYPE_DICTIONARY: u8 = 5;
+#[cfg(debug_assertions)]
 pub(crate) const FOUND_NO_EPOCH: u8 = 6;
 
 /// Why a named read the cache answered left the dispatcher's inline path.
@@ -139,9 +153,13 @@ pub const COLD_HITS: [&str; 4] = [
     "slot on a prototype",
     "other: a getter, a receiver that is not an ordinary object, or a stale generation",
 ];
+#[cfg(debug_assertions)]
 pub(crate) const COLD_MEGA: usize = 0;
+#[cfg(debug_assertions)]
 pub(crate) const COLD_OVERFLOW: usize = 1;
+#[cfg(debug_assertions)]
 pub(crate) const COLD_PROTOTYPE: usize = 2;
+#[cfg(debug_assertions)]
 pub(crate) const COLD_OTHER: usize = 3;
 
 /// Inline-cache misses by reason and by site; development only.
@@ -286,6 +304,7 @@ impl Realm {
     pub fn reset_counts(&mut self) {
         self.state.counts = Counts::default();
         self.state.attributes.probes.set(0);
+        self.state.attributes.sites.borrow_mut().clear();
         self.state.heap.allocations.fill((0, 0));
         for n in &self.state.heap.lookups {
             n.set(0);
@@ -331,6 +350,21 @@ impl Realm {
             census.reasons.iter().map(|(&k, &n)| (k, n)).collect(),
             sites,
         )
+    }
+
+    /// Attribute-table probes since the last reset by the source line that
+    /// made them, most first.
+    pub fn attribute_probe_sites(&self) -> Vec<(String, u64)> {
+        let mut sites: Vec<_> = self
+            .state
+            .attributes
+            .sites
+            .borrow()
+            .iter()
+            .map(|(&(file, line), &n)| (format!("{file}:{line}"), n))
+            .collect();
+        sites.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        sites
     }
 
     /// Lookups by opcode since the realm opened or the last reset.

@@ -399,6 +399,9 @@ fn counts(job: &str, warmups: usize) {
         };
         println!("lookups,{name},{handles},{handle_repeats},{pages},{page_repeats}");
     }
+    for (site, n) in r.attribute_probe_sites().iter().take(30) {
+        println!("attribute probe,{site},{n}");
+    }
     for (name, n) in exact_js_vm::COLD_HITS.iter().zip(r.cold_hits()) {
         println!("cold hit,{name},{n}");
     }

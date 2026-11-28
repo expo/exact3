@@ -13,24 +13,40 @@ pub(super) struct AttributeTable {
     rows: BTreeMap<u32, Attributes>,
     #[cfg(debug_assertions)]
     pub(super) probes: Cell<u64>,
+    /// Probes by the source line that made them; development only.
+    #[cfg(debug_assertions)]
+    pub(super) sites: core::cell::RefCell<BTreeMap<(&'static str, u32), u64>>,
 }
 impl AttributeTable {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn probe(&self) {
         #[cfg(debug_assertions)]
-        self.probes.set(self.probes.get() + 1);
+        {
+            self.probes.set(self.probes.get() + 1);
+            let at = core::panic::Location::caller();
+            *self
+                .sites
+                .borrow_mut()
+                .entry((at.file(), at.line()))
+                .or_default() += 1;
+        }
     }
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(super) fn get(&self, id: &u32) -> Option<&Attributes> {
         self.probe();
         self.rows.get(id)
     }
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(super) fn get_mut(&mut self, id: &u32) -> Option<&mut Attributes> {
         self.probe();
         self.rows.get_mut(id)
     }
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(super) fn contains_key(&self, id: &u32) -> bool {
         self.probe();
         self.rows.contains_key(id)
     }
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(super) fn entry(
         &mut self,
         id: u32,
@@ -38,6 +54,7 @@ impl AttributeTable {
         self.probe();
         self.rows.entry(id)
     }
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(super) fn insert(&mut self, id: u32, row: Attributes) -> Option<Attributes> {
         self.probe();
         self.rows.insert(id, row)

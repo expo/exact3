@@ -199,3 +199,43 @@ fn cold_hits_name_slots_beyond_inline_storage() {
         );
     }
 }
+
+/// Every attribute probe is filed under the source line that made it, and a
+/// named read loop probes from more than one line and more than one file.
+#[test]
+fn attribute_probes_are_filed_by_source_line() {
+    for size in [64, 512] {
+        let (_, code) =
+            compile_and_verify::<Realm>(OVERFLOW, Mode::Module, &Default::default()).unwrap();
+        let mut realm = Realm::new(Default::default(), Default::default());
+        realm.load(code).unwrap();
+        let n = Value::Number(size as f64);
+        let call = |realm: &mut Realm| match realm.start_call(
+            "main",
+            &[n.clone()],
+            &[Shape::Number],
+            &Shape::Number,
+            &mut Local,
+        ) {
+            CallOutcome::Settled(Ok(v)) => assert_eq!(v, Value::Number(size as f64)),
+            other => panic!("{other:?}"),
+        };
+        call(&mut realm);
+        realm.reset_counts();
+        call(&mut realm);
+        let sites = realm.attribute_probe_sites();
+        let total = realm.counts().attribute_probes.get();
+        eprintln!("{size}: {total} probes, {sites:?}");
+        assert_eq!(sites.iter().map(|(_, n)| n).sum::<u64>(), total);
+        assert!(total >= size as u64, "{size}: a cold read probes the table");
+        assert!(sites.len() >= 2, "{size}: {sites:?}");
+        // A prototype read is filed where the object code reads it, not
+        // inside the table.
+        assert!(
+            sites
+                .iter()
+                .any(|(site, _)| !site.contains("properties.rs")),
+            "{size}: {sites:?}"
+        );
+    }
+}
