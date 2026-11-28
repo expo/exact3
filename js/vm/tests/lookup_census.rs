@@ -1,5 +1,6 @@
-//! The lookup census: handle and page lookups by the instruction that made
-//! them, with the lookups that repeat one the instruction already made.
+//! The development censuses: handle and page lookups by the instruction that
+//! made them, with the lookups that repeat one the instruction already made;
+//! and inline-cache misses by reason and by site.
 #![cfg(debug_assertions)]
 use exact_js_compile::compile_and_verify;
 use exact_js_syntax::Mode;
@@ -71,9 +72,84 @@ fn census_holds_every_lookup_and_finds_the_cell_store_repeat() {
         let store = row(&rows, Op::StoreCell);
         eprintln!("{size}: {handles} handle and {pages} page lookups; StoreCell {store:?}");
         // One store a call and the initial binding's.
-        assert_eq!(store[0], 2 * (size as u64 + 1), "{size}: cell store lookups");
+        assert_eq!(
+            store[0],
+            2 * (size as u64 + 1),
+            "{size}: cell store lookups"
+        );
         assert_eq!(store[1], size as u64 + 1, "{size}: cell store repeats");
         let load = row(&rows, Op::LoadCell);
         assert_eq!(load[1], 0, "{size}: a cell load looks its handle up once");
+    }
+}
+
+// One site reads a property no object has; another reads an own property of
+// an object that also holds a symbol key.
+const MISSES: &str = "const tag = Symbol('tag');
+export function main(n) {
+    let k = 0;
+    const plain = { a: 1 };
+    const tagged = { a: 1 };
+    tagged[tag] = true;
+    for (let i = 0; i < n; i++) {
+        if (plain.absent === undefined) k += tagged.a;
+    }
+    return k;
+}";
+
+fn misses(size: usize) -> Vec<(String, u64)> {
+    let (_, code) = compile_and_verify::<Realm>(MISSES, Mode::Module, &Default::default()).unwrap();
+    let mut realm = Realm::new(Default::default(), Default::default());
+    realm.load(code).unwrap();
+    let n = Value::Number(size as f64);
+    let call = |realm: &mut Realm| match realm.start_call(
+        "main",
+        &[n.clone()],
+        &[Shape::Number],
+        &Shape::Number,
+        &mut Local,
+    ) {
+        CallOutcome::Settled(Ok(v)) => assert_eq!(v, Value::Number(size as f64)),
+        other => panic!("{other:?}"),
+    };
+    call(&mut realm);
+    realm.reset_counts();
+    call(&mut realm);
+    let (reasons, sites) = realm.miss_census();
+    let total: u64 = reasons.iter().map(|(_, n)| n).sum();
+    assert_eq!(
+        total,
+        sites
+            .iter()
+            .flat_map(|(.., r)| r.iter().map(|(_, n)| n))
+            .sum::<u64>(),
+        "every miss belongs to one site"
+    );
+    reasons
+        .into_iter()
+        .map(|((pre, outcome), n)| {
+            let text = format!(
+                "{} / {}",
+                exact_js_vm::MISS_REASONS[pre as usize],
+                exact_js_vm::MISS_OUTCOMES[outcome as usize]
+            );
+            (text, n)
+        })
+        .collect()
+}
+
+/// An absent property is never cached, and an object holding a symbol key is
+/// in dictionary mode: each read of either misses for that reason.
+#[test]
+fn miss_census_names_absent_and_dictionary_reads() {
+    for size in [64, 512] {
+        let reasons = misses(size);
+        eprintln!("{size}: {reasons:?}");
+        let count = |text: &str| reasons.iter().find(|(t, _)| t == text).map_or(0, |r| r.1);
+        assert_eq!(count("first sight at the site / absent"), size as u64);
+        assert_eq!(
+            count("first sight at the site / object in dictionary mode, not cacheable"),
+            size as u64
+        );
     }
 }

@@ -399,6 +399,25 @@ fn counts(job: &str, warmups: usize) {
         };
         println!("lookups,{name},{handles},{handle_repeats},{pages},{page_repeats}");
     }
+    let (reasons, sites) = r.miss_census();
+    let reason = |(pre, outcome): (u8, u8)| {
+        format!(
+            "{} / {}",
+            exact_js_vm::MISS_REASONS[pre as usize],
+            exact_js_vm::MISS_OUTCOMES[outcome as usize]
+        )
+    };
+    for (key, n) in reasons {
+        println!("miss,{},{n}", reason(key));
+    }
+    for (func, site, key, reasons) in sites.iter().take(40) {
+        let total: u64 = reasons.iter().map(|(_, n)| n).sum();
+        let (top, n) = reasons.iter().max_by_key(|(_, n)| *n).unwrap();
+        println!(
+            "miss site,{func}:{site} {key:?},{total},{},{n}",
+            reason(*top)
+        );
+    }
     for (name, n) in exact_js_vm::CALLS.iter().zip(&c.calls) {
         println!("call,{name},{}", n.get());
     }

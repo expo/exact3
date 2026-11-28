@@ -59,6 +59,8 @@ pub struct Counts {
     /// Handle-table and page-table lookups.
     pub handle_lookups: Cell<u64>,
     pub page_lookups: Cell<u64>,
+    /// Inline-cache misses by reason and by site.
+    pub misses: core::cell::RefCell<MissCensus>,
 }
 
 #[cfg(debug_assertions)]
@@ -81,6 +83,7 @@ impl Default for Counts {
             collections: Cell::new(0),
             handle_lookups: Cell::new(0),
             page_lookups: Cell::new(0),
+            misses: Default::default(),
         }
     }
 }
@@ -88,6 +91,70 @@ impl Default for Counts {
 #[cfg(debug_assertions)]
 pub(crate) fn bump(cell: &Cell<u64>, n: u64) {
     cell.set(cell.get() + n)
+}
+
+/// Why a named read missed the inline cache: what the site held, then what
+/// the walk found. The first group is the state of the site; the second, the
+/// outcome of the lookup that followed.
+pub const MISS_REASONS: [&str; 10] = [
+    "first sight at the site",
+    "megamorphic site, not in the shared cache",
+    "cached slot from an older shape generation",
+    "prototype slot used by an own-only read",
+    "prototype slot, different prototype",
+    "prototype slot, prototype epoch changed",
+    "site holds 1 other shape",
+    "site holds 2 other shapes",
+    "site holds 3 other shapes",
+    "site holds 4 other shapes",
+];
+pub(crate) const MISS_FIRST: u8 = 0;
+pub(crate) const MISS_MEGA: u8 = 1;
+pub(crate) const MISS_GENERATION: u8 = 2;
+pub(crate) const MISS_PROTOTYPE_OWN_READ: u8 = 3;
+pub(crate) const MISS_PROTOTYPE_DIFFERS: u8 = 4;
+pub(crate) const MISS_PROTOTYPE_EPOCH: u8 = 5;
+pub(crate) const MISS_OTHER_SHAPES: u8 = 6;
+pub const MISS_OUTCOMES: [&str; 7] = [
+    "holder is not an ordinary object",
+    "absent",
+    "found on the object, now cached",
+    "found on a prototype, now cached",
+    "object in dictionary mode, not cacheable",
+    "a prototype in dictionary mode, not cacheable",
+    "found on a prototype without an epoch, not cacheable",
+];
+pub(crate) const FOUND_NOT_OBJECT: u8 = 0;
+pub(crate) const FOUND_ABSENT: u8 = 1;
+pub(crate) const FOUND_CACHED_OWN: u8 = 2;
+pub(crate) const FOUND_CACHED_PROTOTYPE: u8 = 3;
+pub(crate) const FOUND_OWN_DICTIONARY: u8 = 4;
+pub(crate) const FOUND_PROTOTYPE_DICTIONARY: u8 = 5;
+pub(crate) const FOUND_NO_EPOCH: u8 = 6;
+
+/// Inline-cache misses by reason and by site; development only.
+#[cfg(debug_assertions)]
+#[derive(Clone, Default)]
+pub struct MissCensus {
+    /// Misses by (site state, outcome).
+    pub reasons: std::collections::BTreeMap<(u8, u8), u64>,
+    /// Misses by (function, site, key constant), with the reasons there.
+    pub sites:
+        std::collections::BTreeMap<(u32, u32, u32), std::collections::BTreeMap<(u8, u8), u64>>,
+}
+
+#[cfg(debug_assertions)]
+impl Counts {
+    pub(crate) fn note_miss(&self, func: u32, site: u32, key: u32, pre: u8, outcome: u8) {
+        let mut census = self.misses.borrow_mut();
+        *census.reasons.entry((pre, outcome)).or_default() += 1;
+        *census
+            .sites
+            .entry((func, site, key))
+            .or_default()
+            .entry((pre, outcome))
+            .or_default() += 1;
+    }
 }
 
 /// Handle-table and page-table lookups by the opcode of the instruction that
@@ -207,6 +274,42 @@ impl Realm {
             n.set(0);
         }
         self.state.heap.census.reset();
+    }
+
+    /// Inline-cache misses since the last reset, by (site state, outcome),
+    /// and by site as (function, site, key text, reasons), most misses first.
+    #[allow(clippy::type_complexity)]
+    pub fn miss_census(
+        &self,
+    ) -> (
+        Vec<((u8, u8), u64)>,
+        Vec<(u32, u32, String, Vec<((u8, u8), u64)>)>,
+    ) {
+        let census = self.state.counts.misses.borrow();
+        let constants = self.program_ref().ok().map(|p| &p.constants);
+        let mut sites: Vec<_> = census
+            .sites
+            .iter()
+            .map(|(&(func, site, key), reasons)| {
+                let text = match constants.and_then(|c| c.get(key as usize)) {
+                    Some(super::verify::Literal::String(s)) => String::from_utf8_lossy(s).into(),
+                    _ => format!("#{key}"),
+                };
+                (
+                    func,
+                    site,
+                    text,
+                    reasons.iter().map(|(&k, &n)| (k, n)).collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        sites.sort_by_key(|(.., reasons)| {
+            std::cmp::Reverse(reasons.iter().map(|(_, n)| n).sum::<u64>())
+        });
+        (
+            census.reasons.iter().map(|(&k, &n)| (k, n)).collect(),
+            sites,
+        )
     }
 
     /// Lookups by opcode since the realm opened or the last reset.

@@ -39,9 +39,9 @@ pub use arrays::ElementKind;
 pub use views::SeamStats;
 mod collections;
 mod counts;
-pub use counts::CALLS;
 #[cfg(debug_assertions)]
-pub use counts::{Breakdown, Counts};
+pub use counts::{Breakdown, Counts, MissCensus};
+pub use counts::{CALLS, MISS_OUTCOMES, MISS_REASONS};
 mod intl;
 mod intrinsics;
 mod iter;

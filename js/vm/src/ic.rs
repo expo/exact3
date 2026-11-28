@@ -272,6 +272,24 @@ impl Realm {
                 s.shape == shape && s.key == key
             })
         };
+        #[cfg(debug_assertions)]
+        let mut pre = match cached {
+            None if cache.mega => counts::MISS_MEGA,
+            None if cache.entries.is_empty() => counts::MISS_FIRST,
+            None => counts::MISS_OTHER_SHAPES + cache.entries.len() as u8 - 1,
+            Some(s) if s.shapes_generation != self.feedback.shapes_generation => {
+                counts::MISS_GENERATION
+            }
+            Some(s) => match s.prototype {
+                Some(_) if !inherit => counts::MISS_PROTOTYPE_OWN_READ,
+                Some((p, _, _)) if proto != p => counts::MISS_PROTOTYPE_DIFFERS,
+                _ => counts::MISS_PROTOTYPE_EPOCH,
+            },
+        };
+        #[cfg(debug_assertions)]
+        let census = |r: &Self, pre: u8, outcome: u8| {
+            r.state.counts.note_miss(func, site, key, pre, outcome)
+        };
         if let Some(s) = cached.filter(|s| s.shapes_generation == self.feedback.shapes_generation) {
             let owner = match s.prototype {
                 None => Some(own),
@@ -303,6 +321,8 @@ impl Realm {
         loop {
             let owner = self.own_object(current)?;
             if !self.kind_matches(owner, K::Object) {
+                #[cfg(debug_assertions)]
+                census(self, pre, counts::FOUND_NOT_OBJECT);
                 return Ok(None);
             }
             let owner_shape = self.object_shape(owner)?;
@@ -316,6 +336,8 @@ impl Realm {
             };
             let Some(offset) = offset else {
                 if !inherit {
+                    #[cfg(debug_assertions)]
+                    census(self, pre, counts::FOUND_ABSENT);
                     return Ok(None);
                 }
                 self.spend(1)?;
@@ -323,10 +345,33 @@ impl Realm {
                 counts::bump(&self.state.counts.prototype_steps, 1);
                 current = self.proto_of(current)?;
                 if current == V::NULL {
+                    #[cfg(debug_assertions)]
+                    census(self, pre, counts::FOUND_ABSENT);
                     return Ok(None);
                 }
                 continue;
             };
+            #[cfg(debug_assertions)]
+            census(
+                self,
+                pre,
+                if !eligible && shape == DICTIONARY {
+                    counts::FOUND_OWN_DICTIONARY
+                } else if !eligible {
+                    counts::FOUND_PROTOTYPE_DICTIONARY
+                } else if owner == own {
+                    counts::FOUND_CACHED_OWN
+                } else if validity.is_some() {
+                    counts::FOUND_CACHED_PROTOTYPE
+                } else {
+                    counts::FOUND_NO_EPOCH
+                },
+            );
+            #[cfg(debug_assertions)]
+            {
+                pre = 0;
+                let _ = pre;
+            }
             if eligible && (owner == own || validity.is_some()) {
                 let slot = Slot {
                     shape,
