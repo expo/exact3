@@ -61,7 +61,7 @@ fn num2(stats: &mut Stats, x: Value, y: Value) -> Option<(f64, f64)> {
 /// flags, with the site's cache filled when the holder is the receiver or
 /// its prototype.
 #[inline(never)]
-fn get_miss(words: &[Value], shapes: &[Shape], cache: &mut Cache, stats: &mut Stats, oh: usize, atom: u32) -> Option<(usize, usize, u8)> {
+pub(crate) fn get_miss(words: &[Value], shapes: &[Shape], cache: &mut Cache, stats: &mut Stats, oh: usize, atom: u32) -> Option<(usize, usize, u8)> {
     stats.get_slow += 1;
     let found = lookup(words, shapes, oh, atom)?;
     let (holder, slot, flags) = found;
@@ -461,7 +461,7 @@ impl Vm {
                     if h_kind(h.words[gh as usize].as_raw()) != K_CLOSURE {
                         fail!(Error::Unsupported("native getter"))
                     }
-                    let nfid = h.words[gh as usize + CL_FUNC].num_unchecked() as usize;
+                    let nfid = h.words[gh as usize + CL_FUNC].as_raw() as usize;
                     let nb = base + func.nregs as usize;
                     regs_this(regs, nb, ov);
                     invoke!(getter, nfid, nb, d, FrameKind::Normal, 0);
@@ -630,10 +630,10 @@ impl Vm {
                     place(&mut h.words, at, &[
                         hdr(K_CLOSURE, 0, CL_SIZE, S_FUNCTION as u32),
                         Value::UNDEFINED,
-                        Value::num(f as f64),
+                        Value::raw(f as u64),
                         r!(e),
                         Value::UNDEFINED,
-                        Value::num(0.),
+                        Value::raw(0),
                     ]);
                     r!(d) = Value::obj(at as u32);
                 }
@@ -647,7 +647,7 @@ impl Vm {
                     let ch = ch as usize;
                     let kind = h_kind(h.words[ch].as_raw());
                     if kind == K_CLOSURE {
-                        let nfid = h.words[ch + CL_FUNC].num_unchecked() as usize;
+                        let nfid = h.words[ch + CL_FUNC].as_raw() as usize;
                         match prog.funcs[nfid].kind {
                             Kind::Normal => {
                                 #[cfg(not(feature = "copy-args"))]
@@ -674,10 +674,10 @@ impl Vm {
                                     hdr(K_GEN, 0, G_REGS + n, S_GEN as u32),
                                     Value::UNDEFINED,
                                     Value::num(GEN_START),
-                                    Value::num(nfid as f64),
+                                    Value::raw(nfid as u64),
                                     cv,
-                                    Value::num(0.),
-                                    Value::num(0.),
+                                    Value::raw(0),
+                                    Value::raw(0),
                                     Value::UNDEFINED,
                                 ]);
                                 for p in 0..n - 1 {
@@ -688,7 +688,7 @@ impl Vm {
                             }
                         }
                     } else if kind == K_NATIVE {
-                        let id = h.words[ch + NAT_ID].num_unchecked() as u32;
+                        let id = h.words[ch + NAT_ID].as_raw() as u32;
                         let arg = |w: &[Value], j: usize| if j < argc as usize { w[s as usize + 1 + j] } else { Value::UNDEFINED };
                         match Native::from(id) {
                             Some(Native::MathAbs) => {
@@ -748,9 +748,9 @@ impl Vm {
                                     fail!(Error::Range("call stack"))
                                 }
                                 let sent = arg(&w[..], 0);
-                                let gfid = h.words[gh + G_FUNC].num_unchecked() as usize;
-                                let gpc = h.words[gh + G_PC].num_unchecked() as u32;
-                                let dst = h.words[gh + G_DST].num_unchecked() as usize;
+                                let gfid = h.words[gh + G_FUNC].as_raw() as usize;
+                                let gpc = h.words[gh + G_PC].as_raw() as u32;
+                                let dst = h.words[gh + G_DST].as_raw() as usize;
                                 frames.last_mut().unwrap().pc = pc as u32;
                                 let nb = base + s as usize;
                                 if regs.len() < nb + WINDOW {
@@ -783,14 +783,14 @@ impl Vm {
                     let ok = cv.as_obj().filter(|c| h_kind(h.words[*c as usize].as_raw()) == K_CLOSURE);
                     let Some(ch) = ok else { fail!(Error::Type("not a constructor")) };
                     let ch = ch as usize;
-                    let nfid = h.words[ch + CL_FUNC].num_unchecked() as usize;
+                    let nfid = h.words[ch + CL_FUNC].as_raw() as usize;
                     if prog.funcs[nfid].kind == Kind::Generator {
                         fail!(Error::Type("not a constructor"))
                     }
                     if h.words[ch + CL_PROTO].as_obj().is_none() {
                         fail!(Error::Unsupported("new of a function with no class prototype"))
                     }
-                    let ishape = h.words[ch + CL_ISHAPE].num_unchecked() as u32;
+                    let ishape = h.words[ch + CL_ISHAPE].as_raw() as u32;
                     let cap = shapes[ishape as usize].cap as usize;
                     let at = alloc!(SLOT0 + cap);
                     place(&mut h.words, at, &[hdr(K_OBJ, cap, SLOT0 + cap, ishape), Value::UNDEFINED]);
@@ -839,8 +839,8 @@ impl Vm {
                     let gh = hd(fr.gen);
                     let n = func.nregs as usize;
                     h.words[gh + G_REGS..gh + G_REGS + n].copy_from_slice(&w[..n]);
-                    h.words[gh + G_PC] = Value::num(pc as f64);
-                    h.words[gh + G_DST] = Value::num(d as f64);
+                    h.words[gh + G_PC] = Value::raw(pc as u64);
+                    h.words[gh + G_DST] = Value::raw(d as u64);
                     h.words[gh + G_STATE] = Value::num(GEN_SUSPENDED);
                     iter_result(&mut h.words, at, v, false);
                     frames.pop();

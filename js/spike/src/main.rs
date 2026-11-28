@@ -54,12 +54,28 @@ fn main() {
             let k = kernel(name).unwrap_or_else(|| panic!("no kernel {name}"));
             let warmups: usize = args[2].parse().unwrap();
             let (mut vm, main) = (k.build)(fuse);
+            // SPIKE_THREADED=1: closure-threaded dispatch, where it covers main.
+            let threaded = std::env::var("SPIKE_THREADED").is_ok_and(|v| v == "1");
+            let fid = vm.h.words[vm.roots[R_MAIN].as_obj().unwrap() as usize + 2].as_raw() as usize;
+            let ops = if threaded {
+                let f = &vm.prog.funcs[fid];
+                Some(exact_js_spike::threaded::compile(&f.code, &f.consts).expect("main is outside the threaded subset"))
+            } else {
+                None
+            };
+            let once = |vm: &mut Vm| match &ops {
+                Some(ops) => match vm.run_threaded(ops, FUEL) {
+                    Outcome::Done(v) if v.as_num() == Some(k.code()) => {}
+                    o => panic!("wrong answer: {o:?}"),
+                },
+                None => call(vm, main, k.code()),
+            };
             for _ in 0..warmups {
-                call(&mut vm, main, k.code());
+                once(&mut vm);
             }
             let load = std::fs::read_to_string("/proc/loadavg").unwrap_or_default();
             let t = Instant::now();
-            call(&mut vm, main, k.code());
+            once(&mut vm);
             let ms = t.elapsed().as_secs_f64() * 1e3;
             println!("warm,{ms:.9},{},0,{}", load.split_whitespace().next().unwrap_or("0"), vm.charged_bytes());
         }

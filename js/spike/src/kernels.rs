@@ -351,7 +351,10 @@ fn k_call_new(fuse: bool) -> (Vm, Value) {
 /// `sink=it.next().value;s++` with `it` of `function*(){for(;;)yield 1}`.
 fn k_generator_next(fuse: bool) -> (Vm, Value) {
     let mut b = B::new(fuse);
-    let g = b.func("gen", 0, 3, Kind::Generator, |a, _| {
+    // SPIKE_GEN_REGS pads the generator's frame, pricing each word that
+    // suspension copies out and resumption copies in.
+    let nregs = std::env::var("SPIKE_GEN_REGS").ok().and_then(|v| v.parse().ok()).unwrap_or(3u8);
+    let g = b.func("gen", 0, nregs, Kind::Generator, |a, _| {
         let top = a.label();
         a.op(Op::LoadI { d: 1, i: 1 });
         a.bind(top);

@@ -10,4 +10,5 @@ pub mod kernels;
 pub mod kernels_composite;
 pub mod realm;
 pub mod sweep;
+pub mod threaded;
 pub mod value;

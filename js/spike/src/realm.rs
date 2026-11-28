@@ -45,7 +45,8 @@ pub fn h_shape(h: u64) -> u32 {
 /// Every property-bearing record: `[hdr, overflow, slots(cap)..., internal...]`.
 pub const OVF: usize = 1;
 pub const SLOT0: usize = 2;
-/// Closure: `[hdr, ovf, func, env, prototype object, instance shape]`.
+/// Closure: `[hdr, ovf, func, env, prototype object, instance shape]`. Ids
+/// and program counters are raw integer words (tiny doubles to the collector).
 pub const CL_FUNC: usize = 2;
 pub const CL_ENV: usize = 3;
 pub const CL_PROTO: usize = 4;
@@ -359,17 +360,17 @@ impl Vm {
     }
 
     pub fn native(&mut self, n: Native) -> Value {
-        Value::obj(self.bump(&[hdr(K_NATIVE, 0, 3, S_FUNCTION as u32), Value::UNDEFINED, Value::num(n as u8 as f64)]))
+        Value::obj(self.bump(&[hdr(K_NATIVE, 0, 3, S_FUNCTION as u32), Value::UNDEFINED, Value::raw(n as u8 as u64)]))
     }
 
     pub fn closure(&mut self, fid: usize, env: Value) -> Value {
         Value::obj(self.bump(&[
             hdr(K_CLOSURE, 0, CL_SIZE, S_FUNCTION as u32),
             Value::UNDEFINED,
-            Value::num(fid as f64),
+            Value::raw(fid as u64),
             env,
             Value::UNDEFINED,
-            Value::num(0.),
+            Value::raw(0),
         ]))
     }
 
@@ -381,7 +382,7 @@ impl Vm {
         let c = self.closure(ctor, env);
         let h = c.as_obj().unwrap() as usize;
         self.h.words[h + CL_PROTO] = proto;
-        self.h.words[h + CL_ISHAPE] = Value::num(ishape as f64);
+        self.h.words[h + CL_ISHAPE] = Value::raw(ishape as u64);
         c
     }
 
@@ -401,16 +402,16 @@ impl Vm {
 
     /// Calls a generator function's closure from setup: the generator object.
     pub fn generator(&mut self, clo: Value) -> Value {
-        let fid = self.h.words[clo.as_obj().unwrap() as usize + CL_FUNC].num_unchecked() as usize;
+        let fid = self.h.words[clo.as_obj().unwrap() as usize + CL_FUNC].as_raw() as usize;
         let n = self.prog.funcs[fid].nregs as usize;
         let mut w = vec![
             hdr(K_GEN, 0, G_REGS + n, S_GEN as u32),
             Value::UNDEFINED,
             Value::num(GEN_START),
-            Value::num(fid as f64),
+            Value::raw(fid as u64),
             clo,
-            Value::num(0.),
-            Value::num(0.),
+            Value::raw(0),
+            Value::raw(0),
         ];
         w.extend(std::iter::repeat(Value::UNDEFINED).take(n));
         Value::obj(self.bump(&w))
@@ -444,7 +445,7 @@ impl Vm {
 
     /// Starts `main` (a closure) with `fuel` units; `resume` continues it.
     pub fn start(&mut self, clo: Value, fuel: i64) -> Outcome {
-        let fid = self.h.words[clo.as_obj().unwrap() as usize + CL_FUNC].num_unchecked() as u32;
+        let fid = self.h.words[clo.as_obj().unwrap() as usize + CL_FUNC].as_raw() as u32;
         let n = self.prog.funcs[fid as usize].nregs as usize;
         for r in &mut self.regs[..n] {
             *r = Value::UNDEFINED;
@@ -464,7 +465,7 @@ impl Vm {
     }
 
     pub fn start_with(&mut self, clo: Value, fuel: i64, host: &mut dyn Host) -> Outcome {
-        let fid = self.h.words[clo.as_obj().unwrap() as usize + CL_FUNC].num_unchecked() as u32;
+        let fid = self.h.words[clo.as_obj().unwrap() as usize + CL_FUNC].as_raw() as u32;
         self.frames.clear();
         self.frames.push(Frame { fid, pc: 0, base: 0, ret: 0, kind: FrameKind::Entry, clo, gen: Value::UNDEFINED });
         self.fuel_given += fuel;
