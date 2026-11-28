@@ -127,13 +127,15 @@ impl Vm {
     pub fn new(program: Program, config: Config) -> Result<Self, RunError> {
         program.verify().map_err(RunError::Verify)?;
         let block_cost = block_costs(&program);
+        let mut registers = Vec::with_capacity(256);
+        registers.resize(usize::from(program.registers), Value::UNDEFINED);
         Ok(Self {
-            registers: vec![Value::UNDEFINED; usize::from(program.registers)],
+            registers,
             caches: vec![Cache::default(); usize::from(program.cache_sites)],
             pc: program.entry,
             program,
             heap: Heap::default(),
-            frames: Vec::new(),
+            frames: Vec::with_capacity(64),
             base: 0,
             fuel_spent: 0,
             edge_started: false,

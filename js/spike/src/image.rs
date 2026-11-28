@@ -104,7 +104,8 @@ pub(crate) fn decode(program: Program, bytes: &[u8]) -> Result<Vm, RunError> {
     let fuel_spent = input.u64()?;
     let edge_started = input.boolean()?;
     let allocations = input.u64()?;
-    let registers = input.values()?;
+    let mut registers = input.values()?;
+    registers.reserve(256usize.saturating_sub(registers.len()));
     let frame_count = input.u32()? as usize;
     let mut frames = Vec::with_capacity(frame_count);
     for _ in 0..frame_count {
