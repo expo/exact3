@@ -39,6 +39,7 @@ impl Kernel {
             "let sink;
 const opaqueCells=[];
 function opaque(x){{opaqueCells.push(x);return opaqueCells[opaqueCells.length-1]}}
+opaque(()=>sink);
 {}
 function main(){{let s=0;for(let i=0;i<{};i++){{{}}}return s==={}?{}:-1}}
 ",
@@ -71,23 +72,24 @@ pub(crate) fn main_loop(a: &mut Asm, i: u8, n: u8, iters: u32, answer: f64, code
     a.op(Op::LoadI { d: 15, i: -1 }).op(Op::Ret { s: 15 });
 }
 
-pub(crate) struct B {
-    pub(crate) p: Program,
-    pub(crate) funcs: Vec<Func>,
+/// A kernel's program under construction.
+pub struct B {
+    pub p: Program,
+    pub funcs: Vec<Func>,
     fuse: bool,
 }
 impl B {
-    pub(crate) fn new(fuse: bool) -> B {
+    pub fn new(fuse: bool) -> B {
         B { p: Program::base(), funcs: vec![], fuse }
     }
-    pub(crate) fn func(&mut self, name: &'static str, np: u8, nr: u8, kind: Kind, f: impl FnOnce(&mut Asm, &mut Program)) -> u16 {
+    pub fn func(&mut self, name: &'static str, np: u8, nr: u8, kind: Kind, f: impl FnOnce(&mut Asm, &mut Program)) -> u16 {
         let mut a = Asm::new(self.fuse);
         f(&mut a, &mut self.p);
         self.funcs.push(a.finish(name, np, nr, kind));
         (self.funcs.len() - 1) as u16
     }
     /// The realm, its module environment of `slots` and `main`'s closure.
-    pub(crate) fn realm(mut self, slots: usize, main: u16, atoms: &[&'static str]) -> (Vm, Value, Value) {
+    pub fn realm(mut self, slots: usize, main: u16, atoms: &[&'static str]) -> (Vm, Value, Value) {
         for a in atoms {
             self.p.atom(a);
         }
@@ -102,7 +104,7 @@ impl B {
     }
 }
 
-pub(crate) fn set(vm: &mut Vm, env: Value, slot: u8, v: Value) {
+pub fn set(vm: &mut Vm, env: Value, slot: u8, v: Value) {
     let h = env.as_obj().unwrap() as usize;
     vm.h.words[h + ENV_SLOT0 + slot as usize] = v;
 }

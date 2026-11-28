@@ -318,6 +318,15 @@ impl Vm {
                 Op::IncJLt { a, b, t } => {
                     #[cfg(not(feature = "block-fuel"))]
                     {
+                        // The pair costs two: stop before it if the second
+                        // unit is not there.
+                        if fuel < 1 {
+                            fuel += 1;
+                            pc -= 1;
+                            frames.last_mut().unwrap().pc = pc as u32;
+                            *fuel_left = fuel;
+                            return Outcome::Fuel;
+                        }
                         fuel -= 1;
                     }
                     let (x, y) = (r!(a), r!(b));

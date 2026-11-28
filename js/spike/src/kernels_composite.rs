@@ -11,6 +11,7 @@ use crate::value::Value;
 pub const SCHEMA_JS: &str = "let sink;
 const opaqueCells=[];
 function opaque(x){opaqueCells.push(x);return opaqueCells[opaqueCells.length-1]}
+opaque(()=>sink);
 const checks=opaque([
   function(v){return v>=0?v:-1},
   function(v){return v<1000000?v+1:-1},

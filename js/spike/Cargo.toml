@@ -8,9 +8,6 @@ license = "MIT OR Apache-2.0"
 # A standalone spike: its own workspace, no dependencies.
 [workspace]
 
-[lib]
-crate-type = ["rlib", "cdylib"]
-
 [features]
 # Axis alternatives, each measured against the default.
 enum-values = []
