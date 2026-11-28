@@ -58,11 +58,14 @@ pub enum Defect {
     SelectorSyncOnly,
     /// Creation that finds the partition directory present only syncs its parent.
     ParentSyncOnly,
-    /// A publication refused before its first visible write keeps the refused manifest as
-    /// the host's view of its slot.
-    ManifestViewKept,
-    /// An open takes a root or manifest whose counter cannot advance.
+    /// An open takes a root whose counter cannot advance.
     CountersUnchecked,
+    /// An open reads slots of another header version as its own.
+    VersionUnchecked,
+    /// An open reads a manifest file at the root's generation, as version 2's did.
+    OpenReadsManifest,
+    /// An open takes the next file number from the directory listing, not the root.
+    NextFromListing,
     /// Creation's resumption removes the leftovers it judged before it judges the rest.
     RemovesBeforeJudging,
     /// A publication that first appends to a staged file does not sync it.

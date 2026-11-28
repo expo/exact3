@@ -2,9 +2,9 @@
   "recorded": "Unsigned release device executables. The content digest excludes the LC_UUID payload and is printed for comparison.",
   "hello": {
     "executable_bytes": 3873064,
-    "sha256": "83a312e34ce49a2ccc570cc81733898ba04e72008d9f3712c87aabdc4d0c707b",
-    "content_sha256": "e911375d9a85e16199364f17dfaf60baee46979c799b421f3609f4b7228b0d0d",
-    "why": "A lists row installs the list feedback entry, so a product with no list links none of the list feedback turn",
+    "sha256": "171b794ef8219b46a7fdfe61df443feab78278f50cf9b556d1863a984c9a35c0",
+    "content_sha256": "dcd9e983aed458c922c5d4f914fc184a187f88ceec6bb4ff50ca5f0e1ab20a72",
+    "why": "Sibling ordering stops at each node that owns a view, so a view inside a mounted child is not re-added when the container orders its children.",
     "sections": {
       "__DATA,__bss": 168,
       "__DATA,__data": 9320,
@@ -24,7 +24,7 @@
       "__TEXT,__const": 250580,
       "__TEXT,__constg_swiftt": 432,
       "__TEXT,__cstring": 32762,
-      "__TEXT,__eh_frame": 27048,
+      "__TEXT,__eh_frame": 27080,
       "__TEXT,__gcc_except_tab": 3456,
       "__TEXT,__objc_classname": 303,
       "__TEXT,__objc_methlist": 1820,
@@ -37,15 +37,15 @@
       "__TEXT,__swift5_protos": 4,
       "__TEXT,__swift5_typeref": 270,
       "__TEXT,__swift5_types": 32,
-      "__TEXT,__text": 3319416,
-      "__TEXT,__unwind_info": 22136
+      "__TEXT,__text": 3320836,
+      "__TEXT,__unwind_info": 22208
     }
   },
   "notes": {
     "executable_bytes": 4380656,
-    "sha256": "63e4f5c24959603145777d7936e74e2b531d30d15435db4d0e86a727e8c9520a",
-    "content_sha256": "f98f002c5da9940b6cb3853ef73db3a7d663ac444f8fc9dba1562209db70cb18",
-    "why": "A lists row installs the list feedback entry, so a product with no list links none of the list feedback turn",
+    "sha256": "fe9690ac4fbe4708e95fe9a40a3fd23ff34d9a05c080468349358b4bb63fa55d",
+    "content_sha256": "15495326c7989c045fdb940c4d1853950bd920a20b82395eadb303f15319031f",
+    "why": "Sibling ordering stops at each node that owns a view, so a view inside a mounted child is not re-added when the container orders its children.",
     "sections": {
       "__DATA,__bss": 984,
       "__DATA,__data": 10712,
@@ -65,7 +65,7 @@
       "__TEXT,__const": 256684,
       "__TEXT,__constg_swiftt": 1136,
       "__TEXT,__cstring": 37414,
-      "__TEXT,__eh_frame": 29476,
+      "__TEXT,__eh_frame": 29532,
       "__TEXT,__gcc_except_tab": 3460,
       "__TEXT,__objc_classname": 821,
       "__TEXT,__objc_methlist": 3284,
@@ -81,15 +81,15 @@
       "__TEXT,__swift5_reflstr": 90,
       "__TEXT,__swift5_typeref": 1700,
       "__TEXT,__swift5_types": 96,
-      "__TEXT,__text": 3753968,
-      "__TEXT,__unwind_info": 26776
+      "__TEXT,__text": 3755056,
+      "__TEXT,__unwind_info": 26808
     }
   },
   "images": {
     "executable_bytes": 4301976,
-    "sha256": "975d4ee0cbd886726866f92e0e141c0ac7a63f4fa9f36add7b1c7b8117b122bb",
-    "content_sha256": "be51fbbffea5ca0590aa8855a9a7e2da113fbc85ed393249fb5f1ab61cb31fb1",
-    "why": "A lists row installs the list feedback entry, so a product with no list links none of the list feedback turn",
+    "sha256": "cbd5e561f1ec966dc7009c1d28b75f127c34e78a487337b1f2487c184ed026b1",
+    "content_sha256": "1a33816d71bd61bde4637fbf955958647fa4385dc87d97ff0a3f593e5f02f090",
+    "why": "Sibling ordering stops at each node that owns a view, so a view inside a mounted child is not re-added when the container orders its children.",
     "sections": {
       "__DATA,__bss": 696,
       "__DATA,__data": 11240,
@@ -125,15 +125,15 @@
       "__TEXT,__swift5_reflstr": 90,
       "__TEXT,__swift5_typeref": 1412,
       "__TEXT,__swift5_types": 104,
-      "__TEXT,__text": 3682128,
-      "__TEXT,__unwind_info": 26976
+      "__TEXT,__text": 3683304,
+      "__TEXT,__unwind_info": 26984
     }
   },
   "list": {
-    "executable_bytes": 4459152,
-    "sha256": "e66546ef7c6d22fbe93b676ca3577dde3d1baf774e1ee77f449cbfbf329e2375",
-    "content_sha256": "4123e272e0bee8976a6dde1d3d75960de8576bea09644f2ca77a847d1beb441d",
-    "why": "A lists row installs the list feedback entry, so a product with no list links none of the list feedback turn",
+    "executable_bytes": 4459232,
+    "sha256": "2f35ecd5bf51be908809eaa9b6855adf02d8016d5d099473ddc3609717b6226b",
+    "content_sha256": "c645a53031619f1e69b05de862f79e9c44f215f27841ed6da35b19a88fa62142",
+    "why": "Sibling ordering stops at each node that owns a view, so a view inside a mounted child is not re-added when the container orders its children.",
     "sections": {
       "__DATA,__bss": 216,
       "__DATA,__data": 10776,
@@ -146,13 +146,13 @@
       "__DATA,__thread_data": 608,
       "__DATA,__thread_vars": 552,
       "__DATA_CONST,__const": 130568,
-      "__DATA_CONST,__got": 2632,
+      "__DATA_CONST,__got": 2640,
       "__DATA_CONST,__objc_classlist": 112,
       "__DATA_CONST,__objc_imageinfo": 8,
       "__DATA_CONST,__objc_protolist": 72,
       "__TEXT,__const": 255384,
       "__TEXT,__constg_swiftt": 1060,
-      "__TEXT,__cstring": 37726,
+      "__TEXT,__cstring": 37755,
       "__TEXT,__eh_frame": 27604,
       "__TEXT,__gcc_except_tab": 3460,
       "__TEXT,__objc_classname": 789,
@@ -160,7 +160,7 @@
       "__TEXT,__objc_methname": 9420,
       "__TEXT,__objc_methtype": 6047,
       "__TEXT,__objc_stubs": 2944,
-      "__TEXT,__stubs": 3216,
+      "__TEXT,__stubs": 3228,
       "__TEXT,__swift5_capture": 96,
       "__TEXT,__swift5_entry": 8,
       "__TEXT,__swift5_fieldmd": 160,
@@ -169,15 +169,15 @@
       "__TEXT,__swift5_reflstr": 90,
       "__TEXT,__swift5_typeref": 1054,
       "__TEXT,__swift5_types": 84,
-      "__TEXT,__text": 3845444,
-      "__TEXT,__unwind_info": 26008
+      "__TEXT,__text": 3846300,
+      "__TEXT,__unwind_info": 26016
     }
   },
   "navigation": {
     "executable_bytes": 4601328,
-    "sha256": "ff84c9f3cbdedf82a01375ceeaeacf599ac37b785bc315025d32e0d426466ec2",
-    "content_sha256": "964b50681188133ab8242d8d9e693decd1595d8e34f80ab8481b773b528cf8b6",
-    "why": "A lists row installs the list feedback entry, so a product with no list links none of the list feedback turn",
+    "sha256": "a0e1b2a7d1da45a34e2f36d409f077b1aef5c3459a7c5377aa0416847cb8086b",
+    "content_sha256": "4f38a323031d6d81ae5cb499c5632d558d63d507d39d26924b10bf090784e362",
+    "why": "Sibling ordering stops at each node that owns a view, so a view inside a mounted child is not re-added when the container orders its children.",
     "sections": {
       "__DATA,__bss": 4920,
       "__DATA,__data": 12024,
@@ -189,7 +189,7 @@
       "__DATA,__thread_bss": 672,
       "__DATA,__thread_data": 608,
       "__DATA,__thread_vars": 552,
-      "__DATA_CONST,__const": 131232,
+      "__DATA_CONST,__const": 131208,
       "__DATA_CONST,__got": 3344,
       "__DATA_CONST,__objc_classlist": 168,
       "__DATA_CONST,__objc_imageinfo": 8,
@@ -197,7 +197,7 @@
       "__TEXT,__const": 268476,
       "__TEXT,__constg_swiftt": 1660,
       "__TEXT,__cstring": 37798,
-      "__TEXT,__eh_frame": 32812,
+      "__TEXT,__eh_frame": 32892,
       "__TEXT,__gcc_except_tab": 3456,
       "__TEXT,__objc_classname": 1045,
       "__TEXT,__objc_methlist": 2964,
@@ -210,8 +210,8 @@
       "__TEXT,__swift5_protos": 4,
       "__TEXT,__swift5_typeref": 2227,
       "__TEXT,__swift5_types": 144,
-      "__TEXT,__text": 3937808,
-      "__TEXT,__unwind_info": 28824
+      "__TEXT,__text": 3938920,
+      "__TEXT,__unwind_info": 28864
     },
     "control_linked_text_bytes": 4265572,
     "linked_text_bytes": 4265980,
@@ -221,9 +221,9 @@
     "unwind_info_bytes": 28344
   },
   "text-line-height": {
-    "executable_bytes": 4162336,
-    "sha256": "68a5c0b9d41519139f963298564fc0f9916842d5de154a1632f4675a0ab6cc96",
-    "content_sha256": "3a8624eff141c64a2a30e5b5ebeb3fc79f8aaed57c436e46c06d6f58cc274495",
-    "why": "A lists row installs the list feedback entry, so a product with no list links none of the list feedback turn"
+    "executable_bytes": 4162264,
+    "sha256": "7472c35988981d09050b4990e1a72251959b3abc2a7fe18315012d3d6bbf2052",
+    "content_sha256": "88b548ec9dd3d1d0304cb22c4065a7123fb653f3da7b4bb776156acbd93d09ce",
+    "why": "Sibling ordering stops at each node that owns a view, so a view inside a mounted child is not re-added when the container orders its children."
   }
 }

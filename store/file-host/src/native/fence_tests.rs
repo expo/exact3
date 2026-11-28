@@ -78,7 +78,7 @@ fn failed_directory_sync_at_retirement_fences_the_writer() {
     let mut h = host.create(root.path(), 11, 1).unwrap();
     h.commit(&batch(b"a", 20), Durability::Strict).unwrap();
     let mut unlinked = false;
-    // Only a retired log or run: an old manifest's retirement belongs to a publication.
+    // Only a retired log or run.
     fail(&h, move |op| {
         unlinked |= matches!(op, NativeOp::Unlink(p)
             if p.file_name().unwrap().to_string_lossy().starts_with(['l', 'r']));

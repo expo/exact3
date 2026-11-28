@@ -213,6 +213,7 @@ impl Census {
             Outcome::Partial(_) => "partial",
             Outcome::Derived(_) => "derived",
             Outcome::Unit(_) => "unit",
+            Outcome::Departs(_) => "departs",
         };
         *self.classes.entry((source, class)).or_default() += 1;
         for (property, value) in &uses.properties {

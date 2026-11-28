@@ -280,7 +280,7 @@ pub(super) fn run(
     if mutation == Mutation::None {
         assert_eq!(reads, counts);
         assert!(cells.iter().all(|(turn, _, _)| *turn == start as u64));
-        let turn = &engine.turns[start];
+        let turn = engine.export_turn(engine.turns[start].as_ref().unwrap());
         match turn.cause {
             Cause::Event(Event::Observed { record, ref value }) => {
                 assert_eq!((record.value_offset, record.value_count), (0, 0));
@@ -411,7 +411,9 @@ fn fieldless_observations_clear_the_dropped_cause() {
             assert!(turn_cells(&engine, index)
                 .iter()
                 .all(|(_, surface, reply)| !leaks(*surface, reply)));
-            let Cause::Event(Event::Observed { record, value }) = &engine.turns[index].cause else {
+            let Cause::Event(Event::Observed { record, value }) =
+                &engine.turns[index].as_ref().unwrap().cause
+            else {
                 panic!("a dropped observation retains its kind");
             };
             assert_eq!((record.value_offset, record.value_count), (0, 0));

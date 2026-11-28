@@ -521,14 +521,18 @@ fn refusing_or_cancelling_an_inset_keeps_the_accepted_fragment() {
         invalid.size[1] = LengthValue::Px(0.);
         invalid.inset[side] = value;
         job.write(move |tree| tree.set_style(child, invalid));
-        start(&mut job);
-        assert!(
-            matches!(
+        // The table stores an infinite fraction as not a number, which the
+        // job refuses when the layout starts; a percentage is refused when
+        // it is resolved.
+        let nan = LayoutRefusal::InvalidLength(UnitDiagnostic::NanInput);
+        let refused = match job.start(root, ConstraintSpace::default(), Solver::Flex) {
+            Err(refusal) => refusal == nan,
+            Ok(()) => matches!(
                 job.step(&mut Budget::new(u32::MAX)),
-                Poll::Refused(LayoutRefusal::InvalidLength(UnitDiagnostic::NanInput))
+                Poll::Refused(refusal) if refusal == nan
             ),
-            "side {side} accepted {value:?}"
-        );
+        };
+        assert!(refused, "side {side} accepted {value:?}");
         assert_eq!(job.accepted_root(), Some(moved_layout.root));
     }
 }

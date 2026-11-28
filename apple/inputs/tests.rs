@@ -167,6 +167,7 @@ fn captured_order(dispatch: Dispatch, presses: usize) -> (Vec<RecordedInput>, Op
     let mut queued = false;
     let mut ran = false;
     unsafe {
+        captured::both::exact_session_keep_turns(raw);
         assert!(exact_session_acknowledge(
             raw,
             &Acknowledgement::new(h.session, h.revision, h.generation),
@@ -417,7 +418,7 @@ fn field_completion_law(completions: usize) {
         }
         let (mut session, shown, target, ack) = field_reader_plan(&source, None);
         let raw = (&mut session as *mut SelectedSession).cast();
-        let from = session.engine().unwrap().turns(0).len() as u64;
+        let from = session.engine().unwrap().engine.next_turn_index();
         let start = std::time::Instant::now();
         for text in ["draft", "settled"] {
             let mut queued = false;
@@ -438,19 +439,19 @@ fn field_completion_law(completions: usize) {
             let mut ran = false;
             assert!(unsafe { captured::both::run_shown(raw, &mut ran) } && ran);
         }
-        let turns = session.engine().unwrap().turns(from);
+        let turns = session.engine().unwrap().engine.next_turn_index() - from;
         eprintln!(
             "{labels} retained labels, {} turns in {:?}",
-            turns.len(),
+            turns,
             start.elapsed()
         );
-        assert!(turns.len() <= 3, "completed value turn bound");
+        assert!(turns <= 3, "completed value turn bound");
         assert_eq!(
             field_slots(&mut session),
             [r#""settled""#, r#""settled""#, "2", "1"],
             "the settled value must reach Change",
         );
-        assert_eq!(turns.len(), 3, "completed value turn bound");
+        assert_eq!(turns, 3, "completed value turn bound");
     }
 }
 
@@ -510,7 +511,7 @@ fn captured_field_completion_refuses_foreign_and_stale_owners() {
     let (mut session, shown, target, ack) = both_readers();
     let raw = (&mut session as *mut SelectedSession).cast();
     let (_, foreign, _, _) = both_readers();
-    let from = session.engine().unwrap().turns(0).len() as u64;
+    let from = session.engine().unwrap().engine.next_turn_index();
     assert_eq!(
         post_field(raw, foreign, target, ack.generation, "not shown", false),
         (false, false)
@@ -789,7 +790,7 @@ fn oversized_key_is_refused_without_disclosing_it_in_diagnostics() {
         (true, true)
     );
     assert!(session.run());
-    assert_eq!(session.engine().unwrap().turns(0).len(), 2);
+    assert_eq!(session.engine().unwrap().engine.next_turn_index(), 2);
 }
 
 #[test]
@@ -869,6 +870,7 @@ fn captured_text_uses_the_supplied_privacy_of_a_revealed_editor() {
     const SAMPLE: &str = "delayed-edit-7c9f";
     for private in [false, true] {
         let (mut session, shown, target) = field_session_with_reader(None, "text");
+        session.keep_turns();
         let mut queued = false;
         assert!(unsafe {
             captured::exact_clock_shown_text_with_capture(
@@ -915,6 +917,7 @@ fn captured_text_uses_the_supplied_privacy_of_a_revealed_editor() {
 
 #[cfg(exact_native)]
 fn assert_private_turn(session: &mut SelectedSession, payload: &str) -> serde_json::Value {
+    session.keep_turns();
     assert!(session.run());
     let record = session
         .drive(&serde_json::json!({ "inspect": true }))
@@ -1003,11 +1006,8 @@ fn report_scroll(
 }
 
 #[cfg(exact_native)]
-fn one_scroll_turn(turns: &[Turn]) -> Result<&Turn, usize> {
-    match turns {
-        [turn] => Ok(turn),
-        _ => Err(turns.len()),
-    }
+fn scroll_turn_count(session: &mut SelectedSession, from: u64) -> u64 {
+    session.engine().unwrap().engine.next_turn_index() - from
 }
 
 #[cfg(exact_native)]
@@ -1017,7 +1017,7 @@ fn list_scroll(dialogs: bool) {
         assert_eq!(ack.generation == 1, !dialogs);
         let engine = session.engine().unwrap();
         assert_eq!(engine.engine.state(&["edges".into()]).unwrap(), ["0"]);
-        let before = engine.turns(0).len();
+        let before = engine.engine.next_turn_index();
         let start = std::time::Instant::now();
         assert!(
             report_scroll(&mut session, ack, &target, f64::from(48 * rows - 240)),
@@ -1025,10 +1025,9 @@ fn list_scroll(dialogs: bool) {
             String::from_utf8_lossy(session.error_output())
         );
         let elapsed = start.elapsed();
+        assert_eq!(scroll_turn_count(&mut session, before), 1);
         let engine = session.engine().unwrap();
-        let turns = engine.turns(0);
-        let turn = one_scroll_turn(&turns[before..])
-            .unwrap_or_else(|count| panic!("one scroll report ran {count} turns, expected one"));
+        let turn = engine.engine.latest_turn().unwrap();
         assert_eq!(turn.verdict, Verdict::Accepted);
         assert!(matches!(
             turn.cause,
@@ -1068,13 +1067,12 @@ fn list_scroll_with_dialog_commands_reaches_the_end() {
 fn list_scroll_work_bound_refuses_duplicate_delivery() {
     for rows in [12, 96] {
         let (mut session, stamp, target) = scroll_session(true, rows);
-        let before = session.engine().unwrap().turns(0).len();
+        let before = session.engine().unwrap().engine.next_turn_index();
         let offset = f64::from(48 * rows - 240);
         let started = std::time::Instant::now();
         assert!(report_scroll(&mut session, stamp, &target, offset));
         assert!(report_scroll(&mut session, stamp, &target, offset));
-        let turns = session.engine().unwrap().turns(0);
-        assert!(matches!(one_scroll_turn(&turns[before..]), Err(2)));
+        assert_eq!(scroll_turn_count(&mut session, before), 2);
         eprintln!(
             "{rows} rows: duplicate delivery exceeded the one-turn bound in {:?}",
             started.elapsed()
@@ -1124,3 +1122,6 @@ mod suspension_carrier;
 
 #[path = "suspension_wake_tests.rs"]
 mod suspension_wake;
+
+#[path = "tests/turn_retention.rs"]
+mod turn_retention;

@@ -10,7 +10,7 @@ impl<S: Answering> Interim<S> {
         match self.settle_before_posted(&mut observation) {
             Ok(()) => dispatch(self, observation),
             Err(Verdict::CommitRefused) => {
-                let from = self.turns.len();
+                let from = self.next_turn_index();
                 dispatch(self, observation);
                 let reason = format!(
                     "{:?}",
@@ -21,9 +21,7 @@ impl<S: Answering> Interim<S> {
                 if let Some(runner) = &mut self.runner {
                     runner.log(&reason);
                 }
-                if let Some(detail) = self.at.details.get_mut(from) {
-                    detail.refusal.get_or_insert(reason);
-                }
+                self.note_turn_refusal(from, reason);
                 Verdict::CommitRefused
             }
             Err(verdict) => verdict,

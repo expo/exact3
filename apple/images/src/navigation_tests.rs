@@ -102,7 +102,13 @@ impl Host {
     }
 
     fn run(&mut self, shown: bool, record: Event, expected_url: &str) {
-        let before = self.session().base.engine().unwrap().turns(0).len();
+        let before = self
+            .session()
+            .base
+            .engine()
+            .unwrap()
+            .engine
+            .next_turn_index();
         if shown {
             let mut ran = false;
             assert!(unsafe { exact_images_clock_shown_run_shown(self.raw, &mut ran) });
@@ -111,9 +117,12 @@ impl Host {
             assert!(unsafe { exact_images_run(self.raw) });
         }
         let engine = self.session().base.engine().unwrap();
-        let turns = engine.turns(0);
-        assert_eq!(turns.len(), before + 1, "expected one turn for {record:?}");
-        let turn = &turns[before];
+        assert_eq!(
+            engine.engine.next_turn_index(),
+            before + 1,
+            "expected one turn for {record:?}"
+        );
+        let turn = engine.engine.latest_turn().unwrap();
         assert_eq!(turn.cause, Cause::Event(record));
         let url = engine.url();
         println!(

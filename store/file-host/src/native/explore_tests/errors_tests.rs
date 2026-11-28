@@ -267,7 +267,7 @@ fn tree_bytes(root: &Path) -> u64 {
     bytes
 }
 
-/// The published state a later open reads: the selector, the slots, logs, manifests, runs.
+/// The published state a later open reads: the selector, the slots, logs, runs.
 fn published(root: &Path) -> BTreeMap<String, Vec<u8>> {
     Tree::take(root)
         .image()
@@ -441,8 +441,8 @@ impl<'a> Run<'a> {
             return;
         };
         let what = call(step);
-        // What an open or a reader relies on: the selector, the slots and every log or
-        // manifest there was. A new name no root names, or a run's bytes past its published
+        // What an open or a reader relies on: the selector, the slots and every log there
+        // was. A new name no root names, or a run's bytes past its published
         // end, is not a visible write.
         let after = published(self.path());
         let moved: Vec<&String> = before
@@ -1211,14 +1211,6 @@ fn the_stop_record_refuses_its_seeds() {
             Kind::Io,
             Defect::ReadsAfterStop,
             "refusal-changed",
-        ),
-        (
-            maintain,
-            2,
-            "exists manifest",
-            Kind::Io,
-            Defect::ManifestViewKept,
-            "answer-after-failure",
         ),
     ];
     for (history, step, class, kind, defect, law) in cases {

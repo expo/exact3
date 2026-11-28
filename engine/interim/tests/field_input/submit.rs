@@ -231,7 +231,7 @@ fn burst(seed: Seed) {
             let mut shown = Snapshot::default();
             publish(&mut engine, &mut shown);
             let field = target(&mut engine, &shown, "field");
-            let before = engine.retained_turn_count();
+            let before = engine.next_turn_index();
             edit(&mut engine, field, "a");
             if seed == Seed::Reordered {
                 submit(&mut engine, field, Seed::None);
@@ -255,7 +255,7 @@ fn burst(seed: Seed) {
                 "Return reads the preceding edit"
             );
             assert_eq!(field_value(&shown, field), "");
-            assert_eq!(engine.retained_turn_count() - before, 3);
+            assert_eq!(engine.next_turn_index() - before, 3);
             assert!(engine.take_revision().unwrap().is_none());
             eprintln!(
                 "{} mounted inputs: three turns and one answer in {:?}",
@@ -294,10 +294,10 @@ fn retired(seed: Seed) {
         submit(&mut engine, old, Seed::None);
         assert_eq!(engine.run(), Verdict::Accepted);
         publish(&mut engine, &mut shown);
-        let before = engine.retained_turn_count();
+        let before = engine.next_turn_index();
         assert_eq!(engine.run(), Verdict::Dropped, "retired press");
         assert_eq!(engine.run(), Verdict::Dropped, "retired submit");
-        assert_eq!(engine.retained_turn_count(), before);
+        assert_eq!(engine.next_turn_index(), before);
         assert!(engine.take_revision().unwrap().is_none());
 
         press(&mut engine, &shown, "replace");
@@ -436,14 +436,14 @@ fn refused_mount_cannot_submit_but_a_surviving_shown_mount_can() {
             engine.refuse(Acknowledgement::new(h.session, h.revision, h.generation)),
             Verdict::Accepted
         );
-        let before = engine.retained_turn_count();
+        let before = engine.next_turn_index();
         submit(&mut engine, field, Seed::None);
         assert_eq!(
             engine.run(),
             Verdict::Dropped,
             "refused mount cannot submit"
         );
-        assert_eq!(engine.retained_turn_count(), before);
+        assert_eq!(engine.next_turn_index(), before);
         submit(&mut engine, survivor, Seed::None);
         assert_eq!(engine.run(), Verdict::Accepted);
         publish(&mut engine, &mut shown);

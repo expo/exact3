@@ -43,6 +43,10 @@ pub const CORPORA: &[Corpus] = &[
     Corpus::new(Family::Replaced, 12000, 12500),
     Corpus::new(Family::Deep, 13000, 13500),
     Corpus::new(Family::Columns, 14000, 14500),
+    Corpus::new(Family::LineClamp, 15000, 15500),
+    Corpus::new(Family::ButtonContent, 16000, 16500),
+    Corpus::new(Family::GridStyle, 17000, 17500),
+    Corpus::new(Family::LengthMath, 18000, 18500),
 ];
 
 impl Corpus {

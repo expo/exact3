@@ -515,6 +515,28 @@ fn read_unit(bytes: &[u8], at: usize) -> U {
     U::from_raw(i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()))
 }
 
+/// The line box top and height of the record at byte `at`, whether the line
+/// holds both glyphs and an atomic inline, and where the next record begins;
+/// none past the last record.
+pub fn line_box_at(bytes: &[u8], at: usize) -> Option<((U, U), bool, usize)> {
+    if at >= bytes.len() {
+        return None;
+    }
+    let word = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize;
+    let mut next = at + 32 + 20 + 1;
+    let glyphs = word(next);
+    next += 8 + 48 * glyphs;
+    next += 8;
+    let atomics = word(next);
+    next += 8 + 40 * atomics;
+    let mixed = glyphs > 0 && atomics > 0;
+    Some((
+        (read_unit(bytes, at + 36), read_unit(bytes, at + 40)),
+        mixed,
+        next,
+    ))
+}
+
 /// Each line box's top and height, in record order.
 pub fn line_boxes(bytes: &[u8]) -> Vec<(U, U)> {
     line_records(bytes)

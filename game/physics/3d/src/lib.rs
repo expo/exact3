@@ -187,3 +187,7 @@ mod added_hulls;
 #[cfg(test)]
 #[path = "../tests/common/query_shapes.rs"]
 mod query_test_shapes;
+
+#[cfg(all(test, debug_assertions))]
+#[path = "../tests/unit/mesh_cost.rs"]
+mod mesh_cost;

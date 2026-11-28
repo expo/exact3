@@ -1,7 +1,7 @@
 use crate::property::{Kind, Property, Size};
 use exact_layout::{
-    AlignSelf, BoxStyle, Direction, Display, GridAlignment, LayoutUnit, LeafMetrics, LeafSizing,
-    Overflow, Position, TextStyle, UnicodeBidi, VerticalAlign,
+    AlignSelf, BoxSizing, BoxStyle, Direction, Display, GridAlignment, LayoutSides, LayoutUnit,
+    LeafMetrics, LeafSizing, Overflow, Position, TextAlign, TextStyle, UnicodeBidi, VerticalAlign,
 };
 use std::{fmt::Write, num::NonZeroU16};
 
@@ -12,6 +12,7 @@ pub enum Element {
     #[default]
     Div,
     Span,
+    Button,
     Image([NonZeroU16; 2]),
     #[cfg(test)]
     Svg(Option<[u16; 2]>),
@@ -35,6 +36,7 @@ impl Element {
         match self {
             Self::Div => "div",
             Self::Span => "span",
+            Self::Button => "button",
             Self::Image(_) => "img",
             #[cfg(test)]
             Self::Svg(_) => "svg",
@@ -44,6 +46,7 @@ impl Element {
     fn display(self) -> Display {
         match self {
             Self::Div => Display::Block,
+            Self::Button => Display::InlineBlock,
             Self::Span | Self::Image(_) => Display::Inline,
             #[cfg(test)]
             Self::Svg(_) => Display::Inline,
@@ -128,11 +131,22 @@ impl Node {
         style.grid_container.align_items = GridAlignment::Standard(AlignSelf::Normal);
         style.grid_container.justify_items = GridAlignment::Standard(AlignSelf::Normal);
         let mut text = inherited.clone();
+        if self.element == Element::Button {
+            style.box_sizing = BoxSizing::BorderBox;
+            style.border = LayoutSides {
+                top: LayoutUnit::from_raw(128),
+                right: LayoutUnit::from_raw(128),
+                bottom: LayoutUnit::from_raw(128),
+                left: LayoutUnit::from_raw(128),
+            };
+            style.padding = [1., 6., 1., 6.].map(exact_layout::LengthValue::Px);
+            text.text_align = TextAlign::Center;
+        }
         // The user-agent style sheet gives a `div` `unicode-bidi: isolate`; the
         // property is not inherited.
         text.unicode_bidi = match self.element {
             Element::Div => UnicodeBidi::Isolate,
-            Element::Span | Element::Image(_) => UnicodeBidi::Normal,
+            Element::Span | Element::Button | Element::Image(_) => UnicodeBidi::Normal,
             #[cfg(test)]
             Element::Svg(_) => UnicodeBidi::Normal,
         };

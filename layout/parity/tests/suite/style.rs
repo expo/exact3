@@ -1,8 +1,10 @@
 use exact_layout::*;
-use exact_layout_grid::MAX_GRID_TRACKS;
+use exact_layout_grid::{GridLineNames, MAX_GRID_TRACKS};
 
 #[path = "effects.rs"]
 mod effects;
+#[path = "length_math.rs"]
+mod length_math;
 
 pub type Missing = &'static str;
 
@@ -24,30 +26,13 @@ fn number(v: &str) -> f32 {
 }
 
 fn length(v: &str, table: &mut CalcTable) -> Result<LengthValue, Missing> {
-    if let Some(body) = v.strip_prefix("calc(").and_then(|v| v.strip_suffix(')')) {
-        let mut expression = CalcExpression::default();
-        let mut sign = 1.;
-        for word in body.split_whitespace() {
-            match word {
-                "+" => sign = 1.,
-                "-" => sign = -1.,
-                _ => {
-                    if let Some(p) = word.strip_suffix('%') {
-                        // The authored decimal term stays exact, as a plain percentage does.
-                        let p: AuthoredPercentage = p.parse()?;
-                        let p = if sign < 0. { p.negated() } else { p };
-                        expression.percent = expression.percent.checked_add(p).ok_or("calc")?;
-                    } else {
-                        expression.px += sign
-                            * word
-                                .trim_end_matches("px")
-                                .parse::<f64>()
-                                .map_err(|_| "calc")?;
-                    }
-                }
-            }
-        }
-        return Ok(LengthValue::Calc(table.insert(expression)));
+    if ["calc(", "min(", "max(", "clamp("]
+        .iter()
+        .any(|prefix| v.starts_with(prefix))
+    {
+        return Ok(LengthValue::Calc(
+            table.insert_value(length_math::calculation(v)?),
+        ));
     }
     Ok(if v == "auto" {
         LengthValue::Auto
@@ -60,6 +45,33 @@ fn length(v: &str, table: &mut CalcTable) -> Result<LengthValue, Missing> {
     } else {
         return Err("keyword-size");
     })
+}
+
+/// A padding length: a calculated one that can be negative is held at zero
+/// (CSS Values 4 §10.12), as `max(0px, value)`; margins and insets keep
+/// their sign.
+fn padding_length(v: &str, table: &mut CalcTable) -> Result<LengthValue, Missing> {
+    use exact_layout::{CalcExpression, CalcFunction, CalcValue};
+    if !["calc(", "min(", "max(", "clamp("]
+        .iter()
+        .any(|prefix| v.starts_with(prefix))
+    {
+        return length(v, table);
+    }
+    let value = length_math::calculation(v)?;
+    let signed = match &value {
+        CalcValue::Linear(e) => e.px < 0. || e.fraction < 0. || e.percent.fraction() < 0.,
+        CalcValue::Compare(_) => true,
+    };
+    let value = if signed {
+        CalcValue::compare(
+            CalcFunction::Max,
+            vec![CalcExpression::default().into(), value],
+        )?
+    } else {
+        value
+    };
+    Ok(LengthValue::Calc(table.insert_value(value)))
 }
 
 fn tracks(v: &str, table: &mut CalcTable) -> Result<Vec<GridTrackSize>, Missing> {
@@ -133,10 +145,6 @@ fn track(w: &str, table: &mut CalcTable) -> Result<GridTrackSize, Missing> {
                 track(hi.trim(), table)?,
             )))
         }
-        _ if w.starts_with("min(") => {
-            let (a, b) = w[4..w.len() - 1].split_once(',').ok_or("grid-track")?;
-            GridTrackSize::MinLength([length(a.trim(), table)?, length(b.trim(), table)?])
-        }
         _ if w.ends_with("fr") => GridTrackSize::Fr(number(w.trim_end_matches("fr"))),
         _ => GridTrackSize::Length(length(w, table)?),
     })
@@ -165,7 +173,7 @@ fn grid(display: Display) -> bool {
     matches!(display, Display::Grid | Display::InlineGrid)
 }
 
-fn grid_line(value: &str) -> Result<GridLine, Missing> {
+fn grid_line(value: &str, names: Option<&GridLineNames>, end: bool) -> Result<GridLine, Missing> {
     let value = value.trim();
     if value == "auto" {
         return Ok(GridLine::Auto);
@@ -178,12 +186,16 @@ fn grid_line(value: &str) -> Result<GridLine, Missing> {
             .map(GridLine::Span)
             .ok_or("grid-placement-from-style");
     }
-    value
-        .parse()
-        .ok()
-        .filter(|&n| n != 0)
-        .map(GridLine::Line)
-        .ok_or("grid-placement-from-style")
+    if let Ok(line) = value.parse::<i32>() {
+        return (line != 0)
+            .then_some(GridLine::Line(line))
+            .ok_or("grid-placement-from-style");
+    }
+    // A start edge prefers `name-start`, an end edge `name-end` (CSS Grid 2
+    // §8.3.1), as the corpus resolves them.
+    names.map_or(Err("grid-placement-from-style"), |names| {
+        names.resolve_edge(value, end)
+    })
 }
 
 fn grid_alignment(value: &str) -> Result<GridAlignment, Missing> {
@@ -212,6 +224,8 @@ pub struct Computed {
     pub style: BoxStyle,
     pub text: TextStyle,
     containing_effect: bool,
+    named_lines: [Option<GridLineNames>; 2],
+    self_aligned_items: Option<bool>,
 }
 
 pub fn compute(
@@ -265,6 +279,7 @@ pub fn compute_for_node_with_columns(
     let mut justify_self = "auto";
     let mut align_self = "auto";
     let mut align_items = "normal";
+    let mut named_lines = [None, None];
     let mut grid_placement = [["auto"; 2]; 2];
     let mut physical_overflow = [None; 2];
     let mut effects = [None; 6];
@@ -357,6 +372,16 @@ pub fn compute_for_node_with_columns(
                 let axis = usize::from(name == "grid-template-rows");
                 let repeat = &mut s.grid_container.auto_repeat[axis];
                 *repeat = None;
+                let template;
+                let v = if v.contains(['[', ']']) {
+                    let (tracks, lines) = GridLineNames::split_template(v)?;
+                    template = tracks;
+                    named_lines[axis] = Some(lines);
+                    &template
+                } else {
+                    named_lines[axis] = None;
+                    v
+                };
                 let list = track_list(v, table, Some(repeat))?;
                 if axis == 0 {
                     s.grid.columns = list;
@@ -460,7 +485,7 @@ pub fn compute_for_node_with_columns(
             }
             _ if name.starts_with("border-radius-") => (),
             _ if name.starts_with("padding-") => {
-                s.padding[side(&name[8..]).unwrap()] = length(v, table)?
+                s.padding[side(&name[8..]).unwrap()] = padding_length(v, table)?
             }
             _ if name.starts_with("margin-") => {
                 s.margin[side(&name[7..]).unwrap()] = length(v, table)?
@@ -496,10 +521,15 @@ pub fn compute_for_node_with_columns(
                 }
             }
             "break-before" | "break-after" | "break-inside" | "widows" | "orphans" => (),
+            // The recording's paragraph clamp is the standard property, which
+            // the pinned browser ignores; the solver lays out only the legacy
+            // clamp, as the corpus does, and refuses this spelling by key.
             "line-clamp" if v == "0" => (),
             "line-clamp" => return Err("line-clamp"),
             "appearance" if matches!(v, "auto" | "none") => (),
             "zoom" => return Err("zoom"),
+            // Areas are not lowered by this parser.
+            "grid-template-areas" | "grid-area" => return Err("grid-template-areas"),
             _ => panic!("unmapped CSS declaration {declaration}"),
         }
     }
@@ -516,31 +546,103 @@ pub fn compute_for_node_with_columns(
         effect.lower(&mut s)?;
     }
     let grid_child = parent.is_some_and(|p| grid(p.style.display));
+    let mut self_aligned_items = None;
     if grid(s.display) {
         s.grid_container.justify_items = grid_alignment(justify_items)?;
         s.grid_container.align_items = grid_alignment(align_items)?;
+    } else if matches!(s.display, Display::Flex | Display::InlineFlex)
+        && matches!(align_items, "self-start" | "self-end")
+    {
+        self_aligned_items = Some(align_items == "self-start");
     } else {
         s.align_items = keyword!(align_items,AlignItems,"normal"=>Normal,"stretch"=>Stretch,"start"=>Start,"end"=>End,"center"=>Center,"flex-start"=>FlexStart,"flex-end"=>FlexEnd,"baseline"=>Baseline);
     }
     if grid_child {
         s.grid_item.justify_self = grid_alignment(justify_self)?;
         s.grid_item.align_self = grid_alignment(align_self)?;
-        for (out, [start, end]) in s.grid_item.placement.iter_mut().zip(grid_placement) {
-            *out = [grid_line(start)?, grid_line(end)?];
+        let parent = parent.unwrap();
+        for (axis, (out, [start, end])) in s
+            .grid_item
+            .placement
+            .iter_mut()
+            .zip(grid_placement)
+            .enumerate()
+        {
+            let names = parent.named_lines[axis].as_ref();
+            *out = [
+                grid_line(start, names, false)?,
+                grid_line(end, names, true)?,
+            ];
         }
     } else {
-        s.align_self = keyword!(align_self,AlignSelf,"auto"=>Auto,"normal"=>Normal,"stretch"=>Stretch,"start"=>Start,"end"=>End,"center"=>Center,"flex-start"=>FlexStart,"flex-end"=>FlexEnd,"baseline"=>Baseline);
+        let self_edge = parent
+            .filter(|p| matches!(p.style.display, Display::Flex | Display::InlineFlex))
+            .and_then(|p| {
+                let start = match align_self {
+                    "auto" => p.self_aligned_items?,
+                    "self-start" => true,
+                    "self-end" => false,
+                    _ => return None,
+                };
+                let axis = if matches!(
+                    p.style.flex_direction,
+                    FlexDirection::Column | FlexDirection::ColumnReverse
+                ) {
+                    0
+                } else {
+                    1
+                };
+                let reverse = if axis == 0 {
+                    p.style.writing.direction != s.writing.direction
+                } else {
+                    (p.style.writing.mode == WritingMode::VerticalRl)
+                        != (s.writing.mode == WritingMode::VerticalRl)
+                };
+                Some(if start ^ reverse {
+                    AlignSelf::Start
+                } else {
+                    AlignSelf::End
+                })
+            });
+        s.align_self = if let Some(edge) = self_edge {
+            edge
+        } else {
+            keyword!(align_self,AlignSelf,"auto"=>Auto,"normal"=>Normal,"stretch"=>Stretch,"start"=>Start,"end"=>End,"center"=>Center,"flex-start"=>FlexStart,"flex-end"=>FlexEnd,"baseline"=>Baseline)
+        };
     }
     if !allow_columns && s.display == Display::Block && columns.into_iter().any(|active| active) {
         return Err("multicol");
     }
-    if matches!(s.display, Display::Block | Display::InlineBlock) && justify_items != "normal" {
-        return Err("justify-items-from-style");
+    // Block containers align their in-flow block-level children inline
+    // (CSS Box Alignment 3 §6.1); `legacy` inheritance and positioned boxes
+    // are refused.
+    if matches!(s.display, Display::Block | Display::InlineBlock) {
+        if justify_items.contains("legacy") {
+            return Err("justify-items-legacy");
+        }
+        s.grid_container.justify_items = grid_alignment(justify_items)?;
     }
-    if parent.is_some_and(|p| matches!(p.style.display, Display::Block | Display::InlineBlock))
-        && !matches!(justify_self, "auto" | "normal")
-    {
-        return Err("justify-self-from-style");
+    let block_parent =
+        parent.filter(|p| matches!(p.style.display, Display::Block | Display::InlineBlock));
+    if let Some(p) = block_parent {
+        s.grid_item.justify_self = grid_alignment(justify_self)?;
+        // A positioned box's own `align-self` reaches the block frame, which
+        // refuses it by name.
+        s.grid_item.align_self = grid_alignment(align_self)?;
+        let resolved = if justify_self == "auto" {
+            p.style.grid_container.justify_items
+        } else {
+            s.grid_item.justify_self
+        };
+        let aligned = !matches!(
+            resolved,
+            GridAlignment::Standard(AlignSelf::Auto | AlignSelf::Normal | AlignSelf::Stretch)
+        );
+        // A fixed box's static parent need not be its containing block's
+        // descendant in the way the static rectangle assumes.
+        if aligned && s.position == Position::Fixed {
+            return Err("justify-self-positioned");
+        }
     }
     if s.grid.columns.len() > MAX_GRID_TRACKS || s.grid.rows.len() > MAX_GRID_TRACKS {
         return Err("grid-track-limit");
@@ -565,6 +667,8 @@ pub fn compute_for_node_with_columns(
         style: s,
         text: t,
         containing_effect: ancestor_effect || effect.is_some(),
+        named_lines,
+        self_aligned_items,
     })
 }
 

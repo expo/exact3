@@ -121,6 +121,10 @@ pub enum StaticAlignment {
     Center,
     SafeCenterNear,
     SafeCenterFar,
+    /// Far, or near when the box overflows the rectangle.
+    SafeFar,
+    /// Near, or far when the box overflows the rectangle.
+    SafeNear,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct StaticPositionRect {
@@ -171,6 +175,8 @@ impl OutOfFlow {
                     } else {
                         free.raw() / 2
                     }),
+                    StaticAlignment::SafeFar => free.max(LayoutUnit::ZERO),
+                    StaticAlignment::SafeNear => free.min(LayoutUnit::ZERO),
                 };
         }
         if self.static_writing.reversed_physical_axes()[axis] {
@@ -192,8 +198,8 @@ impl OutOfFlow {
         };
         let span = [rect.size.width, rect.size.height][axis];
         match rect.align[axis] {
-            StaticAlignment::Near => size - at,
-            StaticAlignment::Far => at + span,
+            StaticAlignment::Near | StaticAlignment::SafeNear => size - at,
+            StaticAlignment::Far | StaticAlignment::SafeFar => at + span,
             StaticAlignment::Center
             | StaticAlignment::SafeCenterNear
             | StaticAlignment::SafeCenterFar => {

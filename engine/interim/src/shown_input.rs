@@ -838,7 +838,7 @@ impl<S: Answering> Interim<S> {
                 None => return Verdict::Idle,
             };
         if S::Clock::SELECTED && matches!(event, Event::Clock { .. }) {
-            let from = self.turns.len();
+            let from = self.next_turn_index();
             let verdict = self.input_event(event, false);
             self.record_arrival_from(from, arrival);
             return verdict;

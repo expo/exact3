@@ -454,6 +454,15 @@ pub trait Engine {
     fn open(&mut self, url: &str) -> Result<String, Refusal>;
     fn url(&self) -> String;
     fn turns(&self, from: u64) -> Vec<Turn>;
+    /// The index the next finished turn will take: the number of turns
+    /// finished, whatever has been forgotten.
+    fn next_turn_index(&self) -> u64 {
+        self.turns(0).len() as u64
+    }
+    /// Records before `before` will not be read again. The newest record is kept
+    /// even if `before` is past it. A reader requesting a forgotten index starts
+    /// at the oldest record still kept.
+    fn forget_turns(&mut self, _before: u64) {}
 }
 /// The time and tolerance of the session clock's earliest deadline (LLP 1172.005 E1, E13).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

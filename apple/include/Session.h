@@ -18,6 +18,7 @@ bool exact_session_text(void *, const ExactSceneTarget *, const uint8_t *, size_
 bool exact_session_back(void *);
 bool exact_session_run(void *);
 bool exact_session_acknowledge(void *, const ExactSceneAcknowledgement *);
+void exact_session_keep_turns(void *);
 const uint8_t *exact_session_drive(void *, const uint8_t *, size_t, size_t *);
 void *exact_snapshot_create(void);
 bool exact_snapshot_apply(void *, const void *);

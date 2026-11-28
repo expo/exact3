@@ -4,7 +4,9 @@ use exact_loader::{faults::Faults, Loaded};
 
 #[test]
 fn a_refused_completion_does_not_materialize_history() {
-    check_history(&refused_completion_history(Interim::retained_turn_count));
+    check_history(&refused_completion_history(|e| {
+        e.next_turn_index() as usize
+    }));
 }
 
 #[test]
@@ -70,9 +72,8 @@ mod turn_allocations {
     }
 }
 
-fn refused_completion_history(count: fn(&Interim) -> usize) -> Vec<usize> {
+fn reply_fixture() -> (Interim, Reply) {
     use exact_engine_interim::{Links, DEFAULT_VIEWPORT};
-    use std::time::Instant;
 
     struct Measure;
     impl Platform for Measure {
@@ -89,34 +90,86 @@ fn refused_completion_history(count: fn(&Interim) -> usize) -> Vec<usize> {
     )
     .unwrap()
     .encode();
-    let reply = || Reply::Response {
+    let reply = Reply::Response {
         status: 200,
         headers: vec![],
         body: br#"{"value":"done"}"#.to_vec(),
     };
+    let engine =
+        Interim::from_plan(&plan, 1, Box::new(Measure), DEFAULT_VIEWPORT, Links::ALL).unwrap();
+    (engine, reply)
+}
+
+#[test]
+fn a_duplicate_reply_after_forgetting_uses_the_absolute_index() {
+    let (engine, reply) = reply_fixture();
+    let mut loaded = Loaded::new(engine, Faults::default(), 1024);
+    loaded.open("/").unwrap();
+    let work = loaded.take_work().pop().expect("open issues the request");
+    assert_eq!(
+        loaded.deliver(&work.capability, reply.clone()),
+        Verdict::Accepted
+    );
+    loaded.forget_turns(1);
+    assert_eq!(loaded.engine.turns(0)[0].index, 1);
+    assert_eq!(loaded.deliver(&work.capability, reply), Verdict::Consumed);
+    assert_eq!(
+        loaded
+            .turns(2)
+            .iter()
+            .map(|turn| (turn.index, turn.verdict))
+            .collect::<Vec<_>>(),
+        [(2, Verdict::Consumed)],
+        "the duplicate reply must follow the accepted delivery"
+    );
+    assert_eq!(loaded.next_turn_index(), 3);
+    let Ok(Answered::Node(Some(node))) = loaded.sync(Question::Find {
+        test_id: "turn".into(),
+    }) else {
+        panic!("expected the increment button");
+    };
+    assert_eq!(loaded.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(loaded.run(), Verdict::Accepted);
+    loaded.forget_turns(3);
+    assert_eq!(loaded.engine.turns(0)[0].index, 2);
+    assert_eq!(
+        loaded
+            .turns(2)
+            .iter()
+            .map(|turn| (turn.index, turn.verdict))
+            .collect::<Vec<_>>(),
+        [(2, Verdict::Consumed), (3, Verdict::Accepted)]
+    );
+    assert_eq!(loaded.next_turn_index(), 4);
+}
+
+fn refused_completion_history(count: fn(&Interim) -> usize) -> Vec<usize> {
+    use std::time::Instant;
+
     let mut copies = Vec::new();
     for retained in [8, 64, 512] {
-        let engine =
-            Interim::from_plan(&plan, 1, Box::new(Measure), DEFAULT_VIEWPORT, Links::ALL).unwrap();
+        let (engine, reply) = reply_fixture();
         let mut loaded = Loaded::with_turn_count(engine, Faults::default(), 1024, count);
         loaded.open("/").unwrap();
         let work = loaded
             .take_work()
             .pop()
             .expect("opening issues the request");
-        assert_eq!(loaded.deliver(&work.capability, reply()), Verdict::Accepted);
+        assert_eq!(
+            loaded.deliver(&work.capability, reply.clone()),
+            Verdict::Accepted
+        );
         let Ok(Answered::Node(Some(node))) = loaded.sync(Question::Find {
             test_id: "turn".into(),
         }) else {
             panic!("the turn control is shown");
         };
-        for _ in loaded.engine.retained_turn_count()..retained {
+        for _ in loaded.engine.next_turn_index()..retained as u64 {
             assert_eq!(loaded.engine.post(Event::Press { node }), Verdict::Queued);
             assert_eq!(loaded.engine.run(), Verdict::Accepted);
         }
         assert_eq!(loaded.engine.turns(0).len(), retained);
         let start = Instant::now();
-        let reply = reply();
         let (verdict, materialized) =
             history_allocations::measure(retained, || loaded.deliver(&work.capability, reply));
         assert_eq!(verdict, Verdict::Consumed);

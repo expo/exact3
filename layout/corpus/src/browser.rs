@@ -229,17 +229,19 @@ mod tests {
     #[ignore = "requires the pinned browser and font"]
     fn browser_property_controls() {
         let mut browser = Browser::start().unwrap();
-        let rows: Vec<_> = Property::samples()
-            .iter()
-            .map(Property::declaration)
-            .collect();
+        let samples = Property::samples();
+        let rows: Vec<_> = samples.iter().map(Property::declaration).collect();
         let supported = browser.request(json!({ "properties": rows })).unwrap();
         let support = supported.as_array().unwrap();
         assert_eq!(rows.len(), support.len());
-        for (row, supported) in rows.iter().zip(support) {
-            assert_eq!(supported.as_bool(), Some(true), "browser rejected {row:?}");
+        for ((row, supported), sample) in rows.iter().zip(support).zip(samples) {
+            assert_eq!(
+                supported.as_bool(),
+                Some(sample.accepted_by_pinned_browser()),
+                "unexpected browser admission for {row:?}"
+            );
         }
-        assert_eq!(rows.len(), 75);
+        assert_eq!(rows.len(), 85);
     }
 
     #[test]
@@ -252,11 +254,14 @@ mod tests {
         use std::collections::BTreeSet;
         // Every generated declaration and every value the reducer can put in
         // its place.
-        fn collect(node: &Node, rows: &mut BTreeSet<(&'static str, String)>) {
+        fn collect(node: &Node, rows: &mut BTreeSet<((&'static str, String), bool)>) {
             let mut pending = node.properties.clone();
             while let Some(property) = pending.pop() {
                 pending.extend(property.simpler());
-                rows.insert(property.declaration());
+                rows.insert((
+                    property.declaration(),
+                    property.accepted_by_pinned_browser(),
+                ));
             }
             for child in &node.children {
                 collect(child, rows);
@@ -272,15 +277,23 @@ mod tests {
         let mut browser = Browser::start().unwrap();
         let rows: Vec<_> = rows.into_iter().collect();
         for chunk in rows.chunks(256) {
-            let support = browser.request(json!({ "properties": chunk })).unwrap();
+            let properties: Vec<_> = chunk.iter().map(|(row, _)| row).collect();
+            let support = browser
+                .request(json!({ "properties": properties }))
+                .unwrap();
             let support = support.as_array().unwrap();
             assert_eq!(support.len(), chunk.len());
-            for (row, verdict) in chunk.iter().zip(support) {
-                assert_eq!(verdict.as_bool(), Some(true), "CSS parser refused {row:?}");
+            for ((row, expected), verdict) in chunk.iter().zip(support) {
+                assert_eq!(
+                    verdict.as_bool(),
+                    Some(*expected),
+                    "unexpected CSS parser admission for {row:?}"
+                );
             }
         }
+        let accepted = rows.iter().filter(|(_, accepted)| *accepted).count();
         println!(
-            "Chrome accepted {} distinct generated declarations",
+            "Chrome accepted {accepted} of {} distinct generated declarations",
             rows.len()
         );
     }

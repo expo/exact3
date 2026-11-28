@@ -354,6 +354,7 @@ fn instrument() -> Vec<String> {
 #[test]
 #[ignore = "hourly: complete scaling at 10, 100, 1000 and 10000"]
 fn hourly() {
+    turn_tests::five_turn_workloads_keep_one_record_and_encode_no_json();
     all_readings(true);
 }
 #[test]
@@ -954,6 +955,8 @@ fn noise_supported(spread: f64) -> bool {
         && law(3. * 1.1 / (1. + spread), 2., Some(3.)).is_err()
 }
 
+#[path = "turn_tests.rs"]
+mod turn_tests;
 #[path = "wide_tests.rs"]
 mod wide_tests;
 

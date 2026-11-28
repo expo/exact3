@@ -15,8 +15,7 @@ impl<E: Engine> Loaded<E> {
         Self::with_counter(engine, faults, body_ceiling, ())
     }
 
-    /// Read the count from the engine's retained record, including turns made
-    /// by callers that drive the engine directly.
+    /// Read the absolute count, including turns made by callers that drive the engine directly.
     pub fn with_turn_count<C: Fn(&E) -> usize>(
         engine: E,
         faults: faults::Faults,
@@ -65,18 +64,18 @@ impl<E: Engine, C> Loaded<E, C> {
 }
 
 trait CountTurns<E> {
-    fn count(&self, engine: &E) -> usize;
+    fn count(&self, engine: &E) -> u64;
 }
 
 impl<E: Engine> CountTurns<E> for () {
-    fn count(&self, engine: &E) -> usize {
-        engine.turns(0).len()
+    fn count(&self, engine: &E) -> u64 {
+        engine.next_turn_index()
     }
 }
 
 impl<E, C: Fn(&E) -> usize> CountTurns<E> for C {
-    fn count(&self, engine: &E) -> usize {
-        self(engine)
+    fn count(&self, engine: &E) -> u64 {
+        self(engine) as u64
     }
 }
 
@@ -111,7 +110,7 @@ impl<E: Engine, C: CountTurns<E>> Engine for Loaded<E, C> {
         self.pump(&mut held);
         let queued = self.loader.complete(exchange, reply, self.now);
         if queued != Verdict::Queued {
-            let at = self.turn_count.count(&self.engine) as u64;
+            let at = self.turn_count.count(&self.engine);
             let turn = Turn {
                 index: at + self.refused.len() as u64,
                 cause: Cause::Deliver(exchange.info().ticket),
@@ -155,19 +154,26 @@ impl<E: Engine, C: CountTurns<E>> Engine for Loaded<E, C> {
     }
     fn turns(&self, from: u64) -> Vec<Turn> {
         // A loader refusal is a real boundary observation with no engine call.
-        let mut turns = self.engine.turns(0);
+        let earlier = self.refusals_before(from);
+        let mut turns = self.engine.turns(from - earlier as u64);
         for turn in &mut turns {
-            turn.index += self
-                .refused
-                .iter()
-                .filter(|(at, _)| *at <= turn.index)
-                .count() as u64;
+            turn.index += self.refused.partition_point(|(at, _)| *at <= turn.index) as u64;
         }
-        turns.extend(self.refused.iter().map(|(_, turn)| turn.clone()));
+        turns.extend(self.refused[earlier..].iter().map(|(_, turn)| turn.clone()));
         turns.sort_by_key(|turn| turn.index);
         turns
-            .into_iter()
-            .filter(|turn| turn.index >= from)
-            .collect()
+    }
+    fn next_turn_index(&self) -> u64 {
+        self.turn_count.count(&self.engine) + self.refused.len() as u64
+    }
+    fn forget_turns(&mut self, before: u64) {
+        let earlier = self.refusals_before(before);
+        self.engine.forget_turns(before - earlier as u64);
+    }
+}
+
+impl<E: Engine, C> Loaded<E, C> {
+    fn refusals_before(&self, index: u64) -> usize {
+        self.refused.partition_point(|(_, turn)| turn.index < index)
     }
 }

@@ -1,7 +1,9 @@
 {
   "nightly": {
     "total": 158618,
-    "grow": []
+    "grow": [
+      {"bytes": 344, "for": "the GPU device's blend constant and its added blend factors, with the checks every reader makes of them, which the ring's reader carries on every page"}
+    ]
   },
   "stable": {
     "total": 173771,
@@ -35,35 +37,48 @@
   },
   "sounding-nightly": {
     "total": 200262,
-    "grow": []
+    "grow": [
+      {"bytes": 431, "for": "the GPU device's blend constant and its added blend factors, with the checks every reader makes of them, which the ring's reader carries on every page"}
+    ]
   },
   "sounding-stable": {
     "total": 234876,
-    "grow": [],
+    "grow": [
+      {"bytes": 395, "for": "the GPU device's blend constant and its added blend factors, with the checks every reader makes of them, which the ring's reader carries on every page"}
+    ],
     "tierAllowance": {"bytes": 24576, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds"}
   },
   "belfry-nightly": {
     "total": 277127,
-    "grow": []
+    "grow": [
+      {"bytes": 600, "for": "the GPU device's blend constant and its added blend factors, with the checks every reader makes of them, which the ring's reader carries on every page"}
+    ]
   },
   "belfry-stable": {
     "total": 320533,
     "grow": [
-      {"bytes": 163, "for": "The shared clip interpolation and bounded model admission define the delivery bytes."}
+      {"bytes": 163, "for": "The shared clip interpolation and bounded model admission define the delivery bytes."},
+      {"bytes": 533, "for": "the GPU device's blend constant and its added blend factors, with the checks every reader makes of them, which the ring's reader carries on every page"}
     ],
     "tierAllowance": {"bytes": 16384, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds"}
   },
   "easel-nightly": {
     "total": 182204,
-    "grow": []
+    "grow": [
+      {"bytes": 273, "for": "the GPU device's blend constant and its added blend factors, with the checks every reader makes of them, which the ring's reader carries on every page"}
+    ]
   },
   "easel-stable": {
     "total": 206689,
-    "grow": []
+    "grow": [
+      {"bytes": 457, "for": "the GPU device's blend constant and its added blend factors, with the checks every reader makes of them, which the ring's reader carries on every page"}
+    ]
   },
   "drift-kept-nightly": {
     "total": 162037,
-    "grow": []
+    "grow": [
+      {"bytes": 453, "for": "the GPU device's blend constant and its added blend factors, with the checks every reader makes of them, which the ring's reader carries on every page"}
+    ]
   },
   "drift-kept-stable": {
     "total": 176611,
@@ -84,22 +99,29 @@
   },
   "sounding-kept-nightly": {
     "total": 203602,
-    "grow": []
+    "grow": [
+      {"bytes": 596, "for": "the GPU device's blend constant and its added blend factors, with the checks every reader makes of them, which the ring's reader carries on every page"}
+    ]
   },
   "sounding-kept-stable": {
     "total": 238316,
     "grow": [
-      {"bytes": 161, "for": "The shared clip interpolation and bounded model admission define the delivery bytes."}
+      {"bytes": 161, "for": "The shared clip interpolation and bounded model admission define the delivery bytes."},
+      {"bytes": 402, "for": "the GPU device's blend constant and its added blend factors, with the checks every reader makes of them, which the ring's reader carries on every page"}
     ],
     "tierAllowance": {"bytes": 25600, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds"}
   },
   "host-count-nightly": {
     "total": 162352,
-    "grow": []
+    "grow": [
+      {"bytes": 349, "for": "the GPU device's blend constant and its added blend factors, with the checks every reader makes of them, which the ring's reader carries on every page"}
+    ]
   },
   "host-count-stable": {
     "total": 183673,
-    "grow": [],
+    "grow": [
+      {"bytes": 655, "for": "the GPU device's blend constant and its added blend factors, with the checks every reader makes of them, which the ring's reader carries on every page"}
+    ],
     "tierAllowance": {"bytes": 19456, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds"}
   },
   "plant-life-nightly": {
@@ -119,11 +141,15 @@
   },
   "look-rows-nightly": {
     "total": 140252,
-    "grow": []
+    "grow": [
+      {"bytes": 604, "for": "the GPU device's blend constant and its added blend factors, with the checks every reader makes of them, which the ring's reader carries on every page"}
+    ]
   },
   "look-rows-plain-nightly": {
     "total": 139616,
-    "grow": []
+    "grow": [
+      {"bytes": 301, "for": "the GPU device's blend constant and its added blend factors, with the checks every reader makes of them, which the ring's reader carries on every page"}
+    ]
   },
   "look-rows-plain-stable": {
     "total": 162001,

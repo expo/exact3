@@ -214,6 +214,8 @@ const MAPPING: &[(&str, Coverage)] = &[
         Awaited("fixtures open one route and do not query its canonical URL"),
     ),
     ("Engine::turns", Step(ReadTurns)),
+    ("Engine::next_turn_index", Awaited("record tests")),
+    ("Engine::forget_turns", Awaited("record tests")),
     ("ShownInputs::shown_identity", Step(CaptureShown)),
     ("ShownInputs::post_shown", Step(ShownAdmission)),
     ("Deadlines::live_clock", Step(InstallLiveClock)),

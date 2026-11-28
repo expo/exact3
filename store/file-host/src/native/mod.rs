@@ -4,9 +4,9 @@ use crate::disk::{claim, file_error};
 use exact_store_files::{FileLayer, Refusal as FileError};
 use exact_store_web::native::runs::Layout;
 use exact_store_web::native::{
-    change_header, header_version, layout_slot_bytes, manifest_file, manifest_files, manifest_logs,
-    manifest_slot, manifest_with, read_selector, read_slots, run_header, selector_bytes, Group,
-    Ids, Selector, Slot, SELECTED, SLOTS, UNIT,
+    change_header, header_version, layout_slot_bytes, manifest_files, manifest_logs,
+    manifest_shown, read_selector, read_slots, run_header, selector_bytes, Group, Ids, Selector,
+    Slot, SELECTED, SLOTS, UNIT, VERSION,
 };
 use std::{
     collections::BTreeMap,
@@ -80,7 +80,8 @@ pub(super) fn partition_name(s: &str) -> bool {
 }
 /// What format 1 checks before it makes a directory `dir` or anything in it (§5): the
 /// name is not format 2's, no partition name of format 2 is in `dir` or, while `dir` is
-/// absent, in its parent, and no unit of five in `dir`'s file `0` has a header of version 2.
+/// absent, in its parent, and no unit of five in `dir`'s file `0` has a header of version 2
+/// or 3, as format 2's slots have had.
 pub(super) fn legacy_guard(dir: &Path, names: bool) -> Result<(), Refusal> {
     let two = Err(Refusal::UnsupportedFormat { version: 2 });
     let leaf = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
@@ -121,7 +122,7 @@ pub(super) fn legacy_guard(dir: &Path, names: bool) -> Result<(), Refusal> {
         let Some(file) = &file else { break };
         let mut b = [0; 16];
         let read = file.read_at(&mut b, at).map_err(host_error)?;
-        found |= header_version(&b[..read]) == Some(2);
+        found |= matches!(header_version(&b[..read]), Some(2 | 3));
     }
     match found {
         true => two,

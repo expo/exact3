@@ -44,6 +44,9 @@ Each line counts rows whose state changed against the ledger before that repair.
 - Unreachable positioned boxes leave scroll geometry unchanged: 4 differs → unsupported.
 - Scroll container rows require scroll geometry; generated worlds compare exactly: 48 matched → partial (a scroll container's scrollport and extents are unrecorded in its browser capture), 116 unsupported → differs (a turn within the former 0.01 px tolerance now differs: 69 on a frame field, 47 on a scrollport field).
 - A replaced absolutely positioned box keeps its natural size between opposing insets: 17 differs → partial.
+- Buttons are laid out in every context with automatic sizes and synthesized baselines: 137 unsupported (`button-content-layout`) → partial, 114 → differs, 151 unsupported (`multicol`) → differs (worlds whose button turns now run).
+- Block and positioned inline alignment: 146 unsupported (`justify-items-from-style`) → matched, 49 → partial.
+- The standard clamp is refused by key and a button whose content forms lines as `button-text-font`: against `main`, 116 unsupported → differs (button turns of kernel worlds), of which 88 → departs by their browser pages and 4 → unsupported by another key once the wrapped root's margin is lifted; 137 unsupported (`button-content-layout`) → partial, 10 → unsupported (`button-text-font`), 81 → unsupported (`multicol`), 48 → unsupported (`line-clamp`).
 
 ## Balanced lines with equal squared slack
 
@@ -56,3 +59,61 @@ The `cleared-nested-negative-descendant` controls (`layout/corpus/src/controls/c
 ## A flex item's bars after an outer scroller gains one
 
 The `scrollbar-offer-change` controls put an `overflow: auto` item, 50 px tall with 80 px of content, in a grid or flex container inside a 100 px `overflow: auto` scroller that overflows. Both scrollers gain a vertical bar in the first round; the outer gutter then narrows the item. The pinned browser keeps the item's bars as its first layout chose them: no horizontal bar, even where its content now overflows its narrower scrollport. The ten grid controls match through the host's measured-item rule. In the five flex controls whose content overflows after narrowing, the host adds a horizontal bar, because a flex item is laid out rather than measured and the host has no measurement to keep. They are named in the test.
+
+## Clamping, button contents, grid names and length math
+
+- The pinned browser lays out the legacy clamp spelling and ignores the
+  standard property. The generated family's legacy documents (437 of 500 in
+  each half) match; its standard-spelling documents refuse by `line-clamp`.
+  The recorded replay's `line-clamp` is the standard property (the copied
+  kernel's paragraph clamp), which the browser ignores, so the replay refuses
+  it by that key as the corpus does; no recorded case is laid out with a
+  clamp.
+- Buttons lay out by one rule in both writers (`button_fits`). The browser
+  gives a button's content its control font, for text and for every line
+  box's strut, so a button whose content forms lines refuses as
+  `button-text-font` in both. (The web host resets a `Pressable`'s button
+  with `all: unset`, so its text would inherit; the replay refuses it all
+  the same until a corpus control lays out a text button.) Kernel-published
+  worlds whose button turns hold only boxes now run those turns: against
+  `main`, 116 rows reach a difference on such a turn.
+- **Departures.** Each of those 116 first differing turns is drawn as a page
+  (`suite/departures.rs`: the host's reset button, an `img` with no source
+  for an image, the measurer's 0.6 em advance as integer-size Ahem with
+  `-0.4em` letter spacing on a `1.2em` line, no scrollbars) and measured by
+  the pinned browser: each element's `getBoundingClientRect()`, its scroll
+  size (whole pixels) and its border widths, in the body of a page that
+  loads the pinned Ahem with `margin: 0`. In 88 the browser gives the
+  solver's value and not the recording's; `departures.tsv` holds each with
+  its first difference, the browser's value and the page's digest, and the
+  ledger counts them as `departs`, with a floor: a departure stays one or
+  comes to match, and a case leaves the class when its page or first
+  difference changes. Of the other 28 rows, 4 had the browser agreeing with
+  the recording: an absolutely positioned child of a flex root that the
+  replay wraps in the outer rectangle, with a top margin on the root, which
+  collapses through the rectangle and carries the child's containing block
+  down. The replay now lifts that margin onto the rectangle's origin
+  (`random/0000010b` and `random/000001c3` then reach another refusal), and
+  no other row changed. The remaining 24 stay `differs`: 11 are scroll sizes
+  within the browser's whole-pixel rounding of both values, 4 are overflow
+  origins the page does not read, and 9 give a third value.
+- Grid line names, area names and their implicit lines lower to numeric
+  placement. The 195 recorded `justify-items-from-style` cases are laid out
+  with block and positioned inline alignment: 146 match and 49 are partial
+  (unrecorded edges). A positioned box holds at the start on overflow only
+  for a `safe` in its own `justify-self`, which reconciles the two capture
+  sets.
+- The adapter reads bounded linear or comparison lengths. Two recorded
+  cases that formerly reached `calc` are recorded under `multicol`, the
+  next refusal they reach. A comparison's terms are evaluated in single
+  precision, as the pinned browser does (`max(2px, 53% + 5px)` at 800 px is
+  429 px minus one unit); both halves of the generated family match.
+
+The explicit suspended ceiling check counts 5,173 / 2,956 source lines in
+`layout/api` (main 4,786), 4,341 / 2,401 in `layout/block` (main 3,744),
+2,645 / 2,500 in `layout/flex`, 3,833 / 2,606 in `layout/grid` (main
+3,622), 17,315 / 4,641 in `layout/corpus` (main 15,722), 1,926 / 408 in
+`layout/columns` (main 1,921), and 5,900 / 4,122 in `text/engine`. The growth over main
+is the comparison table and its hostile-input refusals, the clamp's search
+and the button frame, block alignment, area names, and the corpus controls,
+generators and rule seeds for them. LLP 1177.010 W2 suspends the ceiling verdict until M2.

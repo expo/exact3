@@ -189,7 +189,7 @@ fn resume_held_press<C: ClockStorage>(development: bool, arrival: f64) {
     let first = runner.dispatch_at(target, Raw::Press, arrival);
     assert!(first.needs_apply && first.error.is_none());
     assert_eq!(first.receipts.len(), 1);
-    let before = engine.retained_turn_count();
+    let before = engine.next_turn_index();
     let queued = if C::SELECTED {
         let arm = engine.armed_deadline().unwrap();
         engine.post_deadline(arm, 0.0)
@@ -205,7 +205,7 @@ fn resume_held_press<C: ClockStorage>(development: bool, arrival: f64) {
         verdict,
         Verdict::CommitRefused,
         "arrival {arrival}, {} steps, fires={:?}, hits={:?}",
-        engine.retained_turn_count() - before,
+        engine.next_turn_index() - before,
         runner.slot("fires"),
         runner.slot("hits")
     );
@@ -221,7 +221,7 @@ fn resume_held_press<C: ClockStorage>(development: bool, arrival: f64) {
     assert_eq!(runner.slot("hits"), Some(&Value::Number(1.0)));
     assert_eq!(runner.slot("pressAt"), Some(&Value::Number(arrival)));
     assert_eq!(runner.slot("afterPress"), Some(&Value::Bool(false)));
-    assert_eq!(engine.retained_turn_count() - before, limit);
+    assert_eq!(engine.next_turn_index() - before, limit as u64);
     assert_eq!(engine.run(), Verdict::Idle);
     assert_eq!(engine.post(Event::Press { node: target }), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Accepted);

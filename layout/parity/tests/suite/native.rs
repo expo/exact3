@@ -12,7 +12,11 @@ pub struct Native {
 }
 
 impl Native {
-    fn properties(&self) -> PropList {
+    pub fn is_link(&self) -> bool {
+        self.properties().str(PropId::Href).is_some()
+    }
+
+    pub(crate) fn properties(&self) -> PropList {
         let mut list = PropList::default();
         for field in &self.props {
             let (key, value) = field.split_once('=').unwrap();
@@ -48,6 +52,7 @@ impl Host {
         data: &Native,
         style: &mut BoxStyle,
         em: f32,
+        paint_button: bool,
     ) -> Result<Option<Box<dyn MeasureLeaf>>, &'static str> {
         let ty = NodeType::from_name(&n.kind).unwrap();
         let declared = |key: &str| {
@@ -129,7 +134,13 @@ impl Host {
                 return Ok(Some(Box::new(Field { rows, centred })));
             }
             NodeType::Pressable if props.str(PropId::Href).is_some() => return Ok(None),
-            NodeType::Pressable => return Err("button-content-layout"),
+            NodeType::Pressable => {
+                if !paint_button {
+                    return Err("button-content-layout");
+                }
+                exact_layout_block::configure_button_content(style)?;
+                return Ok(None);
+            }
             _ if ty.is_replaced() => {
                 let default = ty.default_object_size();
                 let (w, h) = default.map_or((0., 0.), |(s, _)| s);

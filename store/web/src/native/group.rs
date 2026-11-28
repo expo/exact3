@@ -1,4 +1,4 @@
-use super::{change_header, crc32, damage, u32_at, u64_at, Refusal, COPY_LIMIT, UNIT};
+use super::{change_header, crc32, damage, u32_at, u64_at, Refusal, COPY_LIMIT, UNIT, VERSION};
 
 const FIRST: &[u8; 8] = b"ExGroup2";
 const MORE: &[u8; 8] = b"ExEntry2";
@@ -19,14 +19,14 @@ pub struct Ids {
     pub session: u64,
 }
 
-/// A log's first unit: format 1's fields under version 2, the store and file identities
+/// A log's first unit: format 1's fields under `VERSION`, the store and file identities
 /// at 36 and 52, and a CRC-32 of the unit in its last four bytes.
 pub fn log_first(engine: &[u8], store: u128, file: u64) -> Result<Vec<u8>, Refusal> {
     let mut b = engine
         .get(..UNIT)
         .ok_or_else(|| damage("short log header"))?
         .to_vec();
-    change_header(&mut b, 1, 2)?;
+    change_header(&mut b, 1, VERSION)?;
     b[36..52].copy_from_slice(&store.to_le_bytes());
     b[52..60].copy_from_slice(&file.to_le_bytes());
     let sum = crc32(&[&b[..UNIT - 4]]);
@@ -43,7 +43,7 @@ pub fn log_view(b: &[u8], store: u128, file: u64) -> Result<Vec<u8>, Refusal> {
     if u32_at(&out, UNIT - 4) != Some(crc32(&[&out[..UNIT - 4]])) {
         return Err(damage("invalid native log header"));
     }
-    if change_header(&mut out, 2, 1)? != 2 {
+    if change_header(&mut out, VERSION, 1)? != 2 {
         return Err(damage("expected native log"));
     }
     if out[36..52] != store.to_le_bytes() || out[52..60] != file.to_le_bytes() {

@@ -1,0 +1,90 @@
+# Recorded differences the pinned browser gives the solver's value for and not the recording's.
+# case	first difference	browser value	tolerance	page digest
+layout_equality/size_cache.rs/multicol/0000000a/baseline	turn 11 #23 width expected 7.964999675750732 got 7.953125	7.953125	0	fa03fee7b9b52667
+layout_equality/size_cache.rs/multicol/0000000a/geometry	turn 11 #23 width expected 7.964999675750732 got 7.953125	7.953125	0	cd43b8876fc1f725
+layout_equality/size_cache.rs/multicol/0000002b/baseline	turn 26 #1 scrollport width expected 3.1999998092651367 got 3.1875	3.1875	0	a54955d8d878a356
+layout_equality/size_cache.rs/multicol/0000002b/geometry	turn 26 #1 scrollport width expected 3.1999998092651367 got 3.1875	3.1875	0	278bd5f9a9aa00f4
+layout_equality/size_cache.rs/multicol/00000051/baseline	turn 29 #1 content-height expected 381 got 133	133.0	0.5	0f5b37fbf82ddf3c
+layout_equality/size_cache.rs/multicol/00000051/geometry	turn 29 #1 content-height expected 381 got 133	133.0	0.5	d62ee582e5094f5a
+layout_equality/size_cache.rs/multicol/0000007f/baseline	turn 24 #1 y expected 22.399999618530273 got 22.390625	22.390625	0	0d07e008a29f0dc3
+layout_equality/size_cache.rs/multicol/0000007f/geometry	turn 24 #1 y expected 22.399999618530273 got 22.390625	22.390625	0	eaa0c46675d6369d
+layout_equality/size_cache.rs/multicol/000000a4/geometry	turn 17 #30 height expected 185.13999938964844 got 185.125	185.125	0	22348de68b50a142
+layout_equality/size_cache.rs/multicol/00000103/baseline	turn 29 #1 x expected 0 got 17	17.0	0	a0b44aa42ed0b5cb
+layout_equality/size_cache.rs/multicol/00000103/geometry	turn 29 #1 x expected 0 got 17	17.0	0	f898506adbe97613
+layout_equality/size_cache.rs/multicol/00000152/baseline	turn 26 #1 content-height expected 205.5 got 11	11.0	0.5	0762695cddadc8cf
+layout_equality/size_cache.rs/multicol/00000152/geometry	turn 26 #1 content-height expected 205.5 got 11	11.0	0.5	638828b4c1fc606a
+layout_equality/size_cache.rs/multicol/0000015c/baseline	turn 20 #32 x expected 24 got 21	21.0	0	1081280f85ac0d41
+layout_equality/size_cache.rs/multicol/0000015c/geometry	turn 20 #32 x expected 24 got 21	21.0	0	bfab81ebc29fbd5a
+layout_equality/size_cache.rs/multicol/0000015f/baseline	turn 28 #1 scrollport width expected 6.399999618530273 got 6.390625	6.390625	0	bb6ef68bbf3be530
+layout_equality/size_cache.rs/multicol/0000015f/geometry	turn 28 #1 scrollport width expected 6.399999618530273 got 6.390625	6.390625	0	99505dd7408ab2fb
+layout_equality/size_cache.rs/multicol/00000164/baseline	turn 30 #1 scrollport height expected 206.40000915527344 got 206.390625	206.390625	0	83443017a0ad4567
+layout_equality/size_cache.rs/multicol/00000164/geometry	turn 30 #1 scrollport height expected 206.40000915527344 got 206.390625	206.390625	0	aee5474c60824999
+layout_equality/size_cache.rs/multicol/00000170/baseline	turn 27 #1 x expected 0 got 16	16.0	0	9743a2189579f98d
+layout_equality/size_cache.rs/multicol/00000170/geometry	turn 27 #1 x expected 0 got 16	16.0	0	9a54887f0193eea7
+layout_equality/size_cache.rs/multicol/00000184/baseline	turn 24 #1 x expected 0 got 8	8.0	0	da2101991d3b5667
+layout_equality/size_cache.rs/multicol/00000184/geometry	turn 24 #1 x expected 0 got 8	8.0	0	e110e3220dc52197
+layout_equality/size_cache.rs/multicol/00000186/baseline	turn 29 #15 width expected 91 got 91.015625	91.015625	0	337c8bb515733428
+layout_equality/size_cache.rs/multicol/00000186/geometry	turn 29 #15 width expected 91 got 91.015625	91.015625	0	7c2fbdd6d948ac37
+layout_equality/size_cache.rs/multicol/00000197/baseline	turn 13 #2 scrollport height expected 163 got 194.5	194.5	0	1c57e712885ffd18
+layout_equality/size_cache.rs/multicol/00000197/geometry	turn 13 #2 scrollport height expected 163 got 194.5	194.5	0	c467a8f46d679a3f
+layout_equality/size_cache.rs/multicol/000001cf/baseline	turn 16 #5 width expected 19.885000228881836 got 19.875	19.875	0	0332ba2a0118830c
+layout_equality/size_cache.rs/multicol/000001cf/geometry	turn 16 #5 width expected 19.885000228881836 got 19.875	19.875	0	09bfbbb86299758a
+layout_equality/size_cache.rs/multicol/000001e7/baseline	turn 15 #1 scrollport width expected 202.20001220703125 got 202.1875	202.1875	0	4964a1fd14f4f918
+layout_equality/size_cache.rs/multicol/000001e7/geometry	turn 15 #1 scrollport width expected 202.20001220703125 got 202.1875	202.1875	0	367b734933e07d6c
+layout_equality/size_cache.rs/multicol/000001ea/baseline	turn 24 #1 scrollport height expected 379.20001220703125 got 379.1875	379.1875	0	75617bfe22c40789
+layout_equality/size_cache.rs/multicol/000001ea/geometry	turn 24 #1 scrollport height expected 379.20001220703125 got 379.1875	379.1875	0	b9c7633874c50973
+layout_equality/size_cache.rs/multicol/000001fd/baseline	turn 27 #1 content-width expected 86 got 64.703125	65.0	0.5	282c2c3995df6435
+layout_equality/size_cache.rs/multicol/000001fd/geometry	turn 27 #1 content-width expected 86 got 64.703125	65.0	0.5	91d7600ceeabe119
+layout_equality/size_cache.rs/multicol/000001fe/baseline	turn 27 #1 y expected 259.3999938964844 got 259.390625	259.390625	0	416a192009eb9d1d
+layout_equality/size_cache.rs/multicol/000001fe/geometry	turn 27 #1 y expected 259.3999938964844 got 259.390625	259.390625	0	95e09d23e264ae78
+layout_equality/size_cache.rs/random/00000001/baseline	turn 40 #1 height expected 33.540000915527344 got 33.53125	33.53125	0	17fbfde83fb39332
+layout_equality/size_cache.rs/random/00000001/geometry	turn 40 #1 height expected 33.540000915527344 got 33.53125	33.53125	0	48292cb8f0382874
+layout_equality/size_cache.rs/random/00000009/baseline	turn 33 #38 height expected 14.760000228881836 got 47	47.0	0	98e792ca2b8041cc
+layout_equality/size_cache.rs/random/00000009/geometry	turn 33 #38 height expected 14.760000228881836 got 47	47.0	0	d546beec07ac9b98
+layout_equality/size_cache.rs/random/0000001f/baseline	turn 14 #1 content-width expected 71.7750015258789 got 74.78125	75.0	0.5	66dd71a19115c94c
+layout_equality/size_cache.rs/random/0000001f/geometry	turn 14 #1 content-width expected 52 got 55	55.0	0.5	78e27259e1411aa1
+layout_equality/size_cache.rs/random/00000034/baseline	turn 2 #2 x expected 80.60000610351563 got 80.609375	80.609375	0	c2e746e045bc7388
+layout_equality/size_cache.rs/random/00000034/geometry	turn 2 #2 x expected 80.60000610351563 got 80.609375	80.609375	0	0aa16d3c1c4a67cc
+layout_equality/size_cache.rs/random/00000039/baseline	turn 12 #29 y expected 155.1999969482422 got 155.1875	155.1875	0	4a8f247d10e8baf0
+layout_equality/size_cache.rs/random/00000039/geometry	turn 12 #29 y expected 155.1999969482422 got 155.1875	155.1875	0	d82471d83cef150f
+layout_equality/size_cache.rs/random/00000050/baseline	turn 6 #27 width expected 97.99999237060547 got 98.015625	98.015625	0	8f37ea7378a531f9
+layout_equality/size_cache.rs/random/00000050/geometry	turn 6 #27 width expected 97.99999237060547 got 98.015625	98.015625	0	4650123cf3498adb
+layout_equality/size_cache.rs/random/0000006a/baseline	turn 12 #1 content-width expected 79 got 41	41.0	0.5	b3edc024ed09b56c
+layout_equality/size_cache.rs/random/0000006a/geometry	turn 12 #1 content-width expected 79 got 41	41.0	0.5	c8fcdbebed2bd892
+layout_equality/size_cache.rs/random/00000070/baseline	turn 30 #1 y expected 48.400001525878906 got 48.390625	48.390625	0	f7bf8d3d4be6ab9e
+layout_equality/size_cache.rs/random/00000070/geometry	turn 30 #1 y expected 48.400001525878906 got 48.390625	48.390625	0	3963fbd1564ed5bf
+layout_equality/size_cache.rs/random/00000078/baseline	turn 6 #1 y expected 131.1999969482422 got 131.1875	131.1875	0	fe7b2b796b637a0d
+layout_equality/size_cache.rs/random/00000078/geometry	turn 6 #1 y expected 131.1999969482422 got 131.1875	131.1875	0	7a4a54ed3149e312
+layout_equality/size_cache.rs/random/00000095/baseline	turn 0 #2 width expected 72 got 72.015625	72.015625	0	70618ce33c02b8ce
+layout_equality/size_cache.rs/random/00000095/geometry	turn 0 #2 width expected 72 got 72.015625	72.015625	0	0a19330b0bf1037a
+layout_equality/size_cache.rs/random/0000009c/baseline	turn 8 #3 scrollport height expected 417.95001220703125 got 417.9375	417.9375	0	63796e5887e6779c
+layout_equality/size_cache.rs/random/0000009c/geometry	turn 8 #3 scrollport height expected 417.95001220703125 got 417.9375	417.9375	0	333491ab4358408e
+layout_equality/size_cache.rs/random/000000a0/baseline	turn 15 #14 content-width expected 51 got 21.5	22.0	0.5	7341ac9c0c3496bb
+layout_equality/size_cache.rs/random/000000a0/geometry	turn 15 #14 content-width expected 51 got 21.5	22.0	0.5	53e395cb9f40f910
+layout_equality/size_cache.rs/random/000000bf/baseline	turn 7 #4 width expected 101.99999237060547 got 102.015625	102.015625	0	84326ea202282e11
+layout_equality/size_cache.rs/random/000000bf/geometry	turn 7 #4 width expected 101.99999237060547 got 102.015625	102.015625	0	28846bb76f209bcf
+layout_equality/size_cache.rs/random/000000fa/baseline	turn 17 #15 scrollport height expected 9.90000057220459 got 9.890625	9.890625	0	c43f0fa199c8d1df
+layout_equality/size_cache.rs/random/000000fa/geometry	turn 17 #15 scrollport height expected 9.90000057220459 got 9.890625	9.890625	0	17fd88621a93b98e
+layout_equality/size_cache.rs/random/00000127/baseline	turn 21 #5 width expected 300.3000183105469 got 291.1875	291.1875	0	2833882b3c5ea40e
+layout_equality/size_cache.rs/random/00000127/geometry	turn 21 #5 width expected 300.3000183105469 got 291.1875	291.1875	0	cc662f8c11c688a8
+layout_equality/size_cache.rs/random/0000012b/baseline	turn 21 #32 scrollport height expected 138.88320922851563 got 138.875	138.875	0	942461b5d50ced8c
+layout_equality/size_cache.rs/random/0000012b/geometry	turn 21 #32 scrollport height expected 138.88320922851563 got 138.875	138.875	0	f872ff299d5a7828
+layout_equality/size_cache.rs/random/00000143/baseline	turn 31 #1 y expected 0 got 25	25.0	0	46815d584e6b88de
+layout_equality/size_cache.rs/random/00000143/geometry	turn 31 #1 y expected 0 got 25	25.0	0	eb474dd6b41cacc8
+layout_equality/size_cache.rs/random/0000016d/baseline	turn 0 #1 content-height expected 600 got 482	482.0	0.5	3f31d91e57bee019
+layout_equality/size_cache.rs/random/0000016d/geometry	turn 0 #1 content-height expected 600 got 482	482.0	0.5	f7b5978fa0910691
+layout_equality/size_cache.rs/random/0000016e/geometry	turn 31 #6 scrollport width expected 2.3359999656677246 got 2.328125	2.328125	0	98f2b827cc405d7d
+layout_equality/size_cache.rs/random/00000185/baseline	turn 33 #43 x expected 16 got 13	13.0	0	b182dd0f500d4900
+layout_equality/size_cache.rs/random/00000185/geometry	turn 33 #43 x expected 16 got 13	13.0	0	384744acb1f540f8
+layout_equality/size_cache.rs/random/00000186/baseline	turn 26 #4 scrollport height expected 47.28000259399414 got 47.265625	47.265625	0	cc5996f0f4824ed3
+layout_equality/size_cache.rs/random/00000186/geometry	turn 26 #4 scrollport height expected 47.28000259399414 got 47.265625	47.265625	0	4e5fb642649b6122
+layout_equality/size_cache.rs/random/00000197/baseline	turn 10 #14 content-height expected 463.08251953125 got 325	325.0	0.5	940b1c4f891c26d3
+layout_equality/size_cache.rs/random/00000197/geometry	turn 10 #14 content-height expected 374.27001953125 got 325	325.0	0.5	ce4046c7451a476c
+layout_equality/size_cache.rs/random/000001a5/baseline	turn 12 #27 height expected 427.1999816894531 got 427.1875	427.1875	0	e83b857837fe9856
+layout_equality/size_cache.rs/random/000001a5/geometry	turn 12 #27 height expected 427.1999816894531 got 427.1875	427.1875	0	738ad7cf1c15ea08
+layout_equality/size_cache.rs/random/000001c5/baseline	turn 5 #14 scrollport height expected 45.290000915527344 got 45.28125	45.28125	0	5e9aa205a27991a3
+layout_equality/size_cache.rs/random/000001c5/geometry	turn 5 #14 scrollport height expected 45.290000915527344 got 45.28125	45.28125	0	a1eb82c7adf0327b
+layout_equality/size_cache.rs/random/000001c9/baseline	turn 36 #12 x expected 22 got 20	20.0	0	5374ef7f9d531317
+layout_equality/size_cache.rs/random/000001c9/geometry	turn 36 #12 x expected 22 got 20	20.0	0	5821b3f777230c36
+layout_equality/size_cache.rs/random/000001f0/baseline	turn 21 #2 scrollport height expected 9.800000190734863 got 9.59375	9.59375	0	95f4b1e47d04d2d1
+layout_equality/size_cache.rs/random/000001f0/geometry	turn 21 #2 scrollport height expected 9.800000190734863 got 9.59375	9.59375	0	d9c9cb55ff91cd80

@@ -10,7 +10,7 @@ use crate::{
 use exact_layout::Direction;
 use std::fmt::Write;
 
-fn harness() -> Corpus {
+pub(super) fn harness() -> Corpus {
     CORPORA[1]
 }
 

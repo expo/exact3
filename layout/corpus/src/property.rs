@@ -5,12 +5,24 @@ pub trait Css {
     fn css(&self) -> String;
 }
 
+impl Css for &'static str {
+    fn css(&self) -> String {
+        (*self).into()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ColumnCount(pub NonZeroU8);
 
 impl Css for ColumnCount {
     fn css(&self) -> String {
         self.0.to_string()
+    }
+}
+
+impl Css for NonZeroU8 {
+    fn css(&self) -> String {
+        self.get().to_string()
     }
 }
 
@@ -802,6 +814,15 @@ fn item_alignment(align: AlignItems) -> AlignSelf {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LengthMath(pub u8, pub u16);
+
+impl Css for LengthMath {
+    fn css(&self) -> String {
+        format!("max(2px, {}% + {}px)", self.0, self.1)
+    }
+}
+
 macro_rules! properties {
     ($(
         $name:ident($ty:ty) $css:literal,
@@ -825,8 +846,23 @@ macro_rules! properties {
             }
 
             #[cfg(test)]
+            pub fn accepted_by_pinned_browser(&self) -> bool {
+                self.kind() != Kind::Clamp
+            }
+
+            /// These rows are observed as whole documents: the converter
+            /// resolves layout context or refuses it before constructing a box.
+            #[cfg(test)]
+            pub fn requires_layout_context(&self) -> bool {
+                matches!(self.kind(),
+                    Kind::Clamp | Kind::LegacyClamp | Kind::LegacyVertical | Kind::LegacyBox
+                    | Kind::NamedColumns | Kind::NamedColumn | Kind::NamedColumnEnd
+                    | Kind::NamedAreas | Kind::NamedArea | Kind::MathWidth)
+            }
+
+            #[cfg(test)]
             pub fn has_engine_projection(&self) -> bool {
-                !matches!(self.kind(),
+                !self.requires_layout_context() && !matches!(self.kind(),
                     Kind::ColumnCount | Kind::ColumnWidth | Kind::Columns | Kind::ColumnFill
                     | Kind::ColumnSpan | Kind::ColumnRule | Kind::BreakBefore | Kind::BreakAfter
                     | Kind::BreakInside | Kind::Orphans | Kind::Widows | Kind::DecorationBreak)
@@ -1055,6 +1091,26 @@ properties! {
         Line::line(-2) => "-2", |b, _t| b.grid_item.placement[1][0] == GridLine::Line(-2);
     GridRowEnd(Line) "grid-row-end", |v, b, _t| { b.grid_item.placement[1][1] = v.engine(); },
         Line::line(4) => "4", |b, _t| b.grid_item.placement[1][1] == GridLine::Line(4);
+    Clamp(NonZeroU8) "line-clamp", |_v, _b, _t| {},
+        NonZeroU8::new(2).unwrap() => "2", |_b, _t| true;
+    LegacyClamp(NonZeroU8) "-webkit-line-clamp", |_v, _b, _t| {},
+        NonZeroU8::new(2).unwrap() => "2", |_b, _t| true;
+    LegacyVertical(&'static str) "-webkit-box-orient", |_v, _b, _t| {},
+        "vertical" => "vertical", |_b, _t| true;
+    LegacyBox(&'static str) "display", |_v, _b, _t| {},
+        "-webkit-box" => "-webkit-box", |_b, _t| true;
+    NamedColumns(&'static str) "grid-template-columns", |_v, _b, _t| {},
+        "[edge] 24px [middle] 60px" => "[edge] 24px [middle] 60px", |_b, _t| true;
+    NamedColumn(&'static str) "grid-column-start", |_v, _b, _t| {},
+        "middle" => "middle", |_b, _t| true;
+    NamedColumnEnd(&'static str) "grid-column-end", |_v, _b, _t| {},
+        "middle" => "middle", |_b, _t| true;
+    NamedAreas(&'static str) "grid-template-areas", |_v, _b, _t| {},
+        "'a a b' 'c . b'" => "'a a b' 'c . b'", |_b, _t| true;
+    NamedArea(&'static str) "grid-area", |_v, _b, _t| {},
+        "a" => "a", |_b, _t| true;
+    MathWidth(LengthMath) "width", |_v, _b, _t| {},
+        LengthMath(19, 7) => "max(2px, 19% + 7px)", |_b, _t| true;
     FontSize(u16) "font-size", |v, _b, t| { t.font.size = f32::from(*v); },
         15 => "15px", |_b, t| t.font.size == 15.;
     LineHeight(u16) "line-height", |v, _b, t| { t.line_height = Some(unit(*v)); },

@@ -1,0 +1,7 @@
+check = "cargo test --release --manifest-path game/physics/3d/Cargo.toml --test interior_edges --test mesh_sweeps -- --include-ignored && cargo test --manifest-path game/physics/3d/Cargo.toml --test mesh_saves"
+
+gate = false
+
+paths = ["game/physics"]
+
+reason = "Generated bodies of every convex kind slide, roll, land and rest across a tessellated mesh's interior edges, compared run by run with one triangle and with a binary64 valley reference, with a held, raised, sunk and kicked body refused; and swept bodies of every kind, prism and point hull among them, fall, graze, settle, are pushed and swing on joints against four meshes without sinking into or crossing a face, a buried and a crossed body refused; and a save of bodies on a mesh from a build of main continues within the bounds its fixture states, a stripped warm start refused."

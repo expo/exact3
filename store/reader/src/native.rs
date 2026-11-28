@@ -1,5 +1,5 @@
-//! Independent decoding of the native selector, slots, manifest file and log chain (LLP
-//! 1172.026.004.002.001 §2, §5 and §6).
+//! Independent decoding of the native selector, slots and log chain (LLP
+//! 1172.026.004.002.001 §2, §5 and §6; LLP 1172.026.004.002.003 §15).
 use super::*;
 use alloc::{format, string::String};
 
@@ -9,17 +9,17 @@ const ROOT: u8 = 5;
 const HEAD: u8 = 6;
 /// The slots file: three roots, then two heads.
 const SLOTS: usize = 5;
-/// The run files a slot names: what fits a head, whose layout begins at byte 120, at 28
+/// The run files a slot names: what fits a head, whose layout begins at byte 112, at 28
 /// bytes a file.
-const SLOT_FILES: usize = (UNIT - 4 - 220) / 28;
+const SLOT_FILES: usize = (UNIT - 4 - 212) / 28;
+/// The header version of the slots and of every log; the selector and run files state 2.
+const VERSION: u8 = 3;
 /// A run file's header: format 2's header of a run, its kind at byte 16 (1 for values), the
 /// store and file identities at bytes 36 to 60, as a log's first unit holds them, and a
 /// CRC-32 of the bytes before it.
 const RUN_HEADER: usize = 64;
 /// The bit of a run file's published end, in its root entry, that marks a value file.
 const VALUES: u64 = 1 << 63;
-/// The engine's manifest slot, the store and file identities and a CRC-32.
-const MANIFEST_FILE: usize = SLOT + 28;
 const FRAME: usize = 64;
 const COPY_LIMIT: usize = 65536;
 const MAX_FRAME: usize = 5 * 1024 * 1024;
@@ -28,8 +28,13 @@ const MORE: &[u8; 8] = b"ExEntry2";
 const FLOOR: &[u8; 8] = b"ExFloor2";
 
 fn record_header(b: &[u8], kind: u8) -> bool {
+    let version = if matches!(kind, LOG | ROOT | HEAD) {
+        VERSION
+    } else {
+        2
+    };
     b.get(..8) == Some(&MAGIC)
-        && b.get(8..12) == Some(&[2, 0, kind, if kind == LOG { 12 } else { 0 }])
+        && b.get(8..12) == Some(&[version, 0, kind, if kind == LOG { 12 } else { 0 }])
         && b.get(..16).and_then(sealed).is_some()
 }
 
@@ -91,14 +96,14 @@ fn root_generation(b: &[u8]) -> Option<u64> {
     }
     let l = layout(b)?;
     let flags = u32_at(b, 52)?;
-    let log = |j: usize| u32_at(b, 64 + 4 * j).unwrap_or(0);
-    let id = |j: usize| u64_at(b, 72 + 8 * j).unwrap_or(0);
+    let log = |j: usize| u32_at(b, 56 + 4 * j).unwrap_or(0);
+    let id = |j: usize| u64_at(b, 64 + 8 * j).unwrap_or(0);
     // The one flag is `selected`.
     let named = |j: usize| (log(j) == 0) == (id(j) == 0);
     let generation = u64_at(b, 32)?;
+    // The next file number is above both logs (§15).
     (generation >= 1
-        && u32_at(b, 48)? >= 1
-        && u64_at(b, 56)? != 0
+        && u32_at(b, 48)? > log(0).max(log(1))
         && flags & !1 == 0
         && log(1) != 0
         && named(0)
@@ -114,7 +119,8 @@ pub struct NativeHead {
     pub generation: u64,
     /// The generation of the root the head was written under.
     pub root: u64,
-    pub manifest: u32,
+    /// The next file number.
+    pub next: u32,
     pub logs: [u32; 2],
     pub identities: [u64; 2],
     /// Each log's synced end.
@@ -130,12 +136,12 @@ fn head_slot(b: &[u8], store: &[u8; 16]) -> Option<NativeHead> {
     let generation = u64_at(b, 32).filter(|&g| g >= 1 && g != u64::MAX)?;
     Some(NativeHead {
         generation,
-        root: u64_at(b, 96)?,
-        manifest: u32_at(b, 48)?,
-        logs: [u32_at(b, 64)?, u32_at(b, 68)?],
-        identities: [u64_at(b, 72)?, u64_at(b, 80)?],
-        ends: [u64_at(b, 104)?, u64_at(b, 112)?],
-        commit: u64_at(b, 88)?,
+        root: u64_at(b, 88)?,
+        next: u32_at(b, 48)?,
+        logs: [u32_at(b, 56)?, u32_at(b, 60)?],
+        identities: [u64_at(b, 64)?, u64_at(b, 72)?],
+        ends: [u64_at(b, 96)?, u64_at(b, 104)?],
+        commit: u64_at(b, 80)?,
     })
 }
 
@@ -244,8 +250,8 @@ fn under_head(partition: u128, selector: &[u8], slots: &Image, files: &Image) ->
     if let Some((_, b)) = root {
         for i in 0..2 {
             let (n, id) = (
-                u32_at(b, 64 + 4 * i).unwrap(),
-                u64_at(b, 72 + 8 * i).unwrap(),
+                u32_at(b, 56 + 4 * i).unwrap(),
+                u64_at(b, 64 + 8 * i).unwrap(),
             );
             let named = head.as_ref().and_then(|h| {
                 (0..2)
@@ -281,6 +287,16 @@ fn decode(
     if slots.len() != SLOTS * UNIT {
         return refuse(Rule::Manifest);
     }
+    // A slot whose header holds under another version is a format this reader does not
+    // read: version 2's slots named a manifest file (§15).
+    let version = |u: &[u8]| {
+        let h = u.get(..16).filter(|h| h[..8] == MAGIC)?;
+        sealed(h).map(|_| u16::from_le_bytes([h[8], h[9]]))
+    };
+    let other = slots.chunks_exact(UNIT).filter_map(version);
+    if let Some(format) = other.into_iter().find(|&v| v != u16::from(VERSION)) {
+        return Err(Outcome::Unsupported { format });
+    }
     // Every valid root is this store's; the newest is selected, and no two share a generation.
     let mut roots = Vec::new();
     for b in slots[..3 * UNIT].chunks_exact(UNIT) {
@@ -307,49 +323,12 @@ fn decode(
         return refuse(Rule::Manifest);
     }
     // A counter that cannot advance is damage (§6, Counters): the last commit, the root
-    // generation, the epoch, and the generation of the next root, which names a manifest.
-    let stuck = [u64_at(root, 88), Some(generation), u64_at(root, 40)];
-    if stuck.contains(&Some(u64::MAX)) || u32::try_from(generation + 1).is_err() {
+    // generation, the epoch and the next file number.
+    let stuck = [u64_at(root, 80), Some(generation), u64_at(root, 40)];
+    if stuck.contains(&Some(u64::MAX)) || u32_at(root, 48) == Some(u32::MAX) {
         return refuse(Rule::Sequence);
     }
-    let named = file(&format!("m{}", u32_at(root, 48).unwrap()))?;
-    if named.len() != MANIFEST_FILE
-        || !closed(named)
-        || named[SLOT..SLOT + 16] != owner
-        || named[SLOT + 16..SLOT + 24] != root[56..64]
-    {
-        return refuse(Rule::Manifest);
-    }
-    let manifest = common(named[..SLOT].to_vec(), MANIFEST)?;
-    // The next file number, which the writer refuses at its maximum.
-    if u32_at(&manifest, 32) == Some(u32::MAX) {
-        return refuse(Rule::Sequence);
-    }
-    if let Some(m) = bare(&manifest) {
-        return parted(root, selector, &m, files);
-    }
-    let Slot::Valid(m) = slot(&manifest, Seed::Sound) else {
-        return refuse(Rule::Manifest);
-    };
-    let logs = [u32_at(root, 64).unwrap(), u32_at(root, 68).unwrap()];
-    if m.logs.is_empty()
-        || logs
-            .iter()
-            .copied()
-            .filter(|x| *x != 0)
-            .ne(m.logs.iter().copied())
-        || m.first.checked_sub(1) != u64_at(root, 88)
-    {
-        return refuse(Rule::Manifest);
-    }
-    let mut virtual_files = Files::new();
-    for &(n, _, _) in &m.runs {
-        virtual_files.insert(n, common(file(&format!("r{n}"))?.clone(), RUN)?);
-    }
-    logs_of(root, files, &mut virtual_files)?;
-    let mut store = recover(&virtual_files, &m, Seed::Sound)?;
-    store.epoch = store.epoch.max(epoch_of(root, selector));
-    Ok(Outcome::Store(store))
+    parted(root, selector, files)
 }
 
 /// The logs a root names, each unpacked to format 1's log, into `virtual_files`. A log is
@@ -357,11 +336,11 @@ fn decode(
 fn logs_of(root: &[u8], files: &Image, virtual_files: &mut Files) -> Result<Vec<u32>, Outcome> {
     let mut named = Vec::new();
     for i in 0..2 {
-        let n = u32_at(root, 64 + 4 * i).unwrap();
+        let n = u32_at(root, 56 + 4 * i).unwrap();
         if n == 0 {
             continue;
         }
-        let id = u64_at(root, 72 + 8 * i).unwrap();
+        let id = u64_at(root, 64 + 8 * i).unwrap();
         let name = format!("l{n}");
         let bytes = files
             .get(&name)
@@ -727,18 +706,18 @@ fn list(
 
 fn layout(b: &[u8]) -> Option<Layout> {
     let mut tables = Vec::new();
-    for at in (96..192).step_by(16) {
+    for at in (88..184).step_by(16) {
         let root = (u32_at(b, at)?, u64_at(b, at + 4)?, u32_at(b, at + 12)?);
         match root {
             (0, 0, 0) => {}
             (0, ..) => return None,
-            _ if 96 + 16 * tables.len() == at => tables.push(root),
+            _ if 88 + 16 * tables.len() == at => tables.push(root),
             _ => return None,
         }
     }
-    let count = u32_at(b, 192)? as usize;
-    let used = 196usize.checked_add(count.checked_mul(28)?)?;
-    let at = || (196..used.min(UNIT - 4)).step_by(28);
+    let count = u32_at(b, 184)? as usize;
+    let used = 188usize.checked_add(count.checked_mul(28)?)?;
+    let at = || (188..used.min(UNIT - 4)).step_by(28);
     let files = at()
         .map(|at| Some((u32_at(b, at)?, u64_at(b, at + 12)?, u64_at(b, at + 20)?)))
         .collect::<Option<Vec<_>>>()?;
@@ -763,26 +742,6 @@ fn layout(b: &[u8]) -> Option<Layout> {
         ids,
         list,
         used,
-    })
-}
-
-/// A manifest that lists no run of format 1, as format 1 reads one but for its logs and
-/// first commit, which the root names (§2.6): its generation, epoch and next.
-fn bare(bytes: &[u8]) -> Option<Manifest> {
-    let count = u32_at(bytes, 40).filter(|&n| n <= 2)? as usize;
-    let end = 56 + 4 * count;
-    (matches!(head(bytes), Head::Good(MANIFEST))
-        && bytes.len() == SLOT
-        && u32_at(bytes, 36) == Some(0)
-        && bytes.get(..end).and_then(sealed).is_some()
-        && bytes[end..].iter().all(|&b| b == 0))
-    .then_some(Manifest {
-        generation: u64_at(bytes, 16).filter(|&g| g != 0)?,
-        epoch: u64_at(bytes, 24)?,
-        next: u32_at(bytes, 32).filter(|&n| n >= 3)?,
-        runs: Vec::new(),
-        logs: Vec::new(),
-        first: 0,
     })
 }
 
@@ -970,9 +929,9 @@ fn values_checked(files: &[(u32, u64, u64)], values: &[(u32, u64, u64)]) -> bool
     values.iter().all(within) && apart && referenced
 }
 
-/// A store whose manifest lists no run of format 1: the runs the root slot's layout names,
-/// each part read as format 1 reads a run, newest run first, then the logs the root names.
-fn parted(root: &[u8], selector: &[u8], m: &Manifest, files: &Image) -> Result<Outcome, Outcome> {
+/// The runs the root slot's layout names, each part read as format 1 reads a run, newest
+/// run first, then the logs the root names.
+fn parted(root: &[u8], selector: &[u8], files: &Image) -> Result<Outcome, Outcome> {
     let mut l = layout(root).ok_or(Outcome::CannotRecover(Rule::Manifest))?;
     let mut listed = Vec::new();
     if let Some((at, count)) = l.list {
@@ -1026,7 +985,7 @@ fn parted(root: &[u8], selector: &[u8], m: &Manifest, files: &Image) -> Result<O
     if !checked(&l.files, &runs, &pages, &listed, Checks::Sound) {
         return refuse(Rule::RunFooter);
     }
-    let commit = u64_at(root, 88).unwrap();
+    let commit = u64_at(root, 80).unwrap();
     let mut rows = Rows::new();
     let mut values = Vec::new();
     for part in runs.iter().flatten() {
@@ -1101,7 +1060,7 @@ fn parted(root: &[u8], selector: &[u8], m: &Manifest, files: &Image) -> Result<O
     }
     let mut virtual_files = Files::new();
     let logs = logs_of(root, files, &mut virtual_files)?;
-    let (mut epoch, mut last_commit) = (m.epoch, commit);
+    let (mut epoch, mut last_commit) = (epoch_of(root, selector), commit);
     for (index, n) in logs.iter().enumerate() {
         let bytes = &virtual_files[n];
         check_header(bytes, LOG)?;

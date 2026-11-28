@@ -311,6 +311,7 @@ fn judge(
     let mut fonts = HashMap::new();
     let mut faces = Vec::new();
     let mut root = None;
+    let mut viewport_shift = 0.;
     let mut root_solver = Solver::Block;
     for node in &case.nodes {
         let family = missing_kind(&node.kind);
@@ -353,6 +354,7 @@ fn judge(
                 inputs.get(&node.id).unwrap_or(&default),
                 &mut computed_style.style,
                 t.font.size,
+                case.columns.is_none(),
             ) {
                 Ok(leaf) => leaf,
                 Err(reason) => return Outcome::unsupported(reason),
@@ -369,10 +371,10 @@ fn judge(
                 return Outcome::unsupported("scroll extent end border");
             }
         }
-        let parent = if parent.is_none()
+        let wrapped = parent.is_none()
             && (matches!(s.position, Position::Absolute | Position::Fixed)
-                || (case.flex_root_in_viewport && solver(s) == Solver::Flex))
-        {
+                || (case.flex_root_in_viewport && solver(s) == Solver::Flex));
+        let parent = if wrapped {
             // Flex returns pending positions to its caller. The fixture's
             // outer rectangle receives them and lays out positioned roots.
             let mut viewport = BoxStyle {
@@ -390,6 +392,24 @@ fn judge(
         } else {
             parent
         };
+        // An in-flow root's top margin collapses through the outer rectangle,
+        // which has no edges of its own, and so moves that rectangle, the
+        // containing block of the root's positioned descendants, with it.
+        let mut s = s.clone();
+        let s = &mut s;
+        if wrapped && !matches!(s.position, Position::Absolute | Position::Fixed) {
+            let width = match case.offer[0] {
+                Available::Definite(v) => Some(v),
+                _ => None,
+            };
+            if s.margin[0] != LengthValue::Auto {
+                match exact_layout::resolve_length(s.margin[0], width, &tree.calc) {
+                    Ok(Some(top)) => viewport_shift = top.to_f64(),
+                    _ => return Outcome::unsupported("root margin"),
+                }
+                s.margin[0] = LengthValue::Px(0.);
+            }
+        }
         let key = tree.insert(parent, s.clone());
         if root.is_none() {
             root = Some(key);
@@ -442,6 +462,28 @@ fn judge(
             (keys[&n.id], (n.id, border))
         })
         .collect();
+    // A button gives its content its own control font, which the case's
+    // faces do not model: a button whose content forms lines is refused
+    // until they do.
+    let mut in_button = HashSet::new();
+    for n in &case.nodes {
+        let button = n.kind == "Pressable"
+            && inputs
+                .get(&n.id)
+                .is_none_or(|data| data.properties().str(exact_kernel::PropId::Href).is_none());
+        let inside = n.parent.is_some_and(|p| in_button.contains(&p));
+        if !hidden.contains(&n.id) && (button || inside) {
+            in_button.insert(n.id);
+            // Text, and the strut of any line box, take the control font.
+            let inline = matches!(
+                computed[&n.id].style.display,
+                Display::Inline | Display::InlineBlock | Display::InlineFlex | Display::InlineGrid
+            );
+            if !n.text.is_empty() || inside && inline {
+                return Outcome::unsupported("button-text-font");
+            }
+        }
+    }
     let expected = expected();
     let result = catch_unwind(AssertUnwindSafe(|| {
         let mut registry = SolverRegistry::new(exact_layout_block::block_factory);
@@ -451,19 +493,67 @@ fn judge(
         if case.columns.is_some() {
             exact_layout_columns::register_columns(&mut registry);
         }
+        let (flex, grid) = (registry.flex, registry.grid);
         let faces = Rc::new(faces);
         let metrics = faces.clone();
         let kernel_publication = case.kernel_publication;
+        // A button's frame, and whether its automatic inline size fits its
+        // content, by the rule the corpus uses.
+        let buttons: HashMap<NodeKey, bool> = case
+            .nodes
+            .iter()
+            .filter(|n| n.kind == "Pressable" && !hidden.contains(&n.id))
+            .filter(|n| {
+                inputs
+                    .get(&n.id)
+                    .is_none_or(|data| data.properties().str(exact_kernel::PropId::Href).is_none())
+            })
+            .map(|n| {
+                let style = &computed[&n.id].style;
+                let parent = n.parent.map(|p| computed[&p].style.display);
+                (keys[&n.id], exact_layout_block::button_fits(style, parent))
+            })
+            .collect();
+        // The alignment rules are linked only for a case that asks for them.
+        let aligned = case.nodes.iter().any(|n| {
+            n.parent.is_some_and(|p| {
+                exact_layout_block::requests_alignment(&computed[&n.id].style, &computed[&p].style)
+            })
+        });
         let registry = registry.with_configured_factory(move |question| {
-            let frame: Box<dyn SolverFrame> = match question.solver {
-                Solver::Block => Box::new(
-                    exact_layout_block::BlockFrame::new(&question.kind).with_font_services(
-                        Box::new(Metrics {
-                            faces: metrics.clone(),
-                            kernel_publication,
-                        }),
-                    ),
-                ),
+            let metrics = metrics.clone();
+            let block = move |kind: &QuestionKind| -> Box<dyn SolverFrame> {
+                let frame = exact_layout_block::BlockFrame::new(kind);
+                let frame = if aligned {
+                    frame.with_block_alignment()
+                } else {
+                    frame
+                };
+                Box::new(frame.with_font_services(Box::new(Metrics {
+                    faces: metrics.clone(),
+                    kernel_publication,
+                })))
+            };
+            let node = question.node;
+            let frame: Box<dyn SolverFrame> = match (question.solver, buttons.get(&node)) {
+                (Solver::Block, Some(&fits)) => Box::new(exact_layout_block::ButtonFrame::new(
+                    &question.kind,
+                    fits,
+                    move |kind| Ok(block(kind)),
+                )),
+                (Solver::Flex | Solver::Grid, Some(&fits)) => {
+                    let factory = if question.solver == Solver::Flex {
+                        flex
+                    } else {
+                        grid
+                    };
+                    Box::new(exact_layout_block::ButtonFrame::new(
+                        &question.kind,
+                        fits,
+                        move |kind| factory(node, kind),
+                    ))
+                }
+                (Solver::Block, None) => block(&question.kind),
                 _ => return None,
             };
             Some(Ok(frame))
@@ -515,7 +605,9 @@ fn judge(
                 .map(|(&id, &key)| (key, id))
                 .collect::<HashMap<_, _>>()
         });
-        let (x, y) = margins.map_or((0., 0.), |m| m.origin(job.arena().get(fragment).size.width));
+        let (x, y) = margins.map_or((0., viewport_shift), |m| {
+            m.origin(job.arena().get(fragment).size.width)
+        });
         let mut stack = vec![(fragment, x, y)];
         while let Some((id, x, y)) = stack.pop() {
             let f = job.arena().get(id);

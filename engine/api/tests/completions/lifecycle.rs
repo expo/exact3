@@ -149,7 +149,7 @@ fn captured_wake_keeps_its_arm_and_uses_the_resume_reading() {
 fn suspension_runs_with_a_monotonic_clock() {
     let start = Instant::now();
     let now = move || 17. + start.elapsed().as_secs_f64() * 1_000.;
-    timer(now, move || now(), |_| {}, 17.);
+    timer(now, now, |_| {}, 17.);
 }
 
 fn timer(

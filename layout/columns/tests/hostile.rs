@@ -66,18 +66,29 @@ fn run(job: &mut LayoutJob, root: NodeKey) -> (Result<FragmentId, LayoutRefusal>
 
 const STACK: usize = 256 << 10;
 
-/// A chain 100,000 boxes deep in one column, laid out on a 256 KiB stack
-/// (block flow alone needs no more):
+/// A chain 1,000 boxes deep in one column, laid out on a 256 KiB stack:
 /// the cut refuses past its depth by name instead of recursing.
 #[test]
 fn a_deep_chain_is_refused_by_name_on_a_small_stack() {
+    deep_chain(1_000);
+}
+
+/// The same chain 100,000 boxes deep (block flow alone needs no more
+/// stack).
+#[test]
+#[ignore = "hourly: a chain 100,000 boxes deep"]
+fn a_chain_100_000_deep_is_refused_by_name_on_a_small_stack() {
+    deep_chain(100_000);
+}
+
+fn deep_chain(depth: usize) {
     let outcome = std::thread::Builder::new()
         .stack_size(STACK)
-        .spawn(|| {
+        .spawn(move || {
             let mut tree = SimpleTree::default();
             let root = tree.insert(None, container(2, Some(100.), ColumnFill::Auto));
             let mut parent = root;
-            for _ in 0..100_000 {
+            for _ in 0..depth {
                 parent = tree.insert(Some(parent), block(None));
             }
             tree.insert(Some(parent), block(Some(10.)));
@@ -150,15 +161,27 @@ fn foreign_stale_and_truncated_records_change_nothing() {
     }
 }
 
-/// A container mounted, laid out and removed 10,000 times: its record goes
+/// A container mounted, laid out and removed 100 times: its record goes
 /// with it, so what the session retains does not grow.
 #[test]
 fn a_removed_container_leaves_no_record_behind() {
+    mount_and_remove(100);
+}
+
+/// The same over 10,000 rounds.
+#[test]
+#[ignore = "hourly: 10,000 mount and remove rounds"]
+fn a_container_removed_10_000_times_leaves_no_record_behind() {
+    mount_and_remove(10_000);
+}
+
+/// Samples what the session retains at five evenly spaced rounds.
+fn mount_and_remove(rounds: usize) {
     let mut tree = SimpleTree::default();
     let root = tree.insert(None, block(None));
     let mut job = LayoutJob::new(1, 1, tree, registry());
     let mut retained = Vec::new();
-    for round in 0..10_000 {
+    for round in 0..rounds {
         let (tx, rx) = std::sync::mpsc::channel();
         job.write(move |t| {
             let node = t.insert(Some(root), container(3, Some(20.), ColumnFill::Auto));
@@ -174,12 +197,16 @@ fn a_removed_container_leaves_no_record_behind() {
         assert!(job.arena().column_record(node).is_none(), "round {round}");
         run(&mut job, root).0.unwrap();
         while job.drain_releases(1 << 20) > 0 {}
-        if round % 2_500 == 0 || round == 9_999 {
-            retained.push(job.arena().fragment_count());
+        if round % (rounds / 4) == 0 || round == rounds - 1 {
+            retained.push((round, job.arena().fragment_count()));
         }
     }
-    println!("fragments retained at rounds 0, 2500, 5000, 7500, 9999: {retained:?}");
-    assert!(retained.windows(2).all(|w| w[1] <= w[0]), "{retained:?}");
+    println!("fragments retained (round, count): {retained:?}");
+    assert_eq!(retained.len(), 5, "{retained:?}");
+    assert!(
+        retained.windows(2).all(|w| w[1].1 <= w[0].1),
+        "{retained:?}"
+    );
 }
 
 /// A container that stops establishing columns drops its record.
@@ -197,11 +224,22 @@ fn a_container_that_stops_establishing_columns_drops_its_record() {
     assert!(job.arena().column_record(root).is_none());
 }
 
-/// Balancing thousands of columns: every probe cut is a charged step,
-/// counted, and the search ends with a fit or a refusal by name.
+/// Balancing many columns: every probe cut is a charged step, counted, and
+/// the search ends with a fit or a refusal by name.
 #[test]
+fn a_balance_of_many_columns_is_charged_cut_by_cut() {
+    balance([16, 128]);
+}
+
+/// The same over thousands of columns.
+#[test]
+#[ignore = "hourly: balancing 256 and 2,048 columns"]
 fn a_balance_of_thousands_of_columns_is_charged_cut_by_cut() {
-    for count in [256u16, 2048] {
+    balance([256, 2048]);
+}
+
+fn balance(counts: [u16; 2]) {
+    for count in counts {
         let mut tree = SimpleTree::default();
         let root = tree.insert(None, container(count, None, ColumnFill::Balance));
         for _ in 0..count {

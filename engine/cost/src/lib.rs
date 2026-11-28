@@ -234,7 +234,7 @@ pub fn run<E: Engine>(mut e: E, n: usize, turn: usize) -> Sample {
         7 => find(&mut e, "save"),
         _ => 0,
     };
-    let from = e.turns(0).len() as u64;
+    let from = e.next_turn_index();
     let mut sample = Sample::default();
     match turn {
         1 => {

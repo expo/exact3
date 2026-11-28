@@ -729,12 +729,12 @@ impl<S: Answering> Engine for Drawing<S> {
                 }
             }
         }
-        let before = self.core.turns.len();
+        let before = self.core.next_turn_index();
         let verdict = self
             .core
             .run_posted(Interim::input_event, Publisher::Canvas);
         // Earlier timers can stand when a later timer in the same clock event is refused.
-        if verdict == Verdict::Accepted || (clock && self.core.turns.len() > before) {
+        if verdict == Verdict::Accepted || (clock && self.core.next_turn_index() > before) {
             self.committed_inputs();
         }
         verdict
@@ -835,6 +835,13 @@ impl<S: Answering> Engine for Drawing<S> {
 
     fn turns(&self, from: u64) -> Vec<Turn> {
         self.core.turns(from)
+    }
+
+    fn next_turn_index(&self) -> u64 {
+        self.core.next_turn_index()
+    }
+    fn forget_turns(&mut self, before: u64) {
+        self.core.forget_turns(before);
     }
 }
 

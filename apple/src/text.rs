@@ -213,6 +213,7 @@ pub unsafe fn create_styled<const INPUTS: bool>(
         carried: BTreeMap::new(),
         output: String::new(),
         settle: |_| {},
+        turns: TurnRetention::Forgetting,
         #[cfg(exact_apple_canvas)]
         canvas: None,
     })))

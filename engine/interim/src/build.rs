@@ -11,7 +11,7 @@ pub const DEFAULT_VIEWPORT: Viewport = Viewport {
 pub struct Compiled {
     directory: PathBuf,
     plan: Plan,
-    sites: Rc<Sites>,
+    sites: Rc<SiteLookup>,
     declarations: record::Declarations,
 }
 impl Compiled {
@@ -95,7 +95,7 @@ impl<S: Answering> Interim<S> {
         engine.app = app.directory.clone();
         engine.declarations = app.declarations.clone();
         let sites = app.sites.clone();
-        engine.map = Some(Box::new(move |at, files| sites(at, files)));
+        engine.map = Some(development_map(move |at, files| sites(at, files)));
         engine.edit = Some(edit::<S>);
         Ok(engine)
     }
@@ -115,7 +115,7 @@ impl<S: Answering> Interim<S> {
     /// Install the delivered plan's development table; release callers omit this operation.
     pub fn development_sites(&mut self, bytes: &[u8]) -> Result<(), String> {
         let table = contract::SourceMap::read_development_table(bytes, &self.plan.encode())?;
-        self.map = Some(Box::new(sites!(table)));
+        self.map = Some(development_map(sites!(table)));
         Ok(())
     }
 }
@@ -147,7 +147,7 @@ macro_rules! sites {
 }
 use sites;
 /// A lookup shared by every engine built from one [`Compiled`].
-fn shared(sites: impl Fn(At, &mut Vec<PathBuf>) -> Option<Source> + 'static) -> Rc<Sites> {
+fn shared(sites: impl Fn(At, &mut Vec<PathBuf>) -> Option<Source> + 'static) -> Rc<SiteLookup> {
     Rc::new(sites)
 }
 fn edit<S: Answering>(
@@ -174,7 +174,37 @@ pub(super) enum At {
     Node(usize),
     Region(usize),
 }
-pub(super) type Sites = dyn Fn(At, &mut Vec<PathBuf>) -> Option<Source>;
+type SiteLookup = dyn Fn(At, &mut Vec<PathBuf>) -> Option<Source>;
+pub(super) type Sites = dyn DevelopmentSites;
+
+pub(super) fn development_map(
+    lookup: impl Fn(At, &mut Vec<PathBuf>) -> Option<Source> + 'static,
+) -> Box<Sites> {
+    Box::new(lookup)
+}
+
+pub(super) trait DevelopmentSites {
+    fn at(&self, at: At, files: &mut Vec<PathBuf>) -> Option<Source>;
+    fn detail(
+        &self,
+        detail: Detail,
+        old: Vec<Option<record::KeptValue>>,
+    ) -> Box<dyn record::StoredDetail>;
+}
+
+impl<F: Fn(At, &mut Vec<PathBuf>) -> Option<Source>> DevelopmentSites for F {
+    fn at(&self, at: At, files: &mut Vec<PathBuf>) -> Option<Source> {
+        self(at, files)
+    }
+
+    fn detail(
+        &self,
+        detail: Detail,
+        old: Vec<Option<record::KeptValue>>,
+    ) -> Box<dyn record::StoredDetail> {
+        Box::new(record::KeptDetail::new(detail, old))
+    }
+}
 
 /// True only when no input, reply or frame can ever make this plan's runner
 /// report a due time: a host may link it with no clock receiver.

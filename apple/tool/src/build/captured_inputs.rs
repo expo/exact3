@@ -127,6 +127,7 @@ impl CapturedInputs {
             "const uint8_t *",
             "void *, const uint8_t *, size_t, size_t *",
         );
+        emit(inspect || development, "keep_turns", "void", "void *");
         emit(true, "fixtures", "bool", "void *, const uint8_t *, size_t");
         emit(
             development,
@@ -944,6 +945,7 @@ mod turn_record_selection {
                     assert_eq!(header.contains("_deadline("), clock);
                     assert_eq!(swift.contains("let exact_images_sizes = "), companion);
                     let wanted = simulator || development;
+                    assert_eq!(swift.contains("let exact_session_keep_turns = "), wanted);
                     assert_eq!(
                         drive_links(&selected),
                         (wanted, wanted),

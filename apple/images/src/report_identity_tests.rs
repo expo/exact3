@@ -93,7 +93,7 @@ impl Host {
         unsafe { scroll(self.0, session, &list, 10_000.) }
     }
 
-    fn state(&mut self, image: u32) -> (Option<(f32, f32)>, Vec<String>, usize) {
+    fn state(&mut self, image: u32) -> (Option<(f32, f32)>, Vec<String>, u64) {
         let engine = self.session().base.engine().unwrap();
         let dimensions = engine
             .engine
@@ -111,7 +111,7 @@ impl Host {
         let Ok(Answered::Texts(texts)) = engine.sync(Question::Text { node }) else {
             panic!("missing edge counter text");
         };
-        (dimensions, texts, engine.engine.retained_turn_count())
+        (dimensions, texts, engine.engine.next_turn_index())
     }
 
     fn has_publication(&self) -> bool {

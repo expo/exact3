@@ -177,6 +177,15 @@ fn search(
         let (placed_a, placed_z) = (low.parts.placed(&a), high.parts.placed(&z));
         let pa = placed_a.part(key.low_subshape as usize);
         let pz = placed_z.part(key.high_subshape as usize);
+        // Against a mesh the length tolerance is the scale of the coordinates
+        // a gap is taken from: the other body's reach and its distance from
+        // the mesh's origin, not the whole mesh's extent.
+        let apart = (z.p - a.p).length();
+        let eps = match (pa.is_mesh(), pz.is_mesh()) {
+            (true, false) => 1e-6 * (apart + 2. * reaches[1]).max(1.),
+            (false, true) => 1e-6 * (apart + 2. * reaches[0]).max(1.),
+            _ => eps,
+        };
         let mut distance = || geometry::sweep_patch(&pa, &pz, (approach, slop), scratch);
         #[cfg(test)]
         {
@@ -197,10 +206,36 @@ fn search(
         // mesh cluster the least time over each region the other shape can reach.
         // `None` is clear for the remainder, `Some(None)` uncertified.
         let mut bound: Option<Option<f32>> = None;
+        // The time an axis grants: `INFINITY` for the remainder, a distance
+        // advance, or `None`. A pair apart along `n` by more than `eps` is
+        // clear while it cannot close that gap. Against a mesh region, a pair
+        // touching to within the slop (the depth a resting contact holds) is
+        // clear while it cannot pass that floor: a body sliding on a cluster
+        // keeps its motion, and no body ends a remainder deeper than a
+        // resting contact.
+        let grant = |n: V, sigma: f32, eps: f32, region: bool| {
+            let beta = closing(n);
+            let floor = if region && sigma <= eps {
+                // A region overlapping deeper than the slop has no plane.
+                if sigma < -slop {
+                    return None;
+                }
+                -slop
+            } else {
+                0.
+            };
+            if beta <= 0. || sigma - floor > beta * left + eps {
+                Some(f32::INFINITY)
+            } else if floor < 0. {
+                Some((sigma - floor - eps).max(0.) / beta)
+            } else {
+                (sigma > 0. && beta > 1e-6).then(|| sigma / beta)
+            }
+        };
         #[cfg(test)]
         let mut visits = 0;
         let mut region_hit: Option<(f32, V, [V; 2])> = None;
-        let mut certify = |n: V, sigma: f32, witness: Option<Witness>| {
+        let mut certify = |n: V, sigma: f32, eps: f32, region: bool, witness: Option<Witness>| {
             #[cfg(test)]
             {
                 visits += 1;
@@ -212,11 +247,11 @@ fn search(
                     region_hit = Some((vn, n, arms));
                 }
             }
-            let beta = closing(n);
-            if beta <= 0. || sigma > beta * left + eps {
-                return;
-            }
-            let dt = (sigma > 0. && beta > 1e-6).then(|| sigma / beta);
+            let dt = match grant(n, sigma, eps, region) {
+                Some(t) if t == f32::INFINITY => return,
+                Some(t) => (t > 0.).then_some(t),
+                None => None,
+            };
             bound = Some(match (bound, dt) {
                 (Some(None), _) | (_, None) => None,
                 (Some(Some(t)), Some(dt)) => Some(t.min(dt)),
@@ -224,13 +259,18 @@ fn search(
             });
         };
         let travel = ((vz - va).length() + turning) * left;
+        // A region's axes rank by the time each grants; one granting none
+        // ranks below every other.
+        let rank =
+            |n: V, sigma: f32, eps: f32| grant(n, sigma, eps, true).unwrap_or(f32::NEG_INFINITY);
         let mesh = geometry::sweep_regions(
             &pa,
             &pz,
             (travel, approach, slop),
             nearest.is_none_or(|p| p.0 > eps).then_some(eps),
             scratch,
-            &mut certify,
+            rank,
+            |n, sigma, eps, w| certify(n, sigma, eps, true, w),
         );
         if !mesh {
             let mut sigma = p.lower_bound.or_else(|| nearest.map(|p| p.0));
@@ -247,7 +287,7 @@ fn search(
                 sigma = sigma.map(|gap| gap.min(plane + eps));
             }
             match sigma {
-                Some(sigma) => certify(p.n, sigma, None),
+                Some(sigma) => certify(p.n, sigma, eps, false, None),
                 None => return Ok(None),
             }
         }
@@ -284,8 +324,9 @@ fn search(
             }
         }
         let slow_angular = turning > (vz - va).dot(p.n).abs() && nearest.is_some();
+        // A mesh cluster's plane is its support along its own normal, so a
+        // turning body follows a touched cluster as it follows a convex part.
         if (follows_touch || slow_angular)
-            && !mesh
             && advances < budget
             && !ids.into_iter().any(|i| flight[i].carrier.is_some())
         {
@@ -377,6 +418,34 @@ impl Drift {
             });
             if let Some(body) = b.iter_mut().find(|body| Some(body.id.index) == first) {
                 body.v.x += 1e-3;
+            }
+        }
+        // A swept body the solve sent beyond its predicted bound meets the
+        // meshes along its new path, as it meets any body after an impact.
+        for body in b.iter() {
+            if !body.dynamic() || body.rigid.ccd_mode & !NO_SLEEP != 1 {
+                continue;
+            }
+            for id in
+                std::iter::once(body.id.index).chain(d.children(body.id.index).iter().copied())
+            {
+                let end = body.p + body.v * h;
+                let Some(p) = d.get(id).filter(|_| check_vec3(end).is_ok()) else {
+                    continue;
+                };
+                let path = bounds(&[body.p, end], p.body.radius);
+                let inside = (0..3).all(|k| {
+                    array(path.min)[k] >= array(p.bound.min)[k]
+                        && array(path.max)[k] <= array(p.bound.max)[k]
+                });
+                if !inside {
+                    d.tree.query(path, |j| {
+                        let mesh = d.get(j).is_some_and(|q| q.placed.part(0).is_mesh());
+                        if mesh {
+                            self.discovered.extend(d.candidate(p, j, path));
+                        }
+                    });
+                }
             }
         }
         if self.sweeps.is_empty() {

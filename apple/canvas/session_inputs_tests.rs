@@ -33,7 +33,7 @@ fn canvas_return_survives_a_taken_text_publication() {
     assert_eq!(canvas_text_then_return(true), expected);
 }
 
-fn canvas_text_then_return(take_between_runs: bool) -> (bool, String, usize) {
+fn canvas_text_then_return(take_between_runs: bool) -> (bool, String, u64) {
     let plan = contract::compile(
         r#"component App
   state value = "A"
@@ -170,9 +170,10 @@ fn canvas_text_then_return(take_between_runs: bool) -> (bool, String, usize) {
         panic!("the Canvas result must be readable");
     };
     assert_eq!(text.len(), 1);
+    assert_eq!(engine.engine.turns(0).len(), 1);
     (
         returned,
         text.into_iter().next().unwrap(),
-        engine.turns(0).len(),
+        engine.engine.next_turn_index(),
     )
 }

@@ -712,7 +712,7 @@ mod shown_native {
     pub unsafe extern "C" fn exact_canvas_run_native(raw: *mut c_void, ran: *mut bool) -> bool {
         let session = &mut *raw.cast::<Session>();
         *ran = false;
-        let settle = session.settle;
+        let settle = session.settler();
         let result = session.engine().map(|engine| {
             let verdict = engine.run();
             *ran = verdict == Verdict::Accepted;

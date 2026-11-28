@@ -12,6 +12,7 @@ use std::{
 };
 
 mod errors_tests;
+mod format_tests;
 mod images_tests;
 mod masks_tests;
 mod medium_tests;
@@ -190,8 +191,6 @@ pub fn role(root: &Path, path: &Path) -> &'static str {
         "0" => "slots",
         "0.stage" => "slots-stage",
         _ if incarnation_name(name) => "incarnation",
-        _ if name.starts_with('m') && name.ends_with(".stage") => "manifest-stage",
-        _ if name.starts_with('m') => "manifest",
         _ if name.starts_with('l') => "log",
         _ if name.starts_with('t') => "staged",
         _ if name.starts_with('r') => "run",
