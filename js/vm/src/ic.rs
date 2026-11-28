@@ -29,9 +29,51 @@ struct Site {
     entries: Vec<Slot>,
     mega: bool,
 }
+/// Each function's feedback sites, by function index; a function that has
+/// recorded none holds an empty list. The dispatcher reads it at every
+/// re-entry of its inner loop, so it is indexed rather than searched.
+#[derive(Default)]
+struct FunctionSites(Vec<Vec<Site>>);
+impl FunctionSites {
+    fn get(&self, func: &u32) -> Option<&Vec<Site>> {
+        self.0.get(*func as usize).filter(|sites| !sites.is_empty())
+    }
+    fn get_mut(&mut self, func: &u32) -> Option<&mut Vec<Site>> {
+        self.0
+            .get_mut(*func as usize)
+            .filter(|sites| !sites.is_empty())
+    }
+    fn insert(&mut self, func: u32, sites: Vec<Site>) {
+        if self.0.len() <= func as usize {
+            self.0.resize_with(func as usize + 1, Vec::new);
+        }
+        self.0[func as usize] = sites;
+    }
+    /// The function's sites, made empty the first time it records one.
+    fn sites(&mut self, func: u32, count: u32) -> &mut Vec<Site> {
+        if self.get(&func).is_none() {
+            self.insert(func, (0..count).map(|_| Site::default()).collect());
+        }
+        &mut self.0[func as usize]
+    }
+    fn values_mut(&mut self) -> impl Iterator<Item = &mut Vec<Site>> {
+        self.0.iter_mut()
+    }
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.0.iter().all(Vec::is_empty)
+    }
+}
+#[cfg(test)]
+impl core::ops::Index<&u32> for FunctionSites {
+    type Output = Vec<Site>;
+    fn index(&self, func: &u32) -> &Vec<Site> {
+        self.get(func).unwrap()
+    }
+}
 #[derive(Default)]
 pub(crate) struct Feedback {
-    functions: BTreeMap<u32, Vec<Site>>,
+    functions: FunctionSites,
     mega: BTreeMap<(ShapeId, u32), Slot>,
     pub stats: IcStats,
     pub epoch: u32,
@@ -218,11 +260,7 @@ impl Realm {
         let body = &program.functions[func as usize];
         #[cfg(debug_assertions)]
         counts::bump(&self.state.counts.feedback_probes, 1);
-        let slots = self
-            .feedback
-            .functions
-            .entry(func)
-            .or_insert_with(|| (0..body.sites).map(|_| Site::default()).collect());
+        let slots = self.feedback.functions.sites(func, body.sites);
         let cache = &slots[site as usize];
         let cached = if cache.mega {
             #[cfg(debug_assertions)]

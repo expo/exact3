@@ -34,8 +34,8 @@ impl Realm {
         Ok(self.state.object_proto)
     }
     pub(super) fn proto_of(&self, obj: V) -> Run<V> {
-        if self.kind_matches(obj, K::Instance) {
-            self.word(obj, K::Instance, 1)
+        if let Ok(instance) = self.state.heap.record_bytes(obj, K::Instance) {
+            heap::word_at(instance, 1)
         } else if let Some(p) = self
             .state
             .object_attributes(obj)
@@ -55,8 +55,8 @@ impl Realm {
         // decoding also refuses an auxiliary storage reference for this kind.
         if obj.handle_id(K::Object).is_some() && !self.slow_paths() {
             Ok(obj)
-        } else if self.kind_matches(obj, K::Instance) {
-            self.word(obj, K::Instance, 0)
+        } else if let Ok(instance) = self.state.heap.record_bytes(obj, K::Instance) {
+            heap::word_at(instance, 0)
         } else if self.kind_matches(obj, K::Closure) {
             Ok(self.function_fields(obj)?.map_or(obj, |fields| {
                 if fields[0] == V::UNDEFINED {

@@ -157,10 +157,10 @@ impl Realm {
     pub(super) fn shaped_slot(&mut self, shape: ShapeId, key: seam::Key<'_>) -> Run<Option<usize>> {
         let name = match key {
             seam::Key::Name(name) => name,
-            seam::Key::Word(value) if self.kind_matches(value, K::String) => {
-                self.state.heap.bytes(value)?
-            }
-            _ => return Ok(None),
+            seam::Key::Word(value) => match self.state.heap.record_bytes(value, K::String) {
+                Ok(bytes) => bytes,
+                Err(_) => return Ok(None),
+            },
         };
         let mut meter = meter!(self);
         self.state.shapes.find_slot(shape, |candidate| {

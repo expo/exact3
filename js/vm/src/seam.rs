@@ -58,10 +58,7 @@ impl Realm {
         }
         let key = match key {
             Key::Name(s) => s,
-            Key::Word(v) => {
-                self.kind(v, K::String)?;
-                heap.bytes(v)?
-            }
+            Key::Word(v) => heap.record_bytes(v, K::String)?,
         };
         let mut words = heap.words(obj)?.skip(1);
         let mut i = 2;
