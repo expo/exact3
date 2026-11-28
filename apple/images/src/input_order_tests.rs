@@ -186,7 +186,7 @@ fn order(input: Input, rows: usize, overtakes: bool) -> Result<(), String> {
         session.run_next::<0>(Some(dispatch_shown)).unwrap().0,
         Verdict::WrongSession
     );
-    let before = session.base.engine().unwrap().turns(0).len();
+    let before = session.base.engine().unwrap().engine.next_turn_index();
     assert!(input.post(raw, owner, shown));
     assert_eq!(edit_queued(), matches!(input, Input::Text));
     assert!(!unsafe {
@@ -205,20 +205,15 @@ fn order(input: Input, rows: usize, overtakes: bool) -> Result<(), String> {
     assert!(!revision.is_null());
     drop(unsafe { Box::from_raw(revision) });
     assert!(!edit_queued());
-    let turns = session.base.engine().unwrap().turns(0);
-    let changes = session
-        .base
-        .engine()
-        .unwrap()
-        .engine
-        .state(&["changes".into()])
-        .unwrap();
-    eprintln!("{input:?} with {rows} retained rows, overtakes={overtakes}: {} turns, state={changes:?}, {:?}", turns.len() - before, started.elapsed());
-    if turns.len() != before + 1 || changes != ["0"] {
+    let engine = &session.base.engine().unwrap().engine;
+    let turns = engine.next_turn_index() - before;
+    let changes = engine.state(&["changes".into()]).unwrap();
+    eprintln!("{input:?} with {rows} retained rows, overtakes={overtakes}: {turns} turns, state={changes:?}, {:?}", started.elapsed());
+    if turns != 1 || changes != ["0"] {
         return Err(format!("{input:?} ran a turn before its owner retired"));
     }
     assert!(matches!(
-        &turns[before].cause, Cause::Event(Event::Press { node }) if *node == remove.node
+        engine.latest_turn().unwrap().cause, Cause::Event(Event::Press { node }) if node == remove.node
     ));
     assert!(session.pending.is_empty());
     Ok(())
@@ -284,7 +279,7 @@ fn image_submit_reports_a_missing_receiver_at_post() {
         }) else {
             panic!("missing field");
         };
-        let before = engine.turns(0).len();
+        let before = engine.engine.next_turn_index();
         let snapshot = session.images.producer.snapshot();
         let target = Target::new(
             h.revision,
@@ -302,7 +297,10 @@ fn image_submit_reports_a_missing_receiver_at_post() {
             "image Submit without its receiver must refuse at post"
         );
         assert_eq!(session.pending.len(), usize::from(installed));
-        assert_eq!(session.base.engine().unwrap().turns(0).len(), before);
+        assert_eq!(
+            session.base.engine().unwrap().engine.next_turn_index(),
+            before
+        );
         if installed {
             assert!(unsafe { exact_images_run(raw) });
         } else {
@@ -310,7 +308,10 @@ fn image_submit_reports_a_missing_receiver_at_post() {
             assert!(error.contains("AppRefused"), "{error}");
         }
         let engine = session.base.engine().unwrap();
-        assert_eq!(engine.turns(0).len(), before + usize::from(installed));
+        assert_eq!(
+            engine.engine.next_turn_index(),
+            before + u64::from(installed)
+        );
         assert_eq!(
             engine.engine.state(&["count".into()]).unwrap(),
             [if installed { "1" } else { "0" }]
@@ -534,6 +535,7 @@ fn a_shown_press_reads_the_already_due_timer() {
         Verdict::Accepted
     );
     let shown = unsafe { *Box::from_raw(capture(&mut session)) };
+    session.base.keep_turns();
     let engine = session.base.engine().unwrap();
     let Answered::Node(Some(node)) = engine
         .sync(Question::Find {

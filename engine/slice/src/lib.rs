@@ -171,7 +171,7 @@ fn run_steps<E: Engine>(
     for step in steps {
         let mut failed = vec![];
         let mut fail = |o: &str, seen: String| failed.push((o.to_string(), seen));
-        let (from, before) = (engine.turns(0).len() as u64, engine.url());
+        let (from, before) = (engine.next_turn_index(), engine.url());
         let mut verdicts = vec![];
         if step.revision == Some(false) {
             presented = None;

@@ -33,18 +33,18 @@ fn check_history(copies: [[usize; 3]; 2]) {
 
 #[test]
 #[should_panic(expected = "a refusal needs only the turn count")]
-fn the_legacy_loader_fails_the_apple_refusal_budget() {
+fn a_loader_that_counts_by_cloning_fails_the_apple_refusal_budget() {
     let copies = refusal_history(true);
     assert_eq!(copies, [RETAINED; 2]);
     check_history(copies);
 }
 
 #[test]
-fn apple_loader_refusals_use_the_retained_turn_count() {
+fn apple_loader_refusals_copy_no_turn_record() {
     check_history(refusal_history(false));
 }
 
-fn refusal_history(legacy: bool) -> [[usize; 3]; 2] {
+fn refusal_history(cloning: bool) -> [[usize; 3]; 2] {
     let plan = contract::compile(
         r#"shape Item
   value: string
@@ -76,15 +76,23 @@ component App
         )
         .unwrap();
         let [plain, captured] = &mut copies;
-        if legacy {
+        if cloning {
             let plain_engine =
                 Interim::from_plan(&plan, 1, Box::new(Measure), viewport, Links::ALL).unwrap();
-            let mut plain_loader = Loaded::new(plain_engine, Faults::default(), BODY_CEILING);
-            let mut captured_loader = Loaded::new(engine, Faults::default(), BODY_CEILING);
+            // The seed counts turns by cloning the retained records.
+            let mut plain_loader =
+                Loaded::with_turn_count(plain_engine, Faults::default(), BODY_CEILING, |engine| {
+                    engine.turns(0).len()
+                });
+            let mut captured_loader =
+                Loaded::with_turn_count(engine, Faults::default(), BODY_CEILING, |engine| {
+                    engine.turns(0).len()
+                });
             plain_loader.open("/").unwrap();
             captured_loader.open("/").unwrap();
-            plain[index] = refused_completion("plain legacy", &mut plain_loader, retained);
-            captured[index] = refused_completion("captured legacy", &mut captured_loader, retained);
+            plain[index] = refused_completion("plain cloning", &mut plain_loader, retained);
+            captured[index] =
+                refused_completion("captured cloning", &mut captured_loader, retained);
         } else {
             let mut plain_session = Session::boot::<true>(
                 &plan,

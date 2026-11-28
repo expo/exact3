@@ -4,7 +4,15 @@ use input_slots::FieldStamps;
 
 pub(super) type Stamp<S> = <<S as Answering>::Clock as ClockStorage>::Arrival;
 pub(super) type Shown<S> = <<S as Answering>::Clock as ClockStorage>::Shown;
-pub(super) type RetainedTurn<S> = Turn<Firing<S>, <Stamp<S> as ArrivalStamp>::Record>;
+pub(super) type RetainedTurn<S> = record::KeptTurn<Firing<S>, <Stamp<S> as ArrivalStamp>::Record>;
+pub(super) type RecordedTurn<S> = Turn<Firing<S>, <Stamp<S> as ArrivalStamp>::Record>;
+
+/// A borrowed record header that leaves written values unencoded.
+pub struct TurnHead<'a, S: Answering> {
+    pub index: u64,
+    pub cause: &'a Cause<Firing<S>>,
+    pub verdict: Verdict,
+}
 
 #[cfg(exact_native)]
 pub(super) type LegacyPrivacy<S> =
@@ -772,7 +780,7 @@ impl<S: Answering> Interim<S> {
         if posted != Verdict::Queued {
             return posted;
         }
-        let from = self.turns.len();
+        let from = self.next_turn_index();
         let previous = self.recorded_arrival();
         let publisher = self.publication_owner();
         let verdict = self
@@ -780,7 +788,7 @@ impl<S: Answering> Interim<S> {
             .unwrap_or(Verdict::OutOfOrder);
         #[cfg(exact_native)]
         if let Some(generation) = original_generation {
-            for turn in &mut self.turns[from..] {
+            for turn in self.turns_from_mut(from) {
                 if let Cause::Event(Event::Observed { record, .. }) = &mut turn.cause {
                     record.generation = generation;
                 }
@@ -790,14 +798,14 @@ impl<S: Answering> Interim<S> {
             if let Some(clock) = self.replies.as_mut().and_then(|book| book.clock.arm_mut()) {
                 clock.arrival = previous;
             }
-            for turn in &mut self.turns[from..] {
+            for turn in self.turns_from_mut(from) {
                 turn.arrival = Default::default();
             }
         }
         verdict
     }
 
-    pub(super) fn replay_arrival_from(&mut self, from: usize, arrival: Arrival) {
+    pub(super) fn replay_arrival_from(&mut self, from: u64, arrival: Arrival) {
         self.record_arrival_from(from, Stamp::<S>::from_sample(arrival));
     }
 
@@ -946,12 +954,13 @@ impl<S: Answering> Interim<S> {
                 recorded.map(Arrival::ms),
             )
         });
-        let from = self.turns.len();
+        let from = self.next_turn_index();
         let result = run(self);
         let arrival = if let Some((observed_ms, finish)) = observation {
+            let recorded_turn = from < self.next_turn_index();
             finish(
                 self.runner.as_mut().expect("sampled input has a runner"),
-                from < self.turns.len(),
+                recorded_turn,
             );
             Some(
                 recorded
@@ -969,10 +978,10 @@ impl<S: Answering> Interim<S> {
     }
 
     #[inline(always)]
-    pub(super) fn record_arrival_from(&mut self, from: usize, arrival: Stamp<S>) {
-        if S::Clock::SELECTED && from < self.turns.len() {
+    pub(super) fn record_arrival_from(&mut self, from: u64, arrival: Stamp<S>) {
+        if S::Clock::SELECTED && from < self.next_turn_index() {
             self.remember_arrival(arrival);
-            for turn in &mut self.turns[from..] {
+            for turn in self.turns_from_mut(from) {
                 turn.arrival = arrival.record();
                 if let Cause::ClockFired(firing) = &mut turn.cause {
                     firing.firing_mut().arrival = Stamp::<S>::export(turn.arrival.clone());

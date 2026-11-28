@@ -266,10 +266,21 @@ impl Part<'_> {
     pub(crate) fn is_hull(&self) -> bool {
         matches!(self.0.kind, Kind::Hull(_))
     }
+    pub(crate) fn is_mesh(&self) -> bool {
+        matches!(self.0.kind, Kind::Mesh(_))
+    }
+    /// A saved feature ordinal of this part as this build names it.
+    pub(crate) fn canonical(&self, feature: u32) -> u32 {
+        match &self.0.kind {
+            Kind::Mesh(m) => m.canonical(self.1, feature),
+            _ => feature,
+        }
+    }
 
     pub(crate) fn lowest(&self, n: V, origin: V) -> f32 {
         match &self.0.kind {
-            Kind::Mesh(_) | Kind::Empty => f32::NEG_INFINITY,
+            Kind::Empty => f32::NEG_INFINITY,
+            Kind::Mesh(m) => m.lowest(self.0, self.1, n, origin),
             Kind::Round { radius, half } => {
                 (self.0.centre - origin).dot(n) - half * self.0.axes[1].dot(n).abs() - radius
             }
@@ -361,6 +372,11 @@ pub(crate) struct GeoScratch {
     pub(crate) span_admission_seed: bool,
     #[cfg(test)]
     pub(crate) single_capsule_seed: bool,
+    /// Mesh tree nodes a contact visited, and the triangles it tested.
+    #[cfg(test)]
+    pub(crate) node_visits: u64,
+    #[cfg(test)]
+    pub(crate) triangle_tests: u64,
     clip: Vec<V>,
     buffer: Vec<V>,
     points: Vec<Witness>,
@@ -415,7 +431,8 @@ pub(crate) fn sweep_regions(
     (travel, last, slop): (f32, V, f32),
     witness_eps: Option<f32>,
     s: &mut GeoScratch,
-    mut f: impl FnMut(V, f32, Option<Witness>),
+    rank: impl Fn(V, f32, f32) -> f32,
+    mut f: impl FnMut(V, f32, f32, Option<Witness>),
 ) -> bool {
     let reach = |other: &Geometry| {
         #[cfg(test)]
@@ -434,6 +451,7 @@ pub(crate) fn sweep_regions(
                 b.0,
                 (reach, last, slop),
                 witness_eps.map(|eps| (eps, &mut *s)),
+                rank,
                 f,
             );
             true
@@ -446,10 +464,12 @@ pub(crate) fn sweep_regions(
                 a.0,
                 (reach, -last, slop),
                 witness_eps.map(|eps| (eps, &mut *s)),
-                |n, sigma, pt| {
+                |n, sigma, eps| rank(-n, sigma, eps),
+                |n, sigma, eps, pt| {
                     f(
                         -n,
                         sigma,
+                        eps,
                         pt.map(|p| Witness {
                             a: p.b,
                             b: p.a,

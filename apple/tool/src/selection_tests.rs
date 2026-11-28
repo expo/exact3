@@ -558,6 +558,15 @@ fn live_symbols(map: &str) -> impl Iterator<Item = (u64, &str, u64)> {
 }
 
 #[cfg(target_os = "macos")]
+fn keeper_bytes(map: &str, prefix: &str) -> u64 {
+    let name = format!("_{prefix}_keep_turns");
+    live_symbols(map)
+        .filter(|(_, symbol, _)| *symbol == name)
+        .map(|(_, _, size)| size)
+        .sum()
+}
+
+#[cfg(target_os = "macos")]
 #[derive(Clone, Copy, Default)]
 struct DriverBytes {
     total: [u64; 5],
@@ -724,19 +733,24 @@ fn hello_session_archives_omit_unselected_reply_and_seek() {
             } else {
                 "create"
             };
-            run(Command::new("xcrun")
-                .arg("clang")
-                .arg(&source)
-                .args([
-                    format!("-DCREATE={prefix}_{constructor}"),
-                    format!("-DTAKE={prefix}_take"),
-                    format!("-DERROR={prefix}_error"),
-                    format!("-DFREE={prefix}_free"),
-                    format!("-Wl,-dead_strip,-map,{}", map.display()),
-                ])
-                .arg(&archive)
-                .args(["-liconv", "-o"])
-                .arg(&binary));
+            let link = || {
+                let mut command = Command::new("xcrun");
+                command
+                    .arg("clang")
+                    .arg(&source)
+                    .args([
+                        format!("-DCREATE={prefix}_{constructor}"),
+                        format!("-DTAKE={prefix}_take"),
+                        format!("-DERROR={prefix}_error"),
+                        format!("-DFREE={prefix}_free"),
+                        format!("-Wl,-dead_strip,-map,{}", map.display()),
+                    ])
+                    .arg(&archive)
+                    .args(["-liconv", "-o"])
+                    .arg(&binary);
+                command
+            };
+            run(&mut link());
             run(Command::new(&binary).arg(&plan));
             if let Some((replacement, missing)) = match product {
                 "hello" => Some((&reply_plan, "requests")),
@@ -753,8 +767,23 @@ fn hello_session_archives_omit_unselected_reply_and_seek() {
                     ));
                 }
             }
-            let map = fs::read(map).unwrap();
-            let sizes = driver_symbol_bytes(&String::from_utf8_lossy(&map));
+            let release_map = fs::read(&map).unwrap();
+            let release_map = String::from_utf8_lossy(&release_map);
+            let sizes = driver_symbol_bytes(&release_map);
+            let keeper = keeper_bytes(&release_map, prefix);
+            println!("{stem} keep_turns: {keeper} B");
+            if keeper != 0 {
+                failures.push(format!("{stem} keep_turns: expected 0 B, found {keeper} B"));
+            }
+            if product == "hello" || name == "fixed-transport" {
+                run(&mut link().arg(format!("-DKEEP={prefix}_keep_turns")));
+                let seeded = fs::read(&map).unwrap();
+                let seeded = keeper_bytes(&String::from_utf8_lossy(&seeded), prefix);
+                println!("{stem} keep_turns seed: {seeded} B");
+                if seeded == 0 {
+                    failures.push(format!("{stem} seed failed to link keep_turns"));
+                }
+            }
             for ((symbol, _), bytes) in DRIVER_SYMBOLS.iter().zip(sizes.total) {
                 println!("{stem} {symbol}: {bytes} B");
             }
@@ -952,6 +981,9 @@ extern void *TAKE(void *);
 extern const uint8_t *ERROR(void *, size_t *);
 extern void FREE(void *);
 extern void exact_revision_release(void *);
+#ifdef KEEP
+extern void KEEP(void *);
+#endif
 
 static void measure_text(const uint8_t *text, size_t len, float size, float width, struct metrics *out) {
     *out = (struct metrics){size, size, size * 0.8};
@@ -969,6 +1001,9 @@ int main(int argc, char **argv) {
     void *links = exact_links_create();
     select_links(links);
     void *session = CREATE(bytes, (size_t)size, 1, 390, 700, 17, measure_text, links);
+#ifdef KEEP
+    KEEP(session);
+#endif
     free(bytes);
     size_t len = 0;
     const uint8_t *error = ERROR(session, &len);

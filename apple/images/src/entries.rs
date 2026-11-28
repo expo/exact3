@@ -82,10 +82,11 @@ macro_rules! companion {
             #[export_name = concat!($prefix, "acknowledge")]
             pub unsafe extern "C" fn exact_images_acknowledge(raw: *mut c_void, ack: *const Acknowledgement) -> bool {
                 let s = &mut *raw.cast::<SelectedSession>();
-                match s.images.acknowledge(*ack) {
-                    Verdict::Accepted => s.base.record(Ok(())),
-                    v => s.base.record(Err(format!("image acknowledgement {v:?}; acknowledge the revision presented"))),
-                }
+                let verdict = s.images.acknowledge(*ack);
+                s.base.record_acknowledgement(match verdict {
+                    Verdict::Accepted => Ok(()),
+                    v => Err(format!("image acknowledgement {v:?}; acknowledge the revision presented")),
+                })
             }
 
             /// # Safety
@@ -274,7 +275,7 @@ macro_rules! entry {
                     format!("dialog acknowledgement {verdict:?}; acknowledge the applied image revision")
                 })
             });
-            session.base.record(result.and_then(|commands| captured::deliver_dialog_commands(commands, context, receive)))
+            session.base.record_acknowledgement(result.and_then(|commands| captured::deliver_dialog_commands(commands, context, receive)))
         }
 
         #[cfg(exact_native)]

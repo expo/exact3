@@ -60,6 +60,8 @@ fn methods(source: &str, namespace: &str) -> BTreeSet<String> {
         ("Engine::open", "synchronous boot or URL navigation"),
         ("Engine::url", "synchronous URL query"),
         ("Engine::turns", "synchronous development record query"),
+        ("Engine::next_turn_index", "absolute journal cursor"),
+        ("Engine::forget_turns", "turn retention boundary"),
         (
             "Draws::take_draw_retirements",
             "outbound recorder retirements",

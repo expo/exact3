@@ -529,7 +529,7 @@ component App
             Value::from_bytes(&call.args).unwrap(),
             Value::list(vec![Value::Number(1.)])
         );
-        let index = engine.latest_turn().unwrap().index + 1;
+        let index = engine.next_turn_index();
         let reply = called(42);
         assert_eq!(
             engine.deliver(&call.capability, reply.clone()),
@@ -624,7 +624,7 @@ component App
     assert_eq!(both.run(), Verdict::Accepted);
     assert_eq!(both.state(&["count".into()]).unwrap(), ["2"]);
     assert!(matches!(
-        &both.latest_turn().unwrap().cause,
-        Cause::ClockFired(_)
+        both.latest_turn_cause(),
+        Some(Cause::ClockFired(_))
     ));
 }

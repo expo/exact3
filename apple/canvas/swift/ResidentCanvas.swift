@@ -25,53 +25,57 @@ private final class CanvasWake {
 }
 
 extension SessionView {
-    func makeMountedCanvasSession() throws -> UnsafeMutableRawPointer {
-        guard let plan = Bundle.main.url(forResource: "hello", withExtension: "plan") else {
-            throw NSError(domain: "embed a compiled plan; rebuild the bundle", code: 1)
-        }
-        let bytes = try Data(contentsOf: plan)
-        // Use the attached view's display. The backing scale stays fixed for this session.
-        let scale = traitCollection.displayScale
-#if RESIDENT
-        let id = UInt64.random(in: 1...UInt64.max)
-#else
-        let id = identity
-#endif
-        let wake = Unmanaged.passRetained(CanvasWake(self)).toOpaque()
-        let made = bytes.withUnsafeBytes { buffer in
-            exact_host_canvas_session(buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count,
-                id, Float(viewport.width), Float(viewport.height), font, measureStyledText,
-                appLinks(), Double(scale), Int(bitPattern: wake),
-                { token in
-                    guard let raw = UnsafeRawPointer(bitPattern: token) else { return }
-                    Unmanaged<CanvasWake>.fromOpaque(raw).takeUnretainedValue().source.add(data: 1)
-                },
-                { token in
-                    guard let raw = UnsafeRawPointer(bitPattern: token) else { return }
-                    Unmanaged<CanvasWake>.fromOpaque(raw).release()
-                })
-        }
-        guard let made else { throw NSError(domain: "canvas session creation refused; inspect the app log", code: 1) }
-        _ = exact_canvas_appearance(made, traitCollection.userInterfaceStyle == .dark)
-#if DEVELOPMENT
-        do {
-            guard let sites = Bundle.main.url(forResource: "hello", withExtension: "sites") else {
-                throw NSError(domain: "embed the development site table; rebuild the bundle", code: 1)
-            }
-            let table = try Data(contentsOf: sites)
-            let accepted = table.withUnsafeBytes {
-                exact_session_development_sites(made, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
-            }
-            if !accepted {
-                throw NSError(domain: stringBytes { exact_session_error(made, $0) }, code: 1)
-            }
-        } catch {
-            exact_session_free(made)
-            throw error
-        }
-#endif
-        return made
+  func makeMountedCanvasSession() throws -> UnsafeMutableRawPointer {
+    guard let plan = Bundle.main.url(forResource: "hello", withExtension: "plan") else {
+      throw NSError(domain: "embed a compiled plan; rebuild the bundle", code: 1)
     }
+    let bytes = try Data(contentsOf: plan)
+    // Use the attached view's display. The backing scale stays fixed for this session.
+    let scale = traitCollection.displayScale
+    #if RESIDENT
+      let id = UInt64.random(in: 1...UInt64.max)
+    #else
+      let id = identity
+    #endif
+    let wake = Unmanaged.passRetained(CanvasWake(self)).toOpaque()
+    let made = bytes.withUnsafeBytes { buffer in
+      exact_host_canvas_session(
+        buffer.bindMemory(to: UInt8.self).baseAddress, buffer.count,
+        id, Float(viewport.width), Float(viewport.height), font, measureStyledText,
+        appLinks(), Double(scale), Int(bitPattern: wake),
+        { token in
+          guard let raw = UnsafeRawPointer(bitPattern: token) else { return }
+          Unmanaged<CanvasWake>.fromOpaque(raw).takeUnretainedValue().source.add(data: 1)
+        },
+        { token in
+          guard let raw = UnsafeRawPointer(bitPattern: token) else { return }
+          Unmanaged<CanvasWake>.fromOpaque(raw).release()
+        })
+    }
+    guard let made else {
+      throw NSError(domain: "canvas session creation refused; inspect the app log", code: 1)
+    }
+    keepTurnRecords(made)
+    _ = exact_canvas_appearance(made, traitCollection.userInterfaceStyle == .dark)
+    #if DEVELOPMENT
+      do {
+        guard let sites = Bundle.main.url(forResource: "hello", withExtension: "sites") else {
+          throw NSError(domain: "embed the development site table; rebuild the bundle", code: 1)
+        }
+        let table = try Data(contentsOf: sites)
+        let accepted = table.withUnsafeBytes {
+          exact_session_development_sites(made, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+        }
+        if !accepted {
+          throw NSError(domain: stringBytes { exact_session_error(made, $0) }, code: 1)
+        }
+      } catch {
+        exact_session_free(made)
+        throw error
+      }
+    #endif
+    return made
+  }
 }
 
 func settleCanvasPublication(

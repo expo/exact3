@@ -183,7 +183,7 @@ fn wide_plan(virtualized: bool) -> Vec<u8> {
         .unwrap()
         .encode()
 }
-fn wide_source(virtualized: bool) -> String {
+pub(super) fn wide_source(virtualized: bool) -> String {
     let src = include_str!("../fixtures/rows.contract");
     if virtualized {
         let column = "      column\n        for";
@@ -287,7 +287,7 @@ fn rows_case<E: Schedule>(e: E, n: usize, target: usize, kind: &str) -> Observat
             }
         }
         "refused" => {
-            let from = d.e.turns(0).len() as u64;
+            let from = d.e.next_turn_index();
             let node = d.sample.phase("find", || find(&mut d.e, &id));
             d.input(
                 "refused-row",
@@ -450,7 +450,7 @@ fn notes_case<E: Engine>(e: E, n: usize, target: usize, kind: &str, mode: u8) ->
     assert_eq!(d.e.url(), format!("/notes/{}", target + 1));
     if kind == "covered" {
         d.clear();
-        let from = d.e.turns(0).len() as u64;
+        let from = d.e.next_turn_index();
         d.sample.phase("covered-shown", || {
             assert_eq!(d.e.post(retained), Verdict::Queued);
             assert_eq!(d.e.run(), Verdict::Dropped);

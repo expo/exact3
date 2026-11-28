@@ -106,12 +106,26 @@ pub(super) fn automatic_mass(
     parts: &[(BodyShape, Geometry)],
     density: f32,
 ) -> Result<Mass, StepError> {
+    // Every length is taken at a power-of-two scale that brings the assembly
+    // to unit size, and the moments are scaled back in binary64: a product
+    // that would underflow or overflow at the authored size cannot.
+    let reach = parts
+        .iter()
+        .map(|(shape, geometry)| position(shape.pose).length() + geometry.reach(V::ZERO))
+        .fold(0f32, f32::max);
+    let k = if reach > 0. && reach.is_finite() {
+        -(reach.log2().floor() as i32).clamp(-60, 60)
+    } else {
+        0
+    };
+    let scale = 2f32.powi(k);
     let solids: Vec<_> = parts
         .iter()
         .filter(|(shape, _)| !shape.sensor)
         .filter_map(|(shape, geometry)| {
-            let mut solid = geometry.moment()?;
-            solid.centre = position(shape.pose) + rotate(basis(shape.pose.rotation), solid.centre);
+            let mut solid = geometry.moment(scale)?;
+            solid.centre =
+                position(shape.pose) * scale + rotate(basis(shape.pose.rotation), solid.centre);
             Some(solid)
         })
         .collect();
@@ -127,13 +141,17 @@ pub(super) fn automatic_mass(
         .iter()
         .map(|solid| solid.inertia + solid.area * (solid.centre - centre).length_squared())
         .sum();
-    let (mass, inertia) = (density * area, density * inertia);
+    // Widened before the product, so a density whose product with a unit
+    // moment leaves binary32 still gives a representable mass.
+    let back =
+        |x: f32, power: i32| (f64::from(density) * f64::from(x) * 2f64.powi(-power * k)) as f32;
+    let (mass, inertia) = (back(area, 2), back(inertia, 4));
     valid(
         mass.is_finite() && mass > 0. && inertia.is_finite() && inertia > 0.,
         "body mass properties",
     )?;
     Ok(Mass {
-        local_centre: array(finite_vector(centre)?),
+        local_centre: array(finite_vector(centre / scale)?),
         inv_mass: mass.recip(),
         inv_inertia: inertia.recip(),
     })

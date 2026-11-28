@@ -251,9 +251,9 @@ fn sample(input: Input, timing: Timing, forget_privacy: bool) -> Vec<(u64, Surfa
 }
 
 fn turn_cells<S: Answering>(engine: &Interim<S>, start: usize) -> Vec<(u64, Surface, String)> {
-    let turns = &engine.turns[start..];
-    assert!(!turns.is_empty());
-    turns
+    assert!((start as u64) < engine.next_turn_index());
+    engine
+        .posted_turns(start as u64)
         .iter()
         .flat_map(|turn| {
             let detail = engine.detail(turn.index);

@@ -86,7 +86,7 @@ fn layout_encoding_budget(uncached: bool) -> Vec<String> {
                 assert_eq!(report::<true>(&mut engine, list, 201.), Verdict::Accepted);
                 assert!(publish::<true>(&mut engine, None).is_some());
                 engine.take_slot_work();
-                let from = engine.turns(0).len() as u64;
+                let from = engine.next_turn_index();
                 assert_eq!(engine.resize(viewport), Verdict::Accepted);
                 assert!(publish::<true>(&mut engine, None).is_some());
                 assert_eq!(engine.turns(from).len(), 0);
@@ -104,7 +104,7 @@ fn layout_encoding_budget(uncached: bool) -> Vec<String> {
                         slots,
                         &format!("press after {change}"),
                         start,
-                        [1, 4],
+                        [0, 0],
                     );
                     let turns = engine.turns(from);
                     assert_eq!(turns.len(), 1);
@@ -251,7 +251,7 @@ fn encoding_budget(uncached: bool) -> Vec<String> {
             ),
         ] {
             engine.take_slot_work();
-            let from = engine.turns(0).len() as u64;
+            let from = engine.next_turn_index();
             let start = Instant::now();
             let actual = match event {
                 Some(event) => send(&mut engine, event),
@@ -264,11 +264,12 @@ fn encoding_budget(uncached: bool) -> Vec<String> {
             let turns = engine.turns(from);
             assert_eq!(turns.len(), 1, "{step}");
             assert_eq!(turns[0].writes.len(), writes, "{step}");
-            let expected = if writes == 0 {
-                [0; 2]
-            } else {
-                [1, changed_bytes]
-            };
+            let expected = [0; 2];
+            assert_eq!(
+                engine.take_slot_work(),
+                [writes, changed_bytes],
+                "{step} export"
+            );
             if counts != expected {
                 failures.push(format!(
                     "{slots} slots {step} encoded {counts:?}, expected {expected:?}"

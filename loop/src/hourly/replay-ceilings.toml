@@ -95,6 +95,7 @@ grow = [
   [1, "The Canvas adapter's hostile-list and blend-sweep row extends the cold replay."],
   [3, "The internationalisation work instrument and the frozen reference matrix extend the cold replay to 14122.569 s."],
   [665, "The store's descriptor row, six fills to 500 run files by strict commits under process limits, extends the cold replay."],
+  [86, "The hourly row of the interior-edge sliding matrix, the mesh sweep corpus and the earlier mesh save extends the cold replay."],
   [2127, "The readers row judges the held history and the images staged spares add: 767,403 writer legs, 3,401.9 s where it was 1,275.68."],
 ]
 
@@ -183,6 +184,7 @@ grow = [
   [1, "The model record's, the bake's and the clips' rows add writers that each build in their own workspace's build directory."],
   [4, "The prism, point hull, durable save and hull source checks build in the shared game build directory."],
   [1, "The store's descriptor row builds the file host's tests in the shared build directory."],
+  [1, "The hourly interior-edge, mesh sweep and mesh save row adds a shared writer of the game build directory."],
 ]
 
 [measured_seconds]
@@ -223,4 +225,5 @@ grow = [
   [5, "The core layout rows' changed commands are apportioned on the shared build directory and extend the measured cold replay."],
   [1, "The rigid tiers' query and game-surface rows extend the measured cold replay."],
   [28, "The measured prism, point hull, durable save and hull source checks extend the cold game replay."],
+  [60, "The measured interior-edge, mesh sweep and mesh save row extends the measured cold replay."],
 ]

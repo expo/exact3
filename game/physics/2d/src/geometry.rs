@@ -221,14 +221,17 @@ impl Geometry {
     }
     /// Area, centroid and central polar moment at unit density, in binary32,
     /// in the frame of the vertices.
-    pub fn moment(&self) -> Option<assembly::Moment> {
+    /// The area moments with every length multiplied by `scale`, a power of
+    /// two, so a tiny or huge shape's products stay representable.
+    pub fn moment(&self, scale: f32) -> Option<assembly::Moment> {
         use assembly::Moment;
         let vertices = self.vertices();
         let &origin = vertices.first().filter(|_| !self.chain)?;
+        let origin = origin * scale;
         if self.radius > 0. {
-            let end = *vertices.last()?;
+            let end = *vertices.last()? * scale;
             let length = (end - origin).length();
-            let r = self.radius;
+            let r = self.radius * scale;
             let disk = std::f32::consts::PI * r * r;
             let rect = 2. * r * length;
             return Some(Moment {
@@ -241,7 +244,7 @@ impl Geometry {
         }
         let (mut twice, mut centre, mut inertia) = (0f32, V::ZERO, 0f32);
         for (&a, &b) in vertices.iter().zip(vertices.iter().cycle().skip(1)) {
-            let (p, q) = (a - origin, b - origin);
+            let (p, q) = (a * scale - origin, b * scale - origin);
             let weight = p.x * q.y - p.y * q.x;
             twice += weight;
             centre = V::new(

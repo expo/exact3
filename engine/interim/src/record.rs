@@ -5,6 +5,7 @@ use super::*;
 
 use exact_kernel::PropId;
 use exact_plan::EventKind;
+use std::cell::OnceCell;
 
 /// One turn's detail, beside the turn of the same index.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -17,6 +18,138 @@ pub struct Detail {
     pub old: Vec<Option<String>>,
     /// The cause of a refused turn or a dropped command in an accepted turn.
     pub refusal: Option<String>,
+}
+
+pub(super) enum KeptValue {
+    Value(Value),
+    Text(String),
+}
+
+impl KeptValue {
+    fn text(&self, encode: &(impl Fn(&Value) -> String + ?Sized)) -> String {
+        match self {
+            Self::Value(value) => encode(value),
+            Self::Text(text) => text.clone(),
+        }
+    }
+}
+
+pub(super) struct KeptWrite {
+    pub slot: String,
+    pub value: KeptValue,
+    pub source: Option<Source>,
+}
+
+impl From<Write> for KeptWrite {
+    fn from(
+        Write {
+            slot,
+            value,
+            source,
+        }: Write,
+    ) -> Self {
+        Self {
+            slot,
+            value: KeptValue::Text(value),
+            source,
+        }
+    }
+}
+
+pub(super) struct KeptTurn<F, A> {
+    pub index: u64,
+    pub cause: Cause<F>,
+    pub writes: Vec<KeptWrite>,
+    pub verdict: Verdict,
+    pub released: Vec<Ticket>,
+    pub cancelled: Vec<Ticket>,
+    pub url: String,
+    pub arrival: A,
+    detail: Option<Box<dyn StoredDetail>>,
+}
+
+impl<F: Clone, A: Clone> KeptTurn<F, A> {
+    fn export(&self, encode: impl Fn(&Value) -> String) -> Turn<F, A> {
+        Turn {
+            index: self.index,
+            cause: self.cause.clone(),
+            reads: Vec::new(),
+            writes: self
+                .writes
+                .iter()
+                .map(|write| Write {
+                    slot: write.slot.clone(),
+                    value: write.value.text(&encode),
+                    source: write.source,
+                })
+                .collect(),
+            verdict: self.verdict,
+            released: self.released.clone(),
+            cancelled: self.cancelled.clone(),
+            url: self.url.clone(),
+            arrival: self.arrival.clone(),
+        }
+    }
+}
+
+pub(super) trait StoredDetail {
+    fn export(&self, encode: &dyn Fn(&Value) -> String) -> &Detail;
+    fn note_refusal(&mut self, reason: String);
+    #[cfg(exact_native)]
+    fn mask(&mut self, mask: &str);
+    #[cfg(any(debug_assertions, exact_slot_tests))]
+    fn storage(&self, shared: &mut work::SharedBytes) -> usize;
+}
+
+pub(super) struct KeptDetail {
+    detail: Detail,
+    old: Vec<Option<KeptValue>>,
+    text: OnceCell<Detail>,
+}
+
+impl KeptDetail {
+    pub(super) fn new(detail: Detail, old: Vec<Option<KeptValue>>) -> Self {
+        Self {
+            detail,
+            old,
+            text: OnceCell::new(),
+        }
+    }
+}
+
+impl StoredDetail for KeptDetail {
+    fn export(&self, encode: &dyn Fn(&Value) -> String) -> &Detail {
+        self.text.get_or_init(|| {
+            let mut detail = self.detail.clone();
+            detail.old = self
+                .old
+                .iter()
+                .map(|old| old.as_ref().map(|old| old.text(encode)))
+                .collect();
+            detail
+        })
+    }
+
+    fn note_refusal(&mut self, reason: String) {
+        self.text.take();
+        self.detail.refusal.get_or_insert(reason);
+    }
+
+    #[cfg(exact_native)]
+    fn mask(&mut self, mask: &str) {
+        self.text.take();
+        for old in self.old.iter_mut().flatten() {
+            *old = KeptValue::Text(mask.into());
+        }
+        if let Some(refusal) = &mut self.detail.refusal {
+            *refusal = "secure input was refused".into();
+        }
+    }
+
+    #[cfg(any(debug_assertions, exact_slot_tests))]
+    fn storage(&self, shared: &mut work::SharedBytes) -> usize {
+        work::detail_bytes(self, shared)
+    }
 }
 
 /// A declaration's kind, as the source map lists them.
@@ -132,6 +265,159 @@ impl<S: Answering> Interim<S> {
 }
 
 impl<S: Answering> Interim<S> {
+    /// The absolute index of the next turn, including turns already forgotten.
+    pub fn next_turn_index(&self) -> u64 {
+        self.next_turn
+    }
+
+    fn retained_offset(&self, from: u64) -> usize {
+        let base = self.next_turn - self.turns.len() as u64;
+        let offset = from.min(self.next_turn).saturating_sub(base) as usize;
+        offset.max(self.forgotten_prefix)
+    }
+
+    pub(super) fn turns_from(&self, from: u64) -> impl Iterator<Item = &RetainedTurn<S>> {
+        self.turns[self.retained_offset(from)..].iter().flatten()
+    }
+
+    pub(super) fn turns_from_mut(
+        &mut self,
+        from: u64,
+    ) -> impl Iterator<Item = &mut RetainedTurn<S>> {
+        let offset = self.retained_offset(from);
+        self.turns[offset..].iter_mut().flatten()
+    }
+
+    pub(super) fn forget_records(&mut self, before: u64) {
+        let until = self
+            .retained_offset(before)
+            .min(self.turns.len().saturating_sub(1));
+        if until <= self.forgotten_prefix {
+            return;
+        }
+        for entry in &mut self.turns[self.forgotten_prefix..until] {
+            *entry = None;
+        }
+        self.forgotten_prefix = until;
+        // Charge each moved record to a discarded one. Small cursor advances
+        // never move a long retained suffix.
+        if until >= self.turns.len() - until {
+            self.turns.drain(..until);
+            self.forgotten_prefix = 0;
+            if self.turns.capacity() / 4 > self.turns.len().max(4) {
+                self.turns.shrink_to_fit();
+            }
+        }
+    }
+
+    pub(super) fn last_record(&self) -> Option<&RetainedTurn<S>> {
+        self.turns.last()?.as_ref()
+    }
+
+    pub(super) fn last_record_mut(&mut self) -> Option<&mut RetainedTurn<S>> {
+        self.turns.last_mut()?.as_mut()
+    }
+
+    pub(super) fn note_turn_refusal(&mut self, index: u64, reason: String) {
+        let offset = self.retained_offset(index);
+        if let Some(Some(turn)) = self.turns.get_mut(offset) {
+            if turn.index == index {
+                if let Some(detail) = &mut turn.detail {
+                    detail.note_refusal(reason);
+                }
+            }
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn finish_turn(
+        &mut self,
+        cause: Cause<Firing<S>>,
+        verdict: Verdict,
+        target: Option<String>,
+        handler: Option<String>,
+    ) -> Verdict {
+        let delivered = match &cause {
+            Cause::Deliver(ticket) if S::CALLS => Some(*ticket),
+            _ => None,
+        };
+        let (released, cancelled) = self.effects(delivered);
+        if verdict == Verdict::CommitRefused {
+            layout::invalidate_unfinished_input(&mut self.scene, &self.plan, self.runner.as_ref());
+        }
+        let mut old = Vec::new();
+        let mut writes = self.slot_writes(&mut old);
+        if S::CALLS {
+            if let Some(runner) = self.runner.as_mut() {
+                let mut resources = Vec::new();
+                S::wrote(runner, &mut resources);
+                writes.extend(resources.into_iter().map(KeptWrite::from));
+            }
+        }
+        #[cfg(exact_native)]
+        if let (Some(carrier), Some(runner)) = (&self.dialogs, &mut self.runner) {
+            if let Some(note) = (carrier.hooks().diagnostic)(runner) {
+                runner.log(note.clone());
+                self.at.refusal.get_or_insert(note);
+            }
+        }
+        let detail = self.map.as_ref().map(|map| {
+            if S::CALLS {
+                // The hook appends resource writes beyond the plan slots.
+                old.resize_with(writes.len(), || None);
+            }
+            map.detail(
+                Detail {
+                    target,
+                    handler,
+                    refusal: self.at.refusal.take(),
+                    old: Vec::new(),
+                },
+                old,
+            )
+        });
+        self.recheck_slots_after_write();
+        self.record_turn(KeptTurn {
+            index: self.next_turn_index(),
+            cause,
+            writes,
+            verdict,
+            released,
+            cancelled,
+            url: self.at.url.clone(),
+            arrival: Default::default(),
+            detail,
+        });
+        verdict
+    }
+
+    pub(super) fn export_turn(&self, turn: &RetainedTurn<S>) -> posted::RecordedTurn<S> {
+        turn.export(|value| self.encode_record(value))
+    }
+
+    pub(super) fn posted_turns(&self, from: u64) -> Vec<Turn> {
+        self.turns_from(from)
+            .map(|turn| {
+                self.export_turn(turn)
+                    .map_record(ClockRecord::into_firing, Stamp::<S>::export)
+            })
+            .collect()
+    }
+
+    fn encode_record(&self, value: &Value) -> String {
+        let text = json(value);
+        #[cfg(any(debug_assertions, exact_slot_tests))]
+        self.slot_work.encoded(&self.at, &text);
+        if let Some(counts) = self
+            .runner
+            .as_ref()
+            .and_then(|r| r.data_ref().slot_encoding_counts())
+        {
+            slots::count_encoding(counts, &text);
+        }
+        text
+    }
+
     /// The record masks a secure field's captured input and its own turn's writes.
     /// A later turn's record of app state is not masked.
     #[cfg(exact_native)]
@@ -148,33 +434,20 @@ impl<S: Answering> Interim<S> {
     #[cfg(exact_native)]
     fn mask_capture_writes(&mut self) {
         const MASK: &str = "\"•••\"";
-        for write in &mut self
-            .turns
-            .last_mut()
-            .expect("input recorded its turn")
-            .writes
-        {
-            write.value = MASK.into();
+        let turn = self.last_record_mut().expect("input recorded its turn");
+        for write in &mut turn.writes {
+            write.value = KeptValue::Text(MASK.into());
         }
-        if self.map.is_some() {
-            let detail = self
-                .at
-                .details
-                .last_mut()
-                .expect("input recorded its detail");
-            for old in detail.old.iter_mut().flatten() {
-                *old = MASK.into();
-            }
-            if let Some(refusal) = &mut detail.refusal {
-                *refusal = "secure input was refused".into();
-            }
+        if let Some(detail) = &mut turn.detail {
+            detail.mask(MASK);
         }
     }
 
     #[inline(always)]
     pub(super) fn record_turn(&mut self, turn: RetainedTurn<S>) {
         self.retire_after_commit(turn.verdict == Verdict::Accepted);
-        self.turns.push(turn);
+        self.turns.push(Some(turn));
+        self.next_turn += 1;
     }
 
     pub(super) fn record_delivery(
@@ -183,29 +456,31 @@ impl<S: Answering> Interim<S> {
         verdict: Verdict,
         refusal: Option<String>,
     ) -> Verdict {
-        let has_map = self.map.is_some();
         let at = &mut self.at;
         #[cfg(test)]
         {
             at.reply_cost[1] += 1;
             at.reply_cost[2] += at.url.len();
         }
-        if has_map {
-            at.details.push(Detail {
-                refusal,
-                ..Detail::default()
-            });
-        }
-        let turn = Turn {
-            index: self.turns.len() as u64,
+        let detail = self.map.as_ref().map(|map| {
+            map.detail(
+                Detail {
+                    refusal,
+                    ..Detail::default()
+                },
+                Vec::new(),
+            )
+        });
+        let turn = KeptTurn {
+            index: self.next_turn,
             cause: Cause::Deliver(ticket),
-            reads: vec![],
             writes: vec![],
             verdict,
             released: vec![],
             cancelled: vec![],
             url: at.url.clone(),
             arrival: Default::default(),
+            detail,
         };
         self.record_turn(turn);
         verdict
@@ -213,7 +488,15 @@ impl<S: Answering> Interim<S> {
 
     /// The detail of turn `turn`; none without the development source map.
     pub fn detail(&self, turn: u64) -> Option<&Detail> {
-        self.at.details.get(turn as usize)
+        let kept = self.turns.get(self.retained_offset(turn))?.as_ref()?;
+        if kept.index != turn {
+            return None;
+        }
+        Some(
+            kept.detail
+                .as_deref()?
+                .export(&|value| self.encode_record(value)),
+        )
     }
 
     /// Where the slot, resource or action `name` was declared.
@@ -305,3 +588,10 @@ macro_rules! settled {
     }};
 }
 pub(super) use {call_issued, settled};
+
+#[cfg(test)]
+#[path = "record_tests.rs"]
+mod tests;
+
+#[path = "record_work.rs"]
+mod work;

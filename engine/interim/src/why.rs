@@ -88,7 +88,7 @@ impl<S: Answering> Interim<S> {
             0 => build::At::Node(id as usize),
             _ => build::At::Region(id as usize),
         };
-        let source = self.map.as_ref()?(at, &mut self.at.files)?;
+        let source = self.map.as_ref()?.at(at, &mut self.at.files)?;
         self.place(source)
     }
 

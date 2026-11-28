@@ -670,12 +670,17 @@ fn attempt(
             let old_frame = seed.map(|((m, _), _)| tangent_basis_3d(vec3(m.normal)));
             let (t1, t2) = tangent_basis_3d(p.n);
             r.basis = [t1, t2];
+            // A save names a feature as the build that wrote it did.
+            let named = [a.placed.part(i), b.placed.part(j)];
             for (i, pt) in p.points[..p.count].iter().enumerate() {
                 r.anchors[0][i] = unrotate(a.body.rot, pt.a - a.body.p);
                 r.anchors[1][i] = unrotate(b.body.rot, pt.b - b.body.p);
                 if let Some(((m, _), (v, _))) = seed {
                     let features = &m.features[..usize::from(m.count).min(4)];
-                    if let Some(j) = features.iter().position(|f| *f == pt.feature) {
+                    let same = |f: &[u32; 2]| {
+                        [named[0].canonical(f[0]), named[1].canonical(f[1])] == pt.feature
+                    };
+                    if let Some(j) = features.iter().position(same) {
                         let old = vec3(m.normal);
                         let (u, t) = old_frame.unwrap();
                         let impulse = check_vec3(old * v.jn[j] + u * v.jt1[j] + t * v.jt2[j])?;

@@ -54,7 +54,7 @@ pub(super) fn mass(
                 offset: Vec3::ZERO,
                 ..*c
             };
-            let moment = Geometry::read(Some(own), w, e, tables)?.moment();
+            let moment = Geometry::read(Some(own), w, e, tables)?.moment(1.);
             if let Some(m) = moment {
                 let local = local?;
                 let centre =
@@ -67,7 +67,7 @@ pub(super) fn mass(
                 solids.pop();
                 let mut placed = Geometry::read(Some(*c), w, e, tables)?;
                 placed.attach(local?);
-                solids.extend(placed.moment().map(|m| (e.index, m)));
+                solids.extend(placed.moment(1.).map(|m| (e.index, m)));
             }
         }
         for child in w.children(e) {

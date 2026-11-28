@@ -60,10 +60,10 @@ pub fn run(
             Verdict::Queued
         );
         assert_eq!(engine.run(), Verdict::Accepted);
-        let Cause::Event(Event::Scroll {
+        let Some(Cause::Event(Event::Scroll {
             position: Some(position),
             ..
-        }) = &engine.latest_turn().unwrap().cause
+        })) = engine.latest_turn_cause()
         else {
             panic!("missing committed scroll position");
         };

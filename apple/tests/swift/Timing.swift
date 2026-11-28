@@ -15,6 +15,7 @@ func timingFixture(_ fixture:[String:Any], in parent:SessionView, completion:@es
 #else
     let session=bytes.withUnsafeBytes {exact_session_create($0.bindMemory(to:UInt8.self).baseAddress,$0.count,1,Float(view.bounds.width),Float(view.bounds.height),17,fixtureMeasure,appLinks())!}
 #endif
+  keepTurnRecords(session)
     let seedCoveredPress = argument("--applier-seed") == "covered-press-moves-url"
     var failures:[[String:Any]]=[], step=0, targets:[ExactSceneTarget]=[]
     func fail(_ diagnostic:String) {failures.append(["step":step,"observation":"timing","diagnostic":diagnostic])}
