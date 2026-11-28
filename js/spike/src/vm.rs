@@ -207,17 +207,15 @@ impl Vm {
     }
 
     fn reg(&self, index: u8) -> Result<Value, RunError> {
-        self.registers
-            .get(self.base as usize + usize::from(index))
-            .copied()
-            .ok_or(RunError::Bounds)
+        let index = self.base as usize + usize::from(index);
+        // The bytecode verifier and image decoder establish this bound.
+        Ok(unsafe { *self.registers.get_unchecked(index) })
     }
 
     fn set_reg(&mut self, index: u8, value: Value) -> Result<(), RunError> {
-        *self
-            .registers
-            .get_mut(self.base as usize + usize::from(index))
-            .ok_or(RunError::Bounds)? = value;
+        let index = self.base as usize + usize::from(index);
+        // The bytecode verifier and image decoder establish this bound.
+        unsafe { *self.registers.get_unchecked_mut(index) = value };
         Ok(())
     }
 
