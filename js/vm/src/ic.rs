@@ -299,6 +299,16 @@ impl Realm {
                 _ => None,
             };
             if let Some(owner) = owner {
+                #[cfg(debug_assertions)]
+                self.state.counts.note_cold_hit(if cache.mega {
+                    counts::COLD_MEGA
+                } else if s.offset / 2 > shape::INLINE {
+                    counts::COLD_OVERFLOW
+                } else if s.prototype.is_some() {
+                    counts::COLD_PROTOTYPE
+                } else {
+                    counts::COLD_OTHER
+                });
                 if cache.mega {
                     self.feedback.stats.megamorphic_hits += 1
                 } else if cache.entries.len() == 1 {

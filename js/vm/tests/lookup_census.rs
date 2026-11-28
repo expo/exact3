@@ -153,3 +153,49 @@ fn miss_census_names_absent_and_dictionary_reads() {
         );
     }
 }
+
+// An object with more fields than its record holds inline keeps the rest in
+// an overflow record; a cached read of one of those leaves the inline path.
+const OVERFLOW: &str = "export function main(n) {
+    let k = 0;
+    const wide = { a: 0, b: 0, c: 0, d: 0, e: 0, f: 1 };
+    for (let i = 0; i < n; i++) k += wide.f + wide.a;
+    return k;
+}";
+
+#[test]
+fn cold_hits_name_slots_beyond_inline_storage() {
+    for size in [64, 512] {
+        let (_, code) =
+            compile_and_verify::<Realm>(OVERFLOW, Mode::Module, &Default::default()).unwrap();
+        let mut realm = Realm::new(Default::default(), Default::default());
+        realm.load(code).unwrap();
+        let n = Value::Number(size as f64);
+        let call = |realm: &mut Realm| match realm.start_call(
+            "main",
+            &[n.clone()],
+            &[Shape::Number],
+            &Shape::Number,
+            &mut Local,
+        ) {
+            CallOutcome::Settled(Ok(v)) => assert_eq!(v, Value::Number(size as f64)),
+            other => panic!("{other:?}"),
+        };
+        call(&mut realm);
+        realm.reset_counts();
+        call(&mut realm);
+        let cold = realm.cold_hits();
+        eprintln!("{size}: cold hits {cold:?}");
+        // One overflow read an iteration, and a few made while a site is
+        // first filled or after a collection invalidates its slots.
+        let overflow = cold[1];
+        assert!(
+            (size as u64..=size as u64 + 8).contains(&overflow),
+            "{size}: {cold:?}"
+        );
+        assert!(
+            cold[0] == 0 && cold[2] == 0 && cold[3] <= 8,
+            "{size}: {cold:?}"
+        );
+    }
+}

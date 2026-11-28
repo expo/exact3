@@ -41,7 +41,7 @@ mod collections;
 mod counts;
 #[cfg(debug_assertions)]
 pub use counts::{Breakdown, Counts, MissCensus};
-pub use counts::{CALLS, MISS_OUTCOMES, MISS_REASONS};
+pub use counts::{CALLS, COLD_HITS, MISS_OUTCOMES, MISS_REASONS};
 mod intl;
 mod intrinsics;
 mod iter;

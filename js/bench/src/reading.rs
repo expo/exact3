@@ -399,6 +399,9 @@ fn counts(job: &str, warmups: usize) {
         };
         println!("lookups,{name},{handles},{handle_repeats},{pages},{page_repeats}");
     }
+    for (name, n) in exact_js_vm::COLD_HITS.iter().zip(r.cold_hits()) {
+        println!("cold hit,{name},{n}");
+    }
     let (reasons, sites) = r.miss_census();
     let reason = |(pre, outcome): (u8, u8)| {
         format!(

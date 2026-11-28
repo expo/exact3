@@ -132,12 +132,26 @@ pub(crate) const FOUND_OWN_DICTIONARY: u8 = 4;
 pub(crate) const FOUND_PROTOTYPE_DICTIONARY: u8 = 5;
 pub(crate) const FOUND_NO_EPOCH: u8 = 6;
 
+/// Why a named read the cache answered left the dispatcher's inline path.
+pub const COLD_HITS: [&str; 4] = [
+    "megamorphic site",
+    "slot beyond the object's inline storage",
+    "slot on a prototype",
+    "other: a getter, a receiver that is not an ordinary object, or a stale generation",
+];
+pub(crate) const COLD_MEGA: usize = 0;
+pub(crate) const COLD_OVERFLOW: usize = 1;
+pub(crate) const COLD_PROTOTYPE: usize = 2;
+pub(crate) const COLD_OTHER: usize = 3;
+
 /// Inline-cache misses by reason and by site; development only.
 #[cfg(debug_assertions)]
 #[derive(Clone, Default)]
 pub struct MissCensus {
     /// Misses by (site state, outcome).
     pub reasons: std::collections::BTreeMap<(u8, u8), u64>,
+    /// Hits answered off the inline path, by `COLD_HITS` reason.
+    pub cold_hits: [u64; 4],
     /// Misses by (function, site, key constant), with the reasons there.
     pub sites:
         std::collections::BTreeMap<(u32, u32, u32), std::collections::BTreeMap<(u8, u8), u64>>,
@@ -145,6 +159,9 @@ pub struct MissCensus {
 
 #[cfg(debug_assertions)]
 impl Counts {
+    pub(crate) fn note_cold_hit(&self, reason: usize) {
+        self.misses.borrow_mut().cold_hits[reason] += 1;
+    }
     pub(crate) fn note_miss(&self, func: u32, site: u32, key: u32, pre: u8, outcome: u8) {
         let mut census = self.misses.borrow_mut();
         *census.reasons.entry((pre, outcome)).or_default() += 1;
@@ -279,6 +296,10 @@ impl Realm {
     /// Inline-cache misses since the last reset, by (site state, outcome),
     /// and by site as (function, site, key text, reasons), most misses first.
     #[allow(clippy::type_complexity)]
+    pub fn cold_hits(&self) -> [u64; 4] {
+        self.state.counts.misses.borrow().cold_hits
+    }
+
     pub fn miss_census(
         &self,
     ) -> (
