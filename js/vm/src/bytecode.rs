@@ -177,8 +177,13 @@ impl Realm {
             shape::DICTIONARY
         };
         // A shaped record stores values only, so from fuel version 6 its
-        // keys are not made as strings to be dropped again.
+        // keys are not made as strings to be dropped again, and a value that
+        // fits its record's slot is written in place.
         let shaped = next != shape::DICTIONARY && !self.fresh_strings();
+        let in_place = shaped && self.fuel_version() >= 6 && !self.rewrites();
+        if in_place && self.add_in_place(obj, next, value)? {
+            return Ok(());
+        }
         let mut words = if shaped && self.fuel_version() >= 6 {
             self.shaped_pairs(obj)?
         } else {
@@ -188,6 +193,26 @@ impl Realm {
         self.changed(obj);
         self.pack_object(next, &words, Some(obj))?;
         Ok(())
+    }
+    /// Adds `value` as a shaped object's next field without moving it: the
+    /// shape word changes and the value is appended to the inline words or
+    /// the overflow record, when that record's slot has room for it.
+    fn add_in_place(&mut self, obj: V, next: shape::ShapeId, value: V) -> Run<bool> {
+        let count = self.field_count(obj)?;
+        let owner = match count.cmp(&shape::INLINE) {
+            std::cmp::Ordering::Less => obj,
+            std::cmp::Ordering::Equal => return Ok(false),
+            std::cmp::Ordering::Greater => self.word(obj, K::Object, shape::INLINE + 1)?,
+        };
+        let heap = &self.state.heap;
+        if heap.bytes(owner)?.len() + 8 > heap.capacity(owner)? {
+            return Ok(false);
+        }
+        self.changed(obj);
+        let heap = &mut self.state.heap;
+        heap.extend_words(owner, 0, &[value])?;
+        heap.set_word(obj, 0, V::number(next.0 as f64))?;
+        Ok(true)
     }
     pub(super) fn index(v: V) -> Option<usize> {
         let n = v.as_number()?;

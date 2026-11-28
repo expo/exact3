@@ -580,7 +580,12 @@ impl Realm {
                 let cell = reg(a);
                 let val = reg(b);
                 self.kind(cell, K::Cell)?;
-                self.record(K::Cell, &[val], Some(cell))?;
+                // From fuel schedule 6 a cell's word is written in place.
+                if self.fuel_version() >= 6 && !self.rewrites() {
+                    self.state.heap.set_word(cell, 0, val)?;
+                } else {
+                    self.record(K::Cell, &[val], Some(cell))?;
+                }
                 return Ok(Control::Next);
             }
             NewClosure => {

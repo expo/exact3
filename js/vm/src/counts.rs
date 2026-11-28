@@ -235,6 +235,21 @@ impl super::Realm {
         false
     }
 
+    /// Development only: rewrites a cell or a growing object as a new
+    /// record, as fuel schedule 5 does.
+    #[cfg(debug_assertions)]
+    pub fn seed_rewrites(&mut self) {
+        self.seeded_rewrites = true
+    }
+
+    #[inline(always)]
+    pub(crate) fn rewrites(&self) -> bool {
+        #[cfg(debug_assertions)]
+        return self.seeded_rewrites;
+        #[cfg(not(debug_assertions))]
+        false
+    }
+
     #[inline(always)]
     pub(crate) fn fresh_strings(&self) -> bool {
         #[cfg(debug_assertions)]

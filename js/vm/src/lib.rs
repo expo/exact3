@@ -219,6 +219,8 @@ pub struct Realm {
     seeded_fresh_strings: bool,
     #[cfg(debug_assertions)]
     seeded_limit_threshold: bool,
+    #[cfg(debug_assertions)]
+    seeded_rewrites: bool,
     /// The charge the last collection left; development only.
     #[cfg(debug_assertions)]
     surviving: usize,
@@ -333,6 +335,8 @@ impl Realm {
             seeded_fresh_strings: false,
             #[cfg(debug_assertions)]
             seeded_limit_threshold: false,
+            #[cfg(debug_assertions)]
+            seeded_rewrites: false,
             #[cfg(debug_assertions)]
             surviving: 0,
             #[cfg(test)]

@@ -219,3 +219,39 @@ fn seeded_the_heap_follows_live_data() {
         );
     }
 }
+
+const REWRITES: &str = "export function main(n) {
+    let c = 0;
+    const read = () => c;
+    let k = 0;
+    for (let i = 0; i < n; i++) {
+        c = i;
+        const o = {};
+        o.a = 1;
+        o.b = 2;
+        o.c = 3;
+        k += o.c + read() - i;
+    }
+    return k;
+}";
+
+/// Records a turn puts, new or rewritten: from fuel schedule 6 storing a
+/// captured variable writes its cell in place and adding a property that
+/// fits its record's slot writes the shape and value in place: an
+/// iteration puts its new object and moves it once, when its second field
+/// outgrows the empty object's slot. The seed rewrites at every store.
+#[test]
+fn seeded_cells_and_growing_objects_are_written_in_place() {
+    for size in [64, 512] {
+        let (direct, time) = warm_counts(REWRITES, size, |_| {});
+        let (seeded, _) = warm_counts(REWRITES, size, Realm::seed_rewrites);
+        let total = |c: &exact_js_vm::Counts| c.allocations.iter().map(|n| n.get()).sum::<u64>();
+        let (put, general) = (total(&direct), total(&seeded));
+        eprintln!("{size} iterations: {put} records put in {time:?}, general path {general}");
+        assert!(put <= 2 * size as u64 + 16, "{size}: {put} records");
+        assert!(
+            general >= 4 * size as u64,
+            "{size}: the general path puts {general}"
+        );
+    }
+}
