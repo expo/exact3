@@ -16,7 +16,7 @@ fn program(code: Vec<Instr>, constants: Vec<Value>, shapes: Vec<Shape>, register
     }
 }
 
-fn small_loop(extra_move: bool) -> Program {
+fn small_loop(iterations: i32, extra_move: bool) -> Program {
     let mut code = vec![
         Instr::new(Op::Const, 0, 0, 0, 0),
         Instr::new(Op::Const, 1, 0, 0, 1),
@@ -36,7 +36,7 @@ fn small_loop(extra_move: bool) -> Program {
     ]);
     program(
         code,
-        vec![Value::int(0), Value::int(16), Value::int(1)],
+        vec![Value::int(0), Value::int(iterations), Value::int(1)],
         Vec::new(),
         6,
     )
@@ -65,7 +65,7 @@ fn g2_each_fuel_rule_stops_deterministically_and_resumes() {
             dispatch: Dispatch::Match,
             ..Config::default()
         };
-        let program = small_loop(false);
+        let program = small_loop(16, false);
         let mut stopped = Vm::new(program.clone(), config).unwrap();
         assert_eq!(stopped.run(3).unwrap(), RunState::Stopped, "{fuel:?}");
         let image = stopped.image();
@@ -253,11 +253,11 @@ fn g7_calls_bounds_and_holes_are_checked() {
 
 #[test]
 fn seeds_fail_for_their_named_reason() {
-    let mut bad_opcode = small_loop(false);
+    let mut bad_opcode = small_loop(16, false);
     bad_opcode.code[0].op = 255;
     assert_eq!(bad_opcode.verify(), Err("opcode"));
 
-    let program = small_loop(false);
+    let program = small_loop(16, false);
     let vm = Vm::new(program.clone(), Config::default()).unwrap();
     let mut image = vm.image();
     image[0] ^= 1;
@@ -266,21 +266,30 @@ fn seeds_fail_for_their_named_reason() {
 
 #[test]
 fn counted_loop_law_refuses_the_seeded_extra_instruction() {
-    let mut ordinary = Vm::new(
-        small_loop(false),
-        Config {
-            fuel: FuelMode::Instruction,
-            dispatch: Dispatch::Match,
-            ..Config::default()
-        },
-    )
-    .unwrap();
-    assert_eq!(complete(&mut ordinary), Value::int(16));
-    let bound = 5 * 16 + 5;
-    assert!(ordinary.stats().instructions <= bound);
+    for iterations in [16, 128] {
+        let mut ordinary = Vm::new(
+            small_loop(iterations, false),
+            Config {
+                fuel: FuelMode::Instruction,
+                dispatch: Dispatch::Match,
+                ..Config::default()
+            },
+        )
+        .unwrap();
+        let started = std::time::Instant::now();
+        assert_eq!(complete(&mut ordinary), Value::int(iterations));
+        let elapsed = started.elapsed();
+        let bound = 5 * iterations as u64 + 5;
+        assert!(ordinary.stats().instructions <= bound);
+        eprintln!(
+            "loop-law n={iterations} instructions={} bound={bound} elapsed_ns={}",
+            ordinary.stats().instructions,
+            elapsed.as_nanos()
+        );
+    }
 
     let mut seeded = Vm::new(
-        small_loop(true),
+        small_loop(128, true),
         Config {
             fuel: FuelMode::Instruction,
             dispatch: Dispatch::Match,
@@ -288,13 +297,13 @@ fn counted_loop_law_refuses_the_seeded_extra_instruction() {
         },
     )
     .unwrap();
-    assert_eq!(complete(&mut seeded), Value::int(16));
-    assert!(seeded.stats().instructions > bound);
+    assert_eq!(complete(&mut seeded), Value::int(128));
+    assert!(seeded.stats().instructions > 5 * 128 + 5);
 }
 
 #[test]
 fn verifier_seed_rejects_bad_function_entry() {
-    let mut p = small_loop(false);
+    let mut p = small_loop(16, false);
     p.functions.push(Function {
         entry: u32::MAX,
         registers: 1,
