@@ -67,3 +67,35 @@ fn filtering_preserves_order_and_passes_the_original_index() {
     let session = boot(&p, 1, Default::default()).unwrap();
     assert_eq!(session.reader().node_at(0).unwrap().text, "first|last");
 }
+
+#[test]
+fn division_is_ieee_and_a_non_finite_quotient_refuses_the_turn() {
+    let source = r#"component App
+  state a = 7
+  state b = 2
+  derive q = a / b
+  action zero
+    b = 0
+  action four
+    b = 4
+  view
+    text `${q}`
+"#;
+    let p = contract::compile(source).unwrap();
+    let p = Plan::decode(&p.encode()).unwrap();
+    assert!(admit(&p).unwrap().missing.is_empty());
+    let mut s = boot(&p, 1, Default::default()).unwrap();
+    let text = |s: &exact_core_plan::Session<'_>| s.reader().node_at(0).unwrap().text;
+    assert_eq!(text(&s), "3.5");
+    let refused = s.action(ActionsId(0), &[]).unwrap_err();
+    // Refused as the reference refuses it: the derive holds a number that is not finite.
+    let cause = format!("{refused:?}");
+    assert!(
+        cause.contains("NonFiniteDerive { name: \"q\" }"),
+        "7 / 0: {cause}"
+    );
+    assert_eq!(text(&s), "3.5");
+    assert_eq!(s.slot(SlotsId(1)), Some(&Value::Number(2.)));
+    s.action(ActionsId(1), &[]).unwrap();
+    assert_eq!(text(&s), "1.75");
+}

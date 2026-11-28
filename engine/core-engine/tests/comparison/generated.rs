@@ -15,10 +15,14 @@ mod lines;
 mod matrix;
 #[path = "measured.rs"]
 mod measured;
+#[path = "roots.rs"]
+mod roots;
 #[path = "shrink.rs"]
 mod shrink;
 #[path = "style_values.rs"]
 mod style_values;
+#[path = "themes.rs"]
+mod themes;
 
 pub enum Outcome {
     /// The compiler refused the source; neither engine sees it.
@@ -39,6 +43,11 @@ pub fn scrolled(source: &str, edits: usize, ports: &[&str]) -> Outcome {
     let Ok(plan) = contract::compile(source) else {
         return Outcome::Uncompiled;
     };
+    compiled(plan, edits, ports)
+}
+
+/// As [`scrolled`], for a plan compiled with its files.
+pub fn compiled(plan: exact_plan::Plan, edits: usize, ports: &[&str]) -> Outcome {
     match exact_core_link::admit(&plan) {
         Ok(a) if a.missing.is_empty() => {}
         Ok(a) => {

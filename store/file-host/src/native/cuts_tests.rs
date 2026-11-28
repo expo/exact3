@@ -173,6 +173,130 @@ fn schedule(
     Ok(images)
 }
 
+/// Cuts the final strict reply at full mixed-batch occupancy, including loss of its
+/// unsynced head. The writer's open must keep the synced rows within the replay bound.
+fn fullest_mixed_replay(host: &NativeDirectory, batches: u32) -> Result<(usize, u64, u64), String> {
+    // Three mixed batches occupy at most three 1 MiB allocation steps across both logs.
+    // Recovery can read that extent once more from its freshly published log.
+    const READ_BOUND: u64 = 6 << 20;
+    let root = tempfile::tempdir().unwrap();
+    let mut h = host.create(root.path(), 11, 1).unwrap();
+    let mixed = |batch: u32| {
+        Batch::new((batch * 100..(batch + 1) * 100).map(|key| {
+            let bytes = if key % 2 == 0 { 100 } else { 16 << 10 };
+            Operation::Put(key.to_be_bytes().to_vec(), vec![1; bytes])
+        }))
+        .unwrap()
+    };
+    while h.maintain().unwrap() {}
+    for batch in 0..batches - 1 {
+        h.commit(&mixed(batch), Durability::Strict).unwrap();
+        if batch == 1 {
+            h.maintain().unwrap();
+        }
+    }
+    let mut model = Base::take(root.path().to_owned()).model();
+    events(&h);
+    h.commit(&mixed(batches - 1), Durability::Strict).unwrap();
+    for op in events(&h) {
+        model.step(&op);
+    }
+    let mut most = (0, 0, 0);
+    let mut rejected = None;
+    model.images(root.path(), |image| {
+        let image = super::explore_tests::materialize(&image);
+        NativeDirectory::take_work();
+        let h = host.open(image.path(), 1).unwrap();
+        let io = NativeDirectory::take_work().by[4];
+        let (records, entries, _) = h.log_occupancy();
+        // The loader reads each named log once per pass. A recovery replaces the
+        // live log, preserves the frozen one, and replays the same strict prefix.
+        let logs = h.witnesses().logs.len() as u64;
+        assert_eq!(io.reads % logs, 0);
+        let passes = io.reads / logs;
+        assert!((1..=2).contains(&passes));
+        let applied = passes * entries;
+        most = (most.0 + 1, most.1.max(io.read_bytes), most.2.max(applied));
+        if io.read_bytes > READ_BOUND || records > 3 << 20 || applied > 600 || entries > 300 {
+            rejected.get_or_insert(format!(
+                "fullest mixed replay read {} B, applied {applied} entries, and kept {entries} entries ({records} B of records), beyond its bound",
+                io.read_bytes
+            ));
+        }
+        assert_eq!(entries, u64::from(batches * 100));
+        let last = (batches * 100 - 1).to_be_bytes();
+        assert_eq!(h.get(&last).unwrap(), Some(vec![1; 16 << 10]));
+    });
+    assert!(most.0 > 1, "no cut variant of the unsynced strict head");
+    rejected.map_or(Ok(most), Err)
+}
+
+#[test]
+fn every_cut_of_a_full_mixed_log_keeps_replay_bounded() {
+    let options = Options::default();
+    let native = NativeDirectory::new(7, options);
+    watermark_bound(&native).unwrap();
+    assert_eq!(native.options.freeze_bytes, 2 << 20);
+    let seed = watermark_bound(&NativeDirectory::with_options(
+        7,
+        Options {
+            freeze_bytes: 4 << 20,
+            ..options
+        },
+    ))
+    .unwrap_err();
+    assert_eq!(
+        seed,
+        "4194304 B freeze watermark exceeds 3145728 B of log records"
+    );
+    println!("4 MiB seed: {seed}");
+    let control = NativeDirectory::with_options(
+        7,
+        Options {
+            freeze_bytes: 1 << 20,
+            ..options
+        },
+    );
+    for host in [control, native] {
+        let watermark = host.options.freeze_bytes;
+        let (images, bytes, entries) = fullest_mixed_replay(&host, 3).unwrap();
+        println!("{watermark} B watermark: {images} cut images, up to {bytes} log bytes read and {entries} entry applications");
+    }
+    let seed = fullest_mixed_replay(
+        &NativeDirectory::new(
+            7,
+            Options {
+                replay_bytes: 4 << 20,
+                ..options
+            },
+        ),
+        4,
+    )
+    .unwrap_err();
+    assert!(seed.contains("kept 400 entries"), "{seed}");
+    println!("replay seed: {seed}");
+}
+
+fn watermark_bound(host: &NativeDirectory) -> Result<(), String> {
+    const LOG_RECORDS: u64 = 3 << 20;
+    let Options {
+        freeze_bytes,
+        replay_bytes,
+        ..
+    } = host.options;
+    if replay_bytes != LOG_RECORDS {
+        return Err(format!(
+            "log record ceiling is {replay_bytes} B, expected {LOG_RECORDS} B"
+        ));
+    }
+    if freeze_bytes >= LOG_RECORDS {
+        return Err(format!(
+            "{freeze_bytes} B freeze watermark exceeds {LOG_RECORDS} B of log records"
+        ));
+    }
+    Ok(())
+}
+
 #[test]
 fn cut_preserves_promised_prefix() {
     let root = tempfile::tempdir().unwrap();
@@ -568,7 +692,7 @@ pub(super) fn run_file(path: &Path) -> bool {
 /// A restart from `image` under `seed`, with `defect` seeded in its open: the reader in
 /// another process reads what the open wrote, the writer's first slice counts each run file
 /// at its length on the medium, it recovers `expected` and, once its maintenance has served
-/// the open's requests, leaves no run file its layout does not name.
+/// the open's requests, leaves no log or run file its root does not name.
 pub(super) fn restart(
     image: &BTreeMap<String, Vec<u8>>,
     expected: &[(Vec<u8>, Vec<u8>)],
@@ -642,12 +766,15 @@ pub(super) fn restart(
             !named.contains(n) && matches!(e.contents, super::volume::Contents::Run(_))
         })
         .count();
+    // A name a cut returned, of a retired log or run file, is swept with the rest.
+    let logs = v.borrow().root.logs;
     let active = host.active(root.path()).unwrap();
     for e in fs::read_dir(active).unwrap() {
         let name = e.unwrap().file_name().to_string_lossy().into_owned();
-        let number = name.strip_prefix('r').and_then(|n| n.parse().ok());
+        let number = name.strip_prefix(['l', 'r']).and_then(|n| n.parse().ok());
         let made = number.is_some_and(|n| v.borrow().files.contains_key(&n));
-        if number.is_some_and(|n| !named.contains(&n)) && !made {
+        let reached = |n: &u32| named.contains(n) || logs.contains(n);
+        if number.is_some_and(|n| !reached(&n)) && !made {
             return Err(format!("open left {name}, which no root reaches"));
         }
     }

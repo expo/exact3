@@ -25,6 +25,7 @@ exact_core_plan::Links {
     },
     run: Some(exact_core_eval::run),
     layout: None,
+    inline: true,
     routes: None,
     regions: None,
     clips: None,
@@ -35,4 +36,5 @@ exact_core_plan::Links {
         _ => None, } }, bind: Some(exact_core_plan::bind_style) }),
     data: None,
     fetches: None,
+    theme: None,
 }

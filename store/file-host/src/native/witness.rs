@@ -47,8 +47,8 @@ struct Window {
 
 impl Volume {
     #[cfg(feature = "observe")]
-    pub(crate) fn service_counts(&self) -> (u64, [u64; 4]) {
-        (self.retirements, self.witness.counts)
+    pub(crate) fn service_counts(&self) -> (crate::Retired, [u64; 4]) {
+        (self.retired().0, self.witness.counts)
     }
 
     /// The live log's owed witness: the file and the end of the uncopied group.
@@ -79,7 +79,7 @@ impl Volume {
         window.as_mut()
     }
 
-    fn seeded_with(&self, _seed: &str) -> bool {
+    pub(super) fn seeded_with(&self, _seed: &str) -> bool {
         #[cfg(any(test, feature = "observe"))]
         return format!("{:?}", self.witness.seed) == _seed;
         #[cfg(not(any(test, feature = "observe")))]
@@ -153,10 +153,12 @@ impl Volume {
         }
     }
 
-    /// The worker reached idle: nothing queued and nothing owed.
+    /// The worker reached idle: nothing queued and nothing owed. An owed witness is
+    /// written, and an outstanding unlink carried.
     pub fn idle(&mut self) -> io::Result<()> {
         let owed = self.owed().is_some();
-        owed.then(|| self.witness(Cause::Idle)).unwrap_or(Ok(()))
+        owed.then(|| self.witness(Cause::Idle)).unwrap_or(Ok(()))?;
+        self.idle_unlinked()
     }
 
     /// One barrier on the live log that witnesses its owed group.
@@ -188,10 +190,13 @@ impl Volume {
             Contents::Log(l) => Some((n, l.durable, l.stream.owes())),
             _ => None,
         });
+        let (retired, unlinked) = self.retired();
         crate::Witnesses {
             live: self.root.logs[1],
             logs: logs.collect(),
             counts: self.witness.counts,
+            retired,
+            unlinked,
         }
     }
 }

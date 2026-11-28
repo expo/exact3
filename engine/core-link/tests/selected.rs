@@ -100,3 +100,82 @@ fn an_alias_and_a_literal_absent_from_the_links_are_refused() {
         assert!(refused.contains("unlinked Contract body"), "{refused}");
     }
 }
+
+/// A plan with no node that can hold text links block flow without its inline phase, and
+/// the solver its links name lays out exactly as the full solver lays it out; a plan with
+/// text keeps the inline phase.
+#[test]
+fn a_text_free_plan_links_block_flow_without_its_inline_phase() {
+    type Solver = exact_core::layout_seam::ContainerSolver;
+    let shipped: [(&str, &str, Solver); 3] = [
+        (
+            include_str!("fixtures/products/flex.contract"),
+            "exact_core_layout::solve_without_inline",
+            exact_core_layout::solve_without_inline,
+        ),
+        (
+            include_str!("fixtures/products/scroll.contract"),
+            "exact_core_layout::solve_block_without_inline",
+            exact_core_layout::solve_block_without_inline,
+        ),
+        (
+            include_str!("fixtures/products/style.contract"),
+            "exact_core_layout::solve_block)",
+            exact_core_layout::solve_block,
+        ),
+    ];
+    for (source, expected, solver) in shipped {
+        let p = contract::compile(source).unwrap();
+        let p = Plan::decode(&p.encode()).unwrap();
+        let links = exact_core_link::emit(&p).unwrap();
+        assert!(links.contains(expected), "{source}: {links}");
+        let frames = |layout: exact_core::layout_seam::ContainerSolver| {
+            let mut links = exact_core_link::DYNAMIC;
+            links.layout = Some(layout);
+            let session =
+                exact_core_plan::boot_selected(&p, 7, Default::default(), "/", 0., links).ok()?;
+            let reader = session.reader();
+            let frames = (0..).map_while(|at| reader.node_at(at));
+            Some(
+                frames
+                    .map(|n| format!("{:?}", n.layout))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let full = frames(exact_core_layout::solve).unwrap();
+        assert!(
+            full.iter().any(|f| f != "None"),
+            "{source} lays nothing out"
+        );
+        // The solver the product's links name lays out as the full solver does.
+        assert_eq!(frames(solver), Some(full.clone()), "{expected}");
+        if expected.ends_with("solve_without_inline") {
+            // Seed: block flow without flex refuses the row or places its items otherwise,
+            // and the comparison sees it.
+            assert_ne!(
+                frames(exact_core_layout::solve_block_without_inline),
+                Some(full)
+            );
+        }
+    }
+}
+
+/// A selection without the inline phase admits no plan with a node that can hold text: the
+/// plan the links were emitted for cannot meet text, and any other plan is refused by key.
+#[test]
+fn a_text_free_selection_refuses_a_plan_that_can_hold_text() {
+    let keys = |source: &str| {
+        let p = contract::compile(source).unwrap();
+        let p = Plan::decode(&p.encode()).unwrap();
+        let links = exact_core_plan::Links {
+            layout: Some(exact_core_layout::solve_without_inline),
+            inline: false,
+            ..exact_core_link::DYNAMIC
+        };
+        links.admit(&p).unwrap().missing
+    };
+    let text = keys(include_str!("fixtures/products/style.contract"));
+    assert_eq!(text.get("layout.inline-unlinked"), Some(&1), "{text:?}");
+    let free = keys(include_str!("fixtures/products/flex.contract"));
+    assert!(!free.contains_key("layout.inline-unlinked"), "{free:?}");
+}

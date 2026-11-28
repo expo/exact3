@@ -55,6 +55,12 @@ fn refusal(
         | ActionError::Event(EventError::Argument(Trap::RangeCount {
             non_finite: false, ..
         })) => "# refused: `range` of a count that is not a whole number at least 0".into(),
+        ActionError::Trap(Trap::NonFiniteKey { .. }) => {
+            "# refused: a row key that is not finite".into()
+        }
+        ActionError::NonFiniteDerive { name } => {
+            format!("# refused: derive `{name}` holds a number that is not finite")
+        }
         other => format!("#! {other:?}"),
     }
 }
@@ -115,7 +121,11 @@ pub fn observe(plan: &Plan, case: &Case, seed: Seed) -> Observation {
         Ok(session) => session,
         Err(cause) => {
             out.lines.push("outcome refused".into());
-            out.lines.push(format!("#! {cause}"));
+            // A boot refusal the core states in the reference's terms.
+            let stated = cause.starts_with("derive `")
+                && cause.ends_with("holds a number that is not finite");
+            let mark = if stated { "# refused:" } else { "#!" };
+            out.lines.push(format!("{mark} {cause}"));
             return out;
         }
     };

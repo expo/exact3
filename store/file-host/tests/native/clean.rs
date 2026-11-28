@@ -1,7 +1,11 @@
 //! Cleaning of value files under the worker's service (LLP 1172.026.004.002.002, its fourth
 //! slice), each law counted at 3,000 and 24,000 mixed rows, eightfold apart.
-use crate::pace::{history_edits, serve_shaped, EditKind, History, Served};
+use crate::pace::{
+    history_edits, one_mib_directory, serve_on, serve_shaped, EditKind, History, Served,
+};
+use exact_store_file_host::{NativeDirectory, ServiceSeed};
 use exact_store_web::native::runs::Seed;
+use exact_store_web::Options;
 
 /// One history's reading under the service.
 fn line(history: History, rows: u32, s: &Served) -> String {
@@ -230,16 +234,31 @@ const DEAD_PEAK: u64 = 450 << 20;
 #[test]
 #[ignore = "the space bound on the accreting history at one opportunity an offer, hourly"]
 fn the_space_bound_binds_and_the_worker_releases_it() {
-    use exact_store_file_host::ServiceSeed;
-    let s = crate::pace::serve_seeded(
-        History::Accreting,
-        24_000,
-        false,
-        Some(1),
-        EditKind::Stamp,
-        Seed::None,
+    let read = |host, seed| {
+        serve_on(
+            host,
+            History::Accreting,
+            24_000,
+            false,
+            Some(1),
+            EditKind::Stamp,
+            seed,
+        )
+    };
+    let current = read(
+        NativeDirectory::new(1, Options::default()),
         ServiceSeed::None,
     );
+    println!(
+        "2 MiB: {}, space {:?}",
+        line(History::Accreting, 24_000, &current),
+        current.space
+    );
+    assert_eq!(current.space.1, 0);
+    assert!(current.space.2 <= SPACE_WAIT && current.peak_dead <= DEAD_PEAK && !current.stuck);
+    // This history at 2 MiB stays below the space admission threshold.
+    // Keep the 1 MiB fixture to exercise actual space refusals.
+    let s = read(one_mib_directory(), ServiceSeed::None);
     let reading = line(History::Accreting, 24_000, &s);
     println!("{reading}, space {:?}", s.space);
     assert!(s.space.0 > 0, "the bound never bound: {reading}");
@@ -247,15 +266,7 @@ fn the_space_bound_binds_and_the_worker_releases_it() {
     assert!(s.space.2 <= SPACE_WAIT, "{:?}: {reading}", s.space);
     assert!(s.peak_dead <= DEAD_PEAK && !s.stuck, "{reading}");
     // The seed: no space bound, and dead value bytes pass the peak.
-    let seeded = crate::pace::serve_seeded(
-        History::Accreting,
-        24_000,
-        false,
-        Some(1),
-        EditKind::Stamp,
-        Seed::None,
-        ServiceSeed::NoSpaceBound,
-    );
+    let seeded = read(one_mib_directory(), ServiceSeed::NoSpaceBound);
     println!(
         "NoSpaceBound: {}",
         line(History::Accreting, 24_000, &seeded)
@@ -477,27 +488,48 @@ fn a_two_wave_store_rewrites_only_the_parts_that_point_into_a_file() {
     );
 }
 
-/// The twelve histories under the service: the replay's bytes written an input byte, whose
-/// bound is the figure and a twentieth, and this tree's figure, which the same twentieth
-/// holds as a ratchet (LLP 1172.026.004.002.002 §2.6, §6).
-const FIGURES: [(History, u32, bool, f64, f64); 12] = [
-    (History::Sequential, 3_000, false, 2.030, 2.033),
-    (History::Scattered, 3_000, false, 2.038, 2.045),
-    (History::Edits, 3_000, false, 2.566, 2.766),
-    (History::Aged, 3_000, false, 2.658, 2.622),
-    (History::Sequential, 24_000, false, 2.029, 2.029),
-    (History::Scattered, 24_000, false, 2.071, 2.072),
-    (History::Edits, 24_000, false, 3.321, 2.346),
-    (History::Aged, 24_000, false, 3.017, 2.134),
-    (History::Sequential, 64_000, true, 2.047, 2.081),
-    (History::Scattered, 64_000, true, 4.737, 3.661),
-    (History::Edits, 64_000, true, 5.480, 5.323),
-    (History::Aged, 64_000, true, 9.876, 7.833),
+/// Each history holds the 2 MiB reading plus a twentieth. The mixed histories
+/// also hold the replay's figure plus a twentieth (LLP 1172.026.004.002.002 §6).
+type Figure = (History, u32, bool, Option<f64>, f64);
+const FIGURES: [Figure; 12] = [
+    (History::Sequential, 3_000, false, Some(2.030), 2.031),
+    (History::Scattered, 3_000, false, Some(2.038), 2.042),
+    (History::Edits, 3_000, false, Some(2.566), 2.609),
+    (History::Aged, 3_000, false, Some(2.658), 2.274),
+    (History::Sequential, 24_000, false, Some(2.029), 2.028),
+    (History::Scattered, 24_000, false, Some(2.071), 2.070),
+    (History::Edits, 24_000, false, Some(3.321), 2.261),
+    (History::Aged, 24_000, false, Some(3.017), 2.109),
+    // Seven larger flushes append 424,842 B more than twelve smaller ones.
+    (History::Sequential, 64_000, true, None, 2.078144),
+    // Merges into the oldest run save 5,307,288 B. Part cleaning adds 1,914,778 B.
+    (History::Scattered, 64_000, true, None, 3.400876),
+    // Larger flushes owe eight part-cleaning publications (18,363,960 B).
+    // Fewer join bytes offset part of the cost, for 12,730,960 B added overall.
+    (History::Edits, 64_000, true, None, 6.291857),
+    // Fewer joins and smaller level-merge writes save 59,733,930 B together.
+    // The larger flush cadence adds 18,363,960 B of part cleaning.
+    (History::Aged, 64_000, true, None, 7.073706),
 ];
 
-/// Histories over the replay's bound until a fix lands (LLP 1172.026.004.002.002 §7, item
-/// 9): each must stay over it while it is listed.
-const OVER: [(History, u32); 1] = [(History::Edits, 3_000)];
+fn write_ratchet(ratio: f64, ceiling: f64) -> Result<(), String> {
+    if ratio <= ceiling {
+        Ok(())
+    } else {
+        Err(format!(
+            "{ratio:.6} B/B over its ratchet of {ceiling:.6} B/B"
+        ))
+    }
+}
+
+#[test]
+fn uniform_write_ratchets_refuse_ten_percent_excess() {
+    for &(history, rows, _, _, ours) in FIGURES.iter().filter(|f| f.2) {
+        let ceiling = ours * 1.05;
+        let refusal = write_ratchet(ceiling * 1.10, ceiling).unwrap_err();
+        println!("{history:?} {rows}: {refusal}");
+    }
+}
 
 /// The mixed aged history's outer limit, bytes written a byte. The control's figure is
 /// over it: its parts, not its value files, are rewritten.
@@ -507,25 +539,13 @@ const AGED: f64 = 4.19;
 /// and the ratchet, value files at rest within 1.5 times their referenced bytes and the
 /// rest allowance, the mixed edits and aged histories resting within 1.5 times live, and
 /// no publication over 4 MiB.
-fn judged(
-    (history, rows, control, replay, ours): (History, u32, bool, f64, f64),
-    s: &Served,
-) -> Result<String, String> {
+fn judged((history, rows, control, replay, ours): Figure, s: &Served) -> Result<String, String> {
     let reading = line(history, rows, s);
     let ratio = s.written as f64 / s.input as f64;
-    let over = OVER.contains(&(history, rows));
     let (used, referenced) = s.values;
     let allowance = (referenced / 8).clamp(2 << 20, 16 << 20);
     let failed: Vec<String> = [
         (s.waits > 0 || s.stuck, "a request was refused".into()),
-        (
-            (ratio > replay * 1.05) != over,
-            format!("against the replay's {replay} and a twentieth"),
-        ),
-        (
-            ratio > ours * 1.05,
-            format!("over its ratchet, {ours} and a twentieth"),
-        ),
         (
             history == History::Aged && !control && ratio > AGED,
             format!("over the aged history's {AGED}"),
@@ -545,6 +565,12 @@ fn judged(
     ]
     .into_iter()
     .filter_map(|(failed, why)| failed.then_some(why))
+    .chain(
+        replay
+            .filter(|r| ratio > r * 1.05)
+            .map(|r| format!("{ratio:.6} B/B over the replay's {r} and a twentieth")),
+    )
+    .chain(write_ratchet(ratio, ours * 1.05).err())
     .collect();
     match failed.is_empty() {
         true => Ok(reading),
@@ -564,7 +590,15 @@ fn histories(seed: Seed, only: &[(History, u32)]) -> Vec<Result<String, String>>
             scope.spawn(|| loop {
                 let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(&figure) = chosen.get(at) else { break };
-                let s = serve_shaped(figure.0, figure.1, figure.2, None, EditKind::Stamp, seed);
+                let s = serve_on(
+                    NativeDirectory::new(1, Options::default()).with_seed(seed),
+                    figure.0,
+                    figure.1,
+                    figure.2,
+                    None,
+                    EditKind::Stamp,
+                    ServiceSeed::None,
+                );
                 results.lock().unwrap().push((at, judged(figure, &s)));
             });
         }

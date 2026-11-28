@@ -26,6 +26,10 @@ pub enum ActionFault<A, E, T> {
     NonFiniteValue {
         name: String,
     },
+    /// A derive evaluated to a number that is not finite; the state boundary refuses it.
+    NonFiniteDerive {
+        name: String,
+    },
     SlotType {
         slot: String,
     },

@@ -61,8 +61,30 @@ pub fn solve_block(candidate: ContainerContext<'_>) -> ContainerResult {
     candidate.run(|container, items| solve_job(container, items, block_registry()))
 }
 
+/// `solve` for a plan with no text: block flow without its inline phase, so the product
+/// links none of the text crates.
+pub fn solve_without_inline(candidate: ContainerContext<'_>) -> ContainerResult {
+    candidate.run(|container, items| {
+        let mut registry = registry(exact_layout_block::block_factory_without_inline);
+        exact_layout_flex::register_flex(&mut registry);
+        solve_job(container, items, registry)
+    })
+}
+
+/// `solve_block` for a plan with no text.
+pub fn solve_block_without_inline(candidate: ContainerContext<'_>) -> ContainerResult {
+    candidate.run(|container, items| {
+        let registry = registry(exact_layout_block::block_factory_without_inline);
+        solve_job(container, items, registry)
+    })
+}
+
 fn block_registry() -> SolverRegistry {
-    let mut registry = SolverRegistry::new(exact_layout_block::block_factory);
+    registry(exact_layout_block::block_factory)
+}
+
+fn registry(block: exact_layout::SolverFactory) -> SolverRegistry {
+    let mut registry = SolverRegistry::new(block);
     registry.register_measured_leaves();
     registry
 }

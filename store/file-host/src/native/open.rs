@@ -206,6 +206,10 @@ impl Volume {
             if !own_name(name) || keep.contains(&e.path()) {
                 continue;
             }
+            let written = || e.metadata().is_ok_and(|m| m.len() > 0);
+            if name.starts_with('r') && self.seeded("SweepKeepsRuns") && written() {
+                continue;
+            }
             // A directory at a file's name, as damage leaves one, goes as the file would;
             // one that holds anything refuses the open.
             match e.file_type()? {
@@ -219,10 +223,7 @@ impl Volume {
         }
         if removed != 0 {
             self.sync_directory(self.dir.clone())?;
-            #[cfg(feature = "observe")]
-            {
-                self.retirements += 1;
-            }
+            self.swept_sync();
         }
         Ok(removed)
     }
@@ -320,6 +321,7 @@ impl Volume {
     /// is its root's first, a later head with the same ends, synced; otherwise nothing.
     pub fn close(&mut self) -> io::Result<()> {
         self.names.check()?;
+        self.rest_unlinked()?;
         let live = self.root.logs[1];
         if let Some(e) = self.files.get_mut(&live) {
             if let Contents::Log(l) = &mut e.contents {

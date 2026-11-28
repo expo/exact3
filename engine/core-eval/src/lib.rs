@@ -15,24 +15,72 @@ use exact_plan::{bytes::Reader, Opcode, Operand, Plan, SlotsId, Value};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Trap {
-    Malformed { pc: usize },
-    StackUnderflow { pc: usize },
-    UnwrapNone { pc: usize },
-    TypeMismatch { pc: usize, op: Opcode },
-    WriteNotDeclared { pc: usize, slot: u32 },
-    BadParam { pc: usize, index: u16 },
-    BadScope { pc: usize, depth: u16 },
-    BadField { pc: usize, index: u16 },
-    BadJump { pc: usize, target: u32 },
-    StringTooLong { pc: usize },
-    ValueTooLarge { pc: usize },
-    ValueTooDeep { pc: usize },
-    RangeCount { pc: usize, non_finite: bool },
-    PathParameter { pc: usize },
-    IterationLimit { pc: usize },
-    Arity { pc: usize, expected: usize },
-    CallDepth { pc: usize },
-    CallLimit { pc: usize },
+    Malformed {
+        pc: usize,
+    },
+    StackUnderflow {
+        pc: usize,
+    },
+    UnwrapNone {
+        pc: usize,
+    },
+    TypeMismatch {
+        pc: usize,
+        op: Opcode,
+    },
+    WriteNotDeclared {
+        pc: usize,
+        slot: u32,
+    },
+    BadParam {
+        pc: usize,
+        index: u16,
+    },
+    BadScope {
+        pc: usize,
+        depth: u16,
+    },
+    BadField {
+        pc: usize,
+        index: u16,
+    },
+    BadJump {
+        pc: usize,
+        target: u32,
+    },
+    StringTooLong {
+        pc: usize,
+    },
+    ValueTooLarge {
+        pc: usize,
+    },
+    ValueTooDeep {
+        pc: usize,
+    },
+    RangeCount {
+        pc: usize,
+        non_finite: bool,
+    },
+    PathParameter {
+        pc: usize,
+    },
+    IterationLimit {
+        pc: usize,
+    },
+    Arity {
+        pc: usize,
+        expected: usize,
+    },
+    CallDepth {
+        pc: usize,
+    },
+    CallLimit {
+        pc: usize,
+    },
+    /// A row key evaluated to a number that is not finite.
+    NonFiniteKey {
+        pc: usize,
+    },
     NoResult,
 }
 
@@ -369,7 +417,7 @@ handlers! {
     LoadResource => load_resource, PendingResource => pending_resource, FailedResource => failed_resource,
     Refresh => refresh,
     Send => send, PendingMutation => pending_mutation, FailedMutation => failed_mutation,
-    Unit => unit, Bool => boolean, Add => add, Mul => mul, Neg => neg, Field => field, Concat => concat, Eq => equal, Ne => equal,
+    Unit => unit, Bool => boolean, Add => add, Mul => mul, Div => div, Neg => neg, Field => field, Concat => concat, Eq => equal, Ne => equal,
     Gt => greater, Not => not, JumpIfNone => if_none, Pop => pop, Unwrap => unwrap,
     Jump => jump, JumpIfFalse => conditional, LoadItem => item, LoadIndex => index, LoadParam => param,
     BindLocal => bind, LoadLocal => local, DropLocal => drop_local, Map => map, Filter => filter,

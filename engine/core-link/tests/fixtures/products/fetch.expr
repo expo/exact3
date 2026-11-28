@@ -9,10 +9,12 @@ exact_core_plan::Links {
     },
     run: Some(exact_core_eval::run),
     layout: None,
+    inline: true,
     routes: None,
     regions: None,
     clips: None,
     styles: None,
     data: Some(exact_core_plan::SOURCES),
     fetches: Some(exact_core_fetch::FETCHES),
+    theme: None,
 }

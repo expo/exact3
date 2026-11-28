@@ -38,6 +38,9 @@ fn main() {
     let mut out = format!("pub const KERNEL_DIGEST: u64 = {SCHEMA_DIGEST};\n");
     let nodes = NodeType::ALL.map(|v| (v as u16, v.name()));
     names(&mut out, "NODES", nodes);
+    // The node kinds that can hold no text, by id, so a product's check names no strings.
+    let free = [NodeType::View, NodeType::ScrollView, NodeType::Pressable].map(|v| v as u16);
+    writeln!(out, "pub const TEXT_FREE_NODES: [u16; 3] = {free:?};").unwrap();
     let scene = "../../scene/tables/scene.json";
     println!("cargo:rerun-if-changed={scene}");
     let table: Value = serde_json::from_slice(&fs::read(scene).unwrap()).unwrap();

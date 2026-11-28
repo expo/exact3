@@ -80,6 +80,11 @@ pub fn add(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
 pub fn mul(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
     arithmetic(f, s, Opcode::Mul, |a, b| a * b)
 }
+/// IEEE division, as the current engine divides: a zero divisor gives an infinity or
+/// NaN, which the state and argument boundaries refuse as non-finite.
+pub fn div(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+    arithmetic(f, s, Opcode::Div, |a, b| a / b)
+}
 pub fn neg(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
     let n = f.pop(s.pc)?.as_number().ok_or(s.mismatch(Opcode::Neg))?;
     f.stack.push(Value::Number(-n));

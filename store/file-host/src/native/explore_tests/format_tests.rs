@@ -2,7 +2,8 @@
 //! store of header version 2 is refused at open with nothing written; no operation of a
 //! creation, a freeze, a clean open, a recovery or maintenance names a manifest; and after
 //! a cut at any operation of a freeze, no file the store makes takes a number below the
-//! next file number of the root its open selected.
+//! next file number of the root its open selected, a cut that returns a retired file's name
+//! among them (§10).
 use super::super::volume::own_name;
 use super::readers_tests::{layout_host, window_tests::decode};
 use super::*;
@@ -154,7 +155,8 @@ fn made_again(image: &Image, defect: Defect) -> Result<usize, String> {
 
 /// Every image of every operation of a freeze, its flush, its spares and its retirement:
 /// what the restarted store makes is numbered at or past the selected root's next file
-/// number. Answers the images and the files made, or the first number made again.
+/// number. Answers the images, those that hold a retired name an unlink left uncarried, and
+/// the files made, or the first number made again.
 fn freeze_cuts(defect: Defect) -> Result<String, String> {
     let host = layout_host();
     let root = tempfile::tempdir().unwrap();
@@ -174,9 +176,18 @@ fn freeze_cuts(defect: Defect) -> Result<String, String> {
     });
     assert!(logs.count() >= 1, "the commit's maintenance freezes");
     let (mut images, mut made, mut m) = (0, 0, base.model());
-    let mut each = |m: &NativeCut| {
+    let mut returned = BTreeMap::<char, usize>::new();
+    // Names unlinked that no directory sync has carried yet.
+    let mut unlinked: Vec<String> = Vec::new();
+    let mut each = |m: &NativeCut, unlinked: &[String]| {
         let mut error = None;
         m.images(root.path(), |image| {
+            let back = unlinked
+                .iter()
+                .find(|n| image.keys().any(|k| k.ends_with(&**n)));
+            if let Some(name) = back {
+                *returned.entry(name.chars().nth(1).unwrap()).or_default() += 1;
+            }
             if error.is_none() {
                 images += 1;
                 match made_again(&image, defect) {
@@ -188,12 +199,24 @@ fn freeze_cuts(defect: Defect) -> Result<String, String> {
         error.map_or(Ok(()), Err)
     };
     for op in ops.iter().filter(|op| op.changes()) {
-        each(&m)?;
+        each(&m, &unlinked)?;
         m.step(op);
+        match op {
+            NativeOp::Unlink(p) => {
+                unlinked.push(format!("/{}", p.file_name().unwrap().to_string_lossy()))
+            }
+            NativeOp::Directory(_) => unlinked.clear(),
+            _ => {}
+        }
     }
-    each(&m)?;
+    each(&m, &unlinked)?;
+    if returned.len() < 2 {
+        return Err(format!(
+            "no image holds both a retired log's and a retired run file's name: {returned:?}"
+        ));
+    }
     Ok(format!(
-        "{images} images, {made} files made after a restart"
+        "{images} images, of them holding a retired name an unlink left uncarried {returned:?}; {made} files made after a restart"
     ))
 }
 
@@ -207,4 +230,10 @@ fn no_file_number_repeats_after_a_cut_at_any_operation_of_a_freeze() {
         "{seeded}"
     );
     println!("seed NextFromListing: {seeded}");
+    let seeded = freeze_cuts(Defect::NextBelowRoot).unwrap_err();
+    assert!(
+        seeded.contains("below the selected root's next file number"),
+        "{seeded}"
+    );
+    println!("seed NextBelowRoot: {seeded}");
 }

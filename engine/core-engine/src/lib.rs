@@ -23,6 +23,13 @@ use std::collections::VecDeque;
 
 const QUEUE_BOUND: usize = 16;
 
+/// The core's scene, layout and demand work counters.
+pub type Counters = (
+    exact_core::scene_delta::CoreCounters,
+    exact_core::layout_seam::LayoutCounters,
+    exact_core::demand::DemandCounters,
+);
+
 struct QueuedInput {
     event: Event,
     secure: bool,
@@ -201,6 +208,16 @@ where
             #[cfg(test)]
             seed: Seed::None,
         })
+    }
+
+    /// The session's development work counters: zero in a release build and before boot.
+    pub fn work(&self) -> Option<Counters> {
+        let core = self.session.as_ref()?.core();
+        Some((
+            core.counters(),
+            core.layout_counters(),
+            core.demand_counters(),
+        ))
     }
 
     fn enqueue(&mut self, event: Event, secure: bool, _captured: bool) -> Verdict {

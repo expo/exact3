@@ -5,7 +5,7 @@ use super::{
     FileIo,
 };
 use exact_store_api::{Refusal, Store};
-use exact_store_file_host::Handle;
+use exact_store_file_host::{Handle, Retired};
 use exact_store_web::native::runs::{Job, JobStep, Maintenance};
 use std::{
     collections::BTreeMap,
@@ -61,7 +61,7 @@ impl fmt::Display for Kind {
 }
 
 pub(super) enum Activity {
-    Native(Maintenance, u64, [u64; 4]),
+    Native(Maintenance, Retired, [u64; 4]),
     Sqlite(usize),
     Other,
 }
@@ -72,7 +72,11 @@ pub(super) fn native_activity(store: &Handle) -> Activity {
 }
 
 struct NativeEffects {
+    /// Retired files unlinked, those a directory sync for another cause carried, and
+    /// retirement's own directory syncs.
     retired: u64,
+    carried: u64,
+    syncs: u64,
     witnesses: Vec<&'static str>,
 }
 
@@ -82,8 +86,9 @@ impl Activity {
             (Self::Sqlite(before), Self::Sqlite(after)) if after > before => {
                 (Kind::Checkpoint, None)
             }
-            (Self::Native(_, retired, seen), Self::Native(step, retired_now, written)) => {
-                let retired = retired_now - retired;
+            (Self::Native(_, was, seen), Self::Native(step, now, written)) => {
+                let (retired, carried) = (now.unlinked - was.unlinked, now.carried - was.carried);
+                let syncs = now.syncs - was.syncs;
                 let witnesses: Vec<_> = ["freeze", "deadline", "idle", "slice"]
                     .into_iter()
                     .zip(seen.into_iter().zip(written))
@@ -95,12 +100,18 @@ impl Activity {
                     Maintenance::TailCount => Kind::TailCount,
                     Maintenance::Freeze => Kind::Freeze,
                     Maintenance::Staging => Kind::Staging,
-                    Maintenance::Idle if retired > 0 => Kind::Retirement,
+                    Maintenance::Idle if retired > 0 || syncs > 0 => Kind::Retirement,
                     Maintenance::Idle if !witnesses.is_empty() => Kind::Floor,
                     Maintenance::Idle => Kind::Idle,
                     Maintenance::None => Kind::Other,
                 };
-                (kind, Some(NativeEffects { retired, witnesses }))
+                let effects = NativeEffects {
+                    retired,
+                    carried,
+                    syncs,
+                    witnesses,
+                };
+                (kind, Some(effects))
             }
             _ => (Kind::Other, None),
         }
@@ -161,8 +172,8 @@ impl fmt::Display for Call {
         if let Some(effects) = &self.effects {
             write!(
                 f,
-                r#","retirements":{},"witnesses":{:?}"#,
-                effects.retired, effects.witnesses
+                r#","retirements":{},"carried":{},"retirement_syncs":{},"witnesses":{:?}"#,
+                effects.retired, effects.carried, effects.syncs, effects.witnesses
             )?;
         }
         f.write_str("}")

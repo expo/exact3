@@ -1,8 +1,8 @@
 //! The cost of spares on the aged history (LLP 1172.026.004.002.003 §10, §14; LLP
 //! 1177.010 W10). Workload: the strict batches of 100 mixed rows and the store's rows, at
 //! 3,000 and 24,000. Counted work: each maintenance call that stages spares, its barriers
-//! less the witnesses it wrote, and its directory syncs less one for each retirement's
-//! unlink the call also served; and every barrier and directory sync of the history
+//! less the witnesses it wrote, and its directory syncs less retirement's own (an unlink
+//! makes none: §10); and every barrier and directory sync of the history
 //! through rest. Bound: a staging makes no barrier, and the stagings make at most 0.2
 //! directory syncs a strict batch, two spares taken for each at least. A seeded staging of
 //! one spare a directory sync is refused. Time is recorded beside the counts.
@@ -46,10 +46,11 @@ fn aged(rows: u32, seed: Seed) -> Spared {
     };
     let mut made = before;
     let witnessed = |h: &exact_store_file_host::Handle| h.witnesses().counts.iter().sum::<u64>();
+    let retiring = |h: &exact_store_file_host::Handle| h.witnesses().retired.syncs;
     let mut call = |h: &mut exact_store_file_host::Handle, s: &mut Spared| {
-        let witnesses = witnessed(h);
+        let (witnesses, retired) = (witnessed(h), retiring(h));
         let more = h.maintain().unwrap();
-        let witnesses = witnessed(h) - witnesses;
+        let (witnesses, retired) = (witnessed(h) - witnesses, retiring(h) - retired);
         let io = h.take_io();
         let now = h.layout_counts().made;
         s.all[0] += io.sync_calls;
@@ -57,8 +58,8 @@ fn aged(rows: u32, seed: Seed) -> Spared {
         if now != made {
             // A witness the live log owes may fall due in the same call.
             s.spares[0] += io.sync_calls - witnesses;
-            // A retirement served in the same call unlinks with its own directory sync.
-            s.spares[1] += io.directory_syncs.saturating_sub(io.unlinks);
+            // Retirement's own sync, past its cap or at idle, may fall in the same call.
+            s.spares[1] += io.directory_syncs - retired;
             s.stagings += 1;
             made = now;
         }

@@ -131,20 +131,21 @@ const FAMILIES: &[Family] = &[
     },
     Family {
         path: &["exact_layout_unit"],
-        users: &["style", "scroll", "link", "flex"],
+        users: &["style", "link"],
         bound: Some(434),
     },
     // An exception, bounded: the block solver's inline phase holds the text engine in
-    // every product that links block layout, though every core text reaches the solver
-    // as a measured leaf. Only a block entry without that phase removes it.
+    // every product whose plan has a node that can hold text, though every core text
+    // reaches the solver as a measured leaf. A plan with none links block flow without
+    // that phase.
     Family {
         path: &["exact_text"],
-        users: &["style", "scroll", "link", "flex"],
+        users: &["style", "link"],
         bound: Some(139_997),
     },
     Family {
         path: &["exact_text_tables"],
-        users: &["style", "scroll", "link", "flex"],
+        users: &["style", "link"],
         bound: Some(48_842),
     },
     Family {
@@ -613,7 +614,7 @@ fn a_family_over_its_bound_is_refused() {
         size,
     };
     for (product, path, bytes) in [
-        ("scroll", "exact_text", 139_997),
+        ("style", "exact_text", 139_997),
         ("scroll", "exact_layout_block", 113_461),
         ("source", "exact_core_data", 112_000),
         ("source", "exact_core_data::lower", 32_768),

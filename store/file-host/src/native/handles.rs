@@ -214,24 +214,17 @@ impl Volume {
         self.opening("a directory to list", |_| fs::read_dir(&dir))
     }
     /// Opens directory `dir` to sync it, at the limit as `opening` does.
+    /// The sync carries every unlink outstanding in `dir` (`retire`).
     pub(super) fn sync_directory(&mut self, dir: PathBuf) -> io::Result<()> {
-        self.opening("a directory to sync", |n| n.directory(&dir))
+        self.opening("a directory to sync", |n| n.directory(&dir))?;
+        self.carried(&dir, false);
+        Ok(())
     }
     /// Publishes the selector's `bytes` in `partition`: staged, synced, renamed and its
     /// directory synced, at the limit as `opening` does.
     pub(super) fn publish_selector(&mut self, partition: &Path, bytes: &[u8]) -> io::Result<()> {
         let to = partition.join("selector");
         self.opening("the selector", |n| n.bytes(&to, bytes))
-    }
-    /// Unlinks `name` and syncs its directory; only the sync opens a descriptor.
-    pub(super) fn retire(&mut self, name: &Path) -> io::Result<()> {
-        exact_store_files::NativeNames::unlink(&mut self.names, &name.to_owned())?;
-        self.sync_directory(name.parent().ok_or(io::ErrorKind::InvalidInput)?.to_owned())?;
-        #[cfg(feature = "observe")]
-        {
-            self.retirements += 1;
-        }
-        Ok(())
     }
     /// Places run file `n`, whose descriptor is open, last in the order of use.
     fn place(&mut self, n: u32, uses: u64) {

@@ -451,12 +451,31 @@ pub(crate) fn serve_seeded(
     seed: exact_store_web::native::runs::Seed,
     service: ServiceSeed,
 ) -> Served {
+    let host = NativeDirectory::new(1, Options::default()).with_seed(seed);
+    serve_on(host, history, rows, control, supply, edits, service)
+}
+
+pub(crate) fn one_mib_directory() -> NativeDirectory {
+    NativeDirectory::with_options(
+        1,
+        Options {
+            freeze_bytes: 1 << 20,
+            ..Options::default()
+        },
+    )
+}
+
+pub(crate) fn serve_on(
+    host: NativeDirectory,
+    history: History,
+    rows: u32,
+    control: bool,
+    supply: Option<usize>,
+    edits: EditKind,
+    service: ServiceSeed,
+) -> Served {
     let dir = tempfile::tempdir().unwrap();
-    let mut h = NativeDirectory::new(1, Options::default())
-        .with_seed(seed)
-        .with_descriptors(8)
-        .create(dir.path(), 1, 1)
-        .unwrap();
+    let mut h = host.with_descriptors(8).create(dir.path(), 1, 1).unwrap();
     h.seed_service(service);
     let mut live = BTreeMap::new();
     let put = |batch: &Batch, live: &mut BTreeMap<Vec<u8>, usize>| {

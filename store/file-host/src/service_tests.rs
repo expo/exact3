@@ -4,6 +4,7 @@
 use super::*;
 use debt::{Request, SLICE_RECORDS};
 use exact_store_api::Operation;
+use exact_store_web::native::{FRAME, UNIT};
 
 fn mixed(key: u32, revision: u32) -> Operation {
     let mut value = vec![(key % 251) as u8; if key % 2 == 0 { 100 } else { 16 << 10 }];
@@ -22,6 +23,18 @@ struct Calls {
     owed: u64,
     units: u64,
     strict: (u64, u64),
+}
+
+/// A mixed strict batch writes an engine record, framing for both logs, and one head
+/// unit. The engine record can start mid-unit, while the strict host frame starts at
+/// a tear unit. At the three-batch cadence the engine can cross one more boundary.
+fn strict_write_bound(request: &Request) -> u64 {
+    let unit = UNIT as u64;
+    let continuation = 8;
+    let record = request.record();
+    let framed = record + continuation * record.div_ceil(unit - continuation) + FRAME as u64;
+    let host = continuation * framed.saturating_sub(unit).div_ceil(unit - continuation);
+    framed + host + unit
 }
 
 /// One request offered at one worker opportunity an offer, the least supply: a slice,
@@ -55,6 +68,13 @@ fn offer(h: &mut Handle, batch: &Batch, mode: Durability, calls: &mut Calls) -> 
                 if entries == 100 && mode == Durability::Strict {
                     calls.strict.0 = calls.strict.0.max(io.write_bytes);
                     calls.strict.1 = calls.strict.1.max(io.sync_calls);
+                    let bound = strict_write_bound(&request);
+                    if io.write_bytes > bound || io.sync_calls != 1 || io.directory_syncs != 0 {
+                        return Err(format!(
+                            "a strict batch of 100 wrote {} B (bound {bound}), with {} file barriers and {} directory syncs",
+                            io.write_bytes, io.sync_calls, io.directory_syncs
+                        ));
+                    }
                 }
                 return Ok(());
             }
@@ -90,9 +110,6 @@ fn served(rows: u32, seed: ServiceSeed) -> Result<Calls, String> {
     }
     if calls.refused != 0 {
         return Err(format!("{} offers refused with room", calls.refused));
-    }
-    if calls.strict.0 > 832_616 || calls.strict.1 != 1 {
-        return Err(format!("a strict batch of 100 wrote {:?}", calls.strict));
     }
     if calls.owed != calls.units {
         return Err(format!(

@@ -4,11 +4,12 @@
 //! most one job holds appends, and by the slower phone's cost model no step of a job takes
 //! more than 25 ms. The calls are counted by kind and step, with the offers the service
 //! held and the longest wait of one, in calls; time is not read.
-use crate::pace::{commits, history_edits, EditKind, History};
+use crate::pace::{commits, history_edits, one_mib_directory, EditKind, History};
 use exact_store_api::{Batch, Durability, Operation, Refusal, Store, StoreDirectory};
 use exact_store_file_host::{Handle, NativeDirectory};
 use exact_store_web::native::runs::{Counts, Seed};
 use exact_store_web::Options;
+use std::{fs, path::Path};
 
 /// The phone's cost of a MiB written and of a barrier, in milliseconds.
 const MIB_MS: f64 = 17.6;
@@ -29,11 +30,13 @@ const OTHERS: [&str; 5] = ["reply", "freeze", "spare", "other", "idle"];
 struct Call {
     bytes: u64,
     barriers: u64,
+    directories: u64,
 }
 
 impl Call {
     fn ms(&self) -> f64 {
-        self.bytes as f64 / f64::from(1 << 20) * MIB_MS + self.barriers as f64 * BARRIER_MS
+        self.bytes as f64 / f64::from(1 << 20) * MIB_MS
+            + (self.barriers + self.directories) as f64 * BARRIER_MS
     }
 }
 
@@ -47,6 +50,14 @@ struct Reading {
     refused: u64,
     held: u64,
     wait: u64,
+    held_slices: u64,
+    log: (u64, u64, u64),
+    /// The largest physical log file and the open at the largest occupied extent.
+    log_file: u64,
+    replay: (u64, u64),
+    /// Payload bytes put into frozen memtables, including superseded entries.
+    frozen_payload: u64,
+    flush_publication: u64,
     counts: Counts,
     input: u64,
     written: u64,
@@ -61,6 +72,7 @@ struct Driver {
     live: u32,
     recording: bool,
     calls: u64,
+    live_payload: u64,
     r: Reading,
 }
 
@@ -71,6 +83,18 @@ impl Driver {
         self.counts = now;
         let live = self.h.witnesses().live;
         let froze = std::mem::replace(&mut self.live, live) != live;
+        if froze {
+            self.r.frozen_payload = self.r.frozen_payload.max(self.live_payload);
+            self.live_payload = 0;
+        }
+        if self.recording && now.written[0] > was.written[0] {
+            // The flush that began here prepared all its parts, pages and values.
+            let bytes = [0, 4, 5]
+                .into_iter()
+                .map(|i| now.written[i] - was.written[i])
+                .sum();
+            self.r.flush_publication = self.r.flush_publication.max(bytes);
+        }
         let step = (0..3).rev().find(|&i| now.steps[i] > was.steps[i]);
         match step {
             Some(step) => format!("{} {}", JOBS[now.holding as usize], STEPS[step]),
@@ -118,6 +142,12 @@ impl Driver {
             r.calls.entry(label.to_string()).or_default().push(call);
             let values = self.h.value_files();
             r.peak = r.peak.max(values.iter().map(|v| v.1).sum());
+            let (records, entries, extent) = self.h.log_occupancy();
+            r.log = (
+                r.log.0.max(records),
+                r.log.1.max(entries),
+                r.log.2.max(extent),
+            );
         }
     }
 
@@ -128,7 +158,8 @@ impl Driver {
         let label = self.label(*more.as_ref().unwrap_or(&true));
         let call = Call {
             bytes: io.write_bytes,
-            barriers: io.sync_calls + io.directory_syncs,
+            barriers: io.sync_calls,
+            directories: io.directory_syncs,
         };
         self.r.written += io.write_bytes;
         self.judge(&label, call);
@@ -136,16 +167,18 @@ impl Driver {
     }
 
     fn offer(&mut self, batch: &Batch, durability: Durability) -> Result<(), String> {
-        let bytes = 4 + batch
+        let payload = batch
             .entries()
-            .map(|(k, v)| 8 + k.len() + v.map_or(0, <[u8]>::len))
+            .map(|(k, v)| k.len() + v.map_or(0, <[u8]>::len))
             .sum::<usize>();
         let entries = batch.entries().count();
+        let bytes = 4 + 8 * entries + payload;
         let (mut idle, mut waited) = (0, 0);
         self.r.held += u64::from(self.h.commit_held(bytes, entries));
         loop {
             while self.h.commit_held(bytes, entries) && self.slice()? {
                 waited += 1;
+                self.r.held_slices += 1;
             }
             self.h.take_io();
             let reply = self.h.commit(batch, durability);
@@ -156,14 +189,19 @@ impl Driver {
                 OTHERS[0],
                 Call {
                     bytes: io.write_bytes,
-                    barriers: io.sync_calls + io.directory_syncs,
+                    barriers: io.sync_calls,
+                    directories: io.directory_syncs,
                 },
             );
             match reply {
-                Ok(()) => break,
+                Ok(()) => {
+                    self.live_payload += payload as u64;
+                    break;
+                }
                 Err(Refusal::Busy) if idle < 3 => {
                     self.r.refused += 1;
                     waited += 1;
+                    self.r.held_slices += 1;
                     idle += usize::from(!self.slice()?);
                 }
                 Err(e) => return Err(format!("refused {e:?}")),
@@ -177,17 +215,26 @@ impl Driver {
 /// `history` at `rows` under the service, the aged and edit histories after a sequential
 /// fill, with `backlog` a 300 KiB strict commit at the end, on a layout seeded `seed`.
 fn drive(history: History, rows: u32, backlog: bool, seed: Seed) -> Reading {
+    let host = NativeDirectory::new(1, Options::default()).with_seed(seed);
+    drive_on(&host, history, rows, backlog, false)
+}
+
+fn drive_on(
+    host: &NativeDirectory,
+    history: History,
+    rows: u32,
+    backlog: bool,
+    measure_replay: bool,
+) -> Reading {
     let dir = tempfile::tempdir().unwrap();
-    let h = NativeDirectory::new(1, Options::default())
-        .with_seed(seed)
-        .create(dir.path(), 1, 1)
-        .unwrap();
+    let h = host.create(dir.path(), 1, 1).unwrap();
     let mut x = Driver {
         h,
         counts: Counts::default(),
         live: 0,
         recording: false,
         calls: 0,
+        live_payload: 0,
         r: Reading::default(),
     };
     x.live = x.h.witnesses().live;
@@ -197,16 +244,34 @@ fn drive(history: History, rows: u32, backlog: bool, seed: Seed) -> Reading {
                 x.offer(&batch, durability)?;
             }
             while x.slice()? {}
-            (x.r.refused, x.r.held, x.r.wait, x.r.written) = (0, 0, 0, 0);
+            x.r = Reading {
+                findings: std::mem::take(&mut x.r.findings),
+                ..Reading::default()
+            };
         }
         x.recording = true;
+        let mut fullest = 0;
         for (batch, durability) in commits(history, rows, history_edits()) {
-            x.r.batches += 1;
             x.r.input += batch
                 .entries()
                 .map(|(k, v)| (k.len() + v.map_or(0, <[u8]>::len)) as u64)
                 .sum::<u64>();
             x.offer(&batch, durability)?;
+            x.r.batches += 1;
+            if measure_replay {
+                let selector = fs::read(dir.path().join("selector")).unwrap();
+                let active = exact_store_reader::native_directory(1, &selector).unwrap();
+                for (log, _, _) in x.h.witnesses().logs {
+                    let len = fs::metadata(dir.path().join(&active).join(format!("l{log}")))
+                        .unwrap()
+                        .len();
+                    x.r.log_file = x.r.log_file.max(len);
+                }
+                if x.r.log.2 > fullest {
+                    fullest = x.r.log.2;
+                    x.r.replay = replay_open(host, dir.path(), &active);
+                }
+            }
         }
         if backlog {
             let large = Operation::Put(b"large".to_vec(), vec![7; 300 << 10]);
@@ -220,6 +285,22 @@ fn drive(history: History, rows: u32, backlog: bool, seed: Seed) -> Reading {
     }
     x.r.batches = x.r.batches.max(1);
     x.r
+}
+
+/// Opens an image of the live store without a sealing close.
+fn replay_open(host: &NativeDirectory, path: &Path, active: &str) -> (u64, u64) {
+    let image = tempfile::tempdir().unwrap();
+    let root = image.path();
+    fs::copy(path.join("selector"), root.join("selector")).unwrap();
+    fs::create_dir(root.join(active)).unwrap();
+    for file in fs::read_dir(path.join(active)).unwrap() {
+        let file = file.unwrap();
+        fs::copy(file.path(), root.join(active).join(file.file_name())).unwrap();
+    }
+    NativeDirectory::take_work();
+    let reopened = host.open(root, 1).unwrap();
+    let log_reads = NativeDirectory::take_work().by[4].read_bytes;
+    (log_reads, reopened.log_occupancy().1)
 }
 
 fn at(calls: &[Call], q: f64, by: impl Fn(&Call) -> f64) -> f64 {
@@ -242,11 +323,15 @@ fn report(name: &str, r: &Reading) {
             calls.len() as f64 / r.batches as f64,
             at(calls, 0.95, |c| c.bytes as f64),
             calls.iter().map(|c| c.bytes).max().unwrap_or(0),
-            at(calls, 0.95, |c| c.barriers as f64),
-            calls.iter().map(|c| c.barriers).max().unwrap_or(0),
+            at(calls, 0.95, |c| (c.barriers + c.directories) as f64),
+            calls
+                .iter()
+                .map(|c| c.barriers + c.directories)
+                .max()
+                .unwrap_or(0),
             most.ms(),
             most.bytes,
-            most.barriers,
+            most.barriers + most.directories,
         );
     }
     println!(
@@ -260,6 +345,119 @@ fn report(name: &str, r: &Reading) {
         r.counts.holders,
         r.counts.discarded,
     );
+}
+
+#[test]
+#[ignore = "the freeze watermark on the aged histories and mixed fills, hourly"]
+fn freeze_watermark_keeps_flush_barriers_and_waits_bounded() {
+    let start = std::time::Instant::now();
+    let mut failures = Vec::new();
+    let options = Options::default();
+    for rows in [3_000_u32, 24_000] {
+        for history in [History::Aged, History::Sequential, History::Scattered] {
+            let expected = if history == History::Aged {
+                128 * u64::from(rows / 3_000)
+            } else {
+                u64::from(rows.div_ceil(350))
+            };
+            let read = |host| drive_on(&host, history, rows, false, true);
+            let before = read(one_mib_directory());
+            let after = read(NativeDirectory::new(1, options));
+            for (which, r) in [("1 MiB", &before), ("candidate", &after)] {
+                let count = |name: &str| r.calls.get(name).map_or(0, Vec::len);
+                let flush = r
+                    .calls
+                    .get("flush sync")
+                    .into_iter()
+                    .flatten()
+                    .map(|c| c.barriers)
+                    .sum::<u64>();
+                let calls = r.calls.values().flatten();
+                let barriers = calls.clone().map(|c| c.barriers).sum::<u64>();
+                let dirs = calls.map(|c| c.directories).sum::<u64>();
+                // The empty final strict commit seals the history but contributes no batch.
+                let batches = r.batches - 1;
+                let holder = r.counts.largest;
+                println!(
+                    "WATERMARK {history:?} {rows} {which}: batches {batches}, freezes {}, flushes {}, \
+                     flush barriers {flush}, all file barriers {barriers}, dirs {dirs}, held slices {}, \
+                     offers held {}, max wait {}, log occupancy {:?}, largest file {}, replay {:?}, \
+                     flush publication {}, frozen payload {}, holder appends {holder}, findings {:?}, {:?}",
+                    count("freeze"),
+                    count("flush root"),
+                    r.held_slices,
+                    r.held,
+                    r.wait,
+                    r.log,
+                    r.log_file,
+                    r.replay,
+                    r.flush_publication,
+                    r.frozen_payload,
+                    r.findings,
+                    start.elapsed(),
+                );
+                failures.extend(
+                    r.findings
+                        .iter()
+                        .map(|f| format!("{history:?} {rows} {which}: {f}")),
+                );
+                if batches != expected {
+                    failures.push(format!(
+                        "{history:?} {rows} {which}: accepted {batches} batches, expected {expected}"
+                    ));
+                }
+                if r.log.0 > options.replay_bytes
+                    || r.log.1 > options.replay_entries
+                    || r.log.2 > options.backpressure_bytes
+                {
+                    failures.push(format!(
+                        "{history:?} {rows} {which}: log occupancy {:?} is above its bound",
+                        r.log
+                    ));
+                }
+                if !(1..=12 << 20).contains(&r.log_file) {
+                    failures.push(format!(
+                        "{history:?} {rows} {which}: largest log is {} B, outside the file bound",
+                        r.log_file
+                    ));
+                }
+                if !(1..=24 << 20).contains(&r.replay.0) || r.replay.1 != r.log.1 {
+                    failures.push(format!("{history:?} {rows} {which}: replay read {} B and kept {} entries, expected at most 24 MiB and exactly {} entries", r.replay.0, r.replay.1, r.log.1));
+                }
+                if which == "candidate" && history == History::Aged {
+                    failures.extend(
+                        flush_barrier_bound(flush, batches)
+                            .err()
+                            .map(|e| format!("{history:?} {rows}: {e}")),
+                    );
+                }
+                if which == "1 MiB" && history == History::Aged {
+                    match flush_barrier_bound(flush, batches) {
+                        Err(seed) => println!("1 MiB seed {history:?} {rows}: {seed}"),
+                        Ok(()) => failures.push(format!(
+                            "{history:?} {rows}: the 1 MiB seed met the flush barrier bound"
+                        )),
+                    }
+                }
+            }
+            if after.held_slices > before.held_slices {
+                failures.push(format!(
+                    "{history:?} {rows}: {} held slices, above the 1 MiB count {}",
+                    after.held_slices, before.held_slices
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+fn flush_barrier_bound(flush: u64, batches: u64) -> Result<(), String> {
+    if flush * 4 > batches * 3 {
+        return Err(format!(
+            "{flush}/{batches} flush file barriers a batch, above 0.75"
+        ));
+    }
+    Ok(())
 }
 
 fn judged(history: History, rows: u32, backlog: bool, seed: Seed) -> Result<(), String> {

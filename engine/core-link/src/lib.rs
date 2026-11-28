@@ -20,6 +20,7 @@ pub use style::parse as parse_style;
 /// Every link, each answering at run time: the dynamic loader's.
 pub const DYNAMIC: Links = Links {
     layout: Some(exact_core_layout::solve),
+    inline: true,
     body: exact_core_eval::lower,
     run: Some(exact_core_eval::run),
     styles: Some(StyleUnit {
@@ -31,6 +32,7 @@ pub const DYNAMIC: Links = Links {
     clips: Some(CLIPS),
     data: Some(exact_core_plan::SOURCES),
     fetches: Some(exact_core_fetch::FETCHES),
+    theme: Some(exact_core_plan::THEME),
 };
 
 /// Inspect table rows and referenced bodies, without issuing work or booting.
@@ -85,17 +87,19 @@ pub fn emit(p: &Plan) -> Result<String, String> {
         }
     }
     out.push_str("        _ => Err(\"unlinked Contract body; regenerate the evaluator links\".into()),\n    },\n");
-    let layout = if !exact_core_plan::needs_layout(p) {
-        "None"
-    } else if p.bindings.iter().any(|b| {
+    let flex = p.bindings.iter().any(|b| {
         b.kind == exact_plan::BindingKind::Style
             && b.id == exact_kernel::StyleId::Display as u16
             && exact_core_plan::direct(p.code(b.expr), Opcode::Str)
                 .is_none_or(|id| !matches!(p.str(exact_plan::StrId(id)), "block" | "none"))
-    }) {
-        "Some(exact_core_layout::solve)"
-    } else {
-        "Some(exact_core_layout::solve_block)"
+    });
+    let inline = exact_core_plan::lays_out_text(p);
+    let layout = match (exact_core_plan::needs_layout(p), flex, inline) {
+        (false, ..) => "None",
+        (true, true, true) => "Some(exact_core_layout::solve)",
+        (true, false, true) => "Some(exact_core_layout::solve_block)",
+        (true, true, false) => "Some(exact_core_layout::solve_without_inline)",
+        (true, false, false) => "Some(exact_core_layout::solve_block_without_inline)",
     };
     let routes = if p.router.is_some() {
         "Some(exact_core_plan::ROUTES)"
@@ -128,9 +132,14 @@ pub fn emit(p: &Plan) -> Result<String, String> {
     } else {
         "Some(exact_core_fetch::FETCHES)"
     };
+    let theme = if p.theme.is_empty() {
+        "None"
+    } else {
+        "Some(exact_core_plan::THEME)"
+    };
     writeln!(
         out,
-        "    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n}}"
+        "    run: {run},\n    layout: {layout},\n    inline: {inline},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n}}"
     )
     .unwrap();
     Ok(out)

@@ -1,0 +1,35 @@
+text	#1d4ed8  scheme=fixed	equal
+inherited	#1d4ed8  scheme=fixed	equal
+button	#1d4ed8  scheme=fixed	equal
+field	#1d4ed8  scheme=fixed	equal
+unused	#1d4ed8  scheme=fixed	equal
+text	#1d4ed880  scheme=fixed	equal
+inherited	#1d4ed880  scheme=fixed	equal
+button	#1d4ed880  scheme=fixed	equal
+field	#1d4ed880  scheme=fixed	equal
+unused	#1d4ed880  scheme=fixed	equal
+text	#1D4ED8  scheme=fixed	equal
+inherited	#1D4ED8  scheme=fixed	equal
+button	#1D4ED8  scheme=fixed	equal
+field	#1D4ED8  scheme=fixed	equal
+unused	#1D4ED8  scheme=fixed	equal
+text	blue  scheme=fixed	equal
+inherited	blue  scheme=fixed	equal
+button	blue  scheme=fixed	equal
+field	blue  scheme=fixed	equal
+unused	blue  scheme=fixed	equal
+text	#1d4ed8	equal
+inherited	#1d4ed8	equal
+button	#1d4ed8	equal
+field	#1d4ed8	equal
+unused	#1d4ed8	equal
+text	rgb(0 136 255 / 0.12)  scheme=fixed	equal
+inherited	rgb(0 136 255 / 0.12)  scheme=fixed	equal
+button	rgb(0 136 255 / 0.12)  scheme=fixed	equal
+field	rgb(0 136 255 / 0.12)  scheme=fixed	equal
+unused	rgb(0 136 255 / 0.12)  scheme=fixed	equal
+text	light-dark(#111111, #eeeeee)	refused theme.contextual value.style.text_color
+inherited	light-dark(#111111, #eeeeee)	refused theme.contextual value.style.text_color
+button	light-dark(#111111, #eeeeee)	refused theme.contextual value.style.text_color
+field	light-dark(#111111, #eeeeee)	refused theme.contextual value.style.text_color
+unused	light-dark(#111111, #eeeeee)	equal

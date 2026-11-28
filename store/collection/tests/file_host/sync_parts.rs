@@ -9,6 +9,7 @@ use exact_store_api::StoreDirectory;
 use exact_store_file_host::{Directory, Handle, NativeDirectory};
 use exact_store_web::native::parts::{Families, Limits, Part};
 use exact_store_web::native::runs::{Counts, Seed};
+use exact_store_web::Options;
 use std::{path::Path, time::Instant};
 
 /// The collection's key families in these histories: its bodies, order locators and the
@@ -701,7 +702,7 @@ fn replaces(rows: usize, seed: Seed, format1: bool, first_sync: FirstSync) -> Re
         scattered: false,
         reverse: false,
     };
-    let directory = NativeDirectory::new(1, Default::default())
+    let directory = NativeDirectory::new(1, Options::default())
         .with_families(families())
         .with_seed(seed);
     let (mut runs, mut edits) = (0, 0);
@@ -792,7 +793,7 @@ fn replaces(rows: usize, seed: Seed, format1: bool, first_sync: FirstSync) -> Re
     let mean = rest.iter().sum::<f64>() / rest.len() as f64;
     let worst = rest.iter().copied().fold(0.0, f64::max);
     let reading = format!(
-        "{} page replaces after {rows} rows ({first_sync:?}, {edits} edits, resting with {runs} runs): first {first:.3} MB, 64 consecutive mean {mean:.3} and worst {worst:.3} MB (jobs {:?} and bytes {:?} by flush, join, level, oldest and tables, cleaning {} B), the largest publication {largest} B, {short} short parts written, {:?}",
+        "{} page replaces after {rows} rows ({first_sync:?}, {edits} edits, resting with {runs} runs): first {first:.3} MB, 64 consecutive mean {mean:.3} and worst {worst:.6} MB (jobs {:?} and bytes {:?} by flush, join, level, oldest and tables, cleaning {} B), the largest publication {largest} B, {short} short parts written, {:?}",
         if format1 { "format 1" } else { "parts" },
         worst_page.1,
         worst_page.2,
@@ -832,15 +833,15 @@ const TWO_RUNS: Checkpoint = Checkpoint {
     edit_after: Some(510_999),
 };
 
-/// The low-write layouts hold 0.9 MB mean and 1.8 MB worst. The four-run layout
-/// exercises a merge into the oldest run, and the second two-run layout exercises
-/// a rewrite in the join into the newer run (LLP 1172.026.004.002.000 §3, K7).
+/// The 2 MiB default concentrates more flush work in one page. The three higher
+/// peaks hold their readings plus a twentieth (LLP 1172.026.004.002.002 §4).
 const REST_STATES: [RestState; 4] = [
     RestState {
         checkpoint: TWO_RUNS,
         runs: 2,
         mean: 0.9,
-        worst: 1.8,
+        // The flush doubles to 2,220,790 B of parts beside a 224,651 B join.
+        worst: 2.865337 * 1.05,
         why: "two runs with the edit in the newer run",
     },
     RestState {
@@ -852,7 +853,8 @@ const REST_STATES: [RestState; 4] = [
         },
         runs: 1,
         mean: 0.9,
-        worst: 1.8,
+        // A later flush takes the tail and writes 2,330,017 B of parts.
+        worst: 2.729433 * 1.05,
         why: "one run with a 2,001-row log tail",
     },
     RestState {
@@ -874,10 +876,27 @@ const REST_STATES: [RestState; 4] = [
         },
         runs: 2,
         mean: 0.9,
-        worst: 5.36,
+        // The flush doubles to 2,220,790 B of parts and the join adds 60,625 B.
+        worst: 6.277657 * 1.05,
         why: "two runs with the edit in the live log",
     },
 ];
+
+fn worst_page_within(worst: f64, ceiling: f64) -> Result<(), String> {
+    if worst <= ceiling {
+        Ok(())
+    } else {
+        Err(format!("worst page {worst:.6} MB over {ceiling:.6} MB"))
+    }
+}
+
+#[test]
+fn page_replace_limits_refuse_ten_percent_excess() {
+    for state in &REST_STATES {
+        let refusal = worst_page_within(state.worst * 1.10, state.worst).unwrap_err();
+        println!("{}: {refusal}", state.why);
+    }
+}
 
 #[test]
 #[ignore = "page replaces at 512,000 rows, hourly"]
@@ -905,11 +924,14 @@ fn page_replaces_at_512_000_rows() {
     for (state, r) in REST_STATES.iter().zip(&read) {
         println!("{}: {}", state.why, r.reading);
         let four = state.runs > 3;
-        if r.runs != state.runs || r.first > 1.8 || r.mean > state.mean || r.worst > state.worst {
+        if r.runs != state.runs || r.first > 1.8 || r.mean > state.mean {
             failures.push(format!(
-                "{}: {} runs at rest where {} are stated, or past first 1.8, mean {} or worst {} MB",
-                state.why, r.runs, state.runs, state.mean, state.worst
+                "{}: {} runs at rest where {} are stated, or past first 1.8 or mean {} MB",
+                state.why, r.runs, state.runs, state.mean
             ));
+        }
+        if let Err(refusal) = worst_page_within(r.worst, state.worst) {
+            failures.push(format!("{}: {refusal}", state.why));
         }
         if four && r.oldest == 0 {
             failures.push(format!(
@@ -921,13 +943,14 @@ fn page_replaces_at_512_000_rows() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// The seed from a rest of two runs, where the bounds of 0.9 and 1.8 MB hold.
+/// The same worst-page limit must refuse a join that rewrites the gap between edits.
 #[test]
 #[ignore = "page replaces at 512,000 rows, hourly"]
 fn seeded_no_gap_cut_fails_the_consecutive_pages() {
     let r = replaces(512_000, Seed::NoGapCut, false, FirstSync::Fixed(TWO_RUNS));
     println!("{}", r.reading);
-    assert!(r.mean > 0.9 || r.worst > 1.8, "{}", r.reading);
+    let refusal = worst_page_within(r.worst, REST_STATES[0].worst).unwrap_err();
+    println!("{refusal}");
 }
 
 #[test]

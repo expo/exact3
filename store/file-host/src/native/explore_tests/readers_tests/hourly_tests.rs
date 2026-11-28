@@ -161,3 +161,12 @@ fn seeded_unlink_before_its_head_is_refused() {
     let law = "synced-refused";
     refused("layout", 6, 0, Seed::UnlinkBeforeHead, law, "maintain");
 }
+
+#[test]
+#[ignore = "hourly: store-native-readers-hourly"]
+fn seeded_sweep_that_leaves_a_returned_run_file_is_refused() {
+    // A cut between a retired run file's unlink and the directory sync that carries it
+    // returns its name; the seeded sweep leaves it.
+    let law = "returned-file-left";
+    refused("layout", 12, 0, Seed::SweepKeepsRuns, law, "maintain");
+}

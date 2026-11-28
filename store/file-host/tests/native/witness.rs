@@ -2,12 +2,15 @@
 //! histories, each acknowledged uncopied strict group is witnessed, by a barrier on its log
 //! past the group's end or by its log's retirement, or is within eight requests and 4.5 MiB
 //! of maintenance of its reply. The count: floors a strict batch outside freezes. Beside
-//! it, the freezes' barriers and directory syncs, the retirements' directory syncs (one an
-//! unlink), and the operations on a manifest's name, which none may make (LLP
-//! 1172.026.004.002.003 §4).
+//! it, the freezes' barriers and directory syncs, and the operations on a manifest's name,
+//! which none may make (LLP 1172.026.004.002.003 §4).
+//!
+//! Retirement (§10): an unlink makes no directory sync of its own. After every call at most
+//! 4 unlinked files and 16 MiB of their lengths are outstanding, nothing is at rest, and
+//! retirement's own directory syncs stay under 0.1 a strict batch on the aged history.
 use crate::pace::{commits, history_edits, EditKind, History};
 use exact_store_api::{Batch, Durability, Operation, Range, Refusal, Store, StoreDirectory};
-use exact_store_file_host::{Handle, Io, NativeDirectory, ServiceSeed, Witnesses};
+use exact_store_file_host::{Handle, Io, NativeDirectory, Retired, ServiceSeed, Witnesses};
 use exact_store_web::Options;
 use std::ops::Bound;
 
@@ -16,6 +19,10 @@ const MAINTAINED: u64 = 9 << 19;
 /// Floors a strict batch outside freezes, on the aged history (LLP 1172.026.004.002.003
 /// §12, slice 4).
 const FLOORS: f64 = 0.05;
+/// Retirement's own directory syncs a strict batch, on the aged history (§12, slice 2).
+const RETIREMENT_SYNCS: f64 = 0.1;
+/// Unlinked files and lengths outstanding after a call, at most (§10).
+const UNLINKED: (usize, u64) = (4, 16 << 20);
 
 /// A history the window is judged on.
 #[derive(Clone, Copy, Debug)]
@@ -58,11 +65,19 @@ struct Reading {
     /// Bytes of keys and values the history commits.
     input: u64,
     late: Vec<String>,
-    /// The calls that froze, their barriers, and their directory syncs besides an
-    /// unlink's.
+    /// The calls that froze, their barriers, and their directory syncs besides
+    /// retirement's.
     freeze: [u64; 3],
-    /// Unlinks, each with its directory sync.
-    unlinks: u64,
+    /// Unlinks of logs and of run files.
+    unlinks: [u64; 2],
+    /// Retirement's work over the history, and its count where the history began.
+    retired: Retired,
+    base: Retired,
+    /// The most unlinked files and lengths outstanding after a call.
+    most: (usize, u64),
+    /// Calls that left more outstanding than the cap, or anything at rest, and a call
+    /// whose directory syncs were fewer than the retirement syncs it counted.
+    over: Vec<String>,
     /// Operations on a manifest's name.
     manifest: u64,
 }
@@ -86,15 +101,52 @@ impl Explorer {
     /// manifest's name.
     fn files(&mut self, io: &Io) {
         let work = NativeDirectory::take_work();
-        let unlinks: u64 = work.by.iter().map(|c| c.unlinks).sum();
         let m = work.by[3];
         self.r.manifest += m.opens + m.reads + m.lengths + m.listings + m.creates + m.unlinks;
-        self.r.unlinks += unlinks;
-        if self.h.witnesses().live != self.last.live {
+        (self.r.unlinks[0], self.r.unlinks[1]) = (
+            self.r.unlinks[0] + work.by[4].unlinks,
+            self.r.unlinks[1] + work.by[5].unlinks,
+        );
+        let w = self.h.witnesses();
+        let syncs = w.retired.syncs - self.last.retired.syncs;
+        if syncs > io.directory_syncs {
+            let why = format!(
+                "a call counted {syncs} retirement directory syncs and made {}",
+                io.directory_syncs
+            );
+            self.r.over.push(why);
+        }
+        let idle = (w.retired.idles > self.last.retired.idles).then_some("at idle");
+        if w.live != self.last.live {
             let f = &mut self.r.freeze;
             (f[0], f[1]) = (f[0] + 1, f[1] + io.sync_calls);
-            f[2] += io.directory_syncs.saturating_sub(unlinks);
+            f[2] += io.directory_syncs.saturating_sub(syncs);
         }
+        self.unlinked(&w, idle);
+    }
+
+    /// Judges the unlinks outstanding after a call: at most the cap, and none `at` rest.
+    fn unlinked(&mut self, w: &Witnesses, at: Option<&str>) {
+        let bytes: u64 = w.unlinked.iter().map(|u| u.1).sum();
+        let files = w.unlinked.len();
+        self.r.most = (self.r.most.0.max(files), self.r.most.1.max(bytes));
+        let over = files > UNLINKED.0 || bytes > UNLINKED.1;
+        if over || (at.is_some() && files > 0) {
+            let names: Vec<_> = w.unlinked.iter().map(|u| u.0.as_str()).collect();
+            self.r.over.push(format!(
+                "{files} unlinked files and {bytes} bytes outstanding {}: {}",
+                at.unwrap_or("after a call"),
+                names.join(", ")
+            ));
+        }
+        let (now, base) = (w.retired, self.r.base);
+        self.r.retired = Retired {
+            unlinked: now.unlinked - base.unlinked,
+            carried: now.carried - base.carried,
+            synced: now.synced - base.synced,
+            syncs: now.syncs - base.syncs,
+            idles: now.idles - base.idles,
+        };
     }
 
     /// Judges every owed group after a call: `request` it served, `bytes` of maintenance.
@@ -223,7 +275,10 @@ fn explore(shape: Shape, seed: ServiceSeed) -> Reading {
             x.offer(&batch, durability);
         }
         while x.slice() {}
-        x.r = Reading::default();
+        x.r = Reading {
+            base: x.last.retired,
+            ..Reading::default()
+        };
         NativeDirectory::take_work();
         x.owed.clear();
     }
@@ -259,6 +314,8 @@ fn explore(shape: Shape, seed: ServiceSeed) -> Reading {
         }
     }
     while x.slice() {}
+    let w = x.h.witnesses();
+    x.unlinked(&w, Some("at rest"));
     x.r.batches = x.r.batches.max(1);
     x.r
 }
@@ -287,15 +344,44 @@ fn judged(shape: Shape, seed: ServiceSeed) -> Result<String, String> {
         f[0],
         f[1] as f64 / b,
         f[2] as f64 / b,
-        r.unlinks as f64 / b,
+        r.retired.syncs as f64 / b,
         f[1] as f64 / mib,
         f[2] as f64 / mib,
-        r.unlinks as f64 / mib,
+        r.retired.syncs as f64 / mib,
         r.manifest,
     );
-    println!("{reading}\n{files}");
+    let t = r.retired;
+    let retired = format!(
+        "RETIRED {shape:?} {seed:?}: unlinks a batch {:.3} (logs {:.3}, run files {:.3}); {} unlinked, {} carried by another cause's directory sync, {} by retirement's own; retirement directory syncs {} ({:.4} a batch, {:.4} a MiB); most outstanding after a call {} files and {} bytes; {} idles",
+        (r.unlinks[0] + r.unlinks[1]) as f64 / b,
+        r.unlinks[0] as f64 / b,
+        r.unlinks[1] as f64 / b,
+        t.unlinked,
+        t.carried,
+        t.synced,
+        t.syncs,
+        t.syncs as f64 / b,
+        t.syncs as f64 / mib,
+        r.most.0,
+        r.most.1,
+        t.idles,
+    );
+    println!("{reading}\n{files}\n{retired}");
     if r.manifest != 0 {
         return Err(format!("{} operations on a manifest's name", r.manifest));
+    }
+    if let Some(over) = r.over.first() {
+        return Err(format!(
+            "{} calls over retirement's rule; first: {over}",
+            r.over.len()
+        ));
+    }
+    let aged = matches!(shape, Shape::Mixed(History::Aged, _));
+    if aged && t.syncs as f64 / b > RETIREMENT_SYNCS {
+        return Err(format!(
+            "{:.3} retirement directory syncs a batch, above {RETIREMENT_SYNCS}",
+            t.syncs as f64 / b
+        ));
     }
     if let Some(late) = r.late.first() {
         return Err(format!("{} late groups; first: {late}", r.late.len()));
@@ -374,6 +460,25 @@ fn seeded_deadline_in_slices_or_a_floor_every_slice_is_refused() {
     let every = every.unwrap_err();
     assert!(every.contains("floors a batch outside freezes"), "{every}");
     println!("seed FloorEverySlice: {every}");
+}
+
+#[test]
+#[ignore = "the aged history at 3,000 and 24,000 rows, seeded, hourly"]
+fn seeded_unlink_with_its_own_sync_a_fifth_outstanding_file_or_an_idle_one_is_refused() {
+    let aged = |rows| Shape::Mixed(History::Aged, rows);
+    let synced = judged(aged(3_000), ServiceSeed::UnlinkSynced).unwrap_err();
+    assert!(
+        synced.contains("retirement directory syncs a batch, above"),
+        "{synced}"
+    );
+    println!("seed UnlinkSynced: {synced}");
+    let idle = judged(aged(3_000), ServiceSeed::IdleKeepsUnlinked).unwrap_err();
+    assert!(idle.contains("outstanding at idle: "), "{idle}");
+    println!("seed IdleKeepsUnlinked: {idle}");
+    let fifth = explore(aged(24_000), ServiceSeed::FifthUnlinked).over;
+    let named = fifth.iter().find(|o| o.starts_with("5 unlinked files"));
+    println!("seed FifthUnlinked: {} calls over; {named:?}", fifth.len());
+    assert!(named.is_some(), "{fifth:?}");
 }
 
 /// The files under `from`, each path relative to it.

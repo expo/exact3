@@ -71,8 +71,8 @@ pub(crate) struct Volume {
     /// each one's header is written at its first write.
     unheaded: BTreeMap<u32, bool>,
     pub(super) names: Names,
-    #[cfg(feature = "observe")]
-    pub(super) retirements: u64,
+    /// Retired names unlinked that no directory sync has carried yet, in memory only.
+    pub(super) unlinked: super::retire::Unlinked,
     /// While the engine opens: a flush of the live log is the open's to settle.
     pub(super) opening: bool,
     /// Files no root names are removed by the session's first maintenance slice.
@@ -143,8 +143,7 @@ impl Volume {
             uncovered: Default::default(),
             unheaded: BTreeMap::new(),
             names,
-            #[cfg(feature = "observe")]
-            retirements: 0,
+            unlinked: Default::default(),
             opening: false,
             swept: false,
             creating: false,
@@ -231,6 +230,10 @@ impl Volume {
             });
             v.next = listed.max().unwrap_or(2) + 1;
         }
+        #[cfg(test)]
+        if v.seeded("NextBelowRoot") {
+            v.next = root.next.saturating_sub(1);
+        }
         let shown = manifest_shown(root.generation, epoch, v.next, logs);
         v.manifests[((root.generation - 1) % 2) as usize] =
             shown.ok_or_else(|| damage("the root names no log the engine reads"))?;
@@ -312,8 +315,9 @@ impl Volume {
         n < 2 || self.files.contains_key(&n) || self.pending.contains(&n)
     }
     /// The bytes the files hold, a run file whose length is not yet asked at its published
-    /// end; without the run files where `besides_runs`. Free space on the volume already
-    /// excludes replaced and pinned files.
+    /// end, and the retired files whose unlinks no directory sync has carried, which a cut
+    /// can return; without the run files and the retired where `besides_runs`. Free space
+    /// on the volume already excludes replaced and pinned files.
     pub fn held(&self, besides_runs: bool) -> u64 {
         let run = |e: &Entry| matches!(e.contents, Contents::Run(_));
         let known = |e: &&Entry| !run(e) || (!besides_runs && e.length.is_some());
@@ -324,7 +328,11 @@ impl Volume {
                 .is_some_and(|e| e.length.is_none())
         };
         let ends = self.layout.files.iter().filter(unknown).map(|f| f.end);
-        held + if besides_runs { 0 } else { ends.sum() }
+        held + if besides_runs {
+            0
+        } else {
+            ends.sum::<u64>() + self.unlinked_bytes()
+        }
     }
     /// Admits a commit: its group, its copy and two units kept for the next floor fit the
     /// live log's allocation, which grows by whole steps before the first visible write.
@@ -418,6 +426,10 @@ impl Volume {
             let length = entry.metadata().map_err(host_error)?.len();
             disk = disk.checked_add(length).ok_or(Refusal::Full)?;
         }
+        // A retired file's unlinked length counts until a directory sync carries it; the
+        // free space the volume reports already holds it, so the allowance is unchanged.
+        let listed = disk;
+        let disk = disk.saturating_add(self.unlinked_bytes());
         let mut reclaimable = 0u64;
         for &n in retired {
             self.hold(n).map_err(host_error)?;
@@ -431,7 +443,7 @@ impl Volume {
         Ok(Space {
             disk,
             reclaimable,
-            allowance: Some(disk.saturating_add(self.available().map_err(host_error)?)),
+            allowance: Some(listed.saturating_add(self.available().map_err(host_error)?)),
         })
     }
     pub fn available(&self) -> io::Result<u64> {
@@ -493,7 +505,7 @@ impl Volume {
         self.uncovered.remove(&n);
         self.unheaded.remove(&n);
         if let Some(e) = self.files.get(&n) {
-            self.retire(&e.path.clone()).map_err(host_error)?;
+            self.retire(n, &e.path.clone()).map_err(host_error)?;
             self.forget(n);
             self.files.remove(&n);
         }
@@ -810,10 +822,7 @@ impl Volume {
         }
         if removed {
             self.sync_directory(partition.clone())?;
-            #[cfg(feature = "observe")]
-            {
-                self.retirements += 1;
-            }
+            self.swept_sync();
         }
         Ok(())
     }

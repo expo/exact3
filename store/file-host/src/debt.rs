@@ -158,6 +158,12 @@ pub enum ServiceSeed {
     DeadlineInSlices,
     /// Every maintenance slice begins with the floor the live log owes.
     FloorEverySlice,
+    /// Each retired file's unlink is followed by a directory sync of its own.
+    UnlinkSynced,
+    /// The cap on outstanding unlinks lets a fifth file wait, whatever their lengths.
+    FifthUnlinked,
+    /// Idle and close leave an outstanding unlink uncarried.
+    IdleKeepsUnlinked,
 }
 
 impl Service {

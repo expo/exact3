@@ -294,6 +294,7 @@ pub fn tree_gaps(
     boxes: &[BoxStyle],
     linked: bool,
     parent: impl Fn(usize) -> Option<usize>,
+    document_root: impl Fn(usize) -> bool,
     repeated_parents: impl Iterator<Item = usize>,
     mut gap: impl FnMut(&str),
 ) {
@@ -351,30 +352,35 @@ pub fn tree_gaps(
         }
         for horizontal in [true, false] {
             if let V::Percent(p) = child.axis(horizontal) {
-                let safe = parent(node).is_some_and(|i| {
-                    let container = &boxes[i];
-                    if let Some(size) = container.content_size(horizontal) {
-                        // Bound a single fractional contribution; a line of several
-                        // percentages can accumulate more than one unit of error.
-                        let isolated = linked
-                            && !repeated[i]
-                            && counts[i] == 1
-                            && !contains[node]
-                            && !child.text
-                            && !child.button;
-                        return BoxStyle::percentage(p, size, if isolated { 1. } else { 0. })
-                            .is_some();
-                    }
-                    // An automatic column or block height is indefinite unless its row
-                    // parent can stretch it. The child's percentage then behaves as auto.
-                    !horizontal
-                        && container.style.height == V::Auto
-                        && !container.button
-                        && parent(i).is_none_or(|g| {
-                            boxes[g].style.display != Display::Flex
-                                || boxes[g].style.flex_direction != FlexDirection::Row
-                        })
-                });
+                // A document root's whole percentage is the viewport's size in any
+                // arithmetic. A node without a parent that is not one, such as a region
+                // arm's first node, sits in a container whose size it must prove.
+                let whole_root = parent(node).is_none() && document_root(node) && p == 100_00;
+                let safe = whole_root
+                    || parent(node).is_some_and(|i| {
+                        let container = &boxes[i];
+                        if let Some(size) = container.content_size(horizontal) {
+                            // Bound a single fractional contribution; a line of several
+                            // percentages can accumulate more than one unit of error.
+                            let isolated = linked
+                                && !repeated[i]
+                                && counts[i] == 1
+                                && !contains[node]
+                                && !child.text
+                                && !child.button;
+                            return BoxStyle::percentage(p, size, if isolated { 1. } else { 0. })
+                                .is_some();
+                        }
+                        // An automatic column or block height is indefinite unless its row
+                        // parent can stretch it. The child's percentage then behaves as auto.
+                        !horizontal
+                            && container.style.height == V::Auto
+                            && !container.button
+                            && parent(i).is_none_or(|g| {
+                                boxes[g].style.display != Display::Flex
+                                    || boxes[g].style.flex_direction != FlexDirection::Row
+                            })
+                    });
                 if !safe {
                     gap("layout.percentage");
                 }

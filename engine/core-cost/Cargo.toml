@@ -1,0 +1,26 @@
+[package]
+name = "exact-core-cost"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+contract = { path = "../../contract/cli" }
+exact-core-engine = { path = "../core-engine" }
+exact-core-eval = { path = "../core-eval" }
+exact-core-fetch = { path = "../core-fetch" }
+exact-core-layout = { path = "../core-layout" }
+exact-core-link = { path = "../core-link" }
+exact-core-plan = { path = "../core-plan" }
+exact-engine-api = { path = "../api" }
+exact-engine-cost = { path = "../cost" }
+exact-engine-interim = { path = "../interim" }
+exact-kernel = { path = "../../kernel" }
+exact-plan = { path = "../../plan" }
+exact-scene = { path = "../../scene" }
+serde_json = "1"
+
+[build-dependencies]
+contract = { path = "../../contract/cli" }
+exact-core-link = { path = "../core-link" }

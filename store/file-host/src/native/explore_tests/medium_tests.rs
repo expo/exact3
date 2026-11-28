@@ -66,6 +66,10 @@ pub enum Defect {
     OpenReadsManifest,
     /// An open takes the next file number from the directory listing, not the root.
     NextFromListing,
+    /// The open takes the next file number one below the selected root's.
+    NextBelowRoot,
+    /// The volume counts no retired file whose unlink is outstanding as held.
+    HeldWithoutUnlinked,
     /// Creation's resumption removes the leftovers it judged before it judges the rest.
     RemovesBeforeJudging,
     /// A publication that first appends to a staged file does not sync it.
@@ -79,6 +83,9 @@ pub enum Defect {
     /// No sweep removes anything, so a number is made again while a name a cut returned
     /// holds it.
     SweepNothing,
+    /// A sweep removes logs and staged spares and leaves every written run file no root
+    /// names: a retired one a cut returned.
+    SweepKeepsRuns,
 }
 
 pub struct Medium {

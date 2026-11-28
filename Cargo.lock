@@ -915,6 +915,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-core-cost"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-core-engine",
+ "exact-core-eval",
+ "exact-core-fetch",
+ "exact-core-layout",
+ "exact-core-link",
+ "exact-core-plan",
+ "exact-engine-api",
+ "exact-engine-cost",
+ "exact-engine-interim",
+ "exact-kernel",
+ "exact-plan",
+ "exact-scene",
+ "serde_json",
+]
+
+[[package]]
 name = "exact-core-data"
 version = "0.1.0"
 dependencies = [

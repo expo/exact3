@@ -27,6 +27,9 @@ pub struct Links {
     pub body: BodyLink,
     /// Present when a formatting context has child nodes or an attached region.
     pub layout: Option<exact_core::layout_seam::ContainerSolver>,
+    /// Whether the layout link has block flow's inline phase. A product whose plan has no
+    /// node that can hold text links none, and admission refuses a plan with such a node.
+    pub inline: bool,
     /// Present exactly when the plan needs a session.
     pub run: Option<RunLink>,
     pub styles: Option<StyleUnit>,
@@ -39,9 +42,31 @@ pub struct Links {
     /// Lower sources only in a product whose plan has resources or declared HTTP rows.
     pub data: Option<exact_core_data::DataLink>,
     pub fetches: Option<exact_core_data::FetchLink>,
+    /// Present exactly when the plan has a theme.
+    pub theme: Option<ThemeLink>,
 }
+/// A theme's fixed colour entry by name; a product whose plan has no theme names none.
+#[derive(Clone, Copy)]
+pub struct ThemeLink {
+    pub colour: for<'p> fn(&'p Plan, &str) -> Option<&'p str>,
+    pub rows: fn(&Plan, &mut [exact_core::keyed::tree::Node<exact_plan::Value>]),
+    pub themed: fn(&Plan, exact_core::scene_delta::Field, exact_plan::Value) -> exact_plan::Value,
+}
+pub const THEME: ThemeLink = ThemeLink {
+    colour: theme::colour,
+    rows: theme::rows,
+    themed: theme::themed,
+};
+mod theme;
 pub fn needs_layout(p: &Plan) -> bool {
     p.nodes.iter().any(|n| n.parent.is_some()) || p.regions.iter().any(|r| r.parent.is_some())
+}
+/// Whether a node can hold text: a text, a field, a control or an image's alternative.
+/// A plan with none lays out no text, so its block flow needs no inline phase.
+pub fn lays_out_text(p: &Plan) -> bool {
+    p.nodes
+        .iter()
+        .any(|n| !catalog::TEXT_FREE_NODES.contains(&n.node_type.into()))
 }
 pub type LaunchRoute =
     fn(&Plan, &str) -> Result<(exact_core_eval::routes::Routes, exact_plan::Value), String>;
@@ -212,6 +237,20 @@ fn inspect_selected<const DATA: bool>(
     for (key, n) in catalog::tables(p) {
         mapped(format!("table.{key}"), n);
     }
+    // An entry that varies by app tuple, overrides a role or names a value the core
+    // reads as no literal changes what every node shows; only fixed literals translate.
+    if let (false, Some(theme)) = (p.theme.is_empty(), links.theme) {
+        let contextual = |r: &exact_plan::ThemeRow| {
+            r.slices.len != 0
+                || !p.str(r.role).is_empty()
+                || (theme.colour)(p, p.str(r.name)).is_none()
+        };
+        if !p.axes.is_empty() || p.theme.iter().any(contextual) {
+            mapped("theme.contextual".into(), 1);
+        }
+    } else if !p.theme.is_empty() {
+        mapped("theme.unlinked".into(), 1);
+    }
     for (key, n) in [
         ("strings", p.strings.len()),
         ("code", p.code.len()),
@@ -364,8 +403,14 @@ fn inspect_selected<const DATA: bool>(
         if let Some(rule) = rule {
             match scan.literal(p.code(b.expr)) {
                 Ok(value) => {
-                    constant =
-                        translate::binding(p, &b, rule, value, styles.map(|unit| unit.parse));
+                    constant = translate::binding(
+                        p,
+                        &b,
+                        rule,
+                        value,
+                        styles.map(|unit| unit.parse),
+                        links.theme,
+                    );
                     if constant.is_none() {
                         mapped(format!("value.{key}"), 1);
                     }
@@ -405,6 +450,10 @@ fn inspect_selected<const DATA: bool>(
     if links.layout.is_none() && needs_layout(p) {
         mapped("layout.container-unlinked".into(), 1);
     }
+    if links.layout.is_some() && !links.inline && lays_out_text(p) {
+        mapped("layout.inline-unlinked".into(), 1);
+    }
+
     let mut boxes = Vec::with_capacity(p.nodes.len());
     let mut children = vec![0usize; p.nodes.len()];
     for n in p.nodes.iter() {
@@ -651,6 +700,7 @@ fn inspect_selected<const DATA: bool>(
                 .parent
                 .map(|n| n.0 as usize)
         },
+        |i| p.node(exact_plan::NodesId(i as u32)).arm.is_none(),
         p.regions
             .iter()
             .filter_map(|r| r.parent.map(|n| n.0 as usize)),
@@ -706,6 +756,7 @@ mod dynamic_style;
 #[cfg(test)]
 const DYNAMIC: Links = Links {
     layout: Some(exact_core_layout::solve),
+    inline: true,
     body: exact_core_eval::lower,
     run: Some(exact_core_eval::run),
     styles: Some(StyleUnit {
@@ -717,6 +768,7 @@ const DYNAMIC: Links = Links {
     clips: Some(CLIPS),
     data: Some(SOURCES),
     fetches: None,
+    theme: Some(THEME),
 };
 #[cfg(test)]
 fn admit(plan: &Plan) -> Result<Admission, String> {

@@ -463,3 +463,7 @@ owner = "engine"
 [[owner]]
 path = "engine/core-fetch"
 owner = "engine"
+
+[[owner]]
+path = "engine/core-cost"
+owner = "engine"

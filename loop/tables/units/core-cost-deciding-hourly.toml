@@ -1,0 +1,12 @@
+check = "cargo test --release -p exact-core-cost --test deciding -- --ignored --exact rows_on_both_engines cost_rows_turns_on_both_engines notes_on_both_engines --test-threads=1 --nocapture"
+
+requires = ["test $(uname -s) = Darwin"]
+
+gate = false
+platform = "macos"
+
+package = "exact-core-cost"
+
+paths = ["engine/core-cost", "engine/cost", "engine/core", "engine/core-data", "engine/core-engine", "engine/core-eval", "engine/core-fetch", "engine/core-http", "engine/core-layout", "engine/core-link", "engine/core-plan", "engine/core-regions", "engine/core-route", "engine/api", "engine/host", "engine/interim", "engine/shell", "apps/hello", "apps/notes", "contract", "plan", "kernel", "runner", "scene", "layout/api", "layout/block", "layout/flex", "layout/unit", "text/engine", "text/tables"]
+
+reason = "Read every Rows and Notes operation at 10 and 10,000 rows on the current engine and on the core in retired instructions, every applied frame compared between them."

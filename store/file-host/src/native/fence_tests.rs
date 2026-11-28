@@ -78,7 +78,9 @@ fn failed_directory_sync_at_retirement_fences_the_writer() {
     let mut h = host.create(root.path(), 11, 1).unwrap();
     h.commit(&batch(b"a", 20), Durability::Strict).unwrap();
     let mut unlinked = false;
-    // Only a retired log or run.
+    // Every directory sync after a retired log's or run's unlink fails. A staging's sync
+    // that would carry it refuses the staging and stops nothing (LLP 1172.026.004.002.003
+    // §10); retirement's own sync, at idle at the latest, stops the writer.
     fail(&h, move |op| {
         unlinked |= matches!(op, NativeOp::Unlink(p)
             if p.file_name().unwrap().to_string_lossy().starts_with(['l', 'r']));
@@ -89,6 +91,7 @@ fn failed_directory_sync_at_retirement_fences_the_writer() {
         match h.maintain() {
             Ok(true) => {}
             Ok(false) => break,
+            Err(Refusal::HostFailure(m)) if !m.contains("stopped") => {}
             Err(e) => {
                 failed = Some(e);
                 break;

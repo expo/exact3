@@ -37,6 +37,25 @@ pub struct Witnesses {
     pub live: u32,
     pub logs: Vec<(u32, u64, bool)>,
     pub counts: [u64; 4],
+    /// What retirement did, and the names unlinked and not yet carried, with their lengths.
+    pub retired: Retired,
+    pub unlinked: Vec<(String, u64)>,
+}
+
+/// Retirement's work (LLP 1172.026.004.002.003 §10): the retired files unlinked; of them,
+/// those a directory sync made for another cause carried (a staging's, a freeze's, a
+/// recovery's) and those retirement's own syncs carried; and retirement's own directory
+/// syncs: before an unlink past the cap, after one of a file over 16 MiB, at idle and
+/// close, and a sweep's.
+#[cfg(any(test, feature = "observe"))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Retired {
+    pub unlinked: u64,
+    pub carried: u64,
+    pub synced: u64,
+    pub syncs: u64,
+    /// The times the worker reached idle, after which nothing is outstanding.
+    pub idles: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -48,7 +67,7 @@ pub struct Io {
     pub sync_calls: u64,
     pub renames: u64,
     pub directory_syncs: u64,
-    /// Names unlinked: a retirement's each with a directory sync of its own.
+    /// Names unlinked: a retirement's with no directory sync of its own.
     pub unlinks: u64,
     pub maintenance_slices: u64,
     /// Native run-file descriptors opened, at a first use or again after the cap closed one.
@@ -309,7 +328,13 @@ impl Handle {
 
     /// Last layout step and cumulative retirements and witnesses by cause.
     #[cfg(feature = "observe")]
-    pub fn service_work(&self) -> (exact_store_web::native::runs::Maintenance, u64, [u64; 4]) {
+    pub fn service_work(
+        &self,
+    ) -> (
+        exact_store_web::native::runs::Maintenance,
+        Retired,
+        [u64; 4],
+    ) {
         let Disk::Two(volume) = &self.disk else {
             unreachable!("service work requires a native format 2 store");
         };

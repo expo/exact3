@@ -16,10 +16,12 @@ exact_core_plan::Links {
     },
     run: Some(exact_core_eval::run),
     layout: Some(exact_core_layout::solve_block),
+    inline: true,
     routes: None,
     regions: None,
     clips: None,
     styles: None,
     data: None,
     fetches: None,
+    theme: None,
 }

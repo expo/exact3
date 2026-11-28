@@ -172,6 +172,11 @@ impl Region {
                 }
                 Value::Bool(b) => format!("b:{b}"),
                 v if v.is_str() => format!("s:{}", v.text()),
+                Value::Number(_) => {
+                    return Err(Trap::NonFiniteKey {
+                        pc: key.last().map_or(0, |s| s.pc),
+                    })
+                }
                 _ => {
                     return Err(Trap::TypeMismatch {
                         pc: key.last().map_or(0, |s| s.pc),

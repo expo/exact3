@@ -70,6 +70,7 @@ struct State {
     router: Option<fn(&exact_core_eval::routes::Routes, &Value) -> bool>,
     /// The evaluator the product linked; boot refuses a stateful plan without one.
     run: Option<crate::RunLink>,
+    theme: Option<crate::ThemeLink>,
     now_ms: f64,
     settled_ms: f64,
     graph: Bindings<Value, Vec<Step>, Destination>,
@@ -545,6 +546,10 @@ impl<const DATA: bool> Session<'_, DATA> {
                 match binding.target {
                     Destination::Resource(_) => unreachable!("settled resource question"),
                     Destination::Property(node, field) => {
+                        let value = match state.theme {
+                            Some(t) => value.map(|v| (t.themed)(self.plan, field, v)),
+                            None => value,
+                        };
                         crate::field::publish(field, turn, &mut names, node, value.as_ref())?
                     }
                     Destination::Style(site, field, ref forms, view) => forms.publish(
@@ -558,10 +563,22 @@ impl<const DATA: bool> Session<'_, DATA> {
                     Destination::Derive(slot, ty) => {
                         let v = value.ok_or(CoreFault::TypeMismatch)?;
                         if !v.conforms(self.plan, ty) {
-                            return Err(refuse(
-                                ActionError::Trap(invalid),
-                                CoreFault::TypeMismatch,
-                            ));
+                            // A number of the derive's type that is not finite is refused
+                            // by name, as the reference states it; any other value is the
+                            // body's type mismatch.
+                            let cause = if v.typed(self.plan, ty) {
+                                let derive = state
+                                    .derives
+                                    .iter()
+                                    .position(|d| d.as_ref().is_some_and(|d| d.slot == slot));
+                                let name = derive.map_or("", |i| {
+                                    self.plan.str(self.plan.derive(DerivesId(i as u32)).name)
+                                });
+                                ActionError::NonFiniteDerive { name: name.into() }
+                            } else {
+                                ActionError::Trap(invalid)
+                            };
+                            return Err(refuse(cause, CoreFault::TypeMismatch));
                         }
                         candidate.stage(
                             &state.graph,
@@ -581,7 +598,7 @@ impl<const DATA: bool> Session<'_, DATA> {
                     || clock_changed && region.reads.contains(&clock)
                 {
                     let mut image = Image::<DATA>::new(state, &candidate.changes);
-                    let (rows, mut live) = (region.render)(
+                    let (mut rows, mut live) = (region.render)(
                         region.program.as_ref(),
                         self.plan,
                         &mut image,
@@ -589,6 +606,9 @@ impl<const DATA: bool> Session<'_, DATA> {
                         &locals,
                     )
                     .map_err(|e| refuse(ActionError::Trap(e), CoreFault::InvalidPlan))?;
+                    if let Some(theme) = state.theme {
+                        (theme.rows)(self.plan, &mut rows);
+                    }
                     journal.append(&mut image.journal);
                     #[cfg(test)]
                     {
@@ -969,6 +989,7 @@ pub fn boot_product<'p, const DATA: bool>(
         routes,
         router: check,
         run: Some(evaluator),
+        theme: links.theme,
         derives: vec![None; p.derives.len()],
         mutation_start: p.slots.len() + resource_slots,
         graph: Bindings::new(p.slots.len() + p.derives.len() + resource_slots + mutations * 2),
@@ -1052,6 +1073,9 @@ pub fn boot_product<'p, const DATA: bool>(
             let value =
                 evaluator(&body, p, &mut image).map_err(|e| format!("derive {name}: {e:?}"))?;
             if !value.conforms(p, row.ty) {
+                if value.typed(p, row.ty) {
+                    return Err(format!("derive `{name}` holds a number that is not finite"));
+                }
                 return Err(format!("derive {name} violates its declared type"));
             }
             journal.append(&mut image.journal);
@@ -1153,6 +1177,10 @@ pub fn boot_product<'p, const DATA: bool>(
                         )?;
                         Destination::Style(site, field, forms, view)
                     } else {
+                        let value = match links.theme {
+                            Some(t) => value.map(|v| (t.themed)(p, field, v)),
+                            None => value,
+                        };
                         crate::field::publish(
                             field,
                             turn,
@@ -1183,8 +1211,11 @@ pub fn boot_product<'p, const DATA: bool>(
                 }
                 Ok(())
             })?;
-            if let Some((_, cut, rows, program, reads, mut live)) = region.take() {
+            if let Some((_, cut, mut rows, program, reads, mut live)) = region.take() {
                 let parent = owner.ok_or(CoreFault::InvalidPlan)?;
+                if let Some(theme) = links.theme {
+                    (theme.rows)(p, &mut rows);
+                }
                 exact_core::keyed::tree::reconcile(
                     turn,
                     parent,

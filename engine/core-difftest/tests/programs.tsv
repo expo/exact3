@@ -1,29 +1,29 @@
 family	equal	unit	differs	unverified	refused
 arithmetic	2	0	0	0	0
 controls	4	0	0	0	0
-corpus/actions	25	0	0	0	20
-corpus/components	7	0	0	0	41
+corpus/actions	26	0	0	0	19
+corpus/components	8	0	0	0	40
 corpus/counter.contract	1	0	0	0	0
-corpus/derives	2	0	0	0	3
-corpus/edge	8	0	0	0	47
+corpus/derives	3	0	0	0	2
+corpus/edge	9	0	0	1	45
 corpus/fns	1	0	0	0	4
-corpus/format	0	0	0	0	13
-corpus/lists	7	0	0	1	8
+corpus/format	2	0	0	0	11
+corpus/lists	9	0	0	1	6
 corpus/localized	0	0	0	0	1
 corpus/localized-formats	0	0	0	0	1
 corpus/localized-formats-at	0	0	0	0	1
-corpus/logic	6	0	0	0	5
+corpus/logic	8	0	0	0	3
 corpus/mutations	0	0	0	0	17
-corpus/numbers	1	0	0	0	28
+corpus/numbers	13	0	0	0	16
 corpus/options	8	0	0	0	3
 corpus/persist	0	0	0	0	4
-corpus/properties	7	0	0	0	14
+corpus/properties	10	0	0	1	10
 corpus/records	10	0	0	0	2
 corpus/resources	6	0	0	0	10
 corpus/routes	4	0	0	0	28
-corpus/rows	2	0	0	0	16
+corpus/rows	3	0	0	0	15
 corpus/shell	1	0	0	0	3
-corpus/text	26	0	0	0	9
+corpus/text	31	0	0	0	4
 corpus/timers	4	0	0	0	32
 corpus/trace	0	0	0	0	4
 corpus/typescript	0	0	0	0	206
@@ -42,7 +42,7 @@ case	corpus/actions	"corpus/actions/calls/inject.contract: inject"	refused	slots
 case	corpus/actions	"corpus/actions/calls/prop-row.contract: prop call in a row"	equal
 case	corpus/actions	"corpus/actions/calls/sequence.contract: positions"	equal
 case	corpus/actions	"corpus/actions/calls/shadow.contract: shadow"	equal
-case	corpus/actions	"corpus/actions/calls/trap.contract: nothing lands"	refused	opcode.Div
+case	corpus/actions	"corpus/actions/calls/trap.contract: nothing lands"	equal
 case	corpus/actions	"corpus/actions/commands.contract: commands in order"	refused	command.blur
 case	corpus/actions	"corpus/actions/commands.contract: linked commands are observed in order"	refused	command.blur
 case	corpus/actions	"corpus/actions/commands.contract: refused action issues no command"	refused	command.blur
@@ -82,8 +82,8 @@ case	corpus/actions	"corpus/actions/set-mode/app.contract: setMode beside the ru
 case	corpus/actions	"corpus/actions/swap.contract: swap"	equal
 case	corpus/actions	"corpus/actions/swap.contract: derive read in action is pre-state"	equal
 case	corpus/components	"corpus/components/action-prop-curried.contract: curried action prop"	refused	slots.late
-case	corpus/components	"corpus/components/child-derive-nonfinite.contract: child derive goes infinite"	refused	opcode.Div
-case	corpus/components	"corpus/components/curried-capture.contract: a non-finite curried argument refuses no action"	refused	opcode.Div
+case	corpus/components	"corpus/components/child-derive-nonfinite.contract: child derive goes infinite"	equal
+case	corpus/components	"corpus/components/curried-capture.contract: a non-finite curried argument refuses no action"	refused	slots.late
 case	corpus/components	"corpus/components/deep-derive.contract: deep"	equal
 case	corpus/components	"corpus/components/derive-fn.contract: derive values leave function calls intact"	refused	slots.late
 case	corpus/components	"corpus/components/derive-view-shadow.contract: a child derive keeps its defining scope under view binders"	refused	opcode.LoadBound
@@ -96,7 +96,7 @@ case	corpus/components	"corpus/components/hidden-resets-state.contract: hide and
 case	corpus/components	"corpus/components/init-order.contract: init"	refused	slots.late
 case	corpus/components	"corpus/components/init-order.contract: initializers run once"	refused	slots.late
 case	corpus/components	"corpus/components/nested.contract: slot and nesting"	refused	slots.late
-case	corpus/components	"corpus/components/nonfinite-prop-action.contract: a non-finite prop refuses no action"	refused	opcode.Div
+case	corpus/components	"corpus/components/nonfinite-prop-action.contract: a non-finite prop refuses no action"	refused	slots.late
 case	corpus/components	"corpus/components/own-state.contract: independent"	refused	slots.late
 case	corpus/components	"corpus/components/own-state.contract: report to parent"	refused	slots.late
 case	corpus/components	"corpus/components/prop-event-time.contract: a bound prop follows its argument; a handler reads at its event"	equal
@@ -133,12 +133,12 @@ case	corpus/counter.contract	"corpus/counter.contract: increments"	equal
 case	corpus/derives	"corpus/derives/chain.contract: chain"	equal
 case	corpus/derives	"corpus/derives/chain.contract: propagates"	equal
 case	corpus/derives	"corpus/derives/reads-mutation.contract: mutation derives"	refused	send.sources
-case	corpus/derives	"corpus/derives/root-derive-nonfinite.contract: root derive refuses"	refused	opcode.Div
+case	corpus/derives	"corpus/derives/root-derive-nonfinite.contract: root derive refuses"	equal
 case	corpus/derives	"corpus/derives/types.contract: types"	refused	opcode.Rem
 case	corpus/edge	"corpus/edge/action-body-now.contract: body reads the clock"	equal
-case	corpus/edge	"corpus/edge/argument-nonfinite.contract: non-finite arguments are refused"	refused	opcode.Div
+case	corpus/edge	"corpus/edge/argument-nonfinite.contract: non-finite arguments are refused"	unverified	refusal-reason: core `NonFiniteValue { name: "k" }`, reference `refused: an argument of the wrong type`
 case	corpus/edge	"corpus/edge/body-reads-clock-derive.contract: the body reads the pre-state"	equal
-case	corpus/edge	"corpus/edge/boot-refused-with-source.contract: boot refused"	refused	opcode.Div
+case	corpus/edge	"corpus/edge/boot-refused-with-source.contract: boot refused"	refused	opcode.Sub
 case	corpus/edge	"corpus/edge/date-invalid.contract: valid date"	refused	layout.control-metrics
 case	corpus/edge	"corpus/edge/date-invalid.contract: not a date"	refused	layout.control-metrics
 case	corpus/edge	"corpus/edge/date-invalid.contract: after max"	refused	layout.control-metrics
@@ -149,8 +149,8 @@ case	corpus/edge	"corpus/edge/input-attrs.contract: readonly"	refused	prop.disab
 case	corpus/edge	"corpus/edge/input-attrs.contract: disabled"	refused	prop.disabled
 case	corpus/edge	"corpus/edge/input-attrs.contract: number"	refused	prop.disabled
 case	corpus/edge	"corpus/edge/input-handler-not-change.contract: events"	equal
-case	corpus/edge	"corpus/edge/key-infinity.contract: infinite keys"	refused	opcode.Div
-case	corpus/edge	"corpus/edge/key-nan.contract: nan keys"	refused	opcode.Div
+case	corpus/edge	"corpus/edge/key-infinity.contract: infinite keys"	refused	send.sources
+case	corpus/edge	"corpus/edge/key-nan.contract: nan keys"	refused	send.sources
 case	corpus/edge	"corpus/edge/key-signed-zero.contract: signed zero keys"	refused	opcode.Ge
 case	corpus/edge	"corpus/edge/open-list-slot.contract: list slot"	equal
 case	corpus/edge	"corpus/edge/radio-own-value.contract: its own value"	refused	layout.control-metrics
@@ -160,13 +160,13 @@ case	corpus/edge	"corpus/edge/range-input-text.contract: range gets text"	refuse
 case	corpus/edge	"corpus/edge/resource-arg-signed-zero.contract: negate the argument"	equal
 case	corpus/edge	"corpus/edge/resource-chain.contract: chain settles"	equal
 case	corpus/edge	"corpus/edge/row-action-root-write.contract: row and root"	refused	opcode.Ge
-case	corpus/edge	"corpus/edge/row-init-nonfinite.contract: growing"	refused	opcode.Div
-case	corpus/edge	"corpus/edge/row-key-clock.contract: a retained key sees the clock of the current turn"	refused	opcode.Div
-case	corpus/edge	"corpus/edge/row-key-signed-zero.contract: a retained position changing to negative zero rechecks its key"	refused	opcode.Div
-case	corpus/edge	"corpus/edge/row-keys-before-init.contract: the last key can refuse before the first row initializer traps"	refused	opcode.Div
-case	corpus/edge	"corpus/edge/row-refusal-keeps-siblings.contract: a later list's invalid key preserves every earlier binding and row"	refused	opcode.Div
-case	corpus/edge	"corpus/edge/row-refusal-keeps-siblings.contract: a retiring list does not validate the keys it would have had"	refused	opcode.Div
-case	corpus/edge	"corpus/edge/row-refusal-keeps-siblings.contract: a later initializer refusal discards every newly prepared row"	refused	opcode.Div
+case	corpus/edge	"corpus/edge/row-init-nonfinite.contract: growing"	refused	opcode.Ge
+case	corpus/edge	"corpus/edge/row-key-clock.contract: a retained key sees the clock of the current turn"	refused	opcode.Sub
+case	corpus/edge	"corpus/edge/row-key-signed-zero.contract: a retained position changing to negative zero rechecks its key"	equal
+case	corpus/edge	"corpus/edge/row-keys-before-init.contract: the last key can refuse before the first row initializer traps"	refused	opcode.Sub
+case	corpus/edge	"corpus/edge/row-refusal-keeps-siblings.contract: a later list's invalid key preserves every earlier binding and row"	refused	opcode.Sub
+case	corpus/edge	"corpus/edge/row-refusal-keeps-siblings.contract: a retiring list does not validate the keys it would have had"	refused	opcode.Sub
+case	corpus/edge	"corpus/edge/row-refusal-keeps-siblings.contract: a later initializer refusal discards every newly prepared row"	refused	opcode.Sub
 case	corpus/edge	"corpus/edge/select-option-whitespace.contract: a padded label"	refused	layout.control-metrics
 case	corpus/edge	"corpus/edge/select-option-whitespace.contract: tabs and newlines"	refused	layout.control-metrics
 case	corpus/edge	"corpus/edge/select-option-whitespace.contract: an inner run"	refused	layout.control-metrics
@@ -195,35 +195,35 @@ case	corpus/fns	"corpus/fns/basic.contract: neg"	refused	opcode.Lt
 case	corpus/fns	"corpus/fns/basic.contract: big and zero"	refused	opcode.Lt
 case	corpus/fns	"corpus/fns/in-actions.contract: fn in action"	refused	opcode.Lt
 case	corpus/fns	"corpus/fns/records-options.contract: fn records"	equal
-case	corpus/format	"corpus/format/date-iso.contract: offsets"	refused	opcode.Div
-case	corpus/format	"corpus/format/date-key.contract: picked days keep their calendar date across offsets"	refused	opcode.Div
-case	corpus/format	"corpus/format/format-day.contract: the year turns at midnight"	refused	opcode.Div
-case	corpus/format	"corpus/format/format-day.contract: an offset moves the days"	refused	opcode.Div
-case	corpus/format	"corpus/format/format-decimal.contract: values"	refused	opcode.Div
-case	corpus/format	"corpus/format/format-decimal.contract: changed"	refused	opcode.Div
+case	corpus/format	"corpus/format/date-iso.contract: offsets"	refused	opcode.Sub
+case	corpus/format	"corpus/format/date-key.contract: picked days keep their calendar date across offsets"	refused	stdlib.formatDate
+case	corpus/format	"corpus/format/format-day.contract: the year turns at midnight"	refused	opcode.Sub
+case	corpus/format	"corpus/format/format-day.contract: an offset moves the days"	refused	opcode.Sub
+case	corpus/format	"corpus/format/format-decimal.contract: values"	refused	stdlib.formatDecimal
+case	corpus/format	"corpus/format/format-decimal.contract: changed"	refused	stdlib.formatDecimal
 case	corpus/format	"corpus/format/now-formatted.contract: advance"	refused	completion.timers.interval_ms
-case	corpus/format	"corpus/format/number-compact.contract: compact"	refused	opcode.Div
-case	corpus/format	"corpus/format/number-styled.contract: styled"	refused	opcode.Div
-case	corpus/format	"corpus/format/time-date.contract: offsets"	refused	opcode.Div
-case	corpus/format	"corpus/format/time-date.contract: clock"	refused	opcode.Div
-case	corpus/format	"corpus/format/to-fixed.contract: values"	refused	opcode.Div
-case	corpus/format	"corpus/format/to-fixed.contract: changed"	refused	opcode.Div
-case	corpus/lists	"corpus/lists/at-index.contract: indices"	refused	opcode.Div
-case	corpus/lists	"corpus/lists/construct.contract: construct"	refused	opcode.Div
+case	corpus/format	"corpus/format/number-compact.contract: compact"	refused	stdlib.formatNumber
+case	corpus/format	"corpus/format/number-styled.contract: styled"	refused	stdlib.formatNumber
+case	corpus/format	"corpus/format/time-date.contract: offsets"	refused	opcode.Sub
+case	corpus/format	"corpus/format/time-date.contract: clock"	refused	opcode.Sub
+case	corpus/format	"corpus/format/to-fixed.contract: values"	equal
+case	corpus/format	"corpus/format/to-fixed.contract: changed"	equal
+case	corpus/lists	"corpus/lists/at-index.contract: indices"	refused	opcode.Lt
+case	corpus/lists	"corpus/lists/construct.contract: construct"	equal
 case	corpus/lists	"corpus/lists/equality.contract: list equality"	equal
 case	corpus/lists	"corpus/lists/flat.contract: one level, in order"	equal
 case	corpus/lists	"corpus/lists/fn-over-lists.contract: fns over lists"	refused	opcode.Ge
-case	corpus/lists	"corpus/lists/index-callbacks.contract: index callbacks"	refused	opcode.Div
+case	corpus/lists	"corpus/lists/index-callbacks.contract: index callbacks"	refused	opcode.Lt
 case	corpus/lists	"corpus/lists/join.contract: joins"	equal
 case	corpus/lists	"corpus/lists/literals.contract: literals"	equal
 case	corpus/lists	"corpus/lists/map-filter.contract: list properties"	equal
 case	corpus/lists	"corpus/lists/nested.contract: nested"	refused	opcode.Ge
-case	corpus/lists	"corpus/lists/positions.contract: positions"	refused	opcode.Div
+case	corpus/lists	"corpus/lists/positions.contract: positions"	equal
 case	corpus/lists	"corpus/lists/range.contract: counts from zero"	equal
 case	corpus/lists	"corpus/lists/range.contract: a count that is not whole refuses the commit"	equal
 case	corpus/lists	"corpus/lists/range.contract: past the bound"	unverified	refusal-reason: core `Trap(IterationLimit { pc: 5 })`, reference `unsupported: `range` past the list bound`
-case	corpus/lists	"corpus/lists/sort-by.contract: stable by one key, both directions"	refused	opcode.Div
-case	corpus/lists	"corpus/lists/sort-by.contract: a direction chosen by state, and a sorted write"	refused	opcode.Div
+case	corpus/lists	"corpus/lists/sort-by.contract: stable by one key, both directions"	refused	opcode.Sub
+case	corpus/lists	"corpus/lists/sort-by.contract: a direction chosen by state, and a sorted write"	refused	opcode.Sub
 case	corpus/localized	"corpus/localized/texts.contract: texts"	refused	header.locale
 case	corpus/localized-formats	"corpus/localized-formats/formats.contract: formats"	refused	header.format
 case	corpus/localized-formats-at	"corpus/localized-formats-at/formats.contract: Austrian money"	refused	header.format
@@ -236,13 +236,13 @@ case	corpus/logic	"corpus/logic/compare-numbers.contract: decimal"	refused	opcod
 case	corpus/logic	"corpus/logic/compare-numbers.contract: swap reads pre-state"	refused	opcode.Ge
 case	corpus/logic	"corpus/logic/compare-strings.contract: equal"	equal
 case	corpus/logic	"corpus/logic/compare-strings.contract: edits"	equal
-case	corpus/logic	"corpus/logic/short-circuit.contract: zero"	refused	opcode.Div
-case	corpus/logic	"corpus/logic/short-circuit.contract: nonzero"	refused	opcode.Div
+case	corpus/logic	"corpus/logic/short-circuit.contract: zero"	equal
+case	corpus/logic	"corpus/logic/short-circuit.contract: nonzero"	equal
 case	corpus/mutations	"corpus/mutations/queue-then.contract: one then a reply, before the timer"	refused	completion.timers.interval_ms
 case	corpus/mutations	"corpus/mutations/queue-timer-sends.contract: beats"	refused	completion.timers.interval_ms
 case	corpus/mutations	"corpus/mutations/queue-two-sends.contract: two sends, in order"	refused	completion.timers.interval_ms
 case	corpus/mutations	"corpus/mutations/refresh.contract: poke and reload"	refused	send.sources
-case	corpus/mutations	"corpus/mutations/refused-send.contract: refused send"	refused	opcode.Div
+case	corpus/mutations	"corpus/mutations/refused-send.contract: refused send"	refused	opcode.Sub
 case	corpus/mutations	"corpus/mutations/send-in-branch.contract: branches"	refused	send.sources
 case	corpus/mutations	"corpus/mutations/send.contract: idle"	refused	send.sources
 case	corpus/mutations	"corpus/mutations/send.contract: send answers"	refused	send.sources
@@ -255,35 +255,35 @@ case	corpus/mutations	"corpus/mutations/timer-send.contract: beats"	refused	comp
 case	corpus/mutations	"corpus/mutations/two-sends.contract: exclusive branches"	refused	opcode.Rem
 case	corpus/mutations	"corpus/mutations/two-sends.contract: two mutations"	refused	opcode.Rem
 case	corpus/mutations	"corpus/mutations/two-sends.contract: read sees pre-state"	refused	opcode.Rem
-case	corpus/numbers	"corpus/numbers/arith.contract: initial values"	refused	opcode.Div
-case	corpus/numbers	"corpus/numbers/arith.contract: change divisor"	refused	opcode.Div
-case	corpus/numbers	"corpus/numbers/ceil-round.contract: values"	refused	opcode.Div
-case	corpus/numbers	"corpus/numbers/ceil-round.contract: negative, integer, fraction"	refused	opcode.Div
-case	corpus/numbers	"corpus/numbers/compare-special.contract: special compares"	refused	opcode.Div
-case	corpus/numbers	"corpus/numbers/floor-max-min.contract: values"	refused	opcode.Div
-case	corpus/numbers	"corpus/numbers/floor-max-min.contract: negative and integer"	refused	opcode.Div
-case	corpus/numbers	"corpus/numbers/floor-max-min.contract: a NaN through max is refused, not clamped"	refused	opcode.Div
+case	corpus/numbers	"corpus/numbers/arith.contract: initial values"	refused	opcode.Rem
+case	corpus/numbers	"corpus/numbers/arith.contract: change divisor"	refused	opcode.Rem
+case	corpus/numbers	"corpus/numbers/ceil-round.contract: values"	equal
+case	corpus/numbers	"corpus/numbers/ceil-round.contract: negative, integer, fraction"	equal
+case	corpus/numbers	"corpus/numbers/compare-special.contract: special compares"	refused	opcode.Ge
+case	corpus/numbers	"corpus/numbers/floor-max-min.contract: values"	refused	opcode.Sub
+case	corpus/numbers	"corpus/numbers/floor-max-min.contract: negative and integer"	refused	opcode.Sub
+case	corpus/numbers	"corpus/numbers/floor-max-min.contract: a NaN through max is refused, not clamped"	refused	opcode.Sub
 case	corpus/numbers	"corpus/numbers/fmod-extreme.contract: fmod values"	refused	opcode.Rem
-case	corpus/numbers	"corpus/numbers/magnitudes.contract: magnitudes"	refused	opcode.Div
-case	corpus/numbers	"corpus/numbers/modulo.contract: fmod signs"	refused	opcode.Div
-case	corpus/numbers	"corpus/numbers/modulo.contract: slot dividend"	refused	opcode.Div
-case	corpus/numbers	"corpus/numbers/negzero.contract: negative zero"	refused	opcode.Div
-case	corpus/numbers	"corpus/numbers/nonfinite.contract: non-finite inside expressions"	refused	opcode.Div
+case	corpus/numbers	"corpus/numbers/magnitudes.contract: magnitudes"	equal
+case	corpus/numbers	"corpus/numbers/modulo.contract: fmod signs"	refused	opcode.Lt
+case	corpus/numbers	"corpus/numbers/modulo.contract: slot dividend"	refused	opcode.Lt
+case	corpus/numbers	"corpus/numbers/negzero.contract: negative zero"	refused	opcode.Lt
+case	corpus/numbers	"corpus/numbers/nonfinite.contract: non-finite inside expressions"	refused	opcode.Ge
 case	corpus/numbers	"corpus/numbers/print-stress.contract: printed as JavaScript prints"	equal
-case	corpus/numbers	"corpus/numbers/print.contract: boot prints"	refused	opcode.Div
-case	corpus/numbers	"corpus/numbers/print.contract: grow refused: maxd would overflow to Infinity"	refused	opcode.Div
-case	corpus/numbers	"corpus/numbers/print.contract: shrink by ten"	refused	opcode.Div
-case	corpus/numbers	"corpus/numbers/random-draws.contract: seed 0"	refused	opcode.Div
-case	corpus/numbers	"corpus/numbers/random-draws.contract: other seeds"	refused	opcode.Div
-case	corpus/numbers	"corpus/numbers/refuse-boot.contract: boot refused"	refused	opcode.Div
-case	corpus/numbers	"corpus/numbers/refuse-derive.contract: zero would make inverse infinite"	refused	opcode.Div
-case	corpus/numbers	"corpus/numbers/refuse-derive.contract: two would make root NaN"	refused	opcode.Div
-case	corpus/numbers	"corpus/numbers/refuse-nonfinite.contract: infinity refused"	refused	opcode.Div
-case	corpus/numbers	"corpus/numbers/refuse-nonfinite.contract: nan refused, then ok commits"	refused	opcode.Div
-case	corpus/numbers	"corpus/numbers/refuse-nonfinite.contract: parameterised divide"	refused	opcode.Div
+case	corpus/numbers	"corpus/numbers/print.contract: boot prints"	equal
+case	corpus/numbers	"corpus/numbers/print.contract: grow refused: maxd would overflow to Infinity"	equal
+case	corpus/numbers	"corpus/numbers/print.contract: shrink by ten"	equal
+case	corpus/numbers	"corpus/numbers/random-draws.contract: seed 0"	refused	opcode.Rem
+case	corpus/numbers	"corpus/numbers/random-draws.contract: other seeds"	refused	opcode.Rem
+case	corpus/numbers	"corpus/numbers/refuse-boot.contract: boot refused"	equal
+case	corpus/numbers	"corpus/numbers/refuse-derive.contract: zero would make inverse infinite"	equal
+case	corpus/numbers	"corpus/numbers/refuse-derive.contract: two would make root NaN"	equal
+case	corpus/numbers	"corpus/numbers/refuse-nonfinite.contract: infinity refused"	equal
+case	corpus/numbers	"corpus/numbers/refuse-nonfinite.contract: nan refused, then ok commits"	equal
+case	corpus/numbers	"corpus/numbers/refuse-nonfinite.contract: parameterised divide"	equal
 case	corpus/numbers	"corpus/numbers/sin-branch.contract: sin's last bit picks no other branch"	refused	opcode.Lt
-case	corpus/numbers	"corpus/numbers/sin-cos-sum.contract: zeros, nonfinite arguments, and ordered sums"	refused	opcode.Div
-case	corpus/numbers	"corpus/numbers/sin-cos-sum.contract: argument reduction and updates"	refused	opcode.Div
+case	corpus/numbers	"corpus/numbers/sin-cos-sum.contract: zeros, nonfinite arguments, and ordered sums"	refused	stdlib.cos
+case	corpus/numbers	"corpus/numbers/sin-cos-sum.contract: argument reduction and updates"	refused	stdlib.cos
 case	corpus/options	"corpus/options/compare.contract: none none"	equal
 case	corpus/options	"corpus/options/compare.contract: some vs none"	equal
 case	corpus/options	"corpus/options/first-match.contract: first"	refused	opcode.LoadBound
@@ -295,10 +295,10 @@ case	corpus/options	"corpus/options/match-stmt.contract: counter option"	equal
 case	corpus/options	"corpus/options/match-stmt.contract: nested none"	equal
 case	corpus/options	"corpus/options/match-view.contract: none arm"	refused	opcode.LoadBound
 case	corpus/options	"corpus/options/match-view.contract: some arm"	refused	opcode.LoadBound
-case	corpus/persist	"corpus/persist/settings.contract: the store follows the state"	refused	opcode.Div
-case	corpus/persist	"corpus/persist/settings.contract: the store follows the state (stored)"	refused	opcode.Div
-case	corpus/persist	"corpus/persist/settings.contract: a refused commit keeps nothing"	refused	opcode.Div
-case	corpus/persist	"corpus/persist/settings.contract: a refused commit keeps nothing (stored)"	refused	opcode.Div
+case	corpus/persist	"corpus/persist/settings.contract: the store follows the state"	refused	slots.persist
+case	corpus/persist	"corpus/persist/settings.contract: the store follows the state (stored)"	refused	slots.persist
+case	corpus/persist	"corpus/persist/settings.contract: a refused commit keeps nothing"	refused	slots.persist
+case	corpus/persist	"corpus/persist/settings.contract: a refused commit keeps nothing (stored)"	refused	slots.persist
 case	corpus/properties	"corpus/properties/clock-until.contract: a then wrote the slot before the wait"	refused	completion.timers.interval_ms
 case	corpus/properties	"corpus/properties/clock-until.contract: a wait does not fire a pending timer"	refused	completion.timers.interval_ms
 case	corpus/properties	"corpus/properties/clock-until.contract: field waits read the observation without firing a timer"	refused	completion.timers.interval_ms
@@ -316,10 +316,10 @@ case	corpus/properties	"corpus/properties/suggest-frame.contract: the search has
 case	corpus/properties	"corpus/properties/suggest-parameter.contract: the observed button does not bound the input"	equal
 case	corpus/properties	"corpus/properties/suggest-stays.contract: a reset lies beyond the observed prefix"	equal
 case	corpus/properties	"corpus/properties/suggest-then.contract: a later answer has another literal"	refused	mutations.then
-case	corpus/properties	"corpus/properties/suggest-whole.contract: whole observations do not bound the clock"	refused	opcode.Div
-case	corpus/properties	"corpus/properties/value-refusals.contract: a non-finite write rolls back"	refused	opcode.Div
-case	corpus/properties	"corpus/properties/value-refusals.contract: a non-finite argument refuses before the body"	refused	opcode.Div
-case	corpus/properties	"corpus/properties/value-refusals.contract: a non-finite derive rolls back"	refused	opcode.Div
+case	corpus/properties	"corpus/properties/suggest-whole.contract: whole observations do not bound the clock"	equal
+case	corpus/properties	"corpus/properties/value-refusals.contract: a non-finite write rolls back"	equal
+case	corpus/properties	"corpus/properties/value-refusals.contract: a non-finite argument refuses before the body"	unverified	refusal-reason: core `NonFiniteValue { name: "value" }`, reference `refused: an argument of the wrong type`
+case	corpus/properties	"corpus/properties/value-refusals.contract: a non-finite derive rolls back"	equal
 case	corpus/records	"corpus/records/build-copy.contract: initial"	equal
 case	corpus/records	"corpus/records/build-copy.contract: copy with one field replaced"	equal
 case	corpus/records	"corpus/records/build-copy.contract: nested copy"	equal
@@ -342,7 +342,7 @@ case	corpus/resources	"corpus/resources/gate.contract: close, refresh while idle
 case	corpus/resources	"corpus/resources/gate.contract: wake with new arguments"	refused	opcode.CurrentResource
 case	corpus/resources	"corpus/resources/module-unanswered.contract: an unanswered read is no fact"	refused	completion.modules.live
 case	corpus/resources	"corpus/resources/module.contract: the module's status holds through a re-asked source"	refused	completion.modules.live
-case	corpus/resources	"corpus/resources/nonfinite-args.contract: non-finite arguments refuse and signed zeros cross"	refused	opcode.Div
+case	corpus/resources	"corpus/resources/nonfinite-args.contract: non-finite arguments refuse and signed zeros cross"	refused	send.sources
 case	corpus/resources	"corpus/resources/pending-failed.contract: never pending"	refused	opcode.FailureResource
 case	corpus/resources	"corpus/resources/primitive.contract: requery on change"	equal
 case	corpus/resources	"corpus/resources/record-args.contract: args"	equal
@@ -392,7 +392,7 @@ case	corpus/rows	"corpus/rows/nested-each.contract: nested taps"	equal
 case	corpus/rows	"corpus/rows/outer-slot-from-inner-row.contract: inner presses write the outer row"	refused	opcode.Ge
 case	corpus/rows	"corpus/rows/row-in-component-in-row.contract: levels"	refused	opcode.Ge
 case	corpus/rows	"corpus/rows/row-init-chain.contract: init chain"	refused	opcode.Ge
-case	corpus/rows	"corpus/rows/row-slot-write-nonfinite.contract: an owned slot keeps its type"	refused	opcode.Div
+case	corpus/rows	"corpus/rows/row-slot-write-nonfinite.contract: an owned slot keeps its type"	equal
 case	corpus/rows	"corpus/rows/row-state.contract: rows keep their own state"	refused	opcode.Ge
 case	corpus/rows	"corpus/rows/row-state.contract: hide and show resets"	refused	opcode.Ge
 case	corpus/rows	"corpus/rows/row-state.contract: shrinking keeps the survivors"	refused	opcode.Ge
@@ -401,7 +401,7 @@ case	corpus/rows	"corpus/rows/when-in-row.contract: toggle rows"	refused	opcode.
 case	corpus/shell	"corpus/shell/assigned-send.contract: an assignment supersedes the same action's send"	refused	mutations.assigned
 case	corpus/shell	"corpus/shell/boot-answer.contract: a synchronous source supplies the boot observation"	equal
 case	corpus/shell	"corpus/shell/queue.contract: queued sends wait for their own commit"	refused	send.sources
-case	corpus/shell	"corpus/shell/refused-answer.contract: an answer that creates an invalid row key is refused and the app goes on"	refused	opcode.Div
+case	corpus/shell	"corpus/shell/refused-answer.contract: an answer that creates an invalid row key is refused and the app goes on"	refused	send.sources
 case	corpus/text	"corpus/text/calendar-diff.contract: values"	refused	stdlib.calendarDiff
 case	corpus/text	"corpus/text/combining.contract: combining"	equal
 case	corpus/text	"corpus/text/compare.contract: initial"	refused	opcode.Ge
@@ -419,8 +419,8 @@ case	corpus/text	"corpus/text/length.contract: emoji counts two"	equal
 case	corpus/text	"corpus/text/length.contract: bmp non-ascii counts one"	equal
 case	corpus/text	"corpus/text/length.contract: empty"	equal
 case	corpus/text	"corpus/text/length.contract: family emoji with joiners"	equal
-case	corpus/text	"corpus/text/parse-number.contract: values"	refused	opcode.Div
-case	corpus/text	"corpus/text/parse-number.contract: typed"	refused	opcode.Div
+case	corpus/text	"corpus/text/parse-number.contract: values"	equal
+case	corpus/text	"corpus/text/parse-number.contract: typed"	equal
 case	corpus/text	"corpus/text/replace-all.contract: initial"	equal
 case	corpus/text	"corpus/text/replace-all.contract: flip"	equal
 case	corpus/text	"corpus/text/search.contract: suffix"	equal
@@ -429,11 +429,11 @@ case	corpus/text	"corpus/text/search.contract: empty needle"	equal
 case	corpus/text	"corpus/text/search.contract: needle longer than hay"	equal
 case	corpus/text	"corpus/text/search.contract: unicode"	equal
 case	corpus/text	"corpus/text/search.contract: whole string"	equal
-case	corpus/text	"corpus/text/slice.contract: initial"	refused	opcode.Div
-case	corpus/text	"corpus/text/slice.contract: backspace"	refused	opcode.Div
+case	corpus/text	"corpus/text/slice.contract: initial"	equal
+case	corpus/text	"corpus/text/slice.contract: backspace"	equal
 case	corpus/text	"corpus/text/template-escapes.contract: escapes"	equal
 case	corpus/text	"corpus/text/templates.contract: templates"	equal
-case	corpus/text	"corpus/text/tostring.contract: toString"	refused	opcode.Div
+case	corpus/text	"corpus/text/tostring.contract: toString"	equal
 case	corpus/text	"corpus/text/trim.contract: ascii"	equal
 case	corpus/text	"corpus/text/trim.contract: unicode spaces stripped"	equal
 case	corpus/text	"corpus/text/trim.contract: not stripped"	equal
@@ -482,198 +482,198 @@ case	corpus/typescript	"corpus/typescript/lowercase.contract: 'İ'.toLowerCase()
 case	corpus/typescript	"corpus/typescript/lowercase.contract: 'ẞ'.toLowerCase()"	refused	stdlib.toLowerCase
 case	corpus/typescript	"corpus/typescript/lowercase.contract: 'ΑΣ'.toLowerCase()"	refused	stdlib.toLowerCase
 case	corpus/typescript	"corpus/typescript/lowercase.contract: 'Ǆ'.toLowerCase()"	refused	stdlib.toLowerCase
-case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.slice(1 / 0)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.slice(-1 / 0)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: '😀x'.slice(1)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'x😀'.slice(0, 2)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: '😀'.length"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'é'.length"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'é'.length"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: ''.length"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: '  a b  '.trim()"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: ' a '.trim()"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: '﻿a\t\n'.trim()"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: '​a'.trim()"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.includes('')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.includes('bc')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.includes('C')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.startsWith('')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.startsWith('ab')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.endsWith('c')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.endsWith('')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.indexOf('')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.indexOf('c')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'abca'.indexOf('a')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.indexOf('z')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: '😀a'.indexOf('a')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'a,b,,c'.split(',').join('|')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.split('').join('|')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: ''.split(',').length"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'a,b'.split(',').length"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'a, b'.split(', ').join('|')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: '😀'.split('').length"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.split('abc').length"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'aaa'.replaceAll('a', 'b')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'aaa'.replaceAll('', '-')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'a$b'.replaceAll('$', '$$')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'x'.replaceAll('x', '$&$&')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.replaceAll('b', '$'')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.replaceAll('b', '$`')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'aXbX'.replaceAll('X', '')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: 'aaaa'.replaceAll('aa', 'a')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: encodeURIComponent('a b&ü😀')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: encodeURIComponent('-_.!~*'()')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: encodeURIComponent('')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: encodeURIComponent('/?#[]@')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: [1, 2, 3].slice(-1).length"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: [1, 2, 3].slice(1).join(',')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: [1, 2, 3].indexOf(2)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: [1, 2].includes(2)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: [1, 2].includes(3)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: [-0].includes(0)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: [-0].indexOf(0)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: [0].includes(-0)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: ['a', 'b'].indexOf('b')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: [1, 2].concat([3]).length"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: [1, 2, 3].map((x, i) => x * i).length"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: [1, 2, 3].map((x, i) => `${x * i}`).join(',')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: [1, 2, 3, 4].filter((x, i) => i % 2 == 0).length"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: ['a', 'b'].join('')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: ['a'].join('-')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: ['a', 'b', 'c'].slice(-2).join('')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: [1, 2, 3].length"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: [].length"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: [1.5, -0].map(x => `${x}`).join(',')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: [3, 1, 2].filter(x => x > 1).map(x => x * 2).length"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: [1, 2, 3].slice(5).length"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: [1, 2, 3].slice(-1 / 0).length"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: ['b', 'a'].concat(['c']).join('')"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: match ['a', 'b'].at(-1) { case some(x) => x, case none => 'N"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: match ['a', 'b'].at(2) { case some(x) => x, case none => 'NO"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/methods.contract: match ['a', 'b'].at(0 / 0) { case some(x) => x, case none =>"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 7 % -3"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: -7 % 3"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: -7 % -3"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 5.5 % 2"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: -0 % 5"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 0 % -5"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: -4 % 2"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 7 % 0"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 0.1 + 0.2"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 1e308 * 10"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: -1e308 * 10"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: -0 + 0"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: -0 - 0"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 0 * -1"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 1 / -0"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 0 / 0"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 9007199254740993"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 9007199254740992 + 1"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 2 - 3 - 4"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 2 * 3 + 4 * 5"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: -(2 + 3)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: - -3"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 5e-324 / 2"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 0.1 * 3"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 1 - 0.9"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 'a' < 'b'"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 'B' < 'a'"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 'é' < 'z'"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: '😀' < '�'"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: '10' < '9'"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: '' < 'a'"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 0 == -0"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 0 / 0 == 0 / 0"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 0 / 0 != 0 / 0"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 0 / 0 < 1"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 0 / 0 >= 1"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: -0 < 0"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 1 / 0 > 1e308"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: [1, 2] == [1, 2]"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: [1, 2] != [2, 1]"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 'a' == 'a'"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: true == true"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 1 < 2 == true"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 3 > 2 && 2 > 1"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: true && false"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: true || false"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: !true"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: not true"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: !!false"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: true || 1 / 0 > 0"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: false && 1 / 0 > 0"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: true and false"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: false or true"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 1 < 2 ? 'y' : 'n'"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: true ? 1 : 0 / 0"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: `${1e21}`"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: `${0.1 + 0.2}`"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: `${-0}`"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: `${1 / 3}`"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: `${123e-20}`"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: `${true}`"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: `${100}`"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: `${1.5e300 * 1e10}`"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: `${0.000001}`"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: `${1e-7}`"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: `${-1e-7}`"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: `${9007199254740993}`"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: `${123456789.12345678}`"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: `${5e-324}`"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: `${1.7976931348623157e308}`"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: `a${'b'}c`"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: `${0 / 0}`"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: (255).toString()"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: (-0).toString()"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: (1e21).toString()"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: (0.000001).toString()"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: (1e-7).toString()"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: (1 / 0).toString()"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: (0 / 0).toString()"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: true.toString()"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: (0.1 + 0.2).toString()"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: (1.005).toFixed(2)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: (2.5).toFixed(0)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: (-2.5).toFixed(0)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: (0.5).toFixed(0)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: (1.45).toFixed(1)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: (1e21).toFixed(2)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: (-0).toFixed(2)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: (-0.0001).toFixed(2)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: (123.456).toFixed(10)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: (1 / 0).toFixed(2)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: (0 / 0).toFixed(2)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: (1.23e-10).toFixed(2)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: (5e-7).toFixed(6)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: (999.995).toFixed(2)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: (12345678901234567890).toFixed(1)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: round(2.5)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: round(-2.5)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: round(-0.4)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: round(0.49999999999999994)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: round(-0)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: round(1e300)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: floor(-0)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: floor(-0.5)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: ceil(-0.5)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: ceil(0.0000001)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: floor(1 / 0) > 0"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: max(0, -0)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: min(0, -0)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: max(-0, 0)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: min(-0, 0)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: `${max(1, 0 / 0)}`"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: `${min(0 / 0, 1)}`"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: max(3, 7)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: min(3, 7)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: `${max(1 / 0, 5)}`"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 'abc'.slice(-2)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 'abc'.slice(1, -1)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 'abc'.slice(2, 1)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 'abc'.slice(-10)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 'abc'.slice(1.5)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 'abc'.slice(0, 1.9)"	refused	opcode.Div
-case	corpus/typescript	"corpus/typescript/operators.contract: 'abc'.slice(0 / 0)"	refused	opcode.Div
+case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.slice(1 / 0)"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.slice(-1 / 0)"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: '😀x'.slice(1)"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'x😀'.slice(0, 2)"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: '😀'.length"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'é'.length"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'é'.length"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: ''.length"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: '  a b  '.trim()"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: ' a '.trim()"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: '﻿a\t\n'.trim()"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: '​a'.trim()"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.includes('')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.includes('bc')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.includes('C')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.startsWith('')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.startsWith('ab')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.endsWith('c')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.endsWith('')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.indexOf('')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.indexOf('c')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'abca'.indexOf('a')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.indexOf('z')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: '😀a'.indexOf('a')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'a,b,,c'.split(',').join('|')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.split('').join('|')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: ''.split(',').length"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'a,b'.split(',').length"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'a, b'.split(', ').join('|')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: '😀'.split('').length"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.split('abc').length"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'aaa'.replaceAll('a', 'b')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'aaa'.replaceAll('', '-')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'a$b'.replaceAll('$', '$$')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'x'.replaceAll('x', '$&$&')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.replaceAll('b', '$'')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'abc'.replaceAll('b', '$`')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'aXbX'.replaceAll('X', '')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: 'aaaa'.replaceAll('aa', 'a')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: encodeURIComponent('a b&ü😀')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: encodeURIComponent('-_.!~*'()')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: encodeURIComponent('')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: encodeURIComponent('/?#[]@')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: [1, 2, 3].slice(-1).length"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: [1, 2, 3].slice(1).join(',')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: [1, 2, 3].indexOf(2)"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: [1, 2].includes(2)"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: [1, 2].includes(3)"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: [-0].includes(0)"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: [-0].indexOf(0)"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: [0].includes(-0)"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: ['a', 'b'].indexOf('b')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: [1, 2].concat([3]).length"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: [1, 2, 3].map((x, i) => x * i).length"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: [1, 2, 3].map((x, i) => `${x * i}`).join(',')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: [1, 2, 3, 4].filter((x, i) => i % 2 == 0).length"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: ['a', 'b'].join('')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: ['a'].join('-')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: ['a', 'b', 'c'].slice(-2).join('')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: [1, 2, 3].length"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: [].length"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: [1.5, -0].map(x => `${x}`).join(',')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: [3, 1, 2].filter(x => x > 1).map(x => x * 2).length"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: [1, 2, 3].slice(5).length"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: [1, 2, 3].slice(-1 / 0).length"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: ['b', 'a'].concat(['c']).join('')"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: match ['a', 'b'].at(-1) { case some(x) => x, case none => 'N"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: match ['a', 'b'].at(2) { case some(x) => x, case none => 'NO"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/methods.contract: match ['a', 'b'].at(0 / 0) { case some(x) => x, case none =>"	refused	opcode.Rem
+case	corpus/typescript	"corpus/typescript/operators.contract: 7 % -3"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: -7 % 3"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: -7 % -3"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 5.5 % 2"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: -0 % 5"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 0 % -5"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: -4 % 2"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 7 % 0"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 0.1 + 0.2"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 1e308 * 10"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: -1e308 * 10"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: -0 + 0"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: -0 - 0"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 0 * -1"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 1 / -0"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 0 / 0"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 9007199254740993"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 9007199254740992 + 1"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 2 - 3 - 4"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 2 * 3 + 4 * 5"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: -(2 + 3)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: - -3"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 5e-324 / 2"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 0.1 * 3"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 1 - 0.9"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 'a' < 'b'"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 'B' < 'a'"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 'é' < 'z'"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: '😀' < '�'"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: '10' < '9'"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: '' < 'a'"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 0 == -0"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 0 / 0 == 0 / 0"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 0 / 0 != 0 / 0"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 0 / 0 < 1"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 0 / 0 >= 1"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: -0 < 0"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 1 / 0 > 1e308"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: [1, 2] == [1, 2]"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: [1, 2] != [2, 1]"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 'a' == 'a'"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: true == true"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 1 < 2 == true"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 3 > 2 && 2 > 1"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: true && false"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: true || false"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: !true"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: not true"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: !!false"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: true || 1 / 0 > 0"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: false && 1 / 0 > 0"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: true and false"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: false or true"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 1 < 2 ? 'y' : 'n'"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: true ? 1 : 0 / 0"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: `${1e21}`"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: `${0.1 + 0.2}`"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: `${-0}`"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: `${1 / 3}`"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: `${123e-20}`"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: `${true}`"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: `${100}`"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: `${1.5e300 * 1e10}`"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: `${0.000001}`"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: `${1e-7}`"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: `${-1e-7}`"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: `${9007199254740993}`"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: `${123456789.12345678}`"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: `${5e-324}`"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: `${1.7976931348623157e308}`"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: `a${'b'}c`"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: `${0 / 0}`"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: (255).toString()"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: (-0).toString()"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: (1e21).toString()"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: (0.000001).toString()"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: (1e-7).toString()"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: (1 / 0).toString()"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: (0 / 0).toString()"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: true.toString()"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: (0.1 + 0.2).toString()"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: (1.005).toFixed(2)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: (2.5).toFixed(0)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: (-2.5).toFixed(0)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: (0.5).toFixed(0)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: (1.45).toFixed(1)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: (1e21).toFixed(2)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: (-0).toFixed(2)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: (-0.0001).toFixed(2)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: (123.456).toFixed(10)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: (1 / 0).toFixed(2)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: (0 / 0).toFixed(2)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: (1.23e-10).toFixed(2)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: (5e-7).toFixed(6)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: (999.995).toFixed(2)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: (12345678901234567890).toFixed(1)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: round(2.5)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: round(-2.5)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: round(-0.4)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: round(0.49999999999999994)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: round(-0)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: round(1e300)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: floor(-0)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: floor(-0.5)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: ceil(-0.5)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: ceil(0.0000001)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: floor(1 / 0) > 0"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: max(0, -0)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: min(0, -0)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: max(-0, 0)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: min(-0, 0)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: `${max(1, 0 / 0)}`"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: `${min(0 / 0, 1)}`"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: max(3, 7)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: min(3, 7)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: `${max(1 / 0, 5)}`"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 'abc'.slice(-2)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 'abc'.slice(1, -1)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 'abc'.slice(2, 1)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 'abc'.slice(-10)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 'abc'.slice(1.5)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 'abc'.slice(0, 1.9)"	refused	opcode.Ge
+case	corpus/typescript	"corpus/typescript/operators.contract: 'abc'.slice(0 / 0)"	refused	opcode.Ge
 case	corpus/typescript	"corpus/typescript/uppercase.contract: 'abc'.toUpperCase()"	refused	stdlib.toUpperCase
 case	corpus/typescript	"corpus/typescript/uppercase.contract: 'Straße'.toUpperCase()"	refused	stdlib.toUpperCase
 case	corpus/typescript	"corpus/typescript/uppercase.contract: 'ﬃ'.toUpperCase()"	refused	stdlib.toUpperCase
@@ -706,10 +706,10 @@ case	generated	"gen-3"	refused	mutations.then
 case	generated	"gen-4"	refused	completion.timers.interval_ms
 case	generated	"gen-5"	refused	command.stopSounds
 case	generated	"gen-6"	refused	command.stopSounds
-case	generated	"gen-7"	refused	opcode.Div
+case	generated	"gen-7"	refused	opcode.Ge
 case	generated	"gen-8"	refused	command.setSounds
 case	generated	"gen-9"	refused	layout.flex-min-content
-case	generated	"gen-10"	refused	opcode.Div
+case	generated	"gen-10"	refused	opcode.Le
 case	generated	"gen-11"	refused	command.sendMIDI
 case	generated	"gen-12"	refused	completion.timers.interval_ms
 case	generated	"gen-13"	refused	command.stopSounds
@@ -723,7 +723,7 @@ case	generated	"gen-20"	refused	command.stopSounds
 case	generated	"gen-21"	refused	completion.timers.interval_ms
 case	generated	"gen-22"	refused	completion.timers.interval_ms
 case	generated	"gen-23"	refused	command.playSound
-case	generated	"gen-24"	refused	opcode.Div
+case	generated	"gen-24"	refused	opcode.Ge
 case	generated	"gen-25"	refused	completion.timers.interval_ms
 case	generated	"gen-26"	refused	command.playSound
 case	generated	"gen-27"	refused	completion.timers.interval_ms

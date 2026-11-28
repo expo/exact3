@@ -47,6 +47,8 @@ pub struct Leg {
     pub opened: usize,
     /// Laws the leg broke after its open returned.
     pub broken: Vec<(&'static str, String)>,
+    /// What the leg removed of the files no root named before its open, by kind.
+    pub swept: Vec<&'static str>,
 }
 
 /// A mutation the instrument's seeds make in place of the sound one.
@@ -65,6 +67,9 @@ pub enum Seed {
     UnlinkBeforeHead,
     /// The writer's open recovers with the replaced log unlinked before its root.
     RetireEarly,
+    /// The writer's first slice sweeps logs and spares and leaves written run files no root
+    /// names.
+    SweepKeepsRuns,
     /// The reader in another process reads under the newest valid root with the newer
     /// valid head, whatever root that head was written under.
     NewestRoot,
@@ -228,6 +233,7 @@ fn leg(before: Tree, host: &NativeDirectory, seed: Seed) -> (Leg, Option<Image>)
         ops: Vec::new(),
         opened: 0,
         broken: Vec::new(),
+        swept: Vec::new(),
     };
     let mut h = match opened {
         Ok(Ok(h)) => h,
@@ -252,7 +258,12 @@ fn leg(before: Tree, host: &NativeDirectory, seed: Seed) -> (Leg, Option<Image>)
     leg.ops = host.events.take();
     leg.opened = leg.ops.len();
     leg.reading = Ok(rows.clone());
-    match h.maintain() {
+    if seed == Seed::SweepKeepsRuns {
+        host.medium.borrow_mut().defect = Defect::SweepKeepsRuns;
+    }
+    let sliced = h.maintain();
+    host.medium.borrow_mut().defect = Defect::None;
+    match sliced {
         Err(e) => leg.broken.push(("slice-refused", format!("{e:?}"))),
         Ok(_) => match all_rows(&h) {
             Ok(after) if after == rows => {}
@@ -272,6 +283,25 @@ fn leg(before: Tree, host: &NativeDirectory, seed: Seed) -> (Leg, Option<Image>)
     }
     // Every file the selected root names still exists: the independent reader reads it.
     let after = Tree::take(&root).image();
+    // Once the sweep has run, every file of the store is one its root names or one the leg
+    // made: a name a cut returned, of a retired log or run file, a staged or handed-back
+    // spare, is gone (LLP 1172.026.004.002.003 §10).
+    let made: Vec<String> = (leg.ops.iter())
+        .filter_map(|op| match op {
+            NativeOp::Create(_, p) => Some(p.file_name()?.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect();
+    for (name, _) in unnamed(&after).iter().filter(|(n, _)| !made.contains(n)) {
+        let detail = format!("after the sweep the directory holds {name}, which no root names");
+        leg.broken.push(("unnamed-file-swept", detail));
+    }
+    if let Some(before) = &leg.before {
+        let gone = unnamed(&before.image());
+        let left = unnamed(&after);
+        let removed = gone.iter().filter(|(n, _)| !left.iter().any(|l| &l.0 == n));
+        leg.swept = removed.map(|(n, b)| kind(n, b)).collect();
+    }
     match independent(&after) {
         Ok((r, _)) if r == rows => {}
         other => leg.broken.push((
@@ -294,6 +324,39 @@ fn leg(before: Tree, host: &NativeDirectory, seed: Seed) -> (Leg, Option<Image>)
     }
     let quiet = !host.events.take().iter().any(NativeOp::changes);
     (leg, quiet.then_some(after))
+}
+
+/// The files of the selected incarnation its selected root does not name, by leaf name.
+fn unnamed(image: &Image) -> Vec<(String, Vec<u8>)> {
+    let Some((selector, files)) = super::super::super::cuts_tests::selected(image) else {
+        return Vec::new();
+    };
+    let Ok(s) = read_selector(&selector) else {
+        return Vec::new();
+    };
+    let Some(Ok(slots)) = files.get("0").map(|b| read_slots(b, s.store)) else {
+        return Vec::new();
+    };
+    let root = slots.root;
+    let mut named: Vec<String> = (0..2)
+        .filter(|&i| root.logs[i] != 0)
+        .map(|i| root.log_name(i))
+        .collect();
+    named.extend(slots.layout.files.iter().map(|f| format!("r{}", f.number)));
+    (files.into_iter())
+        .filter(|(n, _)| super::super::super::volume::own_name(n) && !named.contains(n))
+        .collect()
+}
+
+/// The kind of a file no root names: a log, a staged spare (empty), a value file or a
+/// part file, by its header.
+fn kind(name: &str, b: &[u8]) -> &'static str {
+    match (name.starts_with('l'), b.len(), b.get(16)) {
+        (true, ..) => "log",
+        (false, 0, _) => "spare",
+        (false, _, Some(1)) => "value file",
+        _ => "part file",
+    }
 }
 
 /// The live log the selected root names, removed from a partition directory.

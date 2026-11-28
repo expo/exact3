@@ -316,6 +316,8 @@ admission! {
         ("header.router", Metadata),
         ("table.routes", Metadata),
         ("table.query_params", Metadata),
+        // A theme whose entries are all fixed values; `theme.contextual` refuses the rest.
+        ("table.theme", Metadata),
         ("header.app_id", Metadata),
         ("header.surface", Metadata),
         ("pool.strings", Metadata),

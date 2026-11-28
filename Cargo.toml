@@ -43,6 +43,7 @@ members = [
     "engine/core-layout",
     "engine/core-regions",
     "engine/core-route",
+    "engine/core-cost",
     "engine/api/images",
     "engine/images",
     "engine/calls",
