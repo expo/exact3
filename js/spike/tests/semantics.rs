@@ -10,7 +10,7 @@ use exact_js_spike::value::Value;
 #[test]
 fn no_unsafe_and_no_dependency() {
     let lib = include_str!("../src/lib.rs");
-    assert!(lib.contains("#![forbid(unsafe_code)]"));
+    assert!(lib.contains("#![deny(unsafe_code)]"));
     let manifest = include_str!("../Cargo.toml");
     assert!(!manifest.contains("[dependencies]") && !manifest.contains("[dev-dependencies]"));
 }

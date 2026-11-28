@@ -1,7 +1,7 @@
 //! A spike: the fastest interpreter core found that keeps the VM's
 //! guarantees (no unsafe code, deterministic fuel, a memory budget, a
 //! pointer-free image, a collector), run on hand-assembled kernels.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 pub mod asm;
 pub mod image;

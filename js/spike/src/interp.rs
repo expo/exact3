@@ -1,6 +1,10 @@
 //! The dispatch loop: one `match` over fixed-width instructions, registers
 //! in a window of the register file, fuel charged by the rule the build
 //! selects (one unit an instruction, or a block's length at its entry).
+//!
+//! This branch prices safe code: the instruction fetch, register access and
+//! arena indexing of the dispatch loop are unchecked, and nothing else.
+#![allow(unsafe_code, unused_unsafe)]
 
 use crate::asm::{Func, Kind, Op, Program};
 use crate::realm::*;
@@ -101,9 +105,11 @@ impl Vm {
         }
         let mut w = win(regs, base, func.nregs);
 
+        // SAFETY: verified bytecode keeps every register index inside the
+        // frame's window.
         macro_rules! r {
             ($i:expr) => {
-                w[$i as usize]
+                *unsafe { w.get_unchecked_mut($i as usize) }
             };
         }
         macro_rules! fail {
@@ -233,7 +239,8 @@ impl Vm {
         charge!(pc);
 
         loop {
-            let op = code[pc];
+            // SAFETY: verified bytecode keeps `pc` inside `code`.
+            let op = unsafe { *code.get_unchecked(pc) };
             #[cfg(not(any(feature = "block-fuel", feature = "edge-fuel")))]
             {
                 if fuel <= 0 {
@@ -252,10 +259,10 @@ impl Vm {
                 Op::LoadNull { d } => r!(d) = Value::NULL,
                 Op::GetEnv { d } => {
                     let clo = frames.last().unwrap().clo;
-                    r!(d) = h.words[hd(clo) + CL_ENV];
+                    r!(d) = unsafe { *h.words.get_unchecked(hd(clo) + CL_ENV) };
                 }
-                Op::LoadEnv { d, e, i } => r!(d) = h.words[hd(r!(e)) + ENV_SLOT0 + i as usize],
-                Op::StoreEnv { e, i, s } => h.words[hd(r!(e)) + ENV_SLOT0 + i as usize] = r!(s),
+                Op::LoadEnv { d, e, i } => r!(d) = unsafe { *h.words.get_unchecked(hd(r!(e)) + ENV_SLOT0 + i as usize) },
+                Op::StoreEnv { e, i, s } => *unsafe { h.words.get_unchecked_mut(hd(r!(e)) + ENV_SLOT0 + i as usize) } = r!(s),
                 Op::NewEnv { d, p, n } => {
                     let at = alloc!(ENV_SLOT0 + n as usize);
                     place(&mut h.words, at, &[hdr(K_ENV, 0, ENV_SLOT0 + n as usize, 0), r!(p)]);
@@ -414,7 +421,7 @@ impl Vm {
                     let ov = r!(o);
                     let Some(oh) = ov.as_obj() else { fail!(Error::Type("property of a primitive")) };
                     let oh = oh as usize;
-                    let sh = h_shape(h.words[oh].as_raw());
+                    let sh = h_shape(unsafe { *h.words.get_unchecked(oh) }.as_raw());
                     let c = &caches[site as usize];
                     let mut hit = None;
                     for e in &c.e {
@@ -426,18 +433,18 @@ impl Vm {
                     let getter;
                     match hit {
                         Some(e) if e.kind == 0 => {
-                            r!(d) = h.words[oh + e.off as usize];
+                            r!(d) = unsafe { *h.words.get_unchecked(oh + e.off as usize) };
                             continue;
                         }
-                        Some(e) if e.kind & 1 == 1 && h_shape(h.words[hd(e.holder)].as_raw()) == e.hshape => {
-                            let v = h.words[hd(e.holder) + e.off as usize];
+                        Some(e) if e.kind & 1 == 1 && h_shape(unsafe { *h.words.get_unchecked(hd(e.holder)) }.as_raw()) == e.hshape => {
+                            let v = unsafe { *h.words.get_unchecked(hd(e.holder) + e.off as usize) };
                             if e.kind == 1 {
                                 r!(d) = v;
                                 continue;
                             }
                             getter = v;
                         }
-                        Some(e) if e.kind == 2 => getter = h.words[oh + e.off as usize],
+                        Some(e) if e.kind == 2 => getter = unsafe { *h.words.get_unchecked(oh + e.off as usize) },
                         _ => {
                             let atom = prog.sites[site as usize];
                             match get_miss(&h.words, shapes, &mut caches[site as usize], stats, oh, atom) {
@@ -458,10 +465,10 @@ impl Vm {
                     }
                     // A getter: call it with the receiver as `this`.
                     let Some(gh) = getter.as_obj() else { fail!(Error::Type("getter is not a function")) };
-                    if h_kind(h.words[gh as usize].as_raw()) != K_CLOSURE {
+                    if h_kind(unsafe { *h.words.get_unchecked(gh as usize) }.as_raw()) != K_CLOSURE {
                         fail!(Error::Unsupported("native getter"))
                     }
-                    let nfid = h.words[gh as usize + CL_FUNC].as_raw() as usize;
+                    let nfid = unsafe { *h.words.get_unchecked(gh as usize + CL_FUNC) }.as_raw() as usize;
                     let nb = base + func.nregs as usize;
                     regs_this(regs, nb, ov);
                     invoke!(getter, nfid, nb, d, FrameKind::Normal, 0);
@@ -470,7 +477,7 @@ impl Vm {
                     let ov = r!(o);
                     let Some(oh) = ov.as_obj() else { fail!(Error::Type("property of a primitive")) };
                     let oh = oh as usize;
-                    let sh = h_shape(h.words[oh].as_raw());
+                    let sh = h_shape(unsafe { *h.words.get_unchecked(oh) }.as_raw());
                     let c = &caches[site as usize];
                     let mut off = 0;
                     for e in &c.e {
@@ -480,23 +487,23 @@ impl Vm {
                         }
                     }
                     if off != 0 {
-                        h.words[oh + off] = r!(s);
+                        *unsafe { h.words.get_unchecked_mut(oh + off) } = r!(s);
                         continue;
                     }
                     stats.set_slow += 1;
                     let atom = prog.sites[site as usize];
                     match lookup(&h.words, shapes, oh, atom) {
                         Some((holder, slot, 0)) if holder == oh => {
-                            let cap = h_cap(h.words[oh].as_raw());
+                            let cap = h_cap(unsafe { *h.words.get_unchecked(oh) }.as_raw());
                             if slot < cap {
                                 let c = &mut caches[site as usize];
                                 let i = c.next as usize % WAYS;
                                 c.e[i] = Entry { shape: sh, kind: 0, off: (SLOT0 + slot) as u32, holder: Value::UNDEFINED, hshape: 0 };
                                 c.next = c.next.wrapping_add(1);
-                                h.words[oh + SLOT0 + slot] = r!(s);
+                                *unsafe { h.words.get_unchecked_mut(oh + SLOT0 + slot) } = r!(s);
                             } else {
-                                let ovf = hd(h.words[oh + OVF]);
-                                h.words[ovf + 1 + slot - cap] = r!(s);
+                                let ovf = hd(unsafe { *h.words.get_unchecked(oh + OVF) });
+                                *unsafe { h.words.get_unchecked_mut(ovf + 1 + slot - cap) } = r!(s);
                             }
                         }
                         Some((_, _, f)) if f & ACCESSOR != 0 => fail!(Error::Type("assignment to a property without a setter")),
@@ -505,12 +512,12 @@ impl Vm {
                             // record's inline capacity.
                             let ns = transition(shapes, sh, atom, 0);
                             let slot = shapes[ns as usize].keys.len() - 1;
-                            let w0 = h.words[oh].as_raw();
+                            let w0 = unsafe { *h.words.get_unchecked(oh) }.as_raw();
                             if slot >= h_cap(w0) {
                                 fail!(Error::Unsupported("overflow growth at run time"))
                             }
-                            h.words[oh] = Value::raw(w0 & !(0xff_ffffu64 << 40) | (ns as u64) << 40);
-                            h.words[oh + SLOT0 + slot] = r!(s);
+                            *unsafe { h.words.get_unchecked_mut(oh) } = Value::raw(w0 & !(0xff_ffffu64 << 40) | (ns as u64) << 40);
+                            *unsafe { h.words.get_unchecked_mut(oh + SLOT0 + slot) } = r!(s);
                         }
                     }
                 }
@@ -519,11 +526,11 @@ impl Vm {
                     let iv = if let Op::GetIdxI { .. } = op { Value::num(i as f64) } else { r!(i) };
                     if let Some(ah) = ov.as_obj() {
                         let ah = ah as usize;
-                        if h_kind(h.words[ah].as_raw()) == K_ARR && iv.is_num() {
+                        if h_kind(unsafe { *h.words.get_unchecked(ah) }.as_raw()) == K_ARR && iv.is_num() {
                             let x = iv.num_unchecked();
                             let k = x as u32;
-                            if k as f64 == x && k < h.words[ah + ARR_LEN].num_unchecked() as u32 {
-                                let v = h.words[hd(h.words[ah + ARR_ELEMS]) + 1 + k as usize];
+                            if k as f64 == x && k < unsafe { *h.words.get_unchecked(ah + ARR_LEN) }.num_unchecked() as u32 {
+                                let v = unsafe { *h.words.get_unchecked(hd(unsafe { *h.words.get_unchecked(ah + ARR_ELEMS) }) + 1 + k as usize) };
                                 if v != hole() {
                                     r!(d) = v;
                                     continue;
@@ -545,7 +552,7 @@ impl Vm {
                     let (ov, iv) = (r!(o), r!(i));
                     let Some(ah) = ov.as_obj() else { fail!(Error::Type("element of a primitive")) };
                     let ah = ah as usize;
-                    if h_kind(h.words[ah].as_raw()) != K_ARR || !iv.is_num() {
+                    if h_kind(unsafe { *h.words.get_unchecked(ah) }.as_raw()) != K_ARR || !iv.is_num() {
                         fail!(Error::Unsupported("keyed store by a non-index"))
                     }
                     let x = iv.num_unchecked();
@@ -553,20 +560,20 @@ impl Vm {
                     if k as f64 != x {
                         fail!(Error::Unsupported("keyed store by a non-index"))
                     }
-                    let len = h.words[ah + ARR_LEN].num_unchecked() as u32;
-                    let eh = hd(h.words[ah + ARR_ELEMS]);
+                    let len = unsafe { *h.words.get_unchecked(ah + ARR_LEN) }.num_unchecked() as u32;
+                    let eh = hd(unsafe { *h.words.get_unchecked(ah + ARR_ELEMS) });
                     if k < len {
-                        h.words[eh + 1 + k as usize] = r!(s);
+                        *unsafe { h.words.get_unchecked_mut(eh + 1 + k as usize) } = r!(s);
                         continue;
                     }
                     stats.idx_slow += 1;
-                    let cap = h_size(h.words[eh].as_raw()) - 1;
+                    let cap = h_size(unsafe { *h.words.get_unchecked(eh) }.as_raw()) - 1;
                     if (k as usize) < cap {
                         for j in len as usize..k as usize {
-                            h.words[eh + 1 + j] = hole();
+                            *unsafe { h.words.get_unchecked_mut(eh + 1 + j) } = hole();
                         }
-                        h.words[eh + 1 + k as usize] = r!(s);
-                        h.words[ah + ARR_LEN] = Value::num(k as f64 + 1.);
+                        *unsafe { h.words.get_unchecked_mut(eh + 1 + k as usize) } = r!(s);
+                        *unsafe { h.words.get_unchecked_mut(ah + ARR_LEN) } = Value::num(k as f64 + 1.);
                         continue;
                     }
                     if k > 1 << 20 {
@@ -575,7 +582,7 @@ impl Vm {
                     let ncap = (k as usize + 1).max(cap * 2).max(4);
                     let at = alloc!(1 + ncap);
                     let ah = hd(r!(o));
-                    let eh = hd(h.words[ah + ARR_ELEMS]);
+                    let eh = hd(unsafe { *h.words.get_unchecked(ah + ARR_ELEMS) });
                     place(&mut h.words, at, &[hdr(K_ELEMS, 0, 1 + ncap, 0)]);
                     if at + 1 == h.words.len() {
                         h.words.extend_from_within(eh + 1..eh + 1 + len as usize);
@@ -583,9 +590,9 @@ impl Vm {
                         h.words.copy_within(eh + 1..eh + 1 + len as usize, at + 1);
                     }
                     fill(&mut h.words, at + 1 + len as usize, ncap - len as usize, hole());
-                    h.words[at + 1 + k as usize] = r!(s);
-                    h.words[ah + ARR_ELEMS] = Value::obj(at as u32);
-                    h.words[ah + ARR_LEN] = Value::num(k as f64 + 1.);
+                    *unsafe { h.words.get_unchecked_mut(at + 1 + k as usize) } = r!(s);
+                    *unsafe { h.words.get_unchecked_mut(ah + ARR_ELEMS) } = Value::obj(at as u32);
+                    *unsafe { h.words.get_unchecked_mut(ah + ARR_LEN) } = Value::num(k as f64 + 1.);
                 }
                 Op::NewObj { d, lit, first } => {
                     let s = lit_shapes[lit as usize];
@@ -645,9 +652,9 @@ impl Vm {
                     let cv = r!(f);
                     let Some(ch) = cv.as_obj() else { fail!(Error::Type("not a function")) };
                     let ch = ch as usize;
-                    let kind = h_kind(h.words[ch].as_raw());
+                    let kind = h_kind(unsafe { *h.words.get_unchecked(ch) }.as_raw());
                     if kind == K_CLOSURE {
-                        let nfid = h.words[ch + CL_FUNC].as_raw() as usize;
+                        let nfid = unsafe { *h.words.get_unchecked(ch + CL_FUNC) }.as_raw() as usize;
                         match prog.funcs[nfid].kind {
                             Kind::Normal => {
                                 #[cfg(not(feature = "copy-args"))]
@@ -688,7 +695,7 @@ impl Vm {
                             }
                         }
                     } else if kind == K_NATIVE {
-                        let id = h.words[ch + NAT_ID].as_raw() as u32;
+                        let id = unsafe { *h.words.get_unchecked(ch + NAT_ID) }.as_raw() as u32;
                         let arg = |w: &[Value], j: usize| if j < argc as usize { w[s as usize + 1 + j] } else { Value::UNDEFINED };
                         match Native::from(id) {
                             Some(Native::MathAbs) => {
@@ -696,7 +703,7 @@ impl Vm {
                                 r!(d) = Value::num(x.abs());
                             }
                             Some(Native::ArrayValues) => {
-                                if r!(s).as_obj().map(|a| h_kind(h.words[a as usize].as_raw())) != Some(K_ARR) {
+                                if r!(s).as_obj().map(|a| h_kind(unsafe { *h.words.get_unchecked(a as usize) }.as_raw())) != Some(K_ARR) {
                                     fail!(Error::Unsupported("values of a non-array"))
                                 }
                                 let at = alloc!(4);
@@ -704,22 +711,22 @@ impl Vm {
                                 r!(d) = Value::obj(at as u32);
                             }
                             Some(Native::ArrayIterNext) => {
-                                if r!(s).as_obj().map(|a| h_kind(h.words[a as usize].as_raw())) != Some(K_ARRITER) {
+                                if r!(s).as_obj().map(|a| h_kind(unsafe { *h.words.get_unchecked(a as usize) }.as_raw())) != Some(K_ARRITER) {
                                     fail!(Error::Type("next of a non-iterator"))
                                 }
                                 let at = alloc!(4);
                                 let ih = hd(r!(s));
-                                let av = h.words[ih + AI_ARR];
+                                let av = unsafe { *h.words.get_unchecked(ih + AI_ARR) };
                                 let (v, done) = match av.as_obj() {
                                     Some(ah) => {
                                         let ah = ah as usize;
-                                        let k = h.words[ih + AI_IDX].num_unchecked() as usize;
-                                        if k < h.words[ah + ARR_LEN].num_unchecked() as usize {
-                                            h.words[ih + AI_IDX] = Value::num(k as f64 + 1.);
-                                            let v = h.words[hd(h.words[ah + ARR_ELEMS]) + 1 + k];
+                                        let k = unsafe { *h.words.get_unchecked(ih + AI_IDX) }.num_unchecked() as usize;
+                                        if k < unsafe { *h.words.get_unchecked(ah + ARR_LEN) }.num_unchecked() as usize {
+                                            *unsafe { h.words.get_unchecked_mut(ih + AI_IDX) } = Value::num(k as f64 + 1.);
+                                            let v = unsafe { *h.words.get_unchecked(hd(unsafe { *h.words.get_unchecked(ah + ARR_ELEMS) }) + 1 + k) };
                                             (if v == hole() { Value::UNDEFINED } else { v }, false)
                                         } else {
-                                            h.words[ih + AI_ARR] = Value::UNDEFINED;
+                                            *unsafe { h.words.get_unchecked_mut(ih + AI_ARR) } = Value::UNDEFINED;
                                             (Value::UNDEFINED, true)
                                         }
                                     }
@@ -730,11 +737,11 @@ impl Vm {
                             }
                             Some(Native::GenNext) => {
                                 let this = r!(s);
-                                let Some(gh) = this.as_obj().filter(|g| h_kind(h.words[*g as usize].as_raw()) == K_GEN) else {
+                                let Some(gh) = this.as_obj().filter(|g| h_kind(unsafe { *h.words.get_unchecked(*g as usize) }.as_raw()) == K_GEN) else {
                                     fail!(Error::Type("next of a non-generator"))
                                 };
                                 let gh = gh as usize;
-                                let state = h.words[gh + G_STATE].num_unchecked();
+                                let state = unsafe { *h.words.get_unchecked(gh + G_STATE) }.num_unchecked();
                                 if state == GEN_DONE {
                                     let at = alloc!(4);
                                     iter_result(&mut h.words, at, Value::UNDEFINED, true);
@@ -748,15 +755,15 @@ impl Vm {
                                     fail!(Error::Range("call stack"))
                                 }
                                 let sent = arg(&w[..], 0);
-                                let gfid = h.words[gh + G_FUNC].as_raw() as usize;
-                                let gpc = h.words[gh + G_PC].as_raw() as u32;
-                                let dst = h.words[gh + G_DST].as_raw() as usize;
+                                let gfid = unsafe { *h.words.get_unchecked(gh + G_FUNC) }.as_raw() as usize;
+                                let gpc = unsafe { *h.words.get_unchecked(gh + G_PC) }.as_raw() as u32;
+                                let dst = unsafe { *h.words.get_unchecked(gh + G_DST) }.as_raw() as usize;
                                 frames.last_mut().unwrap().pc = pc as u32;
                                 let nb = base + s as usize;
                                 if regs.len() < nb + WINDOW {
                                     regs.resize(nb + 2 * WINDOW, Value::UNDEFINED);
                                 }
-                                frames.push(Frame { fid: gfid as u32, pc: gpc, base: nb as u32, ret: d, kind: FrameKind::Gen, clo: h.words[gh + G_CLO], gen: this });
+                                frames.push(Frame { fid: gfid as u32, pc: gpc, base: nb as u32, ret: d, kind: FrameKind::Gen, clo: unsafe { *h.words.get_unchecked(gh + G_CLO) }, gen: this });
                                 func = &prog.funcs[gfid];
                                 code = &func.code;
                                 base = nb;
@@ -764,7 +771,7 @@ impl Vm {
                                 w = win(regs, base, func.nregs);
                                 let n = func.nregs as usize;
                                 w[..n].copy_from_slice(&h.words[gh + G_REGS..gh + G_REGS + n]);
-                                h.words[gh + G_STATE] = Value::num(GEN_RUNNING);
+                                *unsafe { h.words.get_unchecked_mut(gh + G_STATE) } = Value::num(GEN_RUNNING);
                                 if state == GEN_SUSPENDED {
                                     w[dst] = sent;
                                 } else {
@@ -780,17 +787,17 @@ impl Vm {
                 Op::New { d, f, s, argc } => {
                     edge!(true);
                     let cv = r!(f);
-                    let ok = cv.as_obj().filter(|c| h_kind(h.words[*c as usize].as_raw()) == K_CLOSURE);
+                    let ok = cv.as_obj().filter(|c| h_kind(unsafe { *h.words.get_unchecked(*c as usize) }.as_raw()) == K_CLOSURE);
                     let Some(ch) = ok else { fail!(Error::Type("not a constructor")) };
                     let ch = ch as usize;
-                    let nfid = h.words[ch + CL_FUNC].as_raw() as usize;
+                    let nfid = unsafe { *h.words.get_unchecked(ch + CL_FUNC) }.as_raw() as usize;
                     if prog.funcs[nfid].kind == Kind::Generator {
                         fail!(Error::Type("not a constructor"))
                     }
-                    if h.words[ch + CL_PROTO].as_obj().is_none() {
+                    if unsafe { *h.words.get_unchecked(ch + CL_PROTO) }.as_obj().is_none() {
                         fail!(Error::Unsupported("new of a function with no class prototype"))
                     }
-                    let ishape = h.words[ch + CL_ISHAPE].as_raw() as u32;
+                    let ishape = unsafe { *h.words.get_unchecked(ch + CL_ISHAPE) }.as_raw() as u32;
                     let cap = shapes[ishape as usize].cap as usize;
                     let at = alloc!(SLOT0 + cap);
                     place(&mut h.words, at, &[hdr(K_OBJ, cap, SLOT0 + cap, ishape), Value::UNDEFINED]);
@@ -821,7 +828,7 @@ impl Vm {
                             let at = alloc!(4);
                             let v = r!(s);
                             let gh = hd(frames.last().unwrap().gen);
-                            h.words[gh + G_STATE] = Value::num(GEN_DONE);
+                            *unsafe { h.words.get_unchecked_mut(gh + G_STATE) } = Value::num(GEN_DONE);
                             iter_result(&mut h.words, at, v, true);
                             Value::obj(at as u32)
                         }
@@ -839,9 +846,9 @@ impl Vm {
                     let gh = hd(fr.gen);
                     let n = func.nregs as usize;
                     h.words[gh + G_REGS..gh + G_REGS + n].copy_from_slice(&w[..n]);
-                    h.words[gh + G_PC] = Value::raw(pc as u64);
-                    h.words[gh + G_DST] = Value::raw(d as u64);
-                    h.words[gh + G_STATE] = Value::num(GEN_SUSPENDED);
+                    *unsafe { h.words.get_unchecked_mut(gh + G_PC) } = Value::raw(pc as u64);
+                    *unsafe { h.words.get_unchecked_mut(gh + G_DST) } = Value::raw(d as u64);
+                    *unsafe { h.words.get_unchecked_mut(gh + G_STATE) } = Value::num(GEN_SUSPENDED);
                     iter_result(&mut h.words, at, v, false);
                     frames.pop();
                     back!(fr, Value::obj(at as u32));
