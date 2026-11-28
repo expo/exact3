@@ -201,6 +201,23 @@ impl Realm {
 
     pub(super) fn iterator_result(&mut self, value: V, done: bool) -> Run<V> {
         self.root(value)?;
+        // From fuel schedule 6 a result is made with its final shape in one
+        // record, debited a unit a field.
+        if self.fuel_version() >= 6 && !self.rewrites() && !self.state.shapes.full() {
+            let shape = match self.iterator_result_shape {
+                Some(shape) => shape,
+                None => {
+                    let value = self.transition(shape::ShapeId(0), b"value")?;
+                    self.transition(value, b"done")?
+                }
+            };
+            if shape != shape::DICTIONARY {
+                self.iterator_result_shape = Some(shape);
+                self.spend(2)?;
+                let pairs = [V::UNDEFINED, value, V::UNDEFINED, V::bool(done)];
+                return self.pack_object(shape, &pairs, None);
+            }
+        }
         let result = self.empty_object()?;
         self.root(result)?;
         self.named(result, b"value", value)?;

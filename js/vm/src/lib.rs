@@ -187,6 +187,9 @@ pub struct Realm {
     /// The `values` function made this turn for an arguments object's
     /// `@@iterator`, kept as `constant_strings` are; or undefined.
     arguments_values: V,
+    /// The shape of `{value, done}`, once a result has been made with it;
+    /// a realm's shapes only grow.
+    iterator_result_shape: Option<shape::ShapeId>,
     resolved_view: Cell<Option<typed::ResolvedView>>,
     seam_stats: SeamStats,
     callback_depth: u32,
@@ -313,6 +316,7 @@ impl Realm {
             constant_strings_stale: false,
             names: Default::default(),
             arguments_values: V::UNDEFINED,
+            iterator_result_shape: None,
             resolved_view: Cell::new(None),
             seam_stats: Default::default(),
             callback_depth: 0,

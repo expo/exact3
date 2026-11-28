@@ -294,3 +294,33 @@ fn seeded_arguments_objects_share_their_iterator_function() {
         );
     }
 }
+
+const RESULTS: &str = "export function main(n) {
+    const xs = [1, 2, 3, 4];
+    let k = 0;
+    for (let i = 0; i < n; i++) {
+        const it = xs.values();
+        k += it.next().value;
+    }
+    return k;
+}";
+
+/// Records a turn puts for array iterators and their results: from fuel
+/// schedule 6 a `{value, done}` result is one record of its final shape,
+/// so an iteration puts its iterator and one result. The seed builds each
+/// result field by field, rewriting it.
+#[test]
+fn seeded_an_iterator_result_is_one_record() {
+    for size in [64, 512] {
+        let (direct, time) = warm_counts(RESULTS, size, |_| {});
+        let (seeded, _) = warm_counts(RESULTS, size, Realm::seed_rewrites);
+        let total = |c: &exact_js_vm::Counts| c.allocations.iter().map(|n| n.get()).sum::<u64>();
+        let (put, general) = (total(&direct), total(&seeded));
+        eprintln!("{size} results: {put} records put in {time:?}, general path {general}");
+        assert!(put <= 2 * size as u64 + 16, "{size}: {put} records");
+        assert!(
+            general >= 3 * size as u64,
+            "{size}: the general path puts {general}"
+        );
+    }
+}
