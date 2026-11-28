@@ -1,4 +1,4 @@
-use super::{column_census, engine, Case, Digest, Node, Outcome};
+use super::{column_census, engine, style_census, Case, Digest, Node, Outcome};
 use exact_kernel::{
     AlignItems, Dimension, Display, FlexDirection, JustifyContent, Kernel, NodeType, Offer, Op,
     Overflow, PositionType, PropId, StyleId, StyleProps,
@@ -33,12 +33,15 @@ include!(concat!(env!("OUT_DIR"), "/generators.rs"));
 pub struct Reading {
     pub context: String,
     pub outcome: Outcome,
+    /// The digest of the first differing turn's browser page.
+    pub difference_page: Option<u64>,
     pub accepted: usize,
     pub matched: usize,
     pub units: usize,
     pub turns: usize,
     pub digest: Digest,
     pub columns: column_census::Uses,
+    pub styles: style_census::Uses,
 }
 
 pub fn run(
@@ -190,6 +193,7 @@ fn judge(
     let mut first_partial = None;
     let mut first_unit = None;
     let mut first_difference = None;
+    let mut difference_page = None;
     let mut digest = Digest::new();
     let mut k = Kernel::with_monospace();
     k.apply(0, 0, &first).unwrap();
@@ -200,6 +204,8 @@ fn judge(
     let mut visited = 0;
     let mut context = String::new();
     let mut columns = column_census::Uses::default();
+    let mut styles = style_census::Uses::default();
+    let mut style_reader = style_census::Reader::default();
     for turn in 0..=rounds {
         visited += 1;
         if turn > 0 {
@@ -212,6 +218,7 @@ fn judge(
         let case = kernel_case(&k);
         if observe_columns {
             columns.extend(column_census::Uses::read(&case));
+            styles.extend(style_reader.read(&case, |_| false));
         }
         if turn == 0 {
             context = engine::context(&case).to_string();
@@ -229,6 +236,10 @@ fn judge(
         digest.outcome(&result);
         match result {
             Outcome::Differs(why) => {
+                if first_difference.is_none() {
+                    difference_page =
+                        Some(super::departures::digest(&super::departures::page(&case)));
+                }
                 first_difference.get_or_insert_with(|| {
                     (
                         engine::context(&case).to_owned(),
@@ -259,6 +270,7 @@ fn judge(
             }
             Outcome::Matched => (),
             Outcome::Derived(why) => panic!("a generated world derives no field: {why}"),
+            Outcome::Departs(why) => panic!("a turn is never classified a departure: {why}"),
         }
     }
     let (context, outcome) = first_difference
@@ -269,12 +281,14 @@ fn judge(
     Reading {
         context,
         outcome,
+        difference_page,
         accepted,
         matched,
         units,
         turns: visited,
         digest,
         columns,
+        styles,
     }
 }
 
@@ -622,4 +636,58 @@ fn unchanged_first_difference_cannot_hide_a_later_turn_change() {
         differing,
         record(Outcome::Unsupported("later input".into()))
     );
+}
+
+/// Prints one generated world's case at one turn, with the recording's frame
+/// a node (x, y, width, height, content width, content height) and the
+/// replay's outcome: where a reduction to a browser control starts. Set
+/// `EXACT_PARITY_WORLD` to `<family> <hex seed> <turn> <baseline|geometry>`.
+#[test]
+#[ignore = "an instrument: set EXACT_PARITY_WORLD"]
+fn print_world_turn() {
+    let spec = std::env::var("EXACT_PARITY_WORLD").expect("set EXACT_PARITY_WORLD");
+    let fields: Vec<&str> = spec.split_whitespace().collect();
+    let [family, seed, turn, mode] = fields[..] else {
+        panic!("expected <family> <hex seed> <turn> <baseline|geometry>")
+    };
+    let seed = u64::from_str_radix(seed, 16).unwrap();
+    let turn: usize = turn.parse().unwrap();
+    let mode = if mode == "baseline" {
+        Comparison::Baseline
+    } else {
+        Comparison::Geometry
+    };
+    let ProofCounts {
+        mut world, first, ..
+    } = match family {
+        "random" => run_random(seed, 40, mode),
+        "panes" => run_panes_counted(seed, 40, mode),
+        _ => run_multicol_counted(seed, mode),
+    };
+    let mut k = Kernel::with_monospace();
+    k.apply(0, 0, &first).unwrap();
+    let mut applied = 1;
+    for t in 0..=turn {
+        if t > 0 {
+            world.mutate();
+        }
+        for batch in &world.log[applied..] {
+            k.apply(0, applied as u64, batch).unwrap();
+            applied += 1;
+        }
+    }
+    let case = kernel_case(&k);
+    let expected = kernel_frames(&k, &case.nodes);
+    for (n, (_, frame)) in case.nodes.iter().zip(&expected) {
+        println!(
+            "{} parent={:?} {} css={} text={:?} recorded={:?}",
+            n.id, n.parent, n.kind, n.css, n.text, frame
+        );
+    }
+    println!(
+        "{:?}",
+        engine::with_expected(&case, 0., || kernel_frames(&k, &case.nodes))
+    );
+    let page = super::departures::page(&case);
+    println!("page {:016x} {page}", super::departures::digest(&page));
 }

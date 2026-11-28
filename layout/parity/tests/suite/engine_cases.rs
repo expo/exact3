@@ -405,7 +405,7 @@ fn normal_grid_inline_size_transfers_to_a_measured_leafs_block_axis() {
 }
 
 fn assert_frames(nodes: &[(Option<u32>, &str)], frames: &[[f64; 4]]) {
-    let case = Case {
+    let case = super::super::Case {
         nodes: nodes
             .iter()
             .enumerate()
@@ -544,7 +544,7 @@ fn overflowing_content_alignment_stays_at_the_start_of_a_scroll_container() {
                 let css = format!(
                     "width:100px;height:{height}px;padding-top:4px;align-content:{align};overflow-y:{overflow}"
                 );
-                let case = Case {
+                let case = super::super::Case {
                     nodes: vec![
                         super::super::Node::view(1, None, css.clone()),
                         super::super::Node::view(2, Some(1), "width:70px;height:39px".into()),
@@ -579,7 +579,7 @@ fn overflowing_content_alignment_stays_at_the_start_of_a_scroll_container() {
 
 #[test]
 fn a_nested_positioned_child_contributes_to_its_flex_containing_block() {
-    let case = Case {
+    let case = super::super::Case {
         nodes: vec![
             super::super::Node::view(1, None, "width:220px;height:110px".into()),
             super::super::Node::view(
@@ -618,7 +618,7 @@ fn a_nested_positioned_child_contributes_to_its_flex_containing_block() {
 #[test]
 fn unit_class_takes_only_the_nearer_grid_value_of_an_off_grid_recording() {
     let outcome = |height: f64, rule: ComparisonRule, x: Option<f64>| {
-        let case = Case {
+        let case = super::super::Case {
             nodes: vec![super::super::Node::view(
                 1,
                 None,
@@ -682,5 +682,51 @@ fn unit_class_takes_only_the_nearer_grid_value_of_an_off_grid_recording() {
     assert!(
         matches!(&beside, Outcome::Partial(detail) if detail.contains("recording unit")),
         "{beside:?}"
+    );
+}
+
+/// A flex root wrapped in the outer rectangle, with a 38.5 px top margin and
+/// an absolutely positioned child at `top: 23px`: the margin collapses
+/// through the rectangle and carries the child's containing block down, so
+/// the child is at 61.5 px, as the recording of `random/000001c3` turn 18
+/// and the pinned browser give it. Seed: without the lift the child is at
+/// 23 px.
+#[test]
+fn a_wrapped_roots_top_margin_moves_its_positioned_childs_containing_block() {
+    let case = super::super::Case {
+        nodes: vec![
+            super::super::Node::view(
+                1,
+                None,
+                "width:320px;height:480px;margin-top:38.5px;display:flex".into(),
+            ),
+            super::super::Node::view(
+                2,
+                Some(1),
+                "width:3px;height:10px;position:absolute;top:23px;left:6px".into(),
+            ),
+        ],
+        expected: vec![
+            (
+                1,
+                [Some(0.), Some(38.5), Some(320.), Some(480.), None, None],
+            ),
+            (2, [Some(6.), Some(61.5), Some(3.), Some(10.), None, None]),
+        ],
+        offer: super::super::definite(320., 480.),
+        root_margins: true,
+        flex_root_in_viewport: true,
+        ..Default::default()
+    };
+    let case = super::super::corpus::RecordedCase {
+        case,
+        ..Default::default()
+    };
+    assert_eq!(evaluate(&case, 0.), Outcome::Matched);
+    let mut seeded = case;
+    seeded.case.expected[1].1[1] = Some(23.);
+    assert_eq!(
+        evaluate(&seeded, 0.),
+        Outcome::Differs("#2 y expected 23 got 61.5".into())
     );
 }

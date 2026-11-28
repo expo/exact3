@@ -1,5 +1,6 @@
 //! Session-owned layout interfaces (LLP 1186).
 #![forbid(unsafe_code)]
+mod calculation;
 mod canonical;
 mod canonical_bytes;
 pub mod child_list;
@@ -16,6 +17,7 @@ pub mod shaper;
 pub mod space;
 pub mod style;
 pub mod types;
+pub use calculation::{CalcComparison, CalcFunction, CalcValue};
 pub use canonical::*;
 pub use child_list::*;
 pub use exact_layout_unit::*;

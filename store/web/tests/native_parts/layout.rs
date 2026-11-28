@@ -25,8 +25,7 @@ fn slot() -> Slot {
     Slot {
         store: 7,
         generation: 3,
-        manifest: 2,
-        manifest_id: 1,
+        next: 6,
         logs: [0, 4],
         ids: [0, 5],
         commit: 9,
@@ -56,7 +55,8 @@ fn a_list_of_139_run_files_is_refused() {
     // is not read.
     assert!(!fits(&layout(SLOT_FILES + 1)));
     let mut b = layout_slot_bytes(slot(), true, &layout(SLOT_FILES));
-    let count = 120 + 96;
+    // A head's layout begins at byte 112; its count of run files follows six table roots.
+    let count = 112 + 96;
     b[count..count + 4].copy_from_slice(&(SLOT_FILES as u32 + 1).to_le_bytes());
     let sum = crc32(&[&b[..4092]]);
     b[4092..].copy_from_slice(&sum.to_le_bytes());

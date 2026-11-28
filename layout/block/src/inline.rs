@@ -228,8 +228,16 @@ impl Paragraph {
                     f.hold(ctx, id);
                     self.fragments.insert(n, id);
                     let h = a.size.height + m.top + m.bottom;
+                    // An inline-block aligns its last baseline, a flex or grid
+                    // container its first (CSS Box Alignment 3 §9.1).
+                    let baseline = match s.display {
+                        Display::InlineFlex | Display::InlineGrid => {
+                            a.baselines.first.or(a.baselines.last)
+                        }
+                        _ => a.baselines.last,
+                    };
                     let base = if s.overflow == [Overflow::Visible; 2] {
-                        a.baselines.last.map_or(h, |v| m.top + v)
+                        baseline.map_or(h, |v| m.top + v)
                     } else {
                         h
                     };
@@ -279,6 +287,13 @@ impl Paragraph {
             let style = self.styles.len();
             let mut text_style = ctx.tree.text_style(n).clone();
             if let VerticalAlign::Length(LengthValue::Calc(id)) = text_style.vertical_align {
+                // The text engine resolves one linear entry against the line
+                // height; a comparison is refused by name.
+                if ctx.tree.calc_table().get(id).fraction.is_infinite() {
+                    return Ok(Some(FrameStep::Refuse(LayoutRefusal::UnlinkedSolver(
+                        "comparison vertical-align",
+                    ))));
+                }
                 let at = CalcId(self.vertical_calc.len() as u32);
                 self.vertical_calc.push(*ctx.tree.calc_table().get(id));
                 text_style.vertical_align = VerticalAlign::Length(LengthValue::Calc(at));

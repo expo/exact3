@@ -37,6 +37,159 @@ pub(super) struct Child {
     attempts: usize,
     export_origin: LayoutPoint,
     exports: Vec<ExclusionRect>,
+    /// The box's inline alignment and whether it is safe (CSS Box
+    /// Alignment 3 §6.1); none for `normal` and `stretch`.
+    justify: Option<(Justify, bool)>,
+}
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Justify {
+    Start,
+    Center,
+    End,
+}
+/// The inline alignment rules, linked only by a frame built with them
+/// (`BlockFrame::with_block_alignment`).
+pub(crate) struct Alignment {
+    pub(crate) block: fn(&BoxStyle, &BoxStyle) -> Option<(Justify, bool)>,
+    /// The static-position rectangle of a positioned child, given the
+    /// parent's inner inline size.
+    /// A positioned box between two inline insets is aligned in its
+    /// inset-modified containing block, which this rule does not do: it is
+    /// refused by name.
+    pub(crate) positioned:
+        fn(&BoxStyle, &BoxStyle, U) -> Result<Option<StaticPositionRect>, LayoutRefusal>,
+    /// The inline start offset of an aligned box from its spare space.
+    pub(crate) offset: fn((Justify, bool), U, U) -> U,
+}
+pub(crate) static ALIGNMENT: Alignment = Alignment {
+    block: block_justify,
+    positioned: |child, parent, width| {
+        // The browser applies a positioned box's own `align-self` in the
+        // block axis, which no block frame implements.
+        if !matches!(
+            child.grid_item.align_self,
+            GridAlignment::Standard(AlignSelf::Auto | AlignSelf::Normal | AlignSelf::Stretch)
+        ) {
+            return Err(LayoutRefusal::UnlinkedSolver("positioned block alignment"));
+        }
+        let Some(align) = positioned_justify(child, parent) else {
+            return Ok(None);
+        };
+        let own = !matches!(
+            child.grid_item.justify_self,
+            GridAlignment::Standard(AlignSelf::Auto | AlignSelf::Normal | AlignSelf::Stretch)
+        );
+        if own && child.inset[1] != LengthValue::Auto && child.inset[3] != LengthValue::Auto {
+            return Err(LayoutRefusal::UnlinkedSolver(
+                "positioned alignment between insets",
+            ));
+        }
+        Ok(Some(StaticPositionRect {
+            size: LayoutSize { width, height: Z },
+            align: [align, StaticAlignment::Near],
+        }))
+    },
+    offset: |(justify, safe), start, spare| match justify {
+        _ if safe && spare < Z => start,
+        Justify::Center => start + U::from_raw(spare.raw() / 2),
+        Justify::End => start + spare,
+        Justify::Start => start,
+    },
+};
+/// Whether a box asks its block container for an inline position, or a
+/// positioned box for a block-axis one: a frame without the alignment rules
+/// refuses it by name.
+#[inline(never)]
+pub fn requests_alignment(child: &BoxStyle, parent: &BoxStyle) -> bool {
+    let plain = |a: GridAlignment| {
+        matches!(
+            a,
+            GridAlignment::Standard(AlignSelf::Auto | AlignSelf::Normal | AlignSelf::Stretch)
+        )
+    };
+    !plain(child.grid_item.justify_self)
+        || !plain(parent.grid_container.justify_items)
+        || positioned(child) && !plain(child.grid_item.align_self)
+}
+/// `justify-self` of an in-flow block-level box, `auto` taking its parent's
+/// `justify-items`, in the parent's inline direction. An aligned box fits its
+/// content; auto inline margins then place it instead of the alignment, and
+/// `baseline` falls back to `start`.
+fn block_justify(child: &BoxStyle, parent: &BoxStyle) -> Option<(Justify, bool)> {
+    if positioned(child) || child.float != FloatSide::None {
+        return None;
+    }
+    resolve_justify(child, parent)
+}
+fn resolve_justify(child: &BoxStyle, parent: &BoxStyle) -> Option<(Justify, bool)> {
+    use GridAlignment as G;
+    let alignment = resolved_alignment(child, parent);
+    let same = child.writing.direction == parent.writing.direction;
+    let rtl = parent.writing.direction == Direction::Rtl;
+    let flip = |edge: bool| if edge { Justify::Start } else { Justify::End };
+    Some(match alignment {
+        G::Standard(a) | G::Safe(a) => (
+            match a {
+                AlignSelf::Start | AlignSelf::FlexStart | AlignSelf::Baseline => Justify::Start,
+                AlignSelf::End | AlignSelf::FlexEnd => Justify::End,
+                AlignSelf::Center => Justify::Center,
+                _ => return None,
+            },
+            matches!(alignment, G::Safe(_)),
+        ),
+        G::SelfStart { safe } => (flip(same), safe),
+        G::SelfEnd { safe } => (flip(!same), safe),
+        G::Left { safe } => (flip(!rtl), safe),
+        G::Right { safe } => (flip(rtl), safe),
+    })
+}
+/// The physical inline alignment of an absolutely positioned box in its
+/// static parent's content box: its `justify-self`, `auto` taking that
+/// parent's `justify-items`. The pinned browser reads `left` and `right` as
+/// the parent's start and end for such a box, and holds an overflowing box
+/// at the start only for a `safe` in the box's own `justify-self`, not for
+/// one its parent's `justify-items` supplies.
+fn positioned_justify(child: &BoxStyle, parent: &BoxStyle) -> Option<StaticAlignment> {
+    let rtl = parent.writing.direction == Direction::Rtl;
+    let own = child.grid_item.justify_self != GridAlignment::Standard(AlignSelf::Auto);
+    let (edge, safe) = match resolve_justify(child, parent)? {
+        (_, safe) if is_left(child, parent) => (Justify::Start, safe),
+        (_, safe) if is_right(child, parent) => (Justify::End, safe),
+        edge => edge,
+    };
+    let safe = safe && own;
+    use StaticAlignment as A;
+    Some(match (edge, rtl, safe) {
+        (Justify::Center, false, true) => A::SafeCenterNear,
+        (Justify::Center, true, true) => A::SafeCenterFar,
+        (Justify::Center, ..) => A::Center,
+        (Justify::Start, false, _) => A::Near,
+        (Justify::Start, true, _) => A::Far,
+        (Justify::End, false, true) => A::SafeFar,
+        (Justify::End, true, true) => A::SafeNear,
+        (Justify::End, false, false) => A::Far,
+        (Justify::End, true, false) => A::Near,
+    })
+}
+fn resolved_alignment(child: &BoxStyle, parent: &BoxStyle) -> GridAlignment {
+    let own = child.grid_item.justify_self;
+    if own == GridAlignment::Standard(AlignSelf::Auto) {
+        parent.grid_container.justify_items
+    } else {
+        own
+    }
+}
+fn is_left(child: &BoxStyle, parent: &BoxStyle) -> bool {
+    matches!(
+        resolved_alignment(child, parent),
+        GridAlignment::Left { .. }
+    )
+}
+fn is_right(child: &BoxStyle, parent: &BoxStyle) -> bool {
+    matches!(
+        resolved_alignment(child, parent),
+        GridAlignment::Right { .. }
+    )
 }
 impl Child {
     pub fn new(
@@ -89,6 +242,9 @@ impl Child {
             attempts: 0,
             export_origin: LayoutPoint::default(),
             exports: vec![],
+            justify: f
+                .justify
+                .and_then(|rules| (rules.block)(s, ctx.tree.style(ctx.node))),
         })
     }
     fn reset_band(&mut self, f: &BlockFrame) {
@@ -114,9 +270,13 @@ impl Child {
             (self.m.left, self.m.right, auto(3), auto(1))
         };
         let spare = self.r - self.l - width - start - end;
-        let start = match (start_auto, end_auto) {
-            (true, true) => U::from_raw(spare.raw() / 2).max(Z),
-            (true, false) => spare.max(Z),
+        let start = match (start_auto, end_auto, self.justify) {
+            (true, true, _) => U::from_raw(spare.raw() / 2).max(Z),
+            (true, false, _) => spare.max(Z),
+            (false, false, Some(justify)) => match f.justify {
+                Some(rules) => (rules.offset)(justify, start, spare),
+                None => start,
+            },
             _ => start,
         };
         if rtl {
@@ -342,7 +502,8 @@ impl Child {
                 }
                 // A normal in-flow box takes the free band's width. Its
                 // own used border box decides whether it has to move down.
-                if self.float && self.preferred.is_none() {
+                // A float and an aligned box fit their content.
+                if (self.float || self.justify.is_some()) && self.preferred.is_none() {
                     self.stage = Stage::Intrinsic;
                     return f.ask_intrinsic(ctx, self.node);
                 }
@@ -395,7 +556,8 @@ impl Child {
                         return FrameStep::Continue;
                     }
                 }
-                let width = if self.float {
+                let fits = self.float || self.justify.is_some();
+                let width = if fits {
                     self.preferred
                         .unwrap_or(Z)
                         .min(available)
@@ -403,7 +565,7 @@ impl Child {
                 } else {
                     available
                 };
-                if self.float && s.size[0] == LengthValue::Auto {
+                if fits && s.size[0] == LengthValue::Auto {
                     self.space.fixed[0] = Some((width, Definite(true)))
                 }
                 if self.float || matches!(self.space.available[0], Available::Definite(_)) {

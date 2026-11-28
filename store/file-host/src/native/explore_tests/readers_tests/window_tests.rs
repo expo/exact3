@@ -33,7 +33,7 @@ pub(super) fn encode(image: &Image) -> String {
     out
 }
 
-pub(super) fn decode(text: &str) -> Image {
+pub(crate) fn decode(text: &str) -> Image {
     let mut image = Image::new();
     for part in text.split('@').filter(|p| !p.is_empty()) {
         let (name, body) = part.split_once('\n').unwrap();
@@ -145,15 +145,16 @@ fn in_a_recoverys_window_a_reader_in_another_process_reads_under_its_heads_root(
     );
 }
 
-/// An image the cut model gives: twenty strict commits under a small level size ("layout"
-/// in `readers_tests`), cut in the maintenance after the first commit before the slots
-/// file's sync (call 1, operation 12, image `1ebd072fff7e3243`). The freeze's root,
-/// generation 3, naming the frozen `l2` and the live `l3`, landed unsynced; the strict
-/// commit's later head was torn; the only valid head is generation 2's first, which names
-/// `l2` to its header. The reader reads under that head's root, generation 2, and returns
-/// commit 0, what the head names; commit 1, acknowledged after it, is what a reader may lack
-/// after a cut. The seeded pairing reads the frozen log the newer root's manifest says
-/// holds commit 1 to its header and refuses the store.
+/// An image the cut model gives: a store under the small level size ("layout" in
+/// `readers_tests`, identities from `with_draws(0x5eed)`), cut in the maintenance after the
+/// first strict commit before the slots file's sync (the eighth operation that changes what
+/// a cut leaves, image `c6cce3e908d1f706`). The freeze's root, generation 3, naming the
+/// frozen `l2` and the live `l3` and carrying next file number 5, landed unsynced; the
+/// strict commit's later head was torn; the only valid head is generation 2's first, which
+/// names `l2` to its header. The reader reads under that head's root, generation 2, and
+/// returns commit 0, what the head names; commit 1, acknowledged after it, is what a reader
+/// may lack after a cut. The seeded pairing reads the frozen log the newer root says holds
+/// commit 1 to its header and refuses the store.
 #[test]
 fn over_a_freezes_unsynced_root_a_reader_in_another_process_reads_the_older_head() {
     let image = decode(include_str!("freeze-window.txt"));
@@ -169,10 +170,10 @@ fn over_a_freezes_unsynced_root_a_reader_in_another_process_reads_the_older_head
 }
 
 /// An image the cut model gives in the layout history (call 17, maintenance after the ninth
-/// strict commit, cut before the slots file's sync, image `be1b93f4600ef800`). The freeze's
-/// root, generation 30, landed: it names `l27`, frozen, which holds commit 9 and which the
-/// freeze synced before writing that root, and `l28`, live, whose header begins at commit
-/// 10. Its first head was written over the slot holding commit 9's head and torn, so the
+/// strict commit, cut before the slots file's sync, image `f5cd955d5afea1ac`). The freeze's
+/// root, generation 30 with next file number 30, landed: it names `l27`, frozen, which
+/// holds commit 9 and which the freeze synced before writing that root, and `l28`, live,
+/// whose header begins at commit 10. Its first head was written over the slot holding commit 9's head and torn, so the
 /// one valid head is generation 37, written under root 29 while `l27` was live, and it names
 /// `l27` to its header. Every run file staged and unused (`r11`, `r19`, `r23` to `r26`) is
 /// empty and named by no root.

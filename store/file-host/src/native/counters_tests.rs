@@ -1,5 +1,5 @@
-//! Counters (LLP 1172.026.004.002.001 §6, O7): the epoch, the last commit, the manifest
-//! number and the next file number each refuse at open with `CannotRecover` naming the
+//! Counters (LLP 1172.026.004.002.001 §6, O7): the epoch, the last commit and the next
+//! file number, which the root carries, each refuse at open with `CannotRecover` naming the
 //! counter when they cannot advance.
 use super::explore_tests::Defect;
 use super::*;
@@ -18,7 +18,7 @@ fn store() -> (tempfile::TempDir, PathBuf) {
     (root, active)
 }
 
-/// Sets `counter` of the selected root, or of its manifest, to its maximum, resealed.
+/// Sets `counter` of the selected root to its maximum, resealed.
 fn at_maximum(active: &Path, counter: &str) {
     let path = active.join("0");
     let mut slots = fs::read(&path).unwrap();
@@ -26,21 +26,10 @@ fn at_maximum(active: &Path, counter: &str) {
     let selected = (0..3)
         .max_by_key(|&i| unit(&slots, i).map(|r| r.generation))
         .unwrap();
-    let root = unit(&slots, selected).unwrap();
     let (at, bytes) = match counter {
         "epoch" => (40, u64::MAX.to_le_bytes().to_vec()),
-        "last commit" => (88, u64::MAX.to_le_bytes().to_vec()),
-        "manifest number" => (32, u64::from(u32::MAX).to_le_bytes().to_vec()),
-        _ => {
-            let name = active.join(format!("m{}", root.manifest));
-            let file = fs::read(&name).unwrap();
-            let slot = manifest_slot(&file, root.store, root.manifest_id).unwrap();
-            let (_, _, logs, first) = manifest_files(&slot).unwrap();
-            let epoch = u64::from_le_bytes(slot[24..32].try_into().unwrap());
-            let slot = manifest_with(&slot, logs, first, epoch, u32::MAX).unwrap();
-            fs::write(name, manifest_file(&slot, root.store, root.manifest_id)).unwrap();
-            return;
-        }
+        "last commit" => (80, u64::MAX.to_le_bytes().to_vec()),
+        _ => (48, u32::MAX.to_le_bytes().to_vec()),
     };
     let unit = &mut slots[selected * UNIT..(selected + 1) * UNIT];
     unit[at..at + bytes.len()].copy_from_slice(&bytes);
@@ -51,12 +40,7 @@ fn at_maximum(active: &Path, counter: &str) {
 
 /// What an open answers with each counter at its maximum, under `defect`.
 fn opens(defect: Defect) -> Vec<(&'static str, Result<(), Refusal>)> {
-    let counters = [
-        "epoch",
-        "last commit",
-        "manifest number",
-        "next file number",
-    ];
+    let counters = ["epoch", "last commit", "next file number"];
     let mut out = Vec::new();
     for counter in counters {
         let (root, active) = store();
@@ -73,12 +57,7 @@ fn opens(defect: Defect) -> Vec<(&'static str, Result<(), Refusal>)> {
 
 /// What the independent reader answers with each counter at its maximum.
 fn reads() -> Vec<(&'static str, exact_store_reader::Outcome)> {
-    let counters = [
-        "epoch",
-        "last commit",
-        "manifest number",
-        "next file number",
-    ];
+    let counters = ["epoch", "last commit", "next file number"];
     let mut out = Vec::new();
     for counter in counters {
         let (root, active) = store();

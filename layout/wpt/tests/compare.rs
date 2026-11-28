@@ -341,8 +341,7 @@ fn margin_bound(laid: &LaidOut, value: LengthValue, widest: f64) -> f64 {
         LengthValue::Percent(percent) => (0., f64::from(percent) / 100.),
         LengthValue::AuthoredPercent(percent) => (0., percent.fraction()),
         LengthValue::Calc(id) => {
-            let calc = laid.job.tree().calc.get(id);
-            (calc.px, calc.fraction + calc.percent.fraction())
+            return laid.job.tree().calc.upper_bound(id, widest).max(0.);
         }
         LengthValue::Auto => (0., 0.),
     };

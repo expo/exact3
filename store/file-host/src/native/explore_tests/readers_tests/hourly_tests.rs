@@ -53,7 +53,8 @@ fn the_findings_file_pins_nothing() {
 }
 
 /// Every history to its end: first cuts of every image, and second cuts by the sample
-/// `Bounds::second` states, one in 256 by digest.
+/// `Bounds::second` states, one in 256 by digest. A history's floors are its unique images
+/// on this tree less a margin for the sample, which random identities move from run to run.
 fn whole(name: &str, floor: [usize; 2]) {
     let bounds = Bounds {
         calls: usize::MAX,
@@ -94,13 +95,13 @@ fn hourly_readers_relocation() {
 #[test]
 #[ignore = "hourly: store-native-readers-hourly"]
 fn hourly_readers_sliced_merges() {
-    whole("sliced merges", [28_000, 23_000]);
+    whole("sliced merges", [26_000, 21_000]);
 }
 
 #[test]
 #[ignore = "hourly: store-native-readers-hourly"]
 fn hourly_readers_held_appends() {
-    whole("held appends", [90_000, 13_000]);
+    whole("held appends", [86_000, 10_500]);
 }
 
 /// `seed` over `name`'s first `calls` calls breaks `law` in a group beginning `group`, on

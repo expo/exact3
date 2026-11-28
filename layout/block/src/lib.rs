@@ -1,6 +1,8 @@
 //! Resumable block and inline formatting (LLP 1186).
 #![forbid(unsafe_code)]
 mod bands;
+mod button;
+mod clamp;
 mod content_alignment;
 mod flow;
 mod geometry;
@@ -12,7 +14,10 @@ mod position;
 pub mod positioned;
 mod shaper;
 
+pub use button::{button_fits, configure_button_content, ButtonFrame};
+pub use clamp::{ClampFrame, ClampSizes};
 use exact_layout::*;
+pub use flow::requests_alignment;
 use flow::Child;
 pub use geometry::Metrics as BlockMetrics;
 use geometry::*;
@@ -126,6 +131,8 @@ pub struct BlockFrame {
     walk: Vec<(NodeKey, usize)>,
     child: Option<Child>,
     paragraph: Option<Box<dyn InlinePhase>>,
+    /// Inline alignment of block-level and positioned children, when built in.
+    justify: Option<&'static flow::Alignment>,
     arena: Option<FragmentArena>,
     refs: Vec<FragmentId>,
     root: Option<FragmentId>,
@@ -194,6 +201,7 @@ impl BlockFrame {
             QuestionKind::Layout(s) | QuestionKind::Measure(s) => s.clone(),
         };
         Self {
+            justify: None,
             shape_bands: None,
             balance: None,
             inline: None,
@@ -254,6 +262,13 @@ impl BlockFrame {
     /// Glyph requests still cross the job's ticketed batch boundary.
     pub fn with_font_services(mut self, host: Box<dyn Shaper>) -> Self {
         self.font_services = Some(host);
+        self
+    }
+    /// Aligns block-level and absolutely positioned children inline from
+    /// `justify-self` and `justify-items` (CSS Box Alignment 3 §6.1). A frame
+    /// built without it refuses such a child as `UnlinkedSolver("block alignment")`.
+    pub fn with_block_alignment(mut self) -> Self {
+        self.justify = Some(&flow::ALIGNMENT);
         self
     }
     pub fn with_inline_policies(
@@ -613,11 +628,28 @@ impl BlockFrame {
         if s.display == Display::None {
             return FrameStep::Continue;
         }
+        if self.justify.is_none()
+            && !self.intrinsic()
+            && flow::requests_alignment(s, ctx.tree.style(ctx.node))
+        {
+            return FrameStep::Refuse(LayoutRefusal::UnlinkedSolver("block alignment"));
+        }
         if positioned(s) {
             if !self.intrinsic() {
                 let writing = ctx.tree.style(ctx.node).writing;
+                // An aligned box with automatic inline insets is aligned in
+                // its parent's content box (CSS Box Alignment 3 §6.1).
+                let aligned = match (self.justify, self.metrics.inner(0)) {
+                    (Some(rules), Some(inner)) => {
+                        match (rules.positioned)(s, ctx.tree.style(ctx.node), inner) {
+                            Ok(aligned) => aligned,
+                            Err(refusal) => return FrameStep::Refuse(refusal),
+                        }
+                    }
+                    _ => None,
+                };
                 let x = match self.metrics.inner(0) {
-                    Some(inner) if writing.direction == Direction::Rtl => {
+                    Some(inner) if writing.direction == Direction::Rtl && aligned.is_none() => {
                         self.metrics.start.x + inner
                     }
                     _ => self.metrics.start.x,
@@ -630,7 +662,7 @@ impl BlockFrame {
                     ),
                     static_writing: writing,
                     containing_block: None,
-                    static_rect: None,
+                    static_rect: aligned,
                 });
             }
         } else if self.intrinsic() {

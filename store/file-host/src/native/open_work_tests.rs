@@ -18,8 +18,8 @@ const RUN_OPENS: u64 = 6;
 const RUN_READS: u64 = 12;
 const RUN_BYTES: u64 = 6 * 4096 + 6 * 64;
 /// What an open after a close that left the log empty reads besides run files: the
-/// selector, the slots, the manifest, the log's 1 MiB step, and 16 random bytes.
-const EMPTY_BYTES: u64 = 64 + 5 * 4096 + 212 + (1 << 20) + 16;
+/// selector, the slots, the log's 1 MiB step, and 16 random bytes.
+const EMPTY_BYTES: u64 = 64 + 5 * 4096 + (1 << 20) + 16;
 
 /// The scaled store of the list-page tests: run files sealed at 4 KiB.
 fn host(seed: Seed, defect: Defect) -> NativeDirectory {
@@ -87,6 +87,8 @@ fn total(w: &Work) -> Count {
         read_bytes: a.read_bytes + c.read_bytes,
         lengths: a.lengths + c.lengths,
         listings: a.listings + c.listings,
+        creates: a.creates + c.creates,
+        unlinks: a.unlinks + c.unlinks,
     })
 }
 

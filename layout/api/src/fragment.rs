@@ -361,6 +361,10 @@ impl FragmentArena {
             .expect("unknown lines")
             .clone()
     }
+    /// Reads a line payload in place, without copying it.
+    pub fn with_lines<R>(&self, id: LinesId, read: impl FnOnce(&[u8]) -> R) -> R {
+        read(self.store.borrow().lines.get(id.0).expect("unknown lines"))
+    }
     pub fn release_lines(&self, id: LinesId) {
         self.store.borrow_mut().lines.release(id.0);
     }

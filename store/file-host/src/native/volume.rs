@@ -54,9 +54,12 @@ pub(crate) struct Volume {
     pub(super) anchor: Option<usize>,
     pub(super) first_head: Option<usize>,
     head_generation: u64,
+    /// The engine's two manifest slots, kept in memory: no manifest file exists, and an
+    /// open shows the engine its manifest from the root (LLP 1172.026.004.002.003 §4).
     pub(super) manifests: [Vec<u8>; 2],
-    /// The manifest file the root names, as read, and the next file number it states.
-    pub(super) manifest_next: u32,
+    /// The next file number the next root carries: the root's, raised past every number
+    /// this session makes, so no number a root covered is made again after a cut.
+    pub(super) next: u32,
     pub(super) files: BTreeMap<u32, Entry>,
     /// Numbers the engine made that no write has given a kind yet: a file is made at its
     /// final name, `l<n>` or `r<n>`, by its first write.
@@ -68,9 +71,6 @@ pub(crate) struct Volume {
     /// each one's header is written at its first write.
     unheaded: BTreeMap<u32, bool>,
     pub(super) names: Names,
-    /// Manifests a publication replaced, unlinked once the root naming its successor has
-    /// its first head synced.
-    retired: Vec<PathBuf>,
     #[cfg(feature = "observe")]
     pub(super) retirements: u64,
     /// While the engine opens: a flush of the live log is the open's to settle.
@@ -80,19 +80,17 @@ pub(crate) struct Volume {
     /// While creation's engine writes its first log under the staging name: the files are
     /// synced, and named and published by creation's own steps (§5).
     creating: bool,
-    /// Each manifest slot as it was before a write the next flush publishes: a publication
-    /// refused before its first visible write leaves the slot as it was (§4).
-    replaced: [Option<Vec<u8>>; 2],
     /// The witness an uncopied strict group owes, and the work served since its reply.
     pub(super) witness: super::witness::Witness,
     /// The run files whose descriptors are open, at most a cap of them.
     pub(super) handles: super::handles::Handles,
 }
-/// The host's names inside an incarnation besides `0`, matched exactly: `l`, `r` or `m`
-/// followed by a decimal number without leading zeros.
+/// The host's names inside an incarnation besides `0`, matched exactly: `l` or `r`
+/// followed by a decimal number without leading zeros. No other name is the host's: the
+/// sweep leaves it in place.
 pub(super) fn own_name(name: &str) -> bool {
     let decimal = |n: &str| n.parse::<u32>().is_ok_and(|id| id.to_string() == n);
-    name.strip_prefix(['l', 'r', 'm']).is_some_and(decimal)
+    name.strip_prefix(['l', 'r']).is_some_and(decimal)
 }
 impl Volume {
     /// Creation's step 2 (§5): the slots file made in the staged incarnation, at its
@@ -139,19 +137,17 @@ impl Volume {
             first_head: None,
             head_generation: 0,
             manifests: Default::default(),
-            manifest_next: 0,
+            next: 0,
             files: BTreeMap::new(),
             pending: Default::default(),
             uncovered: Default::default(),
             unheaded: BTreeMap::new(),
             names,
-            retired: Vec::new(),
             #[cfg(feature = "observe")]
             retirements: 0,
             opening: false,
             swept: false,
             creating: false,
-            replaced: Default::default(),
             witness: Default::default(),
             handles: super::handles::Handles::new(),
         })
@@ -181,6 +177,9 @@ impl Volume {
         v.names.read(&v.dir.join("0")).map_err(host_error)?;
         v.slots.read_exact_at(&mut bytes, 0).map_err(missing)?;
         names::tally(&v.dir.join("0"), names::Op::Read(bytes.len()));
+        if !v.seeded("VersionUnchecked") {
+            exact_store_web::native::slots_version(&bytes)?;
+        }
         let slots = read_slots(&bytes, selector.store)?;
         let root = slots.root;
         // A counter that cannot advance is damage, since no store reaches its maximum
@@ -188,10 +187,7 @@ impl Volume {
         let stuck = [
             (root.epoch == u64::MAX, "epoch"),
             (root.commit == u64::MAX, "last commit"),
-            (
-                u32::try_from(root.generation + 1).is_err(),
-                "manifest number",
-            ),
+            (root.next == u32::MAX, "next file number"),
         ];
         if let Some((_, counter)) = stuck.iter().find(|s| s.0 && !v.seeded("CountersUnchecked")) {
             return Err(damage(&format!("the {counter} cannot advance")));
@@ -217,41 +213,30 @@ impl Volume {
             .map(|h| h.generation)
             .max()
             .unwrap_or(0);
-        let name = v.dir.join(format!("m{}", root.manifest));
-        v.names.read(&name).map_err(host_error)?;
-        let file = names::read_whole(&name).map_err(missing)?;
-        let mut manifest = manifest_slot(&file, selector.store, root.manifest_id)?;
-        let (generation, runs, _, _) = manifest_files(&manifest)?;
-        v.manifest_next = u32::from_le_bytes(manifest[32..36].try_into().unwrap());
-        if v.manifest_next == u32::MAX && !v.seeded("CountersUnchecked") {
-            return Err(damage("the next file number cannot advance"));
+        // The engine is shown its manifest from the root: the root's generation, the epoch
+        // the open is granted, which the open records in a root before it returns, the next
+        // file number and the logs; no run of format 1, and first commit 1, since the root's
+        // commit field is the last commit the runs hold (LLP 1172.026.004.002.000 §2.6).
+        #[cfg(test)]
+        if v.seeded("OpenReadsManifest") {
+            let _ = names::read_whole(&v.dir.join(format!("m{}", root.generation)));
         }
-        // A publication of runs writes the root alone: its logs stand, and the root's commit
-        // field is the last commit the runs hold. Format 1's view of a manifest listing no
-        // run of format 1 states first commit 1, and the epoch the open is granted, which
-        // the open records in a root before it returns.
-        if runs.is_empty() {
-            let shown = manifest_with(&manifest, root.logs, 1, epoch, v.manifest_next);
-            manifest = shown.ok_or_else(|| damage("root disagrees with its manifest"))?;
+        let logs = root.logs;
+        v.next = root.next;
+        #[cfg(test)]
+        if v.seeded("NextFromListing") {
+            let listed = fs::read_dir(&v.dir).map_err(host_error)?.filter_map(|e| {
+                let name = e.ok()?.file_name().into_string().ok()?;
+                own_name(&name).then(|| name[1..].parse::<u32>().ok())?
+            });
+            v.next = listed.max().unwrap_or(2) + 1;
         }
-        let (generation, runs, logs, first) = match manifest_files(&manifest)? {
-            (_, runs, logs, first) => (generation, runs, logs, first),
-        };
-        if logs != root.logs
-            || (!runs.is_empty() && first.checked_sub(1) != Some(root.commit))
-            || logs[1] == 0
-            || generation == 0
-        {
-            return Err(damage("root disagrees with its manifest"));
-        }
-        change_header(&mut manifest, 2, 1)?;
-        v.manifests[((generation - 1) % 2) as usize] = manifest;
-        let parted: Vec<u32> = v.layout.files.iter().map(|f| f.number).collect();
-        let mut files: Vec<(u32, String, Option<u64>)> = runs
-            .into_iter()
-            .chain(parted)
-            .map(|n| (n, format!("r{n}"), None))
-            .collect();
+        let shown = manifest_shown(root.generation, epoch, v.next, logs);
+        v.manifests[((root.generation - 1) % 2) as usize] =
+            shown.ok_or_else(|| damage("the root names no log the engine reads"))?;
+        let parted = v.layout.files.iter().map(|f| f.number);
+        let mut files: Vec<(u32, String, Option<u64>)> =
+            parted.map(|n| (n, format!("r{n}"), None)).collect();
         for i in (0..2).filter(|&i| logs[i] != 0) {
             files.push((logs[i], root.log_name(i), Some(root.ids[i])));
         }
@@ -282,12 +267,12 @@ impl Volume {
                         .ok_or_else(|| damage("short log header"))?
                         .try_into()
                         .unwrap();
-                    if change_header(&mut hdr, 2, 1)? != 2 {
-                        return Err(damage("manifest names a file of the wrong kind"));
+                    if change_header(&mut hdr, VERSION, 1)? != 2 {
+                        return Err(damage("root names a file of the wrong kind"));
                     }
                     (Contents::Log(Log::load(&bytes, ids(id))?), Some(length))
                 }
-                _ => return Err(damage("manifest names a file of the wrong kind")),
+                _ => return Err(damage("root names a file of the wrong kind")),
             };
             let id = id.or(named.map(|f| f.id));
             v.files.insert(
@@ -483,6 +468,7 @@ impl Volume {
             self.room_for_one();
         }
         let file = self.opening(&format!("making {name}"), |n| n.fresh(&path))?;
+        self.next = self.next.max(n.saturating_add(1));
         self.pending.remove(&n);
         self.files.insert(
             n,
@@ -513,16 +499,15 @@ impl Volume {
         }
         Ok(())
     }
-    /// A root naming `logs`, the manifest `manifest` and the layout's commit, at the next
-    /// generation and the open's epoch.
-    fn next_root(&self, manifest: (u32, u64), logs: [u32; 2], commit: u64) -> io::Result<Slot> {
+    /// A root naming `logs` and the layout's commit, at the next generation, the open's
+    /// epoch and the next file number: the engine's `next` or past every file made since.
+    fn next_root(&self, next: u32, logs: [u32; 2], commit: u64) -> io::Result<Slot> {
         let mut root = Slot {
             store: self.selector.store,
             generation: (self.root.generation.checked_add(1)).ok_or(io::ErrorKind::StorageFull)?,
             epoch: self.root.epoch.max(self.epoch),
-            manifest: manifest.0,
+            next: next.max(self.next),
             flags: self.root.flags & SELECTED,
-            manifest_id: manifest.1,
             logs,
             commit,
             ..Slot::default()
@@ -598,31 +583,23 @@ impl Volume {
         Ok(())
     }
     /// Creation's steps 3 to 6 (§5), once the engine has written and synced the first log:
-    /// the manifest, and a root without `selected` with its first head in the slots file,
-    /// each synced, then the staged incarnation's directory; the incarnation renamed to
-    /// `active` and the partition directory synced; the selector; then the root recording
-    /// it, synced, and its first head.
+    /// a root without `selected` with its first head in the slots file, synced, then the
+    /// staged incarnation's directory; the incarnation renamed to `active` and the
+    /// partition directory synced; the selector; then the root recording it, synced, and
+    /// its first head.
     pub fn complete(&mut self, active: PathBuf) -> io::Result<()> {
         self.creating = false;
-        let generation = |m: &Vec<u8>| {
-            let mut two = m.clone();
-            change_header(&mut two, 1, 2).ok()?;
-            manifest_files(&two).ok().map(|f| f.0)
-        };
-        let mut manifest = (self.manifests.iter())
-            .filter(|m| !m.is_empty())
-            .max_by_key(|m| generation(m))
-            .ok_or(io::ErrorKind::InvalidData)?
-            .clone();
-        change_header(&mut manifest, 1, 2).map_err(data_error)?;
-        let (_, runs, logs, _) = manifest_files(&manifest).map_err(data_error)?;
+        let stated = |m: &Vec<u8>| manifest_files(m).ok();
+        let (_, runs, logs, _, next) = (self.manifests.iter())
+            .filter_map(stated)
+            .max_by_key(|f| f.0)
+            .ok_or(io::ErrorKind::InvalidData)?;
         if !runs.is_empty() || logs[1] == 0 {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        let id = self.write_manifest(&manifest)?;
         // Their directory is synced below, before the incarnation has the name a selector gives.
         self.files.values_mut().for_each(|e| e.named = true);
-        let root = self.next_root((self.manifest_number()?, id), logs, self.root.commit)?;
+        let root = self.next_root(next, logs, self.root.commit)?;
         let bytes = layout_slot_bytes(root, false, &self.layout);
         self.names.put(&self.slots, 0, &bytes)?;
         (self.root, self.roots[0]) = (root, Some(root));
@@ -656,54 +633,17 @@ impl Volume {
         let generation = |i: usize| self.heads[i].map(|h| h.generation);
         usize::from(generation(1) < generation(0))
     }
-    fn publish(&mut self, mut manifest: Vec<u8>) -> io::Result<()> {
-        change_header(&mut manifest, 1, 2).map_err(data_error)?;
-        let (_, runs, logs, first) = manifest_files(&manifest).map_err(data_error)?;
-        let runs_named = !runs.is_empty();
-        for n in &runs {
-            if !self.files.get(n).ok_or(io::ErrorKind::NotFound)?.synced {
-                return Err(io::ErrorKind::InvalidData.into());
-            }
+    /// A freeze's publication: a root naming the logs and the next file number of the
+    /// manifest the engine wrote to its slot, which stays in memory; no file is made.
+    fn publish(&mut self, manifest: &[u8]) -> io::Result<()> {
+        let (_, runs, logs, _, next) = manifest_files(manifest).map_err(data_error)?;
+        if !runs.is_empty() {
+            return Err(io::ErrorKind::InvalidData.into());
         }
         self.name_files()?;
-        let id = self.write_manifest(&manifest)?;
-        self.sync_directory(self.dir.clone())?;
-        let commit = if runs_named {
-            first.saturating_sub(1)
-        } else {
-            self.root.commit
-        };
-        let number = self.manifest_number()?;
-        let root = self.next_root((number, id), logs, commit)?;
-        if self.root.manifest != 0 {
-            self.retired
-                .push(self.dir.join(format!("m{}", self.root.manifest)));
-        }
+        let root = self.next_root(next, logs, self.root.commit)?;
         let layout = self.layout.clone();
-        self.write_root(root, &layout)?;
-        self.cleanup()
-    }
-    /// A manifest takes the number of the root that first names it.
-    pub(super) fn manifest_number(&self) -> io::Result<u32> {
-        (self.root.generation + 1)
-            .try_into()
-            .map_err(|_| io::ErrorKind::StorageFull.into())
-    }
-    /// Makes the manifest file of the next root at its final name, written and synced;
-    /// the caller syncs the directory. Answers its identity.
-    pub(super) fn write_manifest(&mut self, manifest: &[u8]) -> io::Result<u64> {
-        let number = self.manifest_number()?;
-        let id = self.opening("the kernel's generator", Names::draw64)?;
-        let file = manifest_file(manifest, self.selector.store, id);
-        let path = self.dir.join(format!("m{number}"));
-        if self.names.exists(&path)? {
-            exact_store_files::NativeNames::unlink(&mut self.names, &path)?;
-        }
-        let what = format!("making m{number}");
-        let handle = self.opening(&what, |n| n.fresh(&path))?;
-        self.names.put(&handle, 0, &file)?;
-        self.names.barrier(&handle)?;
-        Ok(id)
+        self.write_root(root, &layout)
     }
     /// Syncs the directory once where a file this session made is not yet named.
     fn name_files(&mut self) -> io::Result<()> {
@@ -717,9 +657,8 @@ impl Volume {
     /// names is synced, then a root is written and synced naming the layout and the logs of
     /// the manifest last written to `slot`. No file is created or named.
     pub fn publish_layout(&mut self, layout: &Layout, slot: u32) -> io::Result<()> {
-        let mut manifest = self.manifests[slot as usize & 1].clone();
-        change_header(&mut manifest, 1, 2).map_err(data_error)?;
-        let (_, runs, logs, _) = manifest_files(&manifest).map_err(data_error)?;
+        let manifest = &self.manifests[slot as usize & 1];
+        let (_, runs, logs, _, next) = manifest_files(manifest).map_err(data_error)?;
         if !runs.is_empty() || logs[1] == 0 || !exact_store_web::native::fits(layout) {
             return Err(io::ErrorKind::InvalidData.into());
         }
@@ -738,10 +677,8 @@ impl Volume {
                 return Err(io::ErrorKind::InvalidData.into());
             }
         }
-        let r = self.root;
-        let root = self.next_root((r.manifest, r.manifest_id), logs, layout.commit)?;
-        self.write_root(root, layout)?;
-        self.cleanup()
+        let root = self.next_root(next, logs, layout.commit)?;
+        self.write_root(root, layout)
     }
     /// Stages run files (LLP 1172.026.004.002.003 §10): each made empty at its final name
     /// and its descriptor closed, then one directory sync names them all. A staged file's
@@ -779,17 +716,6 @@ impl Volume {
             }
         }
         Ok(ids)
-    }
-    /// Unlinks the manifests the last publication replaced, once its root has its first
-    /// head synced.
-    fn cleanup(&mut self) -> io::Result<()> {
-        while let Some(p) = self.retired.last().cloned() {
-            if self.names.exists(&p)? {
-                self.retire(&p)?;
-            }
-            self.retired.pop();
-        }
-        Ok(())
     }
     /// A head under the root naming each log's synced end, written where it changed: to
     /// the slot not holding the anchor's first head.
@@ -895,14 +821,10 @@ impl Volume {
         if n < 2 && self.creating {
             return Ok(());
         }
+        // A freeze's publication: its first file operation is the root's write, so a
+        // refusal of it is the stop and the engine's slot in memory is never read again.
         if n < 2 {
-            let published = self.publish(self.manifests[n as usize].clone());
-            let before = self.replaced[n as usize].take();
-            let refused = published.is_err() && !self.names.armed();
-            if let (true, Some(before)) = (refused && !self.seeded("ManifestViewKept"), before) {
-                self.manifests[n as usize] = before;
-            }
-            return published;
+            return self.publish(&self.manifests[n as usize].clone());
         }
         if self.pending.contains(&n) {
             return Ok(());
@@ -997,8 +919,7 @@ impl FileLayer for Volume {
             if at != 0 {
                 return Err(FileError::Host("manifest needs a complete write".into()));
             }
-            let before = std::mem::replace(&mut self.manifests[n as usize], first_one(b));
-            self.replaced[n as usize].get_or_insert(before);
+            self.manifests[n as usize] = first_one(b);
             return Ok(());
         }
         #[cfg(test)]
@@ -1111,13 +1032,11 @@ fn arm_run(names: &mut Names) {
 /// Format 1's view of a manifest that lists no run of format 1: its first commit is 1, and
 /// the root slot states the last commit the runs hold (LLP 1172.026.004.002.000 §2.6).
 fn first_one(b: &[u8]) -> Vec<u8> {
-    let mut two = b.to_vec();
-    let view = change_header(&mut two, 1, 2).ok().and_then(|_| {
-        let (_, runs, logs, first) = manifest_files(&two).ok()?;
-        let mut one = (runs.is_empty() && first > 1).then(|| manifest_logs(&two, logs, 1))??;
-        change_header(&mut one, 2, 1).ok()?;
-        Some(one)
-    });
+    let view = manifest_files(b)
+        .ok()
+        .and_then(|(_, runs, logs, first, _)| {
+            (runs.is_empty() && first > 1).then(|| manifest_logs(b, logs, 1))?
+        });
     view.unwrap_or_else(|| b.to_vec())
 }
 

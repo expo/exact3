@@ -181,8 +181,8 @@ fn advertises_root(path: &Path, host: &NativeDirectory) -> bool {
         .filter_map(|i| read_slot(&slots[i * UNIT..(i + 1) * UNIT], false))
         .any(|root| {
             let log = active.join(root.log_name(1));
-            (head.root, head.manifest, head.logs, head.identities)
-                == (root.generation, root.manifest, root.logs, root.ids)
+            (head.root, head.next, head.logs, head.identities)
+                == (root.generation, root.next, root.logs, root.ids)
                 && fs::metadata(log).is_ok_and(|m| head.ends[1] <= m.len())
         })
 }

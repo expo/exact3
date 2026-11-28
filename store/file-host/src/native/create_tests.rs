@@ -23,15 +23,16 @@ fn creation(present: bool) -> Count {
     c
 }
 
-/// Creation's figures (§5): 5 barriers, 4 directory syncs, 4 files made, no unlink, and
-/// 2 renames, 4 when the partition directory was present.
+/// Creation's figures (§5): 4 barriers, 4 directory syncs, 3 files made (the slots, the
+/// first log and the selector's staging name; no manifest), no unlink, and 2 renames, 4
+/// when the partition directory was present.
 #[test]
 fn creation_costs_what_its_steps_write() {
     for (present, renames) in [(false, 2), (true, 4)] {
         let c = creation(present);
         println!("creation, partition present {present}: {c:?}");
         let got = (c.barriers, c.directories, c.made, c.unlinks, c.renames);
-        assert_eq!(got, (5, 4, 4, 0, renames), "{c:?}");
+        assert_eq!(got, (4, 4, 3, 0, renames), "{c:?}");
     }
 }
 

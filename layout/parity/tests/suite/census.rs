@@ -80,7 +80,10 @@ impl<'a> Census<'a> {
                 }
                 ("partial", first)
             }
-            Outcome::Matched | Outcome::Unsupported(_) | Outcome::Derived(_) => return,
+            Outcome::Matched
+            | Outcome::Unsupported(_)
+            | Outcome::Derived(_)
+            | Outcome::Departs(_) => return,
         };
         let field = match outcome {
             Outcome::Differs(detail) => {

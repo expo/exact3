@@ -173,7 +173,7 @@ macro_rules! tags {
 }
 tags!(WritingMode{HorizontalTb=0,VerticalRl=1,VerticalLr=2});
 tags!(Direction{Ltr=0,Rtl=1});
-tags!(StaticAlignment{Near=0,Far=1,Center=2,SafeCenterNear=3,SafeCenterFar=4});
+tags!(StaticAlignment{Near=0,Far=1,Center=2,SafeCenterNear=3,SafeCenterFar=4,SafeFar=5,SafeNear=6});
 tags!(FloatSide{None=0,Left=1,Right=2,InlineStart=3,InlineEnd=4});
 tags!(HeightProof{Definite=0,Measured=1,Unproved=2});
 impl Encode for Available {

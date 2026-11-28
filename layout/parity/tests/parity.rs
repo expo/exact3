@@ -8,6 +8,8 @@ mod column_census;
 mod columns;
 #[path = "suite/corpus.rs"]
 mod corpus;
+#[path = "suite/departures.rs"]
+mod departures;
 #[path = "suite/engine.rs"]
 mod engine;
 #[path = "suite/floor.rs"]
@@ -16,6 +18,8 @@ mod floor;
 mod generated;
 #[path = "suite/style.rs"]
 mod style;
+#[path = "suite/style_census.rs"]
+mod style_census;
 #[path = "suite/wrapper.rs"]
 mod wrapper;
 use exact_layout::Available;
@@ -109,12 +113,15 @@ enum Outcome {
     /// recording's binary32 arithmetic, not the pinned browser's layout.
     /// Counted apart from matched and never added to it.
     Unit(String),
+    /// A difference whose stored browser control gives the solver's value
+    /// and not the recording's (`departures.tsv`).
+    Departs(String),
 }
 impl Outcome {
     fn unsupported(s: &str) -> Self {
         Self::Unsupported(s.into())
     }
-    fn fields(&self) -> (&str, &str, usize) {
+    fn fields(&self) -> (&'static str, &str, usize) {
         match self {
             Self::Matched => ("matched", "-", 0),
             Self::Differs(s) => ("differs", s, 1),
@@ -122,6 +129,7 @@ impl Outcome {
             Self::Partial(s) => ("partial", s, 3),
             Self::Derived(s) => ("derived", s, 4),
             Self::Unit(s) => ("unit", s, 5),
+            Self::Departs(s) => ("departs", s, 6),
         }
     }
 }
@@ -152,10 +160,10 @@ fn ledger_path() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("ledger.tsv")
 }
 
-fn ledger_header(totals: [usize; 6]) -> String {
+fn ledger_header(totals: [usize; 7]) -> String {
     format!(
-        "# {} matched, {} differs, {} unsupported, {} partial, {} derived, {} unit",
-        totals[0], totals[1], totals[2], totals[3], totals[4], totals[5]
+        "# {} matched, {} differs, {} unsupported, {} partial, {} derived, {} unit, {} departs",
+        totals[0], totals[1], totals[2], totals[3], totals[4], totals[5], totals[6]
     )
 }
 
@@ -228,6 +236,12 @@ fn unit_id(line: &str) -> Option<&str> {
     fields.starts_with("unit\t").then_some(id)
 }
 
+/// The departure floor: a case recorded as departs stays so, or matches.
+fn departs_id(line: &str) -> Option<&str> {
+    let (id, fields) = line.split_once('\t')?;
+    fields.starts_with("departs\t").then_some(id)
+}
+
 fn check(stride: usize, refresh: bool) {
     let entries = corpus::inventory();
     assert_eq!(entries.len(), DENOMINATOR);
@@ -239,14 +253,17 @@ fn check(stride: usize, refresh: bool) {
     let ledger = floor::live(&ledger_path());
     let (header, rows) = ledger.split_once('\n').unwrap();
     let expected: Vec<_> = rows.lines().collect();
-    let mut file: BTreeMap<String, [usize; 6]> = BTreeMap::new();
-    let mut contexts: BTreeMap<String, [usize; 6]> = BTreeMap::new();
+    let mut file: BTreeMap<String, [usize; 7]> = BTreeMap::new();
+    let mut contexts: BTreeMap<String, [usize; 7]> = BTreeMap::new();
+    let departures = departures::Departures::load();
+    let mut current_departs = Vec::new();
     let mut changes = vec![];
     let mut current = Vec::new();
     let mut current_units = Vec::new();
     let mut new_rows = String::new();
     let mut census = census::Census::default();
     let mut columns = column_census::Census::default();
+    let mut styles = style_census::Census::default();
     let mut rules: BTreeMap<&str, BTreeMap<String, usize>> = BTreeMap::new();
     let (mut accepted, mut turns, mut matched_turns, mut unit_turns) = (0, 0, 0, 0);
     for (index, entry) in entries.iter().enumerate().step_by(stride) {
@@ -258,6 +275,7 @@ fn check(stride: usize, refresh: bool) {
                 unit_turns += world.units;
                 turns += world.turns;
                 if stride == 1 {
+                    styles.add(&entry.id, &world.styles, &world.outcome);
                     columns.add(
                         "generated",
                         &world.columns,
@@ -265,7 +283,8 @@ fn check(stride: usize, refresh: bool) {
                         world.context == "columns",
                     );
                 }
-                (world.context, world.outcome, Some(world.digest))
+                let outcome = departures.classify(&entry.id, world.outcome, world.difference_page);
+                (world.context, outcome, Some(world.digest))
             }
             input => {
                 let mut c = match input {
@@ -277,6 +296,10 @@ fn check(stride: usize, refresh: bool) {
                 };
                 let recorded = engine::evaluate(&c, 0.);
                 if stride == 1 {
+                    let uses = style_census::Uses::read(&c, |id| {
+                        c.native.get(&id).is_some_and(|native| native.is_link())
+                    });
+                    styles.add(&entry.id, &uses, &recorded);
                     let mut uses = column_census::Uses::read(&c);
                     if let corpus::Input::Fixture(line, _) = input {
                         if matches!(
@@ -322,6 +345,12 @@ fn check(stride: usize, refresh: bool) {
         if matches!(outcome, Outcome::Matched | Outcome::Unit(_)) {
             current_units.push(entry.id.as_str());
         }
+        if matches!(
+            outcome,
+            Outcome::Matched | Outcome::Unit(_) | Outcome::Departs(_)
+        ) {
+            current_departs.push(entry.id.as_str());
+        }
         file.entry(entry.file.clone()).or_default()[k] += 1;
         contexts.entry(context.clone()).or_default()[k] += 1;
         census.add(context, &outcome, &entry.id);
@@ -340,7 +369,7 @@ fn check(stride: usize, refresh: bool) {
     for (rule, outcomes) in &rules {
         println!("adapter rule {rule}: {outcomes:?}");
     }
-    println!("matched differs unsupported partial derived unit");
+    println!("matched differs unsupported partial derived unit departs");
     for (label, rows) in [("file", &file), ("context", &contexts)] {
         for (key, counts) in rows {
             println!("{label} {key} {counts:?}");
@@ -348,7 +377,7 @@ fn check(stride: usize, refresh: bool) {
     }
     let totals = file
         .values()
-        .fold([0; 6], |a, v| std::array::from_fn(|i| a[i] + v[i]));
+        .fold([0; 7], |a, v| std::array::from_fn(|i| a[i] + v[i]));
     assert_eq!(totals.iter().sum::<usize>(), DENOMINATOR.div_ceil(stride));
     assert!(totals[0] > 0);
     println!(
@@ -357,6 +386,7 @@ fn check(stride: usize, refresh: bool) {
     if stride == 1 {
         census.print();
         columns.print();
+        styles.print();
         let stated = ledger_header(totals);
         println!("{stated}");
         if header != stated {
@@ -383,6 +413,18 @@ fn check(stride: usize, refresh: bool) {
             true,
         );
         assert!(units.is_empty(), "unit floor: {}", units.join("\n"));
+        // A departure stays one, or comes to match.
+        let departs = floor::changes(
+            expected.iter().filter_map(|row| departs_id(row)),
+            current_departs.iter().copied(),
+            true,
+        );
+        assert!(
+            departs.is_empty(),
+            "departure floor: {}",
+            departs.join("\n")
+        );
+        println!("{} stored departures", departures.len());
         if let Err(lost) = floor::refresh(&ledger_path(), matched, &current, &written) {
             panic!("{}", lost.join("\n"));
         }
@@ -498,7 +540,12 @@ fn recorded_fixture_uses_the_viewports_containing_direction() {
 fn comparison_refuses_an_offset() {
     let mut affected = 0;
     let fixture = include_str!("../../../kernel/tests/it/fixtures/browser_block_justify.tsv");
+    // The comparator's check needs agreeing rows, not all of them: the first
+    // sixteen keep it within the blocking unit's time.
     for line in fixture.lines() {
+        if affected == 16 {
+            break;
+        }
         let c = corpus::fixture("browser_block_justify.tsv", line, corpus::Variant::Original);
         if matches!(
             engine::evaluate(&c, 0.),

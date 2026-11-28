@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod geometry;
+mod named_lines;
 mod placement;
 mod position;
 mod repeat;
@@ -11,6 +12,7 @@ mod tracks;
 
 use exact_layout::*;
 use geometry::*;
+pub use named_lines::GridLineNames;
 pub use placement::MAX_GRID_TRACKS;
 use placement::{Item, Placement};
 use position::Positioned;

@@ -440,7 +440,6 @@ fn file_role(name: &str) -> &'static str {
     match leaf {
         "selector" => "selector",
         "0" => "slots",
-        _ if leaf.starts_with('m') => "manifest",
         _ if leaf.starts_with('l') => "log",
         _ if leaf.starts_with('r') => "run",
         _ => "other",
@@ -720,19 +719,18 @@ fn mutants(base: &Base, stride: usize, want: &dyn Fn(&str) -> bool, each: &mut d
     }
     // Slot and selector fields at zero, one and their maximum, resealed.
     let slots = active(image) + "0";
-    let fields: [(&str, &str, usize, usize, usize); 13] = [
+    let fields: [(&str, &str, usize, usize, usize); 12] = [
         ("slot", "generation", 32, 8, UNIT),
         ("slot", "epoch", 40, 8, UNIT),
-        ("slot", "manifest number", 48, 4, UNIT),
+        ("slot", "next file number", 48, 4, UNIT),
         ("slot", "flags", 52, 4, UNIT),
-        ("slot", "manifest identity", 56, 8, UNIT),
-        ("slot", "frozen log", 64, 4, UNIT),
-        ("slot", "live log", 68, 4, UNIT),
-        ("slot", "frozen identity", 72, 8, UNIT),
-        ("slot", "live identity", 80, 8, UNIT),
-        ("slot", "commit", 88, 8, UNIT),
-        ("slot", "root generation or first table", 96, 8, UNIT),
-        ("slot", "live end or table", 112, 8, UNIT),
+        ("slot", "frozen log", 56, 4, UNIT),
+        ("slot", "live log", 60, 4, UNIT),
+        ("slot", "frozen identity", 64, 8, UNIT),
+        ("slot", "live identity", 72, 8, UNIT),
+        ("slot", "commit", 80, 8, UNIT),
+        ("slot", "root generation or first table", 88, 8, UNIT),
+        ("slot", "live end or table", 104, 8, UNIT),
         ("selector", "store", 32, 8, 64),
     ];
     for (kind, field, offset, width, size) in fields {

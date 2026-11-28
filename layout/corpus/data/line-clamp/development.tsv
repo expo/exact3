@@ -1,0 +1,526 @@
+# family	matched	differs	refused	trapped	unpublished
+line-clamp	437	0	63	0	0
+all	437	0	63	0	0
+# differing documents that also hold an unpublished inline box	0
+# variety	documents	layout shapes	topologies
+line-clamp	500	269	175
+# stratum	matched	differs	refused	trapped	unpublished
+one visible box	0	0	0	0	0
+an authored zero width or height	0	0	0	0	0
+an empty leaf box	437	0	63	0	0
+text at line-height: normal	0	0	0	0	0
+a percentage that is not a binary fraction	0	0	0	0	0
+right-to-left	0	0	0	0	0
+a reversed flex axis	0	0	0	0	0
+# scenario	matched	differs	refused	trapped	unpublished
+standard	0	0	63	0	0
+legacy	63	0	0	0	0
+flex item	63	0	0	0	0
+nested block	63	0	0	0	0
+grid item	62	0	0	0	0
+float beside	62	0	0	0	0
+atomic inline	62	0	0	0	0
+edges	62	0	0	0	0
+# refusal reason	count
+line-clamp	63
+# seed	family	outcome	first difference or diagnostic
+15000	line-clamp	refused	line-clamp
+15001	line-clamp	matched
+15002	line-clamp	matched
+15003	line-clamp	matched
+15004	line-clamp	matched
+15005	line-clamp	matched
+15006	line-clamp	matched
+15007	line-clamp	matched
+15008	line-clamp	refused	line-clamp
+15009	line-clamp	matched
+15010	line-clamp	matched
+15011	line-clamp	matched
+15012	line-clamp	matched
+15013	line-clamp	matched
+15014	line-clamp	matched
+15015	line-clamp	matched
+15016	line-clamp	refused	line-clamp
+15017	line-clamp	matched
+15018	line-clamp	matched
+15019	line-clamp	matched
+15020	line-clamp	matched
+15021	line-clamp	matched
+15022	line-clamp	matched
+15023	line-clamp	matched
+15024	line-clamp	refused	line-clamp
+15025	line-clamp	matched
+15026	line-clamp	matched
+15027	line-clamp	matched
+15028	line-clamp	matched
+15029	line-clamp	matched
+15030	line-clamp	matched
+15031	line-clamp	matched
+15032	line-clamp	refused	line-clamp
+15033	line-clamp	matched
+15034	line-clamp	matched
+15035	line-clamp	matched
+15036	line-clamp	matched
+15037	line-clamp	matched
+15038	line-clamp	matched
+15039	line-clamp	matched
+15040	line-clamp	refused	line-clamp
+15041	line-clamp	matched
+15042	line-clamp	matched
+15043	line-clamp	matched
+15044	line-clamp	matched
+15045	line-clamp	matched
+15046	line-clamp	matched
+15047	line-clamp	matched
+15048	line-clamp	refused	line-clamp
+15049	line-clamp	matched
+15050	line-clamp	matched
+15051	line-clamp	matched
+15052	line-clamp	matched
+15053	line-clamp	matched
+15054	line-clamp	matched
+15055	line-clamp	matched
+15056	line-clamp	refused	line-clamp
+15057	line-clamp	matched
+15058	line-clamp	matched
+15059	line-clamp	matched
+15060	line-clamp	matched
+15061	line-clamp	matched
+15062	line-clamp	matched
+15063	line-clamp	matched
+15064	line-clamp	refused	line-clamp
+15065	line-clamp	matched
+15066	line-clamp	matched
+15067	line-clamp	matched
+15068	line-clamp	matched
+15069	line-clamp	matched
+15070	line-clamp	matched
+15071	line-clamp	matched
+15072	line-clamp	refused	line-clamp
+15073	line-clamp	matched
+15074	line-clamp	matched
+15075	line-clamp	matched
+15076	line-clamp	matched
+15077	line-clamp	matched
+15078	line-clamp	matched
+15079	line-clamp	matched
+15080	line-clamp	refused	line-clamp
+15081	line-clamp	matched
+15082	line-clamp	matched
+15083	line-clamp	matched
+15084	line-clamp	matched
+15085	line-clamp	matched
+15086	line-clamp	matched
+15087	line-clamp	matched
+15088	line-clamp	refused	line-clamp
+15089	line-clamp	matched
+15090	line-clamp	matched
+15091	line-clamp	matched
+15092	line-clamp	matched
+15093	line-clamp	matched
+15094	line-clamp	matched
+15095	line-clamp	matched
+15096	line-clamp	refused	line-clamp
+15097	line-clamp	matched
+15098	line-clamp	matched
+15099	line-clamp	matched
+15100	line-clamp	matched
+15101	line-clamp	matched
+15102	line-clamp	matched
+15103	line-clamp	matched
+15104	line-clamp	refused	line-clamp
+15105	line-clamp	matched
+15106	line-clamp	matched
+15107	line-clamp	matched
+15108	line-clamp	matched
+15109	line-clamp	matched
+15110	line-clamp	matched
+15111	line-clamp	matched
+15112	line-clamp	refused	line-clamp
+15113	line-clamp	matched
+15114	line-clamp	matched
+15115	line-clamp	matched
+15116	line-clamp	matched
+15117	line-clamp	matched
+15118	line-clamp	matched
+15119	line-clamp	matched
+15120	line-clamp	refused	line-clamp
+15121	line-clamp	matched
+15122	line-clamp	matched
+15123	line-clamp	matched
+15124	line-clamp	matched
+15125	line-clamp	matched
+15126	line-clamp	matched
+15127	line-clamp	matched
+15128	line-clamp	refused	line-clamp
+15129	line-clamp	matched
+15130	line-clamp	matched
+15131	line-clamp	matched
+15132	line-clamp	matched
+15133	line-clamp	matched
+15134	line-clamp	matched
+15135	line-clamp	matched
+15136	line-clamp	refused	line-clamp
+15137	line-clamp	matched
+15138	line-clamp	matched
+15139	line-clamp	matched
+15140	line-clamp	matched
+15141	line-clamp	matched
+15142	line-clamp	matched
+15143	line-clamp	matched
+15144	line-clamp	refused	line-clamp
+15145	line-clamp	matched
+15146	line-clamp	matched
+15147	line-clamp	matched
+15148	line-clamp	matched
+15149	line-clamp	matched
+15150	line-clamp	matched
+15151	line-clamp	matched
+15152	line-clamp	refused	line-clamp
+15153	line-clamp	matched
+15154	line-clamp	matched
+15155	line-clamp	matched
+15156	line-clamp	matched
+15157	line-clamp	matched
+15158	line-clamp	matched
+15159	line-clamp	matched
+15160	line-clamp	refused	line-clamp
+15161	line-clamp	matched
+15162	line-clamp	matched
+15163	line-clamp	matched
+15164	line-clamp	matched
+15165	line-clamp	matched
+15166	line-clamp	matched
+15167	line-clamp	matched
+15168	line-clamp	refused	line-clamp
+15169	line-clamp	matched
+15170	line-clamp	matched
+15171	line-clamp	matched
+15172	line-clamp	matched
+15173	line-clamp	matched
+15174	line-clamp	matched
+15175	line-clamp	matched
+15176	line-clamp	refused	line-clamp
+15177	line-clamp	matched
+15178	line-clamp	matched
+15179	line-clamp	matched
+15180	line-clamp	matched
+15181	line-clamp	matched
+15182	line-clamp	matched
+15183	line-clamp	matched
+15184	line-clamp	refused	line-clamp
+15185	line-clamp	matched
+15186	line-clamp	matched
+15187	line-clamp	matched
+15188	line-clamp	matched
+15189	line-clamp	matched
+15190	line-clamp	matched
+15191	line-clamp	matched
+15192	line-clamp	refused	line-clamp
+15193	line-clamp	matched
+15194	line-clamp	matched
+15195	line-clamp	matched
+15196	line-clamp	matched
+15197	line-clamp	matched
+15198	line-clamp	matched
+15199	line-clamp	matched
+15200	line-clamp	refused	line-clamp
+15201	line-clamp	matched
+15202	line-clamp	matched
+15203	line-clamp	matched
+15204	line-clamp	matched
+15205	line-clamp	matched
+15206	line-clamp	matched
+15207	line-clamp	matched
+15208	line-clamp	refused	line-clamp
+15209	line-clamp	matched
+15210	line-clamp	matched
+15211	line-clamp	matched
+15212	line-clamp	matched
+15213	line-clamp	matched
+15214	line-clamp	matched
+15215	line-clamp	matched
+15216	line-clamp	refused	line-clamp
+15217	line-clamp	matched
+15218	line-clamp	matched
+15219	line-clamp	matched
+15220	line-clamp	matched
+15221	line-clamp	matched
+15222	line-clamp	matched
+15223	line-clamp	matched
+15224	line-clamp	refused	line-clamp
+15225	line-clamp	matched
+15226	line-clamp	matched
+15227	line-clamp	matched
+15228	line-clamp	matched
+15229	line-clamp	matched
+15230	line-clamp	matched
+15231	line-clamp	matched
+15232	line-clamp	refused	line-clamp
+15233	line-clamp	matched
+15234	line-clamp	matched
+15235	line-clamp	matched
+15236	line-clamp	matched
+15237	line-clamp	matched
+15238	line-clamp	matched
+15239	line-clamp	matched
+15240	line-clamp	refused	line-clamp
+15241	line-clamp	matched
+15242	line-clamp	matched
+15243	line-clamp	matched
+15244	line-clamp	matched
+15245	line-clamp	matched
+15246	line-clamp	matched
+15247	line-clamp	matched
+15248	line-clamp	refused	line-clamp
+15249	line-clamp	matched
+15250	line-clamp	matched
+15251	line-clamp	matched
+15252	line-clamp	matched
+15253	line-clamp	matched
+15254	line-clamp	matched
+15255	line-clamp	matched
+15256	line-clamp	refused	line-clamp
+15257	line-clamp	matched
+15258	line-clamp	matched
+15259	line-clamp	matched
+15260	line-clamp	matched
+15261	line-clamp	matched
+15262	line-clamp	matched
+15263	line-clamp	matched
+15264	line-clamp	refused	line-clamp
+15265	line-clamp	matched
+15266	line-clamp	matched
+15267	line-clamp	matched
+15268	line-clamp	matched
+15269	line-clamp	matched
+15270	line-clamp	matched
+15271	line-clamp	matched
+15272	line-clamp	refused	line-clamp
+15273	line-clamp	matched
+15274	line-clamp	matched
+15275	line-clamp	matched
+15276	line-clamp	matched
+15277	line-clamp	matched
+15278	line-clamp	matched
+15279	line-clamp	matched
+15280	line-clamp	refused	line-clamp
+15281	line-clamp	matched
+15282	line-clamp	matched
+15283	line-clamp	matched
+15284	line-clamp	matched
+15285	line-clamp	matched
+15286	line-clamp	matched
+15287	line-clamp	matched
+15288	line-clamp	refused	line-clamp
+15289	line-clamp	matched
+15290	line-clamp	matched
+15291	line-clamp	matched
+15292	line-clamp	matched
+15293	line-clamp	matched
+15294	line-clamp	matched
+15295	line-clamp	matched
+15296	line-clamp	refused	line-clamp
+15297	line-clamp	matched
+15298	line-clamp	matched
+15299	line-clamp	matched
+15300	line-clamp	matched
+15301	line-clamp	matched
+15302	line-clamp	matched
+15303	line-clamp	matched
+15304	line-clamp	refused	line-clamp
+15305	line-clamp	matched
+15306	line-clamp	matched
+15307	line-clamp	matched
+15308	line-clamp	matched
+15309	line-clamp	matched
+15310	line-clamp	matched
+15311	line-clamp	matched
+15312	line-clamp	refused	line-clamp
+15313	line-clamp	matched
+15314	line-clamp	matched
+15315	line-clamp	matched
+15316	line-clamp	matched
+15317	line-clamp	matched
+15318	line-clamp	matched
+15319	line-clamp	matched
+15320	line-clamp	refused	line-clamp
+15321	line-clamp	matched
+15322	line-clamp	matched
+15323	line-clamp	matched
+15324	line-clamp	matched
+15325	line-clamp	matched
+15326	line-clamp	matched
+15327	line-clamp	matched
+15328	line-clamp	refused	line-clamp
+15329	line-clamp	matched
+15330	line-clamp	matched
+15331	line-clamp	matched
+15332	line-clamp	matched
+15333	line-clamp	matched
+15334	line-clamp	matched
+15335	line-clamp	matched
+15336	line-clamp	refused	line-clamp
+15337	line-clamp	matched
+15338	line-clamp	matched
+15339	line-clamp	matched
+15340	line-clamp	matched
+15341	line-clamp	matched
+15342	line-clamp	matched
+15343	line-clamp	matched
+15344	line-clamp	refused	line-clamp
+15345	line-clamp	matched
+15346	line-clamp	matched
+15347	line-clamp	matched
+15348	line-clamp	matched
+15349	line-clamp	matched
+15350	line-clamp	matched
+15351	line-clamp	matched
+15352	line-clamp	refused	line-clamp
+15353	line-clamp	matched
+15354	line-clamp	matched
+15355	line-clamp	matched
+15356	line-clamp	matched
+15357	line-clamp	matched
+15358	line-clamp	matched
+15359	line-clamp	matched
+15360	line-clamp	refused	line-clamp
+15361	line-clamp	matched
+15362	line-clamp	matched
+15363	line-clamp	matched
+15364	line-clamp	matched
+15365	line-clamp	matched
+15366	line-clamp	matched
+15367	line-clamp	matched
+15368	line-clamp	refused	line-clamp
+15369	line-clamp	matched
+15370	line-clamp	matched
+15371	line-clamp	matched
+15372	line-clamp	matched
+15373	line-clamp	matched
+15374	line-clamp	matched
+15375	line-clamp	matched
+15376	line-clamp	refused	line-clamp
+15377	line-clamp	matched
+15378	line-clamp	matched
+15379	line-clamp	matched
+15380	line-clamp	matched
+15381	line-clamp	matched
+15382	line-clamp	matched
+15383	line-clamp	matched
+15384	line-clamp	refused	line-clamp
+15385	line-clamp	matched
+15386	line-clamp	matched
+15387	line-clamp	matched
+15388	line-clamp	matched
+15389	line-clamp	matched
+15390	line-clamp	matched
+15391	line-clamp	matched
+15392	line-clamp	refused	line-clamp
+15393	line-clamp	matched
+15394	line-clamp	matched
+15395	line-clamp	matched
+15396	line-clamp	matched
+15397	line-clamp	matched
+15398	line-clamp	matched
+15399	line-clamp	matched
+15400	line-clamp	refused	line-clamp
+15401	line-clamp	matched
+15402	line-clamp	matched
+15403	line-clamp	matched
+15404	line-clamp	matched
+15405	line-clamp	matched
+15406	line-clamp	matched
+15407	line-clamp	matched
+15408	line-clamp	refused	line-clamp
+15409	line-clamp	matched
+15410	line-clamp	matched
+15411	line-clamp	matched
+15412	line-clamp	matched
+15413	line-clamp	matched
+15414	line-clamp	matched
+15415	line-clamp	matched
+15416	line-clamp	refused	line-clamp
+15417	line-clamp	matched
+15418	line-clamp	matched
+15419	line-clamp	matched
+15420	line-clamp	matched
+15421	line-clamp	matched
+15422	line-clamp	matched
+15423	line-clamp	matched
+15424	line-clamp	refused	line-clamp
+15425	line-clamp	matched
+15426	line-clamp	matched
+15427	line-clamp	matched
+15428	line-clamp	matched
+15429	line-clamp	matched
+15430	line-clamp	matched
+15431	line-clamp	matched
+15432	line-clamp	refused	line-clamp
+15433	line-clamp	matched
+15434	line-clamp	matched
+15435	line-clamp	matched
+15436	line-clamp	matched
+15437	line-clamp	matched
+15438	line-clamp	matched
+15439	line-clamp	matched
+15440	line-clamp	refused	line-clamp
+15441	line-clamp	matched
+15442	line-clamp	matched
+15443	line-clamp	matched
+15444	line-clamp	matched
+15445	line-clamp	matched
+15446	line-clamp	matched
+15447	line-clamp	matched
+15448	line-clamp	refused	line-clamp
+15449	line-clamp	matched
+15450	line-clamp	matched
+15451	line-clamp	matched
+15452	line-clamp	matched
+15453	line-clamp	matched
+15454	line-clamp	matched
+15455	line-clamp	matched
+15456	line-clamp	refused	line-clamp
+15457	line-clamp	matched
+15458	line-clamp	matched
+15459	line-clamp	matched
+15460	line-clamp	matched
+15461	line-clamp	matched
+15462	line-clamp	matched
+15463	line-clamp	matched
+15464	line-clamp	refused	line-clamp
+15465	line-clamp	matched
+15466	line-clamp	matched
+15467	line-clamp	matched
+15468	line-clamp	matched
+15469	line-clamp	matched
+15470	line-clamp	matched
+15471	line-clamp	matched
+15472	line-clamp	refused	line-clamp
+15473	line-clamp	matched
+15474	line-clamp	matched
+15475	line-clamp	matched
+15476	line-clamp	matched
+15477	line-clamp	matched
+15478	line-clamp	matched
+15479	line-clamp	matched
+15480	line-clamp	refused	line-clamp
+15481	line-clamp	matched
+15482	line-clamp	matched
+15483	line-clamp	matched
+15484	line-clamp	matched
+15485	line-clamp	matched
+15486	line-clamp	matched
+15487	line-clamp	matched
+15488	line-clamp	refused	line-clamp
+15489	line-clamp	matched
+15490	line-clamp	matched
+15491	line-clamp	matched
+15492	line-clamp	matched
+15493	line-clamp	matched
+15494	line-clamp	matched
+15495	line-clamp	matched
+15496	line-clamp	refused	line-clamp
+15497	line-clamp	matched
+15498	line-clamp	matched
+15499	line-clamp	matched

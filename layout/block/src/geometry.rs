@@ -110,6 +110,10 @@ pub struct Metrics {
     pub grows: [bool; 2],
 }
 impl Metrics {
+    /// A border-box block size held within the box's own limits.
+    pub(crate) fn limit_block(&self, size: U) -> U {
+        size.min(self.max[1]).max(self.min[1])
+    }
     pub(crate) fn column_content(width: U) -> Self {
         Self {
             size: [Some(width), None],

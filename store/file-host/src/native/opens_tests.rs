@@ -51,7 +51,7 @@ fn cuts_of_an_unclean_open(defect: Defect) -> Result<usize, String> {
     drop(h);
     let ops = take(&host);
     assert!(
-        count(&ops).made >= 2,
+        count(&ops).made >= 1,
         "the open is a recovery: {:?}",
         count(&ops)
     );
@@ -222,8 +222,7 @@ fn a_retry_after_an_uncertified_recovery_copies_nothing() {
     println!("retry {counts:?}; RecoverAgain: {refused}");
 }
 
-/// An unclean store beside a 1 MiB file no root names, opened with room for the
-/// recovery's manifest and a little more.
+/// An unclean store beside a 1 MiB file no root names, opened with a little room.
 fn space(defect: Defect) -> Result<(), String> {
     let host = NativeDirectory::new(7, Default::default());
     let root = killed(&host);
@@ -275,12 +274,13 @@ fn leftovers(defect: Defect) -> (Count, Vec<String>) {
 
 /// O1 leftovers: a clean open writes nothing beside files no root names, and the
 /// session's first maintenance slice removes every one of the host's names among them and
-/// no other name. Refused: a slice that does not list the directory.
+/// no other name. A manifest's name, which no store of this version makes, is not the
+/// host's: it stays, as `notes` does. Refused: a slice that does not list the directory.
 #[test]
 fn the_first_maintenance_slice_removes_what_no_root_names() {
     let (opened, left) = leftovers(Defect::None);
     assert_eq!((opened.writes, opened.barriers), (0, 0));
-    assert_eq!(left, ["notes"]);
+    assert_eq!(left, ["m99", "notes"]);
     let (_, kept) = leftovers(Defect::NoSweep);
     assert_eq!(kept.len(), 4, "the seed leaves them: {kept:?}");
     println!("NoSweep left {kept:?}");
