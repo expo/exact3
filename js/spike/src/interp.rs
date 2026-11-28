@@ -229,96 +229,6 @@ impl Vm {
             }};
         }
 
-        // A named read through the site's cache (and a getter call).
-        macro_rules! get_prop {
-            ($d:expr, $o:expr, $site:expr) => {{
-                let (d, o, site) = ($d, $o, $site);
-                    let ov = r!(o);
-                        let Some(oh) = ov.as_obj() else { fail!(Error::Type("property of a primitive")) };
-                        let oh = oh as usize;
-                        let sh = h_shape(h.words[oh].as_raw());
-                        let c = &caches[site as usize];
-                        let mut hit = None;
-                        for e in &c.e {
-                            if e.shape == sh {
-                                hit = Some(*e);
-                                break;
-                            }
-                        }
-                        let getter;
-                        match hit {
-                            Some(e) if e.kind == 0 => {
-                                r!(d) = h.words[oh + e.off as usize];
-                                continue;
-                            }
-                            Some(e) if e.kind & 1 == 1 && h_shape(h.words[hd(e.holder)].as_raw()) == e.hshape => {
-                                let v = h.words[hd(e.holder) + e.off as usize];
-                                if e.kind == 1 {
-                                    r!(d) = v;
-                                    continue;
-                                }
-                                getter = v;
-                            }
-                            Some(e) if e.kind == 2 => getter = h.words[oh + e.off as usize],
-                            _ => {
-                                let atom = prog.sites[site as usize];
-                                match get_miss(&h.words, shapes, &mut caches[site as usize], stats, oh, atom) {
-                                    None => {
-                                        r!(d) = Value::UNDEFINED;
-                                        continue;
-                                    }
-                                    Some((holder, slot, flags)) => {
-                                        let v = read_slot(&h.words, holder, slot);
-                                        if flags & ACCESSOR == 0 {
-                                            r!(d) = v;
-                                            continue;
-                                        }
-                                        getter = v;
-                                    }
-                                }
-                            }
-                        }
-                        // A getter: call it with the receiver as `this`.
-                        let Some(gh) = getter.as_obj() else { fail!(Error::Type("getter is not a function")) };
-                        if h_kind(h.words[gh as usize].as_raw()) != K_CLOSURE {
-                            fail!(Error::Unsupported("native getter"))
-                        }
-                        let nfid = h.words[gh as usize + CL_FUNC].as_raw() as usize;
-                        let nb = base + func.nregs as usize;
-                        regs_this(regs, nb, ov);
-                        invoke!(getter, nfid, nb, d, FrameKind::Normal, 0);
-            }};
-        }
-        // The call half of a fused pair: when the next instruction is the
-        // pair's call and `cv` an ordinary closure, make the call and skip
-        // it; otherwise fall through to it.
-        macro_rules! fused_call {
-            ($cv:expr) => {{
-                let cv: Value = $cv;
-                let next = code[pc];
-                if let Op::Call { d: cd, s, argc, .. } | Op::CallM { d: cd, s, argc, .. } = next {
-                    if let Some(ch) = cv.as_obj() {
-                        let ch = ch as usize;
-                        let paid = cfg!(feature = "block-fuel") || fuel >= 1;
-                        if paid && !cfg!(feature = "copy-args") && h_kind(h.words[ch].as_raw()) == K_CLOSURE {
-                            let nfid = h.words[ch + CL_FUNC].as_raw() as usize;
-                            if prog.funcs[nfid].kind == Kind::Normal {
-                                #[cfg(not(feature = "block-fuel"))]
-                                {
-                                    fuel -= 1;
-                                }
-                                pc += 1;
-                                if let Op::Call { .. } = next {
-                                    r!(s) = Value::UNDEFINED;
-                                }
-                                invoke!(cv, nfid, base + s as usize, cd, FrameKind::Normal, argc);
-                            }
-                        }
-                    }
-                }
-            }};
-        }
-
         #[cfg(feature = "block-fuel")]
         charge!(pc);
 
@@ -345,11 +255,6 @@ impl Vm {
                     r!(d) = h.words[hd(clo) + CL_ENV];
                 }
                 Op::LoadEnv { d, e, i } => r!(d) = h.words[hd(r!(e)) + ENV_SLOT0 + i as usize],
-                Op::LoadEnvF { d, e, i } => {
-                    let cv = h.words[hd(r!(e)) + ENV_SLOT0 + i as usize];
-                    r!(d) = cv;
-                    fused_call!(cv);
-                }
                 Op::StoreEnv { e, i, s } => h.words[hd(r!(e)) + ENV_SLOT0 + i as usize] = r!(s),
                 Op::NewEnv { d, p, n } => {
                     let at = alloc!(ENV_SLOT0 + n as usize);
@@ -505,33 +410,61 @@ impl Vm {
                         fall!()
                     }
                 }
-                Op::GetProp { d, o, site } => get_prop!(d, o, site),
-                Op::GetPropF { d, o, site } => {
-                    // The fast path: a cached data property holding an
-                    // ordinary closure, called by the `CallM` that follows.
+                Op::GetProp { d, o, site } => {
                     let ov = r!(o);
-                    let mut callee = None;
-                    if let Some(oh) = ov.as_obj() {
-                        let oh = oh as usize;
-                        let sh = h_shape(h.words[oh].as_raw());
-                        for e in &caches[site as usize].e {
-                            if e.shape == sh {
-                                if e.kind == 0 {
-                                    callee = Some(h.words[oh + e.off as usize]);
-                                } else if e.kind == 1 && h_shape(h.words[hd(e.holder)].as_raw()) == e.hshape {
-                                    callee = Some(h.words[hd(e.holder) + e.off as usize]);
+                    let Some(oh) = ov.as_obj() else { fail!(Error::Type("property of a primitive")) };
+                    let oh = oh as usize;
+                    let sh = h_shape(h.words[oh].as_raw());
+                    let c = &caches[site as usize];
+                    let mut hit = None;
+                    for e in &c.e {
+                        if e.shape == sh {
+                            hit = Some(*e);
+                            break;
+                        }
+                    }
+                    let getter;
+                    match hit {
+                        Some(e) if e.kind == 0 => {
+                            r!(d) = h.words[oh + e.off as usize];
+                            continue;
+                        }
+                        Some(e) if e.kind & 1 == 1 && h_shape(h.words[hd(e.holder)].as_raw()) == e.hshape => {
+                            let v = h.words[hd(e.holder) + e.off as usize];
+                            if e.kind == 1 {
+                                r!(d) = v;
+                                continue;
+                            }
+                            getter = v;
+                        }
+                        Some(e) if e.kind == 2 => getter = h.words[oh + e.off as usize],
+                        _ => {
+                            let atom = prog.sites[site as usize];
+                            match get_miss(&h.words, shapes, &mut caches[site as usize], stats, oh, atom) {
+                                None => {
+                                    r!(d) = Value::UNDEFINED;
+                                    continue;
                                 }
-                                break;
+                                Some((holder, slot, flags)) => {
+                                    let v = read_slot(&h.words, holder, slot);
+                                    if flags & ACCESSOR == 0 {
+                                        r!(d) = v;
+                                        continue;
+                                    }
+                                    getter = v;
+                                }
                             }
                         }
                     }
-                    match callee {
-                        Some(cv) => {
-                            r!(d) = cv;
-                            fused_call!(cv);
-                        }
-                        None => get_prop!(d, o, site),
+                    // A getter: call it with the receiver as `this`.
+                    let Some(gh) = getter.as_obj() else { fail!(Error::Type("getter is not a function")) };
+                    if h_kind(h.words[gh as usize].as_raw()) != K_CLOSURE {
+                        fail!(Error::Unsupported("native getter"))
                     }
+                    let nfid = h.words[gh as usize + CL_FUNC].as_raw() as usize;
+                    let nb = base + func.nregs as usize;
+                    regs_this(regs, nb, ov);
+                    invoke!(getter, nfid, nb, d, FrameKind::Normal, 0);
                 }
                 Op::SetProp { o, s, site } => {
                     let ov = r!(o);
