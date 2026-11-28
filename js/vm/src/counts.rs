@@ -207,6 +207,21 @@ impl super::Realm {
         self.seeded_slow_paths = true
     }
 
+    /// Development only: makes every string a turn needs anew, as fuel
+    /// schedule 5 does.
+    #[cfg(debug_assertions)]
+    pub fn seed_fresh_strings(&mut self) {
+        self.seeded_fresh_strings = true
+    }
+
+    #[inline(always)]
+    pub(crate) fn fresh_strings(&self) -> bool {
+        #[cfg(debug_assertions)]
+        return self.seeded_fresh_strings;
+        #[cfg(not(debug_assertions))]
+        false
+    }
+
     #[inline(always)]
     pub(crate) fn slow_paths(&self) -> bool {
         #[cfg(debug_assertions)]

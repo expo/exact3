@@ -74,14 +74,12 @@ fn seeded_ordinary_storage_and_prototype_probe_once_each() {
 fn warm_counts(
     source: &str,
     size: usize,
-    slow: bool,
+    seed: fn(&mut Realm),
 ) -> (exact_js_vm::Counts, std::time::Duration) {
     let (_, code) = compile_and_verify::<Realm>(source, Mode::Module, &Default::default()).unwrap();
     let mut realm = Realm::new(Default::default(), Default::default());
     realm.load(code).unwrap();
-    if slow {
-        realm.seed_slow_paths();
-    }
+    seed(&mut realm);
     let n = Value::Number(size as f64);
     let mut call = |realm: &mut Realm| match realm.start_call(
         "main",
@@ -121,8 +119,8 @@ fn seeded_a_turn_makes_each_constant_and_engine_name_once() {
     // The string record kind's index in the counts (HandleKind::String).
     const STRING: usize = 2;
     for size in [64, 512] {
-        let (direct, time) = warm_counts(STRINGS, size, false);
-        let (seeded, _) = warm_counts(STRINGS, size, true);
+        let (direct, time) = warm_counts(STRINGS, size, |_| {});
+        let (seeded, _) = warm_counts(STRINGS, size, Realm::seed_fresh_strings);
         let (made, general) = (
             direct.allocations[STRING].get(),
             seeded.allocations[STRING].get(),
@@ -148,8 +146,8 @@ const CALLS: &str = "export function main(n) {
 #[test]
 fn seeded_an_ordinary_call_reads_its_closure_once() {
     for size in [64, 512] {
-        let (direct, time) = warm_counts(CALLS, size, false);
-        let (seeded, _) = warm_counts(CALLS, size, true);
+        let (direct, time) = warm_counts(CALLS, size, |_| {});
+        let (seeded, _) = warm_counts(CALLS, size, Realm::seed_slow_paths);
         let (lookups, general) = (direct.handle_lookups.get(), seeded.handle_lookups.get());
         eprintln!("{size} calls: {lookups} handle lookups in {time:?}, general path {general}");
         assert!(lookups <= size as u64 + 32, "{size}: {lookups} lookups");

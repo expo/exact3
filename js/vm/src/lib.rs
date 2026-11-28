@@ -215,6 +215,8 @@ pub struct Realm {
     peak: Option<counts::Breakdown>,
     #[cfg(debug_assertions)]
     seeded_slow_paths: bool,
+    #[cfg(debug_assertions)]
+    seeded_fresh_strings: bool,
     #[cfg(test)]
     spread_words: [usize; 3],
     frames: Vec<Frame>,
@@ -322,6 +324,8 @@ impl Realm {
             peak: None,
             #[cfg(debug_assertions)]
             seeded_slow_paths: false,
+            #[cfg(debug_assertions)]
+            seeded_fresh_strings: false,
             #[cfg(test)]
             spread_words: [0; 3],
             state,

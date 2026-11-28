@@ -489,7 +489,7 @@ impl Realm {
     /// A string constant's value: the string it last evaluated to while no
     /// collection has run since, debited as a new string of its bytes would be.
     pub(super) fn constant_string(&mut self, index: usize, bytes: &[u8]) -> Run<V> {
-        if self.fuel_version() < 6 || self.slow_paths() {
+        if self.fuel_version() < 6 || self.fresh_strings() {
             return self.text(bytes);
         }
         self.refresh_turn_strings();
@@ -521,7 +521,7 @@ impl Realm {
     /// from fuel version 6 the one made earlier in this turn while no
     /// collection has run since, debited as a new string of its bytes would be.
     pub(super) fn name_string(&mut self, bytes: &[u8]) -> Run<V> {
-        if self.fuel_version() < 6 || self.slow_paths() {
+        if self.fuel_version() < 6 || self.fresh_strings() {
             return self.text(bytes);
         }
         self.refresh_turn_strings();
