@@ -255,3 +255,42 @@ fn seeded_cells_and_growing_objects_are_written_in_place() {
         );
     }
 }
+
+const ARGUMENTS: &str = "class Box { constructor(v) { this.v = v; this.w = v; } }
+export function main(n) {
+    let k = 0;
+    for (let i = 0; i < n; i++) {
+        const f = function () { return arguments.length; };
+        k += f(1, 2) + new Box(i).w - i;
+    }
+    return k;
+}";
+
+/// Function records a turn makes for arguments objects and class fields:
+/// from fuel schedule 6 the arguments objects of a turn share one `values`
+/// function for `@@iterator` between collections, and a field defined on a plain
+/// instance is an ordinary add. The seed makes a function for each
+/// arguments object and defines each field through the general path.
+#[test]
+fn seeded_arguments_objects_share_their_iterator_function() {
+    // The built-in function record kind's index in the counts.
+    const BUILTIN_FN: usize = 22;
+    for size in [64, 512] {
+        let (direct, time) = warm_counts(ARGUMENTS, size, |_| {});
+        let (seeded, _) = warm_counts(ARGUMENTS, size, Realm::seed_rewrites);
+        let (made, general) = (
+            direct.allocations[BUILTIN_FN].get(),
+            seeded.allocations[BUILTIN_FN].get(),
+        );
+        eprintln!("{size} arguments objects: {made} functions in {time:?}, general path {general}");
+        let collections = direct.collections.get();
+        assert!(
+            made <= 1 + collections,
+            "{size}: {made} functions, {collections} collections"
+        );
+        assert!(
+            general >= size as u64,
+            "{size}: the general path makes {general}"
+        );
+    }
+}

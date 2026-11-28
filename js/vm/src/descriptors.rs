@@ -376,6 +376,28 @@ impl Realm {
         Ok(object)
     }
 
+    /// Whether `key` is new to `object`, an ordinary object or class
+    /// instance whose storage has no attribute row (so it is extensible and
+    /// has no flags) and no record view: defining a writable, enumerable,
+    /// configurable data property there is the ordinary add
+    /// `store_property` makes.
+    pub(super) fn plain_new_key(&mut self, object: V, key: V) -> Run<bool> {
+        let own = match object.reference() {
+            Some((K::Object, _)) => object,
+            Some((K::Instance, id)) if !self.state.attributes.contains_key(&id) => {
+                self.word(object, K::Instance, 0)?
+            }
+            _ => return Ok(false),
+        };
+        let Some((K::Object, id)) = own.reference() else {
+            return Ok(false);
+        };
+        if self.state.attributes.contains_key(&id) || self.state.views.contains_key(&id) {
+            return Ok(false);
+        }
+        Ok(self.property(own, seam::Key::Word(key))?.is_none())
+    }
+
     pub(super) fn define_class_data(
         &mut self,
         object: V,

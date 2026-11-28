@@ -360,6 +360,36 @@ impl Realm {
         self.install_iterator_alias(obj, "array", b"values")
     }
 
+    /// From fuel schedule 6 an arguments object's `@@iterator` is the
+    /// `values` function made for the first arguments object of the turn
+    /// since the last collection.
+    pub(super) fn install_arguments_iterator(&mut self, obj: V) -> Run<()> {
+        if !self
+            .state
+            .globals
+            .get(4)
+            .is_some_and(|&v| self.kind_matches(v, K::Object))
+        {
+            return Ok(());
+        }
+        let iterator = self.well_known_symbol(b"iterator")?;
+        self.refresh_turn_strings();
+        let member = if self.arguments_values != V::UNDEFINED {
+            self.arguments_values
+        } else {
+            let id = V::builtin("array", b"values").ok_or_else(type_error)?;
+            let member = self.builtin_function(id, b"values", 0)?;
+            self.arguments_values = member;
+            member
+        };
+        self.root(member)?;
+        self.store_property(obj, iterator, member)?;
+        let (slot, _) = self
+            .property(obj, Key::Word(iterator))?
+            .ok_or_else(type_error)?;
+        self.hide_property(obj, slot)
+    }
+
     /// Stores the prototype's `name` member, or a fresh one, as its `@@iterator`.
     fn install_iterator_alias(&mut self, obj: V, group: &str, name: &[u8]) -> Run<()> {
         if !self

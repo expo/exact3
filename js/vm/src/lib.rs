@@ -184,6 +184,9 @@ pub struct Realm {
     /// are. Each name is one the shape tree or the engine already holds, and
     /// each string is charged as a record.
     names: std::collections::HashMap<Box<[u8]>, V>,
+    /// The `values` function made this turn for an arguments object's
+    /// `@@iterator`, kept as `constant_strings` are; or undefined.
+    arguments_values: V,
     resolved_view: Cell<Option<typed::ResolvedView>>,
     seam_stats: SeamStats,
     callback_depth: u32,
@@ -309,6 +312,7 @@ impl Realm {
             constant_strings: Vec::new(),
             constant_strings_stale: false,
             names: Default::default(),
+            arguments_values: V::UNDEFINED,
             resolved_view: Cell::new(None),
             seam_stats: Default::default(),
             callback_depth: 0,

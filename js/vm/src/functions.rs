@@ -167,7 +167,11 @@ impl Realm {
         let poison = V::builtin("function", b"throwTypeError").ok_or_else(type_error)?;
         let getter = self.record(K::Getter, &[poison, poison], None)?;
         self.named_flags(own, b"callee", getter, 0)?;
-        self.install_array_iterator(own)?;
+        if self.fuel_version() >= 6 && !self.rewrites() {
+            self.install_arguments_iterator(own)?;
+        } else {
+            self.install_array_iterator(own)?;
+        }
         Ok(own)
     }
 

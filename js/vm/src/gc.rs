@@ -155,6 +155,7 @@ impl Realm {
         self.invalidate_prototypes();
         self.constant_strings.fill(V::UNDEFINED);
         self.names.clear();
+        self.arguments_values = V::UNDEFINED;
         for e in self.state.heap.entries.iter_mut().flatten() {
             e.marked = false;
             e.scanned = false

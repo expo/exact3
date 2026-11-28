@@ -511,10 +511,11 @@ impl Realm {
         Ok(v)
     }
     /// Empties the strings kept for this turn if a turn began since.
-    fn refresh_turn_strings(&mut self) {
+    pub(super) fn refresh_turn_strings(&mut self) {
         if std::mem::take(&mut self.constant_strings_stale) {
             self.constant_strings.fill(V::UNDEFINED);
             self.names.clear();
+            self.arguments_values = V::UNDEFINED;
         }
     }
     /// A string of `bytes` made by the engine itself (a key, a type name):

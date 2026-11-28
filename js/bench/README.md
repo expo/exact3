@@ -57,6 +57,21 @@ largest charge. The script divides the release warm median over them. The baseli
 report what they expose without editing: Hermes's heap statistics around the call, and
 the first baseline's live memory usage after it; neither counts instructions.
 
+**Per kind** (`micro.py`, run on its own after `run.sh` has prepared the inputs): a
+million of one call kind (closures of 0, 1, 3 and 8 arguments, a prototype method, a bound
+function, a native built-in, a getter, `new`, a generator's `next`, `apply`, spread) or one
+allocation kind (objects of 0, 1, 4 and 16 properties, arrays of 0, 4 and 64 elements, a
+closure, a concatenation, a bound function, an iterator result, a generator object, a
+promise), and a computed-key store, each the same body for every engine
+(`js/bench/src/micro.rs`), timed as the eleventh warm call and given as nanoseconds each
+after the `loop` job is subtracted, with the VM's counts for each beside. An engine whose
+optimiser removes an unused allocation reads near zero.
+
+```sh
+python3 js/bench/reading/micro.py target/js-reading target/release/exact-js-bench \
+    target/js-counts/release/exact-js-bench target/js-reading/micro
+```
+
 **The first baseline** is built from its pinned archive (`EXACT_JS_FIRST_ARCHIVE`, version
 0.10.1, SHA-256 `4e917eea3bb6051a0551fdd3aac45199ff705fa08920c15b824a08c5fbb032e4`),
 unpacked into a fresh tree and configured in a fresh CMake `Release` build. `prepare.py`

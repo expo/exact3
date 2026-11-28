@@ -41,6 +41,13 @@ impl Realm {
             }
             Op::PublicField => {
                 let key = self.to_property_key(key, host)?;
+                if self.fuel_version() >= 6
+                    && !self.rewrites()
+                    && self.plain_new_key(object, key)?
+                {
+                    self.store_property(object, key, value)?;
+                    return Ok(value);
+                }
                 self.define_class_data(object, key, value, CONFIGURE | ENUMERATE | WRITE, host)?;
                 Ok(value)
             }
