@@ -1,0 +1,6 @@
+let sink;
+const opaqueCells=[];
+function opaque(x){opaqueCells.push(x);return opaqueCells[opaqueCells.length-1]}
+opaque(()=>sink);
+const f=opaque(Math.abs);
+function main(){let s=0;for(let i=0;i<1000000;i++){sink=f(-1);s++}return s===1000000?1015808:-1}

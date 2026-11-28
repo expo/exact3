@@ -156,3 +156,22 @@ fn a_getter_without_a_setter_refuses_assignment() {
     set(&mut vm, env, 0, o);
     assert_eq!(run(&mut vm), Outcome::Error(Error::Type("assignment to a property without a setter")));
 }
+
+/// The bodies the baselines run are the files beside the kernels.
+#[test]
+fn the_kernel_bodies_are_in_the_tree() {
+    for k in exact_js_spike::kernels::KERNELS {
+        let path = format!("{}/kernels/{}.js", env!("CARGO_MANIFEST_DIR"), k.name);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), k.js(), "{path}");
+    }
+}
+
+/// The layouts the report states.
+#[test]
+fn layouts() {
+    use exact_js_spike::asm::Op;
+    assert_eq!(std::mem::size_of::<Op>(), 6);
+    assert_eq!(std::mem::size_of::<Frame>(), 32);
+    let v = if cfg!(feature = "enum-values") { 16 } else { 8 };
+    assert_eq!(std::mem::size_of::<Value>(), v);
+}

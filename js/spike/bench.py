@@ -50,6 +50,9 @@ def command(engine, name):
     job = kernels[name]
     return {
         "spike": [SPIKE, name, "10"],
+        # The unsafe branch's build, and the spike with K-schema inlined.
+        "spike-unsafe": [os.environ.get("SPIKE_UNSAFE", SPIKE), name, "10"],
+        "spike-inline": [SPIKE, name, "10"],
         "exact": [EXACT, job, "10"],
         "first": [WORK / "g1-first", job, "10", "source", ".first.mjs"],
         "hermes": [WORK / "g1-hermes", job, "10", "bytecode", ".hbc"],
@@ -62,7 +65,8 @@ for name in names:
     for i in range(SAMPLES):
         for off in range(len(ENGINES)):
             e = ENGINES[(i + off) % len(ENGINES)]
-            run = subprocess.run(["taskset", "-c", CPU, *command(e, name)], cwd=WORK, env=ENV,
+            env = ENV | ({"SPIKE_INLINE": "1"} if e == "spike-inline" else {})
+            run = subprocess.run(["taskset", "-c", CPU, *command(e, name)], cwd=WORK, env=env,
                                  capture_output=True, text=True, timeout=900)
             rows = [r.split(",") for r in run.stdout.splitlines()]
             if run.returncode or [r[0] for r in rows] != ["warm"]:
