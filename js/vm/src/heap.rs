@@ -143,6 +143,12 @@ impl Payload<'_> {
         }
     }
 }
+/// Word `i` of a record's bytes.
+pub(crate) fn word_at(bytes: &[u8], i: usize) -> Run<V> {
+    let at = i.checked_mul(8).ok_or_else(type_error)?;
+    let word = bytes.get(at..at + 8).ok_or_else(type_error)?;
+    Ok(V::word(u64::from_le_bytes(word.try_into().unwrap())))
+}
 fn class(len: usize, external: bool) -> Option<usize> {
     if external {
         None
@@ -269,6 +275,16 @@ impl Heap {
                     .ok_or_else(type_error)?
             }
         })
+    }
+    /// The bytes of a record of `kind`, with one table lookup.
+    pub fn record_bytes(&self, v: V, kind: K) -> Run<&[u8]> {
+        let id = v.handle_id(kind).ok_or_else(type_error)?;
+        let entry = self.entry_for(id, kind).ok_or_else(type_error)?;
+        self.entry_bytes(entry)
+    }
+    /// The first word of a record of `kind`, with one table lookup.
+    pub fn first_word(&self, v: V, kind: K) -> Run<V> {
+        word_at(self.record_bytes(v, kind)?, 0)
     }
     pub fn words(&self, v: V) -> Run<impl Iterator<Item = V> + Clone + '_> {
         Ok(self

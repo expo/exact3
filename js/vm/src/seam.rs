@@ -30,7 +30,7 @@ pub(crate) enum Key<'a> {
 }
 impl Realm {
     pub(crate) fn property(&mut self, obj: V, key: Key<'_>) -> Run<Option<(usize, V)>> {
-        self.kind(obj, K::Object)?;
+        // Reading the shape refuses a record that is not an ordinary object.
         let id = self.object_shape(obj)?;
         if id != shape::DICTIONARY {
             self.feedback.stats.shape_tree_walks += 1;

@@ -186,7 +186,9 @@ impl Realm {
     }
     pub(crate) fn object_shape(&self, obj: V) -> Run<ShapeId> {
         let id = self
-            .word(obj, K::Object, 0)?
+            .state
+            .heap
+            .first_word(obj, K::Object)?
             .as_number()
             .ok_or_else(heap::type_error)?;
         Ok(ShapeId(id as u32))
@@ -240,13 +242,21 @@ impl Realm {
         }
     }
     pub(super) fn slot_value(&mut self, obj: V, slot: usize) -> Run<V> {
-        let (owner, i) = self.slot_location(obj, slot)?;
-        let v = self
-            .state
-            .heap
-            .words(owner)?
-            .nth(i)
+        // The shape and an inline value come from one read of the record.
+        let heap = &self.state.heap;
+        let record = heap.record_bytes(obj, K::Object)?;
+        let shape = heap::word_at(record, 0)?
+            .as_number()
             .ok_or_else(heap::type_error)?;
+        let index = slot / 2;
+        let v = if shape as u32 == DICTIONARY.0 {
+            heap::word_at(record, slot)?
+        } else if index <= INLINE {
+            heap::word_at(record, index)?
+        } else {
+            let overflow = heap::word_at(record, INLINE + 1)?;
+            heap::word_at(heap.bytes(overflow)?, index - INLINE - 1)?
+        };
         if v == V::UNDEFINED && self.state.views.contains_key(&obj.reference().unwrap().1) {
             self.read_view_slot(obj, slot)
         } else {

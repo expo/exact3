@@ -517,12 +517,7 @@ impl Realm {
         Ok(v)
     }
     fn word(&self, v: V, k: K, i: usize) -> Run<V> {
-        self.kind(v, k)?;
-        self.state
-            .heap
-            .words(v)?
-            .nth(i)
-            .ok_or_else(heap::type_error)
+        heap::word_at(self.state.heap.record_bytes(v, k)?, i)
     }
     fn kind_matches(&self, v: V, k: K) -> bool {
         v.handle_id(k)

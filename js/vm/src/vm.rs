@@ -63,6 +63,13 @@ impl Realm {
                 p.0.fuel_version
             })
     }
+    pub(crate) fn program_ref(&self) -> Run<&verify::Program> {
+        self.state
+            .program
+            .as_ref()
+            .map(|p| &*p.0)
+            .ok_or_else(|| Refusal::new("NoModule", "load verified bytecode").into())
+    }
     pub(crate) fn program(&self) -> Run<Rc<verify::Program>> {
         self.state
             .program
@@ -80,8 +87,8 @@ impl Realm {
         self.check_frame_limit()?;
         #[cfg(debug_assertions)]
         counts::bump(&self.state.counts.frames, 1);
-        let count = self.program()?.functions[func as usize].registers as usize;
-        let keep = self.program()?.functions[func as usize].preserve_args;
+        let body = &self.program_ref()?.functions[func as usize];
+        let (count, keep) = (body.registers as usize, body.preserve_args);
         let saved = if keep { args.len() } else { 0 };
         self.spend((count / 4096) as u64)?;
         self.ensure_roots(args, Some(closure), |_| (count + saved) * 8 + 48)?;
@@ -105,7 +112,9 @@ impl Realm {
     }
     pub(crate) fn function(&self, closure: V) -> Run<u32> {
         Ok(self
-            .word(closure, K::Closure, 0)?
+            .state
+            .heap
+            .first_word(closure, K::Closure)?
             .as_number()
             .ok_or_else(type_error)? as u32)
     }
@@ -645,15 +654,23 @@ impl Realm {
                     return Ok(Control::Next);
                 }
                 let func = self.function(target)?;
-                let mut args = Vec::new();
+                let receiver = usize::from(op != Call);
+                let argc = receiver + len as usize;
+                let mut stack = [V::UNDEFINED; 9];
+                let mut heap = Vec::new();
+                let args = if argc <= stack.len() {
+                    &mut stack[..argc]
+                } else {
+                    heap.resize(argc, V::UNDEFINED);
+                    &mut heap[..]
+                };
                 if op != Call {
-                    args.push(self.regs[base + c as usize])
+                    args[0] = self.regs[base + c as usize];
                 }
-                args.extend_from_slice(
-                    &self.regs[base + start as usize..base + (start + len) as usize],
-                );
+                let from = base + start as usize;
+                args[receiver..].copy_from_slice(&self.regs[from..from + len as usize]);
                 self.count_call(counts::ORDINARY);
-                self.frame(func, target, &args, a)?;
+                self.frame(func, target, args, a)?;
                 return Ok(Control::Next);
             }
             HostCall | CallBuiltin => {

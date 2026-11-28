@@ -29,12 +29,25 @@ impl<'a> Compiler<'a> {
         })
     }
     pub(super) fn assignment_place(&mut self, x: &'a Expr) -> Result<Place> {
+        let literal = matches!(&x.kind, ExprKind::Member(_, Key::Computed(key))
+            if matches!(key.kind, ExprKind::Number(_) | ExprKind::String(_)));
         Ok(match self.place(x)? {
-            Place::Index(object, key) => {
-                Place::Index(object, self.call_core(b"\0propertyKey", &[key]))
-            }
+            Place::Index(object, key) if !literal => Place::Index(object, self.property_key(key)),
             place => place,
         })
+    }
+    /// ToPropertyKey of a computed key before the right-hand side runs: only
+    /// an object's conversion can be observed, so a primitive key is kept
+    /// and the store converts it.
+    fn property_key(&mut self, key: Reg) -> Reg {
+        let out = self.reg();
+        self.emit(Op::Move, &[out, key]);
+        let object = self.value(Op::IsObject, &[out]);
+        let primitive = self.jump(Op::JumpIfFalse, &[object]);
+        let converted = self.call_core(b"\0propertyKey", &[out]);
+        self.emit(Op::Move, &[out, converted]);
+        self.here(primitive);
+        out
     }
     pub(super) fn assign_existing(&mut self, reference: &'a Expr, value: Reg) -> Result<()> {
         let place = self.assignment_place(reference)?;

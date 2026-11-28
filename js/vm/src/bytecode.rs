@@ -470,7 +470,10 @@ impl Realm {
                 self.typed_global(id)?.0
             }
             ErrorConstructor => V::builtin("errors", key(b)).ok_or_else(type_error)?,
-            CoreGlobal => self.core_global(key(b))?,
+            CoreGlobal => match program.helpers[b as usize] {
+                Some(helper) => helper,
+                None => self.core_global(key(b))?,
+            },
             RegExpGlobal => self.regexp_global()?.0,
             RegExpLiteral => self.regexp_literal(key(b), key(c))?,
             ToNumeric | Increment | Decrement | BitNot => {

@@ -47,6 +47,9 @@ pub(crate) struct Program {
     pub uses_date: bool,
     pub wire: Vec<u8>,
     pub constants: Vec<Literal>,
+    /// For each constant naming a compiler helper (`\0` and a global
+    /// operation's name), that operation's value, resolved once at load.
+    pub helpers: Vec<Option<V>>,
     pub shapes: Vec<Vec<u32>>,
     pub functions: Vec<Body>,
     pub exports: BTreeMap<String, u32>,
@@ -409,11 +412,21 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
         .iter()
         .try_fold(0usize, |n, f| n.checked_add(f.sites as usize))
         .ok_or_else(|| invalid("feedback site count"))?;
+    let helpers = constants
+        .iter()
+        .map(|c| match c {
+            Literal::String(name) if name.starts_with(b"\0") => {
+                V::builtin("global", name)
+            }
+            _ => None,
+        })
+        .collect();
     Ok(VerifiedBytecode(Rc::new(Program {
         feedback_sites,
         units,
         uses_date,
         wire: bytes.to_vec(),
+        helpers,
         constants,
         shapes,
         functions,
