@@ -289,7 +289,7 @@ impl Realm {
         }
         let mut out = Vec::new();
         for name in self.state.shapes.names(shape) {
-            let key = self.text(&name)?;
+            let key = self.name_string(&name)?;
             self.root(key)?;
             out.push(key)
         }
@@ -310,6 +310,15 @@ impl Realm {
             }
         }
         self.record(K::Object, &words, old)
+    }
+    /// A shaped object's values in slot order, each after an undefined key.
+    pub(super) fn shaped_pairs(&mut self, obj: V) -> Run<Vec<V>> {
+        let count = self.field_count(obj)?;
+        let mut pairs = Vec::with_capacity(count * 2 + 2);
+        for i in 0..count {
+            pairs.extend([V::UNDEFINED, self.slot_value(obj, 2 * i + 2)?]);
+        }
+        Ok(pairs)
     }
     pub(super) fn pairs(&mut self, obj: V) -> Run<Vec<V>> {
         let keys = self.keys_in_order(obj)?;

@@ -53,10 +53,18 @@ impl Feedback {
     }
 }
 impl verify::Program {
-    // Reserve both inline storage and eight shared miss-cache entries per site.
+    // Reserve both inline storage and eight shared miss-cache entries per site,
+    // and from fuel version 6 a word per constant for the string it last made.
     // The logical charge is independent of warm-up and survives a cold restore.
     pub(crate) fn feedback_charge(&self) -> usize {
-        self.feedback_sites.saturating_mul(1024)
+        let constants = if self.fuel_version >= 6 {
+            self.constants.len().saturating_mul(8)
+        } else {
+            0
+        };
+        self.feedback_sites
+            .saturating_mul(1024)
+            .saturating_add(constants)
     }
 }
 struct InlineRecord<'a> {

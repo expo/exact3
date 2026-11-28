@@ -21,9 +21,12 @@ pub const MAGIC: &[u8; 4] = b"EXJS";
 pub const VERSION: u32 = 1;
 /// Version 4 charges an append by the words it adds, and at growth by the
 /// words it copies. Version 5 installs the intrinsic identities appended
-/// after version 4 (`Array.prototype.at`). A checkpoint written under an
-/// earlier version keeps that version's charges and intrinsic inventory.
-pub const FUEL_VERSION: u32 = 5;
+/// after version 4 (`Array.prototype.at`). Version 6 evaluates a string
+/// constant to the string it last made until a collection runs, so fewer
+/// records are made and the collector, which is charged by the records it
+/// visits, runs at other points. A checkpoint written under an earlier
+/// version keeps that version's charges, allocations and intrinsic inventory.
+pub const FUEL_VERSION: u32 = 6;
 pub const WIDE: u8 = 255;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

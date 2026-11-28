@@ -153,6 +153,8 @@ impl Realm {
             counts::bump(&self.state.counts.collections, 1);
         }
         self.invalidate_prototypes();
+        self.constant_strings.fill(V::UNDEFINED);
+        self.names.clear();
         for e in self.state.heap.entries.iter_mut().flatten() {
             e.marked = false;
             e.scanned = false
@@ -291,7 +293,7 @@ impl Realm {
                 if let Some(idx) = self.state.strings.remove(&(id as u32)) {
                     self.state.index_bytes -= 64 + 4 * idx.offsets.len()
                 }
-                if let Some(row) = self.state.attributes.remove(&(id as u32)) {
+                if let Some(row) = self.state.attributes.sweep(&(id as u32)) {
                     self.state.attr_bytes -= row.charge()
                 }
                 if self.state.private.remove(&(id as u32)).is_some() {

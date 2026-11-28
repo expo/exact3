@@ -448,7 +448,7 @@ fn seeded_snapshot_digest_and_rehashed_corruption() {
     );
     assert_eq!(
         format!("{:x}", Sha256::digest(&encoded.bytes)),
-        "8e914b12bb3912f012f11e9e059bea11c22e1f1b06e1299a55e85292b14f8274"
+        "3f8807f15ffcd5b7f11e4f234b68221b5fef4965d2b13dfd7ad21cb14d53d08a"
     );
     // Version 2 ends after the weak table. This fixture has no views or
     // intrinsic roots.
@@ -457,7 +457,7 @@ fn seeded_snapshot_digest_and_rehashed_corruption() {
     previous.truncate(previous.len() - 28);
     assert_eq!(
         format!("{:x}", Sha256::digest(&previous)),
-        "da99f6b904759d9c1df087e432d651d06e445463141edeeea2eb8d73c070e847"
+        "e869716ebaca07f67a5282dd37db769bb70e2459669667bc76636009f19be4ac"
     );
     let old = EncodedSnapshot {
         digest: Sha256::digest(&previous).into(),

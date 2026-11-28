@@ -5,8 +5,9 @@ use exact_js_builtins_core::Operation as Op;
 use heap::type_error;
 use seam::Key;
 use wire::{require, Checked, Reader, WriteWire};
-/// Every object's attribute row, by handle id. Each keyed lookup goes through
-/// this table, which counts it in development builds.
+/// Every object's attribute row, by handle id. Each keyed lookup a program's
+/// execution makes goes through this table, which counts it in development
+/// builds; the collector's sweep, counted by its collections, does not.
 #[derive(Clone, Default)]
 pub(super) struct AttributeTable {
     rows: BTreeMap<u32, Attributes>,
@@ -43,6 +44,9 @@ impl AttributeTable {
     }
     pub(super) fn remove(&mut self, id: &u32) -> Option<Attributes> {
         self.probe();
+        self.rows.remove(id)
+    }
+    pub(super) fn sweep(&mut self, id: &u32) -> Option<Attributes> {
         self.rows.remove(id)
     }
 }

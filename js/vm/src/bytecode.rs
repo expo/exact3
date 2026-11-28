@@ -176,7 +176,13 @@ impl Realm {
         } else {
             shape::DICTIONARY
         };
-        let mut words = self.pairs(obj)?;
+        // A shaped record stores values only, so from fuel version 6 its
+        // keys are not made as strings to be dropped again.
+        let mut words = if next != shape::DICTIONARY && self.fuel_version() >= 6 {
+            self.shaped_pairs(obj)?
+        } else {
+            self.pairs(obj)?
+        };
         words.extend([key, value]);
         self.changed(obj);
         self.pack_object(next, &words, Some(obj))?;
@@ -373,7 +379,7 @@ impl Realm {
                     self.changed(own);
                     self.put_slot(own, offset, value)?;
                 } else {
-                    let k = self.text(key(b))?;
+                    let k = self.constant_string(b as usize, key(b))?;
                     self.root(k)?;
                     self.dispatch_assignment(obj, k, value, host)?;
                 }

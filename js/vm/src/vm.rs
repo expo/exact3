@@ -483,6 +483,48 @@ impl Realm {
         }
         Ok(false)
     }
+    /// A string constant's value: the string it last evaluated to while no
+    /// collection has run since, debited as a new string of its bytes would be.
+    pub(super) fn constant_string(&mut self, index: usize, bytes: &[u8]) -> Run<V> {
+        if self.fuel_version() < 6 {
+            return self.text(bytes);
+        }
+        self.refresh_turn_strings();
+        if let Some(&v) = self.constant_strings.get(index).filter(|v| **v != V::UNDEFINED) {
+            self.spend(bytes.len() as u64)?;
+            return Ok(v);
+        }
+        let v = self.text(bytes)?;
+        if self.constant_strings.len() <= index {
+            let constants = self.program_ref()?.constants.len();
+            self.constant_strings.resize(constants.max(index + 1), V::UNDEFINED);
+        }
+        self.constant_strings[index] = v;
+        Ok(v)
+    }
+    /// Empties the strings kept for this turn if a turn began since.
+    fn refresh_turn_strings(&mut self) {
+        if std::mem::take(&mut self.constant_strings_stale) {
+            self.constant_strings.fill(V::UNDEFINED);
+            self.names.clear();
+        }
+    }
+    /// A string of `bytes` made by the engine itself (a key, a type name):
+    /// from fuel version 6 the one made earlier in this turn while no
+    /// collection has run since, debited as a new string of its bytes would be.
+    pub(super) fn name_string(&mut self, bytes: &[u8]) -> Run<V> {
+        if self.fuel_version() < 6 {
+            return self.text(bytes);
+        }
+        self.refresh_turn_strings();
+        if let Some(&v) = self.names.get(bytes) {
+            self.spend(bytes.len() as u64)?;
+            return Ok(v);
+        }
+        let v = self.text(bytes)?;
+        self.names.insert(bytes.into(), v);
+        Ok(v)
+    }
     #[inline(never)]
     fn execute(&mut self, inst: verify::Instruction, host: &mut dyn Host) -> Run<Control> {
         use Op::*;
@@ -501,7 +543,7 @@ impl Realm {
             Move => reg(b),
             LoadConst => match &self.program()?.constants[b as usize] {
                 Literal::Word(word) => *word,
-                Literal::String(s) => self.text(s)?,
+                Literal::String(s) => self.constant_string(b as usize, s)?,
             },
             Return => return Ok(Control::Return(reg(a))),
             Throw => return Ok(Control::Throw(reg(a))),
@@ -754,7 +796,7 @@ impl Realm {
                         _ => "object",
                     }
                 };
-                self.text(name.as_bytes())?
+                self.name_string(name.as_bytes())?
             }
             StrictEq => V::bool(self.equal(reg(b), reg(c))?),
             Eq => V::bool(self.abstract_equal(reg(b), reg(c), host)?),

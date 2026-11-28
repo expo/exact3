@@ -173,6 +173,17 @@ struct Construction {
 pub struct Realm {
     _holder: Option<heap::Holder>,
     feedback: ic::Feedback,
+    /// The string each string constant of the program last evaluated to in
+    /// this turn, by constant index, or undefined. It is emptied at each
+    /// collection, so it holds no record the collector would free, and at
+    /// each turn, so a realm continues as its fork or restored image of the
+    /// boundary before does. The program's charge covers a word a constant.
+    constant_strings: Vec<V>,
+    constant_strings_stale: bool,
+    /// The strings `name_string` made in this turn, kept as `constant_strings`
+    /// are. Each name is one the shape tree or the engine already holds, and
+    /// each string is charged as a record.
+    names: std::collections::HashMap<Box<[u8]>, V>,
     resolved_view: Cell<Option<typed::ResolvedView>>,
     seam_stats: SeamStats,
     callback_depth: u32,
@@ -286,6 +297,9 @@ impl Realm {
         Ok(Self {
             _holder: None,
             feedback: ic::Feedback::for_shapes(generation),
+            constant_strings: Vec::new(),
+            constant_strings_stale: false,
+            names: Default::default(),
             resolved_view: Cell::new(None),
             seam_stats: Default::default(),
             callback_depth: 0,

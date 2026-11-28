@@ -231,7 +231,7 @@ impl Realm {
     }
     pub(super) fn named(&mut self, obj: V, name: &[u8], v: V) -> Run<()> {
         self.root(v)?;
-        let key = self.text(name)?;
+        let key = self.name_string(name)?;
         self.root(key)?;
         self.store_property(obj, key, v)
     }

@@ -193,6 +193,7 @@ impl Realm {
         self.available()?;
         self.active = true;
         self.remaining = fuel;
+        self.constant_strings_stale = true;
         self.posted.clear();
         if let Some(sites) = &mut self.throw_sites {
             sites.clear();
