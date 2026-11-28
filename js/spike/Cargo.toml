@@ -9,7 +9,10 @@ license = "MIT OR Apache-2.0"
 [workspace]
 
 [features]
-# Axis alternatives, each measured against the default.
+# The design that won: block fuel and registers indexed with a check against
+# the frame's size. The rest are axis alternatives, each measured against it
+# (build them with --no-default-features).
+default = ["block-fuel", "checked-regs"]
 enum-values = []
 checked-regs = []
 mono-ic = []
