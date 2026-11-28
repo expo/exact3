@@ -1,0 +1,25 @@
+[package]
+name = "exact-js-spike"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+
+# A standalone spike: its own workspace, no dependencies.
+[workspace]
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+# Axis alternatives, each measured against the default.
+enum-values = []
+checked-regs = []
+mono-ic = []
+block-fuel = []
+
+[profile.release]
+codegen-units = 1
+lto = true
+panic = "abort"
+debug = false
