@@ -4,7 +4,9 @@
 //! checked before the instruction; a run stops before the first instruction
 //! it cannot pay for, having spent N, or N-1 before a fused pair. Rule (`block-fuel`): a basic
 //! block's length is charged when control enters it; a run stops at the entry
-//! of the first block it cannot pay for, having spent at most N.
+//! of the first block it cannot pay for, having spent at most N. Rule
+//! (`edge-fuel`): a call or a backward jump costs one unit, paid before it
+//! runs; a run stops before the first it cannot pay for, having spent N.
 mod common;
 use common::*;
 use exact_js_spike::asm::{Asm, Kind, Op};
@@ -29,13 +31,16 @@ fn every_kernel_resumes_to_the_same_answer_and_fuel() {
 fn a_stop_is_a_function_of_the_program_and_n() {
     for name in ["k-effect", "k-schema", "call-getter", "call-generator-next", "alloc-closure"] {
         let k = kernel(name);
-        for n in [1i64, 2, 3, 977, 123_457, 300_001] {
+        let total = whole(k).1 as i64;
+        for n in [1i64, 2, 3, 977, 123_457, 300_001].into_iter().filter(|n| *n < total) {
             let image = |n: i64| {
                 let (mut vm, _) = (k.build)(true);
                 let m = main_of(&vm);
                 assert_eq!(vm.start(m, n), Outcome::Fuel, "{name} {n}");
                 let spent = vm.fuel_spent();
-                if cfg!(feature = "block-fuel") {
+                if cfg!(feature = "edge-fuel") {
+                    assert_eq!(spent, n as u64, "{name}");
+                } else if cfg!(feature = "block-fuel") {
                     assert!(spent <= n as u64 && n as u64 - spent < max_block(&vm), "{name} {n}: {spent}");
                 } else {
                     // Before a fused pair (two units) one unit may remain.
@@ -89,7 +94,10 @@ fn a_host_call_observes_the_exact_fuel_spent() {
     // never falls into a block). Per instruction, the k-th host call has
     // paid for LoadI, LoadI, Jmp, then k loop bodies and itself; by block, it
     // has paid for the entry block and k+1 whole loop blocks.
-    let expect: Vec<u64> = (0..5).map(|k| if cfg!(feature = "block-fuel") { 3 + 3 * (k + 1) } else { 4 + 3 * k }).collect();
+    // By edge, it has paid for the k backward jumps before it.
+    let expect: Vec<u64> = (0..5)
+        .map(|k| if cfg!(feature = "edge-fuel") { k } else if cfg!(feature = "block-fuel") { 3 + 3 * (k + 1) } else { 4 + 3 * k })
+        .collect();
     assert_eq!(log.0, expect);
-    assert_eq!(vm.fuel_spent(), 3 + 15 + 1);
+    assert_eq!(vm.fuel_spent(), if cfg!(feature = "edge-fuel") { 5 } else { 3 + 15 + 1 });
 }

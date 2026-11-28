@@ -15,6 +15,8 @@ pub const K_GEN: u64 = 6;
 pub const K_ARRITER: u64 = 7;
 pub const K_ELEMS: u64 = 8;
 const K_FWD: u64 = 0xff;
+/// A free record (mark-sweep): its size stays, so the arena stays walkable.
+pub const K_FREE: u64 = 0xfe;
 
 /// A record header: kind (8 bits), inline slot capacity (8), size in words
 /// including the header (24), shape (24).
@@ -209,6 +211,11 @@ pub struct Heap {
     pub limit: usize,
     /// Collect at every allocation (a test of the collector).
     pub stress: bool,
+    /// Mark-sweep: words allocated since the last collection, the window
+    /// that triggers the next, and free records by size (derived state).
+    pub since: usize,
+    pub window: usize,
+    pub free: Vec<Vec<u32>>,
 }
 
 pub struct Vm {
@@ -249,7 +256,7 @@ impl Vm {
         let nsites = prog.sites.len();
         let mut vm = Vm {
             prog,
-            h: Heap { words: vec![Value::raw(0)], spare: vec![], next_gc: 0, limit: limit_bytes / 8, stress: false },
+            h: Heap { words: vec![Value::raw(0)], spare: vec![], next_gc: 0, limit: limit_bytes / 8, stress: false, since: 0, window: MIN_WINDOW, free: vec![] },
             shapes: vec![],
             roots: vec![Value::UNDEFINED; R_FIRST_FREE],
             lit_shapes: vec![],

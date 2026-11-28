@@ -27,8 +27,28 @@ fn hd(v: Value) -> usize {
 }
 
 #[inline(always)]
-fn iter_result(words: &mut Vec<Value>, v: Value, done: bool) {
-    words.extend_from_slice(&[hdr(K_OBJ, 2, 4, S_ITER_RESULT as u32), Value::UNDEFINED, v, Value::bool(done)]);
+fn iter_result(words: &mut Vec<Value>, at: usize, v: Value, done: bool) {
+    place(words, at, &[hdr(K_OBJ, 2, 4, S_ITER_RESULT as u32), Value::UNDEFINED, v, Value::bool(done)]);
+}
+
+/// Writes a new record's words at `at`: the arena's end (bump) or a free
+/// slot (mark-sweep).
+#[inline(always)]
+fn place(words: &mut Vec<Value>, at: usize, src: &[Value]) {
+    if at == words.len() {
+        words.extend_from_slice(src);
+    } else {
+        words[at..at + src.len()].copy_from_slice(src);
+    }
+}
+
+#[inline(always)]
+fn fill(words: &mut Vec<Value>, at: usize, n: usize, v: Value) {
+    if at == words.len() {
+        words.resize(at + n, v);
+    } else {
+        words[at..at + n].fill(v);
+    }
 }
 
 #[inline(never)]
@@ -109,6 +129,24 @@ impl Vm {
                 }
             }};
         }
+        // Edge fuel: one unit for a call or a backward jump, paid before the
+        // instruction runs; a run stops before the one it cannot pay for.
+        macro_rules! edge {
+            ($cond:expr) => {{
+                #[cfg(feature = "edge-fuel")]
+                {
+                    if $cond {
+                        if fuel < 1 {
+                            pc -= 1;
+                            frames.last_mut().unwrap().pc = pc as u32;
+                            *fuel_left = fuel;
+                            return Outcome::Fuel;
+                        }
+                        fuel -= 1;
+                    }
+                }
+            }};
+        }
         macro_rules! goto {
             ($t:expr) => {{
                 let t = $t as usize;
@@ -121,6 +159,27 @@ impl Vm {
                 charge!(pc);
             }};
         }
+        #[cfg(feature = "mark-sweep")]
+        macro_rules! alloc {
+            ($n:expr) => {{
+                let n: usize = $n;
+                match ms_alloc(h, n, true) {
+                    Some(at) => at,
+                    None => {
+                        frames.last_mut().unwrap().pc = pc as u32;
+                        if let Err(e) = crate::sweep::collect(h, shapes, roots, regs, frames, caches, stats, prog, n) {
+                            fail!(e)
+                        }
+                        w = win(regs, base, func.nregs);
+                        match ms_alloc(h, n, false) {
+                            Some(at) => at,
+                            None => fail!(Error::Heap),
+                        }
+                    }
+                }
+            }};
+        }
+        #[cfg(not(feature = "mark-sweep"))]
         macro_rules! alloc {
             ($n:expr) => {{
                 let n: usize = $n;
@@ -175,7 +234,7 @@ impl Vm {
 
         loop {
             let op = code[pc];
-            #[cfg(not(feature = "block-fuel"))]
+            #[cfg(not(any(feature = "block-fuel", feature = "edge-fuel")))]
             {
                 if fuel <= 0 {
                     frames.last_mut().unwrap().pc = pc as u32;
@@ -199,9 +258,8 @@ impl Vm {
                 Op::StoreEnv { e, i, s } => h.words[hd(r!(e)) + ENV_SLOT0 + i as usize] = r!(s),
                 Op::NewEnv { d, p, n } => {
                     let at = alloc!(ENV_SLOT0 + n as usize);
-                    h.words.push(hdr(K_ENV, 0, ENV_SLOT0 + n as usize, 0));
-                    h.words.push(r!(p));
-                    h.words.resize(at + ENV_SLOT0 + n as usize, Value::UNDEFINED);
+                    place(&mut h.words, at, &[hdr(K_ENV, 0, ENV_SLOT0 + n as usize, 0), r!(p)]);
+                    fill(&mut h.words, at + ENV_SLOT0, n as usize, Value::UNDEFINED);
                     r!(d) = Value::obj(at as u32);
                 }
                 Op::Add { d, a, b } => {
@@ -270,8 +328,12 @@ impl Vm {
                     };
                     r!(d) = Value::bool(x < y);
                 }
-                Op::Jmp { t } => goto!(t),
+                Op::Jmp { t } => {
+                    edge!((t as usize) < pc);
+                    goto!(t)
+                }
                 Op::JTrue { c, t } => {
+                    edge!((t as usize) < pc);
                     if r!(c).truthy() {
                         goto!(t)
                     } else {
@@ -279,6 +341,7 @@ impl Vm {
                     }
                 }
                 Op::JFalse { c, t } => {
+                    edge!((t as usize) < pc);
                     if !r!(c).truthy() {
                         goto!(t)
                     } else {
@@ -286,6 +349,7 @@ impl Vm {
                     }
                 }
                 Op::JLt { a, b, t } | Op::JNLt { a, b, t } | Op::JGe { a, b, t } => {
+                    edge!((t as usize) < pc);
                     let (x, y) = (r!(a), r!(b));
                     let Some((x, y)) = (if x.is_num() && y.is_num() { Some((x.num_unchecked(), y.num_unchecked())) } else { num2(stats, x, y) }) else {
                         fail!(Error::Unsupported("comparison of an object"))
@@ -302,6 +366,7 @@ impl Vm {
                     }
                 }
                 Op::JStrictEq { a, b, t } => {
+                    edge!((t as usize) < pc);
                     if r!(a).strict_eq(r!(b)) {
                         goto!(t)
                     } else {
@@ -309,6 +374,7 @@ impl Vm {
                     }
                 }
                 Op::JStrictNe { a, b, t } => {
+                    edge!((t as usize) < pc);
                     if !r!(a).strict_eq(r!(b)) {
                         goto!(t)
                     } else {
@@ -316,7 +382,8 @@ impl Vm {
                     }
                 }
                 Op::IncJLt { a, b, t } => {
-                    #[cfg(not(feature = "block-fuel"))]
+                    edge!((t as usize) < pc);
+                    #[cfg(not(any(feature = "block-fuel", feature = "edge-fuel")))]
                     {
                         // The pair costs two: stop before it if the second
                         // unit is not there.
@@ -509,9 +576,13 @@ impl Vm {
                     let at = alloc!(1 + ncap);
                     let ah = hd(r!(o));
                     let eh = hd(h.words[ah + ARR_ELEMS]);
-                    h.words.push(hdr(K_ELEMS, 0, 1 + ncap, 0));
-                    h.words.extend_from_within(eh + 1..eh + 1 + len as usize);
-                    h.words.resize(at + 1 + ncap, hole());
+                    place(&mut h.words, at, &[hdr(K_ELEMS, 0, 1 + ncap, 0)]);
+                    if at + 1 == h.words.len() {
+                        h.words.extend_from_within(eh + 1..eh + 1 + len as usize);
+                    } else {
+                        h.words.copy_within(eh + 1..eh + 1 + len as usize, at + 1);
+                    }
+                    fill(&mut h.words, at + 1 + len as usize, ncap - len as usize, hole());
                     h.words[at + 1 + k as usize] = r!(s);
                     h.words[ah + ARR_ELEMS] = Value::obj(at as u32);
                     h.words[ah + ARR_LEN] = Value::num(k as f64 + 1.);
@@ -520,27 +591,43 @@ impl Vm {
                     let s = lit_shapes[lit as usize];
                     let n = shapes[s as usize].cap as usize;
                     let at = alloc!(SLOT0 + n);
-                    h.words.push(hdr(K_OBJ, n, SLOT0 + n, s));
-                    h.words.push(Value::UNDEFINED);
-                    h.words.extend_from_slice(&w[first as usize..first as usize + n]);
+                    place(&mut h.words, at, &[hdr(K_OBJ, n, SLOT0 + n, s), Value::UNDEFINED]);
+                    place(&mut h.words, at + SLOT0, &w[first as usize..first as usize + n]);
                     r!(d) = Value::obj(at as u32);
                 }
                 Op::NewArr { d, first, n } => {
                     let n = n as usize;
-                    let at = alloc!(4 + 1 + n);
-                    h.words.extend_from_slice(&[
-                        hdr(K_ARR, 0, 4, S_ARRAY as u32),
-                        Value::UNDEFINED,
-                        Value::num(n as f64),
-                        Value::obj(at as u32 + 4),
-                        hdr(K_ELEMS, 0, 1 + n, 0),
-                    ]);
-                    h.words.extend_from_slice(&w[first as usize..first as usize + n]);
-                    r!(d) = Value::obj(at as u32);
+                    #[cfg(not(feature = "mark-sweep"))]
+                    {
+                        // One allocation holds both records.
+                        let at = alloc!(4 + 1 + n);
+                        place(&mut h.words, at, &[
+                            hdr(K_ARR, 0, 4, S_ARRAY as u32),
+                            Value::UNDEFINED,
+                            Value::num(n as f64),
+                            Value::obj(at as u32 + 4),
+                            hdr(K_ELEMS, 0, 1 + n, 0),
+                        ]);
+                        place(&mut h.words, at + 5, &w[first as usize..first as usize + n]);
+                        r!(d) = Value::obj(at as u32);
+                    }
+                    #[cfg(feature = "mark-sweep")]
+                    {
+                        // Two records, each reusable by its own size; the
+                        // elements are rooted in `d` while the array is made.
+                        let e = alloc!(1 + n);
+                        place(&mut h.words, e, &[hdr(K_ELEMS, 0, 1 + n, 0)]);
+                        place(&mut h.words, e + 1, &w[first as usize..first as usize + n]);
+                        r!(d) = Value::obj(e as u32);
+                        let at = alloc!(4);
+                        let ev = r!(d);
+                        place(&mut h.words, at, &[hdr(K_ARR, 0, 4, S_ARRAY as u32), Value::UNDEFINED, Value::num(n as f64), ev]);
+                        r!(d) = Value::obj(at as u32);
+                    }
                 }
                 Op::Closure { d, f, e } => {
                     let at = alloc!(CL_SIZE);
-                    h.words.extend_from_slice(&[
+                    place(&mut h.words, at, &[
                         hdr(K_CLOSURE, 0, CL_SIZE, S_FUNCTION as u32),
                         Value::UNDEFINED,
                         Value::num(f as f64),
@@ -551,6 +638,7 @@ impl Vm {
                     r!(d) = Value::obj(at as u32);
                 }
                 Op::Call { d, f, s, argc } | Op::CallM { d, f, s, argc } => {
+                    edge!(true);
                     if let Op::Call { .. } = op {
                         r!(s) = Value::UNDEFINED;
                     }
@@ -561,7 +649,20 @@ impl Vm {
                     if kind == K_CLOSURE {
                         let nfid = h.words[ch + CL_FUNC].num_unchecked() as usize;
                         match prog.funcs[nfid].kind {
-                            Kind::Normal => invoke!(cv, nfid, base + s as usize, d, FrameKind::Normal, argc),
+                            Kind::Normal => {
+                                #[cfg(not(feature = "copy-args"))]
+                                let nb = base + s as usize;
+                                #[cfg(feature = "copy-args")]
+                                let nb = {
+                                    let nb = base + func.nregs as usize;
+                                    if regs.len() < nb + WINDOW {
+                                        regs.resize(nb + 2 * WINDOW, Value::UNDEFINED);
+                                    }
+                                    regs.copy_within(base + s as usize..base + s as usize + 1 + argc as usize, nb);
+                                    nb
+                                };
+                                invoke!(cv, nfid, nb, d, FrameKind::Normal, argc)
+                            }
                             Kind::Ctor => fail!(Error::Type("a class constructor called without new")),
                             Kind::Generator => {
                                 stats.call_slow += 1;
@@ -569,7 +670,7 @@ impl Vm {
                                 let n = gf.nregs as usize;
                                 let at = alloc!(G_REGS + n);
                                 let cv = r!(f);
-                                h.words.extend_from_slice(&[
+                                place(&mut h.words, at, &[
                                     hdr(K_GEN, 0, G_REGS + n, S_GEN as u32),
                                     Value::UNDEFINED,
                                     Value::num(GEN_START),
@@ -581,7 +682,7 @@ impl Vm {
                                 ]);
                                 for p in 0..n - 1 {
                                     let v = if p < (argc as usize).min(gf.nparams as usize) { r!(s as usize + 1 + p) } else { Value::UNDEFINED };
-                                    h.words.push(v);
+                                    place(&mut h.words, at + G_REGS + 1 + p, &[v]);
                                 }
                                 r!(d) = Value::obj(at as u32);
                             }
@@ -599,7 +700,7 @@ impl Vm {
                                     fail!(Error::Unsupported("values of a non-array"))
                                 }
                                 let at = alloc!(4);
-                                h.words.extend_from_slice(&[hdr(K_ARRITER, 0, 4, S_ARRITER as u32), Value::UNDEFINED, r!(s), Value::num(0.)]);
+                                place(&mut h.words, at, &[hdr(K_ARRITER, 0, 4, S_ARRITER as u32), Value::UNDEFINED, r!(s), Value::num(0.)]);
                                 r!(d) = Value::obj(at as u32);
                             }
                             Some(Native::ArrayIterNext) => {
@@ -624,8 +725,7 @@ impl Vm {
                                     }
                                     None => (Value::UNDEFINED, true),
                                 };
-                                debug_assert_eq!(at, h.words.len());
-                                iter_result(&mut h.words, v, done);
+                                iter_result(&mut h.words, at, v, done);
                                 r!(d) = Value::obj(at as u32);
                             }
                             Some(Native::GenNext) => {
@@ -637,7 +737,7 @@ impl Vm {
                                 let state = h.words[gh + G_STATE].num_unchecked();
                                 if state == GEN_DONE {
                                     let at = alloc!(4);
-                                    iter_result(&mut h.words, Value::UNDEFINED, true);
+                                    iter_result(&mut h.words, at, Value::UNDEFINED, true);
                                     r!(d) = Value::obj(at as u32);
                                     continue;
                                 }
@@ -678,6 +778,7 @@ impl Vm {
                     }
                 }
                 Op::New { d, f, s, argc } => {
+                    edge!(true);
                     let cv = r!(f);
                     let ok = cv.as_obj().filter(|c| h_kind(h.words[*c as usize].as_raw()) == K_CLOSURE);
                     let Some(ch) = ok else { fail!(Error::Type("not a constructor")) };
@@ -692,8 +793,8 @@ impl Vm {
                     let ishape = h.words[ch + CL_ISHAPE].num_unchecked() as u32;
                     let cap = shapes[ishape as usize].cap as usize;
                     let at = alloc!(SLOT0 + cap);
-                    h.words.push(hdr(K_OBJ, cap, SLOT0 + cap, ishape));
-                    h.words.resize(at + SLOT0 + cap, Value::UNDEFINED);
+                    place(&mut h.words, at, &[hdr(K_OBJ, cap, SLOT0 + cap, ishape), Value::UNDEFINED]);
+                    fill(&mut h.words, at + SLOT0, cap, Value::UNDEFINED);
                     r!(s) = Value::obj(at as u32);
                     let cv = r!(f);
                     invoke!(cv, nfid, base + s as usize, d, FrameKind::Construct, argc);
@@ -721,7 +822,7 @@ impl Vm {
                             let v = r!(s);
                             let gh = hd(frames.last().unwrap().gen);
                             h.words[gh + G_STATE] = Value::num(GEN_DONE);
-                            iter_result(&mut h.words, v, true);
+                            iter_result(&mut h.words, at, v, true);
                             Value::obj(at as u32)
                         }
                     };
@@ -741,7 +842,7 @@ impl Vm {
                     h.words[gh + G_PC] = Value::num(pc as f64);
                     h.words[gh + G_DST] = Value::num(d as f64);
                     h.words[gh + G_STATE] = Value::num(GEN_SUSPENDED);
-                    iter_result(&mut h.words, v, false);
+                    iter_result(&mut h.words, at, v, false);
                     frames.pop();
                     back!(fr, Value::obj(at as u32));
                 }
@@ -756,6 +857,25 @@ impl Vm {
             }
         }
     }
+}
+
+/// Mark-sweep allocation: a free record of the exact size, else the arena's
+/// end; `None` when a collection is due first.
+#[cfg(feature = "mark-sweep")]
+#[inline(always)]
+fn ms_alloc(h: &mut Heap, n: usize, due: bool) -> Option<usize> {
+    if due && (h.since + n > h.window || h.stress) {
+        return None;
+    }
+    h.since += n;
+    if let Some(at) = h.free.get_mut(n).and_then(|l| l.pop()) {
+        return Some(at as usize);
+    }
+    if h.words.len() + n > h.limit {
+        h.since -= n;
+        return None;
+    }
+    Some(h.words.len())
 }
 
 /// Writes `this` at the base of a window that does not exist yet.

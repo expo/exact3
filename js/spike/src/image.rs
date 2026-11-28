@@ -115,6 +115,8 @@ impl Vm {
         w.u64(self.fuel_given as u64);
         w.u32(self.h.next_gc as u32);
         w.u32(self.h.limit as u32);
+        w.u32(self.h.since as u32);
+        w.u32(self.h.window as u32);
         w.0
     }
 
@@ -180,6 +182,8 @@ impl Vm {
         let fuel_given = r.u64()? as i64;
         let next_gc = r.u32()? as usize;
         let limit = r.u32()? as usize;
+        let since = r.u32()? as usize;
+        let window = r.u32()? as usize;
         if !r.0.is_empty() {
             return Err(Error::Image("trailing bytes"));
         }
@@ -188,7 +192,7 @@ impl Vm {
         let nsites = prog.sites.len();
         Ok(Vm {
             prog,
-            h: Heap { words, spare: vec![], next_gc, limit, stress: false },
+            h: Heap { free: crate::sweep::free_lists(&words), words, spare: vec![], next_gc, limit, stress: false, since, window },
             shapes,
             roots,
             lit_shapes,
@@ -210,17 +214,18 @@ fn validate(words: &[Value], shapes: &[Shape], roots: &[Value], regs: &[Value], 
     while i < words.len() {
         let hw = words[i].as_raw_bits();
         let n = h_size(hw);
-        if n == 0 || i + n > words.len() || h_shape(hw) as usize >= shapes.len().max(1) || !(1..=8).contains(&h_kind(hw)) {
+        if n == 0 || i + n > words.len() || h_shape(hw) as usize >= shapes.len().max(1) || !((1..=8).contains(&h_kind(hw)) || h_kind(hw) == K_FREE) {
             return Err(Error::Image("record"));
         }
         start[i] = true;
         i += n;
     }
-    let ok = |v: Value| v.as_obj().is_none_or(|h| start.get(h as usize).copied().unwrap_or(false));
+    let live: Vec<bool> = (0..words.len()).map(|i| start[i] && h_kind(words[i].as_raw_bits()) != K_FREE).collect();
+    let ok = |v: Value| v.as_obj().is_none_or(|h| live.get(h as usize).copied().unwrap_or(false));
     let mut i = 1;
     while i < words.len() {
         let n = h_size(words[i].as_raw_bits());
-        if !words[i + 1..i + n].iter().all(|v| ok(*v)) {
+        if h_kind(words[i].as_raw_bits()) != K_FREE && !words[i + 1..i + n].iter().all(|v| ok(*v)) {
             return Err(Error::Image("handle"));
         }
         i += n;

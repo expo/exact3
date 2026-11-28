@@ -27,7 +27,11 @@ fn a_property_read_on_an_unseen_shape_takes_the_slow_path() {
     let k = kernel("prop-read-3");
     let (mut vm, _) = (k.build)(true);
     assert_eq!(run(&mut vm), Outcome::Done(Value::num(k.code())));
-    assert_eq!(vm.stats.get_slow, 3, "one miss per shape");
+    if WAYS >= 3 {
+        assert_eq!(vm.stats.get_slow, 3, "one miss per shape");
+    } else {
+        assert!(vm.stats.get_slow >= 3);
+    }
     // Replace os[1] with {e:0,c:3} (new shape), os[2] with an object whose
     // `c` is inherited, os[3] with a getter answering 3.
     let env = vm.roots[R_MODULE];

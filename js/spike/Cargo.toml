@@ -14,6 +14,9 @@ enum-values = []
 checked-regs = []
 mono-ic = []
 block-fuel = []
+edge-fuel = []
+copy-args = []
+mark-sweep = []
 
 [profile.release]
 codegen-units = 1
