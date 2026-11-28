@@ -217,6 +217,11 @@ pub struct Realm {
     seeded_slow_paths: bool,
     #[cfg(debug_assertions)]
     seeded_fresh_strings: bool,
+    #[cfg(debug_assertions)]
+    seeded_limit_threshold: bool,
+    /// The charge the last collection left; development only.
+    #[cfg(debug_assertions)]
+    surviving: usize,
     #[cfg(test)]
     spread_words: [usize; 3],
     frames: Vec<Frame>,
@@ -326,6 +331,10 @@ impl Realm {
             seeded_slow_paths: false,
             #[cfg(debug_assertions)]
             seeded_fresh_strings: false,
+            #[cfg(debug_assertions)]
+            seeded_limit_threshold: false,
+            #[cfg(debug_assertions)]
+            surviving: 0,
             #[cfg(test)]
             spread_words: [0; 3],
             state,

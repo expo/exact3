@@ -157,3 +157,65 @@ fn seeded_an_ordinary_call_reads_its_closure_once() {
         );
     }
 }
+
+const GARBAGE: &str = "const kept = [];
+for (let i = 0; i < 2000; i++) kept.push({i});
+export function main(n) {
+    let k = 0;
+    for (let i = 0; i < n; i++) {
+        const o = {a: i, b: [i, i]};
+        k += o.b.length;
+    }
+    return k + kept.length;
+}";
+
+/// The largest charge a warm turn reaches when it makes `size` short-lived
+/// objects beside 2,000 kept ones, and the charge after a collection.
+fn peak_and_live(size: usize, seed: fn(&mut Realm)) -> (usize, usize) {
+    let limits = Limits {
+        heap_bytes: 64 << 20,
+        call_fuel: 1 << 32,
+        ..Default::default()
+    };
+    let (_, code) =
+        compile_and_verify::<Realm>(GARBAGE, Mode::Module, &Default::default()).unwrap();
+    let mut realm = Realm::new(limits, Default::default());
+    realm.load(code).unwrap();
+    seed(&mut realm);
+    let n = Value::Number(size as f64);
+    let mut call = |realm: &mut Realm| match realm.start_call(
+        "main",
+        &[n.clone()],
+        &[Shape::Number],
+        &Shape::Number,
+        &mut Local,
+    ) {
+        CallOutcome::Settled(Ok(Value::Number(_))) => {}
+        other => panic!("{other:?}"),
+    };
+    call(&mut realm);
+    call(&mut realm);
+    let peak = realm.peak_breakdown().charge;
+    (peak, realm.charge_after_collection())
+}
+
+/// From fuel schedule 6 the heap follows what survives: a turn making 8 or
+/// 64 thousand short-lived objects peaks within four times the charge a
+/// collection leaves, plus the 256 KiB floor. The seed doubles the
+/// threshold instead, and the heap grows past that.
+#[test]
+fn seeded_the_heap_follows_live_data() {
+    for size in [8_000, 64_000] {
+        let (peak, live) = peak_and_live(size, |_| {});
+        let (seeded, _) = peak_and_live(size, Realm::seed_limit_threshold);
+        eprintln!("{size} objects: peak {peak} over {live} live, doubling {seeded}");
+        assert!(
+            peak <= 4 * live + (256 << 10),
+            "{size}: peak {peak}, live {live}"
+        );
+        assert!(
+            seeded > 4 * live + (256 << 10),
+            "{size}: the seed peaks at {seeded}"
+        );
+    }
+}

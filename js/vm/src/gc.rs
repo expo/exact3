@@ -306,11 +306,15 @@ impl Realm {
         for list in &mut heap.free {
             list.retain(|&(id, _)| heap.pages[id as usize].is_some())
         }
+        #[cfg(debug_assertions)]
+        {
+            self.surviving = self.charged();
+        }
         let t = self.state.threshold;
         // From fuel schedule 6 the next collection comes when the charge
         // reaches twice what survived this one; earlier schedules double or
         // halve the threshold, so it follows the limit a run reaches.
-        self.state.threshold = if self.state.heap.live_slots {
+        self.state.threshold = if self.state.heap.live_slots && !self.limit_threshold() {
             (self.charged() as u64)
                 .saturating_mul(2)
                 .max(256 << 10)

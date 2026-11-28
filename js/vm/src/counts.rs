@@ -214,6 +214,27 @@ impl super::Realm {
         self.seeded_fresh_strings = true
     }
 
+    /// The charge the last collection left.
+    #[cfg(debug_assertions)]
+    pub fn charge_after_collection(&self) -> usize {
+        self.surviving
+    }
+
+    /// Development only: sets the collector's threshold by doubling or
+    /// halving it, as fuel schedule 5 does.
+    #[cfg(debug_assertions)]
+    pub fn seed_limit_threshold(&mut self) {
+        self.seeded_limit_threshold = true
+    }
+
+    #[inline(always)]
+    pub(crate) fn limit_threshold(&self) -> bool {
+        #[cfg(debug_assertions)]
+        return self.seeded_limit_threshold;
+        #[cfg(not(debug_assertions))]
+        false
+    }
+
     #[inline(always)]
     pub(crate) fn fresh_strings(&self) -> bool {
         #[cfg(debug_assertions)]
