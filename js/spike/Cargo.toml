@@ -1,0 +1,20 @@
+[workspace]
+
+[package]
+name = "exact-js-core-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+two-word = []
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+panic = "abort"
+
+[[bin]]
+name = "exact-js-core-spike"
+path = "src/main.rs"
+
