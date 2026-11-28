@@ -90,6 +90,77 @@ pub(crate) fn bump(cell: &Cell<u64>, n: u64) {
     cell.set(cell.get() + n)
 }
 
+/// Handle-table and page-table lookups by the opcode of the instruction that
+/// made them, and how many of them repeat a lookup that instruction already
+/// made. Lookups between instructions (a frame's setup, a return) belong to
+/// the instruction before them; a native callback's instructions are their
+/// own. A page lookup is keyed by the record's slot when it reads a record's
+/// bytes and by the page alone otherwise.
+#[cfg(debug_assertions)]
+#[derive(Clone)]
+pub struct LookupCensus {
+    handles: core::cell::RefCell<Vec<u32>>,
+    pages: core::cell::RefCell<Vec<u64>>,
+    opcode: Cell<u8>,
+    /// By opcode byte: handle lookups, repeats among them, page lookups,
+    /// repeats among them.
+    rows: core::cell::RefCell<Vec<[u64; 4]>>,
+}
+
+#[cfg(debug_assertions)]
+impl Default for LookupCensus {
+    fn default() -> Self {
+        Self {
+            handles: Default::default(),
+            pages: Default::default(),
+            opcode: Cell::new(0),
+            rows: core::cell::RefCell::new(vec![[0; 4]; 256]),
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+impl LookupCensus {
+    /// An instruction with this opcode byte begins.
+    pub(crate) fn begin(&self, opcode: u8) {
+        self.opcode.set(opcode);
+        self.handles.borrow_mut().clear();
+        self.pages.borrow_mut().clear();
+    }
+    pub(crate) fn handle(&self, id: u32) {
+        let repeat = Self::seen(&mut self.handles.borrow_mut(), id);
+        let mut rows = self.rows.borrow_mut();
+        let row = &mut rows[self.opcode.get() as usize];
+        row[0] += 1;
+        row[1] += u64::from(repeat);
+    }
+    pub(crate) fn page(&self, key: u64) {
+        let repeat = Self::seen(&mut self.pages.borrow_mut(), key);
+        let mut rows = self.rows.borrow_mut();
+        let row = &mut rows[self.opcode.get() as usize];
+        row[2] += 1;
+        row[3] += u64::from(repeat);
+    }
+    fn seen<T: PartialEq>(list: &mut Vec<T>, key: T) -> bool {
+        if list.contains(&key) {
+            return true;
+        }
+        list.push(key);
+        false
+    }
+    /// The opcode bytes that made a lookup, each with its four counts.
+    pub fn rows(&self) -> Vec<(u8, [u64; 4])> {
+        let rows = self.rows.borrow();
+        (0..=255u8)
+            .map(|op| (op, rows[op as usize]))
+            .filter(|(_, row)| row[0] + row[2] > 0)
+            .collect()
+    }
+    pub(crate) fn reset(&self) {
+        self.rows.borrow_mut().fill([0; 4]);
+    }
+}
+
 #[cfg(debug_assertions)]
 /// What the realm holds at the largest charge it reached, read just before
 /// the collection that charge started, or at the end if that was larger.
@@ -135,6 +206,12 @@ impl Realm {
         for n in &self.state.heap.lookups {
             n.set(0);
         }
+        self.state.heap.census.reset();
+    }
+
+    /// Lookups by opcode since the realm opened or the last reset.
+    pub fn lookup_census(&self) -> Vec<(u8, [u64; 4])> {
+        self.state.heap.census.rows()
     }
 
     /// The breakdown at the largest charge reached since the realm opened.

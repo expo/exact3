@@ -102,6 +102,9 @@ pub(crate) struct Heap {
     /// Handle-table and page-table lookups; development only.
     #[cfg(debug_assertions)]
     pub lookups: [Cell<u64>; 2],
+    /// Lookups by the instruction that made them; development only.
+    #[cfg(debug_assertions)]
+    pub census: crate::counts::LookupCensus,
 }
 pub(crate) enum Payload<'a> {
     Bytes(&'a [u8]),
@@ -184,6 +187,8 @@ impl Heap {
             allocations: vec![(0, 0); 64],
             #[cfg(debug_assertions)]
             lookups: Default::default(),
+            #[cfg(debug_assertions)]
+            census: Default::default(),
         }
     }
     /// Reserves one copy of each page and large block and the tables a
@@ -249,12 +254,25 @@ impl Heap {
     pub(super) fn entry_for(&self, id: u32, kind: K) -> Option<&Entry> {
         #[cfg(debug_assertions)]
         crate::counts::bump(&self.lookups[0], 1);
+        #[cfg(debug_assertions)]
+        self.census.handle(id);
         self.entries
             .get(id as usize)
             .and_then(Option::as_ref)
             .filter(|e| e.kind == kind)
     }
     fn page(&self, id: u32) -> Run<&Page> {
+        #[cfg(debug_assertions)]
+        self.census.page(1 << 63 | u64::from(id));
+        self.page_lookup(id)
+    }
+    /// The page holding a record's slot.
+    fn record_page(&self, id: u32, _slot: u16) -> Run<&Page> {
+        #[cfg(debug_assertions)]
+        self.census.page(u64::from(id) << 16 | u64::from(_slot));
+        self.page_lookup(id)
+    }
+    fn page_lookup(&self, id: u32) -> Run<&Page> {
         #[cfg(debug_assertions)]
         crate::counts::bump(&self.lookups[1], 1);
         self.pages
@@ -266,6 +284,8 @@ impl Heap {
         let (kind, id) = v.reference().ok_or_else(type_error)?;
         #[cfg(debug_assertions)]
         crate::counts::bump(&self.lookups[0], 1);
+        #[cfg(debug_assertions)]
+        self.census.handle(id);
         self.entries
             .get_mut(id as usize)
             .and_then(Option::as_mut)
@@ -281,7 +301,7 @@ impl Heap {
             Location::Spare(b) => &b[SPARE_HEADER..SPARE_HEADER + spare_used(b)],
             Location::PlanText(s) => s.as_bytes(),
             Location::Small { page, slot, len } => {
-                let p = self.page(*page)?;
+                let p = self.record_page(*page, *slot)?;
                 let width = CLASSES.get(p.class as usize).ok_or_else(type_error)?;
                 let start = *slot as usize * width;
                 p.block

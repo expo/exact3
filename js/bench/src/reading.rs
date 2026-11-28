@@ -392,6 +392,13 @@ fn counts(job: &str, warmups: usize) {
             bytecode::Op::decode(byte as u8).map_or(format!("op{byte}"), |o| format!("{o:?}"));
         println!("op,{name},{}", n.get());
     }
+    for (byte, [handles, handle_repeats, pages, page_repeats]) in r.lookup_census() {
+        let name = match byte {
+            254 => "reduction".to_string(),
+            _ => bytecode::Op::decode(byte).map_or(format!("op{byte}"), |o| format!("{o:?}")),
+        };
+        println!("lookups,{name},{handles},{handle_repeats},{pages},{page_repeats}");
+    }
     for (name, n) in exact_js_vm::CALLS.iter().zip(&c.calls) {
         println!("call,{name},{}", n.get());
     }

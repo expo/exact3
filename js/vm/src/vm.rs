@@ -179,6 +179,10 @@ impl Realm {
                 }
                 let start = pc as usize;
                 let first = body.code[start];
+                #[cfg(debug_assertions)]
+                if first.reduction_index().is_some() {
+                    self.state.heap.census.begin(u8::MAX - 1);
+                }
                 if let Some(index) = first.reduction_index() {
                     if self.reduce_bytes(&body.reductions[index], base).is_some() {
                         #[cfg(debug_assertions)]
@@ -201,6 +205,8 @@ impl Realm {
                     pc += 1;
                     #[cfg(debug_assertions)]
                     counts::bump(&self.state.counts.ops[word.opcode() as usize], 1);
+                    #[cfg(debug_assertions)]
+                    self.state.heap.census.begin(word.opcode());
                     if word.step(regs, &self.state.globals, &p.constants, &mut pc) {
                         continue;
                     }
