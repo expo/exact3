@@ -69,3 +69,93 @@ fn seeded_ordinary_storage_and_prototype_probe_once_each() {
         );
     }
 }
+
+/// One call of `main(size)` on a warm realm: its development counts and time.
+fn warm_counts(
+    source: &str,
+    size: usize,
+    slow: bool,
+) -> (exact_js_vm::Counts, std::time::Duration) {
+    let (_, code) = compile_and_verify::<Realm>(source, Mode::Module, &Default::default()).unwrap();
+    let mut realm = Realm::new(Default::default(), Default::default());
+    realm.load(code).unwrap();
+    if slow {
+        realm.seed_slow_paths();
+    }
+    let n = Value::Number(size as f64);
+    let mut call = |realm: &mut Realm| match realm.start_call(
+        "main",
+        &[n.clone()],
+        &[Shape::Number],
+        &Shape::Number,
+        &mut Local,
+    ) {
+        CallOutcome::Settled(Ok(Value::Number(_))) => {}
+        other => panic!("{other:?}"),
+    };
+    call(&mut realm);
+    realm.reset_counts();
+    let start = std::time::Instant::now();
+    call(&mut realm);
+    (realm.counts(), start.elapsed())
+}
+
+const STRINGS: &str = "export function main(n) {
+    let k = 0;
+    for (let i = 0; i < n; i++) {
+        const s = 'alpha';
+        const o = {a: i};
+        o.b = 2;
+        o.c = 3;
+        k += (typeof s).length + Object.keys(o).length + s.length;
+    }
+    return k;
+}";
+
+/// Strings a warm turn makes: a string constant, a typeof answer, the keys
+/// listed for Object.keys and the keys of a shaped object a property is
+/// added to are made once a turn, not once an iteration. The seed makes
+/// each of them at every evaluation, as fuel schedule 5 does.
+#[test]
+fn seeded_a_turn_makes_each_constant_and_engine_name_once() {
+    // The string record kind's index in the counts (HandleKind::String).
+    const STRING: usize = 2;
+    for size in [64, 512] {
+        let (direct, time) = warm_counts(STRINGS, size, false);
+        let (seeded, _) = warm_counts(STRINGS, size, true);
+        let (made, general) = (
+            direct.allocations[STRING].get(),
+            seeded.allocations[STRING].get(),
+        );
+        eprintln!("{size} iterations: {made} strings in {time:?}, general path {general}");
+        assert!(made <= 16, "{size}: {made} strings");
+        assert!(
+            general >= 4 * size as u64,
+            "{size}: the general path makes {general}"
+        );
+    }
+}
+
+const CALLS: &str = "export function main(n) {
+    const f = function (a, b, c) { return c; };
+    let s = 0;
+    for (let i = 0; i < n; i++) s += f(0, 0, 1);
+    return s;
+}";
+
+/// Handle-table lookups an ordinary call of a closure makes: one for its
+/// function index. The seed checks the closure's kind before reading it.
+#[test]
+fn seeded_an_ordinary_call_reads_its_closure_once() {
+    for size in [64, 512] {
+        let (direct, time) = warm_counts(CALLS, size, false);
+        let (seeded, _) = warm_counts(CALLS, size, true);
+        let (lookups, general) = (direct.handle_lookups.get(), seeded.handle_lookups.get());
+        eprintln!("{size} calls: {lookups} handle lookups in {time:?}, general path {general}");
+        assert!(lookups <= size as u64 + 32, "{size}: {lookups} lookups");
+        assert!(
+            general >= 2 * size as u64,
+            "{size}: the general path makes {general}"
+        );
+    }
+}

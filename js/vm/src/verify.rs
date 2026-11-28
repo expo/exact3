@@ -415,9 +415,7 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
     let helpers = constants
         .iter()
         .map(|c| match c {
-            Literal::String(name) if name.starts_with(b"\0") => {
-                V::builtin("global", name)
-            }
+            Literal::String(name) if name.starts_with(b"\0") => V::builtin("global", name),
             _ => None,
         })
         .collect();

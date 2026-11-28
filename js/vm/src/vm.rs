@@ -111,6 +111,9 @@ impl Realm {
         Ok(())
     }
     pub(crate) fn function(&self, closure: V) -> Run<u32> {
+        if self.slow_paths() {
+            self.kind(closure, K::Closure)?;
+        }
         Ok(self
             .state
             .heap
@@ -486,18 +489,23 @@ impl Realm {
     /// A string constant's value: the string it last evaluated to while no
     /// collection has run since, debited as a new string of its bytes would be.
     pub(super) fn constant_string(&mut self, index: usize, bytes: &[u8]) -> Run<V> {
-        if self.fuel_version() < 6 {
+        if self.fuel_version() < 6 || self.slow_paths() {
             return self.text(bytes);
         }
         self.refresh_turn_strings();
-        if let Some(&v) = self.constant_strings.get(index).filter(|v| **v != V::UNDEFINED) {
+        if let Some(&v) = self
+            .constant_strings
+            .get(index)
+            .filter(|v| **v != V::UNDEFINED)
+        {
             self.spend(bytes.len() as u64)?;
             return Ok(v);
         }
         let v = self.text(bytes)?;
         if self.constant_strings.len() <= index {
             let constants = self.program_ref()?.constants.len();
-            self.constant_strings.resize(constants.max(index + 1), V::UNDEFINED);
+            self.constant_strings
+                .resize(constants.max(index + 1), V::UNDEFINED);
         }
         self.constant_strings[index] = v;
         Ok(v)
@@ -513,7 +521,7 @@ impl Realm {
     /// from fuel version 6 the one made earlier in this turn while no
     /// collection has run since, debited as a new string of its bytes would be.
     pub(super) fn name_string(&mut self, bytes: &[u8]) -> Run<V> {
-        if self.fuel_version() < 6 {
+        if self.fuel_version() < 6 || self.slow_paths() {
             return self.text(bytes);
         }
         self.refresh_turn_strings();

@@ -178,7 +178,8 @@ impl Realm {
         };
         // A shaped record stores values only, so from fuel version 6 its
         // keys are not made as strings to be dropped again.
-        let mut words = if next != shape::DICTIONARY && self.fuel_version() >= 6 {
+        let shaped = next != shape::DICTIONARY && !self.slow_paths();
+        let mut words = if shaped && self.fuel_version() >= 6 {
             self.shaped_pairs(obj)?
         } else {
             self.pairs(obj)?
