@@ -20,6 +20,8 @@ block-fuel = []
 edge-fuel = []
 copy-args = []
 mark-sweep = []
+# Prices fuel: charges nothing and never stops (breaks G2; for measurement only).
+no-fuel = []
 
 [profile.release]
 codegen-units = 1

@@ -95,6 +95,7 @@ impl Vm {
         let mut code: &[Op] = &func.code;
         let mut pc = top.pc as usize;
         let mut base = top.base as usize;
+        #[allow(unused_mut)]
         let mut fuel = *fuel_left;
         if regs.len() < base + 2 * WINDOW {
             regs.resize(base + 2 * WINDOW, Value::UNDEFINED);
@@ -116,7 +117,7 @@ impl Vm {
         // Block fuel: charge the block at `t` or stop before it.
         macro_rules! charge {
             ($t:expr) => {{
-                #[cfg(feature = "block-fuel")]
+                #[cfg(all(feature = "block-fuel", not(feature = "no-fuel")))]
                 {
                     let c = func.cost[$t] as i64;
                     if fuel < c {
@@ -234,7 +235,7 @@ impl Vm {
 
         loop {
             let op = code[pc];
-            #[cfg(not(any(feature = "block-fuel", feature = "edge-fuel")))]
+            #[cfg(not(any(feature = "block-fuel", feature = "edge-fuel", feature = "no-fuel")))]
             {
                 if fuel <= 0 {
                     frames.last_mut().unwrap().pc = pc as u32;
