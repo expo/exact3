@@ -56,6 +56,9 @@ pub struct Counts {
     /// Register words copied into and out of suspended frames.
     pub suspended_words: [Cell<u64>; 2],
     pub collections: Cell<u64>,
+    /// Handle-table and page-table lookups.
+    pub handle_lookups: Cell<u64>,
+    pub page_lookups: Cell<u64>,
 }
 
 #[cfg(debug_assertions)]
@@ -76,6 +79,8 @@ impl Default for Counts {
             fuel_checks: Cell::new(0),
             suspended_words: Default::default(),
             collections: Cell::new(0),
+            handle_lookups: Cell::new(0),
+            page_lookups: Cell::new(0),
         }
     }
 }
@@ -118,6 +123,8 @@ impl Realm {
             counts.allocations[kind].set(n);
             counts.allocated_bytes[kind].set(bytes);
         }
+        counts.handle_lookups.set(self.state.heap.lookups[0].get());
+        counts.page_lookups.set(self.state.heap.lookups[1].get());
         counts
     }
 
@@ -125,6 +132,9 @@ impl Realm {
         self.state.counts = Counts::default();
         self.state.attributes.probes.set(0);
         self.state.heap.allocations.fill((0, 0));
+        for n in &self.state.heap.lookups {
+            n.set(0);
+        }
     }
 
     /// The breakdown at the largest charge reached since the realm opened.

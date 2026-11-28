@@ -251,7 +251,8 @@ int main(int argc, char** argv) {
     const int strings=j8 ? std::stoi(job.substr(3)) : 0;
     double expected=j8 ? 125.*strings+std::max(strings-1000,0) : j7 ? 3.*16777216.+4. :
         job=="j4" ? 49995000 : job=="j5" ? 10000 : job=="package" ? 2 :
-        job.starts_with("j1-") ? 8192.*(19+std::stoi(job.substr(3))) : 0;
+        job.starts_with("j1-") ? 8192.*(19+std::stoi(job.substr(3))) :
+        job.starts_with("m-") ? std::stod(read("input/"+job+".answer")) : 0;
     auto run=[&](Engine& r) {
         if (j3) require(r.string(r.call("main",&input))==input);
         else if (j2) require(r.unit(r.call("benchRun")));

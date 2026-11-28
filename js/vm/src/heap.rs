@@ -95,6 +95,9 @@ pub(crate) struct Heap {
     /// Records put and their payload bytes, by handle kind; development only.
     #[cfg(debug_assertions)]
     pub allocations: Vec<(u64, u64)>,
+    /// Handle-table and page-table lookups; development only.
+    #[cfg(debug_assertions)]
+    pub lookups: [Cell<u64>; 2],
 }
 pub(crate) enum Payload<'a> {
     Bytes(&'a [u8]),
@@ -168,6 +171,8 @@ impl Heap {
             words_published: 0,
             #[cfg(debug_assertions)]
             allocations: vec![(0, 0); 64],
+            #[cfg(debug_assertions)]
+            lookups: Default::default(),
         }
     }
     /// Reserves one copy of each page and large block and the tables a
@@ -222,12 +227,16 @@ impl Heap {
         self.entry_for(id, k).ok_or_else(type_error)
     }
     pub(super) fn entry_for(&self, id: u32, kind: K) -> Option<&Entry> {
+        #[cfg(debug_assertions)]
+        crate::counts::bump(&self.lookups[0], 1);
         self.entries
             .get(id as usize)
             .and_then(Option::as_ref)
             .filter(|e| e.kind == kind)
     }
     fn page(&self, id: u32) -> Run<&Page> {
+        #[cfg(debug_assertions)]
+        crate::counts::bump(&self.lookups[1], 1);
         self.pages
             .get(id as usize)
             .and_then(Option::as_ref)
@@ -235,6 +244,8 @@ impl Heap {
     }
     pub(crate) fn entry_mut(&mut self, v: V) -> Run<&mut Entry> {
         let (kind, id) = v.reference().ok_or_else(type_error)?;
+        #[cfg(debug_assertions)]
+        crate::counts::bump(&self.lookups[0], 1);
         self.entries
             .get_mut(id as usize)
             .and_then(Option::as_mut)
