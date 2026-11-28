@@ -82,12 +82,12 @@ pub(crate) fn freeze<F: FileLayer + FileInventory>(s: &mut WebStore<F>) -> Resul
 }
 
 /// Where a job's bytes go: its stream's open file from the next tear unit past its
-/// published end, and the stream's spare once an append would carry the open file past its
-/// seal. With no spare left, appends go on in the file they are in.
+/// published end, and the stream's next staged spare once an append would carry the open
+/// file past its seal. With no spare left, appends go on in the file they are in.
 pub(crate) struct Appends {
     file: u32,
     end: u64,
-    spare: Option<u32>,
+    spares: [Option<u32>; 2],
     /// The files this job appended to, each with the end of what it appended, which its
     /// publication syncs.
     pub(crate) touched: Vec<(u32, u64)>,
@@ -122,16 +122,16 @@ impl Appends {
             if let Some((ahead, made)) = &mut self.inline {
                 let number = *ahead;
                 *ahead = number.checked_add(1).ok_or(Refusal::Full)?;
-                let id = files
-                    .create_run(number, self.values)
-                    .map_err(crate::format::file_error)?;
+                let staged = files.stage_runs(&[(number, self.values)]);
+                let id = staged.map_err(crate::format::file_error)?[0];
                 made.push((number, id));
-                self.spare = Some(number);
+                self.spares = [Some(number), None];
             }
-            match self.spare.take() {
+            match self.spares.iter_mut().find_map(Option::take) {
                 Some(number) => (self.file, self.end) = (number, UNIT),
                 None if self.file != 0 => self.overrun += 1,
-                None => return Err(crate::format::damage("a run stream has no file")),
+                // A stream with no file and no spare: the volume refused its staging.
+                None => return Err(Refusal::Full),
             }
         }
         let (file, at) = (self.file, self.end);
@@ -370,7 +370,7 @@ impl Parts {
 
     /// Where a job of `stream` appends: its open file from the next tear unit past its end,
     /// unless a third of what it holds past its header is dead, which seals it; then its
-    /// spare.
+    /// staged spares.
     pub(crate) fn appends(&mut self, stream: usize, _ahead: u32) -> Appends {
         let open = self.streams[stream].open.and_then(|n| self.files.get(&n));
         let open = open.filter(|f| self.live(f) * 3 >= self.used(f) * 2);
@@ -386,7 +386,7 @@ impl Parts {
         Appends {
             file,
             end,
-            spare: self.streams[stream].spare,
+            spares: self.streams[stream].spares(),
             touched: Vec::new(),
             overrun: 0,
             written: [0; 3],
@@ -806,15 +806,12 @@ impl Parts {
         Ok(rows)
     }
 
-    /// The stream appending to `out`'s file takes it as its open file, and no longer as
-    /// its spare.
+    /// The stream appending to `out`'s file takes it as its open file, and each staged
+    /// spare it appended to into the run files.
     fn adopt(&mut self, out: &Appends, stream: usize) {
-        let held = &mut self.streams[stream];
+        self.take_staged(&out.touched, stream);
         if out.file != 0 {
-            if held.spare == Some(out.file) {
-                held.spare = None;
-            }
-            held.open = Some(out.file);
+            self.streams[stream].open = Some(out.file);
         }
         for &(file, end) in &out.touched {
             if let Some(f) = self.files.get_mut(&file) {
@@ -841,6 +838,8 @@ impl Parts {
         let early = self.seed == super::Seed::SlotBeforeSync;
         #[cfg(not(any(test, feature = "observe")))]
         let early = false;
+        #[cfg(any(test, feature = "observe"))]
+        let firsts = self.counts.get().first_uses;
         self.adopt(out, stream);
         if let Some(apart) = out.apart.as_deref() {
             self.adopt(apart, super::spare::VALUES);
@@ -855,6 +854,18 @@ impl Parts {
             .collect();
         let before = (out.written[1], out.touched.len());
         let listed = self.relist(files, out, &dead)?;
+        // Seeded: a first use writes the whole list again.
+        #[cfg(any(test, feature = "observe"))]
+        let listed = match self.seed == super::Seed::FirstUseRelists
+            && self.counts.get().first_uses > firsts
+        {
+            true => {
+                let write = &mut |page: &[u8]| out.append(files, page, Cause::Table);
+                let all = listed.files().collect();
+                super::list::rebuild(&Default::default(), all, self.store, &|_| true, write)?
+            }
+            false => listed,
+        };
         self.adopt(out, stream);
         self.count_list(out.written[1] - before.0, out.touched.len() - before.1);
         // The values a published pointer names are synced before the root that names it.

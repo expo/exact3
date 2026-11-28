@@ -235,9 +235,10 @@ fn blocks(part: &[u8]) -> Vec<(usize, usize)> {
 /// block alone and each table root (LLP 1172.026.004.002.001 §5, O5).
 fn run_mutants(base: &Base, push: &mut dyn FnMut(String, String, Image)) {
     let image = &base.image;
+    // A staged spare is empty until its first use writes its header: it has none to take.
     let runs: Vec<&String> = files(image)
         .iter()
-        .filter(|n| file_role(n) == "run")
+        .filter(|n| file_role(n) == "run" && image[*n].len() >= 64)
         .map(|n| image.get_key_value(n).unwrap().0)
         .collect();
     // The same file in another store's image, by its name within the incarnation.

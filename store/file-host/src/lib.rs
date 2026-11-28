@@ -48,6 +48,8 @@ pub struct Io {
     pub sync_calls: u64,
     pub renames: u64,
     pub directory_syncs: u64,
+    /// Names unlinked: a retirement's each with a directory sync of its own.
+    pub unlinks: u64,
     pub maintenance_slices: u64,
     /// Native run-file descriptors opened, at a first use or again after the cap closed one.
     pub run_opens: u64,
@@ -305,6 +307,16 @@ impl Handle {
         self.store.counts()
     }
 
+    /// Last layout step and cumulative retirements and witnesses by cause.
+    #[cfg(feature = "observe")]
+    pub fn service_work(&self) -> (exact_store_web::native::runs::Maintenance, u64, [u64; 4]) {
+        let Disk::Two(volume) = &self.disk else {
+            unreachable!("service work requires a native format 2 store");
+        };
+        let (retirements, witnesses) = volume.borrow().service_counts();
+        (self.store.maintenance(), retirements, witnesses)
+    }
+
     /// Whether a bulk commit is over the space bound now.
     #[cfg(any(test, feature = "observe"))]
     pub fn space_binds(&self) -> bool {
@@ -320,11 +332,17 @@ impl Handle {
         self.store.value_files()
     }
 
-    /// Each file of parts: its number, its stream and whether it is the spare, its bytes
-    /// and its reachable bytes.
+    /// Each file of parts: its number, the stream appending to it, its bytes and its
+    /// reachable bytes.
     #[cfg(any(test, feature = "observe"))]
-    pub fn part_files(&self) -> Vec<(u32, Option<(usize, bool)>, u64, u64)> {
+    pub fn part_files(&self) -> Vec<(u32, Option<usize>, u64, u64)> {
         self.store.part_files()
+    }
+
+    /// Each stream's staged spares, the first taken first.
+    #[cfg(any(test, feature = "observe"))]
+    pub fn staged_spares(&self) -> [[Option<u32>; 2]; 4] {
+        self.store.staged()
     }
 
     #[cfg(any(test, feature = "observe"))]

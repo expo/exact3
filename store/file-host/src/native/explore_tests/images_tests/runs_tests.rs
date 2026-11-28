@@ -128,9 +128,13 @@ fn seeded_part_reader_that_skips_the_leaf_block_sum_is_refused() {
     println!("seed: row {k:?} was never acknowledged in this partition");
 }
 
-/// A run file's write fails out of space, a new file's header (`staged`) or an append
-/// past a published end: the call answers `HostFailure`, every later call answers the
-/// same, and a reopen finds every acknowledged batch and nothing else.
+/// A run file fails out of space: a staging's making of it (`staged`), or its first write,
+/// which for a staged file is its header at its first use. A write's failure stops the
+/// writer: the call answers `HostFailure` and every later call the same. A staging writes
+/// nothing a root names, so its failure is the call's answer and stops nothing (LLP
+/// 1172.026.004.002.003 §10): a read is served, a job that needs a spare is refused once,
+/// and maintenance then rests. Either way a reopen finds every acknowledged batch and
+/// nothing else.
 fn failed_run_write(staged: bool, defect: Defect) -> Result<String, String> {
     use std::{
         cell::{Cell, RefCell},
@@ -146,7 +150,6 @@ fn failed_run_write(staged: bool, defect: Defect) -> Result<String, String> {
     let host = NativeDirectory::new(PARTITION, options).with_seal(16 << 10);
     host.medium.borrow_mut().defect = defect;
     let mut h = host.create(root.path(), 11, 1).unwrap();
-    let header = exact_store_web::native::run_header(0, 0, false);
     let (runs, fired) = (
         Rc::new(RefCell::new(BTreeSet::new())),
         Rc::new(Cell::new(false)),
@@ -158,10 +161,9 @@ fn failed_run_write(staged: bool, defect: Defect) -> Result<String, String> {
                 if file_role(&to.to_string_lossy()) == "run" =>
             {
                 seen.borrow_mut().insert(*ino);
-                false
+                staged
             }
-            NativeOp::Write(_, 0, b) => staged && b[..16] == header[..16],
-            NativeOp::Write(ino, at, _) => !staged && *at >= UNIT && seen.borrow().contains(ino),
+            NativeOp::Write(ino, _, _) => !staged && seen.borrow().contains(ino),
             _ => false,
         };
         let fire = hit && !done.replace(true);
@@ -202,6 +204,31 @@ fn failed_run_write(staged: bool, defect: Defect) -> Result<String, String> {
         return Err(format!("no run-file write failed: {fired:?}"));
     };
     let mut seen = vec![format!("maintain answered {first:?}")];
+    if staged {
+        if first != Refusal::Full {
+            return Err(format!("{} after a failed staging", seen[0]));
+        }
+        // A job that needs a spare is refused once, and the next slice stages again.
+        let read = h.get(&[1]).err();
+        let mut later = Vec::new();
+        loop {
+            let answer = h.maintain();
+            if answer == Ok(false) || later.len() == 64 {
+                break;
+            }
+            later.push(answer);
+        }
+        if read.is_some() || later.iter().filter(|a| a.is_err()).count() > 1 {
+            return Err(format!("{}, then {read:?} and {later:?}", seen[0]));
+        }
+        drop(h);
+        let again = NativeDirectory::new(PARTITION, options);
+        let found = all_rows(&again.open(root.path(), 2).unwrap()).unwrap();
+        if found.into_iter().collect::<BTreeMap<_, _>>() != rows {
+            return Err(format!("{}; a reopen found other rows", seen[0]));
+        }
+        return Ok(format!("{}, later calls served", seen[0]));
+    }
     if !matches!(first, Refusal::HostFailure(_)) {
         return Err(format!("{} after a failed run-file write", seen[0]));
     }
@@ -242,10 +269,8 @@ fn a_failed_run_file_write_stops_the_writer() {
 
 #[test]
 fn seeded_writer_that_answers_full_after_a_failed_run_file_write_is_refused() {
-    for staged in [false, true] {
-        println!(
-            "seed: {}",
-            failed_run_write(staged, Defect::RunWriteAbsorbed).unwrap_err()
-        );
-    }
+    println!(
+        "seed: {}",
+        failed_run_write(false, Defect::RunWriteAbsorbed).unwrap_err()
+    );
 }

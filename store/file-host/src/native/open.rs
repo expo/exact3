@@ -52,9 +52,11 @@ impl Volume {
             _ => None,
         }
     }
-    /// The ends a certifying head names (§3, step 2): the newer valid head's end for the
-    /// same file, clamped to the chain's end; for a log this root introduced that no head
-    /// names, the end of its first floor's copy or of its header; else the header's end.
+    /// The ends a certifying head names (§3, step 2): the frozen log's chain's end, which
+    /// its freeze synced before any root named it frozen; for the live log, the newer valid
+    /// head's end for the same file, clamped to the chain's end; for a live log this root
+    /// introduced that no head names, the end of its first floor's copy or of its header;
+    /// else the header's end.
     fn certified_ends(&self) -> [u64; 2] {
         let (root, newer) = (self.root, self.newer());
         let mut ends = [0; 2];
@@ -67,7 +69,10 @@ impl Volume {
             let introduced = !older
                 .filter(|r| r.generation != root.generation)
                 .any(|r| names(r).is_some());
+            // A head written while this file was live names an end its freeze passed.
+            let frozen = i == 0 && !self.seeded("FrozenAtHeadEnd");
             ends[i] = match newer.and_then(|h| names(&h).map(|j| h.ends[j])) {
+                _ if frozen => chain,
                 Some(end) => end.min(chain),
                 None if introduced => {
                     l.repair.as_ref().and_then(|r| r.floor).unwrap_or(UNIT) as u64
@@ -179,11 +184,19 @@ impl Volume {
         Ok(Opened::Recovered)
     }
     /// Removes every file of the incarnation the selected root does not name and this
-    /// session did not make, listing the directory once; syncs it where it removed one.
+    /// session did not make, and an empty directory at such a name, listing the directory
+    /// once; syncs it where it removed one.
     pub(super) fn sweep(&mut self) -> io::Result<usize> {
+        if self.seeded("SweepNothing") {
+            return Ok(0);
+        }
         let root = self.root;
         let mut keep: Vec<PathBuf> = self.files.values().map(|e| e.path.clone()).collect();
         keep.push(self.dir.join(format!("m{}", root.manifest)));
+        #[cfg(test)]
+        if self.seeded("SweepBehind") {
+            self.sweep_behind(&mut keep)?;
+        }
         self.names.read(&self.dir)?;
         super::names::tally(&self.dir, super::names::Op::Listing);
         let mut removed = 0;
@@ -191,14 +204,26 @@ impl Volume {
             let e = e?;
             let name = e.file_name();
             let Some(name) = name.to_str() else { continue };
-            if !own_name(name) || keep.contains(&e.path()) || !e.file_type()?.is_file() {
+            if !own_name(name) || keep.contains(&e.path()) {
                 continue;
             }
-            exact_store_files::NativeNames::unlink(&mut self.names, &e.path())?;
+            // A directory at a file's name, as damage leaves one, goes as the file would;
+            // one that holds anything refuses the open.
+            match e.file_type()? {
+                t if t.is_file() => {
+                    exact_store_files::NativeNames::unlink(&mut self.names, &e.path())?
+                }
+                t if t.is_dir() => self.names.rmdir(&e.path())?,
+                _ => continue,
+            }
             removed += 1;
         }
         if removed != 0 {
             self.sync_directory(self.dir.clone())?;
+            #[cfg(feature = "observe")]
+            {
+                self.retirements += 1;
+            }
         }
         Ok(removed)
     }
@@ -331,5 +356,25 @@ impl Volume {
         self.names.arm();
         self.write_head(slot)?;
         self.names.barrier(&self.slots)
+    }
+    /// Seeded: the run files kept are those of the oldest valid root slot.
+    #[cfg(test)]
+    fn sweep_behind(&self, keep: &mut Vec<PathBuf>) -> io::Result<()> {
+        let mut bytes = vec![0; SLOTS * UNIT];
+        self.slots.read_exact_at(&mut bytes, 0)?;
+        let unit = |i: usize| &bytes[i * UNIT..(i + 1) * UNIT];
+        let oldest = (0..3)
+            .filter_map(|i| Some((exact_store_web::native::read_root(unit(i))?.generation, i)))
+            .min()
+            .ok_or(io::ErrorKind::InvalidData)?;
+        let layout = exact_store_web::native::read_layout(unit(oldest.1))
+            .ok_or(io::ErrorKind::InvalidData)?;
+        let named = |p: &PathBuf| {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            let number = name.strip_prefix('r').and_then(|n| n.parse::<u32>().ok());
+            number.is_none_or(|n| layout.files.iter().any(|f| f.number == n))
+        };
+        keep.retain(named);
+        Ok(())
     }
 }

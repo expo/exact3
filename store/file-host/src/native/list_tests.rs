@@ -36,6 +36,22 @@ fn events(h: &Handle) -> Vec<NativeOp> {
     v.borrow().names.events.take()
 }
 
+/// The run files the store's last root names.
+fn named_files(h: &Handle) -> std::collections::BTreeSet<u32> {
+    let Disk::Two(v) = &h.disk else {
+        unreachable!()
+    };
+    v.borrow().layout.files.iter().map(|f| f.number).collect()
+}
+
+/// The generation of the store's last root.
+fn root_generation(h: &Handle) -> u64 {
+    let Disk::Two(v) = &h.disk else {
+        unreachable!()
+    };
+    v.borrow().root.generation
+}
+
 pub(super) fn host(seed: Seed) -> NativeDirectory {
     host_with(seed, 8)
 }
@@ -122,8 +138,13 @@ impl Grown {
             .commit(&batch, Durability::Strict)
             .map_err(|e| format!("commit: {e:?}"))?;
         events(self.h());
+        // The list bytes a job's publication wrote, with what the root named and the
+        // cleanings counted before it: held until its root, a later call's.
+        let mut held: Option<(u64, std::collections::BTreeSet<u32>, u64)> = None;
         for _ in 0..1_000 {
             let was = self.h().layout_counts();
+            let named = named_files(self.h());
+            let generation = root_generation(self.h());
             let before = was.list;
             let more = self
                 .h_mut()
@@ -134,15 +155,29 @@ impl Grown {
             cost.publications += after[2] - before[2];
             cost.bytes += after[0] - before[0];
             cost.most = cost.most.max(after[0] - before[0]);
+            if after[0] > before[0] {
+                held = Some((after[0] - before[0], named, was.cleanings));
+            }
+            if root_generation(self.h()) == generation {
+                cost.barriers += after[3] - before[3];
+                if !more {
+                    return Ok(());
+                }
+                continue;
+            }
             // A publication that retires or cleans a file also writes the leaves naming the
-            // files it retires and the pages that lay in them.
+            // files it retires and the pages that lay in them. A staged spare's first use
+            // names a file in the same root, so a retirement is a file no longer named.
             let now = self.h().layout_counts();
-            let retires = now.cleanings > was.cleanings || now.run_files[0] < was.run_files[0];
-            if !retires && self.most.is_some_and(|most| after[0] - before[0] > most) {
+            let (wrote, was_named, cleanings) = held.take().unwrap_or_default();
+            let named = named_files(self.h());
+            let retires = now.cleanings > cleanings || !was_named.is_subset(&named);
+            if !retires && self.most.is_some_and(|most| wrote > most) {
                 return Err(format!(
-                    "at {:?} run files a publication wrote {} B of the list, more than at the first size",
+                    "at {:?} run files a publication that retires nothing and first uses {} staged spares wrote {} B of the list, more than at the first size",
                     self.files(),
-                    after[0] - before[0]
+                    named.difference(&was_named).count(),
+                    wrote
                 ));
             }
             cost.barriers += after[3] - before[3];
@@ -302,6 +337,19 @@ fn seeded_publication_rewriting_the_whole_list_is_refused() {
     println!("{refusal}");
 }
 
+/// A publication that first uses a staged spare and retires nothing is held to the bound of
+/// one that appends, so a first use that rewrites old pages fails by name.
+#[test]
+fn seeded_first_use_rewriting_the_list_is_refused() {
+    let refusal = sizes(Seed::FirstUseRelists, &[139, 500]).unwrap_err();
+    assert!(
+        refusal.contains("retires nothing and first uses"),
+        "{refusal}"
+    );
+    assert!(!refusal.contains("first uses 0 "), "{refusal}");
+    println!("{refusal}");
+}
+
 /// Batches that delete `count` rows from the `from`th in key order, each run out.
 impl Grown {
     pub(super) fn delete(&mut self, from: usize, count: usize) -> Result<(), String> {
@@ -415,7 +463,7 @@ fn list_cuts(seed: Seed, early: bool) -> Result<String, String> {
                 }
                 if fresh < 2 && seen.insert(digest(&image)) {
                     (fresh, restarts) = (fresh + 1, restarts + 1);
-                    error = restart(&image, &expected, Default::default())
+                    error = restart(&image, &expected, Default::default(), Default::default())
                         .err()
                         .map(|e| format!("batch {batch}: {e}"));
                 }

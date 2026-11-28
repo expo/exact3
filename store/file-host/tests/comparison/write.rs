@@ -195,7 +195,7 @@ pub(super) fn run<'a, S: Store + 'a>(
     let (_, disk) = workload::disk(path);
     let mut total = io;
     let strict = phase.strict.take().map(|batches| {
-        batches.check(backend);
+        batches.check(backend, STRICT_BATCHES as usize);
         let (offer, batch_io) = batches.io();
         workload::count_io(&mut total, batch_io);
         println!(

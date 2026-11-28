@@ -14,7 +14,39 @@ use std::path::Path;
 #[cfg(unix)]
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    const DEFAULT_INTERVAL_MS: u64 = 200;
+    const USAGE: &str = concat!(
+        "usage: store-probe DIRECTORY barrier|loaded CASE LAYOUT\n",
+        "       store-probe DIRECTORY store|maintenance files|native|sqlite SHAPE SESSION [edits=KIND]\n",
+        "       store-probe DIRECTORY isolated mixed-3000|mixed COMMITS [INTERVAL_MS]\n",
+        "\nStore output is JSON Lines. Strict-100 reports ranks, totals, kinds, batches, calls and p50/p95/most calls waited behind.\n",
+        "Native kinds come from the selected job and step or the host operation. A call's kind covers its full time and I/O.\n",
+        "A call also reports any retirements and witness causes it shares with its primary work.\n",
+        "edit-rest and fill-rest add summaries and service calls for the final drain.\n",
+        "\nIsolated runs native and SQLite by turns on the same monotonic clock, with fresh stores for widths 1, 10 and 100.\n",
+        "Each store is filled, given the store mode's strict, relaxed and strict-100 edit history, then drained before timing.\n",
+        "From the first arrival it issues COMMITS strict mixed batches at fixed intervals (200 ms by default).\n",
+        "The worker calls maintain between arrivals until it reaches idle or the next arrival is due.\n",
+        "Reports p50, p95, p99 and slowest replies, with offer and service times. Between replies it reads calls,\n",
+        "time and I/O by kind and whether the worker had reached idle before each arrival.\n",
+        "Reply time starts at scheduled arrival. Service includes overlap with a background call, whose I/O stays between replies.\n",
+        "Offer includes elapsed time outside measured service. Times are nanoseconds except the per-kind ms per batch."
+    );
     match args.as_slice() {
+        [help] if help == "--help" => println!("{USAGE}\n{}", values::EditKind::USAGE),
+        [directory, mode, shape, count, interval @ ..]
+            if mode == "isolated" && interval.len() <= 1 =>
+        {
+            crate::workload::isolated(
+                Path::new(directory),
+                shape,
+                count.parse().expect("COMMITS must be a positive integer"),
+                interval.first().map_or(DEFAULT_INTERVAL_MS, |text| {
+                    text.parse()
+                        .expect("INTERVAL_MS must be a positive integer")
+                }),
+            );
+        }
         [directory, mode, case, layout] if matches!(mode.as_str(), "barrier" | "loaded") => {
             barriers::run(Path::new(directory), case, layout, mode == "loaded");
         }
@@ -35,19 +67,7 @@ fn main() {
                 edits,
             );
         }
-        _ => panic!(
-            concat!(
-                "usage: store-probe DIRECTORY barrier|loaded CASE LAYOUT\n",
-                "       store-probe DIRECTORY store|maintenance files|native|sqlite SHAPE SESSION [edits=KIND]\n",
-                "{}\n",
-                "Store output is JSON Lines. The strict-100 phases report ranks, totals, kinds, batches and calls, in that order.\n",
-                "Times are nanoseconds. Reply starts before batch classification. Offer includes time outside maintenance calls.\n",
-                "I/O counts write bytes, file barriers and directory syncs. A call's kind covers its full time and I/O.\n",
-                "Native floor and tail work can share a call with another job. Other includes log freezes and unpublished work.\n",
-                "edit-rest and fill-rest add summaries and service calls for the final drain."
-            ),
-            values::EditKind::USAGE
-        ),
+        _ => panic!("{USAGE}\n{}", values::EditKind::USAGE),
     }
 }
 

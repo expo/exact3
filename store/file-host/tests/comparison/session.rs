@@ -155,9 +155,14 @@ impl<'a, S: Store> Session<'a, S> {
     }
 
     pub fn maintain_counted(&mut self) -> Result<(bool, Call), Refusal> {
-        let (result, _, _, call) =
+        self.maintain_counted_at()
+            .map(|(more, _, call)| (more, call))
+    }
+
+    pub fn maintain_counted_at(&mut self) -> Result<(bool, Instant, Call), Refusal> {
+        let (result, _, end, call) =
             Call::measure(self.inner.as_mut().unwrap(), self.meter, self.observe);
-        result.map(|more| (more, call))
+        result.map(|more| (more, end, call))
     }
 
     pub fn commit_with(
@@ -184,7 +189,28 @@ impl<'a, S: Store> Session<'a, S> {
     }
 
     pub fn commit_counted(&mut self, batch: &Batch, mode: Durability) -> BatchWork {
-        let timeline = Timeline::new();
+        self.commit_on_timeline(batch, mode, Timeline::new())
+    }
+
+    pub fn commit_counted_since(
+        &mut self,
+        batch: &Batch,
+        arrival: Instant,
+        background_wait: Duration,
+    ) -> BatchWork {
+        self.commit_on_timeline(
+            batch,
+            Durability::Strict,
+            Timeline::since(arrival, background_wait),
+        )
+    }
+
+    fn commit_on_timeline(
+        &mut self,
+        batch: &Batch,
+        mode: Durability,
+        timeline: Timeline,
+    ) -> BatchWork {
         let retries = self.retries.get();
         assert!(self.timeline.is_none());
         self.timeline = Some(timeline);

@@ -46,6 +46,11 @@ struct Window {
 }
 
 impl Volume {
+    #[cfg(feature = "observe")]
+    pub(crate) fn service_counts(&self) -> (u64, [u64; 4]) {
+        (self.retirements, self.witness.counts)
+    }
+
     /// The live log's owed witness: the file and the end of the uncopied group.
     fn debt(&self) -> Option<(u32, u64)> {
         let live = self.root.logs[1];

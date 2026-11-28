@@ -83,6 +83,8 @@ pub(super) struct Did {
     synced: bool,
     rooted: bool,
     discarded: bool,
+    /// Whether the job the call began first used a staged spare.
+    first_used: bool,
 }
 
 fn events(h: &Handle) -> Vec<NativeOp> {
@@ -102,6 +104,7 @@ fn one(h: &mut Handle) -> (Did, Result<bool, Refusal>) {
         synced: after.steps[1] > before.steps[1],
         rooted: after.steps[2] > before.steps[2],
         discarded: after.discarded > before.discarded,
+        first_used: after.first_uses > before.first_uses,
     };
     (did, answer)
 }
@@ -155,6 +158,8 @@ struct Places {
     after: Option<u64>,
     discarded: BTreeSet<u64>,
     by_holder: BTreeMap<u64, usize>,
+    /// The holders whose job first used a staged spare.
+    first_used: BTreeSet<u64>,
     /// Cuts at the start of an append call after the holder's first, of the sync call
     /// after an append call, and of the root call after a sync call.
     across: usize,
@@ -181,6 +186,9 @@ impl Places {
     fn begin(&mut self, did: Did) {
         if did.appended && self.appends == 0 {
             self.holder += 1;
+            if did.first_used {
+                self.first_used.insert(self.holder);
+            }
         }
     }
     fn stepped(&mut self, did: Did) {
@@ -209,12 +217,26 @@ impl Places {
             .filter_map(|h| self.by_holder.get(h))
             .sum()
     }
+    /// `refusal`, placed: the call after commit `n`, and the holder a cut is inside.
+    fn at(&self, refusal: String, n: usize, call: Call) -> String {
+        let holder = self
+            .after
+            .map_or("no holder".into(), |h| format!("holder {h}"));
+        format!("{refusal}, in a {call:?} call after commit {n}, inside {holder}")
+    }
+    /// Images cut inside a discarded holder that first used a staged spare.
+    fn in_discarded_spare(&self) -> usize {
+        (self.discarded.intersection(&self.first_used))
+            .filter_map(|h| self.by_holder.get(h))
+            .sum()
+    }
 }
 
-/// The cut explorer over the history under `seed`: every image of every call's cuts, with
-/// `early` the seeded mutation of the order calls reach the model: each sync call's
-/// barriers after the root call that follows it. Answers its counts.
-pub(super) fn held_cuts(seed: Seed, early: bool) -> Result<String, String> {
+/// The cut explorer over the history under `seed`, with `defect` seeded in each restart's
+/// open: every image of every call's cuts, with `early` the seeded mutation of the order
+/// calls reach the model: each sync call's barriers after the root call that follows it.
+/// Answers its counts.
+pub(super) fn held_cuts(seed: Seed, defect: Defect, early: bool) -> Result<String, String> {
     let root = tempfile::tempdir().unwrap();
     let host = host().with_seed(seed);
     let mut h = host.create(root.path(), 11, 1).unwrap();
@@ -256,7 +278,16 @@ pub(super) fn held_cuts(seed: Seed, early: bool) -> Result<String, String> {
         for (ops, did) in &calls {
             places.begin(*did);
             for (k, op) in ops.iter().filter(|op| op.changes()).enumerate() {
-                let count = explore(&m, root.path(), lo..=n, &mut seen, (key, value), seed)?;
+                let count = explore(
+                    &m,
+                    root.path(),
+                    lo..=n,
+                    &mut seen,
+                    (key, value),
+                    seed,
+                    defect,
+                )
+                .map_err(|e| places.at(e, n, call))?;
                 places.cut(*did, k, count);
                 images += count;
                 m.step(op);
@@ -264,11 +295,20 @@ pub(super) fn held_cuts(seed: Seed, early: bool) -> Result<String, String> {
             }
             places.end(*did);
         }
-        images += explore(&m, root.path(), n..=n, &mut seen, (key, value), seed)?;
+        images += explore(
+            &m,
+            root.path(),
+            n..=n,
+            &mut seen,
+            (key, value),
+            seed,
+            defect,
+        )
+        .map_err(|e| places.at(e, n, call))?;
     }
     let c = h.layout_counts();
     let reading = format!(
-        "{images} images, {} restarts; append calls a job at most by kind (flush, merge, cleaning, relocation) {:?}; calls {:?}; {} holders discarded; images cut at an append call after the first {}, between an append call and the sync call {}, between the sync and the root {}, inside a discarded holder {}; {:?}",
+        "{images} images, {} restarts; append calls a job at most by kind (flush, merge, cleaning, relocation) {:?}; calls {:?}; {} holders discarded; images cut at an append call after the first {}, between an append call and the sync call {}, between the sync and the root {}, inside a discarded holder {} ({} of them one that first used a staged spare); {:?}",
         seen.len(),
         c.spans,
         c.steps,
@@ -277,6 +317,7 @@ pub(super) fn held_cuts(seed: Seed, early: bool) -> Result<String, String> {
         places.before_sync,
         places.before_root,
         places.in_discarded(),
+        places.in_discarded_spare(),
         started.elapsed()
     );
     let spans = [c.spans[0], c.spans[1], c.spans[3]];
@@ -290,6 +331,7 @@ pub(super) fn held_cuts(seed: Seed, early: bool) -> Result<String, String> {
         places.before_sync,
         places.before_root,
         places.in_discarded(),
+        places.in_discarded_spare(),
     ];
     if places.contains(&0) || c.discarded == 0 {
         return Err(format!("{reading}: a place has no cut"));
@@ -300,13 +342,13 @@ pub(super) fn held_cuts(seed: Seed, early: bool) -> Result<String, String> {
 #[test]
 #[ignore = "every cut of twenty commits whose jobs append over calls, hourly"]
 fn every_cut_inside_a_job_appended_across_calls_keeps_each_acknowledged_row() {
-    println!("{}", held_cuts(Seed::None, false).unwrap());
+    println!("{}", held_cuts(Seed::None, Defect::None, false).unwrap());
 }
 
 #[test]
 #[ignore = "every cut of twenty commits whose jobs append over calls, hourly"]
 fn seeded_root_before_its_sync_calls_barriers_is_refused() {
-    let refusal = held_cuts(Seed::None, true).unwrap_err();
+    let refusal = held_cuts(Seed::None, Defect::None, true).unwrap_err();
     assert!(refusal.contains("the reader"), "{refusal}");
     println!("root before its sync call's barriers: {refusal}");
 }
@@ -314,15 +356,19 @@ fn seeded_root_before_its_sync_calls_barriers_is_refused() {
 #[test]
 #[ignore = "every cut of twenty commits whose jobs append over calls, hourly"]
 fn seeded_root_naming_a_discarded_holders_unsynced_tails_is_refused() {
-    let refusal = held_cuts(Seed::UnsyncedTails, false).unwrap_err();
+    let refusal = held_cuts(Seed::UnsyncedTails, Defect::None, false).unwrap_err();
     assert!(refusal.contains("invalid data"), "{refusal}");
     println!("seed UnsyncedTails: {refusal}");
 }
 
+/// A restart whose open certifies a root over a frozen log that the newer valid head named
+/// while it was live, inside this history's jobs, names that log to its chain's end; the
+/// seeded certification that names it to that head's end writes a head the reader in
+/// another process refuses.
 #[test]
 #[ignore = "every cut of twenty commits whose jobs append over calls, hourly"]
-fn seeded_recovery_that_trusts_bytes_past_a_published_end_is_refused() {
-    let refusal = held_cuts(Seed::TrustedTail, false).unwrap_err();
-    assert!(refusal.contains("restarted writer"), "{refusal}");
-    println!("seed TrustedTail: {refusal}");
+fn seeded_certification_short_of_a_frozen_logs_chain_is_refused() {
+    let refusal = held_cuts(Seed::None, Defect::FrozenAtHeadEnd, false).unwrap_err();
+    assert!(refusal.contains("reader in another process"), "{refusal}");
+    println!("certification short of the frozen log: {refusal}");
 }

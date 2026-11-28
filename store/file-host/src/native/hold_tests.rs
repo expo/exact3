@@ -3,7 +3,8 @@
 //! between publications, and a reopen finds every acknowledged row. A host that answers a
 //! definite `Full` at an append, as the medium's absorbed-write mode does, makes the
 //! engine discard the holder: no job holds appends after the call, the file it appended to
-//! is sealed with its tail dead at its physical length, and once space returns the job
+//! is sealed with its tail dead at its physical length or, where it was a staged spare,
+//! leaves its stream and is removed as a file no root names, and once space returns the job
 //! begins again from the newest root and the value reads whole.
 use super::explore_tests::Defect;
 use super::*;
@@ -30,15 +31,37 @@ fn refused_append(defect: Defect, seed: Seed) -> Result<String, String> {
         h.maintain().unwrap();
     }
     h.maintain().unwrap();
+    let spare = h.staged_spares()[3][0];
     host.medium.borrow_mut().free = Some(0);
     let answer = h.maintain();
     let counts = h.layout_counts();
     let tails: Vec<_> = (h.value_files().into_iter())
         .filter(|f| f.2 == 0 && f.1 >= 1 << 20)
         .collect();
+    // The value stream's first spare, where the holder appended to it and it left the
+    // stream.
+    let path = |h: &Handle, n: u32| {
+        let Disk::Two(v) = &h.disk else {
+            unreachable!()
+        };
+        let path = v.borrow().files.get(&n).map(|e| e.path.clone());
+        path
+    };
+    let large = |p: Option<std::path::PathBuf>| {
+        p.and_then(|p| std::fs::metadata(p).ok())
+            .is_some_and(|m| m.len() >= 1 << 20)
+    };
+    let left = spare
+        .filter(|&n| {
+            !h.staged_spares()
+                .into_iter()
+                .flatten()
+                .any(|s| s == Some(n))
+        })
+        .filter(|&n| large(path(&h, n)));
     host.medium.borrow_mut().free = None;
     let seen = format!(
-        "the call answered {answer:?}; holders {}, discarded {}, dead tails {tails:?}",
+        "the call answered {answer:?}; holders {}, discarded {}, dead tails {tails:?}, staged spare handed back {left:?}",
         counts.holds, counts.discarded
     );
     match (defect, &answer) {
@@ -47,10 +70,15 @@ fn refused_append(defect: Defect, seed: Seed) -> Result<String, String> {
             if counts.holds != 0 {
                 return Err(format!("the holder outlived a definite Full: {seen}"));
             }
-            if tails.is_empty() {
-                return Err(format!("no sealed file holds the discarded tail: {seen}"));
+            if tails.is_empty() && left.is_none() {
+                return Err(format!(
+                    "no sealed file or handed-back spare holds the discarded tail: {seen}"
+                ));
             }
             while h.maintain().map_err(|e| format!("{seen}; then {e:?}"))? {}
+            if let Some(gone) = left.and_then(|n| path(&h, n)).filter(|p| p.exists()) {
+                return Err(format!("{seen}; {} was not removed", gone.display()));
+            }
             if h.get(b"v") != Ok(Some(value())) {
                 return Err(format!(
                     "{seen}; the value read {:?}",
@@ -81,6 +109,19 @@ fn a_refused_append_ends_the_session_or_discards_the_holder() {
         "definite: {}",
         refused_append(Defect::RunWriteAbsorbed, Seed::None).unwrap()
     );
+}
+
+/// A spare kept staged after a discard would be appended to again without its header,
+/// which a failed sync may have dropped; the error explorer's lost sync of a first use
+/// finds a root naming such a file.
+#[test]
+fn seeded_staged_spare_kept_at_a_discard_is_refused() {
+    let refusal = refused_append(Defect::RunWriteAbsorbed, Seed::SpareKeptAtDiscard).unwrap_err();
+    assert!(
+        refusal.contains("no sealed file or handed-back spare"),
+        "{refusal}"
+    );
+    println!("seed SpareKeptAtDiscard: {refusal}");
 }
 
 #[test]

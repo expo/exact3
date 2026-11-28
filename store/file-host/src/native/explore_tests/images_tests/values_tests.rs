@@ -13,8 +13,9 @@ const ENTRY: usize = 28;
 /// Each value file's mutants, and each file's kind swapped.
 pub(super) fn value_mutants(base: &Base, push: &mut dyn FnMut(String, String, Image)) {
     let image = &base.image;
+    // A staged spare is empty until its first use writes its header: it has no kind.
     let runs: Vec<&String> = (files(image).iter())
-        .filter(|n| file_role(n) == "run")
+        .filter(|n| file_role(n) == "run" && image[*n].len() >= 64)
         .map(|n| image.get_key_value(n).unwrap().0)
         .collect();
     let leaf = |name: &str| name.rsplit('/').next().unwrap().to_owned();

@@ -141,3 +141,7 @@ mod witness;
 #[cfg(feature = "observe")]
 #[path = "native/open_work.rs"]
 mod open_work;
+
+#[cfg(feature = "observe")]
+#[path = "native/spares.rs"]
+mod spares;

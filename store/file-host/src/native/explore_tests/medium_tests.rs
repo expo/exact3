@@ -32,6 +32,9 @@ pub enum Defect {
     RecoverAgain,
     /// A certification writes its root and head without a barrier.
     UnsyncedCertification,
+    /// A certification names the frozen log to the newer valid head's end for that file,
+    /// though that head was written while the file was live.
+    FrozenAtHeadEnd,
     /// A recovery unlinks the replaced log before it publishes its root.
     RetireEarly,
     /// A recovery allocates its log before it removes what no root names.
@@ -62,6 +65,17 @@ pub enum Defect {
     CountersUnchecked,
     /// Creation's resumption removes the leftovers it judged before it judges the rest.
     RemovesBeforeJudging,
+    /// A publication that first appends to a staged file does not sync it.
+    FirstUseUnsynced,
+    /// A staging makes its files and skips its directory sync.
+    StagingUnsynced,
+    /// A staging keeps each staged file's descriptor open.
+    StagedHeld,
+    /// A sweep keeps the run files of the oldest valid root slot, not the selected root's.
+    SweepBehind,
+    /// No sweep removes anything, so a number is made again while a name a cut returned
+    /// holds it.
+    SweepNothing,
 }
 
 pub struct Medium {

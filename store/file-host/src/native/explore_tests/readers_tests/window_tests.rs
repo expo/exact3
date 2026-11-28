@@ -168,6 +168,63 @@ fn over_a_freezes_unsynced_root_a_reader_in_another_process_reads_the_older_head
     );
 }
 
+/// An image the cut model gives in the layout history (call 17, maintenance after the ninth
+/// strict commit, cut before the slots file's sync, image `be1b93f4600ef800`). The freeze's
+/// root, generation 30, landed: it names `l27`, frozen, which holds commit 9 and which the
+/// freeze synced before writing that root, and `l28`, live, whose header begins at commit
+/// 10. Its first head was written over the slot holding commit 9's head and torn, so the
+/// one valid head is generation 37, written under root 29 while `l27` was live, and it names
+/// `l27` to its header. Every run file staged and unused (`r11`, `r19`, `r23` to `r26`) is
+/// empty and named by no root.
+const CERTIFY: &str = include_str!("certify-window.txt");
+
+/// The partition after an open of `image` under the layout's host with `defect` seeded,
+/// killed once it returned.
+fn certified(image: &Image, defect: Defect) -> Image {
+    let root = materialize(image);
+    let host = super::layout_host();
+    host.medium.borrow_mut().defect = defect;
+    drop(host.open(root.path(), 1).unwrap());
+    let after = Tree::take(root.path()).image();
+    after
+        .into_iter()
+        .filter(|(n, _)| !n.ends_with('/'))
+        .collect()
+}
+
+/// The open finds no head under the selected root and certifies it: the root written again
+/// and its first head, both synced. That head names the frozen log to its chain's end, so
+/// the reader in another process, reading under it, returns commit 9, as the independent
+/// reader does; before the open it returned commit 8, what head 37 names. The same holds
+/// with the staged files removed, as a tree without staging leaves the image. The seeded
+/// certification that names `l27` to head 37's end writes a head under which the frozen log
+/// ends at commit 8 while the live log begins at commit 10, and the reader refuses the store.
+#[test]
+fn a_certification_names_its_frozen_log_to_its_chains_end() {
+    let image = decode(CERTIFY);
+    assert_eq!(synced(&image, Seed::None).map(|r| r.1), Ok(8));
+    let whole = independent(&image).unwrap();
+    assert_eq!(whole.1, 9, "the independent reader holds commit 9");
+    let staged = |n: &String| n.contains("/r") && image[n].is_empty();
+    let bare: Image = (image.iter())
+        .filter(|(n, _)| !staged(n))
+        .map(|(n, b)| (n.clone(), b.clone()))
+        .collect();
+    assert_eq!(image.len() - bare.len(), 6, "six staged files");
+    for (name, image) in [("as cut", &image), ("without staged files", &bare)] {
+        let after = certified(image, Defect::None);
+        assert_eq!(synced(&after, Seed::None), Ok(whole.clone()), "{name}");
+        let seeded = certified(image, Defect::FrozenAtHeadEnd);
+        let refused = synced(&seeded, Seed::None);
+        println!("{name}: certified, the reader in another process answers commit 9; FrozenAtHeadEnd: {refused:?}");
+        assert_eq!(
+            refused,
+            Err("CannotRecover(Sequence)".into()),
+            "{name}: seeded"
+        );
+    }
+}
+
 /// A store under the layout's small level size after one strict commit, and after a second
 /// and maintenance to rest, whose publications retired files the first's root names: the
 /// selector, then the partition directory's files at each moment.

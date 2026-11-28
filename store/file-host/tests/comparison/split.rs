@@ -5,8 +5,8 @@ use super::{
     FileIo,
 };
 use exact_store_api::{Refusal, Store};
-use exact_store_file_host::{Handle, NativeDirectory};
-use exact_store_web::native::{runs::Counts, FRAME, RUN_HEADER, UNIT};
+use exact_store_file_host::Handle;
+use exact_store_web::native::runs::{Job, JobStep, Maintenance};
 use std::{
     collections::BTreeMap,
     fmt,
@@ -15,27 +15,45 @@ use std::{
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Kind {
-    Flush,
-    Merge,
-    PartCleaning,
-    ValueRelocation,
+    Job(Job, JobStep),
+    Prepare(Job),
+    Freeze,
+    Staging,
+    Retirement,
     Floor,
-    Spare,
     TailCount,
+    Idle,
     Checkpoint,
     Other,
+}
+
+fn job_name(job: Job) -> &'static str {
+    match job {
+        Job::Flush => "flush",
+        Job::Merge => "merge",
+        Job::PartCleaning => "part-cleaning",
+        Job::ValueRelocation => "value-relocation",
+    }
 }
 
 impl fmt::Display for Kind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Flush => "flush",
-            Self::Merge => "merge",
-            Self::PartCleaning => "part-cleaning",
-            Self::ValueRelocation => "value-relocation",
+            Self::Job(job, step) => {
+                let step = match step {
+                    JobStep::Append => "append",
+                    JobStep::Sync => "sync",
+                    JobStep::Root => "root",
+                };
+                return write!(f, "{}-{step}", job_name(*job));
+            }
+            Self::Prepare(job) => return write!(f, "{}-prepare", job_name(*job)),
+            Self::Freeze => "freeze",
+            Self::Staging => "staging",
+            Self::Retirement => "retirement",
             Self::Floor => "floor",
-            Self::Spare => "spare",
             Self::TailCount => "tail-count",
+            Self::Idle => "idle",
             Self::Checkpoint => "checkpoint",
             Self::Other => "other",
         })
@@ -43,65 +61,48 @@ impl fmt::Display for Kind {
 }
 
 pub(super) enum Activity {
-    Native {
-        layout: Counts,
-        run_lengths: u64,
-        run_headers: bool,
-    },
+    Native(Maintenance, u64, [u64; 4]),
     Sqlite(usize),
     Other,
 }
 
 pub(super) fn native_activity(store: &Handle) -> Activity {
-    const RUN_FILES: usize = 5;
-    let run = NativeDirectory::take_work().by[RUN_FILES];
-    Activity::Native {
-        layout: store.layout_counts(),
-        run_lengths: run.lengths,
-        run_headers: run.reads > 0 && run.read_bytes == run.reads * RUN_HEADER as u64,
-    }
+    let (step, retired, witnesses) = store.service_work();
+    Activity::Native(step, retired, witnesses)
+}
+
+struct NativeEffects {
+    retired: u64,
+    witnesses: Vec<&'static str>,
 }
 
 impl Activity {
-    fn kind(before: Self, after: Self, io: FileIo) -> Kind {
+    fn kind(before: Self, after: Self) -> (Kind, Option<NativeEffects>) {
         match (before, after) {
-            (Self::Sqlite(before), Self::Sqlite(after)) if after > before => Kind::Checkpoint,
-            (
-                Self::Native { layout: before, .. },
-                Self::Native {
-                    layout: after,
-                    run_lengths,
-                    run_headers,
-                },
-            ) => {
-                // Layout publications take precedence over a floor or tail work
-                // in the same call. A running merge may publish without starting a job.
-                if after.values[6] > before.values[6] {
-                    Kind::ValueRelocation
-                } else if after.cleanings > before.cleanings {
-                    Kind::PartCleaning
-                } else if after.jobs[0] > before.jobs[0] {
-                    Kind::Flush
-                } else if after.slices > before.slices {
-                    Kind::Merge
-                } else if after.created > before.created {
-                    Kind::Spare
-                } else if io.write_calls == 1
-                    && io.write_bytes == (UNIT + FRAME) as u64
-                    && io.sync_calls == 1
-                {
-                    Kind::Floor
-                } else if io.write_calls == 0
-                    && (run_lengths > 0 || run_headers)
-                    && after.reads == before.reads
-                    && after.values[4] == before.values[4]
-                {
-                    Kind::TailCount
-                } else {
-                    Kind::Other
-                }
+            (Self::Sqlite(before), Self::Sqlite(after)) if after > before => {
+                (Kind::Checkpoint, None)
             }
-            _ => Kind::Other,
+            (Self::Native(_, retired, seen), Self::Native(step, retired_now, written)) => {
+                let retired = retired_now - retired;
+                let witnesses: Vec<_> = ["freeze", "deadline", "idle", "slice"]
+                    .into_iter()
+                    .zip(seen.into_iter().zip(written))
+                    .filter_map(|(cause, (seen, written))| (written > seen).then_some(cause))
+                    .collect();
+                let kind = match step {
+                    Maintenance::Job(job, step) => Kind::Job(job, step),
+                    Maintenance::Prepare(job) => Kind::Prepare(job),
+                    Maintenance::TailCount => Kind::TailCount,
+                    Maintenance::Freeze => Kind::Freeze,
+                    Maintenance::Staging => Kind::Staging,
+                    Maintenance::Idle if retired > 0 => Kind::Retirement,
+                    Maintenance::Idle if !witnesses.is_empty() => Kind::Floor,
+                    Maintenance::Idle => Kind::Idle,
+                    Maintenance::None => Kind::Other,
+                };
+                (kind, Some(NativeEffects { retired, witnesses }))
+            }
+            _ => (Kind::Other, None),
         }
     }
 }
@@ -110,9 +111,14 @@ pub(super) struct Call {
     kind: Kind,
     time: Duration,
     pub io: FileIo,
+    effects: Option<NativeEffects>,
 }
 
 impl Call {
+    pub fn time(&self) -> Duration {
+        self.time
+    }
+
     pub fn nanos(&self) -> u64 {
         ns(self.time)
     }
@@ -127,9 +133,19 @@ impl Call {
         let result = store.maintain();
         let end = Instant::now();
         let io = meter(store);
-        let kind = Activity::kind(before, observe(store), io);
+        let (kind, effects) = Activity::kind(before, observe(store));
         let time = end.duration_since(start);
-        (result, start, end, Self { kind, time, io })
+        (
+            result,
+            start,
+            end,
+            Self {
+                kind,
+                time,
+                io,
+                effects,
+            },
+        )
     }
 }
 
@@ -137,11 +153,19 @@ impl fmt::Display for Call {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            r#"{{"kind":"{}","ns":{},"io":{}}}"#,
+            r#"{{"kind":"{}","ns":{},"io":{}"#,
             self.kind,
             self.time.as_nanos(),
             Traffic(self.io),
-        )
+        )?;
+        if let Some(effects) = &self.effects {
+            write!(
+                f,
+                r#","retirements":{},"witnesses":{:?}"#,
+                effects.retired, effects.witnesses
+            )?;
+        }
+        f.write_str("}")
     }
 }
 
@@ -174,18 +198,23 @@ pub(super) struct Timeline {
     offer_io: FileIo,
     total: FileIo,
     calls: Vec<Call>,
+    background_wait: Duration,
 }
 
 impl Timeline {
     pub fn new() -> Self {
-        let start = Instant::now();
+        Self::since(Instant::now(), Duration::ZERO)
+    }
+
+    pub fn since(start: Instant, background_wait: Duration) -> Self {
         Self {
             start,
-            last: start,
+            last: start + background_wait,
             offer: Duration::ZERO,
             offer_io: FileIo::default(),
             total: FileIo::default(),
             calls: Vec::new(),
+            background_wait,
         }
     }
 
@@ -219,6 +248,7 @@ impl Timeline {
             total: self.total,
             calls: self.calls,
             retries,
+            background_wait: self.background_wait,
         }
     }
 }
@@ -230,11 +260,12 @@ pub(super) struct BatchWork {
     total: FileIo,
     calls: Vec<Call>,
     retries: u64,
+    background_wait: Duration,
 }
 
 impl BatchWork {
     fn service_time(&self) -> Duration {
-        self.calls.iter().map(|call| call.time).sum()
+        self.background_wait + self.calls.iter().map(|call| call.time).sum::<Duration>()
     }
 
     fn split(&self, index: usize) -> impl fmt::Display + '_ {
@@ -294,6 +325,68 @@ impl<'a> Work<'a> {
     }
 }
 
+fn emit_kinds(reading: Reading<'_>, phase: &str, kinds: BTreeMap<Kind, Work<'_>>, batches: usize) {
+    if reading.backend == "native" {
+        let other = kinds.get(&Kind::Other).map_or(0, |work| work.count);
+        reading.detail(
+            &format!("{phase}-unnamed"),
+            format_args!(r#""calls":{other}"#),
+        );
+        assert_eq!(other, 0, "native has unnamed service calls in {phase}");
+    }
+    for (kind, work) in kinds {
+        let rates = if reading.backend == "native" {
+            let batches = batches as f64;
+            let [bytes, barriers, directories] = Traffic(work.io).counts();
+            format!(
+                r#", "calls_per_100_batches":{:.6},"ms_per_batch":{:.6},"write_bytes_per_batch":{:.6},"barriers_per_batch":{:.6},"directory_syncs_per_batch":{:.6}"#,
+                100.0 * work.count as f64 / batches,
+                work.time.as_secs_f64() * 1e3 / batches,
+                bytes as f64 / batches,
+                barriers as f64 / batches,
+                directories as f64 / batches,
+            )
+        } else {
+            String::new()
+        };
+        reading.detail(
+            &format!("{phase}-kind"),
+            format_args!(
+                r#""service_kind":"{kind}","calls":{},"ns":{},"io":{},"largest_call":{}{rates}"#,
+                work.count,
+                work.time.as_nanos(),
+                Traffic(work.io),
+                work.longest.unwrap(),
+            ),
+        );
+    }
+}
+
+fn by_kind<'a>(calls: impl Iterator<Item = &'a Call>) -> BTreeMap<Kind, Work<'a>> {
+    let mut kinds = BTreeMap::<Kind, Work>::new();
+    for call in calls {
+        kinds.entry(call.kind).or_default().add(call);
+    }
+    kinds
+}
+
+fn check_kind_totals(
+    kinds: &BTreeMap<Kind, Work<'_>>,
+    expected_calls: usize,
+    mut accounted: FileIo,
+    total: FileIo,
+) -> Result<(), &'static str> {
+    let mut calls = 0;
+    for work in kinds.values() {
+        count_io(&mut accounted, work.io);
+        calls += work.count;
+    }
+    if calls != expected_calls || Traffic(accounted).counts() != Traffic(total).counts() {
+        return Err("per-kind service totals omit calls or I/O");
+    }
+    Ok(())
+}
+
 pub(super) const STRICT_WIDTH: u32 = 100;
 pub(super) const STRICT_BATCHES: u32 = 100;
 
@@ -301,8 +394,8 @@ pub(super) const STRICT_BATCHES: u32 = 100;
 pub(super) struct Batches(pub Vec<BatchWork>);
 
 impl Batches {
-    pub fn check(&self, backend: &str) {
-        assert_eq!(self.0.len(), STRICT_BATCHES as usize);
+    pub fn check(&self, backend: &str, expected: usize) {
+        assert_eq!(self.0.len(), expected);
         for batch in &self.0 {
             check_clock(batch.reply, batch.offer, batch.service_time()).unwrap();
             match backend {
@@ -311,12 +404,17 @@ impl Batches {
                 _ => {}
             }
         }
+        self.check_kinds(&self.by_kind()).unwrap();
+    }
+
+    fn check_kinds(&self, kinds: &BTreeMap<Kind, Work<'_>>) -> Result<(), &'static str> {
         let (offer, total) = self.io();
-        let mut accounted = offer;
-        for work in self.by_kind().values() {
-            count_io(&mut accounted, work.io);
-        }
-        assert_eq!(Traffic(accounted).counts(), Traffic(total).counts());
+        check_kind_totals(
+            kinds,
+            self.0.iter().map(|batch| batch.calls.len()).sum(),
+            offer,
+            total,
+        )
     }
 
     pub fn io(&self) -> (FileIo, FileIo) {
@@ -329,21 +427,27 @@ impl Batches {
     }
 
     fn by_kind(&self) -> BTreeMap<Kind, Work<'_>> {
-        let mut kinds = BTreeMap::<Kind, Work>::new();
-        for call in self.0.iter().flat_map(|batch| &batch.calls) {
-            kinds.entry(call.kind).or_default().add(call);
-        }
-        kinds
+        by_kind(self.0.iter().flat_map(|batch| &batch.calls))
     }
 
-    pub fn emit(&self, reading: Reading<'_>, width: u64) {
-        self.check(reading.backend);
+    pub fn emit_waits(&self, reading: Reading<'_>) {
+        let mut calls: Vec<_> = self.0.iter().map(|batch| batch.calls.len()).collect();
+        calls.sort_unstable();
+        let [p50, p95, most] = [50, 95, 100].map(|pct| calls[rank_index(pct, calls.len())]);
+        reading.detail(
+            "strict-100-call-waits",
+            format_args!(r#""p50":{p50},"p95":{p95},"most":{most}"#),
+        );
+    }
+
+    pub fn emit(&self, reading: Reading<'_>, phase: &str, width: u64, expected: usize) {
+        self.check(reading.backend, expected);
         let mut ranks: Vec<_> = (0..self.0.len()).collect();
         ranks.sort_unstable_by_key(|&index| (self.0[index].reply, index));
         for (pct, rank) in [(50, "p50"), (95, "p95"), (99, "p99"), (100, "slowest")] {
-            let index = ranks[(pct * ranks.len()).div_ceil(100) - 1];
+            let index = ranks[rank_index(pct, ranks.len())];
             reading.detail(
-                "strict-100-rank",
+                &format!("{phase}-rank"),
                 format_args!(r#""rank":"{rank}",{}"#, self.0[index].split(index + 1)),
             );
         }
@@ -354,7 +458,7 @@ impl Batches {
         let service_time: Duration = self.0.iter().map(BatchWork::service_time).sum();
         let service_calls: usize = self.0.iter().map(|batch| batch.calls.len()).sum();
         reading.detail(
-            "strict-100-summary",
+            &format!("{phase}-summary"),
             format_args!(
                 r#""batches":{},"reply_ns":{},"offer_ns":{},"service_ns":{},"service_calls":{},"io":{},"offer_io":{}"#,
                 self.0.len(),
@@ -366,34 +470,72 @@ impl Batches {
                 Traffic(offer),
             ),
         );
-        for (kind, work) in self.by_kind() {
-            reading.detail(
-                "strict-100-kind",
-                format_args!(
-                    r#""service_kind":"{kind}","calls":{},"ns":{},"io":{},"largest_call":{}"#,
-                    work.count,
-                    work.time.as_nanos(),
-                    Traffic(work.io),
-                    work.longest.unwrap(),
-                ),
-            );
-        }
+        emit_kinds(reading, phase, self.by_kind(), self.0.len());
 
         let replies: Vec<_> = self.0.iter().map(|batch| ns(batch.reply)).collect();
-        reading.samples("strict-100", &replies, total, width, 0);
+        reading.samples(phase, &replies, total, width, 0);
         for (index, batch) in self.0.iter().enumerate() {
             reading.detail(
-                "strict-100-batch",
+                &format!("{phase}-batch"),
                 format_args!("{}", batch.split(index + 1)),
             );
             emit_calls(
                 reading,
-                "strict-100-service",
+                &format!("{phase}-service"),
                 format_args!(r#""batch":{}"#, index + 1),
                 &batch.calls,
             );
         }
     }
+}
+
+#[derive(Default)]
+pub(super) struct ServiceWindow {
+    pub calls: Vec<Call>,
+    pub idle: bool,
+    pub background_wait: Duration,
+}
+
+pub(super) fn emit_windows(reading: Reading<'_>, phase: &str, windows: &[ServiceWindow]) {
+    let mut total = Work::default();
+    for (index, window) in windows.iter().enumerate() {
+        let mut work = Work::default();
+        for call in &window.calls {
+            work.add(call);
+            total.add(call);
+        }
+        let batch = index + 2;
+        reading.detail(
+            phase,
+            format_args!(
+                r#""before_batch":{batch},"idle_before_arrival":{},"calls":{},"ns":{},"background_wait_ns":{},"io":{}"#,
+                window.idle, work.count, ns(work.time), ns(window.background_wait), Traffic(work.io),
+            ),
+        );
+        emit_calls(
+            reading,
+            &format!("{phase}-service"),
+            format_args!(r#""before_batch":{batch}"#),
+            &window.calls,
+        );
+    }
+    let kinds = by_kind(windows.iter().flat_map(|window| &window.calls));
+    check_kind_totals(&kinds, total.count, FileIo::default(), total.io).unwrap();
+    if reading.backend == "native" {
+        assert_eq!(total.count as u64, total.io.maintenance_slices);
+    }
+    let idle = windows.iter().filter(|window| window.idle).count();
+    reading.detail(
+        &format!("{phase}-summary"),
+        format_args!(
+            r#""windows":{},"idle_before_arrival":{idle},"calls":{},"ns":{},"io":{}"#,
+            windows.len(),
+            total.count,
+            ns(total.time),
+            Traffic(total.io),
+        ),
+    );
+    emit_kinds(reading, phase, kinds, windows.len());
 }
 
 pub(super) struct Drain {
@@ -471,6 +613,10 @@ fn ns(time: Duration) -> u64 {
     time.as_nanos().try_into().unwrap()
 }
 
+fn rank_index(pct: usize, samples: usize) -> usize {
+    (pct * samples).div_ceil(100) - 1
+}
+
 fn check_clock(reply: Duration, offer: Duration, service: Duration) -> Result<(), &'static str> {
     if reply == offer + service {
         Ok(())
@@ -479,19 +625,31 @@ fn check_clock(reply: Duration, offer: Duration, service: Duration) -> Result<()
     }
 }
 
-pub(super) fn check() {
+pub(super) fn check(shapes: &[&str]) {
     let root = tempfile::tempdir().unwrap();
-    for shape in ["mixed-3000", "mixed"] {
+    for &shape in shapes {
         let [native, sqlite] = ["native", "sqlite"].map(|backend| {
             let path = tempfile::tempdir_in(root.path()).unwrap();
             let run =
                 |mode| workload::dispatch(mode, backend, shape, 0, path.path(), EditKind::Whole);
             run("fill");
             let reading = run("write-strict").unwrap();
-            reading.batches.check(backend);
+            reading.batches.check(backend, STRICT_BATCHES as usize);
             reading.batches
         });
         assert_eq!(native.0.len(), sqlite.0.len());
+        let mut kinds = native.by_kind();
+        let omitted = *kinds.keys().next().expect("native must run service calls");
+        kinds.remove(&omitted);
+        let refusal = native.check_kinds(&kinds).unwrap_err();
+        println!("{shape}: SEED dropped {omitted}: {refusal}");
+        if let Some(unknown) = native.by_kind().get(&Kind::Other) {
+            panic!(
+                "native has {} unnamed calls, largest: {}",
+                unknown.count,
+                unknown.longest.unwrap()
+            );
+        }
         let busy = sqlite
             .0
             .iter()

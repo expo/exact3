@@ -226,7 +226,12 @@ impl Volume {
     /// Unlinks `name` and syncs its directory; only the sync opens a descriptor.
     pub(super) fn retire(&mut self, name: &Path) -> io::Result<()> {
         exact_store_files::NativeNames::unlink(&mut self.names, &name.to_owned())?;
-        self.sync_directory(name.parent().ok_or(io::ErrorKind::InvalidInput)?.to_owned())
+        self.sync_directory(name.parent().ok_or(io::ErrorKind::InvalidInput)?.to_owned())?;
+        #[cfg(feature = "observe")]
+        {
+            self.retirements += 1;
+        }
+        Ok(())
     }
     /// Places run file `n`, whose descriptor is open, last in the order of use.
     fn place(&mut self, n: u32, uses: u64) {
@@ -317,6 +322,21 @@ impl Volume {
             }
         }
         closed
+    }
+    /// Staged run file `n`, nothing written to it, closes its descriptor: its first use
+    /// opens it again by name, and the device and inode kept here check it is the same.
+    pub(super) fn close_staged(&mut self, n: u32) -> io::Result<()> {
+        let Some(e) = self.files.get_mut(&n) else {
+            return Ok(());
+        };
+        let Some(f) = e.file.file.get() else {
+            return Ok(());
+        };
+        let m = f.metadata()?;
+        self.handles.open.remove(&e.file.used);
+        e.file.file.take();
+        (e.file.closed, e.file.identity) = (true, Some((m.dev(), m.ino())));
+        Ok(())
     }
     /// Run file `n` is leaving the volume: its place in the order goes with it.
     pub(super) fn forget(&mut self, n: u32) {

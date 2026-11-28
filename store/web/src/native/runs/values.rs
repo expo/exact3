@@ -124,6 +124,8 @@ impl Parts {
             if through.is_some_and(|last| change.key.as_slice() > last) {
                 continue;
             }
+            // A pointer into a staged spare takes it into the run files.
+            self.take_staged(&[(change.file, 0)], super::spare::VALUES);
             let file = self.files.get_mut(&change.file).filter(|f| f.values);
             let file = file.ok_or_else(|| damage("a pointer names a run file not of values"))?;
             file.referenced = (file.referenced.checked_add_signed(change.bytes))

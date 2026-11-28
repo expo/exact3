@@ -298,10 +298,13 @@ impl Grown {
     }
 }
 
+/// The ceiling is the cap, the logs, the slots and the lease, and one more: this history's
+/// first flush leaves three run files unsynced (its stream's two staged spares and a value
+/// file), and no file with unsynced writes is closed.
 fn small_descriptor_law(g: &mut Grown) -> Result<(), String> {
-    g.ceiling = g.cap as u64 + 4;
+    g.ceiling = g.cap as u64 + 5;
     let initial_root = volume(g.h()).borrow().root.generation;
-    g.batch()?;
+    g.grow(4)?;
     let publications = volume(g.h()).borrow().root.generation - initial_root;
     assert!(g.scan()?.reopens > 0, "no evicted file was reopened");
     g.reopen()?;
@@ -323,7 +326,7 @@ fn a_small_store_reopens_after_descriptor_eviction() {
     assert!(live.barriers < 50, "{} file barriers", live.barriers);
     let mut seeded = Grown::new(2, Seed::NoEviction);
     let refusal = small_descriptor_law(&mut seeded).unwrap_err();
-    assert!(refusal.ends_with("descriptors, over 6"), "{refusal}");
+    assert!(refusal.ends_with("descriptors, over 7"), "{refusal}");
     println!(
         "seeded no eviction: {refusal} after {} file barriers",
         seeded.barriers

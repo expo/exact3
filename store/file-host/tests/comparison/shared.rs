@@ -9,6 +9,7 @@ mod counted;
 #[path = "../../../collection/tests/model/fixture.rs"]
 #[allow(dead_code)]
 mod fixture;
+mod isolated;
 #[cfg(feature = "profile-reads")]
 mod maintenance;
 #[allow(dead_code)]

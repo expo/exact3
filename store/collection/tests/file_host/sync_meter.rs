@@ -103,6 +103,7 @@ impl<'a, S> Metered<'a, S> {
             sync_calls,
             renames,
             directory_syncs,
+            unlinks,
             maintenance_slices,
             // Descriptor counts, not I/O: no total carries them.
             run_opens: _,
@@ -119,6 +120,7 @@ impl<'a, S> Metered<'a, S> {
         calls.total.sync_calls += sync_calls;
         calls.total.renames += renames;
         calls.total.directory_syncs += directory_syncs;
+        calls.total.unlinks += unlinks;
         calls.total.maintenance_slices += maintenance_slices;
         let call = Call {
             name,

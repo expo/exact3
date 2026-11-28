@@ -542,3 +542,5 @@ mod names_tests;
 mod open_work_tests;
 #[cfg(test)]
 mod opens_tests;
+#[cfg(test)]
+mod spares_tests;

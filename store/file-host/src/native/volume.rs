@@ -61,10 +61,18 @@ pub(crate) struct Volume {
     /// Numbers the engine made that no write has given a kind yet: a file is made at its
     /// final name, `l<n>` or `r<n>`, by its first write.
     pub(super) pending: std::collections::BTreeSet<u32>,
+    /// Run files a staging made whose names its directory sync has not yet covered: only
+    /// the staging's own completed sync clears them, and no root may name one.
+    uncovered: std::collections::BTreeSet<u32>,
+    /// Staged run files nothing has been written to, with their kind (values or parts):
+    /// each one's header is written at its first write.
+    unheaded: BTreeMap<u32, bool>,
     pub(super) names: Names,
     /// Manifests a publication replaced, unlinked once the root naming its successor has
     /// its first head synced.
     retired: Vec<PathBuf>,
+    #[cfg(feature = "observe")]
+    pub(super) retirements: u64,
     /// While the engine opens: a flush of the live log is the open's to settle.
     pub(super) opening: bool,
     /// Files no root names are removed by the session's first maintenance slice.
@@ -134,8 +142,12 @@ impl Volume {
             manifest_next: 0,
             files: BTreeMap::new(),
             pending: Default::default(),
+            uncovered: Default::default(),
+            unheaded: BTreeMap::new(),
             names,
             retired: Vec::new(),
+            #[cfg(feature = "observe")]
+            retirements: 0,
             opening: false,
             swept: false,
             creating: false,
@@ -406,6 +418,8 @@ impl Volume {
                     self.files.retain(|_, e| e.path != path);
                 }
             }
+            let files = &self.files;
+            self.uncovered.retain(|n| files.contains_key(n));
         }
         result
     }
@@ -490,6 +504,8 @@ impl Volume {
     }
     pub fn remove(&mut self, n: u32) -> Result<(), Refusal> {
         self.pending.remove(&n);
+        self.uncovered.remove(&n);
+        self.unheaded.remove(&n);
         if let Some(e) = self.files.get(&n) {
             self.retire(&e.path.clone()).map_err(host_error)?;
             self.forget(n);
@@ -708,6 +724,15 @@ impl Volume {
             return Err(io::ErrorKind::InvalidData.into());
         }
         for f in &layout.files {
+            if self.uncovered.contains(&f.number) {
+                let named = format!("r{}", f.number);
+                let why = format!("{named} is named by no directory sync; no root names it");
+                return Err(io::Error::new(io::ErrorKind::InvalidData, why));
+            }
+            if self.unheaded.contains_key(&f.number) {
+                let why = format!("r{} is staged and unwritten; no root names it", f.number);
+                return Err(io::Error::new(io::ErrorKind::InvalidData, why));
+            }
             let e = self.files.get(&f.number).ok_or(io::ErrorKind::NotFound)?;
             if !e.synced || !e.named || !matches!(e.contents, Contents::Run(_)) || e.id != f.id {
                 return Err(io::ErrorKind::InvalidData.into());
@@ -718,25 +743,42 @@ impl Volume {
         self.write_root(root, layout)?;
         self.cleanup()
     }
-    /// A run file is made at its final name, its header with the store's identity and its
-    /// own written and synced, and its directory synced, before any root names it. Answers
-    /// its identity.
-    pub fn create_run(&mut self, n: u32, values: bool) -> io::Result<u64> {
-        if self.files.contains_key(&n) {
-            return Err(io::ErrorKind::AlreadyExists.into());
+    /// Stages run files (LLP 1172.026.004.002.003 §10): each made empty at its final name
+    /// and its descriptor closed, then one directory sync names them all. A staged file's
+    /// header, with the store's identity and its own, is written at its first write, so
+    /// it holds no descriptor and no unsynced byte until its first use opens it again by
+    /// name, its identity checked. No root names a staged file until a publication that
+    /// appended to it syncs it, covering the header. Nothing a root names is written, so a
+    /// failure here stops nothing: the call's refusal unlinks the files it made, and
+    /// nothing names them. Answers their identities.
+    pub fn stage_runs(&mut self, runs: &[(u32, bool)]) -> io::Result<Vec<u64>> {
+        let mut ids = Vec::with_capacity(runs.len());
+        for &(n, values) in runs {
+            if self.files.contains_key(&n) {
+                return Err(io::ErrorKind::AlreadyExists.into());
+            }
+            self.make(n, &format!("r{n}"))?;
+            self.uncovered.insert(n);
+            self.unheaded.insert(n, values);
+            let e = self.files.get_mut(&n).ok_or(io::ErrorKind::NotFound)?;
+            // Nothing is written to it, so nothing waits on its descriptor.
+            (e.contents, e.length, e.synced) = (Contents::Run(None), Some(0), true);
+            ids.push(e.id);
+            if !self.seeded("StagedHeld") {
+                self.close_staged(n)?;
+            }
         }
-        self.make(n, &format!("r{n}"))?;
-        let e = self.files.get_mut(&n).ok_or(io::ErrorKind::NotFound)?;
-        let two = run_header(self.selector.store, e.id, values);
-        arm_run(&mut self.names);
-        let file = opened(&e.file, &e.path)?;
-        self.names.put(file, 0, &two)?;
-        self.names.barrier(file)?;
-        self.sync_directory(self.dir.clone())?;
-        let e = self.files.get_mut(&n).ok_or(io::ErrorKind::NotFound)?;
-        (e.named, e.synced) = (true, true);
-        (e.contents, e.length) = (Contents::Run(None), Some(two.len() as u64));
-        Ok(e.id)
+        // The one place a staged name is covered: this staging's own directory sync.
+        if !self.seeded("StagingUnsynced") {
+            self.sync_directory(self.dir.clone())?;
+            for &(n, _) in runs {
+                self.uncovered.remove(&n);
+                if let Some(e) = self.files.get_mut(&n) {
+                    e.named = true;
+                }
+            }
+        }
+        Ok(ids)
     }
     /// Unlinks the manifests the last publication replaced, once its root has its first
     /// head synced.
@@ -842,6 +884,10 @@ impl Volume {
         }
         if removed {
             self.sync_directory(partition.clone())?;
+            #[cfg(feature = "observe")]
+            {
+                self.retirements += 1;
+            }
         }
         Ok(())
     }
@@ -861,8 +907,15 @@ impl Volume {
         if self.pending.contains(&n) {
             return Ok(());
         }
+        // Seeded: a staged file's first use is published without its sync.
+        let unsynced =
+            self.seeded("FirstUseUnsynced") && !self.layout.files.iter().any(|f| f.number == n);
         self.hold(n)?;
         let e = self.files.get_mut(&n).ok_or(io::ErrorKind::NotFound)?;
+        if unsynced && matches!(e.contents, Contents::Run(_)) {
+            e.synced = true;
+            return Ok(());
+        }
         if let Contents::Log(l) = &mut e.contents {
             // The engine's open certifies its live log; the open decides what that writes.
             if l.repair.is_some() {
@@ -967,6 +1020,16 @@ impl FileLayer for Volume {
         let e = self.files.get_mut(&n).ok_or(FileError::NotFound)?;
         e.synced = false;
         let file = opened(&e.file, &e.path).map_err(file_error)?;
+        // A staged file's first write puts its header first.
+        if let Some(&values) = self.unheaded.get(&n) {
+            arm_run(&mut self.names);
+            let header = run_header(self.selector.store, e.id, values);
+            self.names.put(file, 0, &header).map_err(file_error)?;
+            self.unheaded.remove(&n);
+            if let Some(length) = &mut e.length {
+                *length = (*length).max(header.len() as u64);
+            }
+        }
         if at == 0 && matches!(e.contents, Contents::Empty) {
             let mut bytes = b.to_vec();
             match change_header(&mut bytes, 1, 2).map_err(|e| FileError::Host(e.to_string()))? {

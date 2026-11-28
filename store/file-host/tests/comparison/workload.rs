@@ -1,7 +1,7 @@
 #[cfg(feature = "profile-reads")]
 use super::split::Drain;
 use super::{
-    collection,
+    collection, isolated,
     session::{Maintain, Pending, Request, Serve, Session},
     split::{self, Activity, Batches, STRICT_BATCHES, STRICT_WIDTH},
     values::{EditKind, Revisions, Row},
@@ -472,7 +472,27 @@ fn elapsed_sum(
     reading.elapsed_row(name, elapsed, take, count, 0);
 }
 
-fn writes<S: Store>(reading: Reading<'_>, store: &mut Session<'_, S>, path: &Path) -> Revisions {
+pub(super) fn edit_batch(
+    shape: Shape,
+    revisions: &mut Revisions,
+    edits: EditKind,
+    width: u32,
+    n: u32,
+    revision: u32,
+) -> Batch {
+    Batch::new((0..width).map(|i| {
+        let index = u64::from(n) * u64::from(width) + u64::from(i);
+        let id = (index * 7_919 % u64::from(shape.rows)) as u32;
+        shape.row(id).put(Some(revisions.next(id, revision)), edits)
+    }))
+    .unwrap()
+}
+
+fn edit_history<S: Store>(
+    reading: Reading<'_>,
+    store: &mut Session<'_, S>,
+    report: bool,
+) -> Revisions {
     let shape = shape(reading.shape);
     let mut edits = Revisions::new(reading.edits, shape.rows);
     for (phase, mode, width, n, first) in [
@@ -490,25 +510,23 @@ fn writes<S: Store>(reading: Reading<'_>, store: &mut Session<'_, S>, path: &Pat
             break;
         }
         store.take();
-        let mut make_batch = |n| {
-            Batch::new((0..width).map(|i| {
-                let id = ((n * width + i) * 7_919) % shape.rows;
-                let revision = edits.next(id, first + n + 1);
-                shape.row(id).put(Some(revision), reading.edits)
-            }))
-            .unwrap()
-        };
-        if phase == "strict-100" {
+        let mut make_batch =
+            |n| edit_batch(shape, &mut edits, reading.edits, width, n, first + n + 1);
+        if phase == "strict-100" && report {
             let batches = (0..n)
                 .map(|n| store.commit_counted(&make_batch(n), mode))
                 .collect();
-            Batches(batches).emit(reading, width.into());
+            let batches = Batches(batches);
+            batches.emit(reading, phase, width.into(), n as usize);
+            batches.emit_waits(reading);
             break;
         }
         let times: Vec<_> = (0..n)
             .map(|n| store.commit_timed(&make_batch(n), mode).as_nanos() as u64)
             .collect();
-        if reading.json {
+        if !report {
+            store.take();
+        } else if reading.json {
             reading.samples(phase, &times, store.take(), width.into(), 0);
         } else {
             let elapsed = std::time::Duration::from_nanos(times.into_iter().sum());
@@ -517,10 +535,16 @@ fn writes<S: Store>(reading: Reading<'_>, store: &mut Session<'_, S>, path: &Pat
             drain(store);
         }
     }
+    edits
+}
+
+fn writes<S: Store>(reading: Reading<'_>, store: &mut Session<'_, S>, path: &Path) -> Revisions {
+    let mut edits = edit_history(reading, store, true);
     if reading.json {
         return edits;
     }
 
+    let shape = shape(reading.shape);
     let step = if shape.mixed { 2 } else { 1 };
     let page = Batch::new((0..1_000).map(|index| {
         let id = index * step;
@@ -753,7 +777,7 @@ pub(super) fn copy_files(source: &Path, destination: &Path) {
 }
 
 fn drive<S: Store>(
-    mode: &str,
+    workload: Workload<'_>,
     reading: Reading<'_>,
     path: &Path,
     open: impl Fn(&Path) -> S,
@@ -784,7 +808,16 @@ fn drive<S: Store>(
         (store, (elapsed, io))
     };
     let mut strict = None;
-    match mode {
+    if let Workload::Isolated(schedule) = workload {
+        let mut store = open(path).0;
+        fill(reading, &mut store, path);
+        let revisions = edit_history(reading, &mut store, false);
+        drain(&mut store);
+        store.take();
+        isolated::measure(reading, &mut store, schedule, revisions);
+        return None;
+    }
+    match workload.name() {
         "open" => {
             let (store, opened) = open(path);
             cold(reading, &store, opened);
@@ -829,7 +862,7 @@ fn drive<S: Store>(
         }
         "collection" => collection_work(reading, open, path),
         "collection-fill" => collection::prepare(open(path).0),
-        _ => panic!("unknown comparison phase {mode}"),
+        mode => panic!("unknown comparison phase {mode}"),
     }
     for (index, (time, io)) in openings.into_inner().into_iter().enumerate() {
         reading.opening(index, time, io);
@@ -880,17 +913,71 @@ pub(super) fn dispatch(
     path: &Path,
     edits: EditKind,
 ) -> Option<StrictIo> {
+    dispatch_work(Workload::Named(mode), backend, shape, run, path, edits)
+}
+
+#[derive(Clone, Copy)]
+enum Workload<'a> {
+    Named(&'a str),
+    Isolated(isolated::Schedule),
+}
+
+impl<'a> Workload<'a> {
+    fn name(self) -> &'a str {
+        match self {
+            Self::Named(mode) => mode,
+            Self::Isolated(_) => "isolated",
+        }
+    }
+}
+
+pub(super) fn isolated(root: &Path, shape: &str, count: u32, interval_ms: u64) {
+    assert!(
+        matches!(shape, "mixed-3000" | "mixed"),
+        "use mixed-3000 or mixed for isolated commits"
+    );
+    assert!(
+        (1..=u32::MAX - STRICT_BATCHES).contains(&count),
+        "choose a positive commit count that fits after aging"
+    );
+    assert!(
+        interval_ms > 0,
+        "choose a positive interval in milliseconds"
+    );
+    for width in [1, 10, 100] {
+        let workload = Workload::Isolated(isolated::Schedule {
+            width,
+            count,
+            interval_ms,
+        });
+        for backend in ["native", "sqlite"] {
+            let path = tempfile::tempdir_in(root).unwrap();
+            dispatch_work(workload, backend, shape, 0, path.path(), EditKind::Stamp);
+            path.close().unwrap();
+        }
+    }
+}
+
+fn dispatch_work(
+    workload: Workload<'_>,
+    backend: &str,
+    shape: &str,
+    run: usize,
+    path: &Path,
+    edits: EditKind,
+) -> Option<StrictIo> {
+    let mode = workload.name();
     let reading = Reading {
         backend,
         shape,
         run,
         edits,
-        json: matches!(mode, "probe" | "probe-maintenance"),
+        json: matches!(mode, "probe" | "probe-maintenance" | "isolated"),
         collection_evicted: false,
     };
     let setup = (matches!(
         mode,
-        "byte" | "probe" | "probe-maintenance" | "fill" | "collection-fill"
+        "byte" | "probe" | "probe-maintenance" | "fill" | "collection-fill" | "isolated"
     ) || mode.starts_with("write-"))
         && new_store(path);
     match backend {
@@ -902,7 +989,7 @@ pub(super) fn dispatch(
                 close(open(path)).unwrap();
             }
             drive(
-                mode,
+                workload,
                 reading,
                 path,
                 open,
@@ -921,7 +1008,7 @@ pub(super) fn dispatch(
                     .unwrap();
             }
             drive(
-                mode,
+                workload,
                 reading,
                 path,
                 |path| directory.open(path, 1).unwrap(),
@@ -950,7 +1037,7 @@ pub(super) fn dispatch(
                 close(open(path)).unwrap();
             }
             drive(
-                mode,
+                workload,
                 reading,
                 path,
                 open,
@@ -968,16 +1055,24 @@ pub(super) fn dispatch(
 pub fn run(args: &[String]) {
     // The hourly runner counts libtest's lines and fails a row that names a test and
     // ran none; a law or a comparison that returns is one test.
-    let law = matches!(
-        args.first().map(String::as_str),
-        Some("read-law" | "compare" | "edit-law" | "split-law")
-    );
-    if law {
+    let law = match args {
+        [] => Some("probe-law"),
+        [name, ..]
+            if matches!(
+                name.as_str(),
+                "read-law" | "compare" | "edit-law" | "split-law"
+            ) =>
+        {
+            Some(name.as_str())
+        }
+        _ => None,
+    };
+    if law.is_some() {
         println!("running 1 test");
     }
     modes(args);
-    if law {
-        println!("test {} ... ok", args[0]);
+    if let Some(name) = law {
+        println!("test {name} ... ok");
     }
 }
 
@@ -988,7 +1083,12 @@ fn modes(args: &[String]) {
         [mode] if mode == "read-law" => super::ratios::run(),
         [mode] if mode == "edit-law" => super::strict::run(),
         [mode] if mode == "retry-law" => super::session::retry_law(),
-        [mode] if mode == "split-law" => super::split::check(),
+        [mode] if mode == "split-law" => super::split::check(&["mixed-3000", "mixed"]),
+        [] => {
+            super::split::check(&["mixed-3000"]);
+            let root = tempfile::tempdir().unwrap();
+            isolated(root.path(), "mixed-3000", 3, 1);
+        }
         [mode, backend, shape, run, path, choice @ ..]
             if mode != "compare" && choice.len() <= 1 =>
         {

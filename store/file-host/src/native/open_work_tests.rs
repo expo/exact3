@@ -165,8 +165,8 @@ fn an_open_reads_as_much_at_every_count_of_run_files() {
 
 /// The session's count of tails at a store grown to `files` run files, its log empty
 /// (LLP 1172.026.004.002.002 §2.7): each slice's run-file length calls, until a slice asks
-/// none, and whether a slice before the count's last appended to a run file; the run
-/// files named.
+/// none, and whether a slice before the count's last appended to a run file or staged
+/// one; the run files named.
 fn tails(files: u64, seed: Seed) -> (u64, Vec<u64>, bool) {
     let root = tempfile::tempdir().unwrap();
     let host = host(seed, Defect::None);
@@ -190,6 +190,7 @@ fn tails(files: u64, seed: Seed) -> (u64, Vec<u64>, bool) {
         }
         let run = |op: &NativeOp| match op {
             NativeOp::Write(_, at, _) => *at >= UNIT,
+            NativeOp::Create(_, path) => super::cuts_tests::run_file(path),
             _ => false,
         };
         wrote |= !slices.is_empty() && appended;
@@ -201,7 +202,8 @@ fn tails(files: u64, seed: Seed) -> (u64, Vec<u64>, bool) {
 }
 
 /// The count's law at 19 and 150 run files: every run file's length asked once, at most
-/// 64 a slice, and no job appends to a run file before the count's last slice.
+/// 64 a slice, and no job appends to a run file, and no staging makes one, before the
+/// count's last slice.
 fn tails_law(seed: Seed) -> Result<String, String> {
     let mut out = Vec::new();
     for files in [19, 150] {

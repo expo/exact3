@@ -173,6 +173,10 @@ impl NativeNames for Names {
     }
     fn unlink(&mut self, name: &PathBuf) -> io::Result<()> {
         self.latch(|_n| {
+            #[cfg(any(test, feature = "observe"))]
+            {
+                _n.io.unlinks += 1;
+            }
             #[cfg(test)]
             _n.note(NativeOp::Unlink(name.clone()))?;
             #[cfg(test)]

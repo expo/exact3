@@ -84,7 +84,11 @@ fn hourly_readers_layout() {
 #[test]
 #[ignore = "hourly: store-native-readers-hourly"]
 fn hourly_readers_relocation() {
-    whole("relocation", [30_000, 85_000]);
+    // A restarted leg's first slice now stages spares, so its second cuts no longer fall
+    // inside the first job's own operations (a run file's write and sync, the root and
+    // its head): 60,494 unique second-cut images where a leg that began with the job
+    // made 78,720. First cuts still cut every operation of every job.
+    whole("relocation", [30_000, 60_000]);
 }
 
 #[test]
@@ -116,7 +120,7 @@ fn refused(name: &str, calls: usize, second: u64, seed: Seed, law: &str, group: 
         hit.reproduction
     );
     println!(
-        "{seed:?} refused: {} | {} | {} | {}",
+        "{seed:?} refused: {} | {} | {} | {}\n{line}",
         hit.law, hit.group, hit.reproduction, hit.detail
     );
 }

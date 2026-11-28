@@ -1,10 +1,11 @@
 check = "cargo test --release -p exact-store-file-host --features observe --lib native::explore_tests::readers_tests -- --ignored --nocapture --skip readers_reading"
 
 gate = false
-# 287,779 writer legs (209,934 on unique images of first and second cuts, 77,845 on mutants)
-# at 4.433 ms of processor a leg, the seeds' legs included: 870.25 s user and 405.43 s
-# system on a 96-core Linux machine, one invocation of the check.
-hourly_seconds = 1275.68
+# 767,403 writer legs at the row's 4.433 ms of processor a leg: 536,075 on unique images of
+# first and second cuts and 221,794 on mutants over the six histories, and 9,534 in the
+# five seeds and the first-commit test, counted from one invocation of the check on a
+# 96-core Linux machine, which read 1,923.4 s user and 1,111.5 s system.
+hourly_seconds = 3401.9
 requires = ["test \"$(uname -s)\" = Darwin || test \"$(uname -s)\" = Linux"]
 
 paths = ["store/file-host/src/native", "store/faults/src/native.rs", "store/web/src/native", "store/reader/src/native.rs"]

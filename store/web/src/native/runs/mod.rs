@@ -13,8 +13,8 @@
 //! (`slice`); a flush is published whole.
 //!
 //! Parts and table pages go to three append streams by expected lifetime (`STREAMS`), each
-//! with the file it appends to and a spare made ahead of need by a maintenance call of its
-//! own (`spare`). Cleaning (`clean`) copies the live parts and pages of the sparsest sealed
+//! with the file it appends to and spares staged ahead of need by a maintenance call of
+//! its own (`spare`). Cleaning (`clean`) copies the live parts and pages of the sparsest sealed
 //! file once the run files hold too much that nothing reaches. Not built: the rule for
 //! scattered keys, and large values.
 //!
@@ -33,6 +33,8 @@ use std::rc::Rc;
 
 mod clean;
 mod hold;
+#[cfg(feature = "observe")]
+pub use hold::Step as JobStep;
 pub mod list;
 mod policy;
 mod read;
@@ -139,15 +141,15 @@ pub trait RunFiles {
         layout: &Layout,
         slot: FileNumber,
     ) -> Result<(), exact_store_files::Refusal>;
-    /// Creates run file `number` as a log is created: its header, with its kind (values or
-    /// parts), the store's identity and a fresh one of its own, written and synced, then
-    /// renamed into place and its directory synced. Answers the file's identity. Appends
-    /// begin at its second unit.
-    fn create_run(
+    /// Stages run files, each a number and its kind (values or parts): each made at its
+    /// final name with its header, the store's identity and a fresh one of its own,
+    /// written and not synced, then one directory sync naming them all. Answers the files'
+    /// identities. Appends begin at a file's second unit; the publication that first
+    /// appends to a file syncs its header with them. A refusal stages none of them.
+    fn stage_runs(
         &mut self,
-        number: FileNumber,
-        values: bool,
-    ) -> Result<u64, exact_store_files::Refusal>;
+        files: &[(FileNumber, bool)],
+    ) -> Result<Vec<u64>, exact_store_files::Refusal>;
 }
 
 /// A listed run: its parts in key order, its table's root and sums, and its figure of
@@ -178,9 +180,12 @@ pub(crate) struct Parts {
     /// The store's identity, and the run files whose header this session made or checked.
     store: u128,
     checked: RefCell<BTreeSet<u32>>,
-    /// Each stream's file appends go to and its spare: flushes; joins and level merges;
-    /// merges into the oldest run and cleaning; and the values a flush writes apart.
+    /// Each stream's file appends go to and its staged spares: flushes; joins and level
+    /// merges; merges into the oldest run and cleaning; and the values a flush writes apart.
     streams: [spare::Stream; 4],
+    /// Set when the volume refused a staging for space; a publication that retires a file
+    /// clears it.
+    unstaged: bool,
     /// The published list's entries past the slot, and its pages' bytes by file.
     listed: list::Tree,
     list_bytes: BTreeMap<u32, u64>,
@@ -223,6 +228,8 @@ pub(crate) struct Parts {
     pages: RefCell<read::PageCache>,
     #[cfg(any(test, feature = "observe"))]
     pub(crate) counts: Cell<Counts>,
+    #[cfg(feature = "observe")]
+    maintenance: Maintenance,
     #[cfg(any(test, feature = "observe"))]
     pub(crate) seed: Seed,
     /// The stream that last appended to each file this session.
@@ -235,6 +242,42 @@ pub(crate) struct Parts {
     holder: Option<hold::Holder>,
     /// The files a discarded holder appended to, synced before the next root.
     unsynced: BTreeSet<u32>,
+}
+
+/// The work selected by one native maintenance call.
+#[cfg(feature = "observe")]
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Maintenance {
+    #[default]
+    None,
+    TailCount,
+    Freeze,
+    Staging,
+    Prepare(Job),
+    Job(Job, JobStep),
+    Idle,
+}
+
+#[cfg(feature = "observe")]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Job {
+    Flush,
+    Merge,
+    PartCleaning,
+    ValueRelocation,
+}
+
+#[cfg(feature = "observe")]
+impl Job {
+    fn from_kind(kind: u64) -> Self {
+        match kind {
+            1 => Self::Flush,
+            2 => Self::Merge,
+            3 => Self::PartCleaning,
+            4 => Self::ValueRelocation,
+            _ => unreachable!("unknown job kind {kind}"),
+        }
+    }
 }
 
 /// What a development build counts of the layout's work.
@@ -272,6 +315,10 @@ pub struct Counts {
     /// seal.
     pub created: u64,
     pub overrun: u64,
+    /// Spares staged, by stream, the calls that staged them, and spares first used.
+    pub made: [u64; 4],
+    pub stagings: u64,
+    pub first_uses: u64,
     /// Bytes cleaning appended, its publications, and the files it emptied.
     pub cleaned: u64,
     pub cleanings: u64,
@@ -362,6 +409,8 @@ pub enum Seed {
     PartsOnly,
     /// A run file's header is checked by its sum alone, not by the identities it holds.
     SumOnly,
+    /// A staging makes one spare, under a directory sync of its own.
+    StageOne,
     /// An open checks the header of every run file the root names.
     OpenChecksAll,
     /// An open asks one run file's length.
@@ -377,6 +426,8 @@ pub enum Seed {
     SlotOnly,
     /// A publication that changes the list's overflow writes every page of it again.
     WholeList,
+    /// A publication that first uses a staged spare writes every page of the list again.
+    FirstUseRelists,
     /// A publication writes the list's new root over the page the previous root names.
     ListInPlace,
     UnheldTable,
@@ -435,11 +486,10 @@ pub enum Seed {
     KeptAfterFull,
     /// A value cut at a call's end is published without the rest of its bytes.
     PublishBeforeWhole,
-    /// A job skips an append its file's length on the medium already covers, trusting the
-    /// tail an earlier session left past the published end.
-    TrustedTail,
     /// The next root names a discarded holder's files without syncing their tails.
     UnsyncedTails,
+    /// A staged spare a discarded holder first used stays staged for the next job.
+    SpareKeptAtDiscard,
 }
 
 /// What a host gives the layout beside its files: the key families, and in a
@@ -517,7 +567,8 @@ impl<F: FileLayer + FileInventory + RunFiles> Native<F> {
             measuring: false,
             store: layout.store,
             checked: RefCell::default(),
-            streams: spare::Stream::of(&layout.files),
+            streams: Default::default(),
+            unstaged: false,
             listed: list::Tree::default(),
             list_bytes: BTreeMap::new(),
             cleaning: None,
@@ -544,6 +595,8 @@ impl<F: FileLayer + FileInventory + RunFiles> Native<F> {
             pages: RefCell::default(),
             #[cfg(any(test, feature = "observe"))]
             counts: Cell::default(),
+            #[cfg(feature = "observe")]
+            maintenance: Maintenance::None,
             #[cfg(any(test, feature = "observe"))]
             seed: config.seed,
             #[cfg(any(test, feature = "observe"))]
@@ -618,7 +671,9 @@ impl<F: FileLayer + FileInventory + RunFiles> Native<F> {
             let mut counts = p.counts.get();
             let pages = p.pages.borrow();
             counts.table_peak = pages.peak;
-            counts.table_retired = pages.retired(|file| p.files.contains_key(&file));
+            // A staged spare a holder first used is listed by the holder's layout alone.
+            let listed = |file| p.files.contains_key(&file) || p.held_file(file);
+            counts.table_retired = pages.retired(listed);
             counts
         })
     }
@@ -642,24 +697,28 @@ impl<F: FileLayer + FileInventory + RunFiles> Native<F> {
         files.map(view).collect()
     }
 
-    /// Each file of parts: its number, the stream that appends to it or keeps it as its
-    /// spare with whether it is the spare, its bytes past its header unit and the bytes
-    /// reachable in it. A check's view.
+    /// Each file of parts: its number, the stream that appends to it, its bytes past its
+    /// header unit and the bytes reachable in it. A staged spare is no run file until its
+    /// first use. A check's view.
     #[cfg(any(test, feature = "observe"))]
-    pub fn part_files(&self) -> Vec<(u32, Option<(usize, bool)>, u64, u64)> {
+    pub fn part_files(&self) -> Vec<(u32, Option<usize>, u64, u64)> {
         let Some(parts) = &self.parts else {
             return Vec::new();
         };
         let files = parts.files.values().filter(|f| !f.values);
         let view = |f: &RunFile| {
-            let streams = parts.streams.iter().enumerate();
-            let stream = streams
-                .filter(|(_, s)| s.open == Some(f.number) || s.spare == Some(f.number))
-                .map(|(i, s)| (i, s.spare == Some(f.number)))
-                .next();
+            let open = |s: &spare::Stream| s.open == Some(f.number);
+            let stream = parts.streams.iter().position(open);
             (f.number, stream, parts.used(f), parts.live(f))
         };
         files.map(view).collect()
+    }
+
+    /// Each stream's staged spares, the first taken first. A check's view.
+    #[cfg(any(test, feature = "observe"))]
+    pub fn staged(&self) -> [[Option<u32>; 2]; 4] {
+        let staged = self.parts.as_ref().map(|p| p.streams.map(|s| s.spares()));
+        staged.unwrap_or_default()
     }
 
     /// The listed runs' tables: their parts, read whole. A check's view.
@@ -700,7 +759,7 @@ impl<F: FileLayer + FileInventory + RunFiles> Native<F> {
             || !s.requests.finished.is_empty()
             || parts.merge_job(&s.options).is_some()
             || parts.tails.is_some()
-            || parts.lacking().is_some()
+            || parts.lacking()
             || parts.values_owed()
             || parts.cleaning_owed()
     }
@@ -737,15 +796,30 @@ impl<F: FileLayer + FileInventory + RunFiles> Native<F> {
         Ok(more || self.store.log.end > UNIT)
     }
 
+    #[cfg(feature = "observe")]
+    pub fn maintenance(&self) -> Maintenance {
+        self.parts
+            .as_ref()
+            .map_or(Maintenance::None, |p| p.maintenance)
+    }
+
     /// One call's work: count the next run files' tails until every one is counted, then
     /// forget files the host removed, then a freeze where one is owed and no log is frozen,
-    /// then the next step of the job that holds appends, then a stream's spare where one is
-    /// missing, then the flush of a frozen log, then a merge between levels, then cleaning.
-    /// A freeze appends no part, so it goes before the spare and keeps the time it falls
-    /// due; no other job begins, and no spare is made, while a job holds appends.
+    /// then the next step of the job that holds appends, then a staging where a stream has
+    /// no spare, then the flush of a frozen log, then a merge between levels, then
+    /// cleaning. A freeze appends no part, so it goes before the staging and keeps the time
+    /// it falls due; no other job begins, and nothing is staged, while a job holds appends.
     fn slice(&mut self, force: bool) -> Result<bool, Refusal> {
         let parts = self.parts.as_mut().expect("a layout");
         let s = &mut self.store;
+        #[cfg(feature = "observe")]
+        {
+            parts.maintenance = if parts.tails.is_some() {
+                Maintenance::TailCount
+            } else {
+                Maintenance::None
+            };
+        }
         #[allow(unused_mut)]
         let mut counted = parts.count_tails(s.files.get_mut())?;
         #[cfg(any(test, feature = "observe"))]
@@ -759,6 +833,10 @@ impl<F: FileLayer + FileInventory + RunFiles> Native<F> {
         s.requests.finished.retain(|n| present.contains(n));
         let frozen = s.state.frozen.is_some();
         if !frozen && (force || s.freeze_due() || s.pressed) && s.log.end > UNIT {
+            #[cfg(feature = "observe")]
+            {
+                parts.maintenance = Maintenance::Freeze;
+            }
             let last = s.log.number;
             let done = write::freeze(s)?;
             if done {
@@ -777,28 +855,35 @@ impl<F: FileLayer + FileInventory + RunFiles> Native<F> {
             }
             return parts.step(s).map(|()| true);
         }
-        if let Some(stream) = parts.lacking() {
-            return parts.make_spare(s, stream).map(|()| true);
+        if parts.lacking() {
+            #[cfg(feature = "observe")]
+            {
+                parts.maintenance = Maintenance::Staging;
+            }
+            return parts.stage(s).map(|()| true);
         }
-        if s.state.frozen.is_some() {
+        let ran = if s.state.frozen.is_some() {
             let job = parts.flush_job(&s.options);
             let job = job.or_else(|| parts.merge_job(&s.options)).expect("a job");
             let kind = if job.frozen { 1 } else { 2 };
-            return parts
-                .begin(s, kind, |p, s| p.run_job(s, job))
-                .map(|()| true);
-        }
-        if let Some(job) = parts.merge_job(&s.options) {
-            return parts.begin(s, 2, |p, s| p.run_job(s, job)).map(|()| true);
-        }
-        if parts.values_owed() {
-            return parts.begin(s, 4, Parts::clean_values).map(|()| true);
-        }
-        if parts.cleaning_owed() {
-            return parts.begin(s, 3, Parts::clean).map(|()| true);
-        }
-        s.pressed = false;
-        Ok(!s.requests.finished.is_empty())
+            parts.begin(s, kind, |p, s| p.run_job(s, job))
+        } else if let Some(job) = parts.merge_job(&s.options) {
+            parts.begin(s, 2, |p, s| p.run_job(s, job))
+        } else if parts.values_owed() {
+            parts.begin(s, 4, Parts::clean_values)
+        } else if parts.cleaning_owed() {
+            parts.begin(s, 3, Parts::clean)
+        } else {
+            #[cfg(feature = "observe")]
+            if parts.maintenance == Maintenance::None {
+                parts.maintenance = Maintenance::Idle;
+            }
+            s.pressed = false;
+            return Ok(!s.requests.finished.is_empty());
+        };
+        // A job refused for want of a spare has the next slice try a staging again.
+        parts.unstaged &= ran != Err(Refusal::Full);
+        ran.map(|()| true)
     }
 }
 
@@ -949,8 +1034,8 @@ impl Parts {
     }
 
     /// Counts the tails of the next `TAILS` run files: each one's length on the medium, and
-    /// the header of each file nothing references, which no read reaches (a spare, or a
-    /// file a job emptied). A file measured at its first use is passed. Answers whether
+    /// the header of each file nothing references, which no read reaches (a file a job
+    /// emptied; no root names a staged spare). A file measured at its first use is passed. Answers whether
     /// every file is counted; until then admission counts a file at its published end
     /// (LLP 1172.026.004.002.002 §2.7).
     fn count_tails(&mut self, files: &mut impl FileLayer) -> Result<bool, Refusal> {

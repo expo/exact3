@@ -327,10 +327,10 @@ fn flush_publication_pays_for_its_new_and_retired_names() {
                     _ => {}
                 }
             }
-            // A call that makes a run file ahead of need does nothing else: its header's
-            // sync and directory sync, then the root naming it and its first head.
+            // A call that stages run files does nothing else: one directory sync names
+            // them, and nothing is synced or published (LLP 1172.026.004.002.003 §10).
             if spare {
-                assert_eq!(call, [3, 0, 1, 0], "a spare's call");
+                assert_eq!(call, [0, 0, 1, 0], "a staging's call");
                 spares += 1;
             } else {
                 (0..4).for_each(|i| counted[i] += call[i]);
@@ -342,15 +342,16 @@ fn flush_publication_pays_for_its_new_and_retired_names() {
         // Freeze publishes a log and manifest, made at their final names, syncs one root
         // and its first head, and retires the old manifest. The flush syncs what it
         // appended and then the root alone and its first head (LLP 1172.026.004.002.000
-        // §2.6), and retires the frozen log. Four streams' spares are made first, the value
-        // stream's among them, and the flush's stream makes its next. Nothing is renamed.
+        // §2.6), and retires the frozen log. One staging makes two spares for each of the
+        // four streams, the value stream's among them, and the flush's stream keeps one.
+        // Nothing is renamed.
         assert_eq!(
             (counted, spares),
-            ([7, 0, 4, 2], 5),
+            ([7, 0, 4, 2], 1),
             "freeze and flush barriers"
         );
         let [syncs, renamed, directories, retired] = counted;
-        println!("freeze and flush {size} entries: {syncs} file syncs, {renamed} renames, {directories} directory syncs, {retired} unlinks, and {spares} spares in {:?}",t.elapsed());
+        println!("freeze and flush {size} entries: {syncs} file syncs, {renamed} renames, {directories} directory syncs, {retired} unlinks, and {spares} stagings in {:?}",t.elapsed());
     }
 }
 
@@ -564,19 +565,32 @@ pub(super) fn run_file(path: &Path) -> bool {
         .is_some_and(|n| n.to_string_lossy().starts_with('r'))
 }
 
-/// A restart from `image` under `seed`: the writer's first slice counts each run file at its
-/// length on the medium, it recovers `expected` and, once its maintenance has served the
-/// open's requests, leaves no run file its layout does not name.
+/// A restart from `image` under `seed`, with `defect` seeded in its open: the reader in
+/// another process reads what the open wrote, the writer's first slice counts each run file
+/// at its length on the medium, it recovers `expected` and, once its maintenance has served
+/// the open's requests, leaves no run file its layout does not name.
 pub(super) fn restart(
     image: &BTreeMap<String, Vec<u8>>,
     expected: &[(Vec<u8>, Vec<u8>)],
     seed: exact_store_web::native::runs::Seed,
+    defect: super::explore_tests::Defect,
 ) -> Result<(), String> {
     let root = super::explore_tests::materialize(image);
     let host = NativeDirectory::new(7, Default::default()).with_seed(seed);
+    host.medium.borrow_mut().defect = defect;
     let mut h = host
         .open(root.path(), 1)
         .map_err(|e| format!("the writer refused the surviving root: {e:?}"))?;
+    host.medium.borrow_mut().defect = Default::default();
+    // A head the open certified is one the reader in another process reads under.
+    let opened = super::explore_tests::Tree::take(root.path()).image();
+    let (selector, files) = selected(&opened).ok_or("the open lost the selector")?;
+    let synced = exact_store_reader::read_native_synced(7, &selector, &files);
+    if !matches!(synced, Outcome::Store(_)) {
+        return Err(format!(
+            "the reader in another process refused what the open wrote: {synced:?}"
+        ));
+    }
     // A tail a cut left past a file's published end is counted, as dead bytes, by the
     // session's first slice (§2.7).
     let refused = |e| format!("the restarted writer's maintenance refused: {e:?}");
@@ -617,23 +631,29 @@ pub(super) fn restart(
     };
     let files = v.borrow().layout.files.clone();
     let named: Vec<u32> = files.iter().map(|f| f.number).collect();
-    // Each of the four streams keeps a spare at rest, kept from before the cut or made again.
+    // Roots list no spare: a staged file is named by its first use (LLP
+    // 1172.026.004.002.003 §10).
     let header = exact_store_web::native::RUN_HEADER as u64;
-    let spares = files
-        .iter()
-        .filter(|f| f.end <= header && f.referenced == 0);
-    if spares.count() != 4 {
-        return Err(format!(
-            "at rest the layout names other than four spares: {files:?}"
-        ));
+    if files.iter().any(|f| f.end <= header) {
+        return Err(format!("at rest the layout names a spare: {files:?}"));
     }
+    let staged = (v.borrow().files.iter())
+        .filter(|(n, e)| {
+            !named.contains(n) && matches!(e.contents, super::volume::Contents::Run(_))
+        })
+        .count();
     let active = host.active(root.path()).unwrap();
     for e in fs::read_dir(active).unwrap() {
         let name = e.unwrap().file_name().to_string_lossy().into_owned();
         let number = name.strip_prefix('r').and_then(|n| n.parse().ok());
-        if number.is_some_and(|n| !named.contains(&n)) {
+        let made = number.is_some_and(|n| v.borrow().files.contains_key(&n));
+        if number.is_some_and(|n| !named.contains(&n)) && !made {
             return Err(format!("open left {name}, which no root reaches"));
         }
+    }
+    // The session stages again: each of the four streams holds one or two spares at rest.
+    if !(4..=8).contains(&staged) {
+        return Err(format!("at rest the session holds {staged} staged spares"));
     }
     Ok(())
 }
@@ -647,6 +667,7 @@ pub(super) fn explore(
     seen: &mut BTreeSet<u64>,
     (key, value): (fn(usize) -> u8, fn(usize) -> Vec<u8>),
     seed: exact_store_web::native::runs::Seed,
+    defect: super::explore_tests::Defect,
 ) -> Result<usize, String> {
     let (mut count, mut restarts) = (0, 0);
     let mut error = None;
@@ -680,7 +701,7 @@ pub(super) fn explore(
         // Two restarts a cut keep the explorer's time in bounds; the reader sees every image.
         if restarts < 2 && seen.insert(digest(&image)) {
             restarts += 1;
-            error = (restart(&image, &expected, seed).err())
+            error = (restart(&image, &expected, seed, defect).err())
                 .map(|e| format!("{e}, from image {:016x}", digest(&image)));
         }
     });
@@ -776,10 +797,26 @@ fn layout_cuts_in(
         let n = usize::from(n);
         let mut m = base.model();
         for op in ops.iter().filter(|op| op.changes()) {
-            images += explore(&m, root.path(), n - 1..=n, &mut seen, (key, body), seed)?;
+            images += explore(
+                &m,
+                root.path(),
+                n - 1..=n,
+                &mut seen,
+                (key, body),
+                seed,
+                super::explore_tests::Defect::None,
+            )?;
             m.step(op);
         }
-        images += explore(&m, root.path(), n..=n, &mut seen, (key, body), seed)?;
+        images += explore(
+            &m,
+            root.path(),
+            n..=n,
+            &mut seen,
+            (key, body),
+            seed,
+            super::explore_tests::Defect::None,
+        )?;
     }
     let counts = h.layout_counts();
     let reading = format!(
@@ -964,8 +1001,9 @@ fn publications(seed: exact_store_web::native::runs::Seed) -> Result<String, Str
                     dirs - unlinks
                 ));
             }
-            if made > 1 {
-                return Err(format!("a call made {made} run files"));
+            // A staging makes run files and appends to none (LLP 1172.026.004.002.003 §10).
+            if made > 0 && !appended.is_empty() {
+                return Err(format!("a call appending to run files made {made} of them"));
             }
             held.extend(appended);
             if root_call && !held.is_empty() {
@@ -986,7 +1024,9 @@ fn publications(seed: exact_store_web::native::runs::Seed) -> Result<String, Str
             }
         }
     }
-    let reading = format!("{plain} publications appended parts and created no file; {created} run files made ahead of need");
+    let reading = format!(
+        "{plain} publications appended parts and created no file; {created} run files staged"
+    );
     if plain == 0 || created < 4 {
         return Err(format!("{reading}: too few"));
     }

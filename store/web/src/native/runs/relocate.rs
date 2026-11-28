@@ -169,10 +169,9 @@ impl Parts {
     /// The sealed or open value files dead enough to take.
     fn candidates(&self) -> impl Iterator<Item = &super::RunFile> + Clone {
         let (n, d) = self.least_dead();
-        let spare = self.streams[VALUES].spare;
         self.files.values().filter(move |f| {
             let dead = self.used(f).saturating_sub(f.referenced);
-            f.values && Some(f.number) != spare && dead > 0 && dead * d >= self.used(f) * n
+            f.values && dead > 0 && dead * d >= self.used(f) * n
         })
     }
 

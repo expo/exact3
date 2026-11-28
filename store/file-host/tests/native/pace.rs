@@ -669,7 +669,7 @@ pub(crate) fn history_edits() -> EditKind {
     EditKind::argument(word.as_deref())
 }
 
-/// The files of parts at rest by kind: open by stream, spares and sealed, each with its
+/// The files of parts at rest by kind: open by stream and sealed, each with its
 /// count, its bytes past the header unit and the dead among them, and the sealed files a
 /// quarter dead or more, which cleaning would take.
 pub(crate) fn at_rest(h: &exact_store_file_host::Handle, seal: u64) -> String {
@@ -678,8 +678,7 @@ pub(crate) fn at_rest(h: &exact_store_file_host::Handle, seal: u64) -> String {
     let mut takeable = 0;
     for &(_, stream, used, live) in &files {
         let kind = match stream {
-            Some((_, true)) => "spare".to_string(),
-            Some((s, false)) => format!("open in stream {s}"),
+            Some(s) => format!("open in stream {s}"),
             None => "sealed".to_string(),
         };
         let dead = used.saturating_sub(live);

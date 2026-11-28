@@ -10,12 +10,13 @@
 //!
 //! The layout the job made is kept aside until its root is written, and every read, every
 //! admission and every other step meanwhile sees the newest root's. No other job starts
-//! while one holds appends, and no spare is made: a flush that falls due waits for the
+//! while one holds appends, and nothing is staged: a flush that falls due waits for the
 //! holder's root. A freeze, which appends to no run file, still runs. A call refused before
 //! its first visible write discards the holder: its layout is dropped, every file it
-//! appended to is sealed with its tail dead at its physical length and synced before the
-//! next root names it, and the next job begins from the newest root. A session that ends
-//! while a job holds leaves the same tails.
+//! appended to that a root names is sealed with its tail dead at its physical length and
+//! synced before the next root names it, a staged spare it first used goes back to the
+//! host for removal, and the next job begins from the newest root. A session that ends while a job
+//! holds leaves the same tails.
 use super::list::Tree;
 use super::relocate::Relocating;
 use super::slice::Merging;
@@ -86,7 +87,8 @@ pub(crate) struct State {
 
 /// The step a holder takes next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Step {
+#[cfg_attr(feature = "observe", derive(Ord, PartialOrd))]
+pub enum Step {
     Append,
     Sync,
     Root,
@@ -161,6 +163,10 @@ impl Parts {
         kind: u64,
         work: impl FnOnce(&mut Self, &mut WebStore<F>) -> Result<(), Refusal>,
     ) -> Result<(), Refusal> {
+        #[cfg(feature = "observe")]
+        {
+            self.maintenance = super::Maintenance::Prepare(super::Job::from_kind(kind));
+        }
         let before = self.state();
         if let Err(error) = work(self, s) {
             self.swap(before);
@@ -210,7 +216,8 @@ impl Parts {
             if self.seed == super::Seed::KeptAfterFull {
                 return result;
             }
-            self.discard();
+            let unnamed = self.discard();
+            s.requests.finished.extend(unnamed);
         }
         result
     }
@@ -222,6 +229,8 @@ impl Parts {
         let files = s.files.get_mut();
         let step = self.holder.as_ref().expect("a holder").step;
         if step == Step::Append {
+            #[cfg(feature = "observe")]
+            self.observe_step(Step::Append);
             let wrote = self.append(files)?;
             s.written.1 += wrote;
             self.holder.as_mut().expect("a holder").calls += 1;
@@ -237,6 +246,8 @@ impl Parts {
                 return Ok(());
             }
         }
+        #[cfg(feature = "observe")]
+        self.observe_step(Step::Sync);
         let holder = self.holder.as_mut().expect("a holder");
         if holder.step == Step::Sync {
             holder.step = Step::Root;
@@ -248,6 +259,8 @@ impl Parts {
                 return Ok(());
             }
         }
+        #[cfg(feature = "observe")]
+        self.observe_step(Step::Root);
         let holder = self.holder.take().expect("a holder");
         self.swap(holder.state);
         self.count_holder(holder.kind, 0);
@@ -260,6 +273,12 @@ impl Parts {
             self.counts.set(counts);
         }
         self.root(s, holder.publication)
+    }
+
+    #[cfg(feature = "observe")]
+    fn observe_step(&mut self, step: Step) {
+        let kind = self.holder.as_ref().expect("a holder").kind;
+        self.maintenance = super::Maintenance::Job(super::Job::from_kind(kind), step);
     }
 
     /// Appends the held writes in order until 512 KiB are appended, ending at a write's
@@ -281,16 +300,8 @@ impl Parts {
                 false => length,
             };
             let bytes = &write.bytes[..take as usize];
-            // Seeded: bytes the medium already holds past the published end are trusted.
-            #[cfg(any(test, feature = "observe"))]
-            let trusted = self.seed == super::Seed::TrustedTail
-                && (self.lengths.borrow().get(&write.file)).is_some_and(|&l| write.at + take <= l);
-            #[cfg(not(any(test, feature = "observe")))]
-            let trusted = false;
-            if !trusted {
-                crate::write_span!(Write, take, files.write(write.file, write.at, bytes))
-                    .map_err(file_error)?;
-            }
+            crate::write_span!(Write, take, files.write(write.file, write.at, bytes))
+                .map_err(file_error)?;
             let (file, end) = (write.file, write.at + take);
             // Seeded: a value cut at a call's end is published without its rest.
             #[cfg(any(test, feature = "observe"))]
@@ -318,19 +329,35 @@ impl Parts {
 
     /// Drops the holder: its layout and the writes not yet appended. Every file it
     /// appended to is sealed, its tail past its published end dead at its physical length.
-    fn discard(&mut self) {
+    fn discard(&mut self) -> Vec<u32> {
         let Some(holder) = self.holder.take() else {
-            return;
+            return Vec::new();
         };
         self.writes.borrow_mut().clear();
-        self.unsynced.extend(holder.written.keys());
+        let mut unnamed = Vec::new();
         for &file in holder.written.keys() {
+            // A staged spare it first used leaves its stream and goes back to the host as a
+            // file no root names: a failed sync may have dropped its header with its appends,
+            // and no later write would put the header back.
+            let staged = |s: &Stream| s.spares().contains(&Some(file));
+            let staged = self.streams.iter().any(staged);
+            // Seeded: the spare stays staged for the next job.
+            #[cfg(any(test, feature = "observe"))]
+            if staged && self.seed == super::Seed::SpareKeptAtDiscard {
+                continue;
+            }
+            if staged {
+                for stream in &mut self.streams {
+                    let _ = stream.take(file);
+                }
+                self.lengths.get_mut().remove(&file);
+                unnamed.push(file);
+                continue;
+            }
+            self.unsynced.insert(file);
             for stream in &mut self.streams {
                 if stream.open == Some(file) {
                     stream.open = None;
-                }
-                if stream.spare == Some(file) {
-                    stream.spare = None;
                 }
             }
         }
@@ -343,6 +370,7 @@ impl Parts {
         }
         #[cfg(any(test, feature = "observe"))]
         self.count_files();
+        unnamed
     }
 
     /// Appends and syncs every held write, then the root: a publication in the call that
@@ -405,6 +433,8 @@ impl Parts {
             s.frozen = Default::default();
             (s.frozen_extent, s.frozen_records) = (0, 0);
         }
+        // A retired file frees space a refused staging may now find.
+        self.unstaged &= retired.is_none() && p.dead.is_empty();
         s.requests
             .finished
             .extend(retired.into_iter().chain(p.dead));
@@ -435,6 +465,13 @@ impl Parts {
             return self.call;
         }
         SLICE
+    }
+
+    /// Whether the layout a holder keeps aside lists run file `n`.
+    #[cfg(any(test, feature = "observe"))]
+    pub(crate) fn held_file(&self, n: u32) -> bool {
+        let held = self.holder.as_ref();
+        held.is_some_and(|h| h.state.files.contains_key(&n))
     }
 
     /// Whether a job holds appends.
