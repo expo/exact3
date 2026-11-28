@@ -34,6 +34,13 @@ pub enum Op {
     JStrictNe { a: u8, b: u8, t: u16 },
     /// Superinstruction: `a += 1; if a < b goto t`.
     IncJLt { a: u8, b: u8, t: u16 },
+    /// `LoadEnv` fused with the `Call`/`CallM` after it, which stays in the
+    /// code: the fast path (an ordinary closure) runs both and skips it;
+    /// otherwise only the load runs and the call follows as written.
+    LoadEnvF { d: u8, e: u8, i: u8 },
+    /// `GetProp` fused with the `CallM` after it, the same way: the fast path
+    /// is a cached data property holding an ordinary closure.
+    GetPropF { d: u8, o: u8, site: u16 },
     /// `d = o.<site's name>` through the site's inline cache.
     GetProp { d: u8, o: u8, site: u16 },
     SetProp { o: u8, s: u8, site: u16 },
@@ -195,7 +202,20 @@ impl Asm {
         }
         // Block fuel needs every leader entered by a transfer: a leader that
         // straight-line code falls into gets an explicit jump before it.
-        let code = insert_fall_jumps(self.code);
+        let mut code = insert_fall_jumps(self.code);
+        if self.fuse {
+            for i in 0..code.len().saturating_sub(1) {
+                let callee = match code[i + 1] {
+                    Op::Call { f, .. } | Op::CallM { f, .. } => Some(f),
+                    _ => None,
+                };
+                code[i] = match (code[i], callee) {
+                    (Op::LoadEnv { d, e, i }, Some(f)) if f == d => Op::LoadEnvF { d, e, i },
+                    (Op::GetProp { d, o, site }, Some(f)) if f == d && matches!(code[i + 1], Op::CallM { .. }) => Op::GetPropF { d, o, site },
+                    (op, _) => op,
+                };
+            }
+        }
         let cost = block_costs(&code);
         Func { name, code, consts: self.consts, nregs, nparams, kind, cost }
     }
