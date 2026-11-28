@@ -359,6 +359,7 @@ impl JsRealm for Realm {
         })();
         self.finish(result)?;
         self.state.globals.resize(n, V::UNDEFINED);
+        self.state.heap.live_slots = code.0.fuel_version >= 6;
         self.state.program = Some(code);
         Ok(())
     }

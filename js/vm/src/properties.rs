@@ -42,10 +42,6 @@ impl AttributeTable {
         self.probe();
         self.rows.insert(id, row)
     }
-    pub(super) fn remove(&mut self, id: &u32) -> Option<Attributes> {
-        self.probe();
-        self.rows.remove(id)
-    }
     pub(super) fn sweep(&mut self, id: &u32) -> Option<Attributes> {
         self.rows.remove(id)
     }

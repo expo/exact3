@@ -90,6 +90,10 @@ pub(crate) struct Heap {
     pub free: [Vec<(u32, u16)>; 14],
     pub open: [Option<u32>; 14],
     pub committed: usize,
+    /// From fuel schedule 6 a handle slot is charged while it holds a
+    /// record; a vacant one costs nothing. Earlier schedules charge every
+    /// slot the table has held.
+    pub live_slots: bool,
     #[cfg(test)]
     pub words_published: usize,
     /// Records put and their payload bytes, by handle kind; development only.
@@ -173,6 +177,7 @@ impl Heap {
             free: Default::default(),
             open: [None; 14],
             committed: 0,
+            live_slots: true,
             #[cfg(test)]
             words_published: 0,
             #[cfg(debug_assertions)]
@@ -222,9 +227,18 @@ impl Heap {
             }
         }
     }
+    /// Handle slots the charge counts: those holding a record, or from
+    /// earlier schedules every slot.
+    pub fn charged_slots(&self) -> usize {
+        if self.live_slots {
+            self.live.iter().sum()
+        } else {
+            self.entries.len()
+        }
+    }
     pub fn charge(&self) -> usize {
         self.committed
-            .saturating_add(self.entries.len().saturating_mul(64))
+            .saturating_add(self.charged_slots().saturating_mul(64))
             .saturating_add(self.pages.len().saturating_mul(320))
             .saturating_add(self.bounds.len().saturating_mul(32))
     }
@@ -302,7 +316,7 @@ impl Heap {
             })
     }
     pub fn additional(&self, len: usize, external: bool, old: Option<V>) -> usize {
-        let ids = if old.is_none() && self.free_handle_classes == 0 {
+        let ids = if old.is_none() && (self.live_slots || self.free_handle_classes == 0) {
             64
         } else {
             0

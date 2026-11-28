@@ -815,7 +815,8 @@ pub(crate) fn restore(
         "collector or identity counters",
     )?;
     let shapes = shape::Shapes::decode(&mut r, limits.heap_bytes)?;
-    let heap = Heap::decode(&mut r, limits, version)?;
+    let mut heap = Heap::decode(&mut r, limits, version)?;
+    heap.live_slots = program.as_ref().is_none_or(|p| p.0.fuel_version >= 6);
     let object_proto = value(&mut r, &heap, None)?;
     require(
         object_proto == V::NULL
