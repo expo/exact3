@@ -381,7 +381,16 @@ extension SessionView {
         ? snapshot.children(UInt32($0))
         : Array(revision.children.prefix(Int(revision.header.roots)))
     }
-    let ordered = whole ? frames : snapshot.subtree(siblings)
+    var ordered = whole ? frames : []
+    if !whole {
+      var pending = Array(siblings.reversed())
+      while let id = pending.popLast() {
+        ordered.append(id)
+        if views[id] == nil {
+          pending.append(contentsOf: snapshot.children(id).reversed())
+        }
+      }
+    }
     let frameSet = Set(frames)
     let orderSet = Set(ordered)
     for id in mountOrder(ordered + frames) where frameSet.contains(id) || orderSet.contains(id) {

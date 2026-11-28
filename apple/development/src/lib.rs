@@ -180,7 +180,7 @@ impl Listener {
                     }));
                 };
                 let engine = s.engine()?;
-                let turn = engine.engine.retained_turn_count() as u64;
+                let turn = engine.engine.next_turn_index();
                 let verdict = engine.deliver(&w.capability, reply);
                 if verdict.delivered() {
                     self.ended.push(capability.ticket);

@@ -216,6 +216,12 @@ cargo run -p exact-layout-corpus -- reduce 438
 cargo run -p exact-layout-corpus -- cluster
 ```
 
+The style families begin with a refusal check. Each document reaches the
+adapter and must be refused by its family’s diagnostic key. Both halves
+still bind every document to a browser capture. Their admission floors
+start at zero while the feature is unimplemented. Geometry comparison
+and the existing floors still apply to the admitted families.
+
 The first command replays all stored readings with no browser,
 refuses any ledger difference, requires at least 400 accepted layouts per
 family per set, counts named refusals, and checks the cluster file's

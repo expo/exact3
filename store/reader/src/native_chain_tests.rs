@@ -48,7 +48,7 @@ fn lay(
 
 fn first_unit(ids: &[u8; 24]) -> Vec<u8> {
     let mut b = MAGIC.to_vec();
-    b.extend([2, 0, LOG, 12]);
+    b.extend([3, 0, LOG, 12]);
     let sum = crc(&b);
     b.extend(sum.to_le_bytes());
     b.extend(1u64.to_le_bytes());
@@ -156,15 +156,15 @@ fn selector() -> Vec<u8> {
 
 fn slot(kind: u8, store: [u8; 16], generation: u64, root: u64) -> Vec<u8> {
     let mut b = MAGIC.to_vec();
-    b.extend([2, 0, kind, 0]);
+    b.extend([3, 0, kind, 0]);
     let sum = crc(&b);
     b.extend(sum.to_le_bytes());
     b.extend(store);
     b.extend(generation.to_le_bytes());
     b.extend(1u64.to_le_bytes());
-    b.extend(1u32.to_le_bytes());
+    // The next file number and the flags.
+    b.extend(3u32.to_le_bytes());
     b.extend(0u32.to_le_bytes());
-    b.extend(5u64.to_le_bytes());
     b.extend(0u32.to_le_bytes());
     b.extend(2u32.to_le_bytes());
     b.extend(0u64.to_le_bytes());
@@ -211,7 +211,7 @@ fn heads_are_read_in_either_slot_and_two_of_one_generation_refused() {
             native_head(&s, &slots(heads.clone())).map(|h| h.generation),
             Some(5)
         );
-        // Past the heads, the open goes on to the manifest the root names.
+        // Past the heads, the open goes on to the log the root names.
         assert_eq!(read(heads), Outcome::CannotRecover(Rule::Missing));
     }
     let ignored = [slot(HEAD, [8; 16], 9, 1), slot(HEAD, STORE, u64::MAX, 1)];

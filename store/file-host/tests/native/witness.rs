@@ -1,10 +1,13 @@
 //! The witness window (LLP 1172.026.004.002.003 §8): after every call of the service's
 //! histories, each acknowledged uncopied strict group is witnessed, by a barrier on its log
 //! past the group's end or by its log's retirement, or is within eight requests and 4.5 MiB
-//! of maintenance of its reply. The count: floors a strict batch outside freezes.
+//! of maintenance of its reply. The count: floors a strict batch outside freezes. Beside
+//! it, the freezes' barriers and directory syncs, the retirements' directory syncs (one an
+//! unlink), and the operations on a manifest's name, which none may make (LLP
+//! 1172.026.004.002.003 §4).
 use crate::pace::{commits, history_edits, EditKind, History};
 use exact_store_api::{Batch, Durability, Operation, Range, Refusal, Store, StoreDirectory};
-use exact_store_file_host::{Handle, NativeDirectory, ServiceSeed, Witnesses};
+use exact_store_file_host::{Handle, Io, NativeDirectory, ServiceSeed, Witnesses};
 use exact_store_web::Options;
 use std::ops::Bound;
 
@@ -55,6 +58,13 @@ struct Reading {
     /// Bytes of keys and values the history commits.
     input: u64,
     late: Vec<String>,
+    /// The calls that froze, their barriers, and their directory syncs besides an
+    /// unlink's.
+    freeze: [u64; 3],
+    /// Unlinks, each with its directory sync.
+    unlinks: u64,
+    /// Operations on a manifest's name.
+    manifest: u64,
 }
 
 impl Reading {
@@ -72,6 +82,21 @@ struct Explorer {
 }
 
 impl Explorer {
+    /// Counts a call's file operations, `io`, by what made them: a freeze, an unlink, a
+    /// manifest's name.
+    fn files(&mut self, io: &Io) {
+        let work = NativeDirectory::take_work();
+        let unlinks: u64 = work.by.iter().map(|c| c.unlinks).sum();
+        let m = work.by[3];
+        self.r.manifest += m.opens + m.reads + m.lengths + m.listings + m.creates + m.unlinks;
+        self.r.unlinks += unlinks;
+        if self.h.witnesses().live != self.last.live {
+            let f = &mut self.r.freeze;
+            (f[0], f[1]) = (f[0] + 1, f[1] + io.sync_calls);
+            f[2] += io.directory_syncs.saturating_sub(unlinks);
+        }
+    }
+
     /// Judges every owed group after a call: `request` it served, `bytes` of maintenance.
     fn after(&mut self, request: bool, bytes: u64, call: &str) {
         let w = self.h.witnesses();
@@ -115,6 +140,7 @@ impl Explorer {
             self.r.barriers + io.sync_calls,
             self.r.directory_syncs + io.directory_syncs,
         );
+        self.files(&io);
         self.after(false, io.write_bytes, "a slice");
         more
     }
@@ -134,6 +160,7 @@ impl Explorer {
             let io = self.h.take_io();
             self.r.barriers += io.sync_calls;
             self.r.directory_syncs += io.directory_syncs;
+            self.files(&io);
             self.after(reply.is_ok(), 0, "a commit");
             match reply {
                 Ok(()) => break,
@@ -197,6 +224,7 @@ fn explore(shape: Shape, seed: ServiceSeed) -> Reading {
         }
         while x.slice() {}
         x.r = Reading::default();
+        NativeDirectory::take_work();
         x.owed.clear();
     }
     x.r.counts = Default::default();
@@ -253,7 +281,22 @@ fn judged(shape: Shape, seed: ServiceSeed) -> Result<String, String> {
         r.counts[1..].iter().sum::<u64>() as f64 / mib,
         r.barriers as f64 / mib,
     );
-    println!("{reading}");
+    let (b, f) = (r.batches as f64, r.freeze);
+    let files = format!(
+        "FILES {shape:?} {seed:?}: {} freezes; a batch: freeze barriers {:.3}, freeze directory syncs {:.3}, retirement directory syncs {:.3}; a MiB: {:.3}, {:.3}, {:.3}; {} operations on a manifest's name",
+        f[0],
+        f[1] as f64 / b,
+        f[2] as f64 / b,
+        r.unlinks as f64 / b,
+        f[1] as f64 / mib,
+        f[2] as f64 / mib,
+        r.unlinks as f64 / mib,
+        r.manifest,
+    );
+    println!("{reading}\n{files}");
+    if r.manifest != 0 {
+        return Err(format!("{} operations on a manifest's name", r.manifest));
+    }
     if let Some(late) = r.late.first() {
         return Err(format!("{} late groups; first: {late}", r.late.len()));
     }

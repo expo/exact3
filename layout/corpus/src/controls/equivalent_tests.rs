@@ -85,6 +85,9 @@ fn equivalent_inputs_lay_out_alike() {
         .collect();
     let generated = documents.len();
     documents.extend(control_documents());
+    documents.extend(super::style_support::buttons());
+    documents.extend(super::style_support::named_grid_lines());
+    documents.extend(super::style_support::length_math());
     let mut counts: BTreeMap<Rule, [usize; 2]> = BTreeMap::new();
     let mut changed: BTreeMap<Rule, Vec<String>> = BTreeMap::new();
     for (name, document) in &documents {

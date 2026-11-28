@@ -263,12 +263,14 @@ fn post_error(verdict: Verdict) -> String {
     format!("post {verdict:?}; retry input when the queue has room")
 }
 
-/// Construct the resident core and its image publication as one owner.
+/// Construct the development resident and its image publication as one owner.
 pub fn resident_image_session<S: Answering>(
     id: u64,
     engine: impl FnOnce() -> Result<Calling<S>, String>,
 ) -> Result<*mut c_void, String> {
-    ImageSession::<S>::build::<false>(id, engine).map(ImageSession::into_raw)
+    let mut session = ImageSession::<S>::build::<false>(id, engine)?;
+    session.base.keep_turns();
+    Ok(session.into_raw())
 }
 
 unsafe fn capture<S: CapturesShown>(s: &mut ImageSession<S>) -> *mut ShownIdentity {

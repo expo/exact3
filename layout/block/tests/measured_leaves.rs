@@ -116,7 +116,11 @@ fn a_forwarded_static_rectangle_bounds_the_offer_in_every_containing_block() {
             row.writing = writing;
             row.justify_content = JustifyContent::FlexEnd;
             row.flex_shrink = 0.;
-            row.grid_item.justify_self = GridAlignment::Standard(AlignSelf::Start);
+            // Start-aligned in its grid area; in block flow a box without
+            // the alignment rules refuses an alignment by name.
+            if display == Display::Grid {
+                row.grid_item.justify_self = GridAlignment::Standard(AlignSelf::Start);
+            }
             let flex = tree.insert(Some(root), row);
             let child = tree.insert(
                 Some(flex),

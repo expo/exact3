@@ -45,3 +45,23 @@ generation 2. The selector is unchanged.
 A run file's identity in its header and in the root's 28-byte run-file entries, and a
 part's leaf entries with their blocks' CRC-32C (LLP 1172.026.004.002.001 §5), leave these
 bytes unchanged: the partition holds no run file, and the root's run-file list is empty.
+
+Slice 3 of LLP 1172.026.004.002.003 regenerated it once more: the root carries the next file
+number and no manifest file exists. Against the fixture it replaced, byte by byte:
+
+- `m1` is gone, and no other name changes.
+- `selector` is unchanged.
+- `l2`: its header states version 3 at byte 8, so its header checksum (12..16) and the
+  unit's CRC-32 (4092..4096) change. Every frame is as before: the identities are drawn in
+  the same order up to the log's.
+- `0`: each unit's header states version 3 at byte 8, with its checksum at 12..16. A root
+  holds, after the epoch (40..48), the next file number (48..52, here 3) where the
+  manifest's number was, then the flags (52..56); the manifest's 8-byte identity is gone,
+  so the two log numbers move to 56..64, their identities to 64..80 and the commit to
+  80..88. A head puts the root's generation at 88..96 and each log's synced end at
+  96..112. The layout follows at 88 in a root and at 112 in a head, eight bytes earlier;
+  each unit's CRC-32 (its last four bytes) changes.
+
+`version-2.txt` keeps the bytes this fixture held before, written by the code of header
+version 2 with its manifest file: an open refuses it as `UnsupportedFormat { version: 2 }`
+and writes nothing.

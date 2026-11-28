@@ -19,6 +19,23 @@ pub use revision::*;
 pub use snapshot::*;
 pub const BODY_CEILING: usize = 1_048_576;
 pub type SessionLoader<E> = Loaded<E, fn(&E) -> usize>;
+#[derive(Clone, Copy)]
+enum TurnRetention {
+    Forgetting,
+    Reading,
+    Keeping,
+}
+
+impl TurnRetention {
+    /// Runs the session's hook; a forgetting session then leaves the engine its newest record.
+    fn settle<E: Engine>(self, loaded: &mut SessionLoader<E>, hook: fn(&mut SessionLoader<E>)) {
+        hook(loaded);
+        if matches!(self, Self::Forgetting) {
+            loaded.forget_turns(loaded.next_turn_index());
+        }
+    }
+}
+
 pub type Measure = unsafe extern "C" fn(*const u8, usize, f32, f32, *mut Metrics);
 pub struct PlatformMeasure(pub Measure);
 impl Platform for PlatformMeasure {
@@ -39,6 +56,7 @@ pub struct Session {
     carried: BTreeMap<String, Exchange>,
     output: String,
     settle: fn(&mut SessionLoader<Interim>),
+    turns: TurnRetention,
     #[cfg(exact_apple_canvas)]
     canvas: Option<canvas::SessionDrawing>,
 }
@@ -119,7 +137,7 @@ impl Session {
     fn prepared<const OPEN: bool>(engine: Interim) -> Result<Self, String> {
         let mut engine: SessionLoader<Interim> =
             Loaded::with_turn_count(engine, Faults::default(), BODY_CEILING, |engine| {
-                engine.retained_turn_count()
+                engine.next_turn_index() as usize
             });
         if OPEN {
             engine.open("/").map_err(|e| format!("{e:?}"))?;
@@ -130,6 +148,7 @@ impl Session {
             carried: BTreeMap::new(),
             output: String::new(),
             settle: |_| {},
+            turns: TurnRetention::Forgetting,
             #[cfg(exact_apple_canvas)]
             canvas: None,
         })
@@ -155,19 +174,20 @@ impl Session {
         }
     }
     pub fn open(&mut self, original: &str) -> bool {
-        let settle = self.settle;
+        let settle = self.settler();
         let url = original.strip_prefix("exact3://").unwrap_or(original);
         let result = self.engine().and_then(|e| {
             e.open(url)
-                .map(|_| ())
-                .map_err(|e| format!("unknown location {original}: {e:?}; open exact3:///"))
+                .map_err(|e| format!("unknown location {original}: {e:?}; open exact3:///"))?;
+            settle(e);
+            Ok(())
         });
-        if result.is_ok() {
-            if let Some(e) = &mut self.engine {
-                settle(e);
-            }
-        }
         self.record(result)
+    }
+
+    fn settler(&self) -> impl FnOnce(&mut SessionLoader<Interim>) + use<> {
+        let (turns, hook) = (self.turns, self.settle);
+        move |loaded| turns.settle(loaded, hook)
     }
     pub fn record(&mut self, result: Result<(), String>) -> bool {
         let (accepted, error) = match result {
@@ -235,6 +255,7 @@ pub unsafe fn create<const INPUTS: bool>(
         carried: BTreeMap::new(),
         output: String::new(),
         settle: |_| {},
+        turns: TurnRetention::Forgetting,
         #[cfg(exact_apple_canvas)]
         canvas: None,
     })))
@@ -312,7 +333,7 @@ pub unsafe extern "C" fn exact_session_back(raw: *mut c_void) -> bool {
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
 pub unsafe extern "C" fn exact_session_run(raw: *mut c_void) -> bool {
     let s = &mut *raw.cast::<Session>();
-    let settle = s.settle;
+    let settle = s.settler();
     let r = s.engine().and_then(|e| {
         let v = e.run();
         settle(e);
@@ -322,6 +343,12 @@ pub unsafe extern "C" fn exact_session_run(raw: *mut c_void) -> bool {
         }
     });
     s.record(r)
+}
+/// # Safety
+/// Session is live and exclusive. Call before the first development drive.
+#[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
+pub unsafe extern "C" fn exact_session_keep_turns(raw: *mut c_void) {
+    (*raw.cast::<Session>()).turns = TurnRetention::Keeping;
 }
 /// # Safety
 /// Session and acknowledgement are live; session is exclusive.

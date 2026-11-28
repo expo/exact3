@@ -59,7 +59,7 @@ pub enum Seed {
     /// After the first slice a file the selected root names is gone, as a sweep that
     /// removed it would leave it.
     SweepNamed,
-    /// The dead-unit mutation damages the selected root's manifest file instead.
+    /// The dead-unit mutation damages the selected root's live log's first unit instead.
     LiveUnit,
     /// Each run file's unlink comes before the sync of its retiring root's first head.
     UnlinkBeforeHead,
@@ -401,7 +401,6 @@ pub fn dead_units(image: &Image) -> Vec<(&'static str, String, usize)> {
         .into_iter()
         .flatten()
     {
-        named.push(format!("m{}", under.root.manifest));
         named.extend(
             (0..2)
                 .filter(|&i| under.root.logs[i] != 0)
@@ -470,13 +469,14 @@ pub fn damaged(image: &Image, file: &str, at: usize) -> Image {
     m
 }
 
-/// The unit a seeded mutation aims at instead: the selected root's manifest, which is live.
+/// The unit a seeded mutation aims at instead: the selected root's live log's first unit,
+/// which is live.
 pub fn live_unit(image: &Image) -> Option<(&'static str, String, usize)> {
     let (selector, files) = super::super::super::cuts_tests::selected(image)?;
     let s = read_selector(&selector).ok()?;
     let slots = read_slots(files.get("0")?, s.store).ok()?;
-    let name = format!("{:032x}/m{}", s.store, slots.root.manifest);
-    Some(("a live manifest (seeded)", name, 0))
+    let name = format!("{:032x}/{}", s.store, slots.root.log_name(1));
+    Some(("a live log's first unit (seeded)", name, 0))
 }
 
 /// Where placing `images` in turn in one scratch directory, then a writer's leg on a store's

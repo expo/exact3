@@ -743,9 +743,7 @@ fn build_at(
         match canvas_product {
             Some(canvas) => canvas.emit_clock(&mut header, &mut registry),
             None => {
-                registry += &format!(
-                    "func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: Float, _ h: Float, _ font: Float) -> UnsafeMutableRawPointer? {{ {create}(b,n,id,w,h,font,{measure},appLinks()) }}\n"
-                )
+                registry += &swift_hooks::create_app_session(&create, measure, resident.is_some())
             }
         }
         heading = navigation || crate::selection::heading(&plan);

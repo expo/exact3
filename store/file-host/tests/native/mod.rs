@@ -49,7 +49,7 @@ fn final_strict_group_is_required() {
             .find(|e| {
                 fs::read(e.path())
                     .ok()
-                    .is_some_and(|b| b.get(8..12) == Some(&[2, 0, 2, 12]))
+                    .is_some_and(|b| b.get(8..12) == Some(&[3, 0, 2, 12]))
             })
             .expect("format 2 has a named log");
         let mut bytes = fs::read(log.path()).unwrap();
@@ -167,8 +167,7 @@ fn fixed_records_detect_torn_fields() {
         store: 11,
         generation: 2,
         epoch: 3,
-        manifest: 7,
-        manifest_id: 5,
+        next: 7,
         logs: [0, 2],
         ids: [0, 9],
         commit: 1,
@@ -536,7 +535,19 @@ fn complete_head_names_the_synced_end_and_recovery_ignores_torn_heads() {
     h.commit(&row("1", 10), Durability::Strict).unwrap();
     let after = head();
     assert!(after.ends[1] > synced);
-    assert!(p.with_file_name(format!("m{}", after.manifest)).exists());
+    let names = fs::read_dir(p.parent().unwrap()).unwrap();
+    let manifest = |n: String| {
+        n.strip_prefix('m')
+            .is_some_and(|d| d.parse::<u32>().is_ok())
+    };
+    let names: Vec<String> = names
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert!(!names.into_iter().any(manifest), "no manifest file exists");
+    assert!(
+        after.next > after.logs[1],
+        "the root carries the next file number"
+    );
     let log = live_log(dir.path());
     assert_eq!(
         fs::metadata(&log).unwrap().len() % (1 << 20),
@@ -955,7 +966,7 @@ fn writer_and_reader_judge_each_slot_and_frame_alike() {
     let host = NativeDirectory::new(7, Default::default());
     let mut failures = Vec::new();
     for case in [
-        "a root naming manifest 0",
+        "a root whose next file number is its live log's",
         "a root whose log list has a zero entry",
         "a root whose commit is at maximum",
         "a final frame under 16 bytes",
@@ -977,10 +988,10 @@ fn writer_and_reader_judge_each_slot_and_frame_alike() {
         let place = other.clone();
         let later = |s| slot_bytes(s, false);
         match case {
-            "a root naming manifest 0" => {
+            "a root whose next file number is its live log's" => {
                 b[place].copy_from_slice(&later(exact_store_web::native::Slot {
                     generation: newest.generation + 1,
-                    manifest: 0,
+                    next: newest.logs[1],
                     ..newest
                 }))
             }

@@ -5,6 +5,7 @@ use std::fmt::Write;
 /// Unselected features and acceptance suites compile to `@inline(__always)` empty
 /// methods so `-Osize -whole-module-optimization` removes their call sites without
 /// scattering `#if` guards through `apple/swift/`.
+#[derive(Default)]
 pub(super) struct SwiftHooks {
     pub appearance: bool,
     pub heading: bool,
@@ -48,6 +49,19 @@ pub(super) struct SwiftHooks {
     pub dialog_access_fixture: bool,
     pub nav_pop_acceptance: bool,
     pub native_callback_acceptance: bool,
+}
+
+/// The Swift function a host calls to create its session. A session keeps its turn
+/// records when `keepTurnRecords` says so; a resident's constructor does that itself.
+pub(super) fn create_app_session(create: &str, measure: &str, resident: bool) -> String {
+    let keep = if resident {
+        ""
+    } else {
+        "if let made { keepTurnRecords(made) }; "
+    };
+    format!(
+        "func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: Float, _ h: Float, _ font: Float) -> UnsafeMutableRawPointer? {{ let made = {create}(b,n,id,w,h,font,{measure},appLinks()); {keep}return made }}\n"
+    )
 }
 
 impl SwiftHooks {
@@ -328,6 +342,19 @@ impl SwiftHooks {
     }
 
     fn emit_host_hooks(&self, out: &mut String) {
+        // The drive entry and the development listener read turn records from the
+        // first. Only a development or acceptance product compiles either, so only
+        // its session keeps them.
+        let keeps = self.development || self.has_acceptance();
+        let _ = writeln!(
+            out,
+            "@inline(__always) func keepTurnRecords(_ session: UnsafeMutableRawPointer) {{ {} }}",
+            if keeps {
+                "exact_session_keep_turns(session)"
+            } else {
+                ""
+            }
+        );
         out.push_str("extension ScreenController {\n");
         if self.tabs_acceptance {
             out.push_str("  @inline(__always) func shouldAttachTransport() -> Bool { false }\n");
@@ -545,5 +572,37 @@ pub(super) fn scene_headers(
         (exact_scene_images::C_HEADER, exact_scene_images::SWIFT)
     } else {
         (exact_scene::C_HEADER, exact_scene::SWIFT)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SwiftHooks;
+
+    fn keeps(hooks: SwiftHooks) -> bool {
+        let mut out = String::new();
+        hooks.emit_host_hooks(&mut out);
+        out.contains("exact_session_keep_turns(session)")
+    }
+
+    #[test]
+    fn a_resident_session_is_not_asked_to_keep_turn_records() {
+        let created = |resident| super::create_app_session("create", "measure", resident);
+        assert!(created(false).contains("keepTurnRecords(made)"));
+        assert!(!created(true).contains("keepTurnRecords"));
+    }
+
+    #[test]
+    fn only_a_product_with_a_drive_caller_keeps_turn_records() {
+        let default = SwiftHooks::default;
+        assert!(!keeps(default()));
+        assert!(keeps(SwiftHooks {
+            development: true,
+            ..default()
+        }));
+        assert!(keeps(SwiftHooks {
+            list_acceptance: true,
+            ..default()
+        }));
     }
 }

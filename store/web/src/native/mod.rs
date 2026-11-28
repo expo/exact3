@@ -47,9 +47,22 @@ pub fn header_version(b: &[u8]) -> Option<u16> {
         .then(|| u16::from_le_bytes([b[8], b[9]]))
 }
 
+/// The header version of the slots file and of every log (LLP 1172.026.004.002.003 §15):
+/// 3 since a root carries the next file number and no manifest file exists. The selector
+/// and run files keep version 2.
+pub const VERSION: u8 = 3;
+
+/// The version a file of `kind` states: the slots' (5, 6) and a log's (2) `VERSION`.
+fn version_of(kind: u8) -> u8 {
+    match kind {
+        2 | 5 | 6 => VERSION,
+        _ => 2,
+    }
+}
+
 fn header(kind: u8) -> Vec<u8> {
     let mut b = b"ExBS\r\n\x1a\0".to_vec();
-    b.extend([2, 0, kind, 0]);
+    b.extend([version_of(kind), 0, kind, 0]);
     b.extend(checksum(&[&b]).to_le_bytes());
     b
 }
@@ -143,7 +156,7 @@ fn finish(mut b: Vec<u8>, size: usize) -> Vec<u8> {
 
 fn valid(b: &[u8], kind: u8, size: usize, used: usize) -> bool {
     b.len() == size
-        && version_kind(b, 2) == Ok(kind)
+        && version_kind(b, version_of(kind)) == Ok(kind)
         && b.get(used..size - 4)
             .is_some_and(|t| t.iter().all(|&x| x == 0))
         && u32_at(b, size - 4) == Some(crc32(&[&b[..size - 4]]))
@@ -181,9 +194,10 @@ pub struct Slot {
     pub store: u128,
     pub generation: u64,
     pub epoch: u64,
-    pub manifest: u32,
+    /// The next file number: above every file any root of this store has named, so no
+    /// number repeats after a cut (LLP 1172.026.004.002.003 §4).
+    pub next: u32,
     pub flags: u32,
-    pub manifest_id: u64,
     pub logs: [u32; 2],
     pub ids: [u64; 2],
     pub commit: u64,
@@ -193,8 +207,8 @@ pub struct Slot {
 /// The root's flag that its store's selector is durable (LLP 1172.026.004.002.001 §5).
 pub const SELECTED: u32 = 1;
 pub const SLOTS: usize = 5;
-const ROOT: usize = 96;
-const HEAD: usize = 120;
+const ROOT: usize = 88;
+const HEAD: usize = 112;
 
 impl Slot {
     /// A log's name within its incarnation: its file number.
@@ -207,7 +221,7 @@ pub fn slot_bytes(s: Slot, head: bool) -> Vec<u8> {
     layout_slot_bytes(s, head, &runs::Layout::default())
 }
 
-/// A root's 96 bytes, then the part layout (LLP 1172.026.004.002.000 §2.6): six table
+/// A root's 88 bytes, then the part layout (LLP 1172.026.004.002.000 §2.6): six table
 /// roots of 16 bytes (file, offset, checksum; file 0 for none), the count of run files,
 /// and each run file's number, identity, published end and referenced bytes, 28 bytes. A
 /// head puts the root's generation and the logs' synced ends before the same layout.
@@ -216,9 +230,8 @@ pub fn layout_slot_bytes(s: Slot, head: bool, layout: &runs::Layout) -> Vec<u8> 
     b.extend(s.store.to_le_bytes());
     b.extend(s.generation.to_le_bytes());
     b.extend(s.epoch.to_le_bytes());
-    b.extend(s.manifest.to_le_bytes());
+    b.extend(s.next.to_le_bytes());
     b.extend(s.flags.to_le_bytes());
-    b.extend(s.manifest_id.to_le_bytes());
     b.extend(s.logs[0].to_le_bytes());
     b.extend(s.logs[1].to_le_bytes());
     for n in s.ids.into_iter().chain([s.commit]) {
@@ -273,7 +286,8 @@ pub fn fits(layout: &runs::Layout) -> bool {
 /// A run file's entry in the layout.
 const RUN_ENTRY: usize = 28;
 /// The most run files a slot names: what fits a head between its list and the checksum,
-/// 138.
+/// 138. A head's fields take 112 bytes, the next file number 4 of them, so 16 bytes are
+/// left after the 138th entry.
 pub const SLOT_FILES: usize = (UNIT - 4 - HEAD - 100) / RUN_ENTRY;
 /// The reference to the list's overflow: its root's file, offset and checksum, and the
 /// count of entries beneath it.
@@ -311,7 +325,7 @@ fn layout_at(b: &[u8], base: usize) -> Option<runs::Layout> {
     let (_, list) = layout_end(b, base)?;
     let mut layout = runs::Layout {
         store: u128::from_le_bytes(word(b, 16)?),
-        commit: u64_at(b, 88)?,
+        commit: u64_at(b, 80)?,
         ..runs::Layout::default()
     };
     for at in (base..base + 96).step_by(16) {
@@ -366,15 +380,14 @@ pub fn read_slot(b: &[u8], head: bool) -> Option<Slot> {
         store: u128::from_le_bytes(word(b, 16)?),
         generation: u64_at(b, 32)?,
         epoch: u64_at(b, 40)?,
-        manifest: u32_at(b, 48)?,
+        next: u32_at(b, 48)?,
         flags: u32_at(b, 52)?,
-        manifest_id: u64_at(b, 56)?,
-        logs: [u32_at(b, 64)?, u32_at(b, 68)?],
-        ids: [u64_at(b, 72)?, u64_at(b, 80)?],
-        commit: u64_at(b, 88)?,
-        root: if head { u64_at(b, 96)? } else { 0 },
+        logs: [u32_at(b, 56)?, u32_at(b, 60)?],
+        ids: [u64_at(b, 64)?, u64_at(b, 72)?],
+        commit: u64_at(b, 80)?,
+        root: if head { u64_at(b, 88)? } else { 0 },
         ends: if head {
-            [u64_at(b, 104)?, u64_at(b, 112)?]
+            [u64_at(b, 96)?, u64_at(b, 104)?]
         } else {
             [0; 2]
         },
@@ -382,8 +395,7 @@ pub fn read_slot(b: &[u8], head: bool) -> Option<Slot> {
     let named = |i: usize| (s.logs[i] == 0) == (s.ids[i] == 0);
     let flags = s.flags & !SELECTED == 0;
     (s.generation > 0
-        && s.manifest > 0
-        && s.manifest_id != 0
+        && s.next > s.logs[0].max(s.logs[1])
         && s.logs[1] != 0
         && named(0)
         && named(1)
@@ -425,6 +437,17 @@ pub enum Heads {
     /// Takes the newest valid root under a head that names a root above it.
     #[cfg(any(test, feature = "observe"))]
     Above,
+}
+
+/// A slots file whose units' headers hold only under `VERSION`: one of another version is
+/// refused as a format this build does not read, with no conversion and no reader of
+/// version 2 (LLP 1172.026.004.002.003 §15). An open asks this before it writes anything.
+pub fn slots_version(b: &[u8]) -> Result<(), Refusal> {
+    let other = b.chunks(UNIT).filter_map(header_version);
+    match other.into_iter().find(|&v| v != u16::from(VERSION)) {
+        Some(v) => Err(Refusal::UnsupportedFormat { version: v.into() }),
+        None => Ok(()),
+    }
 }
 
 pub fn read_slots(b: &[u8], store: u128) -> Result<Slots, Refusal> {
@@ -490,32 +513,6 @@ pub fn read_slots_by(b: &[u8], store: u128, rule: Heads) -> Result<Slots, Refusa
     })
 }
 
-/// A manifest file: the engine's slot, the store identity, the file's own and a CRC-32
-/// of all of it (LLP 1172.026.004.002.001 §5).
-pub const MANIFEST_FILE: usize = super::manifest::MAX_BYTES + 28;
-
-pub fn manifest_file(slot: &[u8], store: u128, id: u64) -> Vec<u8> {
-    let mut b = slot.to_vec();
-    b.extend(store.to_le_bytes());
-    b.extend(id.to_le_bytes());
-    let sum = crc32(&[&b]);
-    b.extend(sum.to_le_bytes());
-    b
-}
-
-/// The engine's slot in a manifest file of this store whose own identity is `id`.
-pub fn manifest_slot(b: &[u8], store: u128, id: u64) -> Result<Vec<u8>, Refusal> {
-    let slot = super::manifest::MAX_BYTES;
-    if b.len() != MANIFEST_FILE
-        || u32_at(b, MANIFEST_FILE - 4) != Some(crc32(&[&b[..MANIFEST_FILE - 4]]))
-        || b[slot..slot + 16] != store.to_le_bytes()
-        || b[slot + 16..slot + 24] != id.to_le_bytes()
-    {
-        return Err(damage("invalid native manifest file"));
-    }
-    Ok(b[..slot].to_vec())
-}
-
 /// A run file's header, in its first unit: format 2's header of a run, its kind at byte 16
 /// (1 for a value file, 0 for parts), the store identity at bytes 36 to 52 and the file's
 /// own at 52 to 60, where a log's first unit holds them, and a CRC-32 of the 60 bytes
@@ -564,15 +561,15 @@ pub fn run_file(b: &[u8], store: u128, id: u64, values: bool) -> Result<(), Refu
     Ok(())
 }
 
-/// A format 2 manifest's bytes naming `logs` and `first` in place of its own: the root
-/// that names the manifest names the logs a publication of runs left (LLP
-/// 1172.026.004.002.000 §2.6). `None` where the manifest lists a run of format 1.
+/// The engine's manifest slot, in format 1's bytes, naming `logs` and `first` in place of
+/// its own: the root names the logs a publication of runs left (LLP 1172.026.004.002.000
+/// §2.6). `None` where the slot lists a run of format 1. The host keeps the engine's slots
+/// in memory and writes no manifest file (LLP 1172.026.004.002.003 §4).
 pub fn manifest_logs(b: &[u8], logs: [u32; 2], first: u64) -> Option<Vec<u8>> {
     manifest_with(b, logs, first, u64_at(b, 24)?, u32_at(b, 32)?)
 }
 
-/// As `manifest_logs`, stating also the epoch and the next file number: what an open shows
-/// the engine, and what a recovery's manifest records (LLP 1172.026.004.002.001 §3).
+/// As `manifest_logs`, stating also the epoch and the next file number.
 pub fn manifest_with(
     b: &[u8],
     logs: [u32; 2],
@@ -587,7 +584,6 @@ pub fn manifest_with(
     let mut out = b[..40].to_vec();
     out[24..32].copy_from_slice(&epoch.to_le_bytes());
     out[32..36].copy_from_slice(&next.to_le_bytes());
-    change_header(&mut out, 2, 1).ok()?;
     let named: Vec<u32> = logs.into_iter().filter(|&n| n != 0).collect();
     out.extend((named.len() as u32).to_le_bytes());
     for n in named {
@@ -596,15 +592,26 @@ pub fn manifest_with(
     out.extend(first.to_le_bytes());
     out.extend(checksum(&[&out]).to_le_bytes());
     out.resize(MAX_BYTES, 0);
-    change_header(&mut out, 1, 2).ok()?;
     Some(out)
 }
 
-/// The manifest payload keeps the format 1 field order and limits.
-pub fn manifest_files(b: &[u8]) -> Result<(u64, Vec<u32>, [u32; 2], u64), Refusal> {
+/// What an open shows the engine from the root: a slot of the root's generation, the
+/// open's epoch, the root's next file number and logs, no run and first commit 1.
+pub fn manifest_shown(generation: u64, epoch: u64, next: u32, logs: [u32; 2]) -> Option<Vec<u8>> {
+    let mut b = header(1);
+    change_header(&mut b, 2, 1).ok()?;
+    b.resize(super::manifest::MAX_BYTES, 0);
+    b[16..24].copy_from_slice(&generation.to_le_bytes());
+    manifest_with(&b, logs, 1, epoch, next)
+}
+
+/// The engine's manifest slot, in format 1's field order and limits: its generation, the
+/// runs of format 1 it lists, its logs (frozen, live), its first commit and its next file
+/// number.
+pub fn manifest_files(b: &[u8]) -> Result<(u64, Vec<u32>, [u32; 2], u64, u32), Refusal> {
     use super::manifest::{MAX_BYTES, MAX_RUNS};
-    let bad = || damage("invalid native manifest");
-    if b.len() != MAX_BYTES || version_kind(b, 2)? != 1 {
+    let bad = || damage("invalid manifest slot");
+    if b.len() != MAX_BYTES || version_kind(b, 1)? != 1 {
         return Err(bad());
     }
     let count = u32_at(b, 36).ok_or_else(bad)? as usize;
@@ -632,6 +639,7 @@ pub fn manifest_files(b: &[u8]) -> Result<(u64, Vec<u32>, [u32; 2], u64), Refusa
         runs,
         logs,
         u64_at(b, end - 8).unwrap(),
+        u32_at(b, 32).unwrap(),
     ))
 }
 

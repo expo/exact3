@@ -190,9 +190,8 @@ impl Volume {
         if self.seeded("SweepNothing") {
             return Ok(0);
         }
-        let root = self.root;
+        #[allow(unused_mut)]
         let mut keep: Vec<PathBuf> = self.files.values().map(|e| e.path.clone()).collect();
-        keep.push(self.dir.join(format!("m{}", root.manifest)));
         #[cfg(test)]
         if self.seeded("SweepBehind") {
             self.sweep_behind(&mut keep)?;
@@ -228,8 +227,9 @@ impl Volume {
         Ok(removed)
     }
     /// The unclean open's steps 3 to 7 (§3): remove what no root names, write the kept
-    /// records to `l<k>` at the next file number with a floor, and its manifest; publish a
-    /// root naming them; its first head; then retire the replaced log and manifest.
+    /// records to `l<k>` at the next file number with a floor and sync its name; publish a
+    /// root naming it and carrying the number after it; its first head; then retire the
+    /// replaced log.
     fn recover(&mut self) -> io::Result<()> {
         let early = self.seeded("AllocateBeforeRemove");
         if !early {
@@ -244,7 +244,7 @@ impl Volume {
             .chain(self.files.keys().copied())
             .max()
             .unwrap_or(0)
-            .max(self.manifest_next.saturating_sub(1))
+            .max(self.next.saturating_sub(1))
             .checked_add(1)
             .ok_or(io::ErrorKind::StorageFull)?;
         let old = self.files.remove(&live).ok_or(io::ErrorKind::NotFound)?;
@@ -275,32 +275,20 @@ impl Volume {
         self.names.barrier(&file)?;
         log.settled();
         log.synced = log.physical;
-        let mut manifest = self
-            .manifests
-            .iter()
-            .find(|m| !m.is_empty())
-            .ok_or(io::ErrorKind::InvalidData)?
-            .clone();
-        change_header(&mut manifest, 1, 2).map_err(|e| io::Error::other(e.to_string()))?;
         let logs = [root.logs[0], k];
         let next = k.checked_add(1).ok_or(io::ErrorKind::StorageFull)?;
-        let manifest = manifest_with(&manifest, logs, 1, self.epoch.max(root.epoch), next)
-            .ok_or(io::ErrorKind::InvalidData)?;
-        let manifest_id = self.write_manifest(&manifest)?;
         self.sync_directory(self.dir.clone())?;
         if let Some(e) = self.files.get_mut(&k) {
             (e.named, e.synced, e.length) = (true, true, Some(bytes.len() as u64));
             e.contents = Contents::Log(log);
         }
-        let number = self.manifest_number()?;
         let new = Slot {
             generation: root
                 .generation
                 .checked_add(1)
                 .ok_or(io::ErrorKind::StorageFull)?,
             epoch: root.epoch.max(self.epoch),
-            manifest: number,
-            manifest_id,
+            next: next.max(self.next),
             flags: root.flags | SELECTED,
             logs,
             ids: [root.ids[0], id],
@@ -319,16 +307,12 @@ impl Volume {
             self.files.insert(live, e);
             self.write_root(new, &layout)?;
             self.names.unlink(&self.dir.join(format!("l{k}")))?;
-            let replaced = self.dir.join(format!("m{}", root.manifest));
-            self.names.unlink(&replaced)?;
             return self.sync_directory(self.dir.clone());
         }
         self.write_root(new, &layout)?;
         if !self.seeded("RetireEarly") {
             self.names.unlink(&old.path)?;
         }
-        let replaced = self.dir.join(format!("m{}", root.manifest));
-        self.names.unlink(&replaced)?;
         self.sync_directory(self.dir.clone())
     }
     /// A close (§3): an open group covered, a floor after any group since the last one,

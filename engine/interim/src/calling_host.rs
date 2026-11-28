@@ -1,14 +1,34 @@
 use super::*;
 
 impl<S: Answering> Calling<S> {
-    /// The latest engine turn, without reading the retained journal.
-    pub fn latest_turn(&self) -> Option<&RetainedTurn<S>> {
-        self.turns.last()
+    /// The newest record. Forgetting keeps it available.
+    pub fn latest_turn(&self) -> Option<posted::RecordedTurn<S>> {
+        self.last_record().map(|turn| self.export_turn(turn))
     }
 
-    /// The retained turns from `from`, borrowed by the development call listener.
-    pub fn call_turns(&self, from: u64) -> &[RetainedTurn<S>] {
-        self.turns.get(from as usize..).unwrap_or_default()
+    /// The newest record's index.
+    pub fn latest_turn_index(&self) -> Option<u64> {
+        self.last_record().map(|turn| turn.index)
+    }
+
+    /// The newest turn's cause, without encoding its writes.
+    #[doc(hidden)]
+    pub fn latest_turn_cause(&self) -> Option<&Cause<Firing<S>>> {
+        self.last_record().map(|turn| &turn.cause)
+    }
+
+    /// Each kept record at or after `from`: its index, cause and verdict.
+    pub fn call_turn_heads(&self, from: u64) -> impl Iterator<Item = TurnHead<'_, S>> + '_ {
+        self.turns_from(from).map(|turn| TurnHead {
+            index: turn.index,
+            cause: &turn.cause,
+            verdict: turn.verdict,
+        })
+    }
+
+    /// Export turns starting at `from` or the oldest record still kept.
+    pub fn call_turns(&self, from: u64) -> impl Iterator<Item = posted::RecordedTurn<S>> + '_ {
+        self.turns_from(from).map(|turn| self.export_turn(turn))
     }
 
     /// Construct the calling engine with the host's resolved-run and paragraph measurer.

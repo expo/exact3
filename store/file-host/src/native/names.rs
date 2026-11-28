@@ -18,8 +18,8 @@ pub(super) fn sync(file: &File) -> io::Result<()> {
 }
 
 /// The file operations the host makes that read, by the file they name: opens, positioned
-/// reads and their bytes, length calls and directory listings. Counted in development
-/// builds only (LLP 1177.010 W10).
+/// reads and their bytes, length calls and directory listings; and the names it makes and
+/// unlinks. Counted in development builds only (LLP 1177.010 W10).
 #[cfg(any(test, feature = "observe"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Count {
@@ -28,10 +28,13 @@ pub struct Count {
     pub read_bytes: u64,
     pub lengths: u64,
     pub listings: u64,
+    pub creates: u64,
+    pub unlinks: u64,
 }
 /// The counts by kind of file: the partition directory and format 1's names in it, the
-/// selector, the slots, a manifest, a log, a run file, the incarnation directory, and the
-/// kernel's generator.
+/// selector, the slots, a manifest's name (`m` and a number, which no store of this
+/// version makes), a log, a run file, the incarnation directory, and the kernel's
+/// generator.
 #[cfg(any(test, feature = "observe"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Work {
@@ -48,6 +51,8 @@ pub(super) enum Op {
     Read(usize),
     Length,
     Listing,
+    Create,
+    Unlink,
 }
 /// Counts `op` on `path` in a development build; a production build counts nothing.
 #[inline(always)]
@@ -70,7 +75,12 @@ pub(super) fn tally(_path: &Path, _op: Op) {
             {
                 2
             }
-            _ if own && leaf.starts_with('m') => 3,
+            _ if leaf
+                .strip_prefix('m')
+                .is_some_and(|n| n.parse::<u32>().is_ok()) =>
+            {
+                3
+            }
             _ if own && leaf.starts_with('l') => 4,
             _ if own && leaf.starts_with('r') => 5,
             _ if super::incarnation_name(leaf) => 6,
@@ -82,6 +92,8 @@ pub(super) fn tally(_path: &Path, _op: Op) {
             Op::Read(n) => (c.reads, c.read_bytes) = (c.reads + 1, c.read_bytes + n as u64),
             Op::Length => c.lengths += 1,
             Op::Listing => c.listings += 1,
+            Op::Create => c.creates += 1,
+            Op::Unlink => c.unlinks += 1,
         }
         w.set(x);
     });
@@ -182,6 +194,7 @@ impl NativeNames for Names {
             #[cfg(test)]
             _n.medium.borrow_mut().release(name);
             fs::remove_file(name)?;
+            tally(name, Op::Unlink);
             _n.made.retain(|p| p != name);
             Ok(())
         })
@@ -281,6 +294,7 @@ impl Names {
                 .create_new(true)
                 .mode(0o600)
                 .open(path)?;
+            tally(path, Op::Create);
             _n.made.push(path.to_owned());
             #[cfg(test)]
             _n.note(NativeOp::Create(file.metadata()?.ino(), path.to_owned()))?;

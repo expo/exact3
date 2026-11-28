@@ -1,0 +1,8 @@
+check = "cargo test -p exact-layout-columns --test hostile -- --ignored --nocapture"
+
+gate = false
+platform = "linux"
+
+package = "exact-layout-columns"
+
+reason = "Hostile columns workloads: a chain 100,000 boxes deep on a small stack, 10,000 mount and remove rounds, and balancing 256 and 2,048 columns."

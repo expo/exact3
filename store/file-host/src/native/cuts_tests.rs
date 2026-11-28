@@ -339,15 +339,15 @@ fn flush_publication_pays_for_its_new_and_retired_names() {
                 break;
             }
         }
-        // Freeze publishes a log and manifest, made at their final names, syncs one root
-        // and its first head, and retires the old manifest. The flush syncs what it
+        // Freeze publishes a log, made at its final name, and syncs one root carrying the
+        // next file number and its first head; it makes no manifest. The flush syncs what it
         // appended and then the root alone and its first head (LLP 1172.026.004.002.000
         // §2.6), and retires the frozen log. One staging makes two spares for each of the
         // four streams, the value stream's among them, and the flush's stream keeps one.
         // Nothing is renamed.
         assert_eq!(
             (counted, spares),
-            ([7, 0, 4, 2], 1),
+            ([6, 0, 2, 1], 1),
             "freeze and flush barriers"
         );
         let [syncs, renamed, directories, retired] = counted;

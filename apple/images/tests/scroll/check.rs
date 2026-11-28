@@ -122,6 +122,7 @@ impl Host {
                 .unwrap()
                 .into_raw(),
         );
+        host.session().base.keep_turns();
         host.publish();
         host
     }

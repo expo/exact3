@@ -24,6 +24,8 @@ func session(_ bytes: Data, requests: Bool) throws -> UnsafeMutableRawPointer {
         exact_session_free(session)
         throw BootRefusal(description: refusal)
     }
+  // The comparison reads each side's whole turn history.
+  exact_session_keep_turns(session)
     return session
 }
 func drive(_ s: UnsafeMutableRawPointer,_ step: [String:Any]) -> [String:Any] {

@@ -2,8 +2,8 @@
 # apple/ledger.toml attributes these bytes by group. The shared list-maximum code
 # in 03bfc8d0 changes attribution within these totals.
 # Formatted with swift-format; applier_lines excludes host shell, image decoding, accessibility, reports and wake files.
-applier_lines = 6158 # A field waits for its own outstanding edit without holding the other fields.
-swift_lines = 8104 # A field waits for its own outstanding edit without holding the other fields.
+applier_lines = 6167 # Stop sibling ordering at each mounted view.
+swift_lines = 8113 # Stop sibling ordering at each mounted view.
 
 # Hello links copied plan boot, the interim adapter and the general presenter with ordered mounts, input gates and content geometry.
 # Link cuts on the runner path for the router, collection and Canvas bring the ceiling to the owed figure.

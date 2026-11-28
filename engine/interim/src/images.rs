@@ -879,7 +879,7 @@ struct Settled {
     layout: u64,
     env: exact_kernel::Env,
     viewport: Viewport,
-    turn: usize,
+    turn: u64,
     route: Option<exact_engine_interim::ScrollRouterValue>,
     access: Option<scene::Access>,
     #[cfg(exact_native)]

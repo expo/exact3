@@ -18,6 +18,12 @@ pub struct TriMesh3D {
     incident: Vec<Vec<u32>>,
     pub(super) clusters: Vec<u32>,
     representatives: Vec<u32>,
+    /// For each triangle, the features shared only with triangles of its own
+    /// cluster: bit `j` its vertex `j`, bit `3 + j` its edge `j`. A body
+    /// meets such a feature as it meets the faces around it.
+    interior: Vec<u8>,
+    /// Each cluster's least and greatest vertex projection on its normal.
+    spans: Vec<[f32; 2]>,
     plane_eps: f32,
     nodes: Vec<Node>,
     pub(super) lo: V,
@@ -86,12 +92,15 @@ impl TriMesh3D {
             incident,
             clusters: Vec::new(),
             representatives: Vec::new(),
+            interior: Vec::new(),
+            spans: Vec::new(),
             plane_eps: eps,
             nodes: Vec::new(),
             lo: bb.min,
             hi: bb.max,
         };
         let mut used = vec![false; mesh.triangles.len()];
+        let mut cluster = vec![0; mesh.triangles.len()];
         let mut group = Vec::new();
         for i in 0..used.len() {
             if used[i] {
@@ -120,11 +129,72 @@ impl TriMesh3D {
                 }
                 j += 1;
             }
+            let mut span = [f32::INFINITY, f32::NEG_INFINITY];
+            for &k in &group {
+                cluster[k as usize] = mesh.representatives.len() as u32;
+                for &v in &mesh.triangles[k as usize] {
+                    let d = mesh.vertices[v as usize].dot(n);
+                    span = [span[0].min(d), span[1].max(d)];
+                }
+            }
+            mesh.spans.push(span);
             mesh.clusters.push(mesh.nodes.len() as u32);
             mesh.representatives.push(i as u32);
             mesh.build(&mut group);
         }
+        mesh.interior = mesh.interior_features(&cluster);
         Ok(mesh)
+    }
+    /// An edge is interior when its neighbour is in the same cluster; a vertex
+    /// when every triangle around it is, and every edge at it has two faces.
+    fn interior_features(&self, cluster: &[u32]) -> Vec<u8> {
+        let open = |i: usize, v: u32| {
+            let t = self.triangles[i];
+            (0..3).any(|j| (t[j] == v || t[(j + 1) % 3] == v) && self.neighbors[i][j] == END)
+        };
+        (0..self.triangles.len())
+            .map(|i| {
+                let mut bits = 0;
+                for j in 0..3 {
+                    let k = self.neighbors[i][j];
+                    if k != END && cluster[k as usize] == cluster[i] {
+                        bits |= 8 << j;
+                    }
+                    let v = self.triangles[i][j];
+                    let around = &self.incident[v as usize];
+                    if around
+                        .iter()
+                        .all(|&k| cluster[k as usize] == cluster[i] && !open(k as usize, v))
+                    {
+                        bits |= 1 << j;
+                    }
+                }
+                bits
+            })
+            .collect()
+    }
+    /// The sealed ordinal of triangle `i`'s local feature in `cluster`: its
+    /// face, or an edge or vertex shared only within the cluster, is named
+    /// by the cluster's face, so a body crossing the cluster keeps one
+    /// feature as it does on one surface.
+    fn ordinal(&self, cluster: usize, i: usize, feature: usize) -> u32 {
+        if feature == 6 || self.interior[i] & (1 << feature) != 0 {
+            self.representatives[cluster] * 7 + 6
+        } else {
+            i as u32 * 7 + feature as u32
+        }
+    }
+    /// A saved feature ordinal of `cluster` as this build names it: one an
+    /// earlier build gave a face or an interior edge or vertex is the
+    /// cluster's face. A saved manifold of a cluster names only its
+    /// triangles.
+    pub(super) fn canonical(&self, cluster: usize, feature: u32) -> u32 {
+        let (i, local) = ((feature / 7) as usize, (feature % 7) as usize);
+        if i < self.triangles.len() {
+            self.ordinal(cluster, i, local)
+        } else {
+            feature
+        }
     }
     fn plane(&self, cluster: usize) -> (V, V) {
         let i = self.representatives[cluster] as usize;
@@ -132,6 +202,21 @@ impl TriMesh3D {
             self.vertices[self.triangles[i][0] as usize],
             self.normals[i],
         )
+    }
+    /// A cluster's least projection on `n` beyond `origin` when `n` is its
+    /// plane's normal or the reverse, from its vertices' span on that normal;
+    /// along any other direction, none.
+    pub(super) fn lowest(&self, g: &Geometry, cluster: usize, n: V, origin: V) -> f32 {
+        let (_, normal) = self.plane(cluster);
+        let [low, high] = self.spans[cluster];
+        let at = (g.centre - origin).dot(n);
+        if g.vector(normal) == n {
+            at + low
+        } else if g.vector(normal) == -n {
+            at - high
+        } else {
+            f32::NEG_INFINITY
+        }
     }
     fn bounds(&self, g: &Geometry, cluster: usize, slop: f32) -> Aabb {
         let node = &self.nodes[self.clusters[cluster] as usize];
@@ -147,10 +232,16 @@ impl TriMesh3D {
     pub(super) fn intersects(&self, g: &Geometry, cluster: usize, other: Aabb, slop: f32) -> bool {
         self.bounds(g, cluster, slop).intersects(&other)
     }
-    /// Calls `f(n, sigma)` once for each front triangle of a cluster within
-    /// `reach` of the other shape's centre: a separating axis `n`, from the mesh
-    /// toward the other shape, and the gap along it. Each region is certified
-    /// on its own, so one triangle's plane never stands for another's.
+    /// Calls `f(n, sigma, eps, witness)` for each front triangle of a cluster
+    /// within `reach` of the other shape's centre: a separating axis `n`, from
+    /// the mesh toward the other shape, the gap along it, the pair's length
+    /// tolerance, and each corner that may meet the other shape, once a
+    /// corner. Each region is certified on its own, so one triangle's plane
+    /// never stands for another's. Of a region's axes the one `rank` gives the
+    /// longest certified time is taken, then the widest gap. An edge or vertex
+    /// shared only within the cluster gives no axis: the cluster's plane
+    /// answers for it, so a body sliding on that plane is clear of the
+    /// triangle ahead by the plane, not by the edge it nears.
     pub(super) fn regions(
         &self,
         g: &Geometry,
@@ -158,9 +249,15 @@ impl TriMesh3D {
         other: &Geometry,
         (reach, last, slop): (f32, V, f32),
         mut witness: Option<(f32, &mut GeoScratch)>,
-        mut f: impl FnMut(V, f32, Option<Witness>),
+        rank: impl Fn(V, f32, f32) -> f32,
+        mut f: impl FnMut(V, f32, f32, Option<Witness>),
     ) {
         let mut at = self.clusters[cluster] as usize;
+        // The length tolerance: the scale of the coordinates a gap is taken
+        // from, the other shape's reach and its distance from the mesh's
+        // origin, as the sweep takes it; never the whole mesh's extent.
+        let eps =
+            1e-6 * ((other.centre - g.centre).length() + 2. * other.reach(other.centre)).max(1.);
         let end = self.nodes[at].end as usize;
         let local = g.inverse_rotate(other.centre - g.centre);
         let query = bounds(&[local], reach);
@@ -184,7 +281,8 @@ impl TriMesh3D {
             if height < 0. && (height < -slop || last.dot(n) <= 0.) {
                 continue;
             }
-            let mut best = (n, f32::NEG_INFINITY);
+            let interior = self.interior[i];
+            let mut best = (n, f32::NEG_INFINITY, f32::NEG_INFINITY);
             let mut axis = |dir: V| {
                 let dir = dir.normalize_or_zero();
                 if dir == V::ZERO {
@@ -195,8 +293,9 @@ impl TriMesh3D {
                     .map(|p| p.dot(dir))
                     .fold(f32::NEG_INFINITY, f32::max);
                 let gap = other.lowest(dir) - top;
-                if gap > best.1 {
-                    best = (dir, gap);
+                let time = rank(dir, gap, eps);
+                if time > best.2 || (time == best.2 && gap > best.1) {
+                    best = (dir, gap, time);
                 }
             };
             axis(n);
@@ -204,6 +303,9 @@ impl TriMesh3D {
                 axis(-other.normal(face));
             }
             for j in 0..3 {
+                if interior & (8 << j) != 0 {
+                    continue;
+                }
                 let edge = [tri[j], tri[(j + 1) % 3]];
                 axis((edge[1] - edge[0]).cross(n));
                 if let Kind::Round { .. } = other.kind {
@@ -230,35 +332,63 @@ impl TriMesh3D {
                     if feature == 6 {
                         axis(c - q);
                     }
+                    // A vertex exposed only through other triangles.
+                    for j in 0..3 {
+                        let edges = (8 << j) | (8 << ((j + 2) % 3));
+                        if interior & (1 << j) == 0 && interior & edges == edges {
+                            axis(c - tri[j]);
+                        }
+                    }
                 }
             }
-            let (dir, gap) = best;
-            let point = witness.as_mut().and_then(|(eps, s)| {
-                if gap.abs() > *eps || dir.dot(n) < -1e-6 || other.face_count() == 0 {
-                    return None;
+            let (dir, gap, _) = best;
+            // Each admitted corner of the triangle clipped by the other
+            // shape's faces is offered as a witness, so the sweep meets the
+            // corner closing fastest, as it would on one surface.
+            let mut offered = false;
+            if let Some((near, s)) = witness.as_mut() {
+                if gap.abs() <= *near && dir.dot(n) >= -1e-6 && other.face_count() > 0 {
+                    s.clip.clear();
+                    s.clip.extend(tri);
+                    for face in 0..other.face_count() {
+                        let outward = other.normal(face);
+                        let limit = other.point(other.face(face)[0]) + outward * (*near * 2.);
+                        clip::plane(&mut s.clip, &mut s.buffer, limit, -outward);
+                    }
+                    let along = dir.dot(n) >= 1. - 1e-4;
+                    for &p in s.clip.iter() {
+                        let local = g.inverse_rotate(p - g.centre);
+                        let (_, feature) = region(
+                            self.triangles[i].map(|v| self.vertices[v as usize]),
+                            self.normals[i],
+                            local,
+                        );
+                        // A point on an edge or vertex inside the cluster is
+                        // made by the split; a face meets a body only along
+                        // its normal.
+                        if (feature < 6 && interior & (1 << feature) != 0)
+                            || (feature == 6 && !along)
+                            || !admits(self, i, feature, local, g.inverse_rotate(dir))
+                        {
+                            continue;
+                        }
+                        offered = true;
+                        f(
+                            dir,
+                            gap,
+                            eps,
+                            Some(Witness {
+                                a: p,
+                                b: p + dir * gap,
+                                feature: [self.ordinal(cluster, i, feature), other.support(-dir)],
+                            }),
+                        );
+                    }
                 }
-                s.clip.clear();
-                s.clip.extend(tri);
-                for face in 0..other.face_count() {
-                    let outward = other.normal(face);
-                    let limit = other.point(other.face(face)[0]) + outward * (*eps * 2.);
-                    clip::plane(&mut s.clip, &mut s.buffer, limit, -outward);
-                }
-                s.clip.iter().find_map(|&p| {
-                    let local = g.inverse_rotate(p - g.centre);
-                    let (_, feature) = region(
-                        self.triangles[i].map(|v| self.vertices[v as usize]),
-                        self.normals[i],
-                        local,
-                    );
-                    admits(self, i, feature, local, g.inverse_rotate(dir)).then_some(Witness {
-                        a: p,
-                        b: p + dir * gap,
-                        feature: [i as u32 * 7 + feature as u32, other.support(-dir)],
-                    })
-                })
-            });
-            f(dir, gap, point);
+            }
+            if !offered {
+                f(dir, gap, eps, None);
+            }
         }
     }
     fn build(&mut self, ids: &mut [u32]) {
@@ -326,6 +456,15 @@ fn region(tri: [V; 3], n: V, p: V) -> (V, usize) {
         out
     }
 }
+/// Whether `p`, in the plane of `tri`, lies in the triangle, edges included
+/// to within rounding, so a point on an edge two triangles share is held by
+/// both.
+fn holds(tri: [V; 3], n: V, p: V) -> bool {
+    (0..3).all(|i| {
+        let (a, b) = (tri[i], tri[(i + 1) % 3]);
+        n.cross(b - a).dot(p - a) >= -1e-5 * (b - a).length()
+    })
+}
 pub(super) fn admits(m: &TriMesh3D, i: usize, feature: usize, q: V, n: V) -> bool {
     let support = |j: u32| {
         m.triangles[j as usize]
@@ -371,6 +510,10 @@ pub(super) fn contact(
     let mut span: [Option<(f32, Witness)>; 2] = [None, None];
     while at < end {
         let node = &m.nodes[at];
+        #[cfg(test)]
+        {
+            s.node_visits += 1;
+        }
         if !query.intersects(&Aabb {
             min: node.lo,
             max: node.hi,
@@ -382,6 +525,10 @@ pub(super) fn contact(
         if node.triangle == END {
             continue;
         }
+        #[cfg(test)]
+        {
+            s.triangle_tests += 1;
+        }
         let i = node.triangle as usize;
         let ids = m.triangles[i];
         let tri = ids.map(|v| m.vertices[v as usize]);
@@ -389,6 +536,20 @@ pub(super) fn contact(
             let (seg, r) = rounded::core(other);
             let seg = seg.map(|v| g.inverse_rotate(v - g.centre));
             let mut test = |p: V, q: V, feature: usize| {
+                // A feature shared only within the cluster is met as the
+                // faces around it are: at the point under the core, by the
+                // triangle that holds that point. Outside the cluster's
+                // triangles an exposed feature answers with its true
+                // separation.
+                let (q, feature) = if feature < 6 && m.interior[i] & (1 << feature) != 0 {
+                    let under = p - normal * (p - tri[0]).dot(normal);
+                    if !holds(tri, normal, under) {
+                        return;
+                    }
+                    (under, 6)
+                } else {
+                    (q, feature)
+                };
                 let delta = p - q;
                 let dir = if feature == 6 || delta == V::ZERO {
                     normal
@@ -406,7 +567,7 @@ pub(super) fn contact(
                     s.cluster.push(Witness {
                         a: g.vertex(q),
                         b: g.vertex(p) - selected * r,
-                        feature: [i as u32 * 7 + feature as u32, 0],
+                        feature: [m.ordinal(cluster, i, feature), 0],
                     });
                 }
             };
@@ -444,7 +605,7 @@ pub(super) fn contact(
                         let witness = Witness {
                             a: g.vertex(q),
                             b: g.vertex(p) - n * r,
-                            feature: [i as u32 * 7 + feature as u32, 0],
+                            feature: [m.ordinal(cluster, i, feature), 0],
                         };
                         let admitted = admits(m, i, feature, q, normal);
                         #[cfg(test)]
@@ -474,7 +635,8 @@ pub(super) fn contact(
                     n.cross(world[(j + 1) % 3] - world[j]),
                 );
             }
-            for &q in &s.clip {
+            for k in 0..s.clip.len() {
+                let q = s.clip[k];
                 let p = q - n * (q - world[0]).dot(n);
                 let mut feature = 6;
                 for j in 0..3 {
@@ -487,11 +649,21 @@ pub(super) fn contact(
                         feature = 3 + j
                     }
                 }
-                s.cluster.push(Witness {
+                let own = clip::feature(other, inc, q);
+                // Clipping at an edge or vertex shared only within the cluster
+                // makes a point that is no corner of the face clipped by the
+                // cluster's triangles together: the patch is the one surface's.
+                if feature < 6 && m.interior[i] & (1 << feature) != 0 && own >= 0x40000000 {
+                    continue;
+                }
+                let witness = Witness {
                     a: p,
                     b: q,
-                    feature: [i as u32 * 7 + feature as u32, clip::feature(other, inc, q)],
-                });
+                    feature: [m.ordinal(cluster, i, feature), own],
+                };
+                if !s.cluster.iter().any(|w| w.feature == witness.feature) {
+                    s.cluster.push(witness);
+                }
             }
         }
     }

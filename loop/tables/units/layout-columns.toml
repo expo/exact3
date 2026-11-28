@@ -1,0 +1,9 @@
+check = "cargo test -p exact-layout-columns"
+measured_ms = 277
+budget_ms = 600
+readings_ms = [277, 257, 254, 261, 259]
+
+gate = true
+package = "exact-layout-columns"
+
+reason = "Column dispatch, record refusals and drops, and small hostile cases: a 1,000-deep chain on a small stack, 100 mount and remove rounds, and balancing 16 and 128 columns."

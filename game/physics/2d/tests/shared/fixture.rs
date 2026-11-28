@@ -127,34 +127,80 @@ fn expected(
     }
 }
 
-/// Makes a typed call, asserts its result, and on a refusal asserts the
-/// target's rows are as they were.
+/// The invalid rows an earlier edit planted that a call on `e` may read, by
+/// the name the step's reader refuses them with: the step's `dt`, and on
+/// `e` its mass, its coefficients, a parent, a scaled pose of it or of a
+/// child, and a target row on a body that is not kinematic.
+fn planted(w: &World, e: Entity) -> Vec<&'static str> {
+    let mut rows = Vec::new();
+    let dt = w.resource::<PhysicsConfig>().dt;
+    if !(dt > 0. && dt.is_finite()) {
+        rows.push("dt");
+    }
+    if let Some(mass) = w.get::<Mass>(e) {
+        // The mass readers name it as mass, a load's reader as a coefficient.
+        if !(mass.inv_mass >= 0. && mass.inv_mass.is_finite()) {
+            rows.extend(["body mass properties", "body coefficients"]);
+        }
+    }
+    if let Some(rigid) = w.get::<Rigid>(e) {
+        let coefficients = [
+            rigid.linear_damping,
+            rigid.angular_damping,
+            rigid.gravity_scale,
+        ];
+        if coefficients.iter().any(|c| !c.is_finite()) || rigid.linear_damping < 0. {
+            rows.push("body coefficients");
+        }
+        if w.get::<KinematicTarget>(e).is_some() && rigid.motion_kind != MotionKind::KINEMATIC {
+            rows.push("kinematic target");
+        }
+    }
+    if w.parent(e).is_some() {
+        rows.push("parented root");
+    }
+    let scaled = |x: Entity| {
+        w.get::<Transform>(x)
+            .is_some_and(|t| t.0.scale != Vec3::ONE)
+    };
+    if scaled(e) || w.children(e).any(scaled) {
+        rows.push("rigid pose");
+    }
+    rows
+}
+
+/// Makes a typed call and asserts its result: the expected one, or the
+/// refusal of an invalid row an earlier edit planted that is present. On a
+/// refusal the target's rows are as they were.
 fn checked(
     w: &mut World,
     e: Entity,
     expect: Result<(), StepError>,
     call: impl FnOnce(&mut World) -> Result<(), StepError>,
 ) {
-    // The reasons a row an earlier refused edit planted is refused for, as
-    // the step's reader names them.
-    const INVALID_ROW: [&str; 6] = [
-        "dt",
-        "body mass properties",
-        "body coefficients",
-        "parented root",
-        "rigid pose",
-        "kinematic target",
-    ];
+    let rows = planted(w, e);
     let before = rows_of(w, e);
     let got = call(w);
-    let planted = matches!(got, Err(StepError::Invalid(why)) if INVALID_ROW.contains(&why));
+    let planted = matches!(got, Err(StepError::Invalid(why)) if rows.contains(&why));
     assert!(
         got == expect || planted,
-        "the typed call's result: {got:?}, expected {expect:?}"
+        "the typed call's result: {got:?}, expected {expect:?}, planted {rows:?}"
     );
     if got.is_err() {
         assert_eq!(rows_of(w, e), before, "a refused call leaves its rows");
     }
+}
+
+/// Seed: a valid call that refuses with the name of a row no edit planted
+/// fails the matrix.
+#[test]
+#[should_panic(expected = "the typed call's result")]
+fn a_refusal_naming_a_row_not_planted_fails() {
+    let mut sim = scene();
+    sim.edit(|w| {
+        let e = body(w, 0., 0., MotionKind::DYNAMIC, circle(0.5));
+        checked(w, e, Ok(()), |_| Err(StepError::Invalid("dt")));
+    });
 }
 
 fn load(w: &World, e: Entity) -> Result<(), StepError> {

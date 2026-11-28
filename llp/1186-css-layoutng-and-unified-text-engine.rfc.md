@@ -123,6 +123,26 @@ Every conversion site is listed in one table the check reads, with its rounding 
 | Automatic-ratio minimum | An `auto && <ratio>` box relates its content box: a minimum on one axis loses its padding and border before the transfer and gains the other axis's after it, in grid as in block and flex | auto-ratio-minimum-solvers (CSS Sizing 4 §5.1) |
 | Right-to-left box narrower than its edges | Its in-flow children are placed from its inline-end content edge, the border box's end less its end padding, border and gutter, though that lies left of the clamped content box | mirrored-narrow-scrollers (CSS 2.2 §10.3.3) |
 
+The session's `CalcTable` holds linear sums and bounded comparison trees.
+A comparison is `min()`, `max()` or `clamp()` over linear or comparison
+values. The style writer stores one with `CalcTable::insert_value`, which
+flattens the tree into the table's entries and selects the comparison
+evaluator for that table; a table without a comparison links none, and
+plain lengths and linear expressions resolve as before. As the pinned
+browser does, each term is evaluated in single precision as
+`pixels + percent / 100 * basis`, the terms are compared, and the selected
+value is truncated to layout units once. A comparison that reads no basis
+is folded to its pixels when stored. A value that reads a percentage basis
+is unresolved when that basis is indefinite, leaving the consumer to apply
+its usual automatic sizing rule. A comparison tree has at most 64 nodes.
+`CalcTable::insert` stores a linear expression whose fraction is not finite
+as not a number, so only `insert_value` writes a comparison's entry;
+`CalcTable::resolve` and `resolve_length` evaluate either kind, the column
+gap resolves a comparison through `resolve_length`, and a comparison in
+`vertical-align` is refused as `UnlinkedSolver("comparison vertical-align")`.
+The recorded replay's writer holds a calculated padding that can be negative
+at zero as `max(0px, value)`.
+
 ### 1.3 Text keeps its own domain
 
 Shaped advances stay in the shaper's domain (`f32`) inside a shaped run. A line's fit is decided by `f64` prefix sums over them, with an allowance of one layout unit. A line crosses into layout once, after reordering and alignment: each glyph run's origin is the `f64` sum of the advances before it in visual order plus the line's start offset, where a `LayoutUnit` atomic inline or inline-box edge enters exactly as `raw / 64`, and each origin and the line's inline size convert by one named rule per field. The candidate for an intrinsic inline size is `Ceil`, so a box sized to its text never clips it; when the fit predicate accepts a line inside a definite container, its used inline size is clamped to the container's typed inner size while its glyphs keep their measured advances. Captures settle each field.
@@ -251,6 +271,121 @@ preserves both the value and the box it relates. An inline replaced element
 uses its resolved replaced size as the line item. The inline-replaced-auto-size
 controls check this with a line narrower than the image, either dimension
 definite, and with or without an authored ratio.
+
+A host that draws a control supplies its content-box measurements through
+`MeasureLeaf`. A button the solver lays out (HTML §15.5.3, as the pinned
+browser and the copied kernel do) is prepared by
+`exact_layout_block::configure_button_content`: a block or inline-block
+button centres its content safely in the block axis (start alignment on
+overflow, whatever `align-content` says), and a flex, grid, inline-flex or
+inline-grid button keeps its formatting context. The style writer builds the
+button's frame as an `exact_layout_block::ButtonFrame` around its block, flex
+or grid frame; both style writers choose it by `exact_layout_block::button_fits`.
+Asked for a block-level button (block, flex or grid) in block flow with an
+automatic inline size, neither floated nor positioned, it lays the box out at its max-content inline size, and at its
+min-content one when that does not fit, and then at
+`min(max-content, max(min-content, offer))`, where the offer is the inline
+size block flow gives after the button's margins. The browser gives a
+button's content its own control font, for its text and for the strut of
+every line box in it; until a host supplies that font, a button whose content
+holds text or inline-level boxes is refused as `button-text-font`. A button whose content has no
+baseline publishes its content box's block end as its last baseline, which
+a line aligns; its first baseline stays unset, so a flex or grid container
+synthesizes one from its border box. A line aligns an inline-flex or
+inline-grid box on its first baseline and an inline-block on its last. A
+tree without a button builds no such frame.
+
+**Line clamping.** The pinned browser implements the legacy spelling,
+`display: -webkit-box` with `-webkit-box-orient: vertical` and
+`-webkit-line-clamp: N`, and ignores the standard `line-clamp` property; the
+style writer refuses `line-clamp` by that key, a legacy box without all three
+declarations as `webkit-box` or `line-clamp`, and a legacy clamp on a box that
+is not a scroll container as `line-clamp-visible` (the browser computes the box
+to `flow-root`, which the solver reads only from a scroll container). The
+writer builds every block frame of a tree that holds a clamp as an
+`exact_layout_block::ClampFrame` around its own block frame, passing the
+clamp of a box whose block size is automatic; a tree without a clamp builds
+none and links none of it. The frame lays the box out as a block, counts its
+lines in block order through in-flow block descendants that do not establish
+a formatting context (lines in floats, in atomic inlines and in nested
+formatting contexts are not counted; an atomic inline counts as part of its
+line box), and, when a line follows the Nth, lays the box out again with a
+block size fixed at the end of the Nth line plus its end padding and border,
+held within the box's own `min-height` and `max-height` and definite only as
+its automatic size was. The search for that line keeps its own stack and is
+charged to the budget, one unit for each block it enters and for each 64
+lines it reads, so it resumes across polls.
+Each block on the way to that line, and each later block in the clamp's
+formatting context, is given its border-box size the same way, ending at its
+own first line once no lines are left, its bottom margin excluded. Such a
+size is given only to the clamped box's children: a clamp line deeper than a
+child block is refused as `line-clamp-nested-path`, because the size given
+below a child is no part of that child's cache key, and a child on the path
+with its own block-size limits as `line-clamp-path-limits`. Content
+after the clamp point is laid out as usual: it overflows, its lines are
+published, and it counts in the scroll extent. A clamp line in a run of lines
+that goes on past it before a block sibling is refused as
+`line-clamp-anonymous-block` (the browser ends that run's anonymous block at
+the clamp point and places the sibling there). Intrinsic inline sizes are read
+from all the content, and a block size the parent fixes is kept. The
+ellipsis is painted by the host; the solver publishes no geometry for it.
+The browser reserves its width on the clamp's line, which moves text beside
+an atomic inline there (a capture with an 11 px inline-block on the clamped
+line breaks the following text into one more piece), so a clamp line holding
+both text and an atomic inline is refused as `line-clamp-atomic-line`. A float after inline content in the
+same block waits in the browser for a line it fits beside, which needs its
+used width before the line is placed; the corpus writer refuses that shape
+as `float-after-inline`. The recorded replay's standard `line-clamp` is the
+copied kernel's paragraph clamp, which the pinned browser ignores, so the
+replay refuses it by that key as the corpus does. Each layout of
+the box lays each of its lines at most twice; an edit below the clamp lays
+only the lines it changes, at most twice.
+
+**Inline alignment in block flow** (CSS Box Alignment 3 §6.1). The rules
+are linked by `BlockFrame::with_block_alignment`, which the style writer
+calls for a tree that aligns; a frame without them refuses a block-level or
+positioned child whose `justify-self`, or whose parent's `justify-items`, is
+a position, as `UnlinkedSolver("block alignment")`. A block
+container's `justify-items` (`BoxStyle::grid_container.justify_items`) is the
+default for its children's `justify-self` (`grid_item.justify_self`). An
+in-flow block-level box whose resolved alignment is a position (`start`,
+`end`, `center`, `flex-start`, `flex-end`, `self-start`, `self-end`, `left`,
+`right`; `baseline` falls back to `start`) fits its content like a float and
+places its margin box at that position in the band the floats leave; the
+default overflow is unsafe and `safe` holds an overflowing box at the start.
+Auto inline margins place the fitted box instead of the alignment. `normal`
+and `stretch` keep the box's width. An absolutely positioned box with both
+inline insets automatic is aligned the same way in its static parent's
+content box, with `left` and `right` read as that parent's start and end,
+and held at the start on overflow only by a `safe` in its own
+`justify-self`, not by one the parent's `justify-items` supplies, as the
+recorded captures and the pinned browser's controls show; an inline inset
+that is not automatic places it as before, unless the box's own
+`justify-self` is a position: the browser aligns it in its inset-modified
+containing block, which the rules refuse as `UnlinkedSolver("positioned
+alignment between insets")`. A positioned box's own `align-self` position,
+which the browser applies in the block axis, is refused by every block frame
+as `UnlinkedSolver("positioned block alignment")`. The
+writer refuses `legacy` as `justify-items-legacy`, and an aligned fixed box as
+`justify-self-positioned`.
+
+For an explicit grid template without repetition, the style writer
+can use `exact_layout_grid::GridLineNames` to split out bracketed line names,
+and `GridLineNames::from_areas` to read a `grid-template-areas` value's
+implicit `name-start` and `name-end` lines in each axis (each named area a
+rectangle; otherwise the declaration is refused as `grid-area`), merged with
+the explicit names so that a name both give keeps its first line, in line
+order. The area matrix sizes the explicit grid (`GridLineNames::area_tracks`)
+whether or not an item names an area; tracks past the template take
+`grid-auto-rows` and `grid-auto-columns` in turn. A placement edge named `name` resolves, as CSS Grid 2
+§8.3.1 gives it, to the first line named `name-start` (a start edge) or
+`name-end` (an end edge), else to the first line named `name`
+(`resolve_edge`); `grid-area: name` sets all four edges that way. The solver
+receives numeric placement and needs no table of names. Named spans and
+names that require implicit or repeated tracks are refused at style
+conversion; both writers resolve a named edge with `resolve_edge`, and the
+recorded replay's writer, which does not lower areas, refuses
+`grid-template-areas` by that key.
 
 ### 2.2 Reuse
 

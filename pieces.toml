@@ -1030,6 +1030,8 @@ grow = [
   [97, "Link matched hostless scroll products to check that collection windows follow list selection."],
   [11, "Carry the typed request settlement entry while retaining an independently selected reply collector."],
   [52, "The slot snapshot holds the runner's values, and the turn record encodes an old value only when a difference cannot be shown without it."],
+  [687, "Keep absolute turn cursors, discard forgotten records, and test deferred write and detail export against the eager journal."],
+  [84, "Read absolute cursors and borrowed turn heads, distinguish null transitions, and let a measured data source count journal encodings in release tests."],
 ]
 # +39: the development screen read and the state read (root paths in, persisted values out),
 # generic over the engine so an app that never asks links none of it; the evaluator is the session's.
@@ -1425,6 +1427,7 @@ interface = "loader/src/lib.rs"
 ceiling = 774
 grow = [
   [45, "Keep a reply that arrives while the session is suspended, without offering it, remember it once, and deliver held replies first and once after it resumes."],
+  [6, "Translate absolute loader cursors around refusals and forward retention to the engine."],
 ]
 
 [[piece]]
@@ -1441,7 +1444,7 @@ check = "cargo test --release -p exact-engine-cost -- --test-threads=1"
 seeded = "cargo test --release -p exact-engine-cost seeded_ -- --test-threads=1"
 interface = "engine/api/src/lib.rs"
 ceiling = 700
-grow = []
+grow = [[285, "Check retained journal storage and encoding work through five hostless turn workloads."]]
 
 [[piece]]
 path = "session/ios"

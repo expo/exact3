@@ -15,7 +15,7 @@ mod posted;
 mod publication;
 mod record;
 use posted::{ArrivalStamp, InputTime, RetainedTurn, Shown, ShownStamp, Stamp};
-pub use posted::{Posted, PostedTransfer};
+pub use posted::{Posted, PostedTransfer, TurnHead};
 pub use publication::ImagePublicationOwner;
 use publication::{PublicationClaim, Publisher};
 pub use record::{Declaration, Detail, Place};
@@ -128,8 +128,14 @@ pub trait Answering: DataSource + Sized + TicketHistory {
     fn released(&mut self) -> Vec<Call<Capability>>;
     /// What the runner parses for `reply` to `ticket`, or why the reply does not fit its work.
     fn land(&mut self, plan: &Plan, ticket: Ticket, reply: Reply) -> Result<Outcome, String>;
-    /// The turn's writes beyond the plan's slots: each resource an answer landed in.
+    /// Append resource writes to an empty vector. They follow the plan's slot writes in the record.
     fn wrote(runner: &mut Runner<Self>, writes: &mut Vec<Write>);
+    /// An optional per-engine encoding counter for release-mode measurements.
+    #[doc(hidden)]
+    #[inline(always)]
+    fn slot_encoding_counts(&self) -> Option<&std::cell::Cell<[usize; 2]>> {
+        None
+    }
 }
 impl Answering for Declared {
     const CALLS: bool = false;
@@ -257,7 +263,9 @@ pub struct Interim<S: Answering = Declared> {
     viewport: Viewport,
     runner: Option<Runner<S>>,
     at: Ledger,
-    turns: Vec<RetainedTurn<S>>,
+    turns: Vec<Option<RetainedTurn<S>>>,
+    forgotten_prefix: usize,
+    next_turn: u64,
     #[cfg(test)]
     transfer_visits: usize,
     #[cfg(test)]
@@ -305,7 +313,6 @@ struct Ledger {
     routes: Vec<(u64, u32)>,
     #[cfg(exact_native)]
     presented: Option<presented_stack::Selection>,
-    details: Vec<Detail>,
     refusal: Option<String>,
     scrolls: input::Scrolls,
     #[cfg(debug_assertions)]
@@ -549,6 +556,8 @@ impl<S: Answering> Interim<S> {
             runner: None,
             at: Ledger::default(),
             turns: Vec::new(),
+            forgotten_prefix: 0,
+            next_turn: 0,
             #[cfg(test)]
             transfer_visits: 0,
             #[cfg(test)]
@@ -623,62 +632,6 @@ impl<S: Answering> Interim<S> {
         self.finish_turn(cause, verdict, target, handler)
     }
 
-    #[inline(never)]
-    fn finish_turn(
-        &mut self,
-        cause: Cause<Firing<S>>,
-        verdict: Verdict,
-        target: Option<String>,
-        handler: Option<String>,
-    ) -> Verdict {
-        let delivered = match &cause {
-            Cause::Deliver(ticket) if S::CALLS => Some(*ticket),
-            _ => None,
-        };
-        let (released, cancelled) = self.effects(delivered);
-        if verdict == Verdict::CommitRefused {
-            layout::invalidate_unfinished_input(&mut self.scene, &self.plan, self.runner.as_ref());
-        }
-        let mut old = Vec::new();
-        let mut writes = self.slot_writes(&mut old);
-        if S::CALLS {
-            if let Some(runner) = self.runner.as_mut() {
-                S::wrote(runner, &mut writes);
-            }
-        }
-        #[cfg(exact_native)]
-        if let (Some(carrier), Some(runner)) = (&self.dialogs, &mut self.runner) {
-            if let Some(note) = (carrier.hooks().diagnostic)(runner) {
-                runner.log(note.clone());
-                self.at.refusal.get_or_insert(note);
-            }
-        }
-        if self.map.is_some() {
-            if S::CALLS {
-                // The hook appends resource writes beyond the plan slots.
-                old.resize_with(writes.len(), || None);
-            }
-            self.at.details.push(Detail {
-                target,
-                handler,
-                old,
-                refusal: self.at.refusal.take(),
-            });
-        }
-        self.recheck_slots_after_write();
-        self.record_turn(Turn {
-            index: self.turns.len() as u64,
-            cause,
-            reads: Vec::new(),
-            writes,
-            verdict,
-            released,
-            cancelled,
-            url: self.at.url.clone(),
-            arrival: Default::default(),
-        });
-        verdict
-    }
     /// Collect the runner's committed effects. The route and its presentation are
     /// published from the same accepted change.
     fn effects(&mut self, delivered: Option<Ticket>) -> (Vec<Ticket>, Vec<Ticket>) {
@@ -727,7 +680,7 @@ impl<S: Answering> Interim<S> {
     fn site(&mut self, node: Node) -> Option<Site> {
         let runner = self.runner.as_ref()?;
         let at = build::At::Node(runner.site_of(node)?.0 .0 as usize);
-        let source = self.map.as_ref()?(at, &mut self.at.files)?;
+        let source = self.map.as_ref()?.at(at, &mut self.at.files)?;
         let style: Json = serde_json::from_str(&agent::node(runner, node)).ok()?;
         let tokens = style["style"]
             .as_object()?
@@ -751,15 +704,6 @@ fn committed<T>(cause: &mut Option<String>, result: Result<T, RunnerError>) -> V
     }
 }
 impl<S: Answering> Interim<S> {
-    fn posted_turns(&self, from: u64) -> Vec<Turn> {
-        self.turns
-            .iter()
-            .skip(from as usize)
-            .cloned()
-            .map(|turn| turn.map_record(ClockRecord::into_firing, Stamp::<S>::export))
-            .collect()
-    }
-
     fn post_worker_input(
         &mut self,
         event: Event,
@@ -862,7 +806,7 @@ impl<S: Answering> Interim<S> {
             None => return Verdict::Idle,
         };
         if S::Clock::SELECTED && matches!(event, Event::Clock { .. }) {
-            let from = self.turns.len();
+            let from = self.next_turn_index();
             let verdict = input(self, event, false);
             self.record_arrival_from(from, arrival);
             return verdict;
@@ -1327,6 +1271,12 @@ macro_rules! engine {
     }
     fn turns(&self, from: u64) -> Vec<Turn> {
         self.posted_turns(from)
+    }
+    fn next_turn_index(&self) -> u64 {
+        Interim::next_turn_index(self)
+    }
+    fn forget_turns(&mut self, before: u64) {
+        self.forget_records(before);
     }
     $($journal!($input);)?
 } };

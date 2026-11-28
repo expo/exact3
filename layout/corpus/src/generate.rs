@@ -29,6 +29,10 @@ pub enum Family {
     Replaced,
     Deep,
     Columns,
+    LineClamp,
+    ButtonContent,
+    GridStyle,
+    LengthMath,
 }
 
 impl Family {
@@ -40,6 +44,27 @@ impl Family {
         Self::Mixed,
         Self::Text,
     ];
+
+    pub fn minimum_admitted(self) -> usize {
+        match self {
+            Self::Columns => 200,
+            Self::ButtonContent => 500,
+            Self::LineClamp => 437,
+            Self::GridStyle | Self::LengthMath => 500,
+            family if family.refusal().is_some() => 0,
+            _ => 400,
+        }
+    }
+
+    pub fn refusal(self) -> Option<&'static str> {
+        match self {
+            Self::LineClamp => Some("line-clamp"),
+            Self::ButtonContent => Some("button-content-layout"),
+            Self::GridStyle => Some("grid-line"),
+            Self::LengthMath => Some("calc"),
+            _ => None,
+        }
+    }
 
     pub fn for_seed(seed: u64) -> Self {
         Corpus::for_seed(seed)
@@ -66,6 +91,10 @@ impl fmt::Display for Family {
             Self::Replaced => "replaced",
             Self::Deep => "deep",
             Self::Columns => "columns",
+            Self::LineClamp => "line-clamp",
+            Self::ButtonContent => "button-content",
+            Self::GridStyle => "grid-style",
+            Self::LengthMath => "length-math",
         })
     }
 }
@@ -135,6 +164,7 @@ pub fn generate(seed: u64) -> Node {
         Family::Replaced => scenarios::replaced(&mut random, scenario(seed).unwrap()),
         Family::Deep => scenarios::deep(&mut random, scenario(seed).unwrap()),
         Family::Columns => columns::document(&mut random, scenario(seed).unwrap()),
+        family => style_families::document(family, &mut random, scenario(seed).unwrap()),
     }
 }
 
@@ -142,6 +172,9 @@ pub fn generate(seed: u64) -> Node {
 mod columns;
 #[path = "scenarios.rs"]
 mod scenarios;
+#[path = "style_families.rs"]
+mod style_families;
+pub use style_families::probe_refusal;
 
 impl Family {
     pub fn strata(self) -> &'static [&'static str] {
@@ -155,6 +188,10 @@ impl Family {
             Self::Replaced => scenarios::REPLACED,
             Self::Deep => scenarios::DEEP,
             Self::Columns => columns::STRATA,
+            Self::LineClamp => style_families::CLAMP,
+            Self::ButtonContent => style_families::BUTTON,
+            Self::GridStyle => style_families::GRID,
+            Self::LengthMath => style_families::MATH,
             _ => &[],
         }
     }

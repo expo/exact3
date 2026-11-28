@@ -184,7 +184,7 @@ impl<E: LifecycleCore, P: LifecyclePublisher<E>> Lifecycle<E, P> {
 
     fn record(&mut self, input: SessionInput, verdict: Verdict) -> Verdict {
         self.records.push(SessionRecord {
-            after_turns: self.engine.core().turns.len() as u64,
+            after_turns: self.engine.core().next_turn_index(),
             input,
             verdict,
         });
@@ -214,9 +214,9 @@ impl<E: LifecycleCore, P: LifecyclePublisher<E>> Lifecycle<E, P> {
         if !<E::Source as Answering>::Clock::SELECTED {
             return run(&mut self.engine, &mut self.publisher);
         }
-        let before = self.engine.core().turns.len();
+        let before = self.engine.core().next_turn_index();
         let result = run(&mut self.engine, &mut self.publisher);
-        for turn in &mut self.engine.core().turns[before..] {
+        for turn in self.engine.core().turns_from_mut(before) {
             if let Cause::ClockFired(firing) = &mut turn.cause {
                 let firing = firing.firing_mut();
                 if firing.step.is_some_and(|step| step.scheduled_ms.is_some())
@@ -430,6 +430,12 @@ impl<E: LifecycleCore, P: LifecyclePublisher<E>> Engine for Lifecycle<E, P> {
     }
     fn turns(&self, from: u64) -> Vec<Turn> {
         self.engine.turns(from)
+    }
+    fn next_turn_index(&self) -> u64 {
+        self.engine.next_turn_index()
+    }
+    fn forget_turns(&mut self, before: u64) {
+        self.engine.forget_turns(before);
     }
 }
 

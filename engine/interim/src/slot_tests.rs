@@ -14,7 +14,7 @@ fn opened() -> Interim {
         Links::ALL,
     )
     .unwrap();
-    engine.map = Some(Box::new(|_, _| None));
+    engine.map = Some(build::development_map(|_, _| None));
     engine.open("/").unwrap();
     engine
 }
@@ -30,19 +30,20 @@ impl Platform for Fixed {
     }
 }
 
-fn press(engine: &mut impl Engine) -> Turn {
+fn press(engine: &mut impl LifecycleCore) -> Turn {
     press_button(engine, "add", Verdict::Accepted)
 }
 
-fn press_button(engine: &mut impl Engine, test_id: &str, verdict: Verdict) -> Turn {
+fn press_button(engine: &mut impl LifecycleCore, test_id: &str, verdict: Verdict) -> Turn {
     let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find {
         test_id: test_id.into(),
     }) else {
         panic!("the fixture has a {test_id} button");
     };
+    let from = engine.core().next_turn_index();
     assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
     assert_eq!(engine.run(), verdict);
-    engine.turns(0).pop().unwrap()
+    engine.turns(from).pop().unwrap()
 }
 
 #[test]
@@ -134,7 +135,7 @@ fn an_aborted_array_write_leaves_the_previous_value_for_the_next_record() {
         Links::ALL,
     )
     .unwrap();
-    engine.map = Some(Box::new(|_, _| None));
+    engine.map = Some(build::development_map(|_, _| None));
     engine.open("/").unwrap();
     engine.take_slot_work();
     let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find {
@@ -168,7 +169,10 @@ struct Restoring;
 
 impl DataSource for Restoring {
     fn query(&mut self, name: &str, args: &[Value]) -> Result<Value, DataError> {
-        Declared.query(name, args)
+        match (name, args) {
+            ("echo", [value]) => Ok(value.clone()),
+            _ => Declared.query(name, args),
+        }
     }
 }
 
@@ -201,7 +205,18 @@ impl Answering for Restoring {
     fn land(&mut self, _: &Plan, _: Ticket, reply: Reply) -> Result<Outcome, String> {
         http(reply)
     }
-    fn wrote(runner: &mut Runner<Self>, _: &mut Vec<Write>) {
+    fn wrote(runner: &mut Runner<Self>, writes: &mut Vec<Write>) {
+        assert!(
+            writes.is_empty(),
+            "the hook receives an empty resource-write vector"
+        );
+        if let Some(answer) = runner.resource("answer") {
+            writes.push(Write {
+                slot: "answer".into(),
+                value: json(answer),
+                source: None,
+            });
+        }
         if runner.slot("n") == Some(&Value::Number(0.)) {
             let seq = runner.seq();
             assert!(
@@ -233,12 +248,77 @@ fn a_reset_after_a_write_hook_records_the_new_runners_initial_slots() {
     assert_eq!(reset.writes, initial);
 }
 
+fn write_hook_order(seed: bool) {
+    let engine = contract::compile(
+        r#"shape Answer
+  number: number
+source read() as shape Answer
+  url "https://fixture.example/answer"
+component App
+  state first = 1
+  state second = 2
+  resource answer = read() as shape Answer else empty()
+  view
+    text `${first} ${second} ${answer.number}`
+"#,
+    )
+    .unwrap()
+    .encode();
+    let mut engine =
+        Calling::<Restoring>::new(&engine, 1, Box::new(Fixed), DEFAULT_VIEWPORT, Links::ALL)
+            .unwrap();
+    engine.open("/").unwrap();
+    let mut writes = engine.turns(0).pop().unwrap().writes;
+    if seed {
+        writes.rotate_right(1);
+    }
+    assert_eq!(
+        writes.iter().map(|w| w.slot.as_str()).collect::<Vec<_>>(),
+        ["first", "second", "answer"],
+        "the hook's resource write follows the slot writes"
+    );
+}
+
+#[test]
+fn the_write_hook_appends_resource_writes_after_slot_writes() {
+    write_hook_order(false);
+}
+
+#[test]
+#[should_panic(expected = "the hook's resource write follows the slot writes")]
+fn a_resource_write_before_slot_writes_fails_the_hook_check() {
+    write_hook_order(true);
+}
+
 #[test]
 fn present_options_differ_as_their_contents_do() {
     let some = |n: f64| Value::Option(Some(std::rc::Rc::new(Value::Number(n))));
     assert!(slots::certainly_different(&some(1.), &some(2.)));
     assert!(!slots::certainly_different(&some(0.), &some(-0.)));
-    assert!(!slots::certainly_different(&some(1.), &Value::Option(None)));
+    let none = Value::Option(None);
+    for content in [
+        Value::Number(-0.0),
+        Value::Bool(false),
+        Value::str("null"),
+        Value::list(vec![Value::Unit]),
+        Value::record(vec![Value::Unit]),
+    ] {
+        let present = Value::some(content);
+        assert_ne!(json(&present), json(&none));
+        assert!(slots::certainly_different(&present, &none));
+        assert!(slots::certainly_different(&none, &present));
+    }
+    for content in [
+        Value::Number(f64::NAN),
+        Value::Number(f64::INFINITY),
+        Value::Unit,
+        none.clone(),
+    ] {
+        let present = Value::some(content);
+        assert_eq!(json(&present), json(&none));
+        assert!(!slots::certainly_different(&present, &none));
+        assert!(!slots::certainly_different(&none, &present));
+    }
 }
 
 #[test]
@@ -257,7 +337,7 @@ fn a_store_adopted_by_the_write_hook_is_the_next_turns_old_value() {
                 Calling::<Restoring>::new(&plan, 1, Box::new(Fixed), DEFAULT_VIEWPORT, Links::ALL)
                     .unwrap();
             engine.slot_work.keep_after_write_hook = keep_after_write_hook;
-            engine.map = Some(Box::new(|_, _| None));
+            engine.map = Some(build::development_map(|_, _| None));
             engine.open("/").unwrap();
             assert_eq!(engine.turns(0)[0].writes[0].value, "0");
             assert_eq!(
@@ -267,6 +347,7 @@ fn a_store_adopted_by_the_write_hook_is_the_next_turns_old_value() {
             engine.take_slot_work();
             let start = Instant::now();
             let turn = press(&mut engine);
+            let old = engine.detail(turn.index).unwrap().old.clone();
             let work = engine.take_slot_work();
             if !keep_after_write_hook {
                 assert_eq!(work, [2; 2]);
@@ -275,7 +356,6 @@ fn a_store_adopted_by_the_write_hook_is_the_next_turns_old_value() {
                     start.elapsed().as_micros()
                 );
             }
-            let old = engine.detail(turn.index).unwrap().old.clone();
             (turn, old)
         };
 
@@ -350,12 +430,17 @@ fn array_engine(rows: usize, mapped: bool) -> Interim {
 }
 
 fn mapped_engine(source: &str, mapped: bool) -> Interim {
+    journal_engine(source, mapped, false)
+}
+
+fn journal_engine(source: &str, mapped: bool, eager: bool) -> Interim {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("app.contract");
     let (plan, map) = contract::compile_path_source_mapped(&path, source).unwrap();
     let bytes = plan.encode();
     let mut engine =
         Interim::from_plan(&bytes, 1, Box::new(Fixed), DEFAULT_VIEWPORT, Links::ALL).unwrap();
+    engine.slot_work.eager_records = eager;
     if mapped {
         engine
             .development_sites(&map.development_table(&bytes, directory.path()).unwrap())
@@ -372,6 +457,7 @@ fn fill_array_window(engine: &mut Interim, offset: f64) {
         panic!("the fixture has a list");
     };
     let sequence = engine.runner.as_ref().unwrap().seq();
+    let from = engine.next_turn_index();
     assert_eq!(
         engine.post(Event::Scroll {
             node,
@@ -382,7 +468,7 @@ fn fill_array_window(engine: &mut Interim, offset: f64) {
     );
     assert_eq!(engine.run(), Verdict::Accepted);
     assert!(engine.runner.as_ref().unwrap().seq() > sequence);
-    assert!(engine.turns(0).last().unwrap().writes.is_empty());
+    assert!(engine.turns(from).last().unwrap().writes.is_empty());
     let revision = engine
         .take_revision()
         .unwrap()
@@ -537,6 +623,13 @@ fn the_journal_uses_the_final_encoding_and_records_equal_arrays_once() {
     let initial_bytes = array_json(&engine).len();
     let first = replace(&mut engine);
     assert_eq!(first.writes[0].value, "[8,9]");
+    assert_eq!(
+        engine.detail(first.index).unwrap().old[0]
+            .as_ref()
+            .unwrap()
+            .len(),
+        initial_bytes
+    );
     assert_eq!(
         engine.take_slot_work(),
         [2, initial_bytes + first.writes[0].value.len()]
@@ -697,4 +790,285 @@ fn accepting_a_signed_zero_bit_difference_fails_the_json_check() {
         "{reason}"
     );
     println!("signed-zero seed refused: {reason}");
+}
+
+fn host_reader_work(
+    rows: usize,
+    mapped: bool,
+    latest: impl Fn(&Calling<Declared>) -> Option<u64>,
+) -> [usize; 2] {
+    let mut engine = Calling(mapped_engine(
+        &RECORD_FIXTURE.replace("ROWS", &rows.to_string()),
+        mapped,
+    ));
+    let mut find = |test_id: &str| {
+        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find {
+            test_id: test_id.into(),
+        }) else {
+            panic!("expected {test_id}");
+        };
+        Event::Press { node }
+    };
+    let append = find("append");
+    let small = find("add");
+    let step = |engine: &mut Calling<Declared>, event| {
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+    };
+    engine.take_slot_work();
+    step(&mut engine, append);
+    engine.forget_turns(1);
+    let start = Instant::now();
+    for from in 2..102 {
+        assert_eq!(latest(&engine), Some(from - 1));
+        step(&mut engine, small.clone());
+        assert_eq!(latest(&engine), Some(from));
+        let mut heads = engine.call_turn_heads(from);
+        let head = heads.next().expect("the press recorded a turn");
+        assert_eq!((head.index, head.verdict), (from, Verdict::Accepted));
+        assert!(matches!(head.cause, Cause::Event(input) if input == &small));
+        assert!(heads.next().is_none());
+    }
+    let work = engine.take_slot_work();
+    println!(
+        "{rows} rows | 100 reader steps | {work:?} | {:?}",
+        start.elapsed()
+    );
+    work
+}
+
+#[test]
+fn turn_heads_do_not_encode_recorded_writes() {
+    for rows in [100, 10_000] {
+        for mapped in [false, true] {
+            assert_eq!(
+                host_reader_work(rows, mapped, Calling::latest_turn_index),
+                [0; 2],
+                "turn-head readers encoded recorded writes"
+            );
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "turn-head readers encoded recorded writes")]
+fn owned_turn_exports_fail_the_turn_head_cost_law() {
+    assert_eq!(
+        host_reader_work(10_000, false, |engine| engine
+            .latest_turn()
+            .map(|turn| turn.index)),
+        [0; 2],
+        "turn-head readers encoded recorded writes"
+    );
+}
+
+#[test]
+fn changing_a_record_option_encodes_no_unread_json() {
+    for mapped in [false, true] {
+        let source = include_str!("../../../contract/corpus/records.contract");
+        let plan = contract::compile(source).unwrap().encode();
+        let mut engine =
+            Calling::<Restoring>::new(&plan, 1, Box::new(Fixed), DEFAULT_VIEWPORT, Links::ALL)
+                .unwrap();
+        if mapped {
+            engine.map = Some(build::development_map(|_, _| None));
+        }
+        engine.open("/").unwrap();
+        engine.take_slot_work();
+        for (test_id, value) in [
+            ("retitle", r#"["Errands","eggs",false]"#),
+            ("discard", "null"),
+        ] {
+            let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find {
+                test_id: test_id.into(),
+            }) else {
+                panic!("expected {test_id}");
+            };
+            let index = engine.next_turn_index();
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            assert_eq!(
+                engine.take_slot_work(),
+                [0; 2],
+                "{test_id} encoded an unread option"
+            );
+            let turn = &engine.turns(index)[0];
+            assert_eq!(turn.writes.len(), 1);
+            assert_eq!(
+                (turn.writes[0].slot.as_str(), turn.writes[0].value.as_str()),
+                ("draft", value)
+            );
+            assert_eq!(engine.take_slot_work()[0], 1);
+        }
+    }
+}
+
+fn check_unread_append(eager: bool) {
+    for rows in [100, 10_000] {
+        for mapped in [false, true] {
+            let mut engine = journal_engine(&edit_source(rows), mapped, eager);
+            let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find {
+                test_id: "add".into(),
+            }) else {
+                panic!("expected an append button");
+            };
+            for forget in [false, true] {
+                let index = engine.next_turn_index();
+                engine.take_slot_work();
+                let started = Instant::now();
+                assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+                if forget {
+                    engine.forget_turns(index);
+                }
+                let work = engine.take_slot_work();
+                println!(
+                    "{rows} rows | map {mapped} | forget {forget} | append | {work:?} | {:?}",
+                    started.elapsed()
+                );
+                assert_eq!(work, [0; 2], "unread append encoded a recorded value");
+                assert_eq!(engine.next_turn_index(), index + 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn recording_an_unread_append_spends_no_json_at_either_size() {
+    check_unread_append(false);
+}
+
+#[test]
+#[should_panic(expected = "unread append encoded a recorded value")]
+fn seeded_eager_encoding_fails_the_unread_append_law() {
+    check_unread_append(true);
+}
+
+const RECORD_FIXTURE: &str = r#"component App
+  state n = 1
+  state divisor = 1
+  state draft = ""
+  state items = range(ROWS)
+  derive shown = 10 / divisor
+  action add
+    n = n + 1
+  action append
+    items = items.concat([3])
+  action typed(v: string)
+    draft = v
+  action abort
+    n = n + 1
+    divisor = 0
+  view
+    column
+      button testId="add" press=add
+        text `${shown}`
+      button testId="append" press=append
+        text `${items.length}`
+      button testId="abort" press=abort
+        text "Abort"
+      input testId="field" value=draft input=typed aria-label="Draft"
+      list virtualized=true testId="list" height=96 width="100%" estimated-item-height=32
+        for i in range(100) key=i
+          text `Row ${i}` height=32
+"#;
+
+fn record_transcript(
+    source: &str,
+    mapped: bool,
+    eager: bool,
+    seed_current: bool,
+) -> Vec<(Turn, Option<Detail>)> {
+    let mut engine = journal_engine(source, mapped, eager);
+    let mut find = |id: &str| {
+        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id: id.into() })
+        else {
+            panic!("expected {id} in the record fixture");
+        };
+        node
+    };
+    let small = Event::Press { node: find("add") };
+    let append = Event::Press {
+        node: find("append"),
+    };
+    let field = find("field");
+    let list = find("list");
+    let abort = Event::Press {
+        node: find("abort"),
+    };
+    let scroll = |offset| Event::Scroll {
+        node: list,
+        motion: ScrollMotion::Offset(offset),
+        position: None,
+    };
+    for (event, verdict) in [
+        (small.clone(), Verdict::Accepted),
+        (
+            Event::Text {
+                node: field,
+                text: "a\n\"é".into(),
+            },
+            Verdict::Accepted,
+        ),
+        (scroll(96.), Verdict::Accepted),
+        (scroll(128.), Verdict::Accepted),
+        (append.clone(), Verdict::Accepted),
+        (abort, Verdict::CommitRefused),
+        (small, Verdict::Accepted),
+        (append, Verdict::Accepted),
+    ] {
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), verdict);
+        while let Some(revision) = engine.take_revision().unwrap() {
+            let h = revision.header;
+            assert_eq!(
+                engine.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
+                Verdict::Accepted,
+            );
+        }
+    }
+    if seed_current {
+        let current = engine.runner.as_ref().unwrap().slot("n").unwrap().clone();
+        let write = &mut engine.turns[1].as_mut().unwrap().writes[0];
+        assert_eq!(write.slot, "n");
+        write.value = record::KeptValue::Value(current);
+    }
+    engine
+        .turns(0)
+        .into_iter()
+        .map(|turn| {
+            let detail = engine.detail(turn.index).cloned();
+            (turn, detail)
+        })
+        .collect()
+}
+
+fn check_record_transcript(seed_current: bool) {
+    for rows in [100, 10_000] {
+        let source = RECORD_FIXTURE.replace("ROWS", &rows.to_string());
+        for mapped in [false, true] {
+            let expected = record_transcript(&source, mapped, true, false);
+            let observed = record_transcript(&source, mapped, false, seed_current);
+            assert_eq!(expected.len(), 9);
+            assert_eq!(observed.len(), expected.len());
+            for ((actual, detail), (eager, eager_detail)) in observed.into_iter().zip(expected) {
+                assert!(
+                    actual == eager && detail == eager_detail,
+                    "record transcript differs at turn {} with {rows} rows and map {mapped}",
+                    eager.index
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn deferred_record_transcripts_equal_eager_records() {
+    check_record_transcript(false);
+}
+
+#[test]
+#[should_panic(expected = "record transcript differs at turn 1")]
+fn seeded_live_value_fails_the_record_transcript() {
+    check_record_transcript(true);
 }

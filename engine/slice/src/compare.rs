@@ -97,6 +97,9 @@ impl<E: Engine> Engine for Recorded<'_, E> {
     fn turns(&self, from: u64) -> Vec<Turn> {
         self.engine.turns(from)
     }
+    fn next_turn_index(&self) -> u64 {
+        self.engine.next_turn_index()
+    }
 }
 struct Rows<'a>(&'a Tables, BTreeMap<String, String>);
 impl Visit for Rows<'_> {

@@ -17,13 +17,14 @@ pub struct Session<E: Engine> {
     carried: BTreeMap<String, Exchange>,
     output: String,
     settle: fn(&mut SessionLoader<E>),
+    turns: TurnRetention,
 }
 
 impl<S: Answering> Session<Calling<S>> {
     pub fn prepared<const OPEN: bool>(engine: Calling<S>) -> Result<Self, String> {
         let mut engine: SessionLoader<Calling<S>> =
             Loaded::with_turn_count(engine, Faults::default(), BODY_CEILING, |engine| {
-                engine.retained_turn_count()
+                engine.next_turn_index() as usize
             });
         if OPEN {
             engine.open("/").map_err(|e| format!("{e:?}"))?;
@@ -34,6 +35,7 @@ impl<S: Answering> Session<Calling<S>> {
             carried: BTreeMap::new(),
             output: String::new(),
             settle: |_| {},
+            turns: TurnRetention::Forgetting,
         })
     }
 }
@@ -58,17 +60,19 @@ impl<E: Engine> Session<E> {
             carried: BTreeMap::new(),
             output: String::new(),
             settle: |_| {},
+            turns: TurnRetention::Forgetting,
         }
     }
 
     #[doc(hidden)]
-    pub fn settler(&self) -> fn(&mut SessionLoader<E>) {
-        self.settle
+    pub fn settler(&self) -> impl FnOnce(&mut SessionLoader<E>) + use<E> {
+        let (turns, hook) = (self.turns, self.settle);
+        move |loaded| turns.settle(loaded, hook)
     }
 
     #[doc(hidden)]
     pub fn run(&mut self) -> bool {
-        let settle = self.settle;
+        let settle = self.settler();
         let result = self.engine().and_then(|e| {
             let verdict = e.run();
             settle(e);
@@ -77,6 +81,45 @@ impl<E: Engine> Session<E> {
                 v => Err(format!("turn {v:?}; inspect the engine record")),
             }
         });
+        self.record(result)
+    }
+
+    pub fn open(&mut self, original: &str) -> bool {
+        let settle = self.settler();
+        let url = original.strip_prefix("exact3://").unwrap_or(original);
+        let result = self.engine().and_then(|e| {
+            e.open(url)
+                .map_err(|e| format!("unknown location {original}: {e:?}; open exact3:///"))?;
+            settle(e);
+            Ok(())
+        });
+        self.record(result)
+    }
+
+    #[doc(hidden)]
+    pub fn keep_turns(&mut self) {
+        self.turns = TurnRetention::Keeping;
+    }
+
+    #[doc(hidden)]
+    pub fn read_turns(&mut self) {
+        if !matches!(self.turns, TurnRetention::Keeping) {
+            self.turns = TurnRetention::Reading;
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn finish_reading_turns(&mut self) {
+        if matches!(self.turns, TurnRetention::Reading) {
+            self.turns = TurnRetention::Forgetting;
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn record_acknowledgement(&mut self, result: Result<(), String>) -> bool {
+        if result.is_err() {
+            self.finish_reading_turns();
+        }
         self.record(result)
     }
 
@@ -105,21 +148,6 @@ impl<E: Engine> Session<E> {
                 "resize {v:?}; supply positive finite viewport and body font"
             ))
         }
-    }
-    pub fn open(&mut self, original: &str) -> bool {
-        let settle = self.settle;
-        let url = original.strip_prefix("exact3://").unwrap_or(original);
-        let result = self.engine().and_then(|e| {
-            e.open(url)
-                .map(|_| ())
-                .map_err(|e| format!("unknown location {original}: {e:?}; open exact3:///"))
-        });
-        if result.is_ok() {
-            if let Some(e) = &mut self.engine {
-                settle(e);
-            }
-        }
-        self.record(result)
     }
     pub fn record(&mut self, result: Result<(), String>) -> bool {
         let (accepted, error) = match result {
@@ -217,6 +245,12 @@ macro_rules! core_entries {
             s.run()
         }
         /// # Safety
+        /// Session is live and exclusive. Call before the first development drive.
+        #[export_name = concat!($prefix, "keep_turns")]
+        pub unsafe extern "C" fn exact_session_keep_turns(raw: *mut c_void) {
+            (*raw.cast::<$crate::captured_session::Session<$engine>>()).keep_turns();
+        }
+        /// # Safety
         /// Session and acknowledgement are live; session is exclusive.
         #[export_name = concat!($prefix, "acknowledge")]
         pub unsafe extern "C" fn exact_session_acknowledge(
@@ -230,7 +264,7 @@ macro_rules! core_entries {
                     "acknowledgement {v:?}; acknowledge the revision presented"
                 )),
             });
-            s.record(r)
+            s.record_acknowledgement(r)
         }
         /// # Safety
         /// Session is exclusive and len writable; drains the refusal, borrowed until the next output.

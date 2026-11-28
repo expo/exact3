@@ -189,12 +189,12 @@ pub fn run_captured<S: Answering>(
 
 pub fn run_recorded<S: Answering>(
     loaded: &mut SessionLoader<Calling<S>>,
-    settle: fn(&mut SessionLoader<Calling<S>>),
+    settle: impl FnOnce(&mut SessionLoader<Calling<S>>),
     run: impl FnOnce(&mut SessionLoader<Calling<S>>) -> Verdict,
 ) -> (Verdict, bool) {
-    let before = loaded.engine.latest_turn().map(|turn| turn.index);
+    let before = loaded.engine.next_turn_index();
     let verdict = run(loaded);
-    let recorded = loaded.engine.latest_turn().map(|turn| turn.index) != before;
+    let recorded = loaded.engine.next_turn_index() != before;
     if recorded {
         settle(loaded);
     }
@@ -682,8 +682,9 @@ mod dialogs {
                 format!("dialog acknowledgement {verdict:?}; acknowledge the applied revision")
             })
         });
-        session
-            .record(result.and_then(|commands| deliver_dialog_commands(commands, context, receive)))
+        session.record_acknowledgement(
+            result.and_then(|commands| deliver_dialog_commands(commands, context, receive)),
+        )
     }
 
     #[no_mangle]
@@ -839,7 +840,7 @@ pub unsafe extern "C" fn exact_clock_shown_field_completed_with_cursor(
     let session = &mut *raw.cast::<FieldSession>();
     let from = session
         .engine()
-        .map_or(0, |loaded| loaded.engine.retained_turn_count());
+        .map_or(0, |loaded| loaded.engine.next_turn_index());
     let accepted = exact_clock_shown_field_completed(
         raw,
         target,
@@ -853,7 +854,8 @@ pub unsafe extern "C" fn exact_clock_shown_field_completed_with_cursor(
         queued,
     );
     if *queued {
-        *cursor = from;
+        (*raw.cast::<FieldSession>()).read_turns();
+        *cursor = from as usize;
     }
     accepted
 }
@@ -874,17 +876,20 @@ pub unsafe extern "C" fn exact_clock_shown_field_verdict(
     let Ok(loaded) = session.engine() else {
         return false;
     };
-    for turn in loaded.engine.call_turns(*cursor as u64) {
-        *cursor += 1;
-        if let Cause::Event(Event::Observed { record, .. }) = &turn.cause {
-            if record.interaction == interaction
-                && record.kind == exact_scene::Observed::Value as u32
-                && record.phase == exact_scene::Phase::Completed as u32
-            {
-                *accepted = turn.verdict == Verdict::Accepted;
-                return true;
-            }
-        }
-    }
-    false
+    // Heads borrow the cause and verdict; exporting a record would encode its written values.
+    let found = loaded
+        .engine
+        .call_turn_heads(*cursor as u64)
+        .find(|turn| {
+            *cursor = turn.index as usize + 1;
+            matches!(turn.cause, Cause::Event(Event::Observed { record, .. })
+                if record.interaction == interaction
+                    && record.kind == exact_scene::Observed::Value as u32
+                    && record.phase == exact_scene::Phase::Completed as u32)
+        })
+        .map(|turn| turn.verdict);
+    let Some(verdict) = found else { return false };
+    *accepted = verdict == Verdict::Accepted;
+    session.finish_reading_turns();
+    true
 }

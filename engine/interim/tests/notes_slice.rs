@@ -40,6 +40,50 @@ fn notes_slice() {
 }
 
 #[test]
+fn a_slice_step_reads_only_its_own_write_after_forgetting() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("app.contract");
+    std::fs::write(
+        &source,
+        r#"component App
+  state count = 0
+  action increment
+    count = count + 1
+  view
+    button press=increment testId="increment"
+      text `${count}`
+"#,
+    )
+    .unwrap();
+    let mut engine = Interim::new(&source, 1).unwrap();
+    engine.open("/").unwrap();
+    let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find {
+        test_id: "increment".into(),
+    }) else {
+        panic!("expected increment");
+    };
+    for _ in 0..2 {
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+    }
+    engine.forget_turns(2);
+    std::fs::write(
+        directory.path().join("slice.toml"),
+        r#"
+[[step]]
+name = "increment after forgetting"
+holds = true
+events = [{ press = "increment" }]
+writes = [{ slot = "count", value = "3", source = "count = count + 1" }]
+"#,
+    )
+    .unwrap();
+    let report = exact_engine_slice::run(&mut engine, directory.path()).unwrap();
+    let failures = report.failures();
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
 fn save_uses_a_title_owned_by_the_open_note() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/app.contract");
     let url = "https://notes.example/notes/0";

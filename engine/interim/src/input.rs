@@ -61,8 +61,8 @@ impl<S: Answering> Interim<S> {
 
     /// The viewport and turn boundary read by the image report catalogue.
     #[doc(hidden)]
-    pub fn scroll_publication_inputs(&self) -> (Viewport, usize, bool) {
-        let scroll = self.turns.last().is_some_and(|turn| {
+    pub fn scroll_publication_inputs(&self) -> (Viewport, u64, bool) {
+        let scroll = self.last_record().is_some_and(|turn| {
             turn.verdict == Verdict::Accepted
                 && match &turn.cause {
                     Cause::Event(Event::Scroll { .. }) => true,
@@ -72,12 +72,7 @@ impl<S: Answering> Interim<S> {
                     _ => false,
                 }
         });
-        (self.viewport, self.turns.len(), scroll)
-    }
-
-    /// The number of turns in the engine's retained record.
-    pub fn retained_turn_count(&self) -> usize {
-        self.turns.len()
+        (self.viewport, self.next_turn_index(), scroll)
     }
 
     pub(super) fn report_layout(&self) -> ScrollLayout {
@@ -251,7 +246,7 @@ impl<S: Answering> Interim<S> {
                     &mut layout,
                 )
                 .ok();
-            self.turns.last_mut().expect("scroll turn").cause = Cause::Event(Event::Scroll {
+            self.last_record_mut().expect("scroll turn").cause = Cause::Event(Event::Scroll {
                 node,
                 motion,
                 position,
@@ -1216,7 +1211,7 @@ impl<S: Answering> Interim<S> {
                     arrival,
                 })
                 .expect("a selected deadline records its firing");
-                let from = me.turns.len();
+                let from = me.next_turn_index();
                 let verdict = me.clock_step(Cause::ClockFired(firing), cutoff_ms);
                 me.retire_after_commit(verdict == Verdict::CommitRefused);
                 if let Some(arrival) = arrival {
@@ -1225,7 +1220,7 @@ impl<S: Answering> Interim<S> {
                 if let Some(samples) = &samples {
                     let now = me.runner.as_ref().expect("an open runner").now_ms();
                     let Some(Cause::ClockFired(firing)) =
-                        me.turns.last_mut().map(|turn| &mut turn.cause)
+                        me.last_record_mut().map(|turn| &mut turn.cause)
                     else {
                         unreachable!("the firing wrote its turn");
                     };
@@ -1273,7 +1268,7 @@ impl<S: Answering> Interim<S> {
         {
             return Verdict::AppRefused;
         }
-        let from = self.turns.len();
+        let from = self.next_turn_index();
         let run = |me: &mut Self| {
             let runner = me.runner.as_ref().expect("an open runner");
             let scheduled = runner.timer_due_ms().filter(|due| *due <= cutoff);

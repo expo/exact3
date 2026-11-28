@@ -10,9 +10,8 @@ use super::*;
 use exact_store_api::{Bound, Operation, Range};
 
 /// The descriptors a handle holds between calls: the run files' cap, the live and frozen
-/// logs, the slots and the lease. A call adds at most one more for as long as it writes a
-/// manifest, syncs a directory or reads a list page, so the handle's whole ceiling is one
-/// above this.
+/// logs, the slots and the lease. A call adds at most one more for as long as it syncs a
+/// directory or reads a list page, so the handle's whole ceiling is one above this.
 const BETWEEN_CALLS: u64 = CAP as u64 + 4;
 
 fn volume(h: &Handle) -> &Rc<RefCell<Volume>> {

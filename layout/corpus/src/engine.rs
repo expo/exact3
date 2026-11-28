@@ -52,6 +52,16 @@ pub(crate) struct Seeds {
     /// Swaps the published `Fragment.index` of an inline box's first two
     /// pieces, leaving their rectangles where they are.
     pub swap_piece_indices: bool,
+    /// Stores a length comparison's argument at this index in place of the
+    /// comparison: a seed that deletes the comparison rule.
+    pub math_argument: Option<usize>,
+    /// Lays every clamped box out unclamped: a seed that deletes the clamp.
+    pub no_clamp: bool,
+    /// Lays every button out at its offer: a seed that deletes the fit.
+    pub no_fit: bool,
+    /// Resets block-level inline alignment to `normal`: a seed that deletes
+    /// the alignment rules.
+    pub no_alignment: bool,
     /// Every percentage length reaches the engine as `calc()` of itself.
     pub percent_calc: bool,
     /// Counts the host's work: layouts, measurement posts and lookups.
@@ -77,6 +87,20 @@ pub fn read_for(corpus: crate::ranges::Corpus, document: &Node) -> Result<Readin
     read_in_host(document, &seeds, measured_gutters())
 }
 
+/// Reads a document under seeds, as `read_for` reads it from the corpus.
+#[cfg(test)]
+pub(crate) fn read_seeded_for(
+    corpus: crate::ranges::Corpus,
+    document: &Node,
+    seeds: Seeds,
+) -> Result<Reading, String> {
+    let seeds = Seeds {
+        current: corpus.current(),
+        ..seeds
+    };
+    read_in_host(document, &seeds, measured_gutters())
+}
+
 #[cfg(test)]
 pub fn read_with_gutters(document: &Node, pixels: [u16; 2]) -> Result<Reading, String> {
     read_in_host(document, &Seeds::default(), pixels)
@@ -92,6 +116,9 @@ pub(crate) fn read_seeded(document: &Node, seeds: &Seeds) -> Result<Reading, Str
 /// exceeds the scrollport, posts its gutter and lays out again, until no bar
 /// changes; bars are only added, so the rounds end.
 fn read_in_host(document: &Node, seeds: &Seeds, pixels: [u16; 2]) -> Result<Reading, String> {
+    if let Some(reason) = crate::generate::probe_refusal(document) {
+        return Ok(Reading::Refused(reason.into()));
+    }
     let policies = crate::scroll_hosts::policies(document);
     let mut bars = crate::scroll_hosts::initial(&policies, seeds.current);
     let measure = seeds.current && policies.iter().any(|p| p.contains(&Overflow::Auto));
@@ -239,7 +266,8 @@ fn lay_out(
     bars: &[[bool; 2]],
     measurements: Option<&Measurements>,
 ) -> Result<Result<(Vec<Emitted>, Info), Reading>, String> {
-    let (mut tree, root, inline, keys) = build(document, pixels, bars)?;
+    let (mut tree, root, inline, keys, features) =
+        build(document, pixels, bars, seeds.math_argument)?;
     if seeds.percent_calc {
         for &key in &keys {
             let mut style = tree.style(key).clone();
@@ -265,21 +293,100 @@ fn lay_out(
         select: exact_text_balance::select,
         max_lines: BALANCED_LINES,
     });
+    let Features {
+        mut clamps,
+        mut buttons,
+        mut aligned,
+        ..
+    } = features;
+    if seeds.no_clamp {
+        clamps.clear();
+    }
+    if seeds.no_fit {
+        buttons.values_mut().for_each(|fits| *fits = false);
+    }
+    if seeds.no_alignment {
+        for &key in &keys {
+            let Some(parent) = tree.parent(key) else {
+                continue;
+            };
+            if !matches!(
+                tree.style(parent).display,
+                Display::Block | Display::InlineBlock
+            ) {
+                continue;
+            }
+            let mut style = tree.style(key).clone();
+            style.grid_item.justify_self = GridAlignment::Standard(AlignSelf::Auto);
+            tree.set_style(key, style);
+            let mut style = tree.style(parent).clone();
+            style.grid_container.justify_items = GridAlignment::Standard(AlignSelf::Normal);
+            tree.set_style(parent, style);
+        }
+        aligned = false;
+    }
+    let clamps = Rc::new(clamps);
+    let clamp_sizes = exact_layout_block::ClampSizes::default();
     let registry = registry.with_configured_factory(move |question| {
         let measured = measurements
             .as_ref()
             .filter(|_| matches!(question.kind, QuestionKind::Measure(_)));
-        let frame: Result<Box<dyn SolverFrame>, LayoutRefusal> = match question.solver {
-            Solver::Block if panicking => Ok(Box::new(Panicking)),
-            Solver::Block => Ok(Box::new(
-                exact_layout_block::BlockFrame::new(&question.kind)
+        // The alignment rules are linked only for a tree that asks for them.
+        let block = move |kind: &QuestionKind| -> Box<dyn SolverFrame> {
+            let frame = exact_layout_block::BlockFrame::new(kind);
+            let frame = if aligned {
+                frame.with_block_alignment()
+            } else {
+                frame
+            };
+            Box::new(
+                frame
                     .with_font_services(Box::new(Ahem { metrics }))
                     .with_inline_policies(None, balance),
-            )),
-            Solver::Flex if measured.is_some() => flex(question.node, &question.kind),
-            Solver::Grid if measured.is_some() => grid(question.node, &question.kind),
-            _ => return None,
+            )
         };
+        let clamp_sizes = clamp_sizes.clone();
+        let clamps = clamps.clone();
+        let node = question.node;
+        // The clamp frame is built only for a tree that has a clamp.
+        let block = move |kind: &QuestionKind| -> Box<dyn SolverFrame> {
+            if clamps.is_empty() {
+                block(kind)
+            } else {
+                Box::new(exact_layout_block::ClampFrame::new(
+                    kind,
+                    clamps.get(&node).copied(),
+                    clamp_sizes.clone(),
+                    block,
+                ))
+            }
+        };
+        let frame: Result<Box<dyn SolverFrame>, LayoutRefusal> =
+            match (question.solver, buttons.get(&node)) {
+                (Solver::Block, _) if panicking => Ok(Box::new(Panicking)),
+                (Solver::Block, Some(&fits)) => Ok(Box::new(exact_layout_block::ButtonFrame::new(
+                    &question.kind,
+                    fits,
+                    move |kind| Ok(block(kind)),
+                ))),
+                (Solver::Block, None) => Ok(block(&question.kind)),
+                (Solver::Flex | Solver::Grid, Some(&fits)) => {
+                    let factory = if question.solver == Solver::Flex {
+                        flex
+                    } else {
+                        grid
+                    };
+                    let frame: Box<dyn SolverFrame> = Box::new(
+                        exact_layout_block::ButtonFrame::new(&question.kind, fits, move |kind| {
+                            factory(node, kind)
+                        }),
+                    );
+                    Ok(frame)
+                }
+                (Solver::Flex, None) if measured.is_some() => flex(question.node, &question.kind),
+                (Solver::Grid, None) if measured.is_some() => grid(question.node, &question.kind),
+                _ => return None,
+            };
         Some(frame.map(|frame| {
             if let Some(measured) = measured {
                 measured.observe(frame)
@@ -385,7 +492,9 @@ fn insert(
     bars: &[[bool; 2]],
     inline: &mut Vec<bool>,
     keys: &mut Vec<NodeKey>,
+    features: &mut Features,
     hidden: bool,
+    parent_grid_lines: Option<&[exact_layout_grid::GridLineNames; 2]>,
 ) -> Result<(), String> {
     let index = inline.len();
     let (mut style, text_style) = node.computed(
@@ -393,6 +502,94 @@ fn insert(
         tree.text_style(parent),
         tree.style(parent).display,
     );
+    if node.element == crate::document::Element::Button {
+        exact_layout_block::configure_button_content(&mut style).map_err(str::to_owned)?;
+    }
+    use crate::property::{Kind, Property};
+    if let Some(Property::MathWidth(crate::property::LengthMath(percentage, pixels))) =
+        node.get(Kind::MathWidth)
+    {
+        let sum = CalcExpression {
+            px: f64::from(*pixels),
+            percent: percentage.to_string().parse().map_err(str::to_owned)?,
+            ..Default::default()
+        };
+        let minimum = CalcExpression {
+            px: 2.,
+            ..Default::default()
+        };
+        let arguments: Vec<CalcValue> = vec![minimum.into(), sum.into()];
+        let comparison = match features.math_argument {
+            Some(at) => arguments[at].clone(),
+            None => CalcValue::compare(CalcFunction::Max, arguments).map_err(str::to_owned)?,
+        };
+        style.size[0] = LengthValue::Calc(tree.calc.insert_value(comparison));
+    }
+    let mut grid_lines =
+        if let Some(Property::NamedColumns(template)) = node.get(Kind::NamedColumns) {
+            let (sizes, lines) = exact_layout_grid::GridLineNames::split_template(template)
+                .map_err(str::to_owned)?;
+            style.grid.columns = sizes
+                .split_ascii_whitespace()
+                .map(|size| {
+                    size.strip_suffix("px")
+                        .and_then(|n| n.parse::<f32>().ok())
+                        .map(|px| GridTrackSize::Length(LengthValue::Px(px)))
+                        .ok_or_else(|| {
+                            "expected a pixel track in the generated named template".to_owned()
+                        })
+                })
+                .collect::<Result<_, _>>()?;
+            Some([Default::default(), lines])
+        } else {
+            None
+        };
+    if let Some(Property::NamedAreas(areas)) = node.get(Kind::NamedAreas) {
+        let rows: Vec<&str> = areas
+            .split('\'')
+            .map(str::trim)
+            .filter(|row| !row.is_empty())
+            .collect();
+        let [row_names, column_names] =
+            exact_layout_grid::GridLineNames::from_areas(&rows).map_err(str::to_owned)?;
+        // The area matrix sizes the explicit grid even where no item names
+        // an area; tracks past the template take `grid-auto-rows` and
+        // `grid-auto-columns` in turn.
+        let [row_count, column_count] = exact_layout_grid::GridLineNames::area_tracks(&rows);
+        let auto = style.grid_container.auto_tracks.clone();
+        for (tracks, count, pattern) in [
+            (&mut style.grid.rows, row_count, &auto[1]),
+            (&mut style.grid.columns, column_count, &auto[0]),
+        ] {
+            let template = tracks.len();
+            while tracks.len() < count {
+                let next = pattern
+                    .get((tracks.len() - template) % pattern.len().max(1))
+                    .cloned()
+                    .unwrap_or(GridTrackSize::Auto);
+                tracks.push(next);
+            }
+        }
+        let lines = grid_lines.get_or_insert_with(Default::default);
+        lines[0].merge(&row_names);
+        lines[1].merge(&column_names);
+    }
+    let names = || parent_grid_lines.ok_or("missing named grid template");
+    if let Some(Property::NamedColumn(name)) = node.get(Kind::NamedColumn) {
+        style.grid_item.placement[0][0] = names()?[1].resolve_edge(name, false)?;
+    }
+    if let Some(Property::NamedColumnEnd(name)) = node.get(Kind::NamedColumnEnd) {
+        style.grid_item.placement[0][1] = names()?[1].resolve_edge(name, true)?;
+    }
+    if let Some(Property::NamedArea(name)) = node.get(Kind::NamedArea) {
+        for axis in 0..2 {
+            let lines = &names()?[1 - axis];
+            style.grid_item.placement[axis] = [
+                lines.resolve_edge(name, false)?,
+                lines.resolve_edge(name, true)?,
+            ];
+        }
+    }
     style.scrollbar_gutter =
         crate::scroll_hosts::gutters(bars[index], style.writing.direction, pixels);
     let hidden = hidden || style.display == Display::None;
@@ -407,6 +604,7 @@ fn insert(
     }
     tree.set_text_style(key, text_style);
     keys.push(key);
+    features.read(node, tree, key, parent);
     if let Some(metrics) = node.element.leaf_metrics() {
         tree.set_measured_leaf(key, tree.epoch(key), Some(Rc::new(metrics)))
             .map_err(|_| {
@@ -420,9 +618,57 @@ fn insert(
         tree.set_text(key, node.text.clone());
     }
     for child in &node.children {
-        insert(child, tree, key, pixels, bars, inline, keys, hidden)?;
+        insert(
+            child,
+            tree,
+            key,
+            pixels,
+            bars,
+            inline,
+            keys,
+            features,
+            hidden,
+            grid_lines.as_ref(),
+        )?;
     }
     Ok(())
+}
+
+/// What the document's boxes ask of the solvers, read as they are inserted:
+/// the frames for a clamp, a button or block alignment are built only for a
+/// tree that has one.
+#[derive(Default)]
+struct Features {
+    /// The boxes with a legacy line clamp and an automatic block size;
+    /// `probe_refusal` has refused every other spelling.
+    clamps: std::collections::HashMap<NodeKey, std::num::NonZeroU8>,
+    /// Each button, and whether its automatic inline size fits its content.
+    buttons: std::collections::HashMap<NodeKey, bool>,
+    /// Whether a box asks a block container for an inline position.
+    aligned: bool,
+    /// `Seeds::math_argument`.
+    math_argument: Option<usize>,
+}
+
+impl Features {
+    fn read(&mut self, node: &Node, tree: &SimpleTree, key: NodeKey, parent: NodeKey) {
+        use crate::property::{Kind, Property, Size};
+        let style = tree.style(key);
+        let parent_style = tree.style(parent);
+        if let Some(Property::LegacyClamp(lines)) = node.get(Kind::LegacyClamp) {
+            if matches!(
+                node.get(Kind::Height),
+                None | Some(Property::Height(Size::Auto))
+            ) {
+                self.clamps.insert(key, *lines);
+            }
+        }
+        if node.element == crate::document::Element::Button {
+            let fits = exact_layout_block::button_fits(style, Some(parent_style.display));
+            self.buttons.insert(key, fits);
+        }
+        self.aligned |= exact_layout_block::requests_alignment(style, parent_style);
+    }
 }
 
 /// The tree: the 800 × 600 shell at key 0, then the authored boxes in preorder.
@@ -430,13 +676,18 @@ fn build(
     document: &Node,
     pixels: [u16; 2],
     bars: &[[bool; 2]],
-) -> Result<(SimpleTree, NodeKey, Vec<bool>, Vec<NodeKey>), String> {
+    math_argument: Option<usize>,
+) -> Result<(SimpleTree, NodeKey, Vec<bool>, Vec<NodeKey>, Features), String> {
     let mut tree = SimpleTree::default();
     let (style, text) = viewport().computed(Direction::Ltr, &TextStyle::default(), Display::Block);
     let root = tree.insert(None, style);
     tree.set_text_style(root, text);
     let mut inline = Vec::new();
     let mut keys = Vec::new();
+    let mut features = Features {
+        math_argument,
+        ..Features::default()
+    };
     insert(
         document,
         &mut tree,
@@ -445,9 +696,11 @@ fn build(
         bars,
         &mut inline,
         &mut keys,
+        &mut features,
         false,
+        None,
     )?;
-    Ok((tree, root, inline, keys))
+    Ok((tree, root, inline, keys, features))
 }
 
 enum Solved {

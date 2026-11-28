@@ -266,7 +266,7 @@ impl Summary {
             let [matched, differs, refused, trapped, unpublished, recoverable] = self.counts.get(family).copied().unwrap_or_default();
             let accepted = matched + differs + unpublished;
             // Direct block flow is admitted in both column sizing strata.
-            let required = if *family == Family::Columns { 200 } else { 400 };
+            let required = family.minimum_admitted();
             let total = PER_FAMILY as usize;
             (accepted < required || accepted + refused + trapped + recoverable != total).then(|| {
                 format!("{} {family}: accepted {accepted}, refused {refused}, trapped {trapped}, recoverable {recoverable}; expected {total} documents and at least {required} accepted", set.name())
@@ -540,6 +540,16 @@ fn run(corpus: Corpus) -> Result<[Replay; 2], String> {
             if outcome == Outcome::Matched {
                 matched.insert(seed);
             }
+            if let Some(reason) = family.refusal() {
+                if (family.minimum_admitted() == 0 || matches!(outcome, Outcome::Refused(_)))
+                    && !matches!(&outcome, Outcome::Refused(found) if found == reason)
+                {
+                    return Err(format!(
+                        "seed {seed}: expected refusal {reason}, got {}",
+                        outcome.row()
+                    ));
+                }
+            }
             summary.add(seed, family, &outcome, &document);
         }
         let mut output = summary.render(corpus, set);
@@ -640,9 +650,18 @@ pub fn refresh(corpora: &[Corpus]) -> Result<(), String> {
     for (corpus, lives) in runs {
         for (set, live) in Set::BOTH.into_iter().zip(lives) {
             let path = data_path(&corpus.file(path(set)));
-            let stored = fs::read_to_string(&path)
-                .map_err(|error| format!("read {}: {error}", path.display()))?;
-            let before = matched_seeds(corpus, set, &stored)?;
+            // A refresh replaces a stored ledger and is held to its floor; it
+            // never starts from an empty one. A new family's ledger is
+            // created by writing an empty file first.
+            let before = match fs::read_to_string(&path) {
+                Ok(stored) => matched_seeds(corpus, set, &stored)?,
+                Err(error) => {
+                    return Err(format!(
+                        "read {}: {error}; a refresh needs the floor it replaces",
+                        path.display()
+                    ))
+                }
+            };
             check_floor(set, &before, &live.matched, true)?;
             updates.push((path, live.ledger));
         }
@@ -882,5 +901,100 @@ mod tests {
             strata(&single),
             [true, true, false, false, false, false, false]
         );
+    }
+}
+
+/// Seeds that delete each added family's rule: no clamp, no fit to content,
+/// no block-level inline alignment, and a comparison replaced by either of
+/// its arguments. In both halves, each turns documents the family matches
+/// into differences; a family that still matched without its rule would not
+/// show the rule.
+#[cfg(test)]
+mod rule_seeds {
+    use super::*;
+    use crate::engine::{read_seeded_for, Seeds};
+
+    /// Matched documents and how many of them differ under the seed.
+    fn turned(family: &str, seed: impl Fn() -> Seeds) -> [(usize, usize); 2] {
+        let corpus = crate::ranges::selected(family).unwrap();
+        let both = load_both(corpus).unwrap();
+        both.map(|captures| {
+            let (mut matched, mut differing) = (0, 0);
+            for (number, expected) in captures {
+                let document = generate(number);
+                let digest = document_digest(corpus, &document);
+                let reading = read_for(corpus, &document).unwrap();
+                if scored(corpus, &digest, &expected, reading).unwrap() != Outcome::Matched {
+                    continue;
+                }
+                matched += 1;
+                let reading = read_seeded_for(corpus, &document, seed()).unwrap();
+                let outcome = scored(corpus, &digest, &expected, reading).unwrap();
+                differing += usize::from(matches!(outcome, Outcome::Differs(..)));
+            }
+            (matched, differing)
+        })
+    }
+
+    fn check(family: &str, seed: impl Fn() -> Seeds, floor: f64) {
+        for (half, (matched, differing)) in
+            ["development", "held-out"].iter().zip(turned(family, seed))
+        {
+            println!("{family} {half}: {differing} of {matched} matched documents differ");
+            assert!(
+                matched > 0 && differing as f64 >= floor * matched as f64,
+                "{family} {half}: {differing} of {matched}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_clamp_family_needs_its_clamp() {
+        check(
+            "line-clamp",
+            || Seeds {
+                no_clamp: true,
+                ..Seeds::default()
+            },
+            0.5,
+        );
+    }
+
+    #[test]
+    fn the_button_family_needs_its_fit() {
+        check(
+            "button-content",
+            || Seeds {
+                no_fit: true,
+                ..Seeds::default()
+            },
+            0.25,
+        );
+    }
+
+    #[test]
+    fn the_grid_style_family_needs_its_alignment() {
+        check(
+            "grid-style",
+            || Seeds {
+                no_alignment: true,
+                ..Seeds::default()
+            },
+            0.1,
+        );
+    }
+
+    #[test]
+    fn the_length_math_family_needs_its_comparison() {
+        for argument in [0, 1] {
+            check(
+                "length-math",
+                || Seeds {
+                    math_argument: Some(argument),
+                    ..Seeds::default()
+                },
+                0.1,
+            );
+        }
     }
 }

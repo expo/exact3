@@ -7,7 +7,7 @@
 use crate::document::{Element, Node};
 use crate::engine::{read_seeded, Reading, Seeds};
 use crate::geometry::{Frame, Frames};
-use crate::property::{Kind, Maximum, Property as P, Size};
+use crate::property::{Justify, JustifySelf, Kind, Maximum, Place, Property as P, Size};
 use exact_layout::{
     AlignItems, AlignSelf, BoxSizing, ClearSide, Direction, Display, FlexDirection, FloatSide,
     Position, TextAlign, WhiteSpace,
@@ -107,7 +107,10 @@ pub(super) fn check(rule: Rule, document: &Node) -> Option<Result<(), String>> {
             Some(Ok(()))
         }
         Rule::Mirror => {
-            if fixed_or_unrooted(document, true) || any(document, &line_left_baseline) {
+            if fixed_or_unrooted(document, true)
+                || any(document, &line_left_baseline)
+                || positioned_left_or_right(document, None)
+            {
                 return None;
             }
             // Preserved spaces at a line's edges resolve to the paragraph's
@@ -305,6 +308,27 @@ fn swap_box_sizing(node: &mut Node) -> usize {
         ],
     ]
     .map(|kinds| kinds.iter().map(|&k| px(node, k)).sum::<Option<i32>>());
+    let edges = if node.element == Element::Button {
+        let (style, _) = node.computed(
+            Direction::Ltr,
+            &exact_layout::TextStyle::default(),
+            Display::Block,
+        );
+        let pixels = |value| match value {
+            exact_layout::LengthValue::Px(px) if px.fract() == 0. => Some(px as i32),
+            _ => None,
+        };
+        let [top, right, bottom, left] = style.padding.map(pixels);
+        let border = style.border;
+        [
+            left.zip(right)
+                .map(|(l, r)| l + r + (border.left + border.right).raw() / 64),
+            top.zip(bottom)
+                .map(|(t, b)| t + b + (border.top + border.bottom).raw() / 64),
+        ]
+    } else {
+        edges
+    };
     let [Some(inline), Some(block)] = edges else {
         return swapped;
     };
@@ -320,7 +344,7 @@ fn swap_box_sizing(node: &mut Node) -> usize {
     let border_box = matches!(
         node.get(Kind::BoxSizing),
         Some(P::BoxSizing(BoxSizing::BorderBox))
-    );
+    ) || node.element == Element::Button && node.get(Kind::BoxSizing).is_none();
     let delta = |axis: usize| {
         let d = [inline, block][axis];
         if border_box {
@@ -387,6 +411,31 @@ fn fixed_or_unrooted(node: &Node, root: bool) -> bool {
     node.children.iter().any(|c| fixed_or_unrooted(c, false))
 }
 
+/// An absolutely positioned box aligned `left` or `right`, itself or by its
+/// parent's `justify-items`: the browser reads those as the parent's start
+/// and end for such a box, so mirroring is no equivalence there.
+fn positioned_left_or_right(node: &Node, parent_items: Option<Place>) -> bool {
+    let place = |justify: Option<&P>| match justify {
+        Some(P::JustifyItems(Justify::Position { place, .. }))
+        | Some(P::JustifySelf(JustifySelf::Justify(Justify::Position { place, .. }))) => {
+            Some(*place)
+        }
+        _ => None,
+    };
+    let own = place(node.get(Kind::JustifySelf)).or(parent_items);
+    if matches!(
+        node.get(Kind::Position),
+        Some(P::Position(Position::Absolute))
+    ) && matches!(own, Some(Place::Left | Place::Right))
+    {
+        return true;
+    }
+    let items = place(node.get(Kind::JustifyItems));
+    node.children
+        .iter()
+        .any(|c| positioned_left_or_right(c, items))
+}
+
 fn contains_absolute(node: &Node) -> bool {
     node.children.iter().any(|c| {
         matches!(c.get(Kind::Position), Some(P::Position(Position::Absolute)))
@@ -411,6 +460,27 @@ pub(super) fn mirror(node: &mut Node, root: bool) {
     node.children.iter_mut().for_each(|c| mirror(c, false));
 }
 
+/// `left` and `right` swapped; other alignments are logical.
+fn mirrored(justify: Justify) -> Justify {
+    match justify {
+        Justify::Position {
+            place: Place::Left,
+            safe,
+        } => Justify::Position {
+            place: Place::Right,
+            safe,
+        },
+        Justify::Position {
+            place: Place::Right,
+            safe,
+        } => Justify::Position {
+            place: Place::Left,
+            safe,
+        },
+        other => other,
+    }
+}
+
 /// Swaps each physical left and right declaration. The root keeps its own
 /// margins and insets: it is placed by the left-to-right viewport.
 fn mirror_sides(node: &mut Node, root: bool) {
@@ -432,6 +502,10 @@ fn mirror_sides(node: &mut Node, root: bool) {
             P::Clear(ClearSide::Right) => P::Clear(ClearSide::Left),
             P::TextAlign(TextAlign::Left) => P::TextAlign(TextAlign::Right),
             P::TextAlign(TextAlign::Right) => P::TextAlign(TextAlign::Left),
+            P::JustifyItems(j) => P::JustifyItems(mirrored(j)),
+            P::JustifySelf(JustifySelf::Justify(j)) => {
+                P::JustifySelf(JustifySelf::Justify(mirrored(j)))
+            }
             other => other,
         };
         swapped.push(p);

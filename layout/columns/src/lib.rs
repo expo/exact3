@@ -92,6 +92,12 @@ fn gap_px(
         LengthValue::Px(px) => f64::from(px),
         LengthValue::Percent(percent) => inline.to_f64() * f64::from(percent),
         LengthValue::AuthoredPercent(percent) => inline.to_f64() * percent.fraction(),
+        // A comparison entry resolves through the shared resolver.
+        LengthValue::Calc(id) if calc.get(id).fraction.is_infinite() => {
+            exact_layout::resolve_length(value, Some(inline), calc)
+                .map_err(LayoutRefusal::InvalidLength)?
+                .map_or(f64::NAN, |v| v.to_f64())
+        }
         LengthValue::Calc(id) => calc.get(id).at(inline),
     };
     if !px.is_finite() {

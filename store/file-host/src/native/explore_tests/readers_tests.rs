@@ -12,7 +12,7 @@ use judge_tests::{damaged, dead_units, laws, live_unit, Leg, Prefixes, Promise, 
 
 mod hourly_tests;
 mod judge_tests;
-mod window_tests;
+pub(super) mod window_tests;
 
 /// One call of a history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,7 +41,7 @@ struct History {
     host: fn() -> NativeDirectory,
 }
 
-fn layout_host() -> NativeDirectory {
+pub(super) fn layout_host() -> NativeDirectory {
     let options = Options {
         freeze_bytes: 1,
         level_bytes: 200,

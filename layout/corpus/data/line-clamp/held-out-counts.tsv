@@ -1,0 +1,89 @@
+# family	matched	differs	refused	trapped	unpublished	recoverable
+line-clamp	437	0	63	0	0	0
+all	437	0	63	0	0	0
+# differing documents that also hold an unpublished inline box	0
+# variety	documents	layout shapes	topologies
+line-clamp	500	262	174
+# stratum	matched	differs	refused	trapped	unpublished	recoverable
+one visible box	0	0	0	0	0	0
+an authored zero width or height	0	0	0	0	0	0
+an empty leaf box	437	0	63	0	0	0
+text at line-height: normal	0	0	0	0	0	0
+a percentage that is not a binary fraction	0	0	0	0	0	0
+right-to-left	0	0	0	0	0	0
+a reversed flex axis	0	0	0	0	0	0
+# scenario	matched	differs	refused	trapped	unpublished	recoverable
+standard	0	0	63	0	0	0
+legacy	63	0	0	0	0	0
+flex item	63	0	0	0	0	0
+nested block	63	0	0	0	0	0
+grid item	62	0	0	0	0	0
+float beside	62	0	0	0	0	0
+atomic inline	62	0	0	0	0	0
+edges	62	0	0	0	0	0
+# refusal reason	count
+line-clamp	63
+# matched seeds (first and last of each run)
+15501	15507
+15509	15515
+15517	15523
+15525	15531
+15533	15539
+15541	15547
+15549	15555
+15557	15563
+15565	15571
+15573	15579
+15581	15587
+15589	15595
+15597	15603
+15605	15611
+15613	15619
+15621	15627
+15629	15635
+15637	15643
+15645	15651
+15653	15659
+15661	15667
+15669	15675
+15677	15683
+15685	15691
+15693	15699
+15701	15707
+15709	15715
+15717	15723
+15725	15731
+15733	15739
+15741	15747
+15749	15755
+15757	15763
+15765	15771
+15773	15779
+15781	15787
+15789	15795
+15797	15803
+15805	15811
+15813	15819
+15821	15827
+15829	15835
+15837	15843
+15845	15851
+15853	15859
+15861	15867
+15869	15875
+15877	15883
+15885	15891
+15893	15899
+15901	15907
+15909	15915
+15917	15923
+15925	15931
+15933	15939
+15941	15947
+15949	15955
+15957	15963
+15965	15971
+15973	15979
+15981	15987
+15989	15995
+15997	15999

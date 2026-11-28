@@ -13,6 +13,12 @@ mod bidi_pieces;
 #[cfg(test)]
 mod bidi_wrap;
 #[cfg(test)]
+mod block_justify;
+#[cfg(test)]
+mod button_box;
+#[cfg(test)]
+mod clamp;
+#[cfg(test)]
 mod clearance_nested;
 mod client;
 #[cfg(test)]
@@ -288,3 +294,6 @@ pub struct Control {
 }
 
 pub use families::all;
+
+#[cfg(test)]
+mod style_support;

@@ -97,15 +97,22 @@ pub fn resolve_length(
         LengthValue::Calc(id) => {
             let expr = calc.get(id);
             if expr.has_nan() || expr.fraction.is_infinite() {
-                return Err(UnitDiagnostic::NanInput);
-            }
-            let basis = if !expr.reads_basis() {
-                LayoutUnit::ZERO
-            } else {
+                // A comparison's entry is marked by an infinite fraction;
+                // every comparison the table holds reads its basis.
+                let Some(compare) = calc.compare else {
+                    return Err(UnitDiagnostic::NanInput);
+                };
                 let Some(basis) = basis else { return Ok(None) };
-                basis
-            };
-            expr.at(basis)
+                compare(calc, id, basis)
+            } else {
+                let basis = if !expr.reads_basis() {
+                    LayoutUnit::ZERO
+                } else {
+                    let Some(basis) = basis else { return Ok(None) };
+                    basis
+                };
+                expr.at(basis)
+            }
         }
     };
     LayoutUnit::saturating_from_f64(px, Rounding::Trunc).map(Some)
@@ -157,16 +164,28 @@ impl CalcExpression {
     pub fn reads_basis(&self) -> bool {
         self.fraction != 0. || !self.percent.is_zero()
     }
-    fn has_nan(self) -> bool {
+    pub(crate) fn has_nan(self) -> bool {
         self.px.is_nan() || self.fraction.is_nan()
     }
 }
+/// The pixels of a comparison entry against a basis, not a number for any
+/// other entry (`calculation.rs`).
+pub(crate) type Compare = fn(&CalcTable, CalcId, LayoutUnit) -> f64;
 #[derive(Default, Debug)]
 pub struct CalcTable {
-    expressions: Vec<CalcExpression>,
+    pub(crate) expressions: Vec<CalcExpression>,
+    /// Set only when a comparison is inserted, so a table without one links
+    /// no comparison evaluator.
+    pub(crate) compare: Option<Compare>,
 }
 impl CalcTable {
-    pub fn insert(&mut self, expression: CalcExpression) -> CalcId {
+    /// Store a linear expression. One whose fraction is not finite is stored
+    /// as not a number, refused as any is: an infinite fraction marks a
+    /// comparison's entry, which only `insert_value` writes.
+    pub fn insert(&mut self, mut expression: CalcExpression) -> CalcId {
+        if expression.fraction.is_infinite() {
+            expression.px = f64::NAN;
+        }
         let id = CalcId(
             self.expressions
                 .len()
@@ -186,7 +205,11 @@ impl CalcTable {
         round: Rounding,
     ) -> Result<LayoutUnit, UnitDiagnostic> {
         let expr = self.get(id);
-        eval_calc_f64(expr.at(basis), round)
+        let px = match self.compare {
+            Some(compare) if expr.fraction.is_infinite() => compare(self, id, basis),
+            _ => expr.at(basis),
+        };
+        eval_calc_f64(px, round)
     }
 }
 #[derive(Clone, Debug, Default, PartialEq)]
