@@ -1,6 +1,6 @@
 # Register and page access trial
 
-Run from the repository root on Linux x86-64. The baseline is `4019c5fb5`; the first five measured VM configurations are `76fbead79`. The masked register file was added in a follow-up. Rust 1.97.0, LLVM 22.1.6, AMD EPYC 9454, logical CPU 72 (SMT sibling 24). The workspace release profile uses thin LTO. All the timing reads below check the answer on every warm-up and on the measured call.
+Run from the repository root on Linux x86-64. The baseline is `4019c5fb5`; the first five measured VM configurations are `76fbead79`. The masked register file is `23278d190`. Rust 1.97.0, LLVM 22.1.6, AMD EPYC 9454, logical CPU 72 (SMT sibling 24). The workspace release profile uses thin LTO. All the timing reads below check the answer on every warm-up and on the measured call.
 
 ## Inputs and commands
 
@@ -16,9 +16,12 @@ bash "$r" pairs >target/explore/safety-pairs.csv
 bash "$r" kernels >target/explore/kernels.csv
 bash "$r" extra >target/explore/kernels-extra.csv
 bash "$r" counts
+bash "$r" kernel-counts
 bash "$r" wasm
 bash "$r" test262
 ```
+
+The first library series retains its [raw measurements](library.csv) and [medians](library-medians.csv). The [qualification record](qualification.csv) lists both Test262 comparisons, the release suites and the wasm replays.
 
 Each time sample is the eleventh checked call of a fresh process. Exact starts the clock after compile, load, initialization and ten warm-ups. Hermes loads the HBC from the same body. The harness rotates process order every round and reverses workload order on alternate rounds. Process CPU and wall columns include initialization and all eleven calls. The main measurement is the warm clock inside each process. Kernel jobs run a million operations, so the numeric millisecond total equals ns per iteration including the loop. Subtract the same build’s `m-loop` median from the same series for the incremental kernel time. A ratio greater than one means more elapsed time. Summarize any timing CSV with `python3 js/bench/reading/core_trial_stats.py timings FILE`.
 
@@ -76,4 +79,8 @@ The 4,096-word tail tripped `seeded_an_excess_that_does_not_repeat_is_cleared` i
 
 The matched access series compares checked and unchecked register and page extents in immediately adjacent fresh processes over 33 rounds. The addresses, numeric representation, call path and inline caches are identical in that pair. File order rotates and workload order alternates as in the eleven-round series. Grouped medians and paired ratios can diverge on this shared CPU.
 
+The supplementary conformance groups were `frames`, `snapshots`, `sparse_pages`, `images_at_the_cap`, `real_memory` and the default `fuel_sweep` tests. Checked, masked and direct passed all groups. Padded passed every group apart from the fork timing probe. The three hourly/filtered fuel sweeps remained ignored. Arm64 and wasm Test262 were unmeasured.
+
 The masked file passed the isolated fork check in five of five repeats. The 14 touched VM Rust source paths total 7,249 lines at the base and 8,092 with the six configurations and their tests. On the scalar expression used for a masked read, Rust 1.97 on x86-64 emits a file-nonempty test followed by add, decrement, AND and load. Release disassembly of the complete dispatcher includes indirect jump tables. Its symbol occupies 12,675 bytes at the base, 14,927 with checked slices and 14,343 with direct pages.
+
+The [kernel counters](kernel-counts.csv) give whole-call totals for one million iterations of each bare loop, call and property body. The five builds matched on instructions, calls, allocation puts and fuel for all 21 kernels. Run `bash js/bench/reading/core_trial.sh kernel-counts` after `counts`, then `python3 js/bench/reading/core_trial_stats.py kernel-counts target/explore`. The pre-change J4 and J5 profiles had 5,605 and 10,605 CPU ticks. Dispatch held 1,154 and 1,802, and resolving a heap row to its bytes held 429 and 1,096.

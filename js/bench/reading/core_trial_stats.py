@@ -9,7 +9,7 @@ from statistics import median
 import sys
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("reading", choices=("counts", "profiles", "timings"))
+parser.add_argument("reading", choices=("counts", "kernel-counts", "profiles", "timings"))
 parser.add_argument("source", type=Path)
 args = parser.parse_args()
 writer = csv.writer(sys.stdout, lineterminator="\n")
@@ -38,20 +38,37 @@ def hermes_counts(path):
     ]
 
 
-def counts(work):
+def count_header():
     writer.writerow(("job", "runner", "instructions", "calls", "allocations", "handle_lookups",
                      "page_lookups", "fuel", "allocation_bytes", "collections"))
+
+
+def exact_counts(file):
+    with file.open() as f:
+        rows = list(csv.reader(f))
+    count = {r[1]: int(r[2]) for r in rows if r[0] == "count"}
+    calls = sum(int(r[2]) for r in rows if r[0] == "call" and r[1] not in ("through a getter", "from native code"))
+    allocations = [r for r in rows if r[0] == "allocation"]
+    return [count["instructions"] + count["reductions"], calls, sum(int(r[2]) for r in allocations),
+            count["handle lookups"], count["page lookups"], count["fuel"],
+            sum(int(r[3]) for r in allocations), count["collections"]]
+
+
+def counts(work):
+    count_header()
     for job in ("j4", "j5"):
         for mode in ("main", "checked", "guard", "masked", "unchecked", "direct", "tagged"):
-            with (work / f"{job}.{mode}.counts").open() as f:
-                rows = list(csv.reader(f))
-            count = {r[1]: int(r[2]) for r in rows if r[0] == "count"}
-            calls = sum(int(r[2]) for r in rows if r[0] == "call" and r[1] not in ("through a getter", "from native code"))
-            allocations = [r for r in rows if r[0] == "allocation"]
-            writer.writerow([job, mode, count["instructions"] + count["reductions"], calls,
-                             sum(int(r[2]) for r in allocations), count["handle lookups"], count["page lookups"],
-                             count["fuel"], sum(int(r[3]) for r in allocations), count["collections"]])
+            writer.writerow([job, mode, *exact_counts(work / f"{job}.{mode}.counts")])
         writer.writerow([job, "hermes", *hermes_counts(work / f"{job}.hermes.counts")])
+
+
+def kernel_counts(work):
+    count_header()
+    for job in (work / "input/micro.list").read_text().splitlines():
+        if job.startswith("alloc-"):
+            continue
+        for mode in ("main", "checked", "unchecked", "direct", "masked"):
+            writer.writerow([job, mode, *exact_counts(work / f"kernel-counts/{job}.{mode}.counts")])
 
 
 def category(symbol):
@@ -105,4 +122,4 @@ def timings(path):
                          f"{median(cell[i]/checked[i] for i in cell):.5f}" if checked else ""))
 
 
-{"counts": counts, "profiles": profiles, "timings": timings}[args.reading](args.source)
+{"counts": counts, "kernel-counts": kernel_counts, "profiles": profiles, "timings": timings}[args.reading](args.source)

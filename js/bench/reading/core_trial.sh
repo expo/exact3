@@ -89,8 +89,18 @@ counts)
         build_space
         cargo build --release --locked --target-dir "$root/target/counts" --config profile.release.debug-assertions=true \
             --manifest-path "$manifest" -p exact-js-bench --bin exact-js-bench "${opts[@]}"
+        cp "$root/target/counts/release/exact-js-bench" "$work/count-$mode"
         for job in j4 j5; do
-            (cd "$work" && "$root/target/counts/release/exact-js-bench" counts "$job") >"$work/$job.$mode.counts"
+            (cd "$work" && "./count-$mode" counts "$job") >"$work/$job.$mode.counts"
+        done
+    done
+    ;;
+kernel-counts)
+    mkdir -p "$work/kernel-counts"
+    for mode in main checked unchecked direct masked; do
+        for job in $("$work/main" micro-list); do
+            case "$job" in alloc-*) continue;; esac
+            (cd "$work" && "./count-$mode" counts "m-$job") >"$work/kernel-counts/$job.$mode.counts"
         done
     done
     ;;
@@ -116,5 +126,5 @@ wasm)
             target/wasm32-unknown-unknown/release/examples/core_word_replay.wasm
     done
     ;;
-*) echo 'usage: core_trial.sh prepare|library|masked|pairs|kernels|extra|counts|test262|wasm' >&2; exit 2 ;;
+*) echo 'usage: core_trial.sh prepare|library|masked|pairs|kernels|extra|counts|kernel-counts|test262|wasm' >&2; exit 2 ;;
 esac
