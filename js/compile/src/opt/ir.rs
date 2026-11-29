@@ -110,6 +110,34 @@ impl Inst {
         }
     }
 
+    /// Rewrites scalar `Reg` uses and single-element (`count == 1`) `Span` uses.
+    pub fn map_single_reg_uses(&mut self, mut f: impl FnMut(u32) -> u32) {
+        if self.op == Op::IteratorStep {
+            self.args[1] = f(self.args[1]);
+            return;
+        }
+        let ops = self.op.operands();
+        let writes0 = self.writes_arg0();
+        let mut i = 0;
+        while i < ops.len() {
+            match ops[i] {
+                Operand::Reg => {
+                    if !(i == 0 && writes0) {
+                        self.args[i] = f(self.args[i]);
+                    }
+                }
+                Operand::Span => {
+                    if self.args[i + 1] == 1 {
+                        self.args[i] = f(self.args[i]);
+                    }
+                    i += 1;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+
     pub fn target_operand_index(self) -> Option<usize> {
         self.op
             .operands()

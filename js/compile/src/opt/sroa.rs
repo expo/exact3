@@ -240,10 +240,7 @@ fn rewrite_for_of_in_func(f: &mut OptFunc, iter_ci: u32) {
             new_code.push(Inst::new(Op::JumpIfFalse, &[r_cmp, 0]));
             new_code.push(Inst::new(Op::GetElem, &[s.val_reg, s.obj_reg, s.index_reg]));
             new_code.push(Inst::new(Op::LoadInt, &[r_one, 1]));
-            new_code.push(Inst::new(
-                Op::Increment,
-                &[s.index_reg, s.index_reg, r_one],
-            ));
+            new_code.push(Inst::new(Op::Increment, &[s.index_reg, s.index_reg, r_one]));
             let j_body = new_code.len();
             new_code.push(Inst::new(Op::Jump, &[0]));
             let slow_step = new_code.len();
@@ -509,7 +506,9 @@ fn try_sroa_one_object(
                     UseKind::Escape
                 }
             }
-            Op::IsObject if aliases.contains(&inst.args[1]) => UseKind::FoldBool(inst.args[0], true),
+            Op::IsObject if aliases.contains(&inst.args[1]) => {
+                UseKind::FoldBool(inst.args[0], true)
+            }
             Op::FastCheck if inst.args[2] == 3 && aliases.contains(&inst.args[1]) => {
                 UseKind::FoldBool(inst.args[0], true)
             }
@@ -660,7 +659,10 @@ fn try_sroa_one_object(
                 let span = alloc.args[2];
                 let count = alloc.args[3] as usize;
                 for i in 0..count {
-                    new_code.push(Inst::new(Op::Move, &[field_base + i as u32, span + i as u32]));
+                    new_code.push(Inst::new(
+                        Op::Move,
+                        &[field_base + i as u32, span + i as u32],
+                    ));
                 }
                 for i in count..nfields {
                     new_code.push(Inst::new(Op::LoadUndef, &[field_base + i as u32]));

@@ -20,6 +20,7 @@ pub enum BuiltinStatic {
     ArrayIsArray,
     NumberIsNaN,
     NumberIsFinite,
+    SymbolFor,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,9 +98,7 @@ pub fn fold_closure_meta(prog: &mut OptProgram) {
             for pc in start..end {
                 let inst = f.code[pc];
                 if inst.op == Op::Call && inst.args[3] == 5 {
-                    if let Some(m) =
-                        match_wrap_closure(prog, f, fi, pc, start, &def_pc)
-                    {
+                    if let Some(m) = match_wrap_closure(prog, f, fi, pc, start, &def_pc) {
                         let t = m.target_fi;
                         matched_count[t] += 1;
                         match agreed_meta[t] {
@@ -135,8 +134,7 @@ pub fn fold_closure_meta(prog: &mut OptProgram) {
             }
         }
         prog.functions[t].meta = Some(meta);
-        prog.functions[m.func_idx].code[m.call_pc] =
-            Inst::new(Op::Move, &[m.dest_reg, m.clo_reg]);
+        prog.functions[m.func_idx].code[m.call_pc] = Inst::new(Op::Move, &[m.dest_reg, m.clo_reg]);
     }
 }
 
@@ -149,7 +147,12 @@ struct ClosureMetaMatch {
     meta: FunctionMeta,
 }
 
-fn trace_def(code: &[Inst], def_pc: &[Option<usize>], mut r: u32, block_start: usize) -> Option<(usize, Inst)> {
+fn trace_def(
+    code: &[Inst],
+    def_pc: &[Option<usize>],
+    mut r: u32,
+    block_start: usize,
+) -> Option<(usize, Inst)> {
     for _ in 0..16 {
         let pc = (*def_pc.get(r as usize)?)?;
         if pc < block_start {
@@ -425,7 +428,10 @@ impl ProgramFacts {
                         | Op::CallExport
                 ) {
                     let safe_call = inst.op == Op::Call
-                        && is_fn_helper.get(inst.args[1] as usize).copied().unwrap_or(false);
+                        && is_fn_helper
+                            .get(inst.args[1] as usize)
+                            .copied()
+                            .unwrap_or(false);
                     if !safe_call {
                         first = pc;
                         break;
@@ -553,10 +559,8 @@ impl ProgramFacts {
                                 let span = inst.args[2] as usize;
                                 let count = inst.args[3] as usize;
                                 for u in 0..count {
-                                    let uv = vals
-                                        .get(span + u)
-                                        .copied()
-                                        .unwrap_or(KnownVal::Conflict);
+                                    let uv =
+                                        vals.get(span + u).copied().unwrap_or(KnownVal::Conflict);
                                     let uv = if uv == KnownVal::Unknown {
                                         KnownVal::Conflict
                                     } else {
@@ -627,8 +631,15 @@ impl ProgramFacts {
 
         // Closed-world safety checks for Array.isArray, Number.isNaN, Number.isFinite,
         // and `x instanceof Promise`.
-        let (array_safe, number_safe, promise_safe) =
-            check_builtin_safety(prog, &init_funcs, &global_val, &upvalue_val, &func_return, &global_guaranteed_init, &global_has_sentinel);
+        let (array_safe, number_safe, promise_safe) = check_builtin_safety(
+            prog,
+            &init_funcs,
+            &global_val,
+            &upvalue_val,
+            &func_return,
+            &global_guaranteed_init,
+            &global_has_sentinel,
+        );
 
         Self {
             init_funcs,
@@ -753,7 +764,9 @@ fn eval_known(
             match (obj, key) {
                 (KnownVal::GlobalObj, Some(b"Array")) => KnownVal::BuiltinObj(BuiltinObj::Array),
                 (KnownVal::GlobalObj, Some(b"Number")) => KnownVal::BuiltinObj(BuiltinObj::Number),
-                (KnownVal::GlobalObj, Some(b"Promise")) => KnownVal::BuiltinObj(BuiltinObj::Promise),
+                (KnownVal::GlobalObj, Some(b"Promise")) => {
+                    KnownVal::BuiltinObj(BuiltinObj::Promise)
+                }
                 (KnownVal::GlobalObj, Some(b"Object")) => KnownVal::BuiltinObj(BuiltinObj::Object),
                 (KnownVal::GlobalObj, Some(b"Symbol")) => KnownVal::BuiltinObj(BuiltinObj::Symbol),
                 (KnownVal::GlobalObj, Some(b"Function")) => {
@@ -771,15 +784,16 @@ fn eval_known(
                 (KnownVal::BuiltinObj(BuiltinObj::Number), Some(b"isFinite")) => {
                     KnownVal::BuiltinStatic(BuiltinStatic::NumberIsFinite)
                 }
+                (KnownVal::BuiltinObj(BuiltinObj::Symbol), Some(b"for")) => {
+                    KnownVal::BuiltinStatic(BuiltinStatic::SymbolFor)
+                }
                 (KnownVal::BuiltinObj(BuiltinObj::Symbol), Some(_)) => KnownVal::SymbolVal,
                 _ => KnownVal::Conflict,
             }
         }
         Op::Call => {
             // Preserve NewClosure across `\0function(clo, ...)` when closure_meta is disabled.
-            if inst.args[3] == 5
-                && vals.get(inst.args[1] as usize) == Some(&KnownVal::FnHelper)
-            {
+            if inst.args[3] == 5 && vals.get(inst.args[1] as usize) == Some(&KnownVal::FnHelper) {
                 vals.get(inst.args[2] as usize)
                     .copied()
                     .unwrap_or(KnownVal::Conflict)
@@ -797,7 +811,8 @@ fn eval_known(
                     .get(fi as usize)
                     .copied()
                     .unwrap_or(KnownVal::Conflict),
-                KnownVal::BuiltinObj(BuiltinObj::Symbol) => KnownVal::SymbolVal,
+                KnownVal::BuiltinObj(BuiltinObj::Symbol)
+                | KnownVal::BuiltinStatic(BuiltinStatic::SymbolFor) => KnownVal::SymbolVal,
                 _ => KnownVal::Conflict,
             }
         }
@@ -949,9 +964,7 @@ fn check_builtin_safety(
                             }
                         } else if matches!(
                             obj_v,
-                            KnownVal::BuiltinObj(
-                                BuiltinObj::Promise | BuiltinObj::FunctionProto
-                            )
+                            KnownVal::BuiltinObj(BuiltinObj::Promise | BuiltinObj::FunctionProto)
                         ) {
                             promise_safe = false;
                         }

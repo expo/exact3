@@ -130,23 +130,93 @@ fn fuse_strict_eq_jump(f: &mut OptFunc) {
     }
     let nregs = f.reg_count as usize;
     let cfg = Cfg::build(f);
+    let nb = cfg.ranges.len();
+    let words = (nregs + 63) / 64;
 
-    let mut use_count = vec![0u32; nregs];
-    for inst in &f.code {
-        inst.for_each_use(|r| {
-            if (r as usize) < nregs {
-                use_count[r as usize] += 1;
-            }
-        });
+    let mut block_use = vec![vec![0u64; words]; nb];
+    let mut block_def = vec![vec![0u64; words]; nb];
+    for (bi, &(s, e)) in cfg.ranges.iter().enumerate() {
+        let u = &mut block_use[bi];
+        let d = &mut block_def[bi];
+        for pc in s..e {
+            let inst = f.code[pc];
+            inst.for_each_use(|r| {
+                let r = r as usize;
+                if (d[r / 64] & (1u64 << (r % 64))) == 0 {
+                    u[r / 64] |= 1u64 << (r % 64);
+                }
+            });
+            inst.for_each_def(|r| {
+                let r = r as usize;
+                d[r / 64] |= 1u64 << (r % 64);
+            });
+        }
     }
+    let mut live_in = vec![vec![0u64; words]; nb];
+    let mut live_out = vec![vec![0u64; words]; nb];
+    let mut lchanged = true;
+    while lchanged {
+        lchanged = false;
+        for bi in (0..nb).rev() {
+            let mut out = vec![0u64; words];
+            for &succ in &cfg.succs[bi] {
+                for w in 0..words {
+                    out[w] |= live_in[succ][w];
+                }
+            }
+            let mut inp = vec![0u64; words];
+            for w in 0..words {
+                inp[w] = block_use[bi][w] | (out[w] & !block_def[bi][w]);
+            }
+            if inp != live_in[bi] || out != live_out[bi] {
+                live_in[bi] = inp;
+                live_out[bi] = out;
+                lchanged = true;
+            }
+        }
+    }
+
+    let is_live_out = |bi: usize, r: u32| -> bool {
+        let r = r as usize;
+        (live_out[bi][r / 64] & (1u64 << (r % 64))) != 0
+    };
 
     let mut keep = vec![true; n];
     let mut changed = false;
 
-    for &(start, end) in &cfg.ranges {
+    for (bi, &(start, end)) in cfg.ranges.iter().enumerate() {
         if end < start + 2 {
             continue;
         }
+        // Pattern 1: `StrictEq t, a, b; Not t2, t; JumpIfFalse/True t2, target`
+        if end >= start + 3 {
+            let eq_pc = end - 3;
+            let not_pc = end - 2;
+            let br_pc = end - 1;
+            let eq = f.code[eq_pc];
+            let not = f.code[not_pc];
+            let br = f.code[br_pc];
+            if eq.op == Op::StrictEq
+                && not.op == Op::Not
+                && matches!(br.op, Op::JumpIfFalse | Op::JumpIfTrue)
+                && not.args[1] == eq.args[0]
+                && br.args[0] == not.args[0]
+                && !is_live_out(bi, eq.args[0])
+                && !is_live_out(bi, not.args[0])
+            {
+                let fused_op = if br.op == Op::JumpIfTrue {
+                    Op::JumpIfNotStrictEq
+                } else {
+                    Op::JumpIfStrictEq
+                };
+                f.code[eq_pc] = Inst::new(fused_op, &[eq.args[1], eq.args[2], br.args[1]]);
+                keep[not_pc] = false;
+                keep[br_pc] = false;
+                changed = true;
+                continue;
+            }
+        }
+        // Pattern 2: `StrictEq t, a, b; JumpIfFalse/True t, target`
         let eq_pc = end - 2;
         let br_pc = end - 1;
         let eq = f.code[eq_pc];
@@ -154,7 +224,7 @@ fn fuse_strict_eq_jump(f: &mut OptFunc) {
         if eq.op == Op::StrictEq
             && matches!(br.op, Op::JumpIfFalse | Op::JumpIfTrue)
             && br.args[0] == eq.args[0]
-            && use_count[eq.args[0] as usize] == 1
+            && !is_live_out(bi, eq.args[0])
         {
             let fused_op = if br.op == Op::JumpIfTrue {
                 Op::JumpIfStrictEq

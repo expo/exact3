@@ -66,8 +66,7 @@ fn analyze_classes(prog: &OptProgram, facts: &ProgramFacts) -> BTreeMap<usize, C
                         .is_some_and(|(_, s)| s.op == Op::LoadGlobal && s.args[1] == 3);
                     if !is_sentinel && g >= 5 && g < nglobals {
                         store_count[g] += 1;
-                        if let Some((dpc, dinst)) =
-                            trace_def(&f.code, &def_pc, inst.args[1], start)
+                        if let Some((dpc, dinst)) = trace_def(&f.code, &def_pc, inst.args[1], start)
                         {
                             if dinst.op == Op::Call && dinst.args[3] == 3 {
                                 if let Some((_, cg)) =
@@ -93,7 +92,7 @@ fn analyze_classes(prog: &OptProgram, facts: &ProgramFacts) -> BTreeMap<usize, C
         }
     }
 
-    for (g, (def_fi, def_pc, _store_pc)) in class_def_site {
+    for (g, (def_fi, def_pc, store_pc)) in class_def_site {
         if store_count[g] != 1 {
             continue;
         }
@@ -101,6 +100,7 @@ fn analyze_classes(prog: &OptProgram, facts: &ProgramFacts) -> BTreeMap<usize, C
         let cfg = Cfg::build(f);
         let bi = cfg.inst_block[def_pc];
         let (bstart, bend) = cfg.ranges[bi];
+        let scan_end = store_pc.min(bend);
         let nregs = f.reg_count as usize;
 
         let mut def_map: Vec<Option<usize>> = vec![None; nregs];
@@ -126,14 +126,14 @@ fn analyze_classes(prog: &OptProgram, facts: &ProgramFacts) -> BTreeMap<usize, C
             _ => continue,
         };
 
-        // Scan forward in the same block for `\0classInitializer(cls_reg, init_clo)` and check
-        // for any `\0classMethod` defining a setter or private method/field that might interfere.
+        // Scan only this class's body (`def_pc..scan_end`) for `\0classInitializer(cls_reg, init)`
+        // and any `\0classMethod` defining a setter or private method/accessor on this class.
         let mut init_fi: Option<usize> = None;
         let mut init_uv_globals: Vec<Option<u32>> = Vec::new();
         let mut has_private_elem = false;
         let mut proto_setter_keys = BTreeSet::new();
 
-        for pc in def_pc..bend {
+        for pc in def_pc..scan_end {
             let inst = f.code[pc];
             if inst.op == Op::Call {
                 if let Some((_, cg)) = trace_def(&f.code, &def_map, inst.args[1], bstart) {
@@ -162,21 +162,39 @@ fn analyze_classes(prog: &OptProgram, facts: &ProgramFacts) -> BTreeMap<usize, C
                                     }
                                 }
                             }
-                            Some(b"\0privateName") => {
-                                has_private_elem = true;
-                            }
                             Some(b"\0classMethod") if inst.args[3] == 5 => {
                                 let mspan = inst.args[2];
-                                // kind == 2 is setter
-                                if trace_def(&f.code, &def_map, mspan + 3, bstart)
-                                    .is_some_and(|(_, k)| k.op == Op::LoadInt && k.args[1] == 2)
-                                {
-                                    if let Some((_, nm)) =
-                                        trace_def(&f.code, &def_map, mspan + 1, bstart)
+                                // Check whether this method belongs to this class (owner == cls_reg
+                                // or owner == GetProp(cls_reg, "prototype")).
+                                let belongs_to_cls = trace_def(&f.code, &def_map, mspan, bstart)
+                                    .is_some_and(|(p, mi)| {
+                                        p == def_pc
+                                            || (matches!(mi.op, Op::GetProp | Op::GetSlot)
+                                                && prog.string_const(mi.args[2])
+                                                    == Some(b"prototype")
+                                                && trace_def(&f.code, &def_map, mi.args[1], bstart)
+                                                    .is_some_and(|(cp, _)| cp == def_pc))
+                                    });
+                                if belongs_to_cls {
+                                    // placement != 0 marks a private static/instance method or accessor.
+                                    let non_public =
+                                        trace_def(&f.code, &def_map, mspan + 4, bstart).is_none_or(
+                                            |(_, pl)| pl.op != Op::LoadInt || pl.args[1] != 0,
+                                        );
+                                    if non_public {
+                                        has_private_elem = true;
+                                    }
+                                    // kind == 2 is setter.
+                                    if trace_def(&f.code, &def_map, mspan + 3, bstart)
+                                        .is_some_and(|(_, k)| k.op == Op::LoadInt && k.args[1] == 2)
                                     {
-                                        if nm.op == Op::LoadConst {
-                                            if let Some(bytes) = prog.string_const(nm.args[1]) {
-                                                proto_setter_keys.insert(bytes.to_vec());
+                                        if let Some((_, nm)) =
+                                            trace_def(&f.code, &def_map, mspan + 1, bstart)
+                                        {
+                                            if nm.op == Op::LoadConst {
+                                                if let Some(bytes) = prog.string_const(nm.args[1]) {
+                                                    proto_setter_keys.insert(bytes.to_vec());
+                                                }
                                             }
                                         }
                                     }
@@ -221,13 +239,7 @@ fn analyze_classes(prog: &OptProgram, facts: &ProgramFacts) -> BTreeMap<usize, C
 
         // Parse constructor (`ctor_fi`) if present.
         if let Some(cfi) = ctor_fi {
-            if !parse_constructor(
-                prog,
-                cfi,
-                facts,
-                &proto_setter_keys,
-                &mut string_fields,
-            ) {
+            if !parse_constructor(prog, cfi, facts, &proto_setter_keys, &mut string_fields) {
                 continue;
             }
         }
@@ -376,7 +388,9 @@ fn parse_initializer(
             Op::LoadGlobal => {
                 let d = inst.args[0] as usize;
                 let g = inst.args[1] as usize;
-                if g >= 5 && g < facts.global_guaranteed_init.len() && facts.global_guaranteed_init[g]
+                if g >= 5
+                    && g < facts.global_guaranteed_init.len()
+                    && facts.global_guaranteed_init[g]
                 {
                     vals[d] = Some(FieldValExpr::Global(g as u32));
                     reg_sym_global[d] = if facts.global_val[g] == KnownVal::SymbolVal {
@@ -536,7 +550,9 @@ fn parse_constructor(
             Op::LoadGlobal => {
                 let d = inst.args[0] as usize;
                 let g = inst.args[1] as usize;
-                if g >= 5 && g < facts.global_guaranteed_init.len() && facts.global_guaranteed_init[g]
+                if g >= 5
+                    && g < facts.global_guaranteed_init.len()
+                    && facts.global_guaranteed_init[g]
                 {
                     vals[d] = Some(FieldValExpr::Global(g as u32));
                 } else {
@@ -618,10 +634,7 @@ fn rewrite_class_news_in_func(
 
         for pc in start..end {
             let inst = f.code[pc];
-            if inst.op == Op::Call
-                && inst.args[3] >= 2
-                && is_construct[inst.args[1] as usize]
-            {
+            if inst.op == Op::Call && inst.args[3] >= 2 && is_construct[inst.args[1] as usize] {
                 let span = inst.args[2];
                 let count = inst.args[3];
                 let g0 = reg_global[span as usize];
@@ -686,7 +699,8 @@ fn rewrite_class_news_in_func(
                             // sets are still unmodified at the last folded SetProp!
                             if !folded_sets.is_empty() {
                                 let last_pc = folded_sets.last().unwrap().0;
-                                let mut safe = !reg_written_between(&f.code, pc + 1, last_pc + 1, span);
+                                let mut safe =
+                                    !reg_written_between(&f.code, pc + 1, last_pc + 1, span);
                                 for &ar in &arg_regs {
                                     if reg_written_between(&f.code, pc + 1, last_pc + 1, ar) {
                                         safe = false;
@@ -921,7 +935,9 @@ fn fold_obj_inits_in_func(prog: &mut OptProgram, fi: usize) {
             let mut keys: Vec<u32> = shape.clone();
             let mut vals: Vec<Option<u32>> = vec![None; keys.len()];
             let mut set_pcs = Vec::new();
-            let ok = keys.iter().all(|&k| prog.string_const(k) != Some(b"__proto__"));
+            let ok = keys
+                .iter()
+                .all(|&k| prog.string_const(k) != Some(b"__proto__"));
             if !ok {
                 pc += 1;
                 continue;
@@ -950,10 +966,7 @@ fn fold_obj_inits_in_func(prog: &mut OptProgram, fi: usize) {
                         break;
                     }
                     let kb = prog.string_const(kci).unwrap();
-                    if let Some(pos) = keys
-                        .iter()
-                        .position(|&k| prog.string_const(k) == Some(kb))
-                    {
+                    if let Some(pos) = keys.iter().position(|&k| prog.string_const(k) == Some(kb)) {
                         vals[pos] = Some(vr);
                     } else {
                         keys.push(kci);

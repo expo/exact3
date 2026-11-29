@@ -20,7 +20,10 @@ impl Realm {
         let Some(array_id) = V::builtin("global", b"Array").and_then(|v| v.core_id()) else {
             return Ok(false);
         };
-        let Some(&array_proto) = self.state.intrinsics.get(&(PROTOTYPE | u32::from(array_id)))
+        let Some(&array_proto) = self
+            .state
+            .intrinsics
+            .get(&(PROTOTYPE | u32::from(array_id)))
         else {
             return Ok(false);
         };
@@ -38,9 +41,8 @@ impl Realm {
             let iter_own = self.own_object(iter_proto)?;
             let next_builtin = V::builtin("iterator", b"next");
             let found = self.property(iter_own, Key::Name(b"next"))?;
-            let ok = found.is_some_and(|(_, v)| {
-                self.builtin_identity(v).ok().flatten() == next_builtin
-            });
+            let ok =
+                found.is_some_and(|(_, v)| self.builtin_identity(v).ok().flatten() == next_builtin);
             if !ok {
                 return Ok(false);
             }

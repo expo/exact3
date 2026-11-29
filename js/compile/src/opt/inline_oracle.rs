@@ -24,7 +24,13 @@ pub(super) struct InlineOracle {
 }
 
 impl InlineOracle {
-    pub fn should_inline_direct(&self, prog: &OptProgram, target: usize, is_local_cb: bool) -> bool {
+    pub fn should_inline_direct(
+        &self,
+        prog: &OptProgram,
+        target: usize,
+        is_local_cb: bool,
+        in_loop: bool,
+    ) -> bool {
         if !self.can_inline[target] {
             return false;
         }
@@ -40,6 +46,9 @@ impl InlineOracle {
         if len <= 55 && sites <= 4 {
             return true;
         }
+        if in_loop && len <= 165 && sites <= 24 {
+            return true;
+        }
         if len <= 150 && calls <= 3 && sites <= 28 {
             return true;
         }
@@ -49,7 +58,14 @@ impl InlineOracle {
         false
     }
 
-    pub fn should_inline_guarded(&self, prog: &OptProgram, target: usize, has_cb_arg: bool) -> bool {
+    pub fn should_inline_guarded(
+        &self,
+        prog: &OptProgram,
+        target: usize,
+        has_cb_arg: bool,
+        in_loop: bool,
+        caller_sites: usize,
+    ) -> bool {
         if !self.can_inline[target] {
             return false;
         }
@@ -59,10 +75,13 @@ impl InlineOracle {
         if has_cb_arg && self.calls_param_mask[target] != 0 && len <= 45 && sites <= 2 {
             return true;
         }
-        if len <= 45 && sites <= 7 {
+        if len <= 40 && sites <= 4 {
             return true;
         }
-        if len <= 85 && calls <= 4 && sites <= 8 {
+        if (in_loop || caller_sites <= 15) && len <= 72 && sites <= 9 {
+            return true;
+        }
+        if len <= 85 && calls <= 4 && sites <= 6 {
             return true;
         }
         false
@@ -101,8 +120,7 @@ pub(super) fn build_oracle(prog: &OptProgram, facts: &ProgramFacts) -> InlineOra
                         callsite_count[inst.args[1] as usize] += 1;
                     }
                     Op::CallClosure | Op::CallMethod => {
-                        if let Some(KnownVal::Closure(t)) =
-                            vals.get(inst.args[1] as usize).copied()
+                        if let Some(KnownVal::Closure(t)) = vals.get(inst.args[1] as usize).copied()
                         {
                             callsite_count[t as usize] += 1;
                         }
@@ -186,8 +204,7 @@ pub(super) fn build_oracle(prog: &OptProgram, facts: &ProgramFacts) -> InlineOra
                         let span = inst.args[2] as usize;
                         for (i, &key_ci) in shape.iter().enumerate() {
                             if let Some(key) = prog.string_const(key_ci) {
-                                if let Some(KnownVal::Closure(target)) =
-                                    vals.get(span + i).copied()
+                                if let Some(KnownVal::Closure(target)) = vals.get(span + i).copied()
                                 {
                                     method_sets.entry(key.to_vec()).or_default().insert(target);
                                 }
@@ -647,7 +664,9 @@ fn eval_factory(prog: &OptProgram, factory_fi: usize, args: &[KnownVal]) -> Opti
             }
             Op::TypeOf => {
                 let s = match regs[inst.args[1] as usize] {
-                    KnownVal::Const(ConstVal::Int(_) | ConstVal::NumBits(_)) => Some(&b"number"[..]),
+                    KnownVal::Const(ConstVal::Int(_) | ConstVal::NumBits(_)) => {
+                        Some(&b"number"[..])
+                    }
                     KnownVal::Const(ConstVal::Bool(_)) => Some(&b"boolean"[..]),
                     KnownVal::Const(ConstVal::Str(_)) => Some(&b"string"[..]),
                     KnownVal::Const(ConstVal::Undef) => Some(&b"undefined"[..]),
@@ -656,9 +675,10 @@ fn eval_factory(prog: &OptProgram, factory_fi: usize, args: &[KnownVal]) -> Opti
                     _ => None,
                 };
                 if let Some(bytes) = s {
-                    let found = prog.constants.iter().position(|c| {
-                        matches!(c, Constant::String(b) if b.as_slice() == bytes)
-                    });
+                    let found = prog
+                        .constants
+                        .iter()
+                        .position(|c| matches!(c, Constant::String(b) if b.as_slice() == bytes));
                     regs[inst.args[0] as usize] = match found {
                         Some(ci) => KnownVal::Const(ConstVal::Str(ci as u32)),
                         None => KnownVal::Conflict,
@@ -782,7 +802,9 @@ fn eval_const_strict_eq(prog: &OptProgram, a: KnownVal, b: KnownVal) -> Option<b
     }
     match (ca, cb) {
         (ConstVal::Bool(x), ConstVal::Bool(y)) => Some(x == y),
-        (ConstVal::Str(x), ConstVal::Str(y)) => Some(prog.string_const(x)? == prog.string_const(y)?),
+        (ConstVal::Str(x), ConstVal::Str(y)) => {
+            Some(prog.string_const(x)? == prog.string_const(y)?)
+        }
         (ConstVal::Null, ConstVal::Null) | (ConstVal::Undef, ConstVal::Undef) => Some(true),
         _ => Some(false),
     }

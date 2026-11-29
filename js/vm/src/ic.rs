@@ -501,8 +501,7 @@ impl<'a> InlineReads<'a> {
             word_at(obytes, index - shape::INLINE - 1)?
         };
         if value.handle_id(K::Getter).is_some()
-            || (value == V::UNDEFINED
-                && (!allow_overflow || self.views.contains_key(&owner_id)))
+            || (value == V::UNDEFINED && (!allow_overflow || self.views.contains_key(&owner_id)))
         {
             return None;
         }

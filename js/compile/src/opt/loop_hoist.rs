@@ -188,10 +188,7 @@ fn hoist_loop_guards(f: &mut OptFunc) {
     // - Fallthrough from the preceding block (if outside the loop) naturally enters the preheader!
     // - Jumps from non-loop predecessors targeting `h_pc` redirect to `preheader_pc`!
     // - Back-edges from blocks inside `body` targeting `h_pc` STILL jump directly to `h_pc`!
-    let header_pcs: BTreeMap<usize, usize> = hoists
-        .keys()
-        .map(|&h| (cfg.ranges[h].0, h))
-        .collect();
+    let header_pcs: BTreeMap<usize, usize> = hoists.keys().map(|&h| (cfg.ranges[h].0, h)).collect();
 
     let old_len = f.code.len();
     let mut old_to_new_header = vec![0u32; old_len + 1];

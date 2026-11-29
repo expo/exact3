@@ -50,7 +50,11 @@ fn const_to_string(prog: &OptProgram, c: ConstVal) -> Option<Vec<u8>> {
                 None
             }
         }
-        ConstVal::Bool(b) => Some(if b { b"true".to_vec() } else { b"false".to_vec() }),
+        ConstVal::Bool(b) => Some(if b {
+            b"true".to_vec()
+        } else {
+            b"false".to_vec()
+        }),
         ConstVal::Null => Some(b"null".to_vec()),
         ConstVal::Undef => Some(b"undefined".to_vec()),
     }
@@ -240,7 +244,10 @@ fn fold_in_function(prog: &mut OptProgram, fi: usize, facts: &ProgramFacts) {
                         .get(arg_r as usize)
                         .copied()
                         .unwrap_or(KnownVal::Conflict);
-                    if matches!(arg_v, KnownVal::Const(ConstVal::Str(_)) | KnownVal::SymbolVal) {
+                    if matches!(
+                        arg_v,
+                        KnownVal::Const(ConstVal::Str(_)) | KnownVal::SymbolVal
+                    ) {
                         new_inst = Some(Inst::new(Op::Move, &[inst.args[0], arg_r]));
                         out_val = arg_v;
                     }
@@ -274,8 +281,7 @@ fn fold_in_function(prog: &mut OptProgram, fi: usize, facts: &ProgramFacts) {
                                 if sa.len() + sb.len() <= 4096 {
                                     sa.extend_from_slice(&sb);
                                     let ci = prog.intern_string(&sa);
-                                    new_inst =
-                                        Some(Inst::new(Op::LoadConst, &[inst.args[0], ci]));
+                                    new_inst = Some(Inst::new(Op::LoadConst, &[inst.args[0], ci]));
                                     out_val = KnownVal::Const(ConstVal::Str(ci));
                                 }
                             }
@@ -425,7 +431,9 @@ fn const_strict_eq(prog: &OptProgram, a: ConstVal, b: ConstVal) -> Option<bool> 
     }
     match (a, b) {
         (ConstVal::Bool(x), ConstVal::Bool(y)) => Some(x == y),
-        (ConstVal::Str(x), ConstVal::Str(y)) => Some(prog.string_const(x)? == prog.string_const(y)?),
+        (ConstVal::Str(x), ConstVal::Str(y)) => {
+            Some(prog.string_const(x)? == prog.string_const(y)?)
+        }
         (ConstVal::Null, ConstVal::Null) | (ConstVal::Undef, ConstVal::Undef) => Some(true),
         _ => Some(false),
     }

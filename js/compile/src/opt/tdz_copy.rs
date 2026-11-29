@@ -275,9 +275,13 @@ pub fn eliminate_tdz(prog: &mut OptProgram) -> usize {
     let init_globals = compute_init_globals(prog);
     let n_funcs = prog.functions.len();
 
-    // First compute conservative non-sentinel upvalues (1 round, assuming upvalues may be sentinel,
-    // then a second round with proven non-sentinel upvalues).
+    // Compute non-sentinel upvalues and non-sentinel upvalue cells across 2 rounds.
     let mut non_sentinel_upvals: Vec<Vec<bool>> = prog
+        .functions
+        .iter()
+        .map(|f| vec![false; f.upvalues as usize])
+        .collect();
+    let mut non_sentinel_upval_cells: Vec<Vec<bool>> = prog
         .functions
         .iter()
         .map(|f| vec![false; f.upvalues as usize])
@@ -285,19 +289,29 @@ pub fn eliminate_tdz(prog: &mut OptProgram) -> usize {
 
     for _round in 0..2 {
         let mut states = Vec::with_capacity(n_funcs);
+        let mut cell_states = Vec::with_capacity(n_funcs);
         for (fi, f) in prog.functions.iter().enumerate() {
-            states.push(analyze_tdz_func(
+            let (s, cs) = analyze_tdz_func(
                 f,
                 &init_globals[fi],
                 &non_sentinel_upvals[fi],
-            ));
+                &non_sentinel_upval_cells[fi],
+            );
+            states.push(s);
+            cell_states.push(cs);
         }
         non_sentinel_upvals = compute_non_sentinel_upvalues(prog, &states);
+        non_sentinel_upval_cells = compute_non_sentinel_upvalues(prog, &cell_states);
     }
 
     let mut removed = 0usize;
     for (fi, f) in prog.functions.iter_mut().enumerate() {
-        let states = analyze_tdz_func(f, &init_globals[fi], &non_sentinel_upvals[fi]);
+        let (states, _) = analyze_tdz_func(
+            f,
+            &init_globals[fi],
+            &non_sentinel_upvals[fi],
+            &non_sentinel_upval_cells[fi],
+        );
         let mut keep = vec![true; f.code.len()];
         for (pc, inst) in f.code.iter().enumerate() {
             if inst.op == Op::CheckBinding
@@ -316,32 +330,42 @@ pub fn eliminate_tdz(prog: &mut OptProgram) -> usize {
 }
 
 /// Forward may-be-sentinel dataflow analysis for a single function.
-/// Returns `may_sentinel_before[pc][reg]`.
+/// Returns `(may_sentinel_before[pc][reg], cell_may_sentinel_before[pc][reg])`.
 fn analyze_tdz_func(
     f: &OptFunc,
     init_globals: &BTreeSet<u32>,
     non_sentinel_upvals: &[bool],
-) -> Vec<Vec<bool>> {
+    non_sentinel_upval_cells: &[bool],
+) -> (Vec<Vec<bool>>, Vec<Vec<bool>>) {
     let n = f.code.len();
     let nregs = f.reg_count as usize;
     let cfg = Cfg::build(f);
     let nb = cfg.ranges.len();
     if nb == 0 {
-        return vec![];
+        return (vec![], vec![]);
     }
 
     let mut in_state = vec![vec![false; nregs]; nb];
     let mut out_state = vec![vec![false; nregs]; nb];
+    let mut in_cell = vec![vec![false; nregs]; nb];
+    let mut out_cell = vec![vec![false; nregs]; nb];
+    in_cell[0] = vec![true; nregs];
     let mut worklist: VecDeque<usize> = (0..nb).collect();
     let mut in_work = vec![true; nb];
 
     while let Some(bi) = worklist.pop_front() {
         in_work[bi] = false;
         let mut state = vec![false; nregs];
+        let mut cell_state = if bi == 0 {
+            vec![true; nregs]
+        } else {
+            vec![false; nregs]
+        };
         if bi > 0 {
             for &p in &cfg.preds[bi] {
                 for r in 0..nregs {
                     state[r] |= out_state[p][r];
+                    cell_state[r] |= out_cell[p][r];
                 }
             }
         }
@@ -350,14 +374,17 @@ fn analyze_tdz_func(
         for h in &f.handlers {
             if h.handler_pc as usize == s {
                 state[h.catch_reg as usize] = false;
+                cell_state[h.catch_reg as usize] = true;
             }
         }
         in_state[bi] = state.clone();
+        in_cell[bi] = cell_state.clone();
 
-        // Also track simple intra-block aliases (reg -> source reg / global) so that a passing
-        // CheckBinding clears sentinel status on the underlying local register as well.
+        // Also track simple intra-block aliases (reg -> source reg / global / cell) so that a
+        // passing CheckBinding clears sentinel status on the underlying local register / cell.
         let mut copy_src: Vec<Option<u32>> = vec![None; nregs];
         let mut loaded_global: Vec<Option<u32>> = vec![None; nregs];
+        let mut loaded_cell: Vec<Option<u32>> = vec![None; nregs];
         let mut block_checked_globals: BTreeSet<u32> = BTreeSet::new();
 
         for pc in s..e {
@@ -366,14 +393,18 @@ fn analyze_tdz_func(
                 inst,
                 init_globals,
                 non_sentinel_upvals,
+                non_sentinel_upval_cells,
                 &mut state,
+                &mut cell_state,
                 &mut copy_src,
                 &mut loaded_global,
+                &mut loaded_cell,
                 &mut block_checked_globals,
             );
         }
-        if state != out_state[bi] {
+        if state != out_state[bi] || cell_state != out_cell[bi] {
             out_state[bi] = state;
+            out_cell[bi] = cell_state;
             for &succ in &cfg.succs[bi] {
                 if !in_work[succ] {
                     in_work[succ] = true;
@@ -385,41 +416,61 @@ fn analyze_tdz_func(
 
     // Re-run once per block to collect exact per-PC `before` states.
     let mut before = vec![vec![false; nregs]; n];
+    let mut before_cell = vec![vec![true; nregs]; n];
     for bi in 0..nb {
         let (s, e) = cfg.ranges[bi];
         let mut state = in_state[bi].clone();
+        let mut cell_state = in_cell[bi].clone();
         let mut copy_src: Vec<Option<u32>> = vec![None; nregs];
         let mut loaded_global: Vec<Option<u32>> = vec![None; nregs];
+        let mut loaded_cell: Vec<Option<u32>> = vec![None; nregs];
         let mut block_checked_globals: BTreeSet<u32> = BTreeSet::new();
         for pc in s..e {
             before[pc] = state.clone();
+            before_cell[pc] = cell_state.clone();
             step_tdz(
                 f.code[pc],
                 init_globals,
                 non_sentinel_upvals,
+                non_sentinel_upval_cells,
                 &mut state,
+                &mut cell_state,
                 &mut copy_src,
                 &mut loaded_global,
+                &mut loaded_cell,
                 &mut block_checked_globals,
             );
         }
     }
-    before
+    (before, before_cell)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn step_tdz(
     inst: Inst,
     init_globals: &BTreeSet<u32>,
     non_sentinel_upvals: &[bool],
+    non_sentinel_upval_cells: &[bool],
     state: &mut [bool],
+    cell_state: &mut [bool],
     copy_src: &mut [Option<u32>],
     loaded_global: &mut [Option<u32>],
+    loaded_cell: &mut [Option<u32>],
     block_checked_globals: &mut BTreeSet<u32>,
 ) {
-    let invalidate = |d: u32, copy_src: &mut [Option<u32>], loaded_global: &mut [Option<u32>]| {
+    let invalidate = |d: u32,
+                      copy_src: &mut [Option<u32>],
+                      loaded_global: &mut [Option<u32>],
+                      loaded_cell: &mut [Option<u32>]| {
         copy_src[d as usize] = None;
         loaded_global[d as usize] = None;
+        loaded_cell[d as usize] = None;
         for c in copy_src.iter_mut() {
+            if *c == Some(d) {
+                *c = None;
+            }
+        }
+        for c in loaded_cell.iter_mut() {
             if *c == Some(d) {
                 *c = None;
             }
@@ -429,7 +480,7 @@ fn step_tdz(
         Op::LoadGlobal => {
             let d = inst.args[0];
             let g = inst.args[1];
-            invalidate(d, copy_src, loaded_global);
+            invalidate(d, copy_src, loaded_global, loaded_cell);
             let may = if g == SYMBOL_REGISTRY {
                 true
             } else if g < 5 || init_globals.contains(&g) || block_checked_globals.contains(&g) {
@@ -438,6 +489,7 @@ fn step_tdz(
                 true
             };
             state[d as usize] = may;
+            cell_state[d as usize] = true;
             if g >= 5 {
                 loaded_global[d as usize] = Some(g);
             }
@@ -455,22 +507,44 @@ fn step_tdz(
             let d = inst.args[0];
             let s = inst.args[1];
             let val = state[s as usize];
-            invalidate(d, copy_src, loaded_global);
+            let cval = cell_state[s as usize];
+            invalidate(d, copy_src, loaded_global, loaded_cell);
             state[d as usize] = val;
+            cell_state[d as usize] = cval;
             if d != s {
                 copy_src[d as usize] = Some(s);
             }
         }
+        Op::NewCell => {
+            let d = inst.args[0];
+            let init = inst.args[1] as usize;
+            let init_may = state[init];
+            invalidate(d, copy_src, loaded_global, loaded_cell);
+            state[d as usize] = false;
+            cell_state[d as usize] = init_may;
+        }
+        Op::StoreCell => {
+            let c = inst.args[0] as usize;
+            let v = inst.args[1] as usize;
+            cell_state[c] = state[v];
+        }
         Op::LoadCell => {
             let d = inst.args[0];
-            invalidate(d, copy_src, loaded_global);
-            state[d as usize] = true;
+            let c = inst.args[1];
+            let val_may = cell_state[c as usize];
+            invalidate(d, copy_src, loaded_global, loaded_cell);
+            state[d as usize] = val_may;
+            cell_state[d as usize] = true;
+            if d != c {
+                loaded_cell[d as usize] = Some(c);
+            }
         }
         Op::LoadUpvalue => {
             let d = inst.args[0];
             let slot = inst.args[1] as usize;
-            invalidate(d, copy_src, loaded_global);
+            invalidate(d, copy_src, loaded_global, loaded_cell);
             state[d as usize] = !non_sentinel_upvals.get(slot).copied().unwrap_or(false);
+            cell_state[d as usize] = !non_sentinel_upval_cells.get(slot).copied().unwrap_or(false);
         }
         Op::CheckBinding if inst.args[1] == SYMBOL_REGISTRY => {
             let r = inst.args[0] as usize;
@@ -481,33 +555,39 @@ fn step_tdz(
             if let Some(g) = loaded_global[r] {
                 block_checked_globals.insert(g);
             }
+            if let Some(c) = loaded_cell[r] {
+                // JS code can never reset an initialized cell back to SYMBOL_REGISTRY.
+                cell_state[c as usize] = false;
+            }
         }
         Op::Call | Op::CallMethod | Op::CallConstructor | Op::CallExport => {
-            // A call could theoretically store sentinel? No — JS cannot write SYMBOL_REGISTRY
-            // into globals outside module init; still clear `block_checked_globals` conservatively.
             block_checked_globals.clear();
             inst.for_each_def(|d| {
-                invalidate(d, copy_src, loaded_global);
+                invalidate(d, copy_src, loaded_global, loaded_cell);
                 state[d as usize] = false;
+                cell_state[d as usize] = true;
             });
         }
         _ => {
             inst.for_each_def(|d| {
-                invalidate(d, copy_src, loaded_global);
+                invalidate(d, copy_src, loaded_global, loaded_cell);
                 state[d as usize] = false;
+                cell_state[d as usize] = true;
             });
         }
     }
 }
 
-/// Runs basic-block copy propagation, branch peepholes, dead-store elimination, and unreachable
-/// block removal on every function in `prog`.
+/// Runs global + basic-block copy propagation, dead-temp destination coalescing, branch
+/// peepholes, dead-store elimination, and unreachable block removal on every function in `prog`.
 pub fn cleanup(prog: &mut OptProgram) -> usize {
     let mut removed = 0;
     for f in &mut prog.functions {
         for _ in 0..3 {
             let before = f.code.len();
+            global_copy_prop_func(f);
             copy_prop_func(f);
+            coalesce_moves_func(f);
             peephole_func(f);
             dce_func(f);
             let after = f.code.len();
@@ -518,6 +598,274 @@ pub fn cleanup(prog: &mut OptProgram) -> usize {
         }
     }
     removed
+}
+
+/// Sound cross-block single-definition copy propagation for `Move(d, s)` when `d` has a single
+/// definition dominating all its uses and `s` cannot be redefined along any path from `Move(d, s)`
+/// to a use of `d`. Eliminates inlined parameter moves and local-variable temp copies (`const proms = []`).
+fn global_copy_prop_func(f: &mut OptFunc) {
+    let n = f.code.len();
+    if n == 0 {
+        return;
+    }
+    let cfg = Cfg::build(f);
+    let nb = cfg.ranges.len();
+    let nregs = f.reg_count as usize;
+
+    let mut def_count = vec![0u32; nregs];
+    let mut single_def: Vec<Option<(usize, usize)>> = vec![None; nregs]; // (bi, pc)
+    let mut catch_regs = vec![false; nregs];
+    for h in &f.handlers {
+        if (h.catch_reg as usize) < nregs {
+            catch_regs[h.catch_reg as usize] = true;
+        }
+    }
+    let mut uses_by_reg: Vec<Vec<(usize, usize)>> = vec![Vec::new(); nregs];
+    for (bi, &(s, e)) in cfg.ranges.iter().enumerate() {
+        for pc in s..e {
+            let inst = f.code[pc];
+            inst.for_each_use(|u| {
+                if (u as usize) < nregs {
+                    uses_by_reg[u as usize].push((bi, pc));
+                }
+            });
+            inst.for_each_def(|d| {
+                let di = d as usize;
+                if di < nregs {
+                    def_count[di] += 1;
+                    single_def[di] = Some((bi, pc));
+                }
+            });
+        }
+    }
+
+    // Collect candidate single-def `Move(d, s)` instructions first; skip dominators if none exist.
+    let mut candidates: Vec<(usize, usize, u32, u32)> = Vec::new();
+    for (bi, &(s, e)) in cfg.ranges.iter().enumerate() {
+        for pc in s..e {
+            let inst = f.code[pc];
+            if inst.op == Op::Move {
+                let (d, src) = (inst.args[0], inst.args[1]);
+                let (di, si) = (d as usize, src as usize);
+                if d != src
+                    && di < nregs
+                    && si < nregs
+                    && def_count[di] == 1
+                    && !catch_regs[di]
+                    && def_count[si] <= 1
+                    && !catch_regs[si]
+                    && !uses_by_reg[di].is_empty()
+                {
+                    candidates.push((bi, pc, d, src));
+                }
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return;
+    }
+
+    let doms = dominators(&cfg);
+    let mut block_has_handler = vec![false; nb];
+    for (bi, &(s, e)) in cfg.ranges.iter().enumerate() {
+        for h in &f.handlers {
+            if (s as u32) >= h.start && (e as u32) <= h.end {
+                block_has_handler[bi] = true;
+                break;
+            }
+        }
+    }
+
+    let can_reach = |from: usize, target: usize| -> bool {
+        let mut seen = vec![false; nb];
+        let mut q = VecDeque::new();
+        for &succ in &cfg.succs[from] {
+            if succ == target {
+                return true;
+            }
+            if !seen[succ] {
+                seen[succ] = true;
+                q.push_back(succ);
+            }
+        }
+        while let Some(b) = q.pop_front() {
+            for &succ in &cfg.succs[b] {
+                if succ == target {
+                    return true;
+                }
+                if !seen[succ] {
+                    seen[succ] = true;
+                    q.push_back(succ);
+                }
+            }
+        }
+        false
+    };
+
+    let mut replace: Vec<Option<u32>> = vec![None; nregs];
+    for (d_bi, d_pc, d, src) in candidates {
+        // Every use of `d` must be strictly dominated by `(d_bi, d_pc)`.
+        let all_dom = uses_by_reg[d as usize].iter().all(|&(u_bi, u_pc)| {
+            if u_bi == d_bi {
+                u_pc > d_pc
+            } else {
+                doms[u_bi].contains(&d_bi)
+            }
+        });
+        if !all_dom {
+            continue;
+        }
+        let src_ok = if def_count[src as usize] == 0 {
+            true
+        } else if let Some((s_bi, s_pc)) = single_def[src as usize] {
+            if s_bi == d_bi {
+                s_pc < d_pc && (!block_has_handler[d_bi] || s_pc + 1 == d_pc)
+            } else {
+                doms[d_bi].contains(&s_bi) && !can_reach(d_bi, s_bi)
+            }
+        } else {
+            false
+        };
+        if src_ok {
+            replace[d as usize] = Some(src);
+        }
+    }
+
+    if replace.iter().all(|o| o.is_none()) {
+        return;
+    }
+
+    let resolve = |mut r: u32| -> u32 {
+        for _ in 0..16 {
+            if let Some(src) = replace.get(r as usize).copied().flatten() {
+                if src == r {
+                    break;
+                }
+                r = src;
+            } else {
+                break;
+            }
+        }
+        r
+    };
+
+    for inst in &mut f.code {
+        inst.map_single_reg_uses(resolve);
+    }
+}
+
+/// Coalesces adjacent `op tmp, ...; Move target, tmp` into `op target, ...` whenever `tmp` is
+/// dead after the `Move` and rewriting `op`'s destination cannot affect an enclosing catch handler.
+fn coalesce_moves_func(f: &mut OptFunc) {
+    let n = f.code.len();
+    if n < 2 {
+        return;
+    }
+    let cfg = Cfg::build(f);
+    let nb = cfg.ranges.len();
+    let nregs = f.reg_count as usize;
+    let words = (nregs + 63) / 64;
+
+    let mut block_use = vec![vec![0u64; words]; nb];
+    let mut block_def = vec![vec![0u64; words]; nb];
+    for (bi, &(s, e)) in cfg.ranges.iter().enumerate() {
+        let u = &mut block_use[bi];
+        let d = &mut block_def[bi];
+        for pc in s..e {
+            let inst = f.code[pc];
+            inst.for_each_use(|r| {
+                let r = r as usize;
+                if (d[r / 64] & (1u64 << (r % 64))) == 0 {
+                    u[r / 64] |= 1u64 << (r % 64);
+                }
+            });
+            inst.for_each_def(|r| {
+                let r = r as usize;
+                d[r / 64] |= 1u64 << (r % 64);
+            });
+        }
+    }
+    let mut live_in = vec![vec![0u64; words]; nb];
+    let mut live_out = vec![vec![0u64; words]; nb];
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for bi in (0..nb).rev() {
+            let mut out = vec![0u64; words];
+            for &succ in &cfg.succs[bi] {
+                for w in 0..words {
+                    out[w] |= live_in[succ][w];
+                }
+            }
+            let mut inp = vec![0u64; words];
+            for w in 0..words {
+                inp[w] = block_use[bi][w] | (out[w] & !block_def[bi][w]);
+            }
+            if inp != live_in[bi] || out != live_out[bi] {
+                live_in[bi] = inp;
+                live_out[bi] = out;
+                changed = true;
+            }
+        }
+    }
+
+    let mut keep = vec![true; n];
+    for (bi, &(s, e)) in cfg.ranges.iter().enumerate() {
+        let mut live = live_out[bi].clone();
+        let mut handler_live = vec![0u64; words];
+        for h in &f.handlers {
+            if (s as u32) >= h.start && (e as u32) <= h.end {
+                let hb = cfg.inst_block[h.handler_pc as usize];
+                for w in 0..words {
+                    handler_live[w] |= live_in[hb][w];
+                }
+            }
+        }
+        let mut pc = e;
+        while pc > s {
+            pc -= 1;
+            let inst = f.code[pc];
+            // Check if `pc` is `Move(target, tmp)` right after `pc - 1` defining `tmp`,
+            // where `tmp` is dead after `pc`!
+            if pc > s && inst.op == Op::Move {
+                let target = inst.args[0];
+                let tmp = inst.args[1];
+                let prev = f.code[pc - 1];
+                let ti = tmp as usize;
+                let tgti = target as usize;
+                let tmp_dead_after = (live[ti / 64] & (1u64 << (ti % 64))) == 0
+                    && (handler_live[ti / 64] & (1u64 << (ti % 64))) == 0;
+                let tgt_safe = (handler_live[tgti / 64] & (1u64 << (tgti % 64))) == 0;
+                if tmp != target
+                    && tmp_dead_after
+                    && tgt_safe
+                    && prev.writes_arg0()
+                    && !matches!(
+                        prev.op,
+                        Op::IteratorStep | Op::Move | Op::NewCell | Op::NewClosure
+                    )
+                    && !(prev.op == Op::TypeOf && target == prev.args[1])
+                    && prev.args[0] == tmp
+                {
+                    f.code[pc - 1].args[0] = target;
+                    keep[pc] = false;
+                    // Update live set for the deleted Move: `target` is now written at `pc - 1`.
+                    continue;
+                }
+            }
+            inst.for_each_def(|r| {
+                let r = r as usize;
+                live[r / 64] &= !(1u64 << (r % 64));
+            });
+            inst.for_each_use(|r| {
+                let r = r as usize;
+                live[r / 64] |= 1u64 << (r % 64);
+            });
+        }
+    }
+    if keep.iter().any(|&k| !k) {
+        compact_code(f, &keep);
+    }
 }
 
 fn copy_prop_func(f: &mut OptFunc) {
@@ -550,7 +898,7 @@ fn copy_prop_func(f: &mut OptFunc) {
         copy_of.fill(None);
         for pc in s..e {
             let inst = &mut f.code[pc];
-            inst.map_scalar_uses(|u| resolve(u, &copy_of));
+            inst.map_single_reg_uses(|u| resolve(u, &copy_of));
             if inst.op == Op::Move {
                 let d = inst.args[0];
                 let src = inst.args[1];
@@ -594,6 +942,14 @@ fn peephole_func(f: &mut OptFunc) {
         if inst.op == Op::Jump && inst.args[0] as usize == pc + 1 && pc + 1 < n {
             keep[pc] = false;
             continue;
+        }
+        // Coalesce adjacent `CheckFuel; CheckFuel` when the second is not a jump target.
+        if inst.op == Op::CheckFuel
+            && pc + 1 < n
+            && !jump_targets[pc + 1]
+            && f.code[pc + 1].op == Op::CheckFuel
+        {
+            keep[pc + 1] = false;
         }
         // `Not(t, x); JumpIfFalse(t, target)` -> `JumpIfTrue(x, target)` (and vice versa).
         // Keep `Not(t, x)` if `t` is still live (DCE will remove `Not` if `t` is dead!).
@@ -716,13 +1072,11 @@ fn dce_func(f: &mut OptFunc) {
         }
         for pc in (s..e).rev() {
             let inst = f.code[pc];
-            let dead = inst.is_dce_removable()
-                && inst.writes_arg0()
-                && {
-                    let r = inst.args[0] as usize;
-                    (live[r / 64] & (1u64 << (r % 64))) == 0
-                        && (handler_live[r / 64] & (1u64 << (r % 64))) == 0
-                };
+            let dead = inst.is_dce_removable() && inst.writes_arg0() && {
+                let r = inst.args[0] as usize;
+                (live[r / 64] & (1u64 << (r % 64))) == 0
+                    && (handler_live[r / 64] & (1u64 << (r % 64))) == 0
+            };
             if dead {
                 continue;
             }

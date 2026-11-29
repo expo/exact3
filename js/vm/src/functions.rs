@@ -54,7 +54,10 @@ impl Realm {
         Ok(f)
     }
 
-    pub(super) fn function_meta(&self, f: V) -> Run<Option<exact_js_vm_api::bytecode::FunctionMeta>> {
+    pub(super) fn function_meta(
+        &self,
+        f: V,
+    ) -> Run<Option<exact_js_vm_api::bytecode::FunctionMeta>> {
         let body = self.function(f)? as usize;
         Ok(self.program_ref()?.functions[body].meta)
     }
@@ -70,7 +73,9 @@ impl Realm {
         if let Some(fields) = self.function_fields(f)? {
             return Ok(fields[2]);
         }
-        Ok(V::int(self.function_meta(f)?.map_or(0, |m| m.length as i32)))
+        Ok(V::int(
+            self.function_meta(f)?.map_or(0, |m| m.length as i32),
+        ))
     }
 
     pub(super) fn ordinary_function_own(&mut self, f: V) -> Run<V> {

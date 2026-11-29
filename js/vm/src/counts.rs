@@ -189,7 +189,11 @@ pub struct Profile {
 #[cfg(debug_assertions)]
 impl Realm {
     pub fn enable_profile(&mut self) {
-        let n = self.state.program.as_ref().map_or(0, |p| p.0.functions.len());
+        let n = self
+            .state
+            .program
+            .as_ref()
+            .map_or(0, |p| p.0.functions.len());
         self.profile = Some(Profile {
             func_insns: vec![0; n],
             func_general: vec![0; n],
