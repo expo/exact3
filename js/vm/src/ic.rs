@@ -223,6 +223,8 @@ pub(super) struct InlineReads<'a> {
     record: Option<InlineRecord>,
     /// The turn's string constants and the generation that made them.
     turn_strings: Option<(&'a [(V, u64)], u64)>,
+    /// The turn's `typeof` strings and the generation that made them.
+    turn_typeof: Option<(&'a [(V, u64); 8], u64)>,
 }
 
 impl<'a> InlineReads<'a> {
@@ -233,6 +235,7 @@ impl<'a> InlineReads<'a> {
         feedback: &'a mut Feedback,
         row: u32,
         turn_strings: Option<(&'a [(V, u64)], u64)>,
+        turn_typeof: Option<(&'a [(V, u64); 8], u64)>,
         has_views: bool,
         allow_dyn: bool,
         allow_write: bool,
@@ -252,6 +255,7 @@ impl<'a> InlineReads<'a> {
             callback_depth,
             record: None,
             turn_strings,
+            turn_typeof,
         }
     }
 
@@ -286,6 +290,7 @@ impl<'a> InlineReads<'a> {
         const HAS_PROPERTY: u8 = Op::HasProperty as u8;
         const INSTANCE_OF: u8 = Op::InstanceOf as u8;
         const STRICT_EQ: u8 = Op::StrictEq as u8;
+        const TYPE_OF: u8 = Op::TypeOf as u8;
         match word.opcode_raw() {
             GET_PROP => {
                 let [a, b, key, site] = word.packed_operands(Op::GetProp)?;
@@ -341,6 +346,34 @@ impl<'a> InlineReads<'a> {
                 let (answer, fuel) =
                     self.inline_instance_of(caches, regs[b as usize], regs[c as usize])?;
                 Some((a as usize, V::bool(answer), fuel))
+            }
+            TYPE_OF => {
+                let (strings, generation) = self.turn_typeof?;
+                let [a, b, _, _] = word.packed_operands(Op::TypeOf)?;
+                let v = regs[b as usize];
+                let (idx, len): (usize, u64) = if v.native().is_some() || v.typed_id().is_some() {
+                    (5, 8)
+                } else if v.as_bool().is_some() {
+                    (1, 7)
+                } else if v.as_number().is_some() {
+                    (2, 6)
+                } else if v == V::UNDEFINED {
+                    (0, 9)
+                } else {
+                    match v.reference() {
+                        Some((K::String, _)) => (3, 6),
+                        Some((K::BigInt, _)) => (7, 6),
+                        Some((K::Proxy, _)) => return None,
+                        Some((
+                            K::Closure | K::Class | K::NativeFn | K::BuiltinFn | K::BoundFn,
+                            _,
+                        )) => (5, 8),
+                        Some((K::Symbol, _)) => (6, 6),
+                        _ => (4, 6),
+                    }
+                };
+                let (cached, made) = strings[idx];
+                (made == generation).then_some((a as usize, cached, len))
             }
             _ => None,
         }

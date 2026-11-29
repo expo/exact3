@@ -82,7 +82,7 @@ impl Realm {
                     }
                     _ => {
                         return self
-                            .dispatch_builtin(method, receiver, args, construct, dest, host);
+                            .dispatch_builtin(method, receiver, &args, construct, dest, host);
                     }
                 }
             }
@@ -154,7 +154,7 @@ impl Realm {
         &mut self,
         method: (Group, Op),
         receiver: V,
-        args: Vec<V>,
+        args: &[V],
         construct: bool,
         dest: u32,
         host: &mut dyn Host,
@@ -164,9 +164,9 @@ impl Realm {
                 (Group::Global, Op::DelegateNext) => {
                     self.spend(args.len() as u64)?;
                     return self.delegate_next(
-                        arg(&args, 0),
-                        arg(&args, 1),
-                        arg(&args, 2),
+                        arg(args, 0),
+                        arg(args, 1),
+                        arg(args, 2),
                         Some(dest),
                         host,
                     );
@@ -176,36 +176,36 @@ impl Realm {
                     return self.dispatch_async_generator(
                         method.1,
                         receiver,
-                        arg(&args, 0),
+                        arg(args, 0),
                         dest,
                         host,
                     );
                 }
                 (Group::Generator, _) => {
                     self.spend(args.len() as u64)?;
-                    return self.dispatch_generator(method.1, receiver, arg(&args, 0), dest);
+                    return self.dispatch_generator(method.1, receiver, arg(args, 0), dest);
                 }
                 (Group::Global, Op::PrivateGet | Op::PrivateSet | Op::PrivateHas) => {
                     self.spend(args.len() as u64)?;
                     return self.private_access(
                         method.1,
-                        arg(&args, 0),
-                        arg(&args, 1),
-                        arg(&args, 2),
+                        arg(args, 0),
+                        arg(args, 1),
+                        arg(args, 2),
                         dest,
                         host,
                     );
                 }
                 (Group::Global, Op::InitializeInstance) => {
                     self.spend(args.len() as u64)?;
-                    return self.dispatch_initializer(arg(&args, 0), arg(&args, 1), dest);
+                    return self.dispatch_initializer(arg(args, 0), arg(args, 1), dest);
                 }
                 (Group::Global, Op::Construct | Op::ConstructArray) => {
                     self.spend(args.len() as u64)?;
-                    let target = arg(&args, 0);
-                    let new_target = arg(&args, 1);
+                    let target = arg(args, 0);
+                    let new_target = arg(args, 1);
                     let values = if method.1 == Op::ConstructArray {
-                        self.materialize(arg(&args, 2))?
+                        self.materialize(arg(args, 2))?
                     } else {
                         args.get(2..).unwrap_or_default().to_vec()
                     };
@@ -214,7 +214,7 @@ impl Realm {
                 _ => {}
             }
         }
-        self.call_core(method, receiver, &args, construct, host)
+        self.call_core(method, receiver, args, construct, host)
             .map(Some)
     }
 }

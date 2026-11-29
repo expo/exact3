@@ -27,7 +27,7 @@ opcode! {
     LoadConst => LOAD_CONST, LoadInt => LOAD_INT, LoadUndef => LOAD_UNDEF,
     LoadNull => LOAD_NULL, LoadBool => LOAD_BOOL, LoadGlobal => LOAD_GLOBAL,
     StoreGlobal => STORE_GLOBAL, LoadUpvalue => LOAD_UPVALUE, LoadCell => LOAD_CELL,
-    StoreCell => STORE_CELL,
+    LoadClosure => LOAD_CLOSURE, StoreCell => STORE_CELL, TypeOf => TYPE_OF,
     Move => MOVE, CheckBinding => CHECK_BINDING, CheckFuel => CHECK_FUEL,
     ToNumber => TO_NUMBER, ToNumeric => TO_NUMERIC, Add => ADD, Sub => SUB,
     Increment => INCREMENT, Decrement => DECREMENT, Mul => MUL, Div => DIV,
@@ -82,7 +82,9 @@ const SPAN_CASES: [bool; 256] = {
     table[STORE_GLOBAL as usize] = true;
     table[LOAD_UPVALUE as usize] = true;
     table[LOAD_CELL as usize] = true;
+    table[LOAD_CLOSURE as usize] = true;
     table[STORE_CELL as usize] = true;
+    table[TYPE_OF as usize] = true;
     table[SET_PROP as usize] = true;
     table[NOT as usize] = true;
     table[STRICT_EQ as usize] = true;
@@ -413,6 +415,7 @@ impl Word {
                 };
                 v
             }
+            LOAD_CLOSURE => closure,
             MOVE => rget(regs, b),
             CHECK_BINDING => return rget(regs, a) != gget(globals, b),
             CHECK_FUEL => return true,

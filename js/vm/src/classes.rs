@@ -81,6 +81,79 @@ impl Realm {
         }
     }
 
+    pub(super) fn try_define_field_fast(&mut self, object: V, key: V, value: V) -> Run<bool> {
+        if self.fuel_version() < 6
+            || !self.state.views.is_empty()
+            || self.seeded(counts::Seed::FieldDefine)
+            || self.seeded(counts::Seed::FieldLookup)
+            || self.seeded(counts::Seed::OrdinaryStorage)
+            || self.seeded(counts::Seed::InstanceRead)
+            || self.seeded(counts::Seed::InlineSlot)
+        {
+            return Ok(false);
+        }
+        let own = if let Some(id) = object.handle_id(K::Instance) {
+            let Ok(bytes) = self.state.heap.record_bytes_by_id(id, K::Instance) else {
+                return Ok(false);
+            };
+            let Ok(own) = heap::word_at(bytes, 0) else {
+                return Ok(false);
+            };
+            own
+        } else if object.handle_id(K::Object).is_some() {
+            object
+        } else {
+            return Ok(false);
+        };
+        let Some(own_id) = own.handle_id(K::Object) else {
+            return Ok(false);
+        };
+        if self.state.attributes.contains_key(&own_id) {
+            return Ok(false);
+        }
+        let atom = if let Some(a) = fast_map::PropertyCaches::symbol_atom(key) {
+            a
+        } else if let Some(sid) = key.handle_id(K::String) {
+            if let Some(a) = self.caches.cached_string_atom(sid) {
+                a
+            } else {
+                let bytes = self.state.heap.record_bytes_by_id(sid, K::String)?;
+                let a = self.caches.intern_bytes(bytes);
+                self.caches.cache_string_atom(sid, a);
+                a
+            }
+        } else {
+            return Ok(false);
+        };
+        let own_bytes = self.state.heap.record_bytes_by_id(own_id, K::Object)?;
+        let Some(shape_id) = heap::word_at(own_bytes, 0)?.as_number().map(|n| n as u32) else {
+            return Ok(false);
+        };
+        if shape_id == shape::DICTIONARY.0 {
+            return Ok(false);
+        }
+        let slot = if let Some(&(slot, fuel)) = self.caches.shape_slots.get(&(shape_id, atom)) {
+            if slot == fast_map::CACHE_ABSENT {
+                return Ok(false);
+            }
+            debit(&mut self.remaining, &mut self.state.fuel, fuel)?;
+            slot
+        } else {
+            let Some(slot) = self.shaped_slot(shape::ShapeId(shape_id), Key::Word(key))? else {
+                return Ok(false);
+            };
+            slot
+        };
+        let (slot_owner, idx) = self.slot_location(own, slot)?;
+        let current = heap::word_at(self.state.heap.bytes(slot_owner)?, idx)?;
+        if current.handle_id(K::Getter).is_some() {
+            return Ok(false);
+        }
+        self.caches.note_object_write(own_id);
+        self.state.heap.set_word(slot_owner, idx, value)?;
+        Ok(true)
+    }
+
     pub(super) fn define_public_field(
         &mut self,
         object: V,
@@ -93,6 +166,9 @@ impl Realm {
         } else {
             self.to_property_key(key, host)?
         };
+        if self.try_define_field_fast(object, key, value)? {
+            return Ok(value);
+        }
         if self.fuel_version() >= 6
             && !self.seeded(counts::Seed::FieldDefine)
             && self.plain_new_key(object, key)?

@@ -186,6 +186,7 @@ pub struct Realm {
     /// image of the boundary before does. Emptying it costs nothing per
     /// entry. The program's charge covers two words a constant.
     constant_strings: Vec<(V, u64)>,
+    typeof_strings: [(V, u64); 8],
     constant_strings_stale: bool,
     string_generation: u64,
     /// The strings `name_string` made in this string generation, by a
@@ -330,6 +331,7 @@ impl Realm {
                 .program
                 .as_ref()
                 .map_or_else(Vec::new, |p| p.0.empty_string_cache()),
+            typeof_strings: [(V::UNDEFINED, 0); 8],
             constant_strings_stale: false,
             string_generation: 1,
             names: Default::default(),

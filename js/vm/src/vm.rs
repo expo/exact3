@@ -220,6 +220,10 @@ impl Realm {
             let mut pc = f.pc;
             let turn_strings = state_strings_current(self)
                 .then_some((&self.constant_strings[..], self.string_generation));
+            let turn_typeof = (p.fuel_version >= 6
+                && !self.seeded(counts::Seed::EngineNames)
+                && !self.constant_strings_stale)
+                .then_some((&self.typeof_strings, self.string_generation));
             let allow_dyn = !self.seeded(counts::Seed::KeyBytes)
                 && !self.seeded(counts::Seed::PropertyKind)
                 && !self.seeded(counts::Seed::InstanceOfCall)
@@ -240,6 +244,7 @@ impl Realm {
                     &mut self.feedback,
                     body.site_row,
                     turn_strings,
+                    turn_typeof,
                     !state.views.is_empty(),
                     allow_dyn,
                     allow_write,
@@ -515,8 +520,14 @@ impl Realm {
                 let clos = self.record(K::Closure, &stack[..count], None)?;
                 self.regs[base + inst.args[0] as usize] = clos;
                 continue;
+            } else if inst.op == Op::DefineField {
+                let obj = self.regs[base + inst.args[0] as usize];
+                let key = self.regs[base + inst.args[1] as usize];
+                let val = self.regs[base + inst.args[2] as usize];
+                if self.try_define_field_fast(obj, key, val)? {
+                    continue;
+                }
             }
-            let scratch = self.roots.len();
             let mut fast_step = None;
             if matches!(inst.op, Op::Call | Op::CallMethod) {
                 let target = self.regs[base + inst.args[1] as usize];
@@ -538,14 +549,69 @@ impl Realm {
                             let from = base + start;
                             stack[receiver..argc].copy_from_slice(&self.regs[from..from + len]);
                             self.count_call(counts::ORDINARY);
-                            fast_step = Some(
-                                self.frame(func, target, &stack[..argc], inst.args[0])
-                                    .map(|()| Control::Next),
-                            );
+                            match self.frame(func, target, &stack[..argc], inst.args[0]) {
+                                Ok(()) => continue,
+                                Err(err) => fast_step = Some(Err(err)),
+                            }
+                        }
+                    }
+                }
+            } else if inst.op == Op::Construct {
+                let target = self.regs[base + inst.args[1] as usize];
+                let new_target = self.regs[base + inst.args[2] as usize];
+                let count = inst.args[4] as usize;
+                if target == new_target && count <= 8 && target.handle_id(K::Class).is_some() {
+                    if let Ok(bytes) = self.state.heap.record_bytes(target, K::Class) {
+                        if let (Ok(ctor), Ok(parent), Ok(prototype), Ok(init), Ok(priv_template)) = (
+                            heap::word_at(bytes, 0),
+                            heap::word_at(bytes, 1),
+                            heap::word_at(bytes, 2),
+                            heap::word_at(bytes, 3),
+                            heap::word_at(bytes, 4),
+                        ) {
+                            if parent == V::UNDEFINED
+                                && ctor.handle_id(K::Closure).is_some()
+                                && init == V::UNDEFINED
+                                && priv_template == V::UNDEFINED
+                            {
+                                let res = (|| -> Run<()> {
+                                    self.check_frame_limit()?;
+                                    let func = self.function(ctor)?;
+                                    let layout = p.functions[func as usize]
+                                        .meta
+                                        .map_or(0, |m| m.initial_shape);
+                                    let scratch = self.roots.len();
+                                    let receiver = self.instance_with_layout(prototype, layout);
+                                    self.roots.truncate(scratch);
+                                    let receiver = receiver?;
+                                    let argc = 1 + count;
+                                    let mut stack = [V::UNDEFINED; 9];
+                                    stack[0] = receiver;
+                                    let from = base + inst.args[3] as usize;
+                                    stack[1..argc].copy_from_slice(&self.regs[from..from + count]);
+                                    self.ensure_roots(&stack[..argc], Some(target), |_| 24)?;
+                                    self.constructors.push(Construction {
+                                        depth: self.frames.len() + 1,
+                                        target,
+                                        receiver,
+                                    });
+                                    self.count_call(counts::ORDINARY);
+                                    let r = self.frame(func, ctor, &stack[..argc], inst.args[0]);
+                                    if r.is_err() {
+                                        self.constructors.pop();
+                                    }
+                                    r
+                                })();
+                                match res {
+                                    Ok(()) => continue,
+                                    Err(err) => fast_step = Some(Err(err)),
+                                }
+                            }
                         }
                     }
                 }
             }
+            let scratch = self.roots.len();
             let step = match fast_step {
                 Some(res) => res,
                 None => self.execute(inst, host),
@@ -1051,8 +1117,8 @@ impl Realm {
                             V::UNDEFINED
                         }
                     });
-                    let args =
-                        self.regs[base + start as usize..base + (start + len) as usize].to_vec();
+                    let arg_start = base + start as usize;
+                    let arg_len = len as usize;
                     if method.0 == Group::Global {
                         match method.1 {
                             Builtin::GeneratorStart => {
@@ -1067,15 +1133,19 @@ impl Realm {
                             }
                             Builtin::Yield | Builtin::Await => {
                                 self.resumption()?;
-                                let mut value = core_builtin::arg(&args, 0);
+                                let mut value = if arg_len > 0 {
+                                    self.regs[arg_start]
+                                } else {
+                                    V::UNDEFINED
+                                };
                                 let pause = if method.1 == Builtin::Await {
                                     value = self.await_resolved(value, host)?;
                                     self.root(value)?;
                                     suspension::Pause::Await
                                 } else {
-                                    suspension::Pause::Yield(
-                                        core_builtin::arg(&args, 1) == V::bool(true),
-                                    )
+                                    let delegate =
+                                        arg_len > 1 && self.regs[arg_start + 1] == V::bool(true);
+                                    suspension::Pause::Yield(delegate)
                                 };
                                 let frame = self.suspend(V::number(a.into()))?;
                                 self.pause = Some((frame, pause));
@@ -1090,9 +1160,23 @@ impl Realm {
                         (Group::Function, Builtin::Call | Builtin::Apply)
                             | (Group::Global, Builtin::CallArray)
                     ) {
+                        let args = self.regs[arg_start..arg_start + arg_len].to_vec();
                         self.dispatch_call(identity, receiver, args, construct, a, host)?
+                    } else if arg_len <= 8 {
+                        let mut stack = [V::UNDEFINED; 8];
+                        stack[..arg_len]
+                            .copy_from_slice(&self.regs[arg_start..arg_start + arg_len]);
+                        self.dispatch_builtin(
+                            method,
+                            receiver,
+                            &stack[..arg_len],
+                            construct,
+                            a,
+                            host,
+                        )?
                     } else {
-                        self.dispatch_builtin(method, receiver, args, construct, a, host)?
+                        let args = self.regs[arg_start..arg_start + arg_len].to_vec();
+                        self.dispatch_builtin(method, receiver, &args, construct, a, host)?
                     };
                     return self.store_call(a, outcome);
                 }
@@ -1190,28 +1274,32 @@ impl Realm {
             }
             TypeOf => {
                 let v = reg(b);
-                let name = if v.native().is_some() || v.typed_id().is_some() {
-                    "function"
+                let (idx, name) = if v.native().is_some() || v.typed_id().is_some() {
+                    (5usize, "function")
                 } else if v.as_bool().is_some() {
-                    "boolean"
+                    (1, "boolean")
                 } else if v.as_number().is_some() {
-                    "number"
+                    (2, "number")
                 } else if v == V::UNDEFINED {
-                    "undefined"
+                    (0, "undefined")
                 } else {
                     match v.reference() {
-                        Some((K::String, _)) => "string",
-                        Some((K::BigInt, _)) => "bigint",
-                        Some((K::Proxy, _)) if self.proxy_flags(v) & 1 != 0 => "function",
+                        Some((K::String, _)) => (3, "string"),
+                        Some((K::BigInt, _)) => (7, "bigint"),
+                        Some((K::Proxy, _)) if self.proxy_flags(v) & 1 != 0 => (5, "function"),
                         Some((
                             K::Closure | K::Class | K::NativeFn | K::BuiltinFn | K::BoundFn,
                             _,
-                        )) => "function",
-                        Some((K::Symbol, _)) => "symbol",
-                        _ => "object",
+                        )) => (5, "function"),
+                        Some((K::Symbol, _)) => (6, "symbol"),
+                        _ => (4, "object"),
                     }
                 };
-                self.name_string(name.as_bytes())?
+                let s = self.name_string(name.as_bytes())?;
+                if self.fuel_version() >= 6 && !self.seeded(counts::Seed::EngineNames) {
+                    self.typeof_strings[idx] = (s, self.string_generation);
+                }
+                s
             }
             StrictEq => V::bool(self.equal(reg(b), reg(c))?),
             Eq => V::bool(self.abstract_equal(reg(b), reg(c), host)?),
