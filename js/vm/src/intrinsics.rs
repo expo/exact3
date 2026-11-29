@@ -61,7 +61,7 @@ impl Realm {
         }
         // While no prototype has changed since a check found the iteration
         // unobserved, the answer stands, and pays what the check debited.
-        if let Some((epoch, fuel)) = self.feedback.array_iteration {
+        if let Some((epoch, fuel)) = self.feedback.array_iteration() {
             if epoch == self.feedback.epoch {
                 self.spend(fuel)?;
                 return Ok(true);
@@ -88,7 +88,7 @@ impl Realm {
                 self.mark_proto(proto)?;
                 let parent = self.proto_of(proto)?;
                 self.mark_proto(parent)?;
-                self.feedback.array_iteration = Some((self.feedback.epoch, fuel));
+                self.feedback.remember_array_iteration(fuel);
                 return Ok(true);
             }
             if !self.kind_matches(holder, K::Object)

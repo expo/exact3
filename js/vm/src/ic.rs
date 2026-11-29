@@ -85,12 +85,18 @@ pub(crate) struct Feedback {
     pub stats: IcStats,
     pub epoch: u32,
     shapes_generation: u64,
+    /// Made at first use, so a realm that never defines a field or iterates
+    /// an array keeps the table's layout.
+    extra: Option<Box<Remembered>>,
+}
+#[derive(Default)]
+struct Remembered {
     /// Field definitions by site, direct-mapped: the shape a plain add
     /// started from and the shape it made.
     fields: Vec<FieldEntry>,
     /// The prototype epoch at which an array's iteration was last found
     /// unobserved, and the fuel that check debited.
-    pub(super) array_iteration: Option<(u32, u64)>,
+    array_iteration: Option<(u32, u64)>,
 }
 #[derive(Clone, Copy, Default)]
 struct FieldEntry {
@@ -128,7 +134,7 @@ impl Feedback {
         func: u32,
         site: u32,
     ) -> Option<(ShapeId, ShapeId, u64)> {
-        let e = self.fields.get(field_index(func, site))?;
+        let e = self.extra.as_ref()?.fields.get(field_index(func, site))?;
         (e.used && e.func == func && e.site == site && e.shapes_generation == self.shapes_generation)
             .then_some((e.parent, e.next, e.lookup))
     }
@@ -141,10 +147,11 @@ impl Feedback {
         next: ShapeId,
         lookup: u64,
     ) {
-        if self.fields.is_empty() {
-            self.fields = vec![FieldEntry::default(); FIELD_ENTRIES];
+        let extra = self.extra.get_or_insert_with(Box::default);
+        if extra.fields.is_empty() {
+            extra.fields = vec![FieldEntry::default(); FIELD_ENTRIES];
         }
-        self.fields[field_index(func, site)] = FieldEntry {
+        extra.fields[field_index(func, site)] = FieldEntry {
             func,
             site,
             parent,
@@ -153,6 +160,14 @@ impl Feedback {
             shapes_generation: self.shapes_generation,
             used: true,
         };
+    }
+
+    pub(super) fn array_iteration(&self) -> Option<(u32, u64)> {
+        self.extra.as_ref()?.array_iteration
+    }
+
+    pub(super) fn remember_array_iteration(&mut self, fuel: u64) {
+        self.extra.get_or_insert_with(Box::default).array_iteration = Some((self.epoch, fuel));
     }
 
     pub(super) fn clear_prototype_slots(&mut self) {
