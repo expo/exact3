@@ -59,9 +59,18 @@ impl Realm {
         {
             return Ok(false);
         }
+        // While no prototype has changed since a check found the iteration
+        // unobserved, the answer stands, and pays what the check debited.
+        if let Some((epoch, fuel)) = self.feedback.array_iteration {
+            if epoch == self.feedback.epoch {
+                self.spend(fuel)?;
+                return Ok(true);
+            }
+        }
         let Some(&proto) = self.state.intrinsics.get(&ITERATOR) else {
             return Ok(false);
         };
+        let before = self.state.fuel;
         let next = match self.property(proto, seam::Key::Name(b"next"))? {
             Some((_, next)) => self.builtin_identity(next)?.and_then(V::native),
             None => None,
@@ -73,6 +82,13 @@ impl Realm {
         // The chain is the iterator prototypes and `Object.prototype`.
         for _ in 0..4 {
             if holder == V::NULL {
+                let fuel = self.state.fuel - before;
+                // A change to a marked prototype advances the epoch, as one
+                // to `Object.prototype` does.
+                self.mark_proto(proto)?;
+                let parent = self.proto_of(proto)?;
+                self.mark_proto(parent)?;
+                self.feedback.array_iteration = Some((self.feedback.epoch, fuel));
                 return Ok(true);
             }
             if !self.kind_matches(holder, K::Object)

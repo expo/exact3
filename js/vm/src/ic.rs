@@ -88,6 +88,9 @@ pub(crate) struct Feedback {
     /// Field definitions by site, direct-mapped: the shape a plain add
     /// started from and the shape it made.
     fields: Vec<FieldEntry>,
+    /// The prototype epoch at which an array's iteration was last found
+    /// unobserved, and the fuel that check debited.
+    pub(super) array_iteration: Option<(u32, u64)>,
 }
 #[derive(Clone, Copy, Default)]
 struct FieldEntry {
