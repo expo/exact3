@@ -137,3 +137,17 @@ python3 "$r/graph.py" "$w" "$o/direct-wasm.csv" "$s/graph.wasm" "$s/direct32.was
 ```
 
 Both direct branch variants matched all Test262 file records in ordinary and image modes, passed both release suites with and without development counters and matched the package replay observations. The scalar, packed-fusion, decoded and bounded explicit-tail trials passed their release suites and ordinary Test262 comparison. Their image comparison was outside the intermediate qualification. Each tested revision and mode is in qualification.csv.
+
+## Kernels and memory
+
+The 13 call kinds and seven property operations each have 11 samples on all three engines. In kernels.csv, `gross_ns` includes the loop, `net_ns` subtracts each runner's own bare-loop median and the four count columns subtract the same bare-loop workload. The bare-loop row gives its absolute values. Repeat the counts command above with `m-$kind`, giving the Hermes counter `input/m-$kind.hbc` and the number in `input/m-$kind.answer`. The numerator in each count column is divided by one million. Counts use instrumented processes, independent of the timing series. All corpus and kernel timings use the stock Hermes executable.
+
+The linked executable sizes in sizes.csv are from the six existing release size probes on each VM. Each probe checked its expected answer. The core-only executable grew from 1,547,056 to 1,587,048 bytes. The graph passed both Linux allocator admission tests, which take their process baselines after bytecode verification. The shared decoded program is an additional allocation.
+
+```sh
+disk && cargo build --locked --release -p exact-js-bench --bins
+for p in core_only core_plus_typed core_plus_optional intl_core_probe intl_en_probe intl_gb_probe; do
+    "target/release/$p" && wc -c "target/release/$p" && size -A "target/release/$p"
+done
+disk && cargo test --locked --release -p exact-js-conformance --test real_memory --test sparse_pages --no-fail-fast -- --nocapture --test-threads=1
+```
