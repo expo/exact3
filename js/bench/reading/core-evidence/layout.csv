@@ -1,0 +1,7 @@
+target,mode,value_bytes,object_id_bytes,pointer_bytes,handle_row_bytes,location_bytes,cache_slot_bytes,cache_site_bytes,frame_bytes
+x86_64-unknown-linux-gnu,main,8,4,8,32,24,72,32,40
+wasm32-unknown-unknown,main,8,4,4,20,12,72,16,32
+x86_64-unknown-linux-gnu,checked,8,4,8,32,24,72,304,40
+wasm32-unknown-unknown,checked,8,4,4,28,20,72,296,32
+x86_64-unknown-linux-gnu,direct,8,4,8,32,24,72,304,40
+wasm32-unknown-unknown,direct,8,4,4,24,16,72,296,32

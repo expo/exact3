@@ -20,6 +20,7 @@ bash "$r" masked-kernels >target/explore/masked-kernels.csv
 bash "$r" counts
 bash "$r" kernel-counts
 bash "$r" fresh-counts
+bash "$r" layout >target/explore/layout.csv
 bash "$r" replay
 bash "$r" wasm
 bash "$r" wasm-prepare
@@ -107,3 +108,5 @@ Splitting the 33 pairs by process order gives unchecked/checked ratios of 0.976 
 The [logical allocation counts](fresh-records.csv) distinguish new handles, including reuse of a free handle number, from replacement of the payload of a live handle. The count-only archive increments the existing counter when `old.is_none()` in `Heap::put`. Every native build produced 520,033 new records and 30,000 rewrites on J4, and 435,688 new records and 222,587 rewrites on J5. Run `fresh-counts` after `counts`, then `python3 js/bench/reading/core_trial_stats.py fresh-counts target/explore`.
 
 The wasm clock uses Node 24.13.1. Each fresh instance receives a host import that reads the monotonic clock before and after the eleventh checked call. This benchmark-only integer callback has no access to guest memory. `wasm-prepare` builds the archived VMs and links the timing reader, and `wasm-library` uses the native Hermes adapter as its reference.
+
+[Compiled type sizes](layout.csv) use stable Rust `size_of` in archived builds on both targets. The value stays eight bytes and the compressed id four. The native handle-table row stays 32 bytes. On wasm32 it grows from 20 bytes to 28 with the cached record word, or 24 with the four-byte page address. An inline cache site grows from a 32-byte vector-bearing header to 304 bytes on native and from 16 to 296 bytes on wasm32. Main also allocates backing slots for populated vectors. The trial holds all four slots directly in the site. The existing logical charge is 1,024 bytes per site in each build. Each of the six [wasm binaries](wasm-runners.sha256) checked both answers and both fuel totals in the timing reader.

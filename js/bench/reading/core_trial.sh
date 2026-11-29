@@ -133,7 +133,7 @@ fresh-counts)
         mkdir -p "$tree"
         git archive "$revision" | tar -x -C "$tree"
         file="$tree/js/vm/src/heap.rs"
-        test "$(grep -Fc 'row.0 + 1, row.1 + payload.len() as u64' "$file")" -eq 1
+        test "$(rg -Fc 'row.0 + 1, row.1 + payload.len() as u64' "$file")" -eq 1
         sed -i 's/row.0 + 1, row.1 + payload.len() as u64/row.0 + u64::from(old.is_none()), row.1 + payload.len() as u64/' "$file"
         cp js/bench/src/reading.rs "$tree/js/bench/src/reading.rs"
         case "$revision" in
@@ -217,5 +217,46 @@ wasm-prepare)
 wasm-library)
     trial --wasm --runners main checked-final masked-final unchecked-final direct-final g1-hermes --jobs j4 j5
     ;;
-*) echo 'usage: core_trial.sh prepare|library|masked|pairs|number-pairs|kernels|masked-kernels|extra|counts|kernel-counts|fresh-counts|replay|test262|wasm|wasm-prepare|wasm-library|hermes-profile' >&2; exit 2 ;;
+layout)
+    echo 'target,mode,value_bytes,object_id_bytes,pointer_bytes,handle_row_bytes,location_bytes,cache_slot_bytes,cache_site_bytes,frame_bytes'
+    for revision in "$base" 76fbead79; do
+        tree="$root/target/core-layout-$revision"
+        mkdir -p "$tree"
+        git archive "$revision" | tar -x -C "$tree"
+        cat >>"$tree/js/vm/src/ic.rs" <<'RS'
+pub fn trial_layout() -> [usize; 8] {
+    use std::mem::size_of;
+    [size_of::<crate::JsValue>(), size_of::<u32>(), size_of::<usize>(),
+     size_of::<Option<crate::heap::Entry>>(), size_of::<crate::heap::Location>(),
+     size_of::<Slot>(), size_of::<Site>(), size_of::<crate::Frame>()]
+}
+RS
+        echo 'pub use ic::trial_layout;' >>"$tree/js/vm/src/lib.rs"
+        mkdir -p "$tree/js/vm/examples"
+        cat >"$tree/js/vm/examples/trial_layout.rs" <<'RS'
+fn main() { println!("{:?}", exact_js_vm::trial_layout()); }
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub extern "C" fn width(i: usize) -> usize { exact_js_vm::trial_layout()[i] }
+RS
+        if [[ $revision == "$base" ]]; then modes=(main); else modes=(checked direct); fi
+        for mode in "${modes[@]}"; do
+            opts=()
+            if [[ $mode != main ]]; then features "$mode"; fi
+            for arch in x86_64-unknown-linux-gnu wasm32-unknown-unknown; do
+                build_space
+                cargo build --release --locked --manifest-path "$tree/Cargo.toml" --target-dir "$root/target/layout" \
+                    --target "$arch" -p exact-js-vm --example trial_layout "${opts[@]}"
+                bin="$root/target/layout/$arch/release/examples/trial_layout"
+                if [[ $arch == wasm* ]]; then
+                    widths=$(node -e 'const i=new WebAssembly.Instance(new WebAssembly.Module(require("fs").readFileSync(process.argv[1]))); console.log(Array.from({length:8},(_,n)=>i.exports.width(n)).join(","))' "$bin.wasm")
+                else
+                    widths=$("$bin" | tr -d '[] ')
+                fi
+                echo "$arch,$mode,$widths"
+            done
+        done
+    done
+    ;;
+*) echo 'usage: core_trial.sh prepare|library|masked|pairs|number-pairs|kernels|masked-kernels|extra|counts|kernel-counts|fresh-counts|replay|test262|wasm|wasm-prepare|wasm-library|hermes-profile|layout' >&2; exit 2 ;;
 esac
