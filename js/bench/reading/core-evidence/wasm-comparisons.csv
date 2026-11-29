@@ -1,0 +1,15 @@
+job,reference,variant,rounds,variant_faster,paired_median_ratio,low,high,median_interval_coverage,paired_median_percent_of_main_hermes_gap
+j4,main,checked-final,11,11,0.82210,0.59731,0.90650,0.98828,18.629
+j4,main,masked-final,11,11,0.81725,0.55982,0.88417,0.98828,19.080
+j4,main,direct-final,11,10,0.82502,0.51177,0.88220,0.98828,18.324
+j4,checked-final,masked-final,11,6,0.99295,0.79677,1.18933,0.98828,0.645
+j4,checked-final,unchecked-final,11,6,0.94886,0.73586,1.49661,0.98828,4.813
+j4,checked-final,direct-final,11,6,0.95476,0.79255,1.42520,0.98828,4.258
+j4,unchecked-final,direct-final,11,3,1.03933,0.94203,1.13605,0.98828,-2.719
+j5,main,checked-final,11,9,0.90714,0.83073,1.00001,0.98828,9.603
+j5,main,masked-final,11,7,0.90891,0.72743,1.05360,0.98828,9.416
+j5,main,direct-final,11,9,0.88011,0.85973,1.16403,0.98828,12.396
+j5,checked-final,masked-final,11,6,0.99614,0.82584,1.20076,0.98828,0.350
+j5,checked-final,unchecked-final,11,6,0.99891,0.79635,1.06516,0.98828,0.094
+j5,checked-final,direct-final,11,6,0.98286,0.81442,1.24137,0.98828,1.665
+j5,unchecked-final,direct-final,11,4,1.02935,0.93218,1.19711,0.98828,-2.722

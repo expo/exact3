@@ -76,6 +76,9 @@ pairs)
 number-pairs)
     trial --runners checked-final tagged-final --samples 33 --jobs j4 j5
     ;;
+page-pairs)
+    trial --runners unchecked-final direct-final --samples 22 --jobs j4 j5
+    ;;
 kernels)
     trial --runners main checked-final guard-final unchecked-final direct-final --jobs m-loop \
         m-call-closure{0,1,3,8} m-call-method m-read-shape{1,3} m-write-shape{1,3}
@@ -257,5 +260,5 @@ RS
         done
     done
     ;;
-*) echo 'usage: core_trial.sh prepare|library|masked|pairs|number-pairs|kernels|masked-kernels|extra|counts|kernel-counts|fresh-counts|replay|test262|wasm|wasm-prepare|wasm-library|hermes-profile|layout' >&2; exit 2 ;;
+*) echo 'usage: core_trial.sh prepare|library|masked|pairs|number-pairs|page-pairs|kernels|masked-kernels|extra|counts|kernel-counts|fresh-counts|replay|test262|wasm|wasm-prepare|wasm-library|hermes-profile|layout' >&2; exit 2 ;;
 esac

@@ -14,6 +14,7 @@ bash "$r" library >target/explore/final-library.csv
 bash "$r" masked >target/explore/masked-library.csv
 bash "$r" pairs >target/explore/safety-pairs.csv
 bash "$r" number-pairs >target/explore/number-pairs.csv
+bash "$r" page-pairs >target/explore/page-pairs.csv
 bash "$r" kernels >target/explore/kernels.csv
 bash "$r" extra >target/explore/kernels-extra.csv
 bash "$r" masked-kernels >target/explore/masked-kernels.csv
@@ -118,3 +119,7 @@ The [Hermes leaf samples](hermes-profile.csv) aggregate eight fresh adapter proc
 A separate masked-file comparison covered [the bare loop and representative call, read and write](masked-kernels.csv). The [medians](masked-kernel-medians.csv) for checked / masked / unchecked were 81.6 / 81.1 / 72.5 ns for the loop. Above their own loops, the one-argument closure cost 79.6 / 129.5 / 74.6 ns, the single-shape named read 48.7 / 41.3 / 32.3 ns and the named write 106.4 / 119.0 / 118.3 ns. Including its loop, the masked closure was 1.268× checked in the median matched round.
 
 The [numeric representation pairs](number-pairs.csv) compare identical checked cores using binary64 for every number or preserving the existing signed-integer tag. [Tagged/unboxed ratios](number-comparisons.csv) were 1.00233 on J4 and 1.00934 on J5. Tagged won 16 and 14 of 33 rounds. Both median intervals include 1. This isolates the representation change from caching, frame and pointer changes.
+
+The [wasm timings](wasm-library.csv), [medians](wasm-medians.csv) and [within-round ratios](wasm-comparisons.csv) compare five wasm builds and the native Hermes adapter. Relative to wasm main, checked took 0.822× / 0.907× in paired J4 / J5 rounds. Unchecked/checked was 0.949 / 0.999. Its 98.8% intervals were 0.736–1.497 / 0.796–1.065. All runs include linear-memory access, the handle-kind checks, fuel debit and GC. Raw pages cost 1.039× / 1.029× the corresponding unchecked version retaining the first record word in those rounds.
+
+The [22 adjacent page-layout pairs](page-pairs.csv) compare two unchecked VMs. One retains the record’s first word in the handle row and the other keeps the page address. [Raw/word elapsed](page-comparisons.csv) was 0.99556 / 0.96337, with 98.3% median intervals of 0.92308–1.04517 / 0.87776–1.03278. Raw won 12 / 14 of 22 rounds. The two broader native rotations had raw slower in the median paired round on each workload. The direction depends on the reading, while the reduction in page probes is deterministic.
