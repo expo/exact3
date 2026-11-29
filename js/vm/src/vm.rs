@@ -662,11 +662,78 @@ impl Realm {
                 return Ok(Control::Next);
             }
             NewClosure => {
-                let mut words = vec![V::int(b as i32)];
-                words.extend_from_slice(&self.regs[base + c as usize..base + (c + d) as usize]);
-                self.record(K::Closure, &words, None)?
+                let count = 1 + d as usize;
+                let mut stack = [V::UNDEFINED; 9];
+                let mut heap = Vec::new();
+                let words = if count <= stack.len() {
+                    &mut stack[..count]
+                } else {
+                    heap.resize(count, V::UNDEFINED);
+                    &mut heap[..]
+                };
+                words[0] = V::int(b as i32);
+                let from = base + c as usize;
+                words[1..].copy_from_slice(&self.regs[from..from + d as usize]);
+                self.record(K::Closure, words, None)?
             }
             LoadUpvalue => self.word(closure, K::Closure, 1 + b as usize)?,
+            Construct => {
+                let target = reg(b);
+                let new_target = reg(c);
+                let from = base + d as usize;
+                let count = e as usize;
+                if target == new_target && target.handle_id(K::Class).is_some() {
+                    if let Ok(bytes) = self.state.heap.record_bytes(target, K::Class) {
+                        if let (Ok(ctor), Ok(parent), Ok(prototype), Ok(init), Ok(priv_template)) = (
+                            heap::word_at(bytes, 0),
+                            heap::word_at(bytes, 1),
+                            heap::word_at(bytes, 2),
+                            heap::word_at(bytes, 3),
+                            heap::word_at(bytes, 4),
+                        ) {
+                            if parent == V::UNDEFINED
+                                && ctor.handle_id(K::Closure).is_some()
+                                && init == V::UNDEFINED
+                                && priv_template == V::UNDEFINED
+                            {
+                                self.check_frame_limit()?;
+                                let func = self.function(ctor)?;
+                                let layout = self.program()?.functions[func as usize]
+                                    .meta
+                                    .map_or(0, |m| m.initial_shape);
+                                let receiver = self.instance_with_layout(prototype, layout)?;
+                                let argc = 1 + count;
+                                let mut stack = [V::UNDEFINED; 9];
+                                let mut heap = Vec::new();
+                                let argv = if argc <= stack.len() {
+                                    &mut stack[..argc]
+                                } else {
+                                    heap.resize(argc, V::UNDEFINED);
+                                    &mut heap[..]
+                                };
+                                argv[0] = receiver;
+                                argv[1..].copy_from_slice(&self.regs[from..from + count]);
+                                self.ensure_roots(argv, Some(target), |_| 24)?;
+                                self.constructors.push(Construction {
+                                    depth: self.frames.len() + 1,
+                                    target,
+                                    receiver,
+                                });
+                                self.count_call(counts::ORDINARY);
+                                let result = self.frame(func, ctor, argv, a);
+                                if result.is_err() {
+                                    self.constructors.pop();
+                                }
+                                result?;
+                                return Ok(Control::Next);
+                            }
+                        }
+                    }
+                }
+                let args = self.regs[from..from + count].to_vec();
+                let outcome = self.dispatch_constructor(target, new_target, args, a, host)?;
+                return self.store_call(a, outcome);
+            }
             Call | CallMethod | CallConstructor => {
                 let mut target = reg(b);
                 let (start, len) = if op == Call { (c, d) } else { (d, e) };

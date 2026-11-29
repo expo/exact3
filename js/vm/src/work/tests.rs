@@ -14,6 +14,8 @@ enum Case {
     ModuleNamespace,
     ImportOptions,
     ArgumentCount,
+    Construct,
+    DefineField,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -155,6 +157,36 @@ fn fixture(entry: Entry, case: Case, size: usize) -> (Realm, Vec<V>, V) {
             r.named(options, b"with", attrs).unwrap();
             f.emit(Op::CheckImportOptions, &[0]);
             (vec![options], V::UNDEFINED)
+        }
+        Case::Construct => {
+            let mut ctor_fn = Function::new("", 1);
+            ctor_fn.emit(Op::LoadUndef, &[0]);
+            ctor_fn.emit(Op::Return, &[0]);
+            let ctor = r.record(K::Closure, &[V::int(1)], None).unwrap();
+            r.root(ctor).unwrap();
+            let cls = r.new_class(ctor, V::UNDEFINED, b"C", 0).unwrap();
+            r.root(cls).unwrap();
+            let mut args = vec![cls];
+            args.extend(std::iter::repeat_n(V::int(1), size));
+            let out = args.len() as u32;
+            f.reg_count = out + 2;
+            f.emit(Op::Construct, &[out, 0, 0, 1, size as u32]);
+            f.emit(Op::LoadUndef, &[out]);
+            f.emit(Op::Return, &[out]);
+            let mut artifact = BytecodeArtifact::new(vec![f, ctor_fn]);
+            artifact.constants = constants;
+            r.load(verify_bytecode(&artifact.encode()).unwrap())
+                .unwrap();
+            return (r, args, V::UNDEFINED);
+        }
+        Case::DefineField => {
+            let obj = r.empty_object().unwrap();
+            r.root(obj).unwrap();
+            let key = r.text(&name).unwrap();
+            r.root(key).unwrap();
+            f.emit(Op::DefineField, &[0, 1, 2]);
+            f.emit(Op::Move, &[3, 2]);
+            (vec![obj, key, V::int(23)], V::int(23))
         }
     };
     f.emit(Op::Return, &[3]);

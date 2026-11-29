@@ -11,6 +11,8 @@ pub(super) const OPCODES: &[(Op, Case)] = &[
     (Op::DeleteElem, Case::DictionaryDelete),
     (Op::NewModuleNamespace, Case::ModuleNamespace),
     (Op::CheckImportOptions, Case::ImportOptions),
+    (Op::Construct, Case::Construct),
+    (Op::DefineField, Case::DefineField),
 ];
 
 pub(super) const BUILTINS: &[(Group, Operation, Case)] = &[

@@ -28,7 +28,31 @@ impl Realm {
         Ok(Some(fields))
     }
 
-    fn append_function_fields(&mut self, f: V, fields: [V; FUNCTION_FIELDS]) -> Run<()> {
+    pub(super) fn function_meta(
+        &self,
+        f: V,
+    ) -> Run<Option<exact_js_vm_api::bytecode::FunctionMeta>> {
+        let body = self.function(f)? as usize;
+        Ok(self.program()?.functions[body].meta)
+    }
+
+    pub(super) fn function_is_constructable(&self, f: V) -> Run<bool> {
+        if let Some(fields) = self.function_fields(f)? {
+            return Ok(fields[4] == V::bool(true));
+        }
+        Ok(self.function_meta(f)?.is_none_or(|m| m.constructable))
+    }
+
+    pub(super) fn function_length_value(&self, f: V) -> Run<V> {
+        if let Some(fields) = self.function_fields(f)? {
+            return Ok(fields[2]);
+        }
+        Ok(self
+            .function_meta(f)?
+            .map_or(V::int(0), |m| V::number(m.length as f64)))
+    }
+
+    pub(super) fn append_function_fields(&mut self, f: V, fields: [V; FUNCTION_FIELDS]) -> Run<()> {
         let mut words = self.state.heap.words(f)?.collect::<Vec<_>>();
         words.extend(fields);
         self.record(K::Closure, &words, Some(f))?;
@@ -56,13 +80,31 @@ impl Realm {
 
     pub(super) fn ordinary_function_own(&mut self, f: V) -> Run<V> {
         let fields = self.function_fields(f)?;
-        let [current, name, length, source, constructable] = fields.unwrap_or([
-            V::UNDEFINED,
-            V::UNDEFINED,
-            V::int(0),
-            V::UNDEFINED,
-            V::bool(true),
-        ]);
+        let (current, name, length, source, constructable) = if let Some([c, n, l, s, k]) = fields {
+            (c, n, l, s, k)
+        } else if let Some(meta) = self.function_meta(f)? {
+            let program = self.program()?;
+            let name_bytes = match &program.constants[meta.display_name as usize] {
+                verify::Literal::String(b) => b.as_slice(),
+                _ => b"",
+            };
+            let name = self.constant_string(meta.display_name as usize, name_bytes)?;
+            (
+                V::UNDEFINED,
+                name,
+                V::number(meta.length as f64),
+                V::UNDEFINED,
+                V::bool(meta.constructable),
+            )
+        } else {
+            (
+                V::UNDEFINED,
+                V::UNDEFINED,
+                V::int(0),
+                V::UNDEFINED,
+                V::bool(true),
+            )
+        };
         if current != V::UNDEFINED {
             return Ok(current);
         }
@@ -237,6 +279,14 @@ impl Realm {
                     if let Some([_, _, _, source, _]) = self.function_fields(recv)? {
                         if source != V::UNDEFINED {
                             return Ok(source);
+                        }
+                    }
+                    if let Some(meta) = self.function_meta(recv)? {
+                        let program = self.program()?;
+                        if let verify::Literal::String(bytes) =
+                            &program.constants[meta.source as usize]
+                        {
+                            return self.constant_string(meta.source as usize, bytes);
                         }
                     }
                 }

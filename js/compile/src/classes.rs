@@ -12,6 +12,10 @@ impl<'a> Compiler<'a> {
             .flatten()
             .chain(class.heritage.iter().map(|(id, _)| *id))
             .chain(class.private_names.iter().map(|(_, id)| *id))
+            .chain(class.elements.iter().filter_map(|e| match e {
+                ClassElement::Field { captured_key, .. } => *captured_key,
+                _ => None,
+            }))
         {
             self.fresh_class_binding(id);
         }
@@ -27,8 +31,63 @@ impl<'a> Compiler<'a> {
             let key = self.call_core(b"\0privateName", &[name]);
             self.write(*id, key);
         }
+        let has_private_methods = class.elements.iter().any(|e| {
+            matches!(
+                e,
+                ClassElement::Method {
+                    key: Key::Private(_),
+                    is_static: false,
+                    ..
+                }
+            )
+        });
+        let inline_init = if class.heritage.is_none() && !has_private_methods {
+            class.initializer.as_ref().map(|init| {
+                let mut names: Vec<&'a str> = Vec::new();
+                for stmt in &init.body {
+                    let StmtKind::Expr(Expr {
+                        kind: ExprKind::DefineField(obj, Key::Named(field_name), val),
+                        ..
+                    }) = &stmt.kind
+                    else {
+                        break;
+                    };
+                    if !matches!(obj.kind, ExprKind::Local(id) if Some(id) == init.receiver) {
+                        break;
+                    }
+                    if field_name == "__proto__"
+                        || names.contains(&field_name.as_str())
+                        || names.len() >= 63
+                    {
+                        break;
+                    }
+                    if !matches!(
+                        val.kind,
+                        ExprKind::Undefined
+                            | ExprKind::Null
+                            | ExprKind::Bool(_)
+                            | ExprKind::Number(_)
+                            | ExprKind::String(_)
+                    ) {
+                        break;
+                    }
+                    names.push(field_name.as_str());
+                }
+                let prefix_len = names.len();
+                let shape = if prefix_len > 0 {
+                    self.shape(names.into_iter())
+                } else {
+                    0
+                };
+                (init, prefix_len, shape)
+            })
+        } else {
+            None
+        };
         let ctor = if let Some(function) = &class.constructor {
-            self.closure(function)?
+            self.closure_with_init(function, inline_init)?
+        } else if let Some((init, prefix_len, initial_shape)) = inline_init {
+            self.synthetic_ctor_with_init(&class.name, init, prefix_len, initial_shape)?
         } else {
             self.value(Op::LoadUndef, &[])
         };
@@ -80,9 +139,6 @@ impl<'a> Compiler<'a> {
                     captured_key,
                     static_value,
                 } => {
-                    if let Some(id) = captured_key {
-                        self.fresh_class_binding(*id);
-                    }
                     let name = self.property_name(key)?;
                     if let Some(id) = captured_key {
                         self.write(*id, name);
@@ -97,9 +153,11 @@ impl<'a> Compiler<'a> {
         if let Some(binding) = class.binding {
             self.write(binding, value);
         }
-        if let Some(init) = &class.initializer {
-            let f = self.closure(init)?;
-            self.call_core(b"\0classInitializer", &[value, f]);
+        if inline_init.is_none() {
+            if let Some(init) = &class.initializer {
+                let f = self.closure(init)?;
+                self.call_core(b"\0classInitializer", &[value, f]);
+            }
         }
         for element in static_elements {
             match element {
@@ -115,14 +173,15 @@ impl<'a> Compiler<'a> {
 
     fn fresh_class_binding(&mut self, id: Id) {
         let symbol = &self.m.symbols[id];
+        let cell = self.uses_cell(id);
         let initial = if symbol.lexical {
             self.value(Op::LoadGlobal, &[SYMBOL_REGISTRY])
-        } else if symbol.captured {
+        } else if cell {
             self.value(Op::LoadUndef, &[])
         } else {
             return;
         };
-        if self.m.symbols[id].captured {
+        if cell {
             let reg = self.frame().locals[&id];
             self.emit(Op::NewCell, &[reg, initial]);
         } else {
@@ -131,11 +190,11 @@ impl<'a> Compiler<'a> {
     }
 
     pub(super) fn define_field(&mut self, owner: Reg, key: &Key, name: Reg, value: Reg) -> Reg {
-        let helper = if matches!(key, Key::Private(_)) {
-            b"\0privateField".as_slice()
+        if matches!(key, Key::Private(_)) {
+            self.call_core(b"\0privateField", &[owner, name, value])
         } else {
-            b"\0publicField".as_slice()
-        };
-        self.call_core(helper, &[owner, name, value])
+            self.emit(Op::DefineField, &[owner, name, value]);
+            value
+        }
     }
 }

@@ -2,13 +2,14 @@
 //! Ahead-of-time register compiler for the strict module profile (LLP 1189).
 use exact_js_syntax::{hir::*, Diagnostic, Mode, Options, Result};
 use exact_js_vm_api::{
-    bytecode::{BytecodeArtifact, Constant, Function as Body, HandlerRange, Op},
+    bytecode::{BytecodeArtifact, Constant, Function as Body, FunctionMeta, HandlerRange, Op},
     platform::HostEntry,
     JsRealm,
 };
 use std::collections::BTreeMap;
 #[cfg(all(test, debug_assertions))]
 mod arguments_tests;
+mod captures;
 mod classes;
 mod expression;
 mod intrinsics;
@@ -96,6 +97,7 @@ struct Compiler<'a> {
     position: Option<Span>,
     part: usize,
     host_entries: BTreeMap<Id, HostEntry<'a>>,
+    needs_cell: Vec<bool>,
 }
 #[derive(Clone, Copy)]
 enum Exit {
@@ -159,6 +161,7 @@ impl<'a> Compiler<'a> {
             .map(|(i, (id, _))| (id, i as u32 + 5))
             .collect::<BTreeMap<_, _>>();
         p.globals = 5 + globals.len() as u32;
+        let needs_cell = captures::cell_requirements(m, &[(0, &m.body)]);
         Self {
             #[cfg(test)]
             eager_key_conversion: false,
@@ -181,7 +184,11 @@ impl<'a> Compiler<'a> {
             position: None,
             part: 0,
             host_entries: BTreeMap::new(),
+            needs_cell,
         }
+    }
+    fn uses_cell(&self, id: Id) -> bool {
+        self.needs_cell[id]
     }
     fn err<T>(&self, span: Span, message: impl Into<String>) -> Result<T> {
         Err(vec![Diagnostic::new("s2.compile", message, span)])
@@ -372,15 +379,15 @@ impl<'a> Compiler<'a> {
         if let Some(&g) = self.globals.get(&id) {
             return self.value(Op::LoadGlobal, &[g]);
         }
+        let is_local = self.frame().locals.contains_key(&id);
         let r = self.cell(id);
-        self.value(
-            if self.m.symbols[id].captured {
-                Op::LoadCell
-            } else {
-                Op::Move
-            },
-            &[r],
-        )
+        if self.uses_cell(id) {
+            self.value(Op::LoadCell, &[r])
+        } else if is_local {
+            self.value(Op::Move, &[r])
+        } else {
+            r
+        }
     }
     fn write(&mut self, id: Id, v: Reg) {
         if let Some(&g) = self.globals.get(&id) {
@@ -389,7 +396,7 @@ impl<'a> Compiler<'a> {
         }
         let r = self.cell(id);
         self.emit(
-            if self.m.symbols[id].captured {
+            if self.uses_cell(id) {
                 Op::StoreCell
             } else {
                 Op::Move
@@ -406,7 +413,14 @@ impl<'a> Compiler<'a> {
                 } else {
                     undef
                 };
-                let r = self.value(if s.captured { Op::NewCell } else { Op::Move }, &[initial]);
+                let r = self.value(
+                    if self.uses_cell(i) {
+                        Op::NewCell
+                    } else {
+                        Op::Move
+                    },
+                    &[initial],
+                );
                 self.frame().locals.insert(i, r);
             }
         }
@@ -443,6 +457,13 @@ impl<'a> Compiler<'a> {
         self.value(Op::Call, &[target, base, args.len() as u32])
     }
     fn closure(&mut self, fun: &'a Function) -> Result<Reg> {
+        self.closure_with_init(fun, None)
+    }
+    fn closure_with_init(
+        &mut self,
+        fun: &'a Function,
+        inline_init: Option<(&'a Function, usize, u32)>,
+    ) -> Result<Reg> {
         self.frames
             .push(Frame::new("", 1 + fun.params.len() as u32));
         self.frame().derived_receiver = fun.receiver.filter(|_| fun.derived_constructor);
@@ -460,6 +481,9 @@ impl<'a> Compiler<'a> {
                 let me = self.value(Op::LoadClosure, &[]);
                 self.write(id, me)
             }
+        }
+        if let Some((init, prefix_len, _)) = inline_init {
+            self.emit_inlined_field_init(init, prefix_len)?;
         }
         // A plain function whose `arguments` no nested function captures
         // makes the object at its first use; until then `arguments.length` is
@@ -503,7 +527,54 @@ impl<'a> Compiler<'a> {
         let u = self.value(Op::LoadUndef, &[]);
         self.return_value(u);
         let (idx, free) = self.finish()?;
-        self.wrap_closure(fun, idx, &free)
+        let initial_shape = inline_init.map_or(0, |(_, _, shape)| shape);
+        self.wrap_closure(fun, idx, &free, initial_shape)
+    }
+    fn synthetic_ctor_with_init(
+        &mut self,
+        name: &str,
+        init: &'a Function,
+        prefix_len: usize,
+        initial_shape: u32,
+    ) -> Result<Reg> {
+        self.frames.push(Frame::new("", 1));
+        self.emit_inlined_field_init(init, prefix_len)?;
+        let u = self.value(Op::LoadUndef, &[]);
+        self.emit(Op::Return, &[u]);
+        let (idx, free) = self.finish()?;
+        let display_name = self.string(name.as_bytes());
+        let source = self.string(b"");
+        self.p.functions[idx as usize].meta = Some(FunctionMeta {
+            display_name,
+            source,
+            length: 0,
+            constructable: true,
+            initial_shape,
+        });
+        Ok(self.make_closure(idx, &free))
+    }
+    fn emit_inlined_field_init(&mut self, init: &'a Function, prefix_len: usize) -> Result<()> {
+        self.prepare(init.scope);
+        if let Some(recv) = init.receiver {
+            self.write(recv, 0);
+        }
+        let base = self.frame().next;
+        for s in &init.body[..prefix_len] {
+            if let StmtKind::Expr(Expr {
+                kind: ExprKind::DefineField(_, Key::Named(name), val),
+                ..
+            }) = &s.kind
+            {
+                if !matches!(val.kind, ExprKind::Undefined) {
+                    let v = self.expr(val)?;
+                    self.set(0, name, v);
+                    self.frame().next = base;
+                }
+            }
+        }
+        self.eval_statements(&init.body[prefix_len..])?;
+        self.frame().next = base;
+        Ok(())
     }
     fn host_closure(&mut self, fun: &Function, entry: HostEntry<'_>) -> Result<Reg> {
         self.frames.push(Frame::new("", 1 + entry.arguments));
@@ -515,23 +586,30 @@ impl<'a> Compiler<'a> {
         let answer = self.value(op, &[entry.operation, 1, entry.arguments]);
         self.emit(Op::Return, &[answer]);
         let (idx, free) = self.finish()?;
-        self.wrap_closure(fun, idx, &free)
+        self.wrap_closure(fun, idx, &free, 0)
     }
-    fn wrap_closure(&mut self, fun: &Function, idx: u32, free: &[Id]) -> Result<Reg> {
-        let closure = self.make_closure(idx, free);
-        let name = self.text(fun.display_name.as_bytes());
-        let source = self.text(fun.source.as_bytes());
-        let length = self.number(
-            fun.params
-                .iter()
-                .take_while(|p| !matches!(p.kind, PatternKind::Default(..)))
-                .count() as f64,
-        );
-        let constructable = self.value(Op::LoadBool, &[u32::from(fun.constructable)]);
-        let function = self.call_core(
-            b"\0function",
-            &[closure, name, length, source, constructable],
-        );
+    fn wrap_closure(
+        &mut self,
+        fun: &Function,
+        idx: u32,
+        free: &[Id],
+        initial_shape: u32,
+    ) -> Result<Reg> {
+        let name = self.string(fun.display_name.as_bytes());
+        let source = self.string(fun.source.as_bytes());
+        let length = fun
+            .params
+            .iter()
+            .take_while(|p| !matches!(p.kind, PatternKind::Default(..)))
+            .count() as u32;
+        self.p.functions[idx as usize].meta = Some(FunctionMeta {
+            display_name: name,
+            source,
+            length,
+            constructable: fun.constructable,
+            initial_shape,
+        });
+        let function = self.make_closure(idx, free);
         Ok(if fun.generator {
             let asynchronous = self.value(Op::LoadBool, &[u32::from(fun.asynchronous)]);
             self.call_core(b"\0generatorFunction", &[function, asynchronous])

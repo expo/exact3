@@ -326,6 +326,25 @@ impl Realm {
             Ok(())
         }
     }
+    pub(super) fn new_object_with_layout(&mut self, layout: u32) -> Run<V> {
+        let program = self.program()?;
+        if !self.state.shapes.full() && self.state.layouts[layout as usize] != shape::DICTIONARY {
+            let shape = self.state.layouts[layout as usize];
+            let n = program.shapes[layout as usize].len();
+            return self.new_shaped_object(shape, n);
+        }
+        let start = self.roots.len();
+        for &id in &program.shapes[layout as usize] {
+            let verify::Literal::String(s) = &program.constants[id as usize] else {
+                unreachable!()
+            };
+            let k = self.text(s)?;
+            self.root(k)?;
+            self.root(V::UNDEFINED)?;
+        }
+        self.object_from_fields(start)
+    }
+
     pub(crate) fn data_instruction(
         &mut self,
         inst: verify::Instruction,
@@ -347,22 +366,10 @@ impl Realm {
             s
         };
         let value = match op {
-            NewObject
-                if !self.state.shapes.full()
-                    && self.state.layouts[b as usize] != shape::DICTIONARY =>
-            {
-                let shape = self.state.layouts[b as usize];
-                let n = program.shapes[b as usize].len();
-                self.new_shaped_object(shape, n)?
-            }
-            NewObject => {
-                let start = self.roots.len();
-                for &id in &program.shapes[b as usize] {
-                    let k = self.text(key(id))?;
-                    self.root(k)?;
-                    self.root(V::UNDEFINED)?
-                }
-                self.object_from_fields(start)?
+            NewObject => self.new_object_with_layout(b)?,
+            DefineField => {
+                self.define_public_field(reg(a), reg(b), reg(c), host)?;
+                return Ok(Control::Next);
             }
             GetProp | GetElem | GetSuper => {
                 let obj = reg(b);
@@ -760,9 +767,7 @@ impl Realm {
                         0
                     } else {
                         self.kind(ctor, K::Closure)?;
-                        self.function_fields(ctor)?
-                            .and_then(|f| Self::index(f[2]))
-                            .unwrap_or(0) as i32
+                        Self::index(self.function_length_value(ctor)?).unwrap_or(0) as i32
                     };
                     self.new_class(ctor, parent, b"", length)?
                 }
@@ -772,10 +777,7 @@ impl Realm {
                 if self.builtin_identity(cls)?.is_some() {
                     V::UNDEFINED
                 } else if self.kind_matches(cls, K::Closure) {
-                    if self
-                        .function_fields(cls)?
-                        .is_some_and(|f| f[4] != V::bool(true))
-                    {
+                    if !self.function_is_constructable(cls)? {
                         return Err(type_error());
                     }
                     let own = self.ordinary_function_own(cls)?;

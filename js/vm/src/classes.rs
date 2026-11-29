@@ -39,27 +39,7 @@ impl Realm {
                 self.state.heap.set_word(object, 3, key)?;
                 Ok(object)
             }
-            Op::PublicField => {
-                let key = self.to_property_key(key, host)?;
-                if self.fuel_version() >= 6
-                    && !self.seeded(counts::Seed::FieldDefine)
-                    && self.plain_new_key(object, key)?
-                {
-                    #[cfg(debug_assertions)]
-                    counts::bump(&self.state.counts.ordinary_fields, 1);
-                    // From fuel schedule 7 the key found new is not looked up again.
-                    if self.fuel_version() >= 7 && !self.seeded(counts::Seed::FieldLookup) {
-                        self.store_new_property(object, key, value)?;
-                    } else {
-                        self.store_property(object, key, value)?;
-                    }
-                    return Ok(value);
-                }
-                #[cfg(debug_assertions)]
-                counts::bump(&self.state.counts.descriptor_fields, 1);
-                self.define_class_data(object, key, value, CONFIGURE | ENUMERATE | WRITE, host)?;
-                Ok(value)
-            }
+            Op::PublicField => self.define_public_field(object, key, value, host),
             Op::PrivateName => {
                 self.kind(object, K::String)?;
                 self.record(K::Symbol, &[object], None)
@@ -99,6 +79,38 @@ impl Realm {
             }
             _ => Err(type_error()),
         }
+    }
+
+    pub(super) fn define_public_field(
+        &mut self,
+        object: V,
+        key: V,
+        value: V,
+        host: &mut dyn Host,
+    ) -> Run<V> {
+        let key = if key.handle_id(K::String).is_some() || key.handle_id(K::Symbol).is_some() {
+            key
+        } else {
+            self.to_property_key(key, host)?
+        };
+        if self.fuel_version() >= 6
+            && !self.seeded(counts::Seed::FieldDefine)
+            && self.plain_new_key(object, key)?
+        {
+            #[cfg(debug_assertions)]
+            counts::bump(&self.state.counts.ordinary_fields, 1);
+            // From fuel schedule 7 the key found new is not looked up again.
+            if self.fuel_version() >= 7 && !self.seeded(counts::Seed::FieldLookup) {
+                self.store_new_property(object, key, value)?;
+            } else {
+                self.store_property(object, key, value)?;
+            }
+            return Ok(value);
+        }
+        #[cfg(debug_assertions)]
+        counts::bump(&self.state.counts.descriptor_fields, 1);
+        self.define_class_data(object, key, value, CONFIGURE | ENUMERATE | WRITE, host)?;
+        Ok(value)
     }
 
     fn initialized_this(value: V) -> Run<V> {
@@ -147,7 +159,7 @@ impl Realm {
         let length = if ctor == V::UNDEFINED {
             V::int(0)
         } else {
-            self.function_fields(ctor)?.ok_or_else(type_error)?[2]
+            self.function_length_value(ctor)?
         };
         self.named_flags(class, b"length", length, CONFIGURE)?;
         Ok(class)
@@ -217,13 +229,27 @@ impl Realm {
         }
         let name = self.text(&name)?;
         self.root(name)?;
-        let fields = self.function_fields(function)?.ok_or_else(type_error)?;
-        let offset = self.function_offset(function)? + 1;
-        self.state.heap.set_word(function, offset, name)?;
-        if fields[0] != V::UNDEFINED {
-            let property = self.text(b"name")?;
-            self.root(property)?;
-            self.define_class_data(function, property, name, CONFIGURE, host)?;
+        if let Some(fields) = self.function_fields(function)? {
+            let offset = self.function_offset(function)? + 1;
+            self.state.heap.set_word(function, offset, name)?;
+            if fields[0] != V::UNDEFINED {
+                let property = self.text(b"name")?;
+                self.root(property)?;
+                self.define_class_data(function, property, name, CONFIGURE, host)?;
+            }
+        } else if let Some(meta) = self.function_meta(function)? {
+            self.append_function_fields(
+                function,
+                [
+                    V::UNDEFINED,
+                    name,
+                    V::number(meta.length as f64),
+                    V::UNDEFINED,
+                    V::bool(meta.constructable),
+                ],
+            )?;
+        } else {
+            return Err(type_error());
         }
         Ok(function)
     }
@@ -347,10 +373,7 @@ impl Realm {
             return Ok(());
         }
         if target.handle_id(K::Closure).is_some() {
-            if self
-                .function_fields(target)?
-                .is_none_or(|fields| fields[4] == V::bool(true))
-            {
+            if self.function_is_constructable(target)? {
                 return Ok(());
             }
         } else {
@@ -577,7 +600,12 @@ impl Realm {
             V::UNDEFINED
         } else {
             let prototype = self.constructor_prototype(new_target, host)?;
-            let object = self.instance(prototype)?;
+            let layout = if class && ctor.handle_id(K::Closure).is_some() {
+                self.function_meta(ctor)?.map_or(0, |m| m.initial_shape)
+            } else {
+                0
+            };
+            let object = self.instance_with_layout(prototype, layout)?;
             self.root(object)?;
             object
         };
@@ -647,18 +675,26 @@ impl Realm {
         args: &[V],
         dest: u32,
     ) -> Run<()> {
-        let mut argv = Vec::with_capacity(args.len() + 1);
-        argv.push(receiver);
-        argv.extend_from_slice(args);
+        let argc = args.len() + 1;
+        let mut stack = [V::UNDEFINED; 9];
+        let mut heap = Vec::new();
+        let argv = if argc <= stack.len() {
+            &mut stack[..argc]
+        } else {
+            heap.resize(argc, V::UNDEFINED);
+            &mut heap[..]
+        };
+        argv[0] = receiver;
+        argv[1..].copy_from_slice(args);
         let func = self.function(ctor)?;
-        self.ensure_roots(&argv, Some(new_target), |_| 24)?;
+        self.ensure_roots(argv, Some(new_target), |_| 24)?;
         self.constructors.push(Construction {
             depth: self.frames.len() + 1,
             target: new_target,
             receiver,
         });
         self.count_call(counts::ORDINARY);
-        let result = self.frame(func, ctor, &argv, dest);
+        let result = self.frame(func, ctor, argv, dest);
         if result.is_err() {
             self.constructors.pop();
         }

@@ -94,6 +94,8 @@ isa! {
     ToNumeric(Reg,Reg), Increment(Reg,Reg,Reg), Decrement(Reg,Reg,Reg), BitNot(Reg,Reg), BigIntLiteral(Reg,Key),
     NewModuleNamespace(Reg,Span,Count),
     CheckImportOptions(Reg),
+    Construct(Reg,Reg,Reg,Span,Count),
+    DefineField(Reg,Reg,Reg),
 
 }
 #[derive(Clone, Debug)]
@@ -108,6 +110,14 @@ pub struct HandlerRange {
     pub handler_pc: u32,
     pub catch_reg: u32,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FunctionMeta {
+    pub display_name: u32,
+    pub source: u32,
+    pub length: u32,
+    pub constructable: bool,
+    pub initial_shape: u32,
+}
 #[derive(Clone, Debug)]
 pub struct Function {
     /// An empty name denotes a private function.
@@ -117,6 +127,7 @@ pub struct Function {
     pub sites: u32,
     pub handlers: Vec<HandlerRange>,
     pub code: Vec<u8>,
+    pub meta: Option<FunctionMeta>,
 }
 impl Function {
     pub fn new(name: &str, reg_count: u32) -> Self {
@@ -127,6 +138,7 @@ impl Function {
             sites: 0,
             handlers: vec![],
             code: vec![],
+            meta: None,
         }
     }
     /// Returns the byte offset of the instruction. Use emit_wide for forward branch fixups.
@@ -224,6 +236,25 @@ impl BytecodeArtifact {
                 }
             }
             blob(&mut out, &f.code);
+        }
+        if self.functions.iter().any(|f| f.meta.is_some()) {
+            out.push(1);
+            for f in &self.functions {
+                if let Some(meta) = f.meta {
+                    out.push(1);
+                    for n in [
+                        meta.display_name,
+                        meta.source,
+                        meta.length,
+                        meta.initial_shape,
+                    ] {
+                        word(&mut out, n);
+                    }
+                    out.push(u8::from(meta.constructable));
+                } else {
+                    out.push(0);
+                }
+            }
         }
         out
     }

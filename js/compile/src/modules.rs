@@ -154,6 +154,12 @@ impl<'a> Compiler<'a> {
     ) -> Result<(BytecodeArtifact, Option<Provenance>)> {
         let embedded: Vec<_> = graph.parts.iter().map(|part| part.name.as_str()).collect();
         crate::unlinked_platform(self.p.required_units, &embedded)?;
+        let bodies: Vec<_> = graph
+            .parts
+            .iter()
+            .map(|part| (part.root, part.body.as_slice()))
+            .collect();
+        self.needs_cell = captures::cell_requirements(self.m, &bodies);
         for (&from, to) in &graph.aliases {
             self.globals.insert(from, self.globals[to]);
         }

@@ -182,10 +182,8 @@ impl<'a> Compiler<'a> {
             let args = self.spread_arguments(&[], args)?;
             return Ok(self.call_core(b"\0constructArray", &[target, new_target, args]));
         }
-        let (base, n) = self.arguments(&[target, new_target], args)?;
-        let key = self.string(b"\0construct");
-        let helper = self.value(Op::CoreGlobal, &[key]);
-        Ok(self.value(Op::Call, &[helper, base, n]))
+        let (base, n) = self.arguments(&[], args)?;
+        Ok(self.value(Op::Construct, &[target, new_target, base, n]))
     }
     fn super_member(
         &mut self,
@@ -422,7 +420,7 @@ impl<'a> Compiler<'a> {
                     if let Some(getter) = accessor {
                         self.define_accessor(object, key, value, *getter, true);
                     } else {
-                        self.call_core(b"\0publicField", &[object, key, value]);
+                        self.emit(Op::DefineField, &[object, key, value]);
                     }
                 }
                 ObjectEntry::Property(Key::Named(key), value, None) => {

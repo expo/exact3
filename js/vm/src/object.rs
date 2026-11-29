@@ -123,6 +123,18 @@ impl Realm {
         self.root(own)?;
         self.record(K::Instance, &[own, proto], None)
     }
+    pub(super) fn instance_with_layout(&mut self, proto: V, layout: u32) -> Run<V> {
+        if layout == 0 {
+            return self.instance(proto);
+        }
+        if proto.is_object() {
+            self.root(proto)?;
+        }
+        self.mark_proto(proto)?;
+        let own = self.new_object_with_layout(layout)?;
+        self.root(own)?;
+        self.record(K::Instance, &[own, proto], None)
+    }
     pub(super) fn new_class(&mut self, ctor: V, parent: V, name: &[u8], length: i32) -> Run<V> {
         let proto = if parent == V::NULL {
             self.standard_prototype()?

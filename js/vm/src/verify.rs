@@ -35,6 +35,7 @@ pub(crate) struct Body {
     pub wide: Vec<Instruction>,
     pub reductions: Vec<Reduction>,
     pub handlers: Vec<HandlerRange>,
+    pub meta: Option<FunctionMeta>,
 }
 impl Body {
     pub(super) fn unpack(&self, word: Word) -> Instruction {
@@ -349,6 +350,41 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
         }
         decoded.push((sites, registers, captures, code, handlers));
     }
+    let metas = if !r.0.is_empty() {
+        require(r.byte()? == 1, "function metadata tag")?;
+        let mut list = Vec::with_capacity(count as usize);
+        for _ in 0..count {
+            let entry = match r.byte()? {
+                0 => None,
+                1 => {
+                    let display_name = r.word()?;
+                    let source = r.word()?;
+                    let length = r.word()?;
+                    let initial_shape = r.word()?;
+                    let constructable = r.byte()?;
+                    require(
+                        key(display_name)
+                            && key(source)
+                            && (initial_shape as usize) < shapes.len()
+                            && constructable < 2,
+                        "invalid function metadata",
+                    )?;
+                    Some(FunctionMeta {
+                        display_name,
+                        source,
+                        length,
+                        constructable: constructable != 0,
+                        initial_shape,
+                    })
+                }
+                _ => return Err(invalid("function metadata entry tag")),
+            };
+            list.push(entry);
+        }
+        list
+    } else {
+        vec![None; count as usize]
+    };
     r.end()?;
     let legacy = reserved_store && !exports.contains_key("__init__");
     require(
@@ -378,7 +414,7 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
         globals
     };
     let mut rows = 0;
-    for (sites, registers, captures, code, handlers) in decoded {
+    for ((sites, registers, captures, code, handlers), meta) in decoded.into_iter().zip(metas) {
         let site_row = if sites == 0 {
             u32::MAX
         } else {
@@ -406,6 +442,7 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
             wide,
             reductions,
             handlers,
+            meta,
         })
     }
     for body in &functions {
