@@ -14,7 +14,7 @@ mkdir -p "$w"
 disk() { df -h /var/cache/expose-build && test "$(df --output=avail -BG /var/cache/expose-build | tail -1 | tr -cd '0-9')" -ge 20; }
 ```
 
-The benchmark executable is built with `disk && cargo build --release --locked -p exact-js-bench --bin exact-js-bench`. Copy `target/release/exact-js-bench` to the path in the first column at the indicated revision. Keep the normal release settings for timed runners. The symbolized builds add `--config profile.release.strip=false`. Production code is identical between the primary graph and the report head.
+The benchmark executable is built with `disk && cargo build --release --locked -p exact-js-bench --bin exact-js-bench`. Copy `target/release/exact-js-bench` to the path in the first column at the indicated revision. Keep the normal release settings for timed runners. The symbolized builds add `--config profile.release.strip=false`. The primary graph and the final formatted build have identical native benchmark text sections (SHA-256 `ce720bc736a2f7020dad4018c6b25f94c3f069bb2646fdc852b5cad787349296`).
 
 | Local runner under `$s` | Revision | Executable |
 |---|---|---|
@@ -37,7 +37,7 @@ cp target/wasm32-unknown-unknown/release/examples/graph_cost.wasm "$s/main.wasm"
 git restore --source=HEAD -- js/vm
 ```
 
-Use `RUSTFLAGS='-C target-feature=+tail-call'` for the extra `main-tc.wasm`, `graph-tc.wasm` and `musttail.wasm` builds. The two default modules need ordinary wasm32. Build `main-count` and `graph-count` with `--target-dir target/js-counts --config profile.release.debug-assertions=true` on the benchmark build command. For the unchanged conformance runner use `disk && cargo build --locked --release -p exact-js-test262 --bin test262-rust-vm` against each VM and retain the executable as `main262` or `graph262`.
+Use the same report example when rebuilding all wasm modules. Use `RUSTFLAGS='-C target-feature=+tail-call'` for the extra `main-tc.wasm`, `graph-tc.wasm` and `musttail.wasm` builds. The two default modules need ordinary wasm32. Build `main-count` and `graph-count` from each VM revision with its matching `js/bench/src/reading.rs`, using `--target-dir target/js-counts --config profile.release.debug-assertions=true` on the benchmark build command. For the unchanged conformance runner use `disk && cargo build --locked --release -p exact-js-test262 --bin test262-rust-vm` against each VM and retain the executable as `main262` or `graph262`.
 
 Follow the [input preparation instructions](../../README.md) through the frozen-lockfile Bun install, then run `disk && python3 "$r/prepare.py" "$w"` with the release benchmark in place. This builds the pinned baseline adapters, generates the micro fixtures and wraps every engine's copy of the same body. The reading only needs its Exact and Hermes outputs. The J4 and J5 body SHA-256 values are `d9b546357bb4fbb52dbe7fdcc133ddf00604c30d5baf65bac36b2c4d23b6679e` and `9dff5f3e43ea014db4dfaf522de127c48457519c56f97953dcd0016056128d4c`. Generate bytecode for the wasm micro jobs and the two synthetic inputs once.
 
@@ -150,4 +150,12 @@ for p in core_only core_plus_typed core_plus_optional intl_core_probe intl_en_pr
     "target/release/$p" && wc -c "target/release/$p" && size -A "target/release/$p"
 done
 disk && cargo test --locked --release -p exact-js-conformance --test real_memory --test sparse_pages --no-fail-fast -- --nocapture --test-threads=1
+```
+
+## CPU-time repeat
+
+The first CPU-time series used the probe at `1c9767052` and overlapped a separate disassembly process which exited on signal 9. The largest J5 graph observation was 3,212 ms. The complete original series is in cpu.csv. The repeat uses the probe at `f2a3125d0` for both VMs, yields before reading per-thread scheduling counters, and also records monotonic elapsed time for the same checked call. The two additional executables are built as `main-probe` and `graph-probe`, and copied to `main-clock` and `graph-clock`. Compile each with its respective VM.
+
+```sh
+python3 "$r/graph.py" "$w" "$o/cpu-repeat.csv" "$s/main-clock" "$s/graph-clock" --cpu --jobs j4 j5 pad-0 pad-128
 ```
