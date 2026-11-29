@@ -168,3 +168,7 @@ for j in j4 j5; do
 done
 python3 "$TMPDIR/js-g1/symbols.py" "$o/reference-j4.pc" "$o/reference-j5.pc"
 ```
+
+The stock interpreter's largest leaf symbol was `Interpreter::interpretFunction`, at 42.0% of 3,133 J4 samples and 61.5% of 3,143 J5 samples. Computed property descriptor lookup accounted for 7.6% and 7.1%. This release bundle provides symbol-level attribution. The VM graph profile has source-level inline attribution.
+
+With direct branch links on both sides, the paired unbounded/bounded ratios for the bare loop, J4 and J5 were 0.811, 1.003 and 1.008 on x86-64, and 0.686, 1.005 and 0.984 on wasm32. The unbounded case combines mandatory tail transfers with removal of the 32-word bound. With the bound kept and just the transfer made mandatory, the two independent wasm bare-loop series gave paired ratios of 0.940 and 1.090. The package pairs were 1.001 and 1.000.
