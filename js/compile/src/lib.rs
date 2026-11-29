@@ -22,6 +22,8 @@ mod intrinsics;
 mod iteration_tests;
 mod modules;
 mod provenance;
+#[cfg(all(test, debug_assertions))]
+mod spread_tests;
 mod statement;
 mod suspension;
 pub use modules::compile_graph;
@@ -101,6 +103,10 @@ struct Compiler<'a> {
     /// helper that names it; `Some(true)` exchanges the name and the source.
     #[cfg(test)]
     function_seed: Option<bool>,
+    /// Development only: `Some(false)` copies a spread element by the
+    /// helper's call; `Some(true)` copies the literal onto its source.
+    #[cfg(test)]
+    spread_seed: Option<bool>,
     m: &'a Module,
     p: BytecodeArtifact,
     globals: BTreeMap<Id, u32>,
@@ -196,6 +202,8 @@ impl<'a> Compiler<'a> {
             field_batch_seed: None,
             #[cfg(test)]
             function_seed: None,
+            #[cfg(test)]
+            spread_seed: None,
             m,
             p,
             globals,

@@ -21,6 +21,8 @@
 //! in order, from consecutive registers, as a class's field definitions do.
 //! NewFunction makes a closure that is already a function: its window is the
 //! captures, then its name, length, source and whether it constructs.
+//! SpreadObject copies a source's own enumerable properties onto an object, as
+//! a spread element of an object literal does.
 //! CheckBinding compares a value against the private uninitialized
 //! sentinel global and throws an instance of the supplied ReferenceError class.
 use crate::BuiltinUnit;
@@ -104,6 +106,7 @@ isa! {
     NativeIterator(Reg,Reg,Reg),
     DefineFields(Reg,Shape,Span,Count),
     NewFunction(Reg,Func,Span,Count),
+    SpreadObject(Reg,Reg),
 
 }
 #[derive(Clone, Debug)]

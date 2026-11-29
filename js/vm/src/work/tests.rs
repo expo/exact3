@@ -17,6 +17,7 @@ enum Case {
     DefineFields,
     NativeIterator,
     NewFunction,
+    SpreadObject,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -167,6 +168,19 @@ fn fixture(entry: Entry, case: Case, size: usize) -> (Realm, Vec<V>, V) {
             f.emit(Op::NativeIterator, &[3, 0, 1]);
             (vec![V::int(7), V::int(7)], V::bool(false))
         }
+        // One instruction copying an ordinary object of `size` properties.
+        Case::SpreadObject => {
+            let source = r.empty_object().unwrap();
+            r.root(source).unwrap();
+            for i in 0..size {
+                r.named(source, format!("field-{i:04}").as_bytes(), V::int(7))
+                    .unwrap();
+            }
+            let target = r.empty_object().unwrap();
+            r.root(target).unwrap();
+            f.emit(Op::SpreadObject, &[1, 0]);
+            (vec![source, target, V::int(7), V::int(7)], V::int(7))
+        }
         // A function of no captures, made with its name, length and source.
         Case::NewFunction => {
             let text = r.text(b"f").unwrap();
@@ -311,7 +325,8 @@ fn seeded_operations_pay_before_work() {
             | Case::ArgumentCount
             | Case::DefineFields
             | Case::NativeIterator
-            | Case::NewFunction => [16, 128],
+            | Case::NewFunction
+            | Case::SpreadObject => [16, 128],
         };
         for size in sizes {
             let (result, expected, reading, spent) = measure(entry, case, size, 1_000_000, false);

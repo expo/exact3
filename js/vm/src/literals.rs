@@ -135,6 +135,39 @@ impl Realm {
         Err(error)
     }
 
+    /// Copies `source`'s own enumerable properties onto `target`. A new
+    /// empty object takes an ordinary shaped source's shape and values in
+    /// one record: such a source has no accessor, no hidden property and no
+    /// key outside its shape, so the copy is what defining each would make.
+    pub(super) fn spread_object(&mut self, target: V, source: V, host: &mut dyn Host) -> Run<()> {
+        let plain = |r: &Self, v: V| match v.reference() {
+            Some((K::Object, id)) => (!r.state.attributes.contains_key(&id)
+                && !r.state.views.contains_key(&id))
+            .then_some(v),
+            _ => None,
+        };
+        let own = match source.reference() {
+            Some((K::Instance, id)) if !self.state.attributes.contains_key(&id) => {
+                self.word(source, K::Instance, 0)?
+            }
+            _ => source,
+        };
+        if let (Some(target), Some(own)) = (plain(self, target), plain(self, own)) {
+            let shape = self.object_shape(own)?;
+            if shape != shape::DICTIONARY
+                && self.object_shape(target)? == shape::ShapeId(0)
+                && target != own
+            {
+                self.pay_work(self.field_count(own)?)?;
+                let pairs = self.shaped_pairs(own)?;
+                self.changed(target);
+                self.pack_object(shape, &pairs, Some(target))?;
+                return Ok(());
+            }
+        }
+        self.copy_data(target, source, &[], host).map(drop)
+    }
+
     fn copy_data(&mut self, target: V, source: V, excluded: &[V], host: &mut dyn Host) -> Run<V> {
         if matches!(source, V::NULL | V::UNDEFINED) {
             return Ok(target);

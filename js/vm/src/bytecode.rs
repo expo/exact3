@@ -860,6 +860,10 @@ impl Realm {
                 }
                 return Ok(Control::Next);
             }
+            SpreadObject => {
+                self.spread_object(reg(a), reg(b), host)?;
+                return Ok(Control::Next);
+            }
             NativeIterator => {
                 let (iterator, next) = (reg(b), reg(c));
                 let identity = self.builtin_identity(next)?.unwrap_or(next);

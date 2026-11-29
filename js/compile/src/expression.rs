@@ -431,7 +431,17 @@ impl<'a> Compiler<'a> {
                 }
                 ObjectEntry::Spread(source) => {
                     let source = self.expr(source)?;
-                    self.call_core(b"\0copyDataProperties", &[object, source]);
+                    #[cfg(test)]
+                    let seed = self.spread_seed;
+                    #[cfg(not(test))]
+                    let seed: Option<bool> = None;
+                    match seed {
+                        Some(false) => {
+                            self.call_core(b"\0copyDataProperties", &[object, source]);
+                        }
+                        Some(true) => self.emit(Op::SpreadObject, &[source, object]),
+                        None => self.emit(Op::SpreadObject, &[object, source]),
+                    }
                 }
                 ObjectEntry::Prototype(value) => {
                     let value = self.expr(value)?;

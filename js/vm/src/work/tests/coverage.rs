@@ -14,6 +14,7 @@ pub(super) const OPCODES: &[(Op, Case)] = &[
     (Op::NativeIterator, Case::NativeIterator),
     (Op::DefineFields, Case::DefineFields),
     (Op::NewFunction, Case::NewFunction),
+    (Op::SpreadObject, Case::SpreadObject),
 ];
 
 pub(super) const BUILTINS: &[(Group, Operation, Case)] = &[
