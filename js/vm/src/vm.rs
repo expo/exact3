@@ -227,6 +227,13 @@ impl Realm {
                     helpers,
                     bitwise,
                     target: u32::MAX,
+                    code: &body.code,
+                    block_start: 0,
+                    block_len: 0,
+                    credit: 0,
+                    crossed: 0,
+                    #[cfg(debug_assertions)]
+                    counts: &state.counts,
                     cold: graph::general,
                     #[cfg(debug_assertions)]
                     entries: 0,
@@ -249,34 +256,35 @@ impl Realm {
                     }
                     let start = pc as usize;
                     frame.target = u32::MAX;
-                    let span = u64::from(body.code[start].span).min(credit) as usize;
-                    let mut cold = None;
-                    let mut extra = 0;
-                    let mut end = span;
-                    let mut offset = 0;
-                    while offset < end {
-                        let position = start + offset;
-                        let len = (end - offset).min(graph::CHUNK);
-                        let nodes = &body.code[position..position + len];
-                        frame.cold = graph::general;
-                        let left = graph::enter(nodes, &mut frame);
-                        let completed = len - left;
-                        #[cfg(debug_assertions)]
-                        for node in &nodes[..completed + usize::from(left != 0)] {
-                            counts::bump(&state.counts.ops[node.tag as usize], 1);
-                        }
-                        offset += completed;
-                        if left == 0 {
-                            continue;
-                        }
-                        let word = &nodes[completed];
-                        offset += 1;
+                    frame.crossed = 0;
+                    frame.credit = credit.min(graph::CHUNK);
+                    frame.block_start = start;
+                    frame.block_len = u64::from(body.code[start].span).min(frame.credit) as usize;
+                    frame.cold = graph::general;
+                    let nodes = &body.code[start..start + frame.block_len];
+                    let left = graph::enter(nodes, &mut frame);
+                    let done = frame.block_len - left;
+                    let position = frame.block_start + done;
+                    #[cfg(debug_assertions)]
+                    for node in &body.code[frame.block_start..position + usize::from(left != 0)] {
+                        counts::bump(&state.counts.ops[node.tag as usize], 1);
+                    }
+                    spent += frame.crossed + done as u64;
+                    if left == 0 {
+                        pc = if frame.target == u32::MAX {
+                            position as u32
+                        } else {
+                            frame.target
+                        };
+                    } else {
+                        let word = &body.code[position];
+                        spent += 1;
+                        pc = (position + 1) as u32;
                         #[cfg(debug_assertions)]
                         if (seeded && word.seeded_general())
                             || (record_words && word.reads_record())
                         {
-                            cold = Some(word);
-                            break;
+                            break Some((word.instruction(), frame.cold));
                         }
                         let read = if word.loads_constant() {
                             inline.constant(word)
@@ -288,29 +296,16 @@ impl Realm {
                             }
                             read
                         };
-                        if let Some((dest, value, fuel)) = read {
-                            if fuel > credit - offset as u64 - extra {
-                                pc = (start + offset) as u32;
-                                spent = budget;
-                                exhausted = true;
-                                break 'edges None;
-                            }
-                            extra += fuel;
-                            end = (span as u64).min(credit - extra) as usize;
-                            frame.regs[dest] = value;
-                            continue;
+                        let Some((dest, value, fuel)) = read else {
+                            break Some((word.instruction(), frame.cold));
+                        };
+                        if fuel > budget - spent {
+                            spent = budget;
+                            exhausted = true;
+                            break 'edges None;
                         }
-                        cold = Some(word);
-                        break;
-                    }
-                    pc = if frame.target == u32::MAX {
-                        (start + offset) as u32
-                    } else {
-                        frame.target
-                    };
-                    spent += offset as u64 + extra;
-                    if let Some(word) = cold {
-                        break Some((word.instruction(), frame.cold));
+                        spent += fuel;
+                        frame.regs[dest] = value;
                     }
                     if body.code[pc as usize].reduction_index().is_some() {
                         break None;
