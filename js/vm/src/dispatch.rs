@@ -11,6 +11,13 @@ macro_rules! opcode {
     ($($linear:ident => $linear_id:ident),+; $($end:ident => $end_id:ident),+) => {
         $(const $linear_id: u8 = Op::$linear as u8;)+
         $(const $end_id: u8 = Op::$end as u8;)+
+        pub(super) fn handler(word: Word) -> crate::graph::Handler {
+            match word.opcode() {
+                $($linear_id => crate::graph::scalar::<$linear_id>,)+
+                $($end_id => crate::graph::scalar::<$end_id>,)+
+                _ => crate::graph::slow,
+            }
+        }
         /// One load per instruction, whatever the opcodes' values.
         const LINEAR: [bool; 256] = {
             let mut table = [false; 256];
@@ -97,7 +104,6 @@ const MAX_SPAN: u64 = 1024;
 #[derive(Clone, Copy)]
 pub(super) struct Word(u64);
 impl Word {
-    #[cfg(debug_assertions)]
     pub(super) fn opcode(self) -> u8 {
         self.0 as u8
     }
@@ -212,8 +218,8 @@ impl Word {
     }
 
     #[inline(always)]
-    pub(super) fn rare(self) -> bool {
-        RARE[self.0 as u8 as usize]
+    pub(super) fn rare(opcode: u8) -> bool {
+        RARE[opcode as usize]
     }
 
     #[inline(always)]
@@ -243,6 +249,7 @@ impl Word {
     #[inline(always)]
     pub(super) fn step(
         self,
+        opcode: u8,
         regs: &mut [V],
         globals: &mut [V],
         heap: &Heap,
@@ -252,7 +259,6 @@ impl Word {
     ) -> bool {
         let a = self.a();
         let b = self.b();
-        let opcode = self.0 as u8;
         macro_rules! numeric {
             ($op:ident) => {{
                 let (Some(x), Some(y)) = (regs[b].as_number(), regs[self.c()].as_number()) else {
@@ -351,16 +357,16 @@ impl Word {
     /// bitwise operators and resolved core helpers. Before fuel schedule 7
     /// (`bitwise` false) the bitwise operators take the general path, which
     /// reserves a root for each operand as it did then.
-    #[inline(never)]
+    #[inline(always)]
     pub(super) fn step_rare(
         self,
+        opcode: u8,
         regs: &mut [V],
         helpers: &[Option<V>],
         bitwise: bool,
         pc: &mut u32,
     ) -> bool {
         let (a, b) = (self.a(), self.b());
-        let opcode = self.0 as u8;
         let v = match opcode {
             JUMP_IF_FALSE | JUMP_IF_TRUE => {
                 let Some(test) = truthy(regs[a]) else {

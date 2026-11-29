@@ -212,7 +212,6 @@ impl Realm {
                 }
                 let span = first.span().min(self.remaining) as usize;
                 let mut cold = None;
-                let mut used = span;
                 let mut extra = 0;
                 let mut end = span;
                 // A string constant made earlier in the turn, while no
@@ -228,31 +227,50 @@ impl Realm {
                     body.site_row,
                     turn_strings,
                 );
-                let globals = &mut state.globals;
-                let regs = &mut self.regs[base..];
-                for (offset, &word) in body.code[start..start + span].iter().enumerate() {
-                    if offset == end {
-                        used = end;
-                        break;
-                    }
-                    pc += 1;
+                let mut frame = graph::Activation {
+                    regs: &mut self.regs[base..],
+                    globals: &mut state.globals,
+                    heap: &state.heap,
+                    closure,
+                    constants: &p.constants,
+                    helpers,
+                    bitwise,
+                    target: u32::MAX,
                     #[cfg(debug_assertions)]
-                    counts::bump(&state.counts.ops[word.opcode() as usize], 1);
+                    seeded,
+                    #[cfg(debug_assertions)]
+                    record_words,
+                };
+                let mut offset = 0;
+                while offset < end {
+                    let position = start + offset;
+                    let words = &body.code[position..start + end];
+                    let edge = body.graph[position](words, &mut frame);
+                    #[cfg(debug_assertions)]
+                    for word in &words[..match edge {
+                        Ok(n) => n,
+                        Err(n) => n + 1,
+                    }] {
+                        counts::bump(&state.counts.ops[word.opcode() as usize], 1);
+                    }
+                    let prefix = match edge {
+                        Ok(count) => {
+                            offset += count;
+                            continue;
+                        }
+                        Err(prefix) => prefix,
+                    };
+                    offset += prefix + 1;
+                    let word = words[prefix];
                     #[cfg(debug_assertions)]
                     if (seeded && word.seeded_general()) || (record_words && word.reads_record()) {
                         cold = Some(word);
-                        used = offset + 1;
                         break;
-                    }
-                    if word.step(regs, globals, &state.heap, closure, &p.constants, &mut pc)
-                        || (word.rare() && word.step_rare(regs, helpers, bitwise, &mut pc))
-                    {
-                        continue;
                     }
                     let read = if word.loads_constant() {
                         inline.constant(word, &p.constants)
                     } else {
-                        let read = inline.execute(word, regs);
+                        let read = inline.execute(word, frame.regs);
                         #[cfg(debug_assertions)]
                         if read.is_some() {
                             counts::bump(&state.counts.inline_reads, 1);
@@ -260,20 +278,25 @@ impl Realm {
                         read
                     };
                     if let Some((dest, value, fuel)) = read {
-                        if fuel > self.remaining - (offset as u64 + 1) - extra {
-                            self.frames.last_mut().unwrap().pc = pc;
+                        if fuel > self.remaining - offset as u64 - extra {
+                            self.frames.last_mut().unwrap().pc = (start + offset) as u32;
                             self.spend(self.remaining)?;
                             return Err(Failure::Limit(LimitKind::Fuel));
                         }
                         extra += fuel;
                         end = (span as u64).min(self.remaining - extra) as usize;
-                        regs[dest] = value;
+                        frame.regs[dest] = value;
                         continue;
                     }
                     cold = Some(word);
-                    used = offset + 1;
                     break;
                 }
+                pc = if frame.target == u32::MAX {
+                    (start + offset) as u32
+                } else {
+                    frame.target
+                };
+                let used = offset;
                 // The span reserves its instruction fuel before dispatch. The
                 // metered reads also reserve their surcharge before storing the answer.
                 #[cfg(test)]

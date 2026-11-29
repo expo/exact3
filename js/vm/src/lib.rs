@@ -5,6 +5,7 @@ mod call;
 mod classes;
 mod descriptors;
 mod dispatch;
+mod graph;
 mod door;
 mod enumeration;
 mod errors;
