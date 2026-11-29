@@ -170,6 +170,38 @@ impl Realm {
         }
     }
 
+    /// Walks an ordinary prototype chain from `cur` to `V::NULL`, ensuring
+    /// every object on the chain will bump `self.feedback.epoch` on mutation.
+    fn aot_watch_proto_chain(&mut self, mut cur: V) -> bool {
+        let mut steps = 0usize;
+        while cur != V::NULL {
+            if steps >= 16 {
+                return false;
+            }
+            steps += 1;
+            let Some((kind, _)) = cur.reference() else {
+                return false;
+            };
+            if !matches!(kind, K::Object | K::Instance) {
+                return false;
+            }
+            let Ok(own) = self.own_object(cur) else {
+                return false;
+            };
+            if own != self.state.object_proto && !self.has_cell(own) {
+                self.aot_watch_proto(own);
+            }
+            let Ok(next) = self.resolved_proto(cur) else {
+                return false;
+            };
+            if self.proto_of(cur).ok() != Some(next) {
+                return false;
+            }
+            cur = next;
+        }
+        true
+    }
+
     // -----------------------------------------------------------------------
     // Inline-cached property reads (GetProp, including .length & DICTIONARY protos)
     // -----------------------------------------------------------------------
@@ -236,23 +268,31 @@ impl Realm {
         let gen = self.feedback.shapes_generation;
         let len = site.len as usize;
         let mut found_idx = None;
+        let mut cached_proto: Option<V> = None;
         for i in 0..len {
             let s = &site.entries[i];
             if s.shape_word == shape_word && s.shapes_generation == gen {
+                if let Some((expected_proto, expected_epoch)) = s.prototype {
+                    if expected_epoch != self.feedback.epoch
+                        || s.str_gen != self.string_generation
+                        || !self.state.views.is_empty()
+                    {
+                        continue;
+                    }
+                    let actual_proto = *cached_proto.get_or_insert_with(|| {
+                        self.aot_actual_proto(receiver, opt_proto, oe.has_attrs)
+                    });
+                    if actual_proto != expected_proto {
+                        continue;
+                    }
+                }
                 found_idx = Some(i);
                 break;
             }
         }
         let pos = found_idx?;
         let slot = site.entries[pos];
-        if let Some((expected_proto, expected_epoch)) = slot.prototype {
-            if expected_epoch != self.feedback.epoch || slot.str_gen != self.string_generation {
-                return None;
-            }
-            let actual_proto = self.aot_actual_proto(receiver, opt_proto, oe.has_attrs);
-            if actual_proto != expected_proto {
-                return None;
-            }
+        if slot.prototype.is_some() {
             self.feedback.stats.shape_comparisons += pos as u64 + 1;
             if len == 1 {
                 self.feedback.stats.monomorphic_hits += 1;
@@ -319,12 +359,14 @@ impl Realm {
         let res = (|| -> AotResult {
             let found = match slot {
                 Some((_, ic::ABSENT)) => {
-                    if self.string_generation == gen_before {
+                    if self.string_generation == gen_before && self.state.views.is_empty() {
                         if let Ok(own) = self.own_object(obj) {
                             if let Ok(sh) = self.object_shape(own) {
                                 if sh != DICTIONARY {
                                     if let Ok(proto) = self.proto_of(obj) {
-                                        if self.prototype_epoch(proto).is_some() {
+                                        if self.resolved_proto(obj).ok() == Some(proto)
+                                            && self.aot_watch_proto_chain(proto)
+                                        {
                                             self.aot_remember_slot(
                                                 global_site,
                                                 AotSlot {
@@ -372,12 +414,10 @@ impl Realm {
                                             },
                                         );
                                     } else if let Ok(proto) = self.proto_of(obj) {
-                                        let owner_has_views = !self.state.views.is_empty()
-                                            && owner.reference().is_some_and(|(_, id)| {
-                                                self.state.views.contains_key(&id)
-                                            });
                                         // Caches BOTH shaped and DICTIONARY prototype values directly!
-                                        if !owner_has_views && self.prototype_epoch(proto).is_some()
+                                        if self.state.views.is_empty()
+                                            && self.resolved_proto(obj).ok() == Some(proto)
+                                            && self.aot_watch_proto_chain(proto)
                                         {
                                             self.aot_remember_slot(
                                                 global_site,
@@ -412,31 +452,49 @@ impl Realm {
                     if guarded && matches!(found, Lookup::Ordinary(None)) {
                         let fuel = self.state.fuel - before;
                         self.remember_absent(obj, key, local_site, fuel)?;
-                        if self.string_generation == gen_before {
-                            if let Ok(own) = self.own_object(obj) {
-                                if let Ok(sh) = self.object_shape(own) {
-                                    if sh != DICTIONARY {
-                                        if let Ok(proto) = self.proto_of(obj) {
-                                            if self.prototype_epoch(proto).is_some() {
-                                                self.aot_remember_slot(
-                                                    global_site,
-                                                    AotSlot {
-                                                        shape_word: V::number(f64::from(sh.0)),
-                                                        shapes_generation: self
-                                                            .feedback
-                                                            .shapes_generation,
-                                                        str_gen: self.string_generation,
-                                                        offset: ic::ABSENT,
-                                                        prototype: Some((
-                                                            proto,
-                                                            self.feedback.epoch,
-                                                        )),
-                                                        cached_val: V::UNDEFINED,
-                                                        next_shape: V::UNDEFINED,
-                                                        field_count: 0,
-                                                        fuel,
-                                                    },
-                                                );
+                    }
+                    if named
+                        && self.string_generation == gen_before
+                        && self.state.views.is_empty()
+                        && self.aot.sites.get(global_site).is_some_and(|s| !s.mega)
+                    {
+                        if let Lookup::Ordinary(opt_val) = found {
+                            if opt_val.is_none_or(|v| v.handle_id(K::Getter).is_none()) {
+                                let fuel = self.state.fuel - before;
+                                if let Ok(own) = self.own_object(obj) {
+                                    if let Ok(sh) = self.object_shape(own) {
+                                        let not_own = opt_val.is_none()
+                                            || self
+                                                .property(own, Key::Name(name))
+                                                .ok()
+                                                .flatten()
+                                                .is_none();
+                                        if sh != DICTIONARY && not_own {
+                                            if let Ok(proto) = self.proto_of(obj) {
+                                                if self.resolved_proto(obj).ok() == Some(proto)
+                                                    && self.aot_watch_proto_chain(proto)
+                                                {
+                                                    self.aot_remember_slot(
+                                                        global_site,
+                                                        AotSlot {
+                                                            shape_word: V::number(f64::from(sh.0)),
+                                                            shapes_generation: self
+                                                                .feedback
+                                                                .shapes_generation,
+                                                            str_gen: self.string_generation,
+                                                            offset: ic::ABSENT,
+                                                            prototype: Some((
+                                                                proto,
+                                                                self.feedback.epoch,
+                                                            )),
+                                                            cached_val: opt_val
+                                                                .unwrap_or(V::UNDEFINED),
+                                                            next_shape: V::UNDEFINED,
+                                                            field_count: 0,
+                                                            fuel,
+                                                        },
+                                                    );
+                                                }
                                             }
                                         }
                                     }
@@ -753,12 +811,14 @@ impl Realm {
         }
         let len = site.len as usize;
         for i in 0..len {
-            if site.entries[i].shape_word == slot.shape_word {
+            if site.entries[i].shape_word == slot.shape_word
+                && site.entries[i].prototype.map(|p| p.0) == slot.prototype.map(|p| p.0)
+            {
                 site.entries[i] = slot;
                 return;
             }
         }
-        if len < 4 {
+        if len < site.entries.len() {
             site.entries[len] = slot;
             site.len += 1;
         } else {
@@ -895,7 +955,8 @@ impl Realm {
                                             );
                                         } else if let Ok(proto) = self.proto_of(obj) {
                                             if self.state.views.is_empty()
-                                                && self.prototype_epoch(proto).is_some()
+                                                && self.resolved_proto(obj).ok() == Some(proto)
+                                                && self.aot_watch_proto_chain(proto)
                                             {
                                                 self.aot_remember_elem(
                                                     elem_site,
