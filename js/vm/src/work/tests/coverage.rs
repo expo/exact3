@@ -1,6 +1,9 @@
 use super::{Case, Group, Op, Operation};
 
 pub(super) const OPCODES: &[(Op, Case)] = &[
+    (Op::ReadLocal, Case::LocalCapture),
+    (Op::WriteLocal, Case::LocalCapture),
+    (Op::CaptureLocal, Case::LocalCapture),
     (Op::Eq, Case::StringEqual),
     (Op::StrictEq, Case::StringEqual),
     (Op::GetProp, Case::ShapeLookup),

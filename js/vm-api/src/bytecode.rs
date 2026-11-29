@@ -94,6 +94,9 @@ isa! {
     ToNumeric(Reg,Reg), Increment(Reg,Reg,Reg), Decrement(Reg,Reg,Reg), BitNot(Reg,Reg), BigIntLiteral(Reg,Key),
     NewModuleNamespace(Reg,Span,Count),
     CheckImportOptions(Reg),
+    // A captured local stays a value until CaptureLocal shares its cell.
+    // CaptureLocal writes the cell back to its source and to the closure window.
+    ReadLocal(Reg,Reg), WriteLocal(Reg,Reg), CaptureLocal(Reg,Reg),
 
 }
 #[derive(Clone, Debug)]

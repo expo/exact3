@@ -217,6 +217,9 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
             let wide = first == WIDE;
             let op = Op::decode(if wide { stream.byte()? } else { first })
                 .ok_or_else(|| invalid("unknown opcode"))?;
+            if matches!(op, Op::ReadLocal | Op::WriteLocal | Op::CaptureLocal) {
+                require(fuel_version >= 7, "local capture requires schedule 7")?;
+            }
             let required = match op {
                 Op::TypedGlobal
                 | Op::NewArrayBuffer

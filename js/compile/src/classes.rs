@@ -124,7 +124,7 @@ impl<'a> Compiler<'a> {
         };
         if self.m.symbols[id].captured {
             let reg = self.frame().locals[&id];
-            self.emit(Op::NewCell, &[reg, initial]);
+            self.emit(Op::Move, &[reg, initial]);
         } else {
             self.write(id, initial);
         }

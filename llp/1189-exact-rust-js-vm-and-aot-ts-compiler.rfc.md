@@ -689,3 +689,7 @@ After C2, a fork under W9: direct arena indices in place of the handle table, wo
 | D2 | Symbols of a release binary: no parser or compiler; fuzzed bytecode refused by the verifier without a panic |
 | §6 | The pinned SDK matrix (`matrix.toml`), hourly |
 | §7 | Test262 per directory against both baselines, with frozen-intrinsic pass |
+
+### 12.5 Experiment with the allocation of captured locals
+
+The compiler can keep a captured local in its ordinary value register until a closure takes a reference to it. At that point the capture instruction replaces the local with a cell and stores the same cell in the closure. The parent reads and writes whichever representation it holds. A sibling shares the existing cell, a grandchild receives it through its parent, and a new loop iteration starts with a fresh value. The cell tag is internal. Suspended frames already store both values and cell references as words. Existing bytecode still uses its original cell instructions. This experiment changes the charge and collection points of newly compiled modules.

@@ -14,6 +14,7 @@ enum Case {
     ModuleNamespace,
     ImportOptions,
     ArgumentCount,
+    LocalCapture,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -42,6 +43,25 @@ fn fixture(entry: Entry, case: Case, size: usize) -> (Realm, Vec<V>, V) {
     let mut constants = vec![];
     let name = vec![b'8'; size];
     let (args, want) = match case {
+        Case::LocalCapture => {
+            let values = vec![V::int(7); size];
+            let array = r.record(K::Array, &values, None).unwrap();
+            r.root(array).unwrap();
+            match entry {
+                Entry::Opcode(Op::ReadLocal) => {
+                    f.emit(Op::ReadLocal, &[3, 0]);
+                }
+                Entry::Opcode(Op::WriteLocal) => {
+                    f.emit(Op::WriteLocal, &[3, 0]);
+                }
+                Entry::Opcode(Op::CaptureLocal) => {
+                    f.emit(Op::CaptureLocal, &[2, 0]);
+                    f.emit(Op::LoadCell, &[3, 2]);
+                }
+                _ => unreachable!(),
+            }
+            (vec![array], array)
+        }
         Case::StringEqual => {
             let x = r.text(&name).unwrap();
             r.root(x).unwrap();
@@ -273,12 +293,15 @@ fn seeded_operations_pay_before_work() {
             | Case::ModuleNamespace
             | Case::ImportOptions
             | Case::ArrayAt
+            | Case::LocalCapture
             | Case::ArgumentCount => [16, 128],
         };
         for size in sizes {
             let (result, expected, reading, spent) = measure(entry, case, size, 1_000_000, false);
             let enough = match case {
-                Case::ArrayAt | Case::ArgumentCount => bounded_at(reading, spent),
+                Case::ArrayAt | Case::ArgumentCount | Case::LocalCapture => {
+                    bounded_at(reading, spent)
+                }
                 Case::ElementIndex => true,
                 _ => reading.work >= size as u64,
             };
@@ -290,7 +313,10 @@ fn seeded_operations_pay_before_work() {
             {
                 failures.push((entry, size, result, reading, spent));
             }
-            let budget = u64::from(!matches!(case, Case::ArrayAt | Case::ArgumentCount));
+            let budget = u64::from(!matches!(
+                case,
+                Case::ArrayAt | Case::ArgumentCount | Case::LocalCapture
+            ));
             let (stopped, _, refused, _) = measure(entry, case, size, budget, false);
             if stopped != Err(Failure::Limit(LimitKind::Fuel)) || refused.unpaid != 0 {
                 failures.push((entry, size, stopped, refused, 1));

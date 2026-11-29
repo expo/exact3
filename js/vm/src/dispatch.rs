@@ -26,7 +26,7 @@ macro_rules! opcode {
 opcode! {
     LoadConst => LOAD_CONST, LoadInt => LOAD_INT, LoadUndef => LOAD_UNDEF,
     LoadNull => LOAD_NULL, LoadBool => LOAD_BOOL, LoadGlobal => LOAD_GLOBAL,
-    StoreGlobal => STORE_GLOBAL, LoadUpvalue => LOAD_UPVALUE, LoadCell => LOAD_CELL,
+    ReadLocal => READ_LOCAL, WriteLocal => WRITE_LOCAL, StoreGlobal => STORE_GLOBAL, LoadUpvalue => LOAD_UPVALUE, LoadCell => LOAD_CELL,
     Move => MOVE, CheckBinding => CHECK_BINDING, CheckFuel => CHECK_FUEL,
     ToNumber => TO_NUMBER, ToNumeric => TO_NUMERIC, Add => ADD, Sub => SUB,
     Increment => INCREMENT, Decrement => DECREMENT, Mul => MUL, Div => DIV,
@@ -294,6 +294,14 @@ impl Word {
                 };
                 v
             }
+            READ_LOCAL if regs[b].handle_id(K::Cell).is_none() => regs[b],
+            READ_LOCAL => {
+                let Some(v) = record_word(heap, regs[b], K::Cell, 0) else {
+                    return false;
+                };
+                v
+            }
+            WRITE_LOCAL if regs[a].handle_id(K::Cell).is_none() => regs[b],
             MOVE => regs[b],
             CHECK_BINDING => return regs[a] != globals[b],
             CHECK_FUEL => return true,

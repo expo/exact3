@@ -372,9 +372,12 @@ impl<'a> Compiler<'a> {
         if let Some(&g) = self.globals.get(&id) {
             return self.value(Op::LoadGlobal, &[g]);
         }
+        let local = self.frame().locals.contains_key(&id);
         let r = self.cell(id);
         self.value(
-            if self.m.symbols[id].captured {
+            if self.m.symbols[id].captured && local {
+                Op::ReadLocal
+            } else if self.m.symbols[id].captured {
                 Op::LoadCell
             } else {
                 Op::Move
@@ -387,9 +390,12 @@ impl<'a> Compiler<'a> {
             self.emit(Op::StoreGlobal, &[g, v]);
             return;
         }
+        let local = self.frame().locals.contains_key(&id);
         let r = self.cell(id);
         self.emit(
-            if self.m.symbols[id].captured {
+            if self.m.symbols[id].captured && local {
+                Op::WriteLocal
+            } else if self.m.symbols[id].captured {
                 Op::StoreCell
             } else {
                 Op::Move
@@ -406,7 +412,7 @@ impl<'a> Compiler<'a> {
                 } else {
                     undef
                 };
-                let r = self.value(if s.captured { Op::NewCell } else { Op::Move }, &[initial]);
+                let r = self.value(Op::Move, &[initial]);
                 self.frame().locals.insert(i, r);
             }
         }
@@ -428,8 +434,10 @@ impl<'a> Compiler<'a> {
     fn make_closure(&mut self, idx: u32, free: &[Id]) -> Reg {
         let base = self.regs(free.len() as u32);
         for (i, id) in free.iter().enumerate() {
+            let local = self.frame().locals.contains_key(id);
             let r = self.cell(*id);
-            self.emit(Op::Move, &[base + i as u32, r]);
+            let capture = if local { Op::CaptureLocal } else { Op::Move };
+            self.emit(capture, &[base + i as u32, r]);
         }
         self.value(Op::NewClosure, &[idx, base, free.len() as u32])
     }

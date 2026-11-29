@@ -91,7 +91,7 @@ impl<'a> Compiler<'a> {
                 self.value(Op::LoadUndef, &[])
             };
             let r = self.frame().locals[&id];
-            self.emit(Op::NewCell, &[r, value]);
+            self.emit(Op::Move, &[r, value]);
         } else if !copy && self.m.symbols[id].lexical {
             let empty = self.value(Op::LoadGlobal, &[SYMBOL_REGISTRY]);
             self.write(id, empty);

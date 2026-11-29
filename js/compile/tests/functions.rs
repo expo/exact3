@@ -296,3 +296,48 @@ fn seeded_switch_fallthrough_requires_the_optional_unit() {
         .message
         .contains("MissingBuiltin: install units [BigInt]"));
 }
+
+#[test]
+#[cfg(debug_assertions)]
+fn a_local_needs_one_cell_at_its_first_actual_capture() {
+    let mut realm = realm(
+        r#"
+        let saved;
+        function work(take) {
+            let value = 4;
+            if (take) {
+                saved = [() => ++value, () => value];
+                value++;
+            }
+            return value;
+        }
+        export function main(take) {
+            return take ? work(true) + saved[0]() + saved[1]() : work(false);
+        }
+    "#,
+    );
+    let run = |r: &mut Realm, take| {
+        r.start_call(
+            "main",
+            &[Value::Bool(take)],
+            &[Shape::Bool],
+            &Shape::Number,
+            &mut NoHost,
+        )
+    };
+    assert_eq!(
+        run(&mut realm, false),
+        CallOutcome::Settled(Ok(Value::Number(4.)))
+    );
+    for (take, answer, cells) in [(false, 4., 0), (true, 17., 1)] {
+        realm.reset_counts();
+        assert_eq!(
+            run(&mut realm, take),
+            CallOutcome::Settled(Ok(Value::Number(answer)))
+        );
+        assert_eq!(
+            realm.counts().allocations[exact_js_vm::HandleKind::Cell as usize].get(),
+            cells
+        );
+    }
+}

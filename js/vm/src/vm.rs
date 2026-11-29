@@ -648,8 +648,20 @@ impl Realm {
                 return Ok(Control::Next);
             }
             NewCell => self.record(K::Cell, &[reg(b)], None)?,
-            LoadCell => self.word(reg(b), K::Cell, 0)?,
-            StoreCell => {
+            CaptureLocal => {
+                let local = reg(b);
+                if local.handle_id(K::Cell).is_some() {
+                    local
+                } else {
+                    let cell = self.record(K::Cell, &[local], None)?;
+                    self.regs[base + b as usize] = cell;
+                    cell
+                }
+            }
+            ReadLocal if reg(b).handle_id(K::Cell).is_none() => reg(b),
+            WriteLocal if reg(a).handle_id(K::Cell).is_none() => reg(b),
+            LoadCell | ReadLocal => self.word(reg(b), K::Cell, 0)?,
+            StoreCell | WriteLocal => {
                 let cell = reg(a);
                 let val = reg(b);
                 self.kind(cell, K::Cell)?;
