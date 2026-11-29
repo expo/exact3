@@ -89,6 +89,12 @@ impl Realm {
         self.check_frame_limit()?;
         #[cfg(debug_assertions)]
         counts::bump(&self.state.counts.frames, 1);
+        #[cfg(debug_assertions)]
+        if let Some(prof) = &mut self.profile {
+            if let Some(c) = prof.func_calls.get_mut(func as usize) {
+                *c += 1;
+            }
+        }
         let body = &self.program_ref()?.functions[func as usize];
         let (count, keep) = (body.registers as usize, body.preserve_args);
         #[cfg(debug_assertions)]
@@ -230,6 +236,8 @@ impl Realm {
                 );
                 let globals = &mut state.globals;
                 let regs = &mut self.regs[base..];
+                #[cfg(debug_assertions)]
+                let mut profile_ref = self.profile.as_mut();
                 for (offset, &word) in body.code[start..start + span].iter().enumerate() {
                     if offset == end {
                         used = end;
@@ -237,7 +245,22 @@ impl Realm {
                     }
                     pc += 1;
                     #[cfg(debug_assertions)]
-                    counts::bump(&state.counts.ops[word.opcode() as usize], 1);
+                    {
+                        counts::bump(&state.counts.ops[word.opcode() as usize], 1);
+                        if let Some(prof) = profile_ref.as_deref_mut() {
+                            let actual = body.unpack(word);
+                            let op_byte = actual.op as u8;
+                            if let Some(c) = prof.func_insns.get_mut(func as usize) {
+                                *c += 1;
+                            }
+                            if let Some(prev) = prof.prev_op.replace(op_byte) {
+                                *prof.pairs.entry((prev, op_byte)).or_insert(0) += 1;
+                            }
+                            if actual.op == Op::CoreGlobal {
+                                *prof.helpers.entry(actual.args[1]).or_insert(0) += 1;
+                            }
+                        }
+                    }
                     #[cfg(debug_assertions)]
                     if (seeded && word.seeded_general()) || (record_words && word.reads_record()) {
                         cold = Some(word);
@@ -285,7 +308,18 @@ impl Realm {
                 self.frames.last_mut().unwrap().pc = pc;
                 let inst = body.unpack(word);
                 #[cfg(debug_assertions)]
-                counts::bump(&self.state.counts.general[inst.op as usize], 1);
+                {
+                    counts::bump(&self.state.counts.general[inst.op as usize], 1);
+                    if let Some(prof) = &mut self.profile {
+                        if let Some(c) = prof.func_general.get_mut(func as usize) {
+                            *c += 1;
+                        }
+                        *prof
+                            .general_sites
+                            .entry((func, pc - 1, inst.op as u8))
+                            .or_insert(0) += 1;
+                    }
+                }
                 break inst;
             };
             let scratch = self.roots.len();

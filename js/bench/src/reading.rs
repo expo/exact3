@@ -465,6 +465,24 @@ fn counts(_: &str, _: usize) {
     panic!("counts are kept in development builds; build with debug assertions")
 }
 
+#[cfg(debug_assertions)]
+fn profile_job(job: &str, warmups: usize) {
+    let mut r = ready(job, false);
+    let (args, shapes, answer, expected) = job_call(job);
+    for _ in 0..warmups {
+        assert_eq!(call(&mut r, "main", &args, &shapes, &answer), expected);
+    }
+    r.reset_counts();
+    r.enable_profile();
+    assert_eq!(call(&mut r, "main", &args, &shapes, &answer), expected);
+    print!("{}", r.dump_profile());
+}
+
+#[cfg(not(debug_assertions))]
+fn profile_job(_: &str, _: usize) {
+    panic!("profile requires debug assertions")
+}
+
 pub(super) fn run(job: &str) {
     let mut args = std::env::args().skip(2);
     match job {
@@ -477,6 +495,7 @@ pub(super) fn run(job: &str) {
         }
         "compile" => return compile_job(&args.next().unwrap()),
         "counts" => return counts(&args.next().unwrap(), 10),
+        "profile" => return profile_job(&args.next().unwrap(), 10),
         _ => {}
     }
     let warmups = args.next().map(|s| s.parse().unwrap()).unwrap_or(0);

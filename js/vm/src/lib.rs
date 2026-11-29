@@ -223,6 +223,8 @@ pub struct Realm {
     enumeration_work: [usize; 3],
     #[cfg(debug_assertions)]
     peak: Option<counts::Breakdown>,
+    #[cfg(debug_assertions)]
+    profile: Option<counts::Profile>,
     /// Production sites sent down their general paths; development only.
     #[cfg(debug_assertions)]
     seeds: u64,
@@ -342,6 +344,8 @@ impl Realm {
             enumeration_work: [0; 3],
             #[cfg(debug_assertions)]
             peak: None,
+            #[cfg(debug_assertions)]
+            profile: None,
             #[cfg(debug_assertions)]
             seeds: 0,
             #[cfg(debug_assertions)]

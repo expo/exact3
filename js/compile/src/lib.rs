@@ -13,10 +13,12 @@ mod classes;
 mod expression;
 mod intrinsics;
 mod modules;
+pub mod opt;
 mod provenance;
 mod statement;
 mod suspension;
 pub use modules::compile_graph;
+pub use opt::OptFlags;
 pub use provenance::{compile_graph_with_provenance, Provenance};
 
 /// The same verifier is used at build and by the release realm at load.
@@ -30,8 +32,13 @@ pub fn compile_and_verify<R: JsRealm>(
 /// The artifact before verification, for a host that verifies it against
 /// the units it links.
 pub fn compile_artifact(module: &Module) -> Result<BytecodeArtifact> {
+    compile_artifact_with_opt(module, OptFlags::from_env())
+}
+/// Compiles a module with explicit closed-world optimizer flags.
+pub fn compile_artifact_with_opt(module: &Module, flags: OptFlags) -> Result<BytecodeArtifact> {
     unlinked_platform(module.analysis.required_units, &[])?;
-    Compiler::new(module).module()
+    let artifact = Compiler::new(module).module()?;
+    Ok(opt::optimize(artifact, flags))
 }
 
 /// Refuses a required platform unit whose module is not among `embedded`.

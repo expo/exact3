@@ -134,7 +134,7 @@ pub fn compile_graph(graph: &Graph, direct_exports: &[&str]) -> Result<BytecodeA
     exact_js_syntax::nesting::on_large_stack(|| {
         Compiler::new(&graph.program)
             .graph(graph, direct_exports)
-            .map(|(code, _)| code)
+            .map(|(code, _)| opt::optimize(code, OptFlags::from_env()))
     })
 }
 

@@ -175,7 +175,146 @@ pub struct Breakdown {
 }
 
 #[cfg(debug_assertions)]
+#[derive(Clone, Default)]
+pub struct Profile {
+    pub func_insns: Vec<u64>,
+    pub func_general: Vec<u64>,
+    pub func_calls: Vec<u64>,
+    pub helpers: std::collections::BTreeMap<u32, u64>,
+    pub pairs: std::collections::BTreeMap<(u8, u8), u64>,
+    pub general_sites: std::collections::BTreeMap<(u32, u32, u8), u64>,
+    pub prev_op: Option<u8>,
+}
+
+#[cfg(debug_assertions)]
 impl Realm {
+    pub fn enable_profile(&mut self) {
+        let n = self.state.program.as_ref().map_or(0, |p| p.0.functions.len());
+        self.profile = Some(Profile {
+            func_insns: vec![0; n],
+            func_general: vec![0; n],
+            func_calls: vec![0; n],
+            ..Profile::default()
+        });
+    }
+
+    pub fn dump_profile(&self) -> String {
+        use exact_js_vm_api::bytecode::Op;
+        use std::fmt::Write;
+        let Some(prof) = &self.profile else {
+            return String::new();
+        };
+        let Some(program) = self.state.program.as_ref() else {
+            return String::new();
+        };
+        let p = &program.0;
+        let mut out = String::new();
+        let mut funcs: Vec<(u64, usize)> = prof
+            .func_insns
+            .iter()
+            .enumerate()
+            .filter(|(_, &n)| n > 0)
+            .map(|(i, &n)| (n, i))
+            .collect();
+        funcs.sort_by(|a, b| b.0.cmp(&a.0));
+        let _ = writeln!(out, "=== TOP 35 FUNCTIONS BY INSTRUCTIONS ===");
+        for &(insns, fi) in funcs.iter().take(35) {
+            let body = &p.functions[fi];
+            let mut strs = Vec::new();
+            for word in &body.code {
+                let inst = body.unpack(*word);
+                for (oi, &kind) in inst.op.operands().iter().enumerate() {
+                    if matches!(
+                        kind,
+                        exact_js_vm_api::bytecode::Operand::Key
+                            | exact_js_vm_api::bytecode::Operand::Const
+                    ) {
+                        if let Some(crate::verify::Literal::String(b)) =
+                            p.constants.get(inst.args[oi] as usize)
+                        {
+                            let s = String::from_utf8_lossy(b);
+                            let s = s.replace('\0', "\\0").replace('\n', " ");
+                            let short: String = s.chars().take(28).collect();
+                            if !strs.contains(&short) && strs.len() < 8 {
+                                strs.push(short);
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = writeln!(
+                out,
+                "f{fi:4} insns={insns:9} gen={:8} calls={:7} len={:4} regs={:3} cap={:2} handlers={} strs={:?}",
+                prof.func_general[fi],
+                prof.func_calls[fi],
+                body.code.len(),
+                body.registers,
+                body.captures,
+                body.handlers.len(),
+                strs
+            );
+        }
+        let mut helpers: Vec<(u64, u32)> = prof.helpers.iter().map(|(&k, &v)| (v, k)).collect();
+        helpers.sort_by(|a, b| b.0.cmp(&a.0));
+        let _ = writeln!(out, "\n=== TOP 30 CORE HELPERS ===");
+        for &(n, k) in helpers.iter().take(30) {
+            let name = match p.constants.get(k as usize) {
+                Some(crate::verify::Literal::String(b)) => {
+                    String::from_utf8_lossy(b).replace('\0', "\\0")
+                }
+                _ => format!("#{k}"),
+            };
+            let _ = writeln!(out, "{n:9}  {name}");
+        }
+        let mut pairs: Vec<(u64, (u8, u8))> = prof.pairs.iter().map(|(&k, &v)| (v, k)).collect();
+        pairs.sort_by(|a, b| b.0.cmp(&a.0));
+        let _ = writeln!(out, "\n=== TOP 35 INSTRUCTION PAIRS ===");
+        for &(n, (a, b)) in pairs.iter().take(35) {
+            let na = Op::decode(a).map_or(format!("op{a}"), |o| format!("{o:?}"));
+            let nb = Op::decode(b).map_or(format!("op{b}"), |o| format!("{o:?}"));
+            let _ = writeln!(out, "{n:9}  {na} -> {nb}");
+        }
+        let mut sites: Vec<(u64, (u32, u32, u8))> =
+            prof.general_sites.iter().map(|(&k, &v)| (v, k)).collect();
+        sites.sort_by(|a, b| b.0.cmp(&a.0));
+        let _ = writeln!(out, "\n=== TOP 40 GENERAL-PATH SITES ===");
+        for &(n, (fi, pc, op)) in sites.iter().take(40) {
+            let name = Op::decode(op).map_or(format!("op{op}"), |o| format!("{o:?}"));
+            let body = &p.functions[fi as usize];
+            let inst = body.unpack(body.code[pc as usize]);
+            let extra = match inst.op {
+                Op::GetProp => match p.constants.get(inst.args[2] as usize) {
+                    Some(crate::verify::Literal::String(b)) => {
+                        format!(" key={:?}", String::from_utf8_lossy(b))
+                    }
+                    _ => String::new(),
+                },
+                Op::SetProp => match p.constants.get(inst.args[1] as usize) {
+                    Some(crate::verify::Literal::String(b)) => {
+                        format!(" key={:?}", String::from_utf8_lossy(b))
+                    }
+                    _ => String::new(),
+                },
+                Op::NewClosure => format!(" fn=f{} cap={}", inst.args[1], inst.args[3]),
+                Op::NewObject => {
+                    let keys: Vec<_> = p.shapes[inst.args[1] as usize]
+                        .iter()
+                        .filter_map(|&k| match p.constants.get(k as usize) {
+                            Some(crate::verify::Literal::String(b)) => {
+                                Some(String::from_utf8_lossy(b).into_owned())
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    format!(" shape={} keys={:?}", inst.args[1], keys)
+                }
+                _ => format!(" args={:?}", &inst.args[..inst.op.operands().len()]),
+            };
+            let _ = writeln!(out, "{n:9}  f{fi:4}@{pc:4} {name}{extra}");
+        }
+        out
+    }
+
     pub(crate) fn count_instance_read(&self, object: super::V) -> Option<InstanceRead<'_>> {
         object.handle_id(K::Instance)?;
         bump(&self.state.counts.instance_reads, 1);
