@@ -1,6 +1,6 @@
 # Reproducing the load-time graph reading
 
-Run from the repository root on Linux x86-64. The measurements used one logical CPU of an AMD EPYC 9454, Rust 1.97.0, Node 24.13.1 and the benchmark's pinned HBC 99 interpreter. All durations in the raw CSVs are milliseconds. The primary series clocks the eleventh checked call with a monotonic wall clock. Each runner starts in a fresh process, evaluates its module and checks ten warmups before timing. Engine order rotates for each sample. A micro job executes a million iterations, so its milliseconds are also nanoseconds per iteration.
+Run from the repository root on Linux x86-64. The measurements used one logical CPU of an AMD EPYC 9454, Linux 6.8.0-149, Rust 1.97.0 (LLVM 22.1.6), Node 24.13.1, Bun 1.4.2 and the benchmark's pinned HBC 99 interpreter. All durations in the raw CSVs are milliseconds. The primary series clocks the eleventh checked call with a monotonic wall clock. Each runner starts in a fresh process, evaluates its module and checks ten warmups before timing. Engine order rotates for each sample. A micro job executes a million iterations, so its milliseconds are also nanoseconds per iteration.
 
 ## Inputs and builds
 
@@ -89,7 +89,7 @@ disk && cargo test --release --locked -p exact-js-vm -p exact-js-bench --no-fail
 disk && cargo test --release --locked --target-dir target/js-counts --config profile.release.debug-assertions=true -p exact-js-vm -p exact-js-bench --no-fail-fast
 ```
 
-The Test262 record digest for both modes on both VMs was `96010177c22d572efa8ef14bd718331d3146c846638a09617a7b974032ebf4a0`. Each TSV records the path, status and diagnostic. The statuses were 1,178 passed, 36,887 passed-strict, 9,890 failed, 3,169 unsupported, 691 refused and 499 trapped. The `fuel_cuts_a_fused_run` test rejected skipping the first fused transfer, and `a_jump_to_a_linked_call` rejected bypassing the actual callee check. The release build also needs a type annotation for an existing heap-cap test's iterator sum.
+The corpus revision was `4db99ac4dc8924279ae07ed3246385924e878519`. The Test262 record digest for both modes on both VMs was `96010177c22d572efa8ef14bd718331d3146c846638a09617a7b974032ebf4a0`. Each TSV records the path, status and diagnostic. The statuses were 1,178 passed, 36,887 passed-strict, 9,890 failed, 3,169 unsupported, 691 refused and 499 trapped. The `fuel_cuts_a_fused_run` test rejected skipping the first fused transfer, and `a_jump_to_a_linked_call` rejected bypassing the actual callee check. The release build also needs a type annotation for an existing heap-cap test's iterator sum.
 
 Each row of counters.csv gives the whole eleventh call. Divide by 10,000 to obtain the per-record or per-step rate. Exact allocations count heap records. Exact calls sum mutually exclusive callee kinds and omit the overlapping route counters. Hermes sums explicit call/construct opcodes including CallBuiltin. Its allocation count and bytes come from the Hades cell constructor notification. The separately instrumented Hermes executable only supplies counts. The timing executable uses the stock pinned release bundle.
 
@@ -108,7 +108,7 @@ disk && c++ -std=c++20 -O3 -DNDEBUG -I "$src/API" -I "$src/API/jsi" -I "$src/pub
 
 ## CPU sampling
 
-The supplied thread CPU signal sampler records the executing PC and inline locations. For baseline-profile.csv use the top symbol in the baseline stack. For profile.csv group the final graph at its first VM source location. Categories include any semantic work LLVM inlines there. The whole process includes bytecode verification, module initialization and 33 checked calls. The sampling measurements are separate from the eleven timing observations.
+The supplied signal sampler interrupts the thread every 1.003 ms of CPU time and records its executing PC. The symbolizer expands each PC into inline locations. For baseline-profile.csv use the top symbol in the baseline stack. For profile.csv group the final graph at its first VM source location. Categories include any semantic work LLVM inlines there. The whole process includes bytecode verification, module initialization and 33 checked calls. The sampling measurements are separate from the eleven timing observations.
 
 ```sh
 for j in j4 j5; do
