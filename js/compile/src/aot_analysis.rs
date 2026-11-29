@@ -590,3 +590,234 @@ pub(crate) fn format_bytes32(b: &[u8; 32]) -> String {
     s.push(']');
     s
 }
+
+/// Checks whether upvalue `upv` of `child` is only ever loaded and read via
+/// `Op::LoadCell` (never written via `StoreCell` or re-captured/escaped).
+fn upvalue_is_read_only(child: &DecodedFunc, upv: u32) -> bool {
+    let mut tracked: BTreeSet<u32> = BTreeSet::new();
+    for inst in &child.code {
+        match inst.op {
+            Op::LoadUpvalue if inst.args[1] == upv => {
+                tracked.insert(inst.args[0]);
+            }
+            Op::Jump | Op::JumpIfFalse | Op::JumpIfTrue => {
+                if !tracked.is_empty() {
+                    // Conservative: if any tracked register is read anywhere after a branch,
+                    // check if we can still guarantee it's only read by LoadCell; simplest
+                    // sound rule: disallow holding raw cell across control flow.
+                    // Note: compiler emits `LoadUpvalue(t, u); LoadCell(v, t)` back-to-back.
+                    tracked.clear();
+                }
+            }
+            _ => {
+                let (reads, writes) = reg_io(inst);
+                for &r in &reads {
+                    if tracked.contains(&r) {
+                        if inst.op != Op::LoadCell || inst.args[1] != r {
+                            return false;
+                        }
+                    }
+                }
+                for &w in &writes {
+                    tracked.remove(&w);
+                }
+            }
+        }
+    }
+    // Also verify no `LoadUpvalue(r, upv)` ever survives a label/branch to a non-LoadCell use:
+    // check that every `LoadUpvalue(r, upv)` is immediately followed within straight-line ops
+    // by only `LoadCell(_, r)` until `r` is overwritten or dead.
+    let (live_in, _) = compute_liveness(child);
+    let mut cur: BTreeSet<u32> = BTreeSet::new();
+    for (pc, inst) in child.code.iter().enumerate() {
+        match inst.op {
+            Op::LoadUpvalue if inst.args[1] == upv => {
+                cur.insert(inst.args[0]);
+            }
+            Op::Jump => {
+                let tgt = inst.args[0] as usize;
+                for &r in &cur {
+                    if bit_is_set(&live_in[tgt], r) {
+                        return false;
+                    }
+                }
+                cur.clear();
+            }
+            Op::JumpIfFalse | Op::JumpIfTrue => {
+                let tgt = inst.args[1] as usize;
+                for &r in &cur {
+                    if inst.args[0] == r || bit_is_set(&live_in[tgt], r) {
+                        return false;
+                    }
+                }
+            }
+            Op::Return | Op::Throw => {
+                if cur.contains(&inst.args[0]) {
+                    return false;
+                }
+                cur.clear();
+            }
+            _ => {
+                if let Some(h) = innermost_handler(&child.handlers, pc as u32) {
+                    for &r in &cur {
+                        if bit_is_set(&live_in[h.handler_pc as usize], r) {
+                            return false;
+                        }
+                    }
+                }
+                let (reads, writes) = reg_io(inst);
+                for &r in &reads {
+                    if cur.contains(&r) && (inst.op != Op::LoadCell || inst.args[1] != r) {
+                        return false;
+                    }
+                }
+                for &w in &writes {
+                    cur.remove(&w);
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Identifies local `Op::NewCell` registers in `f` whose heap cell can NEVER be
+/// mutated by any child closure (only by `StoreCell(c, _)` in `f` itself).
+/// Keeping a Rust-local shadow `cv{c}` eliminates every `LoadCell` handle+page
+/// lookup while preserving 100% identical heap allocations, GC, and fuel.
+pub(crate) fn find_shadowable_cells(
+    f: &DecodedFunc,
+    art: &DecodedArtifact,
+    live_in: &[Vec<u64>],
+) -> BTreeSet<u32> {
+    let mut candidates = BTreeSet::new();
+    for inst in &f.code {
+        if inst.op == Op::NewCell {
+            candidates.insert(inst.args[0]);
+        }
+    }
+    if candidates.is_empty() {
+        return candidates;
+    }
+    // Exclude any register live on entry or written by a catch handler or non-NewCell op.
+    if let Some(entry_live) = live_in.first() {
+        candidates.retain(|&c| !bit_is_set(entry_live, c));
+    }
+    for h in &f.handlers {
+        candidates.remove(&h.catch_reg);
+    }
+    for inst in &f.code {
+        let (_, writes) = reg_io(inst);
+        if inst.op != Op::NewCell {
+            for w in writes {
+                candidates.remove(&w);
+            }
+        }
+    }
+    // Check every read of each candidate cell register (including one-hop Move copies
+    // into NewClosure upvalue spans).
+    let mut alias_to_cell: BTreeMap<u32, u32> = BTreeMap::new();
+    for (pc, inst) in f.code.iter().enumerate() {
+        if let Some(h) = innermost_handler(&f.handlers, pc as u32) {
+            for (&alias, &cell) in &alias_to_cell {
+                if bit_is_set(&live_in[h.handler_pc as usize], alias) {
+                    candidates.remove(&cell);
+                }
+            }
+        }
+        match inst.op {
+            Op::Move => {
+                let dst = inst.args[0];
+                let src = inst.args[1];
+                alias_to_cell.remove(&dst);
+                if candidates.contains(&src) {
+                    alias_to_cell.insert(dst, src);
+                } else if let Some(&cell) = alias_to_cell.get(&src) {
+                    // Don't track 2-hop aliases; conservatively disqualify.
+                    candidates.remove(&cell);
+                }
+            }
+            Op::Jump => {
+                let tgt = inst.args[0] as usize;
+                for (&alias, &cell) in &alias_to_cell {
+                    if bit_is_set(&live_in[tgt], alias) {
+                        candidates.remove(&cell);
+                    }
+                }
+                alias_to_cell.clear();
+            }
+            Op::JumpIfFalse | Op::JumpIfTrue => {
+                let tgt = inst.args[1] as usize;
+                if let Some(&cell) = alias_to_cell.get(&inst.args[0]) {
+                    candidates.remove(&cell);
+                }
+                candidates.remove(&inst.args[0]);
+                for (&alias, &cell) in &alias_to_cell {
+                    if bit_is_set(&live_in[tgt], alias) {
+                        candidates.remove(&cell);
+                    }
+                }
+            }
+            Op::Return | Op::Throw => {
+                candidates.remove(&inst.args[0]);
+                if let Some(&cell) = alias_to_cell.get(&inst.args[0]) {
+                    candidates.remove(&cell);
+                }
+                alias_to_cell.clear();
+            }
+            Op::LoadCell => {
+                let (dst, src) = (inst.args[0], inst.args[1]);
+                alias_to_cell.remove(&dst);
+                if let Some(&cell) = alias_to_cell.get(&src) {
+                    candidates.remove(&cell);
+                }
+            }
+            Op::StoreCell => {
+                let (cell_r, val_r) = (inst.args[0], inst.args[1]);
+                if candidates.contains(&val_r) {
+                    candidates.remove(&val_r);
+                }
+                if let Some(&cell) = alias_to_cell.get(&cell_r) {
+                    candidates.remove(&cell);
+                }
+                if let Some(&cell) = alias_to_cell.get(&val_r) {
+                    candidates.remove(&cell);
+                }
+            }
+            Op::NewClosure => {
+                let (dst, child_fi, start, count) =
+                    (inst.args[0], inst.args[1], inst.args[2], inst.args[3]);
+                for u in 0..count {
+                    let r = start + u;
+                    let cell_opt = if candidates.contains(&r) {
+                        Some(r)
+                    } else {
+                        alias_to_cell.get(&r).copied()
+                    };
+                    if let Some(cell) = cell_opt {
+                        let ro = art
+                            .functions
+                            .get(child_fi as usize)
+                            .is_some_and(|cf| upvalue_is_read_only(cf, u));
+                        if !ro {
+                            candidates.remove(&cell);
+                        }
+                    }
+                }
+                alias_to_cell.remove(&dst);
+            }
+            _ => {
+                let (reads, writes) = reg_io(inst);
+                for &r in &reads {
+                    candidates.remove(&r);
+                    if let Some(&cell) = alias_to_cell.get(&r) {
+                        candidates.remove(&cell);
+                    }
+                }
+                for &w in &writes {
+                    alias_to_cell.remove(&w);
+                }
+            }
+        }
+    }
+    candidates
+}

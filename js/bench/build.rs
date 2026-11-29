@@ -82,8 +82,12 @@ pub static NAME: CompiledModule = CompiledModule {
     func_count: 0,
     call_sites: 0,
     elem_sites: 0,
+    set_elem_sites: 0,
     field_sites: 0,
     construct_sites: 0,
+    has_sites: 0,
+    instanceof_sites: 0,
+    regsym_sites: 0,
     functions: &[],
 };
 "#;

@@ -1,7 +1,7 @@
 //! Value, cell, allocation, operator, and fallback helpers for AOT-compiled Rust.
 use super::*;
 use crate::vm::Control;
-use aot::{AotFail, AotResult, MAX_NATIVE_DEPTH};
+use aot::{AotFail, AotHasSlot, AotInstanceOfSlot, AotRegSymSlot, AotResult, MAX_NATIVE_DEPTH};
 use exact_js_vm_api::bytecode::Op;
 use heap::{type_error, Payload};
 use seam::Key;
@@ -341,17 +341,27 @@ impl Realm {
     // -----------------------------------------------------------------------
 
     #[inline(always)]
-    pub fn aot_strict_eq_fast(x: V, y: V) -> Option<V> {
+    pub fn aot_strict_eq_fast(&self, x: V, y: V) -> Option<(V, u64)> {
         if let (Some(a), Some(b)) = (x.as_number(), y.as_number()) {
-            return Some(V::bool(a == b));
+            return Some((V::bool(a == b), 0));
         }
         if x == y {
-            return Some(V::bool(true));
+            return Some((V::bool(true), 0));
         }
         match (x.reference(), y.reference()) {
-            (Some((K::String, _)), Some((K::String, _)))
-            | (Some((K::BigInt, _)), Some((K::BigInt, _))) => None,
-            _ => Some(V::bool(false)),
+            (Some((K::String, _)), Some((K::String, _))) => {
+                let a = self.state.heap.record_bytes(x, K::String).ok()?;
+                let b = self.state.heap.record_bytes(y, K::String).ok()?;
+                if a.len() != b.len() {
+                    return Some((V::bool(false), 0));
+                }
+                if a.len() <= 4096 {
+                    return Some((V::bool(a == b), (a.len() as u64).div_ceil(4)));
+                }
+                None
+            }
+            (Some((K::BigInt, _)), Some((K::BigInt, _))) => None,
+            _ => Some((V::bool(false), 0)),
         }
     }
 
@@ -524,18 +534,284 @@ impl Realm {
         Ok(s)
     }
 
-    #[inline]
-    pub fn aot_has_property(&mut self, key: V, object: V, host: &mut dyn Host) -> AotResult {
+    #[inline(always)]
+    pub fn aot_has_property_fast(&self, has_site: usize, key: V, object: V) -> Option<(V, u64)> {
+        let site = self.aot.has_sites.get(has_site)?;
+        let (own, opt_proto) = self.aot_own_and_proto(object)?;
+        let oe = self.state.heap.entry_for(own, K::Object)?;
+        let own_bytes = self.state.heap.entry_bytes(oe).ok()?;
+        let shape_word = heap::word_at(own_bytes, 0).ok()?;
+        let key_bits = key.bits();
+        let str_gen = self.string_generation;
+        let shapes_gen = self.feedback.shapes_generation;
+        let proto_epoch = self.feedback.epoch;
+        let actual_proto = self.aot_actual_proto(object, opt_proto, oe.has_attrs);
+        let len = site.len as usize;
+        for s in &site.entries[..len] {
+            if s.shape_word == shape_word
+                && s.key_bits == key_bits
+                && s.str_gen == str_gen
+                && s.shapes_gen == shapes_gen
+                && s.proto_epoch == proto_epoch
+                && s.expected_proto == actual_proto
+            {
+                return Some((V::bool(s.found), s.fuel));
+            }
+        }
+        None
+    }
+
+    #[cold]
+    pub fn aot_has_property_slow(
+        &mut self,
+        has_site: usize,
+        key: V,
+        object: V,
+        host: &mut dyn Host,
+    ) -> AotResult {
         if !object.is_object() {
             return Err(type_error().into());
         }
-        let key = self.to_property_key(key, host)?;
-        Ok(V::bool(self.has_property(object, Key::Word(key), host)?))
+        let is_str_or_sym = matches!(key.reference(), Some((K::String | K::Symbol, _)));
+        let gen_before = self.string_generation;
+        let before = self.state.fuel;
+        let k = self.to_property_key(key, host)?;
+        let found = self.has_property(object, Key::Word(k), host)?;
+        let fuel = self.state.fuel - before;
+        if is_str_or_sym
+            && self.string_generation == gen_before
+            && matches!(object.reference(), Some((K::Object | K::Instance, _)))
+        {
+            if let Ok(own) = self.own_object(object) {
+                if let Ok(sh) = self.object_shape(own) {
+                    if sh != DICTIONARY {
+                        if let Ok(proto) = self.proto_of(object) {
+                            if self.prototype_epoch(proto).is_some() {
+                                let entry = AotHasSlot {
+                                    shape_word: V::number(f64::from(sh.0)),
+                                    key_bits: key.bits(),
+                                    str_gen: self.string_generation,
+                                    shapes_gen: self.feedback.shapes_generation,
+                                    expected_proto: proto,
+                                    proto_epoch: self.feedback.epoch,
+                                    found,
+                                    fuel,
+                                };
+                                if let Some(site) = self.aot.has_sites.get_mut(has_site) {
+                                    let len = site.len as usize;
+                                    let mut replaced = false;
+                                    for s in &mut site.entries[..len] {
+                                        if s.shape_word == entry.shape_word
+                                            && s.key_bits == entry.key_bits
+                                        {
+                                            *s = entry;
+                                            replaced = true;
+                                            break;
+                                        }
+                                    }
+                                    if !replaced {
+                                        if len < site.entries.len() {
+                                            site.entries[len] = entry;
+                                            site.len += 1;
+                                        } else {
+                                            let slot = (site.next & 15) as usize;
+                                            site.entries[slot] = entry;
+                                            site.next = site.next.wrapping_add(1);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(V::bool(found))
     }
 
-    #[inline]
-    pub fn aot_instance_of(&mut self, lhs: V, rhs: V, host: &mut dyn Host) -> AotResult {
-        Ok(V::bool(self.instance_of(lhs, rhs, host)?))
+    #[inline(always)]
+    fn aot_instanceof_lhs_proto(&self, lhs: V) -> Option<V> {
+        if !lhs.is_object() {
+            return Some(V::HOLE);
+        }
+        if let Some(id) = lhs.handle_id(K::Object) {
+            let oe = self.state.heap.entry_for(id, K::Object)?;
+            if !oe.has_attrs {
+                return Some(if lhs == self.state.object_proto {
+                    V::NULL
+                } else {
+                    self.state.object_proto
+                });
+            }
+            return None;
+        }
+        if let Some(id) = lhs.handle_id(K::Instance) {
+            let ie = self.state.heap.entry_for(id, K::Instance)?;
+            let ib = self.state.heap.entry_bytes(ie).ok()?;
+            return heap::word_at(ib, 1).ok();
+        }
+        None
+    }
+
+    #[inline(always)]
+    fn aot_instanceof_rhs_shape(&self, rhs: V) -> Option<V> {
+        if let Some(id) = rhs.handle_id(K::BuiltinFn) {
+            let be = self.state.heap.entry_for(id, K::BuiltinFn)?;
+            let bb = self.state.heap.entry_bytes(be).ok()?;
+            let own = heap::word_at(bb, 1).ok()?;
+            let oid = own.handle_id(K::Object)?;
+            let oe = self.state.heap.entry_for(oid, K::Object)?;
+            let ob = self.state.heap.entry_bytes(oe).ok()?;
+            return heap::word_at(ob, 0).ok();
+        }
+        if let Some(id) = rhs.handle_id(K::Class) {
+            let ce = self.state.heap.entry_for(id, K::Class)?;
+            if ce.has_attrs {
+                let own = self.state.attributes.get(&id)?.own?;
+                let oid = own.handle_id(K::Object)?;
+                let oe = self.state.heap.entry_for(oid, K::Object)?;
+                let ob = self.state.heap.entry_bytes(oe).ok()?;
+                return heap::word_at(ob, 0).ok();
+            }
+            return Some(V::int(0));
+        }
+        None
+    }
+
+    #[inline(always)]
+    pub fn aot_instance_of_fast(&self, io_site: usize, lhs: V, rhs: V) -> Option<(V, u64)> {
+        if self.fuel_version() < 7
+            || self.seeded(counts::Seed::InstanceOfCall)
+            || self.callback_depth >= call::NATIVE_LIMIT
+        {
+            return None;
+        }
+        let site = self.aot.instanceof_sites.get(io_site)?;
+        let lhs_proto = self.aot_instanceof_lhs_proto(lhs)?;
+        let rhs_shape = self.aot_instanceof_rhs_shape(rhs)?;
+        let rhs_bits = rhs.bits();
+        let str_gen = self.string_generation;
+        let shapes_gen = self.feedback.shapes_generation;
+        let proto_epoch = self.feedback.epoch;
+        for s in &site.entries {
+            if s.lhs_proto == lhs_proto
+                && s.rhs_bits == rhs_bits
+                && s.rhs_shape == rhs_shape
+                && s.str_gen == str_gen
+                && s.shapes_gen == shapes_gen
+                && s.proto_epoch == proto_epoch
+            {
+                return Some((V::bool(s.result), s.fuel));
+            }
+        }
+        None
+    }
+
+    #[cold]
+    pub fn aot_instance_of_slow(
+        &mut self,
+        io_site: usize,
+        lhs: V,
+        rhs: V,
+        host: &mut dyn Host,
+    ) -> AotResult {
+        let gen_before = self.string_generation;
+        let before = self.state.fuel;
+        let result = self.instance_of(lhs, rhs, host)?;
+        let fuel = self.state.fuel - before;
+        if self.fuel_version() >= 7
+            && !self.seeded(counts::Seed::InstanceOfCall)
+            && self.string_generation == gen_before
+        {
+            let ordinary_handler = (|| -> Option<bool> {
+                let registry = self.state.globals.get(4).copied()?;
+                let rsh = self.object_shape(registry).ok()?;
+                let sym = if rsh == DICTIONARY {
+                    let bytes = self.state.heap.record_bytes(registry, K::Object).ok()?;
+                    let nwords = bytes.len() / 8;
+                    let mut found = None;
+                    let mut i = 1;
+                    while i + 1 < nwords {
+                        let k = heap::word_at(bytes, i).ok()?;
+                        if self.state.heap.record_bytes(k, K::String).ok()
+                            == Some(b"hasInstance".as_slice())
+                        {
+                            found = heap::word_at(bytes, i + 1).ok();
+                            break;
+                        }
+                        i += 2;
+                    }
+                    found
+                } else {
+                    self.state
+                        .shapes
+                        .slot(rsh, b"hasInstance")
+                        .and_then(|off| self.slot_value(registry, off).ok())
+                };
+                let Some(sym) = sym else {
+                    return Some(true);
+                };
+                let own = self.own_object(rhs).ok()?;
+                let sh = self.object_shape(own).ok()?;
+                if sh == DICTIONARY {
+                    return Some(false);
+                }
+                let has_own = self
+                    .state
+                    .shapes
+                    .find_slot(sh, |k| Ok(*k == shape::ShapeKey::Symbol(sym.bits())))
+                    .ok()
+                    .flatten()
+                    .is_some();
+                if has_own {
+                    return Some(false);
+                }
+                let proto = self.proto_of(rhs).ok()?;
+                if proto != self.state.function_proto {
+                    return Some(false);
+                }
+                let fp_own = self.own_object(proto).ok()?;
+                let fp_sh = self.object_shape(fp_own).ok()?;
+                if fp_sh == DICTIONARY {
+                    return Some(false);
+                }
+                let off = self
+                    .state
+                    .shapes
+                    .find_slot(fp_sh, |k| Ok(*k == shape::ShapeKey::Symbol(sym.bits())))
+                    .ok()
+                    .flatten()?;
+                let h = self.slot_value(fp_own, off).ok()?;
+                let ordinary = V::builtin("function-keyed", b"[Symbol.hasInstance]")?;
+                Some(
+                    h.handle_id(K::BuiltinFn).is_some()
+                        && self.word(h, K::BuiltinFn, 0).ok() == Some(ordinary),
+                )
+            })()
+            .unwrap_or(false);
+            if ordinary_handler {
+                if let (Some(lhs_proto), Some(rhs_shape)) = (
+                    self.aot_instanceof_lhs_proto(lhs),
+                    self.aot_instanceof_rhs_shape(rhs),
+                ) {
+                    if let Some(site) = self.aot.instanceof_sites.get_mut(io_site) {
+                        let slot = (site.next & 1) as usize;
+                        site.entries[slot] = AotInstanceOfSlot {
+                            lhs_proto,
+                            rhs_bits: rhs.bits(),
+                            rhs_shape,
+                            str_gen: self.string_generation,
+                            shapes_gen: self.feedback.shapes_generation,
+                            proto_epoch: self.feedback.epoch,
+                            result,
+                            fuel,
+                        };
+                        site.next = site.next.wrapping_add(1);
+                    }
+                }
+            }
+        }
+        Ok(V::bool(result))
     }
 
     #[inline]
@@ -562,10 +838,56 @@ impl Realm {
         Ok(V::builtin("errors", name).ok_or_else(type_error)?)
     }
 
-    #[inline]
-    pub fn aot_registry_symbol(&mut self, registry: V, name: V) -> AotResult {
+    #[inline(always)]
+    pub fn aot_registry_symbol_fast(
+        &self,
+        rs_site: usize,
+        registry: V,
+        name: V,
+    ) -> Option<(V, u64)> {
+        let site = self.aot.regsym_sites.get(rs_site)?;
+        let rid = registry.handle_id(K::Object)?;
+        let re = self.state.heap.entry_for(rid, K::Object)?;
+        let reg_len = self.state.heap.entry_bytes(re).ok()?.len();
+        let rbits = registry.bits();
+        let nbits = name.bits();
+        let str_gen = self.string_generation;
+        for s in &site.entries {
+            if s.registry_bits == rbits
+                && s.name_bits == nbits
+                && s.str_gen == str_gen
+                && s.reg_len == reg_len
+            {
+                return Some((s.symbol, s.fuel));
+            }
+        }
+        None
+    }
+
+    #[cold]
+    pub fn aot_registry_symbol_slow(&mut self, rs_site: usize, registry: V, name: V) -> AotResult {
         self.kind(name, K::String)?;
+        let gen_before = self.string_generation;
+        let before = self.state.fuel;
         if let Some((_, v)) = self.property(registry, Key::Word(name))? {
+            let fuel = self.state.fuel - before;
+            if self.string_generation == gen_before {
+                if let Ok(bytes) = self.state.heap.record_bytes(registry, K::Object) {
+                    let reg_len = bytes.len();
+                    if let Some(site) = self.aot.regsym_sites.get_mut(rs_site) {
+                        let slot = (site.next & 1) as usize;
+                        site.entries[slot] = AotRegSymSlot {
+                            registry_bits: registry.bits(),
+                            name_bits: name.bits(),
+                            str_gen: self.string_generation,
+                            reg_len,
+                            symbol: v,
+                            fuel,
+                        };
+                        site.next = site.next.wrapping_add(1);
+                    }
+                }
+            }
             Ok(v)
         } else {
             let scratch = self.roots.len();

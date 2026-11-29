@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Session-owned register VM (LLP 1189).
 pub mod aot;
+mod aot_call;
 mod aot_ic;
 mod aot_ops;
 mod bytecode;

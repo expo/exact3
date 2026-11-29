@@ -1,11 +1,14 @@
 //! Translates verified register bytecode into safe Rust source code
 //! compiled at app bake time (LLP 1189 exploration).
 use crate::aot_analysis::{
-    compute_liveness, core_global_is_elidable, decode_artifact, detect_suspensions,
-    find_immutable_global_closures, format_bytes32, innermost_handler, is_pure_for_fuel,
-    is_safepoint, live_regs_list, reg_io, DecodedArtifact, DecodedFunc,
+    bit_is_set, compute_liveness, decode_artifact, detect_suspensions,
+    find_immutable_global_closures, find_shadowable_cells, format_bytes32, reg_io, DecodedArtifact,
+    DecodedFunc, Inst,
 };
-use exact_js_vm_api::bytecode::{Constant, HandlerRange, Op};
+use crate::aot_emit::{
+    all_regs_slice, emit_fallible_stmt, emit_super_block, reg_slice, EmitCtx, SiteCounters,
+};
+use exact_js_vm_api::bytecode::{HandlerRange, Op};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -25,6 +28,8 @@ pub struct AotOptions<'a> {
     pub elide_checks: bool,
     /// Hoist immutable closure upvalue reads to function entry.
     pub hoist_upvalues: bool,
+    /// Shadow non-mutated local `NewCell`s in Rust locals to eliminate `LoadCell` lookups.
+    pub shadow_cells: bool,
 }
 
 impl Default for AotOptions<'_> {
@@ -35,6 +40,7 @@ impl Default for AotOptions<'_> {
             direct_calls: true,
             elide_checks: true,
             hoist_upvalues: true,
+            shadow_cells: true,
         }
     }
 }
@@ -45,14 +51,6 @@ pub struct AotOutput {
     pub translated_functions: usize,
     pub total_functions: usize,
     pub static_instructions_translated: usize,
-}
-
-#[derive(Default)]
-struct SiteCounters {
-    call_sites: usize,
-    elem_sites: usize,
-    field_sites: usize,
-    construct_sites: usize,
 }
 
 /// Translate `wire_bytes` into a self-contained safe Rust module.
@@ -118,15 +116,19 @@ pub fn emit_rust(wire_bytes: &[u8], opts: &AotOptions<'_>) -> Result<AotOutput, 
     );
     let _ = writeln!(
         out,
-        "pub static {}: CompiledModule = CompiledModule {{\n    bytecode_digest: {},\n    header_digest: {},\n    func_count: {},\n    call_sites: {},\n    elem_sites: {},\n    field_sites: {},\n    construct_sites: {},\n    functions: AOT_FUNCTIONS,\n}};",
+        "pub static {}: CompiledModule = CompiledModule {{\n    bytecode_digest: {},\n    header_digest: {},\n    func_count: {},\n    call_sites: {},\n    elem_sites: {},\n    set_elem_sites: {},\n    field_sites: {},\n    construct_sites: {},\n    has_sites: {},\n    instanceof_sites: {},\n    regsym_sites: {},\n    functions: AOT_FUNCTIONS,\n}};",
         opts.module_name,
         format_bytes32(&art.module_digest),
         format_bytes32(&art.header_digest),
         art.functions.len(),
         sites.call_sites,
         sites.elem_sites,
+        sites.set_elem_sites,
         sites.field_sites,
         sites.construct_sites,
+        sites.has_sites,
+        sites.instanceof_sites,
+        sites.regsym_sites,
     );
 
     Ok(AotOutput {
@@ -151,6 +153,11 @@ fn emit_function(
 ) {
     let is_resumable = !resume_pcs.is_empty();
     let (live_in, live_out) = compute_liveness(f);
+    let shadow_cells = if opts.shadow_cells && !is_resumable {
+        find_shadowable_cells(f, art, &live_in)
+    } else {
+        BTreeSet::new()
+    };
 
     let mut labels = BTreeSet::new();
     labels.insert(0u32);
@@ -235,12 +242,24 @@ fn emit_function(
         let _ = writeln!(out, "    let argc = args.len();");
     }
 
+    let entry_live = live_in.first();
     for &r in &used_regs {
-        let src = if is_resumable { "init" } else { "args" };
-        let _ = writeln!(
-            out,
-            "    let mut r{r}: V = {src}.get({r}).copied().unwrap_or(V::UNDEFINED);"
-        );
+        if is_resumable {
+            let _ = writeln!(
+                out,
+                "    let mut r{r}: V = init.get({r}).copied().unwrap_or(V::UNDEFINED);"
+            );
+        } else if entry_live.is_some_and(|bits| bit_is_set(bits, r)) {
+            let _ = writeln!(
+                out,
+                "    let mut r{r}: V = args.get({r}).copied().unwrap_or(V::UNDEFINED);"
+            );
+        } else {
+            let _ = writeln!(out, "    let mut r{r}: V = V::UNDEFINED;");
+        }
+    }
+    for &c in &shadow_cells {
+        let _ = writeln!(out, "    let mut cv{c}: V = V::UNDEFINED;");
     }
     for &u in &hoisted_upvalues {
         let _ = writeln!(
@@ -256,6 +275,21 @@ fn emit_function(
         let _ = writeln!(out, "    loop {{ match bb {{");
     }
 
+    let ctx = EmitCtx {
+        fi,
+        f,
+        art,
+        selected,
+        immut_globals,
+        live_in: &live_in,
+        live_out: &live_out,
+        hoisted_upvalues: &hoisted_upvalues,
+        shadow_cells: &shadow_cells,
+        in_match: !single_block,
+        is_resumable,
+        opts,
+    };
+
     let label_vec: Vec<u32> = labels.iter().copied().collect();
     for (li, &start_pc) in label_vec.iter().enumerate() {
         let end_pc = label_vec
@@ -266,24 +300,7 @@ fn emit_function(
         if !single_block {
             let _ = writeln!(out, "    {start_pc} => {{");
         }
-        emit_super_block(
-            out,
-            indent,
-            fi,
-            f,
-            art,
-            selected,
-            immut_globals,
-            &live_in,
-            &live_out,
-            &hoisted_upvalues,
-            start_pc as usize,
-            end_pc as usize,
-            !single_block,
-            is_resumable,
-            sites,
-            opts,
-        );
+        emit_super_block(out, indent, &ctx, start_pc as usize, end_pc as usize, sites);
         if !single_block {
             let _ = writeln!(out, "    }}");
         }
@@ -299,1566 +316,567 @@ fn emit_function(
     let _ = writeln!(out, "}}\n");
 }
 
+/// Emits calls and less-common effectful opcodes; returns `true` if block terminated.
 #[allow(clippy::too_many_arguments)]
-fn emit_fallible_stmt(
+pub(crate) fn emit_effectful_op(
     out: &mut String,
     ind: &str,
-    fi: u32,
+    ctx: &EmitCtx<'_>,
     pc: usize,
-    handlers_len: usize,
+    inst: &Inst,
     handler: Option<HandlerRange>,
     roots: &[u32],
-    expr: &str,
-    dest: Option<u32>,
-) {
-    if !roots.is_empty() {
-        let _ = writeln!(out, "{ind}let _rm = vm.aot_roots_len();");
-        let _ = write!(out, "{ind}vm.aot_roots_push(&[");
-        for (i, r) in roots.iter().enumerate() {
-            if i > 0 {
-                out.push(',');
-            }
-            let _ = write!(out, "r{r}");
-        }
-        out.push_str("]);\n");
-        let _ = writeln!(out, "{ind}let _r = {expr};");
-        let _ = writeln!(out, "{ind}vm.aot_roots_truncate(_rm);");
-    } else {
-        let _ = writeln!(out, "{ind}let _r = {expr};");
-    }
-    if let Some(h) = handler {
-        let _ = writeln!(out, "{ind}let _v = match _r {{");
-        let _ = writeln!(out, "{ind}    Ok(v) => v,");
-        let _ = writeln!(out, "{ind}    Err(err) => {{");
-        let _ = writeln!(
-            out,
-            "{ind}        r{} = vm.aot_catch(err, {fi}, {pc}, {handlers_len})?;",
-            h.catch_reg
-        );
-        let _ = writeln!(out, "{ind}        bb = {}; continue;", h.handler_pc);
-        let _ = writeln!(out, "{ind}    }}");
-        let _ = writeln!(out, "{ind}}};");
-        if let Some(dr) = dest {
-            let _ = writeln!(out, "{ind}r{dr} = _v;");
-        }
-    } else if let Some(dr) = dest {
-        let _ = writeln!(out, "{ind}r{dr} = _r?;");
-    } else {
-        let _ = writeln!(out, "{ind}_r?;");
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn emit_super_block(
-    out: &mut String,
-    ind: &str,
-    fi: u32,
-    f: &DecodedFunc,
-    art: &DecodedArtifact,
-    selected: &BTreeSet<u32>,
-    immut_globals: &BTreeMap<u32, u32>,
-    live_in: &[Vec<u64>],
-    live_out: &[Vec<u64>],
-    hoisted_upvalues: &BTreeSet<u32>,
-    start: usize,
-    end: usize,
-    in_match: bool,
-    is_resumable: bool,
+    call_core: Option<(usize, &[u8])>,
+    call_global: Option<u32>,
     sites: &mut SiteCounters,
-    opts: &AotOptions<'_>,
-) {
-    let mut core_reg: BTreeMap<u32, (usize, &[u8])> = BTreeMap::new();
-    let mut global_reg: BTreeMap<u32, u32> = BTreeMap::new();
-    let mut checked_bindings: BTreeSet<(u32, u32)> = BTreeSet::new();
+) -> bool {
+    let [a, b, c, d, e] = inst.args;
+    let fi = ctx.fi;
+    let hl = ctx.f.handlers.len();
     let mut terminated = false;
-
-    let _ = writeln!(out, "{ind}let mut _pf: u64 = 0;");
-    let _ = writeln!(out, "{ind}let mut _po: u64 = 0;");
-
-    let sub_ind = format!("{ind}    ");
-
-    for pc in start..end {
-        let inst = &f.code[pc];
-        let [a, b, c, d, e] = inst.args;
-        let handler = innermost_handler(&f.handlers, pc as u32);
-        let handlers_len = f.handlers.len();
-
-        let invalidate = |r: u32,
-                          core_reg: &mut BTreeMap<u32, (usize, &[u8])>,
-                          global_reg: &mut BTreeMap<u32, u32>,
-                          checked: &mut BTreeSet<(u32, u32)>| {
-            core_reg.remove(&r);
-            global_reg.remove(&r);
-            checked.retain(|&(reg, _)| reg != r);
-        };
-
-        let roots_for = |need: bool| -> Vec<u32> {
-            if need && is_safepoint(inst.op) {
-                live_regs_list(&live_in[pc], f.reg_count)
-            } else {
-                Vec::new()
-            }
-        };
-
-        // 1. Pure ops: accumulate `_pf` and `_po` with zero fuel checks or rooting.
-        if is_pure_for_fuel(inst.op, &art.constants, inst) {
-            match inst.op {
-                Op::LoadInt => {
-                    invalidate(a, &mut core_reg, &mut global_reg, &mut checked_bindings);
-                    let _ = writeln!(out, "{ind}r{a} = V::int({});", b as i32);
-                }
-                Op::LoadUndef => {
-                    invalidate(a, &mut core_reg, &mut global_reg, &mut checked_bindings);
-                    let _ = writeln!(out, "{ind}r{a} = V::UNDEFINED;");
-                }
-                Op::LoadNull => {
-                    invalidate(a, &mut core_reg, &mut global_reg, &mut checked_bindings);
-                    let _ = writeln!(out, "{ind}r{a} = V::NULL;");
-                }
-                Op::LoadBool => {
-                    invalidate(a, &mut core_reg, &mut global_reg, &mut checked_bindings);
-                    let _ = writeln!(out, "{ind}r{a} = V::bool({});", b != 0);
-                }
-                Op::LoadConst => {
-                    invalidate(a, &mut core_reg, &mut global_reg, &mut checked_bindings);
-                    let Constant::Number(n) = art.constants[b as usize] else {
-                        unreachable!()
-                    };
-                    let _ = writeln!(
-                        out,
-                        "{ind}r{a} = V::number(f64::from_bits({:#x}));",
-                        n.to_bits()
-                    );
-                }
-                Op::Move => {
-                    let prev_core = core_reg.get(&b).copied();
-                    let prev_glob = global_reg.get(&b).copied();
-                    let prev_chk: Vec<u32> = checked_bindings
-                        .iter()
-                        .filter(|&&(r, _)| r == b)
-                        .map(|&(_, g)| g)
-                        .collect();
-                    invalidate(a, &mut core_reg, &mut global_reg, &mut checked_bindings);
-                    if let Some(cval) = prev_core {
-                        core_reg.insert(a, cval);
-                    }
-                    if let Some(gval) = prev_glob {
-                        global_reg.insert(a, gval);
-                    }
-                    for g in prev_chk {
-                        checked_bindings.insert((a, g));
-                    }
-                    if a != b {
-                        let _ = writeln!(out, "{ind}r{a} = r{b};");
-                    }
-                }
-                Op::LoadGlobal => {
-                    invalidate(a, &mut core_reg, &mut global_reg, &mut checked_bindings);
-                    global_reg.insert(a, b);
-                    let _ = writeln!(out, "{ind}r{a} = vm.aot_load_global({b});");
-                }
-                Op::StoreGlobal => {
-                    let _ = writeln!(out, "{ind}vm.aot_store_global({a}, r{b}, {fi})?;");
-                }
-                Op::LoadClosure => {
-                    invalidate(a, &mut core_reg, &mut global_reg, &mut checked_bindings);
-                    let _ = writeln!(out, "{ind}r{a} = closure;");
-                }
-                Op::CheckFuel | Op::PushTry | Op::PopTry => {}
-                Op::Not => {
-                    invalidate(a, &mut core_reg, &mut global_reg, &mut checked_bindings);
-                    let _ = writeln!(out, "{ind}r{a} = V::bool(!vm.aot_truthy(r{b}));");
-                }
-                Op::IsObject => {
-                    invalidate(a, &mut core_reg, &mut global_reg, &mut checked_bindings);
-                    let _ = writeln!(out, "{ind}r{a} = V::bool(r{b}.is_object());");
-                }
-                Op::ConstructorResult => {
-                    invalidate(a, &mut core_reg, &mut global_reg, &mut checked_bindings);
-                    let _ = writeln!(
-                        out,
-                        "{ind}r{a} = if r{b}.is_object() {{ r{b} }} else {{ r{c} }};"
-                    );
-                }
-                _ => unreachable!(),
-            }
-            let _ = writeln!(out, "{ind}_pf += 1; _po += 1;");
-            continue;
-        }
-
-        // 2. CheckBinding: inline fast check (cold throw flushes & roots).
-        if inst.op == Op::CheckBinding {
-            if opts.elide_checks && checked_bindings.contains(&(a, b)) {
-                let _ = writeln!(out, "{ind}_pf += 1; _po += 1;");
-                continue;
-            }
-            let roots = roots_for(true);
-            let _ = writeln!(out, "{ind}if r{a} == vm.aot_load_global({b}) {{");
-            let _ = writeln!(
-                out,
-                "{sub_ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); _pf = 0; _po = 0;"
-            );
-            emit_fallible_stmt(
-                out,
-                &sub_ind,
-                fi,
-                pc,
-                handlers_len,
-                handler,
-                &roots,
-                &format!("vm.aot_check_binding_throw({c})"),
-                None,
-            );
-            let _ = writeln!(out, "{ind}}} else {{ _pf += 1; _po += 1; }}");
-            checked_bindings.insert((a, b));
-            continue;
-        }
-
-        // 3. Dead CoreGlobal elision: skip helper lookup when only consumed by specialized Calls.
-        if inst.op == Op::CoreGlobal {
-            invalidate(a, &mut core_reg, &mut global_reg, &mut checked_bindings);
-            if let Some(Constant::String(s)) = art.constants.get(b as usize) {
-                core_reg.insert(a, (b as usize, s.as_slice()));
-                if !is_resumable
-                    && core_global_is_elidable(f, pc, end, s.as_slice(), live_in, live_out)
-                {
-                    let _ = writeln!(out, "{ind}_pf += 1; _po += 1;");
-                    continue;
-                }
-            }
-            let _ = writeln!(
-                out,
-                "{ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); _pf = 0; _po = 0;"
-            );
-            let roots = roots_for(true);
-            emit_fallible_stmt(
-                out,
-                ind,
-                fi,
-                pc,
-                handlers_len,
-                handler,
-                &roots,
-                &format!("vm.aot_core_global({b})"),
-                Some(a),
-            );
-            continue;
-        }
-
-        // 4. Control-flow terminators and branches (fall-through batches fuel!).
-        match inst.op {
-            Op::Jump => {
-                let _ = writeln!(
-                    out,
-                    "{ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); bb = {a}; continue;"
-                );
-                terminated = true;
-                break;
-            }
-            Op::JumpIfFalse | Op::JumpIfTrue => {
-                let cond = if inst.op == Op::JumpIfTrue {
-                    format!("vm.aot_truthy(r{a})")
-                } else {
-                    format!("!vm.aot_truthy(r{a})")
-                };
-                let _ = writeln!(
-                    out,
-                    "{ind}if {cond} {{ vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); bb = {b}; continue; }} else {{ _pf += 1; _po += 1; }}"
-                );
-                continue;
-            }
-            Op::Return => {
-                let _ = writeln!(
-                    out,
-                    "{ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); return Ok(r{a});"
-                );
-                terminated = true;
-                break;
-            }
-            Op::Throw => {
-                let _ = writeln!(
-                    out,
-                    "{ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1);"
-                );
-                if let Some(h) = handler {
-                    let _ = writeln!(
-                        out,
-                        "{ind}r{} = vm.aot_catch(AotFail::Throw(r{a}), {fi}, {pc}, {handlers_len})?;",
-                        h.catch_reg
-                    );
-                    let _ = writeln!(out, "{ind}bb = {}; continue;", h.handler_pc);
-                } else {
-                    let _ = writeln!(out, "{ind}return Err(AotFail::Throw(r{a}));");
-                }
-                terminated = true;
-                break;
-            }
-            _ => {}
-        }
-
-        // Helper for register slice literal `&[r_start, ...]`.
-        let reg_slice = |start: u32, count: u32| -> String {
-            let mut s = String::from("&[");
-            for i in 0..count {
-                if i > 0 {
-                    s.push(',');
-                }
-                let _ = write!(s, "r{}", start + i);
-            }
-            s.push(']');
-            s
-        };
-
-        // 5. Inline fast/slow-split ops: zero rooting & zero fuel checks on fast path!
-        let mut handled_split = true;
-        match inst.op {
-            Op::LoadConst => {
-                let slen = match &art.constants[b as usize] {
-                    Constant::String(s) => s.len() as u64,
-                    _ => 0,
-                };
-                let roots = roots_for(true);
-                let _ = writeln!(
-                    out,
-                    "{ind}if let Some(_v) = vm.aot_const_string_fast({b}) {{"
-                );
-                let _ = writeln!(out, "{sub_ind}r{a} = _v; _pf += {}; _po += 1;", 1 + slen);
-                let _ = writeln!(out, "{ind}}} else {{");
-                let _ = writeln!(
-                    out,
-                    "{sub_ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); _pf = 0; _po = 0;"
-                );
-                emit_fallible_stmt(
-                    out,
-                    &sub_ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_const_string_slow({b})"),
-                    Some(a),
-                );
-                let _ = writeln!(out, "{ind}}}");
-            }
-            Op::LoadUpvalue => {
-                if hoisted_upvalues.contains(&b) {
-                    let _ = writeln!(out, "{ind}r{a} = upv{b}; _pf += 1; _po += 1;");
-                } else {
-                    let _ = writeln!(
-                        out,
-                        "{ind}if let Some(_v) = vm.aot_load_upvalue_fast(closure, {b}) {{"
-                    );
-                    let _ = writeln!(out, "{sub_ind}r{a} = _v; _pf += 1; _po += 1;");
-                    let _ = writeln!(out, "{ind}}} else {{");
-                    let _ = writeln!(
-                        out,
-                        "{sub_ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); _pf = 0; _po = 0;"
-                    );
-                    emit_fallible_stmt(
-                        out,
-                        &sub_ind,
-                        fi,
-                        pc,
-                        handlers_len,
-                        handler,
-                        &[],
-                        &format!("vm.aot_load_upvalue(closure, {b})"),
-                        Some(a),
-                    );
-                    let _ = writeln!(out, "{ind}}}");
-                }
-            }
-            Op::LoadCell => {
-                let _ = writeln!(out, "{ind}if let Some(_v) = vm.aot_load_cell_fast(r{b}) {{");
-                let _ = writeln!(out, "{sub_ind}r{a} = _v; _pf += 1; _po += 1;");
-                let _ = writeln!(out, "{ind}}} else {{");
-                let _ = writeln!(
-                    out,
-                    "{sub_ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); _pf = 0; _po = 0;"
-                );
-                emit_fallible_stmt(
-                    out,
-                    &sub_ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &[],
-                    &format!("vm.aot_load_cell(r{b})"),
-                    Some(a),
-                );
-                let _ = writeln!(out, "{ind}}}");
-            }
-            Op::StoreCell => {
-                let roots = roots_for(true);
-                let _ = writeln!(out, "{ind}if vm.aot_store_cell_fast(r{a}, r{b}) {{");
-                let _ = writeln!(out, "{sub_ind}_pf += 1; _po += 1;");
-                let _ = writeln!(out, "{ind}}} else {{");
-                let _ = writeln!(
-                    out,
-                    "{sub_ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); _pf = 0; _po = 0;"
-                );
-                emit_fallible_stmt(
-                    out,
-                    &sub_ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_store_cell(r{a}, r{b})"),
-                    None,
-                );
-                let _ = writeln!(out, "{ind}}}");
-            }
-            Op::NewCell => {
-                let roots = roots_for(true);
-                let _ = writeln!(out, "{ind}if let Some(_v) = vm.aot_new_cell_fast(r{b}) {{");
-                let _ = writeln!(out, "{sub_ind}r{a} = _v; _pf += 1; _po += 1;");
-                let _ = writeln!(out, "{ind}}} else {{");
-                let _ = writeln!(
-                    out,
-                    "{sub_ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); _pf = 0; _po = 0;"
-                );
-                emit_fallible_stmt(
-                    out,
-                    &sub_ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_new_cell(r{b})"),
-                    Some(a),
-                );
-                let _ = writeln!(out, "{ind}}}");
-            }
-            Op::NewObject => {
-                let roots = roots_for(true);
-                let _ = writeln!(out, "{ind}if let Some(_v) = vm.aot_new_object_fast({b}) {{");
-                let _ = writeln!(out, "{sub_ind}r{a} = _v; _pf += 1; _po += 1;");
-                let _ = writeln!(out, "{ind}}} else {{");
-                let _ = writeln!(
-                    out,
-                    "{sub_ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); _pf = 0; _po = 0;"
-                );
-                emit_fallible_stmt(
-                    out,
-                    &sub_ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_new_object({b})"),
-                    Some(a),
-                );
-                let _ = writeln!(out, "{ind}}}");
-            }
-            Op::NewArray => {
-                let roots = roots_for(true);
-                let _ = writeln!(out, "{ind}if let Some(_v) = vm.aot_new_array_fast() {{");
-                let _ = writeln!(out, "{sub_ind}r{a} = _v; _pf += 1; _po += 1;");
-                let _ = writeln!(out, "{ind}}} else {{");
-                let _ = writeln!(
-                    out,
-                    "{sub_ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); _pf = 0; _po = 0;"
-                );
-                emit_fallible_stmt(
-                    out,
-                    &sub_ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    "vm.aot_new_array()",
-                    Some(a),
-                );
-                let _ = writeln!(out, "{ind}}}");
-            }
-            Op::NewClosure => {
-                let upvs = reg_slice(c, d);
-                let roots = roots_for(true);
-                let _ = writeln!(
-                    out,
-                    "{ind}if let Some(_v) = vm.aot_new_closure_fast({b}, {upvs}) {{"
-                );
-                let _ = writeln!(out, "{sub_ind}r{a} = _v; _pf += 1; _po += 1;");
-                let _ = writeln!(out, "{ind}}} else {{");
-                let _ = writeln!(
-                    out,
-                    "{sub_ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); _pf = 0; _po = 0;"
-                );
-                emit_fallible_stmt(
-                    out,
-                    &sub_ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_new_closure({b}, {upvs})"),
-                    Some(a),
-                );
-                let _ = writeln!(out, "{ind}}}");
-            }
-            Op::GetProp => {
-                let gsite = f.site_base + d as usize;
-                let roots = roots_for(true);
-                let _ = writeln!(
-                    out,
-                    "{ind}if let Some((_v, _ef)) = vm.aot_get_prop_fast(r{b}, {gsite}) {{"
-                );
-                let _ = writeln!(out, "{sub_ind}r{a} = _v; _pf += 1 + _ef; _po += 1;");
-                let _ = writeln!(out, "{ind}}} else {{");
-                let _ = writeln!(
-                    out,
-                    "{sub_ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); _pf = 0; _po = 0;"
-                );
-                emit_fallible_stmt(
-                    out,
-                    &sub_ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_get_prop_slow(r{b}, {c}, {d}, {gsite}, host)"),
-                    Some(a),
-                );
-                let _ = writeln!(out, "{ind}}}");
-            }
-            Op::SetProp => {
-                let gsite = f.site_base + d as usize;
-                let roots = roots_for(true);
-                let _ = writeln!(
-                    out,
-                    "{ind}if let Some(_ef) = vm.aot_set_prop_fast(r{a}, r{c}, {gsite}) {{"
-                );
-                let _ = writeln!(out, "{sub_ind}_pf += 1 + _ef; _po += 1;");
-                let _ = writeln!(out, "{ind}}} else {{");
-                let _ = writeln!(
-                    out,
-                    "{sub_ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); _pf = 0; _po = 0;"
-                );
-                emit_fallible_stmt(
-                    out,
-                    &sub_ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_set_prop_slow(r{a}, {b}, r{c}, {d}, {gsite}, host)"),
-                    None,
-                );
-                let _ = writeln!(out, "{ind}}}");
-            }
-            Op::GetElem => {
-                let esite = sites.elem_sites;
-                sites.elem_sites += 1;
-                let roots = roots_for(true);
-                let _ = writeln!(
-                    out,
-                    "{ind}if let Some((_v, _ef)) = vm.aot_get_elem_fast(r{b}, r{c}, {esite}) {{"
-                );
-                let _ = writeln!(out, "{sub_ind}r{a} = _v; _pf += 1 + _ef; _po += 1;");
-                let _ = writeln!(out, "{ind}}} else {{");
-                let _ = writeln!(
-                    out,
-                    "{sub_ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); _pf = 0; _po = 0;"
-                );
-                emit_fallible_stmt(
-                    out,
-                    &sub_ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_get_elem_slow(r{b}, r{c}, {esite}, host)"),
-                    Some(a),
-                );
-                let _ = writeln!(out, "{ind}}}");
-            }
-            Op::SetElem => {
-                let roots = roots_for(true);
-                let _ = writeln!(out, "{ind}if vm.aot_set_elem_fast(r{a}, r{b}, r{c}) {{");
-                let _ = writeln!(out, "{sub_ind}_pf += 1; _po += 1;");
-                let _ = writeln!(out, "{ind}}} else {{");
-                let _ = writeln!(
-                    out,
-                    "{sub_ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); _pf = 0; _po = 0;"
-                );
-                emit_fallible_stmt(
-                    out,
-                    &sub_ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_set_elem_slow(r{a}, r{b}, r{c}, host)"),
-                    None,
-                );
-                let _ = writeln!(out, "{ind}}}");
-            }
-            Op::StrictEq => {
-                let _ = writeln!(
-                    out,
-                    "{ind}if let Some(_v) = Realm::aot_strict_eq_fast(r{b}, r{c}) {{"
-                );
-                let _ = writeln!(out, "{sub_ind}r{a} = _v; _pf += 1; _po += 1;");
-                let _ = writeln!(out, "{ind}}} else {{");
-                let _ = writeln!(
-                    out,
-                    "{sub_ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); _pf = 0; _po = 0;"
-                );
-                emit_fallible_stmt(
-                    out,
-                    &sub_ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &[],
-                    &format!("vm.aot_strict_eq(r{b}, r{c})"),
-                    Some(a),
-                );
-                let _ = writeln!(out, "{ind}}}");
-            }
-            Op::Eq => {
-                let roots = roots_for(true);
-                let _ = writeln!(
-                    out,
-                    "{ind}if let Some(_v) = Realm::aot_eq_fast(r{b}, r{c}) {{"
-                );
-                let _ = writeln!(out, "{sub_ind}r{a} = _v; _pf += 1; _po += 1;");
-                let _ = writeln!(out, "{ind}}} else {{");
-                let _ = writeln!(
-                    out,
-                    "{sub_ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); _pf = 0; _po = 0;"
-                );
-                emit_fallible_stmt(
-                    out,
-                    &sub_ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_eq(r{b}, r{c}, host)"),
-                    Some(a),
-                );
-                let _ = writeln!(out, "{ind}}}");
-            }
-            Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Mod | Op::Increment | Op::Decrement => {
-                let (fast_expr, slow_expr) = match inst.op {
-                    Op::Add => (
-                        "V::number(_x + _y)",
-                        format!("vm.aot_add(r{b}, r{c}, host)"),
-                    ),
-                    Op::Sub => (
-                        "V::number(_x - _y)",
-                        format!("vm.aot_num_bin(Op::Sub, r{b}, r{c}, host)"),
-                    ),
-                    Op::Mul => (
-                        "V::number(_x * _y)",
-                        format!("vm.aot_num_bin(Op::Mul, r{b}, r{c}, host)"),
-                    ),
-                    Op::Div => (
-                        "V::number(_x / _y)",
-                        format!("vm.aot_num_bin(Op::Div, r{b}, r{c}, host)"),
-                    ),
-                    Op::Mod => (
-                        "V::number(_x % _y)",
-                        format!("vm.aot_num_bin(Op::Mod, r{b}, r{c}, host)"),
-                    ),
-                    Op::Increment => (
-                        "V::number(_x + _y)",
-                        format!("vm.aot_inc(r{b}, r{c}, host)"),
-                    ),
-                    Op::Decrement => (
-                        "V::number(_x - _y)",
-                        format!("vm.aot_dec(r{b}, r{c}, host)"),
-                    ),
-                    _ => unreachable!(),
-                };
-                let roots = roots_for(true);
-                let _ = writeln!(
-                    out,
-                    "{ind}if let (Some(_x), Some(_y)) = (r{b}.as_number(), r{c}.as_number()) {{"
-                );
-                let _ = writeln!(out, "{sub_ind}r{a} = {fast_expr}; _pf += 1; _po += 1;");
-                let _ = writeln!(out, "{ind}}} else {{");
-                let _ = writeln!(
-                    out,
-                    "{sub_ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); _pf = 0; _po = 0;"
-                );
-                emit_fallible_stmt(
-                    out,
-                    &sub_ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &slow_expr,
-                    Some(a),
-                );
-                let _ = writeln!(out, "{ind}}}");
-            }
-            Op::Lt | Op::Le | Op::Gt | Op::Ge => {
-                let cmp = match inst.op {
-                    Op::Lt => "_x < _y",
-                    Op::Le => "_x <= _y",
-                    Op::Gt => "_x > _y",
-                    Op::Ge => "_x >= _y",
-                    _ => unreachable!(),
-                };
-                let roots = roots_for(true);
-                let _ = writeln!(
-                    out,
-                    "{ind}if let (Some(_x), Some(_y)) = (r{b}.as_number(), r{c}.as_number()) {{"
-                );
-                let _ = writeln!(out, "{sub_ind}r{a} = V::bool({cmp}); _pf += 1; _po += 1;");
-                let _ = writeln!(out, "{ind}}} else {{");
-                let _ = writeln!(
-                    out,
-                    "{sub_ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); _pf = 0; _po = 0;"
-                );
-                emit_fallible_stmt(
-                    out,
-                    &sub_ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_cmp(Op::{:?}, r{b}, r{c}, host)", inst.op),
-                    Some(a),
-                );
-                let _ = writeln!(out, "{ind}}}");
-            }
-            Op::BitAnd | Op::BitOr | Op::BitXor | Op::Shl | Op::Shr | Op::UShr => {
-                let roots = roots_for(true);
-                let _ = writeln!(
-                    out,
-                    "{ind}if let Some(_v) = vm.aot_bit_bin_fast(Op::{:?}, r{b}, r{c}) {{",
-                    inst.op
-                );
-                let _ = writeln!(out, "{sub_ind}r{a} = _v; _pf += 1; _po += 1;");
-                let _ = writeln!(out, "{ind}}} else {{");
-                let _ = writeln!(
-                    out,
-                    "{sub_ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); _pf = 0; _po = 0;"
-                );
-                emit_fallible_stmt(
-                    out,
-                    &sub_ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_bit_bin(Op::{:?}, r{b}, r{c}, host)", inst.op),
-                    Some(a),
-                );
-                let _ = writeln!(out, "{ind}}}");
-            }
-            Op::ToNumber | Op::ToNumeric | Op::Neg => {
-                let (fast_expr, slow_expr) = match inst.op {
-                    Op::ToNumber => ("V::number(_x)", format!("vm.aot_to_number(r{b}, host)")),
-                    Op::ToNumeric => ("V::number(_x)", format!("vm.aot_to_numeric(r{b}, host)")),
-                    Op::Neg => ("V::number(-_x)", format!("vm.aot_neg(r{b}, host)")),
-                    _ => unreachable!(),
-                };
-                let roots = roots_for(true);
-                let _ = writeln!(out, "{ind}if let Some(_x) = r{b}.as_number() {{");
-                let _ = writeln!(out, "{sub_ind}r{a} = {fast_expr}; _pf += 1; _po += 1;");
-                let _ = writeln!(out, "{ind}}} else {{");
-                let _ = writeln!(
-                    out,
-                    "{sub_ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); _pf = 0; _po = 0;"
-                );
-                emit_fallible_stmt(
-                    out,
-                    &sub_ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &slow_expr,
-                    Some(a),
-                );
-                let _ = writeln!(out, "{ind}}}");
-            }
-            Op::TypeOf => {
-                let roots = roots_for(true);
-                let _ = writeln!(
-                    out,
-                    "{ind}if let Some((_v, _ef)) = vm.aot_typeof_fast(r{b}) {{"
-                );
-                let _ = writeln!(out, "{sub_ind}r{a} = _v; _pf += 1 + _ef; _po += 1;");
-                let _ = writeln!(out, "{ind}}} else {{");
-                let _ = writeln!(
-                    out,
-                    "{sub_ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); _pf = 0; _po = 0;"
-                );
-                emit_fallible_stmt(
-                    out,
-                    &sub_ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_typeof(r{b})"),
-                    Some(a),
-                );
-                let _ = writeln!(out, "{ind}}}");
-            }
-            Op::Call
-                if core_reg
-                    .get(&b)
-                    .is_some_and(|&(_, n)| n == b"\0publicField")
-                    && d == 3 =>
-            {
-                let fsite = sites.field_sites;
-                sites.field_sites += 1;
-                let roots = roots_for(true);
-                let _ = writeln!(
-                    out,
-                    "{ind}if let Some(_ef) = vm.aot_public_field_fast({fsite}, r{c}, r{}, r{}) {{",
-                    c + 1,
-                    c + 2
-                );
-                let _ = writeln!(out, "{sub_ind}r{a} = r{}; _pf += 1 + _ef; _po += 1;", c + 2);
-                let _ = writeln!(out, "{ind}}} else {{");
-                let _ = writeln!(
-                    out,
-                    "{sub_ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); _pf = 0; _po = 0;"
-                );
-                let _ = writeln!(out, "{sub_ind}vm.aot_set_pc({});", pc + 1);
-                emit_fallible_stmt(
-                    out,
-                    &sub_ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!(
-                        "vm.aot_public_field_slow({fsite}, r{c}, r{}, r{}, host)",
-                        c + 1,
-                        c + 2
-                    ),
-                    Some(a),
-                );
-                let _ = writeln!(out, "{ind}}}");
-            }
-            _ => {
-                handled_split = false;
-            }
-        }
-
-        if handled_split {
-            let (_, writes) = reg_io(inst);
-            for w in writes {
-                invalidate(w, &mut core_reg, &mut global_reg, &mut checked_bindings);
-            }
-            continue;
-        }
-
-        // 6. General effectful / call instructions: flush `_pf + 1` and execute.
-        let _ = writeln!(
+    match inst.op {
+        Op::StoreGlobal => emit_fallible_stmt(
             out,
-            "{ind}vm.aot_spend(_pf + 1)?; vm.aot_count_ops(_po + 1); _pf = 0; _po = 0;"
-        );
-
-        let call_core = if inst.op == Op::Call {
-            core_reg.get(&b).copied()
-        } else {
-            None
-        };
-        let call_global = if inst.op == Op::CallMethod {
-            global_reg.get(&b).copied()
-        } else {
-            None
-        };
-
-        let all_regs_slice = || -> String {
-            let mut s = String::from("&[");
-            for r in 0..f.reg_count {
-                if r > 0 {
-                    s.push(',');
-                }
-                let _ = write!(s, "r{r}");
-            }
-            s.push(']');
-            s
-        };
-
-        let roots = roots_for(true);
-
-        match inst.op {
-            Op::StoreGlobal => {
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_store_global({a}, r{b}, {fi})"),
-                    None,
-                );
-            }
-            Op::ArrayPush => {
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_array_push(r{a}, r{b})"),
-                    None,
-                );
-            }
-            Op::ArrayHole => {
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_array_hole(r{a})"),
-                    None,
-                );
-            }
-            Op::ArrayLen => {
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &[],
-                    &format!("vm.aot_array_len(r{b})"),
-                    Some(a),
-                );
-            }
-            Op::DeleteProp => {
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_delete_prop(r{b}, {c}, host)"),
-                    Some(a),
-                );
-            }
-            Op::DeleteElem => {
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_delete_elem(r{b}, r{c}, host)"),
-                    Some(a),
-                );
-            }
-            Op::GetSuper => {
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_get_super(r{b}, r{c}, r{d}, host)"),
-                    Some(a),
-                );
-            }
-            Op::Call => {
-                if let Some((key_idx, name)) = call_core {
-                    match name {
-                        b"\0generatorStart" | b"\0asyncGeneratorStart" => {
-                            let _ = writeln!(out, "{ind}vm.aot_set_pc({});", pc + 1);
-                            let async_flag = name == b"\0asyncGeneratorStart";
-                            let snap = all_regs_slice();
-                            let next_pc = pc + 1;
-                            let _ = writeln!(
-                                out,
-                                "{ind}return vm.aot_generator_start({async_flag}, {next_pc}, {snap}, argc, host);"
-                            );
-                            if !in_match {
-                                terminated = true;
-                            }
-                        }
-                        b"\0asyncStart" => {
-                            let _ = writeln!(out, "{ind}vm.aot_set_pc({});", pc + 1);
-                            emit_fallible_stmt(
-                                out,
-                                ind,
-                                fi,
-                                pc,
-                                handlers_len,
-                                handler,
-                                &roots,
-                                "vm.aot_async_start()",
-                                None,
-                            );
-                        }
-                        b"\0yield" => {
-                            let _ = writeln!(out, "{ind}vm.aot_set_pc({});", pc + 1);
-                            let val_expr = if d >= 1 {
-                                format!("r{c}")
-                            } else {
-                                "V::UNDEFINED".into()
-                            };
-                            let fwd_expr = if d >= 2 {
-                                format!("r{}", c + 1)
-                            } else {
-                                "V::UNDEFINED".into()
-                            };
-                            let snap = all_regs_slice();
-                            let next_pc = pc + 1;
-                            let _ = writeln!(
-                                out,
-                                "{ind}return vm.aot_yield({val_expr}, {fwd_expr}, {next_pc}, {a}, {snap}, argc);"
-                            );
-                        }
-                        b"\0await" => {
-                            let _ = writeln!(out, "{ind}vm.aot_set_pc({});", pc + 1);
-                            let val_expr = if d >= 1 {
-                                format!("r{c}")
-                            } else {
-                                "V::UNDEFINED".into()
-                            };
-                            let snap = all_regs_slice();
-                            let next_pc = pc + 1;
-                            let _ = writeln!(
-                                out,
-                                "{ind}return vm.aot_await({val_expr}, {next_pc}, {a}, {snap}, argc, host);"
-                            );
-                        }
-                        b"\0resumeKind" => {
-                            emit_fallible_stmt(
-                                out,
-                                ind,
-                                fi,
-                                pc,
-                                handlers_len,
-                                handler,
-                                &[],
-                                "vm.aot_resume_kind()",
-                                Some(a),
-                            );
-                        }
-                        b"\0argumentCount" => {
-                            emit_fallible_stmt(
-                                out,
-                                ind,
-                                fi,
-                                pc,
-                                handlers_len,
-                                handler,
-                                &[],
-                                "vm.aot_argument_count(argc)",
-                                Some(a),
-                            );
-                        }
-                        b"\0propertyKey" if d >= 1 => {
-                            emit_fallible_stmt(
-                                out,
-                                ind,
-                                fi,
-                                pc,
-                                handlers_len,
-                                handler,
-                                &roots,
-                                &format!("vm.aot_property_key(r{c}, host)"),
-                                Some(a),
-                            );
-                        }
-                        b"\0function" => {
-                            let sl = reg_slice(c, d);
-                            emit_fallible_stmt(
-                                out,
-                                ind,
-                                fi,
-                                pc,
-                                handlers_len,
-                                handler,
-                                &roots,
-                                &format!("vm.aot_init_function({sl})"),
-                                Some(a),
-                            );
-                        }
-                        b"\0construct" if d >= 2 => {
-                            let _ = writeln!(out, "{ind}vm.aot_set_pc({});", pc + 1);
-                            let csite = sites.construct_sites;
-                            sites.construct_sites += 1;
-                            let rest = reg_slice(c + 2, d - 2);
-                            emit_fallible_stmt(
-                                out,
-                                ind,
-                                fi,
-                                pc,
-                                handlers_len,
-                                handler,
-                                &roots,
-                                &format!(
-                                    "vm.aot_construct_site({csite}, r{c}, r{}, {rest}, host)",
-                                    c + 1
-                                ),
-                                Some(a),
-                            );
-                        }
-                        _ => {
-                            let _ = writeln!(out, "{ind}vm.aot_set_pc({});", pc + 1);
-                            let sl = reg_slice(c, d);
-                            emit_fallible_stmt(
-                                out,
-                                ind,
-                                fi,
-                                pc,
-                                handlers_len,
-                                handler,
-                                &roots,
-                                &format!("vm.aot_core_helper({key_idx}, {sl}, host)"),
-                                Some(a),
-                            );
+            ind,
+            fi,
+            pc,
+            hl,
+            handler,
+            roots,
+            &format!("vm.aot_store_global({a}, r{b}, {fi})"),
+            None,
+        ),
+        Op::ArrayPush => emit_fallible_stmt(
+            out,
+            ind,
+            fi,
+            pc,
+            hl,
+            handler,
+            roots,
+            &format!("vm.aot_array_push(r{a}, r{b})"),
+            None,
+        ),
+        Op::ArrayHole => emit_fallible_stmt(
+            out,
+            ind,
+            fi,
+            pc,
+            hl,
+            handler,
+            roots,
+            &format!("vm.aot_array_hole(r{a})"),
+            None,
+        ),
+        Op::ArrayLen => emit_fallible_stmt(
+            out,
+            ind,
+            fi,
+            pc,
+            hl,
+            handler,
+            &[],
+            &format!("vm.aot_array_len(r{b})"),
+            Some(a),
+        ),
+        Op::DeleteProp => emit_fallible_stmt(
+            out,
+            ind,
+            fi,
+            pc,
+            hl,
+            handler,
+            roots,
+            &format!("vm.aot_delete_prop(r{b}, {c}, host)"),
+            Some(a),
+        ),
+        Op::DeleteElem => emit_fallible_stmt(
+            out,
+            ind,
+            fi,
+            pc,
+            hl,
+            handler,
+            roots,
+            &format!("vm.aot_delete_elem(r{b}, r{c}, host)"),
+            Some(a),
+        ),
+        Op::GetSuper => emit_fallible_stmt(
+            out,
+            ind,
+            fi,
+            pc,
+            hl,
+            handler,
+            roots,
+            &format!("vm.aot_get_super(r{b}, r{c}, r{d}, host)"),
+            Some(a),
+        ),
+        Op::Call => {
+            if let Some((key_idx, name)) = call_core {
+                match name {
+                    b"\0generatorStart" | b"\0asyncGeneratorStart" => {
+                        let _ = writeln!(out, "{ind}vm.aot_set_pc({});", pc + 1);
+                        let async_flag = name == b"\0asyncGeneratorStart";
+                        let snap = all_regs_slice(ctx.f.reg_count);
+                        let next_pc = pc + 1;
+                        let _ = writeln!(
+                            out,
+                            "{ind}return vm.aot_generator_start({async_flag}, {next_pc}, {snap}, argc, host);"
+                        );
+                        if !ctx.in_match {
+                            terminated = true;
                         }
                     }
-                } else {
-                    let _ = writeln!(out, "{ind}vm.aot_set_pc({});", pc + 1);
-                    let csite = sites.call_sites;
-                    sites.call_sites += 1;
-                    let sl = reg_slice(c, d);
-                    emit_fallible_stmt(
+                    b"\0asyncStart" => {
+                        let _ = writeln!(out, "{ind}vm.aot_set_pc({});", pc + 1);
+                        emit_fallible_stmt(
+                            out,
+                            ind,
+                            fi,
+                            pc,
+                            hl,
+                            handler,
+                            roots,
+                            "vm.aot_async_start()",
+                            None,
+                        );
+                    }
+                    b"\0yield" => {
+                        let _ = writeln!(out, "{ind}vm.aot_set_pc({});", pc + 1);
+                        let val_expr = if d >= 1 {
+                            format!("r{c}")
+                        } else {
+                            "V::UNDEFINED".into()
+                        };
+                        let fwd_expr = if d >= 2 {
+                            format!("r{}", c + 1)
+                        } else {
+                            "V::UNDEFINED".into()
+                        };
+                        let snap = all_regs_slice(ctx.f.reg_count);
+                        let next_pc = pc + 1;
+                        let _ = writeln!(
+                            out,
+                            "{ind}return vm.aot_yield({val_expr}, {fwd_expr}, {next_pc}, {a}, {snap}, argc);"
+                        );
+                    }
+                    b"\0await" => {
+                        let _ = writeln!(out, "{ind}vm.aot_set_pc({});", pc + 1);
+                        let val_expr = if d >= 1 {
+                            format!("r{c}")
+                        } else {
+                            "V::UNDEFINED".into()
+                        };
+                        let snap = all_regs_slice(ctx.f.reg_count);
+                        let next_pc = pc + 1;
+                        let _ = writeln!(
+                            out,
+                            "{ind}return vm.aot_await({val_expr}, {next_pc}, {a}, {snap}, argc, host);"
+                        );
+                    }
+                    b"\0resumeKind" => emit_fallible_stmt(
                         out,
                         ind,
                         fi,
                         pc,
-                        handlers_len,
+                        hl,
                         handler,
-                        &roots,
-                        &format!("vm.aot_call_site({csite}, r{b}, {sl}, host)"),
+                        &[],
+                        "vm.aot_resume_kind()",
                         Some(a),
-                    );
+                    ),
+                    b"\0argumentCount" => emit_fallible_stmt(
+                        out,
+                        ind,
+                        fi,
+                        pc,
+                        hl,
+                        handler,
+                        &[],
+                        "vm.aot_argument_count(argc)",
+                        Some(a),
+                    ),
+                    b"\0propertyKey" if d >= 1 => emit_fallible_stmt(
+                        out,
+                        ind,
+                        fi,
+                        pc,
+                        hl,
+                        handler,
+                        roots,
+                        &format!("vm.aot_property_key(r{c}, host)"),
+                        Some(a),
+                    ),
+                    b"\0function" => {
+                        let sl = reg_slice(c, d);
+                        emit_fallible_stmt(
+                            out,
+                            ind,
+                            fi,
+                            pc,
+                            hl,
+                            handler,
+                            roots,
+                            &format!("vm.aot_init_function({sl})"),
+                            Some(a),
+                        );
+                    }
+                    b"\0construct" if d >= 2 => {
+                        let _ = writeln!(out, "{ind}vm.aot_set_pc({});", pc + 1);
+                        let csite = sites.construct_sites;
+                        sites.construct_sites += 1;
+                        let rest = reg_slice(c + 2, d - 2);
+                        emit_fallible_stmt(
+                            out,
+                            ind,
+                            fi,
+                            pc,
+                            hl,
+                            handler,
+                            roots,
+                            &format!(
+                                "vm.aot_construct_site({csite}, r{c}, r{}, {rest}, host)",
+                                c + 1
+                            ),
+                            Some(a),
+                        );
+                    }
+                    _ => {
+                        let _ = writeln!(out, "{ind}vm.aot_set_pc({});", pc + 1);
+                        let sl = reg_slice(c, d);
+                        emit_fallible_stmt(
+                            out,
+                            ind,
+                            fi,
+                            pc,
+                            hl,
+                            handler,
+                            roots,
+                            &format!("vm.aot_core_helper({key_idx}, {sl}, host)"),
+                            Some(a),
+                        );
+                    }
                 }
-            }
-            Op::CallMethod => {
+            } else {
                 let _ = writeln!(out, "{ind}vm.aot_set_pc({});", pc + 1);
                 let csite = sites.call_sites;
                 sites.call_sites += 1;
-                let target_direct = call_global
-                    .and_then(|g| immut_globals.get(&g).copied())
-                    .filter(|fid| selected.contains(fid));
-                if let Some(tf) = target_direct {
-                    let tf_body = &art.functions[tf as usize];
-                    let mut full = format!("&[r{c}");
-                    for i in 0..e {
-                        let _ = write!(full, ",r{}", d + i);
-                    }
-                    full.push(']');
-                    let sl = reg_slice(d, e);
-                    let expr = format!(
-                        "if vm.aot_is_closure_cached({csite}, r{b}, {tf}) && vm.aot_can_recurse() {{ vm.aot_call_direct({tf}, {}, {}, aot_fn_{tf}, r{b}, {full}, host) }} else {{ vm.aot_call_method_site({csite}, r{b}, r{c}, {sl}, host) }}",
-                        tf_body.reg_count, tf_body.preserve_args
-                    );
-                    emit_fallible_stmt(
-                        out,
-                        ind,
-                        fi,
-                        pc,
-                        handlers_len,
-                        handler,
-                        &roots,
-                        &expr,
-                        Some(a),
-                    );
-                } else {
-                    let sl = reg_slice(d, e);
-                    emit_fallible_stmt(
-                        out,
-                        ind,
-                        fi,
-                        pc,
-                        handlers_len,
-                        handler,
-                        &roots,
-                        &format!("vm.aot_call_method_site({csite}, r{b}, r{c}, {sl}, host)"),
-                        Some(a),
-                    );
-                }
+                let sl = reg_slice(c, d);
+                emit_fallible_stmt(
+                    out,
+                    ind,
+                    fi,
+                    pc,
+                    hl,
+                    handler,
+                    roots,
+                    &format!("vm.aot_call_site({csite}, r{b}, {sl}, host)"),
+                    Some(a),
+                );
             }
-            Op::CallConstructor => {
-                let _ = writeln!(out, "{ind}vm.aot_set_pc({});", pc + 1);
+        }
+        Op::CallMethod => {
+            let _ = writeln!(out, "{ind}vm.aot_set_pc({});", pc + 1);
+            let csite = sites.call_sites;
+            sites.call_sites += 1;
+            let target_direct = call_global
+                .and_then(|g| ctx.immut_globals.get(&g).copied())
+                .filter(|fid| ctx.selected.contains(fid));
+            if let Some(tf) = target_direct {
+                let tf_body = &ctx.art.functions[tf as usize];
+                let mut full = format!("&[r{c}");
+                for i in 0..e {
+                    let _ = write!(full, ",r{}", d + i);
+                }
+                full.push(']');
+                let sl = reg_slice(d, e);
+                let expr = format!(
+                    "if vm.aot_is_closure_cached({csite}, r{b}, {tf}) && vm.aot_can_recurse() {{ vm.aot_call_direct({tf}, {}, {}, aot_fn_{tf}, r{b}, {full}, host) }} else {{ vm.aot_call_method_site({csite}, r{b}, r{c}, {sl}, host) }}",
+                    tf_body.reg_count, tf_body.preserve_args
+                );
+                emit_fallible_stmt(out, ind, fi, pc, hl, handler, roots, &expr, Some(a));
+            } else {
                 let sl = reg_slice(d, e);
                 emit_fallible_stmt(
                     out,
                     ind,
                     fi,
                     pc,
-                    handlers_len,
+                    hl,
                     handler,
-                    &roots,
-                    &format!("vm.aot_call_constructor(r{b}, r{c}, {sl}, host)"),
+                    roots,
+                    &format!("vm.aot_call_method_site({csite}, r{b}, r{c}, {sl}, host)"),
                     Some(a),
-                );
-            }
-            Op::BitNot => {
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_bit_not(r{b}, host)"),
-                    Some(a),
-                );
-            }
-            Op::HasProperty => {
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_has_property(r{b}, r{c}, host)"),
-                    Some(a),
-                );
-            }
-            Op::InstanceOf => {
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_instance_of(r{b}, r{c}, host)"),
-                    Some(a),
-                );
-            }
-            Op::ErrorConstructor => {
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &[],
-                    &format!("vm.aot_error_ctor({b})"),
-                    Some(a),
-                );
-            }
-            Op::RegistrySymbol => {
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_registry_symbol(r{b}, r{c})"),
-                    Some(a),
-                );
-            }
-            Op::RestArgs => {
-                let src = if is_resumable { "init" } else { "args" };
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_rest_args({src}, {b})"),
-                    Some(a),
-                );
-            }
-            Op::CallExport => {
-                let _ = writeln!(out, "{ind}vm.aot_set_pc({});", pc + 1);
-                let src = if is_resumable { "init" } else { "args" };
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_call_export(r{b}, {src}, host)"),
-                    Some(a),
-                );
-            }
-            Op::StrConcat => {
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_str_concat(r{b}, r{c}, host)"),
-                    Some(a),
-                );
-            }
-            Op::StrLen => {
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &[],
-                    &format!("vm.aot_str_len(r{b})"),
-                    Some(a),
-                );
-            }
-            Op::StrCharCodeAt => {
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &[],
-                    &format!("vm.aot_str_char_code_at(r{b}, r{c})"),
-                    Some(a),
-                );
-            }
-            Op::StrSlice => {
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_str_slice(r{b}, r{c}, r{d})"),
-                    Some(a),
-                );
-            }
-            Op::IteratorStep => {
-                let expr = format!("vm.aot_iterator_step(r{b}, r{c}, host)");
-                if !roots.is_empty() {
-                    let _ = writeln!(out, "{ind}let _rm = vm.aot_roots_len();");
-                    let _ = write!(out, "{ind}vm.aot_roots_push(&[");
-                    for (i, r) in roots.iter().enumerate() {
-                        if i > 0 {
-                            out.push(',');
-                        }
-                        let _ = write!(out, "r{r}");
-                    }
-                    out.push_str("]);\n");
-                    let _ = writeln!(out, "{ind}let _r = {expr};");
-                    let _ = writeln!(out, "{ind}vm.aot_roots_truncate(_rm);");
-                } else {
-                    let _ = writeln!(out, "{ind}let _r = {expr};");
-                }
-                if let Some(h) = handler {
-                    let _ = writeln!(out, "{ind}let (_iv, _in, _id) = match _r {{");
-                    let _ = writeln!(out, "{ind}    Ok(t) => t,");
-                    let _ = writeln!(out, "{ind}    Err(err) => {{");
-                    let _ = writeln!(
-                        out,
-                        "{ind}        r{} = vm.aot_catch(err, {fi}, {pc}, {handlers_len})?;",
-                        h.catch_reg
-                    );
-                    let _ = writeln!(out, "{ind}        bb = {}; continue;", h.handler_pc);
-                    let _ = writeln!(out, "{ind}    }}");
-                    let _ = writeln!(out, "{ind}}};");
-                } else {
-                    let _ = writeln!(out, "{ind}let (_iv, _in, _id) = _r?;");
-                }
-                let _ = writeln!(out, "{ind}r{a} = _iv; r{c} = _in; r{d} = _id;");
-            }
-            Op::NewClass => {
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_new_class(r{b}, r{c})"),
-                    Some(a),
-                );
-            }
-            Op::NewInstance => {
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_new_instance(r{b})"),
-                    Some(a),
-                );
-            }
-            Op::Constructor => {
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_constructor(r{b})"),
-                    Some(a),
-                );
-            }
-            Op::Getter => {
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_getter(r{b})"),
-                    Some(a),
-                );
-            }
-            Op::RegExpGlobal => {
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    "vm.aot_regexp_global()",
-                    Some(a),
-                );
-            }
-            Op::RegExpLiteral => {
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_regexp_literal({b}, {c})"),
-                    Some(a),
-                );
-            }
-            Op::TypedGlobal => {
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_typed_global({b})"),
-                    Some(a),
-                );
-            }
-            Op::BigIntLiteral => {
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!("vm.aot_bigint_literal({b})"),
-                    Some(a),
-                );
-            }
-            _ => {
-                let (reads, writes) = reg_io(inst);
-                let mut max_r = 0u32;
-                for &r in reads.iter().chain(&writes) {
-                    max_r = max_r.max(r);
-                }
-                let mut regs_arr = String::from("&[");
-                for r in 0..=max_r {
-                    if r > 0 {
-                        regs_arr.push(',');
-                    }
-                    if reads.contains(&r) {
-                        let _ = write!(regs_arr, "r{r}");
-                    } else {
-                        regs_arr.push_str("V::UNDEFINED");
-                    }
-                }
-                regs_arr.push(']');
-                let dest = writes.first().copied();
-                emit_fallible_stmt(
-                    out,
-                    ind,
-                    fi,
-                    pc,
-                    handlers_len,
-                    handler,
-                    &roots,
-                    &format!(
-                        "vm.aot_fallback_op(Op::{:?}, [{a},{b},{c},{d},{e}], {regs_arr}, host)",
-                        inst.op
-                    ),
-                    dest,
                 );
             }
         }
-
-        let (_, writes) = reg_io(inst);
-        for w in writes {
-            invalidate(w, &mut core_reg, &mut global_reg, &mut checked_bindings);
+        Op::CallConstructor => {
+            let _ = writeln!(out, "{ind}vm.aot_set_pc({});", pc + 1);
+            let sl = reg_slice(d, e);
+            emit_fallible_stmt(
+                out,
+                ind,
+                fi,
+                pc,
+                hl,
+                handler,
+                roots,
+                &format!("vm.aot_call_constructor(r{b}, r{c}, {sl}, host)"),
+                Some(a),
+            );
         }
-    }
-
-    if !terminated {
-        let _ = writeln!(
+        Op::BitNot => emit_fallible_stmt(
             out,
-            "{ind}if _pf > 0 {{ vm.aot_spend(_pf)?; }} if _po > 0 {{ vm.aot_count_ops(_po); }}"
-        );
-        if in_match {
-            let _ = writeln!(out, "{ind}bb = {end}; continue;");
+            ind,
+            fi,
+            pc,
+            hl,
+            handler,
+            roots,
+            &format!("vm.aot_bit_not(r{b}, host)"),
+            Some(a),
+        ),
+        Op::ErrorConstructor => emit_fallible_stmt(
+            out,
+            ind,
+            fi,
+            pc,
+            hl,
+            handler,
+            &[],
+            &format!("vm.aot_error_ctor({b})"),
+            Some(a),
+        ),
+        Op::RestArgs => {
+            let src = if ctx.is_resumable { "init" } else { "args" };
+            emit_fallible_stmt(
+                out,
+                ind,
+                fi,
+                pc,
+                hl,
+                handler,
+                roots,
+                &format!("vm.aot_rest_args({src}, {b})"),
+                Some(a),
+            );
+        }
+        Op::CallExport => {
+            let _ = writeln!(out, "{ind}vm.aot_set_pc({});", pc + 1);
+            let src = if ctx.is_resumable { "init" } else { "args" };
+            emit_fallible_stmt(
+                out,
+                ind,
+                fi,
+                pc,
+                hl,
+                handler,
+                roots,
+                &format!("vm.aot_call_export(r{b}, {src}, host)"),
+                Some(a),
+            );
+        }
+        Op::StrConcat => emit_fallible_stmt(
+            out,
+            ind,
+            fi,
+            pc,
+            hl,
+            handler,
+            roots,
+            &format!("vm.aot_str_concat(r{b}, r{c}, host)"),
+            Some(a),
+        ),
+        Op::StrLen => emit_fallible_stmt(
+            out,
+            ind,
+            fi,
+            pc,
+            hl,
+            handler,
+            &[],
+            &format!("vm.aot_str_len(r{b})"),
+            Some(a),
+        ),
+        Op::StrCharCodeAt => emit_fallible_stmt(
+            out,
+            ind,
+            fi,
+            pc,
+            hl,
+            handler,
+            &[],
+            &format!("vm.aot_str_char_code_at(r{b}, r{c})"),
+            Some(a),
+        ),
+        Op::StrSlice => emit_fallible_stmt(
+            out,
+            ind,
+            fi,
+            pc,
+            hl,
+            handler,
+            roots,
+            &format!("vm.aot_str_slice(r{b}, r{c}, r{d})"),
+            Some(a),
+        ),
+        Op::IteratorStep => {
+            let expr = format!("vm.aot_iterator_step(r{b}, r{c}, host)");
+            if !roots.is_empty() {
+                let _ = writeln!(out, "{ind}let _rm = vm.aot_roots_len();");
+                let _ = write!(out, "{ind}vm.aot_roots_push(&[");
+                for (i, r) in roots.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    let _ = write!(out, "r{r}");
+                }
+                out.push_str("]);\n");
+                let _ = writeln!(out, "{ind}let _r = {expr};");
+                let _ = writeln!(out, "{ind}vm.aot_roots_truncate(_rm);");
+            } else {
+                let _ = writeln!(out, "{ind}let _r = {expr};");
+            }
+            if let Some(h) = handler {
+                let _ = writeln!(out, "{ind}let (_iv, _in, _id) = match _r {{");
+                let _ = writeln!(out, "{ind}    Ok(t) => t,");
+                let _ = writeln!(out, "{ind}    Err(err) => {{");
+                let _ = writeln!(
+                    out,
+                    "{ind}        r{} = vm.aot_catch(err, {fi}, {pc}, {hl})?;",
+                    h.catch_reg
+                );
+                let _ = writeln!(out, "{ind}        bb = {}; continue;", h.handler_pc);
+                let _ = writeln!(out, "{ind}    }}");
+                let _ = writeln!(out, "{ind}}};");
+            } else {
+                let _ = writeln!(out, "{ind}let (_iv, _in, _id) = _r?;");
+            }
+            let _ = writeln!(out, "{ind}r{a} = _iv; r{c} = _in; r{d} = _id;");
+        }
+        Op::NewClass => emit_fallible_stmt(
+            out,
+            ind,
+            fi,
+            pc,
+            hl,
+            handler,
+            roots,
+            &format!("vm.aot_new_class(r{b}, r{c})"),
+            Some(a),
+        ),
+        Op::NewInstance => emit_fallible_stmt(
+            out,
+            ind,
+            fi,
+            pc,
+            hl,
+            handler,
+            roots,
+            &format!("vm.aot_new_instance(r{b})"),
+            Some(a),
+        ),
+        Op::Constructor => emit_fallible_stmt(
+            out,
+            ind,
+            fi,
+            pc,
+            hl,
+            handler,
+            roots,
+            &format!("vm.aot_constructor(r{b})"),
+            Some(a),
+        ),
+        Op::Getter => emit_fallible_stmt(
+            out,
+            ind,
+            fi,
+            pc,
+            hl,
+            handler,
+            roots,
+            &format!("vm.aot_getter(r{b})"),
+            Some(a),
+        ),
+        Op::RegExpGlobal => emit_fallible_stmt(
+            out,
+            ind,
+            fi,
+            pc,
+            hl,
+            handler,
+            roots,
+            "vm.aot_regexp_global()",
+            Some(a),
+        ),
+        Op::RegExpLiteral => emit_fallible_stmt(
+            out,
+            ind,
+            fi,
+            pc,
+            hl,
+            handler,
+            roots,
+            &format!("vm.aot_regexp_literal({b}, {c})"),
+            Some(a),
+        ),
+        Op::TypedGlobal => emit_fallible_stmt(
+            out,
+            ind,
+            fi,
+            pc,
+            hl,
+            handler,
+            roots,
+            &format!("vm.aot_typed_global({b})"),
+            Some(a),
+        ),
+        Op::BigIntLiteral => emit_fallible_stmt(
+            out,
+            ind,
+            fi,
+            pc,
+            hl,
+            handler,
+            roots,
+            &format!("vm.aot_bigint_literal({b})"),
+            Some(a),
+        ),
+        _ => {
+            let (reads, writes) = reg_io(inst);
+            let mut max_r = 0u32;
+            for &r in reads.iter().chain(&writes) {
+                max_r = max_r.max(r);
+            }
+            let mut regs_arr = String::from("&[");
+            for r in 0..=max_r {
+                if r > 0 {
+                    regs_arr.push(',');
+                }
+                if reads.contains(&r) {
+                    let _ = write!(regs_arr, "r{r}");
+                } else {
+                    regs_arr.push_str("V::UNDEFINED");
+                }
+            }
+            regs_arr.push(']');
+            let dest = writes.first().copied();
+            emit_fallible_stmt(
+                out,
+                ind,
+                fi,
+                pc,
+                hl,
+                handler,
+                roots,
+                &format!(
+                    "vm.aot_fallback_op(Op::{:?}, [{a},{b},{c},{d},{e}], {regs_arr}, host)",
+                    inst.op
+                ),
+                dest,
+            );
         }
     }
+    terminated
 }
