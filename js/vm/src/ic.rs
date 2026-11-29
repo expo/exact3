@@ -141,15 +141,15 @@ struct InlineRecord<'a> {
 }
 
 impl<'a> InlineRecord<'a> {
+    #[inline]
     fn read(heap: &'a Heap, receiver: V) -> Option<Self> {
         let (own, prototype) = if let Some(id) = receiver.handle_id(K::Instance) {
-            let bytes = heap.entry_bytes(heap.entry_for(id, K::Instance)?).ok()?;
+            let bytes = heap.record_bytes_by_id(id, K::Instance).ok()?;
             (word_at(bytes, 0)?, Some(word_at(bytes, 1)?))
         } else {
             (receiver, None)
         };
-        let entry = heap.entry_for(own.handle_id(K::Object)?, K::Object)?;
-        let bytes = heap.entry_bytes(entry).ok()?;
+        let bytes = heap.record_bytes(own, K::Object).ok()?;
         let shape = word_at(bytes, 0)?;
         let shape_id = shape.as_number()? as u32;
         Some(Self {
@@ -175,9 +175,7 @@ fn read_shaped_word(heap: &Heap, bytes: &[u8], offset: usize) -> Option<V> {
         word_at(bytes, idx)
     } else {
         let overflow = word_at(bytes, 1 + shape::INLINE)?;
-        let obytes = heap
-            .entry_bytes(heap.entry_for(overflow.handle_id(K::Slots)?, K::Slots)?)
-            .ok()?;
+        let obytes = heap.record_bytes(overflow, K::Slots).ok()?;
         word_at(obytes, idx - shape::INLINE - 1)
     }
 }
@@ -252,40 +250,51 @@ impl<'a> InlineReads<'a> {
         (made == generation).then_some((dest as usize, value, bytes.len() as u64))
     }
 
+    #[inline]
     pub(super) fn execute(&mut self, word: dispatch::Word, regs: &[V]) -> Option<(usize, V, u64)> {
         use exact_js_vm_api::bytecode::Op;
-        if let Some([a, b, key, site]) = word.packed_operands(Op::GetProp) {
-            let (value, fuel) = self.property(regs[b as usize], key, site)?;
-            return Some((a as usize, value, fuel));
-        }
-        if let Some([a, b, c, _]) = word.packed_operands(Op::GetElem) {
-            let obj = regs[b as usize];
-            let key = regs[c as usize];
-            if let Some(index) = Realm::index(key) {
-                let value = self.heap.packed_array_element(obj, index)?;
-                return Some((a as usize, value, 0));
+        const GET_PROP: u8 = Op::GetProp as u8;
+        const GET_ELEM: u8 = Op::GetElem as u8;
+        const HAS_PROPERTY: u8 = Op::HasProperty as u8;
+        const INSTANCE_OF: u8 = Op::InstanceOf as u8;
+        match word.opcode_raw() {
+            GET_PROP => {
+                let [a, b, key, site] = word.packed_operands(Op::GetProp)?;
+                let (value, fuel) = self.property(regs[b as usize], key, site)?;
+                Some((a as usize, value, fuel))
             }
-            if self.allow_dyn {
-                let (value, fuel) = self.dynamic_get(obj, key)?;
-                return Some((a as usize, value, fuel));
+            GET_ELEM => {
+                let [a, b, c, _] = word.packed_operands(Op::GetElem)?;
+                let obj = regs[b as usize];
+                let key = regs[c as usize];
+                if let Some(index) = Realm::index(key) {
+                    let value = self.heap.packed_array_element(obj, index)?;
+                    return Some((a as usize, value, 0));
+                }
+                if self.allow_dyn {
+                    let (value, fuel) = self.dynamic_get(obj, key)?;
+                    return Some((a as usize, value, fuel));
+                }
+                None
             }
-            return None;
-        }
-        if let Some([a, b, c, _]) = word.packed_operands(Op::HasProperty) {
-            if !self.allow_dyn {
-                return None;
+            HAS_PROPERTY => {
+                if !self.allow_dyn {
+                    return None;
+                }
+                let [a, b, c, _] = word.packed_operands(Op::HasProperty)?;
+                let (present, fuel) = self.dynamic_has(regs[c as usize], regs[b as usize])?;
+                Some((a as usize, V::bool(present), fuel))
             }
-            let (present, fuel) = self.dynamic_has(regs[c as usize], regs[b as usize])?;
-            return Some((a as usize, V::bool(present), fuel));
-        }
-        if let Some([a, b, c, _]) = word.packed_operands(Op::InstanceOf) {
-            if !self.allow_dyn || self.callback_depth >= call::NATIVE_LIMIT {
-                return None;
+            INSTANCE_OF => {
+                if !self.allow_dyn || self.callback_depth >= call::NATIVE_LIMIT {
+                    return None;
+                }
+                let [a, b, c, _] = word.packed_operands(Op::InstanceOf)?;
+                let (answer, fuel) = self.inline_instance_of(regs[b as usize], regs[c as usize])?;
+                Some((a as usize, V::bool(answer), fuel))
             }
-            let (answer, fuel) = self.inline_instance_of(regs[b as usize], regs[c as usize])?;
-            return Some((a as usize, V::bool(answer), fuel));
+            _ => None,
         }
-        None
     }
 
     #[inline(always)]
@@ -325,12 +334,7 @@ impl<'a> InlineReads<'a> {
         let bytes = if entry.owner == V::NULL {
             record.bytes
         } else {
-            self.heap
-                .entry_bytes(
-                    self.heap
-                        .entry_for(entry.owner.handle_id(K::Object)?, K::Object)?,
-                )
-                .ok()?
+            self.heap.record_bytes(entry.owner, K::Object).ok()?
         };
         let value = if entry.is_dict {
             word_at(bytes, entry.offset)?
@@ -443,12 +447,7 @@ impl<'a> InlineReads<'a> {
             if actual != prototype {
                 return None;
             }
-            self.heap
-                .entry_bytes(
-                    self.heap
-                        .entry_for(owner.handle_id(K::Object)?, K::Object)?,
-                )
-                .ok()?
+            self.heap.record_bytes(owner, K::Object).ok()?
         } else {
             record.bytes
         };

@@ -92,7 +92,7 @@ impl<'a> Compiler<'a> {
             };
             let r = self.frame().locals[&id];
             self.emit(Op::NewCell, &[r, value]);
-        } else if !copy && self.m.symbols[id].lexical {
+        } else if !copy && self.checks_tdz(id) {
             let empty = self.value(Op::LoadGlobal, &[SYMBOL_REGISTRY]);
             self.write(id, empty);
         }

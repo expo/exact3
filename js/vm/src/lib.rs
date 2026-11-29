@@ -273,6 +273,7 @@ impl State {
     fn table_bytes(&self) -> usize {
         self.charge().saturating_sub(self.heap.committed)
     }
+    #[inline]
     fn charge(&self) -> usize {
         self.heap
             .charge()

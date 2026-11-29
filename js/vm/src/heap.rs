@@ -38,12 +38,25 @@ impl Drop for Holder {
 
 #[derive(Clone)]
 pub(crate) struct Page {
-    pub block: Arc<[u8; PAGE]>,
     pub class: u8,
     pub next: u16,
     pub live: u16,
     pub occupied: [u64; 16],
     pub marked: [u64; 16],
+}
+/// Sentinel `fast_locs` entry for vacant handles or non-Small locations.
+pub(crate) const FAST_SLOW: u64 = 0xffu64 << 47;
+
+#[inline(always)]
+pub(crate) fn pack_fast_loc(kind: K, page: u32, start: usize, len: usize) -> u64 {
+    if page <= 0xff_ffff && start < PAGE && len <= 4096 {
+        u64::from(page)
+            | (((start as u64) >> 4) << 24)
+            | ((len as u64) << 34)
+            | ((kind as u8 as u64) << 47)
+    } else {
+        FAST_SLOW
+    }
 }
 #[derive(Clone)]
 pub(crate) enum Location {
@@ -90,11 +103,15 @@ pub(crate) struct Heap {
     pub(super) buffer_epoch: u64,
     pub(super) bounds: std::collections::BTreeMap<u32, crate::BufferBounds>,
     pub entries: Vec<Option<Entry>>,
+    /// Compact 8-byte hot location descriptor parallel to `entries`.
+    pub fast_locs: Vec<u64>,
     pub free_ids: [Vec<u32>; 15],
     pub free_handle_classes: u16,
     pub live: [usize; 15],
     pub live_total: usize,
     pub pages: Vec<Option<Page>>,
+    /// Dense 8-byte page backing pointers parallel to `pages`.
+    pub page_blocks: Vec<Option<Box<[u8; PAGE]>>>,
     pub free: [Vec<(u32, u16)>; 14],
     pub open: [Option<u32>; 14],
     pub committed: usize,
@@ -178,11 +195,13 @@ impl Heap {
             buffer_epoch: 0,
             bounds: Default::default(),
             entries: vec![],
+            fast_locs: vec![],
             free_ids: Default::default(),
             free_handle_classes: 0,
             live: [0; 15],
             live_total: 0,
             pages: vec![],
+            page_blocks: vec![],
             free: Default::default(),
             open: [None; 14],
             committed: 0,
@@ -225,9 +244,7 @@ impl Heap {
     /// Gives a snapshot or fork its own writable backing at admission. A
     /// host-backed buffer stays shared and pays for its first write.
     pub(crate) fn unshare_mutable(&mut self) {
-        for page in self.pages.iter_mut().flatten() {
-            Arc::make_mut(&mut page.block);
-        }
+        // Page blocks are uniquely owned via `Box<[u8; PAGE]>` and copied on clone.
         for entry in self.entries.iter_mut().flatten() {
             if let Location::Large(block) | Location::Spare(block) = &mut entry.loc {
                 if !entry.host_backing && !block.is_empty() && Arc::strong_count(block) > 1 {
@@ -267,6 +284,7 @@ impl Heap {
         if self.releases_slots {
             if len < self.entries.len() {
                 self.entries.truncate(len);
+                self.fast_locs.truncate(len);
                 for (class, ids) in self.free_ids.iter_mut().enumerate() {
                     ids.retain(|&id| (id as usize) < len);
                     if ids.is_empty() {
@@ -291,6 +309,7 @@ impl Heap {
             }
         }
     }
+    #[inline]
     pub fn charge(&self) -> usize {
         self.committed
             .saturating_add(self.slot_charge())
@@ -327,8 +346,10 @@ impl Heap {
             .filter(|e| e.kind == kind)
             .ok_or_else(type_error)
     }
+    #[inline]
     pub fn bytes(&self, v: V) -> Run<&[u8]> {
-        self.entry_bytes(self.get(v)?)
+        let (k, id) = v.reference().ok_or_else(type_error)?;
+        self.record_bytes_by_id(id, k)
     }
     pub(super) fn entry_bytes<'a>(&'a self, entry: &'a Entry) -> Run<&'a [u8]> {
         Ok(match &entry.loc {
@@ -339,16 +360,48 @@ impl Heap {
                 let p = self.page(*page)?;
                 let width = CLASSES.get(p.class as usize).ok_or_else(type_error)?;
                 let start = *slot as usize * width;
-                p.block
+                let block = self
+                    .page_blocks
+                    .get(*page as usize)
+                    .and_then(Option::as_deref)
+                    .ok_or_else(type_error)?;
+                block
                     .get(start..start + *len as usize)
                     .ok_or_else(type_error)?
             }
         })
     }
-    /// The bytes of a record of `kind`, with one table lookup.
+    /// The bytes of a record of `kind`, with one compact fast-loc lookup.
+    #[inline]
     pub fn record_bytes(&self, v: V, kind: K) -> Run<&[u8]> {
         let id = v.handle_id(kind).ok_or_else(type_error)?;
-        let entry = self.entry_for(id, kind).ok_or_else(type_error)?;
+        self.record_bytes_by_id(id, kind)
+    }
+    /// Fast path for reading a record by already-unpacked `(id, kind)`.
+    #[inline]
+    pub(super) fn record_bytes_by_id(&self, id: u32, kind: K) -> Run<&[u8]> {
+        #[cfg(debug_assertions)]
+        crate::counts::bump(&self.lookups[0], 1);
+        if let Some(&packed) = self.fast_locs.get(id as usize) {
+            if ((packed >> 47) as u8) == kind as u8 {
+                #[cfg(debug_assertions)]
+                crate::counts::bump(&self.lookups[1], 1);
+                let page = (packed & 0xff_ffff) as usize;
+                let start = (((packed >> 24) & 0x3ff) as usize) << 4;
+                let len = ((packed >> 34) & 0x1fff) as usize;
+                if let Some(Some(block)) = self.page_blocks.get(page) {
+                    if let Some(slice) = block.get(start..start + len) {
+                        return Ok(slice);
+                    }
+                }
+            }
+        }
+        let entry = self
+            .entries
+            .get(id as usize)
+            .and_then(Option::as_ref)
+            .filter(|e| e.kind == kind)
+            .ok_or_else(type_error)?;
         self.entry_bytes(entry)
     }
     /// The first word of a record of `kind`, with one table lookup.
@@ -401,22 +454,26 @@ impl Heap {
         };
         bytes.saturating_sub(credit).saturating_add(ids)
     }
-    fn location(&mut self, payload: Payload<'_>, old: Option<V>) -> Run<Location> {
+    fn location(&mut self, payload: Payload<'_>, old: Option<V>) -> Run<(Location, usize, usize)> {
         let len = payload.len();
         if let Payload::PlanText(s) = payload {
             self.committed = self.committed.checked_add(len).ok_or_else(oom)?;
-            return Ok(Location::PlanText(s));
+            return Ok((Location::PlanText(s), 14, 0));
         }
         let Some(c) = class(len, matches!(payload, Payload::Buffer(_))) else {
             let committed = self.committed.checked_add(len).ok_or_else(oom)?;
             let spare = matches!(payload, Payload::SpareWords(..));
             let block = payload.into_large();
             self.committed = committed;
-            return Ok(if spare {
-                Location::Spare(block)
-            } else {
-                Location::Large(block)
-            });
+            return Ok((
+                if spare {
+                    Location::Spare(block)
+                } else {
+                    Location::Large(block)
+                },
+                14,
+                0,
+            ));
         };
         let same = self.same_slot(old, c);
         let (id, slot) = if same {
@@ -433,21 +490,23 @@ impl Heap {
                 None => {
                     let committed = self.committed.checked_add(PAGE).ok_or_else(oom)?;
                     let p = Page {
-                        block: Arc::new([0; PAGE]),
                         class: c as u8,
                         next: 0,
                         live: 0,
                         occupied: [0; 16],
                         marked: [0; 16],
                     };
+                    let block = Box::new([0u8; PAGE]);
                     let id = if let Some(i) = self.pages.iter().position(Option::is_none) {
                         self.pages[i] = Some(p);
+                        self.page_blocks[i] = Some(block);
                         i
                     } else {
                         if self.pages.len() >= u32::MAX as usize {
                             return Err(oom());
                         }
                         self.pages.push(Some(p));
+                        self.page_blocks.push(Some(block));
                         self.pages.len() - 1
                     } as u32;
                     self.open[c] = Some(id);
@@ -457,14 +516,19 @@ impl Heap {
             };
             (id, self.page(id)?.next)
         };
-        let p = self
-            .pages
-            .get_mut(id as usize)
-            .and_then(Option::as_mut)
-            .ok_or_else(type_error)?;
         let start = slot as usize * CLASSES[c];
-        payload.write(&mut Arc::make_mut(&mut p.block)[start..start + len]);
+        let block = self
+            .page_blocks
+            .get_mut(id as usize)
+            .and_then(Option::as_deref_mut)
+            .ok_or_else(type_error)?;
+        payload.write(&mut block[start..start + len]);
         if !same {
+            let p = self
+                .pages
+                .get_mut(id as usize)
+                .and_then(Option::as_mut)
+                .ok_or_else(type_error)?;
             if slot == p.next {
                 p.next += 1;
                 if p.next as usize == PAGE / CLASSES[c] {
@@ -476,11 +540,15 @@ impl Heap {
             p.live += 1;
             p.occupied[slot as usize / 64] |= 1 << (slot % 64);
         }
-        Ok(Location::Small {
-            page: id,
-            slot,
-            len: len as u16,
-        })
+        Ok((
+            Location::Small {
+                page: id,
+                slot,
+                len: len as u16,
+            },
+            c,
+            start,
+        ))
     }
     pub fn pool(&self, loc: &Location) -> Run<usize> {
         Ok(match loc {
@@ -497,9 +565,16 @@ impl Heap {
     // Reserve the worst sweep before publishing a slot. Sweeping never grows
     // either list, including the first collection after a fork or decode.
     pub fn reserve_sweep(&mut self, c: usize) {
-        self.free_ids[c].reserve(self.live[c]);
+        let live = self.live[c];
+        let ids = &mut self.free_ids[c];
+        if ids.capacity() - ids.len() < live {
+            ids.reserve(live);
+        }
         if c < CLASSES.len() {
-            self.free[c].reserve(self.live[c])
+            let slots = &mut self.free[c];
+            if slots.capacity() - slots.len() < live {
+                slots.reserve(live);
+            }
         }
     }
     pub fn put(&mut self, kind: K, payload: Payload<'_>, old: Option<V>) -> Run<V> {
@@ -528,8 +603,11 @@ impl Heap {
             let row = &mut self.allocations[kind as usize];
             *row = (row.0 + 1, row.1 + payload.len() as u64);
         }
-        let loc = self.location(payload, old)?;
-        let c = self.pool(&loc)?;
+        let (loc, c, start) = self.location(payload, old)?;
+        let fast = match loc {
+            Location::Small { page, len, .. } => pack_fast_loc(kind, page, start, len as usize),
+            _ => FAST_SLOW,
+        };
         self.live[c] += 1;
         self.live_total += 1;
         self.reserve_sweep(c);
@@ -545,6 +623,7 @@ impl Heap {
         let id = if let Some(v) = old {
             let (_, id) = v.reference().ok_or_else(type_error)?;
             let old = std::mem::replace(self.entry_mut(v)?, entry);
+            self.fast_locs[id as usize] = fast;
             if matches!(kind, K::ArrayBuffer | K::TypedArray) {
                 self.buffer_epoch = self.buffer_epoch.saturating_add(1);
             }
@@ -568,9 +647,11 @@ impl Heap {
                 self.free_handle_classes &= !(1 << class);
             }
             *self.entries.get_mut(id as usize).ok_or_else(type_error)? = Some(entry);
+            self.fast_locs[id as usize] = fast;
             id
         } else {
             self.entries.push(Some(entry));
+            self.fast_locs.push(fast);
             (self.entries.len() - 1) as u32
         };
         Ok(V::handle(kind, id))
@@ -592,6 +673,7 @@ impl Heap {
                 p.occupied[slot as usize / 64] &= !(1 << (slot % 64));
                 if p.live == 0 {
                     self.pages[page as usize] = None;
+                    self.page_blocks[page as usize] = None;
                     self.committed = self.committed.checked_sub(PAGE).ok_or_else(oom)?;
                     if !sweeping {
                         self.free[c].retain(|&(id, _)| id != page);
@@ -643,14 +725,23 @@ impl Heap {
         };
         match entry.loc {
             Location::Small { page, slot, .. } => {
-                let p = self.pages[page as usize].as_mut().ok_or_else(type_error)?;
-                let start = slot as usize * CLASSES[p.class as usize];
-                grow(&mut Arc::make_mut(&mut p.block)[start..]);
+                let c = self.pages[page as usize]
+                    .as_ref()
+                    .ok_or_else(type_error)?
+                    .class as usize;
+                let start = slot as usize * CLASSES[c];
+                let block = self.page_blocks[page as usize]
+                    .as_deref_mut()
+                    .ok_or_else(type_error)?;
+                grow(&mut block[start..]);
                 self.entry_mut(v)?.loc = Location::Small {
                     page,
                     slot,
                     len: len as u16,
                 };
+                if let Some((_, id)) = v.reference() {
+                    self.fast_locs[id as usize] = pack_fast_loc(entry_kind, page, start, len);
+                }
             }
             Location::Spare(_) => {
                 let entry = self.entry_mut(v)?;
@@ -687,10 +778,28 @@ impl Heap {
         Ok(())
     }
     pub fn set_word(&mut self, v: V, offset: usize, value: V) -> Run<()> {
-        let entry = self.get(v)?;
-        let (kind, loc) = (entry.kind, &entry.loc);
         let at = offset.checked_mul(8).ok_or_else(type_error)?;
         let end = at.checked_add(8).ok_or_else(type_error)?;
+        if let Some((kind, id)) = v.reference() {
+            if !matches!(kind, K::Array | K::ArrayBuffer | K::TypedArray) {
+                if let Some(&packed) = self.fast_locs.get(id as usize) {
+                    if ((packed >> 47) as u8) == kind as u8 {
+                        let page = (packed & 0xff_ffff) as usize;
+                        let base = (((packed >> 24) & 0x3ff) as usize) << 4;
+                        let len = ((packed >> 34) & 0x1fff) as usize;
+                        if end <= len {
+                            if let Some(Some(block)) = self.page_blocks.get_mut(page) {
+                                block[base + at..base + end]
+                                    .copy_from_slice(&value.bits().to_le_bytes());
+                                return Ok(());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let entry = self.get(v)?;
+        let (kind, loc) = (entry.kind, &entry.loc);
         let bytes: &mut [u8] = match *loc {
             Location::PlanText(_) => return Err(type_error()),
             Location::Large(_) => {
@@ -707,13 +816,19 @@ impl Heap {
                 &mut Arc::make_mut(b)[SPARE_HEADER..SPARE_HEADER + used]
             }
             Location::Small { page, slot, len } => {
-                let p = self
+                let c = self
                     .pages
+                    .get(page as usize)
+                    .and_then(Option::as_ref)
+                    .ok_or_else(type_error)?
+                    .class as usize;
+                let base = slot as usize * CLASSES[c];
+                let block = self
+                    .page_blocks
                     .get_mut(page as usize)
-                    .and_then(Option::as_mut)
+                    .and_then(Option::as_deref_mut)
                     .ok_or_else(type_error)?;
-                let base = slot as usize * CLASSES[p.class as usize];
-                &mut Arc::make_mut(&mut p.block)[base..base + len as usize]
+                &mut block[base..base + len as usize]
             }
         };
         bytes
@@ -761,6 +876,7 @@ impl Heap {
         e.loc = Location::Large(empty);
         e.detached = true;
         e.host_backing = false;
+        self.fast_locs[id as usize] = FAST_SLOW;
         self.committed = committed;
         self.buffer_epoch = self.buffer_epoch.saturating_add(1);
         Ok(())
@@ -771,6 +887,7 @@ impl Heap {
             .get_mut(id as usize)
             .and_then(Option::take)
             .ok_or_else(type_error)?;
+        self.fast_locs[id as usize] = FAST_SLOW;
         if e.kind == K::ArrayBuffer {
             self.bounds.remove(&id);
         }

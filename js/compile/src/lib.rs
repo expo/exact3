@@ -14,6 +14,7 @@ mod classes;
 mod expression;
 mod intrinsics;
 mod modules;
+mod peephole;
 mod provenance;
 mod statement;
 mod suspension;
@@ -117,6 +118,7 @@ struct Target {
 }
 struct Frame {
     body: Body,
+    min_regs: u32,
     next: Reg,
     locals: BTreeMap<Id, Reg>,
     free: Vec<Id>,
@@ -135,6 +137,7 @@ impl Frame {
     fn new(name: &str, args: u32) -> Self {
         Self {
             body: Body::new(name, args.max(1)),
+            min_regs: args.max(1),
             next: args,
             locals: BTreeMap::new(),
             free: vec![],
@@ -410,28 +413,28 @@ impl<'a> Compiler<'a> {
         );
     }
     fn prepare(&mut self, owner: Id) {
-        let undef = self.value(Op::LoadUndef, &[]);
+        let mut undef: Option<Reg> = None;
         for (i, s) in self.m.symbols.iter().enumerate() {
             if !s.global && s.owner == owner {
+                let uses_cell = self.uses_cell(i);
+                if !uses_cell && s.lexical && !self.checks_tdz(i) {
+                    let r = self.reg();
+                    self.frame().locals.insert(i, r);
+                    continue;
+                }
                 let initial = if s.lexical {
                     self.value(Op::LoadGlobal, &[SYMBOL_REGISTRY])
                 } else {
-                    undef
+                    *undef.get_or_insert_with(|| self.value(Op::LoadUndef, &[]))
                 };
-                let r = self.value(
-                    if self.uses_cell(i) {
-                        Op::NewCell
-                    } else {
-                        Op::Move
-                    },
-                    &[initial],
-                );
+                let r = self.value(if uses_cell { Op::NewCell } else { Op::Move }, &[initial]);
                 self.frame().locals.insert(i, r);
             }
         }
     }
     fn finish(&mut self) -> Result<(u32, Vec<Id>)> {
-        let f = self.frames.pop().unwrap();
+        let mut f = self.frames.pop().unwrap();
+        peephole::optimize(&mut f.body, &mut f.positions, f.min_regs);
         if f.body.reg_count > 65535 {
             return self.err(Span::default(), "Function exceeds 65,535 registers");
         }

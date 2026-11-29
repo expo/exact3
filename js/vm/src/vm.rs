@@ -298,8 +298,52 @@ impl Realm {
                 counts::bump(&self.state.counts.general[inst.op as usize], 1);
                 break inst;
             };
+            if inst.op == Op::Return && !self.special_return() {
+                let value = self.constructor_result(self.regs[base + inst.args[0] as usize]);
+                let frame = self.pop();
+                if self.frames.len() == boundary {
+                    return Ok(value);
+                }
+                if frame.dest != call::DISCARD {
+                    let caller_base = self.frames.last().unwrap().base;
+                    self.regs[caller_base + frame.dest as usize] = value;
+                }
+                continue;
+            }
             let scratch = self.roots.len();
-            let step = self.execute(inst, host);
+            let mut fast_step = None;
+            if matches!(inst.op, Op::Call | Op::CallMethod) {
+                let target = self.regs[base + inst.args[1] as usize];
+                if target.handle_id(K::Closure).is_some() {
+                    let is_method = inst.op == Op::CallMethod;
+                    let (start, len) = if is_method {
+                        (inst.args[3] as usize, inst.args[4] as usize)
+                    } else {
+                        (inst.args[2] as usize, inst.args[3] as usize)
+                    };
+                    let receiver = usize::from(is_method);
+                    let argc = receiver + len;
+                    if argc <= 9 && !self.seeded(counts::Seed::ArgumentVector) {
+                        if let Ok(func) = self.function(target) {
+                            let mut stack = [V::UNDEFINED; 9];
+                            if is_method {
+                                stack[0] = self.regs[base + inst.args[2] as usize];
+                            }
+                            let from = base + start;
+                            stack[receiver..argc].copy_from_slice(&self.regs[from..from + len]);
+                            self.count_call(counts::ORDINARY);
+                            fast_step = Some(
+                                self.frame(func, target, &stack[..argc], inst.args[0])
+                                    .map(|()| Control::Next),
+                            );
+                        }
+                    }
+                }
+            }
+            let step = match fast_step {
+                Some(res) => res,
+                None => self.execute(inst, host),
+            };
             self.roots.truncate(scratch);
             let thrown = match step {
                 Ok(Control::Next) => continue,

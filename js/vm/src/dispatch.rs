@@ -50,6 +50,14 @@ const IMMEDIATE: [bool; 256] = {
     table[JUMP_IF_FALSE as usize] = true;
     table
 };
+/// Opcodes with five register/count operands packed as 10+10+10+10+4 bits.
+const FIVE_ARG: [bool; 256] = {
+    let mut table = [false; 256];
+    table[Op::CallMethod as usize] = true;
+    table[Op::Construct as usize] = true;
+    table[Op::CallConstructor as usize] = true;
+    table
+};
 /// The opcodes `step_rare` completes.
 const RARE: [bool; 256] = {
     let mut table = [false; 256];
@@ -98,6 +106,10 @@ const MAX_SPAN: u64 = 1024;
 #[derive(Clone, Copy)]
 pub(super) struct Word(u64);
 impl Word {
+    #[inline(always)]
+    pub(super) fn opcode_raw(self) -> u8 {
+        self.0 as u8
+    }
     #[cfg(debug_assertions)]
     pub(super) fn opcode(self) -> u8 {
         self.0 as u8
@@ -122,6 +134,15 @@ impl Word {
             if reg <= OPERAND_MASK as u32 {
                 return Self(u64::from(inst.op as u8) | u64::from(reg) << 8 | u64::from(imm) << 20);
             }
+        } else if FIVE_ARG[inst.op as usize] && (a | b | c | d) <= 0x3ff && e <= 0xf {
+            return Self(
+                u64::from(inst.op as u8)
+                    | u64::from(a) << 8
+                    | u64::from(b) << 18
+                    | u64::from(c) << 28
+                    | u64::from(d) << 38
+                    | u64::from(e) << 48,
+            );
         } else if (a | b | c) <= OPERAND_MASK as u32 && d <= u8::MAX.into() && e == 0 {
             return Self(
                 u64::from(inst.op as u8)
@@ -183,6 +204,18 @@ impl Word {
                 _ => [reg, imm, 0, 0, 0],
             };
             return Instruction { op, args };
+        }
+        if FIVE_ARG[op as usize] {
+            return Instruction {
+                op,
+                args: [
+                    ((self.0 >> 8) & 0x3ff) as u32,
+                    ((self.0 >> 18) & 0x3ff) as u32,
+                    ((self.0 >> 28) & 0x3ff) as u32,
+                    ((self.0 >> 38) & 0x3ff) as u32,
+                    ((self.0 >> 48) & 0xf) as u32,
+                ],
+            };
         }
         Instruction {
             op: Op::decode(self.0 as u8).unwrap(),

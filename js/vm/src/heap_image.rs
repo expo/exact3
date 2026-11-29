@@ -103,11 +103,12 @@ impl Heap {
                     class,
                     next: n as u16,
                     live: 0,
-                    block: Arc::new([0; PAGE]),
                     occupied: [0; 16],
                     marked: [0; 16],
                 })
             };
+            h.page_blocks
+                .push(page.as_ref().map(|_| Box::new([0u8; PAGE])));
             h.pages.push(page)
         }
         let count = r.word()? as usize;
@@ -127,6 +128,7 @@ impl Heap {
             let k = r.byte()?;
             if k == 255 {
                 h.entries.push(None);
+                h.fast_locs.push(heap::FAST_SLOW);
                 continue;
             }
             let kind = K::decode(k).ok_or_else(|| invalid("handle kind"))?;
@@ -183,7 +185,7 @@ impl Heap {
                     *map |= bit;
                     p.live += 1;
                     let at = slot as usize * CLASSES[c];
-                    Arc::get_mut(&mut p.block).unwrap()[at..at + bytes.len()]
+                    h.page_blocks[page as usize].as_deref_mut().unwrap()[at..at + bytes.len()]
                         .copy_from_slice(bytes);
                     Location::Small {
                         page,
@@ -261,6 +263,13 @@ impl Heap {
                 )?;
                 h.bounds.insert(h.entries.len() as u32, bounds);
             }
+            let fast = match loc {
+                Location::Small { page, slot, len } => {
+                    let c = h.pages[page as usize].as_ref().unwrap().class as usize;
+                    heap::pack_fast_loc(kind, page, slot as usize * CLASSES[c], len as usize)
+                }
+                _ => heap::FAST_SLOW,
+            };
             h.entries.push(Some(Entry {
                 elements,
                 kind,
@@ -269,7 +278,8 @@ impl Heap {
                 host_backing: flag == 2,
                 marked: false,
                 scanned: false,
-            }))
+            }));
+            h.fast_locs.push(fast);
         }
         let mut seen = vec![false; count];
         for (class, ids) in h.free_ids.iter_mut().enumerate() {
