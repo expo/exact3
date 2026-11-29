@@ -545,9 +545,12 @@ mod tests {
 /// only fields classified Reg in that opcode's operand table.
 #[cfg(not(feature = "guard-registers"))]
 struct Window<'a>(&'a mut [V]);
-#[cfg(feature = "guard-registers")]
+#[cfg(all(feature = "guard-registers", not(feature = "masked-registers")))]
 struct Window<'a>(&'a mut [V; crate::register_file::PACKED]);
+#[cfg(feature = "masked-registers")]
+use crate::register_file::Masked as Window;
 
+#[cfg(not(feature = "masked-registers"))]
 impl std::ops::Index<usize> for Window<'_> {
     type Output = V;
     #[inline(always)]
@@ -569,6 +572,7 @@ impl std::ops::Index<usize> for Window<'_> {
     }
 }
 
+#[cfg(not(feature = "masked-registers"))]
 impl std::ops::IndexMut<usize> for Window<'_> {
     #[inline(always)]
     fn index_mut(&mut self, index: usize) -> &mut Self::Output {
@@ -630,11 +634,14 @@ impl crate::verify::Body {
             turn_strings,
         );
         let globals = &mut state.globals;
-        #[cfg(feature = "guard-registers")]
+        #[cfg(all(feature = "guard-registers", not(feature = "masked-registers")))]
         let regs = realm.regs.window(base);
         #[cfg(not(feature = "guard-registers"))]
         let regs = &mut realm.regs[base..base + self.registers as usize];
+        #[cfg(not(feature = "masked-registers"))]
         let mut regs = Window(regs);
+        #[cfg(feature = "masked-registers")]
+        let mut regs = realm.regs.masked(base, self.registers as usize);
         for (offset, &word) in self.code[start..start + span].iter().enumerate() {
             if offset == end {
                 used = end;
@@ -657,7 +664,11 @@ impl crate::verify::Body {
             let read = if word.loads_constant() {
                 inline.constant(word, &p.constants)
             } else {
-                let read = inline.execute(word, regs.0);
+                #[cfg(not(feature = "masked-registers"))]
+                let source: &[V] = regs.0;
+                #[cfg(feature = "masked-registers")]
+                let source = regs.frame();
+                let read = inline.execute(word, source);
                 #[cfg(debug_assertions)]
                 if read.is_some() {
                     counts::bump(&state.counts.inline_reads, 1);

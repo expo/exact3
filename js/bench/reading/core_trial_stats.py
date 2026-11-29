@@ -42,7 +42,7 @@ def counts(work):
     writer.writerow(("job", "runner", "instructions", "calls", "allocations", "handle_lookups",
                      "page_lookups", "fuel", "allocation_bytes", "collections"))
     for job in ("j4", "j5"):
-        for mode in ("main", "checked", "guard", "unchecked", "direct", "tagged"):
+        for mode in ("main", "checked", "guard", "masked", "unchecked", "direct", "tagged"):
             with (work / f"{job}.{mode}.counts").open() as f:
                 rows = list(csv.reader(f))
             count = {r[1]: int(r[2]) for r in rows if r[0] == "count"}
@@ -87,18 +87,22 @@ def timings(path):
             round_no = int(row["round"])
             assert round_no not in cell
             cell[round_no] = float(row["warm_ms"])
+    rounds = set(range(1, max(max(cell) for cell in data.values()) + 1))
+    assert len(rounds) >= 11
     writer.writerow(("job", "runner", "n", "median_ms", "median_ms_minus_loop", "min_ms", "max_ms",
-                     "median_over_main", "median_over_hermes", "paired_median_over_main"))
+                     "median_over_main", "median_over_hermes", "paired_median_over_main", "paired_median_over_checked"))
     for (job, runner), cell in data.items():
-        assert set(cell) == set(range(1, 12))
-        main = data[job, "main"]
+        assert set(cell) == rounds
+        main = data.get((job, "main"))
+        checked = data.get((job, "checked-final"))
         time = median(cell.values())
         hermes = data.get((job, "g1-hermes"))
         loop = data.get(("m-loop", runner))
         writer.writerow((job, runner, len(cell), f"{time:.5f}", f"{time-median(loop.values()):.5f}" if loop else "",
-                         min(cell.values()), max(cell.values()), f"{time/median(main.values()):.5f}",
+                         min(cell.values()), max(cell.values()), f"{time/median(main.values()):.5f}" if main else "",
                          f"{time/median(hermes.values()):.5f}" if hermes else "",
-                         f"{median(cell[i]/main[i] for i in cell):.5f}"))
+                         f"{median(cell[i]/main[i] for i in cell):.5f}" if main else "",
+                         f"{median(cell[i]/checked[i] for i in cell):.5f}" if checked else ""))
 
 
 {"counts": counts, "profiles": profiles, "timings": timings}[args.reading](args.source)

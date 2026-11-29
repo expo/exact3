@@ -1,6 +1,6 @@
 # Register and page access trial
 
-Run from the repository root on Linux x86-64. The baseline is `4019c5fb5`; the five measured VM configurations are `76fbead79`. Rust 1.97.0, LLVM 22.1.6, AMD EPYC 9454, logical CPU 72 (SMT sibling 24). The workspace release profile uses thin LTO. All the timing reads below check the answer on every warm-up and on the measured call.
+Run from the repository root on Linux x86-64. The baseline is `4019c5fb5`; the first five measured VM configurations are `76fbead79`. The masked register file was added in a follow-up. Rust 1.97.0, LLVM 22.1.6, AMD EPYC 9454, logical CPU 72 (SMT sibling 24). The workspace release profile uses thin LTO. All the timing reads below check the answer on every warm-up and on the measured call.
 
 ## Inputs and commands
 
@@ -11,6 +11,8 @@ export CORE_TRIAL_PREPARED="$TMPDIR/rwjs19b/r2" BENCH_CPU=72
 r=js/bench/reading/core_trial.sh
 bash "$r" prepare
 bash "$r" library >target/explore/final-library.csv
+bash "$r" masked >target/explore/masked-library.csv
+bash "$r" pairs >target/explore/safety-pairs.csv
 bash "$r" kernels >target/explore/kernels.csv
 bash "$r" extra >target/explore/kernels-extra.csv
 bash "$r" counts
@@ -18,7 +20,7 @@ bash "$r" wasm
 bash "$r" test262
 ```
 
-Each time sample is the eleventh checked call of a fresh process. Exact starts the clock after compile, load, initialization and ten warm-ups. Hermes loads the HBC from the same body. The harness rotates process order every round and reverses workload order on alternate rounds. Process CPU and wall columns include initialization and all eleven calls. The main measurement is the warm clock inside each process. Kernel jobs run a million operations, so the numeric millisecond total equals ns per iteration including the loop. Subtract the same build’s `m-loop` median from the same series for the incremental kernel time. A ratio greater than one means more elapsed time. Summarize any of the three CSVs with `python3 js/bench/reading/core_trial_stats.py timings FILE`.
+Each time sample is the eleventh checked call of a fresh process. Exact starts the clock after compile, load, initialization and ten warm-ups. Hermes loads the HBC from the same body. The harness rotates process order every round and reverses workload order on alternate rounds. Process CPU and wall columns include initialization and all eleven calls. The main measurement is the warm clock inside each process. Kernel jobs run a million operations, so the numeric millisecond total equals ns per iteration including the loop. Subtract the same build’s `m-loop` median from the same series for the incremental kernel time. A ratio greater than one means more elapsed time. Summarize any timing CSV with `python3 js/bench/reading/core_trial_stats.py timings FILE`.
 
 ## Load-independent counts
 
@@ -57,7 +59,7 @@ python3 js/bench/reading/core_trial_stats.py profiles target/explore
 
 ## Correctness and compatibility
 
-Run `cargo test --release --locked --no-fail-fast -p exact-js-vm -p exact-js-bench` for the default and for each of `--features exact-js-vm/guard-registers`, `exact-js-vm/unchecked-core`, `exact-js-vm/direct-pages`, `exact-js-vm/tagged-numbers`. Test262 file records include the status and the failure reason. Both native runs, ordinary and checkpoint-at-turn-boundaries, compare the complete files using `cmp`. The pinned corpus is `4db99ac4`. Both baseline record files have SHA-256 `96010177c22d572efa8ef14bd718331d3146c846638a09617a7b974032ebf4a0`.
+Run `cargo test --release --locked --no-fail-fast -p exact-js-vm -p exact-js-bench` for the default and for each of `--features exact-js-vm/guard-registers`, `exact-js-vm/masked-registers`, `exact-js-vm/unchecked-core`, `exact-js-vm/direct-pages`, `exact-js-vm/tagged-numbers`. Test262 file records include the status and the failure reason. Both native runs, ordinary and checkpoint-at-turn-boundaries, compare the complete files using `cmp`. The pinned corpus is `4db99ac4`. Both baseline record files have SHA-256 `96010177c22d572efa8ef14bd718331d3146c846638a09617a7b974032ebf4a0`.
 
 ```sh
 export XDG_CACHE_HOME="$PWD/target/miri-cache" MIRI_SYSROOT="$PWD/target/miri-sysroot"
@@ -69,3 +71,9 @@ cargo test --release --locked -p exact-js-conformance --test checkpoints --featu
 ```
 
 The unboxed schedule-5 continuation returns the recorded answers, fuel and charge. Its next encoded image hashes to `baeddb51…` where the older writer produced `6624da95…`. The original integer-tag control passes the digest assertion. The compressed-handle lookup must validate record kind and identity in every configuration. The direct-page address never appears in the image.
+
+The 4,096-word tail tripped `seeded_an_excess_that_does_not_repeat_is_cleared` in the supplementary conformance fuel sweep. On five isolated repeats the small fixture took 9.6–11.8 µs and the large fixture 111.6–117.5 µs. The test flags growth greater than fourfold to at least 100 µs without corresponding fuel. Both the checked slice and the direct page build passed all five repeats. The masked variant instead initializes a power-of-two backing, exposing only the live prefix to GC and suspend. To reproduce the fork test, run `cargo test --release --locked -p exact-js-conformance --features exact-js-vm/guard-registers --test fuel_sweep seeded_an_excess_that_does_not_repeat_is_cleared`.
+
+The matched access series compares checked and unchecked register and page extents in immediately adjacent fresh processes over 33 rounds. The addresses, numeric representation, call path and inline caches are identical in that pair. File order rotates and workload order alternates as in the eleven-round series. Grouped medians and paired ratios can diverge on this shared CPU.
+
+The masked file passed the isolated fork check in five of five repeats. The 14 touched VM Rust source paths total 7,249 lines at the base and 8,092 with the six configurations and their tests. On the scalar expression used for a masked read, Rust 1.97 on x86-64 emits a file-nonempty test followed by add, decrement, AND and load. Release disassembly of the complete dispatcher includes indirect jump tables. Its symbol occupies 12,675 bytes at the base, 14,927 with checked slices and 14,343 with direct pages.

@@ -675,6 +675,8 @@ After C2, a fork under W9: direct arena indices in place of the handle table, wo
 
 The trial runs the same verified bytecode, collection schedule and fuel through checked slices, a checked register file with an initialized 4,096-word tail, and unchecked accesses. The 12-bit packed register fields bound indices into a fixed array in the padded file. A compressed handle retains either a copy of the record’s first word or the address of its owning page. The page address is transient and an image stores neither field. The library and kernel readings decide whether either exception to safe access warrants a production design. [Trial reading](../LANE-REPORT.md)
 
+A second checked file rounds its initialized storage up to the next power of two on growth. Masking the absolute register index by that size minus one preserves every verified live index.
+
 ## Measures
 
 | Property | Measure |

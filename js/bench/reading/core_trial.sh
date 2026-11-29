@@ -2,10 +2,11 @@
 # Reproduce the register, value and page experiment from the repository root.
 set -euo pipefail
 root=$PWD
-work=$root/target/explore
+work=${CORE_TRIAL_WORK:-$root/target/explore}
 reader=$root/js/bench/reading/core_trial.py
 base=4019c5fb551e9145c85e77eacc650d03c4711bb4
 base_src=$root/target/core-base
+first_src=$root/target/core-first
 export CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=8 CARGO_NET_OFFLINE=true HERMES_LEAN_SYS_OFFLINE=1
 export BENCH_CPU=${BENCH_CPU:-72}
 mkdir -p "$work"
@@ -18,6 +19,7 @@ features() {
     case "$1" in
         checked) opts=() ;;
         guard) opts=(--features exact-js-vm/guard-registers) ;;
+        masked) opts=(--features exact-js-vm/masked-registers) ;;
         unchecked) opts=(--features exact-js-vm/unchecked-core) ;;
         direct) opts=(--features exact-js-vm/direct-pages) ;;
         tagged) opts=(--features exact-js-vm/tagged-numbers) ;;
@@ -28,8 +30,9 @@ trial() { python3 "$reader" "$work" "$@"; }
 case "${1:-}" in
 prepare)
     prepared=${CORE_TRIAL_PREPARED:?directory prepared by the LLP 1189 reading}
-    mkdir -p "$base_src"
+    mkdir -p "$base_src" "$first_src"
     git archive "$base" | tar -x -C "$base_src"
+    git archive 76fbead79 | tar -x -C "$first_src"
     build_space
     cargo build --locked --release --manifest-path "$base_src/Cargo.toml" --target-dir "$root/target" \
         -p exact-js-bench --bin exact-js-bench -p exact-js-test262 --bin test262-rust-vm
@@ -41,15 +44,18 @@ prepare)
         cp "$prepared/input/$job".{mjs,hbc,js,hermes.js} "$work/input/"
         (cd "$work" && ./main compile "$job")
     done
-    (cd "$work" && sha256sum --check "$root/js/bench/reading/core-evidence/forms.sha256")
+    (cd "$work" && sed -n '/  input\//p' "$root/js/bench/reading/core-evidence/forms.sha256" | sha256sum --check)
+    sha256sum "$work/g1-hermes"
     for path in "$work"/input/m-*.js; do
         cat "$path" >"${path%.js}.mjs"
         echo 'export { main };' >>"${path%.js}.mjs"
     done
-    for mode in checked guard unchecked direct tagged; do
+    for mode in checked guard unchecked direct tagged masked; do
         features "$mode"
+        manifest=$first_src/Cargo.toml
+        if [[ $mode == masked ]]; then manifest=$root/Cargo.toml; fi
         build_space
-        cargo build --locked --release -p exact-js-bench --bin exact-js-bench \
+        cargo build --manifest-path "$manifest" --target-dir "$root/target" --locked --release -p exact-js-bench --bin exact-js-bench \
             -p exact-js-test262 --bin test262-rust-vm "${opts[@]}"
         cp target/release/exact-js-bench "$work/$mode-final"
         cp target/release/test262-rust-vm "$work/$mode-final-262"
@@ -57,6 +63,12 @@ prepare)
     ;;
 library)
     trial --runners main checked-final guard-final unchecked-final direct-final tagged-final g1-hermes --jobs j4 j5
+    ;;
+masked)
+    trial --runners main checked-final masked-final unchecked-final direct-final g1-hermes --jobs j4 j5
+    ;;
+pairs)
+    trial --runners checked-final unchecked-final --samples 33 --jobs j4 j5
     ;;
 kernels)
     trial --runners main checked-final guard-final unchecked-final direct-final --jobs m-loop \
@@ -69,9 +81,10 @@ extra)
 counts)
     # The only native change to this base reader prints the fuel delta.
     cp js/bench/src/reading.rs "$base_src/js/bench/src/reading.rs"
-    for mode in main checked guard unchecked direct tagged; do
+    for mode in main checked guard unchecked direct tagged masked; do
         opts=()
-        manifest=$root/Cargo.toml
+        manifest=$first_src/Cargo.toml
+        if [[ $mode == masked ]]; then manifest=$root/Cargo.toml; fi
         if [[ $mode == main ]]; then manifest=$base_src/Cargo.toml; else features "$mode"; fi
         build_space
         cargo build --release --locked --target-dir "$root/target/counts" --config profile.release.debug-assertions=true \
@@ -85,7 +98,7 @@ test262)
     for images in 0 1; do
         if (( images )); then export EXACT_TEST262_IMAGES=1; else unset EXACT_TEST262_IMAGES; fi
         "$work/test262-main" run --jobs 4 --records "$work/main.$images.262" >"$work/main.$images.log"
-        for mode in checked guard unchecked direct tagged; do
+        for mode in checked guard unchecked direct tagged masked; do
             "$work/$mode-final-262" run --jobs 4 --records "$work/$mode.$images.262" >"$work/$mode.$images.log"
             cmp "$work/main.$images.262" "$work/$mode.$images.262"
         done
@@ -94,7 +107,7 @@ test262)
 wasm)
     export CORE_TRIAL_INPUT=$work/input
     export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS='-C link-arg=-zstack-size=67108864'
-    for mode in checked guard direct; do
+    for mode in checked guard direct masked; do
         features "$mode"
         build_space
         cargo build --release --locked --target wasm32-unknown-unknown -p exact-js-bench --example core_word_replay "${opts[@]}"
@@ -103,5 +116,5 @@ wasm)
             target/wasm32-unknown-unknown/release/examples/core_word_replay.wasm
     done
     ;;
-*) echo 'usage: core_trial.sh prepare|library|kernels|extra|counts|test262|wasm' >&2; exit 2 ;;
+*) echo 'usage: core_trial.sh prepare|library|masked|pairs|kernels|extra|counts|test262|wasm' >&2; exit 2 ;;
 esac

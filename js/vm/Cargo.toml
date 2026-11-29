@@ -9,6 +9,7 @@ publish = false
 tagged-numbers = []
 unchecked-core = []
 guard-registers = []
+masked-registers = ["guard-registers"]
 direct-pages = ["unchecked-core"]
 
 [dependencies]
