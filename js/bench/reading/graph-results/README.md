@@ -1,0 +1,118 @@
+# Reproducing the load-time graph reading
+
+Run from the repository root on Linux x86-64. The measurements used one logical CPU of an AMD EPYC 9454, Rust 1.97.0, Node 24.13.1 and the benchmark's pinned HBC 99 interpreter. All durations in the raw CSVs are milliseconds. The primary series clocks the eleventh checked call with a monotonic wall clock. Each runner starts in a fresh process, evaluates its module and checks ten warmups before timing. Engine order rotates for each sample. A micro job executes a million iterations, so its milliseconds are also nanoseconds per iteration.
+
+## Inputs and builds
+
+Use the offline environment supplied for the reading, including `BENCH_CPU=70`, `CARGO_INCREMENTAL=0`, `CARGO_BUILD_JOBS=8`, `CARGO_NET_OFFLINE=true`, `HERMES_LEAN_SYS_OFFLINE=1`, `EXACT_TEST262_DIR` and the pinned Bun on PATH. The commands assume Bash. In a reconstruction, keep all builds inside the worktree's own target directory. The following shell function checks space before a build.
+
+```sh
+s=$PWD/target/explore
+w=$s/work
+r=$PWD/js/bench/reading
+mkdir -p "$w"
+disk() { df -h /var/cache/expose-build && test "$(df --output=avail -BG /var/cache/expose-build | tail -1 | tr -cd '0-9')" -ge 20; }
+```
+
+The benchmark executable is built with `disk && cargo build --release --locked -p exact-js-bench --bin exact-js-bench`. Copy `target/release/exact-js-bench` to the path in the first column at the indicated revision. Keep the normal release settings for timed runners. The symbolized builds add `--config profile.release.strip=false`. Production code is identical between the primary graph and the report head.
+
+| Local runner under `$s` | Revision | Executable |
+|---|---|---|
+| main, main-sym | 4019c5fb5 | Packed dispatch, normal and symbolized |
+| scalar | 927287dff | One handler per packed word |
+| chain | 01a7b361b | Fused packed handlers |
+| decoded | b95e2df28 | Fused decoded operands |
+| fused, graph | 8dd9b45e1 | Bounded direct links and guarded helper calls, normal and symbolized |
+| musttail | a4e82b9ec | Explicit sibling calls, built with `RUSTC_BOOTSTRAP=exact_js_vm` and symbols |
+| graph-profile | report head | Symbolized release with `--config 'profile.release.debug="line-tables-only"'` |
+
+For the portable reader and CPU measurements, build the report head's `js/bench/examples/graph_cost.rs` and `js/bench/src/setup.rs` against each VM. For example, from a clean report head, the commands below recreate the main probe while keeping the measurement code identical. Run them in the indicated order. Repeating with the report head gives the graph probe. The historical musttail VM requires the environment flag in the table. Capture the output at each revision before rebuilding the next.
+
+```sh
+git restore --source=4019c5fb5 -- js/vm
+disk && cargo build --locked --release -p exact-js-bench --example graph_cost
+cp target/release/examples/graph_cost "$s/main-probe"
+disk && cargo build --locked --release -p exact-js-bench --example graph_cost --target wasm32-unknown-unknown
+cp target/wasm32-unknown-unknown/release/examples/graph_cost.wasm "$s/main.wasm"
+git restore --source=HEAD -- js/vm
+```
+
+Use `RUSTFLAGS='-C target-feature=+tail-call'` for the extra `main-tc.wasm`, `graph-tc.wasm` and `musttail.wasm` builds. The two default modules need ordinary wasm32. Build `main-count` and `graph-count` with `--target-dir target/js-counts --config profile.release.debug-assertions=true` on the benchmark build command. For the unchanged conformance runner use `disk && cargo build --locked --release -p exact-js-test262 --bin test262-rust-vm` against each VM and retain the executable as `main262` or `graph262`.
+
+Follow the [input preparation instructions](../../README.md) through the asynchronous-package fixture install, then run `disk && python3 "$r/prepare.py" "$w"` with the release benchmark in place. This builds the pinned baseline adapters, generates the micro fixtures and wraps every engine's copy of the same body. The reading only needs its Exact and Hermes outputs. The J4 and J5 body SHA-256 values are `d9b546357bb4fbb52dbe7fdcc133ddf00604c30d5baf65bac36b2c4d23b6679e` and `9dff5f3e43ea014db4dfaf522de127c48457519c56f97953dcd0016056128d4c`. Generate bytecode for the wasm micro jobs and the two synthetic inputs once.
+
+```sh
+(cd "$w" && for j in m-loop m-call-closure1 m-read-shape1; do ../main compile "$j"; done)
+"$s/graph-probe" --pads "$w/input"
+```
+
+## Readings
+
+Each output path must be new. The reader preserves each sample, the zero-based within-round position and the checked fuel difference where the runner provides it. For the native throughput series Exact compiles from the file form before the timer and Hermes loads its separately compiled optimized bytecode. The CPU and wasm probes read separate compilations of the same Exact bytecode.
+
+```sh
+o=$s/repeat
+mkdir -p "$o"
+jobs=$(rg '^(call-|read-|write-|store-|instanceof$)' "$w/input/micro.list" | sed 's/^/m-/')
+python3 "$r/graph.py" "$w" "$o/native.csv" "$s/main" "$s/fused" "$w/g1-hermes" --jobs j4 j5 m-loop $jobs
+python3 "$r/graph.py" "$w" "$o/layout.csv" "$s/main" "$s/scalar" "$s/chain" "$s/decoded" "$w/g1-hermes" --jobs m-loop j4 j5
+python3 "$r/graph.py" "$w" "$o/cpu.csv" "$s/main-probe" "$s/graph-probe" --cpu --jobs j4 j5 pad-0 pad-128
+python3 "$r/graph.py" "$w" "$o/verify.csv" "$s/main-probe" "$s/graph-probe" --verify --jobs j4 j5
+python3 "$r/graph.py" "$w" "$o/restore.csv" "$s/main-probe" "$s/graph-probe" --restore --jobs j4 j5
+python3 "$r/graph.py" "$w" "$o/tail-native.csv" "$s/fused" "$s/musttail" --jobs m-loop j4 j5
+python3 "$r/graph.py" "$w" "$o/wasm.csv" "$s/main.wasm" "$s/graph.wasm" "$s/musttail.wasm" --jobs m-loop pad-0 pad-128 m-call-closure1 m-read-shape1 j4 j5
+python3 "$r/graph.py" "$w" "$o/tail-wasm.csv" "$s/main.wasm" "$s/main-tc.wasm" "$s/graph.wasm" "$s/graph-tc.wasm" "$s/musttail.wasm" --jobs m-loop
+```
+
+The CPU reader measures Linux per-thread scheduled running time around the checked call. Verification is the average of 100 verify-and-drop operations on a loaded file buffer. Restore times one decode and reconstruction of the checkpoint immediately after package initialization and checks the first call. Neither includes the filesystem read. The pad jobs run 100,000 iterations with 0 or 128 extra unconditionally successful CheckFuel words. Subtract their medians and divide by 12.8 for ns per added word, including span overhead. Kernel net times subtract each engine's own median bare loop from its median gross job. Absolute values and paired ratios retain different information on a loaded core.
+
+## Counts, images and qualification
+
+```sh
+for j in j4 j5; do
+    expected=49995000
+    if [ "$j" = j5 ]; then expected=10000; fi
+    for v in main graph; do
+        (cd "$w" && taskset -c "$BENCH_CPU" "../$v-count" counts "$j") >"$o/$v-$j.counts"
+        taskset -c "$BENCH_CPU" "$s/$v-probe" "$w/input/$j.exbc" --replay "$expected" >"$o/$v-$j.replay"
+    done
+    cmp "$o/main-$j.replay" "$o/graph-$j.replay"
+    taskset -c "$BENCH_CPU" "$s/hermes-count" "$w/input/$j.hbc" "$expected" >"$o/hermes-$j.counts"
+done
+for v in main graph; do
+    "$s/${v}262" run --jobs 4 --records "$o/$v.tsv"
+    EXACT_TEST262_IMAGES=1 "$s/${v}262" run --jobs 4 --records "$o/$v-images.tsv"
+done
+cmp "$o/main.tsv" "$o/graph.tsv"
+cmp "$o/main-images.tsv" "$o/graph-images.tsv"
+disk && cargo test --release --locked -p exact-js-vm -p exact-js-bench --no-fail-fast
+disk && cargo test --release --locked --target-dir target/js-counts --config profile.release.debug-assertions=true -p exact-js-vm -p exact-js-bench --no-fail-fast
+```
+
+The Test262 record digest for both modes on both VMs was `96010177c22d572efa8ef14bd718331d3146c846638a09617a7b974032ebf4a0`. Each TSV records the path, status and diagnostic. The statuses were 1,178 passed, 36,887 passed-strict, 9,890 failed, 3,169 unsupported, 691 refused and 499 trapped. The `fuel_cuts_a_fused_run` test rejected skipping the first fused transfer, and `a_jump_to_a_linked_call` rejected bypassing the actual callee check. The release build also needs a type annotation for an existing heap-cap test's iterator sum.
+
+Each row of counters.csv gives the whole eleventh call. Divide by 10,000 to obtain the per-record or per-step rate. Exact allocations count heap records. Exact calls sum mutually exclusive callee kinds and omit the overlapping route counters. Hermes sums explicit call/construct opcodes including CallBuiltin. Its allocation count and bytes come from the Hades cell constructor notification. The separately instrumented Hermes executable only supplies counts. The timing executable uses the stock pinned release bundle.
+
+Build that counting executable without editing the supplied Hermes source. The shell variable `compiler` is the absolute path reported as `HERMES_LEAN_HERMESC_PATH` by the verified bundle.
+
+```sh
+src=$TMPDIR/hermes-src
+build=$PWD/target/graph-hermes-counts
+compiler=$(sed -n 's/^cargo:rustc-env=HERMES_LEAN_HERMESC_PATH=//p' target/g1-hermes-bundle/debug/build/hermes-lean-sys-*/output | sort -u)
+disk && cmake -S "$src" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DHERMESVM_PROFILER_OPCODE=ON -DHERMES_MEMORY_INSTRUMENTATION=ON -DHERMES_ENABLE_INTL=OFF -DHERMES_ENABLE_DEBUGGER=OFF -DHERMES_ENABLE_TEST_SUITE=OFF -DHERMES_ENABLE_TOOLS=OFF
+mkdir -p "$build/bin"
+cp "$compiler" "$build/bin/hermesc"
+disk && cmake --build "$build" --target hermesvm_a -j8
+disk && c++ -std=c++20 -O3 -DNDEBUG -I "$src/API" -I "$src/API/jsi" -I "$src/public" -I "$src/include" "$r/graph-hermes-counts.cc" -Wl,--wrap=_ZN6hermes2vm6GCBase8newAllocEPKNS0_6GCCellEj -Wl,--start-group "$build/lib/libhermesvm_a.a" "$build/jsi/libjsi.a" "$build/external/boost/boost_1_86_0/libs/context/libboost_context.a" -Wl,--end-group -licui18n -licuuc -licudata -ltinfo -ldl -pthread -lm -o "$s/hermes-count"
+```
+
+## CPU sampling
+
+The supplied thread CPU signal sampler records the executing PC and inline locations. For baseline-profile.csv use the top symbol in the baseline stack. For profile.csv group the final graph at its first VM source location. Categories include any semantic work LLVM inlines there. The whole process includes bytecode verification, module initialization and 33 checked calls. The sampling measurements are separate from the eleven timing observations.
+
+```sh
+for j in j4 j5; do
+    (cd "$w" && taskset -c "$BENCH_CPU" env LD_PRELOAD="$TMPDIR/js-g1/sample.so" G1_SAMPLE_OUT="$o/final-$j.pc" ../graph-profile "$j" 10 3 bytecode)
+done
+python3 "$r/graph-profile.py" "$TMPDIR/js-g1/symbols.py" "$o"/final-*.pc >"$o/profile.csv"
+```

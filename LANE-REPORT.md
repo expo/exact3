@@ -1,0 +1,24 @@
+J4 took 500.56 → 440.98 ms (1.000 → 0.881× main, 18.62 → 16.40× Hermes), and J5 took 622.10 → 599.74 ms (1.000 → 0.964× main, 22.29 → 21.49× Hermes).
+
+Eleven fresh processes per engine and workload rotated on CPU 70. The eleventh checked call in each process was timed. Hermes took 26.88 and 27.91 ms. Paired median graph/main ratios were 0.959 and 0.952. J4's 12% ratio-of-medians improvement overstates the consistency of the gain.
+
+At verification, each original PC gets a Rust function pointer, five decoded operands and a span. Branch operands are verified node indices. Numeric constants, helper identities and literal widths bind once. Repeated sequences share precompiled handlers. A linked helper still checks the live callee. Dynamic closures, allocation and suspension use the existing VM.
+
+Every original PC remains enterable. A fuel cut shortens a slice, and a guard exit identifies the first unexecuted operation. The graph borrows a frame across branches and commits the original fuel before an effect. The VM retains safe Rust, portable bytecode updates, wasm32 and deterministic fuel. An in-memory fork shares the immutable program. An encoded image holds bytecode and original PCs and rebuilds the graph at restore.
+
+| Per record or step | Instructions | Calls | Allocations | Handle lookups |
+|---|---:|---:|---:|---:|
+| J4 main → graph | 1,535.01 | 20.00 | 55.00 | 1,156.15 → 1,150.15 |
+| J4 Hermes | 544.00 | 24.00 | 20.00 | n/a |
+| J5 main → graph | 1,800.77 | 60.71 | 65.83 | 2,292.31 → 2,290.30 |
+| J5 Hermes | 609.49 | 54.56 | 27.33 | n/a |
+
+Exact calls count entries by callee kind. Hermes calls count explicit call and construct opcodes, allocations count GC cells, and its references have no corresponding Exact handle-table lookup. J4/J5 averaged 975/1,125 graph entries per record/step. Guarded helper links ran 2.0/48.5 times.
+
+The bare loop took 92.44 → 41.11 ns per iteration (Hermes 6.30). A one-argument closure after subtracting each engine's loop took 88.60 → 90.31 ns (Hermes 9.98). A scalar handler per packed word regressed the loop 90.11 → 98.26 ns in its own interleaved series. Fusing packed words reached 61.34 ns and decoding their operands reached 55.17 ns.
+
+Node storage is 32 bytes per instruction on x86-64 and 28 on wasm32. Main uses 8 bytes plus a 24-byte spill for a wide word. J4/J5 decoded instruction storage grows from 0.51/0.93 MB to 1.87/3.34 MB natively. This is shared verified-program memory outside the realm's logical charge.
+
+All 52,314 Test262 file records matched main byte for byte in both ordinary and image runs, including 38,065 passes and 14,249 existing non-passes. Both changed crates passed their release suites. J4/J5 returned 49,995,000/10,000 through eleven turns from live, forked and decoded realms. Fuel and charge matched each turn and snapshot bytes matched at turns 0 and 11.
+
+[Commands, measurements and counter definitions](js/bench/reading/graph-results/README.md). Measured VM revision `8dd9b45e1`. The report revision is `git rev-parse HEAD`.
