@@ -671,6 +671,8 @@ Each stage lands alone with every check of its gate passing on the merged tree. 
 
 After C2, a fork under W9: direct arena indices in place of the handle table, worth ×1.07 to ×1.13 on property and composite kernels, taken only when no built-in reachable from a collection holds a handle in a local. With every stage, J4 and J5 are expected near P1's composite predictions (J4 about 25 ms, J5 about 23 to 39 ms); the composites leave out dictionary objects, megamorphic sites, string keys, exceptions and promises, which is where the prediction can fail.
 
+A load-time alternative to D1 gives every verified PC a process-local handler and decoded operands. Constant register sequences share a handler, branches name original PCs, and the first effect or exhausted fuel credit returns control with its exact PC. In an encoded image these nodes are reconstructed from the bytecode. The [graph reading](../LANE-REPORT.md) measures the price of the representation against D1 and O1 independently of C1 through G1.
+
 ## Measures
 
 | Property | Measure |
