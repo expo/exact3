@@ -1,4 +1,4 @@
-use crate::{dispatch::Word, reduction::Reduction, string::Index, wire::*, V};
+use crate::{dispatch::Node, reduction::Reduction, string::Index, wire::*, V};
 use exact_js_vm_api::{bytecode::*, BuiltinUnit, Refusal};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -31,19 +31,9 @@ pub(crate) struct Body {
     pub registers: u32,
     pub preserve_args: bool,
     pub captures: u32,
-    pub code: Vec<Word>,
-    pub graph: Box<[crate::graph::Handler]>,
-    pub wide: Vec<Instruction>,
+    pub code: Box<[Node]>,
     pub reductions: Vec<Reduction>,
     pub handlers: Vec<HandlerRange>,
-}
-impl Body {
-    pub(super) fn unpack(&self, word: Word) -> Instruction {
-        let scalar = word
-            .reduction_index()
-            .map_or(word, |index| self.reductions[index].original);
-        scalar.unpack(&self.wide)
-    }
 }
 pub(crate) struct Program {
     pub feedback_sites: usize,
@@ -378,6 +368,13 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
     } else {
         globals
     };
+    let helpers: Vec<_> = constants
+        .iter()
+        .map(|c| match c {
+            Literal::String(name) if name.starts_with(b"\0") => V::builtin("global", name),
+            _ => None,
+        })
+        .collect();
     let mut rows = 0;
     for (sites, registers, captures, code, handlers) in decoded {
         let site_row = if sites == 0 {
@@ -389,30 +386,26 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
         let preserve_args = code
             .iter()
             .any(|i| matches!(i.op, Op::RestArgs | Op::CallExport));
-        let mut wide = Vec::new();
-        let mut words: Vec<_> = code
+        let mut nodes: Box<[_]> = code
             .iter()
-            .copied()
-            .map(|inst| Word::pack(inst, &mut wide))
+            .map(|&inst| Node::new(inst, &constants, &helpers))
             .collect();
-        let reductions = Reduction::lower(&code, &mut words);
-        Word::set_spans(&mut words);
+        let reductions = Reduction::lower(&code, &mut nodes);
+        Node::link(&mut nodes);
         functions.push(Body {
             sites,
             site_row,
             preserve_args,
             registers,
             captures,
-            graph: crate::graph::link(&words),
-            code: words,
-            wide,
+            code: nodes,
             reductions,
             handlers,
         })
     }
     for body in &functions {
         for word in &body.code {
-            let inst = body.unpack(*word);
+            let inst = word.instruction();
             if inst.op == Op::NewClosure {
                 require(
                     inst.args[3] == functions[inst.args[1] as usize].captures,
@@ -425,13 +418,6 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
         .iter()
         .try_fold(0usize, |n, f| n.checked_add(f.sites as usize))
         .ok_or_else(|| invalid("feedback site count"))?;
-    let helpers = constants
-        .iter()
-        .map(|c| match c {
-            Literal::String(name) if name.starts_with(b"\0") => V::builtin("global", name),
-            _ => None,
-        })
-        .collect();
     Ok(VerifiedBytecode(Rc::new(Program {
         feedback_sites,
         units,

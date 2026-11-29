@@ -203,30 +203,30 @@ impl<'a> InlineReads<'a> {
     /// A string constant this turn already made: its value and the fuel the
     /// general path debits for it, the bytes a new string of it would take.
     #[inline]
-    pub(super) fn constant(
-        &self,
-        word: dispatch::Word,
-        constants: &[verify::Literal],
-    ) -> Option<(usize, V, u64)> {
-        let (dest, index) = word.immediate_operands(exact_js_vm_api::bytecode::Op::LoadConst)?;
-        let verify::Literal::String(bytes) = constants.get(index as usize)? else {
+    pub(super) fn constant(&self, node: &dispatch::Node) -> Option<(usize, V, u64)> {
+        let [dest, index, bytes, _, bound] = node.args;
+        if bound != 0 {
             return None;
-        };
+        }
         let (strings, generation) = self.turn_strings?;
         let &(value, made) = strings.get(index as usize)?;
-        (made == generation).then_some((dest as usize, value, bytes.len() as u64))
+        (made == generation).then_some((dest as usize, value, u64::from(bytes)))
     }
 
-    pub(super) fn execute(&mut self, word: dispatch::Word, regs: &[V]) -> Option<(usize, V, u64)> {
-        use exact_js_vm_api::bytecode::Op;
-        if let Some([a, b, key, site]) = word.packed_operands(Op::GetProp) {
-            let (value, fuel) = self.property(regs[b as usize], key, site)?;
-            return Some((a as usize, value, fuel));
+    pub(super) fn execute(&mut self, node: &dispatch::Node, regs: &[V]) -> Option<(usize, V, u64)> {
+        let [a, b, c, d, _] = node.args;
+        match node.tag {
+            dispatch::GET_PROP => {
+                let (value, fuel) = self.property(regs[b as usize], c, d)?;
+                Some((a as usize, value, fuel))
+            }
+            dispatch::GET_ELEM => {
+                let index = Realm::index(regs[c as usize])?;
+                let value = self.heap.packed_array_element(regs[b as usize], index)?;
+                Some((a as usize, value, 0))
+            }
+            _ => None,
         }
-        let [a, b, c, _] = word.packed_operands(Op::GetElem)?;
-        let index = Realm::index(regs[c as usize])?;
-        let value = self.heap.packed_array_element(regs[b as usize], index)?;
-        Some((a as usize, value, 0))
     }
 
     fn property(&mut self, receiver: V, key: u32, site: u32) -> Option<(V, u64)> {

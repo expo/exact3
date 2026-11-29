@@ -190,11 +190,7 @@ impl Realm {
             // the span; earlier schedules keep the general path's reservations.
             let bitwise = p.fuel_version >= 7;
             // The seeded helper search leaves every `CoreGlobal` to the general path.
-            let helpers: &[Option<V>] = if self.seeded(counts::Seed::HelperSearch) {
-                &[]
-            } else {
-                &p.helpers
-            };
+            let helpers = !self.seeded(counts::Seed::HelperSearch);
             let mut pc = f.pc;
             let inst = loop {
                 if self.remaining == 0 {
@@ -202,7 +198,7 @@ impl Realm {
                     return Err(Failure::Limit(LimitKind::Fuel));
                 }
                 let start = pc as usize;
-                let first = body.code[start];
+                let first = &body.code[start];
                 if let Some(index) = first.reduction_index() {
                     if self.reduce_bytes(&body.reductions[index], base).is_some() {
                         #[cfg(debug_assertions)]
@@ -210,7 +206,7 @@ impl Realm {
                         continue;
                     }
                 }
-                let span = first.span().min(self.remaining) as usize;
+                let span = u64::from(first.span).min(self.remaining) as usize;
                 let mut cold = None;
                 let mut extra = 0;
                 let mut end = span;
@@ -232,7 +228,6 @@ impl Realm {
                     globals: &mut state.globals,
                     heap: &state.heap,
                     closure,
-                    constants: &p.constants,
                     helpers,
                     bitwise,
                     target: u32::MAX,
@@ -247,13 +242,13 @@ impl Realm {
                     let words = &body.code[position..start + end];
                     #[cfg(debug_assertions)]
                     counts::bump(&state.counts.graph_entries, 1);
-                    let edge = body.graph[position](words, &mut frame);
+                    let edge = (words[0].entry)(words, &mut frame);
                     #[cfg(debug_assertions)]
                     for word in &words[..match edge {
                         Ok(n) => n,
                         Err(n) => n + 1,
                     }] {
-                        counts::bump(&state.counts.ops[word.opcode() as usize], 1);
+                        counts::bump(&state.counts.ops[word.tag as usize], 1);
                     }
                     let prefix = match edge {
                         Ok(count) => {
@@ -263,14 +258,14 @@ impl Realm {
                         Err(prefix) => prefix,
                     };
                     offset += prefix + 1;
-                    let word = words[prefix];
+                    let word = &words[prefix];
                     #[cfg(debug_assertions)]
                     if (seeded && word.seeded_general()) || (record_words && word.reads_record()) {
                         cold = Some(word);
                         break;
                     }
                     let read = if word.loads_constant() {
-                        inline.constant(word, &p.constants)
+                        inline.constant(word)
                     } else {
                         let read = inline.execute(word, frame.regs);
                         #[cfg(debug_assertions)]
@@ -308,7 +303,7 @@ impl Realm {
                 self.spend(used as u64 + extra)?;
                 let Some(word) = cold else { continue };
                 self.frames.last_mut().unwrap().pc = pc;
-                let inst = body.unpack(word);
+                let inst = word.instruction();
                 #[cfg(debug_assertions)]
                 counts::bump(&self.state.counts.general[inst.op as usize], 1);
                 break inst;

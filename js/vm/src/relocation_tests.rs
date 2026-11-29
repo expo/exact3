@@ -176,7 +176,7 @@ fn seeded_every_global_operand_of_an_older_checkpoint_is_relocated() {
             let verified = verify::verify_checkpoint_bytecode(&legacy, verify::LINKED).unwrap();
             for body in &verified.0.functions {
                 for (pc, word) in body.code.iter().enumerate() {
-                    let inst = body.unpack(*word);
+                    let inst = word.instruction();
                     for (i, kind) in inst.op.operands().iter().enumerate() {
                         assert!(
                             *kind != Operand::Global || !(2..=4).contains(&inst.args[i]),

@@ -1,6 +1,7 @@
 //! Executable words are derived from verified instructions. The wire format
 //! and instruction indices stay the same, including in stack traces.
 use crate::{
+    graph::{self, Handler},
     heap::{self, Heap},
     verify::{Instruction, Literal},
     HandleKind as K, V,
@@ -11,8 +12,8 @@ macro_rules! opcode {
     ($($linear:ident => $linear_id:ident),+; $($end:ident => $end_id:ident),+) => {
         $(pub(super) const $linear_id: u8 = Op::$linear as u8;)+
         $(pub(super) const $end_id: u8 = Op::$end as u8;)+
-        pub(super) fn handler(word: Word) -> crate::graph::Handler {
-            match word.opcode() {
+        pub(super) fn handler(tag: u8) -> crate::graph::Handler {
+            match tag {
                 $($linear_id => crate::graph::scalar::<$linear_id>,)+
                 $($end_id => crate::graph::scalar::<$end_id>,)+
                 _ => crate::graph::slow,
@@ -98,123 +99,119 @@ const SPAN_CASES: [bool; 256] = {
 const WIDE: u8 = u8::MAX;
 const REDUCTION: u8 = WIDE - 1;
 const OPERAND_MASK: u64 = 0xfff;
-const SPAN_SHIFT: u32 = 52;
-const MAX_SPAN: u64 = 1024;
+const MAX_SPAN: u16 = 1024;
 
+/// Both edges and captures are process-local. The last three operand slots of
+/// a scalar constant or helper hold its bound immediate, or the string length
+/// and an unset bound flag. A reduction uses its otherwise unused fifth slot.
 #[derive(Clone, Copy)]
-pub(super) struct Word(u64);
-impl Word {
-    pub(super) fn opcode(self) -> u8 {
-        self.0 as u8
-    }
-    pub(super) fn reduction(index: usize) -> Self {
-        Self((index as u64) << 8 | u64::from(REDUCTION))
-    }
-
-    pub(super) fn reduction_index(self) -> Option<usize> {
-        (self.0 as u8 == REDUCTION).then_some((self.0 >> 8) as usize)
-    }
-
-    pub(super) fn pack(inst: Instruction, wide: &mut Vec<Instruction>) -> Self {
+pub(super) struct Node {
+    pub entry: Handler,
+    pub args: [u32; 5],
+    pub op: Op,
+    pub tag: u8,
+    pub span: u16,
+}
+impl Node {
+    pub(super) fn new(inst: Instruction, constants: &[Literal], helpers: &[Option<V>]) -> Self {
         let [a, b, c, d, e] = inst.args;
-        if IMMEDIATE[inst.op as usize] {
-            // The register field and the immediate, by operand order.
-            let (reg, imm) = match inst.op {
-                Op::Jump => (0, a),
-                Op::StoreGlobal => (b, a),
-                _ => (a, b),
+        let fits = if IMMEDIATE[inst.op as usize] {
+            let reg = match inst.op {
+                Op::Jump => 0,
+                Op::StoreGlobal => b,
+                _ => a,
             };
-            if reg <= OPERAND_MASK as u32 {
-                return Self(u64::from(inst.op as u8) | u64::from(reg) << 8 | u64::from(imm) << 20);
-            }
-        } else if (a | b | c) <= OPERAND_MASK as u32 && d <= u8::MAX.into() && e == 0 {
-            return Self(
-                u64::from(inst.op as u8)
-                    | u64::from(a) << 8
-                    | u64::from(b) << 20
-                    | u64::from(c) << 32
-                    | u64::from(d) << 44,
-            );
+            reg <= OPERAND_MASK as u32
+        } else {
+            (a | b | c) <= OPERAND_MASK as u32 && d <= u8::MAX.into() && e == 0
+        };
+        let tag = if fits { inst.op as u8 } else { WIDE };
+        let mut node = Self {
+            entry: handler(tag),
+            tag,
+            op: inst.op,
+            span: 1,
+            args: inst.args,
+        };
+        let bound = match inst.op {
+            Op::LoadConst => match &constants[b as usize] {
+                Literal::Word(value) => Some(*value),
+                Literal::String(bytes) => {
+                    node.args[2] = bytes.len() as u32;
+                    None
+                }
+            },
+            Op::CoreGlobal => helpers[b as usize],
+            _ => None,
+        };
+        if let Some(value) = bound {
+            node.args[2] = value.bits() as u32;
+            node.args[3] = (value.bits() >> 32) as u32;
+            node.args[4] = 1;
         }
-        let index = wide.len() as u64;
-        wide.push(inst);
-        Self(index << 8 | u64::from(WIDE))
+        node
     }
 
-    pub(super) fn set_spans(code: &mut [Self]) {
+    #[inline(always)]
+    fn bound(&self) -> Option<V> {
+        (self.args[4] != 0)
+            .then(|| V::word(u64::from(self.args[2]) | (u64::from(self.args[3]) << 32)))
+    }
+
+    pub(super) fn reduction(&mut self, index: usize) {
+        self.tag = REDUCTION;
+        self.args[4] = index as u32;
+        self.entry = graph::slow;
+    }
+    pub(super) fn reduction_index(&self) -> Option<usize> {
+        (self.tag == REDUCTION).then_some(self.args[4] as usize)
+    }
+
+    pub(super) fn link(nodes: &mut [Self]) {
+        let tags: Vec<_> = nodes.iter().map(|n| n.tag).collect();
         let mut tail = 0;
-        for word in code.iter_mut().rev() {
-            if word.reduction_index().is_some() {
-                tail = 0;
-                continue;
-            }
-            // A branch or a potentially effectful instruction may end a span.
-            tail = if linear(word.0 as u8) {
+        for (pc, node) in nodes.iter_mut().enumerate().rev() {
+            tail = if linear(node.tag) {
                 (tail + 1).min(MAX_SPAN)
             } else {
                 1
             };
-            word.0 = (word.0 & ((1 << SPAN_SHIFT) - 1)) | ((tail - 1) << SPAN_SHIFT);
+            node.span = tail;
+            if node.tag == REDUCTION {
+                tail = 0;
+            }
+            if let Some(handler) = graph::fused(&tags[pc..]) {
+                node.entry = handler;
+            }
         }
     }
 
-    pub(super) fn span(self) -> u64 {
-        (self.0 >> SPAN_SHIFT) + 1
-    }
-
-    /// The operands of a word in the register format.
-    pub(super) fn packed_operands(self, op: Op) -> Option<[u32; 4]> {
-        debug_assert!(!IMMEDIATE[op as usize]);
-        (self.0 as u8 == op as u8).then(|| {
-            [
-                self.a() as u32,
-                self.b() as u32,
-                self.c() as u32,
-                (self.0 >> 44) as u8 as u32,
-            ]
-        })
-    }
-
-    pub(super) fn unpack(self, wide: &[Instruction]) -> Instruction {
-        if self.0 as u8 == WIDE {
-            return wide[(self.0 >> 8) as usize];
-        }
-        let op = Op::decode(self.0 as u8).unwrap();
-        if IMMEDIATE[op as usize] {
-            let (reg, imm) = (self.a() as u32, self.imm());
-            let args = match op {
-                Op::Jump => [imm, 0, 0, 0, 0],
-                Op::StoreGlobal => [imm, reg, 0, 0, 0],
-                _ => [reg, imm, 0, 0, 0],
-            };
-            return Instruction { op, args };
-        }
+    pub(super) fn instruction(&self) -> Instruction {
         Instruction {
-            op: Op::decode(self.0 as u8).unwrap(),
-            args: [
-                self.a() as u32,
-                self.b() as u32,
-                self.c() as u32,
-                (self.0 >> 44) as u8 as u32,
-                0,
-            ],
+            op: self.op,
+            args: self.args,
         }
     }
 
     /// Whether a seeded realm sends this word down the general path: one of
     /// the span cases, or an immediate the register format could not hold.
     #[cfg(debug_assertions)]
-    pub(super) fn seeded_general(self) -> bool {
-        let opcode = self.0 as u8;
+    pub(super) fn seeded_general(&self) -> bool {
+        let opcode = self.tag;
         SPAN_CASES[opcode as usize]
-            || (IMMEDIATE[opcode as usize] && self.imm() > OPERAND_MASK as u32)
+            || (IMMEDIATE[opcode as usize]
+                && (if matches!(opcode, JUMP | STORE_GLOBAL) {
+                    self.args[0]
+                } else {
+                    self.args[1]
+                }) > OPERAND_MASK as u32)
     }
 
     /// Whether the word reads a captured variable's record, which a realm
     /// seeded to read record words one at a time leaves to the general path.
     #[cfg(debug_assertions)]
-    pub(super) fn reads_record(self) -> bool {
-        matches!(self.0 as u8, LOAD_UPVALUE | LOAD_CELL)
+    pub(super) fn reads_record(&self) -> bool {
+        matches!(self.tag, LOAD_UPVALUE | LOAD_CELL)
     }
 
     #[inline(always)]
@@ -223,69 +220,51 @@ impl Word {
     }
 
     #[inline(always)]
-    pub(super) fn loads_constant(self) -> bool {
-        self.0 as u8 == LOAD_CONST
-    }
-
-    /// The register and immediate of a word in the immediate format.
-    pub(super) fn immediate_operands(self, op: Op) -> Option<(u32, u32)> {
-        debug_assert!(IMMEDIATE[op as usize]);
-        (self.0 as u8 == op as u8).then(|| (self.a() as u32, self.imm()))
-    }
-
-    fn imm(self) -> u32 {
-        (self.0 >> 20) as u32
-    }
-    fn a(self) -> usize {
-        ((self.0 >> 8) & OPERAND_MASK) as usize
-    }
-    fn b(self) -> usize {
-        ((self.0 >> 20) & OPERAND_MASK) as usize
-    }
-    fn c(self) -> usize {
-        ((self.0 >> 32) & OPERAND_MASK) as usize
+    pub(super) fn loads_constant(&self) -> bool {
+        self.tag == LOAD_CONST
     }
 
     #[inline(always)]
     pub(super) fn step(
-        self,
+        &self,
         opcode: u8,
         regs: &mut [V],
         globals: &mut [V],
         heap: &Heap,
         closure: V,
-        constants: &[Literal],
         pc: &mut u32,
     ) -> bool {
-        let a = self.a();
-        let b = self.b();
+        let a = self.args[0] as usize;
+        let b = self.args[1] as usize;
         macro_rules! numeric {
             ($op:ident) => {{
-                let (Some(x), Some(y)) = (regs[b].as_number(), regs[self.c()].as_number()) else {
+                let (Some(x), Some(y)) =
+                    (regs[b].as_number(), regs[self.args[2] as usize].as_number())
+                else {
                     return false;
                 };
                 number_binary(Op::$op, x, y)
             }};
         }
         let v = match opcode {
-            LOAD_INT => V::int(self.imm() as i32),
+            LOAD_INT => V::int(self.args[1] as i32),
             LOAD_UNDEF => V::UNDEFINED,
             LOAD_NULL => V::NULL,
             LOAD_BOOL => V::bool(b != 0),
-            LOAD_GLOBAL => globals[self.imm() as usize],
+            LOAD_GLOBAL => globals[b],
             LOAD_CONST => {
-                let Literal::Word(word) = constants[self.imm() as usize] else {
+                let Some(word) = self.bound() else {
                     return false;
                 };
                 word
             }
             // The reserved globals record their publication on the general path.
             STORE_GLOBAL => {
-                let global = self.imm() as usize;
+                let global = a;
                 if (2..=4).contains(&global) {
                     return false;
                 }
-                globals[global] = regs[a];
+                globals[global] = regs[b];
                 return true;
             }
             LOAD_UPVALUE => {
@@ -304,7 +283,7 @@ impl Word {
             CHECK_BINDING => return regs[a] != globals[b],
             CHECK_FUEL => return true,
             JUMP => {
-                *pc = self.imm();
+                *pc = self.args[0];
                 return true;
             }
             JUMP_IF_FALSE | JUMP_IF_TRUE => {
@@ -312,7 +291,7 @@ impl Word {
                     return false;
                 };
                 if test == (opcode == JUMP_IF_TRUE) {
-                    *pc = self.imm();
+                    *pc = self.args[1];
                 }
                 return true;
             }
@@ -329,7 +308,7 @@ impl Word {
                 V::bool(!test)
             }
             STRICT_EQ => {
-                let Some(equal) = strictly_equal(regs[b], regs[self.c()]) else {
+                let Some(equal) = strictly_equal(regs[b], regs[self.args[2] as usize]) else {
                     return false;
                 };
                 V::bool(equal)
@@ -351,7 +330,7 @@ impl Word {
     }
 }
 
-impl Word {
+impl Node {
     /// The span cases `step` leaves out, so the hottest opcodes' loop stays
     /// small: a jump on a value that is not a boolean, loose equality, the
     /// bitwise operators and resolved core helpers. Before fuel schedule 7
@@ -359,43 +338,45 @@ impl Word {
     /// reserves a root for each operand as it did then.
     #[inline(always)]
     pub(super) fn step_rare(
-        self,
+        &self,
         opcode: u8,
         regs: &mut [V],
-        helpers: &[Option<V>],
+        helpers: bool,
         bitwise: bool,
         pc: &mut u32,
     ) -> bool {
-        let (a, b) = (self.a(), self.b());
+        let (a, b) = (self.args[0] as usize, self.args[1] as usize);
         let v = match opcode {
             JUMP_IF_FALSE | JUMP_IF_TRUE => {
                 let Some(test) = truthy(regs[a]) else {
                     return false;
                 };
                 if test == (opcode == JUMP_IF_TRUE) {
-                    *pc = self.imm();
+                    *pc = self.args[1];
                 }
                 return true;
             }
             EQ => {
-                let Some(equal) = loosely_equal(regs[b], regs[self.c()]) else {
+                let Some(equal) = loosely_equal(regs[b], regs[self.args[2] as usize]) else {
                     return false;
                 };
                 V::bool(equal)
             }
             BIT_AND | BIT_OR | BIT_XOR | SHL | SHR | USHR => {
-                let (true, Some(x), Some(y)) =
-                    (bitwise, regs[b].as_number(), regs[self.c()].as_number())
-                else {
+                let (true, Some(x), Some(y)) = (
+                    bitwise,
+                    regs[b].as_number(),
+                    regs[self.args[2] as usize].as_number(),
+                ) else {
                     return false;
                 };
                 self::bitwise(opcode, x, y)
             }
             CORE_GLOBAL => {
-                let Some(Some(helper)) = helpers.get(b) else {
+                let Some(helper) = self.bound().filter(|_| helpers) else {
                     return false;
                 };
-                *helper
+                helper
             }
             _ => return false,
         };

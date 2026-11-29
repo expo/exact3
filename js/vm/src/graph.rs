@@ -1,19 +1,13 @@
 //! The executable graph is indexed by verified instruction PC. Branches, saved
 //! frames and exception handlers therefore all enter the same address space.
-use crate::{
-    dispatch::{self, Word},
-    heap::Heap,
-    verify::Literal,
-    V,
-};
+use crate::{dispatch::Node, heap::Heap, V};
 
 pub(super) struct Activation<'a> {
     pub regs: &'a mut [V],
     pub globals: &'a mut [V],
     pub heap: &'a Heap,
     pub closure: V,
-    pub constants: &'a [Literal],
-    pub helpers: &'a [Option<V>],
+    pub helpers: bool,
     pub bitwise: bool,
     pub target: u32,
     #[cfg(debug_assertions)]
@@ -25,17 +19,10 @@ pub(super) struct Activation<'a> {
 /// Success gives the number executed. An exit gives the number executed
 /// before the word whose guard failed. Its register writes still belong to
 /// the general interpreter and its instruction fuel has yet to be charged.
-pub(super) type Handler = fn(&[Word], &mut Activation) -> Result<usize, usize>;
-
-pub(super) fn link(words: &[Word]) -> Box<[Handler]> {
-    let tags: Vec<_> = words.iter().map(|w| w.opcode()).collect();
-    (0..words.len())
-        .map(|pc| fused(&tags[pc..]).unwrap_or_else(|| dispatch::handler(words[pc])))
-        .collect()
-}
+pub(super) type Handler = fn(&[Node], &mut Activation) -> Result<usize, usize>;
 
 #[inline(always)]
-fn apply(word: Word, op: u8, frame: &mut Activation) -> bool {
+fn apply(word: &Node, op: u8, frame: &mut Activation) -> bool {
     #[cfg(debug_assertions)]
     if (frame.seeded && word.seeded_general()) || (frame.record_words && word.reads_record()) {
         return false;
@@ -46,9 +33,8 @@ fn apply(word: Word, op: u8, frame: &mut Activation) -> bool {
         frame.globals,
         frame.heap,
         frame.closure,
-        frame.constants,
         &mut frame.target,
-    ) || (Word::rare(op)
+    ) || (Node::rare(op)
         && word.step_rare(
             op,
             frame.regs,
@@ -58,8 +44,8 @@ fn apply(word: Word, op: u8, frame: &mut Activation) -> bool {
         ))
 }
 
-pub(super) fn scalar<const OP: u8>(words: &[Word], frame: &mut Activation) -> Result<usize, usize> {
-    if apply(words[0], OP, frame) {
+pub(super) fn scalar<const OP: u8>(words: &[Node], frame: &mut Activation) -> Result<usize, usize> {
+    if apply(&words[0], OP, frame) {
         Ok(1)
     } else {
         Err(0)
@@ -80,11 +66,11 @@ const fn pack(tags: &[u8]) -> u64 {
 }
 
 fn chain<const N: usize, const OPS: u64>(
-    words: &[Word],
+    words: &[Node],
     frame: &mut Activation,
 ) -> Result<usize, usize> {
     let Some(words) = words.first_chunk::<N>() else {
-        return if apply(words[0], OPS as u8, frame) {
+        return if apply(&words[0], OPS as u8, frame) {
             Ok(1)
         } else {
             Err(0)
@@ -92,7 +78,7 @@ fn chain<const N: usize, const OPS: u64>(
     };
     macro_rules! one {
         ($i:literal) => {
-            if N > $i && !apply(words[$i], (OPS >> (8 * $i)) as u8, frame) {
+            if N > $i && !apply(&words[$i], (OPS >> (8 * $i)) as u8, frame) {
                 return Err($i);
             }
         };
@@ -108,7 +94,7 @@ fn chain<const N: usize, const OPS: u64>(
     Ok(N)
 }
 
-fn fused(tags: &[u8]) -> Option<Handler> {
+pub(super) fn fused(tags: &[u8]) -> Option<Handler> {
     use crate::dispatch::*;
     macro_rules! sequences {
         ($( [$($op:ident),+] ),+ $(,)?) => {
@@ -163,7 +149,7 @@ fn fused(tags: &[u8]) -> Option<Handler> {
     ]
 }
 
-pub(super) fn slow(_: &[Word], _: &mut Activation) -> Result<usize, usize> {
+pub(super) fn slow(_: &[Node], _: &mut Activation) -> Result<usize, usize> {
     Err(0)
 }
 
@@ -175,13 +161,15 @@ mod tests {
 
     #[test]
     fn a_move_node_reads_its_bound_operands_and_keeps_other_registers() {
-        let word = Word::pack(
+        let mut nodes = [Node::new(
             Instruction {
                 op: Op::Move,
                 args: [2, 0, 0, 0, 0],
             },
-            &mut vec![],
-        );
+            &[],
+            &[],
+        )];
+        Node::link(&mut nodes);
         let mut regs = [V::int(17), V::int(39), V::UNDEFINED];
         let heap = Heap::new(1 << 20);
         let mut frame = Activation {
@@ -189,8 +177,7 @@ mod tests {
             globals: &mut [],
             heap: &heap,
             closure: V::UNDEFINED,
-            constants: &[],
-            helpers: &[],
+            helpers: true,
             bitwise: true,
             target: u32::MAX,
             #[cfg(debug_assertions)]
@@ -198,8 +185,7 @@ mod tests {
             #[cfg(debug_assertions)]
             record_words: false,
         };
-        let handlers = link(&[word]);
-        assert_eq!(handlers[0](&[word], &mut frame), Ok(1));
+        assert_eq!((nodes[0].entry)(&nodes, &mut frame), Ok(1));
         assert_eq!(regs, [V::int(17), V::int(39), V::int(17)]);
     }
 }

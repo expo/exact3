@@ -1,13 +1,12 @@
 //! A verified counted loop can sum an immutable view slice in one dispatch.
 //! The scalar words remain available at every entry, bailout and fuel edge.
-use crate::{dispatch::Word, verify::Instruction, Realm, K, V};
+use crate::{dispatch::Node, verify::Instruction, Realm, K, V};
 use exact_js_vm_api::bytecode::Op::{self, *};
 
 const STEPS: usize = 27;
 const TEMPS: usize = 14;
 
 pub(super) struct Reduction {
-    pub original: Word,
     index: u32,
     end: u32,
     sum: u32,
@@ -17,7 +16,7 @@ pub(super) struct Reduction {
 }
 
 impl Reduction {
-    pub(super) fn lower(code: &[Instruction], words: &mut [Word]) -> Vec<Self> {
+    pub(super) fn lower(code: &[Instruction], nodes: &mut [Node]) -> Vec<Self> {
         let mut reductions = Vec::new();
         for (tail, inst) in code.iter().enumerate() {
             if inst.op != Jump {
@@ -27,15 +26,15 @@ impl Reduction {
             if head.checked_add(STEPS - 1) != Some(tail) {
                 continue;
             }
-            if let Some(reduction) = Self::recognize(&code[head..=tail], words[head], tail + 1) {
-                words[head] = Word::reduction(reductions.len());
+            if let Some(reduction) = Self::recognize(&code[head..=tail], tail + 1) {
+                nodes[head].reduction(reductions.len());
                 reductions.push(reduction);
             }
         }
         reductions
     }
 
-    fn recognize(code: &[Instruction], original: Word, exit: usize) -> Option<Self> {
+    fn recognize(code: &[Instruction], exit: usize) -> Option<Self> {
         let mut pattern = Pattern {
             code,
             sentinel: None,
@@ -98,7 +97,6 @@ impl Reduction {
         }
 
         Some(Self {
-            original,
             index,
             end,
             sum,
