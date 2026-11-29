@@ -9,8 +9,8 @@ use exact_js_vm_api::bytecode::Op;
 
 macro_rules! opcode {
     ($($linear:ident => $linear_id:ident),+; $($end:ident => $end_id:ident),+) => {
-        $(const $linear_id: u8 = Op::$linear as u8;)+
-        $(const $end_id: u8 = Op::$end as u8;)+
+        $(pub(super) const $linear_id: u8 = Op::$linear as u8;)+
+        $(pub(super) const $end_id: u8 = Op::$end as u8;)+
         pub(super) fn handler(word: Word) -> crate::graph::Handler {
             match word.opcode() {
                 $($linear_id => crate::graph::scalar::<$linear_id>,)+

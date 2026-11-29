@@ -387,6 +387,7 @@ fn counts(job: &str, warmups: usize) {
     }
     for (name, n) in [
         ("reductions", c.reductions.get()),
+        ("graph entries", c.graph_entries.get()),
         ("frames", c.frames.get()),
         ("inline reads", c.inline_reads.get()),
         (

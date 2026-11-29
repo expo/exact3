@@ -28,26 +28,29 @@ pub(super) struct Activation<'a> {
 pub(super) type Handler = fn(&[Word], &mut Activation) -> Result<usize, usize>;
 
 pub(super) fn link(words: &[Word]) -> Box<[Handler]> {
-    words.iter().copied().map(dispatch::handler).collect()
+    let tags: Vec<_> = words.iter().map(|w| w.opcode()).collect();
+    (0..words.len())
+        .map(|pc| fused(&tags[pc..]).unwrap_or_else(|| dispatch::handler(words[pc])))
+        .collect()
 }
 
 #[inline(always)]
-fn apply<const OP: u8>(word: Word, frame: &mut Activation) -> bool {
+fn apply(word: Word, op: u8, frame: &mut Activation) -> bool {
     #[cfg(debug_assertions)]
     if (frame.seeded && word.seeded_general()) || (frame.record_words && word.reads_record()) {
         return false;
     }
     word.step(
-        OP,
+        op,
         frame.regs,
         frame.globals,
         frame.heap,
         frame.closure,
         frame.constants,
         &mut frame.target,
-    ) || (Word::rare(OP)
+    ) || (Word::rare(op)
         && word.step_rare(
-            OP,
+            op,
             frame.regs,
             frame.helpers,
             frame.bitwise,
@@ -56,11 +59,108 @@ fn apply<const OP: u8>(word: Word, frame: &mut Activation) -> bool {
 }
 
 pub(super) fn scalar<const OP: u8>(words: &[Word], frame: &mut Activation) -> Result<usize, usize> {
-    if apply::<OP>(words[0], frame) {
+    if apply(words[0], OP, frame) {
         Ok(1)
     } else {
         Err(0)
     }
+}
+
+/// These short straight-line sequences have one handler each. Every original
+/// PC also has its own entry, including a jump or handler inside a sequence.
+/// The scalar prefix handles a shortened fuel span without speculative writes.
+const fn pack(tags: &[u8]) -> u64 {
+    let mut bits = 0;
+    let mut i = 0;
+    while i < tags.len() {
+        bits |= (tags[i] as u64) << (8 * i);
+        i += 1;
+    }
+    bits
+}
+
+fn chain<const N: usize, const OPS: u64>(
+    words: &[Word],
+    frame: &mut Activation,
+) -> Result<usize, usize> {
+    let Some(words) = words.first_chunk::<N>() else {
+        return if apply(words[0], OPS as u8, frame) {
+            Ok(1)
+        } else {
+            Err(0)
+        };
+    };
+    macro_rules! one {
+        ($i:literal) => {
+            if N > $i && !apply(words[$i], (OPS >> (8 * $i)) as u8, frame) {
+                return Err($i);
+            }
+        };
+    }
+    one!(0);
+    one!(1);
+    one!(2);
+    one!(3);
+    one!(4);
+    one!(5);
+    one!(6);
+    one!(7);
+    Ok(N)
+}
+
+fn fused(tags: &[u8]) -> Option<Handler> {
+    use crate::dispatch::*;
+    macro_rules! sequences {
+        ($( [$($op:ident),+] ),+ $(,)?) => {
+            match tags {
+                $([$($op),+, ..] => Some(chain::<{[$($op),+].len()}, {pack(&[$($op),+])}> as Handler),)+
+                _ => None,
+            }
+        };
+    }
+    sequences![
+        [CHECK_FUEL, LOAD_UNDEF, LOAD_GLOBAL, MOVE],
+        [
+            MOVE,
+            CHECK_BINDING,
+            TO_NUMERIC,
+            LOAD_INT,
+            INCREMENT,
+            MOVE,
+            CHECK_BINDING,
+            MOVE
+        ],
+        [MOVE, CHECK_BINDING, LOAD_INT, LT, JUMP_IF_FALSE],
+        [MOVE, CHECK_BINDING, MOVE, CHECK_BINDING],
+        [MOVE, CHECK_BINDING, LOAD_UPVALUE, LOAD_CELL],
+        [MOVE, CHECK_BINDING, MOVE],
+        [MOVE, CHECK_BINDING, GET_PROP],
+        [MOVE, CHECK_BINDING, GET_ELEM],
+        [MOVE, CHECK_BINDING],
+        [CORE_GLOBAL, MOVE, MOVE, MOVE, MOVE, MOVE],
+        [CORE_GLOBAL, MOVE, MOVE, MOVE],
+        [CORE_GLOBAL, MOVE, MOVE],
+        [CORE_GLOBAL, MOVE],
+        [MOVE, MOVE, MOVE, MOVE, MOVE],
+        [MOVE, MOVE, MOVE, MOVE],
+        [MOVE, MOVE, MOVE],
+        [MOVE, MOVE],
+        [LOAD_UPVALUE, LOAD_CELL, CHECK_BINDING],
+        [LOAD_UPVALUE, LOAD_CELL],
+        [LOAD_CELL, CHECK_BINDING],
+        [LOAD_GLOBAL, CHECK_BINDING, GET_PROP],
+        [LOAD_GLOBAL, CHECK_BINDING, LOAD_UNDEF],
+        [LOAD_GLOBAL, CHECK_BINDING],
+        [LOAD_GLOBAL, MOVE, LOAD_GLOBAL, MOVE],
+        [LOAD_GLOBAL, MOVE],
+        [LOAD_UNDEF, MOVE],
+        [LOAD_INT, BIT_AND, ADD],
+        [LOAD_INT, MOVE],
+        [STRICT_EQ, JUMP_IF_FALSE],
+        [STRICT_EQ, JUMP_IF_TRUE],
+        [NOT, JUMP_IF_FALSE],
+        [CHECK_FUEL, JUMP],
+    ]
 }
 
 pub(super) fn slow(_: &[Word], _: &mut Activation) -> Result<usize, usize> {

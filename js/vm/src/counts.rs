@@ -34,6 +34,7 @@ pub struct Counts {
     /// of `reductions`.
     pub ops: Vec<Cell<u64>>,
     pub reductions: Cell<u64>,
+    pub graph_entries: Cell<u64>,
     /// Named reads answered by the dispatcher's inline path.
     pub inline_reads: Cell<u64>,
     /// Instructions the dispatcher sent down the general path, by opcode.
@@ -100,6 +101,7 @@ impl Default for Counts {
         Self {
             ops: vec![Cell::new(0); 256],
             reductions: Cell::new(0),
+            graph_entries: Cell::new(0),
             inline_reads: Cell::new(0),
             general: vec![Cell::new(0); 256],
             calls: Default::default(),

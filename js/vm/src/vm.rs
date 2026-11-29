@@ -245,6 +245,8 @@ impl Realm {
                 while offset < end {
                     let position = start + offset;
                     let words = &body.code[position..start + end];
+                    #[cfg(debug_assertions)]
+                    counts::bump(&state.counts.graph_entries, 1);
                     let edge = body.graph[position](words, &mut frame);
                     #[cfg(debug_assertions)]
                     for word in &words[..match edge {
