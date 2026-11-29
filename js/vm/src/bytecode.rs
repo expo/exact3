@@ -843,6 +843,7 @@ impl Realm {
                     }
                     self.writable(own, None)?;
                     self.changed(own);
+                    #[cfg(debug_assertions)]
                     counts::bump(&self.state.counts.ordinary_fields, keys.len() as u64);
                     self.pack_object(shape, &pairs, Some(own))?;
                 } else {
