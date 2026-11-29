@@ -269,6 +269,8 @@ pub struct Realm {
     launch_evaluation: bool,
     #[cfg(feature = "unsafe-fast")]
     charge_slack: usize,
+    #[cfg(feature = "unsafe-fast")]
+    charge_slack_limit: usize,
 }
 impl State {
     /// What a clone of this state holds besides its pages and large blocks.
@@ -394,6 +396,8 @@ impl Realm {
             launch_evaluation: false,
             #[cfg(feature = "unsafe-fast")]
             charge_slack: 0,
+            #[cfg(feature = "unsafe-fast")]
+            charge_slack_limit: 0,
         })
     }
     fn charged(&self) -> usize {
@@ -438,8 +442,19 @@ impl Realm {
         if self.gc_stress {
             self.stress_collect(extra, old)?;
         }
+        #[cfg(feature = "unsafe-fast")]
+        {
+            let need = additional(self);
+            if self.charge_slack_limit == self.state.limits.heap_bytes
+                && self.charge_slack >= need.saturating_add(heap::PAGE + 512)
+            {
+                self.charge_slack -= need.max(64);
+                return Ok(());
+            }
+        }
         let wanted = |r: &Self| r.charged().checked_add(additional(r));
-        if wanted(self)
+        let cur_wanted = wanted(self);
+        if cur_wanted
             .is_none_or(|v| v > self.state.limits.heap_bytes || v as u64 > self.state.threshold)
         {
             #[cfg(feature = "unsafe-fast")]
@@ -447,15 +462,23 @@ impl Realm {
                 self.charge_slack = 0;
             }
             self.collect_roots(extra, old)?;
-            if wanted(self).is_none_or(|v| v > self.state.limits.heap_bytes) {
+            let after = wanted(self);
+            if after.is_none_or(|v| v > self.state.limits.heap_bytes) {
                 return Err(oom());
             }
+            #[cfg(feature = "unsafe-fast")]
+            {
+                let cap = (self.state.limits.heap_bytes as u64).min(self.state.threshold) as usize;
+                self.charge_slack_limit = self.state.limits.heap_bytes;
+                self.charge_slack = cap.saturating_sub(after.unwrap_or(cap)).min(131_072);
+            }
+            return Ok(());
         }
         #[cfg(feature = "unsafe-fast")]
         {
             let cap = (self.state.limits.heap_bytes as u64).min(self.state.threshold) as usize;
-            let cur = self.charged().saturating_add(additional(self));
-            self.charge_slack = cap.saturating_sub(cur).min(131_072);
+            self.charge_slack_limit = self.state.limits.heap_bytes;
+            self.charge_slack = cap.saturating_sub(cur_wanted.unwrap_or(cap)).min(131_072);
         }
         Ok(())
     }
@@ -489,7 +512,10 @@ impl Realm {
         {
             let before_committed = self.state.heap.committed;
             let fast_cost = bytes.saturating_add(heap::SLOT);
-            if bytes <= 4096 && self.charge_slack >= fast_cost + heap::PAGE + 512 {
+            if bytes <= 4096
+                && self.charge_slack_limit == self.state.limits.heap_bytes
+                && self.charge_slack >= fast_cost + heap::PAGE + 512
+            {
                 self.charge_slack -= fast_cost;
                 let res = self.state.heap.put(kind, Payload::Words(words), old)?;
                 let delta = self.state.heap.committed.saturating_sub(before_committed);

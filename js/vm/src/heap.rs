@@ -265,12 +265,40 @@ impl Clone for Heap {
         }
     }
 }
+#[inline(always)]
 fn class(len: usize, external: bool) -> Option<usize> {
     if external {
-        None
-    } else {
-        CLASSES.iter().position(|&s| len <= s)
+        return None;
     }
+    if len <= 64 {
+        return Some(len.saturating_sub(1) >> 4);
+    }
+    if len <= 128 {
+        return Some(4 + usize::from(len > 96));
+    }
+    if len <= 512 {
+        return Some(if len <= 192 {
+            6
+        } else if len <= 256 {
+            7
+        } else if len <= 384 {
+            8
+        } else {
+            9
+        });
+    }
+    if len <= 4096 {
+        return Some(if len <= 768 {
+            10
+        } else if len <= 1024 {
+            11
+        } else if len <= 2048 {
+            12
+        } else {
+            13
+        });
+    }
+    None
 }
 impl Heap {
     pub fn new(limit: usize) -> Self {
@@ -463,7 +491,7 @@ impl Heap {
         })
     }
     /// The bytes of a record of `kind`, with one compact fast-loc lookup.
-    #[inline]
+    #[inline(always)]
     pub fn record_bytes(&self, v: V, kind: K) -> Run<&[u8]> {
         let id = v.handle_id(kind).ok_or_else(type_error)?;
         self.record_bytes_by_id(id, kind)
@@ -509,6 +537,7 @@ impl Heap {
         self.entry_bytes(entry)
     }
     /// The first word of a record of `kind`, with one table lookup.
+    #[inline(always)]
     pub fn first_word(&self, v: V, kind: K) -> Run<V> {
         word_at(self.record_bytes(v, kind)?, 0)
     }
@@ -770,7 +799,11 @@ impl Heap {
             if ids.is_empty() {
                 self.free_handle_classes &= !(1 << class);
             }
-            *self.entries.get_mut(id as usize).ok_or_else(type_error)? = Some(entry);
+            let slot = self.entries.get_mut(id as usize).ok_or_else(type_error)?;
+            if slot.is_some() {
+                return Err(type_error());
+            }
+            slot.get_or_insert(entry);
             self.fast_locs[id as usize] = fast;
             #[cfg(feature = "unsafe-fast")]
             {

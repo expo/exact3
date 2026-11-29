@@ -27,6 +27,7 @@ opcode! {
     LoadConst => LOAD_CONST, LoadInt => LOAD_INT, LoadUndef => LOAD_UNDEF,
     LoadNull => LOAD_NULL, LoadBool => LOAD_BOOL, LoadGlobal => LOAD_GLOBAL,
     StoreGlobal => STORE_GLOBAL, LoadUpvalue => LOAD_UPVALUE, LoadCell => LOAD_CELL,
+    StoreCell => STORE_CELL,
     Move => MOVE, CheckBinding => CHECK_BINDING, CheckFuel => CHECK_FUEL,
     ToNumber => TO_NUMBER, ToNumeric => TO_NUMERIC, Add => ADD, Sub => SUB,
     Increment => INCREMENT, Decrement => DECREMENT, Mul => MUL, Div => DIV,
@@ -34,7 +35,7 @@ opcode! {
     StrictEq => STRICT_EQ, Eq => EQ, IsObject => IS_OBJECT, BitAnd => BIT_AND,
     BitOr => BIT_OR, BitXor => BIT_XOR, Shl => SHL, Shr => SHR, UShr => USHR,
     CoreGlobal => CORE_GLOBAL, GetProp => GET_PROP, GetElem => GET_ELEM,
-    HasProperty => HAS_PROPERTY, InstanceOf => INSTANCE_OF;
+    SetProp => SET_PROP, HasProperty => HAS_PROPERTY, InstanceOf => INSTANCE_OF;
     Jump => JUMP, JumpIfTrue => JUMP_IF_TRUE, JumpIfFalse => JUMP_IF_FALSE
 }
 /// Opcodes whose second field is one 32-bit immediate (a constant, an
@@ -81,6 +82,8 @@ const SPAN_CASES: [bool; 256] = {
     table[STORE_GLOBAL as usize] = true;
     table[LOAD_UPVALUE as usize] = true;
     table[LOAD_CELL as usize] = true;
+    table[STORE_CELL as usize] = true;
+    table[SET_PROP as usize] = true;
     table[NOT as usize] = true;
     table[STRICT_EQ as usize] = true;
     table[EQ as usize] = true;
@@ -253,6 +256,25 @@ impl Word {
     #[inline(always)]
     pub(super) fn loads_constant(self) -> bool {
         self.0 as u8 == LOAD_CONST
+    }
+
+    #[inline(always)]
+    pub(super) fn is_set_prop(self) -> bool {
+        self.0 as u8 == SET_PROP
+    }
+
+    #[inline(always)]
+    pub(super) fn is_store_cell(self) -> bool {
+        self.0 as u8 == STORE_CELL
+    }
+
+    #[inline(always)]
+    pub(super) fn inline_store_cell(self, heap: &mut Heap, regs: &[V]) -> bool {
+        let cell = rget(regs, self.a());
+        if cell.handle_id(K::Cell).is_none() {
+            return false;
+        }
+        heap.set_word(cell, 0, rget(regs, self.b())).is_ok()
     }
 
     /// The register and immediate of a word in the immediate format.

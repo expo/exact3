@@ -133,17 +133,17 @@ impl verify::Program {
     }
 }
 #[derive(Clone, Copy)]
-struct InlineRecord<'a> {
+struct InlineRecord {
     receiver: V,
+    own: V,
     prototype: Option<V>,
-    bytes: &'a [u8],
     shape: V,
     shape_id: u32,
 }
 
-impl<'a> InlineRecord<'a> {
-    #[inline]
-    fn read(heap: &'a Heap, receiver: V) -> Option<Self> {
+impl InlineRecord {
+    #[inline(always)]
+    fn read<'a>(heap: &'a Heap, receiver: V) -> Option<(Self, &'a [u8])> {
         let (own, prototype) = if let Some(id) = receiver.handle_id(K::Instance) {
             let bytes = heap.record_bytes_by_id(id, K::Instance).ok()?;
             (word_at(bytes, 0)?, Some(word_at(bytes, 1)?))
@@ -153,13 +153,16 @@ impl<'a> InlineRecord<'a> {
         let bytes = heap.record_bytes(own, K::Object).ok()?;
         let shape = word_at(bytes, 0)?;
         let shape_id = shape.as_number()? as u32;
-        Some(Self {
-            receiver,
-            prototype,
+        Some((
+            Self {
+                receiver,
+                own,
+                prototype,
+                shape,
+                shape_id,
+            },
             bytes,
-            shape,
-            shape_id,
-        })
+        ))
     }
 }
 
@@ -198,10 +201,15 @@ fn read_shaped_word(heap: &Heap, bytes: &[u8], offset: usize) -> Option<V> {
 /// The offset of a site entry that records a property's absence.
 pub(crate) const ABSENT: usize = usize::MAX;
 
+#[cfg_attr(feature = "no-fuel", allow(dead_code))]
+pub(super) enum SetPropOutcome {
+    Hit(u64),
+    OutOfFuel,
+    Miss,
+}
+
 pub(super) struct InlineReads<'a> {
-    heap: &'a Heap,
     attributes: &'a AttributeTable,
-    caches: &'a fast_map::PropertyCaches,
     object_proto: V,
     sites: Option<&'a [Site]>,
     mega: &'a fast_map::FastMap<(u32, u32), Slot>,
@@ -210,8 +218,9 @@ pub(super) struct InlineReads<'a> {
     epoch: u32,
     has_views: bool,
     allow_dyn: bool,
+    allow_write: bool,
     callback_depth: u32,
-    record: Option<InlineRecord<'a>>,
+    record: Option<InlineRecord>,
     /// The turn's string constants and the generation that made them.
     turn_strings: Option<(&'a [(V, u64)], u64)>,
 }
@@ -219,21 +228,18 @@ pub(super) struct InlineReads<'a> {
 impl<'a> InlineReads<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
-        heap: &'a Heap,
         attributes: &'a AttributeTable,
-        caches: &'a fast_map::PropertyCaches,
         object_proto: V,
         feedback: &'a mut Feedback,
         row: u32,
         turn_strings: Option<(&'a [(V, u64)], u64)>,
         has_views: bool,
         allow_dyn: bool,
+        allow_write: bool,
         callback_depth: u32,
     ) -> Self {
         Self {
-            heap,
             attributes,
-            caches,
             object_proto,
             sites: feedback.functions.get(&row).map(Vec::as_slice),
             mega: &feedback.mega,
@@ -242,6 +248,7 @@ impl<'a> InlineReads<'a> {
             epoch: feedback.epoch,
             has_views,
             allow_dyn,
+            allow_write,
             callback_depth,
             record: None,
             turn_strings,
@@ -250,7 +257,7 @@ impl<'a> InlineReads<'a> {
 
     /// A string constant this turn already made: its value and the fuel the
     /// general path debits for it, the bytes a new string of it would take.
-    #[inline]
+    #[inline(always)]
     pub(super) fn constant(
         &self,
         word: dispatch::Word,
@@ -265,8 +272,14 @@ impl<'a> InlineReads<'a> {
         (made == generation).then_some((dest as usize, value, bytes.len() as u64))
     }
 
-    #[inline]
-    pub(super) fn execute(&mut self, word: dispatch::Word, regs: &[V]) -> Option<(usize, V, u64)> {
+    #[inline(always)]
+    pub(super) fn execute(
+        &mut self,
+        heap: &Heap,
+        caches: &fast_map::PropertyCaches,
+        word: dispatch::Word,
+        regs: &[V],
+    ) -> Option<(usize, V, u64)> {
         use exact_js_vm_api::bytecode::Op;
         const GET_PROP: u8 = Op::GetProp as u8;
         const GET_ELEM: u8 = Op::GetElem as u8;
@@ -276,7 +289,7 @@ impl<'a> InlineReads<'a> {
         match word.opcode_raw() {
             GET_PROP => {
                 let [a, b, key, site] = word.packed_operands(Op::GetProp)?;
-                let (value, fuel) = self.property(regs[b as usize], key, site)?;
+                let (value, fuel) = self.property(heap, caches, regs[b as usize], key, site)?;
                 Some((a as usize, value, fuel))
             }
             GET_ELEM => {
@@ -284,11 +297,11 @@ impl<'a> InlineReads<'a> {
                 let obj = regs[b as usize];
                 let key = regs[c as usize];
                 if let Some(index) = Realm::index(key) {
-                    let value = self.heap.packed_array_element(obj, index)?;
+                    let value = heap.packed_array_element(obj, index)?;
                     return Some((a as usize, value, 0));
                 }
                 if self.allow_dyn {
-                    let (value, fuel) = self.dynamic_get(obj, key)?;
+                    let (value, fuel) = self.dynamic_get(heap, caches, obj, key)?;
                     return Some((a as usize, value, fuel));
                 }
                 None
@@ -300,8 +313,8 @@ impl<'a> InlineReads<'a> {
                 let [a, b, c, _] = word.packed_operands(Op::StrictEq)?;
                 let (x, y) = (regs[b as usize], regs[c as usize]);
                 let (id_x, id_y) = (x.handle_id(K::String)?, y.handle_id(K::String)?);
-                let bx = self.heap.record_bytes_by_id(id_x, K::String).ok()?;
-                let by = self.heap.record_bytes_by_id(id_y, K::String).ok()?;
+                let bx = heap.record_bytes_by_id(id_x, K::String).ok()?;
+                let by = heap.record_bytes_by_id(id_y, K::String).ok()?;
                 if bx.len() != by.len() {
                     return Some((a as usize, V::bool(false), 0));
                 }
@@ -316,7 +329,8 @@ impl<'a> InlineReads<'a> {
                     return None;
                 }
                 let [a, b, c, _] = word.packed_operands(Op::HasProperty)?;
-                let (present, fuel) = self.dynamic_has(regs[c as usize], regs[b as usize])?;
+                let (present, fuel) =
+                    self.dynamic_has(heap, caches, regs[c as usize], regs[b as usize])?;
                 Some((a as usize, V::bool(present), fuel))
             }
             INSTANCE_OF => {
@@ -324,7 +338,8 @@ impl<'a> InlineReads<'a> {
                     return None;
                 }
                 let [a, b, c, _] = word.packed_operands(Op::InstanceOf)?;
-                let (answer, fuel) = self.inline_instance_of(regs[b as usize], regs[c as usize])?;
+                let (answer, fuel) =
+                    self.inline_instance_of(caches, regs[b as usize], regs[c as usize])?;
                 Some((a as usize, V::bool(answer), fuel))
             }
             _ => None,
@@ -332,25 +347,136 @@ impl<'a> InlineReads<'a> {
     }
 
     #[inline(always)]
-    fn read_record(&mut self, receiver: V) -> Option<InlineRecord<'a>> {
-        if self.record.is_none_or(|record| record.receiver != receiver) {
-            self.record = InlineRecord::read(self.heap, receiver);
+    pub(super) fn set_prop(
+        &mut self,
+        heap: &mut Heap,
+        caches: &mut fast_map::PropertyCaches,
+        word: dispatch::Word,
+        regs: &[V],
+        budget: u64,
+    ) -> SetPropOutcome {
+        if !self.allow_write || self.has_views {
+            return SetPropOutcome::Miss;
         }
-        self.record
+        let Some([a, key, c, site_idx]) =
+            word.packed_operands(exact_js_vm_api::bytecode::Op::SetProp)
+        else {
+            return SetPropOutcome::Miss;
+        };
+        let Some(site) = self.sites.and_then(|s| s.get(site_idx as usize)) else {
+            return SetPropOutcome::Miss;
+        };
+        if !site.mega && site.entries.is_empty() {
+            return SetPropOutcome::Miss;
+        }
+        let obj = regs[a as usize];
+        let Some((record, bytes)) = self.read_record(heap, obj) else {
+            return SetPropOutcome::Miss;
+        };
+        let Some(own_id) = record.own.handle_id(K::Object) else {
+            return SetPropOutcome::Miss;
+        };
+        if self.attributes.contains_key(&own_id) {
+            return SetPropOutcome::Miss;
+        }
+        let (position, slot, is_mega) = if site.mega {
+            let Some(slot) = self.mega.get(&(record.shape_id, key)) else {
+                return SetPropOutcome::Miss;
+            };
+            (0usize, *slot, true)
+        } else {
+            let matches = |slot: &Slot| slot.key == key && record.shape == slot.shape_word;
+            let found = match site.entries.as_slice() {
+                [slot] => matches(slot).then_some((0usize, *slot)),
+                entries => entries
+                    .iter()
+                    .enumerate()
+                    .find(|(_, slot)| matches(slot))
+                    .map(|(p, s)| (p, *s)),
+            };
+            let Some((pos, slot)) = found else {
+                return SetPropOutcome::Miss;
+            };
+            (pos, slot, false)
+        };
+        if slot.shapes_generation != self.generation
+            || slot.prototype.is_some()
+            || slot.is_dict
+            || slot.offset == ABSENT
+        {
+            return SetPropOutcome::Miss;
+        }
+        let idx = slot.offset / 2;
+        let (slot_owner, slot_idx, current) = if idx <= shape::INLINE {
+            let Some(cur) = word_at(bytes, idx) else {
+                return SetPropOutcome::Miss;
+            };
+            (record.own, idx, cur)
+        } else {
+            let Some(overflow) = word_at(bytes, 1 + shape::INLINE) else {
+                return SetPropOutcome::Miss;
+            };
+            let Ok(obytes) = heap.record_bytes(overflow, K::Slots) else {
+                return SetPropOutcome::Miss;
+            };
+            let oidx = idx - shape::INLINE - 1;
+            let Some(cur) = word_at(obytes, oidx) else {
+                return SetPropOutcome::Miss;
+            };
+            (overflow, oidx, cur)
+        };
+        if current.handle_id(K::Getter).is_some() {
+            return SetPropOutcome::Miss;
+        }
+        if slot.fuel > budget {
+            return SetPropOutcome::OutOfFuel;
+        }
+        if is_mega {
+            self.stats.megamorphic_hits += 1;
+        } else {
+            self.stats.shape_comparisons += position as u64 + 1;
+            if site.entries.len() == 1 {
+                self.stats.monomorphic_hits += 1;
+            } else {
+                self.stats.polymorphic_hits += 1;
+            }
+        }
+        caches.note_object_write(own_id);
+        let _ = heap.set_word(slot_owner, slot_idx, regs[c as usize]);
+        SetPropOutcome::Hit(slot.fuel)
     }
 
     #[inline(always)]
-    fn cached_key_atom(&self, key: V) -> Option<u32> {
+    fn read_record<'h>(&mut self, heap: &'h Heap, receiver: V) -> Option<(InlineRecord, &'h [u8])> {
+        if let Some(rec) = self.record {
+            if rec.receiver == receiver {
+                let bytes = heap.record_bytes(rec.own, K::Object).ok()?;
+                return Some((rec, bytes));
+            }
+        }
+        let (rec, bytes) = InlineRecord::read(heap, receiver)?;
+        self.record = Some(rec);
+        Some((rec, bytes))
+    }
+
+    #[inline(always)]
+    fn cached_key_atom(caches: &fast_map::PropertyCaches, key: V) -> Option<u32> {
         if let Some(atom) = fast_map::PropertyCaches::symbol_atom(key) {
             return Some(atom);
         }
         let id = key.handle_id(K::String)?;
-        self.caches.cached_string_atom(id)
+        caches.cached_string_atom(id)
     }
 
-    fn dynamic_get(&mut self, receiver: V, key: V) -> Option<(V, u64)> {
-        let atom = self.cached_key_atom(key)?;
-        let record = self.read_record(receiver)?;
+    fn dynamic_get(
+        &mut self,
+        heap: &Heap,
+        caches: &fast_map::PropertyCaches,
+        receiver: V,
+        key: V,
+    ) -> Option<(V, u64)> {
+        let atom = Self::cached_key_atom(caches, key)?;
+        let (record, own_bytes) = self.read_record(heap, receiver)?;
         if record.shape_id == DICTIONARY.0 {
             return None;
         }
@@ -358,22 +484,19 @@ impl<'a> InlineReads<'a> {
             Some(proto) => proto,
             None => object::proto_for(self.attributes, self.object_proto, receiver),
         };
-        let entry = *self
-            .caches
-            .dyn_get
-            .get(&(record.shape_id, proto.bits(), atom))?;
+        let entry = *caches.dyn_get.get(&(record.shape_id, proto.bits(), atom))?;
         if entry.owner == V::UNDEFINED {
             return Some((V::UNDEFINED, entry.fuel));
         }
         let bytes = if entry.owner == V::NULL {
-            record.bytes
+            own_bytes
         } else {
-            self.heap.record_bytes(entry.owner, K::Object).ok()?
+            heap.record_bytes(entry.owner, K::Object).ok()?
         };
         let value = if entry.is_dict {
             word_at(bytes, entry.offset)?
         } else {
-            read_shaped_word(self.heap, bytes, entry.offset)?
+            read_shaped_word(heap, bytes, entry.offset)?
         };
         if (self.has_views && value == V::UNDEFINED) || value.handle_id(K::Getter).is_some() {
             return None;
@@ -381,9 +504,15 @@ impl<'a> InlineReads<'a> {
         Some((value, entry.fuel))
     }
 
-    fn dynamic_has(&mut self, receiver: V, key: V) -> Option<(bool, u64)> {
-        let atom = self.cached_key_atom(key)?;
-        let record = self.read_record(receiver)?;
+    fn dynamic_has(
+        &mut self,
+        heap: &Heap,
+        caches: &fast_map::PropertyCaches,
+        receiver: V,
+        key: V,
+    ) -> Option<(bool, u64)> {
+        let atom = Self::cached_key_atom(caches, key)?;
+        let (record, _) = self.read_record(heap, receiver)?;
         if record.shape_id == DICTIONARY.0 {
             return None;
         }
@@ -391,15 +520,17 @@ impl<'a> InlineReads<'a> {
             Some(proto) => proto,
             None => object::proto_for(self.attributes, self.object_proto, receiver),
         };
-        let entry = *self
-            .caches
-            .dyn_get
-            .get(&(record.shape_id, proto.bits(), atom))?;
+        let entry = *caches.dyn_get.get(&(record.shape_id, proto.bits(), atom))?;
         Some((entry.owner != V::UNDEFINED, entry.fuel))
     }
 
-    fn inline_instance_of(&self, value: V, target: V) -> Option<(bool, u64)> {
-        let &(cached_proto, fuel) = self.caches.instanceof_cache.get(&target.bits())?;
+    fn inline_instance_of(
+        &self,
+        caches: &fast_map::PropertyCaches,
+        value: V,
+        target: V,
+    ) -> Option<(bool, u64)> {
+        let &(cached_proto, fuel) = caches.instanceof_cache.get(&target.bits())?;
         if !value.is_object() {
             return Some((false, fuel));
         }
@@ -422,14 +553,21 @@ impl<'a> InlineReads<'a> {
         None
     }
 
-    fn property(&mut self, receiver: V, key: u32, site: u32) -> Option<(V, u64)> {
+    #[inline(always)]
+    fn property(
+        &mut self,
+        heap: &Heap,
+        caches: &fast_map::PropertyCaches,
+        receiver: V,
+        key: u32,
+        site: u32,
+    ) -> Option<(V, u64)> {
         if let Some(arr_id) = receiver.handle_id(K::Array) {
             if self.allow_dyn
-                && self.caches.constant_atoms.get(key as usize).copied()
-                    == Some(self.caches.length_atom)
+                && caches.constant_atoms.get(key as usize).copied() == Some(caches.length_atom)
                 && !self.attributes.contains_key(&arr_id)
             {
-                let bytes = self.heap.record_bytes_by_id(arr_id, K::Array).ok()?;
+                let bytes = heap.record_bytes_by_id(arr_id, K::Array).ok()?;
                 return Some((V::number((bytes.len() / 8) as f64), 0));
             }
             return None;
@@ -438,7 +576,7 @@ impl<'a> InlineReads<'a> {
         if !site.mega && site.entries.is_empty() {
             return None;
         }
-        let record = self.read_record(receiver)?;
+        let (record, own_bytes) = self.read_record(heap, receiver)?;
         let (position, slot, is_mega) = if site.mega {
             let slot = self.mega.get(&(record.shape_id, key))?;
             (0usize, slot, true)
@@ -492,14 +630,14 @@ impl<'a> InlineReads<'a> {
             if actual != prototype {
                 return None;
             }
-            self.heap.record_bytes(owner, K::Object).ok()?
+            heap.record_bytes(owner, K::Object).ok()?
         } else {
-            record.bytes
+            own_bytes
         };
         let value = if slot.is_dict {
             word_at(bytes, slot.offset)?
         } else {
-            read_shaped_word(self.heap, bytes, slot.offset)?
+            read_shaped_word(heap, bytes, slot.offset)?
         };
         if (self.has_views && value == V::UNDEFINED) || value.handle_id(K::Getter).is_some() {
             return None;
