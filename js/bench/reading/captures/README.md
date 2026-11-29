@@ -52,6 +52,9 @@ python3 "$D/compare.py" "$W" "$W/primary.csv" "$W/main" "$W/trained-cells"
 python3 "$D/compare.py" "$W" "$W/rotation.csv" "$W/main" "$W/cells" "$W/trained-main" "$W/trained-cells" "$W/target-trained-cells"
 ```
 
+Measure the linked code section with
+`size -A "$W/main" "$W/trained-cells"` and read the two `.text` rows.
+
 The two standard-harness readings use
 `python3 js/bench/reading/measure.py "$W" "$W/$candidate" "$W/read-$candidate" j4 j5 --before "$W/main" "$W"`
 with `candidate=cells` and `candidate=trained-cells`. Each timing file retains every
@@ -99,7 +102,8 @@ times the sample fraction divided by ten. This normalizes separately instrumente
 builds. It does not isolate the cost of removing a single check.
 
 Use Hermes source `d412d3bd851278712c20cca25d094e32641a0465`. The CPU sampler
-uses the main thread's CPU clock, a 1.003 ms interval and a 16-entry frame-pointer
+uses the main thread's CPU clock because this host restricts hardware perf events.
+It uses a 1.003 ms interval and a 16-entry frame-pointer
 walk. The first quarter of each run is discarded to exclude startup. Concurrent
 collector wall time can extend beyond samples attributed to the main thread. The
 pre-existing host helpers `$TMPDIR/js-g1/sample.c` and `symbols.py` have SHA-256
@@ -119,6 +123,9 @@ bash "$D/hermes.sh" symbols "$W"
 bash "$D/sample.sh" "$W" hermes "$W/hermes-symbols" d412d3bd8
 python3 "$D/evidence.py" "$W" "$W/results"
 ```
+
+To refresh just the CPU table from existing symbolized samples, use
+`python3 "$D/evidence.py" --cpu-only "$W" "$W/results"` after running the classifier.
 
 ## Checking the readings
 

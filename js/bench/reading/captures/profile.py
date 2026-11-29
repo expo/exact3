@@ -60,9 +60,16 @@ def interpreter(path, number):
             if match:
                 return operation(match[1])
         return DISPATCH
-    if "let reg = |" in line or "let regs = &" in line or "regs[a] = v;" in line:
+    if path.endswith("vm.rs") and any(fragment in line for fragment in
+            ["self.remaining", "self.spend(", "extra += fuel"]):
+        return FUEL
+    if any(fragment in line for fragment in ["let reg = |", "let regs = &", "regs[a] = v;",
+            "regs[dest] = value", "let f = self.frames.last()", "let (func, base, closure)"]):
         return REG
-    if path.endswith("dispatch.rs") and 244 <= number <= 399 or path.endswith("vm.rs") and number >= 617:
+    span = path.endswith("dispatch.rs") and 244 <= number < next(
+        i for i, text in enumerate(source, 1) if text.startswith("/// Word `i`"))
+    execute = path.endswith("vm.rs") and number >= 617
+    if span or execute:
         for arm in reversed(source[:number]):
             match = re.match(r'^ {12}([A-Z][\w |]+)(?: if .*?)? =>', arm)
             if match:
@@ -84,25 +91,39 @@ def exact(func, path, number):
         if "type_error" in func:
             return TAG
         return ALLOC
-    if file in {"work", "cap_tests"} or re.search("::(spend|charge|charged_bytes|slot_charge|pay_work)\\b", func):
+    if file in {"work", "cap_tests"} or re.search("(?:^|::)(spend|charge|charged_bytes|slot_charge|pay_work)\\b", func):
         return FUEL
-    if file == "value" or re.search("::(kind_matches|kind|builtin_truthy|numeric)\\b", func):
+    if path == "vm-api/src/bytecode.rs":
+        return DISPATCH
+    if path == "vm/src/value.rs":
+        if re.search(r"(?:^|::)(native|core_operation|builtin)\b", func):
+            return NATIVE
+        if re.search(r"(?:^|::)(decode|as_number|number|as_bool|core_id|typed_id|intl_id|reference|"
+                     r"handle_id|is_object|valid_immediate)\b", func):
+            return TAG
+        # Constructing or copying a tagged word inherits the caller's purpose.
+        return None
+    if re.search("(?:^|::)(kind_matches|kind|builtin_truthy|numeric)\\b", func):
         return TAG
-    if re.search("::(frame|pop|store_call|stack_text)\\b", func):
+    if re.search("(?:^|::)(frame|pop|store_call|stack_text)\\b", func):
         return REG
-    if re.search("::(record|root|ensure|ensure_roots|root_all|reserve|text)\\b", func):
+    if re.search("(?:^|::)(record|root|ensure|ensure_roots|root_all|reserve|text)\\b", func):
         return ALLOC
     if file in {"string", "strings"} or re.search("constant_string|name_string|to_property_key|element_index|key_equal|equal_bytes", func):
         return KEY
     if file in {"vm", "dispatch", "verify"}:
         if re.search("return_segment|constructor_result|special_return|unwind_throw", func):
             return CALL
-        if func.endswith("::word") or "record_word" in func:
+        if (func == "word" or func.endswith("::word")) or "record_word" in func:
             return HANDLE
         return interpreter(path, number)
-    if file == "bytecode":
-        if number < 40:
+    if path == "vm/src/bytecode.rs":
+        if number < 40 or 262 <= number <= 291:
             return KEY
+        if 254 <= number <= 258 or 301 <= number < 326:
+            return TAG
+        if 293 <= number <= 300:
+            return ALLOC
         if number < 326:
             return PROP
         for arm in reversed(lines(path)[:number]):
@@ -114,9 +135,9 @@ def exact(func, path, number):
         return PROP
     if file in {"suspension", "generators", "asynchronous"}:
         return CLOSURE
-    if file == "call" or re.search("::(dispatch_call|construct|constructor_frame|callback)", func):
+    if file == "call" or re.search("(?:^|::)(dispatch_call|construct|constructor_frame|callback)", func):
         return CALL
-    if file == "lib" and re.search("::(word|first_word)", func):
+    if file == "lib" and re.search("(?:^|::)(word|first_word)", func):
         return HANDLE
     if file in {"arrays", "iter", "functions", "classes", "core_builtin", "iterator_helpers", "collections", "array_iteration", "array_mutation"}:
         return NATIVE

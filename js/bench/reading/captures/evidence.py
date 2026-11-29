@@ -5,8 +5,23 @@ import json
 from pathlib import Path
 import sys
 
-work, destination = map(Path, sys.argv[1:])
+cpu_only = sys.argv[1:2] == ["--cpu-only"]
+work, destination = map(Path, sys.argv[2:] if cpu_only else sys.argv[1:])
 destination.mkdir(exist_ok=True, parents=True)
+with (destination / "cpu.csv").open("w") as f:
+    writer = csv.writer(f, lineterminator="\n")
+    writer.writerow(["engine", "job", "category", "samples", "percent"])
+    for engine in ["main", "pgo", "hermes"]:
+        for job in ["j4", "j5"]:
+            with (work / f"cpu-{engine}-{job}.tsv").open() as tsv:
+                rows = csv.reader(tsv, delimiter="\t")
+                next(rows)
+                for category, n, percent in rows:
+                    writer.writerow([engine, job, category, n, percent])
+
+if cpu_only:
+    sys.exit(0)
+
 counts = defaultdict(dict)
 
 def opcode_snapshot(text):
@@ -95,14 +110,3 @@ with (destination / "events.csv").open("w") as f:
     writer.writerow(["engine", "group", "event", "J4_per_record", "J5_per_step"])
     for key, values in sorted(counts.items()):
         writer.writerow([*key, *(f"{values.get(job, 0) / 10000:.4f}" for job in ["j4", "j5"])])
-
-with (destination / "cpu.csv").open("w") as f:
-    writer = csv.writer(f, lineterminator="\n")
-    writer.writerow(["engine", "job", "category", "samples", "percent"])
-    for engine in ["main", "pgo", "hermes"]:
-        for job in ["j4", "j5"]:
-            with (work / f"cpu-{engine}-{job}.tsv").open() as tsv:
-                rows = csv.reader(tsv, delimiter="\t")
-                next(rows)
-                for category, n, percent in rows:
-                    writer.writerow([engine, job, category, n, percent])
