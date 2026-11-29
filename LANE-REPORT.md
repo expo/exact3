@@ -21,6 +21,8 @@ In 13,559 J4 and 18,348 J5 thread-CPU samples, storage/charge/collection took 28
 
 Node storage is 32 bytes per instruction on x86-64 and 28 on wasm32. Main uses 8 bytes plus a 24-byte spill for a wide word. J4/J5 decoded instruction storage grows from 0.51/0.93 MB to 1.87/3.34 MB natively. This is shared verified-program memory outside the realm's logical charge. Verify-and-link took 7.52 → 8.98 ms for J4 and 11.60 → 14.90 ms for J5. Restoring the initialized package image took 14.63 → 15.89 ms and 15.78 → 17.44 ms, respectively.
 
+On wasm32 the stable graph moved J4 from 554.15 to 568.30 ms and J5 from 785.15 to 812.50 ms. Each added predictable empty word cost 3.41 → 5.63 ns (4.67 ns with explicit tail calls). Native LLVM inlined the specialized operation and emitted indirect sibling jumps in 68 of 70 scalar/fused functions. Forcing sibling calls gave paired ratios of 0.998/0.995 on native J4/J5 and 1.001/1.000 on wasm. The explicit trial needs an experimental Rust feature and wasm tail-call support. The stable graph bounds native call depth at 32 original words.
+
 All 52,314 Test262 file records matched main byte for byte in both ordinary and image runs, including 38,065 passes and 14,249 existing non-passes. Both changed crates passed their release suites. J4/J5 returned 49,995,000/10,000 through eleven turns from live, forked and decoded realms. Fuel and charge matched each turn and snapshot bytes matched at turns 0 and 11.
 
 [Commands, measurements and counter definitions](js/bench/reading/graph-results/README.md). Measured VM revision `8dd9b45e1`. The report revision is `git rev-parse HEAD`.
