@@ -126,3 +126,14 @@ Node sizes are `size_of::<Node>()` for the five 32-bit payloads, function pointe
 The x86-64 text section measured by `size -A` grows 35,984 bytes. To inspect a handler, use `nm -nSC "$s/graph"`, then `objdump -d --start-address=ADDRESS --stop-address=END "$s/graph"` over the function's address and length. Both native variants have 70 scalar or fused handler symbols, 68 with an indirect jump. Constant opcode matches fold inside each specialization. The continuation retains its run-time function-pointer load. On wasm, `llvm-objdump -d "$s/graph.wasm" | rg -c 'call_indirect'` counts indirect calls. Search `return_call_indirect` separately on the tail-call modules. These counts cover the entire executable probe.
 
 The VM source files touched by the measured revision totaled 5,300 lines before and 5,741 after, including the existing capacity test. The node graph replaced the packed-word representation and the dispatch loop in place.
+
+## Branch continuations
+
+The stable graph hands a taken or fallthrough branch to the span driver with the same borrowed frame. Two further trials transfer directly from the branch handler to the successor handler. Each carries the remaining fuel and the coordinates of the last entered block so a failed guard identifies its original PC. `direct32` at `749e09dd5` bounds the chain at 32 original instructions across branches. `directtail` at `d21108bc5` removes the chain limit and requires explicit sibling calls. Its native build uses `RUSTC_BOOTSTRAP=exact_js_vm`, and its wasm build also needs `RUSTFLAGS='-C target-feature=+tail-call'`. Build both as for the corresponding primary benchmark and wasm probe. Disabling the branch transfer failed the backedge credit test at its expected nine crossed instructions.
+
+```sh
+python3 "$r/graph.py" "$w" "$o/direct-native.csv" "$s/main" "$s/fused" "$s/direct32" "$s/directtail" "$w/g1-hermes" --jobs m-loop m-call-closure1 m-read-shape1 j4 j5
+python3 "$r/graph.py" "$w" "$o/direct-wasm.csv" "$s/graph.wasm" "$s/direct32.wasm" "$s/directtail.wasm" --jobs m-loop j4 j5
+```
+
+Both direct branch variants matched all Test262 file records in ordinary and image modes, passed both release suites with and without development counters and matched the package replay observations. The scalar, packed-fusion, decoded and bounded explicit-tail trials passed their release suites and ordinary Test262 comparison. Their image comparison was outside the intermediate qualification. Each tested revision and mode is in qualification.csv.
