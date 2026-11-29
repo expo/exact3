@@ -51,6 +51,16 @@ impl Realm {
         Ok(())
     }
 
+    pub(super) fn prepare_assignment_aot(
+        &mut self,
+        receiver: V,
+        key: V,
+        value: V,
+        host: &mut dyn Host,
+    ) -> Run<Option<V>> {
+        self.prepare_assignment(receiver, key, value, host)
+    }
+
     fn prepare_assignment(
         &mut self,
         receiver: V,

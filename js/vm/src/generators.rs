@@ -36,6 +36,10 @@ impl Realm {
         Ok(object)
     }
 
+    pub(super) fn generator_prototypes_aot(&mut self, asynchronous: bool) -> Run<(V, V)> {
+        self.generator_prototypes(asynchronous)
+    }
+
     fn generator_prototypes(&mut self, asynchronous: bool) -> Run<(V, V)> {
         let family = 4 * u32::from(asynchronous);
         let function_key = GENERATOR_FUNCTION_PROTOTYPE + family;

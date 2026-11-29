@@ -84,7 +84,7 @@ pub(crate) struct Feedback {
     mega: BTreeMap<(ShapeId, u32), Slot>,
     pub stats: IcStats,
     pub epoch: u32,
-    shapes_generation: u64,
+    pub(crate) shapes_generation: u64,
 }
 impl Feedback {
     pub(crate) fn for_shapes(shapes_generation: u64) -> Self {

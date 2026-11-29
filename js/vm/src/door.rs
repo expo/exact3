@@ -270,6 +270,7 @@ impl JsRealm for Realm {
                 bigint: None,
                 normalizer: None,
                 intl: None,
+                compiled: &[],
                 attributes: Default::default(),
                 #[cfg(debug_assertions)]
                 counts: Default::default(),
@@ -362,6 +363,7 @@ impl JsRealm for Realm {
         self.state.globals.resize(n, V::UNDEFINED);
         self.constant_strings = code.0.empty_string_cache();
         self.state.program = Some(code);
+        self.bind_compiled();
         Ok(())
     }
     fn start_call(

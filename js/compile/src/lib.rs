@@ -9,6 +9,7 @@ use exact_js_vm_api::{
 use std::collections::BTreeMap;
 #[cfg(all(test, debug_assertions))]
 mod arguments_tests;
+pub mod aot;
 mod classes;
 mod expression;
 mod intrinsics;

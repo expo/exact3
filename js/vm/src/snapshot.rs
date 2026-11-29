@@ -867,6 +867,7 @@ pub(crate) fn restore(
         bigint,
         normalizer,
         intl,
+        compiled: &[],
         layouts: shapes.layouts(program.as_ref())?,
         shapes,
         attributes: Default::default(),

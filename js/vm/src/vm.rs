@@ -31,7 +31,7 @@ impl Realm {
     /// store is refused and retires the realm, so a partly published set is
     /// never observed. The initializer publishes its global object before
     /// executing the module body.
-    fn publish_reserved(&mut self, slot: u32, value: V, func: u32) -> Run<()> {
+    pub(super) fn publish_reserved(&mut self, slot: u32, value: V, func: u32) -> Run<()> {
         let init = self.program()?.exports.get("__init__").copied();
         let slot = slot as usize;
         let earlier = self.state.globals[2..slot].iter().all(|v| v.is_object());
@@ -88,7 +88,21 @@ impl Realm {
     pub(super) fn frame(&mut self, func: u32, closure: V, args: &[V], dest: u32) -> Run<()> {
         self.check_frame_limit()?;
         #[cfg(debug_assertions)]
-        counts::bump(&self.state.counts.frames, 1);
+        {
+            counts::bump(&self.state.counts.frames, 1);
+            self.state.counts.func_ops.borrow_mut().entry(func).or_default().1 += 1;
+            if let Some(caller) = self.frames.last() {
+                *self
+                    .state
+                    .counts
+                    .call_edges
+                    .borrow_mut()
+                    .entry((caller.func, caller.pc.saturating_sub(1)))
+                    .or_default()
+                    .entry(func)
+                    .or_default() += 1;
+            }
+        }
         let body = &self.program_ref()?.functions[func as usize];
         let (count, keep) = (body.registers as usize, body.preserve_args);
         #[cfg(debug_assertions)]
@@ -180,117 +194,137 @@ impl Realm {
         let p = self.program()?;
         loop {
             let f = self.frames.last().unwrap();
-            let (func, base, closure) = (f.func, f.base, f.closure);
-            let body = &p.functions[func as usize];
-            #[cfg(debug_assertions)]
-            let seeded = self.general_dispatch();
-            #[cfg(debug_assertions)]
-            let record_words = self.seeded(counts::Seed::RecordWord);
-            // From fuel schedule 7 a bitwise operator on numbers completes in
-            // the span; earlier schedules keep the general path's reservations.
-            let bitwise = p.fuel_version >= 7;
-            // The seeded helper search leaves every `CoreGlobal` to the general path.
-            let helpers: &[Option<V>] = if self.seeded(counts::Seed::HelperSearch) {
-                &[]
+            let (func, base, closure, fpc, fargc) = (f.func, f.base, f.closure, f.pc, f.argc);
+            let step = if let Some(aot_step) =
+                self.run_aot_frame(func, base, closure, fpc, fargc, host)
+            {
+                aot_step
             } else {
-                &p.helpers
-            };
-            let mut pc = f.pc;
-            let inst = loop {
-                if self.remaining == 0 {
-                    self.frames.last_mut().unwrap().pc = pc;
-                    return Err(Failure::Limit(LimitKind::Fuel));
-                }
-                let start = pc as usize;
-                let first = body.code[start];
-                if let Some(index) = first.reduction_index() {
-                    if self.reduce_bytes(&body.reductions[index], base).is_some() {
+                let body = &p.functions[func as usize];
+                #[cfg(debug_assertions)]
+                let seeded = self.general_dispatch();
+                #[cfg(debug_assertions)]
+                let record_words = self.seeded(counts::Seed::RecordWord);
+                // From fuel schedule 7 a bitwise operator on numbers completes in
+                // the span; earlier schedules keep the general path's reservations.
+                let bitwise = p.fuel_version >= 7;
+                // The seeded helper search leaves every `CoreGlobal` to the general path.
+                let helpers: &[Option<V>] = if self.seeded(counts::Seed::HelperSearch) {
+                    &[]
+                } else {
+                    &p.helpers
+                };
+                let mut pc = fpc;
+                let inst = loop {
+                    if self.remaining == 0 {
+                        self.frames.last_mut().unwrap().pc = pc;
+                        return Err(Failure::Limit(LimitKind::Fuel));
+                    }
+                    let start = pc as usize;
+                    let first = body.code[start];
+                    if let Some(index) = first.reduction_index() {
+                        if self.reduce_bytes(&body.reductions[index], base).is_some() {
+                            #[cfg(debug_assertions)]
+                            counts::bump(&self.state.counts.reductions, 1);
+                            continue;
+                        }
+                    }
+                    let span = first.span().min(self.remaining) as usize;
+                    let mut cold = None;
+                    let mut used = span;
+                    let mut extra = 0;
+                    let mut end = span;
+                    // A string constant made earlier in the turn, while no
+                    // collection has run since, is the answer the general path gives.
+                    let turn_strings = state_strings_current(self)
+                        .then_some((&self.constant_strings[..], self.string_generation));
+                    let state = &mut self.state;
+                    let mut inline = ic::InlineReads::new(
+                        &state.heap,
+                        &state.attributes,
+                        state.object_proto,
+                        &mut self.feedback,
+                        body.site_row,
+                        turn_strings,
+                    );
+                    let globals = &mut state.globals;
+                    let regs = &mut self.regs[base..];
+                    for (offset, &word) in body.code[start..start + span].iter().enumerate() {
+                        if offset == end {
+                            used = end;
+                            break;
+                        }
+                        pc += 1;
                         #[cfg(debug_assertions)]
-                        counts::bump(&self.state.counts.reductions, 1);
-                        continue;
-                    }
-                }
-                let span = first.span().min(self.remaining) as usize;
-                let mut cold = None;
-                let mut used = span;
-                let mut extra = 0;
-                let mut end = span;
-                // A string constant made earlier in the turn, while no
-                // collection has run since, is the answer the general path gives.
-                let turn_strings = state_strings_current(self)
-                    .then_some((&self.constant_strings[..], self.string_generation));
-                let state = &mut self.state;
-                let mut inline = ic::InlineReads::new(
-                    &state.heap,
-                    &state.attributes,
-                    state.object_proto,
-                    &mut self.feedback,
-                    body.site_row,
-                    turn_strings,
-                );
-                let globals = &mut state.globals;
-                let regs = &mut self.regs[base..];
-                for (offset, &word) in body.code[start..start + span].iter().enumerate() {
-                    if offset == end {
-                        used = end;
-                        break;
-                    }
-                    pc += 1;
-                    #[cfg(debug_assertions)]
-                    counts::bump(&state.counts.ops[word.opcode() as usize], 1);
-                    #[cfg(debug_assertions)]
-                    if (seeded && word.seeded_general()) || (record_words && word.reads_record()) {
+                        counts::bump(&state.counts.ops[word.opcode() as usize], 1);
+                        #[cfg(debug_assertions)]
+                        if (seeded && word.seeded_general())
+                            || (record_words && word.reads_record())
+                        {
+                            cold = Some(word);
+                            used = offset + 1;
+                            break;
+                        }
+                        if word.step(regs, globals, &state.heap, closure, &p.constants, &mut pc)
+                            || (word.rare() && word.step_rare(regs, helpers, bitwise, &mut pc))
+                        {
+                            continue;
+                        }
+                        let read = if word.loads_constant() {
+                            inline.constant(word, &p.constants)
+                        } else {
+                            let read = inline.execute(word, regs);
+                            #[cfg(debug_assertions)]
+                            if read.is_some() {
+                                counts::bump(&state.counts.inline_reads, 1);
+                            }
+                            read
+                        };
+                        if let Some((dest, value, fuel)) = read {
+                            if fuel > self.remaining - (offset as u64 + 1) - extra {
+                                self.frames.last_mut().unwrap().pc = pc;
+                                self.spend(self.remaining)?;
+                                return Err(Failure::Limit(LimitKind::Fuel));
+                            }
+                            extra += fuel;
+                            end = (span as u64).min(self.remaining - extra) as usize;
+                            regs[dest] = value;
+                            continue;
+                        }
                         cold = Some(word);
                         used = offset + 1;
                         break;
                     }
-                    if word.step(regs, globals, &state.heap, closure, &p.constants, &mut pc)
-                        || (word.rare() && word.step_rare(regs, helpers, bitwise, &mut pc))
+                    // The span reserves its instruction fuel before dispatch. The
+                    // metered reads also reserve their surcharge before storing the answer.
+                    #[cfg(test)]
                     {
-                        continue;
+                        self.block_debits += 1;
                     }
-                    let read = if word.loads_constant() {
-                        inline.constant(word, &p.constants)
-                    } else {
-                        let read = inline.execute(word, regs);
-                        #[cfg(debug_assertions)]
-                        if read.is_some() {
-                            counts::bump(&state.counts.inline_reads, 1);
-                        }
-                        read
-                    };
-                    if let Some((dest, value, fuel)) = read {
-                        if fuel > self.remaining - (offset as u64 + 1) - extra {
-                            self.frames.last_mut().unwrap().pc = pc;
-                            self.spend(self.remaining)?;
-                            return Err(Failure::Limit(LimitKind::Fuel));
-                        }
-                        extra += fuel;
-                        end = (span as u64).min(self.remaining - extra) as usize;
-                        regs[dest] = value;
-                        continue;
+                    #[cfg(debug_assertions)]
+                    {
+                        self.state
+                            .counts
+                            .func_ops
+                            .borrow_mut()
+                            .entry(func)
+                            .or_default()
+                            .0 += used as u64;
                     }
-                    cold = Some(word);
-                    used = offset + 1;
-                    break;
-                }
-                // The span reserves its instruction fuel before dispatch. The
-                // metered reads also reserve their surcharge before storing the answer.
-                #[cfg(test)]
-                {
-                    self.block_debits += 1;
-                }
-                self.spend(used as u64 + extra)?;
-                let Some(word) = cold else { continue };
-                self.frames.last_mut().unwrap().pc = pc;
-                let inst = body.unpack(word);
-                #[cfg(debug_assertions)]
-                counts::bump(&self.state.counts.general[inst.op as usize], 1);
-                break inst;
+                    self.spend(used as u64 + extra)?;
+                    let Some(word) = cold else { continue };
+                    self.frames.last_mut().unwrap().pc = pc;
+                    let inst = body.unpack(word);
+                    #[cfg(debug_assertions)]
+                    counts::bump(&self.state.counts.general[inst.op as usize], 1);
+                    break inst;
+                };
+                let scratch = self.roots.len();
+                let step = self.execute(inst, host);
+                self.roots.truncate(scratch);
+                step
             };
-            let scratch = self.roots.len();
-            let step = self.execute(inst, host);
-            self.roots.truncate(scratch);
+            let pc = self.frames.last().map_or(fpc, |f| f.pc);
             let thrown = match step {
                 Ok(Control::Next) => continue,
                 Ok(Control::Return(value)) if !self.special_return() => {
@@ -333,7 +367,7 @@ impl Realm {
             }
         }
     }
-    fn special_return(&self) -> bool {
+    pub(super) fn special_return(&self) -> bool {
         let depth = self.frames.len();
         self.pause.is_some()
             || self.deliveries.last().is_some_and(|(at, _)| *at == depth)
@@ -344,7 +378,7 @@ impl Realm {
             || self.frames.last().unwrap().iterator_result
     }
 
-    fn constructor_result(&self, value: V) -> V {
+    pub(super) fn constructor_result(&self, value: V) -> V {
         match self.constructors.last() {
             Some(entry) if self.frames.len() == entry.depth && !value.is_object() => entry.receiver,
             _ => value,
@@ -352,7 +386,7 @@ impl Realm {
     }
 
     #[cold]
-    fn return_segment(&mut self, segment: Segment, host: &mut dyn Host) -> Run<(u32, Option<V>)> {
+    pub(super) fn return_segment(&mut self, segment: Segment, host: &mut dyn Host) -> Run<(u32, Option<V>)> {
         let delivery = self.take_delivery();
         let fields = self.take_derived_fields();
         let scratch = self.roots.len();
@@ -607,7 +641,7 @@ impl Realm {
         Ok(v)
     }
     #[inline(never)]
-    fn execute(&mut self, inst: verify::Instruction, host: &mut dyn Host) -> Run<Control> {
+    pub(super) fn execute(&mut self, inst: verify::Instruction, host: &mut dyn Host) -> Run<Control> {
         use Op::*;
         let [a, b, c, d, e] = inst.args;
         let f = self.frames.last().unwrap();
@@ -717,6 +751,16 @@ impl Realm {
                     return Ok(Control::Next);
                 }
                 if let Some(method) = identity.core_operation() {
+                    #[cfg(debug_assertions)]
+                    if let Some(cid) = identity.core_id() {
+                        *self
+                            .state
+                            .counts
+                            .builtin_calls
+                            .borrow_mut()
+                            .entry(cid)
+                            .or_default() += 1;
+                    }
                     let receiver = allocated.unwrap_or_else(|| {
                         if op != Call {
                             self.regs[base + c as usize]

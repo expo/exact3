@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 //! Session-owned register VM (LLP 1189).
+pub mod aot;
+mod aot_ic;
+mod aot_ops;
 mod bytecode;
 mod call;
 mod classes;
@@ -127,6 +130,7 @@ struct State {
     bigint: Option<&'static dyn BigIntProvider>,
     normalizer: Option<&'static dyn NormalizeProvider>,
     intl: Option<&'static dyn IntlProvider>,
+    compiled: &'static [&'static aot::CompiledModule],
     shapes: shape::Shapes,
     layouts: Vec<shape::ShapeId>,
     object_proto: V,
@@ -265,6 +269,10 @@ pub struct Realm {
     mark_stack: Vec<u32>,
     active: bool,
     launch_evaluation: bool,
+    aot: aot::AotState,
+    aot_roots: Vec<V>,
+    aot_frame_bytes: usize,
+    attrs_epoch: u64,
 }
 impl State {
     /// What a clone of this state holds besides its pages and large blocks.
@@ -311,7 +319,7 @@ impl Realm {
             .ok_or_else(|| Refusal::new("Generation", "generation exhausted"))?;
         generations.set(generation);
         let reserve = gc::mark_reserve(state.limits.heap_bytes);
-        Ok(Self {
+        let mut realm = Self {
             _holder: None,
             feedback: ic::Feedback::for_shapes(generation),
             constant_strings: state
@@ -382,11 +390,18 @@ impl Realm {
             mark_stack: Vec::with_capacity(reserve),
             active: false,
             launch_evaluation: false,
-        })
+            aot: aot::AotState::default(),
+            aot_roots: Vec::with_capacity(256),
+            aot_frame_bytes: 0,
+            attrs_epoch: 0,
+        };
+        realm.bind_compiled();
+        Ok(realm)
     }
     fn charged(&self) -> usize {
         self.state.charge().saturating_add(
             8 * (self.regs.len() + self.roots.len() + self.kept.len() + self.posted.len())
+                + self.aot_frame_bytes
                 + 48 * self.frames.len()
                 + 24 * self.constructors.len()
                 + 16 * self.resumptions.len()
@@ -619,6 +634,9 @@ impl Realm {
         self.pause = None;
         self.regs = Vec::new();
         self.roots = Vec::new();
+        self.aot_roots.clear();
+        self.aot_frame_bytes = 0;
+        self.aot.native_depth = 0;
         self.kept = Vec::new();
         self.jobs = VecDeque::new();
         self.active = false;

@@ -187,6 +187,9 @@ fn ready(job: &str, from_bytecode: bool) -> Realm {
     };
     let p = exact_js_vm::verify_with_units(&encoded, units).unwrap();
     let mut r = package_realm(units);
+    if std::env::var_os("EXACT_JS_NO_AOT").is_none() {
+        r = r.with_compiled(super::aot_baked::MODULES);
+    }
     if matches!(job, "j4" | "j5" | "j6" | "package") {
         r = r.with_throw_sites();
     }
@@ -389,8 +392,12 @@ fn counts(job: &str, warmups: usize) {
     assert_eq!(call(&mut r, "main", &args, &shapes, &answer), expected);
     let c = r.counts();
     let ic_after = r.ic_stats();
-    let total: u64 = c.ops.iter().map(|n| n.get()).sum();
+    let interp_total: u64 = c.ops.iter().map(|n| n.get()).sum();
+    let aot_total: u64 = c.aot_instructions.get();
+    let total: u64 = interp_total + aot_total;
     println!("count,instructions,{total}");
+    println!("count,interp instructions,{interp_total}");
+    println!("count,aot instructions,{aot_total}");
     for (byte, n) in c.ops.iter().enumerate().filter(|(_, n)| n.get() > 0) {
         let name =
             bytecode::Op::decode(byte as u8).map_or(format!("op{byte}"), |o| format!("{o:?}"));
@@ -460,6 +467,58 @@ fn counts(job: &str, warmups: usize) {
     }
 }
 
+#[cfg(debug_assertions)]
+fn profile(job: &str, warmups: usize) {
+    let mut r = ready(job, false);
+    let (args, shapes, answer, expected) = job_call(job);
+    for _ in 0..warmups {
+        assert_eq!(call(&mut r, "main", &args, &shapes, &answer), expected);
+    }
+    r.reset_counts();
+    assert_eq!(call(&mut r, "main", &args, &shapes, &answer), expected);
+    let c = r.counts();
+    let total_ops: u64 = c.ops.iter().map(|n| n.get()).sum();
+    let mut funcs: Vec<_> = c.func_ops.borrow().iter().map(|(&f, &(ops, calls))| (ops, calls, f)).collect();
+    funcs.sort_by(|a, b| b.0.cmp(&a.0));
+    println!("total_ops,{total_ops},executed_funcs,{}", funcs.len());
+    let mut cum = 0u64;
+    for (rank, (ops, calls, f)) in funcs.iter().enumerate() {
+        cum += ops;
+        println!(
+            "func,{rank},{f},{ops},{calls},{:.2}%,{:.2}%",
+            *ops as f64 * 100.0 / total_ops as f64,
+            cum as f64 * 100.0 / total_ops as f64
+        );
+    }
+    let mut bcalls: Vec<_> = c.builtin_calls.borrow().iter().map(|(&id, &n)| (n, id)).collect();
+    bcalls.sort_by(|a, b| b.0.cmp(&a.0));
+    for (n, id) in bcalls.iter().take(25) {
+        let (g, op) = exact_js_builtins_core::method(*id).unwrap_or(("?", "?"));
+        println!("builtin,{g},{op:?},{n}");
+    }
+    let edges = c.call_edges.borrow();
+    let mut mono_calls = 0u64;
+    let mut poly_calls = 0u64;
+    let mut mono_sites = 0usize;
+    let mut poly_sites = 0usize;
+    for targets in edges.values() {
+        let sum: u64 = targets.values().sum();
+        if targets.len() == 1 {
+            mono_sites += 1;
+            mono_calls += sum;
+        } else {
+            poly_sites += 1;
+            poly_calls += sum;
+        }
+    }
+    println!("call_sites,mono_sites={mono_sites},mono_calls={mono_calls},poly_sites={poly_sites},poly_calls={poly_calls}");
+}
+
+#[cfg(not(debug_assertions))]
+fn profile(_: &str, _: usize) {
+    panic!("profile needs debug assertions")
+}
+
 #[cfg(not(debug_assertions))]
 fn counts(_: &str, _: usize) {
     panic!("counts are kept in development builds; build with debug assertions")
@@ -477,6 +536,7 @@ pub(super) fn run(job: &str) {
         }
         "compile" => return compile_job(&args.next().unwrap()),
         "counts" => return counts(&args.next().unwrap(), 10),
+        "profile" => return profile(&args.next().unwrap(), 10),
         _ => {}
     }
     let warmups = args.next().map(|s| s.parse().unwrap()).unwrap_or(0);

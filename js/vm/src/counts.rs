@@ -33,6 +33,8 @@ pub struct Counts {
     /// Instructions executed, by opcode byte; a fused reduction is one entry
     /// of `reductions`.
     pub ops: Vec<Cell<u64>>,
+    /// Instructions executed in AOT-compiled Rust functions.
+    pub aot_instructions: Cell<u64>,
     pub reductions: Cell<u64>,
     /// Named reads answered by the dispatcher's inline path.
     pub inline_reads: Cell<u64>,
@@ -92,6 +94,12 @@ pub struct Counts {
     /// Prototype steps taken to decide whether a read site may remember an
     /// absence, beyond the lookup that found it.
     pub admission_steps: Cell<u64>,
+    /// Per-function instructions and calls; development only.
+    pub func_ops: std::cell::RefCell<std::collections::BTreeMap<u32, (u64, u64)>>,
+    /// Per-core-builtin core_id call counts; development only.
+    pub builtin_calls: std::cell::RefCell<std::collections::BTreeMap<u16, u64>>,
+    /// Call-site targets: (caller_func, pc) -> callee_func -> count; development only.
+    pub call_edges: std::cell::RefCell<std::collections::BTreeMap<(u32, u32), std::collections::BTreeMap<u32, u64>>>,
 }
 
 #[cfg(debug_assertions)]
@@ -99,6 +107,7 @@ impl Default for Counts {
     fn default() -> Self {
         Self {
             ops: vec![Cell::new(0); 256],
+            aot_instructions: Cell::new(0),
             reductions: Cell::new(0),
             inline_reads: Cell::new(0),
             general: vec![Cell::new(0); 256],
@@ -130,6 +139,9 @@ impl Default for Counts {
             dictionary_transitions: Cell::new(0),
             shape_nodes: Cell::new(0),
             admission_steps: Cell::new(0),
+            func_ops: Default::default(),
+            builtin_calls: Default::default(),
+            call_edges: Default::default(),
         }
     }
 }

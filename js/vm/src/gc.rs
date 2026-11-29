@@ -263,6 +263,7 @@ impl Realm {
             .regs
             .iter()
             .chain(&self.roots)
+            .chain(&self.aot_roots)
             .chain(&self.kept)
             .chain(&self.state.globals)
             .chain(&self.state.shared)

@@ -174,6 +174,7 @@ impl Realm {
             self.reserve(48)?;
             self.state.attr_bytes += 48;
         }
+        self.attrs_epoch = self.attrs_epoch.wrapping_add(1);
         Ok(self.state.attributes.entry(id).or_default())
     }
     pub(super) fn mark_proto(&mut self, obj: V) -> Run<()> {

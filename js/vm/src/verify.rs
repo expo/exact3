@@ -59,6 +59,9 @@ pub(crate) struct Program {
     pub globals: u32,
     pub wire_globals: u32,
     pub fuel_version: u32,
+    pub module_digest: [u8; 32],
+    pub header_digest: [u8; 32],
+    pub body_hashes: Vec<[u8; 32]>,
 }
 impl Program {
     pub(super) fn legacy_slots(&self) -> Option<u32> {
@@ -430,6 +433,8 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
             _ => None,
         })
         .collect();
+    let (module_digest, header_digest, body_hashes) =
+        artifact_digests(bytes).unwrap_or_else(|| ([0; 32], [0; 32], Vec::new()));
     Ok(VerifiedBytecode(Rc::new(Program {
         feedback_sites,
         units,
@@ -443,5 +448,8 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
         globals,
         wire_globals,
         fuel_version,
+        module_digest,
+        header_digest,
+        body_hashes,
     })))
 }
