@@ -232,6 +232,8 @@ impl Realm {
                     bitwise,
                     target: u32::MAX,
                     #[cfg(debug_assertions)]
+                    entries: 0,
+                    #[cfg(debug_assertions)]
                     seeded,
                     #[cfg(debug_assertions)]
                     record_words,
@@ -239,26 +241,20 @@ impl Realm {
                 let mut offset = 0;
                 while offset < end {
                     let position = start + offset;
-                    let words = &body.code[position..start + end];
+                    let len = (end - offset).min(graph::CHUNK);
+                    let nodes = &body.code[position..position + len];
+                    let left = graph::enter(nodes, &mut frame);
+                    let completed = len - left;
                     #[cfg(debug_assertions)]
-                    counts::bump(&state.counts.graph_entries, 1);
-                    let edge = (words[0].entry)(words, &mut frame);
-                    #[cfg(debug_assertions)]
-                    for word in &words[..match edge {
-                        Ok(n) => n,
-                        Err(n) => n + 1,
-                    }] {
-                        counts::bump(&state.counts.ops[word.tag as usize], 1);
+                    for node in &nodes[..completed + usize::from(left != 0)] {
+                        counts::bump(&state.counts.ops[node.tag as usize], 1);
                     }
-                    let prefix = match edge {
-                        Ok(count) => {
-                            offset += count;
-                            continue;
-                        }
-                        Err(prefix) => prefix,
-                    };
-                    offset += prefix + 1;
-                    let word = &words[prefix];
+                    offset += completed;
+                    if left == 0 {
+                        continue;
+                    }
+                    let word = &nodes[completed];
+                    offset += 1;
                     #[cfg(debug_assertions)]
                     if (seeded && word.seeded_general()) || (record_words && word.reads_record()) {
                         cold = Some(word);
@@ -293,6 +289,8 @@ impl Realm {
                 } else {
                     frame.target
                 };
+                #[cfg(debug_assertions)]
+                counts::bump(&state.counts.graph_entries, frame.entries);
                 let used = offset;
                 // The span reserves its instruction fuel before dispatch. The
                 // metered reads also reserve their surcharge before storing the answer.

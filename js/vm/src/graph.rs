@@ -11,15 +11,31 @@ pub(super) struct Activation<'a> {
     pub bitwise: bool,
     pub target: u32,
     #[cfg(debug_assertions)]
+    pub entries: u64,
+    #[cfg(debug_assertions)]
     pub seeded: bool,
     #[cfg(debug_assertions)]
     pub record_words: bool,
 }
 
-/// Success gives the number executed. An exit gives the number executed
-/// before the word whose guard failed. Its register writes still belong to
-/// the general interpreter and its instruction fuel has yet to be charged.
-pub(super) type Handler = fn(&[Node], &mut Activation) -> Result<usize, usize>;
+/// A zero return completed the slice. Otherwise the return is the length of
+/// the suffix starting with the first word the general interpreter must run.
+/// A handler returns its successor's result unchanged, so a native backend
+/// can use sibling jumps. The caller bounds the slice even on other backends.
+pub(super) type Handler = fn(&Node, &[Node], &mut Activation) -> usize;
+pub(super) const CHUNK: usize = 32;
+
+#[inline(always)]
+pub(super) fn enter(nodes: &[Node], frame: &mut Activation) -> usize {
+    let Some((node, tail)) = nodes.split_first() else {
+        return 0;
+    };
+    #[cfg(debug_assertions)]
+    {
+        frame.entries += 1;
+    }
+    (node.entry)(node, tail, frame)
+}
 
 #[inline(always)]
 fn apply(word: &Node, op: u8, frame: &mut Activation) -> bool {
@@ -44,12 +60,11 @@ fn apply(word: &Node, op: u8, frame: &mut Activation) -> bool {
         ))
 }
 
-pub(super) fn scalar<const OP: u8>(words: &[Node], frame: &mut Activation) -> Result<usize, usize> {
-    if apply(&words[0], OP, frame) {
-        Ok(1)
-    } else {
-        Err(0)
+pub(super) fn scalar<const OP: u8>(node: &Node, tail: &[Node], frame: &mut Activation) -> usize {
+    if !apply(node, OP, frame) {
+        return tail.len() + 1;
     }
+    enter(tail, frame)
 }
 
 /// These short straight-line sequences have one handler each. Every original
@@ -65,21 +80,21 @@ const fn pack(tags: &[u8]) -> u64 {
     bits
 }
 
-fn chain<const N: usize, const OPS: u64>(
-    words: &[Node],
+fn chain<const TAIL: usize, const OPS: u64>(
+    node: &Node,
+    tail: &[Node],
     frame: &mut Activation,
-) -> Result<usize, usize> {
-    let Some(words) = words.first_chunk::<N>() else {
-        return if apply(&words[0], OPS as u8, frame) {
-            Ok(1)
-        } else {
-            Err(0)
-        };
+) -> usize {
+    if !apply(node, OPS as u8, frame) {
+        return tail.len() + 1;
+    }
+    let Some((bound, rest)) = tail.split_first_chunk::<TAIL>() else {
+        return enter(tail, frame);
     };
     macro_rules! one {
         ($i:literal) => {
-            if N > $i && !apply(&words[$i], (OPS >> (8 * $i)) as u8, frame) {
-                return Err($i);
+            if TAIL > $i && !apply(&bound[$i], (OPS >> (8 * ($i + 1))) as u8, frame) {
+                return tail.len() - $i;
             }
         };
     }
@@ -90,8 +105,7 @@ fn chain<const N: usize, const OPS: u64>(
     one!(4);
     one!(5);
     one!(6);
-    one!(7);
-    Ok(N)
+    enter(rest, frame)
 }
 
 pub(super) fn fused(tags: &[u8]) -> Option<Handler> {
@@ -99,7 +113,7 @@ pub(super) fn fused(tags: &[u8]) -> Option<Handler> {
     macro_rules! sequences {
         ($( [$($op:ident),+] ),+ $(,)?) => {
             match tags {
-                $([$($op),+, ..] => Some(chain::<{[$($op),+].len()}, {pack(&[$($op),+])}> as Handler),)+
+                $([$($op),+, ..] => Some(chain::<{[$($op),+].len() - 1}, {pack(&[$($op),+])}> as Handler),)+
                 _ => None,
             }
         };
@@ -149,8 +163,8 @@ pub(super) fn fused(tags: &[u8]) -> Option<Handler> {
     ]
 }
 
-pub(super) fn slow(_: &[Node], _: &mut Activation) -> Result<usize, usize> {
-    Err(0)
+pub(super) fn slow(_: &Node, tail: &[Node], _: &mut Activation) -> usize {
+    tail.len() + 1
 }
 
 #[cfg(test)]
@@ -181,11 +195,13 @@ mod tests {
             bitwise: true,
             target: u32::MAX,
             #[cfg(debug_assertions)]
+            entries: 0,
+            #[cfg(debug_assertions)]
             seeded: false,
             #[cfg(debug_assertions)]
             record_words: false,
         };
-        assert_eq!((nodes[0].entry)(&nodes, &mut frame), Ok(1));
+        assert_eq!(enter(&nodes, &mut frame), 0);
         assert_eq!(regs, [V::int(17), V::int(39), V::int(17)]);
     }
 }
