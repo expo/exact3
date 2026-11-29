@@ -102,7 +102,19 @@ impl Realm {
         };
         let saved = if keep { args.len() } else { 0 };
         self.spend((count / 4096) as u64)?;
-        self.ensure_roots(args, Some(closure), |_| (count + saved) * 8 + 48)?;
+        let frame_bytes = (count + saved) * 8 + 48;
+        #[cfg(feature = "unsafe-fast")]
+        let need_ensure = if self.charge_slack >= frame_bytes + 4096 {
+            self.charge_slack -= frame_bytes;
+            false
+        } else {
+            true
+        };
+        #[cfg(not(feature = "unsafe-fast"))]
+        let need_ensure = true;
+        if need_ensure {
+            self.ensure_roots(args, Some(closure), |_| frame_bytes)?;
+        }
         let base = self.regs.len();
         self.regs.resize(base + count, V::UNDEFINED);
         let n = args.len().min(count);
@@ -197,11 +209,16 @@ impl Realm {
             };
             let mut pc = f.pc;
             let inst = loop {
+                #[cfg(not(feature = "no-fuel"))]
                 if self.remaining == 0 {
                     self.frames.last_mut().unwrap().pc = pc;
                     return Err(Failure::Limit(LimitKind::Fuel));
                 }
                 let start = pc as usize;
+                #[cfg(feature = "unsafe-fast")]
+                // SAFETY: verified bytecode keeps `pc < body.code.len()`.
+                let first = unsafe { *body.code.get_unchecked(start) };
+                #[cfg(not(feature = "unsafe-fast"))]
                 let first = body.code[start];
                 if let Some(index) = first.reduction_index() {
                     if self.reduce_bytes(&body.reductions[index], base).is_some() {
@@ -210,10 +227,16 @@ impl Realm {
                         continue;
                     }
                 }
+                #[cfg(not(feature = "no-fuel"))]
                 let span = first.span().min(self.remaining) as usize;
+                #[cfg(feature = "no-fuel")]
+                let span = first.span() as usize;
                 let mut cold = None;
+                #[cfg(not(feature = "no-fuel"))]
                 let mut used = span;
+                #[cfg(not(feature = "no-fuel"))]
                 let mut extra = 0;
+                #[cfg(not(feature = "no-fuel"))]
                 let mut end = span;
                 // A string constant made earlier in the turn, while no
                 // collection has run since, is the answer the general path gives.
@@ -242,57 +265,117 @@ impl Realm {
                 );
                 let globals = &mut state.globals;
                 let regs = &mut self.regs[base..];
-                for (offset, &word) in body.code[start..start + span].iter().enumerate() {
-                    if offset == end {
-                        used = end;
+                #[cfg(feature = "unsafe-fast")]
+                // SAFETY: `set_spans` bounds every span within `body.code`.
+                let slice = unsafe { body.code.get_unchecked(start..start + span) };
+                #[cfg(not(feature = "unsafe-fast"))]
+                let slice = &body.code[start..start + span];
+                #[cfg(feature = "no-fuel")]
+                {
+                    for &word in slice {
+                        pc += 1;
+                        #[cfg(debug_assertions)]
+                        counts::bump(&state.counts.ops[word.opcode() as usize], 1);
+                        #[cfg(debug_assertions)]
+                        if (seeded && word.seeded_general())
+                            || (record_words && word.reads_record())
+                        {
+                            cold = Some(word);
+                            break;
+                        }
+                        if word.step(regs, globals, &state.heap, closure, &p.constants, &mut pc)
+                            || (word.rare() && word.step_rare(regs, helpers, bitwise, &mut pc))
+                        {
+                            continue;
+                        }
+                        let read = if word.loads_constant() {
+                            inline.constant(word, &p.constants)
+                        } else {
+                            let read = inline.execute(word, regs);
+                            #[cfg(debug_assertions)]
+                            if read.is_some() {
+                                counts::bump(&state.counts.inline_reads, 1);
+                            }
+                            read
+                        };
+                        if let Some((dest, value, _fuel)) = read {
+                            #[cfg(feature = "unsafe-fast")]
+                            unsafe {
+                                *regs.get_unchecked_mut(dest) = value;
+                            }
+                            #[cfg(not(feature = "unsafe-fast"))]
+                            {
+                                regs[dest] = value;
+                            }
+                            continue;
+                        }
+                        cold = Some(word);
                         break;
                     }
-                    pc += 1;
-                    #[cfg(debug_assertions)]
-                    counts::bump(&state.counts.ops[word.opcode() as usize], 1);
-                    #[cfg(debug_assertions)]
-                    if (seeded && word.seeded_general()) || (record_words && word.reads_record()) {
+                }
+                #[cfg(not(feature = "no-fuel"))]
+                {
+                    for (offset, &word) in slice.iter().enumerate() {
+                        if offset == end {
+                            used = end;
+                            break;
+                        }
+                        pc += 1;
+                        #[cfg(debug_assertions)]
+                        counts::bump(&state.counts.ops[word.opcode() as usize], 1);
+                        #[cfg(debug_assertions)]
+                        if (seeded && word.seeded_general())
+                            || (record_words && word.reads_record())
+                        {
+                            cold = Some(word);
+                            used = offset + 1;
+                            break;
+                        }
+                        if word.step(regs, globals, &state.heap, closure, &p.constants, &mut pc)
+                            || (word.rare() && word.step_rare(regs, helpers, bitwise, &mut pc))
+                        {
+                            continue;
+                        }
+                        let read = if word.loads_constant() {
+                            inline.constant(word, &p.constants)
+                        } else {
+                            let read = inline.execute(word, regs);
+                            #[cfg(debug_assertions)]
+                            if read.is_some() {
+                                counts::bump(&state.counts.inline_reads, 1);
+                            }
+                            read
+                        };
+                        if let Some((dest, value, fuel)) = read {
+                            if fuel > self.remaining - (offset as u64 + 1) - extra {
+                                self.frames.last_mut().unwrap().pc = pc;
+                                self.spend(self.remaining)?;
+                                return Err(Failure::Limit(LimitKind::Fuel));
+                            }
+                            extra += fuel;
+                            end = (span as u64).min(self.remaining - extra) as usize;
+                            #[cfg(feature = "unsafe-fast")]
+                            unsafe {
+                                *regs.get_unchecked_mut(dest) = value;
+                            }
+                            #[cfg(not(feature = "unsafe-fast"))]
+                            {
+                                regs[dest] = value;
+                            }
+                            continue;
+                        }
                         cold = Some(word);
                         used = offset + 1;
                         break;
                     }
-                    if word.step(regs, globals, &state.heap, closure, &p.constants, &mut pc)
-                        || (word.rare() && word.step_rare(regs, helpers, bitwise, &mut pc))
+                    // The span reserves its instruction fuel before dispatch. The
+                    // metered reads also reserve their surcharge before storing the answer.
+                    #[cfg(test)]
                     {
-                        continue;
+                        self.block_debits += 1;
                     }
-                    let read = if word.loads_constant() {
-                        inline.constant(word, &p.constants)
-                    } else {
-                        let read = inline.execute(word, regs);
-                        #[cfg(debug_assertions)]
-                        if read.is_some() {
-                            counts::bump(&state.counts.inline_reads, 1);
-                        }
-                        read
-                    };
-                    if let Some((dest, value, fuel)) = read {
-                        if fuel > self.remaining - (offset as u64 + 1) - extra {
-                            self.frames.last_mut().unwrap().pc = pc;
-                            self.spend(self.remaining)?;
-                            return Err(Failure::Limit(LimitKind::Fuel));
-                        }
-                        extra += fuel;
-                        end = (span as u64).min(self.remaining - extra) as usize;
-                        regs[dest] = value;
-                        continue;
-                    }
-                    cold = Some(word);
-                    used = offset + 1;
-                    break;
+                    self.spend(used as u64 + extra)?;
                 }
-                // The span reserves its instruction fuel before dispatch. The
-                // metered reads also reserve their surcharge before storing the answer.
-                #[cfg(test)]
-                {
-                    self.block_debits += 1;
-                }
-                self.spend(used as u64 + extra)?;
                 let Some(word) = cold else { continue };
                 self.frames.last_mut().unwrap().pc = pc;
                 let inst = body.unpack(word);

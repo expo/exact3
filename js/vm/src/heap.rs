@@ -47,6 +47,22 @@ pub(crate) struct Page {
 /// Sentinel `fast_locs` entry for vacant handles or non-Small locations.
 pub(crate) const FAST_SLOW: u64 = 0xffu64 << 47;
 
+#[cfg(feature = "unsafe-fast")]
+#[derive(Clone, Copy)]
+pub(crate) struct RawLoc {
+    pub ptr: *mut u8,
+    pub len: u16,
+    pub kind: u8,
+}
+#[cfg(feature = "unsafe-fast")]
+impl RawLoc {
+    pub(crate) const EMPTY: Self = Self {
+        ptr: std::ptr::null_mut(),
+        len: 0,
+        kind: 0xff,
+    };
+}
+
 #[inline(always)]
 pub(crate) fn pack_fast_loc(kind: K, page: u32, start: usize, len: usize) -> u64 {
     if page <= 0xff_ffff && start < PAGE && len <= 4096 {
@@ -97,7 +113,7 @@ pub(crate) struct Entry {
 }
 const _: () = assert!(size_of::<Option<Entry>>() + size_of::<u32>() <= VACANT_SLOT);
 
-#[derive(Clone)]
+#[cfg_attr(not(feature = "unsafe-fast"), derive(Clone))]
 pub(crate) struct Heap {
     pub budget: Rc<Budget>,
     pub(super) buffer_epoch: u64,
@@ -105,6 +121,8 @@ pub(crate) struct Heap {
     pub entries: Vec<Option<Entry>>,
     /// Compact 8-byte hot location descriptor parallel to `entries`.
     pub fast_locs: Vec<u64>,
+    #[cfg(feature = "unsafe-fast")]
+    pub raw_locs: Vec<RawLoc>,
     pub free_ids: [Vec<u32>; 15],
     pub free_handle_classes: u16,
     pub live: [usize; 15],
@@ -173,10 +191,79 @@ impl Payload<'_> {
     }
 }
 /// Word `i` of a record's bytes.
+#[inline(always)]
 pub(crate) fn word_at(bytes: &[u8], i: usize) -> Run<V> {
-    let at = i.checked_mul(8).ok_or_else(type_error)?;
-    let word = bytes.get(at..at + 8).ok_or_else(type_error)?;
-    Ok(V::word(u64::from_le_bytes(word.try_into().unwrap())))
+    #[cfg(feature = "unsafe-fast")]
+    {
+        let at = i.wrapping_mul(8);
+        if at + 8 <= bytes.len() {
+            // SAFETY: `at + 8 <= bytes.len()`.
+            let raw = unsafe { std::ptr::read_unaligned(bytes.as_ptr().add(at) as *const u64) };
+            return Ok(V::word(u64::from_le(raw)));
+        }
+        return Err(type_error());
+    }
+    #[cfg(not(feature = "unsafe-fast"))]
+    {
+        let at = i.checked_mul(8).ok_or_else(type_error)?;
+        let word = bytes.get(at..at + 8).ok_or_else(type_error)?;
+        Ok(V::word(u64::from_le_bytes(word.try_into().unwrap())))
+    }
+}
+
+#[cfg(feature = "unsafe-fast")]
+impl Clone for Heap {
+    fn clone(&self) -> Self {
+        let mut page_blocks = self.page_blocks.clone();
+        let mut raw_locs = Vec::with_capacity(self.entries.len());
+        for entry in &self.entries {
+            let raw = match entry {
+                Some(e) => match e.loc {
+                    Location::Small { page, slot, len } => {
+                        let c = self.pages[page as usize].as_ref().unwrap().class as usize;
+                        let start = slot as usize * CLASSES[c];
+                        let base = page_blocks[page as usize]
+                            .as_deref_mut()
+                            .unwrap()
+                            .as_mut_ptr();
+                        // SAFETY: `start + len <= PAGE` for valid Small slots.
+                        RawLoc {
+                            ptr: unsafe { base.add(start) },
+                            len,
+                            kind: e.kind as u8,
+                        }
+                    }
+                    _ => RawLoc::EMPTY,
+                },
+                None => RawLoc::EMPTY,
+            };
+            raw_locs.push(raw);
+        }
+        Self {
+            budget: self.budget.clone(),
+            buffer_epoch: self.buffer_epoch,
+            bounds: self.bounds.clone(),
+            entries: self.entries.clone(),
+            fast_locs: self.fast_locs.clone(),
+            raw_locs,
+            free_ids: self.free_ids.clone(),
+            free_handle_classes: self.free_handle_classes,
+            live: self.live,
+            live_total: self.live_total,
+            pages: self.pages.clone(),
+            page_blocks,
+            free: self.free.clone(),
+            open: self.open,
+            committed: self.committed,
+            releases_slots: self.releases_slots,
+            #[cfg(test)]
+            words_published: self.words_published,
+            #[cfg(debug_assertions)]
+            allocations: self.allocations.clone(),
+            #[cfg(debug_assertions)]
+            lookups: self.lookups.clone(),
+        }
+    }
 }
 fn class(len: usize, external: bool) -> Option<usize> {
     if external {
@@ -196,6 +283,8 @@ impl Heap {
             bounds: Default::default(),
             entries: vec![],
             fast_locs: vec![],
+            #[cfg(feature = "unsafe-fast")]
+            raw_locs: vec![],
             free_ids: Default::default(),
             free_handle_classes: 0,
             live: [0; 15],
@@ -285,6 +374,8 @@ impl Heap {
             if len < self.entries.len() {
                 self.entries.truncate(len);
                 self.fast_locs.truncate(len);
+                #[cfg(feature = "unsafe-fast")]
+                self.raw_locs.truncate(len);
                 for (class, ids) in self.free_ids.iter_mut().enumerate() {
                     ids.retain(|&id| (id as usize) < len);
                     if ids.is_empty() {
@@ -378,10 +469,23 @@ impl Heap {
         self.record_bytes_by_id(id, kind)
     }
     /// Fast path for reading a record by already-unpacked `(id, kind)`.
-    #[inline]
+    #[inline(always)]
     pub(super) fn record_bytes_by_id(&self, id: u32, kind: K) -> Run<&[u8]> {
         #[cfg(debug_assertions)]
         crate::counts::bump(&self.lookups[0], 1);
+        #[cfg(feature = "unsafe-fast")]
+        {
+            let idx = id as usize;
+            if idx < self.raw_locs.len() {
+                // SAFETY: `idx < self.raw_locs.len()`; when `r.kind == kind as u8` (not 0xff),
+                // `r.ptr` points into a live `page_blocks` entry for `r.len` bytes.
+                let r = unsafe { *self.raw_locs.get_unchecked(idx) };
+                if r.kind == kind as u8 {
+                    return Ok(unsafe { std::slice::from_raw_parts(r.ptr, r.len as usize) });
+                }
+            }
+        }
+        #[cfg(not(feature = "unsafe-fast"))]
         if let Some(&packed) = self.fast_locs.get(id as usize) {
             if ((packed >> 47) as u8) == kind as u8 {
                 #[cfg(debug_assertions)]
@@ -608,6 +712,22 @@ impl Heap {
             Location::Small { page, len, .. } => pack_fast_loc(kind, page, start, len as usize),
             _ => FAST_SLOW,
         };
+        #[cfg(feature = "unsafe-fast")]
+        let raw = match loc {
+            Location::Small { page, len, .. } => {
+                let base = self.page_blocks[page as usize]
+                    .as_deref_mut()
+                    .unwrap()
+                    .as_mut_ptr();
+                // SAFETY: `start + len <= PAGE` for valid Small slots.
+                RawLoc {
+                    ptr: unsafe { base.add(start) },
+                    len,
+                    kind: kind as u8,
+                }
+            }
+            _ => RawLoc::EMPTY,
+        };
         self.live[c] += 1;
         self.live_total += 1;
         self.reserve_sweep(c);
@@ -624,6 +744,10 @@ impl Heap {
             let (_, id) = v.reference().ok_or_else(type_error)?;
             let old = std::mem::replace(self.entry_mut(v)?, entry);
             self.fast_locs[id as usize] = fast;
+            #[cfg(feature = "unsafe-fast")]
+            {
+                self.raw_locs[id as usize] = raw;
+            }
             if matches!(kind, K::ArrayBuffer | K::TypedArray) {
                 self.buffer_epoch = self.buffer_epoch.saturating_add(1);
             }
@@ -648,10 +772,16 @@ impl Heap {
             }
             *self.entries.get_mut(id as usize).ok_or_else(type_error)? = Some(entry);
             self.fast_locs[id as usize] = fast;
+            #[cfg(feature = "unsafe-fast")]
+            {
+                self.raw_locs[id as usize] = raw;
+            }
             id
         } else {
             self.entries.push(Some(entry));
             self.fast_locs.push(fast);
+            #[cfg(feature = "unsafe-fast")]
+            self.raw_locs.push(raw);
             (self.entries.len() - 1) as u32
         };
         Ok(V::handle(kind, id))
@@ -741,6 +871,10 @@ impl Heap {
                 };
                 if let Some((_, id)) = v.reference() {
                     self.fast_locs[id as usize] = pack_fast_loc(entry_kind, page, start, len);
+                    #[cfg(feature = "unsafe-fast")]
+                    {
+                        self.raw_locs[id as usize].len = len as u16;
+                    }
                 }
             }
             Location::Spare(_) => {
@@ -782,6 +916,25 @@ impl Heap {
         let end = at.checked_add(8).ok_or_else(type_error)?;
         if let Some((kind, id)) = v.reference() {
             if !matches!(kind, K::Array | K::ArrayBuffer | K::TypedArray) {
+                #[cfg(feature = "unsafe-fast")]
+                {
+                    let idx = id as usize;
+                    if idx < self.raw_locs.len() {
+                        // SAFETY: `idx < self.raw_locs.len()`; when `r.kind == kind as u8`,
+                        // `r.ptr` points into a uniquely owned live page block of at least `r.len` bytes.
+                        let r = unsafe { *self.raw_locs.get_unchecked(idx) };
+                        if r.kind == kind as u8 && end <= r.len as usize {
+                            unsafe {
+                                std::ptr::write_unaligned(
+                                    r.ptr.add(at) as *mut u64,
+                                    value.bits().to_le(),
+                                );
+                            }
+                            return Ok(());
+                        }
+                    }
+                }
+                #[cfg(not(feature = "unsafe-fast"))]
                 if let Some(&packed) = self.fast_locs.get(id as usize) {
                     if ((packed >> 47) as u8) == kind as u8 {
                         let page = (packed & 0xff_ffff) as usize;
@@ -877,6 +1030,10 @@ impl Heap {
         e.detached = true;
         e.host_backing = false;
         self.fast_locs[id as usize] = FAST_SLOW;
+        #[cfg(feature = "unsafe-fast")]
+        {
+            self.raw_locs[id as usize] = RawLoc::EMPTY;
+        }
         self.committed = committed;
         self.buffer_epoch = self.buffer_epoch.saturating_add(1);
         Ok(())
@@ -888,6 +1045,10 @@ impl Heap {
             .and_then(Option::take)
             .ok_or_else(type_error)?;
         self.fast_locs[id as usize] = FAST_SLOW;
+        #[cfg(feature = "unsafe-fast")]
+        {
+            self.raw_locs[id as usize] = RawLoc::EMPTY;
+        }
         if e.kind == K::ArrayBuffer {
             self.bounds.remove(&id);
         }

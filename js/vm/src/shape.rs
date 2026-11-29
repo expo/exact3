@@ -5,7 +5,10 @@ use wire::{invalid, require, Checked, Reader, WriteWire};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ShapeId(pub u32);
 pub(crate) const DICTIONARY: ShapeId = ShapeId(u32::MAX);
+#[cfg(not(feature = "inline-8"))]
 pub(super) const INLINE: usize = 4;
+#[cfg(feature = "inline-8")]
+pub(super) const INLINE: usize = 8;
 /// From fuel schedule 7 a symbol key enters a shape transition on an object
 /// with fewer properties than this; a larger object becomes a dictionary, as
 /// before, since a cached read pays its cold lookup and a shape is walked from

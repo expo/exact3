@@ -129,6 +129,8 @@ impl Heap {
             if k == 255 {
                 h.entries.push(None);
                 h.fast_locs.push(heap::FAST_SLOW);
+                #[cfg(feature = "unsafe-fast")]
+                h.raw_locs.push(heap::RawLoc::EMPTY);
                 continue;
             }
             let kind = K::decode(k).ok_or_else(|| invalid("handle kind"))?;
@@ -270,6 +272,24 @@ impl Heap {
                 }
                 _ => heap::FAST_SLOW,
             };
+            #[cfg(feature = "unsafe-fast")]
+            let raw = match loc {
+                Location::Small { page, slot, len } => {
+                    let c = h.pages[page as usize].as_ref().unwrap().class as usize;
+                    let start = slot as usize * CLASSES[c];
+                    let base = h.page_blocks[page as usize]
+                        .as_deref_mut()
+                        .unwrap()
+                        .as_mut_ptr();
+                    // SAFETY: decoded slot satisfies `start + len <= PAGE`.
+                    heap::RawLoc {
+                        ptr: unsafe { base.add(start) },
+                        len,
+                        kind: kind as u8,
+                    }
+                }
+                _ => heap::RawLoc::EMPTY,
+            };
             h.entries.push(Some(Entry {
                 elements,
                 kind,
@@ -280,6 +300,8 @@ impl Heap {
                 scanned: false,
             }));
             h.fast_locs.push(fast);
+            #[cfg(feature = "unsafe-fast")]
+            h.raw_locs.push(raw);
         }
         let mut seen = vec![false; count];
         for (class, ids) in h.free_ids.iter_mut().enumerate() {

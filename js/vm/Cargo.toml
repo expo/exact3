@@ -5,6 +5,13 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+default = []
+inline-8 = []
+no-fuel = []
+unsafe-fast = []
+explore-all = ["inline-8", "no-fuel", "unsafe-fast"]
+
 [dependencies]
 exact-plan = { path = "../../plan" }
 exact-js-value = { path = "../value" }

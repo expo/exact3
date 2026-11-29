@@ -1,4 +1,4 @@
-#![forbid(unsafe_code)]
+#![cfg_attr(not(feature = "unsafe-fast"), forbid(unsafe_code))]
 //! Session-owned register VM (LLP 1189).
 mod bytecode;
 mod call;
@@ -267,6 +267,8 @@ pub struct Realm {
     mark_stack: Vec<u32>,
     active: bool,
     launch_evaluation: bool,
+    #[cfg(feature = "unsafe-fast")]
+    charge_slack: usize,
 }
 impl State {
     /// What a clone of this state holds besides its pages and large blocks.
@@ -390,6 +392,8 @@ impl Realm {
             mark_stack: Vec::with_capacity(reserve),
             active: false,
             launch_evaluation: false,
+            #[cfg(feature = "unsafe-fast")]
+            charge_slack: 0,
         })
     }
     fn charged(&self) -> usize {
@@ -405,12 +409,21 @@ impl Realm {
                 + 32 * self.jobs.len(),
         )
     }
+    #[inline(always)]
     fn spend(&mut self, amount: u64) -> Run<()> {
-        #[cfg(debug_assertions)]
-        counts::bump(&self.state.counts.fuel_checks, 1);
-        #[cfg(test)]
-        let amount = amount * self.debit_scale;
-        debit(&mut self.remaining, &mut self.state.fuel, amount)
+        #[cfg(feature = "no-fuel")]
+        {
+            let _ = amount;
+            return Ok(());
+        }
+        #[cfg(not(feature = "no-fuel"))]
+        {
+            #[cfg(debug_assertions)]
+            counts::bump(&self.state.counts.fuel_checks, 1);
+            #[cfg(test)]
+            let amount = amount * self.debit_scale;
+            debit(&mut self.remaining, &mut self.state.fuel, amount)
+        }
     }
     fn ensure(&mut self, additional: impl Fn(&Self) -> usize) -> Run<()> {
         self.ensure_roots(&[], None, additional)
@@ -429,10 +442,20 @@ impl Realm {
         if wanted(self)
             .is_none_or(|v| v > self.state.limits.heap_bytes || v as u64 > self.state.threshold)
         {
+            #[cfg(feature = "unsafe-fast")]
+            {
+                self.charge_slack = 0;
+            }
             self.collect_roots(extra, old)?;
             if wanted(self).is_none_or(|v| v > self.state.limits.heap_bytes) {
                 return Err(oom());
             }
+        }
+        #[cfg(feature = "unsafe-fast")]
+        {
+            let cap = (self.state.limits.heap_bytes as u64).min(self.state.threshold) as usize;
+            let cur = self.charged().saturating_add(additional(self));
+            self.charge_slack = cap.saturating_sub(cur).min(131_072);
         }
         Ok(())
     }
@@ -462,6 +485,18 @@ impl Realm {
     fn record(&mut self, kind: K, words: &[V], old: Option<V>) -> Run<V> {
         self.spend((words.len() / 4096) as u64)?;
         let bytes = words.len().checked_mul(8).ok_or_else(oom)?;
+        #[cfg(feature = "unsafe-fast")]
+        {
+            let before_committed = self.state.heap.committed;
+            let fast_cost = bytes.saturating_add(heap::SLOT);
+            if bytes <= 4096 && self.charge_slack >= fast_cost + heap::PAGE + 512 {
+                self.charge_slack -= fast_cost;
+                let res = self.state.heap.put(kind, Payload::Words(words), old)?;
+                let delta = self.state.heap.committed.saturating_sub(before_committed);
+                self.charge_slack = self.charge_slack.saturating_sub(delta);
+                return Ok(res);
+            }
+        }
         self.ensure_roots(words, old, |r| r.state.heap.additional(bytes, false, old))?;
         self.state.heap.put(kind, Payload::Words(words), old)
     }
@@ -631,18 +666,31 @@ impl Realm {
         self.jobs = VecDeque::new();
         self.active = false;
         self.thrown = None;
+        #[cfg(feature = "unsafe-fast")]
+        {
+            self.charge_slack = 0;
+        }
         result
     }
 }
 
+#[inline(always)]
 fn debit(remaining: &mut u64, spent: &mut u64, amount: u64) -> Run<()> {
-    let used = amount.min(*remaining);
-    *remaining -= used;
-    *spent = spent.saturating_add(used);
-    if used == amount {
-        Ok(())
-    } else {
-        Err(Failure::Limit(LimitKind::Fuel))
+    #[cfg(feature = "no-fuel")]
+    {
+        let _ = (remaining, spent, amount);
+        return Ok(());
+    }
+    #[cfg(not(feature = "no-fuel"))]
+    {
+        let used = amount.min(*remaining);
+        *remaining -= used;
+        *spent = spent.saturating_add(used);
+        if used == amount {
+            Ok(())
+        } else {
+            Err(Failure::Limit(LimitKind::Fuel))
+        }
     }
 }
 

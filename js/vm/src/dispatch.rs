@@ -273,7 +273,68 @@ impl Word {
     fn c(self) -> usize {
         ((self.0 >> 32) & OPERAND_MASK) as usize
     }
+}
 
+#[inline(always)]
+fn rget(regs: &[V], idx: usize) -> V {
+    #[cfg(feature = "unsafe-fast")]
+    // SAFETY: bytecode verifier guarantees register indices < frame register count.
+    unsafe {
+        *regs.get_unchecked(idx)
+    }
+    #[cfg(not(feature = "unsafe-fast"))]
+    regs[idx]
+}
+
+#[inline(always)]
+fn rset(regs: &mut [V], idx: usize, v: V) {
+    #[cfg(feature = "unsafe-fast")]
+    // SAFETY: bytecode verifier guarantees register indices < frame register count.
+    unsafe {
+        *regs.get_unchecked_mut(idx) = v;
+    }
+    #[cfg(not(feature = "unsafe-fast"))]
+    {
+        regs[idx] = v;
+    }
+}
+
+#[inline(always)]
+fn gget(globals: &[V], idx: usize) -> V {
+    #[cfg(feature = "unsafe-fast")]
+    // SAFETY: bytecode verifier guarantees global indices < globals.len().
+    unsafe {
+        *globals.get_unchecked(idx)
+    }
+    #[cfg(not(feature = "unsafe-fast"))]
+    globals[idx]
+}
+
+#[inline(always)]
+fn gset(globals: &mut [V], idx: usize, v: V) {
+    #[cfg(feature = "unsafe-fast")]
+    // SAFETY: bytecode verifier guarantees global indices < globals.len().
+    unsafe {
+        *globals.get_unchecked_mut(idx) = v;
+    }
+    #[cfg(not(feature = "unsafe-fast"))]
+    {
+        globals[idx] = v;
+    }
+}
+
+#[inline(always)]
+fn cget(constants: &[Literal], idx: usize) -> &Literal {
+    #[cfg(feature = "unsafe-fast")]
+    // SAFETY: bytecode verifier guarantees constant indices < constants.len().
+    unsafe {
+        constants.get_unchecked(idx)
+    }
+    #[cfg(not(feature = "unsafe-fast"))]
+    &constants[idx]
+}
+
+impl Word {
     #[inline(always)]
     pub(super) fn step(
         self,
@@ -289,7 +350,9 @@ impl Word {
         let opcode = self.0 as u8;
         macro_rules! numeric {
             ($op:ident) => {{
-                let (Some(x), Some(y)) = (regs[b].as_number(), regs[self.c()].as_number()) else {
+                let (Some(x), Some(y)) =
+                    (rget(regs, b).as_number(), rget(regs, self.c()).as_number())
+                else {
                     return false;
                 };
                 number_binary(Op::$op, x, y)
@@ -300,9 +363,9 @@ impl Word {
             LOAD_UNDEF => V::UNDEFINED,
             LOAD_NULL => V::NULL,
             LOAD_BOOL => V::bool(b != 0),
-            LOAD_GLOBAL => globals[self.imm() as usize],
+            LOAD_GLOBAL => gget(globals, self.imm() as usize),
             LOAD_CONST => {
-                let Literal::Word(word) = constants[self.imm() as usize] else {
+                let Literal::Word(word) = *cget(constants, self.imm() as usize) else {
                     return false;
                 };
                 word
@@ -313,7 +376,7 @@ impl Word {
                 if (2..=4).contains(&global) {
                     return false;
                 }
-                globals[global] = regs[a];
+                gset(globals, global, rget(regs, a));
                 return true;
             }
             LOAD_UPVALUE => {
@@ -323,20 +386,20 @@ impl Word {
                 v
             }
             LOAD_CELL => {
-                let Some(v) = record_word(heap, regs[b], K::Cell, 0) else {
+                let Some(v) = record_word(heap, rget(regs, b), K::Cell, 0) else {
                     return false;
                 };
                 v
             }
-            MOVE => regs[b],
-            CHECK_BINDING => return regs[a] != globals[b],
+            MOVE => rget(regs, b),
+            CHECK_BINDING => return rget(regs, a) != gget(globals, b),
             CHECK_FUEL => return true,
             JUMP => {
                 *pc = self.imm();
                 return true;
             }
             JUMP_IF_FALSE | JUMP_IF_TRUE => {
-                let Some(test) = regs[a].as_bool() else {
+                let Some(test) = rget(regs, a).as_bool() else {
                     return false;
                 };
                 if test == (opcode == JUMP_IF_TRUE) {
@@ -345,24 +408,24 @@ impl Word {
                 return true;
             }
             TO_NUMBER | TO_NUMERIC => {
-                let Some(n) = regs[b].as_number() else {
+                let Some(n) = rget(regs, b).as_number() else {
                     return false;
                 };
                 V::number(n)
             }
             NOT => {
-                let Some(test) = truthy(regs[b]) else {
+                let Some(test) = truthy(rget(regs, b)) else {
                     return false;
                 };
                 V::bool(!test)
             }
             STRICT_EQ => {
-                let Some(equal) = strictly_equal(regs[b], regs[self.c()]) else {
+                let Some(equal) = strictly_equal(rget(regs, b), rget(regs, self.c())) else {
                     return false;
                 };
                 V::bool(equal)
             }
-            IS_OBJECT => V::bool(regs[b].is_object()),
+            IS_OBJECT => V::bool(rget(regs, b).is_object()),
             ADD | INCREMENT => numeric!(Add),
             SUB | DECREMENT => numeric!(Sub),
             MUL => numeric!(Mul),
@@ -374,7 +437,7 @@ impl Word {
             GE => numeric!(Ge),
             _ => return false,
         };
-        regs[a] = v;
+        rset(regs, a, v);
         true
     }
 }
@@ -397,7 +460,7 @@ impl Word {
         let opcode = self.0 as u8;
         let v = match opcode {
             JUMP_IF_FALSE | JUMP_IF_TRUE => {
-                let Some(test) = truthy(regs[a]) else {
+                let Some(test) = truthy(rget(regs, a)) else {
                     return false;
                 };
                 if test == (opcode == JUMP_IF_TRUE) {
@@ -406,15 +469,17 @@ impl Word {
                 return true;
             }
             EQ => {
-                let Some(equal) = loosely_equal(regs[b], regs[self.c()]) else {
+                let Some(equal) = loosely_equal(rget(regs, b), rget(regs, self.c())) else {
                     return false;
                 };
                 V::bool(equal)
             }
             BIT_AND | BIT_OR | BIT_XOR | SHL | SHR | USHR => {
-                let (true, Some(x), Some(y)) =
-                    (bitwise, regs[b].as_number(), regs[self.c()].as_number())
-                else {
+                let (true, Some(x), Some(y)) = (
+                    bitwise,
+                    rget(regs, b).as_number(),
+                    rget(regs, self.c()).as_number(),
+                ) else {
                     return false;
                 };
                 self::bitwise(opcode, x, y)
@@ -427,7 +492,7 @@ impl Word {
             }
             _ => return false,
         };
-        regs[a] = v;
+        rset(regs, a, v);
         true
     }
 }

@@ -6,6 +6,13 @@ license.workspace = true
 publish = false
 default-run = "exact-js-bench"
 
+[features]
+default = []
+inline-8 = ["exact-js-vm/inline-8"]
+no-fuel = ["exact-js-vm/no-fuel"]
+unsafe-fast = ["exact-js-vm/unsafe-fast"]
+explore-all = ["exact-js-vm/explore-all"]
+
 [dependencies]
 exact-plan = { path = "../../plan" }
 exact-js-value = { path = "../value" }

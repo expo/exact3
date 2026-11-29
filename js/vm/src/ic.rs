@@ -165,8 +165,22 @@ impl<'a> InlineRecord<'a> {
 
 #[inline(always)]
 fn word_at(bytes: &[u8], index: usize) -> Option<V> {
-    let word = bytes.as_chunks::<8>().0.get(index)?;
-    Some(V::word(u64::from_le_bytes(*word)))
+    #[cfg(feature = "unsafe-fast")]
+    {
+        let at = index.wrapping_mul(8);
+        if at + 8 <= bytes.len() {
+            // SAFETY: `at + 8 <= bytes.len()`, unaligned u64 read is always valid for byte slices.
+            return Some(V::word(unsafe {
+                std::ptr::read_unaligned(bytes.as_ptr().add(at) as *const u64)
+            }));
+        }
+        return None;
+    }
+    #[cfg(not(feature = "unsafe-fast"))]
+    {
+        let word = bytes.as_chunks::<8>().0.get(index)?;
+        Some(V::word(u64::from_le_bytes(*word)))
+    }
 }
 
 #[inline(always)]
