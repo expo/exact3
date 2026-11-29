@@ -1,0 +1,77 @@
+engine,job,category,samples,percent
+main,j4,property machinery,1425,30.397
+main,j4,"decode, dispatch and unresolved inline work",845,18.025
+main,j4,"handle, page and reference access",801,17.086
+main,j4,collection,479,10.218
+main,j4,allocation and rooting,353,7.530
+main,j4,explicit type and range tests,260,5.546
+main,j4,"fuel, work and heap charge",179,3.818
+main,j4,registers and frame traffic,122,2.602
+main,j4,native built-ins,98,2.090
+main,j4,calls and returns,44,0.939
+main,j4,other,34,0.725
+main,j4,keys and strings,32,0.683
+main,j4,"closures, environments and generators",16,0.341
+main,j5,property machinery,1751,26.741
+main,j5,"handle, page and reference access",1359,20.754
+main,j5,"decode, dispatch and unresolved inline work",1061,16.203
+main,j5,allocation and rooting,631,9.637
+main,j5,explicit type and range tests,382,5.834
+main,j5,collection,295,4.505
+main,j5,"fuel, work and heap charge",280,4.276
+main,j5,native built-ins,249,3.803
+main,j5,registers and frame traffic,203,3.100
+main,j5,calls and returns,190,2.902
+main,j5,"closures, environments and generators",77,1.176
+main,j5,other,36,0.550
+main,j5,keys and strings,34,0.519
+pgo,j4,property machinery,1721,33.587
+pgo,j4,"decode, dispatch and unresolved inline work",1043,20.355
+pgo,j4,"handle, page and reference access",782,15.262
+pgo,j4,explicit type and range tests,401,7.826
+pgo,j4,allocation and rooting,316,6.167
+pgo,j4,collection,249,4.859
+pgo,j4,"fuel, work and heap charge",183,3.571
+pgo,j4,native built-ins,149,2.908
+pgo,j4,registers and frame traffic,112,2.186
+pgo,j4,calls and returns,74,1.444
+pgo,j4,"closures, environments and generators",53,1.034
+pgo,j4,keys and strings,39,0.761
+pgo,j4,other,2,0.039
+pgo,j5,property machinery,2299,25.913
+pgo,j5,"handle, page and reference access",1756,19.793
+pgo,j5,"decode, dispatch and unresolved inline work",1580,17.809
+pgo,j5,allocation and rooting,783,8.826
+pgo,j5,explicit type and range tests,573,6.459
+pgo,j5,"fuel, work and heap charge",386,4.351
+pgo,j5,collection,378,4.261
+pgo,j5,native built-ins,361,4.069
+pgo,j5,calls and returns,319,3.596
+pgo,j5,registers and frame traffic,271,3.055
+pgo,j5,"closures, environments and generators",125,1.409
+pgo,j5,keys and strings,38,0.428
+pgo,j5,other,3,0.034
+hermes,j4,property machinery,2428,39.441
+hermes,j4,explicit type and range tests,949,15.416
+hermes,j4,"decode, dispatch and unresolved inline work",837,13.596
+hermes,j4,"handle, page and reference access",446,7.245
+hermes,j4,calls and returns,425,6.904
+hermes,j4,allocation and rooting,261,4.240
+hermes,j4,keys and strings,233,3.785
+hermes,j4,"closures, environments and generators",215,3.493
+hermes,j4,registers and frame traffic,210,3.411
+hermes,j4,native built-ins,132,2.144
+hermes,j4,collection,19,0.309
+hermes,j4,other,1,0.016
+hermes,j5,property machinery,1774,25.551
+hermes,j5,calls and returns,1126,16.218
+hermes,j5,"decode, dispatch and unresolved inline work",1087,15.656
+hermes,j5,explicit type and range tests,806,11.609
+hermes,j5,allocation and rooting,565,8.138
+hermes,j5,"closures, environments and generators",479,6.899
+hermes,j5,"handle, page and reference access",430,6.193
+hermes,j5,keys and strings,292,4.206
+hermes,j5,registers and frame traffic,242,3.486
+hermes,j5,native built-ins,95,1.368
+hermes,j5,collection,45,0.648
+hermes,j5,other,2,0.029

@@ -1,0 +1,428 @@
+engine,group,event,J4_per_record,J5_per_step
+cells,allocation,0,20.0001,19.2393
+cells,allocation,1,7.0000,7.0918
+cells,allocation,15,2.0001,0.0117
+cells,allocation,18,0.0000,5.0441
+cells,allocation,19,0.0000,0.0057
+cells,allocation,2,0.0030,0.0386
+cells,allocation,21,0.0000,4.0541
+cells,allocation,26,0.0000,0.0001
+cells,allocation,27,0.0000,1.0001
+cells,allocation,28,0.0000,1.0073
+cells,allocation,3,0.0001,18.1815
+cells,allocation,4,0.0000,7.0726
+cells,allocation,8,0.0000,0.0057
+cells,allocation,9,0.0000,0.0001
+cells,call,bound,1.0000,0.0000
+cells,call,from native code,0.0000,1.0419
+cells,call,generator resume,0.0000,1.0001
+cells,call,native,0.0000,0.0422
+cells,call,ordinary,19.0003,59.6648
+cells,call,proxy trap,0.0000,0.0000
+cells,call,through a getter,0.0000,0.0028
+cells,count,attribute probes,233.0052,290.2686
+cells,count,cache entries cleared,0.0012,0.0009
+cells,count,cache hits,104.9997,85.8797
+cells,count,cache misses,6.0006,10.1306
+cells,count,collections,0.0001,0.0001
+cells,count,collector slots,61.8430,48.0030
+cells,count,dictionary scans,2.0001,16.2038
+cells,count,feedback entries,0.0000,0.0000
+cells,count,feedback probes,43.0002,51.5520
+cells,count,frames,19.0004,60.6650
+cells,count,fuel checks,487.0100,652.3345
+cells,count,handle lookups,1073.1436,2279.3242
+cells,count,inline reads,68.0001,44.4906
+cells,count,instructions,1535.0089,1800.7669
+cells,count,page lookups,852.6749,1979.1887
+cells,count,prototype steps,18.0014,9.1053
+cells,count,reductions,0.0000,0.0000
+cells,count,shape walks,97.0030,75.8009
+cells,count,string index searches,0.0000,0.0000
+cells,count,suspended words in,0.0000,63.0063
+cells,count,suspended words out,0.0000,63.0063
+cells,general,ArrayPush,0.0000,0.0121
+cells,general,BitNot,0.0000,0.0084
+cells,general,Call,2.0001,48.5074
+cells,general,CallExport,0.0001,0.0001
+cells,general,CallMethod,34.0003,54.6761
+cells,general,CaptureLocal,0.0000,13.1458
+cells,general,GetElem,10.0001,9.1082
+cells,general,GetProp,46.0004,45.5147
+cells,general,HasProperty,4.0000,5.0155
+cells,general,InstanceOf,5.0000,0.0000
+cells,general,LoadClosure,1.0000,0.0000
+cells,general,LoadConst,0.0019,0.0159
+cells,general,Neg,0.0000,0.0001
+cells,general,NewArray,7.0000,0.0090
+cells,general,NewClosure,0.0001,9.0908
+cells,general,NewObject,10.0000,2.0114
+cells,general,RegistrySymbol,2.0001,0.0015
+cells,general,RestArgs,0.0000,0.0060
+cells,general,Return,19.0004,59.6649
+cells,general,SetElem,4.0000,0.0089
+cells,general,SetProp,14.0000,17.1869
+cells,general,StoreCell,0.0000,0.0006
+cells,general,StrictEq,12.0001,8.0545
+cells,general,TypeOf,7.0001,2.0042
+cells,general,WriteLocal,0.0000,3.0367
+cells,op,Add,1.0000,4.0217
+cells,op,ArrayPush,0.0000,0.0121
+cells,op,BitAnd,0.0000,3.1253
+cells,op,BitNot,0.0000,0.0084
+cells,op,BitOr,0.0000,0.0169
+cells,op,BitXor,0.0000,0.0028
+cells,op,Call,2.0001,48.5074
+cells,op,CallExport,0.0001,0.0001
+cells,op,CallMethod,9.0003,14.1189
+cells,op,CaptureLocal,0.0000,13.1458
+cells,op,CheckBinding,209.0006,164.0551
+cells,op,CheckFuel,29.0004,70.7792
+cells,op,CoreGlobal,2.0000,48.5073
+cells,op,Decrement,0.0000,0.0001
+cells,op,Div,0.0000,0.0005
+cells,op,Eq,6.0000,0.0046
+cells,op,Ge,0.0000,3.0585
+cells,op,GetElem,10.0001,9.1405
+cells,op,GetProp,114.0005,89.9730
+cells,op,Gt,0.0000,6.0559
+cells,op,HasProperty,4.0000,5.0155
+cells,op,Increment,0.0000,1.0015
+cells,op,InstanceOf,5.0000,0.0000
+cells,op,IsObject,13.0002,0.0134
+cells,op,Jump,13.0000,15.1855
+cells,op,JumpIfFalse,101.0006,61.6086
+cells,op,JumpIfTrue,20.0005,3.0277
+cells,op,Le,0.0000,0.0006
+cells,op,LoadBool,3.0000,24.1840
+cells,op,LoadCell,27.0000,28.3290
+cells,op,LoadClosure,1.0000,0.0000
+cells,op,LoadConst,19.0002,44.4333
+cells,op,LoadGlobal,166.0016,130.7655
+cells,op,LoadInt,6.0003,43.5386
+cells,op,LoadNull,10.0000,2.0169
+cells,op,LoadUndef,42.0004,126.5016
+cells,op,LoadUpvalue,27.0000,29.3426
+cells,op,Lt,0.0000,1.0074
+cells,op,Move,488.0017,581.6266
+cells,op,Neg,0.0000,0.0001
+cells,op,NewArray,7.0000,0.0090
+cells,op,NewClosure,0.0001,9.0908
+cells,op,NewObject,10.0000,2.0114
+cells,op,Not,28.0002,21.1941
+cells,op,ReadLocal,49.0000,34.3862
+cells,op,RegistrySymbol,2.0001,0.0015
+cells,op,RestArgs,0.0000,0.0060
+cells,op,Return,19.0004,59.6649
+cells,op,SetElem,4.0000,0.0089
+cells,op,SetProp,14.0000,17.1869
+cells,op,Shl,0.0000,0.0056
+cells,op,Shr,0.0000,0.0168
+cells,op,StoreCell,0.0000,0.0006
+cells,op,StrictEq,26.0004,28.3064
+cells,op,Sub,0.0000,0.0007
+cells,op,ToNumeric,0.0000,1.0016
+cells,op,TypeOf,7.0001,2.0042
+cells,op,UShr,0.0000,0.0084
+cells,op,WriteLocal,17.0000,13.1732
+cells,op,op255,25.0000,40.5572
+cells,payload bytes,0,416.0024,510.7880
+cells,payload bytes,1,0.0000,49.2000
+cells,payload bytes,15,48.0024,0.2808
+cells,payload bytes,18,0.0000,80.7056
+cells,payload bytes,19,0.0000,0.0912
+cells,payload bytes,2,0.0200,0.7692
+cells,payload bytes,21,0.0000,48.7192
+cells,payload bytes,26,0.0000,0.0024
+cells,payload bytes,27,0.0000,536.0536
+cells,payload bytes,28,0.0000,32.2336
+cells,payload bytes,3,0.0008,735.6208
+cells,payload bytes,4,0.0000,56.5808
+cells,payload bytes,8,0.0000,0.8624
+cells,payload bytes,9,0.0000,0.0112
+cells,source coverage,core_call,17.0002,45.6012
+cells,source coverage,decode reference,903.4004,2335.7369
+cells,source coverage,frame,19.0004,59.6649
+cells,source coverage,new handle,26.0033,40.4940
+cells,source coverage,put,29.0033,62.7527
+cells,source coverage,replace existing handle,3.0000,22.2587
+cells,source coverage,step,1535.0089,1800.7669
+cells,source coverage,test boolean,201.0026,109.0870
+cells,source coverage,test handle kind,2293.0356,2799.3707
+cells,source coverage,test number,482.1330,630.9007
+cells,source coverage,word_at,584.0085,929.3196
+hermes,count,instructions,544.0030,621.6462
+hermes,count,new GC cells,20.0001,27.3337
+hermes,heap stats,hermes_numCollections,0.0004,0.0004
+hermes,heap stats,hermes_totalAllocatedBytes,1520.0024,1715.9400
+hermes,op,Add,1.0000,4.0161
+hermes,op,AddN,0.0000,1.0071
+hermes,op,AddOwnPrivateBySym,0.0000,1.0000
+hermes,op,BitAnd,0.0000,3.1211
+hermes,op,BitNot,0.0000,0.0084
+hermes,op,BitOr,0.0000,0.0169
+hermes,op,BitXor,0.0000,0.0028
+hermes,op,Call,7.0000,0.0028
+hermes,op,Call1,0.0001,15.1142
+hermes,op,Call2,8.0000,25.2521
+hermes,op,Call3,8.0000,9.1690
+hermes,op,Call4,0.0000,2.0200
+hermes,op,CallBuiltin,1.0000,3.0010
+hermes,op,CallWithNewTarget,0.0000,0.0001
+hermes,op,Construct,0.0000,0.0032
+hermes,op,CreateClosure,0.0000,9.0907
+hermes,op,CreateEnvironment,3.0000,0.0000
+hermes,op,CreateFunctionEnvironment,0.0000,5.0839
+hermes,op,CreateGenerator,0.0000,0.0001
+hermes,op,CreateThisForNew,0.0000,5.0472
+hermes,op,CreateThisForSuper,0.0000,0.0002
+hermes,op,CreateTopLevelEnvironment,0.0000,3.0229
+hermes,op,DefineOwnById,1.0000,0.0064
+hermes,op,DefineOwnByVal,0.0000,3.0412
+hermes,op,DefineOwnInDenseArray,0.0000,0.0121
+hermes,op,Div,0.0000,0.0005
+hermes,op,Eq,2.0000,0.0004
+hermes,op,GetArgumentsLength,0.0000,3.0599
+hermes,op,GetArgumentsPropByValStrict,0.0000,0.0084
+hermes,op,GetBuiltinClosure,0.0000,1.0001
+hermes,op,GetById,0.0000,11.1235
+hermes,op,GetByIdShort,89.0003,85.8867
+hermes,op,GetByIndex,0.0000,0.0294
+hermes,op,GetByVal,8.0000,10.0926
+hermes,op,GetGlobalObject,8.0001,0.0149
+hermes,op,GetNewTarget,0.0000,0.0002
+hermes,op,GetOwnPrivateBySym,0.0000,1.0000
+hermes,op,GetParentEnvironment,13.0002,30.3536
+hermes,op,Greater,0.0000,3.0158
+hermes,op,GreaterEq,0.0000,0.0029
+hermes,op,InstanceOf,5.0000,0.0000
+hermes,op,IsIn,4.0000,5.0153
+hermes,op,IteratorBegin,2.0001,0.0085
+hermes,op,IteratorClose,0.0000,0.0070
+hermes,op,IteratorNext,7.0001,0.0170
+hermes,op,JGreater,0.0000,0.0030
+hermes,op,JGreaterEqual,0.0000,3.0554
+hermes,op,JGreaterLong,0.0000,0.0015
+hermes,op,JLess,0.0000,0.0015
+hermes,op,JLessEqual,0.0000,0.0006
+hermes,op,JLessEqualN,0.0000,0.0001
+hermes,op,JLessNLong,0.0000,1.0000
+hermes,op,JNotEqual,4.0000,0.0028
+hermes,op,JNotGreater,0.0000,3.0355
+hermes,op,JNotGreaterLong,0.0000,0.0001
+hermes,op,JNotLess,0.0000,0.0001
+hermes,op,JNotLessEqualN,0.0000,0.0001
+hermes,op,JNotLessNLong,0.0000,0.0001
+hermes,op,JStrictEqual,4.0000,15.1449
+hermes,op,JStrictEqualLong,11.0001,4.0142
+hermes,op,JStrictNotEqual,3.0002,8.0554
+hermes,op,JStrictNotEqualLong,0.0000,0.0015
+hermes,op,Jmp,9.0000,1.0076
+hermes,op,JmpFalse,20.0000,8.0603
+hermes,op,JmpFalseLong,0.0000,0.0001
+hermes,op,JmpLong,4.0000,4.0341
+hermes,op,JmpTrue,28.0001,18.1516
+hermes,op,JmpTrueLong,0.0000,1.0033
+hermes,op,JmpTypeOfIs,9.0000,12.1615
+hermes,op,LShift,0.0000,0.0056
+hermes,op,Less,0.0000,0.0057
+hermes,op,LoadConstEmpty,0.0000,0.0001
+hermes,op,LoadConstFalse,1.0000,3.0234
+hermes,op,LoadConstInt,0.0000,1.0002
+hermes,op,LoadConstNull,6.0000,2.0120
+hermes,op,LoadConstString,6.0001,15.0559
+hermes,op,LoadConstTrue,0.0001,1.0161
+hermes,op,LoadConstUInt8,0.0000,7.0878
+hermes,op,LoadConstUndefined,15.0001,23.3223
+hermes,op,LoadConstZero,6.0002,1.0448
+hermes,op,LoadFromEnvironment,32.0003,43.3294
+hermes,op,LoadFromEnvironmentL,2.0002,30.4742
+hermes,op,LoadParam,45.0000,56.6433
+hermes,op,LoadParentNoTraps,0.0000,0.0002
+hermes,op,Mov,67.0003,22.2062
+hermes,op,NewArray,7.0000,0.0090
+hermes,op,NewObject,3.0000,0.0000
+hermes,op,NewObjectWithBuffer,7.0000,2.0115
+hermes,op,NewObjectWithBufferAndParent,0.0000,4.0440
+hermes,op,NewObjectWithParent,0.0000,1.0000
+hermes,op,Not,4.0000,0.0086
+hermes,op,PrivateIsIn,0.0000,1.0000
+hermes,op,PutByIdStrict,2.0000,13.1642
+hermes,op,PutByValStrict,4.0000,0.0089
+hermes,op,PutOwnBySlotIdx,11.0000,2.0258
+hermes,op,PutOwnPrivateBySym,0.0000,1.0000
+hermes,op,RShift,0.0000,0.0168
+hermes,op,ReifyArgumentsStrict,0.0000,0.0041
+hermes,op,Ret,17.0002,44.4635
+hermes,op,SelectObject,0.0000,0.0032
+hermes,op,StoreNPToEnvironment,10.0000,7.0040
+hermes,op,StoreToEnvironment,17.0000,19.1740
+hermes,op,StrictEq,4.0000,0.0221
+hermes,op,StrictNeq,4.0000,1.0171
+hermes,op,Sub,0.0000,0.0007
+hermes,op,SubN,0.0000,0.0001
+hermes,op,ThrowIfThisInitialized,0.0000,0.0001
+hermes,op,ToUint32,0.0000,0.0084
+hermes,op,TryGetById,11.0002,0.0173
+hermes,op,TypeOfIs,4.0000,1.0027
+hermes,op,UIntSwitchImm,0.0000,0.0014
+hermes,source coverage,JS called through callable entry,1.0001,1.0006
+hermes,source coverage,bound entry,1.0000,0.0000
+hermes,source coverage,direct interpreter calls of JS,16.0001,43.4629
+hermes,source coverage,generator resume entry,0.0000,1.0001
+hermes,source coverage,getETag,153.0014,130.4366
+hermes,source coverage,getTag,197.0784,200.2288
+hermes,source coverage,iterator next entry,7.0001,0.0170
+hermes,source coverage,native entry,7.0000,11.1030
+hermes,source coverage,nonnull compressed pointer decode,277.0080,196.2732
+hermes,source coverage,ordinary compressed pointer decode,59.0437,57.6660
+hermes,source coverage,value pointer untag,969.5797,748.6790
+main,allocation,0,20.0001,19.2393
+main,allocation,1,7.0000,7.0918
+main,allocation,15,2.0001,0.0117
+main,allocation,18,0.0000,5.0441
+main,allocation,19,0.0000,0.0057
+main,allocation,2,0.0030,0.0414
+main,allocation,21,0.0000,4.0541
+main,allocation,26,0.0000,0.0001
+main,allocation,27,0.0000,1.0001
+main,allocation,28,0.0000,1.0073
+main,allocation,3,0.0001,18.1815
+main,allocation,4,26.0000,10.1446
+main,allocation,8,0.0000,0.0057
+main,allocation,9,0.0000,0.0001
+main,call,bound,1.0000,0.0000
+main,call,from native code,0.0000,1.0419
+main,call,generator resume,0.0000,1.0001
+main,call,native,0.0000,0.0422
+main,call,ordinary,19.0003,59.6648
+main,call,proxy trap,0.0000,0.0000
+main,call,through a getter,0.0000,0.0028
+main,count,attribute probes,233.0052,290.2688
+main,count,cache entries cleared,0.0011,0.0020
+main,count,cache hits,104.9997,85.8795
+main,count,cache misses,6.0006,10.1308
+main,count,collections,0.0001,0.0002
+main,count,collector slots,65.3791,98.1354
+main,count,dictionary scans,2.0001,16.2038
+main,count,feedback entries,0.0000,0.0000
+main,count,feedback probes,43.0002,51.5521
+main,count,frames,19.0004,60.6650
+main,count,fuel checks,556.0100,656.9465
+main,count,handle lookups,1156.1451,2292.3116
+main,count,inline reads,68.0001,44.4905
+main,count,instructions,1535.0089,1800.7669
+main,count,page lookups,955.4173,2001.6774
+main,count,prototype steps,18.0014,9.1055
+main,count,reductions,0.0000,0.0000
+main,count,shape walks,97.0030,75.8013
+main,count,string index searches,0.0000,0.0000
+main,count,suspended words in,0.0000,63.0063
+main,count,suspended words out,0.0000,63.0063
+main,general,ArrayPush,0.0000,0.0121
+main,general,BitNot,0.0000,0.0084
+main,general,Call,2.0001,48.5074
+main,general,CallExport,0.0001,0.0001
+main,general,CallMethod,34.0003,54.6761
+main,general,GetElem,10.0001,9.1082
+main,general,GetProp,46.0004,45.5148
+main,general,HasProperty,4.0000,5.0155
+main,general,InstanceOf,5.0000,0.0000
+main,general,LoadClosure,1.0000,0.0000
+main,general,LoadConst,0.0019,0.0181
+main,general,Neg,0.0000,0.0001
+main,general,NewArray,7.0000,0.0090
+main,general,NewCell,26.0000,10.1446
+main,general,NewClosure,0.0001,9.0908
+main,general,NewObject,10.0000,2.0114
+main,general,RegistrySymbol,2.0001,0.0015
+main,general,RestArgs,0.0000,0.0060
+main,general,Return,19.0004,59.6649
+main,general,SetElem,4.0000,0.0089
+main,general,SetProp,14.0000,17.1869
+main,general,StoreCell,17.0000,13.1738
+main,general,StrictEq,12.0001,8.0545
+main,general,TypeOf,7.0001,2.0042
+main,op,Add,1.0000,4.0217
+main,op,ArrayPush,0.0000,0.0121
+main,op,BitAnd,0.0000,3.1253
+main,op,BitNot,0.0000,0.0084
+main,op,BitOr,0.0000,0.0169
+main,op,BitXor,0.0000,0.0028
+main,op,Call,2.0001,48.5074
+main,op,CallExport,0.0001,0.0001
+main,op,CallMethod,9.0003,14.1189
+main,op,CheckBinding,209.0006,164.0551
+main,op,CheckFuel,29.0004,70.7792
+main,op,CoreGlobal,2.0000,48.5073
+main,op,Decrement,0.0000,0.0001
+main,op,Div,0.0000,0.0005
+main,op,Eq,6.0000,0.0046
+main,op,Ge,0.0000,3.0585
+main,op,GetElem,10.0001,9.1405
+main,op,GetProp,114.0005,89.9730
+main,op,Gt,0.0000,6.0559
+main,op,HasProperty,4.0000,5.0155
+main,op,Increment,0.0000,1.0015
+main,op,InstanceOf,5.0000,0.0000
+main,op,IsObject,13.0002,0.0134
+main,op,Jump,13.0000,15.1855
+main,op,JumpIfFalse,101.0006,61.6086
+main,op,JumpIfTrue,20.0005,3.0277
+main,op,Le,0.0000,0.0006
+main,op,LoadBool,3.0000,24.1840
+main,op,LoadCell,76.0000,62.7152
+main,op,LoadClosure,1.0000,0.0000
+main,op,LoadConst,19.0002,44.4333
+main,op,LoadGlobal,166.0016,130.7655
+main,op,LoadInt,6.0003,43.5386
+main,op,LoadNull,10.0000,2.0169
+main,op,LoadUndef,42.0004,126.5016
+main,op,LoadUpvalue,27.0000,29.3426
+main,op,Lt,0.0000,1.0074
+main,op,Move,462.0017,584.6278
+main,op,Neg,0.0000,0.0001
+main,op,NewArray,7.0000,0.0090
+main,op,NewCell,26.0000,10.1446
+main,op,NewClosure,0.0001,9.0908
+main,op,NewObject,10.0000,2.0114
+main,op,Not,28.0002,21.1941
+main,op,RegistrySymbol,2.0001,0.0015
+main,op,RestArgs,0.0000,0.0060
+main,op,Return,19.0004,59.6649
+main,op,SetElem,4.0000,0.0089
+main,op,SetProp,14.0000,17.1869
+main,op,Shl,0.0000,0.0056
+main,op,Shr,0.0000,0.0168
+main,op,StoreCell,17.0000,13.1738
+main,op,StrictEq,26.0004,28.3064
+main,op,Sub,0.0000,0.0007
+main,op,ToNumeric,0.0000,1.0016
+main,op,TypeOf,7.0001,2.0042
+main,op,UShr,0.0000,0.0084
+main,op,op255,25.0000,40.5572
+main,payload bytes,0,416.0024,510.7880
+main,payload bytes,1,0.0000,49.2000
+main,payload bytes,15,48.0024,0.2808
+main,payload bytes,18,0.0000,80.7056
+main,payload bytes,19,0.0000,0.0912
+main,payload bytes,2,0.0200,0.8630
+main,payload bytes,21,0.0000,48.7192
+main,payload bytes,26,0.0000,0.0024
+main,payload bytes,27,0.0000,536.0536
+main,payload bytes,28,0.0000,32.2336
+main,payload bytes,3,0.0008,735.6208
+main,payload bytes,4,208.0000,81.1568
+main,payload bytes,8,0.0000,0.8624
+main,payload bytes,9,0.0000,0.0112
+main,source coverage,core_call,17.0002,45.6012
+main,source coverage,decode reference,920.4025,2337.5726
+main,source coverage,frame,19.0004,59.6649
+main,source coverage,new handle,52.0033,43.5688
+main,source coverage,put,55.0033,65.8275
+main,source coverage,replace existing handle,3.0000,22.2587
+main,source coverage,step,1535.0089,1800.7669
+main,source coverage,test boolean,201.0026,109.0870
+main,source coverage,test handle kind,2293.0356,2737.6629
+main,source coverage,test number,482.1329,608.5866
+main,source coverage,word_at,633.0085,932.4223
