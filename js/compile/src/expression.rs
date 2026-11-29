@@ -543,6 +543,14 @@ impl<'a> Compiler<'a> {
                 let object = self.expr(object)?;
                 self.call_core(b"\0privateHas", &[object, key])
             }
+            ExprKind::DefineField(object, Key::Named(name), value) => {
+                let object = self.expr(object)?;
+                let value = self.expr(value)?;
+                let key = self.string(name.as_bytes());
+                let site = self.site();
+                self.emit(Op::DefineField, &[object, key, value, site]);
+                value
+            }
             ExprKind::DefineField(object, key, value) => {
                 let object = self.expr(object)?;
                 let name = self.property_name(key)?;

@@ -85,6 +85,22 @@ pub(crate) struct Feedback {
     pub stats: IcStats,
     pub epoch: u32,
     shapes_generation: u64,
+    /// Field definitions by site, direct-mapped: the shape a plain add
+    /// started from and the shape it made.
+    fields: Vec<FieldEntry>,
+}
+#[derive(Clone, Copy, Default)]
+struct FieldEntry {
+    func: u32,
+    site: u32,
+    parent: ShapeId,
+    next: ShapeId,
+    shapes_generation: u64,
+    used: bool,
+}
+const FIELD_ENTRIES: usize = 512;
+fn field_index(func: u32, site: u32) -> usize {
+    (func.wrapping_mul(0x9e37_79b9) ^ site) as usize % FIELD_ENTRIES
 }
 impl Feedback {
     pub(crate) fn for_shapes(shapes_generation: u64) -> Self {
@@ -98,6 +114,28 @@ impl Feedback {
     /// name a new shape.
     pub(super) fn forget_shapes(&mut self, generation: u64) {
         self.shapes_generation = generation;
+    }
+
+    /// The transition a field definition site last made, while the shapes
+    /// it names are current.
+    pub(super) fn field_transition(&self, func: u32, site: u32) -> Option<(ShapeId, ShapeId)> {
+        let e = self.fields.get(field_index(func, site))?;
+        (e.used && e.func == func && e.site == site && e.shapes_generation == self.shapes_generation)
+            .then_some((e.parent, e.next))
+    }
+
+    pub(super) fn remember_field(&mut self, func: u32, site: u32, parent: ShapeId, next: ShapeId) {
+        if self.fields.is_empty() {
+            self.fields = vec![FieldEntry::default(); FIELD_ENTRIES];
+        }
+        self.fields[field_index(func, site)] = FieldEntry {
+            func,
+            site,
+            parent,
+            next,
+            shapes_generation: self.shapes_generation,
+            used: true,
+        };
     }
 
     pub(super) fn clear_prototype_slots(&mut self) {

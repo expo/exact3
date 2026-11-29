@@ -235,21 +235,88 @@ impl Realm {
     /// shape word changes and the value is appended to the inline words or
     /// the overflow record, when that record's slot has room for it.
     fn add_in_place(&mut self, obj: V, next: shape::ShapeId, value: V) -> Run<bool> {
+        let Some(owner) = self.in_place_owner(obj)? else {
+            return Ok(false);
+        };
+        self.write_in_place(obj, owner, next, value)?;
+        Ok(true)
+    }
+    /// The record a shaped object's next field would be appended to without
+    /// moving it, when that record's slot has room.
+    fn in_place_owner(&self, obj: V) -> Run<Option<V>> {
         let count = self.field_count(obj)?;
         let owner = match count.cmp(&shape::INLINE) {
             std::cmp::Ordering::Less => obj,
-            std::cmp::Ordering::Equal => return Ok(false),
+            std::cmp::Ordering::Equal => return Ok(None),
             std::cmp::Ordering::Greater => self.word(obj, K::Object, shape::INLINE + 1)?,
         };
         let heap = &self.state.heap;
         if heap.bytes(owner)?.len() + 8 > heap.capacity(owner)? {
-            return Ok(false);
+            return Ok(None);
         }
+        Ok(Some(owner))
+    }
+    fn write_in_place(&mut self, obj: V, owner: V, next: shape::ShapeId, value: V) -> Run<()> {
         self.changed(obj);
         let heap = &mut self.state.heap;
         heap.extend_words(owner, 0, &[value])?;
         heap.set_word(obj, 0, V::number(next.0 as f64))?;
-        Ok(true)
+        Ok(())
+    }
+    /// The own record of a plain object or instance a field definition may
+    /// add to without the descriptor path, and its shape, as the field
+    /// helper decides (`plain_new_key`) before it looks the key up.
+    fn plain_field_owner(&self, obj: V) -> Run<Option<(V, shape::ShapeId)>> {
+        let own = match obj.reference() {
+            Some((K::Object, _)) => obj,
+            Some((K::Instance, id)) if !self.state.attributes.contains_key(&id) => {
+                self.word(obj, K::Instance, 0)?
+            }
+            _ => return Ok(None),
+        };
+        let Some((K::Object, id)) = own.reference() else {
+            return Ok(None);
+        };
+        if self.state.attributes.contains_key(&id) || self.state.views.contains_key(&id) {
+            return Ok(None);
+        }
+        let shape = self.object_shape(own)?;
+        Ok((shape != shape::DICTIONARY).then_some((own, shape)))
+    }
+    /// Defines a class field with a constant name. A site that last added
+    /// the field to an object of this shape appends it in place, charging
+    /// the fuel the helper's route charges for that add (its three argument
+    /// words and the record's words), so the count is the same whether or
+    /// not the site remembers the shape.
+    fn define_field(&mut self, obj: V, key: u32, value: V, site: u32, host: &mut dyn Host) -> Run<()> {
+        let func = self.frames.last().ok_or_else(type_error)?.func;
+        let plain = self.plain_field_owner(obj)?;
+        if let (Some((own, shape)), Some((parent, next))) =
+            (plain, self.feedback.field_transition(func, site))
+        {
+            if shape == parent {
+                if let Some(owner) = self.in_place_owner(own)? {
+                    let len = self.state.heap.bytes(own)?.len() + 16;
+                    self.spend(3 + (len / 8) as u64)?;
+                    return self.write_in_place(own, owner, next, value);
+                }
+            }
+        }
+        let program = self.program()?;
+        let verify::Literal::String(bytes) = &program.constants[key as usize] else {
+            return Err(type_error());
+        };
+        let k = self.constant_string(key as usize, bytes)?;
+        self.root(k)?;
+        self.spend(3)?;
+        self.class_operation(exact_js_builtins_core::Operation::PublicField, &[obj, k, value], host)?;
+        if let Some((own, parent)) = plain {
+            let next = self.object_shape(own)?;
+            if next != shape::DICTIONARY && next != parent {
+                self.feedback.remember_field(func, site, parent, next);
+            }
+        }
+        Ok(())
     }
     pub(super) fn index(v: V) -> Option<usize> {
         let n = v.as_number()?;
@@ -567,6 +634,18 @@ impl Realm {
             CheckImportOptions => {
                 self.check_import_options(reg(a), host)?;
                 return Ok(Control::Next);
+            }
+            DefineField => {
+                self.define_field(reg(a), b, reg(c), d, host)?;
+                return Ok(Control::Next);
+            }
+            ArrayIteration => {
+                let method = reg(b);
+                if self.unobserved_array_iteration(reg(c), method)? {
+                    V::bool(false)
+                } else {
+                    method
+                }
             }
             NewArrayBuffer => self.typed_constructor(b"ArrayBuffer", &[reg(b)], host)?,
             NewUint8Array => self.typed_constructor(b"Uint8Array", &[reg(b)], host)?,

@@ -46,6 +46,45 @@ impl Realm {
         Ok(())
     }
 
+    /// Whether a for-of loop over `iterable`, whose iteration method is
+    /// `method`, may step the array by index: the iterable is an array, the
+    /// method is this realm's `Array.prototype.values`, and the iterator it
+    /// would make finds this realm's own `next` and no `return` on its
+    /// prototype chain, so no program can tell the two routes apart. Before
+    /// anything has made the array iterator's prototype, the loop takes the
+    /// ordinary route, which makes it.
+    pub(super) fn unobserved_array_iteration(&mut self, iterable: V, method: V) -> Run<bool> {
+        if !self.kind_matches(iterable, K::Array)
+            || self.builtin_identity(method)?.and_then(V::native) != Some(("array", "values"))
+        {
+            return Ok(false);
+        }
+        let Some(&proto) = self.state.intrinsics.get(&ITERATOR) else {
+            return Ok(false);
+        };
+        let next = match self.property(proto, seam::Key::Name(b"next"))? {
+            Some((_, next)) => self.builtin_identity(next)?.and_then(V::native),
+            None => None,
+        };
+        if next != Some(("iterator", "next")) {
+            return Ok(false);
+        }
+        let mut holder = proto;
+        // The chain is the iterator prototypes and `Object.prototype`.
+        for _ in 0..4 {
+            if holder == V::NULL {
+                return Ok(true);
+            }
+            if !self.kind_matches(holder, K::Object)
+                || self.property(holder, seam::Key::Name(b"return"))?.is_some()
+            {
+                return Ok(false);
+            }
+            holder = self.proto_of(holder)?;
+        }
+        Ok(false)
+    }
+
     pub(super) fn core_global(&mut self, name: &[u8]) -> Run<V> {
         #[cfg(debug_assertions)]
         if name.starts_with(b"\0") {

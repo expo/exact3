@@ -670,6 +670,23 @@ impl Realm {
             Call | CallMethod | CallConstructor => {
                 let mut target = reg(b);
                 let (start, len) = if op == Call { (c, d) } else { (d, e) };
+                // A class field's definition calls the resolved field helper
+                // with three arguments: it runs here with the fuel and the
+                // answer of the builtin route, and none of that route's
+                // argument vector and dispatch.
+                if op == Call
+                    && len == 3
+                    && target.core_operation() == Some((Group::Global, Builtin::PublicField))
+                {
+                    let start = base + start as usize;
+                    let args = [self.regs[start], self.regs[start + 1], self.regs[start + 2]];
+                    #[cfg(debug_assertions)]
+                    self.executed
+                        .insert(((Group::Global as u32) << 16) | Builtin::PublicField as u32);
+                    self.spend(3)?;
+                    let value = self.class_operation(Builtin::PublicField, &args, host)?;
+                    return self.store_call(a, Some(value));
+                }
                 if self.kind_matches(target, K::BoundFn) || target.handle_id(K::Proxy).is_some() {
                     let receiver = (op != Call).then(|| reg(c)).unwrap_or(V::UNDEFINED);
                     let args =

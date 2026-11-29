@@ -14,7 +14,11 @@
 //! ConstructorResult selects its object result or the allocated receiver.
 //! GetSuper reads from a base prototype with a separate getter receiver.
 //! IteratorStep writes the element, advances the index and writes the done
-//! flag. CheckBinding compares a value against the private uninitialized
+//! flag. ArrayIteration answers false in place of an iteration method when its
+//! iterable is an array whose iteration no program can observe, so the loop
+//! steps the array by index; otherwise it answers the method. DefineField
+//! defines a class field with a constant name as the field helper does.
+//! CheckBinding compares a value against the private uninitialized
 //! sentinel global and throws an instance of the supplied ReferenceError class.
 use crate::BuiltinUnit;
 pub const MAGIC: &[u8; 4] = b"EXJS";
@@ -93,7 +97,8 @@ isa! {
     RegExpGlobal(Reg), RegExpLiteral(Reg,Key,Key),
     ToNumeric(Reg,Reg), Increment(Reg,Reg,Reg), Decrement(Reg,Reg,Reg), BitNot(Reg,Reg), BigIntLiteral(Reg,Key),
     NewModuleNamespace(Reg,Span,Count),
-    CheckImportOptions(Reg),
+    CheckImportOptions(Reg), ArrayIteration(Reg,Reg,Reg),
+    DefineField(Reg,Key,Reg,Site),
 
 }
 #[derive(Clone, Debug)]

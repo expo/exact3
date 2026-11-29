@@ -397,6 +397,7 @@ impl<'a> Compiler<'a> {
                 let name = self.text(b"iterator");
                 let sym = self.value(Op::RegistrySymbol, &[registry, name]);
                 let method = self.value(Op::GetElem, &[obj, sym]);
+                self.emit(Op::ArrayIteration, &[method, method, obj]);
                 let iter = self.reg();
                 let get_next = self.reg();
                 let basic = self.jump(Op::JumpIfFalse, &[method]);

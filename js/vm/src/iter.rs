@@ -449,9 +449,14 @@ impl Realm {
         host: &mut dyn Host,
     ) -> Run<(Option<V>, usize)> {
         match self.state.heap.get(obj)?.kind {
+            // A hole is read through the prototype chain, as the array
+            // iterator's `next` reads it (ECMA-262 §23.1.5.1).
             K::Array => Ok((
                 if i < self.array_length(obj)? {
-                    Some(self.array_element(obj, i)?)
+                    Some(match self.element(obj, i)? {
+                        Some(v) => v,
+                        None => self.get_value(obj, Key::Word(V::number(i as f64)), host)?,
+                    })
                 } else {
                     None
                 },
