@@ -7,6 +7,7 @@ reader=$root/js/bench/reading/core_trial.py
 base=4019c5fb551e9145c85e77eacc650d03c4711bb4
 base_src=$root/target/core-base
 first_src=$root/target/core-first
+masked_src=$root/target/core-masked
 export CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=8 CARGO_NET_OFFLINE=true HERMES_LEAN_SYS_OFFLINE=1
 export BENCH_CPU=${BENCH_CPU:-72}
 mkdir -p "$work"
@@ -30,9 +31,12 @@ trial() { python3 "$reader" "$work" "$@"; }
 case "${1:-}" in
 prepare)
     prepared=${CORE_TRIAL_PREPARED:?directory prepared by the LLP 1189 reading}
-    mkdir -p "$base_src" "$first_src"
+    mkdir -p "$base_src" "$first_src" "$masked_src"
     git archive "$base" | tar -x -C "$base_src"
     git archive 76fbead79 | tar -x -C "$first_src"
+    git archive 23278d190 | tar -x -C "$masked_src"
+    # replay and counts may have compiled a different reader from these paths.
+    for tree in "$base_src" "$first_src" "$masked_src"; do touch "$tree/js/bench/src/reading.rs"; done
     build_space
     cargo build --locked --release --manifest-path "$base_src/Cargo.toml" --target-dir "$root/target" \
         -p exact-js-bench --bin exact-js-bench -p exact-js-test262 --bin test262-rust-vm
@@ -53,7 +57,7 @@ prepare)
     for mode in checked guard unchecked direct tagged masked; do
         features "$mode"
         manifest=$first_src/Cargo.toml
-        if [[ $mode == masked ]]; then manifest=$root/Cargo.toml; fi
+        if [[ $mode == masked ]]; then manifest=$masked_src/Cargo.toml; fi
         build_space
         cargo build --manifest-path "$manifest" --target-dir "$root/target" --locked --release -p exact-js-bench --bin exact-js-bench \
             -p exact-js-test262 --bin test262-rust-vm "${opts[@]}"
@@ -84,7 +88,7 @@ counts)
     for mode in main checked guard unchecked direct tagged masked; do
         opts=()
         manifest=$first_src/Cargo.toml
-        if [[ $mode == masked ]]; then manifest=$root/Cargo.toml; fi
+        if [[ $mode == masked ]]; then manifest=$masked_src/Cargo.toml; fi
         if [[ $mode == main ]]; then manifest=$base_src/Cargo.toml; else features "$mode"; fi
         build_space
         cargo build --release --locked --target-dir "$root/target/counts" --config profile.release.debug-assertions=true \
@@ -102,6 +106,19 @@ kernel-counts)
             case "$job" in alloc-*) continue;; esac
             (cd "$work" && "./count-$mode" counts "m-$job") >"$work/kernel-counts/$job.$mode.counts"
         done
+    done
+    ;;
+replay)
+    # Give each VM the same native replay reader.
+    for tree in "$base_src" "$first_src" "$masked_src"; do cp js/bench/src/reading.rs "$tree/js/bench/src/reading.rs"; done
+    for mode in main checked guard unchecked direct tagged masked; do
+        opts=()
+        manifest=$first_src/Cargo.toml
+        if [[ $mode == masked ]]; then manifest=$masked_src/Cargo.toml; fi
+        if [[ $mode == main ]]; then manifest=$base_src/Cargo.toml; else features "$mode"; fi
+        build_space
+        cargo build --release --locked --manifest-path "$manifest" --target-dir "$root/target" -p exact-js-bench --bin exact-js-bench "${opts[@]}"
+        (cd "$work" && for job in j4 j5; do "$root/target/release/exact-js-bench" warm-fuel "$job"; done) >"$work/native.$mode.fuel"
     done
     ;;
 test262)
@@ -126,5 +143,5 @@ wasm)
             target/wasm32-unknown-unknown/release/examples/core_word_replay.wasm
     done
     ;;
-*) echo 'usage: core_trial.sh prepare|library|masked|pairs|kernels|extra|counts|kernel-counts|test262|wasm' >&2; exit 2 ;;
+*) echo 'usage: core_trial.sh prepare|library|masked|pairs|kernels|extra|counts|kernel-counts|replay|test262|wasm' >&2; exit 2 ;;
 esac

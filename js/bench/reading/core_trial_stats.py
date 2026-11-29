@@ -3,13 +3,14 @@ import argparse
 from collections import Counter, defaultdict
 import csv
 import json
+from math import comb
 from pathlib import Path
 import re
 from statistics import median
 import sys
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("reading", choices=("counts", "kernel-counts", "profiles", "timings"))
+parser.add_argument("reading", choices=("counts", "kernel-counts", "profiles", "timings", "comparisons"))
 parser.add_argument("source", type=Path)
 args = parser.parse_args()
 writer = csv.writer(sys.stdout, lineterminator="\n")
@@ -96,7 +97,7 @@ def profiles(work):
             writer.writerow((job, runner, name, n, len(leaves), f"{100*n/len(leaves):.2f}"))
 
 
-def timings(path):
+def read_times(path):
     with path.open() as source:
         data = defaultdict(dict)
         for row in csv.DictReader(source):
@@ -106,10 +107,15 @@ def timings(path):
             cell[round_no] = float(row["warm_ms"])
     rounds = set(range(1, max(max(cell) for cell in data.values()) + 1))
     assert len(rounds) >= 11
+    assert all(set(cell) == rounds for cell in data.values())
+    return data
+
+
+def timings(path):
+    data = read_times(path)
     writer.writerow(("job", "runner", "n", "median_ms", "median_ms_minus_loop", "min_ms", "max_ms",
                      "median_over_main", "median_over_hermes", "paired_median_over_main", "paired_median_over_checked"))
     for (job, runner), cell in data.items():
-        assert set(cell) == rounds
         main = data.get((job, "main"))
         checked = data.get((job, "checked-final"))
         time = median(cell.values())
@@ -122,4 +128,33 @@ def timings(path):
                          f"{median(cell[i]/checked[i] for i in cell):.5f}" if checked else ""))
 
 
-{"counts": counts, "kernel-counts": kernel_counts, "profiles": profiles, "timings": timings}[args.reading](args.source)
+def comparisons(path):
+    data = read_times(path)
+    writer.writerow(("job", "reference", "variant", "rounds", "variant_faster", "paired_median_ratio",
+                     "low", "high", "median_interval_coverage", "paired_median_percent_of_main_hermes_gap"))
+    for job in dict.fromkeys(j for j, _ in data):
+        main = data.get((job, "main"))
+        hermes = data.get((job, "g1-hermes"))
+        for ref, variant in (("main", "checked-final"), ("main", "masked-final"), ("main", "direct-final"),
+                             ("checked-final", "masked-final"), ("checked-final", "guard-final"),
+                             ("checked-final", "unchecked-final"), ("checked-final", "direct-final"),
+                             ("checked-final", "tagged-final"), ("unchecked-final", "direct-final")):
+            a, b = data.get((job, ref)), data.get((job, variant))
+            if not a or not b:
+                continue
+            ratios = sorted(b[i] / a[i] for i in a)
+            n = len(ratios)
+            # Conservative distribution-free median interval for independent pairs.
+            k = 0
+            tail = 0
+            while 2 * (tail + comb(n, k)) / 2**n <= .05:
+                tail += comb(n, k)
+                k += 1
+            gap = median(100 * (a[i] - b[i]) / (main[i] - hermes[i]) for i in a) if main and hermes else None
+            writer.writerow((job, ref, variant, n, sum(r < 1 for r in ratios), f"{median(ratios):.5f}",
+                             f"{ratios[k-1]:.5f}", f"{ratios[-k]:.5f}", f"{1-2*tail/2**n:.5f}",
+                             f"{gap:.3f}" if gap is not None else ""))
+
+
+{"counts": counts, "kernel-counts": kernel_counts, "profiles": profiles,
+ "timings": timings, "comparisons": comparisons}[args.reading](args.source)

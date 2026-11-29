@@ -479,6 +479,12 @@ pub(super) fn run(job: &str) {
         }
         "compile" => return compile_job(&args.next().unwrap()),
         "counts" => return counts(&args.next().unwrap(), 10),
+        "warm-fuel" => {
+            let job = args.next().expect("warm-fuel JOB");
+            let bytes = fs::read(format!("input/{job}.exbc")).unwrap();
+            println!("{job},{}", warm_fuel(&job, &bytes));
+            return;
+        }
         _ => {}
     }
     let warmups = args.next().map(|s| s.parse().unwrap()).unwrap_or(0);
@@ -511,7 +517,6 @@ pub(super) fn run(job: &str) {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
 pub(crate) fn warm_fuel(job: &str, bytes: &[u8]) -> u64 {
     let (units, encoded) = bytes.split_at(4);
     let units = u32::from_le_bytes(units.try_into().unwrap());

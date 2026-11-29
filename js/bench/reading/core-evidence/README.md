@@ -4,7 +4,7 @@ Run from the repository root on Linux x86-64. The baseline is `4019c5fb5`; the f
 
 ## Inputs and commands
 
-Set the environment in the exploration brief. `CORE_TRIAL_PREPARED` names a directory made by the standard benchmark preparation, holding the pinned baseline adapter, body manifest and HBC files. The pinned HBC version is 99. The records in this directory used `$TMPDIR/rwjs19b/r2`. The source and HBC digests are in [forms.sha256](forms.sha256). The first command builds the base from a local archive, generates the kernel bodies, and builds each experimental executable.
+Set the environment in the exploration brief. `CORE_TRIAL_PREPARED` names a directory made by the standard benchmark preparation, holding the pinned baseline adapter, body manifest and HBC files. The pinned HBC version is 99. The records in this directory used `$TMPDIR/rwjs19b/r2`. The seven native timing executables reproduced byte for byte on the reading host. Their digests are in [runners.sha256](runners.sha256). The source and HBC digests are in [forms.sha256](forms.sha256). The first command builds the base from a local archive, generates the kernel bodies, and builds each experimental executable.
 
 ```sh
 export CORE_TRIAL_PREPARED="$TMPDIR/rwjs19b/r2" BENCH_CPU=72
@@ -17,11 +17,12 @@ bash "$r" kernels >target/explore/kernels.csv
 bash "$r" extra >target/explore/kernels-extra.csv
 bash "$r" counts
 bash "$r" kernel-counts
+bash "$r" replay
 bash "$r" wasm
 bash "$r" test262
 ```
 
-The first library series retains its [raw measurements](library.csv) and [medians](library-medians.csv). The [qualification record](qualification.csv) lists both Test262 comparisons, the release suites and the wasm replays.
+The first library series retains its [raw measurements](library.csv), [medians](library-medians.csv) and [within-round comparisons](library-comparisons.csv). The second library series includes the masked file and retains its [raw times](masked-library.csv), [medians](masked-medians.csv) and [paired comparisons](masked-comparisons.csv). The initial kernels have [raw times](kernels.csv) and [loop-subtracted times](kernel-medians.csv). The [qualification record](qualification.csv) lists both Test262 comparisons, the release suites and the wasm replays.
 
 Each time sample is the eleventh checked call of a fresh process. Exact starts the clock after compile, load, initialization and ten warm-ups. Hermes loads the HBC from the same body. The harness rotates process order every round and reverses workload order on alternate rounds. Process CPU and wall columns include initialization and all eleven calls. The main measurement is the warm clock inside each process. Kernel jobs run a million operations, so the numeric millisecond total equals ns per iteration including the loop. Subtract the same build’s `m-loop` median from the same series for the incremental kernel time. A ratio greater than one means more elapsed time. Summarize any timing CSV with `python3 js/bench/reading/core_trial_stats.py timings FILE`.
 
@@ -84,3 +85,11 @@ The supplementary conformance groups were `frames`, `snapshots`, `sparse_pages`,
 The masked file passed the isolated fork check in five of five repeats. The 14 touched VM Rust source paths total 7,249 lines at the base and 8,092 with the six configurations and their tests. On the scalar expression used for a masked read, Rust 1.97 on x86-64 emits a file-nonempty test followed by add, decrement, AND and load. Release disassembly of the complete dispatcher includes indirect jump tables. Its symbol occupies 12,675 bytes at the base, 14,927 with checked slices and 14,343 with direct pages.
 
 The [kernel counters](kernel-counts.csv) give whole-call totals for one million iterations of each bare loop, call and property body. The five builds matched on instructions, calls, allocation puts and fuel for all 21 kernels. Run `bash js/bench/reading/core_trial.sh kernel-counts` after `counts`, then `python3 js/bench/reading/core_trial_stats.py kernel-counts target/explore`. The pre-change J4 and J5 profiles had 5,605 and 10,605 CPU ticks. Dispatch held 1,154 and 1,802, and resolving a heap row to its bytes held 429 and 1,096.
+
+The `replay` command prints the difference in cumulative fuel across the eleventh call in an uninstrumented release build of each VM. It loads the base compiler’s shared bytecode and checks all eleven answers. All seven native configurations report J4 37,000,846 and J5 69,285,224. The [qualification table](qualification.csv) also gives the wasm fuel totals.
+
+For a timing CSV, `python3 js/bench/reading/core_trial_stats.py comparisons FILE` divides times within each round. The percentage of the original gap closed by a change is the median of 100 × (reference − variant) / (main − Hermes) over those rounds. The median interval uses binomial order statistics at coverage of at least 95%, conditional on independent pairs. Host activity can correlate successive rounds.
+
+[Work by opcode, callee, allocation kind and counter](work-by-kind.csv) comes from the same counted calls. Checked access cut attribute probes per record from 233 to 120 and per step from 290 to 221. Shape walks stayed at 97 and 76. J5 still copies 63 suspended register words out and 63 back per step. The first-word cache or raw address changes physical lookup work within those bytecodes.
+
+Miri’s small configuration runs one generated program at each of eleven register widths and 80 page operations. The release fuzz cases run 32 programs per width and 8,000 page operations. The Stacked Borrows checks and the combined `MIRIFLAGS=-Zmiri-tree-borrows` run admitted all three tests.
