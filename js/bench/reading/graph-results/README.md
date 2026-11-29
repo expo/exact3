@@ -39,7 +39,7 @@ git restore --source=HEAD -- js/vm
 
 Use `RUSTFLAGS='-C target-feature=+tail-call'` for the extra `main-tc.wasm`, `graph-tc.wasm` and `musttail.wasm` builds. The two default modules need ordinary wasm32. Build `main-count` and `graph-count` with `--target-dir target/js-counts --config profile.release.debug-assertions=true` on the benchmark build command. For the unchanged conformance runner use `disk && cargo build --locked --release -p exact-js-test262 --bin test262-rust-vm` against each VM and retain the executable as `main262` or `graph262`.
 
-Follow the [input preparation instructions](../../README.md) through the asynchronous-package fixture install, then run `disk && python3 "$r/prepare.py" "$w"` with the release benchmark in place. This builds the pinned baseline adapters, generates the micro fixtures and wraps every engine's copy of the same body. The reading only needs its Exact and Hermes outputs. The J4 and J5 body SHA-256 values are `d9b546357bb4fbb52dbe7fdcc133ddf00604c30d5baf65bac36b2c4d23b6679e` and `9dff5f3e43ea014db4dfaf522de127c48457519c56f97953dcd0016056128d4c`. Generate bytecode for the wasm micro jobs and the two synthetic inputs once.
+Follow the [input preparation instructions](../../README.md) through the frozen-lockfile Bun install, then run `disk && python3 "$r/prepare.py" "$w"` with the release benchmark in place. This builds the pinned baseline adapters, generates the micro fixtures and wraps every engine's copy of the same body. The reading only needs its Exact and Hermes outputs. The J4 and J5 body SHA-256 values are `d9b546357bb4fbb52dbe7fdcc133ddf00604c30d5baf65bac36b2c4d23b6679e` and `9dff5f3e43ea014db4dfaf522de127c48457519c56f97953dcd0016056128d4c`. Generate bytecode for the wasm micro jobs and the two synthetic inputs once.
 
 ```sh
 (cd "$w" && for j in m-loop m-call-closure1 m-read-shape1; do ../main compile "$j"; done)
@@ -102,7 +102,7 @@ compiler=$(sed -n 's/^cargo:rustc-env=HERMES_LEAN_HERMESC_PATH=//p' target/g1-he
 disk && cmake -S "$src" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DHERMESVM_PROFILER_OPCODE=ON -DHERMES_MEMORY_INSTRUMENTATION=ON -DHERMES_ENABLE_INTL=OFF -DHERMES_ENABLE_DEBUGGER=OFF -DHERMES_ENABLE_TEST_SUITE=OFF -DHERMES_ENABLE_TOOLS=OFF
 mkdir -p "$build/bin"
 cp "$compiler" "$build/bin/hermesc"
-disk && cmake --build "$build" --target hermesvm_a -j8
+disk && cmake --build "$build" --target hermesvm_a jsi boost_context -j8
 disk && c++ -std=c++20 -O3 -DNDEBUG -I "$src/API" -I "$src/API/jsi" -I "$src/public" -I "$src/include" "$r/graph-hermes-counts.cc" -Wl,--wrap=_ZN6hermes2vm6GCBase8newAllocEPKNS0_6GCCellEj -Wl,--start-group "$build/lib/libhermesvm_a.a" "$build/jsi/libjsi.a" "$build/external/boost/boost_1_86_0/libs/context/libboost_context.a" -Wl,--end-group -licui18n -licuuc -licudata -ltinfo -ldl -pthread -lm -o "$s/hermes-count"
 ```
 
@@ -116,3 +116,13 @@ for j in j4 j5; do
 done
 python3 "$r/graph-profile.py" "$TMPDIR/js-g1/symbols.py" "$o"/final-*.pc >"$o/profile.csv"
 ```
+
+For the baseline samples use `main-sym` in place of `graph-profile` and include `m-loop`. The baseline symbolized build has function names without line tables. The top dispatch function accounted for 20.4% of J4, 17.6% of J5 and 84.1% of the bare loop. These include work inlined into dispatch. Sampling a fused handler likewise counts its arithmetic, checks and argument accesses.
+
+## Representation and compilation
+
+Node sizes are `size_of::<Node>()` for the five 32-bit payloads, function pointer, two byte fields and two-byte span. There is one node per original instruction and no heap box per closure. J4 has 58,482 instructions across 824 functions and J5 has 104,286 across 1,735. The old packed layout spills 1,585 and 3,789 instructions respectively. The reported memory is live instruction storage, excluding vector capacity, constants, shared input bytes, the temporary tag vector used when linking and other function metadata.
+
+The x86-64 text section measured by `size -A` grows 35,984 bytes. To inspect a handler, use `nm -nSC "$s/graph"`, then `objdump -d --start-address=ADDRESS --stop-address=END "$s/graph"` over the function's address and length. Both native variants have 70 scalar or fused handler symbols, 68 with an indirect jump. Constant opcode matches fold inside each specialization. The continuation retains its run-time function-pointer load. On wasm, `llvm-objdump -d "$s/graph.wasm" | rg -c 'call_indirect'` counts indirect calls. Search `return_call_indirect` separately on the tail-call modules. These counts cover the entire executable probe.
+
+The VM source files touched by the measured revision totaled 5,300 lines before and 5,741 after, including the existing capacity test. The node graph replaced the packed-word representation and the dispatch loop in place.
