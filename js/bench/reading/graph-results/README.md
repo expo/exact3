@@ -121,7 +121,7 @@ For the baseline samples use `main-sym` in place of `graph-profile` and include 
 
 ## Representation and compilation
 
-Node sizes are `size_of::<Node>()` for the five 32-bit payloads, function pointer, two byte fields and two-byte span. There is one node per original instruction and no heap box per closure. J4 has 58,482 instructions across 824 functions and J5 has 104,286 across 1,735. The old packed layout spills 1,585 and 3,789 instructions respectively. The reported memory is live instruction storage, excluding vector capacity, constants, shared input bytes, the temporary tag vector used when linking and other function metadata.
+The linker selects among 32 sequence specializations using the suffix of tags at each PC. The selection was informed by these workloads. Node sizes are `size_of::<Node>()` for the five 32-bit payloads, function pointer, two byte fields and two-byte span. There is one node per original instruction and no heap box per closure. J4 has 58,482 instructions across 824 functions and J5 has 104,286 across 1,735. The old packed layout spills 1,585 and 3,789 instructions respectively. The reported memory is live instruction storage, excluding vector capacity, constants, shared input bytes, the temporary tag vector used when linking and other function metadata.
 
 The x86-64 text section measured by `size -A` grows 35,984 bytes. To inspect a handler, use `nm -nSC "$s/graph"`, then `objdump -d --start-address=ADDRESS --stop-address=END "$s/graph"` over the function's address and length. Both native variants have 70 scalar or fused handler symbols, 68 with an indirect jump. Constant opcode matches fold inside each specialization. The continuation retains its run-time function-pointer load. On wasm, `llvm-objdump -d "$s/graph.wasm" | rg -c 'call_indirect'` counts indirect calls. Search `return_call_indirect` separately on the tail-call modules. These counts cover the entire executable probe.
 
@@ -158,4 +158,13 @@ The first CPU-time series used the probe at `1c9767052` and overlapped a separat
 
 ```sh
 python3 "$r/graph.py" "$w" "$o/cpu-repeat.csv" "$s/main-clock" "$s/graph-clock" --cpu --jobs j4 j5 pad-0 pad-128
+```
+
+For a reference CPU profile, use the stock executable after the timing runs. Each process produces 110 checked calls including its ten warmups. Group the top symbol in each sample as for baseline-profile.csv.
+
+```sh
+for j in j4 j5; do
+    (cd "$w" && taskset -c "$BENCH_CPU" env LD_PRELOAD="$TMPDIR/js-g1/sample.so" G1_SAMPLE_OUT="$o/reference-$j.pc" ./g1-hermes "$j" 10 bytecode .hbc 100)
+done
+python3 "$TMPDIR/js-g1/symbols.py" "$o/reference-j4.pc" "$o/reference-j5.pc"
 ```
