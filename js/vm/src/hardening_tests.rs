@@ -651,3 +651,72 @@ fn seeded_a_symbol_shape_node_the_schedule_could_not_write_is_refused() {
     let below = image(&symbol_keyed(shape::SYMBOL_FIELDS - 1, false));
     assert!(Realm::from_checkpoint(&below, Default::default()).is_ok());
 }
+
+#[test]
+fn fuel_cuts_a_fused_run_at_each_register_write_and_branch_destination() {
+    let mut f = Function::new("main", 7);
+    f.emit(Op::LoadInt, &[0, 31]);
+    f.emit(Op::Move, &[1, 0]);
+    f.emit(Op::Move, &[2, 1]);
+    f.emit(Op::Move, &[3, 2]);
+    let jump = f.emit_wide(Op::Jump, &[0]);
+    f.emit(Op::Move, &[4, 3]);
+    let interior = f.emit(Op::Move, &[5, 3]);
+    f.emit(Op::Move, &[6, 5]);
+    f.emit(Op::Return, &[6]);
+    f.code[jump as usize + 2..jump as usize + 6].copy_from_slice(&interior.to_le_bytes());
+    let code = Realm::verify_bytecode(&BytecodeArtifact::new(vec![f]).encode()).unwrap();
+    let path = [0, 1, 2, 3, 4, 6, 7, 8];
+    for budget in 0..=path.len() {
+        let mut realm = Realm::new(Default::default(), Default::default());
+        realm.load(code.clone()).unwrap();
+        realm.remaining = budget as u64;
+        let result = realm.run(0, V::UNDEFINED, &[], &mut Door);
+        assert_eq!(realm.state.fuel, budget as u64);
+        if budget == path.len() {
+            assert_eq!(result, Ok(V::int(31)));
+            continue;
+        }
+        assert_eq!(result, Err(Failure::Limit(LimitKind::Fuel)));
+        assert_eq!(realm.frames[0].pc, path[budget], "cut {budget}");
+        for (register, paid_at) in [1, 2, 3, 4, usize::MAX, 6, 7].into_iter().enumerate() {
+            let expected = if budget >= paid_at {
+                V::int(31)
+            } else {
+                V::UNDEFINED
+            };
+            assert_eq!(
+                realm.regs[register], expected,
+                "cut {budget}, register {register}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_jump_to_a_linked_call_uses_the_actual_callee() {
+    use exact_js_vm_api::bytecode::Constant;
+    let mut main = Function::new("main", 4);
+    main.emit(Op::NewClosure, &[1, 1, 0, 0]);
+    let jump = main.emit_wide(Op::JumpIfTrue, &[0, 0]);
+    main.emit(Op::CoreGlobal, &[1, 0]);
+    let call = main.emit(Op::Call, &[2, 1, 0, 0]);
+    main.emit(Op::Return, &[2]);
+    main.code[jump as usize + 6..jump as usize + 10].copy_from_slice(&call.to_le_bytes());
+    let mut closure = Function::new("", 1);
+    closure.emit(Op::LoadInt, &[0, 31]);
+    closure.emit(Op::Return, &[0]);
+    let mut artifact = BytecodeArtifact::new(vec![main, closure]);
+    artifact
+        .constants
+        .push(Constant::String(b"\0argumentCount".to_vec()));
+    let code = Realm::verify_bytecode(&artifact.encode()).unwrap();
+    for (condition, expected) in [(false, 0.), (true, 31.)] {
+        let mut realm = Realm::new(Default::default(), Default::default());
+        realm.load(code.clone()).unwrap();
+        let result = realm
+            .run(0, V::UNDEFINED, &[V::bool(condition)], &mut Door)
+            .unwrap();
+        assert_eq!(result.as_number(), Some(expected));
+    }
+}
