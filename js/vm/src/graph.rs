@@ -1,9 +1,47 @@
 //! The executable graph is indexed by verified instruction PC. Branches, saved
 //! frames and exception handlers therefore all enter the same address space.
-use crate::{dispatch::Node, heap::Heap, V};
+use crate::{
+    dispatch::{self, Node},
+    heap::{Heap, Run},
+    verify::{Instruction, Program},
+    vm::Control,
+    Host, Realm, V,
+};
+use exact_js_vm_api::bytecode::Op;
+pub(super) type Cold = fn(&mut Realm, Instruction, &Program, &mut dyn Host) -> Run<Control>;
 
-use crate::{heap::Run, verify::Instruction, vm::Control, Host, Realm};
-pub(super) type Cold = fn(&mut Realm, Instruction, &mut dyn Host) -> Run<Control>;
+pub(super) fn general(
+    r: &mut Realm,
+    inst: Instruction,
+    _: &Program,
+    host: &mut dyn Host,
+) -> Run<Control> {
+    r.execute(inst, host)
+}
+
+fn data<const OP: u8>(
+    r: &mut Realm,
+    inst: Instruction,
+    p: &Program,
+    host: &mut dyn Host,
+) -> Run<Control> {
+    r.data_op(
+        Op::ALL[OP as usize],
+        inst.args,
+        r.frames.last().unwrap().base,
+        p,
+        host,
+    )
+}
+
+fn basic<const OP: u8>(
+    r: &mut Realm,
+    inst: Instruction,
+    _: &Program,
+    host: &mut dyn Host,
+) -> Run<Control> {
+    r.execute_op(Op::ALL[OP as usize], inst, host)
+}
 
 pub(super) struct Activation<'a> {
     pub regs: &'a mut [V],
@@ -43,6 +81,14 @@ pub(super) fn enter(nodes: &[Node], frame: &mut Activation) -> usize {
 
 #[inline(always)]
 fn apply(word: &Node, op: u8, frame: &mut Activation) -> bool {
+    if op == dispatch::GET_PROP {
+        frame.cold = data::<{ Op::GetProp as u8 }>;
+        return false;
+    }
+    if op == dispatch::GET_ELEM {
+        frame.cold = data::<{ Op::GetElem as u8 }>;
+        return false;
+    }
     #[cfg(debug_assertions)]
     if (frame.seeded && word.seeded_general()) || (frame.record_words && word.reads_record()) {
         return false;
@@ -172,12 +218,38 @@ pub(super) fn fused(tags: &[u8]) -> Option<Handler> {
 macro_rules! cold_entry {
     ($($name:ident => $method:ident),+) => { $(
         pub(super) fn $name(_: &Node, tail: &[Node], f: &mut Activation) -> usize {
-            f.cold = Realm::$method;
+            f.cold = |realm, inst, _, host| realm.$method(inst, host);
             tail.len() + 1
         }
     )+ };
 }
 cold_entry!(call => call_instruction, linked => linked_core_instruction, returning => return_instruction);
+
+fn data_exit<const OP: u8>(_: &Node, tail: &[Node], f: &mut Activation) -> usize {
+    f.cold = data::<OP>;
+    tail.len() + 1
+}
+
+fn basic_exit<const OP: u8>(_: &Node, tail: &[Node], f: &mut Activation) -> usize {
+    f.cold = basic::<OP>;
+    tail.len() + 1
+}
+
+/// These effectful nodes select their operation at load. The borrowed
+/// verified program supplies literal layouts and property-name bytes.
+pub(super) fn effect(op: Op) -> Option<Handler> {
+    macro_rules! entries {
+        ($($data:ident),+; $($basic:ident),+) => {
+            match op {
+                $(Op::$data => Some(data_exit::<{Op::$data as u8}>),)+
+                $(Op::$basic => Some(basic_exit::<{Op::$basic as u8}>),)+
+                _ => None,
+            }
+        };
+    }
+    entries!(NewObject, NewArray, SetElem, SetProp, HasProperty, InstanceOf, RegistrySymbol;
+             NewCell, StoreCell, NewClosure, TypeOf, LoadClosure)
+}
 
 pub(super) fn slow(_: &Node, tail: &[Node], _: &mut Activation) -> usize {
     tail.len() + 1
@@ -198,6 +270,7 @@ mod tests {
             },
             &[],
             &[],
+            &[],
         )];
         Node::link(&mut nodes);
         let mut regs = [V::int(17), V::int(39), V::UNDEFINED];
@@ -210,7 +283,7 @@ mod tests {
             helpers: true,
             bitwise: true,
             target: u32::MAX,
-            cold: Realm::execute,
+            cold: general,
             #[cfg(debug_assertions)]
             entries: 0,
             #[cfg(debug_assertions)]

@@ -388,7 +388,7 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
             .any(|i| matches!(i.op, Op::RestArgs | Op::CallExport));
         let mut nodes: Box<[_]> = code
             .iter()
-            .map(|&inst| Node::new(inst, &constants, &helpers))
+            .map(|&inst| Node::new(inst, &constants, &helpers, &shapes))
             .collect();
         let reductions = Reduction::lower(&code, &mut nodes);
         Node::link(&mut nodes);

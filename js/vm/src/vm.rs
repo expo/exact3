@@ -227,7 +227,7 @@ impl Realm {
                     helpers,
                     bitwise,
                     target: u32::MAX,
-                    cold: Self::execute,
+                    cold: graph::general,
                     #[cfg(debug_assertions)]
                     entries: 0,
                     #[cfg(debug_assertions)]
@@ -258,6 +258,7 @@ impl Realm {
                         let position = start + offset;
                         let len = (end - offset).min(graph::CHUNK);
                         let nodes = &body.code[position..position + len];
+                        frame.cold = graph::general;
                         let left = graph::enter(nodes, &mut frame);
                         let completed = len - left;
                         #[cfg(debug_assertions)]
@@ -335,7 +336,7 @@ impl Realm {
                 break (inst, execute);
             };
             let scratch = self.roots.len();
-            let step = execute(self, inst, host);
+            let step = execute(self, inst, &p, host);
             self.roots.truncate(scratch);
             let thrown = match step {
                 Ok(Control::Next) => continue,
@@ -851,6 +852,16 @@ impl Realm {
         inst: verify::Instruction,
         host: &mut dyn Host,
     ) -> Run<Control> {
+        self.execute_op(inst.op, inst, host)
+    }
+
+    #[inline(always)]
+    pub(super) fn execute_op(
+        &mut self,
+        op: Op,
+        inst: verify::Instruction,
+        host: &mut dyn Host,
+    ) -> Run<Control> {
         use Op::*;
         let [a, b, c, d, _] = inst.args;
         let f = self.frames.last().unwrap();
@@ -858,7 +869,6 @@ impl Realm {
         let closure = f.closure;
         // Read only operands the verifier classified as registers.
         let reg = |i: u32| self.regs[base + i as usize];
-        let op = inst.op;
         let value = match op {
             LoadInt => V::int(b as i32),
             LoadNull => V::NULL,

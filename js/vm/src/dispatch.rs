@@ -113,7 +113,12 @@ pub(super) struct Node {
     pub span: u16,
 }
 impl Node {
-    pub(super) fn new(inst: Instruction, constants: &[Literal], helpers: &[Option<V>]) -> Self {
+    pub(super) fn new(
+        inst: Instruction,
+        constants: &[Literal],
+        helpers: &[Option<V>],
+        shapes: &[Vec<u32>],
+    ) -> Self {
         let [a, b, c, d, e] = inst.args;
         let fits = if IMMEDIATE[inst.op as usize] {
             let reg = match inst.op {
@@ -127,12 +132,15 @@ impl Node {
         };
         let tag = if fits { inst.op as u8 } else { WIDE };
         let mut node = Self {
-            entry: handler(tag),
+            entry: graph::effect(inst.op).unwrap_or_else(|| handler(tag)),
             tag,
             op: inst.op,
             span: 1,
             args: inst.args,
         };
+        if inst.op == Op::NewObject {
+            node.args[2] = shapes[b as usize].len() as u32;
+        }
         let bound = match inst.op {
             Op::LoadConst => match &constants[b as usize] {
                 Literal::Word(value) => Some(*value),

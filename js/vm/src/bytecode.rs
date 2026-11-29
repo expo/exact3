@@ -329,14 +329,25 @@ impl Realm {
         base: usize,
         host: &mut dyn Host,
     ) -> Run<Control> {
+        let p = self.program()?;
+        self.data_op(inst.op, inst.args, base, &p, host)
+    }
+
+    #[inline(always)]
+    pub(super) fn data_op(
+        &mut self,
+        op: Op,
+        args: [u32; 5],
+        base: usize,
+        program: &verify::Program,
+        host: &mut dyn Host,
+    ) -> Run<Control> {
         use Op::*;
-        let [a, b, c, d, _] = inst.args;
-        let op = inst.op;
+        let [a, b, c, d, _] = args;
         if matches!(op, WeakMapSet | WeakSetAdd | WeakMapGet | WeakRefDeref) {
             self.spend(self.state.weak.len() as u64)?;
         }
         let reg = |i: u32| self.regs[base + i as usize];
-        let program = self.program()?;
         let key = |i: u32| {
             let verify::Literal::String(s) = &program.constants[i as usize] else {
                 unreachable!()
@@ -349,7 +360,7 @@ impl Realm {
                     && self.state.layouts[b as usize] != shape::DICTIONARY =>
             {
                 let shape = self.state.layouts[b as usize];
-                let n = program.shapes[b as usize].len();
+                let n = c as usize;
                 self.pack_object(shape, &vec![V::UNDEFINED; n * 2], None)?
             }
             NewObject => {
