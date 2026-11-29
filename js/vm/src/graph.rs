@@ -2,6 +2,9 @@
 //! frames and exception handlers therefore all enter the same address space.
 use crate::{dispatch::Node, heap::Heap, V};
 
+use crate::{heap::Run, verify::Instruction, vm::Control, Host, Realm};
+pub(super) type Cold = fn(&mut Realm, Instruction, &mut dyn Host) -> Run<Control>;
+
 pub(super) struct Activation<'a> {
     pub regs: &'a mut [V],
     pub globals: &'a mut [V],
@@ -10,6 +13,7 @@ pub(super) struct Activation<'a> {
     pub helpers: bool,
     pub bitwise: bool,
     pub target: u32,
+    pub cold: Cold,
     #[cfg(debug_assertions)]
     pub entries: u64,
     #[cfg(debug_assertions)]
@@ -163,6 +167,18 @@ pub(super) fn fused(tags: &[u8]) -> Option<Handler> {
     ]
 }
 
+/// The effectful node names its continuation before releasing the borrowed
+/// registers. A call can then grow the register file or reenter the realm.
+macro_rules! cold_entry {
+    ($($name:ident => $method:ident),+) => { $(
+        pub(super) fn $name(_: &Node, tail: &[Node], f: &mut Activation) -> usize {
+            f.cold = Realm::$method;
+            tail.len() + 1
+        }
+    )+ };
+}
+cold_entry!(call => call_instruction, linked => linked_core_instruction, returning => return_instruction);
+
 pub(super) fn slow(_: &Node, tail: &[Node], _: &mut Activation) -> usize {
     tail.len() + 1
 }
@@ -194,6 +210,7 @@ mod tests {
             helpers: true,
             bitwise: true,
             target: u32::MAX,
+            cold: Realm::execute,
             #[cfg(debug_assertions)]
             entries: 0,
             #[cfg(debug_assertions)]

@@ -168,6 +168,35 @@ impl Node {
     }
 
     pub(super) fn link(nodes: &mut [Self]) {
+        // Compiler helpers have immutable immediate identities. A branch or
+        // restored frame can still enter between the load and its call. The
+        // linked continuation checks the live callee before using that identity.
+        let mut helper = None;
+        for node in nodes.iter_mut() {
+            match node.op {
+                Op::CoreGlobal => {
+                    helper = node
+                        .bound()
+                        .and_then(V::core_id)
+                        .map(|id| (node.args[0], id))
+                }
+                Op::Move if helper.is_some_and(|(reg, _)| reg != node.args[0]) => {}
+                Op::Call | Op::CallMethod | Op::CallConstructor => {
+                    node.entry = graph::call;
+                    if let Some((reg, id)) = helper.take() {
+                        if node.op == Op::Call && node.args[1] == reg {
+                            node.args[4] = u32::from(id) + 1;
+                            node.entry = graph::linked;
+                        }
+                    }
+                }
+                Op::Return => {
+                    helper = None;
+                    node.entry = graph::returning;
+                }
+                _ => helper = None,
+            }
+        }
         let tags: Vec<_> = nodes.iter().map(|n| n.tag).collect();
         let mut tail = 0;
         for (pc, node) in nodes.iter_mut().enumerate().rev() {

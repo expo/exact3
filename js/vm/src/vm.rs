@@ -192,7 +192,7 @@ impl Realm {
             // The seeded helper search leaves every `CoreGlobal` to the general path.
             let helpers = !self.seeded(counts::Seed::HelperSearch);
             let mut pc = f.pc;
-            let inst = loop {
+            let (inst, execute) = loop {
                 if self.remaining == 0 {
                     self.frames.last_mut().unwrap().pc = pc;
                     return Err(Failure::Limit(LimitKind::Fuel));
@@ -231,6 +231,7 @@ impl Realm {
                     helpers,
                     bitwise,
                     target: u32::MAX,
+                    cold: Self::execute,
                     #[cfg(debug_assertions)]
                     entries: 0,
                     #[cfg(debug_assertions)]
@@ -291,6 +292,7 @@ impl Realm {
                 };
                 #[cfg(debug_assertions)]
                 counts::bump(&state.counts.graph_entries, frame.entries);
+                let execute = frame.cold;
                 let used = offset;
                 // The span reserves its instruction fuel before dispatch. The
                 // metered reads also reserve their surcharge before storing the answer.
@@ -304,10 +306,10 @@ impl Realm {
                 let inst = word.instruction();
                 #[cfg(debug_assertions)]
                 counts::bump(&self.state.counts.general[inst.op as usize], 1);
-                break inst;
+                break (inst, execute);
             };
             let scratch = self.roots.len();
-            let step = self.execute(inst, host);
+            let step = execute(self, inst, host);
             self.roots.truncate(scratch);
             let thrown = match step {
                 Ok(Control::Next) => continue,
@@ -624,10 +626,207 @@ impl Realm {
         self.names.insert(hash, v, &self.state.heap);
         Ok(v)
     }
-    #[inline(never)]
-    fn execute(&mut self, inst: verify::Instruction, host: &mut dyn Host) -> Run<Control> {
+    pub(super) fn return_instruction(
+        &mut self,
+        inst: verify::Instruction,
+        _: &mut dyn Host,
+    ) -> Run<Control> {
+        let base = self.frames.last().unwrap().base;
+        Ok(Control::Return(self.regs[base + inst.args[0] as usize]))
+    }
+
+    pub(super) fn linked_core_instruction(
+        &mut self,
+        inst: verify::Instruction,
+        host: &mut dyn Host,
+    ) -> Run<Control> {
+        let [dest, callee, first, count, id] = inst.args;
+        let base = self.frames.last().unwrap().base;
+        let identity = V::core_method((id - 1) as u16);
+        if self.regs[base + callee as usize] != identity {
+            return self.call_instruction(inst, host);
+        }
+        #[cfg(debug_assertions)]
+        counts::bump(&self.state.counts.linked_calls, 1);
+        self.core_instruction(
+            identity.core_operation().unwrap(),
+            identity,
+            V::UNDEFINED,
+            base + first as usize,
+            count as usize,
+            false,
+            dest,
+            host,
+        )
+    }
+
+    fn core_instruction(
+        &mut self,
+        method: (Group, Builtin),
+        identity: V,
+        receiver: V,
+        start: usize,
+        len: usize,
+        construct: bool,
+        a: u32,
+        host: &mut dyn Host,
+    ) -> Run<Control> {
+        let args = self.regs[start..start + len].to_vec();
+        if method.0 == Group::Global {
+            match method.1 {
+                Builtin::GeneratorStart => {
+                    return Ok(Control::Return(self.generator_start(false, host)?));
+                }
+                Builtin::AsyncGeneratorStart => {
+                    return Ok(Control::Return(self.generator_start(true, host)?));
+                }
+                Builtin::AsyncStart => {
+                    self.async_start()?;
+                    return Ok(Control::Next);
+                }
+                Builtin::Yield | Builtin::Await => {
+                    self.resumption()?;
+                    let mut value = core_builtin::arg(&args, 0);
+                    let pause = if method.1 == Builtin::Await {
+                        value = self.await_resolved(value, host)?;
+                        self.root(value)?;
+                        suspension::Pause::Await
+                    } else {
+                        suspension::Pause::Yield(core_builtin::arg(&args, 1) == V::bool(true))
+                    };
+                    let frame = self.suspend(V::number(a.into()))?;
+                    self.pause = Some((frame, pause));
+                    return Ok(Control::Return(value));
+                }
+                _ => {}
+            }
+        }
+        let outcome = if matches!(
+            method,
+            (Group::Function, Builtin::Call | Builtin::Apply) | (Group::Global, Builtin::CallArray)
+        ) {
+            self.dispatch_call(identity, receiver, args, construct, a, host)?
+        } else {
+            self.dispatch_builtin(method, receiver, args, construct, a, host)?
+        };
+        self.store_call(a, outcome)
+    }
+
+    pub(super) fn call_instruction(
+        &mut self,
+        inst: verify::Instruction,
+        host: &mut dyn Host,
+    ) -> Run<Control> {
         use Op::*;
         let [a, b, c, d, e] = inst.args;
+        let op = inst.op;
+        let base = self.frames.last().unwrap().base;
+        let reg = |i: u32| self.regs[base + i as usize];
+        let mut target = reg(b);
+        let (start, len) = if op == Call { (c, d) } else { (d, e) };
+        if self.kind_matches(target, K::BoundFn) || target.handle_id(K::Proxy).is_some() {
+            let receiver = (op != Call).then(|| reg(c)).unwrap_or(V::UNDEFINED);
+            let args = self.regs[base + start as usize..base + (start + len) as usize].to_vec();
+            let outcome =
+                self.dispatch_call(target, receiver, args, op == CallConstructor, a, host)?;
+            return self.store_call(a, outcome);
+        }
+        let mut allocated = None;
+        if self.kind_matches(target, K::Class) {
+            let ctor = self.word(target, K::Class, 0)?;
+            if !matches!(ctor.core_operation(), Some((Group::Errors, _))) {
+                return Err(type_error());
+            }
+            let obj = self.instance(self.word(target, K::Class, 2)?)?;
+            self.root(obj)?;
+            allocated = Some(obj);
+            target = ctor;
+        }
+        if self.kind_matches(target, K::NativeFn) {
+            let mut args = [V::UNDEFINED; 2];
+            let count = (len as usize).min(args.len());
+            let start = base + start as usize;
+            args[..count].copy_from_slice(&self.regs[start..start + count]);
+            self.regs[base + a as usize] = self.call_resolver(target, &args[..count], host)?;
+            return Ok(Control::Next);
+        }
+        let identity = self.builtin_identity(target)?.unwrap_or(target);
+        if let Some(id) = identity.typed_id() {
+            if (op == CallConstructor) != self.typed()?.is_constructor(id) {
+                return Err(type_error());
+            }
+            let receiver = allocated.unwrap_or_else(|| {
+                if op != Call {
+                    self.regs[base + c as usize]
+                } else {
+                    V::UNDEFINED
+                }
+            });
+            let args = self.regs[base + start as usize..base + (start + len) as usize].to_vec();
+            self.regs[base + a as usize] = self.typed()?.call(self, id, receiver, &args, host)?;
+            return Ok(Control::Next);
+        }
+        if let Some(method) = identity.core_operation() {
+            let receiver = allocated.unwrap_or_else(|| {
+                if op != Call {
+                    self.regs[base + c as usize]
+                } else {
+                    V::UNDEFINED
+                }
+            });
+            return self.core_instruction(
+                method,
+                identity,
+                receiver,
+                base + start as usize,
+                len as usize,
+                op == CallConstructor,
+                a,
+                host,
+            );
+        }
+        if let Some(id) = identity.intl_id() {
+            let receiver = if op == Call {
+                V::UNDEFINED
+            } else {
+                self.regs[base + c as usize]
+            };
+            let args = self.regs[base + start as usize..base + (start + len) as usize].to_vec();
+            self.regs[base + a as usize] =
+                self.call_intl(id, receiver, &args, op == CallConstructor, host)?;
+            return Ok(Control::Next);
+        }
+        let func = self.function(target)?;
+        let receiver = usize::from(op != Call);
+        let argc = receiver + len as usize;
+        let mut stack = [V::UNDEFINED; 9];
+        let mut heap = Vec::new();
+        let args = if argc <= stack.len() && !self.seeded(counts::Seed::ArgumentVector) {
+            &mut stack[..argc]
+        } else {
+            #[cfg(debug_assertions)]
+            counts::bump(&self.state.counts.argument_vectors, u64::from(argc != 0));
+            heap.resize(argc, V::UNDEFINED);
+            &mut heap[..]
+        };
+        if op != Call {
+            args[0] = self.regs[base + c as usize];
+        }
+        let from = base + start as usize;
+        args[receiver..].copy_from_slice(&self.regs[from..from + len as usize]);
+        self.count_call(counts::ORDINARY);
+        self.frame(func, target, args, a)?;
+        return Ok(Control::Next);
+    }
+
+    #[inline(never)]
+    pub(super) fn execute(
+        &mut self,
+        inst: verify::Instruction,
+        host: &mut dyn Host,
+    ) -> Run<Control> {
+        use Op::*;
+        let [a, b, c, d, _] = inst.args;
         let f = self.frames.last().unwrap();
         let base = f.base;
         let closure = f.closure;
@@ -685,142 +884,7 @@ impl Realm {
                 self.record(K::Closure, &words, None)?
             }
             LoadUpvalue => self.word(closure, K::Closure, 1 + b as usize)?,
-            Call | CallMethod | CallConstructor => {
-                let mut target = reg(b);
-                let (start, len) = if op == Call { (c, d) } else { (d, e) };
-                if self.kind_matches(target, K::BoundFn) || target.handle_id(K::Proxy).is_some() {
-                    let receiver = (op != Call).then(|| reg(c)).unwrap_or(V::UNDEFINED);
-                    let args =
-                        self.regs[base + start as usize..base + (start + len) as usize].to_vec();
-                    let outcome =
-                        self.dispatch_call(target, receiver, args, op == CallConstructor, a, host)?;
-                    return self.store_call(a, outcome);
-                }
-                let mut allocated = None;
-                if self.kind_matches(target, K::Class) {
-                    let ctor = self.word(target, K::Class, 0)?;
-                    if !matches!(ctor.core_operation(), Some((Group::Errors, _))) {
-                        return Err(type_error());
-                    }
-                    let obj = self.instance(self.word(target, K::Class, 2)?)?;
-                    self.root(obj)?;
-                    allocated = Some(obj);
-                    target = ctor;
-                }
-                if self.kind_matches(target, K::NativeFn) {
-                    let mut args = [V::UNDEFINED; 2];
-                    let count = (len as usize).min(args.len());
-                    let start = base + start as usize;
-                    args[..count].copy_from_slice(&self.regs[start..start + count]);
-                    self.regs[base + a as usize] =
-                        self.call_resolver(target, &args[..count], host)?;
-                    return Ok(Control::Next);
-                }
-                let identity = self.builtin_identity(target)?.unwrap_or(target);
-                if let Some(id) = identity.typed_id() {
-                    if (op == CallConstructor) != self.typed()?.is_constructor(id) {
-                        return Err(type_error());
-                    }
-                    let receiver = allocated.unwrap_or_else(|| {
-                        if op != Call {
-                            self.regs[base + c as usize]
-                        } else {
-                            V::UNDEFINED
-                        }
-                    });
-                    let args =
-                        self.regs[base + start as usize..base + (start + len) as usize].to_vec();
-                    self.regs[base + a as usize] =
-                        self.typed()?.call(self, id, receiver, &args, host)?;
-                    return Ok(Control::Next);
-                }
-                if let Some(method) = identity.core_operation() {
-                    let receiver = allocated.unwrap_or_else(|| {
-                        if op != Call {
-                            self.regs[base + c as usize]
-                        } else {
-                            V::UNDEFINED
-                        }
-                    });
-                    let args =
-                        self.regs[base + start as usize..base + (start + len) as usize].to_vec();
-                    if method.0 == Group::Global {
-                        match method.1 {
-                            Builtin::GeneratorStart => {
-                                return Ok(Control::Return(self.generator_start(false, host)?));
-                            }
-                            Builtin::AsyncGeneratorStart => {
-                                return Ok(Control::Return(self.generator_start(true, host)?));
-                            }
-                            Builtin::AsyncStart => {
-                                self.async_start()?;
-                                return Ok(Control::Next);
-                            }
-                            Builtin::Yield | Builtin::Await => {
-                                self.resumption()?;
-                                let mut value = core_builtin::arg(&args, 0);
-                                let pause = if method.1 == Builtin::Await {
-                                    value = self.await_resolved(value, host)?;
-                                    self.root(value)?;
-                                    suspension::Pause::Await
-                                } else {
-                                    suspension::Pause::Yield(
-                                        core_builtin::arg(&args, 1) == V::bool(true),
-                                    )
-                                };
-                                let frame = self.suspend(V::number(a.into()))?;
-                                self.pause = Some((frame, pause));
-                                return Ok(Control::Return(value));
-                            }
-                            _ => {}
-                        }
-                    }
-                    let construct = op == CallConstructor;
-                    let outcome = if matches!(
-                        method,
-                        (Group::Function, Builtin::Call | Builtin::Apply)
-                            | (Group::Global, Builtin::CallArray)
-                    ) {
-                        self.dispatch_call(identity, receiver, args, construct, a, host)?
-                    } else {
-                        self.dispatch_builtin(method, receiver, args, construct, a, host)?
-                    };
-                    return self.store_call(a, outcome);
-                }
-                if let Some(id) = identity.intl_id() {
-                    let receiver = if op == Call {
-                        V::UNDEFINED
-                    } else {
-                        self.regs[base + c as usize]
-                    };
-                    let args =
-                        self.regs[base + start as usize..base + (start + len) as usize].to_vec();
-                    self.regs[base + a as usize] =
-                        self.call_intl(id, receiver, &args, op == CallConstructor, host)?;
-                    return Ok(Control::Next);
-                }
-                let func = self.function(target)?;
-                let receiver = usize::from(op != Call);
-                let argc = receiver + len as usize;
-                let mut stack = [V::UNDEFINED; 9];
-                let mut heap = Vec::new();
-                let args = if argc <= stack.len() && !self.seeded(counts::Seed::ArgumentVector) {
-                    &mut stack[..argc]
-                } else {
-                    #[cfg(debug_assertions)]
-                    counts::bump(&self.state.counts.argument_vectors, u64::from(argc != 0));
-                    heap.resize(argc, V::UNDEFINED);
-                    &mut heap[..]
-                };
-                if op != Call {
-                    args[0] = self.regs[base + c as usize];
-                }
-                let from = base + start as usize;
-                args[receiver..].copy_from_slice(&self.regs[from..from + len as usize]);
-                self.count_call(counts::ORDINARY);
-                self.frame(func, target, args, a)?;
-                return Ok(Control::Next);
-            }
+            Call | CallMethod | CallConstructor => return self.call_instruction(inst, host),
             HostCall | CallBuiltin => {
                 self.allow_session_access()?;
                 let mut args = Vec::new();
