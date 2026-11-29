@@ -1,11 +1,18 @@
 //! Closed-world bytecode optimizer at bake (LLP 1189, fuel schedule 8).
 pub mod captures;
 pub mod direct_calls;
+pub mod fold;
+pub mod fuse;
 pub mod inline;
+pub mod inline_oracle;
 pub mod ir;
+pub mod loop_hoist;
+pub mod shapes;
+pub mod sroa;
 pub mod tdz_copy;
 
-use exact_js_vm_api::bytecode::BytecodeArtifact;
+use exact_js_vm_api::bytecode::{BytecodeArtifact, Op};
+use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OptFlags {
@@ -113,9 +120,13 @@ pub fn optimize(artifact: BytecodeArtifact, flags: OptFlags) -> BytecodeArtifact
         }
     }
     if flags.inline {
+        ir::split_alloc_temps(&mut prog);
         inline::run(&mut prog);
         if flags.captures {
             captures::run(&mut prog);
+        }
+        if flags.tdz {
+            tdz_copy::eliminate_tdz(&mut prog);
         }
         if flags.direct_calls {
             direct_calls::run_direct_calls(&mut prog, true);
@@ -124,5 +135,78 @@ pub fn optimize(artifact: BytecodeArtifact, flags: OptFlags) -> BytecodeArtifact
             tdz_copy::cleanup(&mut prog);
         }
     }
+    if flags.shapes {
+        shapes::run(&mut prog);
+        if flags.cleanup {
+            tdz_copy::cleanup(&mut prog);
+        }
+    }
+    if flags.sroa {
+        ir::split_alloc_temps(&mut prog);
+        sroa::run(&mut prog);
+        inline::fold_const_branches(&mut prog);
+        if flags.cleanup {
+            tdz_copy::cleanup(&mut prog);
+        }
+    }
+    if flags.fold {
+        fold::run(&mut prog);
+        if flags.cleanup {
+            tdz_copy::cleanup(&mut prog);
+        }
+    }
+    if flags.fuse {
+        fuse::run(&mut prog);
+        if flags.cleanup {
+            tdz_copy::cleanup(&mut prog);
+        }
+    }
+    if flags.loop_hoist {
+        loop_hoist::run(&mut prog);
+    }
+    if flags.cleanup {
+        strip_dead_functions(&mut prog);
+    }
     ir::encode_artifact(&prog)
+}
+
+/// Replaces unreachable non-exported functions (such as closures that were completely inlined
+/// and removed by DCE) with a 2-instruction stub so they carry zero feedback sites.
+fn strip_dead_functions(prog: &mut ir::OptProgram) {
+    let n = prog.functions.len();
+    let mut live = vec![false; n];
+    let mut q = VecDeque::new();
+    for (fi, f) in prog.functions.iter().enumerate() {
+        if !f.name.is_empty() {
+            live[fi] = true;
+            q.push_back(fi);
+        }
+    }
+    while let Some(fi) = q.pop_front() {
+        for inst in &prog.functions[fi].code {
+            let target = match inst.op {
+                Op::NewClosure | Op::CallDirect | Op::GuardFunc => Some(inst.args[1] as usize),
+                _ => None,
+            };
+            if let Some(t) = target {
+                if t < n && !live[t] {
+                    live[t] = true;
+                    q.push_back(t);
+                }
+            }
+        }
+    }
+    for (fi, f) in prog.functions.iter_mut().enumerate() {
+        if !live[fi] {
+            f.reg_count = 1;
+            f.upvalues = 0;
+            f.sites = 0;
+            f.handlers.clear();
+            f.meta = None;
+            f.code = vec![
+                ir::Inst::new(Op::LoadUndef, &[0]),
+                ir::Inst::new(Op::Return, &[0]),
+            ];
+        }
+    }
 }

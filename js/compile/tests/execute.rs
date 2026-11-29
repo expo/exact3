@@ -320,7 +320,7 @@ fn seeded_s1_array_and_string_operations() {
 #[test]
 fn seeded_corrupt_compiled_site_is_refused_before_load() {
     let (mut a, _) = compile_and_verify::<Realm>(
-        "export const main=()=>({x:4}).x",
+        "export const main=(o)=>o.x",
         Mode::Module,
         &Default::default(),
     )

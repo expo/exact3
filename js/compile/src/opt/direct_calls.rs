@@ -362,7 +362,7 @@ impl ProgramFacts {
                         if g < nglobals {
                             let is_sentinel = trace_def(&f.code, &def_pc, inst.args[1], start)
                                 .is_some_and(|(_, src)| {
-                                    src.op == Op::LoadGlobal && src.args[1] == 0
+                                    src.op == Op::LoadGlobal && src.args[1] == 3
                                 });
                             if is_sentinel {
                                 global_has_sentinel[g] = true;
@@ -485,8 +485,19 @@ impl ProgramFacts {
                 let cfg = Cfg::build(f);
                 let nregs = f.reg_count as usize;
                 let is_init = init_funcs.contains(&fi);
+                // Track single-definition registers so `const alias = globalFn` defined in an
+                // earlier basic block propagates to closures/calls in later blocks!
+                let mut def_count = vec![0u32; nregs];
+                for inst in &f.code {
+                    inst.for_each_def(|d| {
+                        if (d as usize) < nregs {
+                            def_count[d as usize] += 1;
+                        }
+                    });
+                }
+                let mut single_def_vals = vec![KnownVal::Unknown; nregs];
                 for &(start, end) in &cfg.ranges {
-                    let mut vals = vec![KnownVal::Unknown; nregs];
+                    let mut vals = single_def_vals.clone();
                     let mut checked_reg = vec![false; nregs];
                     let mut reg_global: Vec<Option<usize>> = vec![None; nregs];
                     for pc in start..end {
@@ -515,6 +526,9 @@ impl ProgramFacts {
                                             && global_val[g] != KnownVal::Conflict
                                         {
                                             vals[r] = global_val[g];
+                                            if def_count[r] == 1 {
+                                                single_def_vals[r] = vals[r];
+                                            }
                                         }
                                     }
                                 }
@@ -571,6 +585,9 @@ impl ProgramFacts {
                             let d = inst.args[0] as usize;
                             if d < nregs {
                                 vals[d] = res;
+                                if def_count[d] == 1 {
+                                    single_def_vals[d] = res;
+                                }
                                 reg_global[d] = Some(inst.args[1] as usize);
                                 checked_reg[d] = false;
                             }
@@ -579,6 +596,9 @@ impl ProgramFacts {
                             let s = inst.args[1] as usize;
                             if d < nregs && s < nregs {
                                 vals[d] = vals[s];
+                                if def_count[d] == 1 {
+                                    single_def_vals[d] = vals[d];
+                                }
                                 reg_global[d] = reg_global[s];
                                 checked_reg[d] = checked_reg[s];
                             }
@@ -587,6 +607,9 @@ impl ProgramFacts {
                                 let d = d as usize;
                                 if d < nregs {
                                     vals[d] = res;
+                                    if def_count[d] == 1 {
+                                        single_def_vals[d] = res;
+                                    }
                                     reg_global[d] = None;
                                     checked_reg[d] = false;
                                 }
@@ -1121,9 +1144,18 @@ fn rewrite_function_calls(
         },
     }
     let mut actions: BTreeMap<usize, Action> = BTreeMap::new();
+    let mut def_count = vec![0u32; nregs];
+    for inst in &f.code {
+        inst.for_each_def(|d| {
+            if (d as usize) < nregs {
+                def_count[d as usize] += 1;
+            }
+        });
+    }
+    let mut single_def_vals = vec![KnownVal::Unknown; nregs];
 
     for &(start, end) in &cfg.ranges {
-        let mut vals = vec![KnownVal::Unknown; nregs];
+        let mut vals = single_def_vals.clone();
         let mut checked_reg = vec![false; nregs];
         let mut reg_global: Vec<Option<usize>> = vec![None; nregs];
 
@@ -1252,6 +1284,9 @@ fn rewrite_function_calls(
                 let d = inst.args[0] as usize;
                 if d < nregs {
                     vals[d] = res;
+                    if def_count[d] == 1 {
+                        single_def_vals[d] = res;
+                    }
                     reg_global[d] = Some(inst.args[1] as usize);
                     checked_reg[d] = false;
                 }
@@ -1260,6 +1295,9 @@ fn rewrite_function_calls(
                 let s = inst.args[1] as usize;
                 if d < nregs && s < nregs {
                     vals[d] = vals[s];
+                    if def_count[d] == 1 {
+                        single_def_vals[d] = vals[d];
+                    }
                     reg_global[d] = reg_global[s];
                     checked_reg[d] = checked_reg[s];
                 }
@@ -1268,6 +1306,9 @@ fn rewrite_function_calls(
                     let d = d as usize;
                     if d < nregs {
                         vals[d] = res;
+                        if def_count[d] == 1 {
+                            single_def_vals[d] = res;
+                        }
                         reg_global[d] = None;
                         checked_reg[d] = false;
                     }

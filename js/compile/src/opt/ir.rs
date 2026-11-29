@@ -583,3 +583,259 @@ impl Cfg {
         }
     }
 }
+
+/// Splits reused temporary registers holding allocation definitions (`NewClosure`, `NewArray`,
+/// `NewObject`, `NewObjectInit`) into fresh single-definition registers whenever reaching-def
+/// analysis proves the allocation does not merge with another definition of the same register.
+/// This unlocks closure callback inlining, slow-path closure sinking, and array/object SROA
+/// on compiler-reused temporaries.
+pub fn split_alloc_temps(prog: &mut OptProgram) {
+    for f in &mut prog.functions {
+        split_alloc_temps_in_func(f);
+    }
+}
+
+fn split_alloc_temps_in_func(f: &mut OptFunc) {
+    let n = f.code.len();
+    if n == 0 || f.reg_count >= 3500 {
+        return;
+    }
+    let orig_nregs = f.reg_count as usize;
+    let mut def_count = vec![0u32; orig_nregs];
+    let mut catch_regs = vec![false; orig_nregs];
+    for h in &f.handlers {
+        if (h.catch_reg as usize) < orig_nregs {
+            catch_regs[h.catch_reg as usize] = true;
+        }
+    }
+    let mut defs_by_reg: Vec<Vec<usize>> = vec![Vec::new(); orig_nregs];
+    for (pc, inst) in f.code.iter().enumerate() {
+        inst.for_each_def(|d| {
+            let di = d as usize;
+            if di < orig_nregs {
+                def_count[di] += 1;
+                defs_by_reg[di].push(pc);
+            }
+        });
+    }
+
+    let candidates: Vec<(usize, u32)> = f
+        .code
+        .iter()
+        .enumerate()
+        .filter_map(|(pc, inst)| {
+            if matches!(
+                inst.op,
+                Op::NewClosure | Op::NewArray | Op::NewObject | Op::NewObjectInit
+            ) {
+                let r = inst.args[0];
+                let ri = r as usize;
+                if ri < orig_nregs && def_count[ri] > 1 && !catch_regs[ri] {
+                    return Some((pc, r));
+                }
+            }
+            None
+        })
+        .collect();
+    if candidates.is_empty() {
+        return;
+    }
+
+    let cfg = Cfg::build(f);
+    let nb = cfg.ranges.len();
+    let mut block_handlers: Vec<Vec<usize>> = vec![Vec::new(); nb];
+    for (bi, &(s, e)) in cfg.ranges.iter().enumerate() {
+        for h in &f.handlers {
+            if (s as u32) >= h.start && (e as u32) <= h.end {
+                block_handlers[bi].push(cfg.inst_block[h.handler_pc as usize]);
+            }
+        }
+    }
+
+    let mut pending_inserts: BTreeMap<usize, Vec<Inst>> = BTreeMap::new();
+
+    for (def_pc, r) in candidates {
+        if f.reg_count >= 3600 {
+            break;
+        }
+        let orig_defs = &defs_by_reg[r as usize];
+        let mut is_orig_def = vec![false; n];
+        for &p in orig_defs {
+            is_orig_def[p] = true;
+        }
+
+        // Exact 2-bit reaching-def analysis over `cfg` for `(def_pc, r)`.
+        let mut in_self = vec![false; nb];
+        let mut in_other = vec![false; nb];
+        let mut out_self = vec![false; nb];
+        let mut out_other = vec![false; nb];
+        let mut any_self = vec![false; nb];
+        let mut any_other = vec![false; nb];
+        in_other[0] = true;
+
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for (bi, &(s, e)) in cfg.ranges.iter().enumerate() {
+                let mut ns = in_self[bi];
+                let mut no = in_other[bi] || bi == 0;
+                for &p in &cfg.preds[bi] {
+                    ns |= out_self[p];
+                    no |= out_other[p];
+                }
+                if ns != in_self[bi] || no != in_other[bi] {
+                    in_self[bi] = ns;
+                    in_other[bi] = no;
+                    changed = true;
+                }
+                let mut cs = in_self[bi];
+                let mut co = in_other[bi];
+                let mut a_s = cs;
+                let mut a_o = co;
+                for pc in s..e {
+                    if pc == def_pc {
+                        cs = true;
+                        co = false;
+                    } else if is_orig_def[pc] {
+                        cs = false;
+                        co = true;
+                    }
+                    a_s |= cs;
+                    a_o |= co;
+                }
+                if cs != out_self[bi]
+                    || co != out_other[bi]
+                    || a_s != any_self[bi]
+                    || a_o != any_other[bi]
+                {
+                    out_self[bi] = cs;
+                    out_other[bi] = co;
+                    any_self[bi] = a_s;
+                    any_other[bi] = a_o;
+                    changed = true;
+                }
+                // Propagate mid-block reaching defs to any enclosing exception handler.
+                for &hb in &block_handlers[bi] {
+                    if (a_s && !in_self[hb]) || (a_o && !in_other[hb]) {
+                        in_self[hb] |= a_s;
+                        in_other[hb] |= a_o;
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        let mut ok = true;
+        let mut scalar_uses: Vec<usize> = Vec::new();
+        let mut span_direct: Vec<(usize, usize)> = Vec::new();
+        let mut span_moves: Vec<usize> = Vec::new();
+
+        'blocks: for (bi, &(s, e)) in cfg.ranges.iter().enumerate() {
+            let mut cs = in_self[bi];
+            let mut co = in_other[bi];
+            for pc in s..e {
+                let inst = f.code[pc];
+                let mut uses_r = false;
+                inst.for_each_use(|u| {
+                    if u == r {
+                        uses_r = true;
+                    }
+                });
+                if uses_r {
+                    if cs && co {
+                        ok = false;
+                        break 'blocks;
+                    }
+                    if cs {
+                        if inst.op == Op::IteratorStep && inst.args[2] == r {
+                            ok = false;
+                            break 'blocks;
+                        }
+                        let ops = inst.op.operands();
+                        let writes0 = inst.writes_arg0();
+                        let mut has_scalar = false;
+                        let mut i = 0;
+                        while i < ops.len() {
+                            match ops[i] {
+                                Operand::Reg => {
+                                    if !(i == 0 && writes0) && inst.args[i] == r {
+                                        has_scalar = true;
+                                    }
+                                }
+                                Operand::Span => {
+                                    let start = inst.args[i];
+                                    let count = inst.args[i + 1];
+                                    if r >= start && r < start + count {
+                                        if count == 1 && start == r {
+                                            span_direct.push((pc, i));
+                                        } else {
+                                            span_moves.push(pc);
+                                        }
+                                    }
+                                    i += 1;
+                                }
+                                _ => {}
+                            }
+                            i += 1;
+                        }
+                        if has_scalar {
+                            scalar_uses.push(pc);
+                        }
+                    }
+                }
+                if pc == def_pc {
+                    cs = true;
+                    co = false;
+                } else if is_orig_def[pc] {
+                    cs = false;
+                    co = true;
+                }
+            }
+        }
+
+        if !ok {
+            continue;
+        }
+        let r_fresh = f.reg_count;
+        f.reg_count += 1;
+        f.code[def_pc].args[0] = r_fresh;
+        for pc in scalar_uses {
+            f.code[pc].map_scalar_uses(|u| if u == r { r_fresh } else { u });
+        }
+        for (pc, oi) in span_direct {
+            f.code[pc].args[oi] = r_fresh;
+        }
+        for pc in span_moves {
+            pending_inserts
+                .entry(pc)
+                .or_default()
+                .push(Inst::new(Op::Move, &[r, r_fresh]));
+        }
+    }
+
+    if pending_inserts.is_empty() {
+        return;
+    }
+
+    let mut map = vec![0u32; n + 1];
+    let mut new_code = Vec::with_capacity(n + pending_inserts.len() * 2);
+    for pc in 0..n {
+        map[pc] = new_code.len() as u32;
+        if let Some(insns) = pending_inserts.get(&pc) {
+            new_code.extend_from_slice(insns);
+        }
+        new_code.push(f.code[pc]);
+    }
+    map[n] = new_code.len() as u32;
+    for inst in &mut new_code {
+        if let Some(t) = inst.target() {
+            inst.set_target(map[t as usize]);
+        }
+    }
+    for h in &mut f.handlers {
+        h.start = map[h.start as usize];
+        h.end = map[h.end as usize];
+        h.handler_pc = map[h.handler_pc as usize];
+    }
+    f.code = new_code;
+}

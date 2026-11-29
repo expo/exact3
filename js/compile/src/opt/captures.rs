@@ -5,7 +5,7 @@
 //! no mutation (`StoreCell`) can occur after a closure captures the cell, nor inside any closure
 //! that receives it. Connected-component propagation guarantees every `NewClosure` site and its
 //! target function agree on whether each upvalue slot holds a `Cell` or a raw value.
-use super::ir::{Inst, OptFunc, OptProgram};
+use super::ir::{Cfg, Inst, OptFunc, OptProgram};
 use exact_js_vm_api::bytecode::Op;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -129,7 +129,6 @@ fn analyze_func(
     local_cells: &mut BTreeSet<u32>,
     upvalue_load_cells: &mut Vec<(usize, u32)>,
 ) {
-    let n = f.code.len();
     for inst in &f.code {
         if inst.op == Op::NewCell {
             let r = inst.args[0];
@@ -153,176 +152,183 @@ fn analyze_func(
         }
     }
 
-    let mut is_leader = vec![false; n];
-    if n > 0 {
-        is_leader[0] = true;
+    let cfg = Cfg::build(f);
+    let nb = cfg.ranges.len();
+    if nb == 0 {
+        return;
     }
-    for (pc, inst) in f.code.iter().enumerate() {
-        if let Some(t) = inst.target() {
-            if (t as usize) < n {
-                is_leader[t as usize] = true;
+
+    // Exact block-level register liveness so cell-holding temporaries that are dead at
+    // block exit (or overwritten later in the same block) do not falsely poison unrelated
+    // cells or upvalues that happen to reuse the same temporary register elsewhere.
+    let mut use_b: Vec<BTreeSet<u32>> = vec![BTreeSet::new(); nb];
+    let mut def_b: Vec<BTreeSet<u32>> = vec![BTreeSet::new(); nb];
+    for (bi, &(s, e)) in cfg.ranges.iter().enumerate() {
+        for pc in s..e {
+            let inst = f.code[pc];
+            inst.for_each_use(|u| {
+                if !def_b[bi].contains(&u) {
+                    use_b[bi].insert(u);
+                }
+            });
+            inst.for_each_def(|d| {
+                def_b[bi].insert(d);
+            });
+        }
+    }
+    let mut live_in: Vec<BTreeSet<u32>> = use_b.clone();
+    let mut live_out: Vec<BTreeSet<u32>> = vec![BTreeSet::new(); nb];
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for bi in (0..nb).rev() {
+            let mut out = BTreeSet::new();
+            for &succ in &cfg.succs[bi] {
+                out.extend(&live_in[succ]);
+            }
+            let mut lin = use_b[bi].clone();
+            for &r in &out {
+                if !def_b[bi].contains(&r) {
+                    lin.insert(r);
+                }
+            }
+            if lin != live_in[bi] || out != live_out[bi] {
+                live_in[bi] = lin;
+                live_out[bi] = out;
+                changed = true;
             }
         }
-        if (inst.is_branch() || inst.is_terminator()) && pc + 1 < n {
-            is_leader[pc + 1] = true;
-        }
     }
-    for h in &f.handlers {
-        if (h.handler_pc as usize) < n {
-            is_leader[h.handler_pc as usize] = true;
+    let mut block_handlers: Vec<Vec<usize>> = vec![Vec::new(); nb];
+    for (bi, &(s, e)) in cfg.ranges.iter().enumerate() {
+        for h in &f.handlers {
+            if (s as u32) >= h.start && (e as u32) <= h.end {
+                block_handlers[bi].push(cfg.inst_block[h.handler_pc as usize]);
+            }
         }
     }
 
     // Track per-block provenance of cell-holding temps and ensure no temp holding a cell
-    // escapes across a block boundary.
+    // escapes across a block boundary (normal exit or enclosing exception handler).
     let mut origins: BTreeMap<u32, Origin> = BTreeMap::new();
-    let mut temp_regs_used: BTreeMap<u32, Vec<(usize, Node)>> = BTreeMap::new();
     let mut capture_sites: Vec<(u32, usize)> = Vec::new();
 
-    for (pc, inst) in f.code.iter().enumerate() {
-        if is_leader[pc] {
-            origins.clear();
-        }
-        match inst.op {
-            Op::NewCell => {
-                if local_cells.contains(&inst.args[1]) {
-                    bad.insert(Node::Local(fi, inst.args[1]));
-                }
-                if let Some(o) = origins.get(&inst.args[1]).copied() {
-                    bad.insert(o.node(fi));
-                }
-                origins.remove(&inst.args[0]);
-            }
-            Op::LoadCell => {
-                let dst = inst.args[0];
-                let src = inst.args[1];
-                if local_cells.contains(&src) {
-                    // Valid read of local cell.
-                } else if let Some(Origin::UpvalDirect(slot)) = origins.get(&src).copied() {
-                    upvalue_load_cells.push((pc, slot));
-                } else if let Some(o) = origins.get(&src).copied() {
-                    bad.insert(o.node(fi));
-                }
-                origins.remove(&dst);
-            }
-            Op::StoreCell => {
-                let cell = inst.args[0];
-                let val = inst.args[1];
-                if local_cells.contains(&val) {
-                    bad.insert(Node::Local(fi, val));
-                }
-                if let Some(o) = origins.get(&val).copied() {
-                    bad.insert(o.node(fi));
-                }
-                if local_cells.contains(&cell) {
-                    // Valid store into local cell; reachability checked below.
-                } else if let Some(o) = origins.get(&cell).copied() {
-                    bad.insert(o.node(fi));
-                }
-            }
-            Op::LoadUpvalue => {
-                let dst = inst.args[0];
-                let slot = inst.args[1];
-                origins.insert(dst, Origin::UpvalDirect(slot));
-                temp_regs_used
-                    .entry(dst)
-                    .or_default()
-                    .push((pc, Node::Upvalue(fi, slot)));
-            }
-            Op::Move => {
-                let dst = inst.args[0];
-                let src = inst.args[1];
-                if local_cells.contains(&src) {
-                    let node = Node::Local(fi, src);
-                    origins.insert(dst, Origin::CopyForClosure(node));
-                    temp_regs_used.entry(dst).or_default().push((pc, node));
-                } else if let Some(o) = origins.get(&src).copied() {
-                    let node = o.node(fi);
-                    origins.insert(dst, Origin::CopyForClosure(node));
-                    temp_regs_used.entry(dst).or_default().push((pc, node));
-                } else {
-                    origins.remove(&dst);
-                }
-            }
-            Op::NewClosure => {
-                let dst = inst.args[0];
-                let child_fi = inst.args[1] as usize;
-                let span = inst.args[2];
-                let count = inst.args[3];
-                for k in 0..count {
-                    let r = span + k;
-                    let child_node = Node::Upvalue(child_fi, k);
-                    let src_node = if local_cells.contains(&r) {
-                        Some(Node::Local(fi, r))
-                    } else {
-                        origins.get(&r).copied().map(|o| o.node(fi))
-                    };
-                    if let Some(src) = src_node {
-                        adj.entry(src).or_default().push(child_node);
-                        adj.entry(child_node).or_default().push(src);
-                        if let Node::Local(_, cell_r) = src {
-                            capture_sites.push((cell_r, pc));
-                        }
-                    } else {
-                        bad.insert(child_node);
+    for (bi, &(start, end)) in cfg.ranges.iter().enumerate() {
+        origins.clear();
+        let handlers = &block_handlers[bi];
+        for pc in start..end {
+            let inst = f.code[pc];
+            match inst.op {
+                Op::NewCell => {
+                    if local_cells.contains(&inst.args[1]) {
+                        bad.insert(Node::Local(fi, inst.args[1]));
                     }
-                }
-                origins.remove(&dst);
-            }
-            _ => {
-                inst.for_each_use(|u| {
-                    if local_cells.contains(&u) {
-                        bad.insert(Node::Local(fi, u));
-                    }
-                    if let Some(o) = origins.get(&u).copied() {
+                    if let Some(o) = origins.get(&inst.args[1]).copied() {
                         bad.insert(o.node(fi));
                     }
-                });
-                inst.for_each_def(|d| {
-                    origins.remove(&d);
-                });
-            }
-        }
-    }
-
-    // Soundness guard for cross-block cell temp uses: if any register written with a cell/upvalue
-    // is read in another block before being redefined, reject that node.
-    if !temp_regs_used.is_empty() {
-        let mut reg_block_defs: BTreeMap<u32, BTreeSet<usize>> = BTreeMap::new();
-        let mut block = 0usize;
-        let mut pc_block = vec![0usize; n];
-        for pc in 0..n {
-            if pc > 0 && is_leader[pc] {
-                block += 1;
-            }
-            pc_block[pc] = block;
-            f.code[pc].for_each_def(|d| {
-                if temp_regs_used.contains_key(&d) {
-                    reg_block_defs.entry(d).or_default().insert(block);
+                    origins.remove(&inst.args[0]);
                 }
-            });
-        }
-        // Check if any temp reg is read before def in any block other than the block it was defined in.
-        let mut seen_def_in_block: BTreeSet<u32> = BTreeSet::new();
-        for pc in 0..n {
-            if is_leader[pc] {
-                seen_def_in_block.clear();
-            }
-            let inst = f.code[pc];
-            inst.for_each_use(|u| {
-                if !seen_def_in_block.contains(&u) {
-                    if let Some(defs) = temp_regs_used.get(&u) {
-                        for &(_, node) in defs {
-                            bad.insert(node);
-                        }
+                Op::LoadCell => {
+                    let dst = inst.args[0];
+                    let src = inst.args[1];
+                    if local_cells.contains(&src) {
+                        // Valid read of local cell.
+                    } else if let Some(Origin::UpvalDirect(slot)) = origins.get(&src).copied() {
+                        upvalue_load_cells.push((pc, slot));
+                    } else if let Some(o) = origins.get(&src).copied() {
+                        bad.insert(o.node(fi));
+                    }
+                    origins.remove(&dst);
+                }
+                Op::StoreCell => {
+                    let cell = inst.args[0];
+                    let val = inst.args[1];
+                    if local_cells.contains(&val) {
+                        bad.insert(Node::Local(fi, val));
+                    }
+                    if let Some(o) = origins.get(&val).copied() {
+                        bad.insert(o.node(fi));
+                    }
+                    if local_cells.contains(&cell) {
+                        // Valid store into local cell; reachability checked below.
+                    } else if let Some(o) = origins.get(&cell).copied() {
+                        bad.insert(o.node(fi));
                     }
                 }
-            });
-            inst.for_each_def(|d| {
-                if temp_regs_used.contains_key(&d) {
-                    seen_def_in_block.insert(d);
+                Op::LoadUpvalue => {
+                    let dst = inst.args[0];
+                    let slot = inst.args[1];
+                    let o = Origin::UpvalDirect(slot);
+                    if handlers.iter().any(|&hb| live_in[hb].contains(&dst)) {
+                        bad.insert(o.node(fi));
+                    }
+                    origins.insert(dst, o);
                 }
-            });
+                Op::Move => {
+                    let dst = inst.args[0];
+                    let src = inst.args[1];
+                    if local_cells.contains(&src) {
+                        let o = Origin::CopyForClosure(Node::Local(fi, src));
+                        if handlers.iter().any(|&hb| live_in[hb].contains(&dst)) {
+                            bad.insert(o.node(fi));
+                        }
+                        origins.insert(dst, o);
+                    } else if let Some(prev) = origins.get(&src).copied() {
+                        let o = Origin::CopyForClosure(prev.node(fi));
+                        if handlers.iter().any(|&hb| live_in[hb].contains(&dst)) {
+                            bad.insert(o.node(fi));
+                        }
+                        origins.insert(dst, o);
+                    } else {
+                        origins.remove(&dst);
+                    }
+                }
+                Op::NewClosure => {
+                    let dst = inst.args[0];
+                    let child_fi = inst.args[1] as usize;
+                    let span = inst.args[2];
+                    let count = inst.args[3];
+                    for k in 0..count {
+                        let r = span + k;
+                        let child_node = Node::Upvalue(child_fi, k);
+                        let src_node = if local_cells.contains(&r) {
+                            Some(Node::Local(fi, r))
+                        } else {
+                            origins.get(&r).copied().map(|o| o.node(fi))
+                        };
+                        if let Some(src) = src_node {
+                            adj.entry(src).or_default().push(child_node);
+                            adj.entry(child_node).or_default().push(src);
+                            if let Node::Local(_, cell_r) = src {
+                                capture_sites.push((cell_r, pc));
+                            }
+                        } else {
+                            bad.insert(child_node);
+                        }
+                    }
+                    origins.remove(&dst);
+                }
+                _ => {
+                    inst.for_each_use(|u| {
+                        if local_cells.contains(&u) {
+                            bad.insert(Node::Local(fi, u));
+                        }
+                        if let Some(o) = origins.get(&u).copied() {
+                            bad.insert(o.node(fi));
+                        }
+                    });
+                    inst.for_each_def(|d| {
+                        origins.remove(&d);
+                    });
+                }
+            }
+        }
+        // Any temp still holding a cell at block exit that is live-out into a successor escapes
+        // our intra-block tracking; conservatively reject its node.
+        for (&r, &origin) in &origins {
+            if live_out[bi].contains(&r) {
+                bad.insert(origin.node(fi));
+            }
         }
     }
 

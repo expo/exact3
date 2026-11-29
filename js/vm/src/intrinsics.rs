@@ -11,10 +11,17 @@ const ARRAY_VALUES: u32 = (1 << 18) | 11;
 
 impl Realm {
     pub(super) fn array_iterator_intact(&mut self) -> Run<bool> {
+        if self.feedback.array_iter_epoch == Some(self.feedback.epoch) {
+            return Ok(true);
+        }
         let Some(&expected_values) = self.state.intrinsics.get(&ARRAY_VALUES) else {
             return Ok(false);
         };
-        let Some(&array_proto) = self.state.intrinsics.get(&(PROTOTYPE | 2)) else {
+        let Some(array_id) = V::builtin("global", b"Array").and_then(|v| v.core_id()) else {
+            return Ok(false);
+        };
+        let Some(&array_proto) = self.state.intrinsics.get(&(PROTOTYPE | u32::from(array_id)))
+        else {
             return Ok(false);
         };
         let symbol = self.well_known_symbol(b"iterator")?;
@@ -26,7 +33,8 @@ impl Realm {
             return Ok(false);
         }
         // Also check ArrayIterator prototype (if created) still has the builtin `next`.
-        if let Some(&iter_proto) = self.state.intrinsics.get(&(ITERATOR | 0)) {
+        let iter_proto_opt = self.state.intrinsics.get(&ITERATOR).copied();
+        if let Some(iter_proto) = iter_proto_opt {
             let iter_own = self.own_object(iter_proto)?;
             let next_builtin = V::builtin("iterator", b"next");
             let found = self.property(iter_own, Key::Name(b"next"))?;
@@ -37,6 +45,13 @@ impl Realm {
                 return Ok(false);
             }
         }
+        // Watch Array.prototype (and ArrayIterator.prototype if materialized) so any future
+        // property mutation bumps `feedback.epoch` and invalidates the cached check.
+        self.mark_proto(array_proto)?;
+        if let Some(iter_proto) = iter_proto_opt {
+            self.mark_proto(iter_proto)?;
+        }
+        self.feedback.array_iter_epoch = Some(self.feedback.epoch);
         Ok(true)
     }
 
