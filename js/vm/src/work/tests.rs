@@ -16,6 +16,7 @@ enum Case {
     ArgumentCount,
     DefineFields,
     NativeIterator,
+    NewFunction,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -166,6 +167,14 @@ fn fixture(entry: Entry, case: Case, size: usize) -> (Realm, Vec<V>, V) {
             f.emit(Op::NativeIterator, &[3, 0, 1]);
             (vec![V::int(7), V::int(7)], V::bool(false))
         }
+        // A function of no captures, made with its name, length and source.
+        Case::NewFunction => {
+            let text = r.text(b"f").unwrap();
+            r.root(text).unwrap();
+            f.reg_count = 5;
+            f.emit(Op::NewFunction, &[4, 0, 0, 4]);
+            (vec![text, V::int(0), text, V::bool(false)], V::bool(false))
+        }
         Case::ImportOptions => {
             let attrs = dictionary(&mut r, size);
             r.root(attrs).unwrap();
@@ -301,12 +310,13 @@ fn seeded_operations_pay_before_work() {
             | Case::ArrayAt
             | Case::ArgumentCount
             | Case::DefineFields
-            | Case::NativeIterator => [16, 128],
+            | Case::NativeIterator
+            | Case::NewFunction => [16, 128],
         };
         for size in sizes {
             let (result, expected, reading, spent) = measure(entry, case, size, 1_000_000, false);
             let enough = match case {
-                Case::ArrayAt | Case::ArgumentCount | Case::NativeIterator => {
+                Case::ArrayAt | Case::ArgumentCount | Case::NativeIterator | Case::NewFunction => {
                     bounded_at(reading, spent)
                 }
                 Case::ElementIndex => true,
@@ -322,7 +332,7 @@ fn seeded_operations_pay_before_work() {
             }
             let budget = u64::from(!matches!(
                 case,
-                Case::ArrayAt | Case::ArgumentCount | Case::NativeIterator
+                Case::ArrayAt | Case::ArgumentCount | Case::NativeIterator | Case::NewFunction
             ));
             let (stopped, _, refused, _) = measure(entry, case, size, budget, false);
             if stopped != Err(Failure::Limit(LimitKind::Fuel)) || refused.unpaid != 0 {

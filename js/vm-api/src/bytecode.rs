@@ -18,7 +18,10 @@
 //! own and its `next` the engine's original, so IteratorStep on the iterator
 //! is what a call of `next` would do, without its result object.
 //! DefineFields defines a shape's keys on an object as own data properties,
-//! in order, from consecutive registers, as a class's field definitions do. CheckBinding compares a value against the private uninitialized
+//! in order, from consecutive registers, as a class's field definitions do.
+//! NewFunction makes a closure that is already a function: its window is the
+//! captures, then its name, length, source and whether it constructs.
+//! CheckBinding compares a value against the private uninitialized
 //! sentinel global and throws an instance of the supplied ReferenceError class.
 use crate::BuiltinUnit;
 pub const MAGIC: &[u8; 4] = b"EXJS";
@@ -100,6 +103,7 @@ isa! {
     CheckImportOptions(Reg),
     NativeIterator(Reg,Reg,Reg),
     DefineFields(Reg,Shape,Span,Count),
+    NewFunction(Reg,Func,Span,Count),
 
 }
 #[derive(Clone, Debug)]

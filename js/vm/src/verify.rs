@@ -417,6 +417,14 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
                     "closure capture count",
                 )?
             }
+            // A function's window is its captures, then its name, length,
+            // source and whether it constructs.
+            if inst.op == Op::NewFunction {
+                require(
+                    inst.args[3].checked_sub(4) == Some(functions[inst.args[1] as usize].captures),
+                    "function capture count",
+                )?
+            }
         }
     }
     let feedback_sites = functions

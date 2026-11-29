@@ -15,6 +15,8 @@ mod classes;
 mod expression;
 #[cfg(all(test, debug_assertions))]
 mod field_tests;
+#[cfg(all(test, debug_assertions))]
+mod function_tests;
 mod intrinsics;
 #[cfg(all(test, debug_assertions))]
 mod iteration_tests;
@@ -95,6 +97,10 @@ struct Compiler<'a> {
     /// `Some(true)` batches fields whatever their values.
     #[cfg(test)]
     field_batch_seed: Option<bool>,
+    /// Development only: `Some(false)` makes a closure and then calls the
+    /// helper that names it; `Some(true)` exchanges the name and the source.
+    #[cfg(test)]
+    function_seed: Option<bool>,
     m: &'a Module,
     p: BytecodeArtifact,
     globals: BTreeMap<Id, u32>,
@@ -188,6 +194,8 @@ impl<'a> Compiler<'a> {
             native_iteration_seed: None,
             #[cfg(test)]
             field_batch_seed: None,
+            #[cfg(test)]
+            function_seed: None,
             m,
             p,
             globals,
@@ -466,12 +474,17 @@ impl<'a> Compiler<'a> {
         self.p.functions.push(body);
         Ok((idx, f.free))
     }
-    fn make_closure(&mut self, idx: u32, free: &[Id]) -> Reg {
-        let base = self.regs(free.len() as u32);
+    /// A window of the captures of `free` followed by `more` registers.
+    fn captures(&mut self, free: &[Id], more: u32) -> Reg {
+        let base = self.regs(free.len() as u32 + more);
         for (i, id) in free.iter().enumerate() {
             let r = self.cell(*id);
             self.emit(Op::Move, &[base + i as u32, r]);
         }
+        base
+    }
+    fn make_closure(&mut self, idx: u32, free: &[Id]) -> Reg {
+        let base = self.captures(free, 0);
         self.value(Op::NewClosure, &[idx, base, free.len() as u32])
     }
     fn call_core(&mut self, name: &[u8], args: &[Reg]) -> Reg {
@@ -559,20 +572,45 @@ impl<'a> Compiler<'a> {
         self.wrap_closure(fun, idx, &free)
     }
     fn wrap_closure(&mut self, fun: &Function, idx: u32, free: &[Id]) -> Result<Reg> {
-        let closure = self.make_closure(idx, free);
-        let name = self.text(fun.display_name.as_bytes());
-        let source = self.text(fun.source.as_bytes());
-        let length = self.number(
-            fun.params
-                .iter()
-                .take_while(|p| !matches!(p.kind, PatternKind::Default(..)))
-                .count() as f64,
+        let length = fun
+            .params
+            .iter()
+            .take_while(|p| !matches!(p.kind, PatternKind::Default(..)))
+            .count() as u32;
+        let (name, source) = (
+            self.string(fun.display_name.as_bytes()),
+            self.string(fun.source.as_bytes()),
         );
-        let constructable = self.value(Op::LoadBool, &[u32::from(fun.constructable)]);
-        let function = self.call_core(
-            b"\0function",
-            &[closure, name, length, source, constructable],
-        );
+        #[cfg(test)]
+        let seed = self.function_seed;
+        #[cfg(not(test))]
+        let seed: Option<bool> = None;
+        let function = if seed == Some(false) {
+            let closure = self.make_closure(idx, free);
+            let name = self.value(Op::LoadConst, &[name]);
+            let source = self.value(Op::LoadConst, &[source]);
+            let length = self.value(Op::LoadInt, &[length]);
+            let constructable = self.value(Op::LoadBool, &[u32::from(fun.constructable)]);
+            self.call_core(
+                b"\0function",
+                &[closure, name, length, source, constructable],
+            )
+        } else {
+            // One instruction makes the function with its name, length and
+            // source: its window is the captures, then those four.
+            let (name, source) = if seed == Some(true) {
+                (source, name)
+            } else {
+                (name, source)
+            };
+            let n = free.len() as u32;
+            let base = self.captures(free, 4);
+            self.emit(Op::LoadConst, &[base + n, name]);
+            self.emit(Op::LoadInt, &[base + n + 1, length]);
+            self.emit(Op::LoadConst, &[base + n + 2, source]);
+            self.emit(Op::LoadBool, &[base + n + 3, u32::from(fun.constructable)]);
+            self.value(Op::NewFunction, &[idx, base, n + 4])
+        };
         Ok(if fun.generator {
             let asynchronous = self.value(Op::LoadBool, &[u32::from(fun.asynchronous)]);
             self.call_core(b"\0generatorFunction", &[function, asynchronous])

@@ -13,6 +13,7 @@ pub(super) const OPCODES: &[(Op, Case)] = &[
     (Op::CheckImportOptions, Case::ImportOptions),
     (Op::NativeIterator, Case::NativeIterator),
     (Op::DefineFields, Case::DefineFields),
+    (Op::NewFunction, Case::NewFunction),
 ];
 
 pub(super) const BUILTINS: &[(Group, Operation, Case)] = &[

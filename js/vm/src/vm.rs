@@ -666,6 +666,26 @@ impl Realm {
                 words.extend_from_slice(&self.regs[base + c as usize..base + (c + d) as usize]);
                 self.record(K::Closure, &words, None)?
             }
+            NewFunction => {
+                let window = &self.regs[base + c as usize..base + (c + d) as usize];
+                let Some((captures, &[name, length, source, constructable])) =
+                    window.split_last_chunk::<4>()
+                else {
+                    return Err(type_error());
+                };
+                if !self.kind_matches(name, K::String)
+                    || !self.kind_matches(source, K::String)
+                    || Self::index(length).is_none()
+                    || constructable.as_bool().is_none()
+                {
+                    return Err(type_error());
+                }
+                let mut words = Vec::with_capacity(window.len() + 2);
+                words.push(V::int(b as i32));
+                words.extend_from_slice(captures);
+                words.extend([V::UNDEFINED, name, length, source, constructable]);
+                self.record(K::Closure, &words, None)?
+            }
             LoadUpvalue => self.word(closure, K::Closure, 1 + b as usize)?,
             Call | CallMethod | CallConstructor => {
                 let mut target = reg(b);
