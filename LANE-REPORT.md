@@ -17,7 +17,9 @@ Exact calls count entries by callee kind. Hermes calls count explicit call and c
 
 The bare loop took 92.44 → 41.11 ns per iteration (Hermes 6.30). A one-argument closure after subtracting each engine's loop took 88.60 → 90.31 ns (Hermes 9.98). A one-layout read took 109.73 → 72.20 ns gross and 17.29 → 31.09 ns after loop subtraction (Hermes 8.26 net). A scalar handler per packed word regressed the loop 90.11 → 98.26 ns in its own interleaved series. Fusing packed words reached 61.34 ns and decoding their operands reached 55.17 ns.
 
-Node storage is 32 bytes per instruction on x86-64 and 28 on wasm32. Main uses 8 bytes plus a 24-byte spill for a wide word. J4/J5 decoded instruction storage grows from 0.51/0.93 MB to 1.87/3.34 MB natively. This is shared verified-program memory outside the realm's logical charge.
+In 13,559 J4 and 18,348 J5 thread-CPU samples, storage/charge/collection took 28.5%/31.8%, object/property code 27.9%/20.2%, graph/dispatch 15.7%/13.8% and call/frame/suspension code 2.2%/5.4%. These are exclusive source locations. Inlined semantics count at their source site. The graph retired 2.82×/2.95× as many original words as Hermes.
+
+Node storage is 32 bytes per instruction on x86-64 and 28 on wasm32. Main uses 8 bytes plus a 24-byte spill for a wide word. J4/J5 decoded instruction storage grows from 0.51/0.93 MB to 1.87/3.34 MB natively. This is shared verified-program memory outside the realm's logical charge. Verify-and-link took 7.52 → 8.98 ms for J4 and 11.60 → 14.90 ms for J5. Restoring the initialized package image took 14.63 → 15.89 ms and 15.78 → 17.44 ms, respectively.
 
 All 52,314 Test262 file records matched main byte for byte in both ordinary and image runs, including 38,065 passes and 14,249 existing non-passes. Both changed crates passed their release suites. J4/J5 returned 49,995,000/10,000 through eleven turns from live, forked and decoded realms. Fuel and charge matched each turn and snapshot bytes matched at turns 0 and 11.
 

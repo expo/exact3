@@ -1,0 +1,15 @@
+job,category,samples,percent
+j4,"storage, charge and collection",3869,28.53
+j4,properties and objects,3778,27.86
+j4,graph and dispatch,2133,15.73
+j4,other VM operations,2029,14.96
+j4,other native code,1154,8.51
+j4,allocator,299,2.21
+j4,"calls, frames and suspension",297,2.19
+j5,"storage, charge and collection",5834,31.80
+j5,properties and objects,3701,20.17
+j5,other VM operations,2694,14.68
+j5,graph and dispatch,2535,13.82
+j5,other native code,2183,11.90
+j5,"calls, frames and suspension",988,5.38
+j5,allocator,413,2.25
