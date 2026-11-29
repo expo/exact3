@@ -11,8 +11,12 @@
 | Method call | 84 | 77 | 80 |
 | Named read, 1 / 3 shapes | 33 / 27 | 40 / 39 | 36 / 40 |
 | Named write, 1 / 3 shapes | 200 / 195 | 110 / 108 | 105 / 105 |
+| Bound / native / getter | 189 / 97 / 165 | 182 / 110 / 165 | 202 / 93 / 156 |
+| Constructor / generator next / argument count | 1343 / 1021 / 192 | 1175 / 960 / 193 | 1086 / 975 / 184 |
+| Apply / spread | 1151 / 3153 | 1107 / 3428 | 1188 / 3455 |
+| Symbol read / computed store / instanceof | 59 / 141 / 273 | 62 / 99 / 261 | 63 / 108 / 250 |
 
-Kernel units are ns/operation above that build’s bare loop. Each cell has eleven interleaved eleventh calls on CPU 72. Hermes took 31.8 / 32.1 ms on J4 / J5. A second series gave main 435.2 / 604.1 ms, checked 380.6 / 564.1, raw pages 332.8 / 531.7 and Hermes 27.6 / 27.8. Raw pages remained 12.07× / 19.14× Hermes.
+Kernels after the bare loop are ns/operation above the same build’s loop in the same series. The bound-call through instanceof rows used loop medians of 88.4 / 79.3 / 72.6 ns. Each cell has eleven interleaved eleventh calls on CPU 72. Hermes took 31.8 / 32.1 ms on J4 / J5. A second series gave main 435.2 / 604.1 ms, checked 380.6 / 564.1, raw pages 332.8 / 531.7 and Hermes 27.6 / 27.8. Raw pages remained 12.07× / 19.14× Hermes.
 
 | Work per J4 record / J5 step | Main | Every trial VM | Hermes |
 |---|---:|---:|---:|

@@ -48,8 +48,7 @@ prepare)
         cp "$prepared/input/$job".{mjs,hbc,js,hermes.js} "$work/input/"
         (cd "$work" && ./main compile "$job")
     done
-    (cd "$work" && sed -n '/  input\//p' "$root/js/bench/reading/core-evidence/forms.sha256" | sha256sum --check)
-    sha256sum "$work/g1-hermes"
+    (cd "$work" && sha256sum --check "$root/js/bench/reading/core-evidence/forms.sha256")
     for path in "$work"/input/m-*.js; do
         cat "$path" >"${path%.js}.mjs"
         echo 'export { main };' >>"${path%.js}.mjs"
@@ -83,7 +82,7 @@ kernels)
     ;;
 masked-kernels)
     trial --runners main checked-final masked-final unchecked-final --jobs m-loop \
-        m-call-closure{0,1,3,8} m-call-method m-read-shape{1,3} m-write-shape{1,3}
+        m-call-closure1 m-read-shape1 m-write-shape1
     ;;
 hermes-profile)
     (cd "$work"
