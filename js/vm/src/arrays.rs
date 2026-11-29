@@ -83,6 +83,7 @@ impl Realm {
     }
     pub(super) fn array_length_writable(&self, a: V) -> bool {
         a.reference()
+            .filter(|(_, id)| self.state.heap.entry_has_attrs(*id))
             .and_then(|(_, id)| self.state.attributes.get(&id))
             .is_none_or(|row| !row.length_read_only)
     }
@@ -128,6 +129,12 @@ impl Realm {
             drop(rows);
             self.record(K::Array, &words, Some(a))?;
             self.state.heap.entry_mut(a)?.elements = ElementKind::Dictionary;
+        } else if len <= 16 {
+            let mut buf = [V::UNDEFINED; 16];
+            for (dst, val) in buf[..len].iter_mut().zip(self.state.heap.words(a)?) {
+                *dst = val;
+            }
+            self.record(K::Array, &buf[..len], Some(a))?;
         } else {
             let vals = self.state.heap.words(a)?.take(len).collect::<Vec<_>>();
             self.record(K::Array, &vals, Some(a))?;
@@ -141,6 +148,7 @@ impl Realm {
         let old = self.array_length(a)?;
         let row = a
             .reference()
+            .filter(|(_, id)| self.state.heap.entry_has_attrs(*id))
             .and_then(|(_, id)| self.state.attributes.get(&id));
         if let Some(row) = row {
             if i >= old && row.length_read_only {

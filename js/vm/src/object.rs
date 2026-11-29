@@ -51,11 +51,17 @@ impl Realm {
         }
         if let Ok(instance) = self.state.heap.record_bytes(obj, K::Instance) {
             heap::word_at(instance, 1)
-        } else if let Some(p) = self
-            .state
-            .object_attributes(obj)
-            .and_then(|row| row.prototype)
+        } else if let Some(p) = if self.seeded(counts::Seed::OrdinaryStorage)
+            || obj
+                .reference()
+                .is_some_and(|(_, id)| self.state.heap.entry_has_attrs(id))
         {
+            self.state
+                .object_attributes(obj)
+                .and_then(|row| row.prototype)
+        } else {
+            None
+        } {
             Ok(p)
         } else if self.is_callable(obj) {
             Ok(self.state.function_proto)

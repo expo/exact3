@@ -7,9 +7,10 @@ use exact_js_vm_api::{
     JsRealm,
 };
 use std::collections::BTreeMap;
+pub mod aot;
+mod aot_analysis;
 #[cfg(all(test, debug_assertions))]
 mod arguments_tests;
-pub mod aot;
 mod classes;
 mod expression;
 mod intrinsics;

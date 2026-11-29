@@ -80,6 +80,10 @@ pub static NAME: CompiledModule = CompiledModule {
     bytecode_digest: [0; 32],
     header_digest: [0; 32],
     func_count: 0,
+    call_sites: 0,
+    elem_sites: 0,
+    field_sites: 0,
+    construct_sites: 0,
     functions: &[],
 };
 "#;

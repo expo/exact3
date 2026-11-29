@@ -4,7 +4,7 @@ use crate::vm::Control;
 use exact_js_builtins_core::{Group, Operation as Builtin};
 use heap::type_error;
 use seam::Key;
-use suspension::{Delivery, Pause, Segment};
+use suspension::{Delivery, Pause, Resume, Segment};
 
 /// Maximum native Rust recursion depth before seamlessly falling back to the
 /// VM's heap-allocated frame stack (prevents OS / wasm32 stack overflow while
@@ -51,6 +51,10 @@ pub struct CompiledModule {
     pub bytecode_digest: [u8; 32],
     pub header_digest: [u8; 32],
     pub func_count: u32,
+    pub call_sites: usize,
+    pub elem_sites: usize,
+    pub field_sites: usize,
+    pub construct_sites: usize,
     pub functions: &'static [CompiledFunction],
 }
 
@@ -58,12 +62,9 @@ pub struct CompiledModule {
 pub(super) struct AotSlot {
     pub(super) shape_word: V,
     pub(super) shapes_generation: u64,
-    pub(super) attrs_epoch: u64,
     pub(super) offset: usize,
     pub(super) prototype: Option<(V, V, u64)>,
     pub(super) fuel: u64,
-    /// For SetProp shape transitions: target shape word (0 = none).
-    pub(super) next_shape: u32,
 }
 
 impl Default for AotSlot {
@@ -71,11 +72,9 @@ impl Default for AotSlot {
         Self {
             shape_word: V::UNDEFINED,
             shapes_generation: 0,
-            attrs_epoch: 0,
             offset: 0,
             prototype: None,
             fuel: 0,
-            next_shape: 0,
         }
     }
 }
@@ -88,25 +87,185 @@ pub(super) struct AotSite {
 }
 
 #[derive(Clone, Copy)]
-struct BoundFn {
-    entry: AotFn,
-    resume: Option<AotResumeFn>,
-    reg_count: u32,
-    preserve_args: bool,
+pub(super) enum AotCallTarget {
+    Empty,
+    Aot {
+        func: u32,
+        reg_count: u32,
+        preserve_args: bool,
+        entry: AotFn,
+    },
+    Core {
+        identity: V,
+        method: (Group, Builtin),
+    },
 }
 
-#[derive(Default)]
+impl Default for AotCallTarget {
+    fn default() -> Self {
+        Self::Empty
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct AotCallEntry {
+    pub(super) target: u64,
+    pub(super) gen: u64,
+    pub(super) resolved: AotCallTarget,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct AotCallSite {
+    pub(super) entries: [AotCallEntry; 2],
+    pub(super) next: u8,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct AotElemSlot {
+    pub(super) shape_word: V,
+    pub(super) key_bits: u64,
+    pub(super) str_gen: u64,
+    pub(super) shapes_gen: u64,
+    pub(super) offset: usize,
+    pub(super) fuel: u64,
+}
+
+impl Default for AotElemSlot {
+    fn default() -> Self {
+        Self {
+            shape_word: V::UNDEFINED,
+            key_bits: 0,
+            str_gen: 0,
+            shapes_gen: 0,
+            offset: 0,
+            fuel: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct AotElemSite {
+    pub(super) entries: [AotElemSlot; 4],
+    pub(super) next: u8,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct AotFieldEntry {
+    pub(super) parent_shape: V,
+    pub(super) key_bits: u64,
+    pub(super) str_gen: u64,
+    pub(super) shapes_gen: u64,
+    pub(super) next_shape: V,
+    pub(super) field_count: u16,
+    pub(super) fuel: u64,
+}
+
+impl Default for AotFieldEntry {
+    fn default() -> Self {
+        Self {
+            parent_shape: V::UNDEFINED,
+            key_bits: 0,
+            str_gen: 0,
+            shapes_gen: 0,
+            next_shape: V::UNDEFINED,
+            field_count: 0,
+            fuel: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct AotFieldSite {
+    pub(super) entries: [AotFieldEntry; 2],
+    pub(super) next: u8,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct AotConstructEntry {
+    pub(super) target_bits: u64,
+    pub(super) str_gen: u64,
+    pub(super) shapes_gen: u64,
+    pub(super) proto_epoch: u32,
+    pub(super) proto: V,
+    pub(super) proto_fuel: u64,
+    pub(super) init: V,
+    pub(super) init_bf: Option<BoundFn>,
+    pub(super) ctor: V,
+    pub(super) ctor_bf: Option<BoundFn>,
+}
+
+impl Default for AotConstructEntry {
+    fn default() -> Self {
+        Self {
+            target_bits: 0,
+            str_gen: 0,
+            shapes_gen: 0,
+            proto_epoch: 0,
+            proto: V::UNDEFINED,
+            proto_fuel: 0,
+            init: V::UNDEFINED,
+            init_bf: None,
+            ctor: V::UNDEFINED,
+            ctor_bf: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct AotConstructSite {
+    pub(super) entries: [AotConstructEntry; 2],
+    pub(super) next: u8,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct BoundFn {
+    pub(super) func: u32,
+    pub(super) entry: AotFn,
+    pub(super) resume: Option<AotResumeFn>,
+    pub(super) reg_count: u32,
+    pub(super) preserve_args: bool,
+}
+
 pub(crate) struct AotState {
     bound: Vec<Option<BoundFn>>,
     pub(super) sites: Vec<AotSite>,
+    pub(super) call_sites: Vec<AotCallSite>,
+    pub(super) elem_sites: Vec<AotElemSite>,
+    pub(super) field_sites: Vec<AotFieldSite>,
+    pub(super) construct_sites: Vec<AotConstructSite>,
+    pub(super) typeof_strings: [V; 8],
+    pub(super) typeof_gen: u64,
     pub(crate) native_depth: u32,
     pub(crate) bound_count: usize,
+}
+
+impl Default for AotState {
+    fn default() -> Self {
+        Self {
+            bound: Vec::new(),
+            sites: Vec::new(),
+            call_sites: Vec::new(),
+            elem_sites: Vec::new(),
+            field_sites: Vec::new(),
+            construct_sites: Vec::new(),
+            typeof_strings: [V::UNDEFINED; 8],
+            typeof_gen: 0,
+            native_depth: 0,
+            bound_count: 0,
+        }
+    }
 }
 
 impl AotState {
     pub(crate) fn clear(&mut self) {
         self.bound.clear();
         self.sites.clear();
+        self.call_sites.clear();
+        self.elem_sites.clear();
+        self.field_sites.clear();
+        self.construct_sites.clear();
+        self.typeof_strings = [V::UNDEFINED; 8];
+        self.typeof_gen = 0;
         self.native_depth = 0;
         self.bound_count = 0;
     }
@@ -144,6 +303,7 @@ impl AotState {
             let idx = cf.func as usize;
             if idx < nfuncs && program.body_hashes.get(idx) == Some(&cf.body_hash) {
                 self.bound[idx] = Some(BoundFn {
+                    func: cf.func,
                     entry: cf.entry,
                     resume: cf.resume,
                     reg_count: cf.reg_count,
@@ -155,6 +315,14 @@ impl AotState {
         if self.bound_count > 0 {
             self.sites
                 .resize(program.feedback_sites, AotSite::default());
+            self.call_sites
+                .resize(module.call_sites, AotCallSite::default());
+            self.elem_sites
+                .resize(module.elem_sites, AotElemSite::default());
+            self.field_sites
+                .resize(module.field_sites, AotFieldSite::default());
+            self.construct_sites
+                .resize(module.construct_sites, AotConstructSite::default());
         }
     }
 
@@ -177,7 +345,7 @@ impl AotState {
     }
 
     #[inline(always)]
-    fn bound_fn(&self, func: u32) -> Option<BoundFn> {
+    pub(super) fn bound_fn(&self, func: u32) -> Option<BoundFn> {
         self.bound.get(func as usize).copied().flatten()
     }
 }
@@ -238,9 +406,18 @@ impl Realm {
             res
         } else {
             let resume = self.aot.resume(func)?;
-            let regs_copy = self.regs[base..].to_vec();
+            let slice_len = self.regs.len().saturating_sub(base);
+            let mut stack = [V::UNDEFINED; 96];
+            let mut heap_regs = Vec::new();
+            let saved: &[V] = if slice_len <= stack.len() {
+                stack[..slice_len].copy_from_slice(&self.regs[base..]);
+                &stack[..slice_len]
+            } else {
+                heap_regs.extend_from_slice(&self.regs[base..]);
+                &heap_regs[..]
+            };
             self.aot.native_depth += 1;
-            let res = resume(self, closure, pc, &regs_copy, argc, host);
+            let res = resume(self, closure, pc, saved, argc, host);
             self.aot.native_depth -= 1;
             res
         };
@@ -252,11 +429,43 @@ impl Realm {
     }
 
     // -----------------------------------------------------------------------
-    // Calls: direct AOT-to-AOT, specialized CoreGlobal helpers, builtins, fallback
+    // Calls: direct AOT-to-AOT, call-site cached, specialized helpers, fallback
     // -----------------------------------------------------------------------
 
-    /// Direct static call to a known translated function (called when the caller
-    /// already verified `aot_is_closure_func(closure, func)` and `aot_can_recurse()`).
+    /// Cached guard for static direct calls to immutable module-global closures:
+    /// avoids handle+page lookup on repeated calls within the same GC generation.
+    #[inline(always)]
+    pub fn aot_is_closure_cached(&mut self, call_site: usize, v: V, expected_func: u32) -> bool {
+        let gen = self.string_generation;
+        if let Some(site) = self.aot.call_sites.get(call_site) {
+            let e = &site.entries[0];
+            if e.target == v.bits() && e.gen == gen {
+                if let AotCallTarget::Aot { func, .. } = e.resolved {
+                    return func == expected_func;
+                }
+            }
+        }
+        if self.aot_is_closure_func(v, expected_func) {
+            if let Some(bf) = self.aot.bound_fn(expected_func) {
+                if let Some(site) = self.aot.call_sites.get_mut(call_site) {
+                    site.entries[0] = AotCallEntry {
+                        target: v.bits(),
+                        gen,
+                        resolved: AotCallTarget::Aot {
+                            func: bf.func,
+                            reg_count: bf.reg_count,
+                            preserve_args: bf.preserve_args,
+                            entry: bf.entry,
+                        },
+                    };
+                }
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Direct static call to a known translated function.
     #[inline(always)]
     pub fn aot_call_direct(
         &mut self,
@@ -317,7 +526,11 @@ impl Realm {
     fn finish_direct_call(&mut self, res: AotResult, host: &mut dyn Host) -> AotResult {
         match res {
             Ok(val) if !self.special_return() => {
-                let val = self.constructor_result(val);
+                let val = if self.constructors.is_empty() {
+                    val
+                } else {
+                    self.constructor_result(val)
+                };
                 self.pop_aot_frame();
                 Ok(val)
             }
@@ -332,14 +545,16 @@ impl Realm {
             self.take_derived_fields();
         }
         let depth = self.frames.len();
-        if self
-            .constructors
-            .last()
-            .is_some_and(|entry| entry.depth == depth)
+        if !self.constructors.is_empty()
+            && self
+                .constructors
+                .last()
+                .is_some_and(|entry| entry.depth == depth)
         {
             self.constructors.pop();
         }
-        if self.resumptions.last().is_some_and(|(d, _)| *d == depth) {
+        if !self.resumptions.is_empty() && self.resumptions.last().is_some_and(|(d, _)| *d == depth)
+        {
             self.resumptions.pop();
         }
         self.frames.pop();
@@ -354,10 +569,7 @@ impl Realm {
         let boundary = self.frames.len() - 1;
         match self.return_segment(segment, host) {
             Ok((_, Some(v))) => Ok(v),
-            Ok((_, None)) => {
-                // `return_segment` pushed a continuation frame (e.g., derived constructor/fields).
-                Ok(self.run_current(boundary, host)?)
-            }
+            Ok((_, None)) => Ok(self.run_current(boundary, host)?),
             Err(Failure::Thrown(msg)) => Err(AotFail::Throw(self.thrown_value(&msg)?)),
             Err(f) => Err(AotFail::Failure(f)),
         }
@@ -414,7 +626,164 @@ impl Realm {
         }
     }
 
-    /// Fast `CallMethod` from AOT code: `args_with_recv` has `[receiver, a0, a1, ...]`.
+    #[inline(always)]
+    fn cache_call_site(&mut self, call_site: usize, target: V, resolved: AotCallTarget) {
+        let gen = self.string_generation;
+        if let Some(site) = self.aot.call_sites.get_mut(call_site) {
+            for e in &mut site.entries {
+                if e.target == target.bits() && e.gen == gen {
+                    e.resolved = resolved;
+                    return;
+                }
+            }
+            let slot = (site.next & 1) as usize;
+            site.entries[slot] = AotCallEntry {
+                target: target.bits(),
+                gen,
+                resolved,
+            };
+            site.next = site.next.wrapping_add(1);
+        }
+    }
+
+    #[inline(always)]
+    fn lookup_call_site(&self, call_site: usize, target: V) -> AotCallTarget {
+        let bits = target.bits();
+        let gen = self.string_generation;
+        if let Some(site) = self.aot.call_sites.get(call_site) {
+            let e0 = &site.entries[0];
+            if e0.target == bits && e0.gen == gen {
+                return e0.resolved;
+            }
+            let e1 = &site.entries[1];
+            if e1.target == bits && e1.gen == gen {
+                return e1.resolved;
+            }
+        }
+        AotCallTarget::Empty
+    }
+
+    #[inline(always)]
+    fn call_method_aot_direct(
+        &mut self,
+        func: u32,
+        reg_count: u32,
+        preserve_args: bool,
+        entry: AotFn,
+        target: V,
+        receiver: V,
+        args: &[V],
+        host: &mut dyn Host,
+    ) -> AotResult {
+        if args.len() < 15 {
+            let mut full = [V::UNDEFINED; 16];
+            full[0] = receiver;
+            full[1..1 + args.len()].copy_from_slice(args);
+            self.aot_call_direct(
+                func,
+                reg_count,
+                preserve_args,
+                entry,
+                target,
+                &full[..1 + args.len()],
+                host,
+            )
+        } else {
+            let mut full = Vec::with_capacity(1 + args.len());
+            full.push(receiver);
+            full.extend_from_slice(args);
+            self.aot_call_direct(func, reg_count, preserve_args, entry, target, &full, host)
+        }
+    }
+
+    /// Call-site cached `CallMethod`: skips handle+page lookup on repeated calls
+    /// to either AOT closures or `K::BuiltinFn` builtins.
+    #[inline]
+    pub fn aot_call_method_site(
+        &mut self,
+        call_site: usize,
+        target: V,
+        receiver: V,
+        args: &[V],
+        host: &mut dyn Host,
+    ) -> AotResult {
+        match self.lookup_call_site(call_site, target) {
+            AotCallTarget::Aot {
+                func,
+                reg_count,
+                preserve_args,
+                entry,
+            } if self.aot.native_depth < MAX_NATIVE_DEPTH => {
+                return self.call_method_aot_direct(
+                    func,
+                    reg_count,
+                    preserve_args,
+                    entry,
+                    target,
+                    receiver,
+                    args,
+                    host,
+                );
+            }
+            AotCallTarget::Core { identity, method } => {
+                return self.aot_call_core_slice(identity, method, receiver, args, false, host);
+            }
+            _ => {}
+        }
+        self.aot_call_method_miss(call_site, target, receiver, args, host)
+    }
+
+    #[cold]
+    fn aot_call_method_miss(
+        &mut self,
+        call_site: usize,
+        target: V,
+        receiver: V,
+        args: &[V],
+        host: &mut dyn Host,
+    ) -> AotResult {
+        if target.handle_id(K::Closure).is_some() {
+            let func = self.function(target)?;
+            if let Some(bf) = self.aot.bound_fn(func) {
+                self.cache_call_site(
+                    call_site,
+                    target,
+                    AotCallTarget::Aot {
+                        func: bf.func,
+                        reg_count: bf.reg_count,
+                        preserve_args: bf.preserve_args,
+                        entry: bf.entry,
+                    },
+                );
+                if self.aot.native_depth < MAX_NATIVE_DEPTH {
+                    return self.call_method_aot_direct(
+                        bf.func,
+                        bf.reg_count,
+                        bf.preserve_args,
+                        bf.entry,
+                        target,
+                        receiver,
+                        args,
+                        host,
+                    );
+                }
+            }
+            return self.aot_call_interp_closure(func, target, receiver, args, host);
+        }
+        if target.handle_id(K::BuiltinFn).is_some() {
+            let identity = self.word(target, K::BuiltinFn, 0)?;
+            if let Some(method) = identity.core_operation() {
+                self.cache_call_site(call_site, target, AotCallTarget::Core { identity, method });
+                return self.aot_call_core_slice(identity, method, receiver, args, false, host);
+            }
+        }
+        if let Some(method) = target.core_operation() {
+            return self.aot_call_core_slice(target, method, receiver, args, false, host);
+        }
+        self.aot_call_slow(target, receiver, args, false, host)
+    }
+
+    /// Uncached `CallMethod` (for internal callers like `delegate_next` / getters).
     #[inline]
     pub fn aot_call_method(
         &mut self,
@@ -423,58 +792,94 @@ impl Realm {
         args: &[V],
         host: &mut dyn Host,
     ) -> AotResult {
-        // Fast path 1: ordinary JS closure bound to AOT!
         if target.handle_id(K::Closure).is_some() {
             let func = self.function(target)?;
             if self.aot.native_depth < MAX_NATIVE_DEPTH {
                 if let Some(bf) = self.aot.bound_fn(func) {
-                    if args.len() < 15 {
-                        let mut full = [V::UNDEFINED; 16];
-                        full[0] = receiver;
-                        full[1..1 + args.len()].copy_from_slice(args);
-                        return self.aot_call_direct(
-                            func,
-                            bf.reg_count,
-                            bf.preserve_args,
-                            bf.entry,
-                            target,
-                            &full[..1 + args.len()],
-                            host,
-                        );
-                    }
-                    let mut full = Vec::with_capacity(1 + args.len());
-                    full.push(receiver);
-                    full.extend_from_slice(args);
-                    return self.aot_call_direct(
-                        func,
+                    return self.call_method_aot_direct(
+                        bf.func,
                         bf.reg_count,
                         bf.preserve_args,
                         bf.entry,
                         target,
-                        &full,
+                        receiver,
+                        args,
                         host,
                     );
                 }
             }
-            // Fallback to interpreter for untranslated / updated closure or deep recursion.
             return self.aot_call_interp_closure(func, target, receiver, args, host);
         }
-        // Fast path 2: core builtin without allocating a Vec!
+        if target.handle_id(K::BuiltinFn).is_some() {
+            let identity = self.word(target, K::BuiltinFn, 0)?;
+            if let Some(method) = identity.core_operation() {
+                return self.aot_call_core_slice(identity, method, receiver, args, false, host);
+            }
+        }
         if let Some(method) = target.core_operation() {
             return self.aot_call_core_slice(target, method, receiver, args, false, host);
         }
         self.aot_call_slow(target, receiver, args, false, host)
     }
 
-    /// Fast `Call` (no receiver prepended — `args` passed directly as `r0..`).
+    /// Call-site cached `Call` (no receiver prepended — `args` passed as `r0..`).
     #[inline]
-    pub fn aot_call(&mut self, target: V, args: &[V], host: &mut dyn Host) -> AotResult {
+    pub fn aot_call_site(
+        &mut self,
+        call_site: usize,
+        target: V,
+        args: &[V],
+        host: &mut dyn Host,
+    ) -> AotResult {
+        match self.lookup_call_site(call_site, target) {
+            AotCallTarget::Aot {
+                func,
+                reg_count,
+                preserve_args,
+                entry,
+            } if self.aot.native_depth < MAX_NATIVE_DEPTH => {
+                return self.aot_call_direct(
+                    func,
+                    reg_count,
+                    preserve_args,
+                    entry,
+                    target,
+                    args,
+                    host,
+                );
+            }
+            AotCallTarget::Core { identity, method } => {
+                return self.aot_call_core_slice(identity, method, V::UNDEFINED, args, false, host);
+            }
+            _ => {}
+        }
+        self.aot_call_miss(call_site, target, args, host)
+    }
+
+    #[cold]
+    fn aot_call_miss(
+        &mut self,
+        call_site: usize,
+        target: V,
+        args: &[V],
+        host: &mut dyn Host,
+    ) -> AotResult {
         if target.handle_id(K::Closure).is_some() {
             let func = self.function(target)?;
-            if self.aot.native_depth < MAX_NATIVE_DEPTH {
-                if let Some(bf) = self.aot.bound_fn(func) {
+            if let Some(bf) = self.aot.bound_fn(func) {
+                self.cache_call_site(
+                    call_site,
+                    target,
+                    AotCallTarget::Aot {
+                        func: bf.func,
+                        reg_count: bf.reg_count,
+                        preserve_args: bf.preserve_args,
+                        entry: bf.entry,
+                    },
+                );
+                if self.aot.native_depth < MAX_NATIVE_DEPTH {
                     return self.aot_call_direct(
-                        func,
+                        bf.func,
                         bf.reg_count,
                         bf.preserve_args,
                         bf.entry,
@@ -488,6 +893,13 @@ impl Realm {
             self.count_call(counts::ORDINARY);
             self.frame(func, target, args, 0)?;
             return self.run_interp_boundary(boundary, host);
+        }
+        if target.handle_id(K::BuiltinFn).is_some() {
+            let identity = self.word(target, K::BuiltinFn, 0)?;
+            if let Some(method) = identity.core_operation() {
+                self.cache_call_site(call_site, target, AotCallTarget::Core { identity, method });
+                return self.aot_call_core_slice(identity, method, V::UNDEFINED, args, false, host);
+            }
         }
         if let Some(method) = target.core_operation() {
             return self.aot_call_core_slice(target, method, V::UNDEFINED, args, false, host);
@@ -556,14 +968,58 @@ impl Realm {
         host: &mut dyn Host,
     ) -> AotResult {
         #[cfg(debug_assertions)]
-        if let Some(cid) = _identity.core_id() {
-            *self
-                .state
-                .counts
-                .builtin_calls
-                .borrow_mut()
-                .entry(cid)
-                .or_default() += 1;
+        {
+            if let Some(cid) = _identity.core_id() {
+                *self
+                    .state
+                    .counts
+                    .builtin_calls
+                    .borrow_mut()
+                    .entry(cid)
+                    .or_default() += 1;
+            }
+            self.executed
+                .insert(((method.0 as u32) << 16) | method.1 as u32);
+        }
+        if !construct {
+            match method {
+                (Group::Array, Builtin::IsArray) => {
+                    let x = args.first().copied().unwrap_or(V::UNDEFINED);
+                    if x.handle_id(K::Proxy).is_none() {
+                        self.spend(args.len() as u64)?;
+                        return Ok(V::bool(x.handle_id(K::Array).is_some()));
+                    }
+                }
+                (Group::Number, Builtin::IsNaN) => {
+                    let x = args.first().copied().unwrap_or(V::UNDEFINED);
+                    self.spend(args.len() as u64)?;
+                    return Ok(V::bool(x.as_number().is_some_and(f64::is_nan)));
+                }
+                (Group::Number, Builtin::IsFinite) => {
+                    let x = args.first().copied().unwrap_or(V::UNDEFINED);
+                    self.spend(args.len() as u64)?;
+                    return Ok(V::bool(x.as_number().is_some_and(f64::is_finite)));
+                }
+                (Group::Generator, _) => {
+                    self.spend(args.len() as u64)?;
+                    return self.aot_generator_step(
+                        method.1,
+                        receiver,
+                        args.first().copied().unwrap_or(V::UNDEFINED),
+                        host,
+                    );
+                }
+                (Group::Global, Builtin::DelegateNext) => {
+                    self.spend(args.len() as u64)?;
+                    return self.aot_delegate_next(
+                        args.first().copied().unwrap_or(V::UNDEFINED),
+                        args.get(1).copied().unwrap_or(V::UNDEFINED),
+                        args.get(2).copied().unwrap_or(V::UNDEFINED),
+                        host,
+                    );
+                }
+                _ => {}
+            }
         }
         let scratch = self.roots.len();
         let res = (|| -> AotResult {
@@ -593,35 +1049,6 @@ impl Realm {
                         let arr_args =
                             self.materialize(args.get(2).copied().unwrap_or(V::UNDEFINED))?;
                         return self.aot_call_method(target, new_recv, &arr_args, host);
-                    }
-                    (Group::Global, Builtin::DelegateNext) => {
-                        self.spend(args.len() as u64)?;
-                        let boundary = self.frames.len();
-                        let out = self.delegate_next(
-                            args.first().copied().unwrap_or(V::UNDEFINED),
-                            args.get(1).copied().unwrap_or(V::UNDEFINED),
-                            args.get(2).copied().unwrap_or(V::UNDEFINED),
-                            Some(0),
-                            host,
-                        )?;
-                        return match out {
-                            Some(v) => Ok(v),
-                            None => self.run_interp_boundary(boundary, host),
-                        };
-                    }
-                    (Group::Generator, _) => {
-                        self.spend(args.len() as u64)?;
-                        let boundary = self.frames.len();
-                        let out = self.dispatch_generator(
-                            method.1,
-                            receiver,
-                            args.first().copied().unwrap_or(V::UNDEFINED),
-                            0,
-                        )?;
-                        return match out {
-                            Some(v) => Ok(v),
-                            None => self.run_interp_boundary(boundary, host),
-                        };
                     }
                     (Group::AsyncGenerator, _) => {
                         self.spend(args.len() as u64)?;
@@ -752,6 +1179,418 @@ impl Realm {
     }
 
     // -----------------------------------------------------------------------
+    // Direct AOT construction (`\0construct`), generator step & delegateNext
+    // -----------------------------------------------------------------------
+
+    /// Direct AOT `\0construct(target, new_target, ...args)` with 2-entry class cache.
+    #[inline]
+    pub fn aot_construct_site(
+        &mut self,
+        construct_site: usize,
+        target: V,
+        new_target: V,
+        args: &[V],
+        host: &mut dyn Host,
+    ) -> AotResult {
+        #[cfg(debug_assertions)]
+        {
+            if let Some(cid) = V::builtin("global", b"\0construct").and_then(V::core_id) {
+                *self
+                    .state
+                    .counts
+                    .builtin_calls
+                    .borrow_mut()
+                    .entry(cid)
+                    .or_default() += 1;
+            }
+            self.executed
+                .insert(((Group::Global as u32) << 16) | Builtin::Construct as u32);
+        }
+        if target == new_target && self.aot.native_depth < MAX_NATIVE_DEPTH {
+            let bits = target.bits();
+            let str_gen = self.string_generation;
+            let shapes_gen = self.feedback.shapes_generation;
+            let proto_epoch = self.feedback.epoch;
+            let cached = self.aot.construct_sites.get(construct_site).and_then(|s| {
+                for e in &s.entries {
+                    if e.target_bits == bits
+                        && e.str_gen == str_gen
+                        && e.shapes_gen == shapes_gen
+                        && e.proto_epoch == proto_epoch
+                    {
+                        return Some(*e);
+                    }
+                }
+                None
+            });
+            if let Some(ce) = cached {
+                return self.aot_construct_cached(ce, target, args, host);
+            }
+        }
+        self.aot_construct_slow(construct_site, target, new_target, args, host)
+    }
+
+    #[inline(always)]
+    fn aot_construct_cached(
+        &mut self,
+        ce: AotConstructEntry,
+        target: V,
+        args: &[V],
+        host: &mut dyn Host,
+    ) -> AotResult {
+        self.spend((2 + args.len()) as u64 + ce.proto_fuel)?;
+        self.check_frame_limit()?;
+        let own = match self.aot_record_fast(K::Object, &[V::number(0.0)]) {
+            Some(o) => o,
+            None => self.empty_object()?,
+        };
+        let receiver = match self.aot_record_fast(K::Instance, &[own, ce.proto]) {
+            Some(r) => r,
+            None => {
+                let scratch = self.roots.len();
+                self.root(own)?;
+                let r = self.record(K::Instance, &[own, ce.proto], None);
+                self.roots.truncate(scratch);
+                r?
+            }
+        };
+        if let Some(ibf) = ce.init_bf {
+            let rm = self.aot_roots.len();
+            self.aot_roots.push(receiver);
+            let res = self.aot_call_direct(
+                ibf.func,
+                ibf.reg_count,
+                ibf.preserve_args,
+                ibf.entry,
+                ce.init,
+                &[receiver],
+                host,
+            );
+            self.aot_roots.truncate(rm);
+            res?;
+        }
+        let Some(cbf) = ce.ctor_bf else {
+            return Ok(receiver);
+        };
+        let cdepth = self.frames.len() + 1;
+        #[cfg(debug_assertions)]
+        let force_gc = self.gc_stress;
+        #[cfg(not(debug_assertions))]
+        let force_gc = false;
+        let wanted = self.charged().saturating_add(24);
+        if force_gc || wanted > self.state.limits.heap_bytes || wanted as u64 > self.state.threshold
+        {
+            let rm = self.aot_roots.len();
+            self.aot_roots.push(receiver);
+            let r = self.ensure_roots(args, Some(target), |_| 24);
+            self.aot_roots.truncate(rm);
+            r?;
+        }
+        self.constructors.push(Construction {
+            depth: cdepth,
+            target,
+            receiver,
+        });
+        let res = self.call_method_aot_direct(
+            cbf.func,
+            cbf.reg_count,
+            cbf.preserve_args,
+            cbf.entry,
+            ce.ctor,
+            receiver,
+            args,
+            host,
+        );
+        if self.constructors.last().is_some_and(|c| c.depth == cdepth) {
+            self.constructors.pop();
+        }
+        res
+    }
+
+    #[cold]
+    fn aot_construct_slow(
+        &mut self,
+        construct_site: usize,
+        target: V,
+        new_target: V,
+        args: &[V],
+        host: &mut dyn Host,
+    ) -> AotResult {
+        // Check if this is a plain non-derived JS class with bound AOT init/ctor
+        // that we can cache for direct AOT construction.
+        if target == new_target
+            && self.aot.native_depth < MAX_NATIVE_DEPTH
+            && target.handle_id(K::Class).is_some()
+        {
+            if let Ok(bytes) = self.state.heap.record_bytes(target, K::Class) {
+                let nwords = bytes.len() / 8;
+                if nwords == 5 || nwords == 3 {
+                    let ctor = heap::word_at(bytes, 0).unwrap_or(V::UNDEFINED);
+                    let parent = heap::word_at(bytes, 1).unwrap_or(V::UNDEFINED);
+                    let init = if nwords == 5 {
+                        heap::word_at(bytes, 3).unwrap_or(V::UNDEFINED)
+                    } else {
+                        V::UNDEFINED
+                    };
+                    let template = if nwords == 5 {
+                        heap::word_at(bytes, 4).unwrap_or(V::UNDEFINED)
+                    } else {
+                        V::UNDEFINED
+                    };
+                    let non_derived = nwords == 3 || parent == V::UNDEFINED;
+                    let init_bf = if init == V::UNDEFINED {
+                        Some(None)
+                    } else if init.handle_id(K::Closure).is_some() {
+                        self.function(init)
+                            .ok()
+                            .and_then(|f| self.aot.bound_fn(f))
+                            .map(Some)
+                    } else {
+                        None
+                    };
+                    let ctor_bf = if ctor == V::UNDEFINED {
+                        Some(None)
+                    } else if ctor.handle_id(K::Closure).is_some() {
+                        self.function(ctor)
+                            .ok()
+                            .and_then(|f| self.aot.bound_fn(f))
+                            .map(Some)
+                    } else {
+                        None
+                    };
+                    if non_derived && template == V::UNDEFINED {
+                        if let (Some(init_bf), Some(ctor_bf)) = (init_bf, ctor_bf) {
+                            let gen_before = self.string_generation;
+                            let fuel_before = self.state.fuel;
+                            let proto = self.get_value(target, Key::Name(b"prototype"), host)?;
+                            let proto_fuel = self.state.fuel - fuel_before;
+                            let proto = if proto.is_object() {
+                                proto
+                            } else {
+                                self.standard_prototype()?
+                            };
+                            self.mark_proto(proto)?;
+                            let ce = AotConstructEntry {
+                                target_bits: target.bits(),
+                                str_gen: self.string_generation,
+                                shapes_gen: self.feedback.shapes_generation,
+                                proto_epoch: self.feedback.epoch,
+                                proto,
+                                proto_fuel,
+                                init,
+                                init_bf,
+                                ctor,
+                                ctor_bf,
+                            };
+                            if self.string_generation == gen_before {
+                                if let Some(site) = self.aot.construct_sites.get_mut(construct_site)
+                                {
+                                    let slot = (site.next & 1) as usize;
+                                    site.entries[slot] = ce;
+                                    site.next = site.next.wrapping_add(1);
+                                }
+                            }
+                            // Proto fuel was already spent above; only spend arg fuel now.
+                            let mut ce_now = ce;
+                            ce_now.proto_fuel = 0;
+                            return self.aot_construct_cached(ce_now, target, args, host);
+                        }
+                    }
+                }
+            }
+        }
+        self.spend((2 + args.len()) as u64)?;
+        let scratch = self.roots.len();
+        let boundary = self.frames.len();
+        let out = self.dispatch_constructor(target, new_target, args.to_vec(), 0, host);
+        self.roots.truncate(scratch);
+        match out? {
+            Some(v) => Ok(v),
+            None => self.run_interp_boundary(boundary, host),
+        }
+    }
+
+    /// Direct AOT generator resume without `self.regs.extend`, `.to_vec()`,
+    /// `Delivery::Generator`, or `dispatch()` round-trip.
+    #[inline]
+    fn aot_generator_step(
+        &mut self,
+        op: Builtin,
+        generator: V,
+        value: V,
+        host: &mut dyn Host,
+    ) -> AotResult {
+        let mode = match op {
+            Builtin::Next => Resume::Next,
+            Builtin::GeneratorReturn => Resume::Return,
+            Builtin::GeneratorThrow => Resume::Throw,
+            _ => return Err(type_error().into()),
+        };
+        let (status, frame) = {
+            let gb = self.state.heap.record_bytes(generator, K::Generator)?;
+            (heap::word_at(gb, 0)?, heap::word_at(gb, 1)?)
+        };
+        if status == V::int(1) {
+            return Err(type_error().into());
+        }
+        if status == V::int(0) && self.aot.native_depth < MAX_NATIVE_DEPTH {
+            let mut stack = [V::UNDEFINED; 96];
+            let fast_info = (|| -> Option<(V, u32, usize, Option<usize>, usize)> {
+                let sb = self.state.heap.record_bytes(frame, K::Suspended).ok()?;
+                let nwords = sb.len() / 8;
+                if nwords < 4 {
+                    return None;
+                }
+                let terms = nwords - 4;
+                if terms > stack.len() {
+                    return None;
+                }
+                let closure = heap::word_at(sb, 0).ok()?;
+                let pc = Self::index(heap::word_at(sb, 1).ok()?)? as u32;
+                let argc = Self::index(heap::word_at(sb, 2).ok()?)?;
+                let dest_v = heap::word_at(sb, 3).ok()?;
+                if dest_v == V::UNDEFINED && mode != Resume::Next {
+                    return None;
+                }
+                let dest = Self::index(dest_v);
+                for (i, slot) in stack[..terms].iter_mut().enumerate() {
+                    *slot = heap::word_at(sb, 4 + i).ok()?;
+                }
+                Some((closure, pc, argc, dest, terms))
+            })();
+            if let Some((closure, pc, argc, dest, terms)) = fast_info {
+                let func = self.function(closure)?;
+                if let Some(resume_fn) = self.aot.resume(func) {
+                    self.check_frame_limit()?;
+                    self.count_call(counts::RESUME);
+                    #[cfg(debug_assertions)]
+                    {
+                        counts::bump(&self.state.counts.frames, 1);
+                        counts::bump(&self.state.counts.suspended_words[1], terms as u64);
+                    }
+                    self.spend(terms as u64)?;
+                    let reg_bytes = terms * 8;
+                    let frame_total = reg_bytes + 64;
+                    #[cfg(debug_assertions)]
+                    let force_gc = self.gc_stress;
+                    #[cfg(not(debug_assertions))]
+                    let force_gc = false;
+                    let wanted = self.charged().saturating_add(frame_total);
+                    if force_gc
+                        || wanted > self.state.limits.heap_bytes
+                        || wanted as u64 > self.state.threshold
+                    {
+                        self.ensure_roots(&[generator, frame, value], None, |_| frame_total)?;
+                    }
+                    if let Some(d) = dest {
+                        if d < terms {
+                            stack[d] = value;
+                        }
+                    }
+                    self.state.heap.set_word(generator, 0, V::int(1))?;
+                    let depth = self.frames.len() + 1;
+                    self.aot_frame_bytes += reg_bytes;
+                    self.frames.push(Frame {
+                        argc,
+                        func,
+                        pc,
+                        base: self.regs.len(),
+                        closure,
+                        dest: 0,
+                        iterator_result: false,
+                    });
+                    self.resumptions.push((depth, mode));
+                    let rm = self.aot_roots.len();
+                    self.aot_roots.push(generator);
+                    self.aot.native_depth += 1;
+                    let res = resume_fn(self, closure, pc, &stack[..terms], argc, host);
+                    self.aot.native_depth -= 1;
+                    self.aot_roots.truncate(rm);
+                    self.aot_frame_bytes -= reg_bytes;
+                    self.pop_aot_frame();
+                    let scratch = self.roots.len();
+                    let out = match res {
+                        Ok(val) => {
+                            if let Some((new_frame, Pause::Yield(forward))) = self.pause.take() {
+                                self.state.heap.set_word(generator, 1, new_frame)?;
+                                self.state.heap.set_word(generator, 0, V::int(0))?;
+                                if forward {
+                                    Ok(val)
+                                } else {
+                                    Ok(self.iterator_result(val, false)?)
+                                }
+                            } else {
+                                self.complete_generator(generator)?;
+                                Ok(self.iterator_result(val, true)?)
+                            }
+                        }
+                        Err(err) => {
+                            self.complete_generator(generator)?;
+                            Err(err)
+                        }
+                    };
+                    self.roots.truncate(scratch);
+                    return out;
+                }
+            }
+        }
+        let scratch = self.roots.len();
+        let boundary = self.frames.len();
+        let out = self.dispatch_generator(op, generator, value, 0);
+        self.roots.truncate(scratch);
+        match out? {
+            Some(v) => Ok(v),
+            None => self.run_interp_boundary(boundary, host),
+        }
+    }
+
+    /// Direct AOT `\0delegateNext(record, mode, value)` avoiding `vec![value]`
+    /// and interpreter `dispatch()` round-trip.
+    #[inline]
+    fn aot_delegate_next(
+        &mut self,
+        record: V,
+        mode: V,
+        value: V,
+        host: &mut dyn Host,
+    ) -> AotResult {
+        if mode == V::int(0) {
+            let fast = (|| -> Option<(V, V)> {
+                let bytes = self
+                    .state
+                    .heap
+                    .record_bytes(record, K::IteratorRecord)
+                    .ok()?;
+                let cursor = heap::word_at(bytes, 2).ok()?;
+                if cursor != V::UNDEFINED {
+                    return None;
+                }
+                let iterator = heap::word_at(bytes, 0).ok()?;
+                let method = heap::word_at(bytes, 1).ok()?;
+                if matches!(method, V::NULL | V::UNDEFINED) {
+                    return None;
+                }
+                Some((iterator, method))
+            })();
+            if let Some((iterator, method)) = fast {
+                let result = self.aot_call_method(method, iterator, &[value], host)?;
+                if !result.is_object() {
+                    return Err(type_error().into());
+                }
+                return Ok(result);
+            }
+        }
+        let scratch = self.roots.len();
+        let boundary = self.frames.len();
+        let out = self.delegate_next(record, mode, value, Some(0), host);
+        self.roots.truncate(scratch);
+        match out? {
+            Some(v) => Ok(v),
+            None => self.run_interp_boundary(boundary, host),
+        }
+    }
+
+    // -----------------------------------------------------------------------
     // Specialized CoreGlobal helpers (zero Vec allocation!)
     // -----------------------------------------------------------------------
 
@@ -770,7 +1609,6 @@ impl Realm {
 
     #[inline(always)]
     pub fn aot_argument_count(&mut self, argc: usize) -> AotResult {
-        // Matches core_call(args.len() = 0) + ArgumentCount's spend(1).
         self.spend(1)?;
         Ok(V::number(argc.saturating_sub(1) as f64))
     }
@@ -784,38 +1622,71 @@ impl Realm {
         Ok(self.to_property_key(v, host)?)
     }
 
-    #[inline]
-    pub fn aot_public_field(&mut self, obj: V, key: V, value: V, host: &mut dyn Host) -> AotResult {
-        #[cfg(debug_assertions)]
-        if let Some(cid) = V::builtin("global", b"\0publicField").and_then(V::core_id) {
-            *self
-                .state
-                .counts
-                .builtin_calls
-                .borrow_mut()
-                .entry(cid)
-                .or_default() += 1;
-        }
-        self.spend(3)?;
-        let scratch = self.roots.len();
-        let res = self.class_operation(Builtin::PublicField, &[obj, key, value], host);
-        self.roots.truncate(scratch);
-        Ok(res?)
-    }
-
+    /// Zero-`Vec`, single-lookup `\0function(f, name, length, source, constructable)`.
     #[inline]
     pub fn aot_init_function(&mut self, args: &[V]) -> AotResult {
         #[cfg(debug_assertions)]
-        if let Some(cid) = V::builtin("global", b"\0function").and_then(V::core_id) {
-            *self
-                .state
-                .counts
-                .builtin_calls
-                .borrow_mut()
-                .entry(cid)
-                .or_default() += 1;
+        {
+            if let Some(cid) = V::builtin("global", b"\0function").and_then(V::core_id) {
+                *self
+                    .state
+                    .counts
+                    .builtin_calls
+                    .borrow_mut()
+                    .entry(cid)
+                    .or_default() += 1;
+            }
+            self.executed
+                .insert(((Group::Global as u32) << 16) | Builtin::InitializeFunction as u32);
         }
         self.spend(args.len() as u64)?;
+        if args.len() >= 5 {
+            let f = args[0];
+            let name = args[1];
+            let length = args[2];
+            let source = args[3];
+            let constructable = args[4];
+            if f.handle_id(K::Closure).is_some()
+                && name.handle_id(K::String).is_some()
+                && source.handle_id(K::String).is_some()
+                && Self::index(length).is_some()
+                && constructable.as_bool().is_some()
+            {
+                let mut stack = [V::UNDEFINED; 24];
+                let copy_len = (|| -> Option<usize> {
+                    let bytes = self.state.heap.record_bytes(f, K::Closure).ok()?;
+                    let nwords = bytes.len() / 8;
+                    if nwords == 0 || nwords + 5 > stack.len() {
+                        return None;
+                    }
+                    let func_id = Self::index(heap::word_at(bytes, 0).ok()?)?;
+                    let captures = self
+                        .state
+                        .program
+                        .as_ref()?
+                        .0
+                        .functions
+                        .get(func_id)?
+                        .captures as usize;
+                    if nwords != 1 + captures {
+                        return None;
+                    }
+                    for (i, slot) in stack[..nwords].iter_mut().enumerate() {
+                        *slot = heap::word_at(bytes, i).ok()?;
+                    }
+                    stack[nwords] = V::UNDEFINED;
+                    stack[nwords + 1] = name;
+                    stack[nwords + 2] = length;
+                    stack[nwords + 3] = source;
+                    stack[nwords + 4] = constructable;
+                    Some(nwords + 5)
+                })();
+                if let Some(total) = copy_len {
+                    self.record(K::Closure, &stack[..total], Some(f))?;
+                    return Ok(f);
+                }
+            }
+        }
         let scratch = self.roots.len();
         let res = self.initialize_function(args);
         self.roots.truncate(scratch);
@@ -922,15 +1793,27 @@ impl Realm {
         let terms = regs.len();
         #[cfg(debug_assertions)]
         counts::bump(&self.state.counts.suspended_words[0], terms as u64);
-        let mut words = Vec::with_capacity(4 + terms);
-        words.push(closure);
-        words.push(V::number(pc.into()));
-        words.push(V::number(argc as f64));
-        words.push(resume_dest);
         self.spend(terms as u64)?;
-        self.reserve(terms * 8)?;
-        words.extend_from_slice(regs);
-        self.record(K::Suspended, &words, None)
+        let total = 4 + terms;
+        if total <= 96 {
+            let mut words = [V::UNDEFINED; 96];
+            words[0] = closure;
+            words[1] = V::number(pc.into());
+            words[2] = V::number(argc as f64);
+            words[3] = resume_dest;
+            words[4..total].copy_from_slice(regs);
+            self.reserve(terms * 8)?;
+            self.record(K::Suspended, &words[..total], None)
+        } else {
+            let mut words = Vec::with_capacity(total);
+            words.push(closure);
+            words.push(V::number(pc.into()));
+            words.push(V::number(argc as f64));
+            words.push(resume_dest);
+            self.reserve(terms * 8)?;
+            words.extend_from_slice(regs);
+            self.record(K::Suspended, &words, None)
+        }
     }
 
     // -----------------------------------------------------------------------

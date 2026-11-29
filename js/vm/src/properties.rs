@@ -170,9 +170,14 @@ impl Realm {
     }
     pub(super) fn attrs(&mut self, obj: V) -> Run<&mut Attributes> {
         let id = obj.reference().ok_or_else(type_error)?.1;
-        if !self.state.attributes.contains_key(&id) {
-            self.reserve(48)?;
-            self.state.attr_bytes += 48;
+        if !self.state.heap.entry_has_attrs(id) {
+            if !self.state.attributes.contains_key(&id) {
+                self.reserve(48)?;
+                self.state.attr_bytes += 48;
+            }
+            if let Some(Some(entry)) = self.state.heap.entries.get_mut(id as usize) {
+                entry.has_attrs = true;
+            }
         }
         self.attrs_epoch = self.attrs_epoch.wrapping_add(1);
         Ok(self.state.attributes.entry(id).or_default())
@@ -194,12 +199,25 @@ impl Realm {
                     .reference()
                     .ok_or_else(type_error)?
                     .1;
-                self.state
-                    .attributes
-                    .get(&owner)
-                    .and_then(|a| a.cell)
-                    .unwrap_or(id)
+                if self.state.heap.entry_has_attrs(owner) {
+                    self.state
+                        .attributes
+                        .get(&owner)
+                        .and_then(|a| a.cell)
+                        .unwrap_or(id)
+                } else {
+                    id
+                }
             };
+            if self.state.heap.entry_has_attrs(id)
+                && self
+                    .state
+                    .attributes
+                    .get(&id)
+                    .is_some_and(|a| a.cell == Some(root))
+            {
+                return Ok(());
+            }
             self.attrs(own)?.cell = Some(root);
         }
         Ok(())
@@ -207,11 +225,15 @@ impl Realm {
     /// Whether an object's own storage carries a prototype cell.
     pub(super) fn has_cell(&self, own: V) -> bool {
         own.reference()
+            .filter(|(_, id)| self.state.heap.entry_has_attrs(*id))
             .and_then(|(_, id)| self.state.attributes.get(&id))
             .is_some_and(|row| row.cell.is_some())
     }
     pub(super) fn prototype_epoch(&self, proto: V) -> Option<u64> {
         let id = self.own_object(proto).ok()?.reference()?.1;
+        if !self.state.heap.entry_has_attrs(id) {
+            return None;
+        }
         let cell = self.state.attributes.get(&id)?.cell?;
         let epoch = self.state.attributes.get(&cell)?.epoch;
         Some((u64::from(self.feedback.epoch) << 32) | u64::from(epoch))
@@ -222,6 +244,7 @@ impl Realm {
         };
         let cell = own
             .reference()
+            .filter(|(_, id)| self.state.heap.entry_has_attrs(*id))
             .and_then(|(_, id)| self.state.attributes.get(&id)?.cell);
         if own == self.state.object_proto || cell.is_some() {
             self.invalidate_prototypes()
@@ -237,6 +260,7 @@ impl Realm {
     pub(super) fn flags(&self, object: V, slot: Option<usize>, default: u8) -> u8 {
         let Some(row) = object
             .reference()
+            .filter(|(_, id)| self.state.heap.entry_has_attrs(*id))
             .and_then(|(_, id)| self.state.attributes.get(&id))
         else {
             return default;
@@ -261,6 +285,7 @@ impl Realm {
         Ok(object.is_object()
             && !own
                 .reference()
+                .filter(|(_, id)| self.state.heap.entry_has_attrs(*id))
                 .and_then(|(_, id)| self.state.attributes.get(&id))
                 .is_some_and(|row| row.frozen || row.sealed || row.sealed_extensions))
     }

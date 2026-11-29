@@ -79,6 +79,7 @@ pub(crate) struct Entry {
     pub loc: Location,
     pub detached: bool,
     pub host_backing: bool,
+    pub has_attrs: bool,
     pub marked: bool,
     pub scanned: bool,
 }
@@ -93,6 +94,7 @@ pub(crate) struct Heap {
     pub free_ids: [Vec<u32>; 15],
     pub free_handle_classes: u16,
     pub live: [usize; 15],
+    pub live_total: usize,
     pub pages: Vec<Option<Page>>,
     pub free: [Vec<(u32, u16)>; 14],
     pub open: [Option<u32>; 14],
@@ -180,6 +182,7 @@ impl Heap {
             free_ids: Default::default(),
             free_handle_classes: 0,
             live: [0; 15],
+            live_total: 0,
             pages: vec![],
             free: Default::default(),
             open: [None; 14],
@@ -241,7 +244,7 @@ impl Heap {
     pub fn slot_charge(&self) -> usize {
         let len = self.entries.len();
         if self.releases_slots {
-            let live: usize = self.live.iter().sum();
+            let live = self.live_total;
             live.saturating_mul(SLOT)
                 .saturating_add(len.saturating_sub(live).saturating_mul(VACANT_SLOT))
         } else {
@@ -252,8 +255,7 @@ impl Heap {
     /// threshold counts once rather than twice.
     pub fn vacant_charge(&self) -> usize {
         if self.releases_slots {
-            let live: usize = self.live.iter().sum();
-            self.entries.len().saturating_sub(live) * VACANT_SLOT
+            self.entries.len().saturating_sub(self.live_total) * VACANT_SLOT
         } else {
             0
         }
@@ -299,6 +301,13 @@ impl Heap {
     pub fn get(&self, v: V) -> Run<&Entry> {
         let (k, id) = v.reference().ok_or_else(type_error)?;
         self.entry_for(id, k).ok_or_else(type_error)
+    }
+    #[inline(always)]
+    pub(super) fn entry_has_attrs(&self, id: u32) -> bool {
+        self.entries
+            .get(id as usize)
+            .and_then(Option::as_ref)
+            .is_some_and(|e| e.has_attrs)
     }
     pub(super) fn entry_for(&self, id: u32, kind: K) -> Option<&Entry> {
         #[cfg(debug_assertions)]
@@ -502,13 +511,18 @@ impl Heap {
         }
     }
     pub fn put(&mut self, kind: K, payload: Payload<'_>, old: Option<V>) -> Run<V> {
-        if let Some(v) = old {
-            if self.get(v)?.kind != kind {
+        let old_has_attrs = if let Some(v) = old {
+            let e = self.get(v)?;
+            if e.kind != kind {
                 return Err(type_error());
             }
-        } else if self.entries.len() > u32::MAX as usize {
-            return Err(oom());
-        }
+            e.has_attrs
+        } else {
+            if self.entries.len() > u32::MAX as usize {
+                return Err(oom());
+            }
+            false
+        };
         let elements = match &payload {
             Payload::Words(w) | Payload::SpareWords(w, _) if kind == K::Array => w
                 .iter()
@@ -530,6 +544,9 @@ impl Heap {
         let loc = self.location(payload, old)?;
         let c = self.pool(&loc)?;
         self.live[c] += 1;
+        if old.is_none() {
+            self.live_total += 1;
+        }
         self.reserve_sweep(c);
         let entry = Entry {
             elements,
@@ -537,6 +554,7 @@ impl Heap {
             loc,
             detached: false,
             host_backing: false,
+            has_attrs: old_has_attrs,
             marked: false,
             scanned: false,
         };
@@ -776,6 +794,7 @@ impl Heap {
         }
         let c = self.pool(&e.loc)?;
         self.live[c] -= 1;
+        self.live_total -= 1;
         self.release(e.loc, true)?;
         self.free_ids[c].push(id);
         self.free_handle_classes |= 1 << c;

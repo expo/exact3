@@ -952,6 +952,9 @@ pub(crate) fn restore(
             s.attributes.insert(id, row).is_none(),
             "duplicate attribute row",
         )?;
+        if let Some(Some(entry)) = s.heap.entries.get_mut(id as usize) {
+            entry.has_attrs = true;
+        }
     }
 
     // Every record is decoded, so each map and set key's contents can be

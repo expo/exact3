@@ -384,7 +384,7 @@ impl Realm {
     pub(super) fn plain_new_key(&mut self, object: V, key: V) -> Run<bool> {
         let own = match object.reference() {
             Some((K::Object, _)) => object,
-            Some((K::Instance, id)) if !self.state.attributes.contains_key(&id) => {
+            Some((K::Instance, id)) if !self.state.heap.entry_has_attrs(id) => {
                 self.word(object, K::Instance, 0)?
             }
             _ => return Ok(false),
@@ -392,7 +392,9 @@ impl Realm {
         let Some((K::Object, id)) = own.reference() else {
             return Ok(false);
         };
-        if self.state.attributes.contains_key(&id) || self.state.views.contains_key(&id) {
+        if self.state.heap.entry_has_attrs(id)
+            || (!self.state.views.is_empty() && self.state.views.contains_key(&id))
+        {
             return Ok(false);
         }
         Ok(self.property(own, seam::Key::Word(key))?.is_none())

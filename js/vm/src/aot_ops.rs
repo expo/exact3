@@ -3,22 +3,30 @@ use super::*;
 use crate::vm::Control;
 use aot::{AotFail, AotResult, MAX_NATIVE_DEPTH};
 use exact_js_vm_api::bytecode::Op;
-use heap::type_error;
+use heap::{type_error, Payload};
 use seam::Key;
 use shape::{DICTIONARY, INLINE};
 
+const TYPEOF_NAMES: [&[u8]; 8] = [
+    b"undefined",
+    b"boolean",
+    b"number",
+    b"string",
+    b"bigint",
+    b"symbol",
+    b"function",
+    b"object",
+];
+
 impl Realm {
     // -----------------------------------------------------------------------
-    // Fuel, rooting, globals, constants, upvalues
+    // Fuel, instruction counting, rooting, globals, constants, upvalues
     // -----------------------------------------------------------------------
 
     #[inline(always)]
     pub fn aot_spend(&mut self, amount: u64) -> AotResult {
         #[cfg(debug_assertions)]
-        {
-            counts::bump(&self.state.counts.fuel_checks, 1);
-            counts::bump(&self.state.counts.aot_instructions, amount);
-        }
+        counts::bump(&self.state.counts.fuel_checks, 1);
         #[cfg(test)]
         let amount = amount * self.debit_scale;
         if self.remaining >= amount {
@@ -100,28 +108,24 @@ impl Realm {
         Ok(V::UNDEFINED)
     }
 
+    /// Non-allocating, non-rooting constant string lookup (caller batches `len` fuel).
     #[inline(always)]
-    pub fn aot_const_string(&mut self, idx: usize) -> AotResult {
+    pub fn aot_const_string_fast(&self, idx: usize) -> Option<V> {
         if self.fuel_version() >= 6
             && !self.seeded(counts::Seed::ConstantStrings)
             && !self.constant_strings_stale
         {
             if let Some(&(v, made)) = self.constant_strings.get(idx) {
                 if made == self.string_generation {
-                    let len = match &self.state.program.as_ref().unwrap().0.constants[idx] {
-                        verify::Literal::String(b) => b.len() as u64,
-                        _ => 0,
-                    };
-                    self.spend(len)?;
-                    return Ok(v);
+                    return Some(v);
                 }
             }
         }
-        self.aot_const_string_slow(idx)
+        None
     }
 
     #[cold]
-    fn aot_const_string_slow(&mut self, idx: usize) -> AotResult {
+    pub fn aot_const_string_slow(&mut self, idx: usize) -> AotResult {
         let p = self.program()?;
         let verify::Literal::String(bytes) = &p.constants[idx] else {
             return Err(type_error().into());
@@ -135,20 +139,12 @@ impl Realm {
     }
 
     #[inline(always)]
-    pub fn aot_check_binding(
-        &mut self,
-        val: V,
-        sentinel_global: usize,
-        err_global: usize,
-    ) -> AotResult {
-        if val != self.state.globals[sentinel_global] {
-            return Ok(V::UNDEFINED);
-        }
-        self.aot_check_binding_throw(err_global)
+    pub fn aot_load_upvalue_fast(&self, closure: V, idx: usize) -> Option<V> {
+        self.word(closure, K::Closure, 1 + idx).ok()
     }
 
     #[cold]
-    fn aot_check_binding_throw(&mut self, err_global: usize) -> AotResult {
+    pub fn aot_check_binding_throw(&mut self, err_global: usize) -> AotResult {
         let cls = self.state.globals[err_global];
         let proto = self.word(cls, K::Class, 2)?;
         let error = self.instance(proto)?;
@@ -156,8 +152,31 @@ impl Realm {
     }
 
     // -----------------------------------------------------------------------
-    // Cells, objects, arrays, closures
+    // Fast non-rooting allocation & cell helpers (GC triggers hit slow path)
     // -----------------------------------------------------------------------
+
+    #[inline(always)]
+    pub(super) fn aot_record_fast(&mut self, kind: K, words: &[V]) -> Option<V> {
+        #[cfg(debug_assertions)]
+        if self.gc_stress {
+            return None;
+        }
+        let bytes = words.len() * 8;
+        if bytes > 4096 {
+            return None;
+        }
+        let add = self.state.heap.additional(bytes, false, None);
+        let wanted = self.charged().saturating_add(add);
+        if wanted > self.state.limits.heap_bytes || wanted as u64 > self.state.threshold {
+            return None;
+        }
+        self.state.heap.put(kind, Payload::Words(words), None).ok()
+    }
+
+    #[inline(always)]
+    pub fn aot_load_cell_fast(&self, cell: V) -> Option<V> {
+        self.word(cell, K::Cell, 0).ok()
+    }
 
     #[inline(always)]
     pub fn aot_load_cell(&self, cell: V) -> AotResult {
@@ -165,6 +184,18 @@ impl Realm {
     }
 
     #[inline(always)]
+    pub fn aot_store_cell_fast(&mut self, cell: V, val: V) -> bool {
+        if self.fuel_version() >= 6
+            && !self.seeded(counts::Seed::CellRewrite)
+            && cell.handle_id(K::Cell).is_some()
+        {
+            self.state.heap.set_word(cell, 0, val).is_ok()
+        } else {
+            false
+        }
+    }
+
+    #[cold]
     pub fn aot_store_cell(&mut self, cell: V, val: V) -> AotResult {
         self.kind(cell, K::Cell)?;
         if self.fuel_version() >= 6 && !self.seeded(counts::Seed::CellRewrite) {
@@ -176,11 +207,30 @@ impl Realm {
     }
 
     #[inline(always)]
+    pub fn aot_new_cell_fast(&mut self, val: V) -> Option<V> {
+        self.aot_record_fast(K::Cell, &[val])
+    }
+
+    #[cold]
     pub fn aot_new_cell(&mut self, val: V) -> AotResult {
         Ok(self.record(K::Cell, &[val], None)?)
     }
 
-    #[inline]
+    #[inline(always)]
+    pub fn aot_new_object_fast(&mut self, shape_idx: usize) -> Option<V> {
+        if !self.state.shapes.full() && self.state.layouts[shape_idx] != DICTIONARY {
+            let shape = self.state.layouts[shape_idx];
+            let n = self.state.program.as_ref()?.0.shapes[shape_idx].len();
+            if n <= INLINE {
+                let mut words = [V::UNDEFINED; 1 + INLINE];
+                words[0] = V::number(shape.0 as f64);
+                return self.aot_record_fast(K::Object, &words[..1 + n]);
+            }
+        }
+        None
+    }
+
+    #[cold]
     pub fn aot_new_object(&mut self, shape_idx: usize) -> AotResult {
         if !self.state.shapes.full() && self.state.layouts[shape_idx] != DICTIONARY {
             let shape = self.state.layouts[shape_idx];
@@ -233,6 +283,11 @@ impl Realm {
     }
 
     #[inline(always)]
+    pub fn aot_new_array_fast(&mut self) -> Option<V> {
+        self.aot_record_fast(K::Array, &[])
+    }
+
+    #[cold]
     pub fn aot_new_array(&mut self) -> AotResult {
         Ok(self.record(K::Array, &[], None)?)
     }
@@ -255,7 +310,18 @@ impl Realm {
         Ok(V::number(self.array_length(arr)? as f64))
     }
 
-    #[inline]
+    #[inline(always)]
+    pub fn aot_new_closure_fast(&mut self, func_id: u32, upvals: &[V]) -> Option<V> {
+        if upvals.len() <= 15 {
+            let mut words = [V::UNDEFINED; 16];
+            words[0] = V::int(func_id as i32);
+            words[1..1 + upvals.len()].copy_from_slice(upvals);
+            return self.aot_record_fast(K::Closure, &words[..1 + upvals.len()]);
+        }
+        None
+    }
+
+    #[cold]
     pub fn aot_new_closure(&mut self, func_id: u32, upvals: &[V]) -> AotResult {
         if upvals.len() <= 15 {
             let mut words = [V::UNDEFINED; 16];
@@ -275,32 +341,42 @@ impl Realm {
     // -----------------------------------------------------------------------
 
     #[inline(always)]
-    pub fn aot_strict_eq(&mut self, x: V, y: V) -> AotResult {
+    pub fn aot_strict_eq_fast(x: V, y: V) -> Option<V> {
         if let (Some(a), Some(b)) = (x.as_number(), y.as_number()) {
-            return Ok(V::bool(a == b));
+            return Some(V::bool(a == b));
         }
         if x == y {
-            return Ok(V::bool(true));
+            return Some(V::bool(true));
         }
         match (x.reference(), y.reference()) {
             (Some((K::String, _)), Some((K::String, _)))
-            | (Some((K::BigInt, _)), Some((K::BigInt, _))) => Ok(V::bool(self.equal(x, y)?)),
-            _ => Ok(V::bool(false)),
+            | (Some((K::BigInt, _)), Some((K::BigInt, _))) => None,
+            _ => Some(V::bool(false)),
         }
     }
 
     #[inline(always)]
-    pub fn aot_eq(&mut self, x: V, y: V, host: &mut dyn Host) -> AotResult {
+    pub fn aot_strict_eq(&mut self, x: V, y: V) -> AotResult {
+        Ok(V::bool(self.equal(x, y)?))
+    }
+
+    #[inline(always)]
+    pub fn aot_eq_fast(x: V, y: V) -> Option<V> {
         if let (Some(a), Some(b)) = (x.as_number(), y.as_number()) {
-            return Ok(V::bool(a == b));
+            return Some(V::bool(a == b));
         }
         if x == y {
-            return Ok(V::bool(true));
+            return Some(V::bool(true));
         }
         let nullish = |v| matches!(v, V::NULL | V::UNDEFINED);
         if nullish(x) || nullish(y) {
-            return Ok(V::bool(nullish(x) && nullish(y)));
+            return Some(V::bool(nullish(x) && nullish(y)));
         }
+        None
+    }
+
+    #[cold]
+    pub fn aot_eq(&mut self, x: V, y: V, host: &mut dyn Host) -> AotResult {
         Ok(V::bool(self.abstract_equal(x, y, host)?))
     }
 
@@ -318,77 +394,58 @@ impl Realm {
         v != V::NULL && v != V::UNDEFINED
     }
 
-    #[inline(always)]
+    #[cold]
     pub fn aot_add(&mut self, x: V, y: V, host: &mut dyn Host) -> AotResult {
-        if let (Some(a), Some(b)) = (x.as_number(), y.as_number()) {
-            return Ok(V::number(a + b));
-        }
         Ok(self.add_values(x, y, host)?)
     }
 
-    #[inline(always)]
+    #[cold]
     pub fn aot_num_bin(&mut self, op: Op, x: V, y: V, host: &mut dyn Host) -> AotResult {
-        if let (Some(a), Some(b)) = (x.as_number(), y.as_number()) {
-            return Ok(dispatch::number_binary(op, a, b));
-        }
         Ok(self.numeric_binary(op, x, y, host)?)
     }
 
     #[inline(always)]
-    pub fn aot_bit_bin(&mut self, op: Op, x: V, y: V, host: &mut dyn Host) -> AotResult {
+    pub fn aot_bit_bin_fast(&self, op: Op, x: V, y: V) -> Option<V> {
         if self.fuel_version() >= 7 {
             if let (Some(a), Some(b)) = (x.as_number(), y.as_number()) {
-                return Ok(dispatch::bitwise(op as u8, a, b));
+                return Some(dispatch::bitwise(op as u8, a, b));
             }
         }
+        None
+    }
+
+    #[cold]
+    pub fn aot_bit_bin(&mut self, op: Op, x: V, y: V, host: &mut dyn Host) -> AotResult {
         Ok(self.numeric_binary(op, x, y, host)?)
     }
 
-    #[inline(always)]
+    #[cold]
     pub fn aot_cmp(&mut self, op: Op, x: V, y: V, host: &mut dyn Host) -> AotResult {
-        if let (Some(a), Some(b)) = (x.as_number(), y.as_number()) {
-            return Ok(dispatch::number_binary(op, a, b));
-        }
         Ok(self.compare_values(op, x, y, host)?)
     }
 
-    #[inline(always)]
+    #[cold]
     pub fn aot_to_number(&mut self, v: V, host: &mut dyn Host) -> AotResult {
-        if let Some(n) = v.as_number() {
-            return Ok(V::number(n));
-        }
         Ok(V::number(self.to_number(v, host)?))
     }
 
-    #[inline(always)]
+    #[cold]
     pub fn aot_to_numeric(&mut self, v: V, host: &mut dyn Host) -> AotResult {
-        if let Some(n) = v.as_number() {
-            return Ok(V::number(n));
-        }
         Ok(self.numeric_update(Op::ToNumeric, v, V::UNDEFINED, host)?)
     }
 
-    #[inline(always)]
+    #[cold]
     pub fn aot_inc(&mut self, x: V, y: V, host: &mut dyn Host) -> AotResult {
-        if let (Some(a), Some(b)) = (x.as_number(), y.as_number()) {
-            return Ok(V::number(a + b));
-        }
         Ok(self.numeric_update(Op::Increment, x, y, host)?)
     }
 
-    #[inline(always)]
+    #[cold]
     pub fn aot_dec(&mut self, x: V, y: V, host: &mut dyn Host) -> AotResult {
-        if let (Some(a), Some(b)) = (x.as_number(), y.as_number()) {
-            return Ok(V::number(a - b));
-        }
         Ok(self.numeric_update(Op::Decrement, x, y, host)?)
     }
 
-    #[inline]
+    #[cold]
     pub fn aot_neg(&mut self, v: V, host: &mut dyn Host) -> AotResult {
-        if let Some(n) = v.as_number() {
-            return Ok(V::number(-n));
-        }
         let val = self.to_primitive(v, conversions::Hint::Number, host)?;
         if val.handle_id(K::BigInt).is_some() {
             Ok(self.bigint_negate(val)?)
@@ -402,29 +459,69 @@ impl Realm {
         Ok(self.numeric_update(Op::BitNot, v, V::UNDEFINED, host)?)
     }
 
-    #[inline]
-    pub fn aot_typeof(&mut self, v: V) -> AotResult {
-        let name = if v.native().is_some() || v.typed_id().is_some() {
-            "function"
+    #[inline(always)]
+    fn typeof_tag(v: V) -> Option<usize> {
+        if v.native().is_some() || v.typed_id().is_some() {
+            Some(6) // "function"
         } else if v.as_bool().is_some() {
-            "boolean"
+            Some(1) // "boolean"
         } else if v.as_number().is_some() {
-            "number"
+            Some(2) // "number"
         } else if v == V::UNDEFINED {
-            "undefined"
+            Some(0) // "undefined"
         } else {
             match v.reference() {
-                Some((K::String, _)) => "string",
-                Some((K::BigInt, _)) => "bigint",
-                Some((K::Proxy, _)) if self.proxy_flags(v) & 1 != 0 => "function",
+                Some((K::String, _)) => Some(3),
+                Some((K::BigInt, _)) => Some(4),
+                Some((K::Symbol, _)) => Some(5),
+                Some((K::Proxy, _)) => None,
                 Some((K::Closure | K::Class | K::NativeFn | K::BuiltinFn | K::BoundFn, _)) => {
-                    "function"
+                    Some(6)
                 }
-                Some((K::Symbol, _)) => "symbol",
-                _ => "object",
+                _ => Some(7), // "object"
+            }
+        }
+    }
+
+    /// Non-allocating, non-rooting `typeof` fast path (cached per string generation).
+    #[inline(always)]
+    pub fn aot_typeof_fast(&self, v: V) -> Option<(V, u64)> {
+        if self.fuel_version() >= 6
+            && !self.seeded(counts::Seed::EngineNames)
+            && !self.constant_strings_stale
+            && self.aot.typeof_gen == self.string_generation
+        {
+            let tag = Self::typeof_tag(v)?;
+            let cached = self.aot.typeof_strings[tag];
+            if cached != V::UNDEFINED {
+                return Some((cached, TYPEOF_NAMES[tag].len() as u64));
+            }
+        }
+        None
+    }
+
+    #[cold]
+    pub fn aot_typeof(&mut self, v: V) -> AotResult {
+        let tag = match Self::typeof_tag(v) {
+            Some(t) => t,
+            None => {
+                if self.proxy_flags(v) & 1 != 0 {
+                    6
+                } else {
+                    7
+                }
             }
         };
-        Ok(self.name_string(name.as_bytes())?)
+        let bytes = TYPEOF_NAMES[tag];
+        let s = self.name_string(bytes)?;
+        if self.fuel_version() >= 6 && !self.seeded(counts::Seed::EngineNames) {
+            if self.aot.typeof_gen != self.string_generation {
+                self.aot.typeof_strings = [V::UNDEFINED; 8];
+                self.aot.typeof_gen = self.string_generation;
+            }
+            self.aot.typeof_strings[tag] = s;
+        }
+        Ok(s)
     }
 
     #[inline]
@@ -705,8 +802,7 @@ impl Realm {
         Ok(self.bigint_literal(text)?)
     }
 
-    /// General fallback for rare opcodes (WeakMap/WeakSet/WeakRef/Promise/
-    /// TypedArray/HostCall/CallBuiltin/ModuleNamespace/CheckImportOptions).
+    /// General fallback for rare opcodes.
     #[cold]
     pub fn aot_fallback_op(
         &mut self,
