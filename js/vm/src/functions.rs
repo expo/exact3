@@ -351,14 +351,32 @@ impl Realm {
         mut target: V,
         host: &mut dyn Host,
     ) -> Run<bool> {
+        if self.fuel_version() >= 7 && !self.seeded(counts::Seed::InstanceOfCall) {
+            if let Some(&(proto, fuel)) = self.caches.instanceof_cache.get(&target.bits()) {
+                if self.callback_depth >= call::NATIVE_LIMIT {
+                    return Err(Failure::Thrown("RangeError: builtin callback depth".into()));
+                }
+                debit(&mut self.remaining, &mut self.state.fuel, fuel)?;
+                if !value.is_object() {
+                    return Ok(false);
+                }
+                let mut current = self.internal_proto(value, host)?;
+                while current != V::NULL && current != proto {
+                    self.spend(1)?;
+                    current = self.internal_proto(current, host)?;
+                }
+                return Ok(current == proto);
+            }
+        }
         // The ordinary handler calls this `instanceof` stands in for.
         let mut depth = 0u32;
+        let start_fuel = self.state.fuel;
         loop {
             if !target.is_object() {
                 return Err(type_error());
             }
             let registry = self.state.globals.get(4).copied();
-            if registry.is_some_and(|r| self.kind_matches(r, K::Object)) {
+            if let Some(reg_obj) = registry.filter(|&r| self.kind_matches(r, K::Object)) {
                 let symbol = self.well_known_symbol(b"hasInstance")?;
                 let handler = self.get_value(target, Key::Word(symbol), host)?;
                 let ordinary = V::builtin("function-keyed", b"[Symbol.hasInstance]");
@@ -378,6 +396,45 @@ impl Realm {
                         self.spend(1)?;
                         target = self.bound_target(target)?;
                         continue;
+                    }
+                    if depth == 1
+                        && value.is_object()
+                        && matches!(
+                            target.reference(),
+                            Some((K::BuiltinFn | K::Class | K::Closure, _))
+                        )
+                    {
+                        let proto = self.get_value(target, Key::Name(b"prototype"), host)?;
+                        if !proto.is_object() {
+                            return Err(type_error());
+                        }
+                        let setup_fuel = self.state.fuel - start_fuel;
+                        let fn_proto = self.state.function_proto;
+                        if fn_proto != V::NULL && self.proto_of(target)? == fn_proto {
+                            if let (
+                                Some((_, target_own)),
+                                Some((_, fn_proto_own)),
+                                Some((_, reg_id)),
+                            ) = (
+                                self.own_object(target)?.reference(),
+                                self.own_object(fn_proto)?.reference(),
+                                reg_obj.reference(),
+                            ) {
+                                self.caches.record_instanceof(
+                                    target.bits(),
+                                    proto,
+                                    setup_fuel,
+                                    &[target_own, fn_proto_own, reg_id],
+                                );
+                            }
+                        }
+                        self.root(proto)?;
+                        let mut current = self.internal_proto(value, host)?;
+                        while current != V::NULL && current != proto {
+                            self.spend(1)?;
+                            current = self.internal_proto(current, host)?;
+                        }
+                        return Ok(current == proto);
                     }
                     return self.ordinary_has_instance(target, value, host);
                 }

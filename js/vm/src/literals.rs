@@ -139,6 +139,69 @@ impl Realm {
         if matches!(source, V::NULL | V::UNDEFINED) {
             return Ok(target);
         }
+        if excluded.is_empty()
+            && self.state.views.is_empty()
+            && target.handle_id(K::Object).is_some()
+            && source.handle_id(K::Object).is_some()
+        {
+            let target_id = target.reference().unwrap().1;
+            let source_id = source.reference().unwrap().1;
+            if !self.state.attributes.contains_key(&target_id)
+                && !self.state.attributes.contains_key(&source_id)
+            {
+                let target_shape = self.object_shape(target)?;
+                let source_shape = self.object_shape(source)?;
+                if target_shape == shape::ShapeId(0)
+                    && source_shape != shape::DICTIONARY
+                    && source_shape != shape::ShapeId(0)
+                {
+                    let count = self.state.shapes.count(source_shape).unwrap_or(0);
+                    let mut vals = Vec::with_capacity(count);
+                    let mut has_getter = false;
+                    {
+                        let bytes = self.state.heap.record_bytes(source, K::Object)?;
+                        let inline_n = count.min(shape::INLINE);
+                        for i in 0..inline_n {
+                            let v = heap::word_at(bytes, 1 + i)?;
+                            if v.handle_id(K::Getter).is_some() {
+                                has_getter = true;
+                                break;
+                            }
+                            vals.push(v);
+                        }
+                        if !has_getter && count > shape::INLINE {
+                            let overflow = heap::word_at(bytes, 1 + shape::INLINE)?;
+                            let obytes = self.state.heap.record_bytes(overflow, K::Slots)?;
+                            for i in 0..(count - shape::INLINE) {
+                                let v = heap::word_at(obytes, i)?;
+                                if v.handle_id(K::Getter).is_some() {
+                                    has_getter = true;
+                                    break;
+                                }
+                                vals.push(v);
+                            }
+                        }
+                    }
+                    if !has_getter {
+                        self.spend(count as u64)?;
+                        let mut buf = [V::UNDEFINED; 2 + shape::INLINE];
+                        buf[0] = V::number(source_shape.0 as f64);
+                        let inline_n = count.min(shape::INLINE);
+                        buf[1..1 + inline_n].copy_from_slice(&vals[..inline_n]);
+                        let len = if count > shape::INLINE {
+                            let overflow = self.record(K::Slots, &vals[shape::INLINE..], None)?;
+                            self.root(overflow)?;
+                            buf[1 + shape::INLINE] = overflow;
+                            2 + shape::INLINE
+                        } else {
+                            1 + count
+                        };
+                        self.record(K::Object, &buf[..len], Some(target))?;
+                        return Ok(target);
+                    }
+                }
+            }
+        }
         let keys = self.internal_keys(source, true, false, host)?;
         let base = self.roots.len();
         'keys: for key in keys {

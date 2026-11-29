@@ -198,6 +198,9 @@ impl Realm {
         self.set_flags(own, slot, flags)
     }
     pub(super) fn set_direct_proto(&mut self, obj: V, proto: V) -> Run<()> {
+        if let Some((_, id)) = obj.reference() {
+            self.caches.note_object_write(id);
+        }
         self.attrs(obj)?.prototype = Some(proto);
         Ok(())
     }
@@ -263,6 +266,9 @@ impl Realm {
         let Ok(own) = self.own_object(obj) else {
             return;
         };
+        if let Some((_, id)) = own.reference() {
+            self.caches.note_object_write(id);
+        }
         let cell = own
             .reference()
             .and_then(|(_, id)| self.state.attributes.get(&id)?.cell);

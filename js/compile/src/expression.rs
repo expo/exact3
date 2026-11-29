@@ -74,7 +74,7 @@ impl<'a> Compiler<'a> {
                 self.emit(Op::Throw, &[err])
             }
             Place::Binding(id) => {
-                if self.m.symbols[*id].lexical {
+                if self.checks_tdz(*id) {
                     self.read(*id);
                 }
                 self.write(*id, v)

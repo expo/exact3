@@ -219,14 +219,24 @@ impl Realm {
                 // collection has run since, is the answer the general path gives.
                 let turn_strings = state_strings_current(self)
                     .then_some((&self.constant_strings[..], self.string_generation));
+                let allow_dyn = !self.seeded(counts::Seed::KeyBytes)
+                    && !self.seeded(counts::Seed::PropertyKind)
+                    && !self.seeded(counts::Seed::InstanceOfCall)
+                    && !self.seeded(counts::Seed::InlineSlot)
+                    && !self.seeded(counts::Seed::OrdinaryStorage)
+                    && !self.seeded(counts::Seed::InstanceRead);
                 let state = &mut self.state;
                 let mut inline = ic::InlineReads::new(
                     &state.heap,
                     &state.attributes,
+                    &self.caches,
                     state.object_proto,
                     &mut self.feedback,
                     body.site_row,
                     turn_strings,
+                    !state.views.is_empty(),
+                    allow_dyn,
+                    self.callback_depth,
                 );
                 let globals = &mut state.globals;
                 let regs = &mut self.regs[base..];

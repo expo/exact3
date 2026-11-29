@@ -98,6 +98,7 @@ struct Compiler<'a> {
     part: usize,
     host_entries: BTreeMap<Id, HostEntry<'a>>,
     needs_cell: Vec<bool>,
+    needs_tdz: Vec<bool>,
 }
 #[derive(Clone, Copy)]
 enum Exit {
@@ -161,7 +162,7 @@ impl<'a> Compiler<'a> {
             .map(|(i, (id, _))| (id, i as u32 + 5))
             .collect::<BTreeMap<_, _>>();
         p.globals = 5 + globals.len() as u32;
-        let needs_cell = captures::cell_requirements(m, &[(0, &m.body)]);
+        let analysis = captures::analyze(m, &[(0, &m.body)]);
         Self {
             #[cfg(test)]
             eager_key_conversion: false,
@@ -184,11 +185,15 @@ impl<'a> Compiler<'a> {
             position: None,
             part: 0,
             host_entries: BTreeMap::new(),
-            needs_cell,
+            needs_cell: analysis.needs_cell,
+            needs_tdz: analysis.needs_tdz,
         }
     }
     fn uses_cell(&self, id: Id) -> bool {
         self.needs_cell[id]
+    }
+    fn checks_tdz(&self, id: Id) -> bool {
+        self.needs_tdz[id]
     }
     fn err<T>(&self, span: Span, message: impl Into<String>) -> Result<T> {
         Err(vec![Diagnostic::new("s2.compile", message, span)])
@@ -339,7 +344,7 @@ impl<'a> Compiler<'a> {
             return self.lazy_arguments(id);
         }
         let r = self.raw_read(id);
-        if self.m.symbols[id].lexical {
+        if self.checks_tdz(id) {
             let class = self.error_slot("ReferenceError");
             self.emit(Op::CheckBinding, &[r, SYMBOL_REGISTRY, class]);
         }

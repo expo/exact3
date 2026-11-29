@@ -536,7 +536,7 @@ impl Realm {
             self.state.shapes.count(id).ok_or_else(heap::type_error)
         }
     }
-    fn slot_location(&self, obj: V, slot: usize) -> Run<(V, usize)> {
+    pub(super) fn slot_location(&self, obj: V, slot: usize) -> Run<(V, usize)> {
         if self.object_shape(obj)? == DICTIONARY {
             return Ok((obj, slot));
         }
@@ -589,6 +589,9 @@ impl Realm {
         self.write_slot(obj, slot, value)
     }
     pub(super) fn write_slot(&mut self, obj: V, slot: usize, value: V) -> Run<()> {
+        if let Some((_, id)) = obj.reference() {
+            self.caches.note_object_write(id);
+        }
         let (owner, i) = self.slot_location(obj, slot)?;
         self.state.heap.set_word(owner, i, value)
     }
@@ -657,6 +660,7 @@ impl Realm {
         self.record(K::Object, &words, old)
     }
     /// A shaped object's values in slot order, each after an undefined key.
+    #[allow(dead_code)]
     pub(super) fn shaped_pairs(&mut self, obj: V) -> Run<Vec<V>> {
         let count = self.field_count(obj)?;
         let mut pairs = Vec::with_capacity(count * 2 + 2);

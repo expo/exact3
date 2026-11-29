@@ -33,7 +33,8 @@ opcode! {
     Mod => MOD, Lt => LT, Le => LE, Gt => GT, Ge => GE, Not => NOT,
     StrictEq => STRICT_EQ, Eq => EQ, IsObject => IS_OBJECT, BitAnd => BIT_AND,
     BitOr => BIT_OR, BitXor => BIT_XOR, Shl => SHL, Shr => SHR, UShr => USHR,
-    CoreGlobal => CORE_GLOBAL, GetProp => GET_PROP, GetElem => GET_ELEM;
+    CoreGlobal => CORE_GLOBAL, GetProp => GET_PROP, GetElem => GET_ELEM,
+    HasProperty => HAS_PROPERTY, InstanceOf => INSTANCE_OF;
     Jump => JUMP, JumpIfTrue => JUMP_IF_TRUE, JumpIfFalse => JUMP_IF_FALSE
 }
 /// Opcodes whose second field is one 32-bit immediate (a constant, an

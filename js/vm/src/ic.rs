@@ -131,11 +131,13 @@ impl verify::Program {
             .saturating_add(constants)
     }
 }
+#[derive(Clone, Copy)]
 struct InlineRecord<'a> {
     receiver: V,
     prototype: Option<V>,
     bytes: &'a [u8],
     shape: V,
+    shape_id: u32,
 }
 
 impl<'a> InlineRecord<'a> {
@@ -148,18 +150,36 @@ impl<'a> InlineRecord<'a> {
         };
         let entry = heap.entry_for(own.handle_id(K::Object)?, K::Object)?;
         let bytes = heap.entry_bytes(entry).ok()?;
+        let shape = word_at(bytes, 0)?;
+        let shape_id = shape.as_number()? as u32;
         Some(Self {
             receiver,
             prototype,
             bytes,
-            shape: word_at(bytes, 0)?,
+            shape,
+            shape_id,
         })
     }
 }
 
+#[inline(always)]
 fn word_at(bytes: &[u8], index: usize) -> Option<V> {
     let word = bytes.as_chunks::<8>().0.get(index)?;
     Some(V::word(u64::from_le_bytes(*word)))
+}
+
+#[inline(always)]
+fn read_shaped_word(heap: &Heap, bytes: &[u8], offset: usize) -> Option<V> {
+    let idx = offset / 2;
+    if idx <= shape::INLINE {
+        word_at(bytes, idx)
+    } else {
+        let overflow = word_at(bytes, 1 + shape::INLINE)?;
+        let obytes = heap
+            .entry_bytes(heap.entry_for(overflow.handle_id(K::Slots)?, K::Slots)?)
+            .ok()?;
+        word_at(obytes, idx - shape::INLINE - 1)
+    }
 }
 
 /// The offset of a site entry that records a property's absence.
@@ -168,33 +188,48 @@ pub(crate) const ABSENT: usize = usize::MAX;
 pub(super) struct InlineReads<'a> {
     heap: &'a Heap,
     attributes: &'a AttributeTable,
+    caches: &'a fast_map::PropertyCaches,
     object_proto: V,
     sites: Option<&'a [Site]>,
+    mega: &'a fast_map::FastMap<(u32, u32), Slot>,
     stats: &'a mut IcStats,
     generation: u64,
     epoch: u32,
+    has_views: bool,
+    allow_dyn: bool,
+    callback_depth: u32,
     record: Option<InlineRecord<'a>>,
     /// The turn's string constants and the generation that made them.
     turn_strings: Option<(&'a [(V, u64)], u64)>,
 }
 
 impl<'a> InlineReads<'a> {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         heap: &'a Heap,
         attributes: &'a AttributeTable,
+        caches: &'a fast_map::PropertyCaches,
         object_proto: V,
         feedback: &'a mut Feedback,
         row: u32,
         turn_strings: Option<(&'a [(V, u64)], u64)>,
+        has_views: bool,
+        allow_dyn: bool,
+        callback_depth: u32,
     ) -> Self {
         Self {
             heap,
             attributes,
+            caches,
             object_proto,
             sites: feedback.functions.get(&row).map(Vec::as_slice),
+            mega: &feedback.mega,
             stats: &mut feedback.stats,
             generation: feedback.shapes_generation,
             epoch: feedback.epoch,
+            has_views,
+            allow_dyn,
+            callback_depth,
             record: None,
             turn_strings,
         }
@@ -223,33 +258,179 @@ impl<'a> InlineReads<'a> {
             let (value, fuel) = self.property(regs[b as usize], key, site)?;
             return Some((a as usize, value, fuel));
         }
-        let [a, b, c, _] = word.packed_operands(Op::GetElem)?;
-        let index = Realm::index(regs[c as usize])?;
-        let value = self.heap.packed_array_element(regs[b as usize], index)?;
-        Some((a as usize, value, 0))
+        if let Some([a, b, c, _]) = word.packed_operands(Op::GetElem) {
+            let obj = regs[b as usize];
+            let key = regs[c as usize];
+            if let Some(index) = Realm::index(key) {
+                let value = self.heap.packed_array_element(obj, index)?;
+                return Some((a as usize, value, 0));
+            }
+            if self.allow_dyn {
+                let (value, fuel) = self.dynamic_get(obj, key)?;
+                return Some((a as usize, value, fuel));
+            }
+            return None;
+        }
+        if let Some([a, b, c, _]) = word.packed_operands(Op::HasProperty) {
+            if !self.allow_dyn {
+                return None;
+            }
+            let (present, fuel) = self.dynamic_has(regs[c as usize], regs[b as usize])?;
+            return Some((a as usize, V::bool(present), fuel));
+        }
+        if let Some([a, b, c, _]) = word.packed_operands(Op::InstanceOf) {
+            if !self.allow_dyn || self.callback_depth >= call::NATIVE_LIMIT {
+                return None;
+            }
+            let (answer, fuel) = self.inline_instance_of(regs[b as usize], regs[c as usize])?;
+            return Some((a as usize, V::bool(answer), fuel));
+        }
+        None
+    }
+
+    #[inline(always)]
+    fn read_record(&mut self, receiver: V) -> Option<InlineRecord<'a>> {
+        if self.record.is_none_or(|record| record.receiver != receiver) {
+            self.record = InlineRecord::read(self.heap, receiver);
+        }
+        self.record
+    }
+
+    #[inline(always)]
+    fn cached_key_atom(&self, key: V) -> Option<u32> {
+        if let Some(atom) = fast_map::PropertyCaches::symbol_atom(key) {
+            return Some(atom);
+        }
+        let id = key.handle_id(K::String)?;
+        self.caches.cached_string_atom(id)
+    }
+
+    fn dynamic_get(&mut self, receiver: V, key: V) -> Option<(V, u64)> {
+        let atom = self.cached_key_atom(key)?;
+        let record = self.read_record(receiver)?;
+        if record.shape_id == DICTIONARY.0 {
+            return None;
+        }
+        let proto = match record.prototype {
+            Some(proto) => proto,
+            None => object::proto_for(self.attributes, self.object_proto, receiver),
+        };
+        let entry = *self
+            .caches
+            .dyn_get
+            .get(&(record.shape_id, proto.bits(), atom))?;
+        if entry.owner == V::UNDEFINED {
+            return Some((V::UNDEFINED, entry.fuel));
+        }
+        let bytes = if entry.owner == V::NULL {
+            record.bytes
+        } else {
+            self.heap
+                .entry_bytes(
+                    self.heap
+                        .entry_for(entry.owner.handle_id(K::Object)?, K::Object)?,
+                )
+                .ok()?
+        };
+        let value = if entry.is_dict {
+            word_at(bytes, entry.offset)?
+        } else {
+            read_shaped_word(self.heap, bytes, entry.offset)?
+        };
+        if (self.has_views && value == V::UNDEFINED) || value.handle_id(K::Getter).is_some() {
+            return None;
+        }
+        Some((value, entry.fuel))
+    }
+
+    fn dynamic_has(&mut self, receiver: V, key: V) -> Option<(bool, u64)> {
+        let atom = self.cached_key_atom(key)?;
+        let record = self.read_record(receiver)?;
+        if record.shape_id == DICTIONARY.0 {
+            return None;
+        }
+        let proto = match record.prototype {
+            Some(proto) => proto,
+            None => object::proto_for(self.attributes, self.object_proto, receiver),
+        };
+        let entry = *self
+            .caches
+            .dyn_get
+            .get(&(record.shape_id, proto.bits(), atom))?;
+        Some((entry.owner != V::UNDEFINED, entry.fuel))
+    }
+
+    fn inline_instance_of(&self, value: V, target: V) -> Option<(bool, u64)> {
+        let &(cached_proto, fuel) = self.caches.instanceof_cache.get(&target.bits())?;
+        if !value.is_object() {
+            return Some((false, fuel));
+        }
+        if let Some(id) = value.handle_id(K::Object) {
+            if !self.attributes.contains_key(&id) {
+                if self.object_proto == cached_proto {
+                    return Some((true, fuel));
+                }
+                let op_proto_is_null =
+                    self.object_proto.handle_id(K::Object).is_some_and(|op_id| {
+                        self.attributes
+                            .get(&op_id)
+                            .is_none_or(|row| row.prototype.is_none())
+                    });
+                if op_proto_is_null {
+                    return Some((false, fuel + 1));
+                }
+            }
+        }
+        None
     }
 
     fn property(&mut self, receiver: V, key: u32, site: u32) -> Option<(V, u64)> {
         let site = self.sites?.get(site as usize)?;
-        if site.mega || site.entries.is_empty() {
+        if !site.mega && site.entries.is_empty() {
             return None;
         }
-        let heap = self.heap;
-        if self
-            .record
-            .as_ref()
-            .is_none_or(|record| record.receiver != receiver)
-        {
-            self.record = InlineRecord::read(heap, receiver);
-        }
-        let record = self.record.as_ref()?;
-        let matches = |slot: &Slot| slot.key == key && record.shape == slot.shape_word;
-        let (position, slot) = match site.entries.as_slice() {
-            [slot] => (0, matches(slot).then_some(slot)?),
-            entries => entries.iter().enumerate().find(|(_, slot)| matches(slot))?,
+        let record = self.read_record(receiver)?;
+        let (position, slot, is_mega) = if site.mega {
+            let slot = self.mega.get(&(record.shape_id, key))?;
+            (0usize, slot, true)
+        } else {
+            let matches = |slot: &Slot| slot.key == key && record.shape == slot.shape_word;
+            let (pos, slot) = match site.entries.as_slice() {
+                [slot] => (0, matches(slot).then_some(slot)?),
+                entries => entries.iter().enumerate().find(|(_, slot)| matches(slot))?,
+            };
+            (pos, slot, false)
         };
-        if slot.shapes_generation != self.generation || slot.offset / 2 > shape::INLINE {
+        if slot.shapes_generation != self.generation {
             return None;
+        }
+        if slot.offset == ABSENT {
+            let (prototype, _, epoch) = slot.prototype?;
+            if (epoch >> 32) as u32 != self.epoch {
+                return None;
+            }
+            let actual = match record.prototype {
+                Some(proto) => proto,
+                None => object::proto_for(self.attributes, self.object_proto, receiver),
+            };
+            if actual != prototype {
+                return None;
+            }
+            if is_mega {
+                self.stats.megamorphic_hits += 1;
+            } else {
+                self.stats.shape_comparisons += position as u64 + 1;
+                if site.entries.len() == 1 {
+                    self.stats.monomorphic_hits += 1;
+                } else {
+                    self.stats.polymorphic_hits += 1;
+                }
+            }
+            #[cfg(test)]
+            {
+                self.stats.inline_reads += 1;
+            }
+            return Some((V::UNDEFINED, slot.fuel));
         }
         let bytes = if let Some((prototype, owner, epoch)) = slot.prototype {
             if (epoch >> 32) as u32 != self.epoch {
@@ -262,24 +443,32 @@ impl<'a> InlineReads<'a> {
             if actual != prototype {
                 return None;
             }
-            heap.entry_bytes(heap.entry_for(owner.handle_id(K::Object)?, K::Object)?)
+            self.heap
+                .entry_bytes(
+                    self.heap
+                        .entry_for(owner.handle_id(K::Object)?, K::Object)?,
+                )
                 .ok()?
         } else {
             record.bytes
         };
-        let value = word_at(bytes, slot.offset / 2)?;
-        if value == V::UNDEFINED || value.handle_id(K::Getter).is_some() {
+        let value = read_shaped_word(self.heap, bytes, slot.offset)?;
+        if (self.has_views && value == V::UNDEFINED) || value.handle_id(K::Getter).is_some() {
             return None;
         }
-        self.stats.shape_comparisons += position as u64 + 1;
+        if is_mega {
+            self.stats.megamorphic_hits += 1;
+        } else {
+            self.stats.shape_comparisons += position as u64 + 1;
+            if site.entries.len() == 1 {
+                self.stats.monomorphic_hits += 1;
+            } else {
+                self.stats.polymorphic_hits += 1;
+            }
+        }
         #[cfg(test)]
         {
             self.stats.inline_reads += 1;
-        }
-        if site.entries.len() == 1 {
-            self.stats.monomorphic_hits += 1;
-        } else {
-            self.stats.polymorphic_hits += 1;
         }
         Some((value, slot.fuel))
     }
@@ -294,6 +483,7 @@ impl Realm {
             self.feedback.clear_prototype_slots();
         }
         self.feedback.epoch = self.feedback.epoch.wrapping_add(1);
+        self.caches.clear_proto_caches();
     }
     // The immediate prototype distinguishes objects with identical own layouts.
     // The epoch guards every inherited edge, including changes on distant ancestors.
@@ -306,8 +496,13 @@ impl Realm {
     ) -> Run<Option<(V, usize)>> {
         let own = self.own_object(obj)?;
         let shape = self.object_shape(own)?;
-        let proto = self.proto_of(obj)?;
-        let validity = self.prototype_epoch(proto);
+        let (proto, validity) = if inherit {
+            let proto = self.proto_of(obj)?;
+            let validity = self.prototype_epoch(proto);
+            (proto, validity)
+        } else {
+            (V::NULL, None)
+        };
         let func = self.frames.last().ok_or_else(heap::type_error)?.func;
         let program = self.program()?;
         let body = &program.functions[func as usize];

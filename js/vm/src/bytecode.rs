@@ -224,15 +224,242 @@ impl Realm {
         if fit_first {
             self.ensure(|r| r.state.heap.additional(len, false, Some(obj)))?;
         }
-        let mut words = if shaped && self.fuel_version() >= 6 {
-            self.shaped_pairs(obj)?
-        } else {
-            self.pairs(obj)?
-        };
+        if shaped && self.fuel_version() >= 6 {
+            self.add_shaped_grow(obj, next, value)?;
+            return Ok(());
+        }
+        let mut words = self.pairs(obj)?;
         words.extend([key, value]);
         self.changed(obj);
         self.pack_object(next, &words, Some(obj))?;
         Ok(())
+    }
+
+    fn add_shaped_grow(&mut self, obj: V, next: shape::ShapeId, value: V) -> Run<()> {
+        let count = self.field_count(obj)?;
+        if count < shape::INLINE {
+            let mut buf = [V::UNDEFINED; 1 + shape::INLINE];
+            buf[0] = V::number(next.0 as f64);
+            let bytes = self.state.heap.record_bytes(obj, K::Object)?;
+            for i in 0..count {
+                buf[1 + i] = heap::word_at(bytes, 1 + i)?;
+            }
+            buf[1 + count] = value;
+            self.changed(obj);
+            self.record(K::Object, &buf[..2 + count], Some(obj))?;
+            Ok(())
+        } else if count == shape::INLINE {
+            let overflow = self.record(K::Slots, &[value], None)?;
+            self.root(overflow)?;
+            let mut buf = [V::UNDEFINED; 2 + shape::INLINE];
+            buf[0] = V::number(next.0 as f64);
+            let bytes = self.state.heap.record_bytes(obj, K::Object)?;
+            for i in 0..shape::INLINE {
+                buf[1 + i] = heap::word_at(bytes, 1 + i)?;
+            }
+            buf[1 + shape::INLINE] = overflow;
+            self.changed(obj);
+            self.record(K::Object, &buf, Some(obj))?;
+            Ok(())
+        } else {
+            let overflow = self.word(obj, K::Object, shape::INLINE + 1)?;
+            self.append_words(overflow, 0, &[value])?;
+            self.changed(obj);
+            self.state.heap.set_word(obj, 0, V::number(next.0 as f64))
+        }
+    }
+
+    fn add_shaped_direct(&mut self, obj: V, next: shape::ShapeId, value: V) -> Run<()> {
+        let len = self.state.heap.bytes(obj)?.len() + 16;
+        self.spend((len / 8) as u64)?;
+        if self.fuel_version() >= 6
+            && !self.seeded(counts::Seed::ShapedAddRewrite)
+            && self.add_in_place(obj, next, value)?
+        {
+            return Ok(());
+        }
+        self.ensure(|r| r.state.heap.additional(len, false, Some(obj)))?;
+        self.add_shaped_grow(obj, next, value)
+    }
+
+    fn dynamic_lookup(&mut self, obj: V, key: V) -> Run<Option<internal_methods::Lookup>> {
+        use internal_methods::Lookup;
+        if self.seeded(counts::Seed::KeyBytes)
+            || self.seeded(counts::Seed::PropertyKind)
+            || self.seeded(counts::Seed::InlineSlot)
+            || self.seeded(counts::Seed::OrdinaryStorage)
+            || self.seeded(counts::Seed::InstanceRead)
+        {
+            return Ok(None);
+        }
+        let own = self.own_object(obj)?;
+        let own_shape = self.object_shape(own)?;
+        if own_shape == shape::DICTIONARY {
+            return Ok(None);
+        }
+        let proto = self.proto_of(obj)?;
+        let Some(atom) = self.key_atom(Key::Word(key)) else {
+            return Ok(None);
+        };
+        if let Some(&entry) = self.caches.dyn_get.get(&(own_shape.0, proto.bits(), atom)) {
+            debit(&mut self.remaining, &mut self.state.fuel, entry.fuel)?;
+            if entry.owner == V::UNDEFINED {
+                return Ok(Some(Lookup::Ordinary(None)));
+            }
+            let target_own = if entry.owner == V::NULL {
+                own
+            } else {
+                entry.owner
+            };
+            let val = if entry.is_dict {
+                let v = heap::word_at(
+                    self.state.heap.record_bytes(target_own, K::Object)?,
+                    entry.offset,
+                )?;
+                if v == V::UNDEFINED
+                    && !self.state.views.is_empty()
+                    && self
+                        .state
+                        .views
+                        .contains_key(&target_own.reference().unwrap().1)
+                {
+                    self.read_view_slot(target_own, entry.offset)?
+                } else {
+                    v
+                }
+            } else {
+                self.slot_value(target_own, entry.offset)?
+            };
+            return Ok(Some(Lookup::Ordinary(Some(val))));
+        }
+        let before = self.state.fuel;
+        let mut current = obj;
+        let mut first = true;
+        let mut guarded = proto == V::NULL || self.prototype_epoch(proto).is_some();
+        loop {
+            if !matches!(current.reference(), Some((K::Object | K::Instance, _))) {
+                let (found, _) = self.lookup_walk::<false>(current, Key::Word(key))?;
+                return Ok(Some(found));
+            }
+            let cur_own = self.own_object(current)?;
+            let cur_shape = self.object_shape(cur_own)?;
+            if !first {
+                guarded &= cur_own == self.state.object_proto || self.has_cell(cur_own);
+            }
+            if let Some((slot, val)) = self.property(cur_own, Key::Word(key))? {
+                if guarded {
+                    self.caches.record_dyn_get(
+                        (own_shape.0, proto.bits(), atom),
+                        fast_map::DynGetSlot {
+                            owner: if first { V::NULL } else { cur_own },
+                            offset: slot,
+                            fuel: self.state.fuel - before,
+                            is_dict: cur_shape == shape::DICTIONARY,
+                        },
+                    );
+                }
+                return Ok(Some(Lookup::Ordinary(Some(val))));
+            }
+            self.spend(1)?;
+            #[cfg(debug_assertions)]
+            counts::bump(&self.state.counts.prototype_steps, 1);
+            current = self.proto_of(current)?;
+            if current == V::NULL {
+                if guarded {
+                    self.caches.record_dyn_get(
+                        (own_shape.0, proto.bits(), atom),
+                        fast_map::DynGetSlot {
+                            owner: V::UNDEFINED,
+                            offset: 0,
+                            fuel: self.state.fuel - before,
+                            is_dict: false,
+                        },
+                    );
+                }
+                return Ok(Some(Lookup::Ordinary(None)));
+            }
+            first = false;
+        }
+    }
+
+    fn try_add_prop_fast(&mut self, obj: V, atom: u32, key: Key<'_>, value: V) -> Run<bool> {
+        if !self.state.views.is_empty()
+            || self.fuel_version() < 6
+            || self.seeded(counts::Seed::ShapedKeys)
+            || self.seeded(counts::Seed::ReserveBeforeFit)
+            || self.seeded(counts::Seed::SymbolDictionary)
+            || self.seeded(counts::Seed::KeyBytes)
+            || self.seeded(counts::Seed::PropertyKind)
+        {
+            return Ok(false);
+        }
+        let own = self.own_object(obj)?;
+        let Some((_, own_id)) = own.reference() else {
+            return Ok(false);
+        };
+        if self.state.attributes.contains_key(&own_id) {
+            return Ok(false);
+        }
+        let own_shape = self.object_shape(own)?;
+        if own_shape == shape::DICTIONARY {
+            return Ok(false);
+        }
+        let proto = self.proto_of(obj)?;
+        if let Some(&entry) = self.caches.add_prop.get(&(own_shape.0, proto.bits(), atom)) {
+            debit(&mut self.remaining, &mut self.state.fuel, entry.fuel)?;
+            self.add_shaped_direct(own, entry.next_shape, value)?;
+            return Ok(true);
+        }
+        // Only cache additions when the prototype chain is plain and guarded.
+        if proto != V::NULL && self.prototype_epoch(proto).is_none() {
+            return Ok(false);
+        }
+        let before = self.state.fuel;
+        let mut current = proto;
+        while current != V::NULL {
+            if !matches!(current.reference(), Some((K::Object | K::Instance, _))) {
+                return Ok(false);
+            }
+            let cur_own = self.own_object(current)?;
+            if cur_own != self.state.object_proto && !self.has_cell(cur_own) {
+                return Ok(false);
+            }
+            if self.property(cur_own, key)?.is_some() {
+                return Ok(false);
+            }
+            self.spend(1)?;
+            current = self.proto_of(current)?;
+        }
+        let proto_fuel = self.state.fuel - before;
+        let next = match key {
+            Key::Name(bytes) => self.transition(own_shape, bytes)?,
+            Key::Word(v) if self.kind_matches(v, K::String) => {
+                self.transition_string_value(own_shape, v)?
+            }
+            Key::Word(v)
+                if self.fuel_version() >= 7
+                    && self
+                        .state
+                        .shapes
+                        .count(own_shape)
+                        .is_some_and(|n| n < shape::SYMBOL_FIELDS) =>
+            {
+                self.transition_symbol(own_shape, v)?
+            }
+            Key::Word(_) => return Ok(false),
+        };
+        if next == shape::DICTIONARY {
+            return Ok(false);
+        }
+        self.caches.record_add_prop(
+            (own_shape.0, proto.bits(), atom),
+            fast_map::AddPropSlot {
+                next_shape: next,
+                fuel: proto_fuel,
+            },
+        );
+        self.add_shaped_direct(own, next, value)?;
+        Ok(true)
     }
     /// Adds `value` as a shaped object's next field without moving it: the
     /// shape word changes and the value is appended to the inline words or
@@ -379,8 +606,9 @@ impl Realm {
                 } else {
                     let raw = reg(c);
                     if op == GetElem
-                        && raw.as_number().is_some()
-                        && matches!(obj.reference(), Some((K::Array | K::TypedArray, _)))
+                        && (matches!(raw.reference(), Some((K::String | K::Symbol, _)))
+                            || (raw.as_number().is_some()
+                                && matches!(obj.reference(), Some((K::Array | K::TypedArray, _)))))
                     {
                         Key::Word(raw)
                     } else {
@@ -391,29 +619,32 @@ impl Realm {
                 let named =
                     op == GetProp && matches!(obj.reference(), Some((K::Object | K::Instance, _)));
                 let before = self.state.fuel;
-                let slot = if named {
-                    self.named_slot(obj, c, d, true)?
-                } else {
-                    None
-                };
-                let found = match slot {
-                    Some((_, ic::ABSENT)) => Lookup::Ordinary(None),
-                    Some((owner, offset)) => {
-                        Lookup::Ordinary(Some(self.slot_value(owner, offset)?))
-                    }
-                    None => {
-                        let (found, guarded) = if named {
-                            self.lookup_walk::<true>(obj, k)?
-                        } else {
-                            self.lookup_walk::<false>(obj, k)?
-                        };
-                        let guarded =
-                            guarded || (named && self.seeded(counts::Seed::AdmissionWalk));
-                        if guarded && matches!(found, Lookup::Ordinary(None)) {
-                            self.remember_absent(obj, c, d, self.state.fuel - before)?;
+                let found = if named {
+                    match self.named_slot(obj, c, d, true)? {
+                        Some((_, ic::ABSENT)) => Lookup::Ordinary(None),
+                        Some((owner, offset)) => {
+                            Lookup::Ordinary(Some(self.slot_value(owner, offset)?))
                         }
-                        found
+                        None => {
+                            let (found, guarded) = self.lookup_walk::<true>(obj, k)?;
+                            let guarded = guarded || self.seeded(counts::Seed::AdmissionWalk);
+                            if guarded && matches!(found, Lookup::Ordinary(None)) {
+                                self.remember_absent(obj, c, d, self.state.fuel - before)?;
+                            }
+                            found
+                        }
                     }
+                } else if op == GetElem
+                    && matches!(obj.reference(), Some((K::Object | K::Instance, _)))
+                    && matches!(k, Key::Word(w) if matches!(w.reference(), Some((K::String | K::Symbol, _))))
+                {
+                    let Key::Word(w) = k else { unreachable!() };
+                    match self.dynamic_lookup(obj, w)? {
+                        Some(found) => found,
+                        None => self.lookup_walk::<false>(obj, k)?.0,
+                    }
+                } else {
+                    self.lookup_walk::<false>(obj, k)?.0
                 };
                 let v = match found {
                     Lookup::Ordinary(value) => value.unwrap_or(V::UNDEFINED),
@@ -450,12 +681,33 @@ impl Realm {
                     )?;
                     return Ok(Control::Next);
                 }
-                let slot = if matches!(obj.reference(), Some((K::Object | K::Instance, _))) {
+                let is_plain = matches!(obj.reference(), Some((K::Object | K::Instance, _)));
+                let slot = if is_plain {
                     self.named_slot(obj, b, d, false)?
                 } else {
                     None
                 };
                 if let Some((own, offset)) = slot {
+                    let own_id = own.reference().unwrap().1;
+                    if !self.state.attributes.contains_key(&own_id) && self.state.views.is_empty() {
+                        let (slot_owner, idx) = self.slot_location(own, offset)?;
+                        let current = heap::word_at(self.state.heap.bytes(slot_owner)?, idx)?;
+                        if self.kind_matches(current, K::Getter) {
+                            let setter = self.setter(current)?;
+                            self.dispatch_call(
+                                setter,
+                                obj,
+                                vec![value],
+                                false,
+                                call::DISCARD,
+                                host,
+                            )?;
+                            return Ok(Control::Next);
+                        }
+                        self.caches.note_object_write(own_id);
+                        self.state.heap.set_word(slot_owner, idx, value)?;
+                        return Ok(Control::Next);
+                    }
                     let current = self.slot_value(own, offset)?;
                     if self.kind_matches(current, K::Getter) {
                         let setter = self.setter(current)?;
@@ -466,6 +718,14 @@ impl Realm {
                     self.changed(own);
                     self.put_slot(own, offset, value)?;
                 } else {
+                    if is_plain {
+                        let atom = self.caches.constant_atoms[b as usize];
+                        if atom != u32::MAX
+                            && self.try_add_prop_fast(obj, atom, Key::Name(key(b)), value)?
+                        {
+                            return Ok(Control::Next);
+                        }
+                    }
                     let k = self.constant_string(b as usize, key(b))?;
                     self.root(k)?;
                     self.dispatch_assignment(obj, k, value, host)?;
@@ -500,8 +760,59 @@ impl Realm {
                             return Ok(Control::Next);
                         }
                     }
+                } else if matches!(obj.reference(), Some((K::Object | K::Instance, _)))
+                    && matches!(key.reference(), Some((K::String | K::Symbol, _)))
+                    && self.state.views.is_empty()
+                {
+                    let own = self.own_object(obj)?;
+                    let own_id = own.reference().unwrap().1;
+                    if !self.state.attributes.contains_key(&own_id) {
+                        let own_shape = self.object_shape(own)?;
+                        if own_shape != shape::DICTIONARY {
+                            if let Some(atom) = self.key_atom(Key::Word(key)) {
+                                if let Some(&(slot, fuel)) =
+                                    self.caches.shape_slots.get(&(own_shape.0, atom))
+                                {
+                                    debit(&mut self.remaining, &mut self.state.fuel, fuel)?;
+                                    if slot != fast_map::CACHE_ABSENT {
+                                        let (slot_owner, idx) = self.slot_location(own, slot)?;
+                                        let current =
+                                            heap::word_at(self.state.heap.bytes(slot_owner)?, idx)?;
+                                        if self.kind_matches(current, K::Getter) {
+                                            let setter = self.setter(current)?;
+                                            self.dispatch_call(
+                                                setter,
+                                                obj,
+                                                vec![value],
+                                                false,
+                                                call::DISCARD,
+                                                host,
+                                            )?;
+                                            return Ok(Control::Next);
+                                        }
+                                        self.caches.note_object_write(own_id);
+                                        self.state.heap.set_word(slot_owner, idx, value)?;
+                                        return Ok(Control::Next);
+                                    }
+                                    if self.try_add_prop_fast(obj, atom, Key::Word(key), value)? {
+                                        return Ok(Control::Next);
+                                    }
+                                } else if self.shaped_slot(own_shape, Key::Word(key))?.is_none()
+                                    && self.try_add_prop_fast(obj, atom, Key::Word(key), value)?
+                                {
+                                    return Ok(Control::Next);
+                                }
+                            }
+                        }
+                    }
+                    self.dispatch_assignment(obj, key, value, host)?;
+                    return Ok(Control::Next);
                 }
-                let key = self.to_property_key(key, host)?;
+                let key = if matches!(key.reference(), Some((K::String | K::Symbol, _))) {
+                    key
+                } else {
+                    self.to_property_key(key, host)?
+                };
                 if typed {
                     if let Some(index) = self.element_index(key)? {
                         self.typed()?.write(self, obj, index, value, host)?;
@@ -746,12 +1057,32 @@ impl Realm {
                 return Ok(Control::Next);
             }
             HasProperty => {
-                let (key, object) = (reg(b), reg(c));
+                let (raw_key, object) = (reg(b), reg(c));
                 if !object.is_object() {
                     return Err(type_error());
                 }
-                let key = self.to_property_key(key, host)?;
-                V::bool(self.has_property(object, Key::Word(key), host)?)
+                let key = if matches!(raw_key.reference(), Some((K::String | K::Symbol, _))) {
+                    raw_key
+                } else {
+                    self.to_property_key(raw_key, host)?
+                };
+                if matches!(object.reference(), Some((K::Object | K::Instance, _))) {
+                    if let Some(found) = self.dynamic_lookup(object, key)? {
+                        match found {
+                            internal_methods::Lookup::Ordinary(v) => V::bool(v.is_some()),
+                            internal_methods::Lookup::Namespace(ns) => {
+                                V::bool(self.namespace_find(ns, Key::Word(key))?.is_some())
+                            }
+                            internal_methods::Lookup::Exotic(proxy) => {
+                                V::bool(self.proxy_has(proxy, key, host)?)
+                            }
+                        }
+                    } else {
+                        V::bool(self.has_property(object, Key::Word(key), host)?)
+                    }
+                } else {
+                    V::bool(self.has_property(object, Key::Word(key), host)?)
+                }
             }
             Getter => {
                 let cb = reg(b);

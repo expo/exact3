@@ -13,11 +13,17 @@
 use exact_js_syntax::hir::*;
 use std::collections::HashSet;
 
-pub(super) fn cell_requirements(module: &Module, bodies: &[(Id, &[Stmt])]) -> Vec<bool> {
+pub(super) struct BindingAnalysis {
+    pub(super) needs_cell: Vec<bool>,
+    pub(super) needs_tdz: Vec<bool>,
+}
+
+pub(super) fn analyze(module: &Module, bodies: &[(Id, &[Stmt])]) -> BindingAnalysis {
     let n = module.symbols.len();
     let mut analyzer = Analyzer {
         symbols: &module.symbols,
         needs_cell: vec![false; n],
+        needs_tdz: vec![false; n],
         decl_writes: vec![0; n],
         loop_depth: 0,
     };
@@ -28,18 +34,27 @@ pub(super) fn cell_requirements(module: &Module, bodies: &[(Id, &[Stmt])]) -> Ve
         let mut init = HashSet::new();
         analyzer.check_block(body, scope, &mut init);
     }
-    // Only captured non-global symbols ever use cells.
+    // Only captured non-global symbols ever use cells; lexical globals keep TDZ checks.
     for (i, sym) in module.symbols.iter().enumerate() {
         if !sym.captured || sym.global {
             analyzer.needs_cell[i] = false;
         }
+        if !sym.lexical {
+            analyzer.needs_tdz[i] = false;
+        } else if sym.global {
+            analyzer.needs_tdz[i] = true;
+        }
     }
-    analyzer.needs_cell
+    BindingAnalysis {
+        needs_cell: analyzer.needs_cell,
+        needs_tdz: analyzer.needs_tdz,
+    }
 }
 
 struct Analyzer<'a> {
     symbols: &'a [Symbol],
     needs_cell: Vec<bool>,
+    needs_tdz: Vec<bool>,
     decl_writes: Vec<u32>,
     loop_depth: usize,
 }
@@ -47,6 +62,20 @@ struct Analyzer<'a> {
 impl<'a> Analyzer<'a> {
     fn mark_cell(&mut self, id: Id) {
         self.needs_cell[id] = true;
+    }
+
+    fn mark_tdz(&mut self, id: Id) {
+        self.needs_tdz[id] = true;
+    }
+
+    fn check_tdz_use(&mut self, id: Id, scope: Id, init: &HashSet<Id>) {
+        let sym = &self.symbols[id];
+        if !sym.lexical {
+            return;
+        }
+        if sym.global || (sym.owner == scope && !init.contains(&id)) {
+            self.needs_tdz[id] = true;
+        }
     }
 
     fn record_decl_write(&mut self, id: Id, force_cell: bool) {
@@ -85,6 +114,7 @@ impl<'a> Analyzer<'a> {
             }
             StmtKind::Function(id, fun) => {
                 self.mark_cell(*id);
+                self.mark_tdz(*id);
                 self.scan_fn(fun);
             }
             StmtKind::If(c, yes, no) => {
@@ -231,15 +261,20 @@ impl<'a> Analyzer<'a> {
     fn scan_class(&mut self, class: &Class) {
         if let Some(id) = class.binding {
             self.mark_cell(id);
+            self.mark_tdz(id);
         }
         self.mark_cell(class.prototype);
+        self.mark_tdz(class.prototype);
         self.mark_cell(class.value);
+        self.mark_tdz(class.value);
         if let Some((id, expr)) = &class.heritage {
             self.mark_cell(*id);
+            self.mark_tdz(*id);
             self.scan_expr(expr);
         }
         for &(_, id) in &class.private_names {
             self.mark_cell(id);
+            self.mark_tdz(id);
         }
         if let Some(ctor) = &class.constructor {
             self.scan_fn(ctor);
@@ -590,11 +625,11 @@ impl<'a> Analyzer<'a> {
             | ExprKind::Bool(_)
             | ExprKind::Null
             | ExprKind::Undefined
-            | ExprKind::Local(_)
             | ExprKind::Global(_)
             | ExprKind::CheckedThis(_)
             | ExprKind::RegExp(..)
             | ExprKind::BigInt(_) => {}
+            ExprKind::Local(id) => self.check_tdz_use(*id, scope, init),
             ExprKind::Function(fun) => {
                 self.verify_closure_captures_fn(fun, scope, init);
                 self.check_fn(fun);
@@ -733,6 +768,7 @@ impl<'a> Analyzer<'a> {
             let sym = &self.symbols[id];
             if sym.captured && !sym.global && sym.owner == owner_scope && !init.contains(&id) {
                 self.needs_cell[id] = true;
+                self.needs_tdz[id] = true;
             }
         }
     }
@@ -749,6 +785,7 @@ impl<'a> Analyzer<'a> {
             let sym = &self.symbols[id];
             if sym.captured && !sym.global && sym.owner == owner_scope && !init.contains(&id) {
                 self.needs_cell[id] = true;
+                self.needs_tdz[id] = true;
             }
         }
     }

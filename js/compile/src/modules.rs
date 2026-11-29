@@ -159,7 +159,9 @@ impl<'a> Compiler<'a> {
             .iter()
             .map(|part| (part.root, part.body.as_slice()))
             .collect();
-        self.needs_cell = captures::cell_requirements(self.m, &bodies);
+        let analysis = captures::analyze(self.m, &bodies);
+        self.needs_cell = analysis.needs_cell;
+        self.needs_tdz = analysis.needs_tdz;
         for (&from, to) in &graph.aliases {
             self.globals.insert(from, self.globals[to]);
         }

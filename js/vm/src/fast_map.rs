@@ -74,6 +74,21 @@ pub(crate) const CACHE_ABSENT: usize = usize::MAX;
 /// Cap on derived cache entries to bound native memory.
 const CACHE_LIMIT: usize = 65_536;
 
+#[derive(Clone, Copy)]
+pub(crate) struct DynGetSlot {
+    /// `V::NULL` = own object, `V::UNDEFINED` = absent, else prototype owner `K::Object`.
+    pub(crate) owner: V,
+    pub(crate) offset: usize,
+    pub(crate) fuel: u64,
+    pub(crate) is_dict: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct AddPropSlot {
+    pub(crate) next_shape: ShapeId,
+    pub(crate) fuel: u64,
+}
+
 /// Runtime-only interned property key atoms and O(1) shape/dictionary caches.
 #[derive(Default)]
 pub(crate) struct PropertyCaches {
@@ -91,6 +106,14 @@ pub(crate) struct PropertyCaches {
     pub(crate) dict_slots: FastMap<(u32, u32), (usize, u64)>,
     /// Presence bitmap of dictionary handle ids currently cached in `dict_slots`.
     dict_present: Vec<u64>,
+    /// `(own_shape_id, proto_bits, key_atom) -> resolved slot or absence`.
+    pub(crate) dyn_get: FastMap<(u32, u64, u32), DynGetSlot>,
+    /// `(own_shape_id, proto_bits, key_atom) -> transition target when adding property`.
+    pub(crate) add_prop: FastMap<(u32, u64, u32), AddPropSlot>,
+    /// `constructor_bits -> (prototype_obj, fuel)` for ordinary `instanceof`.
+    pub(crate) instanceof_cache: FastMap<u64, (V, u64)>,
+    /// Own object handle ids whose mutation invalidates `instanceof_cache`.
+    instanceof_watched: Vec<u32>,
 }
 
 impl PropertyCaches {
@@ -106,6 +129,8 @@ impl PropertyCaches {
             self.shape_edges.clear();
             self.dict_slots.clear();
             self.dict_present.clear();
+            self.dyn_get.clear();
+            self.add_prop.clear();
             self.next_atom = 0;
         }
         let id = self.next_atom;
@@ -194,6 +219,7 @@ impl PropertyCaches {
         {
             self.dict_slots.clear();
             self.dict_present.clear();
+            self.dyn_get.clear();
         }
     }
 
@@ -202,10 +228,76 @@ impl PropertyCaches {
             self.dict_slots.clear();
             self.dict_present.clear();
         }
+        self.dyn_get.clear();
+        self.add_prop.clear();
+        self.clear_instanceof();
     }
 
     pub(crate) fn forget_shapes(&mut self) {
         self.shape_slots.clear();
         self.shape_edges.clear();
+        self.dyn_get.clear();
+        self.add_prop.clear();
+    }
+
+    #[inline]
+    pub(crate) fn clear_proto_caches(&mut self) {
+        if !self.dyn_get.is_empty() {
+            self.dyn_get.clear();
+        }
+        if !self.add_prop.is_empty() {
+            self.add_prop.clear();
+        }
+        self.clear_instanceof();
+    }
+
+    #[inline]
+    pub(crate) fn record_dyn_get(&mut self, key: (u32, u64, u32), slot: DynGetSlot) {
+        if self.dyn_get.len() >= CACHE_LIMIT {
+            self.dyn_get.clear();
+        }
+        self.dyn_get.insert(key, slot);
+    }
+
+    #[inline]
+    pub(crate) fn record_add_prop(&mut self, key: (u32, u64, u32), slot: AddPropSlot) {
+        if self.add_prop.len() >= CACHE_LIMIT {
+            self.add_prop.clear();
+        }
+        self.add_prop.insert(key, slot);
+    }
+
+    #[inline]
+    pub(crate) fn record_instanceof(
+        &mut self,
+        target_bits: u64,
+        proto: V,
+        fuel: u64,
+        watched: &[u32],
+    ) {
+        if self.instanceof_cache.len() >= 256 {
+            self.clear_instanceof();
+        }
+        self.instanceof_cache.insert(target_bits, (proto, fuel));
+        for &id in watched {
+            if !self.instanceof_watched.contains(&id) {
+                self.instanceof_watched.push(id);
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn note_object_write(&mut self, obj_id: u32) {
+        if !self.instanceof_watched.is_empty() && self.instanceof_watched.contains(&obj_id) {
+            self.clear_instanceof();
+        }
+    }
+
+    #[inline]
+    pub(crate) fn clear_instanceof(&mut self) {
+        if !self.instanceof_cache.is_empty() {
+            self.instanceof_cache.clear();
+            self.instanceof_watched.clear();
+        }
     }
 }
