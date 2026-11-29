@@ -8,6 +8,7 @@ mod dispatch;
 mod door;
 mod enumeration;
 mod errors;
+mod fast_map;
 mod functions;
 mod gc;
 mod generators;
@@ -176,6 +177,7 @@ struct Construction {
 pub struct Realm {
     _holder: Option<heap::Holder>,
     feedback: ic::Feedback,
+    caches: fast_map::PropertyCaches,
     /// The string each string constant of the program last evaluated to,
     /// by constant index, with the string generation it was made in. An
     /// entry of an earlier generation is empty: the generation advances at
@@ -311,9 +313,14 @@ impl Realm {
             .ok_or_else(|| Refusal::new("Generation", "generation exhausted"))?;
         generations.set(generation);
         let reserve = gc::mark_reserve(state.limits.heap_bytes);
+        let mut caches = fast_map::PropertyCaches::default();
+        if let Some(p) = state.program.as_ref() {
+            caches.populate_constants(&p.0.constants);
+        }
         Ok(Self {
             _holder: None,
             feedback: ic::Feedback::for_shapes(generation),
+            caches,
             constant_strings: state
                 .program
                 .as_ref()

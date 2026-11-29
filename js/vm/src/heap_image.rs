@@ -250,6 +250,7 @@ impl Heap {
                 _ => return Err(invalid("location tag")),
             };
             h.live[h.pool(&loc).map_err(|_| invalid("slot pool"))?] += 1;
+            h.live_total += 1;
             if bounds != BufferBounds::default() {
                 require(
                     h.committed

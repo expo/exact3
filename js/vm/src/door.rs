@@ -361,6 +361,7 @@ impl JsRealm for Realm {
         self.finish(result)?;
         self.state.globals.resize(n, V::UNDEFINED);
         self.constant_strings = code.0.empty_string_cache();
+        self.caches.populate_constants(&code.0.constants);
         self.state.program = Some(code);
         Ok(())
     }

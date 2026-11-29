@@ -358,7 +358,47 @@ impl Shapes {
     }
 }
 impl Realm {
+    /// Interns or looks up the runtime atom id for a property key.
+    #[inline]
+    pub(crate) fn key_atom(&mut self, key: seam::Key<'_>) -> Option<u32> {
+        match key {
+            seam::Key::Name(name) => Some(self.caches.intern_bytes(name)),
+            seam::Key::Word(value) => {
+                if let Some(atom) = fast_map::PropertyCaches::symbol_atom(value) {
+                    return Some(atom);
+                }
+                let id = value.handle_id(K::String)?;
+                if let Some(atom) = self.caches.cached_string_atom(id) {
+                    return Some(atom);
+                }
+                let bytes = self.state.heap.record_bytes(value, K::String).ok()?;
+                let atom = self.caches.intern_bytes(bytes);
+                self.caches.cache_string_atom(id, atom);
+                Some(atom)
+            }
+        }
+    }
+
     pub(super) fn shaped_slot(&mut self, shape: ShapeId, key: seam::Key<'_>) -> Run<Option<usize>> {
+        let seeded = self.seeded(counts::Seed::KeyBytes);
+        let atom = if !seeded { self.key_atom(key) } else { None };
+        if let Some(atom) = atom {
+            if let Some(&(slot, fuel)) = self.caches.shape_slots.get(&(shape.0, atom)) {
+                self.spend(fuel)?;
+                return Ok((slot != fast_map::CACHE_ABSENT).then_some(slot));
+            }
+        }
+        let before = self.state.fuel;
+        let result = self.shaped_slot_walk(shape, key)?;
+        if let Some(atom) = atom {
+            let slot = result.unwrap_or(fast_map::CACHE_ABSENT);
+            self.caches
+                .record_shape_slot(shape.0, atom, slot, self.state.fuel - before);
+        }
+        Ok(result)
+    }
+
+    fn shaped_slot_walk(&mut self, shape: ShapeId, key: seam::Key<'_>) -> Run<Option<usize>> {
         let name = match key {
             seam::Key::Name(name) => name,
             // A shape without symbol keys answers a symbol at once, as every
@@ -395,7 +435,45 @@ impl Realm {
     }
 
     pub(crate) fn transition(&mut self, parent: ShapeId, name: &[u8]) -> Run<ShapeId> {
-        self.transition_key(parent, ShapeKey::Name(name.into()))
+        let atom = self.caches.intern_bytes(name);
+        if let Some(&id) = self.caches.shape_edges.get(&(parent.0, atom)) {
+            return Ok(id);
+        }
+        let next = self.transition_key(parent, ShapeKey::Name(name.into()))?;
+        if next != DICTIONARY {
+            self.caches.record_shape_edge(parent.0, atom, next);
+        }
+        Ok(next)
+    }
+
+    pub(crate) fn transition_string_value(&mut self, parent: ShapeId, key: V) -> Run<ShapeId> {
+        if let Some(atom) = self.key_atom(seam::Key::Word(key)) {
+            if let Some(&id) = self.caches.shape_edges.get(&(parent.0, atom)) {
+                return Ok(id);
+            }
+            let bytes = self.state.heap.record_bytes(key, K::String)?.to_vec();
+            let next = self.transition_key(parent, ShapeKey::Name(bytes.into()))?;
+            if next != DICTIONARY {
+                self.caches.record_shape_edge(parent.0, atom, next);
+            }
+            return Ok(next);
+        }
+        let bytes = self.state.heap.bytes(key)?.to_vec();
+        self.transition(parent, &bytes)
+    }
+
+    pub(crate) fn transition_symbol(&mut self, parent: ShapeId, key: V) -> Run<ShapeId> {
+        if let Some(atom) = fast_map::PropertyCaches::symbol_atom(key) {
+            if let Some(&id) = self.caches.shape_edges.get(&(parent.0, atom)) {
+                return Ok(id);
+            }
+            let next = self.transition_key(parent, ShapeKey::Symbol(key.bits()))?;
+            if next != DICTIONARY {
+                self.caches.record_shape_edge(parent.0, atom, next);
+            }
+            return Ok(next);
+        }
+        self.transition_key(parent, ShapeKey::Symbol(key.bits()))
     }
 
     pub(crate) fn transition_key(&mut self, parent: ShapeId, key: ShapeKey) -> Run<ShapeId> {
@@ -497,7 +575,10 @@ impl Realm {
             let overflow = heap::word_at(record, INLINE + 1)?;
             heap::word_at(heap.bytes(overflow)?, index - INLINE - 1)?
         };
-        if v == V::UNDEFINED && self.state.views.contains_key(&obj.reference().unwrap().1) {
+        if v == V::UNDEFINED
+            && !self.state.views.is_empty()
+            && self.state.views.contains_key(&obj.reference().unwrap().1)
+        {
             self.read_view_slot(obj, slot)
         } else {
             Ok(v)
@@ -540,7 +621,26 @@ impl Realm {
         }
         Ok(out)
     }
+    pub(super) fn new_shaped_object(&mut self, shape: ShapeId, fields: usize) -> Run<V> {
+        let mut buf = [V::UNDEFINED; 1 + INLINE + 1];
+        buf[0] = V::number(shape.0 as f64);
+        let len = if fields > INLINE {
+            let extra = vec![V::UNDEFINED; fields - INLINE];
+            let overflow = self.record(K::Slots, &extra, None)?;
+            self.root(overflow)?;
+            buf[1 + INLINE] = overflow;
+            1 + INLINE + 1
+        } else {
+            1 + fields
+        };
+        self.record(K::Object, &buf[..len], None)
+    }
     pub(super) fn pack_object(&mut self, shape: ShapeId, pairs: &[V], old: Option<V>) -> Run<V> {
+        if let Some(old_obj) = old {
+            if let Some((_, id)) = old_obj.reference() {
+                self.caches.invalidate_dict(id);
+            }
+        }
         let mut words = vec![V::number(shape.0 as f64)];
         if shape == DICTIONARY {
             words.extend_from_slice(pairs)

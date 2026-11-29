@@ -11,7 +11,7 @@ struct Marker<'a> {
     /// bit each; empty while no shape names a symbol.
     seen: Vec<u64>,
     shape_nodes: u64,
-    attributes: &'a BTreeMap<u32, properties::Attributes>,
+    attributes: &'a properties::AttributeTable,
     private: &'a BTreeMap<u32, V>,
     stack: &'a mut Vec<u32>,
     limit: usize,
@@ -72,7 +72,7 @@ impl Marker<'_> {
         }
         e.scanned = true;
         let kind = e.kind;
-        if let Some(attr) = self.attributes.get(&id) {
+        if let Some(attr) = self.attributes.get_uncounted(id) {
             if let Some(proto) = attr.prototype {
                 self.mark(proto);
             }
@@ -80,8 +80,10 @@ impl Marker<'_> {
                 self.mark(own);
             }
         }
-        if let Some(&bag) = self.private.get(&id) {
-            self.mark(bag);
+        if !self.private.is_empty() {
+            if let Some(&bag) = self.private.get(&id) {
+                self.mark(bag);
+            }
         }
         self.visit()?;
         if matches!(kind, K::ArrayBuffer | K::String | K::BigInt) {
@@ -387,31 +389,41 @@ impl Realm {
             let generation = self.generations.get().saturating_add(1);
             self.generations.set(generation);
             self.feedback.forget_shapes(generation);
+            self.caches.forget_shapes();
         }
 
+        self.caches.clear_dicts();
+        let has_views = !self.state.views.is_empty();
+        let has_private = !self.state.private.is_empty();
         let mut retained = 0;
         for id in 0..self.state.heap.entries.len() {
             #[cfg(debug_assertions)]
             counts::bump(&self.state.counts.collector_slots, 1);
-            if self.state.heap.entries[id]
-                .as_ref()
-                .is_some_and(|e| !e.marked)
-            {
-                if let Some(v) = self.state.views.remove(&(id as u32)) {
-                    self.state.view_bytes -= v.charge;
+            if let Some(e) = self.state.heap.entries[id].as_ref() {
+                if !e.marked {
+                    let kind = e.kind;
+                    let uid = id as u32;
+                    if has_views {
+                        if let Some(v) = self.state.views.remove(&uid) {
+                            self.state.view_bytes -= v.charge;
+                        }
+                    }
+                    if kind == K::String {
+                        self.caches.clear_string_atom(uid);
+                        if let Some(idx) = self.state.strings.remove(&uid) {
+                            self.state.index_bytes -= 64 + 4 * idx.offsets.len()
+                        }
+                    }
+                    if let Some(row) = self.state.attributes.sweep(&uid) {
+                        self.state.attr_bytes -= row.charge()
+                    }
+                    if has_private && self.state.private.remove(&uid).is_some() {
+                        self.state.attr_bytes -= 24;
+                    }
+                    self.state.heap.remove(uid)?
+                } else {
+                    retained = id + 1;
                 }
-                if let Some(idx) = self.state.strings.remove(&(id as u32)) {
-                    self.state.index_bytes -= 64 + 4 * idx.offsets.len()
-                }
-                if let Some(row) = self.state.attributes.sweep(&(id as u32)) {
-                    self.state.attr_bytes -= row.charge()
-                }
-                if self.state.private.remove(&(id as u32)).is_some() {
-                    self.state.attr_bytes -= 24;
-                }
-                self.state.heap.remove(id as u32)?
-            } else if self.state.heap.entries[id].is_some() {
-                retained = id + 1;
             }
         }
         let heap = &mut self.state.heap;

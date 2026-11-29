@@ -93,6 +93,7 @@ pub(crate) struct Heap {
     pub free_ids: [Vec<u32>; 15],
     pub free_handle_classes: u16,
     pub live: [usize; 15],
+    pub live_total: usize,
     pub pages: Vec<Option<Page>>,
     pub free: [Vec<(u32, u16)>; 14],
     pub open: [Option<u32>; 14],
@@ -180,6 +181,7 @@ impl Heap {
             free_ids: Default::default(),
             free_handle_classes: 0,
             live: [0; 15],
+            live_total: 0,
             pages: vec![],
             free: Default::default(),
             open: [None; 14],
@@ -241,7 +243,7 @@ impl Heap {
     pub fn slot_charge(&self) -> usize {
         let len = self.entries.len();
         if self.releases_slots {
-            let live: usize = self.live.iter().sum();
+            let live = self.live_total;
             live.saturating_mul(SLOT)
                 .saturating_add(len.saturating_sub(live).saturating_mul(VACANT_SLOT))
         } else {
@@ -252,8 +254,7 @@ impl Heap {
     /// threshold counts once rather than twice.
     pub fn vacant_charge(&self) -> usize {
         if self.releases_slots {
-            let live: usize = self.live.iter().sum();
-            self.entries.len().saturating_sub(live) * VACANT_SLOT
+            self.entries.len().saturating_sub(self.live_total) * VACANT_SLOT
         } else {
             0
         }
@@ -530,6 +531,7 @@ impl Heap {
         let loc = self.location(payload, old)?;
         let c = self.pool(&loc)?;
         self.live[c] += 1;
+        self.live_total += 1;
         self.reserve_sweep(c);
         let entry = Entry {
             elements,
@@ -547,6 +549,7 @@ impl Heap {
                 self.buffer_epoch = self.buffer_epoch.saturating_add(1);
             }
             self.live[self.pool(&old.loc)?] -= 1;
+            self.live_total -= 1;
             let same = matches!((&old.loc,&self.get(v)?.loc),
                 (Location::Small{page:a,slot:b,..},Location::Small{page:c,slot:d,..}) if a==c&&b==d);
             if !same {
@@ -776,6 +779,7 @@ impl Heap {
         }
         let c = self.pool(&e.loc)?;
         self.live[c] -= 1;
+        self.live_total -= 1;
         self.release(e.loc, true)?;
         self.free_ids[c].push(id);
         self.free_handle_classes |= 1 << c;

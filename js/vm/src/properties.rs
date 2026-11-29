@@ -5,56 +5,100 @@ use exact_js_builtins_core::Operation as Op;
 use heap::type_error;
 use seam::Key;
 use wire::{require, Checked, Reader, WriteWire};
-/// Every object's attribute row, by handle id. Each keyed lookup a program's
-/// execution makes goes through this table, which counts it in development
-/// builds; the collector's sweep, counted by its collections, does not.
+/// Every object's attribute row, by handle id. A 1-bit presence bitmap rejects
+/// the common attribute-free objects in one load before probing the hash map.
 #[derive(Clone, Default)]
 pub(super) struct AttributeTable {
-    rows: BTreeMap<u32, Attributes>,
+    present: Vec<u64>,
+    rows: fast_map::FastMap<u32, Attributes>,
     #[cfg(debug_assertions)]
     pub(super) probes: Cell<u64>,
 }
 impl AttributeTable {
+    #[inline(always)]
     fn probe(&self) {
         #[cfg(debug_assertions)]
         self.probes.set(self.probes.get() + 1);
     }
+    #[inline(always)]
+    fn has_bit(&self, id: u32) -> bool {
+        let word = (id as usize) >> 6;
+        self.present
+            .get(word)
+            .is_some_and(|&bits| bits & (1u64 << (id & 63)) != 0)
+    }
+    #[inline]
+    fn set_bit(&mut self, id: u32) {
+        let word = (id as usize) >> 6;
+        if word >= self.present.len() {
+            self.present.resize(word + 1, 0);
+        }
+        self.present[word] |= 1u64 << (id & 63);
+    }
+    #[inline(always)]
+    fn clear_bit(&mut self, id: u32) {
+        if let Some(word) = self.present.get_mut((id as usize) >> 6) {
+            *word &= !(1u64 << (id & 63));
+        }
+    }
+    #[inline(always)]
+    pub(super) fn get_uncounted(&self, id: u32) -> Option<&Attributes> {
+        if !self.has_bit(id) {
+            return None;
+        }
+        self.rows.get(&id)
+    }
+    #[inline(always)]
     pub(super) fn get(&self, id: &u32) -> Option<&Attributes> {
         self.probe();
+        if !self.has_bit(*id) {
+            return None;
+        }
         self.rows.get(id)
     }
+    #[inline(always)]
     pub(super) fn get_mut(&mut self, id: &u32) -> Option<&mut Attributes> {
         self.probe();
+        if !self.has_bit(*id) {
+            return None;
+        }
         self.rows.get_mut(id)
     }
+    #[inline(always)]
     pub(super) fn contains_key(&self, id: &u32) -> bool {
         self.probe();
-        self.rows.contains_key(id)
+        self.has_bit(*id)
     }
+    #[inline]
     pub(super) fn entry(
         &mut self,
         id: u32,
-    ) -> std::collections::btree_map::Entry<'_, u32, Attributes> {
+    ) -> std::collections::hash_map::Entry<'_, u32, Attributes> {
         self.probe();
+        self.set_bit(id);
         self.rows.entry(id)
     }
     pub(super) fn insert(&mut self, id: u32, row: Attributes) -> Option<Attributes> {
         self.probe();
+        self.set_bit(id);
         self.rows.insert(id, row)
     }
+    #[inline(always)]
     pub(super) fn sweep(&mut self, id: &u32) -> Option<Attributes> {
+        if !self.has_bit(*id) {
+            return None;
+        }
+        self.clear_bit(*id);
         self.rows.remove(id)
     }
-}
-impl core::ops::Deref for AttributeTable {
-    type Target = BTreeMap<u32, Attributes>;
-    fn deref(&self) -> &Self::Target {
-        &self.rows
+    pub(super) fn len(&self) -> usize {
+        self.rows.len()
     }
-}
-impl core::ops::DerefMut for AttributeTable {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.rows
+    /// Canonical handle-id order for snapshot encoding.
+    pub(super) fn iter(&self) -> std::vec::IntoIter<(&u32, &Attributes)> {
+        let mut items: Vec<_> = self.rows.iter().collect();
+        items.sort_unstable_by_key(|&(&id, _)| id);
+        items.into_iter()
     }
 }
 #[derive(Clone, Default)]

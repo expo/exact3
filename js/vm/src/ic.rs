@@ -81,7 +81,7 @@ impl core::ops::Index<&u32> for FunctionSites {
 #[derive(Default)]
 pub(crate) struct Feedback {
     functions: FunctionSites,
-    mega: BTreeMap<(ShapeId, u32), Slot>,
+    mega: fast_map::FastMap<(u32, u32), Slot>,
     pub stats: IcStats,
     pub epoch: u32,
     shapes_generation: u64,
@@ -333,7 +333,7 @@ impl Realm {
         let cached = if cache.mega {
             #[cfg(debug_assertions)]
             counts::bump(&self.state.counts.feedback_probes, 1);
-            self.feedback.mega.get(&(shape, key))
+            self.feedback.mega.get(&(shape.0, key))
         } else {
             cache.entries.iter().find(|s| {
                 self.feedback.stats.shape_comparisons += 1;
@@ -485,16 +485,19 @@ impl Realm {
                     self.feedback.mega.clear();
                 }
                 for s in cache.entries.drain(..) {
-                    self.feedback.mega.insert((s.shape, s.key), s);
+                    self.feedback.mega.insert((s.shape.0, s.key), s);
                 }
             }
         }
         if cache.mega {
-            if self.feedback.mega.len() >= limit && !self.feedback.mega.contains_key(&(shape, key))
+            if self.feedback.mega.len() >= limit
+                && !self.feedback.mega.contains_key(&(shape.0, key))
             {
-                self.feedback.mega.pop_first();
+                if let Some(&first) = self.feedback.mega.keys().next() {
+                    self.feedback.mega.remove(&first);
+                }
             }
-            self.feedback.mega.insert((shape, key), slot);
+            self.feedback.mega.insert((shape.0, key), slot);
         }
         Ok(())
     }
@@ -610,7 +613,7 @@ mod tests {
                 restored
                     .feedback
                     .mega
-                    .insert((stale.shape, stale.key), stale);
+                    .insert((stale.shape.0, stale.key), stale);
             }
             restored.feedback.functions.insert(
                 0,

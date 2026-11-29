@@ -43,7 +43,37 @@ impl Realm {
                 .map(|i| Ok((i, self.slot_value(obj, i)?)))
                 .transpose();
         }
+        let seeded = self.seeded(counts::Seed::KeyBytes) || self.seeded(counts::Seed::PropertyKind);
+        let obj_id = obj.reference().unwrap().1;
+        let atom = if !seeded { self.key_atom(key) } else { None };
+        if let Some(atom) = atom {
+            if let Some(&(slot, fuel)) = self.caches.dict_slots.get(&(obj_id, atom)) {
+                debit(&mut self.remaining, &mut self.state.fuel, fuel)?;
+                if slot == fast_map::CACHE_ABSENT {
+                    return Ok(None);
+                }
+                let val = heap::word_at(self.state.heap.record_bytes(obj, K::Object)?, slot)?;
+                if val == V::UNDEFINED
+                    && !self.state.views.is_empty()
+                    && self.state.views.contains_key(&obj_id)
+                {
+                    return Ok(Some((slot, self.read_view_slot(obj, slot)?)));
+                }
+                return Ok(Some((slot, val)));
+            }
+        }
         self.feedback.stats.dictionary_lookups += 1;
+        let before = self.state.fuel;
+        let found = self.dictionary_scan(obj, key)?;
+        if let Some(atom) = atom {
+            let slot = found.map_or(fast_map::CACHE_ABSENT, |(slot, _)| slot);
+            self.caches
+                .record_dict_slot(obj_id, atom, slot, self.state.fuel - before);
+        }
+        Ok(found)
+    }
+
+    fn dictionary_scan(&mut self, obj: V, key: Key<'_>) -> Run<Option<(usize, V)>> {
         let heap = &self.state.heap;
         if let Key::Word(symbol) = key {
             if self.kind_matches(symbol, K::Symbol) {
@@ -86,7 +116,9 @@ impl Realm {
             };
             debit(&mut self.remaining, &mut self.state.fuel, cost)?;
             if bytes == key {
-                if val == V::UNDEFINED && self.state.views.contains_key(&obj.reference().unwrap().1)
+                if val == V::UNDEFINED
+                    && !self.state.views.is_empty()
+                    && self.state.views.contains_key(&obj.reference().unwrap().1)
                 {
                     drop(words);
                     return Ok(Some((i, self.read_view_slot(obj, i)?)));

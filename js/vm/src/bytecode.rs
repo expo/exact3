@@ -176,6 +176,9 @@ impl Realm {
         if parent == shape::DICTIONARY && self.fuel_version() >= 4 {
             self.writable(obj, None)?;
             self.append_words(obj, 0, &[key, value])?;
+            if let Some((_, id)) = obj.reference() {
+                self.caches.invalidate_dict(id);
+            }
             self.changed(obj);
             return Ok(());
         }
@@ -192,7 +195,7 @@ impl Realm {
         // From fuel schedule 7 a symbol key enters a shape transition as a
         // string key does; earlier schedules make the object a dictionary.
         let next = if self.kind_matches(key, K::String) {
-            self.transition(parent, &self.state.heap.bytes(key)?.to_vec())?
+            self.transition_string_value(parent, key)?
         } else if self.fuel_version() >= 7
             && !self.seeded(counts::Seed::SymbolDictionary)
             && self
@@ -201,7 +204,7 @@ impl Realm {
                 .count(parent)
                 .is_some_and(|n| n < shape::SYMBOL_FIELDS)
         {
-            self.transition_key(parent, shape::ShapeKey::Symbol(key.bits()))?
+            self.transition_symbol(parent, key)?
         } else {
             shape::DICTIONARY
         };
@@ -350,7 +353,7 @@ impl Realm {
             {
                 let shape = self.state.layouts[b as usize];
                 let n = program.shapes[b as usize].len();
-                self.pack_object(shape, &vec![V::UNDEFINED; n * 2], None)?
+                self.new_shaped_object(shape, n)?
             }
             NewObject => {
                 let start = self.roots.len();

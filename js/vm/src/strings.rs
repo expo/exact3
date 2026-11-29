@@ -28,7 +28,7 @@ impl Names {
             Ok(i) => self.0[i].1 = value,
             Err(i) if self.0.len() < NAMES => {
                 if self.0.len() == self.0.capacity() {
-                    let live = heap.live.iter().sum::<usize>();
+                    let live = heap.live_total;
                     let capacity = (2 * self.0.len()).clamp(4, NAMES).min(live);
                     // Each distinct cached name has its own live string handle.
                     self.0.reserve_exact(capacity - self.0.len());
