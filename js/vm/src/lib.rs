@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![feature(explicit_tail_calls)]
 //! Session-owned register VM (LLP 1189).
 mod bytecode;
 mod call;
