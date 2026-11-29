@@ -30,6 +30,11 @@ counted="$PWD/target/counts/release/exact-js-bench"
 for j in j4 j5; do (cd "$W" && "$counted" counts "$j") >"$W/${label/cells/lazy}-counts-$j.csv"; done
 ```
 
+For a new reading directory, the parent bench guide's `prepare.py` writes the
+training modules and expected answers alongside J4 and J5. Keep a copy of `g1-first`
+in the directory for the standard harness. The three-engine rotation uses `g1-hermes`.
+Choose a new output CSV filename for each run.
+
 The training set contains J1 with four shapes, J6 and five checked million-operation
 microbenchmarks. Each process runs one call after loading its module. The separate
 in-sample control uses seven calls apiece of J4 and J5, including each process's module

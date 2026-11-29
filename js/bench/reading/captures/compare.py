@@ -36,5 +36,11 @@ with output.open("x") as stream:
                 stream.flush()
                 rows.append((job, engine, float(row[1])))
 for job in ["j4", "j5"]:
-    for engine in engines:
-        print(job, engine, statistics.median(v for j, e, v in rows if j == job and e == engine))
+    times = {engine: [v for j, e, v in rows if j == job and e == engine] for engine in engines}
+    for engine, samples in times.items():
+        medians = []
+        for reference in ["main", "hermes"]:
+            ratios = [v / r for v, r in zip(samples, times[reference], strict=True)]
+            medians.append(statistics.median(ratios))
+        print(f"{job} {engine} {statistics.median(samples):.3f} ms, "
+              f"paired {medians[0]:.3f}x main and {medians[1]:.3f}x Hermes")
