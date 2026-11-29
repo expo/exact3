@@ -31,6 +31,7 @@ pub(crate) struct Body {
     pub registers: u32,
     pub preserve_args: bool,
     pub captures: u32,
+    pub meta: Option<FunctionMeta>,
     pub code: Vec<Word>,
     pub wide: Vec<Instruction>,
     pub reductions: Vec<Reduction>,
@@ -217,6 +218,26 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
             let wide = first == WIDE;
             let op = Op::decode(if wide { stream.byte()? } else { first })
                 .ok_or_else(|| invalid("unknown opcode"))?;
+            if matches!(
+                op,
+                Op::CallDirect
+                    | Op::CallClosure
+                    | Op::LoadClosureUpvalue
+                    | Op::GuardFunc
+                    | Op::TypeOfIs
+                    | Op::FastCheck
+                    | Op::NewObjectInit
+                    | Op::NewClassInst
+                    | Op::NewClassInstSym
+                    | Op::JumpIfStrictEq
+                    | Op::JumpIfNotStrictEq
+                    | Op::GuardShape
+                    | Op::GetSlot
+                    | Op::SetSlot
+                    | Op::GuardPackedArray
+            ) {
+                require(fuel_version >= 8, "schedule 8 opcode")?;
+            }
             let required = match op {
                 Op::TypedGlobal
                 | Op::NewArrayBuffer
@@ -274,6 +295,23 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
                 };
             }
             reserved_store |= op == Op::StoreGlobal && (2..=4).contains(&args[0]);
+            match op {
+                Op::TypeOfIs => require(args[2] < 8, "typeof tag")?,
+                Op::FastCheck => require(args[2] < 4, "fast check kind")?,
+                Op::NewObjectInit => require(
+                    args[3] as usize == shapes[args[1] as usize].len(),
+                    "object init field count",
+                )?,
+                Op::NewClassInst => require(
+                    args[4] as usize == shapes[args[2] as usize].len(),
+                    "class init field count",
+                )?,
+                Op::NewClassInstSym => require(
+                    args[4] as usize == shapes[args[2] as usize].len() + 2,
+                    "class sym init field count",
+                )?,
+                _ => {}
+            }
             if matches!(op, Op::CoreGlobal | Op::ErrorConstructor) {
                 let Literal::String(name) = &constants[args[1] as usize] else {
                     return Err(invalid("builtin key"));
@@ -347,7 +385,35 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
             )?;
             stack.push((start, end));
         }
-        decoded.push((sites, registers, captures, code, handlers));
+        decoded.push((sites, registers, captures, None, code, handlers));
+    }
+    if fuel_version >= 8 && !r.0.is_empty() {
+        let meta_count = r.word()?;
+        require(
+            meta_count as usize <= decoded.len(),
+            "function metadata count",
+        )?;
+        for _ in 0..meta_count {
+            let fi = r.word()? as usize;
+            let name = r.word()?;
+            let source = r.word()?;
+            let length = r.word()?;
+            let constructable = r.byte()?;
+            require(
+                fi < decoded.len()
+                    && decoded[fi].3.is_none()
+                    && key(name)
+                    && key(source)
+                    && constructable < 2,
+                "function metadata",
+            )?;
+            decoded[fi].3 = Some(FunctionMeta {
+                name,
+                source,
+                length,
+                constructable: constructable != 0,
+            });
+        }
     }
     r.end()?;
     let legacy = reserved_store && !exports.contains_key("__init__");
@@ -364,7 +430,7 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
         let relocated = start
             .checked_add(3)
             .ok_or_else(|| invalid("relocated global count"))?;
-        for (_, _, _, code, _) in &mut decoded {
+        for (_, _, _, _, code, _) in &mut decoded {
             for inst in code.iter_mut() {
                 for (i, kind) in inst.op.operands().iter().enumerate() {
                     if *kind == Global && (2..=4).contains(&inst.args[i]) {
@@ -378,7 +444,7 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
         globals
     };
     let mut rows = 0;
-    for (sites, registers, captures, code, handlers) in decoded {
+    for (sites, registers, captures, meta, code, handlers) in decoded {
         let site_row = if sites == 0 {
             u32::MAX
         } else {
@@ -402,6 +468,7 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
             preserve_args,
             registers,
             captures,
+            meta,
             code: words,
             wide,
             reductions,
@@ -415,6 +482,11 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
                 require(
                     inst.args[3] == functions[inst.args[1] as usize].captures,
                     "closure capture count",
+                )?
+            } else if inst.op == Op::CallDirect {
+                require(
+                    functions[inst.args[1] as usize].captures == 0,
+                    "direct call requires zero captures",
                 )?
             }
         }

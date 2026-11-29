@@ -10,6 +10,36 @@ const ITERATOR: u32 = 1 << 18;
 const ARRAY_VALUES: u32 = (1 << 18) | 11;
 
 impl Realm {
+    pub(super) fn array_iterator_intact(&mut self) -> Run<bool> {
+        let Some(&expected_values) = self.state.intrinsics.get(&ARRAY_VALUES) else {
+            return Ok(false);
+        };
+        let Some(&array_proto) = self.state.intrinsics.get(&(PROTOTYPE | 2)) else {
+            return Ok(false);
+        };
+        let symbol = self.well_known_symbol(b"iterator")?;
+        let own = self.own_object(array_proto)?;
+        if self
+            .property(own, Key::Word(symbol))?
+            .is_none_or(|(_, v)| v != expected_values)
+        {
+            return Ok(false);
+        }
+        // Also check ArrayIterator prototype (if created) still has the builtin `next`.
+        if let Some(&iter_proto) = self.state.intrinsics.get(&(ITERATOR | 0)) {
+            let iter_own = self.own_object(iter_proto)?;
+            let next_builtin = V::builtin("iterator", b"next");
+            let found = self.property(iter_own, Key::Name(b"next"))?;
+            let ok = found.is_some_and(|(_, v)| {
+                self.builtin_identity(v).ok().flatten() == next_builtin
+            });
+            if !ok {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     pub(super) fn install_selected_globals(&mut self, global: V) -> Run<()> {
         let units = self.program()?.units;
         if units & BuiltinUnit::Proxy as u32 != 0 {

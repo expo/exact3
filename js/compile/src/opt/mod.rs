@@ -1,5 +1,7 @@
 //! Closed-world bytecode optimizer at bake (LLP 1189, fuel schedule 8).
 pub mod captures;
+pub mod direct_calls;
+pub mod inline;
 pub mod ir;
 pub mod tdz_copy;
 
@@ -98,8 +100,29 @@ pub fn optimize(artifact: BytecodeArtifact, flags: OptFlags) -> BytecodeArtifact
     if flags.tdz {
         tdz_copy::eliminate_tdz(&mut prog);
     }
+    if flags.closure_meta {
+        direct_calls::fold_closure_meta(&mut prog);
+    }
     if flags.cleanup {
         tdz_copy::cleanup(&mut prog);
+    }
+    if flags.direct_calls {
+        direct_calls::run_direct_calls(&mut prog, !flags.inline);
+        if flags.cleanup {
+            tdz_copy::cleanup(&mut prog);
+        }
+    }
+    if flags.inline {
+        inline::run(&mut prog);
+        if flags.captures {
+            captures::run(&mut prog);
+        }
+        if flags.direct_calls {
+            direct_calls::run_direct_calls(&mut prog, true);
+        }
+        if flags.cleanup {
+            tdz_copy::cleanup(&mut prog);
+        }
     }
     ir::encode_artifact(&prog)
 }

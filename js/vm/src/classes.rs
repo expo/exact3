@@ -147,7 +147,7 @@ impl Realm {
         let length = if ctor == V::UNDEFINED {
             V::int(0)
         } else {
-            self.function_fields(ctor)?.ok_or_else(type_error)?[2]
+            self.function_declared_length(ctor)?
         };
         self.named_flags(class, b"length", length, CONFIGURE)?;
         Ok(class)
@@ -217,7 +217,23 @@ impl Realm {
         }
         let name = self.text(&name)?;
         self.root(name)?;
-        let fields = self.function_fields(function)?.ok_or_else(type_error)?;
+        let fields = match self.function_fields(function)? {
+            Some(fields) => fields,
+            None => {
+                let m = self.function_meta(function)?.ok_or_else(type_error)?;
+                let mut words = self.state.heap.words(function)?.collect::<Vec<_>>();
+                let init = [
+                    V::UNDEFINED,
+                    name,
+                    V::int(m.length as i32),
+                    V::UNDEFINED,
+                    V::bool(m.constructable),
+                ];
+                words.extend(init);
+                self.record(K::Closure, &words, Some(function))?;
+                return Ok(function);
+            }
+        };
         let offset = self.function_offset(function)? + 1;
         self.state.heap.set_word(function, offset, name)?;
         if fields[0] != V::UNDEFINED {
@@ -347,10 +363,7 @@ impl Realm {
             return Ok(());
         }
         if target.handle_id(K::Closure).is_some() {
-            if self
-                .function_fields(target)?
-                .is_none_or(|fields| fields[4] == V::bool(true))
-            {
+            if self.function_is_constructable(target)? {
                 return Ok(());
             }
         } else {

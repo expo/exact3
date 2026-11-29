@@ -33,8 +33,13 @@ opcode! {
     Mod => MOD, Lt => LT, Le => LE, Gt => GT, Ge => GE, Not => NOT,
     StrictEq => STRICT_EQ, Eq => EQ, IsObject => IS_OBJECT, BitAnd => BIT_AND,
     BitOr => BIT_OR, BitXor => BIT_XOR, Shl => SHL, Shr => SHR, UShr => USHR,
-    CoreGlobal => CORE_GLOBAL, GetProp => GET_PROP, GetElem => GET_ELEM;
-    Jump => JUMP, JumpIfTrue => JUMP_IF_TRUE, JumpIfFalse => JUMP_IF_FALSE
+    CoreGlobal => CORE_GLOBAL, GetProp => GET_PROP, GetElem => GET_ELEM,
+    LoadClosureUpvalue => LOAD_CLOSURE_UPVALUE, GuardFunc => GUARD_FUNC,
+    TypeOfIs => TYPE_OF_IS, FastCheck => FAST_CHECK, ArrayLen => ARRAY_LEN,
+    GuardShape => GUARD_SHAPE, GetSlot => GET_SLOT, SetSlot => SET_SLOT,
+    GuardPackedArray => GUARD_PACKED_ARRAY;
+    Jump => JUMP, JumpIfTrue => JUMP_IF_TRUE, JumpIfFalse => JUMP_IF_FALSE,
+    JumpIfStrictEq => JUMP_IF_STRICT_EQ, JumpIfNotStrictEq => JUMP_IF_NOT_STRICT_EQ
 }
 /// Opcodes whose second field is one 32-bit immediate (a constant, an
 /// integer, a global or a jump target) beside at most one 12-bit register.
@@ -47,6 +52,7 @@ const IMMEDIATE: [bool; 256] = {
     table[JUMP as usize] = true;
     table[JUMP_IF_TRUE as usize] = true;
     table[JUMP_IF_FALSE as usize] = true;
+    table[GUARD_PACKED_ARRAY as usize] = true;
     table
 };
 /// The opcodes `step_rare` completes.
@@ -86,6 +92,12 @@ const SPAN_CASES: [bool; 256] = {
     table[JUMP_IF_TRUE as usize] = true;
     table[JUMP_IF_FALSE as usize] = true;
     table[LOAD_CONST as usize] = true;
+    table[LOAD_CLOSURE_UPVALUE as usize] = true;
+    table[GUARD_FUNC as usize] = true;
+    table[TYPE_OF_IS as usize] = true;
+    table[FAST_CHECK as usize] = true;
+    table[JUMP_IF_STRICT_EQ as usize] = true;
+    table[JUMP_IF_NOT_STRICT_EQ as usize] = true;
     table
 };
 const WIDE: u8 = u8::MAX;
@@ -208,7 +220,10 @@ impl Word {
     /// seeded to read record words one at a time leaves to the general path.
     #[cfg(debug_assertions)]
     pub(super) fn reads_record(self) -> bool {
-        matches!(self.0 as u8, LOAD_UPVALUE | LOAD_CELL)
+        matches!(
+            self.0 as u8,
+            LOAD_UPVALUE | LOAD_CELL | LOAD_CLOSURE_UPVALUE | GUARD_FUNC
+        )
     }
 
     #[inline(always)]
@@ -219,6 +234,16 @@ impl Word {
     #[inline(always)]
     pub(super) fn loads_constant(self) -> bool {
         self.0 as u8 == LOAD_CONST
+    }
+
+    #[inline(always)]
+    pub(super) fn is_set_slot(self) -> bool {
+        self.0 as u8 == SET_SLOT
+    }
+
+    #[inline(always)]
+    pub(super) fn is_guard_or_fast_check(self) -> bool {
+        matches!(self.0 as u8, GUARD_SHAPE | GUARD_PACKED_ARRAY | FAST_CHECK)
     }
 
     /// The register and immediate of a word in the immediate format.
@@ -287,6 +312,41 @@ impl Word {
                     return false;
                 };
                 v
+            }
+            LOAD_CLOSURE_UPVALUE => {
+                let Some(v) = record_word(heap, regs[b], K::Closure, 1 + self.c()) else {
+                    return false;
+                };
+                v
+            }
+            GUARD_FUNC => {
+                return record_word(heap, regs[a], K::Closure, 0) == Some(V::int(b as i32));
+            }
+            TYPE_OF_IS => {
+                let Some(tag) = typeof_tag_fast(regs[b]) else {
+                    return false;
+                };
+                V::bool(tag as usize == self.c())
+            }
+            FAST_CHECK => match self.c() {
+                0 => {
+                    if regs[b].handle_id(K::Proxy).is_some() {
+                        return false;
+                    }
+                    V::bool(regs[b].handle_id(K::Array).is_some())
+                }
+                1 => V::bool(regs[b].as_number().is_some_and(f64::is_nan)),
+                2 => V::bool(regs[b].as_number().is_some_and(f64::is_finite)),
+                _ => return false,
+            },
+            JUMP_IF_STRICT_EQ | JUMP_IF_NOT_STRICT_EQ => {
+                let Some(equal) = strictly_equal(regs[a], regs[b]) else {
+                    return false;
+                };
+                if equal == (opcode == JUMP_IF_STRICT_EQ) {
+                    *pc = self.c() as u32;
+                }
+                return true;
             }
             LOAD_CELL => {
                 let Some(v) = record_word(heap, regs[b], K::Cell, 0) else {
@@ -395,6 +455,33 @@ impl Word {
         };
         regs[a] = v;
         true
+    }
+}
+
+/// Fast `typeof` tag (0=undefined, 1=boolean, 2=number, 3=string, 4=symbol,
+/// 5=bigint, 6=function, 7=object); returns `None` for Proxy so the general path
+/// inspects its callable flag.
+#[inline(always)]
+fn typeof_tag_fast(v: V) -> Option<u8> {
+    if v.native().is_some() || v.typed_id().is_some() {
+        return Some(6);
+    }
+    if v.as_bool().is_some() {
+        return Some(1);
+    }
+    if v.as_number().is_some() {
+        return Some(2);
+    }
+    if v == V::UNDEFINED {
+        return Some(0);
+    }
+    match v.reference() {
+        Some((K::String, _)) => Some(3),
+        Some((K::Symbol, _)) => Some(4),
+        Some((K::BigInt, _)) => Some(5),
+        Some((K::Proxy, _)) => None,
+        Some((K::Closure | K::Class | K::NativeFn | K::BuiltinFn | K::BoundFn, _)) => Some(6),
+        _ => Some(7),
     }
 }
 

@@ -276,6 +276,7 @@ impl Realm {
         }
         self.seam_stats.materialized_records += 1;
         self.state.view_bytes -= self.state.views.remove(&id).unwrap().charge;
+        self.feedback.bump_layout();
         Ok(())
     }
     pub(super) fn export_layout(&mut self, v: V, s: &Layout, path: &mut String) -> Run<Value> {

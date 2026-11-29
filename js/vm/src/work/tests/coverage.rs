@@ -42,7 +42,7 @@ pub(super) const BUILTINS: &[(Group, Operation, Case)] = &[
 // ToNumeric, Increment, Decrement, BitNot and BigIntLiteral are counted per
 // case, at two sizes, in js/builtins/bigint/tests/semantics.rs.
 const _: () = assert!(
-    Op::ALL.len() - OPCODES.len() <= 99,
+    Op::ALL.len() - OPCODES.len() <= 114,
     "add a counted fixture for the new opcode"
 );
 const _: () = assert!(

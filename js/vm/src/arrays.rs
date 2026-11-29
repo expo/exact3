@@ -43,6 +43,25 @@ impl Heap {
         let value = V::word(u64::from_le_bytes(*word));
         (value != V::HOLE).then_some(value)
     }
+    pub(super) fn packed_array_len(&self, array: V) -> Option<usize> {
+        let entry = self.entry_for(array.handle_id(K::Array)?, K::Array)?;
+        if entry.elements == ElementKind::Dictionary {
+            return None;
+        }
+        Some(self.entry_bytes(entry).ok()?.len() / 8)
+    }
+    pub(super) fn is_packed_array_no_holes(&self, array: V) -> bool {
+        let Some(id) = array.handle_id(K::Array) else {
+            return false;
+        };
+        let Some(entry) = self.entry_for(id, K::Array) else {
+            return false;
+        };
+        matches!(
+            entry.elements,
+            ElementKind::PackedInt | ElementKind::PackedDouble | ElementKind::PackedValue
+        )
+    }
 }
 
 impl Realm {

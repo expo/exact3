@@ -194,6 +194,8 @@ pub struct Realm {
     /// The shape of `{value, done}`, once a result has been made with it;
     /// a realm's shapes only grow.
     iterator_result_shape: Option<shape::ShapeId>,
+    /// Side cache of `(base_shape, symbol_bits) -> final_shape` for `NewClassInstSym`.
+    class_sym_shapes: BTreeMap<(u32, u64), shape::ShapeId>,
     resolved_view: Cell<Option<typed::ResolvedView>>,
     seam_stats: SeamStats,
     callback_depth: u32,
@@ -324,6 +326,7 @@ impl Realm {
             string_generation: 1,
             names: Default::default(),
             iterator_result_shape: None,
+            class_sym_shapes: BTreeMap::new(),
             resolved_view: Cell::new(None),
             seam_stats: Default::default(),
             callback_depth: 0,

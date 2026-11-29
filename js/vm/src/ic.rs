@@ -78,13 +78,25 @@ impl core::ops::Index<&u32> for FunctionSites {
         self.get(func).unwrap()
     }
 }
+#[derive(Clone, Copy)]
+pub(crate) struct ShapeGuard {
+    pub shape_word: V,
+    pub is_instance: bool,
+    pub shapes_generation: u64,
+    pub proto_epoch: u32,
+    pub layout_epoch: u64,
+}
+
 #[derive(Default)]
 pub(crate) struct Feedback {
     functions: FunctionSites,
+    guards: Vec<Vec<Option<ShapeGuard>>>,
     mega: BTreeMap<(ShapeId, u32), Slot>,
     pub stats: IcStats,
     pub epoch: u32,
-    shapes_generation: u64,
+    pub layout_epoch: u64,
+    pub array_iter_epoch: Option<u32>,
+    pub(crate) shapes_generation: u64,
 }
 impl Feedback {
     pub(crate) fn for_shapes(shapes_generation: u64) -> Self {
@@ -94,10 +106,32 @@ impl Feedback {
         }
     }
 
+    #[inline(always)]
+    pub(crate) fn bump_layout(&mut self) {
+        self.layout_epoch = self.layout_epoch.wrapping_add(1);
+    }
+
+    pub(crate) fn guard_slot(
+        &mut self,
+        row: u32,
+        count: u32,
+        site: u32,
+    ) -> &mut Option<ShapeGuard> {
+        let r = row as usize;
+        if self.guards.len() <= r {
+            self.guards.resize_with(r + 1, Vec::new);
+        }
+        if self.guards[r].is_empty() {
+            self.guards[r].resize(count as usize, None);
+        }
+        &mut self.guards[r][site as usize]
+    }
+
     /// Makes every remembered shape stale: a retired shape's identity can
     /// name a new shape.
     pub(super) fn forget_shapes(&mut self, generation: u64) {
         self.shapes_generation = generation;
+        self.bump_layout();
     }
 
     pub(super) fn clear_prototype_slots(&mut self) {
@@ -131,15 +165,15 @@ impl verify::Program {
             .saturating_add(constants)
     }
 }
-struct InlineRecord<'a> {
+struct InlineCached {
     receiver: V,
+    own: V,
     prototype: Option<V>,
-    bytes: &'a [u8],
     shape: V,
 }
 
-impl<'a> InlineRecord<'a> {
-    fn read(heap: &'a Heap, receiver: V) -> Option<Self> {
+impl InlineCached {
+    fn read(heap: &Heap, receiver: V) -> Option<Self> {
         let (own, prototype) = if let Some(id) = receiver.handle_id(K::Instance) {
             let bytes = heap.entry_bytes(heap.entry_for(id, K::Instance)?).ok()?;
             (word_at(bytes, 0)?, Some(word_at(bytes, 1)?))
@@ -150,8 +184,8 @@ impl<'a> InlineRecord<'a> {
         let bytes = heap.entry_bytes(entry).ok()?;
         Some(Self {
             receiver,
+            own,
             prototype,
-            bytes,
             shape: word_at(bytes, 0)?,
         })
     }
@@ -166,38 +200,110 @@ fn word_at(bytes: &[u8], index: usize) -> Option<V> {
 pub(crate) const ABSENT: usize = usize::MAX;
 
 pub(super) struct InlineReads<'a> {
-    heap: &'a Heap,
+    heap: &'a mut Heap,
     attributes: &'a AttributeTable,
+    views: &'a BTreeMap<u32, views::View>,
     object_proto: V,
     sites: Option<&'a [Site]>,
+    guards: Option<&'a [Option<ShapeGuard>]>,
     stats: &'a mut IcStats,
     generation: u64,
     epoch: u32,
-    record: Option<InlineRecord<'a>>,
+    layout_epoch: u64,
+    array_iter_valid: bool,
+    object_proto_plain: bool,
+    record: Option<InlineCached>,
     /// The turn's string constants and the generation that made them.
     turn_strings: Option<(&'a [(V, u64)], u64)>,
 }
 
 impl<'a> InlineReads<'a> {
     pub(super) fn new(
-        heap: &'a Heap,
+        heap: &'a mut Heap,
         attributes: &'a AttributeTable,
+        views: &'a BTreeMap<u32, views::View>,
         object_proto: V,
         feedback: &'a mut Feedback,
         row: u32,
         turn_strings: Option<(&'a [(V, u64)], u64)>,
     ) -> Self {
+        let array_iter_valid = feedback.array_iter_epoch == Some(feedback.epoch);
+        let object_proto_plain = object::proto_for(attributes, V::NULL, object_proto) == V::NULL;
+        let guards = feedback
+            .guards
+            .get(row as usize)
+            .filter(|v| !v.is_empty())
+            .map(Vec::as_slice);
         Self {
             heap,
             attributes,
+            views,
             object_proto,
             sites: feedback.functions.get(&row).map(Vec::as_slice),
+            guards,
             stats: &mut feedback.stats,
             generation: feedback.shapes_generation,
             epoch: feedback.epoch,
+            layout_epoch: feedback.layout_epoch,
+            array_iter_valid,
+            object_proto_plain,
             record: None,
             turn_strings,
         }
+    }
+
+    #[inline(always)]
+    pub(super) fn heap(&self) -> &Heap {
+        self.heap
+    }
+
+    #[inline(always)]
+    pub(super) fn check_not_promise(&self, v: V) -> bool {
+        if !v.is_object() {
+            return true;
+        }
+        let Some(id) = v.handle_id(K::Object) else {
+            return false;
+        };
+        self.object_proto_plain && !self.attributes.contains_key(&id)
+    }
+
+    #[inline(always)]
+    pub(super) fn guard_packed_array(&self, v: V) -> bool {
+        if !self.array_iter_valid || !self.heap.is_packed_array_no_holes(v) {
+            return false;
+        }
+        let Some(id) = v.handle_id(K::Array) else {
+            return false;
+        };
+        !self.attributes.contains_key(&id)
+    }
+
+    #[inline]
+    pub(super) fn guard_shape(&mut self, obj: V, site: u32) -> bool {
+        let Some(Some(guard)) = self.guards.and_then(|g| g.get(site as usize)).copied() else {
+            return false;
+        };
+        if guard.shapes_generation != self.generation
+            || guard.proto_epoch != self.epoch
+            || guard.layout_epoch != self.layout_epoch
+        {
+            return false;
+        }
+        let is_inst = obj.handle_id(K::Instance).is_some();
+        if is_inst != guard.is_instance {
+            return false;
+        }
+        if self
+            .record
+            .as_ref()
+            .is_none_or(|record| record.receiver != obj)
+        {
+            self.record = InlineCached::read(self.heap, obj);
+        }
+        self.record
+            .as_ref()
+            .is_some_and(|r| r.shape == guard.shape_word)
     }
 
     /// A string constant this turn already made: its value and the fuel the
@@ -220,27 +326,112 @@ impl<'a> InlineReads<'a> {
     pub(super) fn execute(&mut self, word: dispatch::Word, regs: &[V]) -> Option<(usize, V, u64)> {
         use exact_js_vm_api::bytecode::Op;
         if let Some([a, b, key, site]) = word.packed_operands(Op::GetProp) {
-            let (value, fuel) = self.property(regs[b as usize], key, site)?;
+            let (value, fuel) = self.property(regs[b as usize], key, site, false)?;
             return Some((a as usize, value, fuel));
         }
-        let [a, b, c, _] = word.packed_operands(Op::GetElem)?;
-        let index = Realm::index(regs[c as usize])?;
-        let value = self.heap.packed_array_element(regs[b as usize], index)?;
-        Some((a as usize, value, 0))
+        if let Some([a, b, key, site]) = word.packed_operands(Op::GetSlot) {
+            let (value, fuel) = self.property(regs[b as usize], key, site, true)?;
+            return Some((a as usize, value, fuel));
+        }
+        if let Some([a, b, c, _]) = word.packed_operands(Op::GetElem) {
+            let index = Realm::index(regs[c as usize])?;
+            let value = self.heap.packed_array_element(regs[b as usize], index)?;
+            return Some((a as usize, value, 0));
+        }
+        if let Some([a, b, _, _]) = word.packed_operands(Op::ArrayLen) {
+            let len = self.heap.packed_array_len(regs[b as usize])?;
+            return Some((a as usize, V::number(len as f64), 0));
+        }
+        None
     }
 
-    fn property(&mut self, receiver: V, key: u32, site: u32) -> Option<(V, u64)> {
-        let site = self.sites?.get(site as usize)?;
-        if site.mega || site.entries.is_empty() {
+    #[inline]
+    pub(super) fn execute_guard(&mut self, word: dispatch::Word, regs: &mut [V]) -> bool {
+        use exact_js_vm_api::bytecode::Op;
+        if let Some([a, site, _, _]) = word.packed_operands(Op::GuardShape) {
+            return self.guard_shape(regs[a as usize], site);
+        }
+        if let Some((a, _)) = word.immediate_operands(Op::GuardPackedArray) {
+            return self.guard_packed_array(regs[a as usize]);
+        }
+        if let Some([a, b, 3, _]) = word.packed_operands(Op::FastCheck) {
+            regs[a as usize] = V::bool(self.check_not_promise(regs[b as usize]));
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn execute_set_slot(&mut self, word: dispatch::Word, regs: &[V]) -> Option<u64> {
+        use exact_js_vm_api::bytecode::Op;
+        let [a, key, c, site] = word.packed_operands(Op::SetSlot)?;
+        let receiver = regs[a as usize];
+        let val = regs[c as usize];
+        let site_entry = self.sites?.get(site as usize)?;
+        if site_entry.mega || site_entry.entries.is_empty() {
             return None;
         }
-        let heap = self.heap;
         if self
             .record
             .as_ref()
             .is_none_or(|record| record.receiver != receiver)
         {
-            self.record = InlineRecord::read(heap, receiver);
+            self.record = InlineCached::read(self.heap, receiver);
+        }
+        let record = self.record.as_ref()?;
+        let own = record.own;
+        if own == self.object_proto || val.handle_id(K::Getter).is_some() {
+            return None;
+        }
+        let own_id = own.handle_id(K::Object)?;
+        // Must have no attribute overrides (writable, non-frozen, non-proto) and no record view.
+        if self.attributes.contains_key(&own_id) || self.views.contains_key(&own_id) {
+            return None;
+        }
+        let shape = record.shape;
+        let matches = |slot: &Slot| slot.key == key && shape == slot.shape_word;
+        let slot = match site_entry.entries.as_slice() {
+            [slot] => matches(slot).then_some(slot)?,
+            entries => entries.iter().find(|slot| matches(slot))?,
+        };
+        if slot.shapes_generation != self.generation || slot.prototype.is_some() {
+            return None;
+        }
+        let index = slot.offset / 2;
+        if index == 0 {
+            return None;
+        }
+        let (target, slot_idx) = if index <= shape::INLINE {
+            (own, index)
+        } else {
+            let bytes = self.heap.record_bytes(own, K::Object).ok()?;
+            let overflow = word_at(bytes, shape::INLINE + 1)?;
+            (overflow, index - shape::INLINE - 1)
+        };
+        let cur = heap::word_at(self.heap.bytes(target).ok()?, slot_idx).ok()?;
+        if cur.handle_id(K::Getter).is_some() {
+            return None;
+        }
+        self.heap.set_word(target, slot_idx, val).ok()?;
+        Some(slot.fuel)
+    }
+
+    fn property(
+        &mut self,
+        receiver: V,
+        key: u32,
+        site: u32,
+        allow_overflow: bool,
+    ) -> Option<(V, u64)> {
+        let site = self.sites?.get(site as usize)?;
+        if site.mega || site.entries.is_empty() {
+            return None;
+        }
+        if self
+            .record
+            .as_ref()
+            .is_none_or(|record| record.receiver != receiver)
+        {
+            self.record = InlineCached::read(self.heap, receiver);
         }
         let record = self.record.as_ref()?;
         let matches = |slot: &Slot| slot.key == key && record.shape == slot.shape_word;
@@ -248,10 +439,15 @@ impl<'a> InlineReads<'a> {
             [slot] => (0, matches(slot).then_some(slot)?),
             entries => entries.iter().enumerate().find(|(_, slot)| matches(slot))?,
         };
-        if slot.shapes_generation != self.generation || slot.offset / 2 > shape::INLINE {
+        if slot.shapes_generation != self.generation {
             return None;
         }
-        let bytes = if let Some((prototype, owner, epoch)) = slot.prototype {
+        let index = slot.offset / 2;
+        if slot.offset == ABSENT {
+            if !allow_overflow {
+                return None;
+            }
+            let (prototype, _, epoch) = slot.prototype?;
             if (epoch >> 32) as u32 != self.epoch {
                 return None;
             }
@@ -262,13 +458,52 @@ impl<'a> InlineReads<'a> {
             if actual != prototype {
                 return None;
             }
-            heap.entry_bytes(heap.entry_for(owner.handle_id(K::Object)?, K::Object)?)
-                .ok()?
+            self.stats.shape_comparisons += position as u64 + 1;
+            #[cfg(test)]
+            {
+                self.stats.inline_reads += 1;
+            }
+            if site.entries.len() == 1 {
+                self.stats.monomorphic_hits += 1;
+            } else {
+                self.stats.polymorphic_hits += 1;
+            }
+            return Some((V::UNDEFINED, slot.fuel));
+        }
+        if index > shape::INLINE && !allow_overflow {
+            return None;
+        }
+        let owner = if let Some((prototype, owner, epoch)) = slot.prototype {
+            if (epoch >> 32) as u32 != self.epoch {
+                return None;
+            }
+            let actual = match record.prototype {
+                Some(proto) => proto,
+                None => object::proto_for(self.attributes, self.object_proto, receiver),
+            };
+            if actual != prototype {
+                return None;
+            }
+            owner
         } else {
-            record.bytes
+            record.own
         };
-        let value = word_at(bytes, slot.offset / 2)?;
-        if value == V::UNDEFINED || value.handle_id(K::Getter).is_some() {
+        let owner_id = owner.handle_id(K::Object)?;
+        let bytes = self
+            .heap
+            .entry_bytes(self.heap.entry_for(owner_id, K::Object)?)
+            .ok()?;
+        let value = if index <= shape::INLINE {
+            word_at(bytes, index)?
+        } else {
+            let overflow = word_at(bytes, shape::INLINE + 1)?;
+            let obytes = self.heap.bytes(overflow).ok()?;
+            word_at(obytes, index - shape::INLINE - 1)?
+        };
+        if value.handle_id(K::Getter).is_some()
+            || (value == V::UNDEFINED
+                && (!allow_overflow || self.views.contains_key(&owner_id)))
+        {
             return None;
         }
         self.stats.shape_comparisons += position as u64 + 1;
@@ -294,6 +529,7 @@ impl Realm {
             self.feedback.clear_prototype_slots();
         }
         self.feedback.epoch = self.feedback.epoch.wrapping_add(1);
+        self.feedback.bump_layout();
     }
     // The immediate prototype distinguishes objects with identical own layouts.
     // The epoch guards every inherited edge, including changes on distant ancestors.

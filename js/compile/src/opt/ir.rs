@@ -1,6 +1,7 @@
 //! Mutable instruction-level IR decoded from `BytecodeArtifact` for closed-world optimization.
 use exact_js_vm_api::bytecode::{
-    BytecodeArtifact, Constant, Function as WireFunction, HandlerRange, Op, Operand, WIDE,
+    BytecodeArtifact, Constant, Function as WireFunction, FunctionMeta, HandlerRange, Op, Operand,
+    WIDE,
 };
 use std::collections::BTreeMap;
 
@@ -45,6 +46,12 @@ impl Inst {
                 | Op::CheckFuel
                 | Op::CheckBinding
                 | Op::CheckImportOptions
+                | Op::GuardFunc
+                | Op::GuardShape
+                | Op::GuardPackedArray
+                | Op::JumpIfStrictEq
+                | Op::JumpIfNotStrictEq
+                | Op::SetSlot
         )
     }
 
@@ -125,7 +132,17 @@ impl Inst {
     }
 
     pub fn is_branch(self) -> bool {
-        matches!(self.op, Op::Jump | Op::JumpIfFalse | Op::JumpIfTrue)
+        matches!(
+            self.op,
+            Op::Jump
+                | Op::JumpIfFalse
+                | Op::JumpIfTrue
+                | Op::JumpIfStrictEq
+                | Op::JumpIfNotStrictEq
+                | Op::GuardFunc
+                | Op::GuardShape
+                | Op::GuardPackedArray
+        )
     }
 
     /// Instructions whose removal is always unobservable when their destination register is dead
@@ -141,12 +158,15 @@ impl Inst {
                 | Op::Move
                 | Op::LoadGlobal
                 | Op::LoadUpvalue
+                | Op::LoadClosureUpvalue
                 | Op::LoadCell
                 | Op::LoadClosure
                 | Op::IsObject
                 | Op::Not
                 | Op::StrictEq
                 | Op::TypeOf
+                | Op::TypeOfIs
+                | Op::FastCheck
                 | Op::CoreGlobal
                 | Op::ErrorConstructor
                 | Op::TypedGlobal
@@ -154,6 +174,7 @@ impl Inst {
                 | Op::NewCell
                 | Op::NewClosure
                 | Op::NewObject
+                | Op::NewObjectInit
                 | Op::NewArray
         )
     }
@@ -166,6 +187,7 @@ pub struct OptFunc {
     pub upvalues: u32,
     pub sites: u32,
     pub handlers: Vec<HandlerRange>,
+    pub meta: Option<FunctionMeta>,
     pub code: Vec<Inst>,
 }
 
@@ -210,6 +232,15 @@ impl OptProgram {
         }
         let idx = self.constants.len() as u32;
         self.constants.push(Constant::Number(n));
+        idx
+    }
+
+    pub fn intern_shape(&mut self, keys: Vec<u32>) -> u32 {
+        if let Some(pos) = self.shapes.iter().position(|s| *s == keys) {
+            return pos as u32;
+        }
+        let idx = self.shapes.len() as u32;
+        self.shapes.push(keys);
         idx
     }
 }
@@ -279,6 +310,7 @@ fn decode_function(f: &WireFunction) -> OptFunc {
         upvalues: f.upvalues,
         sites: f.sites,
         handlers,
+        meta: f.meta,
         code,
     }
 }
@@ -387,6 +419,7 @@ fn encode_function(f: &OptFunc) -> WireFunction {
         upvalues: f.upvalues,
         sites,
         handlers,
+        meta: f.meta,
         code: raw,
     }
 }
@@ -520,13 +553,15 @@ impl Cfg {
             let last = f.code[e - 1];
             match last.op {
                 Op::Jump => add_edge(bi, inst_block[last.args[0] as usize]),
-                Op::JumpIfFalse | Op::JumpIfTrue => {
-                    add_edge(bi, inst_block[last.args[1] as usize]);
+                Op::Return | Op::Throw => {}
+                _ if last.is_branch() => {
+                    if let Some(t) = last.target() {
+                        add_edge(bi, inst_block[t as usize]);
+                    }
                     if e < n {
                         add_edge(bi, inst_block[e]);
                     }
                 }
-                Op::Return | Op::Throw => {}
                 _ => {
                     if e < n {
                         add_edge(bi, inst_block[e]);

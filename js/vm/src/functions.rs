@@ -54,15 +54,57 @@ impl Realm {
         Ok(f)
     }
 
+    pub(super) fn function_meta(&self, f: V) -> Run<Option<exact_js_vm_api::bytecode::FunctionMeta>> {
+        let body = self.function(f)? as usize;
+        Ok(self.program_ref()?.functions[body].meta)
+    }
+
+    pub(super) fn function_is_constructable(&self, f: V) -> Run<bool> {
+        if let Some(fields) = self.function_fields(f)? {
+            return Ok(fields[4] == V::bool(true));
+        }
+        Ok(self.function_meta(f)?.map_or(true, |m| m.constructable))
+    }
+
+    pub(super) fn function_declared_length(&self, f: V) -> Run<V> {
+        if let Some(fields) = self.function_fields(f)? {
+            return Ok(fields[2]);
+        }
+        Ok(V::int(self.function_meta(f)?.map_or(0, |m| m.length as i32)))
+    }
+
     pub(super) fn ordinary_function_own(&mut self, f: V) -> Run<V> {
         let fields = self.function_fields(f)?;
-        let [current, name, length, source, constructable] = fields.unwrap_or([
-            V::UNDEFINED,
-            V::UNDEFINED,
-            V::int(0),
-            V::UNDEFINED,
-            V::bool(true),
-        ]);
+        let meta = if fields.is_none() {
+            self.function_meta(f)?
+        } else {
+            None
+        };
+        let [current, name, length, source, constructable] = match (fields, meta) {
+            (Some(fields), _) => fields,
+            (None, Some(m)) => {
+                let bytes = match &self.program()?.constants[m.name as usize] {
+                    verify::Literal::String(b) => b.clone(),
+                    _ => return Err(type_error()),
+                };
+                let name = self.constant_string(m.name as usize, &bytes)?;
+                self.root(name)?;
+                [
+                    V::UNDEFINED,
+                    name,
+                    V::int(m.length as i32),
+                    V::UNDEFINED,
+                    V::bool(m.constructable),
+                ]
+            }
+            (None, None) => [
+                V::UNDEFINED,
+                V::UNDEFINED,
+                V::int(0),
+                V::UNDEFINED,
+                V::bool(true),
+            ],
+        };
         if current != V::UNDEFINED {
             return Ok(current);
         }
@@ -238,6 +280,13 @@ impl Realm {
                         if source != V::UNDEFINED {
                             return Ok(source);
                         }
+                    }
+                    if let Some(meta) = self.function_meta(recv)? {
+                        let bytes = match &self.program()?.constants[meta.source as usize] {
+                            verify::Literal::String(b) => b.clone(),
+                            _ => return Err(type_error()),
+                        };
+                        return self.constant_string(meta.source as usize, &bytes);
                     }
                 }
                 let name = self

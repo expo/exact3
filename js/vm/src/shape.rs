@@ -556,6 +556,23 @@ impl Realm {
         }
         self.record(K::Object, &words, old)
     }
+    /// Packs a fresh shaped object directly from its slot values in field order.
+    pub(super) fn pack_values(&mut self, shape: ShapeId, values: &[V]) -> Run<V> {
+        debug_assert!(shape != DICTIONARY);
+        let mut words = [V::UNDEFINED; INLINE + 2];
+        words[0] = V::number(shape.0 as f64);
+        let inline = values.len().min(INLINE);
+        words[1..1 + inline].copy_from_slice(&values[..inline]);
+        let count = if values.len() > INLINE {
+            let overflow = self.record(K::Slots, &values[INLINE..], None)?;
+            self.root(overflow)?;
+            words[1 + INLINE] = overflow;
+            INLINE + 2
+        } else {
+            1 + inline
+        };
+        self.record(K::Object, &words[..count], None)
+    }
     /// A shaped object's values in slot order, each after an undefined key.
     pub(super) fn shaped_pairs(&mut self, obj: V) -> Run<Vec<V>> {
         let count = self.field_count(obj)?;

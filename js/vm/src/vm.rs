@@ -227,8 +227,9 @@ impl Realm {
                     .then_some((&self.constant_strings[..], self.string_generation));
                 let state = &mut self.state;
                 let mut inline = ic::InlineReads::new(
-                    &state.heap,
+                    &mut state.heap,
                     &state.attributes,
+                    &state.views,
                     state.object_proto,
                     &mut self.feedback,
                     body.site_row,
@@ -267,10 +268,25 @@ impl Realm {
                         used = offset + 1;
                         break;
                     }
-                    if word.step(regs, globals, &state.heap, closure, &p.constants, &mut pc)
+                    if word.step(regs, globals, inline.heap(), closure, &p.constants, &mut pc)
                         || (word.rare() && word.step_rare(regs, helpers, bitwise, &mut pc))
                     {
                         continue;
+                    }
+                    if word.is_guard_or_fast_check() && inline.execute_guard(word, regs) {
+                        continue;
+                    }
+                    if word.is_set_slot() {
+                        if let Some(fuel) = inline.execute_set_slot(word, regs) {
+                            if fuel > self.remaining - (offset as u64 + 1) - extra {
+                                self.frames.last_mut().unwrap().pc = pc;
+                                self.spend(self.remaining)?;
+                                return Err(Failure::Limit(LimitKind::Fuel));
+                            }
+                            extra += fuel;
+                            end = (span as u64).min(self.remaining - extra) as usize;
+                            continue;
+                        }
                     }
                     let read = if word.loads_constant() {
                         inline.constant(word, &p.constants)
@@ -701,6 +717,183 @@ impl Realm {
                 self.record(K::Closure, &words, None)?
             }
             LoadUpvalue => self.word(closure, K::Closure, 1 + b as usize)?,
+            LoadClosureUpvalue => self.word(reg(b), K::Closure, 1 + c as usize)?,
+            CallDirect => {
+                let argc = 1 + e as usize;
+                let mut stack = [V::UNDEFINED; 9];
+                let mut heap = Vec::new();
+                let args = if argc <= stack.len() && !self.seeded(counts::Seed::ArgumentVector) {
+                    &mut stack[..argc]
+                } else {
+                    #[cfg(debug_assertions)]
+                    counts::bump(&self.state.counts.argument_vectors, u64::from(argc != 0));
+                    heap.resize(argc, V::UNDEFINED);
+                    &mut heap[..]
+                };
+                args[0] = self.regs[base + c as usize];
+                let from = base + d as usize;
+                args[1..].copy_from_slice(&self.regs[from..from + e as usize]);
+                self.count_call(counts::ORDINARY);
+                self.frame(b, V::UNDEFINED, args, a)?;
+                return Ok(Control::Next);
+            }
+            CallClosure => {
+                let target = reg(b);
+                let func = self.function(target)?;
+                let argc = 1 + e as usize;
+                let mut stack = [V::UNDEFINED; 9];
+                let mut heap = Vec::new();
+                let args = if argc <= stack.len() && !self.seeded(counts::Seed::ArgumentVector) {
+                    &mut stack[..argc]
+                } else {
+                    #[cfg(debug_assertions)]
+                    counts::bump(&self.state.counts.argument_vectors, u64::from(argc != 0));
+                    heap.resize(argc, V::UNDEFINED);
+                    &mut heap[..]
+                };
+                args[0] = self.regs[base + c as usize];
+                let from = base + d as usize;
+                args[1..].copy_from_slice(&self.regs[from..from + e as usize]);
+                self.count_call(counts::ORDINARY);
+                self.frame(func, target, args, a)?;
+                return Ok(Control::Next);
+            }
+            GuardFunc => {
+                let target = reg(a);
+                let matched =
+                    self.kind_matches(target, K::Closure) && self.function(target).ok() == Some(b);
+                if !matched {
+                    self.frames.last_mut().unwrap().pc = c;
+                }
+                return Ok(Control::Next);
+            }
+            TypeOfIs => {
+                let v = reg(b);
+                let tag = if v.native().is_some() || v.typed_id().is_some() {
+                    6
+                } else if v.as_bool().is_some() {
+                    1
+                } else if v.as_number().is_some() {
+                    2
+                } else if v == V::UNDEFINED {
+                    0
+                } else {
+                    match v.reference() {
+                        Some((K::String, _)) => 3,
+                        Some((K::Symbol, _)) => 4,
+                        Some((K::BigInt, _)) => 5,
+                        Some((K::Proxy, _)) if self.proxy_flags(v) & 1 != 0 => 6,
+                        Some((
+                            K::Closure | K::Class | K::NativeFn | K::BuiltinFn | K::BoundFn,
+                            _,
+                        )) => 6,
+                        _ => 7,
+                    }
+                };
+                V::bool(tag == c)
+            }
+            FastCheck => match c {
+                0 => V::bool(self.proxy_is_array(reg(b))?),
+                1 => V::bool(reg(b).as_number().is_some_and(f64::is_nan)),
+                2 => V::bool(reg(b).as_number().is_some_and(f64::is_finite)),
+                3 => {
+                    let v = reg(b);
+                    let not_promise = if !v.is_object() {
+                        true
+                    } else if let Some(id) = v.handle_id(K::Object) {
+                        object::proto_for(&self.state.attributes, V::NULL, self.state.object_proto)
+                            == V::NULL
+                            && !self.state.attributes.contains_key(&id)
+                    } else {
+                        false
+                    };
+                    V::bool(not_promise)
+                }
+                _ => unreachable!(),
+            },
+            JumpIfStrictEq | JumpIfNotStrictEq => {
+                if self.equal(reg(a), reg(b))? == (op == JumpIfStrictEq) {
+                    self.frames.last_mut().unwrap().pc = c;
+                }
+                return Ok(Control::Next);
+            }
+            GuardPackedArray => {
+                let v = reg(a);
+                let ok = if let Some(id) = v.handle_id(K::Array) {
+                    !self.state.attributes.contains_key(&id)
+                        && self.state.heap.is_packed_array_no_holes(v)
+                        && self.array_iterator_intact()?
+                } else {
+                    false
+                };
+                if !ok {
+                    self.frames.last_mut().unwrap().pc = b;
+                }
+                return Ok(Control::Next);
+            }
+            GuardShape => {
+                let obj = reg(a);
+                let func = f.func;
+                let program = self.program()?;
+                let body = &program.functions[func as usize];
+                let row = body.site_row;
+                let sites = body.sites;
+                let mut ok = false;
+                if matches!(obj.reference(), Some((K::Object | K::Instance, _))) {
+                    let is_inst = obj.handle_id(K::Instance).is_some();
+                    if let Ok(own) = self.own_object(obj) {
+                        if let Some(own_id) = own.handle_id(K::Object) {
+                            if !self.state.attributes.contains_key(&own_id)
+                                && !self.state.views.contains_key(&own_id)
+                            {
+                                if let Ok(shape) = self.object_shape(own) {
+                                    if shape != shape::DICTIONARY {
+                                        let shape_word = V::number(f64::from(shape.0));
+                                        let generation = self.feedback.shapes_generation;
+                                        let pe = self.feedback.epoch;
+                                        let le = self.feedback.layout_epoch;
+                                        let slot = self.feedback.guard_slot(row, sites, b);
+                                        match *slot {
+                                            None => {
+                                                *slot = Some(ic::ShapeGuard {
+                                                    shape_word,
+                                                    is_instance: is_inst,
+                                                    shapes_generation: generation,
+                                                    proto_epoch: pe,
+                                                    layout_epoch: le,
+                                                });
+                                                ok = true;
+                                            }
+                                            Some(g)
+                                                if g.shapes_generation != generation
+                                                    || g.proto_epoch != pe
+                                                    || g.layout_epoch != le =>
+                                            {
+                                                *slot = Some(ic::ShapeGuard {
+                                                    shape_word,
+                                                    is_instance: is_inst,
+                                                    shapes_generation: generation,
+                                                    proto_epoch: pe,
+                                                    layout_epoch: le,
+                                                });
+                                                ok = true;
+                                            }
+                                            Some(g) => {
+                                                ok = g.shape_word == shape_word
+                                                    && g.is_instance == is_inst;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if !ok {
+                    self.frames.last_mut().unwrap().pc = c;
+                }
+                return Ok(Control::Next);
+            }
             Call | CallMethod | CallConstructor => {
                 let mut target = reg(b);
                 let (start, len) = if op == Call { (c, d) } else { (d, e) };

@@ -169,9 +169,13 @@ impl Realm {
         };
         if let Some((i, _)) = existing {
             self.writable(obj, Some(i))?;
+            if value.handle_id(K::Getter).is_some() {
+                self.feedback.bump_layout();
+            }
             self.changed(obj);
             return self.put_slot(obj, i, value);
         }
+        self.feedback.bump_layout();
         let parent = self.object_shape(obj)?;
         if parent == shape::DICTIONARY && self.fuel_version() >= 4 {
             self.writable(obj, None)?;
@@ -330,7 +334,7 @@ impl Realm {
         host: &mut dyn Host,
     ) -> Run<Control> {
         use Op::*;
-        let [a, b, c, d, _] = inst.args;
+        let [a, b, c, d, e] = inst.args;
         let op = inst.op;
         if matches!(op, WeakMapSet | WeakSetAdd | WeakMapGet | WeakRefDeref) {
             self.spend(self.state.weak.len() as u64)?;
@@ -361,10 +365,144 @@ impl Realm {
                 }
                 self.object_from_fields(start)?
             }
-            GetProp | GetElem | GetSuper => {
+            NewObjectInit => {
+                let shape = self.state.layouts[b as usize];
+                let count = d as usize;
+                let from = base + c as usize;
+                let mut stack = [V::UNDEFINED; 16];
+                let mut heap_vals = Vec::new();
+                let vals: &[V] = if count <= stack.len() {
+                    stack[..count].copy_from_slice(&self.regs[from..from + count]);
+                    &stack[..count]
+                } else {
+                    heap_vals.extend_from_slice(&self.regs[from..from + count]);
+                    &heap_vals
+                };
+                if !self.state.shapes.full() && shape != shape::DICTIONARY {
+                    self.pack_values(shape, vals)?
+                } else {
+                    let start = self.roots.len();
+                    for (&id, &v) in program.shapes[b as usize].iter().zip(vals.iter()) {
+                        let k = self.text(key(id))?;
+                        self.root(k)?;
+                        self.root(v)?;
+                    }
+                    self.object_from_fields(start)?
+                }
+            }
+            NewClassInst => {
+                let cls = reg(b);
+                self.kind(cls, K::Class)?;
+                let proto = self.word(cls, K::Class, 2)?;
+                if proto.is_object() {
+                    self.root(proto)?;
+                }
+                self.mark_proto(proto)?;
+                let shape = self.state.layouts[c as usize];
+                let count = e as usize;
+                let from = base + d as usize;
+                let mut stack = [V::UNDEFINED; 16];
+                let mut heap_vals = Vec::new();
+                let vals: &[V] = if count <= stack.len() {
+                    stack[..count].copy_from_slice(&self.regs[from..from + count]);
+                    &stack[..count]
+                } else {
+                    heap_vals.extend_from_slice(&self.regs[from..from + count]);
+                    &heap_vals
+                };
+                let own = if !self.state.shapes.full() && shape != shape::DICTIONARY {
+                    self.pack_values(shape, vals)?
+                } else {
+                    let start = self.roots.len();
+                    for (&id, &v) in program.shapes[c as usize].iter().zip(vals.iter()) {
+                        let k = self.text(key(id))?;
+                        self.root(k)?;
+                        self.root(v)?;
+                    }
+                    self.object_from_fields(start)?
+                };
+                self.root(own)?;
+                self.record(K::Instance, &[own, proto], None)?
+            }
+            NewClassInstSym => {
+                let cls = reg(b);
+                self.kind(cls, K::Class)?;
+                let proto = self.word(cls, K::Class, 2)?;
+                if proto.is_object() {
+                    self.root(proto)?;
+                }
+                self.mark_proto(proto)?;
+                let from = base + d as usize;
+                let sym_key = self.regs[from];
+                let sym_val = self.regs[from + 1];
+                let n = (e as usize) - 2;
+                let base_shape = self.state.layouts[c as usize];
+                let mut sym_shape = shape::DICTIONARY;
+                if self.kind_matches(sym_key, K::Symbol)
+                    && base_shape != shape::DICTIONARY
+                    && !self.state.shapes.full()
+                    && n < shape::SYMBOL_FIELDS
+                {
+                    let cache_key = (base_shape.0, sym_key.bits());
+                    if let Some(&cached) = self.class_sym_shapes.get(&cache_key) {
+                        sym_shape = cached;
+                    } else {
+                        let next = self
+                            .transition_key(base_shape, shape::ShapeKey::Symbol(sym_key.bits()))?;
+                        if next != shape::DICTIONARY {
+                            self.class_sym_shapes.insert(cache_key, next);
+                        }
+                        sym_shape = next;
+                    }
+                }
+                let own = if sym_shape != shape::DICTIONARY {
+                    let total = n + 1;
+                    let mut stack = [V::UNDEFINED; 17];
+                    let mut heap_vals = Vec::new();
+                    let vals: &[V] = if total <= stack.len() {
+                        stack[..n].copy_from_slice(&self.regs[from + 2..from + 2 + n]);
+                        stack[n] = sym_val;
+                        &stack[..total]
+                    } else {
+                        heap_vals.extend_from_slice(&self.regs[from + 2..from + 2 + n]);
+                        heap_vals.push(sym_val);
+                        &heap_vals
+                    };
+                    self.pack_values(sym_shape, vals)?
+                } else {
+                    let mut stack = [V::UNDEFINED; 16];
+                    let mut heap_vals = Vec::new();
+                    let vals: &[V] = if n <= stack.len() {
+                        stack[..n].copy_from_slice(&self.regs[from + 2..from + 2 + n]);
+                        &stack[..n]
+                    } else {
+                        heap_vals.extend_from_slice(&self.regs[from + 2..from + 2 + n]);
+                        &heap_vals
+                    };
+                    let own = if !self.state.shapes.full() && base_shape != shape::DICTIONARY {
+                        self.pack_values(base_shape, vals)?
+                    } else {
+                        let start = self.roots.len();
+                        for (&id, &v) in program.shapes[c as usize].iter().zip(vals.iter()) {
+                            let k = self.text(key(id))?;
+                            self.root(k)?;
+                            self.root(v)?;
+                        }
+                        self.object_from_fields(start)?
+                    };
+                    self.root(own)?;
+                    let pkey = self.to_property_key(sym_key, host)?;
+                    self.store_property(own, pkey, sym_val)?;
+                    own
+                };
+                self.root(own)?;
+                self.record(K::Instance, &[own, proto], None)?
+            }
+            GetProp | GetSlot | GetElem | GetSuper => {
                 let obj = reg(b);
                 let receiver = if op == GetSuper { reg(d) } else { obj };
-                let k = if op == GetProp {
+                let is_named_op = matches!(op, GetProp | GetSlot);
+                let k = if is_named_op {
                     Key::Name(key(c))
                 } else {
                     let raw = reg(c);
@@ -379,7 +517,7 @@ impl Realm {
                 };
                 use internal_methods::Lookup;
                 let named =
-                    op == GetProp && matches!(obj.reference(), Some((K::Object | K::Instance, _)));
+                    is_named_op && matches!(obj.reference(), Some((K::Object | K::Instance, _)));
                 let before = self.state.fuel;
                 let slot = if named {
                     self.named_slot(obj, c, d, true)?
@@ -430,7 +568,7 @@ impl Realm {
                     v
                 }
             }
-            SetProp => {
+            SetProp | SetSlot => {
                 let (obj, value) = (reg(a), reg(c));
                 if self.kind_matches(obj, K::Array) && key(b) == b"length" {
                     let len = self.to_number(value, host)?;
@@ -453,6 +591,9 @@ impl Realm {
                         return Ok(Control::Next);
                     }
                     self.writable(own, Some(offset))?;
+                    if value.handle_id(K::Getter).is_some() {
+                        self.feedback.bump_layout();
+                    }
                     self.changed(own);
                     self.put_slot(own, offset, value)?;
                 } else {
@@ -473,6 +614,7 @@ impl Realm {
                 if !self.internal_delete(receiver, key, host)? {
                     return Err(type_error());
                 }
+                self.feedback.bump_layout();
                 V::bool(true)
             }
             SetElem => {
@@ -757,9 +899,7 @@ impl Realm {
                         0
                     } else {
                         self.kind(ctor, K::Closure)?;
-                        self.function_fields(ctor)?
-                            .and_then(|f| Self::index(f[2]))
-                            .unwrap_or(0) as i32
+                        Self::index(self.function_declared_length(ctor)?).unwrap_or(0) as i32
                     };
                     self.new_class(ctor, parent, b"", length)?
                 }
@@ -769,10 +909,7 @@ impl Realm {
                 if self.builtin_identity(cls)?.is_some() {
                     V::UNDEFINED
                 } else if self.kind_matches(cls, K::Closure) {
-                    if self
-                        .function_fields(cls)?
-                        .is_some_and(|f| f[4] != V::bool(true))
-                    {
+                    if !self.function_is_constructable(cls)? {
                         return Err(type_error());
                     }
                     let own = self.ordinary_function_own(cls)?;

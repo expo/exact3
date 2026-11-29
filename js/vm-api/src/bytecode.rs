@@ -96,7 +96,29 @@ isa! {
     ToNumeric(Reg,Reg), Increment(Reg,Reg,Reg), Decrement(Reg,Reg,Reg), BitNot(Reg,Reg), BigIntLiteral(Reg,Key),
     NewModuleNamespace(Reg,Span,Count),
     CheckImportOptions(Reg),
+    CallDirect(Reg,Func,Reg,Span,Count),
+    CallClosure(Reg,Reg,Reg,Span,Count),
+    LoadClosureUpvalue(Reg,Reg,Imm),
+    GuardFunc(Reg,Func,Target),
+    TypeOfIs(Reg,Reg,Imm),
+    FastCheck(Reg,Reg,Imm),
+    NewObjectInit(Reg,Shape,Span,Count),
+    NewClassInst(Reg,Reg,Shape,Span,Count),
+    NewClassInstSym(Reg,Reg,Shape,Span,Count),
+    JumpIfStrictEq(Reg,Reg,Target),
+    JumpIfNotStrictEq(Reg,Reg,Target),
+    GuardShape(Reg,Site,Target),
+    GetSlot(Reg,Reg,Key,Site),
+    SetSlot(Reg,Key,Reg,Site),
+    GuardPackedArray(Reg,Target),
 
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FunctionMeta {
+    pub name: u32,
+    pub source: u32,
+    pub length: u32,
+    pub constructable: bool,
 }
 #[derive(Clone, Debug)]
 pub enum Constant {
@@ -118,6 +140,7 @@ pub struct Function {
     pub upvalues: u32,
     pub sites: u32,
     pub handlers: Vec<HandlerRange>,
+    pub meta: Option<FunctionMeta>,
     pub code: Vec<u8>,
 }
 impl Function {
@@ -128,6 +151,7 @@ impl Function {
             upvalues: 0,
             sites: 0,
             handlers: vec![],
+            meta: None,
             code: vec![],
         }
     }
@@ -226,6 +250,19 @@ impl BytecodeArtifact {
                 }
             }
             blob(&mut out, &f.code);
+        }
+        let meta_count = self.functions.iter().filter(|f| f.meta.is_some()).count() as u32;
+        if meta_count > 0 {
+            word(&mut out, meta_count);
+            for (fi, f) in self.functions.iter().enumerate() {
+                if let Some(m) = f.meta {
+                    word(&mut out, fi as u32);
+                    word(&mut out, m.name);
+                    word(&mut out, m.source);
+                    word(&mut out, m.length);
+                    out.push(u8::from(m.constructable));
+                }
+            }
         }
         out
     }

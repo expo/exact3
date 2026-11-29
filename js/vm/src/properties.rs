@@ -154,6 +154,7 @@ impl Realm {
         self.set_flags(own, slot, flags)
     }
     pub(super) fn set_direct_proto(&mut self, obj: V, proto: V) -> Run<()> {
+        self.feedback.bump_layout();
         self.attrs(obj)?.prototype = Some(proto);
         Ok(())
     }
@@ -161,6 +162,7 @@ impl Realm {
         self.set_flags(obj, slot, 5)
     }
     pub(super) fn set_flags(&mut self, obj: V, slot: usize, flags: u8) -> Run<()> {
+        self.feedback.bump_layout();
         if !self.attrs(obj)?.flags.contains_key(&slot) {
             self.reserve(24)?;
             self.state.attr_bytes += 24;
@@ -274,6 +276,7 @@ impl Realm {
         Ok(())
     }
     pub(super) fn set_integrity(&mut self, object: V, freeze: bool, seal: bool) -> Run<V> {
+        self.feedback.bump_layout();
         if object.handle_id(K::ModuleNamespace).is_some() {
             if freeze && self.state.heap.bytes(object)?.len() > 16 {
                 return Err(type_error());
