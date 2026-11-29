@@ -510,3 +510,24 @@ pub(super) fn run(job: &str) {
         }
     }
 }
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn warm_fuel(job: &str, bytes: &[u8]) -> u64 {
+    let (units, encoded) = bytes.split_at(4);
+    let units = u32::from_le_bytes(units.try_into().unwrap());
+    let mut r = package_realm(units).with_throw_sites();
+    r.load(exact_js_vm::verify_with_units(encoded, units).unwrap())
+        .unwrap();
+    assert_eq!(
+        call(&mut r, "__init__", &[], &[], &Shape::Unit),
+        Value::Unit
+    );
+    let (args, shapes, answer, expected) = job_call(job);
+    let mut spent = 0;
+    for _ in 0..11 {
+        let before = r.fuel_spent();
+        assert_eq!(call(&mut r, "main", &args, &shapes, &answer), expected);
+        spent = r.fuel_spent() - before;
+    }
+    spent
+}

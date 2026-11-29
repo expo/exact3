@@ -28,6 +28,9 @@ mod heap;
 mod heap_image;
 mod normalize;
 mod object;
+#[cfg(feature = "direct-pages")]
+#[allow(unsafe_code)]
+mod page_address;
 #[cfg_attr(feature = "unchecked-core", allow(unsafe_code))]
 mod page_range;
 mod reduction;

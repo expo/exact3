@@ -239,3 +239,6 @@ mod tests {
         super::launch_refusal()
     }
 }
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) use reading::warm_fuel;

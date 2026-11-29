@@ -671,6 +671,10 @@ Each stage lands alone with every check of its gate passing on the merged tree. 
 
 After C2, a fork under W9: direct arena indices in place of the handle table, worth ×1.07 to ×1.13 on property and composite kernels, taken only when no built-in reachable from a collection holds a handle in a local. With every stage, J4 and J5 are expected near P1's composite predictions (J4 about 25 ms, J5 about 23 to 39 ms); the composites leave out dictionary objects, megamorphic sites, string keys, exceptions and promises, which is where the prediction can fail.
 
+### 12.5 Checked access trial
+
+The trial runs the same verified bytecode, collection schedule and fuel through checked slices, a checked register file with an initialized 4,096-word tail, and unchecked accesses. The 12-bit packed register fields bound indices into a fixed array in the padded file. A compressed handle retains either a copy of the record’s first word or the address of its owning page. The page address is transient and an image stores neither field. The library and kernel readings decide whether either exception to safe access warrants a production design. [Trial reading](../LANE-REPORT.md)
+
 ## Measures
 
 | Property | Measure |

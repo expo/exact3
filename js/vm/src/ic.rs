@@ -176,14 +176,13 @@ struct InlineRecord<'a> {
 
 impl<'a> InlineRecord<'a> {
     fn read(heap: &'a Heap, receiver: V) -> Option<Self> {
-        let (own, prototype) = if let Some(id) = receiver.handle_id(K::Instance) {
-            let bytes = heap.entry_bytes(heap.entry_for(id, K::Instance)?).ok()?;
+        let (own, prototype) = if receiver.handle_id(K::Instance).is_some() {
+            let bytes = heap.record_bytes(receiver, K::Instance).ok()?;
             (word_at(bytes, 0)?, Some(word_at(bytes, 1)?))
         } else {
             (receiver, None)
         };
-        let entry = heap.entry_for(own.handle_id(K::Object)?, K::Object)?;
-        let bytes = heap.entry_bytes(entry).ok()?;
+        let bytes = heap.record_bytes(own, K::Object).ok()?;
         Some(Self {
             receiver,
             prototype,
@@ -307,8 +306,7 @@ impl<'a> InlineReads<'a> {
                 }
                 return Some((V::UNDEFINED, slot.fuel));
             }
-            heap.entry_bytes(heap.entry_for(owner.handle_id(K::Object)?, K::Object)?)
-                .ok()?
+            heap.record_bytes(owner, K::Object).ok()?
         } else {
             record.bytes
         };

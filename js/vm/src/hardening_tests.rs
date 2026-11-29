@@ -724,3 +724,52 @@ fn core_trial_record_headers_follow_writes_growth_and_clone() {
         assert!(h.record_word(array, K::Array, usize::MAX).is_err());
     }
 }
+
+#[test]
+fn core_trial_reused_pages_have_only_live_addresses() {
+    let mut seed = 47_u32;
+    let mut h = Heap::new(1 << 24);
+    let mut live = Vec::new();
+    let rounds = if cfg!(miri) { 80 } else { 8000 };
+    for step in 0..rounds {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let index = seed as usize % live.len().max(1);
+        let n = [1, 2, 4, 6, 12, 255, 513][step % 7];
+        let value = V::int(seed as i32);
+        match seed % 4 {
+            0 if !live.is_empty() => {
+                let (obj, _, _) = live.swap_remove(index);
+                h.remove(V::reference(obj).unwrap().1).unwrap();
+                // remove is the sweep primitive. Finish the sweep before
+                // making another allocation, as the collector does.
+                for free in &mut h.free {
+                    free.retain(|&(id, _)| h.pages[id as usize].is_some());
+                }
+            }
+            1 if !live.is_empty() => {
+                let (obj, ..) = live[index];
+                let record = vec![value; n];
+                h.put(K::Slots, heap::Payload::Words(&record), Some(obj))
+                    .unwrap();
+                live[index] = (obj, value, n);
+            }
+            _ => {
+                let record = vec![value; n];
+                let obj = h
+                    .put(K::Slots, heap::Payload::Words(&record), None)
+                    .unwrap();
+                live.push((obj, value, n));
+            }
+        }
+        if step % 29 == 0 {
+            let mut other = h.clone();
+            for (obj, expected, n) in live.iter().copied().take(32) {
+                assert_eq!(other.record_word(obj, K::Slots, n - 1).unwrap(), expected);
+                other.set_word(obj, n - 1, V::NULL).unwrap();
+                assert_eq!(h.record_word(obj, K::Slots, n - 1).unwrap(), expected);
+            }
+            h = h.clone();
+            h.unshare_mutable();
+        }
+    }
+}

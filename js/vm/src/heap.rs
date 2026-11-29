@@ -37,9 +37,29 @@ impl Drop for Holder {
     }
 }
 
+#[cfg(feature = "direct-pages")]
+pub(crate) use crate::page_address::{Address as SlotHead, Block};
+#[cfg(not(feature = "direct-pages"))]
+pub(crate) type Block = Box<[u8; PAGE]>;
+#[cfg(not(feature = "direct-pages"))]
+#[derive(Clone)]
+pub(crate) struct SlotHead([u8; 8]);
+#[cfg(not(feature = "direct-pages"))]
+impl SlotHead {
+    pub(crate) fn capture(page: &Block, start: usize) -> Self {
+        Self(page[start..start + 8].try_into().unwrap())
+    }
+    fn prefix(&self) -> Option<&[u8; 8]> {
+        Some(&self.0)
+    }
+    fn update(&mut self, word: [u8; 8]) {
+        self.0 = word;
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Page {
-    pub block: Box<[u8; PAGE]>,
+    pub block: Block,
     pub class: u8,
     pub next: u16,
     pub live: u16,
@@ -52,7 +72,7 @@ pub(crate) enum Location {
         page: u32,
         slot: u16,
         range: PageRange,
-        head: [u8; 8],
+        head: SlotHead,
     },
     Large(Arc<[u8]>),
     Spare(Arc<[u8]>),
@@ -228,6 +248,8 @@ impl Heap {
     /// Gives a snapshot or fork its own writable backing at admission. A
     /// host-backed buffer stays shared and pays for its first write.
     pub(crate) fn unshare_mutable(&mut self) {
+        #[cfg(feature = "direct-pages")]
+        self.refresh_addresses();
         for entry in self.entries.iter_mut().flatten() {
             if let Location::Large(block) | Location::Spare(block) = &mut entry.loc {
                 if !entry.host_backing && !block.is_empty() && Arc::strong_count(block) > 1 {
@@ -329,6 +351,9 @@ impl Heap {
             .ok_or_else(type_error)
     }
     pub fn bytes(&self, v: V) -> Run<&[u8]> {
+        #[cfg(feature = "direct-pages")]
+        return crate::page_address::bytes(self, v);
+        #[cfg(not(feature = "direct-pages"))]
         self.entry_bytes(self.get(v)?)
     }
     #[inline(always)]
@@ -340,8 +365,8 @@ impl Heap {
             Location::Small {
                 page, range, head, ..
             } => {
-                if range.len() <= 8 {
-                    &head[..range.len()]
+                if let Some(prefix) = head.prefix().filter(|_| range.len() <= 8) {
+                    &prefix[..range.len()]
                 } else {
                     range.bytes(&self.page(*page)?.block)
                 }
@@ -352,8 +377,10 @@ impl Heap {
     #[inline]
     pub fn record_bytes(&self, v: V, kind: K) -> Run<&[u8]> {
         let id = v.handle_id(kind).ok_or_else(type_error)?;
-        let entry = self.entry_for(id, kind).ok_or_else(type_error)?;
-        self.entry_bytes(entry)
+        #[cfg(feature = "direct-pages")]
+        return self.addressed(id, kind);
+        #[cfg(not(feature = "direct-pages"))]
+        self.entry_bytes(self.entry_for(id, kind).ok_or_else(type_error)?)
     }
     /// The first word of a record of `kind`, with one table lookup.
     pub fn first_word(&self, v: V, kind: K) -> Run<V> {
@@ -361,17 +388,22 @@ impl Heap {
     }
     #[inline]
     pub fn record_word(&self, v: V, kind: K, i: usize) -> Run<V> {
-        let entry = self
-            .entry_for(v.handle_id(kind).ok_or_else(type_error)?, kind)
-            .ok_or_else(type_error)?;
-        if i == 0 {
-            if let Location::Small { head, range, .. } = &entry.loc {
-                if range.len() >= 8 {
-                    return Ok(V::word(u64::from_le_bytes(*head)));
+        #[cfg(feature = "direct-pages")]
+        return word_at(self.record_bytes(v, kind)?, i);
+        #[cfg(not(feature = "direct-pages"))]
+        {
+            let entry = self
+                .entry_for(v.handle_id(kind).ok_or_else(type_error)?, kind)
+                .ok_or_else(type_error)?;
+            if i == 0 {
+                if let Location::Small { head, range, .. } = &entry.loc {
+                    if range.len() >= 8 {
+                        return Ok(V::word(u64::from_le_bytes(*head.prefix().unwrap())));
+                    }
                 }
             }
+            word_at(self.entry_bytes(entry)?, i)
         }
-        word_at(self.entry_bytes(entry)?, i)
     }
     pub fn words(&self, v: V) -> Run<impl Iterator<Item = V> + Clone + '_> {
         Ok(self
@@ -451,7 +483,7 @@ impl Heap {
                 None => {
                     let committed = self.committed.checked_add(PAGE).ok_or_else(oom)?;
                     let p = Page {
-                        block: Box::new([0; PAGE]),
+                        block: Block::new([0; PAGE]),
                         class: c as u8,
                         next: 0,
                         live: 0,
@@ -483,7 +515,7 @@ impl Heap {
         let start = slot as usize * CLASSES[c];
         let range = PageRange::new(start, len);
         payload.write(range.bytes_mut(&mut p.block));
-        let head = p.block[start..start + 8].try_into().unwrap();
+        let head = SlotHead::capture(&p.block, start);
         if !same {
             if slot == p.next {
                 p.next += 1;
@@ -666,7 +698,7 @@ impl Heap {
                 let start = slot as usize * CLASSES[p.class as usize];
                 let range = PageRange::new(start, len);
                 grow(range.bytes_mut(&mut p.block));
-                let head = p.block[start..start + 8].try_into().unwrap();
+                let head = SlotHead::capture(&p.block, start);
                 self.entry_mut(v)?.loc = Location::Small {
                     page,
                     slot,
@@ -718,7 +750,7 @@ impl Heap {
             .and_then(Option::as_mut)
             .filter(|entry| entry.kind == kind)
             .ok_or_else(type_error)?;
-        let (bytes, header): (&mut [u8], Option<&mut [u8; 8]>) = match &mut entry.loc {
+        let (bytes, header): (&mut [u8], Option<&mut SlotHead>) = match &mut entry.loc {
             Location::PlanText(_) => return Err(type_error()),
             Location::Large(block) => (Arc::make_mut(block), None),
             Location::Spare(block) => {
@@ -747,7 +779,7 @@ impl Heap {
         *word = value.bits().to_le_bytes();
         if offset == 0 {
             if let Some(head) = header {
-                *head = *word;
+                head.update(*word);
             }
         }
         if matches!(kind, K::ArrayBuffer | K::TypedArray) {

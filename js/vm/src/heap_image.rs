@@ -116,7 +116,7 @@ impl Heap {
                     class,
                     next: n as u16,
                     live: 0,
-                    block: Box::new([0; PAGE]),
+                    block: heap::Block::new([0; PAGE]),
                     occupied: [0; 16],
                     marked: [0; 16],
                 })
@@ -203,7 +203,7 @@ impl Heap {
                         page,
                         slot: slot as u16,
                         range: page_range::PageRange::new(at, bytes.len()),
-                        head: p.block[at..at + 8].try_into().unwrap(),
+                        head: heap::SlotHead::capture(&p.block, at),
                     }
                 }
                 1 => {
