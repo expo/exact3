@@ -43,7 +43,10 @@ with args.output.open("x") as result:
                 if args.verify or args.restore or args.cpu:
                     command = [r, work / "input" / (job + ".exbc")]
                     if args.restore or args.cpu:
-                        command += ["--restore" if args.restore else "--cpu", {"j4":"49995000", "j5":"10000"}[job]]
+                        expected = {"j4": "49995000", "j5": "10000"}.get(job)
+                        if expected is None:
+                            expected = (work / "input" / (job + ".answer")).read_text().strip()
+                        command += ["--restore" if args.restore else "--cpu", expected]
                 elif r.name == "g1-hermes":
                     command.extend(["bytecode", ".hbc"])
                 elif r.suffix == ".wasm":

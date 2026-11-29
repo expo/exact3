@@ -126,10 +126,44 @@ fn inspect(bytes: &[u8], mode: &str, expected: f64) {
     }
 }
 
+/// The only difference is the padding inside the back edge. Each additional
+/// CheckFuel pays one instruction and makes no register or heap access.
+#[cfg(not(target_arch = "wasm32"))]
+fn padding_inputs(dir: &std::path::Path) {
+    use exact_js_vm_api::bytecode::{BytecodeArtifact, Function, Op};
+    let iterations = 100_000;
+    for n in [0, 128] {
+        let mut init = Function::new("__init__", 1);
+        init.emit(Op::LoadUndef, &[0]);
+        init.emit(Op::Return, &[0]);
+        let mut f = Function::new("main", 4);
+        f.emit(Op::LoadInt, &[0, 0]);
+        f.emit(Op::LoadInt, &[1, iterations]);
+        f.emit(Op::LoadInt, &[2, 1]);
+        let head = f.code.len() as u32;
+        for _ in 0..n {
+            f.emit(Op::CheckFuel, &[]);
+        }
+        f.emit(Op::Increment, &[0, 0, 2]);
+        f.emit(Op::Lt, &[3, 0, 1]);
+        f.emit(Op::JumpIfTrue, &[3, head]);
+        f.emit(Op::Return, &[0]);
+        let artifact = BytecodeArtifact::new(vec![init, f]);
+        let mut bytes = artifact.required_units.to_le_bytes().to_vec();
+        bytes.extend(artifact.encode());
+        std::fs::write(dir.join(format!("pad-{n}.exbc")), bytes).unwrap();
+        std::fs::write(dir.join(format!("pad-{n}.answer")), iterations.to_string()).unwrap();
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
     let mut args = std::env::args().skip(1);
-    let bytes = std::fs::read(args.next().unwrap()).unwrap();
+    let first = args.next().unwrap();
+    if first == "--pads" {
+        return padding_inputs(std::path::Path::new(&args.next().unwrap()));
+    }
+    let bytes = std::fs::read(first).unwrap();
     if let Some(mode) = args.next() {
         return inspect(&bytes, &mode, args.next().unwrap().parse().unwrap());
     }
