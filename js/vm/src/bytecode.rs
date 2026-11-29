@@ -284,36 +284,76 @@ impl Realm {
         Ok((shape != shape::DICTIONARY).then_some((own, shape)))
     }
     /// Defines a class field with a constant name. A site that last added
-    /// the field to an object of this shape appends it in place, charging
-    /// the fuel the helper's route charges for that add (its three argument
-    /// words and the record's words), so the count is the same whether or
-    /// not the site remembers the shape.
+    /// the field to an object of this shape adds it with the shape it made
+    /// then, charging what the helper's route charges for that add (its
+    /// three argument words, the name's bytes and the record's words), so
+    /// the count is the same whether or not the site remembers the shape.
     fn define_field(&mut self, obj: V, key: u32, value: V, site: u32, host: &mut dyn Host) -> Run<()> {
         let func = self.frames.last().ok_or_else(type_error)?.func;
         let plain = self.plain_field_owner(obj)?;
-        if let (Some((own, shape)), Some((parent, next))) =
-            (plain, self.feedback.field_transition(func, site))
-        {
-            if shape == parent {
-                if let Some(owner) = self.in_place_owner(own)? {
-                    let len = self.state.heap.bytes(own)?.len() + 16;
-                    self.spend(3 + (len / 8) as u64)?;
-                    return self.write_in_place(own, owner, next, value);
-                }
-            }
-        }
         let program = self.program()?;
         let verify::Literal::String(bytes) = &program.constants[key as usize] else {
             return Err(type_error());
         };
+        if let (Some((own, shape)), Some((parent, next, lookup))) =
+            (plain, self.feedback.field_transition(func, site))
+        {
+            let seeded = [
+                counts::Seed::FieldDefine,
+                counts::Seed::FieldLookup,
+                counts::Seed::ShapedKeys,
+                counts::Seed::ShapedAddRewrite,
+                counts::Seed::ReserveBeforeFit,
+            ]
+            .into_iter()
+            .any(|seed| self.seeded(seed));
+            if shape == parent && self.fuel_version() >= 7 && !seeded {
+                // The name is made, or found made this turn, as on the
+                // helper's route, which debits it the same way.
+                let k = self.constant_string(key as usize, bytes)?;
+                self.root(k)?;
+                let len = self.state.heap.bytes(own)?.len() + 16;
+                self.spend(3 + lookup + (len / 8) as u64)?;
+                if let Some(owner) = self.in_place_owner(own)? {
+                    return self.write_in_place(own, owner, next, value);
+                }
+                // The store's own growth: a shaped record keeps values only.
+                self.ensure(|r| r.state.heap.additional(len, false, Some(own)))?;
+                let mut words = self.shaped_pairs(own)?;
+                words.extend([V::UNDEFINED, value]);
+                self.changed(own);
+                self.pack_object(next, &words, Some(own))?;
+                return Ok(());
+            }
+        }
         let k = self.constant_string(key as usize, bytes)?;
         self.root(k)?;
         self.spend(3)?;
-        self.class_operation(exact_js_builtins_core::Operation::PublicField, &[obj, k, value], host)?;
+        // The field helper's definition (`class_operation`), with the fuel
+        // its key lookup debits measured for the site.
+        let before = self.state.fuel;
+        let k = self.to_property_key(k, host)?;
+        let new_key = self.fuel_version() >= 6
+            && !self.seeded(counts::Seed::FieldDefine)
+            && self.plain_new_key(obj, k)?;
+        let lookup = self.state.fuel - before;
+        if !new_key {
+            #[cfg(debug_assertions)]
+            counts::bump(&self.state.counts.descriptor_fields, 1);
+            let flags = descriptors::CONFIGURE | descriptors::ENUMERATE | descriptors::WRITE;
+            return self.define_class_data(obj, k, value, flags, host);
+        }
+        #[cfg(debug_assertions)]
+        counts::bump(&self.state.counts.ordinary_fields, 1);
+        if self.fuel_version() >= 7 && !self.seeded(counts::Seed::FieldLookup) {
+            self.store_new_property(obj, k, value)?;
+        } else {
+            self.store_property(obj, k, value)?;
+        }
         if let Some((own, parent)) = plain {
             let next = self.object_shape(own)?;
             if next != shape::DICTIONARY && next != parent {
-                self.feedback.remember_field(func, site, parent, next);
+                self.feedback.remember_field(func, site, parent, next, lookup);
             }
         }
         Ok(())

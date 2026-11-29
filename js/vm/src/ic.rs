@@ -95,6 +95,8 @@ struct FieldEntry {
     site: u32,
     parent: ShapeId,
     next: ShapeId,
+    /// The fuel the key's lookup in `parent` debited, which a hit pays.
+    lookup: u64,
     shapes_generation: u64,
     used: bool,
 }
@@ -118,13 +120,24 @@ impl Feedback {
 
     /// The transition a field definition site last made, while the shapes
     /// it names are current.
-    pub(super) fn field_transition(&self, func: u32, site: u32) -> Option<(ShapeId, ShapeId)> {
+    pub(super) fn field_transition(
+        &self,
+        func: u32,
+        site: u32,
+    ) -> Option<(ShapeId, ShapeId, u64)> {
         let e = self.fields.get(field_index(func, site))?;
         (e.used && e.func == func && e.site == site && e.shapes_generation == self.shapes_generation)
-            .then_some((e.parent, e.next))
+            .then_some((e.parent, e.next, e.lookup))
     }
 
-    pub(super) fn remember_field(&mut self, func: u32, site: u32, parent: ShapeId, next: ShapeId) {
+    pub(super) fn remember_field(
+        &mut self,
+        func: u32,
+        site: u32,
+        parent: ShapeId,
+        next: ShapeId,
+        lookup: u64,
+    ) {
         if self.fields.is_empty() {
             self.fields = vec![FieldEntry::default(); FIELD_ENTRIES];
         }
@@ -133,6 +146,7 @@ impl Feedback {
             site,
             parent,
             next,
+            lookup,
             shapes_generation: self.shapes_generation,
             used: true,
         };
