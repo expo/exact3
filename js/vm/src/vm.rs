@@ -206,10 +206,6 @@ impl Realm {
                         continue;
                     }
                 }
-                let span = u64::from(first.span).min(self.remaining) as usize;
-                let mut cold = None;
-                let mut extra = 0;
-                let mut end = span;
                 // A string constant made earlier in the turn, while no
                 // collection has run since, is the answer the general path gives.
                 let turn_strings = state_strings_current(self)
@@ -239,71 +235,101 @@ impl Realm {
                     #[cfg(debug_assertions)]
                     record_words,
                 };
-                let mut offset = 0;
-                while offset < end {
-                    let position = start + offset;
-                    let len = (end - offset).min(graph::CHUNK);
-                    let nodes = &body.code[position..position + len];
-                    let left = graph::enter(nodes, &mut frame);
-                    let completed = len - left;
-                    #[cfg(debug_assertions)]
-                    for node in &nodes[..completed + usize::from(left != 0)] {
-                        counts::bump(&state.counts.ops[node.tag as usize], 1);
+                // No node can call, collect or reach the host before this graph
+                // exits. Its local credit is the exact fuel left at each PC.
+                // Branches enter their destination directly with the same frame.
+                let budget = self.remaining;
+                let mut spent = 0;
+                let mut exhausted = false;
+                let stop = 'edges: loop {
+                    let credit = budget - spent;
+                    if credit == 0 {
+                        exhausted = true;
+                        break None;
                     }
-                    offset += completed;
-                    if left == 0 {
-                        continue;
-                    }
-                    let word = &nodes[completed];
-                    offset += 1;
-                    #[cfg(debug_assertions)]
-                    if (seeded && word.seeded_general()) || (record_words && word.reads_record()) {
+                    let start = pc as usize;
+                    frame.target = u32::MAX;
+                    let span = u64::from(body.code[start].span).min(credit) as usize;
+                    let mut cold = None;
+                    let mut extra = 0;
+                    let mut end = span;
+                    let mut offset = 0;
+                    while offset < end {
+                        let position = start + offset;
+                        let len = (end - offset).min(graph::CHUNK);
+                        let nodes = &body.code[position..position + len];
+                        let left = graph::enter(nodes, &mut frame);
+                        let completed = len - left;
+                        #[cfg(debug_assertions)]
+                        for node in &nodes[..completed + usize::from(left != 0)] {
+                            counts::bump(&state.counts.ops[node.tag as usize], 1);
+                        }
+                        offset += completed;
+                        if left == 0 {
+                            continue;
+                        }
+                        let word = &nodes[completed];
+                        offset += 1;
+                        #[cfg(debug_assertions)]
+                        if (seeded && word.seeded_general())
+                            || (record_words && word.reads_record())
+                        {
+                            cold = Some(word);
+                            break;
+                        }
+                        let read = if word.loads_constant() {
+                            inline.constant(word)
+                        } else {
+                            let read = inline.execute(word, frame.regs);
+                            #[cfg(debug_assertions)]
+                            if read.is_some() {
+                                counts::bump(&state.counts.inline_reads, 1);
+                            }
+                            read
+                        };
+                        if let Some((dest, value, fuel)) = read {
+                            if fuel > credit - offset as u64 - extra {
+                                pc = (start + offset) as u32;
+                                spent = budget;
+                                exhausted = true;
+                                break 'edges None;
+                            }
+                            extra += fuel;
+                            end = (span as u64).min(credit - extra) as usize;
+                            frame.regs[dest] = value;
+                            continue;
+                        }
                         cold = Some(word);
                         break;
                     }
-                    let read = if word.loads_constant() {
-                        inline.constant(word)
+                    pc = if frame.target == u32::MAX {
+                        (start + offset) as u32
                     } else {
-                        let read = inline.execute(word, frame.regs);
-                        #[cfg(debug_assertions)]
-                        if read.is_some() {
-                            counts::bump(&state.counts.inline_reads, 1);
-                        }
-                        read
+                        frame.target
                     };
-                    if let Some((dest, value, fuel)) = read {
-                        if fuel > self.remaining - offset as u64 - extra {
-                            self.frames.last_mut().unwrap().pc = (start + offset) as u32;
-                            self.spend(self.remaining)?;
-                            return Err(Failure::Limit(LimitKind::Fuel));
-                        }
-                        extra += fuel;
-                        end = (span as u64).min(self.remaining - extra) as usize;
-                        frame.regs[dest] = value;
-                        continue;
+                    spent += offset as u64 + extra;
+                    if let Some(word) = cold {
+                        break Some((word.instruction(), frame.cold));
                     }
-                    cold = Some(word);
-                    break;
-                }
-                pc = if frame.target == u32::MAX {
-                    (start + offset) as u32
-                } else {
-                    frame.target
+                    if body.code[pc as usize].reduction_index().is_some() {
+                        break None;
+                    }
                 };
                 #[cfg(debug_assertions)]
                 counts::bump(&state.counts.graph_entries, frame.entries);
-                let execute = frame.cold;
-                let used = offset;
-                // The span reserves its instruction fuel before dispatch. The
-                // metered reads also reserve their surcharge before storing the answer.
                 #[cfg(test)]
                 {
                     self.block_debits += 1;
                 }
-                self.spend(used as u64 + extra)?;
-                let Some(word) = cold else { continue };
+                self.spend(spent)?;
+                if exhausted {
+                    self.frames.last_mut().unwrap().pc = pc;
+                    return Err(Failure::Limit(LimitKind::Fuel));
+                }
+                let Some((inst, execute)) = stop else {
+                    continue;
+                };
                 self.frames.last_mut().unwrap().pc = pc;
-                let inst = word.instruction();
                 #[cfg(debug_assertions)]
                 counts::bump(&self.state.counts.general[inst.op as usize], 1);
                 break (inst, execute);
