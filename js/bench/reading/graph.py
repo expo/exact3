@@ -32,7 +32,10 @@ if args.samples <= 0 or len({r.name for r in runners}) != len(runners):
 
 with args.output.open("x") as result:
     output = csv.writer(result)
-    output.writerow(["job", "sample", "order", "runner", "ms", "fuel"])
+    columns = ["job", "sample", "order", "runner", "ms", "fuel"]
+    if args.cpu:
+        columns.append("wall_ms")
+    output.writerow(columns)
     for job in args.jobs:
         samples = {r: [] for r in runners}
         fuels = set()
@@ -63,7 +66,10 @@ with args.output.open("x") as result:
                         fuel = int(row[2])
                         fuels.add(fuel)
                 samples[r].append(elapsed)
-                output.writerow([job, sample + 1, offset, r.name, elapsed, fuel])
+                observation = [job, sample + 1, offset, r.name, elapsed, fuel]
+                if args.cpu:
+                    observation.append(row[3] if len(row) > 3 else "")
+                output.writerow(observation)
                 result.flush()
         assert len(fuels) <= 1, (job, "unequal fuel", fuels)
         print(job, " ".join(f"{r.name} {median(times):.4f}" for r, times in samples.items()), flush=True)

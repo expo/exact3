@@ -51,6 +51,8 @@ fn answer(r: &mut Realm) -> f64 {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn cpu_ms() -> f64 {
+    // A yield updates the running task's accounting even between scheduler ticks.
+    std::thread::yield_now();
     let data = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap();
     data.split_whitespace()
         .next()
@@ -74,9 +76,11 @@ fn inspect(bytes: &[u8], mode: &str, expected: f64) {
         }
         let before = realm.fuel_spent();
         let start = cpu_ms();
+        let wall = std::time::Instant::now();
         assert_eq!(answer(&mut realm), expected);
+        let elapsed = wall.elapsed().as_secs_f64() * 1000.;
         println!(
-            "warm,{:.6},{}",
+            "warm,{:.6},{},{elapsed:.6}",
             cpu_ms() - start,
             realm.fuel_spent() - before
         );
