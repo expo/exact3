@@ -1,28 +1,30 @@
 J4 took 500.56 → 440.98 ms (1.000 → 0.881× main, 18.62 → 16.40× Hermes), and J5 took 622.10 → 599.74 ms (1.000 → 0.964× main, 22.29 → 21.49× Hermes).
 
-Eleven fresh processes per engine and workload rotated on CPU 70. The eleventh checked call in each process was timed. Hermes took 26.88 and 27.91 ms. Paired median graph/main ratios were 0.959 and 0.952. J4's 12% ratio-of-medians improvement overstates the consistency of the gain.
+Eleven interleaved warm samples per engine ran on CPU 70. Hermes took 26.88/27.91 ms. Paired graph/main medians were 0.959/0.952, with seven wins in eleven pairs for each. A second series gave 0.944/0.995. The thread-CPU repeat gave paired ratios of 0.946/1.017. J4 showed a modest repeatable gain. J5 varied across runs.
 
-At verification, each original PC gets a Rust function pointer, five decoded operands and a span. Branch operands are verified node indices. Numeric constants, helper identities and literal widths bind once. Repeated sequences share precompiled handlers. A linked helper still checks the live callee. Dynamic closures, allocation and suspension use the existing VM.
+The verifier binds operands, constants, literal widths and guarded helper targets to Rust function pointers. Every PC remains enterable, including inside 32 fused sequences. Hot nodes call their successor. Fuel is exact at a guard, effect or limit. The portable version retains safe Rust, bytecode updates, wasm32 and images. All handlers ship ahead of time.
 
-Every original PC remains enterable. A fuel cut shortens a slice, and a guard exit identifies the first unexecuted operation. The graph borrows a frame across branches and commits the original fuel before an effect. The VM retains safe Rust, portable bytecode updates, wasm32 and deterministic fuel. An in-memory fork shares the immutable program. An encoded image holds bytecode and original PCs and rebuilds the graph at restore.
-
-| Per record or step | Instructions | Calls | Allocations | Handle lookups |
+| Per record or step | Logical instructions | Calls | Allocations | Handle lookups |
 |---|---:|---:|---:|---:|
 | J4 main → graph | 1,535.01 | 20.00 | 55.00 | 1,156.15 → 1,150.15 |
 | J4 Hermes | 544.00 | 24.00 | 20.00 | n/a |
 | J5 main → graph | 1,800.77 | 60.71 | 65.83 | 2,292.31 → 2,290.30 |
 | J5 Hermes | 609.49 | 54.56 | 27.33 | n/a |
 
-Exact calls count entries by callee kind. Hermes calls count explicit call and construct opcodes, allocations count GC cells, and its references have no corresponding Exact handle-table lookup. J4/J5 averaged 975/1,125 graph entries per record/step. Guarded helper links ran 2.0/48.5 times. Both implementations still entered the effectful interpreter path 220/284 times per record/step.
+Exact counts calls by callee kind. Hermes counts explicit call/construct opcodes and GC cells. Its references have no equivalent handle-table counter. The graph takes 975/1,125 handler entries and 220/284 general-path exits per record/step.
 
-The bare loop took 92.44 → 41.11 ns per iteration (Hermes 6.30). A one-argument closure after subtracting each engine's loop took 88.60 → 90.31 ns (Hermes 9.98). A one-layout read took 109.73 → 72.20 ns gross and 17.29 → 31.09 ns after loop subtraction (Hermes 8.26 net). A scalar handler per packed word regressed the loop 90.11 → 98.26 ns in its own interleaved series. Fusing packed words reached 61.34 ns and decoding their operands reached 55.17 ns.
+The bare loop fell from 92.44 to 41.11 ns (Hermes 6.30). After loop subtraction, one- and eight-argument calls took 88.60 → 90.31 and 369.47 → 151.82 ns. A one-layout read took 17.29 → 31.09 ns. Hermes took 9.98, 18.50 and 8.26 ns. A scalar pointer per packed word regressed the loop 90.11 → 98.26 ns. [All 20 kernels](js/bench/reading/graph-results/kernels.csv)
 
-In 13,559 J4 and 18,348 J5 thread-CPU samples, storage/charge/collection took 28.5%/31.8%, object/property code 27.9%/20.2%, graph/dispatch 15.7%/13.8% and call/frame/suspension code 2.2%/5.4%. These are exclusive source locations. Inlined semantics count at their source site. The graph retired 2.82×/2.95× as many original words as Hermes.
+An added predictable empty word cost 2.59 → 0.95 ns on x86-64 and 3.41 → 5.63 ns on wasm32, including fetch and span overhead. LLVM inlines the operation and leaves the successor indirect. It emitted sibling jumps in 68 of 70 native scalar/fused handlers. Forcing tail calls with the 32-word bound intact gave paired ratios of 0.998/0.995 on native J4/J5 and 1.001/1.000 on wasm.
 
-Node storage is 32 bytes per instruction on x86-64 and 28 on wasm32. Main uses 8 bytes plus a 24-byte spill for a wide word. J4/J5 decoded instruction storage grows from 0.51/0.93 MB to 1.87/3.34 MB natively. This is shared verified-program memory outside the realm's logical charge. Verify-and-link took 7.52 → 8.98 ms for J4 and 11.60 → 14.90 ms for J5. Restoring the initialized package image took 14.63 → 15.89 ms and 15.78 → 17.44 ms, respectively.
+On wasm32 the portable graph took 554.15 → 568.30 ms on J4 and 785.15 → 812.50 ms on J5. A separate trial threaded branches directly between handlers. Removing its stack-depth bound needs experimental Rust tail calls and wasm tail-call support. Against bounded direct links, unbounded links took 0.811×/0.686× on the native/wasm bare loop and 1.003×/1.008× on native J4/J5, 1.005×/0.984× on wasm.
 
-On wasm32 the stable graph moved J4 from 554.15 to 568.30 ms and J5 from 785.15 to 812.50 ms. Each added predictable empty word cost 3.41 → 5.63 ns (4.67 ns with explicit tail calls). Native LLVM inlined the specialized operation and emitted indirect sibling jumps in 68 of 70 scalar/fused functions. Forcing sibling calls gave paired ratios of 0.998/0.995 on native J4/J5 and 1.001/1.000 on wasm. The explicit trial needs an experimental Rust feature and wasm tail-call support. The stable graph bounds native call depth at 32 original words.
+Nodes cost 32 bytes on x86-64 and 28 on wasm32, versus 8 plus a 24-byte wide spill. Native J4/J5 instruction storage grew from 0.51/0.93 to 1.87/3.34 MB outside the realm charge. A fork shares the graph. Encoded images retain bytecode and PCs. Verification took 7.52 → 8.98 / 11.60 → 14.90 ms. Whole-image restore, including relinking, took 14.63 → 15.89 / 15.78 → 17.44 ms.
 
-All 52,314 Test262 file records matched main byte for byte in both ordinary and image runs, including 38,065 passes and 14,249 existing non-passes. Both changed crates passed their release suites. J4/J5 returned 49,995,000/10,000 through eleven turns from live, forked and decoded realms. Fuel and charge matched each turn and snapshot bytes matched at turns 0 and 11.
+Before implementation, dispatch held 84% of bare-loop samples and 20%/18% on J4/J5. In the graph, storage/charging/collection took 28.5%/31.8% and property/object code 27.9%/20.2%. Graph/dispatch accounted for 15.7%/13.8%, including inlined work. [All 13,559/18,348 samples by category](js/bench/reading/graph-results/profile-shares.csv)
 
-[Commands, measurements and counter definitions](js/bench/reading/graph-results/README.md). Measured VM revision `8dd9b45e1`. The report revision is `git rev-parse HEAD`.
+Eliminating the entire sampled graph/dispatch share would leave about 13.8×/18.5× Hermes time. My dispatch-only estimate is **14× Hermes for J4 and 19× for J5**, with 75% confidence in ranges of 13–16× and 17–21× on this heap and calling convention. The graph replaces D1. C1/C2 erase some fused sequences, F1 supplies its register window, H1/I1 supply heap access and site guards, and G1 can resume at any original PC. I would spend day one selecting compact hot blocks on C1/F1 output and day two carrying I1 hits through them and remeasuring.
+
+Both changed crates passed release suites. All 52,314 native Test262 records matched main in ordinary and image modes, including 14,249 existing non-passes. Live, forked and restored realms matched in answers, fuel and charge for eleven turns, with matching image digests at turns 0 and 11. Native and wasm spent 37,000,846/69,285,224 fuel for answers 49,995,000/10,000. Arm64 was unmeasured.
+
+Measured VM `8dd9b45e1`. The report head is `git rev-parse HEAD`. With prepared runners, reproduce the primary reading using `BENCH_CPU=70 python3 js/bench/reading/graph.py target/explore/work target/explore/repeat.csv target/explore/main target/explore/fused target/explore/work/g1-hermes --jobs j4 j5`. [Builds and commands for every reading](js/bench/reading/graph-results/README.md)
