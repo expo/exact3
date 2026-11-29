@@ -74,9 +74,26 @@ masked)
 pairs)
     trial --runners checked-final unchecked-final --samples 33 --jobs j4 j5
     ;;
+number-pairs)
+    trial --runners checked-final tagged-final --samples 33 --jobs j4 j5
+    ;;
 kernels)
     trial --runners main checked-final guard-final unchecked-final direct-final --jobs m-loop \
         m-call-closure{0,1,3,8} m-call-method m-read-shape{1,3} m-write-shape{1,3}
+    ;;
+masked-kernels)
+    trial --runners main checked-final masked-final unchecked-final --jobs m-loop \
+        m-call-closure{0,1,3,8} m-call-method m-read-shape{1,3} m-write-shape{1,3}
+    ;;
+hermes-profile)
+    (cd "$work"
+     for job in j4 j5; do
+         for sample in {0..7}; do
+             taskset -c "$BENCH_CPU" env LD_PRELOAD="$TMPDIR/js-g1/sample.so" \
+                 G1_SAMPLE_OUT="$work/$job.hermes.leaf-$sample" ./g1-hermes "$job" 10 bytecode .hbc
+         done
+     done
+     python3 "$TMPDIR/js-g1/symbols.py" j{4,5}.hermes.leaf-{0..7})
     ;;
 extra)
     trial --runners main checked-final direct-final --jobs m-loop m-call-{bound,native,getter,new,generator-next,apply,spread,argument-count} \
@@ -105,6 +122,34 @@ kernel-counts)
         for job in $("$work/main" micro-list); do
             case "$job" in alloc-*) continue;; esac
             (cd "$work" && "./count-$mode" counts "m-$job") >"$work/kernel-counts/$job.$mode.counts"
+        done
+    done
+    ;;
+fresh-counts)
+    # Count new logical records, including reused free handles. Ordinary
+    # allocation counters also include replacement payloads for live handles.
+    for revision in "$base" 76fbead79 23278d190; do
+        tree="$root/target/core-fresh-$revision"
+        mkdir -p "$tree"
+        git archive "$revision" | tar -x -C "$tree"
+        file="$tree/js/vm/src/heap.rs"
+        test "$(grep -Fc 'row.0 + 1, row.1 + payload.len() as u64' "$file")" -eq 1
+        sed -i 's/row.0 + 1, row.1 + payload.len() as u64/row.0 + u64::from(old.is_none()), row.1 + payload.len() as u64/' "$file"
+        cp js/bench/src/reading.rs "$tree/js/bench/src/reading.rs"
+        case "$revision" in
+            "$base") modes=(main) ;;
+            76fbead79) modes=(checked guard unchecked direct tagged) ;;
+            23278d190) modes=(masked) ;;
+        esac
+        for mode in "${modes[@]}"; do
+            opts=()
+            if [[ $mode != main ]]; then features "$mode"; fi
+            build_space
+            cargo build --release --locked --target-dir "$root/target/fresh-counts" --config profile.release.debug-assertions=true \
+                --manifest-path "$tree/Cargo.toml" -p exact-js-bench --bin exact-js-bench "${opts[@]}"
+            for job in j4 j5; do
+                (cd "$work" && "$root/target/fresh-counts/release/exact-js-bench" counts "$job") >"$work/$job.$mode.new-records"
+            done
         done
     done
     ;;
@@ -138,10 +183,39 @@ wasm)
         features "$mode"
         build_space
         cargo build --release --locked --target wasm32-unknown-unknown -p exact-js-bench --example core_word_replay "${opts[@]}"
-        node -e 'WebAssembly.instantiate(require("fs").readFileSync(process.argv[1])).then(({instance})=>{
+        node -e 'WebAssembly.instantiate(require("fs").readFileSync(process.argv[1]), {env:{mark_call(){}}}).then(({instance})=>{
           for (const job of [4,5]) console.log(job,String(instance.exports.warm_fuel(job)))})' \
             target/wasm32-unknown-unknown/release/examples/core_word_replay.wasm
     done
     ;;
-*) echo 'usage: core_trial.sh prepare|library|masked|pairs|kernels|extra|counts|kernel-counts|replay|test262|wasm' >&2; exit 2 ;;
+wasm-prepare)
+    export CORE_TRIAL_INPUT=$work/input
+    export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS='-C link-arg=-zstack-size=67108864'
+    for revision in "$base" 76fbead79 23278d190; do
+        tree="$root/target/core-wasm-$revision"
+        mkdir -p "$tree"
+        git archive "$revision" | tar -x -C "$tree"
+        mkdir -p "$tree/js/bench/examples"
+        cp js/bench/src/{main,reading}.rs "$tree/js/bench/src/"
+        cp js/bench/examples/core_word_replay.rs "$tree/js/bench/examples/"
+        case "$revision" in
+            "$base") modes=(main) ;;
+            76fbead79) modes=(checked guard unchecked direct) ;;
+            23278d190) modes=(masked) ;;
+        esac
+        for mode in "${modes[@]}"; do
+            opts=()
+            runner=main
+            if [[ $mode != main ]]; then features "$mode"; runner=$mode-final; fi
+            build_space
+            cargo build --release --locked --manifest-path "$tree/Cargo.toml" --target-dir "$root/target/wasm-clock" \
+                --target wasm32-unknown-unknown -p exact-js-bench --example core_word_replay "${opts[@]}"
+            cp "$root/target/wasm-clock/wasm32-unknown-unknown/release/examples/core_word_replay.wasm" "$work/$runner.wasm"
+        done
+    done
+    ;;
+wasm-library)
+    trial --wasm --runners main checked-final masked-final unchecked-final direct-final g1-hermes --jobs j4 j5
+    ;;
+*) echo 'usage: core_trial.sh prepare|library|masked|pairs|number-pairs|kernels|masked-kernels|extra|counts|kernel-counts|fresh-counts|replay|test262|wasm|wasm-prepare|wasm-library|hermes-profile' >&2; exit 2 ;;
 esac

@@ -1,6 +1,6 @@
 # Register and page access trial
 
-Run from the repository root on Linux x86-64. The baseline is `4019c5fb5`; the first five measured VM configurations are `76fbead79`. The masked register file is `23278d190`. Rust 1.97.0, LLVM 22.1.6, AMD EPYC 9454, logical CPU 72 (SMT sibling 24). The workspace release profile uses thin LTO. All the timing reads below check the answer on every warm-up and on the measured call.
+Run from the repository root on Linux x86-64. The baseline is `4019c5fb5`, the first five VM configurations are `76fbead79`, and the masked register file is `23278d190`. The host ran Rust 1.97.0 and LLVM 22.1.6 on an AMD EPYC 9454. Timings used logical CPU 72 (SMT sibling 24). The workspace release profile uses thin LTO. All the timing reads below check the answer on every warm-up and on the measured call.
 
 ## Inputs and commands
 
@@ -13,13 +13,19 @@ bash "$r" prepare
 bash "$r" library >target/explore/final-library.csv
 bash "$r" masked >target/explore/masked-library.csv
 bash "$r" pairs >target/explore/safety-pairs.csv
+bash "$r" number-pairs >target/explore/number-pairs.csv
 bash "$r" kernels >target/explore/kernels.csv
 bash "$r" extra >target/explore/kernels-extra.csv
+bash "$r" masked-kernels >target/explore/masked-kernels.csv
 bash "$r" counts
 bash "$r" kernel-counts
+bash "$r" fresh-counts
 bash "$r" replay
 bash "$r" wasm
+bash "$r" wasm-prepare
+bash "$r" wasm-library >target/explore/wasm-library.csv
 bash "$r" test262
+bash "$r" hermes-profile
 ```
 
 The first library series retains its [raw measurements](library.csv), [medians](library-medians.csv) and [within-round comparisons](library-comparisons.csv). The second library series includes the masked file and retains its [raw times](masked-library.csv), [medians](masked-medians.csv) and [paired comparisons](masked-comparisons.csv). The initial kernels have [raw times](kernels.csv) and [loop-subtracted times](kernel-medians.csv). The [qualification record](qualification.csv) lists both Test262 comparisons, the release suites and the wasm replays.
@@ -78,13 +84,13 @@ The unboxed schedule-5 continuation returns the recorded answers, fuel and charg
 
 The 4,096-word tail tripped `seeded_an_excess_that_does_not_repeat_is_cleared` in the supplementary conformance fuel sweep. On five isolated repeats the small fixture took 9.6–11.8 µs and the large fixture 111.6–117.5 µs. The test flags growth greater than fourfold to at least 100 µs without corresponding fuel. Both the checked slice and the direct page build passed all five repeats. The masked variant instead initializes a power-of-two backing, exposing only the live prefix to GC and suspend. To reproduce the fork test, run `cargo test --release --locked -p exact-js-conformance --features exact-js-vm/guard-registers --test fuel_sweep seeded_an_excess_that_does_not_repeat_is_cleared`.
 
-The matched access series compares checked and unchecked register and page extents in immediately adjacent fresh processes over 33 rounds. The addresses, numeric representation, call path and inline caches are identical in that pair. File order rotates and workload order alternates as in the eleven-round series. Grouped medians and paired ratios can diverge on this shared CPU.
+The [33-pair measurements](safety-pairs.csv) and [paired ratios](safety-comparisons.csv) compare checked and unchecked register and page extents in immediately adjacent fresh processes over 33 rounds. The addresses, numeric representation, call path and inline caches are identical in that pair. File order rotates and workload order alternates as in the eleven-round series. Grouped medians and paired ratios can diverge on this shared CPU.
 
 The supplementary conformance groups were `frames`, `snapshots`, `sparse_pages`, `images_at_the_cap`, `real_memory` and the default `fuel_sweep` tests. Checked, masked and direct passed all groups. Padded passed every group apart from the fork timing probe. The three hourly/filtered fuel sweeps remained ignored. Arm64 and wasm Test262 were unmeasured.
 
 The masked file passed the isolated fork check in five of five repeats. The 14 touched VM Rust source paths total 7,249 lines at the base and 8,092 with the six configurations and their tests. On the scalar expression used for a masked read, Rust 1.97 on x86-64 emits a file-nonempty test followed by add, decrement, AND and load. Release disassembly of the complete dispatcher includes indirect jump tables. Its symbol occupies 12,675 bytes at the base, 14,927 with checked slices and 14,343 with direct pages.
 
-The [kernel counters](kernel-counts.csv) give whole-call totals for one million iterations of each bare loop, call and property body. The five builds matched on instructions, calls, allocation puts and fuel for all 21 kernels. Run `bash js/bench/reading/core_trial.sh kernel-counts` after `counts`, then `python3 js/bench/reading/core_trial_stats.py kernel-counts target/explore`. The pre-change J4 and J5 profiles had 5,605 and 10,605 CPU ticks. Dispatch held 1,154 and 1,802, and resolving a heap row to its bytes held 429 and 1,096.
+The [kernel counters](kernel-counts.csv) give whole-call totals for one million iterations of each bare loop, call and property body. The five builds matched on instructions, calls, allocation puts and fuel for all 21 kernels. Run `bash js/bench/reading/core_trial.sh kernel-counts` after `counts`, then `python3 js/bench/reading/core_trial_stats.py kernel-counts target/explore`. The [pre-change J4 and J5 profiles](baseline-profile.csv) had 5,605 and 10,605 CPU ticks. Dispatch held 1,154 and 1,802, and resolving a heap row to its bytes held 429 and 1,096.
 
 The `replay` command prints the difference in cumulative fuel across the eleventh call in an uninstrumented release build of each VM. It loads the base compiler’s shared bytecode and checks all eleven answers. All seven native configurations report J4 37,000,846 and J5 69,285,224. The [qualification table](qualification.csv) also gives the wasm fuel totals.
 
@@ -93,3 +99,11 @@ For a timing CSV, `python3 js/bench/reading/core_trial_stats.py comparisons FILE
 [Work by opcode, callee, allocation kind and counter](work-by-kind.csv) comes from the same counted calls. Checked access cut attribute probes per record from 233 to 120 and per step from 290 to 221. Shape walks stayed at 97 and 76. J5 still copies 63 suspended register words out and 63 back per step. The first-word cache or raw address changes physical lookup work within those bytecodes.
 
 Miri’s small configuration runs one generated program at each of eleven register widths and 80 page operations. The release fuzz cases run 32 programs per width and 8,000 page operations. The Stacked Borrows checks and the combined `MIRIFLAGS=-Zmiri-tree-borrows` run admitted all three tests.
+
+The cost of the tested safety rule uses the 33-pair proportional saving applied to checked time as a fraction of the original main–Hermes gap in each eleven-round series. That multiplier (median checked / (main − Hermes) within rounds) was 0.854 and 0.909 for J4, and 1.025 and 0.917 for J5. The resulting gap shares are 2.33–2.48% and 1.66–1.85%. Logical field-offset and handle-kind validation still execute in the unchecked core.
+
+Splitting the 33 pairs by process order gives unchecked/checked ratios of 0.976 and 0.970 for J4, and 0.989 and 0.973 for J5 (unchecked first and second, respectively).
+
+The [logical allocation counts](fresh-records.csv) distinguish new handles, including reuse of a free handle number, from replacement of the payload of a live handle. The count-only archive increments the existing counter when `old.is_none()` in `Heap::put`. Every native build produced 520,033 new records and 30,000 rewrites on J4, and 435,688 new records and 222,587 rewrites on J5. Run `fresh-counts` after `counts`, then `python3 js/bench/reading/core_trial_stats.py fresh-counts target/explore`.
+
+The wasm clock uses Node 24.13.1. Each fresh instance receives a host import that reads the monotonic clock before and after the eleventh checked call. This benchmark-only integer callback has no access to guest memory. `wasm-prepare` builds the archived VMs and links the timing reader, and `wasm-library` uses the native Hermes adapter as its reference.

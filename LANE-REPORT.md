@@ -1,24 +1,38 @@
-J4 / J5 warm medians were **575.5 / 645.0 ms on main** (1.00× main, 18.11× / 20.10× Hermes), **425.5 / 631.7 ms checked** (0.74× / 0.98× main, 13.39× / 19.69× Hermes), and **353.6 / 593.9 ms with raw page addresses** (0.61× / 0.92× main, 11.13× / 18.51× Hermes).
+**J4 fell from 575.5 to 353.6 ms** (1.00→0.61× main, 18.11→11.13× Hermes) and **J5 from 645.0 to 593.9 ms** (1.00→0.92× main, 20.10→18.51× Hermes) with unchecked register/page access and raw page addresses.
 
-Hermes took 31.8 / 32.1 ms. These are complete Zod and Effect workloads. Every sample is the eleventh checked call of a fresh process on CPU 72. Ratios divide elapsed times. The seven-build rotation has substantial host variation. The median same-round raw/checked ratios were 0.950 / 0.998.
+**Keep `#![forbid(unsafe_code)]` in production.** In 33 adjacent pairs with identical layout, removing bounds checks saved 2.73% of checked J4 time and 1.81% of J5 time, about **2.4% / 1.8% of the gap to Hermes**. Unchecked/checked median ratios were 0.973 / 0.982. The 96.5% intervals were 0.958–1.009 / 0.965–0.998 under independent pairs. The safe design alone closed **16–22% / 4–13%** of the gap across two eleven-round series.
 
-| Warm median | Main | Checked slices | Unchecked + raw page addresses |
+| Warm median | Main | Checked | Unchecked + raw pages |
 |---|---:|---:|---:|
 | J4, ms | 575.5 | 425.5 | 353.6 |
 | J5, ms | 645.0 | 631.7 | 593.9 |
 | Bare loop, ns/iteration | 87.3 | 74.2 | 70.7 |
-| Closure call, 0 / 1 / 3 / 8 args, ns above loop | 60 / 94 / 110 / 203 | 55 / 84 / 112 / 192 | 56 / 82 / 114 / 188 |
-| Method call, ns above loop | 84 | 77 | 80 |
-| Named read, 1 / 3 shapes, ns above loop | 33 / 27 | 40 / 39 | 36 / 40 |
-| Named write, 1 / 3 shapes, ns above loop | 200 / 195 | 110 / 108 | 105 / 105 |
+| Closure, 0 / 1 / 3 / 8 args | 60 / 94 / 110 / 203 | 54.5 / 84 / 112 / 192 | 56 / 82 / 114 / 188 |
+| Method call | 84 | 77 | 80 |
+| Named read, 1 / 3 shapes | 33 / 27 | 40 / 39 | 36 / 40 |
+| Named write, 1 / 3 shapes | 200 / 195 | 110 / 108 | 105 / 105 |
 
-Main already stores values in 64 bits. All variants retain 32-bit object handles, stable Rust jump-table dispatch, replayable fuel and ahead-of-time bytecode. The experiment unboxes all numbers, copies ordinary arguments directly between windows on the existing register stack, returns through dispatch, and updates four cache entries per named site in place. The safe handle row mirrors the first word of a small record. The raw version spends that field on the backing page’s address.
-Per Zod record / Effect step, every Exact build executes **1,535.01 / 1,800.77 instructions**, reaches **20.00 / 60.71 callees**, and makes **55.00 / 65.83 record puts**. Handle probes are **1,156.15 / 2,292.31 on main** and **1,075.15 / 2,167.13** on every variant. Hermes issues 544.00 / 621.65 bytecodes, including 24.00 / 54.56 call-or-construct opcodes, and allocates 20.00 / 27.33 GC cells. Its reference format has no equivalent handle probe.
-Page-table probes per unit went from 955 / 2,002 on main to 517 / 1,220 checked and 158 / 254 with addresses. Baseline sampling before implementation put 21% / 17% of CPU ticks in dispatch and 8% / 10% in backing-byte lookup. Checked residual leaf shares were 32% / 27% dispatch, decode and general execute, 20% / 22% properties, 18% / 22% heap records, and 12% / 8% GC, roots and charge. Leaf shares include inlined work, initialization and all eleven calls. Exact executed 2.82× / 2.90× as many bytecodes as Hermes. Moves alone represent 30% / 32% of Exact bytecodes.
+Kernel units are ns/operation above that build’s bare loop. Each cell has eleven interleaved eleventh calls on CPU 72. Hermes took 31.8 / 32.1 ms on J4 / J5. A second series gave main 435.2 / 604.1 ms, checked 380.6 / 564.1, raw pages 332.8 / 531.7 and Hermes 27.6 / 27.8. Raw pages remained 12.07× / 19.14× Hermes.
 
-The unsafe register getters rely on load-time verification and the borrow of the active, initialized frame. The page slice getters rely on a private constructor checking each extent against 16 KiB. Exclusive writes borrow the same backing. Logical property indices and handle kinds retain their guards. The raw owner’s shared/mutable dereferences and box reconstruction on drop require one stable allocation and one owner. A live row pins its page, removal unpublishes it before release, and clones discard addresses and refresh them on fork. None enters an image.
-Tests exercise 352 register programs with out-of-range mutations and 8,000 randomized page operations. Miri exercised the window, writes, page reuse and fork under both aliasing models. Both changed-crate release suites passed in each configuration. Ordinary and image-mode Test262 matched main by status and reason for every one of 52,314 files, including 9,890 inherited failures, 691 refusals, 499 traps and 3,169 unsupported files.
-All seven uninstrumented native readers and the four wasm32 replays returned **49,995,000 / 10,000**, spending exactly **37,000,846 / 69,285,224 fuel**. Wasm retains linear-memory bounds, handle validation, fuel and GC. ARM64 was unmeasured. Images restore and fork, but binary64 integers change a schedule-5 continuation digest. Keeping the integer tag passes that test and took 393.5 / 678.6 ms. The safe 4,096-word padded window took 439.5 / 556.5 ms and failed a fork timing probe five times, at 112–118 µs on the large fixture. A safe power-of-two backing removed its fixed 32 KiB overhead and passed five repeats. In the second eleven-round series it took 354.4 / 547.7 ms. Its paired ratios to checked slices were 1.013 / 1.003.
-The register-access experiment fits on top of compiler temporaries and frames. F1 supersedes the argument-copy shortcut. H1 supersedes page addresses and can test the first-word cache on its moving heap. The four-slot and guarded-store work overlaps I1. G1 can replace the existing suspended-word copies independently.
+| Work per J4 record / J5 step | Main | Every trial VM | Hermes |
+|---|---:|---:|---:|
+| Executed bytecodes | 1,535 / 1,801 | 1,535 / 1,801 | 544 / 622 |
+| Calls | 20.00 / 60.71 | 20.00 / 60.71 | 24.00 / 54.56 call or construct opcodes |
+| New allocations | 52.00 / 43.57 records | 52.00 / 43.57 records | 20.00 / 27.33 GC cells |
+| Handle-table probes | 1,156 / 2,292 | 1,075 / 2,167 | Direct object references |
 
-The initial series measured VM commit `76fbead79` against `4019c5fb5`. The power-of-two variant is `23278d190`. Reproduce using `js/bench/reading/core_trial.sh prepare` followed by `library`, `masked`, `pairs`, `kernels`, `extra`, `counts`, `kernel-counts`, `replay`, `test262` or `wasm`. [Raw readings, commands and qualification](js/bench/reading/core-evidence/README.md)
+Exact also rewrote 3.00 / 22.26 live records per unit.
+
+**What paid.** Main already uses 64-bit values. The checked core unboxes all numbers, caches the first record word in the handle row, copies ordinary arguments between contiguous windows, returns through dispatch, and updates four cache entries per site. Objects remain 32-bit compressed handles in 64-bit values. Stable Rust emits dispatch jump tables. The raw version replaces the cached word with a transient page address. This cut page probes from 517 / 1,220 to 158 / 254 per unit, yet cost 1–2% / 2–4% against the same unchecked core retaining the word in paired medians.
+
+**Remaining work.** Before changes, dispatch and backing-byte lookup held 21% / 17% and 8% / 10% of sampled CPU. Checked residuals were 32% / 27% dispatch, decode and general execution, 20% / 22% properties, 18% / 22% heap records, and 12% / 8% roots, charge and GC. Leaf samples include inlined work and initialization. Moves consumed 30% / 32% of Exact bytecodes. Exact dispatched 2.82× / 2.90× as many instructions as Hermes. Including all runtime work, checked took 27.7 / 35.1 ns per instruction and Hermes took 5.8 / 5.2 ns.
+
+**Unsafe invariants.** Register reads and writes use verifier-bounded operands in an initialized frame borrowed for the span. Page slice reads and writes use a private extent checked against 16 KiB. The raw owner’s shared and exclusive references borrow one stable allocation, recovered as a box exactly once on drop. A live row pins its page, removal unpublishes the pointer before release, and forks rebuild addresses. Logical field offsets and handle kinds retain their guards. A verifier-backed window and two private page modules confine the operations.
+
+**Compatibility.** All seven native release readers and four wasm32 builds returned 49,995,000 / 10,000 and spent exactly 37,000,846 / 69,285,224 fuel. The VM generates no machine code at runtime. Wasm retains linear-memory bounds, handle validation, fuel and GC. Images restore and fork. Unboxing changes the digest of a schedule-5 continuation. Keeping the original integer tag preserves the digest and passes that test at 393.5 / 678.6 ms. ARM64 and wasm timing were unmeasured.
+
+The safe 4,096-word tail took 439.5 / 556.5 ms and failed the fork timing probe five times at 112–118 µs. A power-of-two register file removed that fixed 32 KiB cost, passed five repeats and took 354.4 / 547.7 ms. Its paired ratios to ordinary checked slices were 1.013 / 1.003. Both changed-crate release suites passed for all six variants. Ordinary and image Test262 matched main file by file on all 52,314 files, including 9,890 failures, 691 refusals, 499 traps and 3,169 unsupported. Miri exercised both aliasing models. Native fuzz cases covered 352 register programs with rejected mutations and 8,000 page operations.
+
+**Two-day estimate.** I expect this route alone can reach **10× / 16× Hermes elapsed, 60% subjective confidence**, if it removes another quarter of dispatch and heap CPU. I would measure the register proof and return path atop temporaries and F1, then test shape-verified slots against H1/I1 on native and wasm. F1 supersedes the argument-copy shortcut. H1’s moving heap supersedes page pointers. The site cache overlaps I1, and G1 can replace generator-frame copying independently.
+
+Measured VM commits `76fbead79` and `23278d190`, base `4019c5fb5`. Run `js/bench/reading/core_trial.sh prepare`, then `library`, `masked`, `pairs`, `kernels`, `masked-kernels`, `extra`, `counts`, `kernel-counts`, `replay`, `test262` or `wasm`. [Inputs, raw samples, commands and qualification](js/bench/reading/core-evidence/README.md)

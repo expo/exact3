@@ -17,6 +17,7 @@ parser.add_argument("work", type=Path)
 parser.add_argument("--runners", nargs="+", required=True)
 parser.add_argument("--jobs", nargs="+", required=True)
 parser.add_argument("--samples", type=int, default=11)
+parser.add_argument("--wasm", action="store_true")
 args = parser.parse_args()
 work = args.work.resolve()
 cpu = os.environ["BENCH_CPU"]
@@ -30,6 +31,8 @@ for sample in range(args.samples):
             command = [work / runner, job, "10"]
             if runner == "g1-hermes":
                 command.extend(("bytecode", ".hbc"))
+            elif args.wasm:
+                command = ["node", Path(__file__).resolve().with_name("core_trial_wasm.cjs"), work / (runner + ".wasm"), job]
             before = resource.getrusage(resource.RUSAGE_CHILDREN)
             start = time.monotonic()
             output = subprocess.check_output(["taskset", "-c", cpu, *command], cwd=work, text=True)

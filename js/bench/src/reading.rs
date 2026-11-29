@@ -518,6 +518,10 @@ pub(super) fn run(job: &str) {
 }
 
 pub(crate) fn warm_fuel(job: &str, bytes: &[u8]) -> u64 {
+    warm_fuel_observed(job, bytes, |_| {})
+}
+
+pub(crate) fn warm_fuel_observed(job: &str, bytes: &[u8], mark: impl Fn(bool)) -> u64 {
     let (units, encoded) = bytes.split_at(4);
     let units = u32::from_le_bytes(units.try_into().unwrap());
     let mut r = package_realm(units).with_throw_sites();
@@ -528,11 +532,12 @@ pub(crate) fn warm_fuel(job: &str, bytes: &[u8]) -> u64 {
         Value::Unit
     );
     let (args, shapes, answer, expected) = job_call(job);
-    let mut spent = 0;
-    for _ in 0..11 {
-        let before = r.fuel_spent();
+    for _ in 0..10 {
         assert_eq!(call(&mut r, "main", &args, &shapes, &answer), expected);
-        spent = r.fuel_spent() - before;
     }
-    spent
+    let before = r.fuel_spent();
+    mark(true);
+    assert_eq!(call(&mut r, "main", &args, &shapes, &answer), expected);
+    mark(false);
+    r.fuel_spent() - before
 }

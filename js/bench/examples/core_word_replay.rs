@@ -5,6 +5,13 @@
 mod bench;
 
 #[cfg(target_arch = "wasm32")]
+#[link(wasm_import_module = "env")]
+unsafe extern "C" {
+    // The timing host accepts one integer and touches no guest memory.
+    safe fn mark_call(start: u32);
+}
+
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub extern "C" fn warm_fuel(job: u32) -> u64 {
     let (name, bytes): (_, &[u8]) = match job {
@@ -18,7 +25,7 @@ pub extern "C" fn warm_fuel(job: u32) -> u64 {
         ),
         _ => panic!("unknown workload"),
     };
-    bench::warm_fuel(name, bytes)
+    bench::warm_fuel_observed(name, bytes, |start| mark_call(u32::from(start)))
 }
 
 fn main() {}

@@ -241,4 +241,4 @@ mod tests {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) use reading::warm_fuel;
+pub(crate) use reading::warm_fuel_observed;

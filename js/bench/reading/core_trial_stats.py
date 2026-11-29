@@ -10,7 +10,7 @@ from statistics import median
 import sys
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("reading", choices=("counts", "kernel-counts", "profiles", "timings", "comparisons"))
+parser.add_argument("reading", choices=("counts", "kernel-counts", "fresh-counts", "profiles", "hermes-profiles", "baseline-profile", "timings", "comparisons"))
 parser.add_argument("source", type=Path)
 args = parser.parse_args()
 writer = csv.writer(sys.stdout, lineterminator="\n")
@@ -72,6 +72,21 @@ def kernel_counts(work):
             writer.writerow([job, mode, *exact_counts(work / f"kernel-counts/{job}.{mode}.counts")])
 
 
+def fresh_counts(work):
+    writer.writerow(("job", "runner", "kind", "new_handles", "rewrites", "record_puts"))
+    for job in ("j4", "j5"):
+        for mode in ("main", "checked", "guard", "masked", "unchecked", "direct", "tagged"):
+            def rows(suffix):
+                with (work / f"{job}.{mode}.{suffix}").open() as source:
+                    return {r[1]: (int(r[2]), int(r[3])) for r in csv.reader(source) if r[0] == "allocation"}
+            puts, fresh = rows("counts"), rows("new-records")
+            for kind, (total, payload) in puts.items():
+                # The reader skips zero counts, including rewrite-only kinds.
+                new, fresh_payload = fresh.get(kind, (0, payload))
+                assert new <= total and fresh_payload == payload
+                writer.writerow((job, mode, kind, new, total - new, total))
+
+
 def category(symbol):
     if re.search(r"Realm>::(dispatch|execute)$|::(Body>::unpack|Word>::step_rare|data_instruction)$", symbol):
         return "dispatch/decode/general execute"
@@ -95,6 +110,20 @@ def profiles(work):
         leaves = [stack[0]["f"].split(" (.llvm.")[0] for stack in json.loads(file.read_text())]
         for name, n in sorted(Counter(map(category, leaves)).items()):
             writer.writerow((job, runner, name, n, len(leaves), f"{100*n/len(leaves):.2f}"))
+
+
+def leaf_profiles(work, baseline=False):
+    writer.writerow(("job", "leaf_function", "ticks", "total_ticks", "percent"))
+    for job in ("j4", "j5"):
+        leaves = Counter()
+        paths = ([work / f"{job}.main.sample.json"] if baseline else
+                 [work / f"{job}.hermes.leaf-{sample}.json" for sample in range(8)])
+        for path in paths:
+            leaves.update(stack[0]["f"].split(" (.llvm.")[0] for stack in json.loads(path.read_text()))
+        total = sum(leaves.values())
+        most = leaves.most_common(20)
+        for name, n in [*most, ("other", total - sum(n for _, n in most))]:
+            writer.writerow((job, name, n, total, f"{100*n/total:.2f}"))
 
 
 def read_times(path):
@@ -156,5 +185,6 @@ def comparisons(path):
                              f"{gap:.3f}" if gap is not None else ""))
 
 
-{"counts": counts, "kernel-counts": kernel_counts, "profiles": profiles,
+{"counts": counts, "kernel-counts": kernel_counts, "fresh-counts": fresh_counts,
+ "profiles": profiles, "hermes-profiles": leaf_profiles, "baseline-profile": lambda path: leaf_profiles(path, True),
  "timings": timings, "comparisons": comparisons}[args.reading](args.source)

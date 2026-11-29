@@ -1,0 +1,3 @@
+job,reference,variant,rounds,variant_faster,paired_median_ratio,low,high,median_interval_coverage,paired_median_percent_of_main_hermes_gap
+j4,checked-final,unchecked-final,33,22,0.97270,0.95822,1.00904,0.96492,
+j5,checked-final,unchecked-final,33,23,0.98194,0.96497,0.99825,0.96492,
