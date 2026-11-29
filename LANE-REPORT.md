@@ -13,9 +13,9 @@ Every original PC remains enterable. A fuel cut shortens a slice, and a guard ex
 | J5 main → graph | 1,800.77 | 60.71 | 65.83 | 2,292.31 → 2,290.30 |
 | J5 Hermes | 609.49 | 54.56 | 27.33 | n/a |
 
-Exact calls count entries by callee kind. Hermes calls count explicit call and construct opcodes, allocations count GC cells, and its references have no corresponding Exact handle-table lookup. J4/J5 averaged 975/1,125 graph entries per record/step. Guarded helper links ran 2.0/48.5 times.
+Exact calls count entries by callee kind. Hermes calls count explicit call and construct opcodes, allocations count GC cells, and its references have no corresponding Exact handle-table lookup. J4/J5 averaged 975/1,125 graph entries per record/step. Guarded helper links ran 2.0/48.5 times. Both implementations still entered the effectful interpreter path 220/284 times per record/step.
 
-The bare loop took 92.44 → 41.11 ns per iteration (Hermes 6.30). A one-argument closure after subtracting each engine's loop took 88.60 → 90.31 ns (Hermes 9.98). A scalar handler per packed word regressed the loop 90.11 → 98.26 ns in its own interleaved series. Fusing packed words reached 61.34 ns and decoding their operands reached 55.17 ns.
+The bare loop took 92.44 → 41.11 ns per iteration (Hermes 6.30). A one-argument closure after subtracting each engine's loop took 88.60 → 90.31 ns (Hermes 9.98). A one-layout read took 109.73 → 72.20 ns gross and 17.29 → 31.09 ns after loop subtraction (Hermes 8.26 net). A scalar handler per packed word regressed the loop 90.11 → 98.26 ns in its own interleaved series. Fusing packed words reached 61.34 ns and decoding their operands reached 55.17 ns.
 
 Node storage is 32 bytes per instruction on x86-64 and 28 on wasm32. Main uses 8 bytes plus a 24-byte spill for a wide word. J4/J5 decoded instruction storage grows from 0.51/0.93 MB to 1.87/3.34 MB natively. This is shared verified-program memory outside the realm's logical charge.
 

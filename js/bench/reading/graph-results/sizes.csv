@@ -1,0 +1,13 @@
+runner,probe,file_bytes,text_bytes
+main,core_only,1547056,1293298
+main,core_plus_typed,1605544,1337804
+main,core_plus_optional,1751320,1442284
+main,intl_core_probe,1544968,1292482
+main,intl_en_probe,2066776,1561058
+main,intl_gb_probe,2076480,1561074
+graph,core_only,1587048,1326450
+graph,core_plus_typed,1648224,1373788
+graph,core_plus_optional,1794016,1478268
+graph,intl_core_probe,1584960,1325634
+graph,intl_en_probe,2106768,1594210
+graph,intl_gb_probe,2116472,1594226
