@@ -149,10 +149,91 @@ impl<'a> Compiler<'a> {
     }
     pub(super) fn eval_statements(&mut self, ss: &'a [Stmt]) -> Result<()> {
         let base = self.frame().next;
-        for s in ss {
-            self.stmt(s, vec![])?;
+        let mut rest = ss;
+        while let Some(s) = rest.first() {
+            let run = self.field_run(rest);
+            if run >= 2 {
+                self.define_fields(&rest[..run])?;
+                rest = &rest[run..];
+            } else {
+                self.stmt(s, vec![])?;
+                rest = &rest[1..];
+            }
             self.frame().next = base;
         }
+        Ok(())
+    }
+    /// How many statements at the head of `ss` one instruction can define:
+    /// field definitions on one receiver with distinct plain names whose
+    /// values are constants, so evaluating every value before the first
+    /// definition is not observable.
+    fn field_run(&self, ss: &'a [Stmt]) -> usize {
+        #[cfg(test)]
+        let (never, any) = (
+            self.field_batch_seed == Some(false),
+            self.field_batch_seed == Some(true),
+        );
+        #[cfg(not(test))]
+        let (never, any) = (false, false);
+        if never {
+            return 0;
+        }
+        fn constant(x: &Expr) -> bool {
+            match &x.kind {
+                ExprKind::Number(_)
+                | ExprKind::String(_)
+                | ExprKind::Bool(_)
+                | ExprKind::Null
+                | ExprKind::Undefined => true,
+                ExprKind::Unary(op, inner) => op == "void" && constant(inner),
+                _ => false,
+            }
+        }
+        let mut names: Vec<&str> = vec![];
+        let mut receiver = None;
+        for s in ss {
+            let StmtKind::Expr(x) = &s.kind else { break };
+            let ExprKind::DefineField(object, Key::Named(name), value) = &x.kind else {
+                break;
+            };
+            let ExprKind::Local(id) = object.kind else {
+                break;
+            };
+            if receiver.is_some_and(|r| r != id)
+                || names.contains(&name.as_str())
+                || !(any || constant(value))
+                || names.len() == 255
+            {
+                break;
+            }
+            receiver = Some(id);
+            names.push(name);
+        }
+        names.len()
+    }
+    fn define_fields(&mut self, fields: &'a [Stmt]) -> Result<()> {
+        let mut object = None;
+        let mut names = vec![];
+        let base = self.regs(fields.len() as u32);
+        for (i, s) in fields.iter().enumerate() {
+            let StmtKind::Expr(x) = &s.kind else {
+                unreachable!()
+            };
+            let ExprKind::DefineField(receiver, Key::Named(name), value) = &x.kind else {
+                unreachable!()
+            };
+            if object.is_none() {
+                object = Some(self.expr(receiver)?);
+            }
+            names.push(name.as_str());
+            let value = self.expr(value)?;
+            self.emit(Op::Move, &[base + i as u32, value]);
+        }
+        let shape = self.shape(names.into_iter());
+        self.emit(
+            Op::DefineFields,
+            &[object.unwrap(), shape, base, fields.len() as u32],
+        );
         Ok(())
     }
     fn target(&mut self, labels: Vec<String>, is_loop: bool, unlabelled: bool) {
@@ -399,17 +480,29 @@ impl<'a> Compiler<'a> {
                 let method = self.value(Op::GetElem, &[obj, sym]);
                 let iter = self.reg();
                 let get_next = self.reg();
+                // Whether the iterator is the engine's own with its original
+                // `next`: its step then needs no call and no result object.
+                let native = self.value(Op::LoadBool, &[0]);
                 let basic = self.jump(Op::JumpIfFalse, &[method]);
                 self.emit(Op::CallMethod, &[iter, method, obj, 0, 0]);
                 self.iterator_object(iter);
                 let next = self.get(iter, "next");
                 self.emit(Op::Move, &[get_next, next]);
+                #[cfg(test)]
+                let asked = self.native_iteration_seed;
+                #[cfg(not(test))]
+                let asked: Option<bool> = None;
+                match asked {
+                    None => self.emit(Op::NativeIterator, &[native, iter, get_next]),
+                    Some(always) => self.emit(Op::LoadBool, &[native, u32::from(always)]),
+                }
                 self.here(basic);
                 let index = self.number(0.);
                 let head = self.pc();
                 let val = self.reg();
                 let done = self.reg();
                 let fast = self.jump(Op::JumpIfFalse, &[method]);
+                let stepped = self.jump(Op::JumpIfTrue, &[native]);
                 let result = self.value(Op::CallMethod, &[get_next, iter, 0, 0]);
                 self.iterator_object(result);
                 let d = self.get(result, "done");
@@ -417,10 +510,16 @@ impl<'a> Compiler<'a> {
                 let v = self.get(result, "value");
                 self.emit(Op::Move, &[val, v]);
                 let body_pc = self.jump(Op::Jump, &[]);
+                self.here(stepped);
+                let cursor = self.value(Op::LoadInt, &[0]);
+                self.emit(Op::IteratorStep, &[val, iter, cursor, done]);
+                let native_end = self.jump(Op::JumpIfTrue, &[done]);
+                let native_body = self.jump(Op::Jump, &[]);
                 self.here(fast);
                 self.emit(Op::IteratorStep, &[val, obj, index, done]);
                 let end = self.jump(Op::JumpIfTrue, &[done]);
                 self.here(body_pc);
+                self.here(native_body);
                 let saved = self.reg();
                 self.frame().finalizers.push((saved, vec![]));
                 self.frame().targets.last_mut().unwrap().continue_depth += 1;
@@ -449,6 +548,7 @@ impl<'a> Compiler<'a> {
                     self.exit(exit);
                 }
                 self.here(end);
+                self.here(native_end);
                 self.here(stop);
                 self.close();
             }

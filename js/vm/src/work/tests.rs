@@ -14,6 +14,8 @@ enum Case {
     ModuleNamespace,
     ImportOptions,
     ArgumentCount,
+    DefineFields,
+    NativeIterator,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -40,6 +42,7 @@ fn fixture(entry: Entry, case: Case, size: usize) -> (Realm, Vec<V>, V) {
     let mut r = Realm::new(Limits::default(), SessionInputs::default());
     let mut f = Function::new("run", 4);
     let mut constants = vec![];
+    let mut shapes: Vec<Vec<u32>> = vec![];
     let name = vec![b'8'; size];
     let (args, want) = match case {
         Case::StringEqual => {
@@ -144,6 +147,25 @@ fn fixture(entry: Entry, case: Case, size: usize) -> (Realm, Vec<V>, V) {
             args[0] = V::UNDEFINED;
             (args, V::number(size as f64))
         }
+        // One instruction defining `size` fields on an empty object.
+        Case::DefineFields => {
+            let object = r.empty_object().unwrap();
+            r.root(object).unwrap();
+            for i in 0..size {
+                constants.push(Constant::String(format!("field-{i:04}").into_bytes()));
+            }
+            shapes.push((0..size as u32).collect());
+            f.reg_count = size as u32 + 4;
+            f.emit(Op::DefineFields, &[0, 0, 1, size as u32]);
+            let mut args = vec![V::int(7); size + 1];
+            args[0] = object;
+            (args, V::int(7))
+        }
+        // The question asked of two values that are no iterator and no method.
+        Case::NativeIterator => {
+            f.emit(Op::NativeIterator, &[3, 0, 1]);
+            (vec![V::int(7), V::int(7)], V::bool(false))
+        }
         Case::ImportOptions => {
             let attrs = dictionary(&mut r, size);
             r.root(attrs).unwrap();
@@ -160,8 +182,12 @@ fn fixture(entry: Entry, case: Case, size: usize) -> (Realm, Vec<V>, V) {
     f.emit(Op::Return, &[3]);
     let mut a = BytecodeArtifact::new(vec![f]);
     a.constants = constants;
+    a.shapes = shapes;
     // Install verified code before holding temporary operand roots.
     let program = Realm::verify_bytecode(&a.encode()).unwrap();
+    if matches!(case, Case::DefineFields) {
+        r.constant_strings = program.0.empty_string_cache();
+    }
     r.state.program = Some(program);
     (r, args, want)
 }
@@ -273,12 +299,16 @@ fn seeded_operations_pay_before_work() {
             | Case::ModuleNamespace
             | Case::ImportOptions
             | Case::ArrayAt
-            | Case::ArgumentCount => [16, 128],
+            | Case::ArgumentCount
+            | Case::DefineFields
+            | Case::NativeIterator => [16, 128],
         };
         for size in sizes {
             let (result, expected, reading, spent) = measure(entry, case, size, 1_000_000, false);
             let enough = match case {
-                Case::ArrayAt | Case::ArgumentCount => bounded_at(reading, spent),
+                Case::ArrayAt | Case::ArgumentCount | Case::NativeIterator => {
+                    bounded_at(reading, spent)
+                }
                 Case::ElementIndex => true,
                 _ => reading.work >= size as u64,
             };
@@ -290,7 +320,10 @@ fn seeded_operations_pay_before_work() {
             {
                 failures.push((entry, size, result, reading, spent));
             }
-            let budget = u64::from(!matches!(case, Case::ArrayAt | Case::ArgumentCount));
+            let budget = u64::from(!matches!(
+                case,
+                Case::ArrayAt | Case::ArgumentCount | Case::NativeIterator
+            ));
             let (stopped, _, refused, _) = measure(entry, case, size, budget, false);
             if stopped != Err(Failure::Limit(LimitKind::Fuel)) || refused.unpaid != 0 {
                 failures.push((entry, size, stopped, refused, 1));

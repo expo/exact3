@@ -14,7 +14,11 @@
 //! ConstructorResult selects its object result or the allocated receiver.
 //! GetSuper reads from a base prototype with a separate getter receiver.
 //! IteratorStep writes the element, advances the index and writes the done
-//! flag. CheckBinding compares a value against the private uninitialized
+//! flag. NativeIterator answers whether an iterator is one of the engine's
+//! own and its `next` the engine's original, so IteratorStep on the iterator
+//! is what a call of `next` would do, without its result object.
+//! DefineFields defines a shape's keys on an object as own data properties,
+//! in order, from consecutive registers, as a class's field definitions do. CheckBinding compares a value against the private uninitialized
 //! sentinel global and throws an instance of the supplied ReferenceError class.
 use crate::BuiltinUnit;
 pub const MAGIC: &[u8; 4] = b"EXJS";
@@ -94,6 +98,8 @@ isa! {
     ToNumeric(Reg,Reg), Increment(Reg,Reg,Reg), Decrement(Reg,Reg,Reg), BitNot(Reg,Reg), BigIntLiteral(Reg,Key),
     NewModuleNamespace(Reg,Span,Count),
     CheckImportOptions(Reg),
+    NativeIterator(Reg,Reg,Reg),
+    DefineFields(Reg,Shape,Span,Count),
 
 }
 #[derive(Clone, Debug)]

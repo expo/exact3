@@ -13,7 +13,11 @@ mod arguments_tests;
 mod capture_tests;
 mod classes;
 mod expression;
+#[cfg(all(test, debug_assertions))]
+mod field_tests;
 mod intrinsics;
+#[cfg(all(test, debug_assertions))]
+mod iteration_tests;
 mod modules;
 mod provenance;
 mod statement;
@@ -83,6 +87,14 @@ struct Compiler<'a> {
     /// `Some(false)` holds every captured binding by value, whatever assigns it.
     #[cfg(test)]
     capture_seed: Option<bool>,
+    /// Development only: `Some(true)` steps every `for`-`of` iterator as the
+    /// engine's own without asking; `Some(false)` always calls `next`.
+    #[cfg(test)]
+    native_iteration_seed: Option<bool>,
+    /// Development only: `Some(false)` defines every class field by itself;
+    /// `Some(true)` batches fields whatever their values.
+    #[cfg(test)]
+    field_batch_seed: Option<bool>,
     m: &'a Module,
     p: BytecodeArtifact,
     globals: BTreeMap<Id, u32>,
@@ -172,6 +184,10 @@ impl<'a> Compiler<'a> {
             eager_arguments: false,
             #[cfg(test)]
             capture_seed: None,
+            #[cfg(test)]
+            native_iteration_seed: None,
+            #[cfg(test)]
+            field_batch_seed: None,
             m,
             p,
             globals,

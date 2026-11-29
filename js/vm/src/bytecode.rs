@@ -801,6 +801,75 @@ impl Realm {
                 }
             }
             InstanceOf => V::bool(self.instance_of(reg(b), reg(c), host)?),
+            DefineFields => {
+                let object = reg(a);
+                let keys = &program.shapes[b as usize];
+                if keys.len() != d as usize {
+                    return Err(type_error());
+                }
+                let from = base + c as usize;
+                self.pay_work(keys.len())?;
+                // A new ordinary object or instance with no property yet
+                // takes the fields' shape and values in one record.
+                let shape = self
+                    .state
+                    .layouts
+                    .get(b as usize)
+                    .copied()
+                    .unwrap_or(shape::DICTIONARY);
+                let own = match object.reference() {
+                    Some((K::Object, _)) => Some(object),
+                    Some((K::Instance, id)) if !self.state.attributes.contains_key(&id) => {
+                        Some(self.word(object, K::Instance, 0)?)
+                    }
+                    _ => None,
+                };
+                let fresh = match own.and_then(|own| Some((own, own.reference()?))) {
+                    Some((own, (K::Object, id))) => {
+                        !self.state.shapes.full()
+                            && shape != shape::DICTIONARY
+                            && !self.state.attributes.contains_key(&id)
+                            && !self.state.views.contains_key(&id)
+                            && self.object_shape(own)? == shape::ShapeId(0)
+                            && !self.seeded(counts::Seed::FieldDefine)
+                            && !self.seeded(counts::Seed::FieldLookup)
+                    }
+                    _ => false,
+                };
+                if let (true, Some(own)) = (fresh, own) {
+                    let mut pairs = Vec::with_capacity(keys.len() * 2);
+                    for i in 0..keys.len() {
+                        pairs.extend([V::UNDEFINED, self.regs[from + i]]);
+                    }
+                    self.writable(own, None)?;
+                    self.changed(own);
+                    counts::bump(&self.state.counts.ordinary_fields, keys.len() as u64);
+                    self.pack_object(shape, &pairs, Some(own))?;
+                } else {
+                    for (i, &id) in keys.iter().enumerate() {
+                        let name = self.constant_string(id as usize, key(id))?;
+                        self.root(name)?;
+                        let value = self.regs[from + i];
+                        self.class_operation(
+                            exact_js_builtins_core::Operation::PublicField,
+                            &[object, name, value],
+                            host,
+                        )?;
+                    }
+                }
+                return Ok(Control::Next);
+            }
+            NativeIterator => {
+                let (iterator, next) = (reg(b), reg(c));
+                let identity = self.builtin_identity(next)?.unwrap_or(next);
+                V::bool(
+                    self.kind_matches(iterator, K::Iterator)
+                        && matches!(
+                            identity.core_operation(),
+                            Some((exact_js_builtins_core::Group::Iterator, _))
+                        ),
+                )
+            }
             IteratorStep => {
                 let src = reg(b);
                 let i = Self::index(reg(c)).ok_or_else(type_error)?;
