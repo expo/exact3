@@ -386,7 +386,9 @@ fn counts(job: &str, warmups: usize) {
     }
     r.reset_counts();
     let ic = r.ic_stats();
+    let fuel = r.fuel_spent();
     assert_eq!(call(&mut r, "main", &args, &shapes, &answer), expected);
+    println!("count,fuel,{}", r.fuel_spent() - fuel);
     let c = r.counts();
     let ic_after = r.ic_stats();
     let total: u64 = c.ops.iter().map(|n| n.get()).sum();

@@ -96,7 +96,11 @@ impl JsValue {
         Self(0x7ffb_0000_0000_0000 | b as u64)
     }
     pub const fn int(n: i32) -> Self {
-        Self(0x7ffc_0000_0000_0000 | n as u32 as u64)
+        if cfg!(feature = "tagged-numbers") {
+            Self(0x7ffc_0000_0000_0000 | n as u32 as u64)
+        } else {
+            Self((n as f64).to_bits())
+        }
     }
     pub fn number(n: f64) -> Self {
         Self(if n.is_nan() { NAN } else { n.to_bits() })
@@ -139,6 +143,14 @@ impl JsValue {
     pub(crate) fn word(n: u64) -> Self {
         Self(n)
     }
+    pub(crate) fn image_word(n: u64) -> Self {
+        // Earlier images may carry the old signed integer tag.
+        if !cfg!(feature = "tagged-numbers") && n >> 32 == 0x7ffc_0000 {
+            Self::int(n as i32)
+        } else {
+            Self(n)
+        }
+    }
     pub fn handle(kind: HandleKind, id: u32) -> Self {
         Self(HANDLE | (kind as u64) << 32 | id as u64)
     }
@@ -152,11 +164,12 @@ impl JsValue {
         (self.0 >> 32 == (HANDLE >> 32 | kind as u64)).then_some(self.0 as u32)
     }
     pub fn as_number(self) -> Option<f64> {
-        if self.0 >> 32 == 0x7ffc_0000 {
+        if cfg!(feature = "tagged-numbers") && self.0 >> 32 == 0x7ffc_0000 {
             return Some(self.0 as i32 as f64);
         }
-        let n = f64::from_bits(self.0);
-        (!n.is_nan() || self.0 == NAN).then_some(n)
+        // The tags are positive NaN payloads above the canonical NaN.
+        // Admission checks numeric bit patterns before they can execute.
+        (self.0 as i64 <= NAN as i64).then_some(f64::from_bits(self.0))
     }
     pub fn as_bool(self) -> Option<bool> {
         // The two booleans differ only in the lowest bit.
@@ -173,7 +186,8 @@ impl JsValue {
             })
     }
     pub(crate) fn valid_immediate(self) -> bool {
-        self.as_number().is_some()
+        self.as_number()
+            .is_some_and(|n| !n.is_nan() || self.0 == NAN)
             || self.as_bool().is_some()
             || self.native().is_some()
             || self.typed_id().is_some()

@@ -651,3 +651,76 @@ fn seeded_a_symbol_shape_node_the_schedule_could_not_write_is_refused() {
     let below = image(&symbol_keyed(shape::SYMBOL_FIELDS - 1, false));
     assert!(Realm::from_checkpoint(&below, Default::default()).is_ok());
 }
+
+/// A generated straight-line program moves and adds numeric words through
+/// register zero, the last register and random interior registers. One
+/// mutation per program addresses the first word beyond its window.
+#[test]
+fn core_trial_verified_windows() {
+    let mut seed = 0x2ac1_3075_u32;
+    let mut next = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        seed
+    };
+    for width in [2, 15, 16, 17, 255, 256, 257, 4095, 4096, 4097, 65535] {
+        let repetitions = if cfg!(miri) { 1 } else { 32 };
+        for _ in 0..repetitions {
+            let mut f = Function::new("test", width);
+            let mut sum = 7.;
+            f.emit(Op::LoadInt, &[0, 7]);
+            for _ in 0..16 {
+                let tmp = 1 + next() % (width - 1);
+                let number = next() as i32;
+                f.emit(Op::LoadInt, &[tmp, number as u32]);
+                f.emit(Op::Add, &[width - 1, 0, tmp]);
+                f.emit(Op::Move, &[0, width - 1]);
+                sum += f64::from(number);
+            }
+            f.emit(Op::Return, &[0]);
+            let mut bad = f.clone();
+            bad.emit(Op::Move, &[width, 0]);
+            bad.emit(Op::Return, &[0]);
+            assert!(Realm::verify_bytecode(&BytecodeArtifact::new(vec![bad]).encode()).is_err());
+
+            let p = Realm::verify_bytecode(&BytecodeArtifact::new(vec![f]).encode()).unwrap();
+            let mut r = Realm::new(Default::default(), Default::default());
+            r.state.program = Some(p);
+            let before = r.fuel_spent();
+            assert_eq!(
+                r.run(0, V::UNDEFINED, &[], &mut Door).unwrap().as_number(),
+                Some(sum)
+            );
+            assert_eq!(r.fuel_spent() - before, 50 + u64::from(width / 4096));
+        }
+    }
+}
+
+#[test]
+fn core_trial_record_headers_follow_writes_growth_and_clone() {
+    let mut h = Heap::new(1 << 20);
+    for n in [0, 1, 2, 4, 15, 255, 512, 513] {
+        let original = vec![V::int(-3); n];
+        let array = h
+            .put(K::Array, heap::Payload::Words(&original), None)
+            .unwrap();
+        if n == 0 {
+            assert!(h.first_word(array, K::Array).is_err());
+            h.extend_words(array, 0, &[V::int(-3)]).unwrap();
+        }
+        let old = h.clone();
+        h.set_word(array, 0, V::number(-0.)).unwrap();
+        assert_eq!(
+            h.first_word(array, K::Array).unwrap().bits(),
+            (-0_f64).to_bits()
+        );
+        assert_eq!(
+            h.words(array).unwrap().next().unwrap().bits(),
+            (-0_f64).to_bits()
+        );
+        assert_eq!(
+            old.first_word(array, K::Array).unwrap().as_number(),
+            Some(-3.)
+        );
+        assert!(h.record_word(array, K::Array, usize::MAX).is_err());
+    }
+}

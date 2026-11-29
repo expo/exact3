@@ -1,7 +1,7 @@
 //! Executable words are derived from verified instructions. The wire format
 //! and instruction indices stay the same, including in stack traces.
 use crate::{
-    heap::{self, Heap},
+    heap::Heap,
     verify::{Instruction, Literal},
     HandleKind as K, V,
 };
@@ -241,9 +241,9 @@ impl Word {
     }
 
     #[inline(always)]
-    pub(super) fn step(
+    fn step(
         self,
-        regs: &mut [V],
+        regs: &mut Window,
         globals: &mut [V],
         heap: &Heap,
         closure: V,
@@ -352,9 +352,9 @@ impl Word {
     /// (`bitwise` false) the bitwise operators take the general path, which
     /// reserves a root for each operand as it did then.
     #[inline(never)]
-    pub(super) fn step_rare(
+    fn step_rare(
         self,
-        regs: &mut [V],
+        regs: &mut Window,
         helpers: &[Option<V>],
         bitwise: bool,
         pc: &mut u32,
@@ -401,7 +401,7 @@ impl Word {
 /// Word `i` of a record of `kind`, or `None` for the general path to refuse.
 #[inline(always)]
 fn record_word(heap: &Heap, v: V, kind: K, i: usize) -> Option<V> {
-    heap::word_at(heap.record_bytes(v, kind).ok()?, i).ok()
+    heap.record_word(v, kind, i).ok()
 }
 
 /// A value's truth when no record need be read: a string's length and a
@@ -424,7 +424,13 @@ fn truthy(v: V) -> Option<bool> {
 /// does.
 #[inline(always)]
 pub(super) fn bitwise(opcode: u8, x: f64, y: f64) -> V {
-    let word = |v: f64| (v.trunc() % 4294967296.) as i64 as i32;
+    let word = |v: f64| {
+        if (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&v) {
+            v as i32
+        } else {
+            (v.trunc() % 4294967296.) as i64 as i32
+        }
+    };
     let (i, j) = (word(x), word(y));
     match opcode {
         BIT_AND => V::int(i & j),
@@ -531,5 +537,155 @@ mod tests {
                 assert_eq!(got.bits(), V::number(x % y).bits(), "{x} % {y}");
             }
         }
+    }
+}
+
+/// The only constructor is the span executor. It takes both the code and
+/// the window size from the same verified function. Step reads or writes
+/// only fields classified Reg in that opcode's operand table.
+#[cfg(not(feature = "guard-registers"))]
+struct Window<'a>(&'a mut [V]);
+#[cfg(feature = "guard-registers")]
+struct Window<'a>(&'a mut [V; crate::register_file::PACKED]);
+
+impl std::ops::Index<usize> for Window<'_> {
+    type Output = V;
+    #[inline(always)]
+    fn index(&self, index: usize) -> &Self::Output {
+        #[cfg(all(feature = "unchecked-core", not(feature = "guard-registers")))]
+        // SAFETY: verify accepted Reg < body.registers. run_span checked
+        // that the active frame contains that many initialized values.
+        unsafe {
+            self.0.get_unchecked(index)
+        }
+        #[cfg(feature = "guard-registers")]
+        {
+            &self.0[index & (crate::register_file::PACKED - 1)]
+        }
+        #[cfg(not(any(feature = "unchecked-core", feature = "guard-registers")))]
+        {
+            &self.0[index]
+        }
+    }
+}
+
+impl std::ops::IndexMut<usize> for Window<'_> {
+    #[inline(always)]
+    fn index_mut(&mut self, index: usize) -> &mut Self::Output {
+        #[cfg(all(feature = "unchecked-core", not(feature = "guard-registers")))]
+        // SAFETY: the destination is a verified Reg of this window. A
+        // mutable borrow cannot outlive a step or cross a register resize.
+        unsafe {
+            self.0.get_unchecked_mut(index)
+        }
+        #[cfg(feature = "guard-registers")]
+        {
+            &mut self.0[index & (crate::register_file::PACKED - 1)]
+        }
+        #[cfg(not(any(feature = "unchecked-core", feature = "guard-registers")))]
+        {
+            &mut self.0[index]
+        }
+    }
+}
+
+impl crate::verify::Body {
+    #[inline(always)]
+    pub(super) fn run_span(
+        &self,
+        realm: &mut crate::Realm,
+        p: &crate::verify::Program,
+        base: usize,
+        closure: V,
+        pc: &mut u32,
+        first: Word,
+        helpers: &[Option<V>],
+        bitwise: bool,
+    ) -> crate::heap::Run<Option<Word>> {
+        #[cfg(debug_assertions)]
+        use crate::counts;
+        use crate::{ic, vm};
+        use exact_js_vm_api::{Failure, LimitKind};
+        #[cfg(debug_assertions)]
+        let seeded = realm.general_dispatch();
+        #[cfg(debug_assertions)]
+        let record_words = realm.seeded(counts::Seed::RecordWord);
+        let start = *pc as usize;
+        let span = first.span().min(realm.remaining) as usize;
+        let mut cold = None;
+        let mut used = span;
+        let mut extra = 0;
+        let mut end = span;
+        // A string constant made earlier in the turn, while no
+        // collection has run since, is the answer the general path gives.
+        let turn_strings = vm::state_strings_current(realm)
+            .then_some((&realm.constant_strings[..], realm.string_generation));
+        let state = &mut realm.state;
+        let mut inline = ic::InlineReads::new(
+            &state.heap,
+            &state.attributes,
+            state.object_proto,
+            &mut realm.feedback,
+            self.site_row,
+            turn_strings,
+        );
+        let globals = &mut state.globals;
+        #[cfg(feature = "guard-registers")]
+        let regs = realm.regs.window(base);
+        #[cfg(not(feature = "guard-registers"))]
+        let regs = &mut realm.regs[base..base + self.registers as usize];
+        let mut regs = Window(regs);
+        for (offset, &word) in self.code[start..start + span].iter().enumerate() {
+            if offset == end {
+                used = end;
+                break;
+            }
+            *pc += 1;
+            #[cfg(debug_assertions)]
+            counts::bump(&state.counts.ops[word.opcode() as usize], 1);
+            #[cfg(debug_assertions)]
+            if (seeded && word.seeded_general()) || (record_words && word.reads_record()) {
+                cold = Some(word);
+                used = offset + 1;
+                break;
+            }
+            if word.step(&mut regs, globals, &state.heap, closure, &p.constants, pc)
+                || (word.rare() && word.step_rare(&mut regs, helpers, bitwise, pc))
+            {
+                continue;
+            }
+            let read = if word.loads_constant() {
+                inline.constant(word, &p.constants)
+            } else {
+                let read = inline.execute(word, regs.0);
+                #[cfg(debug_assertions)]
+                if read.is_some() {
+                    counts::bump(&state.counts.inline_reads, 1);
+                }
+                read
+            };
+            if let Some((dest, value, fuel)) = read {
+                if fuel > realm.remaining - (offset as u64 + 1) - extra {
+                    realm.frames.last_mut().unwrap().pc = *pc;
+                    realm.spend(realm.remaining)?;
+                    return Err(Failure::Limit(LimitKind::Fuel));
+                }
+                extra += fuel;
+                end = (span as u64).min(realm.remaining - extra) as usize;
+                regs[dest] = value;
+                continue;
+            }
+            cold = Some(word);
+            used = offset + 1;
+            break;
+        }
+        // The span reserves its instruction fuel before dispatch. The
+        // metered reads also reserve their surcharge before storing the answer.
+        #[cfg(test)]
+        {
+            realm.block_debits += 1;
+        }
+        realm.spend(used as u64 + extra)?;
+        Ok(cold)
     }
 }

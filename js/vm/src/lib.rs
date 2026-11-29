@@ -1,9 +1,11 @@
-#![forbid(unsafe_code)]
+#![cfg_attr(not(feature = "unchecked-core"), forbid(unsafe_code))]
+#![deny(unsafe_code)]
 //! Session-owned register VM (LLP 1189).
 mod bytecode;
 mod call;
 mod classes;
 mod descriptors;
+#[cfg_attr(feature = "unchecked-core", allow(unsafe_code))]
 mod dispatch;
 mod door;
 mod enumeration;
@@ -26,7 +28,15 @@ mod heap;
 mod heap_image;
 mod normalize;
 mod object;
+#[cfg_attr(feature = "unchecked-core", allow(unsafe_code))]
+mod page_range;
 mod reduction;
+#[cfg(feature = "guard-registers")]
+mod register_file;
+#[cfg(feature = "guard-registers")]
+use register_file::RegisterFile;
+#[cfg(not(feature = "guard-registers"))]
+type RegisterFile = Vec<V>;
 mod regexp;
 mod seam;
 mod snapshot;
@@ -240,7 +250,7 @@ pub struct Realm {
     deliveries: Vec<(usize, suspension::Delivery)>,
     derived_fields: Vec<classes::DerivedFields>,
     pause: Option<(V, suspension::Pause)>,
-    regs: Vec<V>,
+    regs: RegisterFile,
     roots: Vec<V>,
     #[cfg(debug_assertions)]
     gc_stress: bool,
@@ -360,7 +370,7 @@ impl Realm {
             deliveries: vec![],
             derived_fields: vec![],
             pause: None,
-            regs: vec![],
+            regs: RegisterFile::default(),
             roots: vec![],
             #[cfg(debug_assertions)]
             gc_stress: std::env::var_os("EXACT_JS_GC_STRESS").is_some(),
@@ -567,7 +577,7 @@ impl Realm {
                 .nth(i)
                 .ok_or_else(heap::type_error);
         }
-        heap::word_at(self.state.heap.record_bytes(v, k)?, i)
+        self.state.heap.record_word(v, k, i)
     }
     fn kind_matches(&self, v: V, k: K) -> bool {
         v.handle_id(k)
@@ -617,7 +627,7 @@ impl Realm {
         self.deliveries = Vec::new();
         self.derived_fields = Vec::new();
         self.pause = None;
-        self.regs = Vec::new();
+        self.regs = RegisterFile::default();
         self.roots = Vec::new();
         self.kept = Vec::new();
         self.jobs = VecDeque::new();

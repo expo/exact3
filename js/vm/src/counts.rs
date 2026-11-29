@@ -244,7 +244,7 @@ impl Realm {
         for (id, entry) in heap.entries.iter().enumerate() {
             let Some(entry) = entry else { continue };
             let bytes = match &entry.loc {
-                super::heap::Location::Small { len, .. } => *len as usize,
+                super::heap::Location::Small { range, .. } => range.len(),
                 super::heap::Location::Large(b) | super::heap::Location::Spare(b) => {
                     large_bytes += b.len();
                     b.len()

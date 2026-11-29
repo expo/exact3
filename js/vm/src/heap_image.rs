@@ -3,6 +3,19 @@
 use super::*;
 use crate::heap::{Entry, Location, Page, CLASSES, PAGE};
 use wire::*;
+/// Translate the numeric encoding once on admission. String, buffer and
+/// BigInt payloads are raw bytes, including any NaN payload they contain.
+fn image_words(kind: K, bytes: &mut [u8]) {
+    if cfg!(feature = "tagged-numbers") || matches!(kind, K::String | K::ArrayBuffer | K::BigInt) {
+        return;
+    }
+    for word in bytes.as_chunks_mut::<8>().0 {
+        *word = V::image_word(u64::from_le_bytes(*word))
+            .bits()
+            .to_le_bytes();
+    }
+}
+
 impl Heap {
     pub(crate) fn encode(&self, w: &mut Vec<u8>) {
         w.word(self.pages.len() as u32);
@@ -103,7 +116,7 @@ impl Heap {
                     class,
                     next: n as u16,
                     live: 0,
-                    block: Arc::new([0; PAGE]),
+                    block: Box::new([0; PAGE]),
                     occupied: [0; 16],
                     marked: [0; 16],
                 })
@@ -183,12 +196,14 @@ impl Heap {
                     *map |= bit;
                     p.live += 1;
                     let at = slot as usize * CLASSES[c];
-                    Arc::get_mut(&mut p.block).unwrap()[at..at + bytes.len()]
-                        .copy_from_slice(bytes);
+                    let dest = &mut p.block[at..at + bytes.len()];
+                    dest.copy_from_slice(bytes);
+                    image_words(kind, dest);
                     Location::Small {
                         page,
                         slot: slot as u16,
-                        len: bytes.len() as u16,
+                        range: page_range::PageRange::new(at, bytes.len()),
+                        head: p.block[at..at + 8].try_into().unwrap(),
                     }
                 }
                 1 => {
@@ -213,7 +228,9 @@ impl Heap {
                         .committed
                         .checked_add(bytes.len())
                         .ok_or_else(|| invalid("committed bytes"))?;
-                    Location::Large(Arc::from(bytes))
+                    let mut block = Arc::from(bytes);
+                    image_words(kind, Arc::get_mut(&mut block).unwrap());
+                    Location::Large(block)
                 }
                 2 => {
                     let bytes = r.blob()?;
@@ -245,7 +262,12 @@ impl Heap {
                         "reserved word capacity",
                     )?;
                     h.committed += physical;
-                    Location::Spare(heap::spare_block(capacity, bytes))
+                    let mut block = heap::spare_block(capacity, bytes);
+                    image_words(
+                        kind,
+                        &mut Arc::get_mut(&mut block).unwrap()[heap::SPARE_HEADER..physical],
+                    );
+                    Location::Spare(block)
                 }
                 _ => return Err(invalid("location tag")),
             };

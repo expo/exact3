@@ -121,6 +121,73 @@ impl Realm {
         });
         Ok(())
     }
+    /// A bytecode closure enters directly from its caller's register window.
+    /// When entry can collect, the ordinary frame path supplies the same
+    /// extra roots in the same order as a native caller.
+    fn register_call(
+        &mut self,
+        p: &verify::Program,
+        caller: usize,
+        inst: verify::Instruction,
+    ) -> Run<bool> {
+        let [dest, callee, c, d, e] = inst.args;
+        let closure = self.regs[caller + callee as usize];
+        if closure.handle_id(K::Closure).is_none() {
+            return Ok(false);
+        }
+        let func = self.function(closure)?;
+        let body = &p.functions[func as usize];
+        let method = usize::from(inst.op != Op::Call);
+        let (start, len) = if method == 0 { (c, d) } else { (d, e) };
+        let start = caller + start as usize;
+        let len = len as usize;
+        let argc = len + method;
+        let n = body.registers as usize;
+        let saved = if body.preserve_args { argc } else { 0 };
+        let additional = (n + saved) * 8 + 48;
+        if self.charged().checked_add(additional).is_none_or(|bytes| {
+            bytes > self.state.limits.heap_bytes || bytes as u64 > self.state.threshold
+        }) {
+            return Ok(false);
+        }
+        #[cfg(debug_assertions)]
+        if self.gc_stress
+            || self.seeded(counts::Seed::ArgumentVector)
+            || self.seeded(counts::Seed::FrameProgram)
+        {
+            return Ok(false);
+        }
+        self.check_frame_limit()?;
+        self.spend((n / 4096) as u64)?;
+        let base = self.regs.len();
+        self.regs.reserve(n + saved);
+        if method != 0 {
+            self.regs.push(self.regs[caller + c as usize]);
+        }
+        let copied = len.min(n - method);
+        self.regs.extend_from_within(start..start + copied);
+        self.regs.resize(base + n, V::UNDEFINED);
+        if body.preserve_args {
+            if method != 0 {
+                self.regs.push(self.regs[base]);
+            }
+            self.regs.extend_from_within(start..start + len);
+        }
+        self.count_call(counts::ORDINARY);
+        #[cfg(debug_assertions)]
+        counts::bump(&self.state.counts.frames, 1);
+        self.frames.push(Frame {
+            func,
+            closure,
+            base,
+            argc,
+            pc: 0,
+            dest,
+            iterator_result: false,
+        });
+        Ok(true)
+    }
+
     pub(crate) fn function(&self, closure: V) -> Run<u32> {
         if self.seeded(counts::Seed::ClosureRead) {
             self.kind(closure, K::Closure)?;
@@ -182,10 +249,6 @@ impl Realm {
             let f = self.frames.last().unwrap();
             let (func, base, closure) = (f.func, f.base, f.closure);
             let body = &p.functions[func as usize];
-            #[cfg(debug_assertions)]
-            let seeded = self.general_dispatch();
-            #[cfg(debug_assertions)]
-            let record_words = self.seeded(counts::Seed::RecordWord);
             // From fuel schedule 7 a bitwise operator on numbers completes in
             // the span; earlier schedules keep the general path's reservations.
             let bitwise = p.fuel_version >= 7;
@@ -210,78 +273,11 @@ impl Realm {
                         continue;
                     }
                 }
-                let span = first.span().min(self.remaining) as usize;
-                let mut cold = None;
-                let mut used = span;
-                let mut extra = 0;
-                let mut end = span;
-                // A string constant made earlier in the turn, while no
-                // collection has run since, is the answer the general path gives.
-                let turn_strings = state_strings_current(self)
-                    .then_some((&self.constant_strings[..], self.string_generation));
-                let state = &mut self.state;
-                let mut inline = ic::InlineReads::new(
-                    &state.heap,
-                    &state.attributes,
-                    state.object_proto,
-                    &mut self.feedback,
-                    body.site_row,
-                    turn_strings,
-                );
-                let globals = &mut state.globals;
-                let regs = &mut self.regs[base..];
-                for (offset, &word) in body.code[start..start + span].iter().enumerate() {
-                    if offset == end {
-                        used = end;
-                        break;
-                    }
-                    pc += 1;
-                    #[cfg(debug_assertions)]
-                    counts::bump(&state.counts.ops[word.opcode() as usize], 1);
-                    #[cfg(debug_assertions)]
-                    if (seeded && word.seeded_general()) || (record_words && word.reads_record()) {
-                        cold = Some(word);
-                        used = offset + 1;
-                        break;
-                    }
-                    if word.step(regs, globals, &state.heap, closure, &p.constants, &mut pc)
-                        || (word.rare() && word.step_rare(regs, helpers, bitwise, &mut pc))
-                    {
-                        continue;
-                    }
-                    let read = if word.loads_constant() {
-                        inline.constant(word, &p.constants)
-                    } else {
-                        let read = inline.execute(word, regs);
-                        #[cfg(debug_assertions)]
-                        if read.is_some() {
-                            counts::bump(&state.counts.inline_reads, 1);
-                        }
-                        read
-                    };
-                    if let Some((dest, value, fuel)) = read {
-                        if fuel > self.remaining - (offset as u64 + 1) - extra {
-                            self.frames.last_mut().unwrap().pc = pc;
-                            self.spend(self.remaining)?;
-                            return Err(Failure::Limit(LimitKind::Fuel));
-                        }
-                        extra += fuel;
-                        end = (span as u64).min(self.remaining - extra) as usize;
-                        regs[dest] = value;
-                        continue;
-                    }
-                    cold = Some(word);
-                    used = offset + 1;
-                    break;
-                }
-                // The span reserves its instruction fuel before dispatch. The
-                // metered reads also reserve their surcharge before storing the answer.
-                #[cfg(test)]
-                {
-                    self.block_debits += 1;
-                }
-                self.spend(used as u64 + extra)?;
-                let Some(word) = cold else { continue };
+                let Some(word) =
+                    body.run_span(self, &p, base, closure, &mut pc, first, helpers, bitwise)?
+                else {
+                    continue;
+                };
                 self.frames.last_mut().unwrap().pc = pc;
                 let inst = body.unpack(word);
                 #[cfg(debug_assertions)]
@@ -289,7 +285,31 @@ impl Realm {
                 break inst;
             };
             let scratch = self.roots.len();
-            let step = self.execute(inst, host);
+            let step = match inst.op {
+                Op::Return => Ok(Control::Return(self.regs[base + inst.args[0] as usize])),
+                Op::SetProp => {
+                    let [a, key, c, site, _] = inst.args;
+                    match self.store_cached(
+                        self.regs[base + a as usize],
+                        self.regs[base + c as usize],
+                        key,
+                        site,
+                        body.site_row,
+                    ) {
+                        Ok(true) => Ok(Control::Next),
+                        Ok(false) => self.execute(inst, host),
+                        Err(failure) => Err(failure),
+                    }
+                }
+                Op::Call | Op::CallMethod | Op::CallConstructor => {
+                    match self.register_call(&p, base, inst) {
+                        Ok(true) => Ok(Control::Next),
+                        Ok(false) => self.execute(inst, host),
+                        Err(failure) => Err(failure),
+                    }
+                }
+                _ => self.execute(inst, host),
+            };
             self.roots.truncate(scratch);
             let thrown = match step {
                 Ok(Control::Next) => continue,
@@ -902,7 +922,7 @@ impl Realm {
 
 /// Whether the turn's string constants answer as `constant_string` would,
 /// without refreshing them.
-fn state_strings_current(realm: &Realm) -> bool {
+pub(super) fn state_strings_current(realm: &Realm) -> bool {
     realm.fuel_version() >= 6
         && !realm.seeded(counts::Seed::ConstantStrings)
         && !realm.constant_strings_stale

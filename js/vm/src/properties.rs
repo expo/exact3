@@ -102,12 +102,12 @@ impl Attributes {
         require(bits < 128, "object flags")?;
         let cell = if bits & 2 != 0 { Some(r.word()?) } else { None };
         let prototype = if bits & 8 != 0 {
-            Some(V::word(r.long()?))
+            Some(V::image_word(r.long()?))
         } else {
             None
         };
         let own = if bits & 16 != 0 {
-            Some(V::word(r.long()?))
+            Some(V::image_word(r.long()?))
         } else {
             None
         };

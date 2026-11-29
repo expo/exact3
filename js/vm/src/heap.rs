@@ -1,4 +1,5 @@
 use super::{HandleKind as K, JsValue as V};
+use crate::page_range::PageRange;
 use crate::wire::{invalid, Checked};
 use exact_js_vm_api::{Failure, LimitKind, Refusal};
 use std::{cell::Cell, rc::Rc, sync::Arc};
@@ -38,7 +39,7 @@ impl Drop for Holder {
 
 #[derive(Clone)]
 pub(crate) struct Page {
-    pub block: Arc<[u8; PAGE]>,
+    pub block: Box<[u8; PAGE]>,
     pub class: u8,
     pub next: u16,
     pub live: u16,
@@ -47,7 +48,12 @@ pub(crate) struct Page {
 }
 #[derive(Clone)]
 pub(crate) enum Location {
-    Small { page: u32, slot: u16, len: u16 },
+    Small {
+        page: u32,
+        slot: u16,
+        range: PageRange,
+        head: [u8; 8],
+    },
     Large(Arc<[u8]>),
     Spare(Arc<[u8]>),
     PlanText(exact_plan::Str),
@@ -156,9 +162,8 @@ impl Payload<'_> {
 }
 /// Word `i` of a record's bytes.
 pub(crate) fn word_at(bytes: &[u8], i: usize) -> Run<V> {
-    let at = i.checked_mul(8).ok_or_else(type_error)?;
-    let word = bytes.get(at..at + 8).ok_or_else(type_error)?;
-    Ok(V::word(u64::from_le_bytes(word.try_into().unwrap())))
+    let word = bytes.as_chunks::<8>().0.get(i).ok_or_else(type_error)?;
+    Ok(V::word(u64::from_le_bytes(*word)))
 }
 fn class(len: usize, external: bool) -> Option<usize> {
     if external {
@@ -223,9 +228,6 @@ impl Heap {
     /// Gives a snapshot or fork its own writable backing at admission. A
     /// host-backed buffer stays shared and pays for its first write.
     pub(crate) fn unshare_mutable(&mut self) {
-        for page in self.pages.iter_mut().flatten() {
-            Arc::make_mut(&mut page.block);
-        }
         for entry in self.entries.iter_mut().flatten() {
             if let Location::Large(block) | Location::Spare(block) = &mut entry.loc {
                 if !entry.host_backing && !block.is_empty() && Arc::strong_count(block) > 1 {
@@ -329,22 +331,25 @@ impl Heap {
     pub fn bytes(&self, v: V) -> Run<&[u8]> {
         self.entry_bytes(self.get(v)?)
     }
+    #[inline(always)]
     pub(super) fn entry_bytes<'a>(&'a self, entry: &'a Entry) -> Run<&'a [u8]> {
         Ok(match &entry.loc {
             Location::Large(b) => b,
             Location::Spare(b) => &b[SPARE_HEADER..SPARE_HEADER + spare_used(b)],
             Location::PlanText(s) => s.as_bytes(),
-            Location::Small { page, slot, len } => {
-                let p = self.page(*page)?;
-                let width = CLASSES.get(p.class as usize).ok_or_else(type_error)?;
-                let start = *slot as usize * width;
-                p.block
-                    .get(start..start + *len as usize)
-                    .ok_or_else(type_error)?
+            Location::Small {
+                page, range, head, ..
+            } => {
+                if range.len() <= 8 {
+                    &head[..range.len()]
+                } else {
+                    range.bytes(&self.page(*page)?.block)
+                }
             }
         })
     }
     /// The bytes of a record of `kind`, with one table lookup.
+    #[inline]
     pub fn record_bytes(&self, v: V, kind: K) -> Run<&[u8]> {
         let id = v.handle_id(kind).ok_or_else(type_error)?;
         let entry = self.entry_for(id, kind).ok_or_else(type_error)?;
@@ -352,7 +357,21 @@ impl Heap {
     }
     /// The first word of a record of `kind`, with one table lookup.
     pub fn first_word(&self, v: V, kind: K) -> Run<V> {
-        word_at(self.record_bytes(v, kind)?, 0)
+        self.record_word(v, kind, 0)
+    }
+    #[inline]
+    pub fn record_word(&self, v: V, kind: K, i: usize) -> Run<V> {
+        let entry = self
+            .entry_for(v.handle_id(kind).ok_or_else(type_error)?, kind)
+            .ok_or_else(type_error)?;
+        if i == 0 {
+            if let Location::Small { head, range, .. } = &entry.loc {
+                if range.len() >= 8 {
+                    return Ok(V::word(u64::from_le_bytes(*head)));
+                }
+            }
+        }
+        word_at(self.entry_bytes(entry)?, i)
     }
     pub fn words(&self, v: V) -> Run<impl Iterator<Item = V> + Clone + '_> {
         Ok(self
@@ -432,7 +451,7 @@ impl Heap {
                 None => {
                     let committed = self.committed.checked_add(PAGE).ok_or_else(oom)?;
                     let p = Page {
-                        block: Arc::new([0; PAGE]),
+                        block: Box::new([0; PAGE]),
                         class: c as u8,
                         next: 0,
                         live: 0,
@@ -462,7 +481,9 @@ impl Heap {
             .and_then(Option::as_mut)
             .ok_or_else(type_error)?;
         let start = slot as usize * CLASSES[c];
-        payload.write(&mut Arc::make_mut(&mut p.block)[start..start + len]);
+        let range = PageRange::new(start, len);
+        payload.write(range.bytes_mut(&mut p.block));
+        let head = p.block[start..start + 8].try_into().unwrap();
         if !same {
             if slot == p.next {
                 p.next += 1;
@@ -478,7 +499,8 @@ impl Heap {
         Ok(Location::Small {
             page: id,
             slot,
-            len: len as u16,
+            range,
+            head,
         })
     }
     pub fn pool(&self, loc: &Location) -> Run<usize> {
@@ -642,11 +664,14 @@ impl Heap {
             Location::Small { page, slot, .. } => {
                 let p = self.pages[page as usize].as_mut().ok_or_else(type_error)?;
                 let start = slot as usize * CLASSES[p.class as usize];
-                grow(&mut Arc::make_mut(&mut p.block)[start..]);
+                let range = PageRange::new(start, len);
+                grow(range.bytes_mut(&mut p.block));
+                let head = p.block[start..start + 8].try_into().unwrap();
                 self.entry_mut(v)?.loc = Location::Small {
                     page,
                     slot,
-                    len: len as u16,
+                    range,
+                    head,
                 };
             }
             Location::Spare(_) => {
@@ -684,39 +709,47 @@ impl Heap {
         Ok(())
     }
     pub fn set_word(&mut self, v: V, offset: usize, value: V) -> Run<()> {
-        let entry = self.get(v)?;
-        let (kind, loc) = (entry.kind, &entry.loc);
-        let at = offset.checked_mul(8).ok_or_else(type_error)?;
-        let end = at.checked_add(8).ok_or_else(type_error)?;
-        let bytes: &mut [u8] = match *loc {
+        let (kind, id) = v.reference().ok_or_else(type_error)?;
+        #[cfg(debug_assertions)]
+        crate::counts::bump(&self.lookups[0], 1);
+        let entry = self
+            .entries
+            .get_mut(id as usize)
+            .and_then(Option::as_mut)
+            .filter(|entry| entry.kind == kind)
+            .ok_or_else(type_error)?;
+        let (bytes, header): (&mut [u8], Option<&mut [u8; 8]>) = match &mut entry.loc {
             Location::PlanText(_) => return Err(type_error()),
-            Location::Large(_) => {
-                let Location::Large(b) = &mut self.entry_mut(v)?.loc else {
-                    return Err(type_error());
-                };
-                Arc::make_mut(b)
+            Location::Large(block) => (Arc::make_mut(block), None),
+            Location::Spare(block) => {
+                let used = spare_used(block);
+                (
+                    &mut Arc::make_mut(block)[SPARE_HEADER..SPARE_HEADER + used],
+                    None,
+                )
             }
-            Location::Spare(_) => {
-                let Location::Spare(b) = &mut self.entry_mut(v)?.loc else {
-                    unreachable!()
-                };
-                let used = spare_used(b);
-                &mut Arc::make_mut(b)[SPARE_HEADER..SPARE_HEADER + used]
-            }
-            Location::Small { page, slot, len } => {
+            Location::Small {
+                page, range, head, ..
+            } => {
                 let p = self
                     .pages
-                    .get_mut(page as usize)
+                    .get_mut(*page as usize)
                     .and_then(Option::as_mut)
                     .ok_or_else(type_error)?;
-                let base = slot as usize * CLASSES[p.class as usize];
-                &mut Arc::make_mut(&mut p.block)[base..base + len as usize]
+                (range.bytes_mut(&mut p.block), Some(head))
             }
         };
-        bytes
-            .get_mut(at..end)
-            .ok_or_else(type_error)?
-            .copy_from_slice(&value.bits().to_le_bytes());
+        let word = bytes
+            .as_chunks_mut::<8>()
+            .0
+            .get_mut(offset)
+            .ok_or_else(type_error)?;
+        *word = value.bits().to_le_bytes();
+        if offset == 0 {
+            if let Some(head) = header {
+                *head = *word;
+            }
+        }
         if matches!(kind, K::ArrayBuffer | K::TypedArray) {
             self.buffer_epoch = self.buffer_epoch.saturating_add(1);
         }

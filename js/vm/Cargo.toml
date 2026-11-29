@@ -5,6 +5,11 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+tagged-numbers = []
+unchecked-core = []
+guard-registers = []
+
 [dependencies]
 exact-plan = { path = "../../plan" }
 exact-js-value = { path = "../value" }

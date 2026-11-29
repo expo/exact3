@@ -253,7 +253,7 @@ pub(crate) fn encode(s: &Snapshot) -> EncodedSnapshot {
     }
 }
 fn value(r: &mut Reader<'_>, h: &Heap, k: Option<K>) -> Checked<V> {
-    let v = V::word(r.long()?);
+    let v = V::image_word(r.long()?);
     h.valid(v)?;
     if let Some(k) = k {
         require(

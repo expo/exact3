@@ -25,11 +25,40 @@ struct Slot {
     prototype: Option<(V, V, u64)>,
     fuel: u64,
 }
-#[derive(Default)]
+impl Slot {
+    const EMPTY: Self = Self {
+        shape: DICTIONARY,
+        shape_word: V::UNDEFINED,
+        shapes_generation: 0,
+        key: 0,
+        offset: 0,
+        prototype: None,
+        fuel: 0,
+    };
+}
+
 struct Site {
-    entries: Vec<Slot>,
+    slots: [Slot; 4],
+    len: usize,
     mega: bool,
 }
+
+impl Default for Site {
+    fn default() -> Self {
+        Self {
+            slots: [Slot::EMPTY; 4],
+            len: 0,
+            mega: false,
+        }
+    }
+}
+
+impl Site {
+    fn entries(&self) -> &[Slot] {
+        &self.slots[..self.len]
+    }
+}
+
 /// Each function's feedback sites, by its site row (its index among the
 /// functions that have sites), so the table never holds a row for a
 /// function without sites; a function that has recorded none holds an
@@ -102,7 +131,14 @@ impl Feedback {
 
     pub(super) fn clear_prototype_slots(&mut self) {
         for site in self.functions.values_mut().flatten() {
-            site.entries.retain(|slot| slot.prototype.is_none());
+            let mut keep = 0;
+            for i in 0..site.len {
+                if site.slots[i].prototype.is_none() {
+                    site.slots[keep] = site.slots[i];
+                    keep += 1;
+                }
+            }
+            site.len = keep;
         }
         self.mega.retain(|_, slot| slot.prototype.is_none());
     }
@@ -231,7 +267,7 @@ impl<'a> InlineReads<'a> {
 
     fn property(&mut self, receiver: V, key: u32, site: u32) -> Option<(V, u64)> {
         let site = self.sites?.get(site as usize)?;
-        if site.mega || site.entries.is_empty() {
+        if site.mega || site.len == 0 {
             return None;
         }
         let heap = self.heap;
@@ -244,11 +280,11 @@ impl<'a> InlineReads<'a> {
         }
         let record = self.record.as_ref()?;
         let matches = |slot: &Slot| slot.key == key && record.shape == slot.shape_word;
-        let (position, slot) = match site.entries.as_slice() {
+        let (position, slot) = match site.entries() {
             [slot] => (0, matches(slot).then_some(slot)?),
             entries => entries.iter().enumerate().find(|(_, slot)| matches(slot))?,
         };
-        if slot.shapes_generation != self.generation || slot.offset / 2 > shape::INLINE {
+        if slot.shapes_generation != self.generation {
             return None;
         }
         let bytes = if let Some((prototype, owner, epoch)) = slot.prototype {
@@ -262,12 +298,28 @@ impl<'a> InlineReads<'a> {
             if actual != prototype {
                 return None;
             }
+            if slot.offset == ABSENT {
+                self.stats.shape_comparisons += position as u64 + 1;
+                if site.len == 1 {
+                    self.stats.monomorphic_hits += 1;
+                } else {
+                    self.stats.polymorphic_hits += 1;
+                }
+                return Some((V::UNDEFINED, slot.fuel));
+            }
             heap.entry_bytes(heap.entry_for(owner.handle_id(K::Object)?, K::Object)?)
                 .ok()?
         } else {
             record.bytes
         };
-        let value = word_at(bytes, slot.offset / 2)?;
+        let index = slot.offset / 2;
+        let value = if index <= shape::INLINE {
+            word_at(bytes, index)?
+        } else {
+            let overflow = word_at(bytes, shape::INLINE + 1)?;
+            heap.record_word(overflow, K::Slots, index - shape::INLINE - 1)
+                .ok()?
+        };
         if value == V::UNDEFINED || value.handle_id(K::Getter).is_some() {
             return None;
         }
@@ -276,7 +328,7 @@ impl<'a> InlineReads<'a> {
         {
             self.stats.inline_reads += 1;
         }
-        if site.entries.len() == 1 {
+        if site.len == 1 {
             self.stats.monomorphic_hits += 1;
         } else {
             self.stats.polymorphic_hits += 1;
@@ -286,6 +338,64 @@ impl<'a> InlineReads<'a> {
 }
 
 impl Realm {
+    /// An existing own data field of an ordinary object with default
+    /// attributes. A view must first materialize, and a prototype write
+    /// must invalidate inherited feedback, so both use the general path.
+    pub(super) fn store_cached(
+        &mut self,
+        obj: V,
+        value: V,
+        key: u32,
+        site: u32,
+        row: u32,
+    ) -> Run<bool> {
+        let Some(id) = obj.handle_id(K::Object) else {
+            return Ok(false);
+        };
+        let Some(cache) = self
+            .feedback
+            .functions
+            .get(&row)
+            .and_then(|sites| sites.get(site as usize))
+        else {
+            return Ok(false);
+        };
+        if cache.mega || cache.len == 0 {
+            return Ok(false);
+        }
+        let heap = &self.state.heap;
+        let record = heap.record_bytes(obj, K::Object)?;
+        let shape = word_at(record, 0).ok_or_else(heap::type_error)?;
+        let Some(position) = cache
+            .entries()
+            .iter()
+            .position(|slot| slot.key == key && slot.shape_word == shape)
+        else {
+            return Ok(false);
+        };
+        let slot = cache.slots[position];
+        let index = slot.offset / 2;
+        if slot.shapes_generation != self.feedback.shapes_generation
+            || slot.prototype.is_some()
+            || index > shape::INLINE
+            || obj == self.state.object_proto
+            || self.state.attributes.contains_key(&id)
+            || self.state.views.contains_key(&id)
+            || word_at(record, index).is_none_or(|v| v.handle_id(K::Getter).is_some())
+        {
+            return Ok(false);
+        }
+        self.feedback.stats.shape_comparisons += position as u64 + 1;
+        if cache.len == 1 {
+            self.feedback.stats.monomorphic_hits += 1;
+        } else {
+            self.feedback.stats.polymorphic_hits += 1;
+        }
+        self.spend(slot.fuel)?;
+        self.state.heap.set_word(obj, index, value)?;
+        Ok(true)
+    }
+
     pub fn ic_stats(&self) -> IcStats {
         self.feedback.stats
     }
@@ -335,7 +445,7 @@ impl Realm {
             counts::bump(&self.state.counts.feedback_probes, 1);
             self.feedback.mega.get(&(shape, key))
         } else {
-            cache.entries.iter().find(|s| {
+            cache.entries().iter().find(|s| {
                 self.feedback.stats.shape_comparisons += 1;
                 s.shape == shape && s.key == key
             })
@@ -351,7 +461,7 @@ impl Realm {
             if let Some(owner) = owner {
                 if cache.mega {
                     self.feedback.stats.megamorphic_hits += 1
-                } else if cache.entries.len() == 1 {
+                } else if cache.len == 1 {
                     self.feedback.stats.monomorphic_hits += 1
                 } else {
                     self.feedback.stats.polymorphic_hits += 1
@@ -472,21 +582,23 @@ impl Realm {
             .ok_or_else(heap::type_error)?;
         let limit = sites.saturating_mul(8);
         if !cache.mega {
-            if let Some(s) = cache.entries.iter_mut().find(|s| {
+            if let Some(s) = cache.slots[..cache.len].iter_mut().find(|s| {
                 self.feedback.stats.shape_comparisons += 1;
                 s.shape == shape && s.key == key
             }) {
                 *s = slot
-            } else if cache.entries.len() < 4 {
-                cache.entries.push(slot)
+            } else if cache.len < 4 {
+                cache.slots[cache.len] = slot;
+                cache.len += 1;
             } else {
                 cache.mega = true;
-                if self.feedback.mega.len().saturating_add(cache.entries.len()) > limit {
+                if self.feedback.mega.len().saturating_add(cache.len) > limit {
                     self.feedback.mega.clear();
                 }
-                for s in cache.entries.drain(..) {
+                for &s in cache.entries() {
                     self.feedback.mega.insert((s.shape, s.key), s);
                 }
+                cache.len = 0;
             }
         }
         if cache.mega {
@@ -599,7 +711,7 @@ mod tests {
             live.named_slot(first, 0, 0, true).unwrap(),
             Some((first, 4))
         );
-        let stale = live.feedback.functions[&0][0].entries[0];
+        let stale = live.feedback.functions[&0][0].slots[0];
         assert!(stale.prototype.is_none());
         for mega in [false, true] {
             let mut restored = live
@@ -615,7 +727,8 @@ mod tests {
             restored.feedback.functions.insert(
                 0,
                 vec![Site {
-                    entries: if mega { vec![] } else { vec![stale] },
+                    slots: [stale; 4],
+                    len: usize::from(!mega),
                     mega,
                 }],
             );
