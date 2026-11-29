@@ -43,6 +43,68 @@ struct Lower<'s> {
     scope_base: usize,
     links: Option<ModuleLinks>,
 }
+/// Whether closures may hold `id` by value (`hir::Symbol::by_value`).
+///
+/// The binding is a `let`, a `const` or a parameter that no reference
+/// assigns. For each reference from another function, the closure its home
+/// function makes is the outermost function or class around the reference:
+/// an expression is made where it stands, and a function declaration at the
+/// start of the block that holds it. That point must follow the end of the
+/// binding's declaration in the text. Inside one instance of the binding's
+/// block control only moves forward, so a closure made after the declaration
+/// in the text is made after the declaration ran, or in a run that skipped
+/// the declaration for good (a `switch` case), where the closure holds the
+/// uninitialised marker and a read throws as the cell's would.
+fn held_by_value(
+    s: &Semantic,
+    id: oxc_semantic::SymbolId,
+    home: oxc_semantic::ScopeId,
+    owner: &impl Fn(oxc_semantic::ScopeId) -> oxc_semantic::ScopeId,
+) -> bool {
+    use oxc_ast::AstKind;
+    let scopes = s.scoping();
+    let nodes = s.nodes();
+    let declared = match nodes.kind(scopes.symbol_declaration(id)) {
+        AstKind::VariableDeclarator(d) if scopes.symbol_flags(id).is_block_scoped() => d.span.end,
+        AstKind::FormalParameter(p) => p.span.end,
+        _ => return false,
+    };
+    let home_node = scopes.get_node_id(home);
+    let mut captured = false;
+    for r in scopes.get_resolved_references(id) {
+        if r.is_write() {
+            return false;
+        }
+        if owner(r.scope_id()) == home {
+            continue;
+        }
+        captured = true;
+        // The outermost closure-making node between the reference and the home function.
+        let mut made = None;
+        for node in nodes.ancestor_ids(r.node_id()) {
+            if node == home_node {
+                break;
+            }
+            match nodes.kind(node) {
+                AstKind::ArrowFunctionExpression(f) => made = Some(f.span.start),
+                AstKind::Class(c) => made = Some(c.span.start),
+                AstKind::Function(f) if f.is_declaration() => {
+                    made = match nodes.parent_kind(node) {
+                        AstKind::BlockStatement(b) => Some(b.span.start),
+                        AstKind::FunctionBody(b) => Some(b.span.start),
+                        _ => return false,
+                    }
+                }
+                AstKind::Function(f) => made = Some(f.span.start),
+                _ => {}
+            }
+        }
+        if made.is_none_or(|at| at < declared) {
+            return false;
+        }
+    }
+    captured
+}
 pub(super) fn module(p: &Program, s: &Semantic, analysis: Analysis) -> R<h::Module> {
     chunk(p, s, analysis, 0, 0, None).map(|(module, _)| module)
 }
@@ -67,13 +129,15 @@ pub(super) fn chunk(
         .map(|id| {
             let scope = scopes.symbol_scope_id(id);
             let home = owner(scope);
+            let global = scope == scopes.root_scope_id();
             h::Symbol {
                 name: scopes.symbol_name(id).to_owned(),
                 owner: home.index() + scope_base,
-                global: scope == scopes.root_scope_id(),
+                global,
                 captured: scopes
                     .get_resolved_references(id)
                     .any(|r| owner(r.scope_id()) != home),
+                by_value: !global && held_by_value(s, id, home, &owner),
                 immutable: scopes.symbol_flags(id).is_const_variable(),
                 lexical: scopes.symbol_flags(id).is_block_scoped(),
             }
@@ -140,6 +204,7 @@ impl Lower<'_> {
                 owner: self.scope_base,
                 global: true,
                 captured: false,
+                by_value: false,
                 immutable: true,
                 lexical: false,
             });
@@ -243,6 +308,7 @@ impl Lower<'_> {
             owner: self.scope_base,
             global: true,
             captured: false,
+            by_value: false,
             immutable: true,
             lexical: true,
         });
@@ -419,6 +485,7 @@ impl Lower<'_> {
                         owner: self.scope_base,
                         global: true,
                         captured: false,
+                        by_value: false,
                         immutable: true,
                         lexical: true,
                     });

@@ -82,7 +82,7 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
     fn fresh_id(&mut self, id: Id, copy: bool) {
-        if self.m.symbols[id].captured && !self.m.symbols[id].global {
+        if self.in_cell(id) && !self.m.symbols[id].global {
             let value = if copy {
                 self.read(id)
             } else if self.m.symbols[id].lexical {

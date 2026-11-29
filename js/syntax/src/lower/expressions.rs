@@ -52,6 +52,7 @@ impl Lower<'_> {
             owner: self.owner,
             global: false,
             captured: false,
+            by_value: false,
             immutable: true,
             lexical: false,
         });
@@ -110,6 +111,9 @@ impl Lower<'_> {
         self.asynchronous = f.r#async;
         self.owner = self.scope_base + f.scope_id.get().unwrap().index();
         let receiver = self.hidden("this");
+        // The receiver is written once, at entry, except in a derived
+        // constructor, which binds it when `super` returns.
+        self.symbol_mut(receiver).by_value = !derived;
         self.receiver = Some(receiver);
         if derived {
             self.checked_receivers.insert(receiver);

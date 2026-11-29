@@ -117,12 +117,12 @@ impl<'a> Compiler<'a> {
         let symbol = &self.m.symbols[id];
         let initial = if symbol.lexical {
             self.value(Op::LoadGlobal, &[SYMBOL_REGISTRY])
-        } else if symbol.captured {
+        } else if self.in_cell(id) {
             self.value(Op::LoadUndef, &[])
         } else {
             return;
         };
-        if self.m.symbols[id].captured {
+        if self.in_cell(id) {
             let reg = self.frame().locals[&id];
             self.emit(Op::NewCell, &[reg, initial]);
         } else {

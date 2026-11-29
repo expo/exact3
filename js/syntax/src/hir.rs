@@ -13,6 +13,10 @@ pub struct Symbol {
     pub owner: Id,
     pub global: bool,
     pub captured: bool,
+    /// A captured binding a closure holds by value, with no cell: nothing
+    /// assigns it after its declaration, and every closure that captures it
+    /// is made after its declaration has run.
+    pub by_value: bool,
     pub immutable: bool,
     pub lexical: bool,
 }

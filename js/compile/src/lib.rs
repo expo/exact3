@@ -9,6 +9,8 @@ use exact_js_vm_api::{
 use std::collections::BTreeMap;
 #[cfg(all(test, debug_assertions))]
 mod arguments_tests;
+#[cfg(all(test, debug_assertions))]
+mod capture_tests;
 mod classes;
 mod expression;
 mod intrinsics;
@@ -77,6 +79,10 @@ struct Compiler<'a> {
     /// Development only: every function that names `arguments` makes it at entry.
     #[cfg(test)]
     eager_arguments: bool,
+    /// Development only: `Some(true)` puts every captured binding in a cell;
+    /// `Some(false)` holds every captured binding by value, whatever assigns it.
+    #[cfg(test)]
+    capture_seed: Option<bool>,
     m: &'a Module,
     p: BytecodeArtifact,
     globals: BTreeMap<Id, u32>,
@@ -164,6 +170,8 @@ impl<'a> Compiler<'a> {
             eager_key_conversion: false,
             #[cfg(test)]
             eager_arguments: false,
+            #[cfg(test)]
+            capture_seed: None,
             m,
             p,
             globals,
@@ -316,6 +324,16 @@ impl<'a> Compiler<'a> {
             self.p.shapes.len() as u32 - 1
         }
     }
+    /// Whether the binding lives in a cell its closures share; a captured
+    /// binding held by value lives in a register and in each closure's words.
+    fn in_cell(&self, id: Id) -> bool {
+        let s = &self.m.symbols[id];
+        #[cfg(test)]
+        if let Some(cells) = self.capture_seed {
+            return s.captured && cells;
+        }
+        s.captured && !s.by_value
+    }
     fn cell(&mut self, id: Id) -> Reg {
         if let Some(&r) = self.frame().locals.get(&id) {
             return r;
@@ -374,7 +392,7 @@ impl<'a> Compiler<'a> {
         }
         let r = self.cell(id);
         self.value(
-            if self.m.symbols[id].captured {
+            if self.in_cell(id) {
                 Op::LoadCell
             } else {
                 Op::Move
@@ -387,9 +405,15 @@ impl<'a> Compiler<'a> {
             self.emit(Op::StoreGlobal, &[g, v]);
             return;
         }
+        // A binding held by value is written only where it is declared.
+        assert!(
+            self.in_cell(id)
+                || self.frame().locals.contains_key(&id)
+                || !self.m.symbols[id].by_value
+        );
         let r = self.cell(id);
         self.emit(
-            if self.m.symbols[id].captured {
+            if self.in_cell(id) {
                 Op::StoreCell
             } else {
                 Op::Move
@@ -406,7 +430,8 @@ impl<'a> Compiler<'a> {
                 } else {
                     undef
                 };
-                let r = self.value(if s.captured { Op::NewCell } else { Op::Move }, &[initial]);
+                let cell = self.in_cell(i);
+                let r = self.value(if cell { Op::NewCell } else { Op::Move }, &[initial]);
                 self.frame().locals.insert(i, r);
             }
         }
