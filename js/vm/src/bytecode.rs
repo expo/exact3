@@ -314,6 +314,8 @@ impl Realm {
                 self.root(k)?;
                 let len = self.state.heap.bytes(own)?.len() + 16;
                 self.spend(3 + lookup + (len / 8) as u64)?;
+                #[cfg(debug_assertions)]
+                counts::bump(&self.state.counts.ordinary_fields, 1);
                 if let Some(owner) = self.in_place_owner(own)? {
                     return self.write_in_place(own, owner, next, value);
                 }

@@ -204,6 +204,18 @@ pub(crate) const MICRO: &[(&str, &str, &str, u64)] = &[
         N,
     ),
     (
+        "for-of-array4",
+        "const xs=opaque([1,0,1,0]);",
+        "for(const x of xs)s+=x",
+        2 * N,
+    ),
+    (
+        "new-fields4",
+        "class P{a=undefined;b=undefined;c=undefined;t=undefined;constructor(o){this.o=o}} const K=opaque(P);",
+        "s+=new K(i&1).o",
+        HALF,
+    ),
+    (
         "read-symbol",
         "const k=Symbol('k');const o={a:0};o[k]=1;const os=opaque([o]);",
         "s+=os[0][k]",
