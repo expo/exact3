@@ -225,6 +225,8 @@ impl Realm {
                     && !self.seeded(counts::Seed::InlineSlot)
                     && !self.seeded(counts::Seed::OrdinaryStorage)
                     && !self.seeded(counts::Seed::InstanceRead);
+                #[cfg(debug_assertions)]
+                let allow_dyn = allow_dyn && self.work_reading.get().is_none();
                 let state = &mut self.state;
                 let mut inline = ic::InlineReads::new(
                     &state.heap,

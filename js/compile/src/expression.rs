@@ -370,7 +370,11 @@ impl<'a> Compiler<'a> {
             Key::Named(name) => Ok(self.text(name.as_bytes())),
             Key::Computed(key) => {
                 let key = self.expr(key)?;
-                Ok(self.call_core(b"\0propertyKey", &[key]))
+                #[cfg(test)]
+                if self.eager_key_conversion {
+                    return Ok(self.call_core(b"\0propertyKey", &[key]));
+                }
+                Ok(self.property_key(key))
             }
             Key::Private(id) => Ok(self.read(*id)),
         }

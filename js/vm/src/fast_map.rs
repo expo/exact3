@@ -114,6 +114,8 @@ pub(crate) struct PropertyCaches {
     pub(crate) instanceof_cache: FastMap<u64, (V, u64)>,
     /// Own object handle ids whose mutation invalidates `instanceof_cache`.
     instanceof_watched: Vec<u32>,
+    /// Interned atom id of `"length"`, populated on program load.
+    pub(crate) length_atom: u32,
 }
 
 impl PropertyCaches {
@@ -140,6 +142,7 @@ impl PropertyCaches {
     }
 
     pub(crate) fn populate_constants(&mut self, constants: &[crate::verify::Literal]) {
+        self.length_atom = self.intern_bytes(b"length");
         self.constant_atoms.clear();
         self.constant_atoms.reserve(constants.len());
         for lit in constants {

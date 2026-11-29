@@ -24,6 +24,7 @@ struct Slot {
     offset: usize,
     prototype: Option<(V, V, u64)>,
     fuel: u64,
+    is_dict: bool,
 }
 #[derive(Default)]
 struct Site {
@@ -257,6 +258,7 @@ impl<'a> InlineReads<'a> {
         const GET_ELEM: u8 = Op::GetElem as u8;
         const HAS_PROPERTY: u8 = Op::HasProperty as u8;
         const INSTANCE_OF: u8 = Op::InstanceOf as u8;
+        const STRICT_EQ: u8 = Op::StrictEq as u8;
         match word.opcode_raw() {
             GET_PROP => {
                 let [a, b, key, site] = word.packed_operands(Op::GetProp)?;
@@ -276,6 +278,24 @@ impl<'a> InlineReads<'a> {
                     return Some((a as usize, value, fuel));
                 }
                 None
+            }
+            STRICT_EQ => {
+                if !self.allow_dyn {
+                    return None;
+                }
+                let [a, b, c, _] = word.packed_operands(Op::StrictEq)?;
+                let (x, y) = (regs[b as usize], regs[c as usize]);
+                let (id_x, id_y) = (x.handle_id(K::String)?, y.handle_id(K::String)?);
+                let bx = self.heap.record_bytes_by_id(id_x, K::String).ok()?;
+                let by = self.heap.record_bytes_by_id(id_y, K::String).ok()?;
+                if bx.len() != by.len() {
+                    return Some((a as usize, V::bool(false), 0));
+                }
+                if bx.len() > 4096 {
+                    return None;
+                }
+                let fuel = (bx.len() as u64).div_ceil(4);
+                Some((a as usize, V::bool(bx == by), fuel))
             }
             HAS_PROPERTY => {
                 if !self.allow_dyn {
@@ -389,6 +409,17 @@ impl<'a> InlineReads<'a> {
     }
 
     fn property(&mut self, receiver: V, key: u32, site: u32) -> Option<(V, u64)> {
+        if let Some(arr_id) = receiver.handle_id(K::Array) {
+            if self.allow_dyn
+                && self.caches.constant_atoms.get(key as usize).copied()
+                    == Some(self.caches.length_atom)
+                && !self.attributes.contains_key(&arr_id)
+            {
+                let bytes = self.heap.record_bytes_by_id(arr_id, K::Array).ok()?;
+                return Some((V::number((bytes.len() / 8) as f64), 0));
+            }
+            return None;
+        }
         let site = self.sites?.get(site as usize)?;
         if !site.mega && site.entries.is_empty() {
             return None;
@@ -451,7 +482,11 @@ impl<'a> InlineReads<'a> {
         } else {
             record.bytes
         };
-        let value = read_shaped_word(self.heap, bytes, slot.offset)?;
+        let value = if slot.is_dict {
+            word_at(bytes, slot.offset)?
+        } else {
+            read_shaped_word(self.heap, bytes, slot.offset)?
+        };
         if (self.has_views && value == V::UNDEFINED) || value.handle_id(K::Getter).is_some() {
             return None;
         }
@@ -560,7 +595,7 @@ impl Realm {
             return Err(heap::type_error());
         };
         let mut current = obj;
-        let mut eligible = shape != DICTIONARY;
+        let eligible = shape != DICTIONARY;
         let before = self.state.fuel;
         loop {
             let owner = self.own_object(current)?;
@@ -568,7 +603,6 @@ impl Realm {
                 return Ok(None);
             }
             let owner_shape = self.object_shape(owner)?;
-            eligible &= owner_shape != DICTIONARY;
             let offset = if owner_shape == DICTIONARY {
                 self.property(owner, seam::Key::Name(name))?
                     .map(|(offset, _)| offset)
@@ -600,6 +634,7 @@ impl Realm {
                         .filter(|_| owner != own)
                         .map(|epoch| (proto, owner, epoch)),
                     fuel: self.state.fuel - before,
+                    is_dict: owner_shape == DICTIONARY,
                 };
                 self.remember(row, site, slot, program.feedback_sites)?;
             }
@@ -650,6 +685,7 @@ impl Realm {
             offset: ABSENT,
             prototype: Some((proto, V::NULL, validity)),
             fuel,
+            is_dict: false,
         };
         self.remember(row, site, slot, program.feedback_sites)
     }
