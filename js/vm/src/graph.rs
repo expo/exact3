@@ -110,20 +110,11 @@ fn apply(word: &Node, op: u8, frame: &mut Activation) -> bool {
         ))
 }
 
-macro_rules! next {
-    ($tail:expr, $frame:expr) => {{
-        let Some((node, tail)) = $tail.split_first() else { return 0 };
-        #[cfg(debug_assertions)]
-        { $frame.entries += 1; }
-        become (node.entry)(node, tail, $frame)
-    }};
-}
-
 pub(super) fn scalar<const OP: u8>(node: &Node, tail: &[Node], frame: &mut Activation) -> usize {
     if !apply(node, OP, frame) {
         return tail.len() + 1;
     }
-    next!(tail, frame)
+    enter(tail, frame)
 }
 
 /// These short straight-line sequences have one handler each. Every original
@@ -148,7 +139,7 @@ fn chain<const TAIL: usize, const OPS: u64>(
         return tail.len() + 1;
     }
     let Some((bound, rest)) = tail.split_first_chunk::<TAIL>() else {
-        next!(tail, frame);
+        return enter(tail, frame);
     };
     macro_rules! one {
         ($i:literal) => {
@@ -164,7 +155,7 @@ fn chain<const TAIL: usize, const OPS: u64>(
     one!(4);
     one!(5);
     one!(6);
-    next!(rest, frame)
+    enter(rest, frame)
 }
 
 pub(super) fn fused(tags: &[u8]) -> Option<Handler> {
