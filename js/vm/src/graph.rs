@@ -104,7 +104,7 @@ impl<'a> Activation<'a> {
 /// A handler returns its successor's result unchanged, so a native backend
 /// can use sibling jumps. The caller bounds the slice even on other backends.
 pub(super) type Handler = fn(&Node, &[Node], &mut Activation) -> usize;
-pub(super) const CHUNK: u64 = 32;
+pub(super) const CHUNK: u64 = u64::MAX;
 
 #[inline(always)]
 pub(super) fn enter(nodes: &[Node], frame: &mut Activation) -> usize {
@@ -168,7 +168,7 @@ macro_rules! next {
         {
             $frame.entries += 1;
         }
-        (node.entry)(node, tail, $frame)
+        become (node.entry)(node, tail, $frame)
     }};
 }
 
