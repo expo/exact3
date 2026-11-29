@@ -18,7 +18,10 @@ parser.add_argument("output", type=Path)
 parser.add_argument("runners", type=Path, nargs="+")
 parser.add_argument("--jobs", required=True, nargs="+")
 parser.add_argument("--samples", type=int, default=11)
-parser.add_argument("--verify", action="store_true")
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--verify", action="store_true")
+mode.add_argument("--restore", action="store_true")
+mode.add_argument("--cpu", action="store_true", help="Linux per-thread running time over the eleventh checked call")
 args = parser.parse_args()
 work = args.work.resolve()
 runners = [runner.resolve() for runner in args.runners]
@@ -37,21 +40,23 @@ with args.output.open("x") as result:
             for offset in range(len(runners)):
                 r = runners[(sample + offset) % len(runners)]
                 command = [r, job, "10"]
-                if args.verify:
+                if args.verify or args.restore or args.cpu:
                     command = [r, work / "input" / (job + ".exbc")]
+                    if args.restore or args.cpu:
+                        command += ["--restore" if args.restore else "--cpu", {"j4":"49995000", "j5":"10000"}[job]]
                 elif r.name == "g1-hermes":
                     command.extend(["bytecode", ".hbc"])
                 elif r.suffix == ".wasm":
                     command = ["node", wasm_reader, r, job]
                 raw = subprocess.check_output(["taskset", "-c", cpu, *command], cwd=work, text=True)
                 fuel = ""
-                if args.verify:
+                if args.verify or args.restore:
                     elapsed = float(raw)
                 else:
                     (row,) = csv.reader(raw.splitlines())
                     assert row[0] == "warm", (r, job, row)
                     elapsed = float(row[1])
-                    if r.suffix == ".wasm":
+                    if r.suffix == ".wasm" or args.cpu:
                         fuel = int(row[2])
                         fuels.add(fuel)
                 samples[r].append(elapsed)

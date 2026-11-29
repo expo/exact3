@@ -1,10 +1,10 @@
 //! Verify the same artifact repeatedly on native, or run its checked turns in a
 //! WebAssembly instance with a clock around the exported call on the host.
-#[cfg(target_arch = "wasm32")]
 #[path = "../src/setup.rs"]
 mod setup;
 
-use exact_js_vm::{verify_with_units, VerifiedBytecode};
+use exact_js_vm::{verify_with_units, Realm, VerifiedBytecode};
+use exact_js_vm_api::*;
 
 fn verify(file: &[u8]) -> VerifiedBytecode {
     verify_with_units(
@@ -14,9 +14,125 @@ fn verify(file: &[u8]) -> VerifiedBytecode {
     .unwrap()
 }
 
+struct Door;
+impl Host for Door {
+    fn post(&mut self, _: RequestId, _: u32, _: Vec<HostArg>) {
+        panic!("unexpected post")
+    }
+    fn call_sync(&mut self, _: u32, _: Vec<HostArg>) -> Result<HostValue, String> {
+        panic!("unexpected synchronous call")
+    }
+}
+
+fn call(r: &mut Realm, name: &str, shape: Shape) -> Value {
+    match r.start_call(name, &[], &[], &shape, &mut Door) {
+        CallOutcome::Settled(Ok(v)) => v,
+        e => panic!("unexpected outcome {e:?}"),
+    }
+}
+
+fn initialize(bytes: &[u8], package: bool) -> Realm {
+    let units = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+    let mut r = setup::package_realm(units);
+    if package {
+        r = r.with_throw_sites();
+    }
+    r.load(verify(bytes)).unwrap();
+    assert_eq!(call(&mut r, "__init__", Shape::Unit), Value::Unit);
+    r
+}
+
+fn answer(r: &mut Realm) -> f64 {
+    match call(r, "main", Shape::Number) {
+        Value::Number(n) => n,
+        other => panic!("expected number, got {other:?}"),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn cpu_ms() -> f64 {
+    let data = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap();
+    data.split_whitespace()
+        .next()
+        .unwrap()
+        .parse::<u64>()
+        .unwrap() as f64
+        / 1e6
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn digest(realm: &Realm) -> EncodedSnapshot {
+    Realm::encode_snapshot(&realm.snapshot().unwrap())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn inspect(bytes: &[u8], mode: &str, expected: f64) {
+    let mut realm = initialize(bytes, true);
+    if mode == "--cpu" {
+        for _ in 0..10 {
+            assert_eq!(answer(&mut realm), expected);
+        }
+        let before = realm.fuel_spent();
+        let start = cpu_ms();
+        assert_eq!(answer(&mut realm), expected);
+        println!(
+            "warm,{:.6},{}",
+            cpu_ms() - start,
+            realm.fuel_spent() - before
+        );
+        return;
+    }
+    let initial = realm.snapshot().unwrap();
+    let image = Realm::encode_snapshot(&initial);
+    let start = std::time::Instant::now();
+    let mut restored = realm
+        .restore_in_session(&image, setup::limits(), None)
+        .unwrap();
+    let ms = start.elapsed().as_secs_f64() * 1000.;
+    if mode == "--restore" {
+        println!("{ms}");
+        assert_eq!(answer(&mut restored), expected);
+        return;
+    }
+    assert_eq!(mode, "--replay");
+    let mut fork = Realm::fork(&initial).unwrap();
+    drop(initial);
+    for i in 0..=11 {
+        if i != 0 {
+            for r in [&mut realm, &mut restored, &mut fork] {
+                assert_eq!(answer(r), expected);
+            }
+        }
+        let observation = |r: &Realm| (r.fuel_spent(), r.charged_bytes());
+        assert_eq!(observation(&realm), observation(&restored));
+        assert_eq!(observation(&realm), observation(&fork));
+        print!("{i},{},{}", realm.fuel_spent(), realm.charged_bytes());
+        if i == 0 || i == 11 {
+            let snap = digest(&realm);
+            assert!(
+                snap.bytes == digest(&restored).bytes,
+                "restored image differs at turn {i}"
+            );
+            assert!(
+                snap.bytes == digest(&fork).bytes,
+                "fork image differs at turn {i}"
+            );
+            print!(",{},", snap.bytes.len());
+            for byte in snap.digest {
+                print!("{byte:02x}");
+            }
+        }
+        println!();
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
-    let bytes = std::fs::read(std::env::args_os().nth(1).unwrap()).unwrap();
+    let mut args = std::env::args().skip(1);
+    let bytes = std::fs::read(args.next().unwrap()).unwrap();
+    if let Some(mode) = args.next() {
+        return inspect(&bytes, &mode, args.next().unwrap().parse().unwrap());
+    }
     let iterations = 100;
     let start = std::time::Instant::now();
     for _ in 0..iterations {
@@ -52,46 +168,15 @@ mod wasm {
         })
     }
 
-    struct Door;
-    impl Host for Door {
-        fn post(&mut self, _: RequestId, _: u32, _: Vec<HostArg>) {
-            panic!("unexpected post")
-        }
-        fn call_sync(&mut self, _: u32, _: Vec<HostArg>) -> Result<HostValue, String> {
-            panic!("unexpected synchronous call")
-        }
-    }
-
-    fn call(r: &mut Realm, name: &str, shape: Shape) -> Value {
-        match r.start_call(name, &[], &[], &shape, &mut Door) {
-            CallOutcome::Settled(Ok(v)) => v,
-            e => panic!("unexpected outcome {e:?}"),
-        }
-    }
-
     #[no_mangle]
     pub extern "C" fn ready(package: bool) {
-        let mut r = INPUT.with_borrow(|bytes| {
-            let units = u32::from_le_bytes(bytes[..4].try_into().unwrap());
-            let mut r = super::setup::package_realm(units);
-            if package {
-                r = r.with_throw_sites();
-            }
-            r.load(super::verify(bytes)).unwrap();
-            r
-        });
-        assert_eq!(call(&mut r, "__init__", Shape::Unit), Value::Unit);
+        let r = INPUT.with_borrow(|bytes| super::initialize(bytes, package));
         REALM.set(Some(r));
     }
 
     #[no_mangle]
     pub extern "C" fn turn() -> f64 {
-        REALM.with_borrow_mut(
-            |realm| match call(realm.as_mut().unwrap(), "main", Shape::Number) {
-                Value::Number(n) => n,
-                _ => panic!("expected number"),
-            },
-        )
+        REALM.with_borrow_mut(|realm| super::answer(realm.as_mut().unwrap()))
     }
 
     #[no_mangle]
