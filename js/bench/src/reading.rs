@@ -136,34 +136,6 @@ fn compile_job(job: &str) {
     write(&format!("{job}.exbc"), bytes);
 }
 
-fn package_realm(units: u32) -> Realm {
-    use exact_js_bigint::{BigIntTypedArrays, BigInts};
-    let has = |u: BuiltinUnit| units & u as u32 != 0;
-    let inputs = SessionInputs::default();
-    let mut r = match (has(BuiltinUnit::TypedArrays), has(BuiltinUnit::BigInt)) {
-        (true, true) => Realm::with_builtins(limits(), inputs, &BigIntTypedArrays),
-        (true, false) => Realm::with_builtins(limits(), inputs, &TypedArrays),
-        (false, _) => Realm::new(limits(), inputs),
-    };
-    if has(BuiltinUnit::BigInt) {
-        r = r.with_bigint_provider(&BigInts);
-    }
-    if has(BuiltinUnit::Normalize) {
-        r = r.with_normalizer(&exact_js_normalize::Unicode18);
-    }
-    if has(BuiltinUnit::Intl) {
-        r = r.with_intl(&exact_js_intl::EN);
-    }
-    if has(BuiltinUnit::RegExp) {
-        r = r.with_regexp(if has(BuiltinUnit::RegExpProperties) {
-            &exact_js_regexp::REGEXP_WITH_PROPERTIES
-        } else {
-            &exact_js_regexp::RegExp
-        });
-    }
-    r
-}
-
 /// A realm with the job's module loaded from source (compiled in this
 /// process) or from bytecode compiled by another, and its module evaluated:
 /// every engine evaluates the module before its clock starts.
@@ -186,7 +158,7 @@ fn ready(job: &str, from_bytecode: bool) -> Realm {
         (a.required_units, a.encode())
     };
     let p = exact_js_vm::verify_with_units(&encoded, units).unwrap();
-    let mut r = package_realm(units);
+    let mut r = super::setup::package_realm(units);
     if matches!(job, "j4" | "j5" | "j6" | "package") {
         r = r.with_throw_sites();
     }

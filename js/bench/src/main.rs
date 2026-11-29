@@ -18,16 +18,8 @@ impl Host for Local {
         panic!("unexpected synchronous host operation {op}")
     }
 }
-/// The design's 64 MiB heap unless `EXACT_JS_HEAP_MIB` names another; call
-/// fuel well above what any workload spends, so fuel never stops a reading.
-fn limits() -> Limits {
-    let mib = std::env::var("EXACT_JS_HEAP_MIB").map_or(64, |s| s.parse().unwrap());
-    Limits {
-        heap_bytes: mib << 20,
-        call_fuel: 2_000_000_000,
-        ..Default::default()
-    }
-}
+mod setup;
+use setup::limits;
 /// Exact's form of a workload: its body and an export list.
 fn module(body: &str, names: &[&str]) -> String {
     format!(
