@@ -192,6 +192,18 @@ pub(crate) const MICRO: &[(&str, &str, &str, u64)] = &[
         HALF,
     ),
     (
+        "read-proto",
+        "const p={a:1};const os=opaque([Object.create(p),Object.create(p),Object.create(p)]);",
+        "s+=os[i%3].a",
+        N,
+    ),
+    (
+        "read-absent",
+        "const os=opaque([{a:1,b:0},{a:1,b:0},{a:1,b:0}]);",
+        "if(os[i%3].z===undefined)s++",
+        N,
+    ),
+    (
         "read-symbol",
         "const k=Symbol('k');const o={a:0};o[k]=1;const os=opaque([o]);",
         "s+=os[0][k]",
