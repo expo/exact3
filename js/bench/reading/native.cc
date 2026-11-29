@@ -60,6 +60,29 @@ using Program=std::shared_ptr<const jsi::Buffer>;
 Program program(std::string s) { return std::make_shared<jsi::StringBuffer>(std::move(s)); }
 void eval(Engine& r, const Program& p, bool) { r.eval(p); }
 
+#ifdef CORE_TRIAL_HERMES_COUNTS
+// The memory-instrumented build calls this hook for each new GC cell,
+// including each half of a paired allocation. Only the measured mutator
+// thread binds the counter. The timed adapter links the unmodified bundle.
+struct CellCounter {
+    static thread_local CellCounter* current;
+    CellCounter* previous = current;
+    uint64_t cells = 0;
+    CellCounter() { current = this; }
+    ~CellCounter() { current = previous; }
+    CellCounter(const CellCounter&) = delete;
+    CellCounter& operator=(const CellCounter&) = delete;
+};
+thread_local CellCounter* CellCounter::current;
+extern "C" void __real__ZN6hermes2vm6GCBase8newAllocEPKNS0_6GCCellEj(
+    void*, const void*, uint32_t);
+extern "C" void __wrap__ZN6hermes2vm6GCBase8newAllocEPKNS0_6GCCellEj(
+    void* gc, const void* cell, uint32_t bytes) {
+    if (CellCounter::current) ++CellCounter::current->cells;
+    __real__ZN6hermes2vm6GCBase8newAllocEPKNS0_6GCCellEj(gc, cell, bytes);
+}
+#endif
+
 struct HostRow final : jsi::HostObject {
     explicit HostRow(int index):i(index) {}
     int i;
@@ -132,7 +155,17 @@ void host_seam(int n,const Program& p,int warmups,const std::string& leg) {
 // The engine's own heap statistics around one warm call.
 void stats(Engine& r, const std::function<void()>& call) {
     auto before=r.rt->instrumentation().getHeapInfo(false);
+#ifdef CORE_TRIAL_HERMES_COUNTS
+    r.rt->instrumentation().dumpOpcodeStats(std::cout);
+    {
+        CellCounter counter;
+        call();
+        std::cout << "stat,cells," << counter.cells << "\n";
+    }
+    r.rt->instrumentation().dumpOpcodeStats(std::cout);
+#else
     call();
+#endif
     for (auto& [name, value] : r.rt->instrumentation().getHeapInfo(false))
         std::cout << "stat," << name << ',' << value - before[name] << '\n';
 }

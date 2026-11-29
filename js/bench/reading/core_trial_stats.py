@@ -1,0 +1,104 @@
+"""Reduce the register/page trial's counts, leaf CPU samples or timed CSV."""
+import argparse
+from collections import Counter, defaultdict
+import csv
+import json
+from pathlib import Path
+import re
+from statistics import median
+import sys
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("reading", choices=("counts", "profiles", "timings"))
+parser.add_argument("source", type=Path)
+args = parser.parse_args()
+writer = csv.writer(sys.stdout, lineterminator="\n")
+
+
+def hermes_counts(path):
+    text = path.read_text()
+    histograms = []
+    for table in text.split("Opcodes sorted by frequency:\n")[1:]:
+        histogram = {}
+        for line in table.splitlines()[1:]:
+            if line.startswith("stat,"):
+                break
+            # The C++ table uses minimum widths. Long opcode names run
+            # into the cycle count, but every frequency has a separator.
+            name, _, freq = re.fullmatch(r"([A-Za-z][A-Za-z0-9_]*?)\s*(\d+)\s+(\d+)\s*", line).groups()
+            assert name not in histogram
+            histogram[name] = int(freq)
+        histograms.append(histogram)
+    before, after = histograms
+    ops = {name: n - before.get(name, 0) for name, n in after.items()}
+    stats = dict(re.findall(r"^stat,([^,]+),(-?\d+)$", text, re.MULTILINE))
+    return [
+        sum(ops.values()), sum(n for name, n in ops.items() if name.startswith(("Call", "Construct"))),
+        stats["cells"], "", "", "", stats["hermes_totalAllocatedBytes"], stats["hermes_numCollections"],
+    ]
+
+
+def counts(work):
+    writer.writerow(("job", "runner", "instructions", "calls", "allocations", "handle_lookups",
+                     "page_lookups", "fuel", "allocation_bytes", "collections"))
+    for job in ("j4", "j5"):
+        for mode in ("main", "checked", "guard", "unchecked", "direct", "tagged"):
+            with (work / f"{job}.{mode}.counts").open() as f:
+                rows = list(csv.reader(f))
+            count = {r[1]: int(r[2]) for r in rows if r[0] == "count"}
+            calls = sum(int(r[2]) for r in rows if r[0] == "call" and r[1] not in ("through a getter", "from native code"))
+            allocations = [r for r in rows if r[0] == "allocation"]
+            writer.writerow([job, mode, count["instructions"] + count["reductions"], calls,
+                             sum(int(r[2]) for r in allocations), count["handle lookups"], count["page lookups"],
+                             count["fuel"], sum(int(r[3]) for r in allocations), count["collections"]])
+        writer.writerow([job, "hermes", *hermes_counts(work / f"{job}.hermes.counts")])
+
+
+def category(symbol):
+    if re.search(r"Realm>::(dispatch|execute)$|::(Body>::unpack|Word>::step_rare|data_instruction)$", symbol):
+        return "dispatch/decode/general execute"
+    if re.search(r"collect_roots|::gc::|::(root|ensure_roots|charge)$", symbol):
+        return "GC/roots/charge"
+    if re.search(r"::heap::|::page_(address|range)::|Arc<\[u8; 16384\]>", symbol):
+        return "heap records/pages"
+    if re.search(r"::(shape|ic|properties)::|Realm>::(.*(slot|shape|proto|prop|attrs|own_|lookup|key|descriptor)|writable|extensible|store$|changed$)", symbol):
+        return "properties/shapes/sites"
+    if re.search(r"Realm>::(.*(call|frame|closure|suspend|resume|generator|return)|function$)|::register_file::", symbol):
+        return "calls/frames/resume"
+    if re.search(r"malloc|realloc|cfree|raw_vec|alloc::alloc::|::alloc_system::", symbol):
+        return "system allocation"
+    return "other"
+
+
+def profiles(work):
+    writer.writerow(("job", "runner", "exclusive_leaf_category", "ticks", "total_ticks", "percent"))
+    for file in sorted(work.glob("*.residual.json")):
+        job, runner, *_ = file.name.split(".")
+        leaves = [stack[0]["f"].split(" (.llvm.")[0] for stack in json.loads(file.read_text())]
+        for name, n in sorted(Counter(map(category, leaves)).items()):
+            writer.writerow((job, runner, name, n, len(leaves), f"{100*n/len(leaves):.2f}"))
+
+
+def timings(path):
+    with path.open() as source:
+        data = defaultdict(dict)
+        for row in csv.DictReader(source):
+            cell = data[row["job"], row["runner"]]
+            round_no = int(row["round"])
+            assert round_no not in cell
+            cell[round_no] = float(row["warm_ms"])
+    writer.writerow(("job", "runner", "n", "median_ms", "median_ms_minus_loop", "min_ms", "max_ms",
+                     "median_over_main", "median_over_hermes", "paired_median_over_main"))
+    for (job, runner), cell in data.items():
+        assert set(cell) == set(range(1, 12))
+        main = data[job, "main"]
+        time = median(cell.values())
+        hermes = data.get((job, "g1-hermes"))
+        loop = data.get(("m-loop", runner))
+        writer.writerow((job, runner, len(cell), f"{time:.5f}", f"{time-median(loop.values()):.5f}" if loop else "",
+                         min(cell.values()), max(cell.values()), f"{time/median(main.values()):.5f}",
+                         f"{time/median(hermes.values()):.5f}" if hermes else "",
+                         f"{median(cell[i]/main[i] for i in cell):.5f}"))
+
+
+{"counts": counts, "profiles": profiles, "timings": timings}[args.reading](args.source)

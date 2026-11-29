@@ -1,0 +1,43 @@
+job,runner,exclusive_leaf_category,ticks,total_ticks,percent
+j4,checked,GC/roots/charge,876,7264,12.06
+j4,checked,calls/frames/resume,111,7264,1.53
+j4,checked,dispatch/decode/general execute,2336,7264,32.16
+j4,checked,heap records/pages,1323,7264,18.21
+j4,checked,other,918,7264,12.64
+j4,checked,properties/shapes/sites,1418,7264,19.52
+j4,checked,system allocation,282,7264,3.88
+j4,direct,GC/roots/charge,891,7278,12.24
+j4,direct,calls/frames/resume,130,7278,1.79
+j4,direct,dispatch/decode/general execute,2411,7278,33.13
+j4,direct,heap records/pages,1142,7278,15.69
+j4,direct,other,983,7278,13.51
+j4,direct,properties/shapes/sites,1482,7278,20.36
+j4,direct,system allocation,239,7278,3.28
+j4,main,GC/roots/charge,810,8334,9.72
+j4,main,calls/frames/resume,229,8334,2.75
+j4,main,dispatch/decode/general execute,2290,8334,27.48
+j4,main,heap records/pages,1651,8334,19.81
+j4,main,other,1008,8334,12.10
+j4,main,properties/shapes/sites,2086,8334,25.03
+j4,main,system allocation,260,8334,3.12
+j5,checked,GC/roots/charge,692,8262,8.38
+j5,checked,calls/frames/resume,222,8262,2.69
+j5,checked,dispatch/decode/general execute,2214,8262,26.80
+j5,checked,heap records/pages,1823,8262,22.06
+j5,checked,other,1181,8262,14.29
+j5,checked,properties/shapes/sites,1799,8262,21.77
+j5,checked,system allocation,331,8262,4.01
+j5,direct,GC/roots/charge,721,8224,8.77
+j5,direct,calls/frames/resume,254,8224,3.09
+j5,direct,dispatch/decode/general execute,2218,8224,26.97
+j5,direct,heap records/pages,1471,8224,17.89
+j5,direct,other,1322,8224,16.07
+j5,direct,properties/shapes/sites,1926,8224,23.42
+j5,direct,system allocation,312,8224,3.79
+j5,main,GC/roots/charge,782,10664,7.33
+j5,main,calls/frames/resume,452,10664,4.24
+j5,main,dispatch/decode/general execute,2549,10664,23.90
+j5,main,heap records/pages,2669,10664,25.03
+j5,main,other,1412,10664,13.24
+j5,main,properties/shapes/sites,2412,10664,22.62
+j5,main,system allocation,388,10664,3.64
