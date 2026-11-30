@@ -214,6 +214,17 @@ impl Frame {
             (self.argc_flags & !ITERATOR_RESULT) | if on { ITERATOR_RESULT } else { 0 };
     }
 }
+/// A live frame's position and registers captured when a turn hits a fuel or
+/// heap limit, for differential verification between cores.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CutFrame {
+    pub func: u32,
+    pub pc: u32,
+    pub argc: usize,
+    pub dest: u32,
+    pub regs: Vec<u64>,
+}
+
 struct Construction {
     depth: usize,
     target: V,
@@ -321,6 +332,7 @@ pub struct Realm {
     launch_evaluation: bool,
     core: raw::Core,
     dispatch_loop: fn(&mut Realm, usize, &mut dyn Host) -> Run<V>,
+    cut_trace: Option<Vec<CutFrame>>,
 }
 impl State {
     /// What a clone of this state holds besides its pages and large blocks.
@@ -446,7 +458,14 @@ impl Realm {
             launch_evaluation: false,
             core: raw::Core::All,
             dispatch_loop: raw::dispatch_all,
+            cut_trace: None,
         })
+    }
+    pub fn enable_cut_trace(&mut self) {
+        self.cut_trace = Some(Vec::new());
+    }
+    pub fn cut_frames(&self) -> &[CutFrame] {
+        self.cut_trace.as_deref().unwrap_or(&[])
     }
     pub fn core(&self) -> raw::Core {
         self.core
@@ -674,7 +693,38 @@ impl Realm {
             Ok(())
         }
     }
+    #[cold]
+    #[inline(never)]
+    fn capture_cut_trace<T>(&mut self, result: &Run<T>) {
+        let Some(trace) = &mut self.cut_trace else {
+            return;
+        };
+        trace.clear();
+        if !matches!(result, Err(Failure::Limit(_))) {
+            return;
+        }
+        let program = self.state.program.as_ref().map(|p| &p.0);
+        for f in &self.frames {
+            let base = f.base();
+            let end = program.map_or(self.regs.len(), |p| {
+                let body = &p.functions[f.func as usize];
+                let saved = if body.preserve_args { f.argc() } else { 0 };
+                (base + body.registers as usize + saved).min(self.regs.len())
+            });
+            let regs = self.regs[base..end].iter().map(|v| v.bits()).collect();
+            trace.push(CutFrame {
+                func: f.func,
+                pc: f.pc,
+                argc: f.argc(),
+                dest: f.dest,
+                regs,
+            });
+        }
+    }
     fn finish<T>(&mut self, result: Run<T>) -> Run<T> {
+        if self.cut_trace.is_some() {
+            self.capture_cut_trace(&result);
+        }
         if let Err(Failure::Limit(kind)) = &result {
             self.limit_message = Some(self.describe_limit(*kind));
             self.retired = true;

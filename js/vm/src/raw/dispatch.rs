@@ -903,7 +903,12 @@ pub(super) fn run<
             loop {
                 if realm.remaining == 0 {
                     let pc = ptr_diff(ip, code_base) as u32;
-                    realm.frames.last_mut().unwrap().pc = pc;
+                    let saved_pc = if realm.seeded(counts::Seed::FramePcOffByOne) {
+                        pc.saturating_sub(1)
+                    } else {
+                        pc
+                    };
+                    realm.frames.last_mut().unwrap().pc = saved_pc;
                     return Err(Failure::Limit(LimitKind::Fuel));
                 }
                 let first = ops::code_ptr_read(ip);
@@ -1046,7 +1051,7 @@ pub(super) fn run<
                         realm.seeded(counts::Seed::StoreUnchecked),
                         realm.seeded(counts::Seed::FeedbackRows),
                     );
-                    if store_hit_values::<FETCH, VALUE, OBJECT>(
+                    match store_hit_values::<FETCH, VALUE, OBJECT>(
                         &mut realm.state,
                         &mut realm.feedback,
                         &mut realm.remaining,
@@ -1059,12 +1064,23 @@ pub(super) fn run<
                         key,
                         site_idx,
                         body.site_row,
-                    )? {
-                        continue;
+                    ) {
+                        Ok(true) => continue,
+                        Ok(false) => {}
+                        Err(e) => {
+                            let pc = ptr_diff(ip, code_base) as u32;
+                            realm.frames.last_mut().unwrap().pc = pc;
+                            return Err(e);
+                        }
                     }
                 }
                 let pc = ptr_diff(ip, code_base) as u32;
-                realm.frames.last_mut().unwrap().pc = pc;
+                let saved_pc = if realm.seeded(counts::Seed::FramePcOffByOne) {
+                    pc.saturating_sub(1)
+                } else {
+                    pc
+                };
+                realm.frames.last_mut().unwrap().pc = saved_pc;
                 let inst = unpack_word::<FETCH>(body, word);
                 #[cfg(debug_assertions)]
                 counts::bump(&realm.state.counts.general[inst.op as usize], 1);

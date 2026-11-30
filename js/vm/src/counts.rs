@@ -454,7 +454,14 @@ pub enum Seed {
     SiteMiss,
     /// Runs the safe reference interpreter in place of the unchecked core.
     SafeCore,
+    /// Unsound, for the call differential: records a frame's saved pc off by one.
+    FramePcOffByOne,
+    /// Unsound, for the call differential: debits frame fuel after the heap check.
+    ChargeAfterRefusal,
+    /// Unsound, for the call differential: skips clearing dead caller registers above arguments.
+    StaleCallArgument,
 }
+const _: () = assert!((Seed::StaleCallArgument as u32) < 64);
 
 impl super::Realm {
     /// Development only: sends `site` down its general path.

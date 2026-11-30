@@ -101,8 +101,13 @@ impl Realm {
             (count, keep)
         };
         let saved = if keep { args.len() } else { 0 };
-        self.spend((count / 4096) as u64)?;
-        self.ensure_roots(args, Some(closure), |_| (count + saved) * 8 + 48)?;
+        if self.seeded(counts::Seed::ChargeAfterRefusal) {
+            self.ensure_roots(args, Some(closure), |_| (count + saved) * 8 + 48)?;
+            self.spend((count / 4096) as u64)?;
+        } else {
+            self.spend((count / 4096) as u64)?;
+            self.ensure_roots(args, Some(closure), |_| (count + saved) * 8 + 48)?;
+        }
         let base = self.regs.len();
         self.regs.resize(base + count, V::UNDEFINED);
         let n = args.len().min(count);
@@ -139,16 +144,23 @@ impl Realm {
         dest: u32,
     ) -> Run<()> {
         let top = self.regs.len();
-        self.regs[at + argc..top].fill(V::UNDEFINED);
+        if !self.seeded(counts::Seed::StaleCallArgument) {
+            self.regs[at + argc..top].fill(V::UNDEFINED);
+        }
         self.check_frame_limit()?;
         #[cfg(debug_assertions)]
         counts::bump(&self.state.counts.frames, 1);
         let body = &self.program_ref()?.functions[func as usize];
         let (count, keep) = (body.registers as usize, body.preserve_args);
         let saved = if keep { argc } else { 0 };
-        self.spend((count / 4096) as u64)?;
         let end = (at + count + saved).max(top);
-        self.ensure_roots(&[], Some(closure), |_| (end - top) * 8 + 48)?;
+        if self.seeded(counts::Seed::ChargeAfterRefusal) {
+            self.ensure_roots(&[], Some(closure), |_| (end - top) * 8 + 48)?;
+            self.spend((count / 4096) as u64)?;
+        } else {
+            self.spend((count / 4096) as u64)?;
+            self.ensure_roots(&[], Some(closure), |_| (end - top) * 8 + 48)?;
+        }
         self.regs.resize(end, V::UNDEFINED);
         if keep && !self.seeded(counts::Seed::WindowDropsArguments) {
             self.regs.copy_within(at..at + argc, at + count);
@@ -198,7 +210,10 @@ impl Realm {
         self.regs.truncate(top);
         // A window begun inside the caller's leaves its values there; the
         // caller reads none of those registers again.
-        if base < top && !self.seeded(counts::Seed::WindowKeepsValues) {
+        if base < top
+            && !self.seeded(counts::Seed::WindowKeepsValues)
+            && !self.seeded(counts::Seed::StaleCallArgument)
+        {
             self.regs[base..top].fill(V::UNDEFINED);
         }
         frame
