@@ -87,7 +87,7 @@ unsafe fn frames(vm: &Vm) -> Vec<(*mut V, *const Body, *mut u64, bool, usize)> {
             nested -= 1;
             pc = vm.nested[nested];
             first = true;
-        } else if f.ret_pc == vm.ctor_fix {
+        } else if f.ret_pc == vm.ctor_fix || f.ret_pc == vm.gen_fix {
             fp = fp.sub(1);
             regs = (*fp).regs;
             pc = (*fp).ret_pc.sub(1);
@@ -140,7 +140,7 @@ pub unsafe fn collect(vm: &mut Vm) {
     let mut fp = vm.frames;
     while fp <= vm.fp {
         c.slot(&mut (*fp).closure);
-        if fp < vm.fp && (*fp.add(1)).ret_pc == vm.ctor_fix {
+        if fp < vm.fp && matches!((*fp.add(1)).ret_pc, p if p == vm.ctor_fix || p == vm.gen_fix) {
             c.slot(&mut (*fp).argc);
         }
         fp = fp.add(1);

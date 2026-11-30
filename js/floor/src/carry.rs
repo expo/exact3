@@ -56,7 +56,8 @@ impl Adopt<'_> {
                 .expect("a function of the program");
             let constructs = of.properties.len() > 2;
             let f = vm.new_function(body, of.words.len(), constructs as u64);
-            *ptr(f) |= flags << 40;
+            // Its properties are carried: none is made on first use.
+            *ptr(f) |= (flags | F_OWN) << 40;
             f
         };
         let v = match r.kind {
@@ -86,7 +87,7 @@ impl Adopt<'_> {
                     }
                     _ => {
                         let f = vm.new_function(vm.empty_body, 0, 1);
-                        *ptr(f) |= flags << 40;
+                        *ptr(f) |= (flags | F_OWN) << 40;
                         f
                     }
                 };

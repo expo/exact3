@@ -1,7 +1,9 @@
-//! Every program answers as `js/vm` answers it, under every configuration;
-//! a block's fuel stops a run at the instruction a unit an instruction
-//! stops it at; a collection at any point it may start changes no answer;
-//! and a fork is the realm it was copied from.
+//! Every program answers as `js/vm` answers it, under every configuration,
+//! from its own initialiser and from a heap carried over from `js/vm`; a
+//! block's fuel stops a run at the instruction a unit an instruction stops
+//! it at; a heap limit stops it at one allocation under every form; a
+//! collection at any point it may start changes no answer; and a fork is
+//! the realm it was copied from.
 use exact_js_floor::heap::{Status, Vm};
 use exact_js_floor::value::*;
 use exact_js_floor::Config;
@@ -66,6 +68,11 @@ const KERNELS: &[(&str, &str, &str)] = &[
         "poly",
         "const os=opaque([{a:1},{a:1,b:2},{b:2,a:1},{c:3,a:1,d:4},{c:1}]);",
         "let s=0;for(let i=0;i<N;i++){const o=os[i%5];const v=o.a;if(v!==undefined){o.a=v+0;s+=o.a}else{s+=o.c}if(o.d===undefined)s+=1}return s",
+    ),
+    (
+        "gen",
+        "function* g(n){let s=0;for(let i=0;i<n;i++){const x=yield i;s+=x}return s}",
+        "const it=g(N);let t=0;let r=it.next();while(!r.done){t+=r.value;r=it.next(2)}return t+r.value",
     ),
     ("text", "", "let s='';for(let i=0;i<50;i++){s=s+'ab'}return s.length+(s==='abab'?1:0)"),
     ("catch", "function t(i){if(i&1)throw i;return 1}", "let s=0;for(let i=0;i<N;i++){try{s+=t(i)}catch(e){s+=e}}return s"),
@@ -257,5 +264,105 @@ fn a_fork_is_the_realm_it_was_copied_from() {
             assert_eq!(vm.fuel, fork.fuel, "{}", k.0);
             assert_eq!(fork.image(), vm.image(), "{}", k.0);
         }
+    }
+}
+
+/// Programs whose state `js/vm` builds: its built-ins stay behind, and the
+/// calls run on the carried heap.
+const CARRIED: &[(&str, &str)] = &[
+    (
+        "const sum=function(){let s=0;for(let i=0;i<arguments.length;i++)s+=arguments[i];return s};
+         const o=Object.freeze({a:1,get b(){return this.a+1}});const xs=[1,2,3].map(x=>x*2);",
+        "let s=0;for(let i=0;i<N;i++){s+=sum(...xs,i)+sum.apply(null,[o.b,i&1])+sum.call(null,o.a)}return s",
+    ),
+    (
+        "function* g(n){for(let i=0;i<n;i++)yield i*2;return 7}
+         const table={};for(const k of ['x','y','z'])table[k]=k.length;",
+        "let s=0;for(let i=0;i<N;i++){const it=g(3);let r=it.next();while(!r.done){s+=r.value;r=it.next()}s+=r.value+table.y}return s",
+    ),
+    (
+        "class A{constructor(v){this.v=v}get twice(){return this.v*2}}
+         const as=[new A(1),new A(2)];const kinds=[{k:1},{k:2,j:0},{j:0,k:3},{i:0,j:0,k:4}];",
+        "let s=0;for(let i=0;i<N;i++){s+=as[i&1].twice+kinds[i&3].k+(kinds[i&3].i===undefined?1:0);kinds[i&3].k=(i&3)+1}return s",
+    ),
+];
+
+#[test]
+fn a_carried_heap_answers_as_the_vm_does() {
+    let programs = KERNELS
+        .iter()
+        .map(|k| source(k, 300))
+        .chain(CARRIED.iter().map(|k| source(&("", k.0, k.1), 300)));
+    for src in programs {
+        let (_, p) =
+            exact_js_compile::compile_and_verify::<Realm>(&src, Mode::Module, &Default::default())
+                .unwrap();
+        let limits = Limits {
+            heap_bytes: 64 << 20,
+            call_fuel: 2_000_000_000,
+            ..Default::default()
+        };
+        let mut r = Realm::new(limits, Default::default());
+        r.load(p).unwrap();
+        match r.start_call("__init__", &[], &[], &Shape::Unit, &mut Local) {
+            CallOutcome::Settled(Ok(Value::Unit)) => {}
+            e => panic!("{e:?}"),
+        }
+        let heap = r.carry();
+        let mut expected = f64::NAN;
+        for _ in 0..2 {
+            match r.start_call("main", &[], &[], &Shape::Number, &mut Local) {
+                CallOutcome::Settled(Ok(Value::Number(n))) => expected = n,
+                e => panic!("{e:?}"),
+            }
+        }
+        let a = artifact(&src);
+        for threaded in [false, true] {
+            for (fuel, mem, roots) in [(0, false, 0), (2, true, 2), (1, true, 1)] {
+                let config = Config {
+                    fuel,
+                    mem,
+                    roots,
+                    count: false,
+                    threaded,
+                };
+                // SAFETY: each realm is used on this thread alone.
+                unsafe {
+                    let mut vm = realm(&a, config);
+                    vm.adopt(&heap);
+                    assert_eq!(twice(&mut vm), expected, "{src} under {config:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_heap_limit_stops_at_one_allocation_under_every_form() {
+    let k = KERNELS.iter().find(|k| k.0 == "grow").unwrap();
+    let a = artifact(&source(k, 5000));
+    for roots in [1, 2] {
+        let mut stops = vec![];
+        for threaded in [false, true] {
+            for fuel in 0..4 {
+                let config = Config {
+                    fuel,
+                    mem: true,
+                    roots,
+                    count: false,
+                    threaded,
+                };
+                // SAFETY: each realm is used on this thread alone.
+                unsafe {
+                    let mut vm = realm(&a, config);
+                    vm.budget_words = 6000;
+                    exact_js_floor::gc::set_limit(&mut vm);
+                    let out = vm.run_export("main", &[]);
+                    assert_eq!(out.unwrap_err().0, Status::Heap, "{config:?}");
+                    stops.push((vm.stop_site(), vm.collections, vm.live_words));
+                }
+            }
+        }
+        assert!(stops.iter().all(|s| *s == stops[0]), "{stops:?}");
     }
 }

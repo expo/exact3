@@ -19,6 +19,12 @@ pub const N_GENERATOR_START: usize = 7;
 pub const N_YIELD: usize = 8;
 pub const N_RESUME_KIND: usize = 9;
 pub const N_GENERATOR_NEXT: usize = 10;
+pub const N_GENERATOR_RETURN: usize = 11;
+pub const N_GENERATOR_THROW: usize = 12;
+pub const N_GENERATOR_FUNCTION: usize = 13;
+pub const N_CALL_ARRAY: usize = 14;
+pub const N_APPLY: usize = 15;
+pub const N_CALL: usize = 16;
 
 unsafe fn arg(args: *mut V, argc: usize, i: usize) -> V {
     if i < argc {
@@ -84,6 +90,12 @@ unsafe fn define_global(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> 
     Ok(UNDEF)
 }
 
+/// `(function)`: a generator function is its closure; its generators
+/// take the realm's generator prototype unless it has one of its own.
+unsafe fn generator_function(_: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
+    Ok(arg(args, argc, 0))
+}
+
 const NATIVES: &[(Native, &str)] = &[
     (unsupported, ""),
     (array_push, "push"),
@@ -95,13 +107,25 @@ const NATIVES: &[(Native, &str)] = &[
     (unsupported, "\0generatorStart"),
     (unsupported, "\0yield"),
     (crate::generator::resume_kind, "\0resumeKind"),
-    (crate::generator::next, "next"),
+    (unsupported, "next"),
+    (unsupported, "return"),
+    (unsupported, "throw"),
+    (generator_function, "\0generatorFunction"),
+    (unsupported, "\0callArray"),
+    (unsupported, "apply"),
+    (unsupported, "call"),
 ];
 
 /// The built-in a carried record of this name takes.
 pub fn carried(name: &[u8]) -> usize {
-    if name == b"Array.push" {
-        return N_ARRAY_PUSH;
+    match name {
+        b"Array.push" => return N_ARRAY_PUSH,
+        b"generator.next" => return N_GENERATOR_NEXT,
+        b"generator.return" => return N_GENERATOR_RETURN,
+        b"generator.throw" => return N_GENERATOR_THROW,
+        b"function.apply" => return N_APPLY,
+        b"function.call" => return N_CALL,
+        _ => {}
     }
     crate::builtins::TABLE
         .iter()
@@ -114,18 +138,53 @@ pub unsafe fn frames(
     vm: &mut Vm,
     id: usize,
     dst: *mut V,
+    this: V,
     args: *mut V,
     argc: usize,
     ret: *mut u64,
 ) -> Run<Option<*mut u64>> {
+    use crate::generator::{resume, start, suspend};
     match id {
         N_CONSTRUCT => construct(vm, dst, args, argc, ret).map(Some),
-        N_GENERATOR_START => crate::generator::start(vm).map(Some),
-        N_YIELD => crate::generator::suspend(vm, dst, arg(args, argc, 0), ret).map(Some),
-        N_UNSUPPORTED => {
-            let f = *(*vm.fp).regs.add(0);
-            let _ = f;
-            Ok(None)
+        N_GENERATOR_START => start(vm, dst, ret).map(Some),
+        N_YIELD => suspend(vm, dst, args, argc, ret).map(Some),
+        N_GENERATOR_NEXT => resume(vm, dst, this, args, argc, ret, 0).map(Some),
+        N_GENERATOR_RETURN => resume(vm, dst, this, args, argc, ret, 1).map(Some),
+        N_GENERATOR_THROW => resume(vm, dst, this, args, argc, ret, 2).map(Some),
+        N_CALL => {
+            // `f.call(receiver, ...arguments)`.
+            let receiver = arg(args, argc, 0);
+            let rest = argc.saturating_sub(1);
+            let from = if argc > 0 { args.add(1) } else { args };
+            vm.call_value(dst, this, receiver, from, rest, true, ret)
+                .map(Some)
+        }
+        N_CALL_ARRAY | N_APPLY => {
+            // `(callee, receiver, arguments)`, or `callee.apply(receiver,
+            // arguments)`: a call with an array's items.
+            let (f, receiver, list) = if id == N_APPLY {
+                (this, arg(args, argc, 0), arg(args, argc, 1))
+            } else {
+                (arg(args, argc, 0), arg(args, argc, 1), arg(args, argc, 2))
+            };
+            if !is_kind(list, K_ARR) && list != UNDEF && list != NULL {
+                return Err(vm.type_error("a call with arguments that are not an array"));
+            }
+            let at = vm.scratch.len();
+            let count = if is_kind(list, K_ARR) {
+                vm.array_len(list)
+            } else {
+                0
+            };
+            for i in 0..count {
+                let v = vm.array_get(list, i);
+                vm.scratch.push(if v == HOLE { UNDEF } else { v });
+            }
+            let n = vm.scratch.len() - at;
+            let from = vm.scratch.as_mut_ptr().add(at);
+            let out = vm.call_value(dst, f, receiver, from, n, true, ret);
+            vm.scratch.truncate(at);
+            out.map(Some)
         }
         _ => Ok(None),
     }
@@ -318,10 +377,6 @@ pub unsafe fn rare(
         }
     }
     Ok(pc.add(3))
-}
-
-pub unsafe fn generator_threw(vm: &mut Vm) -> *mut u64 {
-    crate::generator::threw(vm)
 }
 
 impl Vm {
@@ -565,6 +620,11 @@ impl Vm {
             .position(|n| n.1.as_bytes() == name && name[0] == 0)
         {
             return self.native_values[id];
+        }
+        let id = carried(name);
+        if id != N_UNSUPPORTED {
+            let atom = self.atom(name);
+            return self.native_perm(id, atom);
         }
         let atom = self.atom(name);
         self.native_perm(N_UNSUPPORTED, atom)

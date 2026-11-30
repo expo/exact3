@@ -58,6 +58,9 @@ unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
             *regs.add($i)
         };
     }
+    if op == X_GEN_FIX {
+        return crate::generator::finish(vm);
+    }
     if op == X_GET_MANY {
         let v = vm.get_many(r!(b), *pc.add(1) as u32)?;
         *vm.regs.add(a) = v;
@@ -454,7 +457,7 @@ impl Vm {
                 // A built-in that answers without a frame continues into
                 // the block after the call, whose charge the call holds.
                 let after = (*ret.sub(1) >> 32) as u32;
-                if let Some(next) = native::frames(self, id, dst, args, argc, ret)? {
+                if let Some(next) = native::frames(self, id, dst, this, args, argc, ret)? {
                     if next == ret {
                         self.block_charge(after);
                     }
@@ -592,14 +595,21 @@ impl Vm {
                 self.thrown = v;
                 return std::ptr::null_mut();
             }
-            if f.ret_pc == self.ctor_fix {
-                // The constructor's caller record goes with it.
+            if f.ret_pc == self.ctor_fix || f.ret_pc == self.gen_fix {
+                // The caller record of a constructor or a generator goes
+                // with its frame, and a generator that threw is done.
                 let outer = *self.fp;
+                if f.ret_pc == self.gen_fix {
+                    *ptr(outer.closure).add(crate::generator::GEN_STATE) = int(2);
+                }
                 self.regs = outer.regs;
                 self.fp = self.fp.sub(1);
+                if outer.ret_pc == self.halt {
+                    self.status = Status::Thrown;
+                    self.thrown = v;
+                    return std::ptr::null_mut();
+                }
                 pc = outer.ret_pc.sub(1);
-            } else if f.ret_pc == self.gen_fix {
-                pc = native::generator_threw(self);
             } else {
                 pc = f.ret_pc.sub(1);
             }

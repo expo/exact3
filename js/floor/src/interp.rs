@@ -697,6 +697,12 @@ pub unsafe fn step<const C: u32>(
             charge!(*f.ret_pc.sub(1) >> 32);
             GO
         }
+        X_GEN_FIX => {
+            if C & FUEL == FUEL_EACH && C & STEP == 0 {
+                *fuel += 1;
+            }
+            slow!()
+        }
         X_CTOR_FIX => {
             // A constructor has returned into its caller's record: an
             // object answer stands, any other gives the new instance.
