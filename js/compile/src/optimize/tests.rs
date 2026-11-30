@@ -560,3 +560,27 @@ fn undefined_at_a_join_requires_every_incoming_path() {
     assert_eq!(read(true, false), (false, answer(true)));
     assert_eq!(read(true, true), (true, answer(false)));
 }
+
+#[test]
+fn the_bottom_test_runs_before_entry_and_after_update_or_continue() {
+    let source = r#"
+export function step(n) {
+    let log="", i=0;
+    const stop={get n(){ log+="g"; return {valueOf(){log+="v"; return n;}}; }};
+    for(;i<stop.n;i++) { try {log+=i; continue;} finally {log+="f";} }
+    do {log+="d";} while(false);
+    const iter={ [Symbol.iterator](){log+="I"; return this;},
+        next(){log+="N"; return {value:1,done:false};}, return(){log+="R"; return {}; } };
+    for(const x of iter) { log+=x; break; }
+    for(const k in {a:1,b:2}) log+=k;
+    return log;
+}"#;
+    let mut r = realm(source, Form::Current);
+    assert_eq!(turn(&mut r, 0), "gvdIN1Rab");
+    assert_eq!(turn(&mut r, 2), "gv0fgv1fgvdIN1Rab");
+    let seed = source.replace("for(;i<stop.n;i++)", "for(;i++<stop.n;)");
+    assert_ne!(
+        turn(&mut realm(&seed, Form::Current), 2),
+        "gv0fgv1fgvdIN1Rab"
+    );
+}

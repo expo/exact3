@@ -877,3 +877,5 @@ Under fuel schedule 11 the compiler emits forms that make no object where none c
 | D2 | Symbols of a release binary: no parser or compiler; fuzzed bytecode refused by the verifier without a panic |
 | §6 | The pinned SDK matrix (`matrix.toml`), hourly |
 | §7 | Test262 per directory against both baselines, with frozen-intrinsic pass |
+
+A pre-test loop enters through its test and branches back on truth after the update. A post-test loop enters through the body. Continue and iterator closing retain their original targets, and the initial test forgets proofs from the skipped body. The counted indexed sum keeps the forward test used by the verified byte-view reduction.

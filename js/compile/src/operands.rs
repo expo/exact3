@@ -14,8 +14,8 @@
 //! makes the binding again, in its dead zone), and leaving it ends the
 //! binding's scope, so every use the compiler reaches later in that block
 //! runs after the declaration. Three things break that order and are
-//! excluded: a closure may run before the declaration (a use in another
-//! function is always checked); a `switch` jumps from its discriminant to any
+//! excluded: a closure may run before the declaration (its creation must
+//! inherit the proof); a `switch` jumps from its discriminant to any
 //! case (a binding declared in a case keeps its check in every other case);
 //! and a block compiled more than once, as a `finally` block is at each exit,
 //! forgets its declarations when it ends. A generator resumes where it
