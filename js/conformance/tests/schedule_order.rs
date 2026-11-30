@@ -1,4 +1,4 @@
-//! Fuel schedule 10 against fuel schedule 11 (LLP 1189): each generated
+//! Fuel schedules 10, 11 and 12 (LLP 1189): each generated
 //! program of `support/schedule_forms.rs` answers alike as each compiles it,
 //! its getters, iterator methods and proxy traps called in the same order
 //! and its error stacks as deep; and a program of schedule 10 holds no
@@ -11,7 +11,7 @@ use exact_js_vm_api::JsRealm;
 use schedule_forms::{answers, compiled, programs};
 
 #[test]
-fn both_schedules_answer_alike_with_their_effects_in_one_order() {
+fn all_schedules_answer_alike_with_their_effects_in_one_order() {
     let programs = programs();
     let mut findings = Vec::new();
     for source in &programs {

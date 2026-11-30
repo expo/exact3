@@ -119,7 +119,7 @@ fn a_program_of_schedule_11_keeps_its_recorded_price() {
     recorded_prices(
         include_str!("images/schedule-11-normalize.tsv"),
         11,
-        CHECKED,
+        SCHEDULE_11_PRICES,
     );
 }
 
@@ -150,10 +150,9 @@ fn recorded_prices(programs: &str, schedule: u32, prices: &[(u64, usize)]) {
     }
 }
 
-/// The fuel and the charge of the same strings in the programs this
-/// compiler writes, under the schedule that checks a string first, in the
+/// The fuel and the charge of the same strings compiled by schedule 11, under the schedule that checks a string first, in the
 /// order of `READINGS`. The seed is the price without the check.
-const CHECKED: &[(u64, usize)] = &[
+const SCHEDULE_11_PRICES: &[(u64, usize)] = &[
     (184, 180_477),
     (185, 180_485),
     (148_861, 196_173),
@@ -162,6 +161,19 @@ const CHECKED: &[(u64, usize)] = &[
     (33_968_358, 286_977),
     (2_900_621, 235_809),
     (200, 180_485),
+];
+
+/// The same answers and heap charges under schedule 12. The digest loop
+/// hoists its numeric operands and branches from its test.
+const CHECKED: &[(u64, usize)] = &[
+    (181, 180_477),
+    (182, 180_485),
+    (148_648, 196_173),
+    (2_794_191, 209_541),
+    (3_448_470, 233_541),
+    (33_964_246, 286_977),
+    (2_899_540, 235_809),
+    (197, 180_485),
 ];
 
 #[test]

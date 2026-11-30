@@ -107,11 +107,8 @@ fn seeds() -> [(&'static str, Seeds); 3] {
     ]
 }
 
-/// Instructions a warm call of the bare loop executes: at most ten an
-/// iteration (the test, its bound and branch; `i & 1` and its constant; the
-/// sum; the step and its constant; the back edge's fuel check and jump) and
-/// 16 for the call, at 64 and 512 iterations. Each seed adds at least one an
-/// iteration.
+/// Five words per iteration (bitwise and, sum, step, test and branch) and
+/// 23 for entry and exit. The constant one is outside the loop.
 fn loop_law(seeds: Seeds) -> Result<(), String> {
     let mut over = vec![];
     for n in [64, 512] {
@@ -120,8 +117,8 @@ fn loop_law(seeds: Seeds) -> Result<(), String> {
         if answer != (n / 2) as f64 {
             over.push(format!("{n}: answer {answer}"));
         }
-        if ops > 10 * n as u64 + 16 {
-            over.push(format!("{n}: {ops} over {}", 10 * n + 16));
+        if ops > 5 * n as u64 + 23 {
+            over.push(format!("{n}: {ops} over {}", 5 * n + 23));
         }
     }
     if over.is_empty() {

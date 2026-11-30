@@ -221,7 +221,9 @@ fn seeded_sites_fuel_and_wire_operands() {
         compile_and_verify::<Realm>(&src, Mode::Module, &Default::default()).unwrap();
     let module = exact_js_syntax::parse(&src, Mode::Module, &Default::default()).unwrap();
     let earlier = exact_js_compile::compile_artifact_with_helpers(&module).unwrap();
-    for (markers, artifact) in [(false, artifact), (true, earlier)] {
+    let previous = exact_js_compile::compile_artifact_for_schedule_11(&module).unwrap();
+    for (schedule, artifact) in [(12, artifact), (11, previous), (9, earlier)] {
+        let markers = schedule == 9;
         let mut saw_back = false;
         let mut longest = 0;
         for f in artifact.functions {
@@ -263,9 +265,15 @@ fn seeded_sites_fuel_and_wire_operands() {
                         assert!(since <= 1024)
                     }
                 }
-                if op == Op::Jump && (args[0] as usize) < start {
-                    assert_eq!(prev, Op::CheckFuel);
-                    saw_back = true;
+                if let Some(k) = op.operands().iter().position(|k| *k == Operand::Target) {
+                    if (args[k] as usize) < start {
+                        if schedule < 12 {
+                            assert_eq!((op, prev), (Op::Jump, Op::CheckFuel));
+                        } else {
+                            assert_eq!(op, Op::JumpIfTrue);
+                        }
+                        saw_back = true;
+                    }
                 }
                 prev = op;
             }
