@@ -187,9 +187,18 @@ pub(crate) fn activate(plan: &Plan, page: &mut crate::projection::Page) -> Resul
     Ok(())
 }
 
-fn source_editor_rows(plan: &Plan) -> bool {
-    plan.router.is_some()
-        && !plan.resources.is_empty()
+fn refreshes_editor_rows(plan: &Plan) -> bool {
+    if plan.router.is_none() || plan.resources.is_empty() {
+        return false;
+    }
+    let refreshed = crate::active::walk(
+        plan,
+        plan.actions.iter().map(|action| action.body).collect(),
+    )
+    .into_iter()
+    .filter_map(|op| (op.op == Opcode::Refresh).then_some(op.args[0] as u32))
+    .collect::<BTreeSet<_>>();
+    !refreshed.is_empty()
         && plan.view_nodes().any(|(site, node)| {
             if row_kind(plan, site, &node) != 2
                 || !reads_control(plan, &node)
@@ -201,7 +210,8 @@ fn source_editor_rows(plan: &Plan) -> bool {
             while let Some(owner) = arm {
                 let region = plan.region(plan.arm(owner).region);
                 if region.kind == RegionKind::Each
-                    && !crate::active::access(plan, region.subject, Opcode::LoadResource).is_empty()
+                    && !crate::active::access(plan, region.subject, Opcode::LoadResource)
+                        .is_disjoint(&refreshed)
                 {
                     return true;
                 }
@@ -298,7 +308,7 @@ impl Hooks {
         let restore = self.input || self.change;
         let text_offer = self.text && self.change;
         let hold = self.activates_early();
-        let source_editor = hold && source_editor_rows(plan);
+        let source_editor = hold && refreshes_editor_rows(plan);
         #[rustfmt::skip]
         let postpone = if hold {
             "if(n.composing||n._hold){if(write)n._owed=true;return}"
