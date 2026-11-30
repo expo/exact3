@@ -784,50 +784,64 @@ impl Heap {
             0
         })
     }
+    #[cfg(test)]
     pub(super) fn capacity(&self, v: V) -> Run<usize> {
+        Ok(self.len_and_capacity(v)?.1)
+    }
+    pub(super) fn len_and_capacity(&self, v: V) -> Run<(usize, usize)> {
         Ok(match &self.get(v)?.loc {
-            Location::Small { page, .. } => CLASSES[self.page(*page)?.class as usize],
-            Location::Large(bytes) => bytes.len(),
-            Location::Spare(bytes) => bytes.len() - SPARE_HEADER,
+            Location::Small { page, len, .. } => {
+                (*len as usize, CLASSES[self.page(*page)?.class as usize])
+            }
+            Location::Large(bytes) => (bytes.len(), bytes.len()),
+            Location::Spare(bytes) => (spare_used(bytes), bytes.len() - SPARE_HEADER),
             Location::PlanText(_) => return Err(type_error()),
         })
     }
     pub(super) fn extend_words(&mut self, v: V, holes: usize, tail: &[V]) -> Run<()> {
-        let old = self.bytes(v)?.len();
-        let len = old + (holes + tail.len()) * 8;
-        let entry = self.get(v)?;
-        let entry_kind = entry.kind;
-        let grow = |bytes: &mut [u8]| {
+        let (kind, id) = v.reference().ok_or_else(type_error)?;
+        #[cfg(debug_assertions)]
+        crate::counts::bump(&self.lookups[0], 1);
+        let entry = self
+            .entries
+            .get_mut(id as usize)
+            .and_then(Option::as_mut)
+            .filter(|e| e.kind == kind)
+            .ok_or_else(type_error)?;
+        let add = (holes + tail.len()) * 8;
+        let grow = |bytes: &mut [u8], old: usize, len: usize| {
             let (gap, values) = bytes[old..len].split_at_mut(holes * 8);
             for chunk in gap.chunks_exact_mut(8) {
                 chunk.copy_from_slice(&V::HOLE.bits().to_le_bytes());
             }
             Payload::Words(tail).write(values);
         };
-        match entry.loc {
-            Location::Small { page, slot, .. } => {
-                let p = self.pages[page as usize].as_mut().ok_or_else(type_error)?;
-                let start = slot as usize * CLASSES[p.class as usize];
-                grow(&mut Arc::make_mut(&mut p.block)[start..]);
-                self.entry_mut(v)?.loc = Location::Small {
-                    page,
-                    slot,
-                    len: len as u16,
-                };
+        match &mut entry.loc {
+            Location::Small { page, slot, len } => {
+                let old = *len as usize;
+                let new_len = old + add;
+                let p = self.pages[*page as usize].as_mut().ok_or_else(type_error)?;
+                let start = *slot as usize * CLASSES[p.class as usize];
+                grow(&mut Arc::make_mut(&mut p.block)[start..], old, new_len);
+                *len = new_len as u16;
             }
-            Location::Spare(_) => {
-                let entry = self.entry_mut(v)?;
-                let Location::Spare(bytes) = &mut entry.loc else {
-                    unreachable!()
-                };
+            Location::Spare(bytes) => {
+                let old = spare_used(bytes);
+                let new_len = old + add;
                 let block = Arc::make_mut(bytes);
-                grow(&mut block[SPARE_HEADER..]);
-                spare_prefix(block, len);
+                grow(&mut block[SPARE_HEADER..], old, new_len);
+                spare_prefix(block, new_len);
             }
             Location::PlanText(_) | Location::Large(_) => return Err(type_error()),
         }
-        if entry_kind == K::Array {
-            self.widen(v, holes, tail)?;
+        if kind == K::Array {
+            let gap = if holes > 0 {
+                crate::ElementKind::Holey
+            } else {
+                Default::default()
+            };
+            let written = tail.iter().copied().map(crate::ElementKind::of).max();
+            entry.elements = entry.elements.max(gap.max(written.unwrap_or_default()));
         }
         #[cfg(test)]
         {
@@ -835,59 +849,43 @@ impl Heap {
         }
         Ok(())
     }
-    /// An array's element kind covers every word written in place, so the
-    /// image it encodes is one restore admits.
-    fn widen(&mut self, v: V, holes: usize, tail: &[V]) -> Run<()> {
-        let gap = if holes > 0 {
-            crate::ElementKind::Holey
-        } else {
-            Default::default()
-        };
-        let written = tail.iter().copied().map(crate::ElementKind::of).max();
-        let kind = gap.max(written.unwrap_or_default());
-        let entry = self.entry_mut(v)?;
-        entry.elements = entry.elements.max(kind);
-        Ok(())
-    }
     pub fn set_word(&mut self, v: V, offset: usize, value: V) -> Run<()> {
-        let entry = self.get(v)?;
-        let (kind, loc) = (entry.kind, &entry.loc);
+        let (kind, id) = v.reference().ok_or_else(type_error)?;
         let at = offset.checked_mul(8).ok_or_else(type_error)?;
         let end = at.checked_add(8).ok_or_else(type_error)?;
-        let bytes: &mut [u8] = match *loc {
+        #[cfg(debug_assertions)]
+        crate::counts::bump(&self.lookups[0], 1);
+        let entry = self
+            .entries
+            .get_mut(id as usize)
+            .and_then(Option::as_mut)
+            .filter(|e| e.kind == kind)
+            .ok_or_else(type_error)?;
+        let bytes: &mut [u8] = match &mut entry.loc {
             Location::PlanText(_) => return Err(type_error()),
-            Location::Large(_) => {
-                let Location::Large(b) = &mut self.entry_mut(v)?.loc else {
-                    return Err(type_error());
-                };
-                Arc::make_mut(b)
-            }
-            Location::Spare(_) => {
-                let Location::Spare(b) = &mut self.entry_mut(v)?.loc else {
-                    unreachable!()
-                };
+            Location::Large(b) => Arc::make_mut(b),
+            Location::Spare(b) => {
                 let used = spare_used(b);
                 &mut Arc::make_mut(b)[SPARE_HEADER..SPARE_HEADER + used]
             }
             Location::Small { page, slot, len } => {
                 let p = self
                     .pages
-                    .get_mut(page as usize)
+                    .get_mut(*page as usize)
                     .and_then(Option::as_mut)
                     .ok_or_else(type_error)?;
-                let base = slot as usize * CLASSES[p.class as usize];
-                &mut Arc::make_mut(&mut p.block)[base..base + len as usize]
+                let base = *slot as usize * CLASSES[p.class as usize];
+                &mut Arc::make_mut(&mut p.block)[base..base + *len as usize]
             }
         };
         bytes
             .get_mut(at..end)
             .ok_or_else(type_error)?
             .copy_from_slice(&value.bits().to_le_bytes());
-        if matches!(kind, K::ArrayBuffer | K::TypedArray) {
-            self.buffer_epoch = self.buffer_epoch.saturating_add(1);
-        }
         if kind == K::Array {
-            self.widen(v, 0, &[value])?;
+            entry.elements = entry.elements.max(crate::ElementKind::of(value));
+        } else if matches!(kind, K::ArrayBuffer | K::TypedArray) {
+            self.buffer_epoch = self.buffer_epoch.saturating_add(1);
         }
         Ok(())
     }

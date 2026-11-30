@@ -36,7 +36,20 @@ impl Realm {
         self.ensure(|r| r.state.heap.additional(len.saturating_sub(2), false, None))?;
         let (a, ai) = self.str_parts(x)?;
         let (b, bi) = self.str_parts(y)?;
-        self.text(&string::encode(ai.units(a, 0).chain(bi.units(b, 0))))
+        if ai.offsets.is_empty() && bi.offsets.is_empty() {
+            if len <= 256 {
+                let mut buf = [0u8; 256];
+                buf[..a.len()].copy_from_slice(a);
+                buf[a.len()..len].copy_from_slice(b);
+                return self.text_ascii(&buf[..len]);
+            }
+            let mut buf = Vec::with_capacity(len);
+            buf.extend_from_slice(a);
+            buf.extend_from_slice(b);
+            return self.text_ascii(&buf);
+        }
+        let encoded = string::encode(ai.units(a, 0).chain(bi.units(b, 0)));
+        self.text(&encoded)
     }
     pub(super) fn assign_property(
         &mut self,
@@ -234,13 +247,14 @@ impl Realm {
             return Ok(());
         }
         if fit_first && !self.seeded(counts::Seed::FieldBeforeCharge) {
-            self.ensure(|r| r.state.heap.additional(len, false, Some(obj)))?;
+            self.ensure_record(&[], Some(obj), len)?;
         }
-        let mut words = if shaped && self.fuel_version() >= 6 {
-            self.shaped_pairs(obj)?
-        } else {
-            self.pairs(obj)?
-        };
+        if shaped && self.fuel_version() >= 6 {
+            self.changed(obj);
+            self.pack_object_append(next, obj, value)?;
+            return Ok(());
+        }
+        let mut words = self.pairs(obj)?;
         words.extend([key, value]);
         self.changed(obj);
         self.pack_object(next, &words, Some(obj))?;
@@ -256,8 +270,8 @@ impl Realm {
             std::cmp::Ordering::Equal => return Ok(false),
             std::cmp::Ordering::Greater => self.word(obj, K::Object, shape::INLINE + 1)?,
         };
-        let heap = &self.state.heap;
-        if heap.bytes(owner)?.len() + 8 > heap.capacity(owner)? {
+        let (cur_len, cap) = self.state.heap.len_and_capacity(owner)?;
+        if cur_len + 8 > cap {
             return Ok(false);
         }
         self.changed(obj);
@@ -365,7 +379,7 @@ impl Realm {
             {
                 let shape = self.state.layouts[b as usize];
                 let n = program.shapes[b as usize].len();
-                self.pack_object(shape, &vec![V::UNDEFINED; n * 2], None)?
+                self.pack_object_undefined(shape, n)?
             }
             NewObject => {
                 let start = self.roots.len();

@@ -57,6 +57,12 @@ impl Index {
         Ok(count)
     }
     pub fn build(bytes: &[u8], count: usize) -> Checked<Self> {
+        if count == 0 {
+            return Ok(Self {
+                len: bytes.len() as u32,
+                offsets: Vec::new(),
+            });
+        }
         let mut offsets = Vec::with_capacity(count);
         let len = Self::walk(bytes, |at| offsets.push(at))?;
         Ok(Self { len, offsets })

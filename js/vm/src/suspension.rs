@@ -92,16 +92,26 @@ impl Realm {
         let terms = end - base;
         #[cfg(debug_assertions)]
         counts::bump(&self.state.counts.suspended_words[0], terms as u64);
-        let mut words = vec![
-            closure,
-            V::number(pc.into()),
-            V::number(argc as f64),
-            resume_dest,
-        ];
         self.spend(terms as u64)?;
         self.reserve(terms * 8)?;
-        words.extend_from_slice(&self.regs[base..end]);
-        self.record(K::Suspended, &words, None)
+        let total = 4 + terms;
+        if total <= 64 {
+            let mut words = [V::UNDEFINED; 64];
+            words[0] = closure;
+            words[1] = V::number(pc.into());
+            words[2] = V::number(argc as f64);
+            words[3] = resume_dest;
+            words[4..total].copy_from_slice(&self.regs[base..end]);
+            self.record(K::Suspended, &words[..total], None)
+        } else {
+            let mut words = Vec::with_capacity(total);
+            words.push(closure);
+            words.push(V::number(pc.into()));
+            words.push(V::number(argc as f64));
+            words.push(resume_dest);
+            words.extend_from_slice(&self.regs[base..end]);
+            self.record(K::Suspended, &words, None)
+        }
     }
 
     #[cfg(test)]
@@ -138,19 +148,32 @@ impl Realm {
         self.count_call(counts::RESUME);
         #[cfg(debug_assertions)]
         counts::bump(&self.state.counts.frames, 1);
-        self.kind(capsule, K::Suspended)?;
-        let closure = self.word(capsule, K::Suspended, 0)?;
+        let (closure, pc, argc, dest, terms) = {
+            let bytes = self.state.heap.record_bytes(capsule, K::Suspended)?;
+            let n = bytes.len() / 8;
+            if n < 4 {
+                return Err(type_error());
+            }
+            let closure = heap::word_at(bytes, 0)?;
+            let pc = Self::index(heap::word_at(bytes, 1)?).ok_or_else(type_error)?;
+            let argc = Self::index(heap::word_at(bytes, 2)?).ok_or_else(type_error)?;
+            let dest = Self::index(heap::word_at(bytes, 3)?);
+            (closure, pc, argc, dest, n - 4)
+        };
         let func = self.function(closure)?;
-        let pc = Self::index(self.word(capsule, K::Suspended, 1)?).ok_or_else(type_error)?;
-        let argc = Self::index(self.word(capsule, K::Suspended, 2)?).ok_or_else(type_error)?;
-        let dest = Self::index(self.word(capsule, K::Suspended, 3)?);
-        let terms = self.state.heap.bytes(capsule)?.len() / 8 - 4;
         #[cfg(debug_assertions)]
         counts::bump(&self.state.counts.suspended_words[1], terms as u64);
         self.spend(terms as u64)?;
-        self.ensure_roots(&[capsule, value], None, |_| terms * 8 + 64)?;
+        self.ensure_fixed(&[capsule, value], terms * 8 + 64)?;
         let base = self.regs.len();
-        self.regs.extend(self.state.heap.words(capsule)?.skip(4));
+        self.regs.reserve(terms);
+        {
+            let bytes = self.state.heap.record_bytes(capsule, K::Suspended)?;
+            for chunk in bytes[32..].chunks_exact(8) {
+                self.regs
+                    .push(V::word(u64::from_le_bytes(chunk.try_into().unwrap())));
+            }
+        }
         if let Some(dest) = dest {
             self.regs[base + dest] = value;
         }

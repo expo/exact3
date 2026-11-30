@@ -238,7 +238,7 @@ impl Realm {
                     let pairs = self.roots[base..].to_vec();
                     self.pack_object(*id, &pairs, None)?
                 } else {
-                    self.pack_object(*id, &vec![V::UNDEFINED; fields.len() * 2], None)?
+                    self.pack_object_undefined(*id, fields.len())?
                 };
                 self.keep_view(obj, v, s)?;
                 obj

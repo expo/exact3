@@ -788,9 +788,19 @@ impl Realm {
                 return Ok(Control::Next);
             }
             NewClosure => {
-                let mut words = vec![V::int(b as i32)];
-                words.extend_from_slice(&self.regs[base + c as usize..base + (c + d) as usize]);
-                self.record(K::Closure, &words, None)?
+                let n = d as usize;
+                let first = base + c as usize;
+                if n < 16 {
+                    let mut words = [V::UNDEFINED; 16];
+                    words[0] = V::int(b as i32);
+                    words[1..=n].copy_from_slice(&self.regs[first..first + n]);
+                    self.record(K::Closure, &words[..=n], None)?
+                } else {
+                    let mut words = Vec::with_capacity(n + 1);
+                    words.push(V::int(b as i32));
+                    words.extend_from_slice(&self.regs[first..first + n]);
+                    self.record(K::Closure, &words, None)?
+                }
             }
             NewFunction => {
                 // The verifier proved the window holds the name and the

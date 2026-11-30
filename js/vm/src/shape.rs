@@ -815,20 +815,127 @@ impl Realm {
         Ok(out)
     }
     pub(super) fn pack_object(&mut self, shape: ShapeId, pairs: &[V], old: Option<V>) -> Run<V> {
-        let mut words = vec![V::number(shape.0 as f64)];
         if shape == DICTIONARY {
-            words.extend_from_slice(pairs)
-        } else {
-            let vals = pairs.iter().copied().skip(1).step_by(2);
-            words.extend(vals.clone().take(INLINE));
-            if pairs.len() / 2 > INLINE {
-                let extra = vals.skip(INLINE).collect::<Vec<_>>();
-                let overflow = self.record(K::Slots, &extra, None)?;
-                self.root(overflow)?;
-                words.push(overflow)
-            }
+            let mut words = Vec::with_capacity(pairs.len() + 1);
+            words.push(V::number(shape.0 as f64));
+            words.extend_from_slice(pairs);
+            return self.record(K::Object, &words, old);
         }
-        self.record(K::Object, &words, old)
+        let count = pairs.len() / 2;
+        let inline = count.min(INLINE);
+        let mut words = [V::UNDEFINED; INLINE + 2];
+        words[0] = V::number(shape.0 as f64);
+        for i in 0..inline {
+            words[1 + i] = pairs[2 * i + 1];
+        }
+        let nwords = if count > INLINE {
+            let extra_len = count - INLINE;
+            let overflow = if extra_len <= 64 {
+                let mut extra = [V::UNDEFINED; 64];
+                for i in 0..extra_len {
+                    extra[i] = pairs[2 * (INLINE + i) + 1];
+                }
+                self.record(K::Slots, &extra[..extra_len], None)?
+            } else {
+                let extra = pairs
+                    .iter()
+                    .copied()
+                    .skip(1 + 2 * INLINE)
+                    .step_by(2)
+                    .collect::<Vec<_>>();
+                self.record(K::Slots, &extra, None)?
+            };
+            self.root(overflow)?;
+            words[1 + INLINE] = overflow;
+            INLINE + 2
+        } else {
+            1 + inline
+        };
+        self.record(K::Object, &words[..nwords], old)
+    }
+    /// Packs a newly shaped object with `count` `undefined` fields without a
+    /// temporary pair vector.
+    pub(super) fn pack_object_undefined(&mut self, shape: ShapeId, count: usize) -> Run<V> {
+        debug_assert_ne!(shape, DICTIONARY);
+        let inline = count.min(INLINE);
+        let mut words = [V::UNDEFINED; INLINE + 2];
+        words[0] = V::number(shape.0 as f64);
+        let nwords = if count > INLINE {
+            let extra_len = count - INLINE;
+            let overflow = if extra_len <= 64 {
+                let extra = [V::UNDEFINED; 64];
+                self.record(K::Slots, &extra[..extra_len], None)?
+            } else {
+                let extra = vec![V::UNDEFINED; extra_len];
+                self.record(K::Slots, &extra, None)?
+            };
+            self.root(overflow)?;
+            words[1 + INLINE] = overflow;
+            INLINE + 2
+        } else {
+            1 + inline
+        };
+        self.record(K::Object, &words[..nwords], None)
+    }
+    /// Re-packs shaped object `obj` under `next` with `value` appended as its
+    /// new last field, reading existing words directly without temporary
+    /// vectors.
+    pub(super) fn pack_object_append(&mut self, next: ShapeId, obj: V, value: V) -> Run<V> {
+        debug_assert_ne!(next, DICTIONARY);
+        let bytes = self.state.heap.record_bytes(obj, K::Object)?;
+        let n_obj = bytes.len() / 8;
+        if n_obj == 0 {
+            return Err(heap::type_error());
+        }
+        let mut words = [V::UNDEFINED; INLINE + 2];
+        words[0] = V::number(next.0 as f64);
+        if n_obj <= INLINE {
+            // Existing field count is n_obj - 1 < INLINE; new value fits inline.
+            for (dst, chunk) in words[1..n_obj]
+                .iter_mut()
+                .zip(bytes[8..n_obj * 8].chunks_exact(8))
+            {
+                *dst = V::word(u64::from_le_bytes(chunk.try_into().unwrap()));
+            }
+            words[n_obj] = value;
+            return self.record(K::Object, &words[..n_obj + 1], Some(obj));
+        }
+        // Existing object already has all INLINE slots (n_obj == INLINE + 1 or INLINE + 2).
+        for (dst, chunk) in words[1..=INLINE]
+            .iter_mut()
+            .zip(bytes[8..(INLINE + 1) * 8].chunks_exact(8))
+        {
+            *dst = V::word(u64::from_le_bytes(chunk.try_into().unwrap()));
+        }
+        let overflow = if n_obj == INLINE + 1 {
+            self.record(K::Slots, &[value], None)?
+        } else {
+            let old_slots = heap::word_at(bytes, INLINE + 1)?;
+            let slot_bytes = self.state.heap.record_bytes(old_slots, K::Slots)?;
+            let old_extra = slot_bytes.len() / 8;
+            let new_extra = old_extra + 1;
+            if new_extra <= 64 {
+                let mut extra = [V::UNDEFINED; 64];
+                for (dst, chunk) in extra[..old_extra]
+                    .iter_mut()
+                    .zip(slot_bytes.chunks_exact(8))
+                {
+                    *dst = V::word(u64::from_le_bytes(chunk.try_into().unwrap()));
+                }
+                extra[old_extra] = value;
+                self.record(K::Slots, &extra[..new_extra], None)?
+            } else {
+                let mut extra = Vec::with_capacity(new_extra);
+                for chunk in slot_bytes.chunks_exact(8) {
+                    extra.push(V::word(u64::from_le_bytes(chunk.try_into().unwrap())));
+                }
+                extra.push(value);
+                self.record(K::Slots, &extra, None)?
+            }
+        };
+        self.root(overflow)?;
+        words[1 + INLINE] = overflow;
+        self.record(K::Object, &words[..INLINE + 2], Some(obj))
     }
     /// A shaped object's values in slot order, each after an undefined key.
     pub(super) fn shaped_pairs(&mut self, obj: V) -> Run<Vec<V>> {

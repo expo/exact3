@@ -712,14 +712,13 @@ impl Realm {
             .put(kind, Payload::Words(&self.roots[start..]), old)
     }
     fn append_words(&mut self, v: V, holes: usize, tail: &[V]) -> Run<()> {
-        let old = self.state.heap.bytes(v)?.len();
+        let (old, capacity) = self.state.heap.len_and_capacity(v)?;
         let added = holes.checked_add(tail.len()).ok_or_else(oom)?;
         let len = added
             .checked_mul(8)
             .and_then(|n| n.checked_add(old))
             .filter(|&len| u32::try_from(len).is_ok())
             .ok_or_else(oom)?;
-        let capacity = self.state.heap.capacity(v)?;
         self.pay_work(added)?;
         if len <= capacity {
             return self.state.heap.extend_words(v, holes, tail);
@@ -749,11 +748,27 @@ impl Realm {
         if room > len {
             self.pay_work(physical / 8)?;
         }
-        let mut words = Vec::with_capacity(len / 8);
-        words.extend(self.state.heap.words(v)?);
-        words.resize(old / 8 + holes, V::HOLE);
-        words.extend_from_slice(tail);
+        let total_words = len / 8;
+        let old_words = old / 8;
         let kind = self.state.heap.get(v)?.kind;
+        if total_words <= 64 && room == len {
+            let mut words = [V::HOLE; 64];
+            {
+                let bytes = self.state.heap.bytes(v)?;
+                for (dst, chunk) in words[..old_words].iter_mut().zip(bytes.chunks_exact(8)) {
+                    *dst = V::word(u64::from_le_bytes(chunk.try_into().unwrap()));
+                }
+            }
+            words[old_words + holes..total_words].copy_from_slice(tail);
+            self.state
+                .heap
+                .put(kind, Payload::Words(&words[..total_words]), Some(v))?;
+            return Ok(());
+        }
+        let mut words = Vec::with_capacity(total_words);
+        words.extend(self.state.heap.words(v)?);
+        words.resize(old_words + holes, V::HOLE);
+        words.extend_from_slice(tail);
         let payload = if room > len {
             Payload::SpareWords(&words, room)
         } else {
@@ -776,6 +791,32 @@ impl Realm {
     }
     fn text(&mut self, bytes: &[u8]) -> Run<V> {
         self.make_text(bytes, None)
+    }
+    fn text_ascii(&mut self, bytes: &[u8]) -> Run<V> {
+        debug_assert!(bytes.is_ascii());
+        self.spend(bytes.len() as u64)?;
+        self.ensure_record(&[], None, bytes.len())?;
+        if bytes.len() >= (1 << 31) {
+            return Err(wire::invalid("string too long").into());
+        }
+        let charge = 64usize;
+        self.ensure(|r| {
+            r.state
+                .heap
+                .additional(bytes.len(), false, None)
+                .saturating_add(charge)
+        })?;
+        let idx = string::Index {
+            len: bytes.len() as u32,
+            offsets: Vec::new(),
+        };
+        let v = self
+            .state
+            .heap
+            .put(K::String, Payload::Bytes(bytes), None)?;
+        self.state.strings.insert(v.reference().unwrap().1, idx);
+        self.state.index_bytes += charge;
+        Ok(v)
     }
     fn make_text(&mut self, bytes: &[u8], plan: Option<&exact_plan::Value>) -> Run<V> {
         self.spend(bytes.len() as u64)?;
