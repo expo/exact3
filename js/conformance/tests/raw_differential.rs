@@ -643,3 +643,81 @@ export function run(round){
         );
     }
 }
+
+#[test]
+fn operands_keep_their_kind_through_computation_and_calls() {
+    let ops = [
+        "x",
+        "!x",
+        "typeof x",
+        "+x",
+        "-x",
+        "~x",
+        "x + 1",
+        "x - 1",
+        "x * 2",
+        "x / 2",
+        "x % 2",
+        "x < 1",
+        "x >= 1",
+        "x === y",
+        "x == y",
+        "x & 7",
+        "x | 1",
+        "x ^ 3",
+        "x << 2",
+        "x >>> 1",
+        "x ? y : x",
+        "x.x",
+        "x[0]",
+        "x(y)",
+        "pass(x)",
+        "pass.call(x,y)",
+        "box.x=x",
+        "array[0]=x",
+        "(box[key]=x,box[key])",
+    ];
+    let functions = ops
+        .iter()
+        .map(|op| format!("(x,y)=>({op})"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let source = r#"
+const key=Symbol('field'), box={}, array=[0];
+function pass(x){return x}
+function* sequence(){yield 1}
+class C{constructor(){this.x=1}}
+const vals=[undefined,null,false,true,-0,0,2147483647,-2147483648,
+  1.5,2**32,NaN,Infinity,-Infinity,'xy',key,1n,pass,{},[1],new C(),
+  new Map(),new Set(),new WeakMap(),new Uint8Array([7]),new ArrayBuffer(3),
+  new Date(0),new Error('e'),sequence(),Object.create(null),new Proxy({x:2},{})];
+const ops=[OPS];
+export function run(round){
+  let sum=0;
+  for(let i=0;i<vals.length;i++){
+    const x=vals[i],y=vals[(i+round+1)%vals.length];
+    for(const op of ops){
+      let code;
+      try{const v=op(x,y);code=(v===x?1:2)+(Object.is(v,-0)?4:0)+(v?8:0);
+        if(typeof v==='number')code+=(v|0)&255;
+        if(typeof v==='string')code+=v.length;
+      }catch(e){code=e.name==='TypeError'?32:64}
+      sum=(sum*31+code)|0;
+    }
+  }
+  return String(sum);
+}"#
+    .replace("OPS", &functions);
+    let (units, code) = compile_with_units(&source);
+    let expected = run_lifecycle(units, &code, Core::Safe, Limits::default());
+    assert_eq!(expected.turns.len(), 4, "{:?}", expected.turns);
+    assert!(expected.turns.iter().all(|t| !t.contains(":err:")));
+    assert_eq!(
+        run_lifecycle(units, &code, Core::All, Limits::default()),
+        expected
+    );
+    assert_eq!(
+        run_with_snapshot_fork_restore(units, &code, Core::All),
+        run_with_snapshot_fork_restore(units, &code, Core::Safe)
+    );
+}
