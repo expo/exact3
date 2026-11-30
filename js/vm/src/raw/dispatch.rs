@@ -5,6 +5,10 @@
 use super::{
     inline::{inline_constant, store_hit_values, InlineReadsRaw},
     ops::{self, RawValue},
+    step::{
+        step, step_metered, step_rare, unpack_word, Step, METERED_CONST_STR, METERED_STR_EQ,
+        METERED_TYPEOF,
+    },
 };
 use crate::{
     call, counts, debit,
@@ -74,7 +78,7 @@ pub(super) fn fetch_const<const FETCH: bool>(constants: &[Literal], idx: usize) 
 }
 
 #[inline(always)]
-fn fetch_global<const FETCH: bool>(globals: &[V], idx: usize) -> V {
+pub(super) fn fetch_global<const FETCH: bool>(globals: &[V], idx: usize) -> V {
     if FETCH {
         *ops::table_get(globals, idx)
     } else {
@@ -83,7 +87,7 @@ fn fetch_global<const FETCH: bool>(globals: &[V], idx: usize) -> V {
 }
 
 #[inline(always)]
-fn store_global<const FETCH: bool>(globals: &mut [V], idx: usize, val: V) {
+pub(super) fn store_global<const FETCH: bool>(globals: &mut [V], idx: usize, val: V) {
     if FETCH {
         ops::global_set(globals, idx, val);
     } else {
@@ -104,7 +108,7 @@ pub(super) fn as_number<const VALUE: bool>(v: V) -> Option<f64> {
 }
 
 #[inline(always)]
-fn as_bool<const VALUE: bool>(v: V) -> Option<bool> {
+pub(super) fn as_bool<const VALUE: bool>(v: V) -> Option<bool> {
     if VALUE {
         match ops::decode_value(v) {
             RawValue::Bool(b) => Some(b),
@@ -116,7 +120,7 @@ fn as_bool<const VALUE: bool>(v: V) -> Option<bool> {
 }
 
 #[inline(always)]
-fn is_object<const VALUE: bool>(v: V) -> bool {
+pub(super) fn is_object<const VALUE: bool>(v: V) -> bool {
     if VALUE {
         match ops::decode_value(v) {
             RawValue::Native(id) => id < 0x2_0000,
@@ -129,7 +133,7 @@ fn is_object<const VALUE: bool>(v: V) -> bool {
 }
 
 #[inline(always)]
-fn truthy<const VALUE: bool>(v: V) -> Option<bool> {
+pub(super) fn truthy<const VALUE: bool>(v: V) -> Option<bool> {
     if VALUE {
         match ops::decode_value(v) {
             RawValue::Bool(b) => Some(b),
@@ -144,7 +148,7 @@ fn truthy<const VALUE: bool>(v: V) -> Option<bool> {
 }
 
 #[inline(always)]
-fn strictly_equal<const VALUE: bool>(x: V, y: V) -> Option<bool> {
+pub(super) fn strictly_equal<const VALUE: bool>(x: V, y: V) -> Option<bool> {
     if VALUE {
         if let (RawValue::Number(a), RawValue::Number(b)) =
             (ops::decode_value(x), ops::decode_value(y))
@@ -165,7 +169,7 @@ fn strictly_equal<const VALUE: bool>(x: V, y: V) -> Option<bool> {
 }
 
 #[inline(always)]
-fn loosely_equal<const VALUE: bool>(x: V, y: V) -> Option<bool> {
+pub(super) fn loosely_equal<const VALUE: bool>(x: V, y: V) -> Option<bool> {
     if VALUE {
         if strictly_equal::<true>(x, y)? {
             return Some(true);
@@ -272,209 +276,6 @@ fn push_copy_call(
     stack[..argc].copy_from_slice(&realm.regs[from..from + argc]);
     realm.count_call(counts::ORDINARY);
     realm.frame(callee_func, target, &stack[..argc], dest)
-}
-
-#[inline(always)]
-fn read_record_word<const OBJECT: bool>(heap: &Heap, v: V, kind: K, idx: usize) -> Option<V> {
-    if OBJECT {
-        let id = v.handle_id(kind)?;
-        let bytes = ops::entry_bytes_unchecked(heap, id);
-        Some(ops::word_read_unchecked(bytes, idx))
-    } else {
-        dispatch::record_word(heap, v, kind, idx)
-    }
-}
-
-#[inline(always)]
-fn unpack_word<const FETCH: bool>(body: &Body, word: Word) -> Instruction {
-    if FETCH {
-        let scalar = match word.reduction_index() {
-            Some(index) => ops::table_get(&body.reductions, index).original,
-            None => word,
-        };
-        if scalar.opcode() == dispatch::WIDE {
-            return *ops::table_get(&body.wide, (scalar.0 >> 8) as usize);
-        }
-        scalar.unpack(&body.wide)
-    } else {
-        body.unpack(word)
-    }
-}
-
-enum Step {
-    Next,
-    Jump(u32),
-    Cold,
-}
-
-#[inline(always)]
-fn step<const FETCH: bool, const VALUE: bool, const OBJECT: bool, R: RegAccess>(
-    word: Word,
-    regs: &mut R,
-    globals: &mut [V],
-    heap: &Heap,
-    closure: V,
-    constants: &[Literal],
-) -> Step {
-    use dispatch::*;
-    let a = word.a();
-    let b = word.b();
-    let opcode = word.opcode();
-    macro_rules! numeric {
-        ($op:ident) => {{
-            let (Some(x), Some(y)) = (
-                as_number::<VALUE>(regs.get(b)),
-                as_number::<VALUE>(regs.get(word.c())),
-            ) else {
-                return Step::Cold;
-            };
-            number_binary(Op::$op, x, y)
-        }};
-    }
-    let v = match opcode {
-        LOAD_INT => V::int(word.imm() as i32),
-        LOAD_UNDEF => V::UNDEFINED,
-        LOAD_NULL => V::NULL,
-        LOAD_BOOL => V::bool(b != 0),
-        LOAD_GLOBAL => fetch_global::<FETCH>(globals, word.imm() as usize),
-        LOAD_CONST => {
-            let Literal::Word(lit) = *fetch_const::<FETCH>(constants, word.imm() as usize) else {
-                return Step::Cold;
-            };
-            lit
-        }
-        STORE_GLOBAL => {
-            let global = word.imm() as usize;
-            if (2..=4).contains(&global) {
-                return Step::Cold;
-            }
-            store_global::<FETCH>(globals, global, regs.get(a));
-            return Step::Next;
-        }
-        LOAD_UPVALUE => {
-            let Some(v) = read_record_word::<OBJECT>(heap, closure, K::Closure, 1 + b) else {
-                return Step::Cold;
-            };
-            v
-        }
-        LOAD_CELL => {
-            let Some(v) = read_record_word::<OBJECT>(heap, regs.get(b), K::Cell, 0) else {
-                return Step::Cold;
-            };
-            v
-        }
-        MOVE => regs.get(b),
-        CHECK_BINDING => {
-            return if regs.get(a) != fetch_global::<FETCH>(globals, b) {
-                Step::Next
-            } else {
-                Step::Cold
-            };
-        }
-        CHECK_FUEL => return Step::Next,
-        JUMP => return Step::Jump(word.imm()),
-        JUMP_IF_FALSE | JUMP_IF_TRUE => {
-            let Some(test) = as_bool::<VALUE>(regs.get(a)) else {
-                return Step::Cold;
-            };
-            return if test == (opcode == JUMP_IF_TRUE) {
-                Step::Jump(word.imm())
-            } else {
-                Step::Next
-            };
-        }
-        TO_NUMBER | TO_NUMERIC => {
-            let Some(n) = as_number::<VALUE>(regs.get(b)) else {
-                return Step::Cold;
-            };
-            V::number(n)
-        }
-        NOT => {
-            let Some(test) = self::truthy::<VALUE>(regs.get(b)) else {
-                return Step::Cold;
-            };
-            V::bool(!test)
-        }
-        STRICT_EQ => {
-            let Some(eq) = self::strictly_equal::<VALUE>(regs.get(b), regs.get(word.c())) else {
-                return Step::Cold;
-            };
-            V::bool(eq)
-        }
-        IS_OBJECT => V::bool(is_object::<VALUE>(regs.get(b))),
-        ADD | INCREMENT => numeric!(Add),
-        SUB | DECREMENT => numeric!(Sub),
-        MUL => numeric!(Mul),
-        DIV => numeric!(Div),
-        MOD => numeric!(Mod),
-        LT => numeric!(Lt),
-        LE => numeric!(Le),
-        GT => numeric!(Gt),
-        GE => numeric!(Ge),
-        _ => return Step::Cold,
-    };
-    regs.set(a, v);
-    Step::Next
-}
-
-#[inline(never)]
-fn step_rare<const FETCH: bool, const VALUE: bool, R: RegAccess>(
-    word: Word,
-    regs: &mut R,
-    helpers: Option<&[Option<V>]>,
-    bitwise_enabled: bool,
-) -> Step {
-    use dispatch::*;
-    let (a, b) = (word.a(), word.b());
-    let opcode = word.opcode();
-    let v = match opcode {
-        JUMP_IF_FALSE | JUMP_IF_TRUE => {
-            let Some(test) = self::truthy::<VALUE>(regs.get(a)) else {
-                return Step::Cold;
-            };
-            return if test == (opcode == JUMP_IF_TRUE) {
-                Step::Jump(word.imm())
-            } else {
-                Step::Next
-            };
-        }
-        EQ => {
-            let Some(eq) = self::loosely_equal::<VALUE>(regs.get(b), regs.get(word.c())) else {
-                return Step::Cold;
-            };
-            V::bool(eq)
-        }
-        BIT_AND | BIT_OR | BIT_XOR | SHL | SHR | USHR => {
-            let (true, Some(x), Some(y)) = (
-                bitwise_enabled,
-                as_number::<VALUE>(regs.get(b)),
-                as_number::<VALUE>(regs.get(word.c())),
-            ) else {
-                return Step::Cold;
-            };
-            dispatch::bitwise(opcode, x, y)
-        }
-        CORE_GLOBAL => {
-            let Some(helpers) = helpers else {
-                return Step::Cold;
-            };
-            let entry = if FETCH {
-                *ops::table_get(helpers, b)
-            } else {
-                match helpers.get(b) {
-                    Some(v) => *v,
-                    None => return Step::Cold,
-                }
-            };
-            let Some(helper) = entry else {
-                return Step::Cold;
-            };
-            helper
-        }
-        _ => return Step::Cold,
-    };
-    regs.set(a, v);
-    Step::Next
 }
 
 #[inline(always)]
@@ -612,12 +413,28 @@ pub(super) fn run<
                     realm.seeded(counts::Seed::SiteMiss),
                     realm.seeded(counts::Seed::FeedbackRows),
                 );
-                let const_strings_ok = strings_v6
-                    && !realm.constant_strings_stale
-                    && !realm.seeded(counts::Seed::ConstantStrings)
-                    && realm.constant_strings.len() == p.constants.len();
-                let const_strings = &realm.constant_strings[..];
-                let string_gen = realm.string_generation;
+                #[cfg(debug_assertions)]
+                let metered_debug_flags = {
+                    let mut f = 0u8;
+                    if strings_v6
+                        && !realm.constant_strings_stale
+                        && !realm.seeded(counts::Seed::ConstantStrings)
+                        && realm.constant_strings.len() == p.constants.len()
+                    {
+                        f |= METERED_CONST_STR;
+                    }
+                    if strings_v6
+                        && !realm.constant_strings_stale
+                        && !realm.seeded(counts::Seed::EngineNames)
+                        && !seeded
+                    {
+                        f |= METERED_TYPEOF;
+                    }
+                    if !seeded && realm.work_reading.get().is_none() {
+                        f |= METERED_STR_EQ;
+                    }
+                    f
+                };
                 let state = &mut realm.state;
                 let mut feedback = Some(&mut realm.feedback);
                 let mut inline: Option<InlineReadsRaw<'_>> = None;
@@ -652,8 +469,13 @@ pub(super) fn run<
                         Step::Cold => {}
                     }
                     if word.rare() {
-                        match step_rare::<FETCH, VALUE, _>(word, &mut fp, helpers, bitwise_enabled)
-                        {
+                        match step_rare::<FETCH, VALUE, _>(
+                            word,
+                            &mut fp,
+                            closure,
+                            helpers,
+                            bitwise_enabled,
+                        ) {
                             Step::Next => continue,
                             Step::Jump(target) => {
                                 debug_assert_eq!(cur, span_limit);
@@ -664,13 +486,7 @@ pub(super) fn run<
                         }
                     }
                     let op = word.opcode();
-                    let read = if op == dispatch::LOAD_CONST {
-                        if const_strings_ok {
-                            inline_constant::<FETCH>(word, &p.constants, const_strings, string_gen)
-                        } else {
-                            None
-                        }
-                    } else if op == dispatch::GET_PROP || op == dispatch::GET_ELEM {
+                    let read = if op == dispatch::GET_PROP || op == dispatch::GET_ELEM {
                         let ir = inline.get_or_insert_with(|| {
                             InlineReadsRaw::new(
                                 &state.heap,
@@ -688,6 +504,33 @@ pub(super) fn run<
                             counts::bump(&state.counts.inline_reads, 1);
                         }
                         read
+                    } else if op == dispatch::LOAD_CONST
+                        || op == dispatch::TYPE_OF
+                        || op == dispatch::STRICT_EQ
+                    {
+                        #[cfg(debug_assertions)]
+                        let flags = metered_debug_flags;
+                        #[cfg(not(debug_assertions))]
+                        let flags = {
+                            let mut f = METERED_STR_EQ;
+                            if strings_v6 && !realm.constant_strings_stale {
+                                f |= METERED_TYPEOF;
+                                if realm.constant_strings.len() == p.constants.len() {
+                                    f |= METERED_CONST_STR;
+                                }
+                            }
+                            f
+                        };
+                        step_metered::<FETCH, VALUE, OBJECT, _>(
+                            word,
+                            &fp,
+                            &p.constants,
+                            &realm.constant_strings,
+                            &realm.typeof_cache,
+                            &state.heap,
+                            realm.string_generation,
+                            flags,
+                        )
                     } else {
                         None
                     };
@@ -933,8 +776,12 @@ pub(super) fn run<
                             Err(e) => return Err(e),
                         }
                     }
-                } else if opcode == dispatch::CALL && !call_seeded {
-                    let argc = (word.0 >> 44) as u8 as usize;
+                } else if (opcode == dispatch::CALL
+                    || (opcode == dispatch::CALL_WINDOWED && !body.windows))
+                    && !call_seeded
+                {
+                    let argc = ((word.0 >> 44) as u8 as usize)
+                        + usize::from(opcode == dispatch::CALL_WINDOWED);
                     if argc <= 9 {
                         let target = fp.get(word.b());
                         let resolved = if target == last_closure {
@@ -1214,6 +1061,7 @@ pub(super) fn run<
                                 match step_rare::<FETCH, VALUE, _>(
                                     word,
                                     &mut regs,
+                                    closure,
                                     helpers,
                                     bitwise_enabled,
                                 ) {

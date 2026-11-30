@@ -8,6 +8,7 @@
 mod dispatch;
 mod inline;
 mod ops;
+mod step;
 
 use crate::{JsValue as V, Realm, Run};
 use exact_js_vm_api::Host;

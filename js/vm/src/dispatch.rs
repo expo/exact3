@@ -25,14 +25,16 @@ macro_rules! opcode {
 }
 opcode! {
     LoadConst => LOAD_CONST, LoadInt => LOAD_INT, LoadUndef => LOAD_UNDEF,
-    LoadNull => LOAD_NULL, LoadBool => LOAD_BOOL, LoadGlobal => LOAD_GLOBAL,
-    StoreGlobal => STORE_GLOBAL, LoadUpvalue => LOAD_UPVALUE, LoadCell => LOAD_CELL,
+    LoadNull => LOAD_NULL, LoadBool => LOAD_BOOL, LoadClosure => LOAD_CLOSURE,
+    LoadGlobal => LOAD_GLOBAL, StoreGlobal => STORE_GLOBAL,
+    LoadUpvalue => LOAD_UPVALUE, LoadCell => LOAD_CELL,
     Move => MOVE, CheckBinding => CHECK_BINDING, CheckFuel => CHECK_FUEL,
-    ToNumber => TO_NUMBER, ToNumeric => TO_NUMERIC, Add => ADD, Sub => SUB,
+    ToNumber => TO_NUMBER, ToNumeric => TO_NUMERIC, Neg => NEG, Add => ADD, Sub => SUB,
     Increment => INCREMENT, Decrement => DECREMENT, Mul => MUL, Div => DIV,
     Mod => MOD, Lt => LT, Le => LE, Gt => GT, Ge => GE, Not => NOT,
-    StrictEq => STRICT_EQ, Eq => EQ, IsObject => IS_OBJECT, BitAnd => BIT_AND,
-    BitOr => BIT_OR, BitXor => BIT_XOR, Shl => SHL, Shr => SHR, UShr => USHR,
+    StrictEq => STRICT_EQ, Eq => EQ, IsObject => IS_OBJECT, TypeOf => TYPE_OF,
+    BitNot => BIT_NOT, BitAnd => BIT_AND, BitOr => BIT_OR, BitXor => BIT_XOR,
+    Shl => SHL, Shr => SHR, UShr => USHR,
     CoreGlobal => CORE_GLOBAL, GetProp => GET_PROP, GetElem => GET_ELEM;
     Jump => JUMP, JumpIfTrue => JUMP_IF_TRUE, JumpIfFalse => JUMP_IF_FALSE
 }
@@ -52,9 +54,12 @@ const IMMEDIATE: [bool; 256] = {
 /// The opcodes `step_rare` completes.
 const RARE: [bool; 256] = {
     let mut table = [false; 256];
+    table[LOAD_CLOSURE as usize] = true;
+    table[NEG as usize] = true;
     table[JUMP_IF_TRUE as usize] = true;
     table[JUMP_IF_FALSE as usize] = true;
     table[EQ as usize] = true;
+    table[BIT_NOT as usize] = true;
     table[BIT_AND as usize] = true;
     table[BIT_OR as usize] = true;
     table[BIT_XOR as usize] = true;
@@ -70,12 +75,15 @@ const RARE: [bool; 256] = {
 const SPAN_CASES: [bool; 256] = {
     let mut table = [false; 256];
     table[STORE_GLOBAL as usize] = true;
+    table[LOAD_CLOSURE as usize] = true;
     table[LOAD_UPVALUE as usize] = true;
     table[LOAD_CELL as usize] = true;
+    table[NEG as usize] = true;
     table[NOT as usize] = true;
     table[STRICT_EQ as usize] = true;
     table[EQ as usize] = true;
     table[IS_OBJECT as usize] = true;
+    table[BIT_NOT as usize] = true;
     table[BIT_AND as usize] = true;
     table[BIT_OR as usize] = true;
     table[BIT_XOR as usize] = true;
@@ -308,6 +316,7 @@ impl Word {
             LOAD_UNDEF => V::UNDEFINED,
             LOAD_NULL => V::NULL,
             LOAD_BOOL => V::bool(b != 0),
+            LOAD_CLOSURE => closure,
             LOAD_GLOBAL => globals[self.imm() as usize],
             LOAD_CONST => {
                 let Literal::Word(word) = constants[self.imm() as usize] else {
@@ -357,6 +366,12 @@ impl Word {
                     return false;
                 };
                 V::number(n)
+            }
+            NEG => {
+                let Some(n) = regs[b].as_number() else {
+                    return false;
+                };
+                V::number(-n)
             }
             NOT => {
                 let Some(test) = truthy(regs[b]) else {
@@ -418,6 +433,12 @@ impl Word {
                     return false;
                 };
                 V::bool(equal)
+            }
+            BIT_NOT => {
+                let Some(x) = regs[b].as_number() else {
+                    return false;
+                };
+                V::int(!((x.trunc() % 4294967296.) as i64 as i32))
             }
             BIT_AND | BIT_OR | BIT_XOR | SHL | SHR | USHR => {
                 let (true, Some(x), Some(y)) =

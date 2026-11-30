@@ -723,7 +723,9 @@ impl Realm {
             }
         }
         let v = self.text(bytes)?;
-        self.names.insert(hash, v, &self.state.heap);
+        if self.names.insert(hash, v, &self.state.heap) {
+            self.typeof_cache = [(V::HOLE, 0); 8];
+        }
         Ok(v)
     }
     #[inline(never)]
@@ -1047,28 +1049,37 @@ impl Realm {
             }
             TypeOf => {
                 let v = reg(b);
-                let name = if v.native().is_some() || v.typed_id().is_some() {
-                    "function"
+                let (idx, name) = if v.native().is_some() || v.typed_id().is_some() {
+                    (6usize, "function")
                 } else if v.as_bool().is_some() {
-                    "boolean"
+                    (1, "boolean")
                 } else if v.as_number().is_some() {
-                    "number"
+                    (2, "number")
                 } else if v == V::UNDEFINED {
-                    "undefined"
+                    (0, "undefined")
                 } else {
                     match v.reference() {
-                        Some((K::String, _)) => "string",
-                        Some((K::BigInt, _)) => "bigint",
-                        Some((K::Proxy, _)) if self.proxy_flags(v) & 1 != 0 => "function",
+                        Some((K::String, _)) => (3, "string"),
+                        Some((K::BigInt, _)) => (5, "bigint"),
+                        Some((K::Proxy, _)) if self.proxy_flags(v) & 1 != 0 => (6, "function"),
                         Some((
                             K::Closure | K::Class | K::NativeFn | K::BuiltinFn | K::BoundFn,
                             _,
-                        )) => "function",
-                        Some((K::Symbol, _)) => "symbol",
-                        _ => "object",
+                        )) => (6, "function"),
+                        Some((K::Symbol, _)) => (4, "symbol"),
+                        _ => (7, "object"),
                     }
                 };
-                self.name_string(name.as_bytes())?
+                let bytes = name.as_bytes();
+                let res = self.name_string(bytes)?;
+                if self.fuel_version() >= 6
+                    && !self.seeded(counts::Seed::EngineNames)
+                    && !self.constant_strings_stale
+                    && self.names.get(strings::name_hash(bytes)) == Some(res)
+                {
+                    self.typeof_cache[idx] = (res, self.string_generation);
+                }
+                res
             }
             StrictEq => V::bool(self.equal(reg(b), reg(c))?),
             Eq => V::bool(self.abstract_equal(reg(b), reg(c), host)?),

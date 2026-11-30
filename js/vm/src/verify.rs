@@ -559,6 +559,7 @@ fn write_before_read_prefix(
             | Op::LoadUndef
             | Op::LoadNull
             | Op::LoadBool
+            | Op::LoadClosure
             | Op::LoadGlobal
             | Op::LoadUpvalue => {
                 let dst = a as usize;
