@@ -197,6 +197,7 @@ struct Frame {
     /// The registers below this one hold the function's locals: entry code
     /// writes them, so no later store may move that write elsewhere.
     locals_end: Reg,
+    loop_numbers: Vec<(u64, Reg)>,
 }
 impl Frame {
     fn new(name: &str, args: u32) -> Self {
@@ -223,6 +224,7 @@ impl Frame {
             in_switch: false,
             last: None,
             locals_end: 0,
+            loop_numbers: Vec::new(),
         }
     }
 }

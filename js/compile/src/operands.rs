@@ -99,6 +99,11 @@ impl<'a> Compiler<'a> {
     /// runs: a local's own register, checked if its initialisation is not
     /// proven, or the value of any other expression.
     pub(super) fn operand(&mut self, x: &'a Expr) -> Result<Reg> {
+        if let ExprKind::Number(n) = x.kind {
+            if let Some(r) = self.cached_number(n.to_bits()) {
+                return Ok(r);
+            }
+        }
         if let ExprKind::Local(id) = x.kind {
             // A binding check emitted here reports the name's source range.
             let previous = self.position.replace(x.span);
@@ -279,7 +284,7 @@ impl<'a> Compiler<'a> {
                     };
                     if !self.m.symbols[id].immutable {
                         if let Some(r) = self.direct(id) {
-                            let one = self.number(1.);
+                            let one = self.number_operand(1.);
                             self.emit(step, &[r, r, one]);
                             return Ok(());
                         }

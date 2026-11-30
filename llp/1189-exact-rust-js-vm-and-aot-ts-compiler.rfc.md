@@ -879,3 +879,5 @@ Under fuel schedule 11 the compiler emits forms that make no object where none c
 | §7 | Test262 per directory against both baselines, with frozen-intrinsic pass |
 
 A pre-test loop enters through its test and branches back on truth after the update. A post-test loop enters through the body. Continue and iterator closing retain their original targets, and the initial test forgets proofs from the skipped body. The counted indexed sum keeps the forward test used by the verified byte-view reduction.
+
+A rotated loop can load numeric literals and the increment's unit before its first test. These loads neither allocate nor call user code. The loop borrows each value for scalar operands and copies it for a writable expression result. The enclosing frame owns the register through the last test. Computed expressions, property reads and coercions stay at their original evaluation points.

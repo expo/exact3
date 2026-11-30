@@ -713,7 +713,10 @@ impl<'a> Compiler<'a> {
     }
     fn expression(&mut self, x: &'a Expr) -> Result<Reg> {
         Ok(match &x.kind {
-            ExprKind::Number(n) => self.number(*n),
+            ExprKind::Number(n) => match self.cached_number(n.to_bits()) {
+                Some(r) => self.value(Op::Move, &[r]),
+                None => self.number(*n),
+            },
             ExprKind::String(b) => self.text(b),
             ExprKind::BigInt(hex) => {
                 let k = self.string(hex);
@@ -1011,7 +1014,7 @@ impl<'a> Compiler<'a> {
         if self.seeded(|s| s.update_temporaries) {
             let old = self.read_place(&p);
             let old = self.value(Op::ToNumeric, &[old]);
-            let one = self.number(1.);
+            let one = self.number_operand(1.);
             let new = self.value(step, &[old, one]);
             self.store(&p, new);
             return Ok(if prefix { new } else { old });
@@ -1019,7 +1022,7 @@ impl<'a> Compiler<'a> {
         if let Place::Binding(id) = p {
             if !self.m.symbols[id].immutable {
                 if let Some(r) = self.direct(id) {
-                    let one = self.number(1.);
+                    let one = self.number_operand(1.);
                     return Ok(if prefix {
                         let new = self.value(step, &[r, one]);
                         self.emit(Op::Move, &[r, new]);
@@ -1038,7 +1041,7 @@ impl<'a> Compiler<'a> {
         } else {
             self.value(Op::ToNumeric, &[old])
         };
-        let one = self.number(1.);
+        let one = self.number_operand(1.);
         let new = self.value(step, &[old, one]);
         self.store(&p, new);
         Ok(if prefix { new } else { old })

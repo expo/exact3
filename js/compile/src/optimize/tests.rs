@@ -584,3 +584,39 @@ export function step(n) {
         "gv0fgv1fgvdIN1Rab"
     );
 }
+
+#[test]
+fn only_numeric_literals_leave_a_loop() {
+    let source = r#"
+export function step(n) {
+    let reads=0, conversions=0, s=0;
+    const o={get bound(){ reads++; return {valueOf(){ conversions++; return n; }}; }};
+    for(let i=0;i<o.bound;i++) { s+=i*3; }
+    return [s,reads,conversions].join("/");
+}"#;
+    let module = exact_js_syntax::parse(source, Mode::Module, &Default::default()).unwrap();
+    let a = compile_artifact(&module).unwrap();
+    let loop_loads = |a: &bytecode::BytecodeArtifact| {
+        a.functions.iter().find_map(|f| {
+            let g = Graph::decode(f);
+            let mut range = g.sites.iter().enumerate().find_map(|(pc, site)| {
+                let Site::Charged(i) = site else {return None};
+                match i.normal() {
+                    super::Normal::Test(to) | super::Normal::Jump(to) if to < pc => Some(to..pc),
+                    _ => None,
+                }
+            })?;
+            Some(range.any(|pc| matches!(g.sites[pc], Site::Charged(i) if i.op == super::Op::LoadInt && [1,3].contains(&i.args[1]))))
+        }).expect("counted loop")
+    };
+    assert!(loop_loads(
+        &crate::compile_artifact_for_schedule_11(&module).unwrap()
+    ));
+    assert!(!loop_loads(&a));
+    assert_eq!(turn(&mut realm(source, Form::Current), 3), "9/4/4");
+    let seed = source.replace(
+        "for(let i=0;i<o.bound",
+        "const bound=+o.bound; for(let i=0;i<bound",
+    );
+    assert_eq!(turn(&mut realm(&seed, Form::Current), 3), "9/1/1");
+}

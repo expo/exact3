@@ -1,5 +1,6 @@
 use super::*;
 mod iterator;
+mod literals;
 use iterator::ForOfStep;
 impl<'a> Compiler<'a> {
     pub(super) fn bind(&mut self, p: &'a Pattern, v: Reg) -> Result<()> {
@@ -385,6 +386,8 @@ impl<'a> Compiler<'a> {
                     && test
                         .as_ref()
                         .is_some_and(|c| *post || !Self::indexed_sum(c, body));
+                let numbers =
+                    bottom.then(|| self.loop_literals(test.as_ref(), update.as_ref(), body));
                 let initial_test = (bottom && !post).then(|| self.jump(Op::Jump, &[]));
                 let at_test = self.proofs();
                 let head = self.pc();
@@ -422,6 +425,9 @@ impl<'a> Compiler<'a> {
                     self.back(head);
                 }
                 self.resolve_exits(end);
+                if let Some(start) = numbers {
+                    self.frame().loop_numbers.truncate(start);
+                }
                 self.forget(proofs);
                 self.close();
             }
