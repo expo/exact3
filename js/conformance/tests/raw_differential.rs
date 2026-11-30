@@ -722,8 +722,25 @@ export function run(round){
 
 #[test]
 fn operands_keep_their_kind_through_computation_and_calls() {
-    let ops = [
+    let identity_ops = [
         "x",
+        "cell(x)",
+        "rethrow(x)",
+        "rest(0,x)",
+        "field(x).v",
+        "new C(x).x",
+        "pass(x)",
+        "box.x=x",
+        "array[0]=x",
+        "(box[key]=x,box[key])",
+        "globalValue(x)",
+        "new Derived(x).fromBase()",
+        "recursiveValue(x)",
+        "yielded(x)",
+        "firstValue(x)",
+        "[,,x][2]",
+    ];
+    let ops = [
         "!x",
         "typeof x",
         "+x",
@@ -753,26 +770,25 @@ fn operands_keep_their_kind_through_computation_and_calls() {
         "delete box[key]",
         "[x,...[y]][0]",
         "({...x}).x",
-        "cell(x)",
-        "rethrow(x)",
-        "rest(0,x)",
-        "field(x).v",
         "wmap(x)",
         "(bytes[0]=x,bytes[0])",
         "String(x).charCodeAt(0)",
-        "new C(x).x",
         "x ? y : x",
         "x.x",
         "x[0]",
         "x(y)",
-        "pass(x)",
         "pass.call(x,y)",
-        "box.x=x",
-        "array[0]=x",
-        "(box[key]=x,box[key])",
+        "x + 2n",
+        "/xy/.test(x)",
+        "new TypeError(x).message",
+        "String(x).slice(0,2)",
+        "view.setFloat64(0,x)",
+        "view.getFloat64(0)",
+        "new C(y) instanceof x",
     ];
-    let functions = ops
+    let functions = identity_ops
         .iter()
+        .chain(&ops)
         .map(|op| format!("(x,y)=>({op})"))
         .collect::<Vec<_>>()
         .join(",");
@@ -787,14 +803,25 @@ const map=new WeakMap(),bytes=new Uint8Array(1);
 function wmap(value){map.set(value,1);return map.get(value)}
 async function* asyncSequence(){yield 1}
 function* sequence(){yield 1}
-class C{constructor(x){this.x=x}}
+let stored;
+function globalValue(x){stored=x;return stored}
+function recursiveValue(x){
+  const read=function again(n){return n?again(n-1):x};
+  return read(1);
+}
+function* single(x){yield x}
+function yielded(x){return single(x).next().value}
+function firstValue(x){for(const box of new Set([{x}]))return box.x}
+const view=new DataView(new ArrayBuffer(8));
+class C{constructor(x){this.x=x}get field(){return this.x}}
+class Derived extends C{constructor(x){super(x)}fromBase(){return super.field}}
 const vals=[undefined,null,false,true,-0,0,2147483647,-2147483648,
   1.5,2**32,NaN,Infinity,-Infinity,'xy',key,1n,pass,{},[1],new C(),
   new Map(),new Set(),new WeakMap(),new Uint8Array([7]),new ArrayBuffer(3),
   new Date(0),new Error('e'),sequence(),Object.create(null),new Proxy({x:2},{}),
   C,pass.bind(null),Object(3),new WeakSet(),Promise.resolve(2),[1].values(),
   asyncSequence(),new DataView(new ArrayBuffer(8)),Array.isArray,
-  new Uint16Array([257]),Symbol.iterator];
+  new Uint16Array([257]),Symbol.iterator,/xy/];
 const ops=[OPS];
 export function run(round){
   let sum=0;
@@ -802,19 +829,21 @@ export function run(round){
   const stride=round===0?8:1;
   for(let i=0;i<vals.length;i+=stride){
     const x=vals[i];let next=i+round;
-    for(const op of ops){
-      const y=vals[next++%vals.length];
-      let code;
-      try{const v=op(x,y);code=(v===x?1:2)+(Object.is(v,-0)?4:0)+(v?8:0);
+    for(let j=0;j<ops.length;j++){
+      const y=vals[next++%vals.length],op=ops[j];
+      let code,v,returned=false;
+      try{v=op(x,y);returned=true;code=(v===x?1:2)+(Object.is(v,-0)?4:0)+(v?8:0);
         if(typeof v==='number')code+=(v|0)&255;
         if(typeof v==='string')code+=v.length;
       }catch(e){code=e.name==='TypeError'?32:64}
+      if(j<IDENTITIES && (!returned||!Object.is(v,x)))throw "identity "+j+"/"+i;
       sum=(sum*31+code)|0;
     }
   }
   return String(sum);
 }"#
-    .replace("OPS", &functions);
+    .replace("OPS", &functions)
+    .replace("IDENTITIES", &identity_ops.len().to_string());
     let (units, code) = compile_with_units(&source);
     assert_eq!(
         run_with_snapshot_fork_restore(units, &code, Core::All),
