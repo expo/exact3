@@ -176,6 +176,7 @@ impl Realm {
             .as_number()
             .ok_or_else(type_error)? as u32)
     }
+    #[inline]
     pub(super) fn pop(&mut self) -> Frame {
         self.take_derived_fields();
         if self
@@ -401,6 +402,7 @@ impl Realm {
             }
         }
     }
+    #[inline]
     pub(crate) fn special_return(&self) -> bool {
         let depth = self.frames.len();
         self.pause.is_some()
@@ -412,6 +414,7 @@ impl Realm {
             || self.frames.last().unwrap().iterator_result()
     }
 
+    #[inline]
     pub(crate) fn constructor_result(&self, value: V) -> V {
         match self.constructors.last() {
             Some(entry) if self.frames.len() == entry.depth && !value.is_object() => entry.receiver,
@@ -1047,6 +1050,7 @@ impl Realm {
 
 /// Whether the turn's string constants answer as `constant_string` would,
 /// without refreshing them.
+#[inline]
 pub(crate) fn state_strings_current(realm: &Realm) -> bool {
     realm.fuel_version() >= 6
         && !realm.seeded(counts::Seed::ConstantStrings)

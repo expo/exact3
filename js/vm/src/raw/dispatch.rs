@@ -496,7 +496,7 @@ impl<'a> InlineReadsRaw<'a> {
         (made == generation).then_some((dest as usize, value, bytes.len() as u64))
     }
 
-    #[inline(always)]
+    #[inline]
     fn execute<const FETCH: bool, const VALUE: bool, const OBJECT: bool, R: RegAccess>(
         &mut self,
         word: Word,
@@ -514,7 +514,6 @@ impl<'a> InlineReadsRaw<'a> {
         Some((a as usize, value, 0))
     }
 
-    #[inline(always)]
     fn property<const FETCH: bool, const OBJECT: bool>(
         &mut self,
         receiver: V,
@@ -694,7 +693,6 @@ impl<'a> InlineReadsRaw<'a> {
     }
 }
 
-#[inline(always)]
 #[allow(clippy::too_many_arguments)]
 fn store_hit_values<const FETCH: bool, const VALUE: bool, const OBJECT: bool>(
     state: &mut crate::State,
@@ -927,7 +925,7 @@ pub(super) fn run<
                 let mut extra = 0u64;
                 let mut cur = ip;
                 let mut span_limit = ops::code_ptr_seek(ip, span);
-                let mut jumped = false;
+                let mut next_ip = span_limit;
                 let mut used = span;
                 #[cfg(debug_assertions)]
                 let span_seeds = (
@@ -964,6 +962,7 @@ pub(super) fn run<
                     if (seeded && word.seeded_general()) || (record_words && word.reads_record()) {
                         cold = Some(word);
                         used = ptr_diff(cur, ip);
+                        next_ip = cur;
                         break;
                     }
                     match step::<FETCH, VALUE, OBJECT, _>(
@@ -976,9 +975,8 @@ pub(super) fn run<
                     ) {
                         Step::Next => continue,
                         Step::Jump(target) => {
-                            used = ptr_diff(cur, ip);
-                            ip = ops::code_ptr_seek(code_base, target as usize);
-                            jumped = true;
+                            debug_assert_eq!(cur, span_limit);
+                            next_ip = ops::code_ptr_seek(code_base, target as usize);
                             break;
                         }
                         Step::Cold => {}
@@ -988,9 +986,8 @@ pub(super) fn run<
                         {
                             Step::Next => continue,
                             Step::Jump(target) => {
-                                used = ptr_diff(cur, ip);
-                                ip = ops::code_ptr_seek(code_base, target as usize);
-                                jumped = true;
+                                debug_assert_eq!(cur, span_limit);
+                                next_ip = ops::code_ptr_seek(code_base, target as usize);
                                 break;
                             }
                             Step::Cold => {}
@@ -1017,17 +1014,17 @@ pub(super) fn run<
                         extra += fuel;
                         let new_end = (span as u64).min(remaining - extra) as usize;
                         span_limit = ops::code_ptr_seek(ip, new_end);
+                        next_ip = span_limit;
+                        used = new_end;
                         fp.set(dest, value);
                         continue;
                     }
                     cold = Some(word);
                     used = ptr_diff(cur, ip);
+                    next_ip = cur;
                     break;
                 }
-                if !jumped {
-                    used = ptr_diff(cur, ip);
-                    ip = cur;
-                }
+                ip = next_ip;
                 #[cfg(test)]
                 {
                     realm.block_debits += 1;

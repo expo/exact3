@@ -8,6 +8,7 @@ pub(super) const DISCARD: u32 = u32::MAX;
 pub(super) const NATIVE_LIMIT: u32 = 32;
 
 impl Realm {
+    #[inline]
     pub(super) fn store_call(&mut self, dest: u32, result: Option<V>) -> Run<Control> {
         if let Some(value) = result {
             if dest != DISCARD {

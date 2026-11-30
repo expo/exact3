@@ -106,6 +106,9 @@ pub(super) fn decode_value(v: V) -> RawValue {
     if tag.wrapping_sub(0x7ff9) > 6 {
         return RawValue::Number(f64::from_bits(bits));
     }
+    if tag == 0x7ffc {
+        return RawValue::Number((bits as i32) as f64);
+    }
     debug_assert!((0x7ff9..=0x7fff).contains(&tag));
     unsafe {
         match tag {
@@ -115,7 +118,6 @@ pub(super) fn decode_value(v: V) -> RawValue {
                 debug_assert!((bits as u8) <= 1);
                 RawValue::Bool(core::mem::transmute::<u8, bool>(bits as u8))
             }
-            0x7ffc => RawValue::Number((bits as i32) as f64),
             0x7ffd => {
                 let kind_byte = (bits >> 32) as u8;
                 debug_assert!((kind_byte as usize) < 35);
