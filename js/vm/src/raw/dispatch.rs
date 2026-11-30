@@ -944,6 +944,7 @@ pub(super) fn run<
                 } else if OBJECT
                     && opcode == dispatch::GET_ELEM
                     && !realm.seeded(counts::Seed::KeyedWalk)
+                    && !realm.seeded(counts::Seed::KeyBytes)
                 {
                     let obj = fp.get(word.b());
                     let key = fp.get(word.c());
