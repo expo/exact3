@@ -103,6 +103,26 @@ mod tests {
     use crate::{HandleKind, JsValue as V};
 
     #[test]
+    fn small_page_store_detaches_before_overwriting_shared_bytes() {
+        use crate::heap::{Heap, Payload};
+        let mut heap = Heap::new(1 << 20);
+        let object = heap
+            .put(
+                HandleKind::Object,
+                Payload::Words(&[V::number(0.0), V::int(7)]),
+                None,
+            )
+            .unwrap();
+        let id = object.handle_id(HandleKind::Object).unwrap();
+        let original = heap.clone();
+        for value in [V::int(11), V::int(13)] {
+            ops::object_word_write_unchecked(&mut heap, id, 1, value);
+            assert_eq!(heap.words(object).unwrap().nth(1), Some(value));
+            assert_eq!(original.words(object).unwrap().nth(1), Some(V::int(7)));
+        }
+    }
+
+    #[test]
     fn numeric_operands_preserve_binary64_bits_and_exclude_handles() {
         let check = |v: V| {
             let expected = v.as_number().map(f64::to_bits);

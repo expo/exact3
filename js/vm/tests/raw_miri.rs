@@ -88,6 +88,11 @@ fn build_full_coverage_module() -> VerifiedBytecode {
     // r10 = closure for helper (func 1, span 0, count 0)
     main.emit(Op::NewClosure, &[10, 1, 0, 0]);
 
+    main.emit(Op::NewArray, &[16]);
+    main.emit(Op::ArrayPush, &[16, 5]);
+    main.emit(Op::LoadConst, &[19, 0]); // computed key "a"
+    main.emit(Op::LoadInt, &[17, 0]);
+
     let loop_head = main.code.len() as u32;
     // r6 = i < limit
     main.emit(Op::Lt, &[6, 3, 4]);
@@ -104,6 +109,14 @@ fn build_full_coverage_module() -> VerifiedBytecode {
     main.emit(Op::SetProp, &[1, 0, 7, 2]); // obj.a = obj.a + 1
     main.emit(Op::Add, &[8, 8, 5]);
     main.emit(Op::SetProp, &[1, 5, 8, 3]); // obj.f = obj.f + 1
+
+    // Repeat computed and dense reads through changes to the same fields.
+    main.emit(Op::GetElem, &[18, 1, 19]);
+    main.emit(Op::SetElem, &[16, 17, 18]);
+    main.emit(Op::GetElem, &[7, 16, 17]);
+    main.emit(Op::GetProp, &[8, 16, 11, 4]); // array.length
+    main.emit(Op::Add, &[2, 2, 7]);
+    main.emit(Op::Add, &[2, 2, 8]);
 
     // Global load + store (U04 + U05)
     main.emit(Op::LoadGlobal, &[9, 1]);
@@ -168,6 +181,9 @@ fn build_full_coverage_module() -> VerifiedBytecode {
     artifact.constants.push(Constant::Number(f64::NAN));
     artifact.constants.push(Constant::Number(f64::INFINITY));
     artifact.constants.push(Constant::String(b"ok".to_vec()));
+    artifact
+        .constants
+        .push(Constant::String(b"length".to_vec()));
     artifact.globals = 2;
     artifact.shapes = vec![vec![]];
     Realm::verify_bytecode(&artifact.encode()).unwrap()
