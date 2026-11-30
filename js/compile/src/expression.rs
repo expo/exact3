@@ -173,8 +173,8 @@ impl<'a> Compiler<'a> {
             // A literal in an outgoing window costs one word in its final
             // slot. Borrowing an invariant register here could force the
             // callee to copy the receiver and its arguments on entry.
-            let r = match x.kind {
-                ExprKind::Number(n) if self.cached_number(n.to_bits()).is_some() => self.number(n),
+            let r = match statement::LoopLiteral::of(x) {
+                Some(literal) if self.cached_literal(literal).is_some() => literal.load(self),
                 _ => self.operand(x)?,
             };
             self.into(r, base + (prefix.len() + i) as u32);
@@ -718,11 +718,12 @@ impl<'a> Compiler<'a> {
         result
     }
     fn expression(&mut self, x: &'a Expr) -> Result<Reg> {
+        use statement::LoopLiteral;
         Ok(match &x.kind {
-            ExprKind::Number(n) => match self.cached_number(n.to_bits()) {
-                Some(r) => self.value(Op::Move, &[r]),
-                None => self.number(*n),
-            },
+            ExprKind::Number(n) => self.literal_value(LoopLiteral::Number(n.to_bits())),
+            ExprKind::Bool(b) => self.literal_value(LoopLiteral::Boolean(*b)),
+            ExprKind::Null => self.literal_value(LoopLiteral::Null),
+            ExprKind::Undefined => self.literal_value(LoopLiteral::Undefined),
             ExprKind::String(b) => self.text(b),
             ExprKind::BigInt(hex) => {
                 let k = self.string(hex);
@@ -733,9 +734,6 @@ impl<'a> Compiler<'a> {
                 let flags = self.string(flags);
                 self.value(Op::RegExpLiteral, &[pattern, flags])
             }
-            ExprKind::Bool(b) => self.value(Op::LoadBool, &[*b as u32]),
-            ExprKind::Null => self.value(Op::LoadNull, &[]),
-            ExprKind::Undefined => self.value(Op::LoadUndef, &[]),
             ExprKind::Local(id) => self.read(*id),
             ExprKind::Global(n) => self.global(n, false),
             ExprKind::Function(f) => self.closure(f)?,

@@ -57,6 +57,14 @@ impl<'a> Compiler<'a> {
 
     fn branch_when(&mut self, x: &'a Expr, truth: bool, exits: &mut Vec<Patch>) -> Result<()> {
         match &x.kind {
+            ExprKind::Bool(value) if self.p.fuel_schedule() >= 12 => {
+                if *value == truth {
+                    let before = self.position.replace(x.span);
+                    exits.push(self.jump(Op::Jump, &[]));
+                    self.position = before;
+                }
+                return Ok(());
+            }
             ExprKind::Unary(op, inner) if op == "!" => {
                 return self.branch_when(inner, !truth, exits);
             }

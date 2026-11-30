@@ -2,6 +2,7 @@ use super::*;
 mod iterator;
 mod literals;
 use iterator::ForOfStep;
+pub(super) use literals::LoopLiteral;
 impl<'a> Compiler<'a> {
     pub(super) fn bind(&mut self, p: &'a Pattern, v: Reg) -> Result<()> {
         match &p.kind {
@@ -380,14 +381,15 @@ impl<'a> Compiler<'a> {
                     }
                     self.stmt(init, vec![])?
                 }
-                let bottom = self.p.fuel_schedule() >= 12
-                    && !self.helpers
+                let hoist = self.p.fuel_schedule() >= 12
                     && self.optimize
+                    && !self.helpers
                     && test
                         .as_ref()
-                        .is_some_and(|c| *post || !Self::indexed_sum(c, body));
-                let numbers =
-                    bottom.then(|| self.loop_literals(test.as_ref(), update.as_ref(), body));
+                        .is_none_or(|c| *post || !Self::indexed_sum(c, body));
+                let bottom = hoist && test.is_some();
+                let literals =
+                    hoist.then(|| self.loop_literals(test.as_ref(), update.as_ref(), body));
                 let initial_test = (bottom && !post).then(|| self.jump(Op::Jump, &[]));
                 let at_test = self.proofs();
                 let head = self.pc();
@@ -425,8 +427,8 @@ impl<'a> Compiler<'a> {
                     self.back(head);
                 }
                 self.resolve_exits(end);
-                if let Some(start) = numbers {
-                    self.frame().loop_numbers.truncate(start);
+                if let Some(start) = literals {
+                    self.frame().loop_literals.truncate(start);
                 }
                 self.forget(proofs);
                 self.close();
@@ -439,8 +441,9 @@ impl<'a> Compiler<'a> {
                 let cursor = self.number(0.);
                 let value = self.reg();
                 let done = self.reg();
-                let first = (self.p.fuel_schedule() >= 12 && self.optimize && !self.helpers)
-                    .then(|| self.jump(Op::Jump, &[]));
+                let literals = (self.p.fuel_schedule() >= 12 && self.optimize && !self.helpers)
+                    .then(|| self.loop_literals(None, None, body));
+                let first = literals.map(|_| self.jump(Op::Jump, &[]));
                 let head = self.pc();
                 let end = if first.is_none() {
                     self.emit(Op::IteratorStep, &[value, iterator, cursor, done]);
@@ -460,6 +463,9 @@ impl<'a> Compiler<'a> {
                     }
                 }
                 self.stmt(body, vec![])?;
+                if let Some(start) = literals {
+                    self.frame().loop_literals.truncate(start);
+                }
                 self.continues();
                 if let Some(first) = first {
                     self.here(first);
@@ -509,6 +515,7 @@ impl<'a> Compiler<'a> {
                 self.here(basic);
                 let index = self.number(0.);
                 let bottom = self.p.fuel_schedule() >= 12 && self.optimize && !self.helpers;
+                let literals = bottom.then(|| self.loop_literals(None, None, body));
                 let first = bottom.then(|| self.jump(Op::Jump, &[]));
                 let head = self.pc();
                 let val = self.reg();
@@ -538,6 +545,9 @@ impl<'a> Compiler<'a> {
                 }
                 self.bind(p, val)?;
                 self.stmt(body, vec![])?;
+                if let Some(start) = literals {
+                    self.frame().loop_literals.truncate(start);
+                }
                 let body_end = self.pc();
                 self.continues();
                 if let Some(first) = first {

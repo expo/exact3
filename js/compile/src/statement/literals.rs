@@ -1,6 +1,35 @@
-//! Numeric literals do not allocate, throw or call user code. Keep a bounded
-//! set in registers outside a loop. A nested function gets its own frame.
+//! Loading a primitive literal does not allocate, throw or call user code.
+//! A loop may keep a bounded set in its frame. A nested function has its own.
 use super::*;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoopLiteral {
+    Number(u64),
+    Boolean(bool),
+    Null,
+    Undefined,
+}
+
+impl LoopLiteral {
+    pub(crate) fn of(x: &Expr) -> Option<Self> {
+        match x.kind {
+            ExprKind::Number(n) => Some(Self::Number(n.to_bits())),
+            ExprKind::Bool(b) => Some(Self::Boolean(b)),
+            ExprKind::Null => Some(Self::Null),
+            ExprKind::Undefined => Some(Self::Undefined),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn load(self, compiler: &mut Compiler<'_>) -> Reg {
+        match self {
+            Self::Number(bits) => compiler.number(f64::from_bits(bits)),
+            Self::Boolean(b) => compiler.value(Op::LoadBool, &[u32::from(b)]),
+            Self::Null => compiler.value(Op::LoadNull, &[]),
+            Self::Undefined => compiler.value(Op::LoadUndef, &[]),
+        }
+    }
+}
 
 impl Compiler<'_> {
     pub(super) fn loop_literals(
@@ -9,59 +38,65 @@ impl Compiler<'_> {
         update: Option<&Expr>,
         body: &Stmt,
     ) -> usize {
-        let start = self.frame().loop_numbers.len();
-        let mut numbers = Vec::new();
+        let start = self.frame().loop_literals.len();
+        let mut values = Vec::new();
         let mut budget = 64;
         for expr in test.into_iter().chain(update) {
-            expression(expr, &mut numbers, &mut budget);
+            expression(expr, &mut values, &mut budget);
         }
-        statement(body, &mut numbers, &mut budget);
-        for bits in numbers {
-            if self.cached_number(bits).is_none() {
-                let r = self.number(f64::from_bits(bits));
-                self.frame().loop_numbers.push((bits, r));
+        statement(body, &mut values, &mut budget);
+        for literal in values {
+            if self.cached_literal(literal).is_none() {
+                let r = literal.load(self);
+                self.frame().loop_literals.push((literal, r));
             }
         }
         self.frame().last = None;
         start
     }
 
-    pub(crate) fn cached_number(&mut self, bits: u64) -> Option<Reg> {
+    pub(crate) fn cached_literal(&mut self, literal: LoopLiteral) -> Option<Reg> {
         self.frame()
-            .loop_numbers
+            .loop_literals
             .iter()
             .rev()
-            .find(|(k, _)| *k == bits)
+            .find(|(k, _)| *k == literal)
             .map(|p| p.1)
     }
 
+    pub(crate) fn literal_value(&mut self, literal: LoopLiteral) -> Reg {
+        match self.cached_literal(literal) {
+            Some(r) => self.value(Op::Move, &[r]),
+            None => literal.load(self),
+        }
+    }
+
     pub(crate) fn number_operand(&mut self, n: f64) -> Reg {
-        self.cached_number(n.to_bits())
+        self.cached_literal(LoopLiteral::Number(n.to_bits()))
             .unwrap_or_else(|| self.number(n))
     }
 }
 
-fn expression(x: &Expr, out: &mut Vec<u64>, budget: &mut usize) {
+fn expression(x: &Expr, out: &mut Vec<LoopLiteral>, budget: &mut usize) {
     if *budget == 0 || out.len() == 8 {
         return;
     }
     *budget -= 1;
+    let literal = if matches!(x.kind, ExprKind::Update(_, _, _)) {
+        Some(LoopLiteral::Number(1f64.to_bits()))
+    } else {
+        LoopLiteral::of(x)
+    };
+    if let Some(literal) = literal {
+        if !out.contains(&literal) {
+            out.push(literal);
+        }
+        return;
+    }
     match &x.kind {
-        ExprKind::Number(n) => {
-            if !out.contains(&n.to_bits()) {
-                out.push(n.to_bits());
-            }
-        }
-        ExprKind::Update(_, _, _) => {
-            if !out.contains(&1f64.to_bits()) {
-                out.push(1f64.to_bits());
-            }
-        }
-        ExprKind::Binary(op, a, b) | ExprKind::Assign(op, a, b) => {
+        ExprKind::Binary(_, a, b) | ExprKind::Assign(_, a, b) => {
             expression(a, out, budget);
-            if !matches!(op.as_str(), "&&" | "||" | "??" | "&&=" | "||=" | "??=") {
-                expression(b, out, budget);
-            }
+            expression(b, out, budget);
         }
         ExprKind::Member(a, Key::Computed(b)) => {
             expression(a, out, budget);
@@ -72,7 +107,7 @@ fn expression(x: &Expr, out: &mut Vec<u64>, budget: &mut usize) {
     }
 }
 
-fn statement(stmt: &Stmt, out: &mut Vec<u64>, budget: &mut usize) {
+fn statement(stmt: &Stmt, out: &mut Vec<LoopLiteral>, budget: &mut usize) {
     if *budget == 0 || out.len() == 8 {
         return;
     }

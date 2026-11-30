@@ -99,10 +99,8 @@ impl<'a> Compiler<'a> {
     /// runs: a local's own register, checked if its initialisation is not
     /// proven, or the value of any other expression.
     pub(super) fn operand(&mut self, x: &'a Expr) -> Result<Reg> {
-        if let ExprKind::Number(n) = x.kind {
-            if let Some(r) = self.cached_number(n.to_bits()) {
-                return Ok(r);
-            }
+        if let Some(r) = statement::LoopLiteral::of(x).and_then(|v| self.cached_literal(v)) {
+            return Ok(r);
         }
         if let ExprKind::Local(id) = x.kind {
             // A binding check emitted here reports the name's source range.
