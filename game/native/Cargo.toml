@@ -17,7 +17,8 @@ exact-gpu-device.workspace = true
 exact-gpu-wgpu = { workspace = true, optional = true }
 winit = "0.30.13"
 
-# The Metal screen (`metal::run`), which a binary selects at build.
+# The Metal screen: `metal::run`, which a binary selects at build, and on a Mac
+# the screen `run` chooses for a game that gave its bundle.
 [target.'cfg(target_os = "macos")'.dependencies]
 exact-gpu-manifest.workspace = true
 exact-gpu-metal = { path = "../../gpu/metal" }
@@ -37,8 +38,9 @@ exact-game-replay.workspace = true
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 exact-gpu-bake = { path = "../../gpu/bake" }
 
-# The wgpu screen, the default (`run`). A binary on the Metal screen alone
-# (`metal::run`) builds without it, and then links no wgpu.
+# The wgpu screen, the default (`run`). On a Mac a binary that has it holds both
+# screens, and `run` chooses between them at start. A binary on the Metal screen
+# alone (`metal::run`) builds without it, and then links no wgpu.
 [features]
 default = ["wgpu"]
 wgpu = ["dep:exact-gpu-wgpu"]
@@ -53,6 +55,15 @@ required-features = ["wgpu"]
 
 [[example]]
 name = "wharf"
+required-features = ["wgpu"]
+
+# The default entry's driver, a check's and no game's example: Wharf started
+# through `run` with its bundle beside the executable. It is built as an
+# example so that the checks that run it find it beside the examples
+# (`tests/links.rs`, `tests/window.rs`).
+[[example]]
+name = "default-entry"
+path = "tests/driver/default_entry.rs"
 required-features = ["wgpu"]
 
 # A window's checks run on the main thread, which owns the window.

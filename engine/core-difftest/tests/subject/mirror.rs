@@ -41,10 +41,11 @@ impl Mirror {
         let mut r = Bytes(bytes);
         while !r.0.is_empty() {
             let raw = r.take(1)?[0];
-            let tag = raw & 0x1f;
+            let tag = raw & 0x0f;
             let precision = raw & 0x20 != 0;
             let presentation = raw & 0x40 != 0;
-            if (precision || presentation) && !matches!(tag, 4 | 5 | 7) {
+            let extended = raw & 0x10 != 0;
+            if (precision || presentation || extended) && !matches!(tag, 4 | 5 | 7) {
                 return Err(format!("presentation on non-layout tag {tag}"));
             }
             if tag == 9 {
@@ -95,7 +96,9 @@ impl Mirror {
                                     unreachable!()
                                 };
                                 let leading = f32::from_le_bytes([a, b, c, d]);
-                                if said > 3
+                                let kind = said & !1;
+                                if !matches!(kind, 0 | 2 | 6 | 10 | 18)
+                                    || kind == 18 && leading != 0.
                                     || u16::from_le_bytes([lo, hi]) > 1000
                                     || !leading.is_finite()
                                     || leading < 0.
@@ -108,8 +111,24 @@ impl Mirror {
                                     return Err("invalid point font size".into());
                                 }
                             }
-                            if flags > 63
-                                || alignment > 6
+                            if flags & 128 != 0 {
+                                let fields = r.take(1)?[0];
+                                if fields == 0 || fields & !31 != 0 || fields & 24 == 24 {
+                                    return Err("unknown extended text fields".into());
+                                }
+                                if fields & 1 != 0 && r.take(2)? == [0, 0] {
+                                    return Err("absent encoded family".into());
+                                }
+                                for bit in [2, 4] {
+                                    if fields & bit != 0 && r.take(1)? != [1] {
+                                        return Err("invalid encoded face".into());
+                                    }
+                                }
+                                if fields & 16 != 0 {
+                                    r.u32()?;
+                                }
+                            }
+                            if alignment > 6
                                 || appearance & !15 != 0
                                 || appearance & 3 == 3
                                 || u16::from_le_bytes([low, high]) > 1000
@@ -125,6 +144,17 @@ impl Mirror {
                                 }
                             }
                         }
+                        // Under typography the first line's baseline follows the frame.
+                        #[cfg(exact_typography)]
+                        r.take(4)?;
+                        // A painted border, then scroll bounds, as the byte after says.
+                        if extended {
+                            let which = r.take(1)?[0];
+                            if which == 0 || which & !3 != 0 {
+                                return Err("malformed layout extension".into());
+                            }
+                            r.take(usize::from(which & 1) * 49 + usize::from(which & 2) * 10)?;
+                        }
                     }
                     Some(text)
                 }
@@ -132,9 +162,6 @@ impl Mirror {
             self.ids.remove(&slot);
             if raw & 0x80 != 0 {
                 let mask = u16::from_le_bytes(r.take(2)?.try_into().unwrap());
-                if mask & !0x7fff != 0 {
-                    return Err(format!("unknown property mask {mask}"));
-                }
                 for bit in 0..15 {
                     if mask & (1 << bit) == 0 {
                         continue;
@@ -147,6 +174,60 @@ impl Mirror {
                             .map_err(|_| format!("invalid property on {slot}"))?;
                         if bit == 2 {
                             self.ids.insert(slot, value.to_owned());
+                        }
+                    }
+                }
+                // Bit 15: a byte saying what follows the strings, the style choices (1),
+                // a count and each field and choice in field order, then the carried
+                // columns (2), a count and each column's ordinal, kind and value, in
+                // ordinal order.
+                if mask & 0x8000 != 0 {
+                    let which = r.take(1)?[0];
+                    if which == 0 || which & !3 != 0 {
+                        return Err(format!("malformed property extension on {slot}"));
+                    }
+                    if which & 1 != 0 {
+                        let n = r.index()?;
+                        if n == 0 {
+                            return Err("empty style choices".into());
+                        }
+                        let mut previous = None;
+                        for _ in 0..n {
+                            let field = u16::from_le_bytes(r.take(2)?.try_into().unwrap());
+                            if previous.is_some_and(|p| p >= field) {
+                                return Err("unordered style choices".into());
+                            }
+                            previous = Some(field);
+                            r.u32()?;
+                        }
+                    }
+                    if which & 2 != 0 {
+                        let count = u16::from_le_bytes(r.take(2)?.try_into().unwrap());
+                        let mut last = None;
+                        for _ in 0..count {
+                            let column = u16::from_le_bytes(r.take(2)?.try_into().unwrap());
+                            if last.is_some_and(|l| l >= column) {
+                                return Err(format!("columns out of order on {slot}"));
+                            }
+                            last = Some(column);
+                            let kind = r.take(1)?[0];
+                            match kind {
+                                0 => {
+                                    let length = r.index()?;
+                                    std::str::from_utf8(r.take(length)?)
+                                        .map_err(|_| format!("invalid column on {slot}"))?;
+                                }
+                                1 => {
+                                    if r.take(1)?[0] > 1 {
+                                        return Err(format!("invalid boolean column on {slot}"));
+                                    }
+                                }
+                                2 | 3 => drop(r.take(8)?),
+                                kind => return Err(format!("unknown column kind {kind}")),
+                            }
+                        }
+                        if count == 0 {
+                            return Err(format!("an empty column set on {slot}"));
                         }
                     }
                 }

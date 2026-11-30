@@ -165,7 +165,7 @@ pub struct IntlContext<'a> {
 }
 
 const CLASS_BASE: u32 = (1 << 18) | (1 << 16);
-const INTL_STATE: &[u8] = b"intlState";
+pub(super) const INTL_STATE: &[u8] = b"intlState";
 
 pub(super) fn unlinked() -> Refusal {
     Refusal::new("builtin.unlinked", "Intl")

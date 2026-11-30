@@ -49,6 +49,7 @@ impl<'a> Reference<'a> {
                     Resume {
                         head: 0,
                         tokens: vec![],
+                        durable: false,
                     },
                 )
             })
@@ -143,10 +144,21 @@ impl<'a> Reference<'a> {
     }
 
     pub fn reopen(&mut self, grant: u64) {
+        self.regrant(grant);
+        self.set_durable(false);
+    }
+
+    pub fn regrant(&mut self, grant: u64) {
         self.grant = grant;
         self.nonce = 0;
         self.state.tickets.clear();
         prune(&mut self.state);
+    }
+
+    fn set_durable(&mut self, durable: bool) {
+        for head in self.state.heads.values_mut() {
+            head.durable = durable;
+        }
     }
 
     pub fn recover(&mut self, grant: u64) -> Option<(Batch, Resume)> {
@@ -282,12 +294,18 @@ impl<'a> Reference<'a> {
                 }
             });
         }
-        state
-            .heads
-            .insert(batch.source, Resume { head: next, tokens });
+        state.heads.insert(
+            batch.source,
+            Resume {
+                head: next,
+                tokens,
+                durable: false,
+            },
+        );
         match commit {
             Commit::Accept => {
                 self.state = state;
+                self.set_durable(batch.durability == Durability::Strict);
                 Ok(ApplyReply::Accepted(Ack {
                     seq: next,
                     durability: batch.durability,
@@ -295,7 +313,10 @@ impl<'a> Reference<'a> {
                 }))
             }
             Commit::Abort => Err(Refusal::Aborted),
-            Commit::Busy => Err(Refusal::Busy),
+            Commit::Busy => {
+                self.set_durable(false);
+                Err(Refusal::Busy)
+            }
             Commit::LoseReply { .. } | Commit::HostFailure { .. } => {
                 if matches!(
                     commit,
@@ -303,6 +324,7 @@ impl<'a> Reference<'a> {
                 ) {
                     self.state = state;
                 }
+                self.set_durable(false);
                 self.state.tickets.clear();
                 prune(&mut self.state);
                 self.frozen = Some(batch);

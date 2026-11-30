@@ -13,12 +13,18 @@
 //! `Intl`'s in `en-US`, and [`locale`]'s in the locale of the format data a
 //! plan bakes for its strings tables (LLP 1054.000.003 D6); the oracle tables
 //! are `runner/tests/it/format.rs` and `format_locales.rs`.
+//!
+//! The core's evaluator compiles this file as well and calls the `en-US` entries
+//! ([`format_date`], [`format_day`], [`format_number`], [`fixed`], [`decimal`]) from the
+//! step of the function a plan calls, so each has one body in both engines
+//! (`engine/core-eval/src/calls.rs`).
 
 mod locale;
 
-use crate::stdlib::{format_time, push_number, wall_ms};
 use exact_num::date::{civil, MONTHS, WEEKDAYS};
+use exact_num::push_js as push_number;
 use exact_plan::{Plan, Stdlib, Value};
+use exact_stdlib::time::{iso_date, wall_ms};
 
 /// A `format` entry's value; `None` when `f` is not one, or its arguments
 /// don't fit it (a style the compiler would have refused). A localized
@@ -35,41 +41,69 @@ pub fn formatting(f: Stdlib, args: &[Value], plan: &Plan) -> Option<Value> {
             return locale::formatting(f, args, data, cycle);
         }
     }
-    let num = |i: usize| args.get(i).and_then(Value::as_number);
-    let style = |i: usize| args.get(i).and_then(Value::as_str);
-    Some(match f {
-        Stdlib::FormatDate => {
-            let style = match style(2)? {
-                "medium" => Style::Medium,
-                "month-year" => Style::MonthYear,
-                "month-day" => Style::MonthDay,
-                "iso" => Style::Iso,
-                _ => return None,
-            };
-            match date_wall(args.first()?, num(1)?) {
-                Some(wall) => Value::str(&date(wall, style)),
-                None => Value::str(""),
-            }
-        }
-        Stdlib::FormatDay => {
-            let mode = match style(3)? {
-                "day" => DayMode::Day,
-                "day-time" => DayMode::DayTime,
-                "list" => DayMode::List,
-                "section" => DayMode::Section,
-                _ => return None,
-            };
-            day_label(num(0)?, num(1)?, num(2)?, mode)
-        }
-        Stdlib::FormatNumber => match (style(1)?, num(2)) {
-            ("compact", _) => compact(num(0)?),
-            ("decimal", Some(d)) => decimal_digits(num(0)?, digits(d, 100)? as usize),
-            (other, _) => styled(num(0)?, other, style(2).unwrap_or(""))?,
-        },
-        Stdlib::ToFixed => to_fixed(num(0)?, digits(num(1)?, 100)?),
-        Stdlib::FormatDecimal => format_decimal(num(0)?, digits(num(1)?, 20)?),
+    match f {
+        Stdlib::FormatDate => format_date(args),
+        Stdlib::FormatDay => format_day(args),
+        Stdlib::FormatNumber => format_number(args),
+        Stdlib::ToFixed => fixed(args),
+        Stdlib::FormatDecimal => decimal(args),
+        _ => None,
+    }
+}
+
+fn num(args: &[Value], i: usize) -> Option<f64> {
+    args.get(i).and_then(Value::as_number)
+}
+
+fn style(args: &[Value], i: usize) -> Option<&str> {
+    args.get(i).and_then(Value::as_str)
+}
+
+/// `formatDate(input, utcOffset, style)` in `en-US`. Each `en-US` entry is its own
+/// function, so a product that calls one links that one.
+pub fn format_date(args: &[Value]) -> Option<Value> {
+    let style = match style(args, 2)? {
+        "medium" => Style::Medium,
+        "month-year" => Style::MonthYear,
+        "month-day" => Style::MonthDay,
+        "iso" => Style::Iso,
         _ => return None,
+    };
+    Some(match date_wall(args.first()?, num(args, 1)?) {
+        Some(wall) => Value::str(&date(wall, style)),
+        None => Value::str(""),
     })
+}
+
+/// `formatDay(then, now, utcOffset, mode)` in `en-US`.
+pub fn format_day(args: &[Value]) -> Option<Value> {
+    let mode = match style(args, 3)? {
+        "day" => DayMode::Day,
+        "day-time" => DayMode::DayTime,
+        "list" => DayMode::List,
+        "section" => DayMode::Section,
+        _ => return None,
+    };
+    Some(day_label(num(args, 0)?, num(args, 1)?, num(args, 2)?, mode))
+}
+
+/// `formatNumber(n, style, code or digits)` in `en-US`.
+pub fn format_number(args: &[Value]) -> Option<Value> {
+    Some(match (style(args, 1)?, num(args, 2)) {
+        ("compact", _) => compact(num(args, 0)?),
+        ("decimal", Some(d)) => decimal_digits(num(args, 0)?, digits(d, 100)? as usize),
+        (other, _) => styled(num(args, 0)?, other, style(args, 2).unwrap_or(""))?,
+    })
+}
+
+/// `toFixed(x, digits)`.
+pub fn fixed(args: &[Value]) -> Option<Value> {
+    Some(to_fixed(num(args, 0)?, digits(num(args, 1)?, 100)?))
+}
+
+/// `formatDecimal(units, digits)`.
+pub fn decimal(args: &[Value]) -> Option<Value> {
+    Some(format_decimal(num(args, 0)?, digits(num(args, 1)?, 20)?))
 }
 
 /// A timestamp's shifted wall time, or a day key's midnight without a zone
@@ -79,7 +113,7 @@ fn date_wall(input: &Value, offset: f64) -> Option<f64> {
         return wall_ms(epoch, offset);
     }
     wall_ms(0.0, offset)?;
-    let (year, month, day) = crate::stdlib::iso_date(input.as_str()?)?;
+    let (year, month, day) = iso_date(input.as_str()?)?;
     if year == 0 {
         return None;
     }
@@ -176,7 +210,7 @@ fn day_label(then: f64, now: f64, offset: f64, mode: DayMode) -> Value {
     };
     let day = |w: f64| (w / 86_400_000.0).floor() as i64;
     let (days, apart) = (day(wall), day(wall) - day(today));
-    let time = || format_time(then, offset);
+    let time = || Value::str(&exact_stdlib::time::format_time(then, offset, false));
     if mode == DayMode::Section {
         return Value::str(&match apart {
             0 => "Today".to_owned(),

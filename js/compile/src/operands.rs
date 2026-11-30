@@ -79,6 +79,10 @@ pub struct Seeds {
     /// helper for each spread and the `\0publicField` helper for each named
     /// property.
     pub literal_helpers: bool,
+    /// Unsound, for the family that must refuse it: the instruction for a
+    /// leading spread takes the first named literal of a longer run, so
+    /// the others are defined one at a time.
+    pub spread_splits: bool,
 }
 
 impl<'a> Compiler<'a> {
@@ -124,6 +128,7 @@ impl<'a> Compiler<'a> {
             || symbol.global
             || self.in_cell(id)
             || self.frame().lazy_arguments == Some(id)
+            || self.frame().lazy_arrays.contains(&id)
         {
             return None;
         }

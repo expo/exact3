@@ -8,7 +8,7 @@
 //! column, with the gaps. An automatic count is one column; a percentage gap
 //! is zero. The container's own size, bounds and edges apply after, as for
 //! any block.
-use crate::{gap_px, unit, ZERO};
+use crate::{unit, Gap, ZERO};
 use exact_layout::*;
 use exact_layout_block::BlockMetrics;
 
@@ -53,8 +53,7 @@ impl Intrinsic {
         let columns = style.column_style();
         let count = i64::from(columns.count.map_or(1, |n| n.get()));
         let font = ctx.tree.text_style(ctx.node).font.size;
-        let gap = gap_px(columns.gap, font, ZERO, calc)?;
-        let gaps = (gap * 64. * (count - 1) as f64).min(f64::from(i32::MAX)) as i64;
+        let gaps = Gap::new(columns.gap, font, ZERO, calc)?.sum(count - 1);
         let width = columns.width.map(|w| i64::from(w.raw()));
         let min = match width {
             Some(width) => min.min(width),

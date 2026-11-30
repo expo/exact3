@@ -282,6 +282,7 @@ impl JsRealm for Realm {
                 bigint: None,
                 normalizer: None,
                 intl: None,
+                cloner: None,
                 attributes: Default::default(),
                 #[cfg(debug_assertions)]
                 counts: Default::default(),
@@ -343,6 +344,9 @@ impl JsRealm for Realm {
         }
         if code.0.units & BuiltinUnit::Normalize as u32 != 0 && self.state.normalizer.is_none() {
             return Err(normalize::unlinked().into());
+        }
+        if code.0.units & BuiltinUnit::StructuredClone as u32 != 0 && self.state.cloner.is_none() {
+            return Err(structured_clone::unlinked().into());
         }
         if code.0.units & BuiltinUnit::Intl as u32 != 0 {
             let provider = self.state.intl.ok_or_else(intl::unlinked)?;
@@ -688,6 +692,7 @@ pub struct Providers {
     pub bigint: Option<&'static dyn BigIntProvider>,
     pub normalizer: Option<&'static dyn NormalizeProvider>,
     pub intl: Option<&'static dyn IntlProvider>,
+    pub cloner: Option<&'static dyn CloneProvider>,
 }
 impl Providers {
     /// Implementations reached by a verified program.
@@ -699,6 +704,7 @@ impl Providers {
             bigint: self.bigint.filter(|_| has(BuiltinUnit::BigInt)),
             normalizer: self.normalizer.filter(|_| has(BuiltinUnit::Normalize)),
             intl: self.intl.filter(|_| has(BuiltinUnit::Intl)),
+            cloner: self.cloner.filter(|_| has(BuiltinUnit::StructuredClone)),
         }
     }
 }
@@ -773,6 +779,7 @@ impl Realm {
             bigint: self.state.bigint,
             normalizer: self.state.normalizer,
             intl: self.state.intl,
+            cloner: self.state.cloner,
         }
     }
     pub fn with_providers(limits: Limits, inputs: SessionInputs, providers: Providers) -> Self {
@@ -786,6 +793,7 @@ impl Realm {
         self.state.bigint = providers.bigint;
         self.state.normalizer = providers.normalizer;
         self.state.intl = providers.intl;
+        self.state.cloner = providers.cloner;
     }
     /// Apply the same provider reach after checkpoint admission as on a fresh module load.
     pub fn retain_program_providers(&mut self) {

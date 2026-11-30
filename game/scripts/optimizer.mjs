@@ -18,6 +18,10 @@ export function assertOptimizerVersion(version) {
 // the files of its unpacked archive.
 const RELEASE = 'https://github.com/WebAssembly/binaryen/releases/download/version_133';
 export const OPTIMIZERS = {
+  'linux-x64': {
+    archive: ['binaryen-version_133-x86_64-linux.tar.gz', '2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489'],
+    files: { 'bin/wasm-opt': '8f25e9fd5db0fc5f210003aaa432922feb2e52d309e430def2f929e34da9466b' },
+  },
   'darwin-arm64': {
     archive: ['binaryen-version_133-arm64-macos.tar.gz', 'ad66da82ac13f163e424b1643f16c6dfcccc98b5966296b43e52d3cab04f84a8'],
     files: {
@@ -112,6 +116,7 @@ export async function optimizeWasm(path, development, { check = () => {}, run = 
 }
 if (import.meta.main) {
   if (process.argv[2] === '--install') console.log(await installOptimizer());
+  else if (process.argv[2] === '--check-platform') pinned(HOST);
   else {
     assert.equal(process.argv.length, 4, `usage: bun game/scripts/optimizer.mjs <compiler.wasm> <optimized.wasm>, or ${INSTALL}`);
     await writeFile(process.argv[3], await optimizeWasm(process.argv[2], false));

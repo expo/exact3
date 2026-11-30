@@ -211,7 +211,7 @@ impl<D: DataSource> Runner<D> {
         let result = self.apply_into_views(requests, settled, &mut live_undos);
         let committed = self.batch != prior_batch;
         if result.is_err() && !committed {
-            self.kernel.abort_document_commit();
+            self.abort_staged();
             for undo in live_undos.into_iter().rev() {
                 undo.restore(&mut self.live_times);
             }
@@ -348,11 +348,7 @@ impl<D: DataSource> Runner<D> {
         for (request, status) in requests.iter().zip(statuses) {
             self.record_into_view(request, Some(status));
         }
-        // The font rows' presented values (LLP 1019 §13 D10).
-        if let Some(tail) = self.settle_text_axes(axes, &receipt)? {
-            super::apply::take_tail(&mut receipt, tail);
-        }
-        Ok(receipt)
+        self.settle_axes_tail(axes, receipt)
     }
 
     /// Apply awaiting/revealing in phase order: a row awaited by settlement

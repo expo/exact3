@@ -1,7 +1,8 @@
 //! The Metal screen (LLP 1187 D3, D4.2, D7): a game's window presented by the
 //! Metal executor from the game's baked shaders, with no shader source compiled.
 //! A binary selects it at build by calling [`run`], and then links the Metal
-//! executor and no wgpu.
+//! executor and no wgpu. A binary that holds the wgpu screen too reaches it
+//! through the host's default entry (`crate::run`), which chooses at start.
 //!
 //! Threads. The main thread makes a window's layer from the window's view and
 //! drops every layer the screen gives back ([`WindowLayer`]): it alone touches
@@ -37,7 +38,7 @@ const REPACE: Duration = Duration::from_secs(1);
 /// at its next update; one that could not be detached never does.
 const CLAIMED: Duration = Duration::from_secs(1);
 
-/// Runs a game from the command line on the Metal executor: in a window,
+/// Runs a game from the command line on the Metal executor alone: in a window,
 /// offscreen, or held. Refuses by name a system the executor refuses, and a Mac
 /// whose GPU is not Apple's.
 pub fn run<G: Game<Args: Send>>(options: Options<G>) -> ExitCode {
@@ -75,11 +76,117 @@ impl Executor for Metal {
 pub fn admit(apple_gpu: bool) -> Result<(), String> {
     match apple_gpu {
         true => Ok(()),
-        false => Err(
-            "the Metal executor is admitted on Apple GPUs and this Mac has another; \
-                      fix: build the game with the wgpu screen (exact_game_native::run)"
-                .into(),
-        ),
+        false => Err(format!(
+            "the Metal executor is admitted on Apple GPUs and this Mac has another; {WGPU_SERVES}"
+        )),
+    }
+}
+
+/// The fix for a Mac the Metal screen does not serve, in a binary that named
+/// that screen alone: one this binary can take.
+#[cfg(feature = "wgpu")]
+const WGPU_SERVES: &str = "fix: start the game with exact_game_native::run, which stays on \
+                           wgpu on this Mac";
+#[cfg(not(feature = "wgpu"))]
+const WGPU_SERVES: &str = "fix: build the game with the host's wgpu screen and start it \
+                           with exact_game_native::run, which stays on wgpu on this Mac";
+
+/// Why the Metal screen does not serve a system, the cause alone: the executor
+/// read its GPU as `gpu` (whether it is Apple's, and its name), or made no
+/// device there. None where it serves.
+pub(crate) fn unserved(gpu: &Result<(bool, String), String>) -> Option<String> {
+    match gpu {
+        Ok((true, _)) => None,
+        Ok((false, name)) => Some(format!(
+            "this Mac's GPU ({name}) is not Apple's, and the Metal executor is admitted on Apple GPUs"
+        )),
+        Err(refusal) => Some(format!("the Metal executor refuses this system ({refusal})")),
+    }
+}
+
+/// The Mac a start runs on, as its entries reach it: this one ([`Here`]), or a
+/// check's double. Each call is one fallible step of the Metal screen's start,
+/// and the entries order them: the held run's and the window's take the same
+/// two, so a check that doubles them draws both.
+pub(crate) trait Mac: Clone + Send + Sync + 'static {
+    /// The executor's device, which stays on the thread that made it.
+    type Device: 'static;
+    /// A window's layer: made on the main thread, attached on the world's.
+    type Layer: Send + 'static;
+    /// The screen: the device, presenting to its layer where it has one.
+    type Screen: 'static;
+    /// Makes the device on the thread that calls, which owns it, and reads its
+    /// GPU (whether it is Apple's, and its name); or the executor's refusal.
+    fn device(&self) -> Result<(Self::Device, bool, String), String>;
+    /// The device's first use: its screen at `pixels`, presenting to `layer`
+    /// where one is given. A refusal gives the layer back.
+    #[allow(clippy::type_complexity)]
+    fn screen(
+        &self,
+        device: Self::Device,
+        layer: Option<Self::Layer>,
+        pixels: [u32; 2],
+    ) -> Result<Self::Screen, (String, Option<Self::Layer>)>;
+}
+
+/// This Mac.
+#[derive(Clone)]
+pub(crate) struct Here;
+
+impl Mac for Here {
+    type Device = MetalDevice;
+    type Layer = WindowLayer;
+    type Screen = MetalScreen;
+
+    fn device(&self) -> Result<(MetalDevice, bool, String), String> {
+        // The renderer draws from a record's first instance (LLP 1183 D1).
+        let device = MetalDevice::new(Capabilities::BASE_INSTANCE)?;
+        let (apple, name) = (device.apple_gpu(), device.name());
+        Ok((device, apple, name))
+    }
+
+    fn screen(
+        &self,
+        device: MetalDevice,
+        layer: Option<WindowLayer>,
+        pixels: [u32; 2],
+    ) -> Result<MetalScreen, (String, Option<WindowLayer>)> {
+        MetalScreen::on(device, layer, pixels)
+    }
+}
+
+/// `mac`'s device, made on the thread that calls and admitted there (LLP 1187
+/// §3): with its GPU's name, or why the Metal screen does not serve this
+/// system, the cause alone, with the device dropped where it was made.
+pub(crate) fn admitted<M: Mac>(mac: &M) -> Result<(M::Device, String), String> {
+    let (device, gpu) = match mac.device() {
+        Ok((device, apple, name)) => (Some(device), Ok((apple, name))),
+        Err(refusal) => (None, Err(refusal)),
+    };
+    match (unserved(&gpu), device, gpu) {
+        (None, Some(device), Ok((_, name))) => Ok((device, name)),
+        (cause, ..) => Err(cause.unwrap_or_else(|| "the Metal executor made no device".into())),
+    }
+}
+
+/// The Metal screen of a binary that named it alone, presenting to `layer`
+/// where one is given. There is no other screen to fall to, so each step's
+/// refusal is the start's: one line, the cause and a fix the binary can take.
+#[allow(clippy::type_complexity)]
+pub(crate) fn alone<M: Mac>(
+    mac: &M,
+    layer: Option<M::Layer>,
+    pixels: [u32; 2],
+) -> Result<M::Screen, (String, Option<M::Layer>)> {
+    let fixed = |cause: String| match cause.contains("fix: ") {
+        true => cause,
+        false => format!("{cause}; {WGPU_SERVES}"),
+    };
+    match admitted(mac) {
+        Ok((device, _)) => mac
+            .screen(device, layer, pixels)
+            .map_err(|(cause, layer)| (fixed(cause), layer)),
+        Err(cause) => Err((fixed(cause), layer)),
     }
 }
 
@@ -120,17 +227,17 @@ impl MetalScreen {
         window: Option<WindowLayer>,
         pixels: [u32; 2],
     ) -> Result<Self, (String, Option<WindowLayer>)> {
-        // The renderer draws from a record's first instance (LLP 1183 D1).
-        let device = match MetalDevice::new(Capabilities::BASE_INSTANCE) {
-            Ok(device) => device,
-            Err(e) => {
-                let reason = format!("the Metal executor refuses this system ({e}); fix: build the game with the wgpu screen (exact_game_native::run)");
-                return Err((reason, window));
-            }
-        };
-        if let Err(reason) = admit(device.apple_gpu()) {
-            return Err((reason, window));
-        }
+        alone(&Here, window, pixels)
+    }
+
+    /// The screen of `device`, which this thread made and admitted, presenting
+    /// to `window`'s layer at `pixels` where there is one. A refusal gives the
+    /// layer back.
+    pub(crate) fn on(
+        device: MetalDevice,
+        window: Option<WindowLayer>,
+        pixels: [u32; 2],
+    ) -> Result<Self, (String, Option<WindowLayer>)> {
         let mut screen = MetalScreen {
             device,
             window,
@@ -431,8 +538,57 @@ impl Gpu<MetalScreen> {
 
 #[cfg(test)]
 mod tests {
-    use super::{admit, restart_due, REPACE};
+    use super::{admit, restart_due, unserved, REPACE};
     use std::time::{Duration, Instant};
+
+    type Gpu = Result<(bool, String), String>;
+
+    /// The Metal screen serves an Apple GPU, and names why it serves no other
+    /// system: the GPU that is not Apple's by its name, and a system the
+    /// executor makes no device on by the executor's refusal. The cause alone:
+    /// what follows it is the entry's to say.
+    fn serves(unserved: impl Fn(&Gpu) -> Option<String>) -> Result<(), String> {
+        if let Some(cause) = unserved(&Ok((true, "Apple M1".into()))) {
+            return Err(format!("an Apple GPU was unserved: {cause}"));
+        }
+        for (gpu, wanted) in [
+            (
+                Ok((false, "Intel Iris Plus".to_string())),
+                "this Mac's GPU (Intel Iris Plus) is not Apple's, and the Metal executor is admitted on Apple GPUs",
+            ),
+            (
+                Err("no Metal device".to_string()),
+                "the Metal executor refuses this system (no Metal device)",
+            ),
+        ] {
+            match unserved(&gpu) {
+                Some(cause) if cause == wanted => {}
+                other => return Err(format!("{gpu:?} was {other:?}")),
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_metal_screen_names_why_it_does_not_serve_a_system() {
+        serves(unserved).unwrap();
+    }
+
+    #[test]
+    fn seeded_a_gpu_that_is_not_apples_served_is_refused() {
+        let refusal = serves(|gpu| unserved(gpu).filter(|_| gpu.is_err())).unwrap_err();
+        assert!(
+            refusal.contains("Intel Iris Plus\")) was None"),
+            "{refusal}"
+        );
+    }
+
+    #[test]
+    fn seeded_a_cause_that_tells_the_caller_to_build_is_refused() {
+        let fixed = |gpu: &Gpu| unserved(gpu).map(|cause| format!("{cause}; fix: build it"));
+        let refusal = serves(fixed).unwrap_err();
+        assert!(refusal.contains("fix: build it"), "{refusal}");
+    }
 
     /// A Mac whose GPU is not Apple's is refused by name, with the screen that
     /// serves it; an Apple GPU is admitted.
@@ -447,6 +603,16 @@ mod tests {
     #[test]
     fn a_mac_without_an_apple_gpu_is_refused_by_name() {
         admits(admit).unwrap();
+    }
+
+    /// A refusal names a fix its binary can take: one that holds the wgpu
+    /// screen is never told to build with it.
+    #[test]
+    fn a_binary_that_holds_wgpu_is_never_told_to_build_with_it() {
+        let refusal = admit(false).unwrap_err();
+        let builds = refusal.contains("build the game with the host's wgpu screen");
+        assert_eq!(builds, !cfg!(feature = "wgpu"), "{refusal}");
+        assert!(refusal.contains("exact_game_native::run"), "{refusal}");
     }
 
     #[test]

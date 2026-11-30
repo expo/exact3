@@ -384,7 +384,11 @@ fn a_border_width_without_its_style_has_no_frame_or_paint() {
         "component App\n  view\n    view border-width=2 border-style=\"solid\" border-color=\"#123456\"\n      text \"inside\"\n",
     )
     .unwrap();
-    assert!(!exact_core_link::admit(&styled).unwrap().missing.is_empty());
+    let mut run = Run::default();
+    let (mut core, mut interim) = hosts(&styled, false).unwrap();
+    open(&mut run, &mut core, &mut interim);
+    assert!(run.class() < 2, "{:?} {:?}", run.other, run.summed);
+    assert!(!core.scene.tables().sides.paints.is_empty());
 }
 
 #[test]

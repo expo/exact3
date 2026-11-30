@@ -7,7 +7,10 @@ pub(crate) fn finalize(
 ) -> Result<ToolReport, StepError> {
     profile_start!(verify);
     let l = *w.resource::<Limits>();
-    let mut report = StepReport::default();
+    let mut report = StepReport {
+        uncertified_prescribed: s.ccd.uncertified_prescribed,
+        ..StepReport::default()
+    };
     let mut work = Work::default();
     for r in &s.rows {
         work.constraint_rows += r.width();

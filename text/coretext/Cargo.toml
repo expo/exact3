@@ -1,0 +1,25 @@
+[package]
+name = "exact-text-coretext"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+exact-layout-unit = { path = "../../layout/unit" }
+exact-layout = { path = "../../layout/api" }
+exact-text = { path = "../engine" }
+exact-text-typeset = { path = "../typeset" }
+
+# The products whose link maps tests/linked.rs reads.
+[[example]]
+name = "product_base"
+path = "tests/products/product_base.rs"
+
+[[example]]
+name = "product_engine"
+path = "tests/products/product_engine.rs"
+
+[[example]]
+name = "product_platform"
+path = "tests/products/product_platform.rs"

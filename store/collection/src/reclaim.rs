@@ -23,6 +23,9 @@ impl<S: Store> Engine<'_, S> {
         if self.uncertain.get() {
             return Err(Refusal::LostAuthority);
         }
+        if self.origin.is_some() {
+            return Err(Refusal::WrongCollection);
+        }
         let Some((generation, id, job)) = self
             .jobs
             .iter()

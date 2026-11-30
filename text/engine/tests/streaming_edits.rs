@@ -54,7 +54,8 @@ fn stream(n: usize) -> (usize, usize) {
         Epoch(0),
         &mut shaper,
         None,
-    );
+    )
+    .unwrap();
     let (mut max, mut total) = (0, 0);
     for i in 1..=n {
         let at = p.text().len();
@@ -84,7 +85,8 @@ fn stream(n: usize) -> (usize, usize) {
         Epoch(n as u64),
         &mut shaper,
         None,
-    );
+    )
+    .unwrap();
     assert_eq!(p.lines(), fresh.lines());
     (max, total)
 }
@@ -118,7 +120,8 @@ fn law_refuses_a_full_preparation_window() {
         Epoch(0),
         &mut shaper,
         None,
-    );
+    )
+    .unwrap();
     // Invalidate the retained geometry to seed a preparation from paragraph start.
     let bands = |_: LayoutUnit, _| vec![(LayoutUnit::ZERO, settings().width)];
     let cost = p
@@ -150,7 +153,8 @@ fn check(
         Epoch(0),
         &mut shaper,
         bands,
-    );
+    )
+    .unwrap();
     p.apply(
         EditReceipt {
             range,
@@ -168,7 +172,8 @@ fn check(
         Epoch(1),
         &mut shaper,
         bands,
-    );
+    )
+    .unwrap();
     assert_eq!(p.lines(), f.lines(), "{}", p.text());
 }
 #[test]
@@ -241,7 +246,8 @@ fn maintains_mapped_prefix_and_suffix_across_edits() {
         Epoch(0),
         &mut shaper,
         None,
-    );
+    )
+    .unwrap();
     for i in 1..=12 {
         let at = if i % 2 == 0 { s.len() - 25 } else { i * 5 };
         let replacement = if i % 3 == 0 { "  " } else { "orange " };
@@ -264,7 +270,8 @@ fn maintains_mapped_prefix_and_suffix_across_edits() {
             Epoch(i as u64),
             &mut shaper,
             None,
-        );
+        )
+        .unwrap();
         assert_eq!(p.lines(), fresh.lines());
         if i == 1 {
             assert!(m.existing_cp_in_windows < s.len() / 2)
@@ -293,7 +300,8 @@ fn mixed_script_replacements_match_every_fragment() {
         Epoch(0),
         &mut shaper,
         None,
-    );
+    )
+    .unwrap();
     let mut seed = 29_u32;
     for epoch in 1..=150 {
         let mut next = || {
@@ -328,7 +336,8 @@ fn mixed_script_replacements_match_every_fragment() {
             Epoch(epoch),
             &mut shaper,
             None,
-        );
+        )
+        .unwrap();
         assert!(state.lines() == fresh.lines(), "edit {epoch} in {text:?}");
     }
 }
@@ -371,6 +380,7 @@ fn rich_edit_converges_inside_an_open_span() {
             shaper,
             None,
         )
+        .unwrap()
     };
     let mut text = "blue green red yellow ".repeat(30);
     let mut p = construct(&text, &mut shaper);
@@ -409,7 +419,8 @@ fn streams_into_many_paragraphs_and_appends_a_long_word() {
         Epoch(0),
         &mut host,
         None,
-    );
+    )
+    .unwrap();
     let at = state.text().len();
     let new = "z".repeat(4000);
     host = MeasuredHost::default();

@@ -1,40 +1,40 @@
-obs generated-518 0 save=1583f17467d0d999 events=2d0b021fa41178ec refused Invalid("quaternion")
+obs generated-518 0 save=1583f17467d0d999 events=2d0b021fa41178ec refused SweepDomain { body: EntityKey { index: 1, generation: 0 }, bound: Rate, value_bits: 9218868437227405312 }
 obs generated-518 0 writes 
-obs generated-518 1 save=4e7bc742093ca43a events=2d0b021fa41178ec refused Invalid("quaternion")
+obs generated-518 1 save=4e7bc742093ca43a events=2d0b021fa41178ec refused SweepDomain { body: EntityKey { index: 1, generation: 0 }, bound: Rate, value_bits: 9218868437227405312 }
 obs generated-518 1 writes 
-obs generated-518 2 save=0cb71df88a624103 events=2d0b021fa41178ec refused Invalid("quaternion")
+obs generated-518 2 save=0cb71df88a624103 events=2d0b021fa41178ec refused SweepDomain { body: EntityKey { index: 1, generation: 0 }, bound: Rate, value_bits: 9218868437227405312 }
 obs generated-518 2 writes 
-obs generated-518 3 save=34cb0100e54392bc events=2d0b021fa41178ec refused Invalid("quaternion")
+obs generated-518 3 save=34cb0100e54392bc events=2d0b021fa41178ec refused SweepDomain { body: EntityKey { index: 1, generation: 0 }, bound: Rate, value_bits: 9218868437227405312 }
 obs generated-518 3 writes 
-obs generated-518 4 save=67cd65da3bd0c5fd events=2d0b021fa41178ec refused Invalid("quaternion")
+obs generated-518 4 save=67cd65da3bd0c5fd events=2d0b021fa41178ec refused SweepDomain { body: EntityKey { index: 1, generation: 0 }, bound: Rate, value_bits: 9218868437227405312 }
 obs generated-518 4 writes 
-obs generated-518 5 save=d9828ca95bb1017e events=2d0b021fa41178ec refused Invalid("quaternion")
+obs generated-518 5 save=d9828ca95bb1017e events=2d0b021fa41178ec refused SweepDomain { body: EntityKey { index: 1, generation: 0 }, bound: Rate, value_bits: 9218868437227405312 }
 obs generated-518 5 writes 
-obs generated-518 6 save=7c5fdd25a9c4c897 events=2d0b021fa41178ec refused Invalid("quaternion")
+obs generated-518 6 save=7c5fdd25a9c4c897 events=2d0b021fa41178ec refused SweepDomain { body: EntityKey { index: 1, generation: 0 }, bound: Rate, value_bits: 9218868437227405312 }
 obs generated-518 6 writes 
-obs generated-518 7 save=a3a12792d454ba20 events=2d0b021fa41178ec refused Invalid("quaternion")
+obs generated-518 7 save=a3a12792d454ba20 events=2d0b021fa41178ec refused SweepDomain { body: EntityKey { index: 1, generation: 0 }, bound: Rate, value_bits: 9218868437227405312 }
 obs generated-518 7 writes 
-obs generated-518 8 save=81175d236c573e01 events=2d0b021fa41178ec refused Invalid("quaternion")
+obs generated-518 8 save=81175d236c573e01 events=2d0b021fa41178ec refused SweepDomain { body: EntityKey { index: 1, generation: 0 }, bound: Rate, value_bits: 9218868437227405312 }
 obs generated-518 8 writes 
-obs generated-518 9 save=dae04e6fc9b270c2 events=2d0b021fa41178ec refused Invalid("quaternion")
+obs generated-518 9 save=dae04e6fc9b270c2 events=2d0b021fa41178ec refused SweepDomain { body: EntityKey { index: 1, generation: 0 }, bound: Rate, value_bits: 9218868437227405312 }
 obs generated-518 9 writes 
-obs generated-518 10 save=5721ba2691a60aab events=2d0b021fa41178ec refused Invalid("quaternion")
+obs generated-518 10 save=5721ba2691a60aab events=2d0b021fa41178ec refused SweepDomain { body: EntityKey { index: 1, generation: 0 }, bound: Rate, value_bits: 9218868437227405312 }
 obs generated-518 10 writes 
-obs generated-518 11 save=c2fea76355c934a4 events=2d0b021fa41178ec refused Invalid("quaternion")
+obs generated-518 11 save=c2fea76355c934a4 events=2d0b021fa41178ec refused SweepDomain { body: EntityKey { index: 1, generation: 0 }, bound: Rate, value_bits: 9218868437227405312 }
 obs generated-518 11 writes 
-obs generated-518 12 save=64b7ec4af604b845 events=2d0b021fa41178ec refused Invalid("quaternion")
+obs generated-518 12 save=64b7ec4af604b845 events=2d0b021fa41178ec refused SweepDomain { body: EntityKey { index: 1, generation: 0 }, bound: Rate, value_bits: 9218868437227405312 }
 obs generated-518 12 writes 
-obs generated-518 13 save=5cd8bfa3cc5e50c6 events=2d0b021fa41178ec refused Invalid("quaternion")
+obs generated-518 13 save=5cd8bfa3cc5e50c6 events=2d0b021fa41178ec refused SweepDomain { body: EntityKey { index: 1, generation: 0 }, bound: Rate, value_bits: 9218868437227405312 }
 obs generated-518 13 writes 
-obs generated-518 14 save=0cd24aedeeac217f events=2d0b021fa41178ec refused Invalid("quaternion")
+obs generated-518 14 save=0cd24aedeeac217f events=2d0b021fa41178ec refused SweepDomain { body: EntityKey { index: 1, generation: 0 }, bound: Rate, value_bits: 9218868437227405312 }
 obs generated-518 14 writes 
-obs generated-518 15 save=72054ccf8cc94548 events=2d0b021fa41178ec refused Invalid("quaternion")
+obs generated-518 15 save=72054ccf8cc94548 events=2d0b021fa41178ec refused SweepDomain { body: EntityKey { index: 1, generation: 0 }, bound: Rate, value_bits: 9218868437227405312 }
 obs generated-518 15 writes 
-obs generated-518 16 save=34f0250bce28a9c9 events=2d0b021fa41178ec refused Invalid("quaternion")
+obs generated-518 16 save=34f0250bce28a9c9 events=2d0b021fa41178ec refused SweepDomain { body: EntityKey { index: 1, generation: 0 }, bound: Rate, value_bits: 9218868437227405312 }
 obs generated-518 16 writes 
-obs generated-518 17 save=19a1801b85b0ed6a events=2d0b021fa41178ec refused Invalid("quaternion")
+obs generated-518 17 save=19a1801b85b0ed6a events=2d0b021fa41178ec refused SweepDomain { body: EntityKey { index: 1, generation: 0 }, bound: Rate, value_bits: 9218868437227405312 }
 obs generated-518 17 writes 
-obs generated-518 18 save=0e0398a29decbef3 events=2d0b021fa41178ec refused Invalid("quaternion")
+obs generated-518 18 save=0e0398a29decbef3 events=2d0b021fa41178ec refused SweepDomain { body: EntityKey { index: 1, generation: 0 }, bound: Rate, value_bits: 9218868437227405312 }
 obs generated-518 18 writes 
-obs generated-518 19 save=78b801ed754b0c6c events=2d0b021fa41178ec refused Invalid("quaternion")
+obs generated-518 19 save=78b801ed754b0c6c events=2d0b021fa41178ec refused SweepDomain { body: EntityKey { index: 1, generation: 0 }, bound: Rate, value_bits: 9218868437227405312 }
 obs generated-518 19 writes 

@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Intrinsic paragraph widths and first-line glyphs</title>
+<style>
+* { margin: 0 }
+#box { position: relative; width: 240px; font: 16px monospace }
+</style>
+<div id="box"></div><pre id="readings"></pre>
+<script>
+const rows = [];
+const canvas = document.createElement("canvas").getContext("2d");
+function space() {
+    canvas.font = getComputedStyle(box).font;
+    return canvas.measureText(" ").width;
+}
+function x(element, index = 0) {
+    const range = document.createRange();
+    range.setStart(element.firstChild, index);
+    range.setEnd(element.firstChild, index + 1);
+    return (range.getBoundingClientRect().left - box.getBoundingClientRect().left) * 64;
+}
+for (const kind of ["float", "flex"]) {
+    for (const width of [1, 240]) {
+        box.style.display = kind === "flex" ? "flex" : "block";
+        box.style.width = width + "px";
+        box.innerHTML = '<div id="p" style="text-indent:20px">abc de</div>';
+        if (kind === "float") p.style.float = "left";
+        rows.push(["intrinsic", kind, width, space(), p.getBoundingClientRect().width * 64, x(p)]);
+    }
+}
+box.style.cssText = "";
+for (const kind of ["float", "absolute", "rtl"]) {
+    box.innerHTML = '<div id="p" style="text-indent:20px"></div>';
+    if (kind === "rtl") {
+        p.innerHTML = 'a <span id="t" dir="rtl">b</span>';
+    } else {
+        p.innerHTML = '<div style="width:10px;height:15px"></div><span id="t">b</span>';
+        if (kind === "float") p.firstChild.style.float = "left";
+        else p.firstChild.style.position = "absolute";
+    }
+    rows.push(["prefix", kind, space(), x(t)]);
+}
+for (const [kind, size, prefix] of [
+    ["span", "2", ""], ["strict", "1.5", "x"], ["initial", "", ""], ["eight", "8", ""],
+    ["initial-near", "", "       "], ["eight-near", "8", "       "],
+]) {
+    box.style.font = kind === "strict" ? "64px monospace"
+        : kind.endsWith("near") ? "16px sans-serif" : "16px monospace";
+    box.innerHTML = '<div id="p" style="white-space:pre"><span id="t"></span></div>';
+    t.style.tabSize = size;
+    if (kind.endsWith("near")) p.style.textIndent = space() * 0.75 + "px";
+    t.textContent = prefix + "\tx";
+    rows.push(["tab", kind, space(), x(t, prefix.length + 1)]);
+}
+readings.textContent = rows.map(row => row.join("\t")).join("\n");
+</script>

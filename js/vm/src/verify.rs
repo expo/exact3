@@ -12,8 +12,11 @@ pub(crate) const LINKED: u32 = BuiltinUnit::Core as u32
     | BuiltinUnit::RegExpProperties as u32
     | BuiltinUnit::Proxy as u32
     | exact_js_vm_api::platform::AUTHOR_UNITS;
-const SUPPORTED: u32 =
-    LINKED | BuiltinUnit::BigInt as u32 | BuiltinUnit::Normalize as u32 | BuiltinUnit::Intl as u32;
+const SUPPORTED: u32 = LINKED
+    | BuiltinUnit::BigInt as u32
+    | BuiltinUnit::Normalize as u32
+    | BuiltinUnit::Intl as u32
+    | BuiltinUnit::StructuredClone as u32;
 /// The oldest fuel schedule a program is admitted under outside a
 /// checkpoint. A program compiled for schedule 7 loads and runs with that
 /// schedule's answers and prices; its calls all copy.
@@ -33,23 +36,54 @@ pub(crate) struct Body {
     /// functions with sites, or `u32::MAX` if it has none.
     pub site_row: u32,
     pub registers: u32,
-    pub frame_fuel: u64,
-    /// Smallest register index `<= registers` such that every register in
-    /// `skip_zero_from..registers` is unconditionally written by pure linear
-    /// instructions in `code[0..def_prefix_len]` before any read, branch,
-    /// allocation, collection, throw, or span exit.
-    pub skip_zero_from: u32,
-    pub def_prefix_len: u32,
     pub preserve_args: bool,
     /// Whether its windowed calls may begin their callee's window at the
     /// receiver: it keeps no original arguments past its window, and each
     /// such call is proven to leave dead the registers the window covers.
     pub windows: bool,
+    /// When `Some(pc)`, this function is proven to call parameter 0 with
+    /// `undefined` receiver and 0 arguments at instruction `pc`, return that
+    /// call's result unchanged, and rethrow any exception unchanged.
+    pub forward_call_pc: Option<u32>,
+    /// Whether this function may run as a non-escaping stack closure whose
+    /// captures stay in its caller's register window.
+    pub stack_closure_safe: bool,
     pub captures: u32,
     pub code: Vec<Word>,
     pub wide: Vec<Instruction>,
     pub reductions: Vec<Reduction>,
     pub handlers: Vec<HandlerRange>,
+    /// A generator's suspension points by index (`Op::Suspend`), and the
+    /// words its state record holds for registers: the most any point
+    /// restores. Empty for a function without them.
+    pub resume: Vec<ResumePoint>,
+    pub slots: u32,
+    /// The steps of liveness verifying this function took.
+    #[cfg(test)]
+    pub work: u64,
+}
+/// Where a resumption continues and what it restores (`liveness`).
+pub(crate) struct ResumePoint {
+    /// The instruction after the `Suspend`.
+    pub pc: u32,
+    /// The registers the resumption writes its received value and its kind to.
+    pub dest: u32,
+    pub mode: u32,
+    /// A generator's start, which receives no value: its state record names
+    /// no register for one.
+    pub start: bool,
+    /// The registers restored there, in the order the state record holds
+    /// them.
+    pub registers: crate::liveness::Restored,
+    /// At a delegation point, the record word holding the iterator.
+    pub delegate: Option<u32>,
+}
+impl ResumePoint {
+    /// The registers this point lists.
+    #[cfg(test)]
+    pub(crate) fn held(&self) -> usize {
+        self.registers.held()
+    }
 }
 impl Body {
     pub(super) fn unpack(&self, word: Word) -> Instruction {
@@ -97,6 +131,64 @@ pub fn verify_with_units(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode>
 }
 pub(super) fn verify_checkpoint_bytecode(bytes: &[u8], linked: u32) -> Checked<VerifiedBytecode> {
     verify(bytes, linked, true)
+}
+/// A function's suspension points: from fuel schedule 11, indices 0 to n - 1
+/// once each, each writing two distinct registers. A generator's start is
+/// index 0; a function whose points all await has no start.
+fn resume_points(
+    code: &[Instruction],
+    handlers: &[HandlerRange],
+    registers: u32,
+    fuel_version: u32,
+    steps: &mut u64,
+) -> Checked<(Vec<ResumePoint>, u32)> {
+    let points: Vec<usize> = (0..code.len())
+        .filter(|&i| code[i].op == Op::Suspend)
+        .collect();
+    if points.is_empty() {
+        return Ok((Vec::new(), 0));
+    }
+    require(
+        fuel_version >= 11,
+        "suspension point before fuel schedule 11",
+    )?;
+    let mut seen = vec![false; points.len()];
+    for &i in &points {
+        let [dest, mode, _, index, kind] = code[i].args;
+        let start = kind == exact_js_vm_api::bytecode::SUSPEND_START;
+        require(
+            kind <= SUSPEND_AWAIT
+                && dest != mode
+                && (!start || index == 0)
+                && (index != 0
+                    || start
+                    || points.iter().all(|&j| code[j].args[4] == SUSPEND_AWAIT))
+                && seen
+                    .get_mut(index as usize)
+                    .is_some_and(|s| !std::mem::replace(s, true)),
+            "invalid suspension point",
+        )?;
+    }
+    let live = crate::liveness::suspension_live(code, handlers, registers, &points, steps);
+    let mut resume: Vec<Option<ResumePoint>> = (0..points.len()).map(|_| None).collect();
+    for (&i, registers) in points.iter().zip(live) {
+        let [dest, mode, value, index, kind] = code[i].args;
+        let delegate = (kind == SUSPEND_DELEGATE)
+            .then(|| registers.position(value))
+            .flatten()
+            .map(|slot| slot as u32);
+        resume[index as usize] = Some(ResumePoint {
+            pc: i as u32 + 1,
+            dest,
+            mode,
+            start: kind == exact_js_vm_api::bytecode::SUSPEND_START,
+            registers,
+            delegate,
+        });
+    }
+    let resume: Vec<ResumePoint> = resume.into_iter().flatten().collect();
+    let slots = resume.iter().map(|p| p.registers.len()).max().unwrap_or(0) as u32;
+    Ok((resume, slots))
 }
 fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedBytecode> {
     use Operand::*;
@@ -306,11 +398,17 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
                 };
             }
             reserved_store |= op == Op::StoreGlobal && (2..=4).contains(&args[0]);
-            if op == Op::DefineFields {
+            if matches!(op, Op::DefineFields | Op::ObjectFromSpread) {
+                let (shape_i, count_i) = if op == Op::DefineFields {
+                    (1, 3)
+                } else {
+                    (2, 4)
+                };
                 // A run is at most the 64 fields a shape names, so it is
                 // one batch of work.
                 require(
-                    shapes[args[1] as usize].len() == args[3] as usize && args[3] <= 64,
+                    shapes[args[shape_i] as usize].len() == args[count_i] as usize
+                        && args[count_i] <= 64,
                     "one value for each of at most 64 fields",
                 )?;
             }
@@ -451,9 +549,14 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
         let preserve_args = code
             .iter()
             .any(|i| matches!(i.op, Op::RestArgs | Op::CallExport));
+        let mut work = 0;
         let windows = !preserve_args
             && fuel_version >= 8
-            && crate::liveness::windows_proven(&code, &handlers, registers);
+            && crate::liveness::windows_proven(&code, &handlers, registers, &mut work);
+        let (resume, slots) = resume_points(&code, &handlers, registers, fuel_version, &mut work)?;
+        let forward_call_pc =
+            prove_forwards_arg0(&code, &handlers, registers, captures, preserve_args);
+        let stack_closure_safe = is_stack_closure_safe(&code, &constants, preserve_args);
         let mut wide = Vec::new();
         let mut words: Vec<_> = code
             .iter()
@@ -461,23 +564,24 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
             .map(|inst| Word::pack(inst, &mut wide))
             .collect();
         let reductions = Reduction::lower(&code, &mut words);
-        Word::set_spans(&mut words);
-        let (skip_zero_from, def_prefix_len) =
-            write_before_read_prefix(&code, &words, &constants, registers);
+        Word::fuse(&code, &mut words, fuel_version >= 7);
         functions.push(Body {
             sites,
             site_row,
             preserve_args,
             windows,
+            forward_call_pc,
+            stack_closure_safe,
             registers,
-            frame_fuel: (registers / 4096) as u64,
-            skip_zero_from,
-            def_prefix_len,
             captures,
             code: words,
             wide,
             reductions,
             handlers,
+            resume,
+            slots,
+            #[cfg(test)]
+            work,
         })
     }
     for body in &functions {
@@ -496,6 +600,13 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
                     inst.args[3].checked_sub(2) == Some(functions[inst.args[1] as usize].captures)
                         && inst.args[4] >> 1 <= i32::MAX as u32,
                     "function capture count",
+                )?
+            }
+            if inst.op == Op::CallStackClosure {
+                let target = &functions[inst.args[2] as usize];
+                require(
+                    inst.args[4] == target.captures && target.stack_closure_safe,
+                    "stack closure contract",
                 )?
             }
         }
@@ -528,81 +639,112 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
     })))
 }
 
-/// Forward write-before-read prefix analysis for a verified function body.
-/// Returns `(skip_zero_from, def_prefix_len)` where every register in
-/// `skip_zero_from..registers` is unconditionally defined within
-/// `code[0..def_prefix_len]` by pure linear instructions that cannot allocate,
-/// collect, throw, branch, or leave the first span.
-fn write_before_read_prefix(
+/// Proves that `code` does nothing except call parameter 0 with `undefined`
+/// receiver and 0 arguments, return that call's result unchanged, and rethrow
+/// any exception unchanged (covering `(f) => f()` and empty-finally wrappers).
+fn prove_forwards_arg0(
     code: &[Instruction],
-    words: &[Word],
-    constants: &[Literal],
+    handlers: &[HandlerRange],
     registers: u32,
-) -> (u32, u32) {
-    let regs = registers as usize;
-    if regs == 0 || regs > 1024 || words.is_empty() || words[0].reduction_index().is_some() {
-        return (registers, 0);
+    captures: u32,
+    preserve_args: bool,
+) -> Option<u32> {
+    if captures != 0 || preserve_args || registers < 2 || registers > 64 {
+        return None;
     }
-    let limit = (words[0].span() as usize).min(code.len()).min(32);
-    let mut defined = vec![false; regs];
-    let mut read_first = vec![false; regs];
-    let mut def_at = vec![0usize; regs];
-    for pc in 0..limit {
-        let w = words[pc];
-        if w.opcode() == crate::dispatch::WIDE || w.reduction_index().is_some() {
-            break;
+    for h in handlers {
+        let inst = code.get(h.handler_pc as usize)?;
+        if inst.op != Op::Throw || inst.args[0] != h.catch_reg {
+            return None;
         }
-        let inst = code[pc];
-        let [a, b, ..] = inst.args;
+    }
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Val {
+        Unknown,
+        Param0,
+        Undef,
+        Result,
+    }
+    let mut state = [Val::Unknown; 64];
+    state[1] = Val::Param0;
+    let mut pc = 0usize;
+    let mut call_pc: Option<u32> = None;
+    for _ in 0..code.len() {
+        let inst = *code.get(pc)?;
         match inst.op {
-            Op::LoadInt
-            | Op::LoadUndef
-            | Op::LoadNull
-            | Op::LoadBool
-            | Op::LoadClosure
-            | Op::LoadGlobal
-            | Op::LoadUpvalue => {
-                let dst = a as usize;
-                if !defined[dst] {
-                    defined[dst] = true;
-                    def_at[dst] = pc + 1;
-                }
+            Op::CheckFuel => pc += 1,
+            Op::LoadGlobal => {
+                state[inst.args[0] as usize] = Val::Unknown;
+                pc += 1;
             }
-            Op::LoadConst => {
-                if !matches!(constants[b as usize], Literal::Word(_)) {
-                    break;
-                }
-                let dst = a as usize;
-                if !defined[dst] {
-                    defined[dst] = true;
-                    def_at[dst] = pc + 1;
-                }
+            Op::LoadUndef => {
+                state[inst.args[0] as usize] = Val::Undef;
+                pc += 1;
             }
-            Op::Move | Op::IsObject => {
-                let src = b as usize;
-                if !defined[src] {
-                    read_first[src] = true;
-                }
-                let dst = a as usize;
-                if !defined[dst] {
-                    defined[dst] = true;
-                    def_at[dst] = pc + 1;
-                }
+            Op::Move => {
+                state[inst.args[0] as usize] = state[inst.args[1] as usize];
+                pc += 1;
             }
-            Op::CheckFuel => {}
-            _ => break,
+            Op::Jump => pc = inst.args[0] as usize,
+            Op::CallMethod
+                if call_pc.is_none()
+                    && inst.args[4] == 0
+                    && state[inst.args[1] as usize] == Val::Param0
+                    && state[inst.args[2] as usize] == Val::Undef =>
+            {
+                call_pc = Some(pc as u32);
+                state[inst.args[0] as usize] = Val::Result;
+                pc += 1;
+            }
+            Op::Call
+                if call_pc.is_none()
+                    && inst.args[3] == 0
+                    && state[inst.args[1] as usize] == Val::Param0 =>
+            {
+                call_pc = Some(pc as u32);
+                state[inst.args[0] as usize] = Val::Result;
+                pc += 1;
+            }
+            Op::Return if call_pc.is_some() && state[inst.args[0] as usize] == Val::Result => {
+                return call_pc;
+            }
+            _ => return None,
         }
     }
-    let mut skip_from = regs;
-    let mut last_def_pc = 0usize;
-    while skip_from > 0 && defined[skip_from - 1] && !read_first[skip_from - 1] {
-        skip_from -= 1;
-        last_def_pc = last_def_pc.max(def_at[skip_from]);
+    None
+}
+
+/// Whether `code` never inspects its own closure record, never suspends, and
+/// never reads its own argument list or `new.target`.
+fn is_stack_closure_safe(code: &[Instruction], constants: &[Literal], preserve_args: bool) -> bool {
+    if preserve_args {
+        return false;
     }
-    if skip_from == regs {
-        (registers, 0)
-    } else {
-        debug_assert!((last_def_pc as u64) <= words[0].span());
-        (skip_from as u32, last_def_pc as u32)
+    for inst in code {
+        match inst.op {
+            Op::LoadClosure | Op::Suspend | Op::ArgumentCount | Op::RestArgs | Op::CallExport => {
+                return false
+            }
+            Op::CoreGlobal => {
+                if let Some(Literal::String(name)) = constants.get(inst.args[1] as usize) {
+                    if matches!(
+                        name.as_slice(),
+                        b"\0yield"
+                            | b"\0await"
+                            | b"\0generatorStart"
+                            | b"\0asyncGeneratorStart"
+                            | b"\0asyncStart"
+                            | b"\0resumeKind"
+                            | b"\0newTarget"
+                            | b"\0arguments"
+                            | b"\0argumentCount"
+                    ) {
+                        return false;
+                    }
+                }
+            }
+            _ => {}
+        }
     }
+    true
 }

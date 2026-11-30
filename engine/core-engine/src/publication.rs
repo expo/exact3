@@ -11,8 +11,8 @@ mod structure;
 
 pub(super) struct Sites<'p> {
     authored: Vec<(Kind, Site<'p>)>,
-    styles: Option<exact_core_plan::StyleLink>,
     clips: Option<exact_core_plan::ClipUnit>,
+    columns: Option<&'static exact_core_plan::ColumnLink>,
     pub roots: Vec<SlotId>,
     plan: &'p Plan,
     #[cfg(exact_native)]
@@ -79,14 +79,14 @@ impl<'p> Sites<'p> {
     pub fn new(
         plan: &'p Plan,
         _uses: &exact_core_plan::Counts,
-        styles: Option<exact_core_plan::StyleLink>,
         clips: Option<exact_core_plan::ClipUnit>,
         regions: Option<exact_core_plan::RegionLinks>,
+        columns: Option<&'static exact_core_plan::ColumnLink>,
     ) -> Result<Self, String> {
         let mut authored = Vec::new();
         let mut roots = Vec::new();
         for id in exact_core_plan::mount_order(plan, regions) {
-            let s = Site::with_styles(plan, id, styles, clips);
+            let s = Site::with_styles(plan, id, None, clips);
             if s.root {
                 roots.push(SlotId::initial(authored.len() as u32));
             }
@@ -99,8 +99,8 @@ impl<'p> Sites<'p> {
             "prop.navigationScroll",
         ];
         Ok(Self {
-            styles,
             clips,
+            columns,
             authored,
             roots,
             plan,
@@ -152,7 +152,7 @@ impl<'p> Sites<'p> {
         self.authored.get(id.slot as usize).copied().or_else(|| {
             let declared = exact_plan::NodesId(core.declaration(id)?);
             Self::kind(
-                Site::with_styles(self.plan, declared, self.styles, self.clips),
+                Site::with_styles(self.plan, declared, None, self.clips),
                 None,
             )
             .ok()
@@ -163,7 +163,7 @@ impl<'p> Sites<'p> {
     /// reads is kept beside it.
     pub(super) fn project<const KEYED: bool>(
         &self,
-        core: &exact_core::CoreSession,
+        core: &exact_core_plan::paint::Reader<'_>,
         entries: &routing::Entries,
         numbers: &mut NodeNumbers,
     ) -> Result<Projection, String> {
@@ -229,7 +229,7 @@ impl<'p> Sites<'p> {
     #[cfg(any(exact_native, test))]
     pub(super) fn update(
         &self,
-        core: &exact_core::CoreSession,
+        core: &exact_core_plan::paint::Reader<'_>,
         numbers: &mut NodeNumbers,
         last: &Projection,
         updates: Vec<exact_core::scene_delta::TextNode>,
@@ -259,7 +259,7 @@ impl<'p> Sites<'p> {
     #[cfg(not(exact_native))]
     pub(super) fn update_in_place(
         &self,
-        core: &exact_core::CoreSession,
+        core: &exact_core_plan::paint::Reader<'_>,
         numbers: &mut NodeNumbers,
         last: &Projection,
         updates: Vec<exact_core::scene_delta::TextNode>,
@@ -340,7 +340,7 @@ impl<'p> Sites<'p> {
     /// One node's item and side rows.
     fn row(
         &self,
-        core: &exact_core::CoreSession,
+        core: &exact_core_plan::paint::Reader<'_>,
         host: HostRow,
         sides: &mut exact_scene::Sides,
     ) -> Result<Item, String> {
@@ -351,15 +351,38 @@ impl<'p> Sites<'p> {
             kind
         };
         let (row, node) = (&host.row, host.node);
-        #[cfg(exact_native)]
-        crate::native::field(sides, node, kind, site, row)?;
         let [x, y, width, height] = core.host_frame(row);
+        let extended = core.reader_extended(row.id);
+        let paint = core.paint(site.declaration, row, [width, height]);
+        #[cfg(exact_native)]
+        {
+            let mut site = site;
+            site.placeholder_colour = paint.as_ref().and_then(|p| p.placeholder);
+            crate::native::field(sides, node, kind, site, row)?;
+        }
         if let Some(style) = core.computed_style(row.id) {
-            if let Some(paint) = crate::border::paint(node, style)? {
+            let symbol = cfg!(exact_canvas_images)
+                && row
+                    .properties
+                    .string(StringProperty::ImageSource)
+                    .is_some_and(|s| s.starts_with("symbol:"));
+            if let Some(paint) = crate::border::paint(
+                sides,
+                node,
+                extended.map_or_else(Default::default, |e| e.border),
+                style,
+                paint.as_ref(),
+                matches!(kind, Kind::Text | Kind::Field),
+                symbol,
+            )? {
                 side(sides, paint);
             }
         }
-        if let Some((positioned, policy)) = row.paint_position() {
+        #[cfg(exact_canvas_images)]
+        let tinted = kind == Kind::Image && paint.as_ref().is_some_and(|p| p.tint.is_some());
+        #[cfg(not(exact_canvas_images))]
+        let tinted = false;
+        if let Some((positioned, policy)) = row.paint_position_with_tint(tinted) {
             use exact_kernel::paint_order::{rank, Own};
             let own = Own {
                 positioned,
@@ -399,10 +422,20 @@ impl<'p> Sites<'p> {
             }
             None => (flags, None),
         };
+        // A carried `focusable` or `disabled` is the node's flag, as the current engine's
+        // walk reads the property, and a carried accessibility state is a bit of its
+        // authored row; a product without carried columns reads none of them.
+        let (flags, state) = match self.columns {
+            Some(columns) => {
+                let bits = [exact_scene::flag::FOCUSABLE, exact_scene::flag::DISABLED];
+                let flags = (columns.flags)(&row.properties, flags, bits);
+                (flags, (columns.state)(&row.properties))
+            }
+            None => (flags, (0, 0)),
+        };
         if flags & exact_scene::flag::SCROLLS != 0 && site.clips && !host.children.is_empty() {
-            let p = core
-                .scroll_port(row.id)
-                .ok_or("missing scrollport layout")?;
+            let layout = row.layout.ok_or("missing scrollport layout")?;
+            let p = layout.scroll_port(extended);
             side(sides, ClipRect::new(node, p.left, p.top, p.width, p.height));
         }
         let item = Node::new(
@@ -426,8 +459,23 @@ impl<'p> Sites<'p> {
                     exact_scene::ImageSource::new(node, image.kind),
                     image.source,
                 );
-                if let Some(tint) = image.tint {
-                    side(sides, exact_scene::ImageStyle::new(node, 0, 1, tint, tint));
+                let fit = paint.as_ref().map_or(0, |p| p.object_fit);
+                let tint = if image.kind == 2 {
+                    image.tint
+                } else {
+                    paint
+                        .as_ref()
+                        .and_then(|p| p.tint)
+                        .map(|t| raster_tint(sides, node, row, t))
+                        .transpose()?
+                };
+                if fit != 0 || tint.is_some() {
+                    let said = tint.is_some();
+                    let tint = tint.unwrap_or_default();
+                    side(
+                        sides,
+                        exact_scene::ImageStyle::new(node, fit, said.into(), tint[0], tint[1]),
+                    );
                 }
             }
         }
@@ -437,12 +485,18 @@ impl<'p> Sites<'p> {
             fields.role = fields.role.or(link_role);
             fields
         };
-        if let Some(role) = fields.authored_role(
+        let role = fields.authored_role(
             kind.role() as u32,
             kind.decorative_when_unnamed(),
             exact_scene::Role::None as u32,
-        ) {
-            side(sides, exact_scene::Authored::new(node, role, 0, 0));
+        );
+        // A node with a state and no authored role has its kind's role in the row.
+        if role.is_some() || state.0 != 0 {
+            let role = role.unwrap_or(kind.role() as u32);
+            side(
+                sides,
+                exact_scene::Authored::new(node, role, state.0, state.1),
+            );
         }
         if let Some(label) = fields.label {
             insert(sides, exact_scene::Label::new(node), label);
@@ -458,7 +512,7 @@ impl<'p> Sites<'p> {
                 side(sides, Font::new(node, font));
             }
             if let Some(color) = text.color {
-                side(sides, TextColour::new(node, color, color));
+                side(sides, TextColour::new(node, color[0], color[1]));
             }
             if text.weight != 0 || text.alignment != 0 || cfg!(exact_typography) {
                 let style = TextStyle {
@@ -471,6 +525,8 @@ impl<'p> Sites<'p> {
                 #[cfg(exact_typography)]
                 let style = TextStyle {
                     direction: text.direction,
+                    slant: text.face.slant.into(),
+                    numeric: text.face.numeric.into(),
                     whitespace: if site.node_type == NodeType::TextInput as u8 {
                         exact_kernel::WhiteSpace::PreWrap as u32
                     } else {
@@ -679,13 +735,20 @@ fn fault(e: exact_core::CoreFault) -> String {
     format!("published scene: {e:?}")
 }
 
-/// Remove every side row keyed by `node`, in each table the selected catalogue declares.
+/// Remove every side row keyed by `node`, in each table the scene declares for this target.
 fn remove_rows(sides: &mut exact_scene::Sides, node: u32) {
-    let node = u64::from(node);
-    include!(concat!(env!("OUT_DIR"), "/sides_remove.rs"));
+    struct Remove<'s>(&'s mut exact_scene::Sides, u64);
+    impl exact_scene::Visit for Remove<'_> {
+        fn side<R: exact_scene::Side>(&mut self) {
+            if R::BY_NODE {
+                R::of_mut(self.0).remove(&self.1);
+            }
+        }
+    }
+    exact_scene::each_side(&mut Remove(sides, u64::from(node)));
 }
 
-impl<const DATA: bool, const EDITS: bool> CoreEngine<'_, DATA, EDITS>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool> CoreEngine<'_, DATA, EDITS, ROUTES>
 where
     Self: DataPath,
 {
@@ -733,4 +796,54 @@ where
         }
         Verdict::Accepted
     }
+}
+
+#[cfg(exact_canvas_images)]
+fn raster_tint(
+    sides: &mut exact_scene::Sides,
+    node: u32,
+    row: &TextNode,
+    tint: exact_core_plan::paint::Tint,
+) -> Result<[u32; 2], String> {
+    use exact_core_plan::paint::Tint;
+    let role = match tint {
+        Tint::Pair(pair) => return Ok(pair),
+        Tint::Role(id) => id,
+        Tint::Current => match row.layout {
+            Some(layout) if layout.text.role_ink() => layout.color as u8,
+            Some(layout) if layout.text.colour() => {
+                return Ok(layout.text.ink(layout.color, layout.dark))
+            }
+            _ => {
+                #[cfg(not(target_os = "ios"))]
+                {
+                    exact_scene::ColourRole::CanvasText as u8
+                }
+                #[cfg(target_os = "ios")]
+                {
+                    return Err("raster tint needs a scene colour role".into());
+                }
+            }
+        },
+    };
+    #[cfg(not(target_os = "ios"))]
+    {
+        use exact_scene::{ColourRole, ColourRoles, Side};
+        let (row, _) = ColourRoles::of_mut(sides)
+            .entry(node.into())
+            .or_insert_with(|| {
+                (
+                    ColourRoles {
+                        node,
+                        ..Default::default()
+                    },
+                    String::new(),
+                )
+            });
+        row.tint = ColourRole::of(role.into()).ok_or("unknown raster tint role")?;
+    }
+    #[cfg(target_os = "ios")]
+    return Err(format!("raster tint requires colour role {role}"));
+    #[cfg(not(target_os = "ios"))]
+    Ok([0; 2])
 }

@@ -1,6 +1,7 @@
 import { assertBunVersion } from '../../web/bun-pin.mjs';
 assertBunVersion();
 // Run after the page's wasm build; inspect data and named functions before stripping.
+import { demangle } from '../../web/build-ledger.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
@@ -31,7 +32,7 @@ const path = await cargoArtifact(['build', '--manifest-path', 'game/Cargo.toml',
 const bytes = await readFile(path);
 const functions = inspectWasm(bytes).functions;
 assert(functions.some(f => !f.name.startsWith('unnamed:')), 'build with function names retained');
-const names = execFileSync('c++filt', { input: functions.map(f => f.name).join('\n') + '\n', encoding: 'utf8' }).trim().split('\n');
+const names = demangle(functions.map(f => f.name));
 const markers = [
   ['shape shader', Buffer.from('fn sdf_box')],
   ['shape geometry', Buffer.from('E0205')],

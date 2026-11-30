@@ -24,6 +24,7 @@ exact_core_plan::Links {
 ]).to_vec()),
         _ => Err("unlinked Contract body; regenerate the evaluator links".into()),
     },
+    style_column: None,
     run: Some(exact_core_eval::run),
     layout: Some(exact_core_layout::driver_block_without_inline),
     routes: None,
@@ -33,4 +34,5 @@ exact_core_plan::Links {
     data: None,
     fetches: None,
     theme: None,
+    columns: None,
 }

@@ -5,7 +5,7 @@ use exact_js_vm_api::*;
 
 #[test]
 fn seeded_build_lists_every_missing_provider_before_evaluation() {
-    let entry = Source{name:"entry.ts".into(),text:"export function read(){return [1n,/x/u,new Uint8Array(2),new Intl.Collator(), 'x'.normalize()]}".into()};
+    let entry = Source{name:"entry.ts".into(),text:"export function read(){return [1n,/x/u,new Uint8Array(2),new Intl.Collator(), 'x'.normalize(), structuredClone(1)]}".into()};
     let manifest = Manifest {
         units: u32::MAX,
         ..Default::default()
@@ -24,6 +24,7 @@ fn seeded_build_lists_every_missing_provider_before_evaluation() {
         "Providers.bigint",
         "Providers.normalizer",
         "Providers.intl",
+        "Providers.cloner",
     ] {
         assert!(all.contains(field), "{all}");
     }

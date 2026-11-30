@@ -362,7 +362,7 @@ impl<'p> Sites<'p> {
     /// stays. New host numbers are staged in the order the walk issues them.
     pub(crate) fn structure(
         &self,
-        core: &exact_core::CoreSession,
+        core: &exact_core_plan::paint::Reader<'_>,
         numbers: &NodeNumbers,
         last: &Projection,
         change: PendingChange,
@@ -705,7 +705,7 @@ impl<'p> Sites<'p> {
     #[allow(clippy::too_many_arguments)]
     fn created(
         &self,
-        core: &exact_core::CoreSession,
+        core: &exact_core_plan::paint::Reader<'_>,
         numbers: &NodeNumbers,
         staged: &mut StagedNumbers,
         created: &BTreeSet<SlotId>,
@@ -762,7 +762,7 @@ impl<'p> Sites<'p> {
     #[allow(clippy::too_many_arguments)]
     fn rebuild(
         &self,
-        core: &exact_core::CoreSession,
+        core: &exact_core_plan::paint::Reader<'_>,
         last: &Projection,
         i: usize,
         node: u32,
@@ -813,7 +813,7 @@ impl<'p> Sites<'p> {
     /// whose key is the visit's, against the held ones.
     fn entries(
         &self,
-        core: &exact_core::CoreSession,
+        core: &exact_core_plan::paint::Reader<'_>,
         last: &Projection,
         numbers: &NodeNumbers,
         built: &mut Built,

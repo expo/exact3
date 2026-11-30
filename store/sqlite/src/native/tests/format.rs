@@ -114,7 +114,14 @@ fn seeded_invalid_reserved_bytes_refuse_open_before_epoch_advance() {
             (page_size, "store page has invalid reserved bytes"),
             (page_size + 1, "store page has invalid reserved bytes"),
         ] {
-            let refusal = open_with_reserve(dir, 2, exclusive, |_| {}, |_| Ok(reserved)).err();
+            let refusal = open_with_reserve(
+                dir,
+                Some(2),
+                super::opening::mode(exclusive),
+                |_| {},
+                |_| Ok(reserved),
+            )
+            .err();
             assert_eq!(refusal, Some(damaged(expected)), "reserved {reserved}");
             println!("reserved {reserved}: {expected}");
             assert_eq!(fs::read(dir.join(FILE)).unwrap(), before);
@@ -281,15 +288,15 @@ fn format_one_is_refused_and_can_be_destroyed_for_refill() {
 fn same_epoch_handles_recheck_the_cell_and_stale_writes_leave_both_tables() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    let mut first = SqliteDirectory.open(dir, 1).unwrap();
-    let mut second = SqliteDirectory.open(dir, 1).unwrap();
+    let mut first = SqliteDirectory::open_shared(dir, 1).unwrap();
+    let mut second = SqliteDirectory::open_shared(dir, 1).unwrap();
     put_bytes(&mut first, &[1], LARGE);
     put_bytes(&mut second, &[1], 1);
     assert_eq!(first.get(&[1]), Ok(Some(vec![17])));
     check_links(&first.db, 0);
     put_bytes(&mut first, &[1], LARGE);
     let id = side_id(&first.db, &[1]);
-    let next = SqliteDirectory.open(dir, 2).unwrap();
+    let next = SqliteDirectory::open_shared(dir, 2).unwrap();
     let batch = Batch::new([put(1, vec![1]), put(2, vec![2; LARGE])]).unwrap();
     let refusal = second.commit(&batch, Durability::Strict).unwrap_err();
     assert_eq!(

@@ -103,12 +103,14 @@ impl State {
 #[derive(Default)]
 pub(super) struct Hazards {
     images: BTreeMap<Subresource, State>,
+    swap_images: BTreeMap<(u32, u32), State>,
     buffers: BTreeMap<u32, State>,
 }
 
 impl Hazards {
     pub fn commit(&mut self, later: Self) {
         self.images.extend(later.images);
+        self.swap_images.extend(later.swap_images);
         self.buffers.extend(later.buffers);
     }
 
@@ -117,6 +119,10 @@ impl Hazards {
         for (mip, layer) in subresources(all) {
             self.images.remove(&(index, mip, layer));
         }
+    }
+
+    pub fn remove_surface(&mut self, id: u32) {
+        self.swap_images.retain(|(surface, _), _| *surface != id);
     }
 
     pub fn remove_buffer(&mut self, index: u32) {
@@ -168,9 +174,38 @@ impl<'a> Accesses<'a> {
         );
     }
 
+    pub fn swap_image(
+        &mut self,
+        surface: u32,
+        picture: &crate::present::Picture,
+        layout: Layout,
+        scope: Scope,
+        write: bool,
+    ) {
+        let state = entry(
+            &self.old.swap_images,
+            &mut self.changes.swap_images,
+            (surface, picture.index),
+        );
+        if let Some((old, source)) = state.enter(layout, scope, write) {
+            let range = vk::ImageSubresourceRange::default()
+                .aspect_mask(vk::ImageAspectFlags::COLOR)
+                .level_count(1)
+                .layer_count(1);
+            // The transition out of WSI ownership starts in the acquire wait's stage,
+            // even on the first use when the tracked layout is undefined.
+            let source = if matches!(old, Layout::UNDEFINED | Layout::PRESENT_SRC_KHR) {
+                Scope(Stage::ALL_TRANSFER, Access::NONE)
+            } else {
+                source
+            };
+            self.image_barrier(picture.image, range, old, layout, source, scope);
+        }
+    }
+
     fn image_barrier(
         &mut self,
-        texture: &Texture,
+        image: vk::Image,
         range: vk::ImageSubresourceRange,
         old: Layout,
         next: Layout,
@@ -179,7 +214,7 @@ impl<'a> Accesses<'a> {
     ) {
         self.images.push(
             vk::ImageMemoryBarrier2::default()
-                .image(texture.raw.raw())
+                .image(image)
                 .subresource_range(range)
                 .old_layout(old)
                 .new_layout(next)
@@ -204,7 +239,7 @@ impl<'a> Accesses<'a> {
         for (mip, layer) in subresources(range) {
             if let Some((old, source)) = self.state((id, mip, layer)).enter(layout, scope, write) {
                 let one = texture.range(mip, 1, layer, 1);
-                self.image_barrier(texture, one, old, layout, source, scope);
+                self.image_barrier(texture.raw.raw(), one, old, layout, source, scope);
             }
         }
     }

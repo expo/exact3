@@ -110,6 +110,14 @@ fn programs(root: &Path) -> Vec<(String, Scripted)> {
             .push(diff::script::Event::Type("out".into(), String::new()));
         programs.push(("arithmetic".into(), scripted(case)));
     }
+    for (name, source) in [
+        ("shadow-button", include_str!("../../../apps/web-fixture/shadow/app.contract").to_owned()),
+        ("font-and-box", "component App\n  state on = false\n  action change\n    on = not on\n  view\n    button press=change testId=\"shadow\"\n      text \"value\" font-style=(on ? \"italic\" : \"normal\") line-height=\"24px\" text-align=\"start\" box-sizing=(on ? \"border-box\" : \"content-box\")\n".to_owned()),
+    ] {
+        let mut case = fixture(name, &source);
+        case.events = vec![diff::script::Event::Tap("shadow".into()); 2];
+        programs.push(("style-turns".into(), scripted(case)));
+    }
     let mut change = fixture(
         "text-input",
         r#"component App
@@ -157,6 +165,7 @@ fn programs(root: &Path) -> Vec<(String, Scripted)> {
         .map(|site| diff::script::Event::Type(site.into(), "A!".into()))
         .to_vec();
     programs.push(("regions".into(), scripted(owner)));
+    programs.extend(action_programs().map(|c| ("generated/actions".into(), scripted(c))));
     programs.extend(roster().into_iter().map(|(f, c)| (f, scripted(c))));
     for seed in 0..32 {
         let mut rng = diff::rng::Rng::new(seed);
@@ -176,6 +185,23 @@ fn programs(root: &Path) -> Vec<(String, Scripted)> {
         ));
     }
     programs
+}
+
+/// Vary the snapshot and the statements that consume it, then repeat a refusal between sends.
+fn action_programs() -> impl Iterator<Item = Case> {
+    (0..16).map(|seed| {
+        let mut rng = diff::rng::Rng::new(seed);
+        let start = rng.range(1, 30);
+        let amount = rng.range(2, 10);
+        let src = include_str!("fixtures/action.contract")
+            .replace("count = 0", &format!("count = {start}"))
+            .replace("count + 1", &format!("count + {amount}"));
+        let mut case = fixture(&format!("action-{seed}"), &src);
+        case.events = ["ask", "bad", "ask", "clear", "bad", "ask"]
+            .map(|name| diff::script::Event::Tap(name.into()))
+            .to_vec();
+        case
+    })
 }
 
 /// Programs on which an earlier core departed from the reference.
@@ -214,6 +240,16 @@ fn departures() -> Vec<Case> {
     out
 }
 
+/// The admission key a roster probe must use: its call, or the opcode `map` and `filter`
+/// compile to.
+fn roster_key(name: &str) -> String {
+    match name {
+        "map" => "opcode.Map".into(),
+        "filter" => "opcode.Filter".into(),
+        name => format!("stdlib.{name}"),
+    }
+}
+
 fn roster() -> Vec<(String, Case)> {
     let mut programs = Vec::new();
     for row in include_str!("fixtures/calls.tsv").lines() {
@@ -230,6 +266,10 @@ fn roster() -> Vec<(String, Case)> {
                 | "searchParam"
                 | "replace"
                 | "encodeRouteSegment"
+                | "depth"
+                | "params"
+                | "fragment"
+                | "sharedFiles"
         ) {
             "routes nav\n  tab home \"/\"\n    post \"/p/:id\"\n\n"
         } else {
@@ -393,9 +433,7 @@ fn prepare(family: String, scripted: Scripted, index: usize) -> Result<Pending, 
     let admission = exact_core_link::admit(&plan).unwrap();
     if family == "roster" {
         assert!(
-            admission
-                .used
-                .contains_key(&format!("stdlib.{}", case.name)),
+            admission.used.contains_key(&roster_key(&case.name)),
             "{} did not emit its call",
             case.name
         );
@@ -468,6 +506,14 @@ fn compare_programs() {
             .count(),
         32,
         "all generated state programs must reach the reference"
+    );
+    assert_eq!(
+        pending
+            .iter()
+            .filter(|p| p.1.family == "generated/actions")
+            .count(),
+        16,
+        "all generated action programs must reach the reference"
     );
     assert!(
         !pending.is_empty(),
@@ -718,7 +764,7 @@ fn roster_probes_compile_the_named_calls() {
                 if !exact_core_link::admit(&p)
                     .unwrap()
                     .used
-                    .contains_key(&format!("stdlib.{}", case.name)) =>
+                    .contains_key(&roster_key(&case.name)) =>
             {
                 errors.push(format!("{}: call absent", case.name))
             }
@@ -767,6 +813,47 @@ fn switching_arms_reordering_and_repeating_keys_match_lean_turns() {
 }
 
 #[test]
+fn encoded_style_choices_require_distinct_fields_in_order() {
+    let plan = contract::compile(
+        r#"component App
+  state on = false
+  view
+    view background-color=(on ? "red" : "blue") border-top-left-radius=(on ? "3px" : "4px")
+"#,
+    )
+    .unwrap();
+    let mut session = exact_core_link::boot(&plan, 1, Default::default()).unwrap();
+    let delta = session.take_revision().unwrap().delta;
+    let mut bytes = delta.encode().unwrap();
+    mirror::Mirror::default().apply(&bytes).unwrap();
+    let mut choices = BTreeMap::new();
+    for (edit, _) in delta.records() {
+        if let exact_core::scene_delta::NodeEdit::Created(node) = edit {
+            for binding in plan.bindings.iter() {
+                if let Some(choice) = node.properties.style_choice(binding.id) {
+                    choices.insert(binding.id, choice);
+                }
+            }
+        }
+    }
+    assert_eq!(choices.len(), 2);
+    let mut expected = 2u32.to_le_bytes().to_vec();
+    for (id, choice) in choices {
+        expected.extend(id.to_le_bytes());
+        expected.extend(choice.to_le_bytes());
+    }
+    let offset = bytes
+        .windows(expected.len())
+        .position(|w| w == expected)
+        .unwrap();
+    bytes.copy_within(offset + 4..offset + 6, offset + 10);
+    assert_eq!(
+        mirror::Mirror::default().apply(&bytes),
+        Err("unordered style choices".into())
+    );
+}
+
+#[test]
 fn encoded_relative_font_refuses_a_nonfinite_point_size() {
     let plan = contract::compile(
         r#"component App
@@ -792,6 +879,20 @@ fn encoded_relative_font_refuses_a_nonfinite_point_size() {
         mirror::Mirror::default().apply(&bytes),
         Err("invalid point font size".into())
     );
+}
+
+/// A laid-out record under typography carries its first line's baseline after the frame and
+/// before what follows it; the reader takes it there, so a laid-out root with no border,
+/// scroll bounds or properties has its root index read as its root index.
+#[test]
+fn a_laid_out_root_with_nothing_beside_its_frame_is_read_whole() {
+    let plan = contract::compile("component App\n  view\n    text \"word\"\n").unwrap();
+    let mut session = exact_core_link::boot(&plan, 1, Default::default()).unwrap();
+    let bytes = session.take_revision().unwrap().delta.encode().unwrap();
+    let mut mirror = mirror::Mirror::default();
+    mirror.apply(&bytes).unwrap();
+    let order = mirror.preorder().unwrap();
+    assert_eq!(order.iter().map(|n| n.1).collect::<Vec<_>>(), ["word"]);
 }
 
 #[cfg(exact_native)]

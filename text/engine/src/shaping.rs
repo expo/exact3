@@ -39,7 +39,8 @@ pub fn joining_run(run: &Run) -> bool {
             | OldUyghur
     )
 }
-fn hidden(c: char) -> bool {
+/// A format character that has no glyph of its own on a line.
+pub fn hidden(c: char) -> bool {
     matches!(c,'\u{ad}'|'\u{200b}'|'\u{2060}'|'\u{feff}'|'\u{61c}'|'\u{200e}'|'\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
 }
 #[derive(Clone, Copy, Debug, Default)]

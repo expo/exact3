@@ -589,11 +589,11 @@ fn dialog_commands_release_only_after_the_runner_accepts() {
             .map(|count| json!({"count":count}))
             .collect::<Vec<_>>())
     );
-    let from = "dialogCommands.push(\"confirm\");";
-    assert_eq!(html.matches(from).count(), 2);
-    let seeded = run(&html.replace(from, "r.querySelectorAll('[id]')[0].showModal();"));
-    assert!(
-        seeded.as_ref().is_err() || seeded.unwrap()["effects"] != json!(expected_effects),
-        "an effect before refusal must fail the same runner comparison"
-    );
+    let start = "press:e=>{e.stopPropagation();turn(()=>{";
+    let from = format!("{start}dialogCommands.push(\"confirm\");");
+    assert_eq!(html.matches(&from).count(), 1, "the refusing handler");
+    let replacement = format!("{start}r.querySelectorAll('[id]')[0].showModal();");
+    let seeded = run(&html.replace(&from, &replacement)).unwrap();
+    assert_eq!(seeded["frames"], actual["frames"]);
+    assert_eq!(seeded["effects"][1], 1, "the refusing handler opens early");
 }

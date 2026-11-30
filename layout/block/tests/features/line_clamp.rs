@@ -139,7 +139,10 @@ fn law(blocks: usize, repeat: bool) -> [u32; 3] {
     let (_, cold) = lay_out(&mut job, root, 60);
     let (_, cached) = lay_out(&mut job, root, 60);
     let last = *blocks.last().unwrap();
-    job.write(move |tree| tree.set_text(last, "zz yy".into()));
+    assert_eq!(
+        job.write(move |tree| tree.set_text(last, "zz yy".into())),
+        WriteDisposition::Applied
+    );
     let (_, edited) = lay_out(&mut job, root, 60);
     [cold, cached, edited]
 }
@@ -307,7 +310,10 @@ fn edited_clamped_layouts_equal_fresh_layouts() {
         if let Some(edit) = edit {
             let shared = edited_blocks.clone();
             let applied = edit.clone();
-            job.write(move |tree| apply(tree, clamped, &mut shared.borrow_mut(), &applied));
+            assert_eq!(
+                job.write(move |tree| apply(tree, clamped, &mut shared.borrow_mut(), &applied)),
+                WriteDisposition::Applied
+            );
             log.push(edit);
         }
         let (id, _) = lay_out(&mut job, root, width);
@@ -458,7 +464,10 @@ fn a_clamp_below_a_wrapper_is_refused_fresh_and_after_an_edit() {
     let mut job = LayoutJob::new(1, 1, tree, clamp_registry(clamped, lines.clone(), false));
     assert_eq!(polls_to_end(&mut job, root, 25, 64).unwrap_err(), refused);
     lines.set(4);
-    job.write(move |tree| tree.touch(clamped));
+    assert_eq!(
+        job.write(move |tree| tree.touch(clamped)),
+        WriteDisposition::Applied
+    );
     assert_eq!(
         polls_to_end(&mut job, root, 25, 64).unwrap_err(),
         refused,

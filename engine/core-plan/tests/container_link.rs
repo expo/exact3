@@ -75,8 +75,14 @@ fn a_container_calls_its_selected_solver_and_propagates_a_refusal() {
         Some(&1)
     );
     links.layout = Some(refusing_driver);
-    let result =
-        exact_core_plan::boot_selected(&plan, 1, Constraints::new(6400, 6400), "/", 0., links);
+    let result = exact_core_plan::boot_selected(
+        &plan,
+        1,
+        Constraints::new(6400, 6400),
+        "/",
+        0.,
+        links.in_column(exact_core_plan::StyleColumn::Web),
+    );
     assert!(result.err().unwrap().contains("StepBudgetExceeded"));
 }
 

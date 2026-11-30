@@ -33,19 +33,6 @@ impl Volume {
             .max_by_key(|h| h.generation)
             .copied()
     }
-    /// Whether the newer valid head is its root's first: no other valid head is under that
-    /// root, so the open cannot tell that its sync completed.
-    fn first_newest(&self) -> bool {
-        let Some(h) = self.newer() else {
-            return false;
-        };
-        self.heads
-            .iter()
-            .flatten()
-            .filter(|o| o.root == h.root)
-            .count()
-            == 1
-    }
     pub(super) fn log(&self, n: u32) -> Option<&Log> {
         match &self.files.get(&n)?.contents {
             Contents::Log(l) => Some(l),
@@ -144,7 +131,7 @@ impl Volume {
             && !cut
     }
     /// After the engine read the store: what the open writes, in the design's order.
-    /// `rested` says this process synced the newest head, so a first head is not redone.
+    /// `rested` says this process already recovered the log.
     pub fn settle_open(&mut self, rested: bool) -> io::Result<Opened> {
         // Creation's engine wrote the store itself.
         if !std::mem::take(&mut self.opening) {
@@ -153,6 +140,17 @@ impl Volume {
         let under = self.newer().is_some_and(|h| h.root == self.root.generation)
             || (self.seeded("AnyRootsHead") && self.newer().is_some());
         let unrecorded = self.root.flags & SELECTED == 0;
+        if let Err(full) = self.require_head_pair() {
+            if self.head_resolution.is_some()
+                || !under
+                || unrecorded
+                || self.root.epoch < self.epoch
+                || !self.clean()
+            {
+                return Err(full);
+            }
+        }
+        self.resolve_heads()?;
         if unrecorded {
             // The selector's rename may rest on a directory sync that failed: publish it
             // again before any root records it (§5).
@@ -172,16 +170,8 @@ impl Volume {
             let raised = self.root.epoch < self.epoch;
             if !certified && (raised || unrecorded) {
                 self.certify()?;
-            } else if (!certified
-                && !rested
-                && self.first_newest()
-                && !self.seeded("RestsOnFirstHead"))
-                || self.seeded("OpenWritesHead")
-            {
-                // A later head with the same ends, synced, before the open rests on it.
-                let slot = self.head_slot();
-                self.write_head(slot, true)?;
-                self.names.barrier(&self.slots)?;
+            } else if self.seeded("OpenWritesHead") {
+                self.sync_head(self.head_slot())?;
             }
             for e in self.files.values_mut() {
                 if let Contents::Log(l) = &mut e.contents {
@@ -373,30 +363,32 @@ impl Volume {
         self.sync_directory(self.dir.clone())
     }
     /// A close (§3): an open group covered, a floor after any group since the last one,
-    /// then a head naming the synced ends, synced; where nothing changed and the newer head
-    /// is its root's first, a later head with the same ends, synced; otherwise nothing.
+    /// then a durable head and its witness unless the durable view already names those ends.
     pub fn close(&mut self) -> io::Result<()> {
         self.names.check()?;
-        self.rest_unlinked()?;
+        self.require_resolved_heads()?;
         let (live, logical) = (self.live_file(), self.live_logical());
+        if let Err(full) = self.require_head_pair() {
+            if !self.durable_covers(self.ends()?)
+                || self.log(live).is_some_and(|log| log.needs_close(logical))
+            {
+                return Err(full);
+            }
+        }
+        self.rest_unlinked()?;
         if let Some(e) = self.files.get_mut(&live) {
             if let Contents::Log(l) = &mut e.contents {
                 l.close(opened(&e.file, &e.path)?, &mut self.names, logical)?;
             }
         }
-        let ends = self.ends()?;
-        let newer = self.newer();
-        let same = newer.is_some_and(|h| h.root == self.root.generation && h.ends == ends);
-        if same && !self.first_newest() {
+        if self.durable_covers(self.ends()?) {
             return Ok(());
         }
         let slot = match self.first_head {
             Some(f) if self.seeded("HeadOverFirst") => f,
             _ => self.head_slot(),
         };
-        self.names.arm();
-        self.write_head(slot, true)?;
-        self.names.barrier(&self.slots)
+        self.sync_head(slot)
     }
     /// Seeded: the run files kept are those of the oldest valid root slot.
     #[cfg(test)]

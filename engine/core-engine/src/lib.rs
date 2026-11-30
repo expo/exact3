@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod border;
+mod carried;
 mod data;
 pub use data::{Capability, DataPath};
 mod input;
@@ -11,11 +12,16 @@ mod native;
 mod publication;
 #[cfg(not(exact_native))]
 mod publisher;
+mod refusal;
+pub use refusal::ActionRefusal;
 mod routing;
+pub use routing::checked as session_routes;
 #[cfg(exact_native)]
 mod submit;
 
-use exact_core::layout_seam::{Constraints, SessionInputs};
+use exact_core::layout_seam::{Constraints, LayoutRefusalKey, SessionInputs};
+use exact_core::style_ir::BodyFont;
+use exact_core::{CoreFault, CoreVerdict, RefusalCause};
 use exact_core_plan::{boot_product, Links, Session};
 use exact_engine_api::*;
 use exact_location::Reason;
@@ -41,6 +47,12 @@ pub const fn edits(links: &Links) -> bool {
     links.regions.is_some() || links.routes.is_some()
 }
 
+/// Whether a product's plan, by its links, declares a router: the engine's `ROUTES`
+/// selection. A plan with a region and no router can move nodes but never changes its route.
+pub const fn routes(links: &Links) -> bool {
+    links.routes.is_some()
+}
+
 /// The core's scene, layout and demand work counters.
 pub type Counters = (
     exact_core::scene_delta::CoreCounters,
@@ -49,6 +61,7 @@ pub type Counters = (
 );
 
 struct QueuedInput {
+    arrival_ms: Option<f64>,
     event: Event,
     secure: bool,
     #[cfg(exact_native)]
@@ -60,10 +73,18 @@ struct QueuedInput {
 /// whether the plan can create, remove or move a node after boot or change its route (it
 /// has a region or a router, [`edits`]): a product without links no structural revision
 /// builder and no index of keyed rows, and publishes rows updated in place alone from the
-/// delta.
-pub struct CoreEngine<'p, const DATA: bool = true, const EDITS: bool = true> {
+/// delta. `ROUTES` is whether the plan declares a router ([`routes`]): a product without
+/// links no route code, whatever regions it has.
+pub struct CoreEngine<
+    'p,
+    const DATA: bool = true,
+    const EDITS: bool = true,
+    const ROUTES: bool = true,
+> {
     plan: &'p Plan,
     viewport: Constraints,
+    /// The host's body font, which the session's roots are styled at.
+    body: BodyFont,
     links: Links,
     measure: exact_core::layout_seam::MeasurePoints,
     /// The kernel text-style table column the host selected.
@@ -73,12 +94,13 @@ pub struct CoreEngine<'p, const DATA: bool = true, const EDITS: bool = true> {
     queue: VecDeque<QueuedInput>,
     #[cfg(exact_native)]
     receiver: submit::Receiver,
+    /// The turns kept, oldest first; `forgotten` turns before them are dropped.
     turns: Vec<Turn>,
-    /// The name a solver's refusal carried, by the index of the turn it refused: what
-    /// the author reads beside the turn's verdict, which says only that it was refused.
-    refused: Vec<(u64, &'static str)>,
-    /// The name of a refusal the delivery landing now carries, until it is recorded.
-    named: Option<&'static str>,
+    forgotten: u64,
+    /// Diagnostics by recorded turn index, in commit order.
+    refused: Vec<(u64, refusal::Reason)>,
+    /// The solver's or the style's refusal of the last resize, if it refused one.
+    resize_refused: Option<LayoutRefusalKey>,
     clock: Option<Box<dyn FnMut() -> f64>>,
     scene: Scene,
     reply_epoch: Option<reply_authority::ReplyEpoch>,
@@ -129,6 +151,10 @@ pub(crate) enum Seed {
     /// A reply to a spent capability drops the publisher's last projection.
     #[cfg(not(exact_native))]
     SpentDropsProjection,
+    /// A navigation keeps the URL and entries projected before it.
+    StaleRoute,
+    /// Back answers Accepted and leaves the router as it was.
+    InertBack,
 }
 
 /// What a host supplies at construction: its viewport, the styled text measurement the
@@ -151,6 +177,9 @@ fn measure_points(
         let style = TextStyle {
             font_size: r.size,
             font_weight: r.weight,
+            font_style: exact_kernel::FontStyle::from_wire(r.face.slant).unwrap_or_default(),
+            font_family: r.face.family,
+            font_variant_numeric: r.face.numeric,
             line_height: r.leading,
             ..base
         };
@@ -192,6 +221,26 @@ fn measure_points(
     })
 }
 
+/// The room a turn list keeps after a host forgets turns: what it holds, and at least as
+/// many as a list that has held one turn has room for, so a list a backlog grew gives the
+/// backlog's room back and one a host empties turn by turn reallocates nothing.
+fn release_room<T>(list: &mut Vec<T>) {
+    const KEPT: usize = 4;
+    if list.capacity() > KEPT.max(list.len()) * 4 {
+        list.shrink_to(KEPT);
+    }
+}
+
+/// A layout refused by a solver or by the style, as a host reads it: the refusal's public
+/// name and what the author does about it.
+fn layout_refusal(key: LayoutRefusalKey) -> Refusal {
+    Refusal {
+        reason: Reason::Table,
+        detail: key.key().into(),
+        fix: key.fix(),
+    }
+}
+
 impl<'p> CoreEngine<'p> {
     /// A delivered plan gets its evaluator and launch roots from the dynamic reader.
     pub fn new(plan: &'p Plan, id: u64, host: HostInputs) -> Result<Self, String> {
@@ -209,7 +258,8 @@ impl<'p> CoreEngine<'p> {
     }
 }
 
-impl<'p, const DATA: bool, const EDITS: bool> CoreEngine<'p, DATA, EDITS>
+impl<'p, const DATA: bool, const EDITS: bool, const ROUTES: bool>
+    CoreEngine<'p, DATA, EDITS, ROUTES>
 where
     Self: DataPath,
 {
@@ -220,9 +270,25 @@ where
         host: HostInputs,
         links: Links,
     ) -> Result<Self, String> {
+        let links = Links {
+            style_column: Some(host.column),
+            ..links
+        };
         let column = exact_kernel::style::relative::column_index(host.column);
+        // A product without a router (`ROUTES` false) links no location check either.
+        let routes = if ROUTES {
+            links.routes.map(routing::checked)
+        } else {
+            None
+        };
+        let links = Links { routes, ..links };
         let admission = links.admit_selected::<DATA>(plan)?;
         admission.require_supported()?;
+        // The location table refuses a routes table it cannot open, as the current engine's
+        // constructor does; a product without a router links neither.
+        if links.routes.is_some() && plan.router.is_some() {
+            exact_engine_host::canonical_url(plan, None).map_err(|e| e.to_string())?;
+        }
         // Each construction has its own document generation, so no receipt, observation or
         // wrapped input another construction issued is admitted here.
         let mut epoch = reply_authority::ReplyEpoch::default();
@@ -231,9 +297,11 @@ where
             plan,
             #[cfg(exact_native)]
             receiver: submit::Receiver::new(epoch.clone()),
-            reply_epoch: exact_core_plan::needs_data(plan).then_some(epoch),
+            reply_epoch: (DATA && exact_core_plan::uses_data(plan, &admission.used))
+                .then_some(epoch),
             viewport: constraints(host.viewport)
-                .ok_or("use a representable viewport and 16-point body font")?,
+                .ok_or("use a representable viewport and body font")?,
+            body: body_font(host.viewport).ok_or("use a body font on the 1/64-point grid")?,
             links,
             measure: measure_points(host.platform),
             column,
@@ -241,17 +309,18 @@ where
             url: String::new(),
             queue: VecDeque::new(),
             turns: Vec::new(),
+            forgotten: 0,
             refused: Vec::new(),
-            named: None,
+            resize_refused: None,
             clock: None,
             scene: Scene::new(id, generation)?,
             generation,
             sites: publication::Sites::new(
                 plan,
                 &admission.used,
-                links.styles.map(|unit| unit.parse),
                 links.clips,
                 links.regions,
+                links.columns,
             )?,
             numbers: Default::default(),
             last: None,
@@ -288,7 +357,16 @@ where
         }
         #[cfg(exact_native)]
         let secure = secure || self.secure(&event);
+        let arrival_ms = if DATA
+            && self.links.data.is_some_and(|links| links.has_schedule())
+            && !matches!(event, Event::Clock { .. })
+        {
+            self.clock.as_mut().map(|sample| sample())
+        } else {
+            None
+        };
         self.queue.push_back(QueuedInput {
+            arrival_ms,
             event,
             secure,
             #[cfg(exact_native)]
@@ -297,36 +375,64 @@ where
         Verdict::Queued
     }
 
-    /// The name of the solver's refusal that refused recorded turn `turn`, if one did.
+    /// The refusal of the last resize, by the solver's or the style's name and with its fix,
+    /// if it was refused so: as `open` refuses the same layout at boot.
+    pub fn resize_refusal(&self) -> Option<Refusal> {
+        self.resize_refused.map(layout_refusal)
+    }
+
+    fn reason(&self, turn: u64) -> Option<&refusal::Reason> {
+        let index = self
+            .refused
+            .binary_search_by_key(&turn, |(at, _)| *at)
+            .ok()?;
+        Some(&self.refused[index].1)
+    }
+
+    /// The diagnostic key for a recorded action or layout refusal.
     pub fn refusal(&self, turn: u64) -> Option<&'static str> {
-        self.refused
-            .iter()
-            .find(|(at, _)| *at == turn)
-            .map(|(_, key)| *key)
+        self.reason(turn).map(refusal::Reason::key)
+    }
+
+    /// The mounted handler and its original refusal, for a host to display.
+    pub fn action_refusal(&self, turn: u64) -> Option<&ActionRefusal> {
+        match self.reason(turn)? {
+            refusal::Reason::Action(action) => Some(action),
+            refusal::Reason::Named(_) => None,
+        }
+    }
+
+    /// The index the next recorded turn takes.
+    fn recorded(&self) -> u64 {
+        self.forgotten + self.turns.len() as u64
     }
 
     fn record(&mut self, cause: Cause, verdict: Verdict, writes: Vec<Write>) {
         let effects = self.work_events();
-        self.turns.push(Turn {
-            index: self.turns.len() as u64,
+        let index = self.recorded();
+        journal::record(
+            &mut self.turns,
+            index,
+            &self.url,
             cause,
-            reads: Vec::new(),
-            writes,
             verdict,
-            released: effects.released,
-            cancelled: effects.cancelled,
-            url: self.url.clone(),
-            arrival: None,
-        });
+            writes,
+            effects,
+        );
     }
 }
 
 fn constraints(v: Viewport) -> Option<Constraints> {
-    (v.font == 16.).then_some(())?;
+    body_font(v)?;
     Constraints::from_points(v.width, v.height)
 }
 
-impl<const DATA: bool, const EDITS: bool> Engine for CoreEngine<'_, DATA, EDITS>
+fn body_font(v: Viewport) -> Option<BodyFont> {
+    BodyFont::from_points(v.font)
+}
+
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool> Engine
+    for CoreEngine<'_, DATA, EDITS, ROUTES>
 where
     Self: DataPath,
 {
@@ -370,6 +476,16 @@ where
         let mut event = queued.event;
         if self.session.is_none() && matches!(event, Event::Clock { .. }) {
             return Verdict::Ended;
+        }
+        if DATA {
+            if let Some(arrival) = queued.arrival_ms {
+                self.live_due(arrival);
+            }
+            if let Event::Clock { by_ms } = event {
+                if let Some(verdict) = self.clock_due(by_ms) {
+                    return verdict;
+                }
+            }
         }
         let input = if let Event::Shown {
             revision,
@@ -433,20 +549,27 @@ where
     /// Queued input runs first; a refused sample then leaves the viewport and publication.
     fn resize(&mut self, viewport: Viewport) -> Verdict {
         self.drain();
+        self.resize_refused = None;
         let Some(next) = constraints(viewport) else {
             return Verdict::AppRefused;
         };
-        if next == self.viewport {
+        let body = body_font(viewport).expect("an admitted body font");
+        if next == self.viewport && body == self.body {
             return Verdict::Accepted;
         }
         if let Some(session) = &mut self.session {
-            let resized = session.resize_roots(&self.sites.roots, next);
-            if resized.is_err() {
+            let resized = session.resize_session(&self.sites.roots, next, body);
+            if let Err(e) = resized {
+                if let CoreVerdict::Refused(RefusalCause::Fault(CoreFault::LayoutRefused(key))) = e
+                {
+                    self.resize_refused = Some(key);
+                }
                 return Verdict::CommitRefused;
             }
             self.publication.changed(false);
         }
         self.viewport = next;
+        self.body = body;
         Verdict::Accepted
     }
 
@@ -466,9 +589,11 @@ where
             #[cfg(test)]
             if self.seed == Seed::BlockedWalk {
                 let mut numbers = self.numbers.clone();
-                let _ = self
-                    .sites
-                    .project::<EDITS>(session.core(), &self.entries, &mut numbers);
+                let _ = self.sites.project::<EDITS>(
+                    &session.style_reader(),
+                    &self.entries,
+                    &mut numbers,
+                );
             }
             return Ok(None);
         }
@@ -487,7 +612,9 @@ where
     }
 
     fn open(&mut self, url: &str) -> Result<String, Refusal> {
-        let routed = self.plan.router.is_some();
+        // Boot refuses a router the product does not link (`ROUTES` false), so such a
+        // product opens no route and links no route code.
+        let routed = ROUTES && self.plan.router.is_some();
         let canonical = match (routed, url) {
             (true, _) => exact_engine_host::canonical_url(self.plan, Some(url))?,
             (false, "/") => url.into(),
@@ -517,18 +644,36 @@ where
         let mut inputs = SessionInputs::with_column(self.scene.session(), self.column)
             .expect("kernel font column");
         inputs.measure = Some(self.measure.clone());
+        inputs.body = self.body;
         let opened =
             boot_product::<DATA>(self.plan, inputs, self.viewport, &canonical, 0., self.links);
         let session = opened.map_err(|detail| {
             let cause = Cause::Open(canonical.clone());
             self.record(cause, Verdict::CommitRefused, Vec::new());
-            Refusal {
-                reason: Reason::Table,
-                detail,
-                fix: "repair the plan or launch URL, or regenerate its evaluator links",
+            match LayoutRefusalKey::named(&detail) {
+                Some(key) => layout_refusal(key),
+                None => Refusal {
+                    reason: Reason::Table,
+                    detail,
+                    fix: "repair the plan or launch URL, or regenerate its evaluator links",
+                },
             }
         })?;
-        let (canonical, entries) = routing::projection(&session);
+        // A launch the table spells is installed; one it refuses is refused before the
+        // session is, so a host is never told a URL the table did not give.
+        let Some((canonical, entries)) = routing::projection::<DATA, ROUTES>(self.plan, &session)
+        else {
+            self.record(
+                Cause::Open(canonical.clone()),
+                Verdict::CommitRefused,
+                Vec::new(),
+            );
+            return Err(Refusal {
+                reason: Reason::Table,
+                detail: format!("{canonical} launches at a location the table refuses"),
+                fix: "open a URL the routes table spells",
+            });
+        };
         let writes = journal::initial_writes(self.plan, &session);
         self.entries = entries;
         self.session = Some(session);
@@ -543,14 +688,34 @@ where
     }
 
     fn turns(&self, from: u64) -> Vec<Turn> {
+        let from = from.saturating_sub(self.forgotten);
         self.turns
             .get(usize::try_from(from).unwrap_or(usize::MAX)..)
             .unwrap_or_default()
             .to_vec()
     }
+
+    fn next_turn_index(&self) -> u64 {
+        self.recorded()
+    }
+
+    fn forget_turns(&mut self, before: u64) {
+        let kept = self.turns.len().saturating_sub(1) as u64;
+        let drop = before.saturating_sub(self.forgotten).min(kept);
+        self.turns.drain(..drop as usize);
+        self.forgotten += drop;
+        let forgotten = self.forgotten;
+        self.refused.retain(|(at, _)| *at >= forgotten);
+        release_room(&mut self.turns);
+        release_room(&mut self.refused);
+        if let Some(session) = &mut self.session {
+            session.forget_outcomes();
+        }
+    }
 }
 
-impl<const DATA: bool, const EDITS: bool> Deadlines for CoreEngine<'_, DATA, EDITS>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool> Deadlines
+    for CoreEngine<'_, DATA, EDITS, ROUTES>
 where
     Self: DataPath,
 {
@@ -563,20 +728,20 @@ where
     }
 
     fn deadline(&self) -> Option<Deadline> {
-        None
+        self.issued_deadline()
     }
 
     fn armed_deadline(&mut self) -> Option<ArmedDeadline> {
         None
     }
 
-    /// No admitted plan arms a deadline, so no arm can be admitted.
+    /// Mutation deadlines resume through a posted clock interval.
     fn post_deadline(&mut self, _: ArmedDeadline, _: f64) -> Verdict {
         Verdict::AppRefused
     }
 }
 
-impl<const DATA: bool, const EDITS: bool> CoreEngine<'_, DATA, EDITS>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool> CoreEngine<'_, DATA, EDITS, ROUTES>
 where
     Self: DataPath,
 {
@@ -596,7 +761,7 @@ where
         let session = self.session.as_ref().expect("a booted session");
         // Number a staged copy: a refused publication leaves the host numbers.
         let mut numbers = self.numbers.clone();
-        let core = session.core();
+        let core = &session.style_reader();
         let delta = allowed && self.sites.delta_only(&self.entries);
         let updates = delta.then(|| core.pending_updates()).flatten();
         let projection = match (updates, &self.last) {
@@ -646,7 +811,7 @@ where
     fn delta(&mut self, allowed: bool) -> Result<Option<Revision>, String> {
         let allowed = self.delta_allowed(allowed);
         let session = self.session.as_ref().expect("a booted session");
-        let core = session.core();
+        let core = &session.style_reader();
         let based = allowed && self.scene.based() && self.last.is_some();
         let change = based.then(|| match EDITS {
             true => core.pending_change(),
@@ -754,7 +919,7 @@ where
 }
 
 #[cfg(test)]
-impl<const DATA: bool, const EDITS: bool> CoreEngine<'_, DATA, EDITS>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool> CoreEngine<'_, DATA, EDITS, ROUTES>
 where
     Self: DataPath,
 {
@@ -774,9 +939,9 @@ where
         let mut numbers = before;
         // The comparison's own projection is the check's work, not the engine's.
         let counted = session.core().table_work().read();
-        let projection = self
-            .sites
-            .project::<EDITS>(session.core(), &self.entries, &mut numbers);
+        let projection =
+            self.sites
+                .project::<EDITS>(&session.style_reader(), &self.entries, &mut numbers);
         session.core().table_work().count(|c| *c = counted);
         let projection = match projection {
             Ok(p) => p,
@@ -824,5 +989,7 @@ mod failure_tests;
 mod fuzz_tests;
 #[cfg(test)]
 mod kept_tests;
+#[cfg(test)]
+mod routing_tests;
 #[cfg(all(test, debug_assertions))]
 mod work_tests;

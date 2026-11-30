@@ -1,0 +1,14 @@
+check = '''
+for profile in full vulkan11; do
+  for wsi in immediate persistent held-front suboptimal unchanged-extent fenced; do
+    EXACT_VULKAN_WSI=$wsi LP_NUM_THREADS=2 EXACT_VULKAN_PROFILE=$profile cargo test --offline --release --manifest-path gpu/vulkan/Cargo.toml --features corpus,surface-tests --lib -- --include-ignored surfaces:: surface_boundary:: --skip whole_presentation_walk --skip presentation_subtree --skip continuing_native_results_in_one_host_call --nocapture --test-threads=1 || exit 1
+  done
+done
+'''
+builds = "Cargo builds the executor and its embedded Vulkan corpus shaders."
+exclusive = ["build-directory"]
+gate = false
+platform = "linux"
+paths = ["gpu/vulkan", "gpu/device", "gpu/bake", "gpu/manifest", "gpu/web/fixture"]
+requires = ["vulkaninfo --summary | grep -q VK_EXT_headless_surface", "vulkaninfo --summary | grep -q VK_LAYER_KHRONOS_validation", '''"${EXACT_SPIRV_VAL:-spirv-val}" --version | grep -q '^SPIRV-Tools v2025[.]1 '''']
+reason = "Present and read headless images under synchronization validation, check their barriers and release fences, enumerate surface lifetime orders, fail each observed native call independently, and reject four seeded presentation defects. The whole walk runs in gpu-vulkan-surface-law. One test thread, because the Khronos layer keeps every instance and device of a process in one map that its entry points read without a lock: a second thread creating or destroying a validated device faults a call on the first (`ffi::layer_fault`)."

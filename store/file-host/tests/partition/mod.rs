@@ -22,6 +22,11 @@ impl StoreDirectory for Directory {
         self.created.borrow_mut().insert(path.to_path_buf());
         Ok(h)
     }
+    fn open_next(&self, path: &Path) -> Result<(Handle, Epoch), Refusal> {
+        let opened = NativeDirectory::new(1, Default::default()).open_next(path)?;
+        self.created.borrow_mut().insert(path.to_path_buf());
+        Ok(opened)
+    }
     fn close(&self, h: Handle) -> Result<(), Refusal> {
         NativeDirectory::new(1, Default::default()).close(h)
     }

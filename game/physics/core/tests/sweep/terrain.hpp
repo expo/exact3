@@ -185,7 +185,7 @@ inline double segregion(V a, V b, const Region &r) {
     double l = 0, h = 1, h0 = (a - r.pts[0]).dot(r.n), hv = v.dot(r.n), best = inf;
     if (r.clip(a, v, l, h)) {
         double t = hv ? std::clamp(-h0 / hv, l, h) : l;
-        best = std::pow(h0 + t * hv, 2);
+        best = ((h0 + t * hv) * (h0 + t * hv));
     }
     for (size_t j = 0; j < r.pts.size(); ++j)
         best = std::min(best, segseg(a, b, r.pts[j], r.pts[(j + 1) % r.pts.size()]));

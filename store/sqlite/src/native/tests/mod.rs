@@ -3,7 +3,10 @@ use exact_store_api::Operation;
 
 mod exclusive;
 mod format;
+pub(super) mod opening;
 mod range_cost;
+#[path = "../../../../conformance/tests/file_host/store_kind/creation_sqlite.rs"]
+mod store_kind_creation;
 
 fn put(key: u8, value: Vec<u8>) -> Operation {
     Operation::Put(vec![key], value)
@@ -163,7 +166,7 @@ fn a_range_keeps_one_committed_state_across_a_real_write() {
         for limit in [1, 10] {
             let temp = tempfile::tempdir().unwrap();
             let dir = temp.path();
-            let mut reader = SqliteDirectory.open(dir, 1).unwrap();
+            let mut reader = SqliteDirectory::open_shared(dir, 1).unwrap();
             let before = [(1, vec![11]), (2, vec![22; 2048]), (3, vec![33; 2048])];
             reader
                 .commit(
@@ -172,7 +175,7 @@ fn a_range_keeps_one_committed_state_across_a_real_write() {
                     Durability::Relaxed,
                 )
                 .unwrap();
-            let mut writer = SqliteDirectory.open(dir, 2).unwrap();
+            let mut writer = SqliteDirectory::open_shared(dir, 2).unwrap();
             let changes = Batch::new([
                 Operation::Delete(vec![2]),
                 put(3, vec![44; 2048]),
@@ -505,81 +508,6 @@ fn seeded_refusals_preserve_retry_and_host_failure() {
         println!("a direct file write returned {}", error.kind());
         assert_eq!(io_refusal(error), Refusal::Full);
     }
-}
-
-#[test]
-fn seeded_interrupted_open_discards_staging_file() {
-    const DIRECTORY: &str = "EXACT_STORE_INTERRUPTED_DIR";
-    const STAGE: &str = "EXACT_STORE_INTERRUPTED_STAGE";
-    const EXCLUSIVE: &str = "EXACT_STORE_INTERRUPTED_EXCLUSIVE";
-    if let (Some(dir), Ok(stop)) = (std::env::var_os(DIRECTORY), std::env::var(STAGE)) {
-        let exclusive = std::env::var_os(EXCLUSIVE).unwrap() == "yes";
-        let _ = open(Path::new(&dir), 9, exclusive, |stage| {
-            if stage == stop {
-                std::process::exit(42);
-            }
-        });
-        panic!("open did not reach the requested stop {stop}");
-    }
-
-    let stages = ["created", "uncommitted", "committed", "closed", "renamed"];
-    for (exclusive, stage) in [false, true]
-        .into_iter()
-        .flat_map(|exclusive| stages.map(|stage| (exclusive, stage)))
-    {
-        let temp = tempfile::tempdir().unwrap();
-        let dir = temp.path();
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "native::tests::seeded_interrupted_open_discards_staging_file",
-            ])
-            .env(DIRECTORY, dir)
-            .env(STAGE, stage)
-            .env(EXCLUSIVE, if exclusive { "yes" } else { "no" })
-            .output()
-            .unwrap();
-        assert_eq!(status.status.code(), Some(42), "{stage}: {status:?}");
-        assert_eq!(dir.join(FILE).exists(), stage == "renamed", "{stage}");
-        for sidecar in SIDECARS {
-            assert!(!dir.join(sidecar).exists(), "{stage}: {sidecar}");
-        }
-        let epoch = if stage == "renamed" { 9 } else { 1 };
-        let store = exclusive::open_mode(exclusive, dir, epoch).unwrap();
-        assert_eq!(store.get(&[1]), Ok(None));
-        SqliteDirectory.close(store).unwrap();
-        for name in STAGED {
-            assert!(!dir.join(name).exists(), "{stage}: {name}");
-        }
-    }
-
-    let temp = tempfile::tempdir().unwrap();
-    let dir = temp.path();
-    for name in STAGED {
-        fs::write(dir.join(name), []).unwrap();
-    }
-    let store = SqliteDirectory.open(dir, 1).unwrap();
-    SqliteDirectory.close(store).unwrap();
-    assert!(STAGED.into_iter().all(|name| !dir.join(name).exists()));
-}
-
-#[test]
-fn seeded_concurrent_creation_is_busy_before_publication() {
-    let temp = tempfile::tempdir().unwrap();
-    let dir = temp.path();
-    let store = open(dir, 1, false, |stage| {
-        assert_eq!(
-            SqliteDirectory.open(dir, 2).err(),
-            Some(Refusal::Busy),
-            "{stage}"
-        );
-    })
-    .unwrap();
-    let mut newer = SqliteDirectory.open(dir, 2).unwrap();
-    newer
-        .commit(&Batch::new([put(2, vec![22])]).unwrap(), Durability::Strict)
-        .unwrap();
-    assert_eq!(store.get(&[2]), Ok(Some(vec![22])));
 }
 
 #[test]
@@ -1105,7 +1033,7 @@ fn seeded_destroy_during_staged_open_is_busy() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let destroyed = std::cell::Cell::new(None);
-    let mut store = open(dir, 1, false, |stage| {
+    let mut store = opening::open(dir, 1, false, |stage| {
         if stage == "committed" {
             // This callback runs after the staged commit and before the rename.
             destroyed.set(Some(SqliteDirectory.destroy(dir)));
@@ -1244,7 +1172,7 @@ fn seeded_nested_open_syncs_each_new_directory_into_its_parent() {
     let expected = parents.count();
     assert!(expected >= 3, "all three new names need a parent sync");
     let syncs = std::cell::Cell::new(0);
-    let mut store = open(&dir, 1, false, |stage| {
+    let mut store = opening::open(&dir, 1, false, |stage| {
         if stage == "parent synced" {
             syncs.set(syncs.get() + 1);
         }
@@ -1263,7 +1191,7 @@ fn seeded_epoch_write_stops_at_the_same_log_bound() {
     for retained in [128_u32, 1024] {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
-        let mut store = SqliteDirectory.open(dir, 1).unwrap();
+        let mut store = SqliteDirectory::open_shared(dir, 1).unwrap();
         let initial =
             Batch::new((0..retained).map(|id| Operation::Put(id.to_be_bytes().to_vec(), vec![1])))
                 .unwrap();
@@ -1271,7 +1199,7 @@ fn seeded_epoch_write_stops_at_the_same_log_bound() {
         assert!(!checkpoint(&store.db, TRUNCATE).unwrap());
         let page = scalar::<u32>(&store.db, "PRAGMA page_size").unwrap() as u64;
         let frame = FRAME_HEADER + page;
-        let snapshot = SqliteDirectory.open(dir, 1).unwrap();
+        let snapshot = SqliteDirectory::open_shared(dir, 1).unwrap();
         let read = snapshot.db.unchecked_transaction().unwrap();
         assert_eq!(read_epoch(&read).unwrap().0, 1);
         let start = std::time::Instant::now();
@@ -1280,7 +1208,7 @@ fn seeded_epoch_write_stops_at_the_same_log_bound() {
 
         let mut recorded = 1;
         for epoch in 2..=12 {
-            match SqliteDirectory.open(dir, epoch) {
+            match SqliteDirectory::open_shared(dir, epoch) {
                 Ok(writer) => {
                     recorded = epoch;
                     SqliteDirectory.close(writer).unwrap();
@@ -1293,14 +1221,14 @@ fn seeded_epoch_write_stops_at_the_same_log_bound() {
         assert_eq!(read_epoch(&read).unwrap().0, 1);
         let length = file_bytes(dir, WAL).unwrap();
         assert!(length > store.wal_limit && length <= store.wal_limit + frame);
-        assert!(SqliteDirectory.open(dir, recorded).is_ok());
+        assert!(SqliteDirectory::open_shared(dir, recorded).is_ok());
         read.commit().unwrap();
         assert!(matches!(
-            SqliteDirectory.open(dir, recorded + 1),
+            SqliteDirectory::open_shared(dir, recorded + 1),
             Err(Refusal::Busy)
         ));
         assert!(!store.maintain().unwrap());
-        let mut writer = SqliteDirectory.open(dir, recorded + 1).unwrap();
+        let mut writer = SqliteDirectory::open_shared(dir, recorded + 1).unwrap();
         assert_eq!(
             store.commit(&Batch::default(), Durability::Strict),
             Err(Refusal::Superseded {
@@ -1324,7 +1252,7 @@ fn seeded_epoch_write_stops_at_the_same_log_bound() {
 fn seeded_host_failure_stops_only_the_affected_handle() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    let mut store = SqliteDirectory.open(dir, 1).unwrap();
+    let mut store = SqliteDirectory::open_shared(dir, 1).unwrap();
     let batch = Batch::new([put(1, vec![11]), put(2, vec![22])]).unwrap();
     store.db.pragma_update(None, "query_only", true).unwrap();
     let failure = store.commit(&batch, Durability::Strict);
@@ -1333,14 +1261,14 @@ fn seeded_host_failure_stops_only_the_affected_handle() {
     store.db.pragma_update(None, "query_only", false).unwrap();
     assert_eq!(store.commit(&batch, Durability::Relaxed), failure);
     assert_eq!(store.get_many(&[&[1], &[2]]).unwrap(), [None, None]);
-    let mut other = SqliteDirectory.open(dir, 1).unwrap();
+    let mut other = SqliteDirectory::open_shared(dir, 1).unwrap();
     other
         .commit(&Batch::new([put(3, vec![33])]).unwrap(), Durability::Strict)
         .unwrap();
     assert_eq!(store.get(&[3]).unwrap(), Some(vec![33]));
     SqliteDirectory.close(other).unwrap();
     SqliteDirectory.close(store).unwrap();
-    let mut reopened = SqliteDirectory.open(dir, 1).unwrap();
+    let mut reopened = SqliteDirectory::open_shared(dir, 1).unwrap();
     reopened.commit(&batch, Durability::Strict).unwrap();
     assert_eq!(
         reopened.get_many(&[&[1], &[2]]).unwrap(),
@@ -1354,8 +1282,8 @@ fn batched_get_keeps_a_snapshot_across_an_interleaved_write() {
 
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    let mut reader = SqliteDirectory.open(dir, 1).unwrap();
-    let writer = SqliteDirectory.open(dir, 1).unwrap();
+    let mut reader = SqliteDirectory::open_shared(dir, 1).unwrap();
+    let writer = SqliteDirectory::open_shared(dir, 1).unwrap();
     exact_store_conformance::drive_interleaved_many(
         &mut reader,
         writer,
@@ -1391,11 +1319,11 @@ fn wal_admission_measures_under_the_write_lock() {
 
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    let mut store = SqliteDirectory.open(dir, 1).unwrap();
+    let mut store = SqliteDirectory::open_shared(dir, 1).unwrap();
     store
         .commit(&Batch::new([put(1, vec![11])]).unwrap(), Durability::Strict)
         .unwrap();
-    let writer = SqliteDirectory.open(dir, 1).unwrap();
+    let writer = SqliteDirectory::open_shared(dir, 1).unwrap();
     let mut writer = Some(writer);
     store.wal_limit = file_bytes(dir, WAL).unwrap();
     store
@@ -1451,7 +1379,7 @@ fn open_succeeds_under_traverse_only_ancestor_and_still_syncs_new_parents() {
     // and still sync the newly created directories into their readable parents.
     let nested = app_data.join("outer/inner/store");
     let syncs = std::cell::Cell::new(0);
-    let mut store = open(&nested, 1, false, |stage| {
+    let mut store = opening::open(&nested, 1, false, |stage| {
         if stage == "parent synced" {
             syncs.set(syncs.get() + 1);
         }

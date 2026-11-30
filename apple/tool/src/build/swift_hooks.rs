@@ -32,6 +32,7 @@ pub(super) struct SwiftHooks {
     pub resident: bool,
     pub development: bool,
     pub observation: bool,
+    pub notes_acceptance: bool,
     pub tabs_acceptance: bool,
     pub navigation_acceptance: bool,
     pub appearance_acceptance: bool,
@@ -342,6 +343,17 @@ impl SwiftHooks {
     }
 
     fn emit_host_hooks(&self, out: &mut String) {
+        if self.appearance {
+            let surface = if self.scroll || self.notes_acceptance {
+                "view is SceneScroll"
+            } else {
+                "false"
+            };
+            let _ = writeln!(
+                out,
+                "@inline(__always) func isSceneScrollSurface(_ view: UIView) -> Bool {{ {surface} }}"
+            );
+        }
         // The drive entry and the development listener read turn records from the
         // first. Only a development or acceptance product compiles either, so only
         // its session keeps them.

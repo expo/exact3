@@ -455,9 +455,7 @@ impl ItemGeometry {
         // Start and other fit-content alignments still use the content fit.
         let stretch = self.align[1] == AlignSelf::Normal
             && self.margin[1].iter().all(Option::is_some)
-            && self.space.fixed[0].is_none()
-            && style.min_size[0] == LengthValue::Auto
-            && matches!(style.overflow[0], Overflow::Visible | Overflow::Clip);
+            && self.space.fixed[0].is_none();
         let size = specified.or_else(|| match self.space.available[1] {
             Available::Definite(v) if stretch => Some(v),
             _ => None,

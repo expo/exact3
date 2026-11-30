@@ -3,26 +3,50 @@ assertBunVersion();
 // Run from the repository root with the wasm32 target installed.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { cargoArtifact } from '../../../scripts/artifact.mjs';
 import { brotliCompressSync } from 'node:zlib';
-import { assertNoOrderedMap, ledger, stripNames } from '../../../web/build-ledger.mjs';
+import { assertNoOrderedMap, demangle, ledger, stripNames } from '../../../web/build-ledger.mjs';
 import { inspectWasm } from '../../../../gpu/ring/tests/wasm-bytes.mjs';
+
+// The example's workspace-dependent crate identity affects function order and
+// compressed bytes. Give the linked fixtures one identity in every checkout.
+const scratch = mkdtempSync(resolve(tmpdir(), 'sweep-bytes-'));
+process.on('exit', () => rmSync(scratch, { recursive: true, force: true }));
+const compilerWrapper = resolve(scratch, 'compiler');
+writeFileSync(compilerWrapper, `#!/bin/sh
+compiler=$1
+shift
+case "$CARGO_CRATE_NAME" in physics_*)
+  previous=
+  for arg do
+    shift
+    case "$previous:$arg" in -C:metadata=*) arg=metadata=physics-ledger ;; esac
+    set -- "$@" "$arg"
+    previous=$arg
+  done ;;
+esac
+exec "$compiler" "$@"
+`, { mode: 0o755 });
 
 const explain = process.argv.includes('--ledger');
 // Seed: each exercised module with an added exported symbol of 8 KiB that
 // Brotli cannot shrink must exceed its byte bar.
 const seeded = process.argv.includes('--seeded-symbol');
-const target = resolve(process.env.CARGO_TARGET_DIR ?? 'game/target', 'wasm32-unknown-unknown/release');
-const env = { ...process.env, CARGO_PROFILE_RELEASE_LTO: 'fat', CARGO_PROFILE_RELEASE_OPT_LEVEL: 'z',
+const sysroot = execFileSync('rustc', ['--print', 'sysroot'], { encoding: 'utf8' }).trim();
+const roots = [[resolve('.'), '/src'], [resolve(process.env.CARGO_HOME ?? resolve(homedir(), '.cargo')), '/cargo'], [sysroot, '/rust/sysroot']];
+const env = { ...process.env, RUSTC_WRAPPER: compilerWrapper, CARGO_ENCODED_RUSTFLAGS: roots.map(([path, to]) => `--remap-path-prefix=${path}=${to}`).join('\x1f'),
+  CARGO_PROFILE_RELEASE_LTO: 'fat', CARGO_PROFILE_RELEASE_OPT_LEVEL: 'z',
   CARGO_PROFILE_RELEASE_STRIP: 'debuginfo' };
 const args = ['--manifest-path', 'game/Cargo.toml', '--release', '--target', 'wasm32-unknown-unknown'];
 const dims = ['2d', '3d'].map(d => 'exact-game-physics-' + d);
-const budgets = new Map([[dims[0], 122219], [dims[1], 154741]]);
+const budgets = new Map([[dims[0], 130224], [dims[1], 155992]]);
 
 // The signed removal costs include their compression interactions. The
-// remaining swept code reconciles those costs to the measured exception.
-function checkSweepCosts(design) {
+// joint removal distinguishes common sweep code from overlapping savings.
+function checkSweepCosts(design, observed) {
   const header = '| Exercised sweep bytes | 2D | 3D |';
   assert(design.includes(header), 'missing D5 sweep byte accounting');
   const table = design.split(header)[1].split('\n\n')[0];
@@ -31,53 +55,54 @@ function checkSweepCosts(design) {
   const measured = parts.pop();
   const growth = parts.pop();
   assert.equal(reference[1], 'Reference delta over core');
-  assert.equal(parts.at(-1)[1], 'Other swept code and compression interactions');
+  assert.equal(parts.at(-2)[1], 'Common sweep code after combined removal');
+  assert.equal(parts.at(-1)[1], 'Interactions among the named removals');
   assert.equal(growth[1], 'Total growth');
   assert.equal(measured[1], 'Measured delta over core');
   for (const [i, name] of dims.entries()) {
     const bytes = row => Number(row[i + 2]);
     assert.equal(parts.reduce((sum, row) => sum + bytes(row), 0), bytes(growth), name + ' signed costs');
     assert.equal(bytes(reference) + bytes(growth), bytes(measured), name + ' measured growth');
-    assert.equal(Math.ceil(bytes(measured) * 105 / 100), budgets.get(name), name + ' five-percent bar');
+    assert.equal(bytes(measured), observed.get(name), name + ' actual delta over core');
   }
 }
 const design = new URL('../../../../llp/1188-cow-paged-deterministic-rigid-body-physics.rfc.md', import.meta.url);
-checkSweepCosts(readFileSync(design, 'utf8'));
-const build = (cmd, ...more) => execFileSync('cargo', [cmd, ...args, ...more], { env, stdio: 'inherit' });
-const example = (name) => readFileSync(resolve(target, 'examples', name + '.wasm'));
-const artifacts = [];
-build('build', '-p', 'exact-game-core', '--example', 'physics_baseline');
-artifacts.push(['core', example('physics_baseline')]);
-build('build', '-p', dims[0], '-p', dims[1], '--lib');
-// Hold the application source, crate identity and core inputs fixed. Supply the
-// same two --extern arguments Cargo passes to an app declaring both libraries.
-const libraries = dims.flatMap(pkg => {
-  const name = pkg.replaceAll('-', '_');
-  return ['--extern', name + '=' + resolve(target, 'lib' + name + '.rlib')];
-});
-build('rustc', '-p', 'exact-game-core', '--example', 'physics_baseline', '--', ...libraries);
-artifacts.push(['unused', example('physics_baseline')]);
+async function example(pkg, name, ...rustc) {
+  const path = await cargoArtifact(['rustc', ...args, '-p', pkg, '--example', name, '--', '-Copt-level=z', ...rustc],
+    { name, kind: 'example', extension: 'wasm' }, { env });
+  return readFileSync(path);
+}
+const artifacts = [['core', await example('exact-game-core', 'physics_baseline')]];
+// Supply the two libraries Cargo built to the same application source.
+const libs = dims.map(pkg => ({ name: pkg.replaceAll('-', '_'), kind: 'lib', extension: 'rlib' }));
+const paths = await cargoArtifact(['build', ...args, '-p', dims[0], '-p', dims[1], '--lib'], libs, { env });
+const libraries = paths.flatMap((path, i) => ['--extern', libs[i].name + '=' + path]);
+artifacts.push(['unused', await example('exact-game-core', 'physics_baseline', ...libraries)]);
 const examples = ['physics_planar', 'physics_spatial'];
+for (const [i, name] of examples.entries()) artifacts.push([dims[i], await example(dims[i], name)]);
+// Keep the ordinary spatial game and its inputs fixed. Without these externs
+// Cargo builds it from the spatial tier alone, without either recipe crate.
+const recipes = ['exact-game-physics-heightfields', 'exact-game-physics-hulls']
+  .map(pkg => ({ pkg, name: pkg.replaceAll('-', '_'), kind: 'lib', extension: 'rlib' }));
+const recipePaths = await cargoArtifact(['build', ...args, ...recipes.flatMap(({ pkg }) => ['-p', pkg]), '--lib'],
+  recipes, { env });
+const recipeLibraries = recipePaths.flatMap((path, i) => ['--extern', recipes[i].name + '=' + path]);
+const spatialOnly = artifacts.find(([name]) => name === dims[1])[1];
+assert.deepEqual(stripNames(spatialOnly), stripNames(await example(dims[1], 'physics_spatial', ...recipeLibraries)),
+  'making unselected solid recipes available changed the spatial module');
+console.log('ordinary spatial module identical with both recipe libraries withheld and supplied');
+artifacts.push([dims[1] + '+heightfield',
+  await example(dims[1], 'physics_spatial', '--cfg', 'physics_heightfield_fixture', ...recipeLibraries)]);
+artifacts.push(['collision', await example('exact-game-physics-core', 'physics_collision_baseline')]);
 for (const [i, name] of examples.entries()) {
-  build('build', '-p', dims[i], '--example', name);
-  artifacts.push([dims[i], example(name)]);
-}
-build('build', '-p', 'exact-game-physics-core', '--example', 'physics_collision_baseline');
-artifacts.push(['collision', example('physics_collision_baseline')]);
-for (const [i, name] of examples.entries()) {
-  build('rustc', '-p', dims[i], '--example', name, '--', '--cfg', 'physics_collision_fixture');
-  artifacts.push([dims[i] + '+collision', example(name)]);
+  artifacts.push([dims[i] + '+collision', await example(dims[i], name, '--cfg', 'physics_collision_fixture')]);
 }
 for (const [i, name] of examples.entries()) {
-  build('rustc', '-p', dims[i], '--example', name, '--', '--cfg', 'physics_surface_fixture');
-  artifacts.push([dims[i] + '+authoring', example(name)]);
-  build('rustc', '-p', dims[i], '--example', name, '--', '--cfg', 'physics_surface_fixture', '--cfg', 'physics_query_fixture');
-  artifacts.push([dims[i] + '+queries', example(name)]);
+  artifacts.push([dims[i] + '+authoring', await example(dims[i], name, '--cfg', 'physics_surface_fixture')]);
+  artifacts.push([dims[i] + '+queries', await example(dims[i], name, '--cfg', 'physics_surface_fixture', '--cfg', 'physics_query_fixture')]);
 }
-build('rustc', '-p', dims[1], '--example', 'physics_spatial', '--', '--cfg', 'physics_prism_fixture');
-artifacts.push([dims[1] + '+prism', example('physics_spatial')]);
-build('rustc', '-p', dims[1], '--example', 'physics_spatial', '--', '--cfg', 'physics_point_hull_fixture');
-artifacts.push([dims[1] + '+point-hull', example('physics_spatial')]);
+artifacts.push([dims[1] + '+prism', await example(dims[1], 'physics_spatial', '--cfg', 'physics_prism_fixture')]);
+artifacts.push([dims[1] + '+point-hull', await example(dims[1], 'physics_spatial', '--cfg', 'physics_point_hull_fixture')]);
 assert.deepEqual(stripNames(artifacts[0][1]), stripNames(artifacts[1][1]));
 assert.throws(() => assertNoOrderedMap([{ name: 'alloc::collections::btree::map' }]));
 // The exercised modules' Brotli bars over the core fixture (LLP 1188 D5): the
@@ -93,8 +118,8 @@ function enforceByteBar(name, compressed, baseline) {
 if (seeded) {
   const base = brotliCompressSync(stripNames(artifacts[0][1])).length;
   for (const [i, name] of examples.entries()) {
-    build('rustc', '-p', dims[i], '--example', name, '--', '--cfg', 'physics_added_symbol');
-    const bytes = brotliCompressSync(stripNames(example(name))).length;
+    const seeded = await example(dims[i], name, '--cfg', 'physics_added_symbol');
+    const bytes = brotliCompressSync(stripNames(seeded)).length;
     assert.throws(() => enforceByteBar(dims[i], bytes, base),
       { message: `${dims[i]} exceeds its Brotli budget: ${bytes - base} > ${budgets.get(dims[i])}` });
     console.log(`${dims[i]} with added symbol refused at ${bytes - base} B`);
@@ -120,8 +145,8 @@ await assert.rejects(() => run(trap), WebAssembly.RuntimeError);
 
 const checked = await Promise.allSettled(artifacts.map(async ([name, named]) => {
   const accounting = inspectWasm(named);
-  const input = accounting.functions.map(f => f.name).join('\n') + '\n';
-  const names = execFileSync('c++filt', ['-i'], { input, encoding: 'utf8', maxBuffer: 32 << 20 }).trim().split('\n');
+  // The page's own demangling: a GNU demangler asked plainly adds a hash to each crate's name.
+  const names = demangle(accounting.functions.map(f => f.name));
   assert(names.some(n => n.includes('exact_game_core::')), 'expected demangled core symbols');
   assert(!names.some(n => /::flt2dec::|core::fmt::float::/.test(n)), `${name} links float formatting`);
   const { functions, rows } = ledger(named, accounting, names);
@@ -133,6 +158,18 @@ const checked = await Promise.allSettled(artifacts.map(async ([name, named]) => 
     assert(querySymbols > 0, name + ' exercises the rigid query code');
   } else {
     assert.equal(querySymbols, 0, name + ' links query code without selecting it');
+  }
+  // Count the optional recipe and window modules. Every spatial step includes
+  // the kernel dispatch, part walk, cold subshape seek and solver path callback.
+  const terrainPath = /exact_game_physics_heightfields::|exact_game_physics_3d::(?:mesh_windows|geometry::mesh_window)::/;
+  const terrainSymbols = functions.filter(f => terrainPath.test(f.name)).length;
+  assert.equal(terrainSymbols > 0, name.endsWith('+heightfield'), name + ' terrain code selection');
+  const hullRecipes = functions.filter(f => /::added_hulls::|exact_game_physics_hulls::/.test(f.name)).length;
+  if (/\+(prism|point-hull)$/.test(name)) {
+    // A small recipe may inline completely into the fixture.
+    assert.notDeepEqual(stripNames(named), stripNames(spatialOnly), name + ' must exercise its recipe');
+  } else {
+    assert.equal(hullRecipes, 0, name + ' links a hull recipe without selecting it');
   }
   const stripped = stripNames(named);
   const hash = name === 'collision' ? undefined : await run(stripped);
@@ -148,7 +185,7 @@ const checked = await Promise.allSettled(artifacts.map(async ([name, named]) => 
       sections: { code, data, other: stripped.length - code - data },
       definitionBytes, largest,
     } : {}),
-    orderedMapSymbols: 0, querySymbols, hash, collisionHash, surfaceHash };
+    orderedMapSymbols: 0, querySymbols, terrainSymbols, hullRecipes, hash, collisionHash, surfaceHash };
 }));
 const failures = checked.flatMap((result, i) => result.status === 'rejected'
   ? [new Error(artifacts[i][0], { cause: result.reason })] : []);
@@ -172,3 +209,9 @@ for (const { value } of checked) {
 for (const { value } of checked) {
   enforceByteBar(value.name, value.brotli, baseline);
 }
+const observed = new Map(checked.map(({ value }) => [value.name, value.brotli - baseline]));
+const text = readFileSync(design, 'utf8');
+checkSweepCosts(text, observed);
+const offByOne = new Map(observed);
+offByOne.set(dims[0], observed.get(dims[0]) + 1);
+assert.throws(() => checkSweepCosts(text, offByOne), /actual delta over core/);

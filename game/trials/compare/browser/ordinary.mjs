@@ -8,10 +8,15 @@ export function ordinaryWorker(source, seed = '') {
     return source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
   };
   let live = between('const schedule = () => {', 'const wake =');
-  if (seed === 'force-draw') live = live.replace('if (turned.draw) await draw(', 'if (true) await draw(');
+  if (seed === 'force-draw') {
+    const decision = 'if (turned.draw || repaint) await draw(';
+    assert.equal(live.split(decision).length, 2, decision);
+    live = live.replace(decision, 'if (true) await draw(');
+  }
+  // The worker's other state as a page in view holds it: not held, not away, nothing lost, no bridge.
   return `export function ordinary({ output, invoke, draw }) {
-    let held = false, suspended = false, failed = false, callback, scheduled = 0;
-    const ran = () => {}, enqueue = fn => fn();
+    let held = false, suspended = false, failed = false, stopped = false, recovering = false, repaint = false, callback, scheduled = 0;
+    const away = null, BRIDGE = false, ran = () => {}, usable = () => {}, publish = () => {}, enqueue = fn => fn();
     const requestAnimationFrame = () => { scheduled++; return 0; };
     ${between('const turn = () =>', 'async function draw(')}
     ${live}

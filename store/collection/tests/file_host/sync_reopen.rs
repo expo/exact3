@@ -64,11 +64,8 @@ impl Ledger {
 
 pub(super) fn resume(engine: &Engine<'_, impl Store>, ledger: &Ledger) -> Result<usize, String> {
     let found = engine.resume(CHAT).unwrap();
-    let expected = Resume {
-        head: ledger.head,
-        tokens: token(ledger.cursor),
-    };
-    if found != expected {
+    let expected = (ledger.head, token(ledger.cursor));
+    if (found.head, &found.tokens) != (expected.0, &expected.1) {
         return Err(format!(
             "source head/token differs from committed pages: expected {expected:?}, found {found:?}"
         ));

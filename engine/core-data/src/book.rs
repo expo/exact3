@@ -12,7 +12,13 @@ pub struct MutationEffects {
 /// The implementation is named only by a selected source link. Prepared
 /// work crosses back into the same book after the core seals the turn.
 pub trait Book {
+    #[cfg(debug_assertions)]
+    fn retained_work(&self) -> String;
     fn resources(&self) -> usize;
+    fn due(&self) -> Option<(f64, Due)>;
+    fn set_follow(&mut self, index: usize, armed: bool, now: f64);
+    fn defer(&mut self, index: usize, deferred: bool) -> bool;
+    fn waiting(&self, index: usize) -> usize;
     fn stand_in(&self, index: usize) -> &Value;
     fn binding(&self, index: usize) -> usize;
     fn bind(&mut self, index: usize, binding: usize);
@@ -51,6 +57,8 @@ pub trait Book {
         &self,
         plan: &Plan,
         sends: Vec<Send>,
+        writes: &[(SlotsId, Value)],
+        head: Option<usize>,
         landed: Option<(Capability, Option<Value>)>,
     ) -> Result<Option<MutationEffects>, CoreFault>;
     fn prepare(
@@ -60,10 +68,39 @@ pub trait Book {
         questions: BTreeMap<usize, Question>,
         mutations: Option<MutationEffects>,
     ) -> Result<Box<dyn Any>, CoreFault>;
-    fn install(&mut self, prepared: Box<dyn Any>);
+    fn install(&mut self, prepared: Box<dyn Any>, now: f64);
 }
 
-impl Book for Data {
+impl<const SENDS: bool, const CALLS: bool> Book for Data<SENDS, CALLS> {
+    #[cfg(debug_assertions)]
+    fn retained_work(&self) -> String {
+        let live: BTreeMap<_, _> = self.live.iter().collect();
+        format!("tickets {} {live:?} retired {:?} pending {:?} sent {} mutations {:?} due {:?} writers {:?}",
+            self.next,self.retired.iter().collect::<Vec<_>>(),self.pending_failures,self.sent,self.mutations,self.due(),self.refresh_writers)
+    }
+
+    fn due(&self) -> Option<(f64, Due)> {
+        if SENDS {
+            Data::due(self)
+        } else {
+            None
+        }
+    }
+    fn set_follow(&mut self, index: usize, armed: bool, now: f64) {
+        if SENDS {
+            Data::set_follow(self, index, armed, now);
+        }
+    }
+    fn defer(&mut self, index: usize, deferred: bool) -> bool {
+        SENDS && Data::defer(self, index, deferred)
+    }
+    fn waiting(&self, index: usize) -> usize {
+        if SENDS {
+            Data::waiting(self, index)
+        } else {
+            0
+        }
+    }
     fn resources(&self) -> usize {
         self.resources.len()
     }
@@ -102,7 +139,7 @@ impl Book for Data {
     fn is_http(&self, target: Target) -> bool {
         match target {
             Target::Resource(index) => self.resources[index].is_http(),
-            Target::Mutation { .. } => true,
+            Target::Mutation { fetch, .. } => fetch.is_some(),
         }
     }
 
@@ -126,7 +163,7 @@ impl Book for Data {
     ) -> Option<Value> {
         match target {
             Target::Resource(index) => self.resources[index].decode(plan, body, held),
-            Target::Mutation { index, fetch } => self.decode_mutation(plan, index, fetch, body),
+            Target::Mutation { index, fetch } => self.decode_mutation(plan, index, fetch?, body),
         }
     }
 
@@ -166,9 +203,20 @@ impl Book for Data {
         &self,
         plan: &Plan,
         sends: Vec<Send>,
+        writes: &[(SlotsId, Value)],
+        head: Option<usize>,
         landed: Option<(Capability, Option<Value>)>,
     ) -> Result<Option<MutationEffects>, CoreFault> {
-        if sends.is_empty()
+        if !SENDS {
+            return Ok(None);
+        }
+        let assigned: std::collections::BTreeSet<_> = writes
+            .iter()
+            .filter_map(|(id, _)| self.mutation_by_slot.get(id).copied())
+            .collect();
+        if assigned.is_empty()
+            && head.is_none()
+            && sends.is_empty()
             && landed.is_none()
             && !self
                 .pending_failures()
@@ -177,7 +225,7 @@ impl Book for Data {
         {
             return Ok(None);
         }
-        let mut changes = Data::mutations(self, plan, sends, landed)?;
+        let mut changes = Data::mutations(self, plan, sends, assigned, head, landed)?;
         let flags = changes.flags().collect();
         let value = changes.value.take();
         let refresh = changes.refresh.clone();
@@ -207,12 +255,13 @@ impl Book for Data {
         Ok(Box::new(Data::prepare(self, plan, turn, questions, bits)?))
     }
 
-    fn install(&mut self, prepared: Box<dyn Any>) {
+    fn install(&mut self, prepared: Box<dyn Any>, now: f64) {
         Data::install(
             self,
             *prepared
                 .downcast::<Prepared>()
                 .expect("same source work book"),
+            now,
         );
     }
 }

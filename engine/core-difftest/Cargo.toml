@@ -18,4 +18,4 @@ exact-plan = { path = "../../plan" }
 exact-runner = { path = "../../runner" }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)', 'cfg(exact_canvas_field_events)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)', 'cfg(exact_canvas_field_events)', 'cfg(exact_typography)'] }

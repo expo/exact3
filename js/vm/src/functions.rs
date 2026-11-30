@@ -318,10 +318,10 @@ impl Realm {
                     debit(&mut self.remaining, &mut self.state.fuel, fuel)?;
                     handler
                 } else {
-                    let (fuel, reservations) = (self.state.fuel, self.reservations);
+                    let (fuel, reservations) = (self.remaining, self.reservations);
                     let symbol = self.well_known_symbol(b"hasInstance")?;
                     let handler = self.get_value(target, Key::Word(symbol), host)?;
-                    let spent = self.state.fuel - fuel;
+                    let spent = fuel - self.remaining;
                     self.remember_check(target, symbol, handler, spent, reservations)?;
                     handler
                 };
@@ -407,9 +407,9 @@ impl Realm {
         let proto = match remembered {
             Some(proto) => proto,
             None => {
-                let (fuel, reservations) = (self.state.fuel, self.reservations);
+                let (fuel, reservations) = (self.remaining, self.reservations);
                 let proto = self.get_value(c, Key::Name(b"prototype"), host)?;
-                let spent = self.state.fuel - fuel;
+                let spent = fuel - self.remaining;
                 self.remember_prototype(c, spent, reservations);
                 proto
             }

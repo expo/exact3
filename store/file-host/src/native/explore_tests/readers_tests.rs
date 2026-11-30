@@ -14,6 +14,7 @@ use exact_store_web::native::{read_head, HEADS, SLOTS};
 use judge_tests::{damaged, dead_units, laws, live_unit, Leg, Prefixes, Promise, Reading, Seed};
 
 mod cells_tests;
+mod head_sync_tests;
 mod hourly_tests;
 pub(super) mod judge_tests;
 pub(super) mod window_tests;
@@ -202,13 +203,9 @@ struct Track {
     pending: [Option<usize>; SLOTS - HEADS],
 }
 impl Track {
-    /// The newest head made durable that no write since has begun to overwrite.
+    /// A later write does not lower the reader's floor until a sync returns.
     fn head(&self) -> usize {
-        (0..self.heads.len())
-            .filter(|&i| self.pending[i].is_none())
-            .map(|i| self.heads[i])
-            .max()
-            .unwrap_or(0)
+        self.heads.into_iter().max().unwrap_or(0)
     }
     /// `class` is the operation's role; `commit` the count its writes to a log hold.
     fn step(&mut self, class: &str, op: &NativeOp, commit: usize) {
@@ -234,7 +231,7 @@ impl Track {
         }
     }
     /// The heads an image holds, all durable: each names what the reader in another process
-    /// reads under it, with the other head slots cleared.
+    /// reads under it, with only its own head and the one it names present.
     fn of(image: &Image, chain: usize) -> Self {
         let mut t = Self {
             barriered: chain,
@@ -249,15 +246,15 @@ impl Track {
         };
         let store = read_selector(&selector).unwrap().store;
         for (i, head) in bytes[HEADS * UNIT..].chunks_exact(UNIT).enumerate() {
-            if read_head(head, store).is_none() {
+            let Some(head) = read_head(head, store) else {
                 continue;
-            }
+            };
             let mut alone = image.clone();
             for (at, other) in alone.get_mut(&dir).unwrap()[HEADS * UNIT..]
                 .chunks_exact_mut(UNIT)
                 .enumerate()
             {
-                if at != i {
+                if at != i && read_head(other, store).is_none_or(|h| h.generation != head.durable) {
                     other.fill(0);
                 }
             }
@@ -590,15 +587,18 @@ impl Run<'_> {
     }
 }
 
-/// Moves each run file's unlink to before the sync of the first head written ahead of it.
-fn unlink_before_head(ops: &mut Vec<(NativeOp, String)>, slots: u64) {
+/// Moves each run file's unlink to before the barrier of the preceding flagged head.
+fn unlink_before_head(ops: &mut Vec<(NativeOp, String)>, slots: u64, store: u128) {
     let mut at = 0;
     while at < ops.len() {
         if matches!(&ops[at].0, NativeOp::Unlink(path) if super::super::cuts_tests::run_file(path))
         {
-            let head = ops[..at].iter().rposition(
-                |op| matches!(op.0, NativeOp::Write(id, to, _) if id == slots && to >= 3 * UNIT),
-            );
+            let head = ops[..at].iter().rposition(|op| match &op.0 {
+                NativeOp::Write(id, to, bytes) if *id == slots && *to >= HEADS * UNIT => {
+                    read_head(bytes, store).is_some_and(|h| h.synced)
+                }
+                _ => false,
+            });
             let synced = head.and_then(|h| {
                 (h..at).find(|&i| matches!(&ops[i].0, NativeOp::Sync(id) if *id == slots))
             });
@@ -636,6 +636,9 @@ fn explore(history: &History, bounds: Bounds) -> (Vec<Violation>, Counts) {
     let slots = fs::metadata(host.active(root.path()).unwrap().join("0"))
         .unwrap()
         .ino();
+    let store = read_selector(&fs::read(root.path().join("selector")).unwrap())
+        .unwrap()
+        .store;
     let mut prefix: Prefixes = vec![Vec::new()];
     let mut rows = BTreeMap::new();
     for n in 1..=history
@@ -719,7 +722,7 @@ fn explore(history: &History, bounds: Bounds) -> (Vec<Violation>, Counts) {
             }
         }
         if bounds.seed == Seed::UnlinkBeforeHead {
-            unlink_before_head(&mut ops, slots);
+            unlink_before_head(&mut ops, slots, store);
         }
         let label = format!("{call:?}").to_lowercase();
         let mut m = base.model();

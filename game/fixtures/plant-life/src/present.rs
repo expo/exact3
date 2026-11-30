@@ -159,29 +159,15 @@ pub fn backpack(read: &Read, present: &mut Present) {
 /// world's instances.
 pub fn garden(read: &Read, present: &mut Present) {
     present.each::<Plant>(read, |_, p, out| {
-        out.look(PlantLook {
-            kind: p.kind,
-            tile: p.tile,
-            stage: p.stage,
-            watered: p.watered,
-            fed: p.fed,
-            since: p.planted,
-            until: p.planted + p.grow,
-        });
+        out.look(PlantLook::from(p));
     });
     present.each::<Fruit>(read, |_, f, out| {
-        let ratio = f.weight / crop(f.kind).weight;
-        out.look(FruitLook {
-            kind: f.kind,
-            slot: f.slot,
-            ripe: f.ripe,
-            muts: f.muts,
-            fed: f.fed,
-            size: sqrt(ratio),
-            since: f.set_at,
-            until: f.ripe_at,
-        });
+        out.look(FruitLook::from(f));
     });
+    gardener_and_status(read, present);
+}
+
+pub(crate) fn gardener_and_status(read: &Read, present: &mut Present) {
     present.each::<Gardener>(read, |e, g, out| {
         let at = read.require::<Transform>(e).0.translation;
         out.look(GardenerLook {
@@ -252,6 +238,36 @@ pub fn garden(read: &Read, present: &mut Present) {
             day: ((now % day + day / 12) % day) as f32 / day as f32,
         });
     });
+}
+
+impl From<&Plant> for PlantLook {
+    fn from(p: &Plant) -> Self {
+        Self {
+            kind: p.kind,
+            tile: p.tile,
+            stage: p.stage,
+            watered: p.watered,
+            fed: p.fed,
+            since: p.planted,
+            until: p.planted + p.grow,
+        }
+    }
+}
+
+impl From<&Fruit> for FruitLook {
+    fn from(f: &Fruit) -> Self {
+        let ratio = f.weight / crop(f.kind).weight;
+        Self {
+            kind: f.kind,
+            slot: f.slot,
+            ripe: f.ripe,
+            muts: f.muts,
+            fed: f.fed,
+            size: sqrt(ratio),
+            since: f.set_at,
+            until: f.ripe_at,
+        }
+    }
 }
 
 fn bag_row(item: &Bagged) -> BagRow {

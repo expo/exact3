@@ -125,7 +125,16 @@ pub(crate) fn shear(e: Entity, c: &Collider) -> ! {
 }
 
 #[track_caller]
-pub(crate) fn collider_unplaced(e: Entity, why: Unplaced) -> ! {
+pub(crate) fn collider_unplaced(
+    e: Entity,
+    why: Unplaced,
+    written: exact_game_core::math::Pose,
+) -> ! {
+    // Report the offending input axis even when composition propagated its NaN.
+    let why = match why {
+        Unplaced::Pose(_) => Unplaced::Pose(written),
+        other => other,
+    };
     collider_unplaced_inner(e.index, e.generation, unplaced_part(why))
 }
 

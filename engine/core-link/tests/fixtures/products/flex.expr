@@ -2,6 +2,7 @@ exact_core_plan::Links {
     body: |wire| match wire {
         _ => Err("unlinked Contract body; regenerate the evaluator links".into()),
     },
+    style_column: None,
     run: None,
     layout: Some(exact_core_layout::driver_flex_without_inline),
     routes: None,
@@ -11,4 +12,5 @@ exact_core_plan::Links {
     data: None,
     fetches: None,
     theme: None,
+    columns: None,
 }

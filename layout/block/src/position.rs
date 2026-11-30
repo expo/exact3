@@ -29,7 +29,13 @@ impl BlockFrame {
                 },
                 writing: style.writing,
             };
+            #[cfg(debug_assertions)]
+            let e = self.seeded_static_entry(e, e.containing_block.unwrap_or(cb));
             match PositionedBox::new(e, solver(child), cb, self.space.env, ctx.tree) {
+                #[cfg(debug_assertions)]
+                Ok(position) if !self.applies(BlockRule::StaticPositionInContainingBlock) => {
+                    self.position = Some(position.resolving_in_the_exporter())
+                }
                 Ok(position) => self.position = Some(position),
                 Err(error) => return error.into(),
             }

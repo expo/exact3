@@ -19,6 +19,7 @@ exact-js-builtins-core = { path = "../builtins/core" }
 exact-js-intl = { path = "../builtins/intl" }
 exact-js-bigint = { path = "../builtins/bigint" }
 exact-js-normalize = { path = "../builtins/normalize" }
+exact-js-structured-clone = { path = "../builtins/structured-clone" }
 exact-js-regexp = { path = "../builtins/regexp" }
 serde_json = "1"
 

@@ -32,10 +32,14 @@ pub(super) fn normal_spin(body: &Body, normal: V) -> V {
     }
     let [x, y, z, a, b, c] = body.mass.inv_inertia;
     if x == y && y == z && [a, b, c] == [0.; 3] {
-        return normal * (body.spin.dot(normal) / normal.dot(normal));
+        return if x > 0. {
+            normal * (body.spin.dot(normal) / normal.dot(normal))
+        } else {
+            V::ZERO
+        };
     }
     let local = body.rot.inverse();
-    let n = rotate(local, normal.into());
+    let mut n = rotate(local, normal.into());
     let w = rotate(local, body.spin.into());
     let inverse = tensor(body.mass.inv_inertia);
     let adj = cofactors(inverse);
@@ -53,6 +57,7 @@ pub(super) fn normal_spin(body: &Body, normal: V) -> V {
             if n.dot(null).abs() > 8. * f64::from(f32::EPSILON) * null.length() {
                 return V::ZERO;
             }
+            n = n - null * (n.dot(null) / null.length_squared());
             n * (f64::from(x) + f64::from(y) + f64::from(z)) - product(inverse, n)
         } else {
             let bn = product(inverse, n);
@@ -61,12 +66,18 @@ pub(super) fn normal_spin(body: &Body, normal: V) -> V {
             {
                 return V::ZERO;
             }
+            n = bn * (n.dot(bn) / bn.length_squared());
             n
         }
     };
     let denom = n.dot(axis);
     if denom > 0. {
-        (Point::from(normal) * (w.dot(axis) / denom)).to_vec()
+        let free = if body.axes == Axes::Singular {
+            rotate(body.rot, n)
+        } else {
+            Point::from(normal)
+        };
+        (free * (w.dot(axis) / denom)).to_vec()
     } else {
         V::ZERO
     }
@@ -221,4 +232,18 @@ fn seeded_constant_spin_fails_the_torque_free_family() {
     .unwrap_err();
     assert!((0.37..0.38).contains(&momentum), "{momentum}");
     assert_eq!(returns, 0);
+}
+
+#[test]
+fn clamp_law_a_nearly_free_normal_has_no_locked_spin() {
+    for inverse in [[1., 2., 0., 0., 0., 0.], [1., 0., 0., 0., 0., 0.], [0.; 6]] {
+        let mut b = Body::default();
+        b.rot = Quat::IDENTITY;
+        b.mass.inv_inertia = inverse;
+        b.axes = Axes::of(inverse);
+        b.spin = V::X;
+        let spin = normal_spin(&b, V::new(1., 0., 4e-7));
+        assert_eq!(spin.z, 0.);
+        assert_eq!(spin.x, f32::from(inverse[0] != 0.));
+    }
 }

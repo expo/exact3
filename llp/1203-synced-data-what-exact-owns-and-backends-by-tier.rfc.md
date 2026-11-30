@@ -2,7 +2,7 @@
 
 **Type:** RFC
 **Status:** Draft, 2026-11-29. D1 is decided. D2 to D5 are proposed: their code is on branch `lane/llp-1197-tiers-and-schema`, where this document was drafted as LLP 1198, and none of it is on `main`.
-**Systems:** `store/collection-api`, `store/collection`, `sync/` (not in the tree yet), `contract/cli/`, `grants/`, `apple/`, `web/`, `explore/fault-api/`, `session/verify/api/`
+**Systems:** `store/collection-api`, `store/collection`, `sync/`, `contract/cli/`, `grants/`, `apple/`, `web/`, `explore/fault-api/`, `session/verify/api/`
 **Related:** LLP 1172.009 (E10, E15), LLP 1172.026 (data at full speed), LLP 1172.026.004 (the byte store), LLP 1172.026.005 (§3, §4 and §13: the collection port), LLP 1172.026.006 (the first collection an app reaches), LLP 1177.010, LLP 1200 (one store on the device), LLP 1201 (a verification spine)
 
 ## Properties
@@ -16,7 +16,7 @@
 | `1203/engine-names-no-protocol` | `store/` contains none of the words of a driver's protocol: the token and a source's records are opaque bytes, and the log of undecided writes is kept by a piece above the port (D1). | — | unmeasured |
 | `1203/two-contracts-one-port` | A client for each of the two server contracts of §2 runs over the port with no change to `store/` (D1). | — | unmeasured |
 | `1203/contract-has-a-judge` | A reference machine that depends on nothing of a client or a server judges both through stops, reopens and power cuts; every seeded wrong version of either is refused and every listed correct variant passes (D1). | — | unmeasured |
-| `1203/pay-for-use` | An app that declares no synced collection links and ships none of `sync/` (P9, D1). | — | unmeasured |
+| `1203/pay-for-use` | An app that declares no synced collection links and ships none of `sync/` (P9, D1). | `cargo test -p exact-sync-conformance sync_packages_have_no_incoming_workspace_dependencies` | holds |
 | `1203/named-native-library-seam` | External packages declare per-target prebuilt dynamic libraries with SHA-256 digests in `exact.json`, are keyed by package name (allowing multiple native storage packages per app), verify and stage dynamic libraries into platform link paths, receive host-admitted exclusive path reservations via `NativeStorage`, and close open handles synchronously on host suspension hooks (D2). | — | unmeasured |
 | `1203/package-web-assets` | External packages declare static web assets (including wasm binaries and JS loaders) in `exact.json`, served under `/assets/<package>/<path>` with `0 B` emitted on apps that do not depend on the package (P9, D3). | — | unmeasured |
 | `1203/external-schema-import` | `contract/cli/` imports static machine-readable external schema descriptors (record/union shapes, read sources, mutation operations, and compatibility stamps) into `Plan::types` and `Plan::sources` as one schema authority (P15, D4). | — | unmeasured |
@@ -129,7 +129,7 @@ Tier 2a is the smallest server there is and is right while a collection fits one
 
 ## 3. Verification and slices (W1 to W9)
 
-**D1.** The port is built (LLP 1172.026.005) and its checks are the first four properties. What remains is the move of LLP 1203.000's pieces into the tree, each with a ceiling and a check seen to fail first (LLP 1177.010): `sync/api`, `sync/pending`, `sync/snapshot`, `sync/client`, `sync/stub`, `sync/reference` and `sync/conformance`. The move ends when the four unmeasured properties of D1 hold on `main`.
+**D1.** The port is built (LLP 1172.026.005) and its checks are the first four properties. What remains is the move of LLP 1203.000's pieces into the tree in the order its §10 gives, each with a ceiling and a check seen to fail first (LLP 1177.010). The move ends when D1's unmeasured properties hold on `main`.
 
 **D2 to D5.** All verification uses a minimal in-repo fixture package that is no backend (`packages/fixtures/external-store-fixture`), so the gate and the hourly lane stay self-contained:
 
@@ -157,5 +157,5 @@ Tier 2a is the smallest server there is and is right while a collection fits one
 
 1. **How a driver outside this tree is built into an app.** D2 admits only prebuilt dynamic libraries, which see a shim interface. A driver calls the collection port, which no shim exposes. Either the port crosses the shim, or an app pins a driver's source.
 2. **Whether an opened store's image is already durable.** A client must know before it tells an app that a write found at open is saved. Today its caller says so; the byte store's port should.
-3. **Tier 2a has no reference machine of its own.** The judge of LLP 1203.000 is written for tier 2b.
+3. **Tier 2a is not yet the numbered wire's smaller server.** LLP 1203.000 §4 specifies a smaller server on tier 2b's wire with two rules changed, behind which one client runs unchanged; no server of that kind is in the tree. §2 states tier 2a as a contract of its own, with a verdict kept for each write id, until a second smaller server written apart equals the reference in every byte (LLP 1203.000 §11). `1203/two-contracts-one-port` then reads: one client behind both kinds of server, checked behind both.
 4. **The spine's decision letters** cited by D2 to D5 belong to a draft that is not on `main`.

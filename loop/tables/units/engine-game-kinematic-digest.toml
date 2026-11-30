@@ -1,3 +1,4 @@
+prepare = "bun game/scripts/optimizer.mjs --install"
 check = "game/kinematic/scripts/three-architectures"
 
 builds = "The script builds and runs the kinematic digest natively, for x86-64 macOS and as Wasm under Bun."
@@ -8,7 +9,7 @@ gate = false
 
 platform = "macos"
 
-requires = ["arch -x86_64 /usr/bin/true"]
+requires = ["arch -x86_64 /usr/bin/true", "command -v bun", "rustup target list --installed | grep -Fxq x86_64-apple-darwin", "rustup target list --installed | grep -Fxq wasm32-unknown-unknown", "bun game/scripts/optimizer.mjs --check-platform"]
 
 paths = ["game/kinematic", "game/collide", "game/spatial", "game/core", "game/math", "game/data"]
 

@@ -23,9 +23,13 @@ pub(crate) struct TouchStamp {
 pub(crate) enum Undo {
     Ticket(crate::door::TicketPreimage),
     Keyed(crate::keyed::Collections, TouchStamp),
+    /// A node's entry in the index of text bindings, which a removal took out.
+    Binding(u64, Vec<CellId>),
     Demand(CellId, TouchStamp),
     Layout(u32, TouchStamp),
     LayoutPage(u32),
+    Body(crate::style_ir::BodyFont),
+    Named(u32),
     Heads(Heads, TouchStamp),
     MetaPage(u32),
     Meta(u32, Meta, TouchStamp),
@@ -101,6 +105,16 @@ impl TxnJournal {
         }
         Ok(())
     }
+    /// The entry a removal takes out of the index of text bindings.
+    pub(crate) fn binding_removed(
+        &mut self,
+        key: u64,
+        entry: Vec<CellId>,
+    ) -> Result<(), CoreFault> {
+        self.reserve_one()?;
+        self.record(Undo::Binding(key, entry));
+        Ok(())
+    }
     fn first(
         marks: &mut Pages<TouchStamp>,
         slot: u32,
@@ -122,6 +136,16 @@ impl TxnJournal {
     pub(crate) fn drop_layout_records(&mut self) {
         self.records
             .retain(|r| !matches!(r, Undo::Layout(..) | Undo::LayoutPage(_)));
+    }
+    pub(crate) fn before_body(&mut self, old: crate::style_ir::BodyFont) -> Result<(), CoreFault> {
+        self.records.try_reserve(1)?;
+        self.records.push(Undo::Body(old));
+        Ok(())
+    }
+    pub(crate) fn before_named(&mut self, old: u32) -> Result<(), CoreFault> {
+        self.records.try_reserve(1)?;
+        self.records.push(Undo::Named(old));
+        Ok(())
     }
     pub(crate) fn node_touched(&self, slot: u32) -> bool {
         self.node_marks
@@ -207,6 +231,8 @@ impl TxnJournal {
                         .ok_or(CoreFault::OutOfBounds)? = previous;
                 }
                 Undo::LayoutPage(slot) => session.layout.rollback_page(slot)?,
+                Undo::Body(old) => session.layout.body = old,
+                Undo::Named(old) => session.layout.named = old,
                 Undo::Demand(id, previous) => session.demand.restore(
                     id,
                     self.cells.pop().ok_or(CoreFault::InvalidPlan)?,
@@ -216,6 +242,7 @@ impl TxnJournal {
                     session.keyed = old;
                     self.keyed_mark = previous;
                 }
+                Undo::Binding(key, entry) => session.text_bindings.put(key, entry),
                 Undo::Heads(h, previous) => {
                     session.arena.heads = h;
                     self.head_mark = previous;
@@ -385,6 +412,25 @@ impl PreAdmissionReserve {
     pub fn records(&self) -> &[TurnRecord] {
         &self.records[..self.completed]
     }
+    /// Forget the first `n` completed records but the one at `keep`, which takes the front,
+    /// and give back the room they held; returns how many were forgotten.
+    pub(crate) fn forget(&mut self, n: usize, keep: Option<usize>) -> usize {
+        let n = n.min(self.completed);
+        let forgotten = match keep.filter(|&k| k < n) {
+            Some(k) => {
+                self.records.swap(k, n - 1);
+                n - 1
+            }
+            None => n,
+        };
+        self.records.drain(..forgotten);
+        self.completed -= forgotten;
+        const KEPT: usize = 4;
+        if self.records.capacity() > KEPT.max(self.records.len()) * 4 {
+            self.records.shrink_to(KEPT);
+        }
+        forgotten
+    }
     pub(crate) fn reserve(&mut self, limits: Limits) -> Result<DedupStamp, CoreVerdict> {
         let exhausted = CoreVerdict::ResourceExhausted;
         let revision = self
@@ -528,6 +574,25 @@ mod tests {
             s.protocol.finish(None, None, || panic!("no reservation")),
             Err(CoreVerdict::ResourceExhausted)
         );
+    }
+
+    /// Forgetting settled records keeps the refusal it is told to keep, at the front, and
+    /// gives back the room a backlog grew.
+    #[test]
+    fn forgetting_records_keeps_the_last_refusal() {
+        let mut protocol = PreAdmissionReserve::default();
+        let refusal = Some(RefusalCause::Fault(CoreFault::DivByZero));
+        for n in 0..1_000 {
+            protocol.reserve(Limits::default()).unwrap();
+            let cause = if n == 500 { refusal } else { None };
+            protocol.finish(None, cause, || Ok(())).unwrap();
+        }
+        assert_eq!(protocol.forget(1_000, Some(500)), 999);
+        assert_eq!(protocol.records().len(), 1);
+        assert_eq!(protocol.records()[0].refusal, refusal);
+        assert!(protocol.records.capacity() <= 4);
+        assert_eq!(protocol.forget(1, None), 1);
+        assert!(protocol.records().is_empty());
     }
 
     #[test]

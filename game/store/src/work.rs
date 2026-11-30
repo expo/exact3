@@ -104,6 +104,8 @@ counts! {
     scopes_always = ScopesAlways;
     /// Look rows a scope declared.
     look_rows_written = LookRowsWritten;
+    /// Look rows inserted, updated (including ownership) or removed during publication.
+    look_rows_published = LookRowsPublished;
     /// Messages emitted.
     messages = Messages;
     /// Cues emitted.
@@ -213,7 +215,8 @@ pub enum Fault {
     CameraForgetsBefore,
     /// `advance_with` calls its reader after the last present alone.
     ReadAfterLastPresent,
-    /// A single-row access does not look for a conflicting hold.
+    /// A single-row access, or a read of a whole column, does not look for a
+    /// conflicting hold, but one a slice is lent under.
     NoHoldCheck,
     /// A query that is refused keeps the holds it took before the refusal, so it
     /// iterates under them when it is asked again.
@@ -307,6 +310,9 @@ pub enum Fault {
     CommitPanics,
     /// A query enters every page before the first allocated required page.
     QueryScanFromZero,
+    /// A query does not look for a conflicting hold, but one a slice is lent
+    /// under, and a traversal that lends slices for writing looks for every one.
+    NoQueryHoldCheck,
 }
 
 impl Fault {
@@ -317,6 +323,7 @@ impl Fault {
             self,
             Fault::ReadCurrentRow
                 | Fault::NoHoldCheck
+                | Fault::NoQueryHoldCheck
                 | Fault::KeepPartialHolds
                 | Fault::ForgetPoison
                 | Fault::NoFilterHold
@@ -438,9 +445,15 @@ impl Work {
     ///
     /// # Safety
     /// `Fault::NoHoldCheck` turns off the check that refuses a second guard on a
-    /// row that is held for writing, and `Fault::KeepPartialHolds` lets a refused
-    /// query iterate. While either is injected, the caller dereferences no guard
-    /// that the store would have refused. `Fault::NoFilterHold` and
+    /// row that is held for writing, `Fault::NoQueryHoldCheck` the one that
+    /// refuses a query's holds, and `Fault::KeepPartialHolds` lets a refused
+    /// query iterate. While one is injected, the caller dereferences no guard
+    /// that the store would have refused while another reference to its row
+    /// lives, and keeps no row a query yielded across a write the store would
+    /// have refused. Neither of the first two turns off the check of a hold a
+    /// dense traversal lends a slice under: a slice is the store's own
+    /// reference for the whole of its call, which no caller can keep apart from
+    /// a second one. `Fault::NoFilterHold` and
     /// `Fault::RefineKeepsHolds` let a page of a query's filter be released under
     /// the query; the caller releases none while one is iterated.
     /// `Fault::DenseShapeHold` lets a row a dense traversal lends be reached

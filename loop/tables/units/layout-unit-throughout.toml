@@ -1,0 +1,10 @@
+check = "cargo test -p exact-layout-unit --test unit_throughout"
+measured_ms = 96
+budget_ms = 200
+readings_ms = [96, 93, 94, 94, 94]
+
+gate = true
+
+package = "exact-layout-unit"
+
+reason = "The float table's parser, the readers of the sources and of the compiler's typed tree, and the verdict refuse their seeded fixtures; the float types this package's own sources write equal layout/unit/floats.toml an item; and no test that reads the workspace runs here."

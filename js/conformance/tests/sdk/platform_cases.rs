@@ -357,7 +357,7 @@ fn cases() -> [(
         "#,
             "TIMERS",
             8000,
-            600,
+            550,
             800,
             Some((
                 "exact:timers",

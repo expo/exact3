@@ -1,0 +1,7 @@
+check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-core --test hier -- --ignored wide"
+
+gate = false
+
+paths = ["game/core"]
+
+reason = "The wide runs of the hierarchy's laws: ten thousand random operations, valid hierarchies and mirrored changes, a load's check at eight thousand rows and from index a million, and a hundred and twenty ticks read after a save, a rollback, a fork and a rebuild. The blocking sample runs each law smaller and refuses its seeds; these run hourly."

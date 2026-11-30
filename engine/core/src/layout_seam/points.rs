@@ -12,6 +12,7 @@ pub struct TextRequest<'a> {
     /// One plus the format-6 text alignment, or zero for the initial value.
     pub alignment: u8,
     pub field: bool,
+    pub face: crate::style_ir::TextFace,
     pub leading: Option<f32>,
     pub width: f32,
     pub min_content: bool,
@@ -61,12 +62,13 @@ impl PlatformText {
     ) -> Result<(Measurement, Option<[f32; 3]>), CoreFault> {
         let p = (self.0)(&TextRequest {
             text,
-            size: size.points,
+            size: size.points(),
             weight: size.weight,
             direction: size.direction,
             alignment: size.alignment,
             field: size.field,
-            leading: size.leading,
+            leading: size.leading(),
+            face: size.face,
             width: offer,
             min_content,
         });
@@ -91,13 +93,22 @@ pub(super) fn points(n: i32) -> f32 {
 /// Point-space frame and first baseline. Retained for scene wire compatibility;
 /// the delegated 1/64 px solvers always emit exact grid frames (`None`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PointFrame(pub(crate) [u32; 5]);
+pub struct PointFrame([u32; 4], core::num::NonZeroU32);
 impl PointFrame {
+    // A finite baseline cannot have all bits set. Its complement leaves zero
+    // available for an absent point-space frame without an extra word per row.
+    pub(crate) fn bits(self) -> [u32; 5] {
+        let [x, y, w, h] = self.0;
+        [x, y, w, h, !self.1.get()]
+    }
     fn fixed(rect: Rect, baseline: i32) -> [f32; 5] {
         [rect.x, rect.y, rect.width, rect.height, baseline].map(points)
     }
     pub(super) fn unpack(precise: Option<Self>, rect: Rect, baseline: i32) -> [f32; 5] {
-        precise.map_or_else(|| Self::fixed(rect, baseline), |v| v.0.map(f32::from_bits))
+        precise.map_or_else(
+            || Self::fixed(rect, baseline),
+            |v| v.bits().map(f32::from_bits),
+        )
     }
 }
 impl LayoutOutput {

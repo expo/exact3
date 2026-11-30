@@ -23,8 +23,10 @@ fn bloom_bright(c: vec3f, threshold: f32) -> vec3f {
     let hi = lo + scale;
     let threshold = bloom_parameter(v.payload, 0u);
     var sum = vec3f(0);
-    for (var y = i32(lo.y); y < i32(ceil(hi.y)); y++) {
-        for (var x = i32(lo.x); x < i32(ceil(hi.x)); x++) {
+    // A target larger than half its source reaches past the source: those texels are not read.
+    let end = min(vec2i(ceil(hi)), vec2i(size));
+    for (var y = i32(lo.y); y < end.y; y++) {
+        for (var x = i32(lo.x); x < end.x; x++) {
             let corner = vec2f(f32(x), f32(y));
             let weight = min(hi, corner + 1.0) - max(lo, corner);
             let c = textureLoad(post_colour, vec2i(x,y), 0).rgb;

@@ -154,7 +154,7 @@ fn members() -> Vec<(&'static str, String, &'static str)> {
         (
             "computed-direction",
             with("    main width=\"100%\" height=\"100%\" direction=(v == \"1\" ? \"rtl\" : \"ltr\")\n      view position=\"absolute\" left=6 top=5 width=100 height=50\n        text \"x\"\n"),
-            "style-binding.computed",
+            "equal",
         ),
     ]
 }
@@ -297,7 +297,7 @@ fn absolutely_positioned_boxes_lay_out_alike_in_both_engines() {
 
 /// The programs this family admits on each catalogue: default, native, fields, native
 /// with typography, images.
-const PINNED: [Option<usize>; 5] = [Some(928); 5];
+const PINNED: [Option<usize>; 5] = [Some(929); 5];
 
 /// A turn that would change an absolute column's content, a centred button box's text
 /// and a gap column's items, and also sets a heading level the core refuses at commit,
@@ -363,7 +363,7 @@ fn a_refused_turn_through_the_three_rules_restores_every_record() {
 }
 
 /// An edit admission excludes before any turn: a pressable whose destination a run can
-/// set, and an absolute box's parent whose definite size a run can change.
+/// set, and an absolute box whose parent height is an open expression.
 #[test]
 fn edits_the_rules_cannot_follow_are_refused_at_admission() {
     let app =
@@ -374,7 +374,7 @@ fn edits_the_rules_cannot_follow_are_refused_at_admission() {
             "layout.button-table-item",
         ),
         (
-            format!("{app}    view width=\"100%\" height=\"100%\"\n      view position=\"relative\" width=200 height=(v == \"1\" ? 10 : 300)\n        view position=\"absolute\" inset=0\n          text v input=go testId=\"label\"\n"),
+            format!("{app}    view width=\"100%\" height=\"100%\"\n      view position=\"relative\" width=200 height=(v.length + 10)\n        view position=\"absolute\" inset=0\n          text v input=go testId=\"label\"\n"),
             "style-binding.computed",
         ),
     ] {

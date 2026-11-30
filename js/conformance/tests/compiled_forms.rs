@@ -308,6 +308,17 @@ fn seeded_loops_the_engine_steps_match_the_protocol() {
         unsound.differ.first()
     );
     assert!(unsound.differ.len() >= 40);
+    let closed = Form {
+        seeds: Seeds::default(),
+        seed: Some(Seed::CloseAtZero),
+    };
+    let unsound = compare(&cases, closed, protocol, Op::IteratorStep);
+    eprintln!(
+        "closed at index zero: {} differ, first {:?}",
+        unsound.differ.len(),
+        unsound.differ.first()
+    );
+    assert!(!unsound.differ.is_empty());
 }
 
 /// A loop over an array of n elements executes n + 1 steps, makes no result
@@ -384,6 +395,17 @@ fn seeded_spread_literals_match_the_helpers() {
         unsound.differ.first()
     );
     assert!(unsound.differ.len() >= 20);
+    let dropped = Form {
+        seeds: Seeds::default(),
+        seed: Some(Seed::SpreadValueDropped),
+    };
+    let unsound = compare(&cases, dropped, helpers, Op::SpreadObject);
+    eprintln!(
+        "a literal's value dropped over a spread key: {} differ, first {:?}",
+        unsound.differ.len(),
+        unsound.differ.first()
+    );
+    assert!(!unsound.differ.is_empty());
 }
 
 /// Spreading an object of n properties n times executes n instructions and

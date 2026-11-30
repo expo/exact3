@@ -931,19 +931,18 @@ pub(crate) fn rollback(source: &str, cold: bool) -> Result<String, String> {
 
 pub(crate) fn cache_turn(plan: &Plan, source: &str, instances: bool) -> Result<String, String> {
     let journal = plan.facts.covered_regions.get();
+    // A staged dialog takes reentry before the cache or scope can change.
+    let scope = instances
+        && (journal || plan.facts.binding_graph.get() && crate::commands::transactional(plan));
     hooks(
         source,
         &[
             (
-                "function turn(body){",
+                "/*cache.entry*/",
                 &format!(
-                    "function turn(body){{{}{}",
+                    "{}{}",
                     cache_reentry(plan),
-                    if journal && instances {
-                        "routeSeen=scopeNew();"
-                    } else {
-                        ""
-                    },
+                    if scope { "routeSeen=scopeNew();" } else { "" },
                 ),
             ),
             (
@@ -1360,7 +1359,7 @@ pub(crate) fn scope_runtime(
     ))
 }
 pub(crate) fn scope_wire(plan: &Plan, script: &str) -> Result<String, String> {
-    if plan.facts.covered_regions.get() {
+    if plan.facts.covered_regions.get() || crate::commands::transactional(plan) {
         hooks(script, SCOPE_COMMIT_HOOKS)
     } else {
         let script = crate::active::events::replace_once(

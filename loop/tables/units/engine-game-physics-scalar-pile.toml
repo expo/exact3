@@ -1,7 +1,7 @@
-check = "RUSTFLAGS='--cfg physics_lanes_check' cargo test --release --manifest-path game/physics/3d/Cargo.toml --test benchmark diagonal_pile -- --ignored"
+check = "RUSTFLAGS='--cfg physics_lanes_check' cargo test --release --manifest-path game/physics/3d/Cargo.toml --test benchmark diagonal_pile -- --ignored && RUSTFLAGS='--cfg physics_lanes_check' cargo test --release --manifest-path game/physics/2d/Cargo.toml --test benchmark benchmark -- --ignored"
 
 gate = false
 
-paths = ["game/physics/core", "game/physics/3d"]
+paths = ["game/physics/core", "game/physics/2d", "game/physics/3d"]
 
-reason = "The diagonal pile compares each batched solve with its scalar rows and checks work per tick."
+reason = "The diagonal and planar piles compare each batched solve with its scalar rows and check work per tick."

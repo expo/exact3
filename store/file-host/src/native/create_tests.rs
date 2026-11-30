@@ -5,6 +5,7 @@ use super::cuts_tests::{partition, selected, Base};
 use super::explore_tests::Defect;
 use super::*;
 use exact_store_api::Operation;
+use exact_store_conformance::next::{read_row, write_row};
 use exact_store_faults::NativeOp;
 use std::{cell::Cell, rc::Rc};
 
@@ -24,11 +25,11 @@ fn creation(present: bool) -> Count {
 }
 
 /// Creation's figures (§5): 4 barriers, 4 directory syncs, 3 files made (the slots, the
-/// first log and the selector's staging name; no manifest), no unlink, and 2 renames, 4
+/// first log and the selector's staging name; no manifest), no unlink, and 3 renames, 4
 /// when the partition directory was present.
 #[test]
 fn creation_costs_what_its_steps_write() {
-    for (present, renames) in [(false, 2), (true, 4)] {
+    for (present, renames) in [(false, 3), (true, 4)] {
         let c = creation(present);
         println!("creation, partition present {present}: {c:?}");
         let got = (c.barriers, c.directories, c.made, c.unlinks, c.renames);
@@ -143,6 +144,62 @@ fn listing(p: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     }
     out.sort();
     out
+}
+
+#[test]
+fn partition_creation_refuses_reserved_names_before_file_operations() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("p.stage");
+    let host = NativeDirectory::new(7, Default::default());
+    NativeDirectory::take_work();
+    for next in [true, false] {
+        let result = if next {
+            host.open_next(&path).map(|(handle, _)| handle)
+        } else {
+            host.create(&path, 0, 1)
+        };
+        assert_eq!(
+            result.err(),
+            Some(damage("a partition directory name ends in .stage"))
+        );
+        assert!(take(&host).is_empty());
+        assert!(NativeDirectory::take_work()
+            .by
+            .iter()
+            .all(|count| *count == Default::default()));
+        assert!(listing(root.path()).is_empty());
+    }
+}
+
+#[test]
+fn partition_creation_preserves_a_finished_store_at_the_staged_name() {
+    for (next, present) in [(true, false), (false, false), (true, true), (false, true)] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("p");
+        let staged = root.path().join("p.stage");
+        let host = NativeDirectory::new(7, Default::default());
+        let (mut store, epoch) = host.open_next(&path).unwrap();
+        assert_eq!(epoch, 1);
+        write_row(&mut store);
+        host.close(store).unwrap();
+        fs::rename(&path, &staged).unwrap();
+        if present {
+            fs::create_dir(&path).unwrap();
+        }
+        let before = listing(root.path());
+        let result = if next {
+            host.open_next(&path)
+        } else {
+            host.create(&path, 0, 1).map(|handle| (handle, 1))
+        };
+        if let Ok((handle, epoch)) = &result {
+            read_row(handle);
+            panic!("creation adopted the staged store at epoch {epoch}");
+        }
+        assert!(matches!(result, Err(Refusal::CannotRecover(_))));
+        assert_eq!(listing(root.path()), before);
+        read_row(&host.open(&staged, 1).unwrap());
+    }
 }
 
 /// A creation that finds a store whose selector was lost, beside a leftover staged

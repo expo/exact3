@@ -296,13 +296,14 @@ impl<'a> Colliders<'a> {
     pub fn placed(&self, entity: Entity) -> Option<Placed> {
         let reader = self.view.reader();
         let collider = *reader.get::<Collider>(entity)?;
-        let pose = reader.get::<WorldPose>(entity)?.0;
+        let pose = reader.get::<WorldPose>(entity)?;
         Some(self.place(entity, &collider, &pose))
     }
 
-    fn place(&self, entity: Entity, collider: &Collider, pose: &Pose) -> Placed {
-        place(&collider.shape, collider.offset, pose, self.seeds())
-            .unwrap_or_else(|why| refusal::collider_unplaced(entity, why))
+    fn place(&self, entity: Entity, collider: &Collider, row: &WorldPose) -> Placed {
+        let pose = self.reader().admit_world_pose(entity, row);
+        place(&collider.shape, collider.offset, &pose, self.seeds())
+            .unwrap_or_else(|why| refusal::collider_unplaced(entity, why, row.0))
     }
 
     /// A candidate's collider, placed, unless the filter passes it by: sensors
@@ -313,7 +314,7 @@ impl<'a> Colliders<'a> {
         }
         let reader = self.view.reader();
         let collider = *reader.get::<Collider>(e)?;
-        let pose = reader.get::<WorldPose>(e)?.0;
+        let pose = reader.get::<WorldPose>(e)?;
         let sensors = always || filter.sensors || has(self.seeds(), Seed::SensorsBlock);
         let mask = match has(self.seeds(), Seed::LayersIgnored) {
             true => u32::MAX,

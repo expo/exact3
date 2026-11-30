@@ -68,19 +68,16 @@ impl Packing {
         }
     }
     /// The sole item in the static-position rectangle (CSS Flexbox 1 §4.1).
-    pub fn static_alignment(self, reverse: bool) -> StaticAlignment {
+    /// The centre and the side the container's writing ends on are resolved
+    /// by the containing block, in the space it leaves around the position.
+    pub fn static_alignment(self, flex_reverse: bool, reverse: bool) -> StaticAlignment {
         use StaticAlignment::*;
-        match (self, reverse) {
-            (Self::End, false) | (Self::Start | Self::Between(_), true) => Far,
-            (Self::End, true) | (Self::Start | Self::Between(_), false) => Near,
-            (Self::Center(_), _) => Center,
-            (Self::Around(fallback_end) | Self::Evenly(fallback_end), reverse) => {
-                if fallback_end ^ reverse {
-                    SafeCenterFar
-                } else {
-                    SafeCenterNear
-                }
-            }
+        let end = matches!(self, Self::End);
+        match self {
+            Self::Center(_) | Self::Around(_) | Self::Evenly(_) => SpaceCenter,
+            _ if end != flex_reverse => SpaceEnd,
+            _ if end != reverse => Far,
+            _ => Near,
         }
     }
 }

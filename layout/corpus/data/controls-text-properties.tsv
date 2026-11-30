@@ -1,0 +1,25 @@
+# property form, input and observed layout units
+indent	13px	832	0
+indent	-7px	-448	0
+indent	12.5%	1600	0
+indent	calc(5% + 2px)	768	0
+tab	0	9.6328125	0	0	1850
+tab	1	9.6328125	617	1233	2466
+tab	2	9.6328125	1233	2466	2466
+tab	3.5	9.6328125	2158	4316	4316
+tab	8	9.6328125	4932	9864	4932
+tab	13px	9.6328125	832	1664	2496
+tab	28.5px	9.6328125	1824	3648	3648
+tab	30px	9.6328125	1920	3840	3840
+height	1.5	8	1536
+height	1.5	20	3840
+height	1.5	40	7680
+height	150%	8	3840
+height	150%	20	3840
+height	150%	40	3840
+height	calc(50% + 5px)	8	1920
+height	calc(50% + 5px)	20	1920
+height	calc(50% + 5px)	40	1920
+height	13px	8	1664
+height	13px	20	1664
+height	13px	40	1664

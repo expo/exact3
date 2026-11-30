@@ -73,6 +73,10 @@ impl F {
         mask(|k| self.0[k] <= o.0[k])
     }
     #[inline(always)]
+    pub fn lt(self, o: F) -> M {
+        mask(|k| self.0[k] < o.0[k])
+    }
+    #[inline(always)]
     pub fn eq(self, o: F) -> M {
         mask(|k| self.0[k] == o.0[k])
     }
@@ -107,3 +111,16 @@ pub const ONE: F = F([1.; L]);
 #[cfg(test)]
 #[path = "../tests/unit/lanes.rs"]
 mod tests;
+
+/// Whether every closing speed a pack's `bound` covers is below `threshold`.
+/// The bound sums each lane's speed and spin magnitudes times its longest arms;
+/// where no component of a lane's normal exceeds one, a closing speed sums
+/// signed products of the same magnitudes, so the two differ only by rounding: at most 17 roundings of 2^-24 each, and at most
+/// 2^-150 for each that underflows. The bound grown by 2^-16, plus the least
+/// normal binary32, covers both, so a bound below the threshold skips only a
+/// capture whose speeds all are. A normal normalised from a subnormal length
+/// can exceed one, and a pack holding one is captured.
+#[inline(always)]
+pub fn below(bound: f32, threshold: f32) -> bool {
+    bound * (1. + 1. / 65536.) + f32::MIN_POSITIVE < threshold
+}

@@ -19,6 +19,6 @@ readings_ms = [50, 52, 52, 52, 50]
 gate = true
 
 package = "exact-js-conformance"
-paths = ["js/vm-api", "js/vm-fixtures", "js/vm", "js/syntax", "js/compile", "js/builtins/core", "js/builtins/typed-arrays", "js/builtins/regexp", "js/builtins/bigint", "js/builtins/normalize", "js/builtins/intl", "js/builtins/platform", "js/bridge", "js/bench", "js/test262", "js/value", "plan", "num"]
+paths = ["js/vm-api", "js/vm-fixtures", "js/vm", "js/syntax", "js/compile", "js/builtins/core", "js/builtins/typed-arrays", "js/builtins/regexp", "js/builtins/bigint", "js/builtins/normalize", "js/builtins/structured-clone", "js/builtins/intl", "js/builtins/platform", "js/bridge", "js/bench", "js/test262", "js/value", "plan", "num"]
 
 reason = "Build all engine and harness crates, then exercise compiled execution, checkpoint restore, a refused write, typed arrays and the typed value seam."

@@ -189,11 +189,14 @@ fn float_offset_retry_after_negative_margin_matches_fresh() {
     let mut job = session(t);
     let old = run(&mut job, root, 100, 64).root;
     let before = child(&job, old, 4).1.size.height;
-    job.write(move |t| {
-        let mut s = t.style(p).clone();
-        s.margin[0] = LengthValue::Px(-24.);
-        t.set_style(p, s)
-    });
+    assert_eq!(
+        job.write(move |t| {
+            let mut s = t.style(p).clone();
+            s.margin[0] = LengthValue::Px(-24.);
+            t.set_style(p, s)
+        }),
+        WriteDisposition::Applied
+    );
     let id = run(&mut job, root, 100, 1).root;
     for (i, (x, y)) in [(0, 0), (40, 16), (0, 32)].into_iter().enumerate() {
         assert_eq!(child(&job, id, i).0, LayoutPoint { x: px(x), y: px(y) })
@@ -204,11 +207,14 @@ fn float_offset_retry_after_negative_margin_matches_fresh() {
     assert_eq!((before, para.size.height), (px(64), px(96)));
     let (t, root, p) = float_tree(24.);
     let mut fresh = session(t);
-    fresh.write(move |t| {
-        let mut s = t.style(p).clone();
-        s.margin[0] = LengthValue::Px(-24.);
-        t.set_style(p, s)
-    });
+    assert_eq!(
+        fresh.write(move |t| {
+            let mut s = t.style(p).clone();
+            s.margin[0] = LengthValue::Px(-24.);
+            t.set_style(p, s)
+        }),
+        WriteDisposition::Applied
+    );
     let other = run(&mut fresh, root, 100, u32::MAX).root;
     assert_eq!(
         canonicalize_fragment_tree(job.arena(), id),
@@ -326,15 +332,18 @@ fn inline_pieces_commit_together_and_reflow_in_line_order() {
     assert_eq!(job.accepted_root(), Some(initial.root));
     assert_eq!(scene, fresh_walk(job.arena(), initial.root));
 
-    job.write(move |tree| {
-        tree.set_style(
-            block_after,
-            BoxStyle {
-                display: Display::Grid,
-                ..sized(10., 10.)
-            },
-        );
-    });
+    assert_eq!(
+        job.write(move |tree| {
+            tree.set_style(
+                block_after,
+                BoxStyle {
+                    display: Display::Grid,
+                    ..sized(10., 10.)
+                },
+            );
+        }),
+        WriteDisposition::Applied
+    );
     job.start(root, space(40), Solver::Block).unwrap();
     #[cfg(debug_assertions)]
     let mut staged = 0;
@@ -363,7 +372,10 @@ fn inline_pieces_commit_together_and_reflow_in_line_order() {
     assert_eq!(job.accepted_root(), Some(initial.root));
     assert_eq!(scene, fresh_walk(job.arena(), initial.root));
 
-    job.write(move |tree| tree.set_style(block_after, sized(10., 10.)));
+    assert_eq!(
+        job.write(move |tree| tree.set_style(block_after, sized(10., 10.))),
+        WriteDisposition::Applied
+    );
     let reflowed = run(&mut job, root, 40, 1);
     apply_receipt(&mut scene, &reflowed.receipt).unwrap();
     assert_eq!(scene, fresh_walk(job.arena(), reflowed.root));
@@ -390,14 +402,20 @@ fn cancellation_during_shaping_keeps_publication() {
     t.set_text(root, "first".into());
     let mut job = session(t);
     let old = run(&mut job, root, 90, 1).root;
-    job.write(move |t| t.set_text(root, "pending request".into()));
+    assert_eq!(
+        job.write(move |t| t.set_text(root, "pending request".into())),
+        WriteDisposition::Applied
+    );
     job.start(root, space(90), Solver::Block).unwrap();
     let batch = loop {
         if let Poll::NeedsShaping(b) = job.step(&mut Budget::new(1)) {
             break b;
         }
     };
-    job.write(move |t| t.set_text(root, "final text".into()));
+    assert_eq!(
+        job.write(move |t| t.set_text(root, "final text".into())),
+        WriteDisposition::Applied
+    );
     assert_eq!(job.accepted_root(), Some(old));
     for (ticket, input) in batch.requests {
         assert_eq!(
@@ -504,7 +522,8 @@ fn emergency_minimums_match_text_intrinsics() {
             std::slice::from_ref(&style),
             Settings::default(),
             &mut host,
-        );
+        )
+        .unwrap();
         let expected = MinMaxSizes {
             min_content: p.min_content_width(&mut host),
             max_content: p.max_content_width(&mut host),
@@ -549,12 +568,7 @@ fn next_float_edge_and_multiline_atomic_placement() {
     assert_eq!(p.x, px(0));
     assert!(p.y >= px(23));
     let f = job.arena().get(id);
-    let bytes = job.arena().lines(f.lines.unwrap());
-    // Two UTF-8 ranges precede the inline and block offsets.
-    assert_eq!(
-        i32::from_le_bytes(bytes[36..40].try_into().unwrap()),
-        px(7).raw()
-    );
+    assert_eq!(job.arena().lines(f.lines.unwrap())[0].origin.y, px(7));
 }
 #[test]
 fn absolute_stretch_and_centered_auto_margins() {
@@ -681,7 +695,8 @@ fn asynchronous_line_reshape_matches_host_pipeline() {
             ..Default::default()
         },
         &mut ContextShaper,
-    );
+    )
+    .unwrap();
     let expected: Vec<_> = reference
         .layout(&mut ContextShaper, None)
         .into_iter()
@@ -721,15 +736,18 @@ fn missing_nested_solver_refuses_and_keeps_the_accepted_root() {
     let mut job = LayoutJob::new(1, 1, tree, registry);
     let previous = run(&mut job, root, 100, 1).root;
     let before = canonicalize_fragment_tree(job.arena(), previous);
-    job.write(move |tree| {
-        tree.set_style(
-            child,
-            BoxStyle {
-                display: Display::Grid,
-                ..sized(10., 10.)
-            },
-        )
-    });
+    assert_eq!(
+        job.write(move |tree| {
+            tree.set_style(
+                child,
+                BoxStyle {
+                    display: Display::Grid,
+                    ..sized(10., 10.)
+                },
+            )
+        }),
+        WriteDisposition::Applied
+    );
     job.start(root, space(100), Solver::Block).unwrap();
     let poll = (0..256)
         .map(|_| job.step(&mut Budget::new(1)))
@@ -741,7 +759,10 @@ fn missing_nested_solver_refuses_and_keeps_the_accepted_root() {
     );
     assert_eq!(job.accepted_root(), Some(previous));
     assert_eq!(canonicalize_fragment_tree(job.arena(), previous), before);
-    job.write(move |tree| tree.set_style(child, sized(10., 10.)));
+    assert_eq!(
+        job.write(move |tree| tree.set_style(child, sized(10., 10.))),
+        WriteDisposition::Applied
+    );
     let accepted = run(&mut job, root, 100, 1);
     assert_eq!(accepted.receipt.base_root, Some(previous));
 }
@@ -753,7 +774,10 @@ fn invalid_shapes_produce_an_estimate_and_are_requested_again() {
         let root = tree.insert(None, block());
         let mut job = session(tree);
         let previous = run(&mut job, root, 120, 1).root;
-        job.write(move |tree| tree.set_text(root, text.into()));
+        assert_eq!(
+            job.write(move |tree| tree.set_text(root, text.into())),
+            WriteDisposition::Applied
+        );
         job.start(root, space(120), Solver::Block).unwrap();
         let estimate = loop {
             match job.step(&mut Budget::new(16)) {
@@ -815,12 +839,15 @@ fn non_finite_aspect_ratio_refuses_before_layout() {
         (f32::INFINITY, UnitDiagnostic::Saturated),
         (f32::NEG_INFINITY, UnitDiagnostic::Saturated),
     ] {
-        job.write(move |tree| {
-            let mut style = sized(0., 10.);
-            style.size[1] = LengthValue::Auto;
-            style.aspect_ratio = Some(AspectRatio::new(ratio, 1.));
-            tree.set_style(root, style);
-        });
+        assert_eq!(
+            job.write(move |tree| {
+                let mut style = sized(0., 10.);
+                style.size[1] = LengthValue::Auto;
+                style.aspect_ratio = Some(AspectRatio::new(ratio, 1.));
+                tree.set_style(root, style);
+            }),
+            WriteDisposition::Applied
+        );
         job.start(root, space(100), Solver::Block).unwrap();
         loop {
             match job.step(&mut Budget::new(1)) {
@@ -855,11 +882,14 @@ fn nan_length_refuses_before_replacing_accepted_geometry() {
         LengthValue::Percent(f32::NAN),
         LengthValue::Calc(calc),
     ] {
-        job.write(move |tree| {
-            let mut style = sized(10., 10.);
-            style.padding[0] = invalid;
-            tree.set_style(child_node, style);
-        });
+        assert_eq!(
+            job.write(move |tree| {
+                let mut style = sized(10., 10.);
+                style.padding[0] = invalid;
+                tree.set_style(child_node, style);
+            }),
+            WriteDisposition::Applied
+        );
         assert_eq!(
             job.start(root, space(100), Solver::Block),
             Err(LayoutRefusal::InvalidLength(UnitDiagnostic::NanInput)),
@@ -867,7 +897,10 @@ fn nan_length_refuses_before_replacing_accepted_geometry() {
         assert_eq!(job.accepted_root(), Some(old));
         assert_eq!(canonicalize_fragment_tree(job.arena(), old), canonical);
     }
-    job.write(move |tree| tree.set_style(child_node, sized(10., 10.)));
+    assert_eq!(
+        job.write(move |tree| tree.set_style(child_node, sized(10., 10.))),
+        WriteDisposition::Applied
+    );
     let accepted = run(&mut job, root, 100, 1);
     assert_eq!(accepted.receipt.base_root, Some(old));
     assert!(accepted.receipt.ops.is_empty());

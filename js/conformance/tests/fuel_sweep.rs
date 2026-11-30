@@ -75,7 +75,7 @@ export function setup(n) {
 /// group whose unit this sweep does not link.
 fn holder(group: &str) -> Option<&'static str> {
     Some(match group {
-        "global" | "errors" | "Proxy" => "globalThis",
+        "global" | "errors" | "Proxy" | "structured-clone" => "globalThis",
         "Object" => "Object",
         "object" | "object-proto" => "Object.prototype",
         "Array" | "array-keyed" => "Array",
@@ -200,6 +200,9 @@ fn realm(source: &str, n: usize) -> Result<Realm, String> {
         .with_bigint_provider(&BigInts);
     if artifact.required_units & BuiltinUnit::Normalize as u32 != 0 {
         realm = realm.with_normalizer(&exact_js_normalize::Unicode18);
+    }
+    if artifact.required_units & BuiltinUnit::StructuredClone as u32 != 0 {
+        realm = realm.with_structured_clone(&exact_js_structured_clone::StructuredClone);
     }
     if artifact.required_units & BuiltinUnit::RegExpProperties as u32 != 0 {
         realm = realm.with_regexp(&exact_js_regexp::REGEXP_WITH_PROPERTIES);
@@ -610,6 +613,7 @@ fn unit_body(holder: &str, name: &str) -> Option<&'static str> {
         ("iterator-prototype", "chunks") => "A.values().take(8).chunks(4).toArray()",
         ("iterator-prototype", "windows") => "A.values().take(8).windows(4).toArray()",
         ("normalize", "normalize") => "S.normalize('NFC')",
+        ("structured-clone", "structuredClone") => "structuredClone([S, A, D, M, T, F, AB, DV])",
         ("TypedArray", "from") => "Int32Array.from(A); BigInt64Array.from(B)",
         ("TypedArray", "of") => "Int32Array.of(...A); BigInt64Array.of(...B)",
         ("TypedArray", "get [Symbol.species]") => {
@@ -655,6 +659,7 @@ const UNIT_GROUPS: &[&str] = &[
     "iterator-wrapper",
     "iterator-helper",
     "normalize",
+    "structured-clone",
     "TypedArray",
     "typed-array-tag",
     "promise-keyed",

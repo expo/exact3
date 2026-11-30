@@ -7,12 +7,12 @@ impl LayoutJob {
     /// return the number of undo records replayed.
     /// Monotonic turn epochs are never rewound, preventing stale speculative cache hits.
     pub fn rollback_txn(&mut self) -> usize {
-        if !self.txn.active {
+        if !self.state.txn.active {
             return 0;
         }
         self.cancel();
-        self.txn.retired.clear();
-        let undo = std::mem::take(&mut self.txn.undo);
+        self.state.txn.retired.clear();
+        let undo = std::mem::take(&mut self.state.txn.undo);
         let replayed = undo.len();
         for item in undo.into_iter().rev() {
             match item {
@@ -27,13 +27,13 @@ impl LayoutJob {
                             self.tree.set_epoch(p, ep);
                         }
                     }
-                    self.caches.remove(&key);
-                    if let Some(mut obs) = self.observed.remove(&key) {
-                        obs.release_all(&self.arena);
+                    self.state.caches.remove(&key);
+                    if let Some(mut obs) = self.state.observed.remove(&key) {
+                        obs.release_all(&self.state.arena);
                     }
-                    if let Some((s, _, f)) = self.accepted_roots.remove(&key) {
-                        self.arena.release_space(s);
-                        self.arena.release(f);
+                    if let Some((s, _, f)) = self.state.accepted_roots.remove(&key) {
+                        self.state.arena.release_space(s);
+                        self.state.arena.release(f);
                     }
                 }
                 TxnUndo::Fields {
@@ -84,49 +84,49 @@ impl LayoutJob {
                     let key = removed.key;
                     self.tree.restore_removed(*removed);
                     if let Some(obs) = observed {
-                        if let Some(mut cur) = self.observed.insert(key, obs) {
-                            cur.release_all(&self.arena);
+                        if let Some(mut cur) = self.state.observed.insert(key, obs) {
+                            cur.release_all(&self.state.arena);
                         }
                     }
                     if let Some(root) = accepted_root {
-                        if let Some((s, _, f)) = self.accepted_roots.insert(key, root) {
-                            self.arena.release_space(s);
-                            self.arena.release(f);
+                        if let Some((s, _, f)) = self.state.accepted_roots.insert(key, root) {
+                            self.state.arena.release_space(s);
+                            self.state.arena.release(f);
                         }
                     }
                 }
                 TxnUndo::Observed { key, old } => match old {
                     Some(obs) => {
-                        if let Some(mut cur) = self.observed.insert(key, obs) {
-                            cur.release_all(&self.arena);
+                        if let Some(mut cur) = self.state.observed.insert(key, obs) {
+                            cur.release_all(&self.state.arena);
                         }
                     }
                     None => {
-                        if let Some(mut cur) = self.observed.remove(&key) {
-                            cur.release_all(&self.arena);
+                        if let Some(mut cur) = self.state.observed.remove(&key) {
+                            cur.release_all(&self.state.arena);
                         }
                     }
                 },
                 TxnUndo::AcceptedRoot { key, old } => match old {
                     Some(entry) => {
-                        if let Some((s, _, f)) = self.accepted_roots.insert(key, entry) {
-                            self.arena.release_space(s);
-                            self.arena.release(f);
+                        if let Some((s, _, f)) = self.state.accepted_roots.insert(key, entry) {
+                            self.state.arena.release_space(s);
+                            self.state.arena.release(f);
                         }
                     }
                     None => {
-                        if let Some((s, _, f)) = self.accepted_roots.remove(&key) {
-                            self.arena.release_space(s);
-                            self.arena.release(f);
+                        if let Some((s, _, f)) = self.state.accepted_roots.remove(&key) {
+                            self.state.arena.release_space(s);
+                            self.state.arena.release(f);
                         }
                     }
                 },
                 TxnUndo::PatchedLive { key, old } => self.set_patched(key, old),
                 TxnUndo::AcceptedLegacy(old) => {
-                    if let Some(cur) = self.accepted.take() {
-                        self.arena.release(cur);
+                    if let Some(cur) = self.state.accepted.take() {
+                        self.state.arena.release(cur);
                     }
-                    self.accepted = old;
+                    self.state.accepted = old;
                 }
             }
         }
@@ -134,8 +134,11 @@ impl LayoutJob {
             tree_removed.clear();
         }
         // An expression the turn interned is named by no style that survives it.
-        self.tree.calc.expressions.truncate(self.txn.calculations);
-        self.txn.clear(&self.arena, &mut self.tree);
+        self.tree
+            .calc
+            .expressions
+            .truncate(self.state.txn.calculations);
+        self.clear_txn();
         while self.drain_releases(RELEASE_PER_CHARGE) > 0 {}
         replayed
     }

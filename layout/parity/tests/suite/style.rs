@@ -61,7 +61,7 @@ fn padding_length(v: &str, table: &mut CalcTable) -> Result<LengthValue, Missing
     let value = length_math::calculation(v)?;
     let signed = match &value {
         CalcValue::Linear(e) => e.px < 0. || e.fraction < 0. || e.percent.fraction() < 0.,
-        CalcValue::Compare(_) => true,
+        CalcValue::Compare(_) | CalcValue::Number(_) => true,
     };
     let value = if signed {
         CalcValue::compare(
@@ -312,7 +312,11 @@ pub fn compute_for_node_with_columns(
                 s.min_size[usize::from(name == "min-height")] = length(v, table)?
             }
             "max-width" | "max-height" => {
-                s.max_size[usize::from(name == "max-height")] = length(v, table)?
+                s.max_size[usize::from(name == "max-height")] = if v == "none" {
+                    LengthValue::Auto
+                } else {
+                    length(v, table)?
+                }
             }
             "position" => {
                 s.position = match v {

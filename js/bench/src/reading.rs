@@ -151,6 +151,9 @@ pub(super) fn package_realm(units: u32) -> Realm {
     if has(BuiltinUnit::Normalize) {
         r = r.with_normalizer(&exact_js_normalize::Unicode18);
     }
+    if has(BuiltinUnit::StructuredClone) {
+        r = r.with_structured_clone(&exact_js_structured_clone::StructuredClone);
+    }
     if has(BuiltinUnit::Intl) {
         r = r.with_intl(&exact_js_intl::EN);
     }
@@ -160,11 +163,6 @@ pub(super) fn package_realm(units: u32) -> Realm {
         } else {
             &exact_js_regexp::RegExp
         });
-    }
-    if let Ok(name) = std::env::var("EXACT_JS_CORE") {
-        let core = exact_js_vm::Core::from_name(&name)
-            .unwrap_or_else(|| panic!("unknown EXACT_JS_CORE: {name}"));
-        r.set_core(core);
     }
     r
 }
@@ -420,6 +418,7 @@ fn counts(job: &str, warmups: usize) {
     }
     for (name, n) in [
         ("reductions", c.reductions.get()),
+        ("fused instructions", c.fused.get()),
         ("frames", c.frames.get()),
         ("inline reads", c.inline_reads.get()),
         (

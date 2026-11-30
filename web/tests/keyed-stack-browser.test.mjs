@@ -116,7 +116,13 @@ async function drive(name, change = (_path, text) => text, interruption, fixture
   const activeButton = name === 'duplicate-site' ? page.getByTestId('pane-home').getByTestId('increment')
     : page.locator('[data-testid=increment]:not([inert] *)');
   try {
-    const status = (await page.goto(new URL(address, server.url).href)).status();
+    const entry = name === 'duplicate-site' ? '/' : address;
+    const status = (await page.goto(new URL(entry, server.url).href)).status();
+    if (name === 'duplicate-site') {
+      // Opening Home from Start leaves a second copy of the same authored button.
+      await page.getByTestId('home').click();
+      await page.waitForURL(new URL(address, server.url).href);
+    }
     const before = await frame(page);
     let after, direct, sameDocument, abandoned, handoffMs;
     try {
@@ -188,6 +194,7 @@ function failures(name, reading) {
       break;
     case 'duplicate-site':
       if (before.route !== 'home' || before.homeCount !== '0') missed.push('home entry');
+      if (before.buttons.length !== 2 || before.buttons.filter(([inert]) => inert).length !== 1) missed.push('covered copy');
       if (after?.homeCount !== '1') missed.push('increment');
       break;
     case 'query-shell':

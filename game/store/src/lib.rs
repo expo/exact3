@@ -45,8 +45,13 @@
 //!    other on its rows.** A [`Ref`] or a [`Mut`] owns a hold or is yielded under
 //!    its query's, and a slice a dense traversal lends ([`Query::for_each_run`])
 //!    is under its query's, on the whole of each written column, for one call,
-//!    over a page made this store's before the call. A query takes all of its
-//!    holds or none. Hashing, saving and
+//!    over a page made this store's before the call. A guard reaches its row
+//!    when its caller dereferences it; a slice is the store's own reference for
+//!    the whole of its call, so the hold it is lent under is checked whatever
+//!    fault is injected, before a reference to a row is formed: it is refused
+//!    where it meets any hold, and every hold that meets it is refused
+//!    (`tests/lent.rs`). A query takes all of its holds or none. Hashing,
+//!    saving and
 //!    [`Store::pages`] hold their whole column for reading, and refuse while a row
 //!    of it is held for writing. [`Term`], [`Fetch`] and [`Reads`] are sealed, so
 //!    no term outside this crate yields a reference. The faults that turn a check
@@ -127,6 +132,7 @@ mod page;
 mod pages;
 mod query;
 mod reduce;
+mod refusal;
 mod staged;
 #[cfg(debug_assertions)]
 mod watch;
@@ -153,6 +159,7 @@ use column::Shared;
 use exact_game_data::{DecodeError, Hasher, Reader, Writer};
 use holds::{Conflict, Shape};
 use page::Table;
+use refusal::Door;
 use std::any::{type_name, TypeId};
 use std::ops::Range;
 use std::panic::Location;
@@ -300,6 +307,8 @@ pub struct Store {
 const GENERATIONS: u64 = exact_game_data::fnv1a(b"exact.generations");
 const ALIVE: u64 = exact_game_data::fnv1a(b"exact.alive");
 
+type ReadHold<'a> = (&'a Column, u32, Option<(&'a Column, u32)>);
+
 impl Store {
     /// A store with no entities. Each list brings its columns, in the list's
     /// order; a list's base is the number of columns before it. Pages hold `rows`
@@ -362,7 +371,8 @@ impl Store {
 
     /// Binds derived column `D` to read from `S` for any entity with no row in
     /// `D`. Reading `D` checks `D` first and falls back to `S`; writing `D`
-    /// reaches only `D`.
+    /// reaches only `D`. Bind before either column has rows or a capture.
+    /// Repeating the same binding is valid, including on a store opened from a capture.
     ///
     /// # Safety
     /// `S` and `D` must have identical memory layout and validity: every
@@ -389,11 +399,23 @@ impl Store {
                 && self.columns.iter().all(|c| c.fallback != Some(d)),
             "fallback chains are not allowed"
         );
-        assert!(
-            self.columns[d].fallback.is_none() || self.columns[d].fallback == Some(s),
-            "`{}` already falls back to another column",
-            type_name::<D>()
-        );
+        if let Some(bound) = self.columns[d].fallback {
+            assert!(
+                bound == s,
+                "`{}` already falls back to another column",
+                type_name::<D>()
+            );
+            return;
+        }
+        for slot in [s, d] {
+            let table = &self.columns[slot].table;
+            if Rc::strong_count(&table.kind) != 1 {
+                exact_game_data::refusal::fallback_captured(table.kind.name);
+            }
+            if table.len() != 0 {
+                exact_game_data::refusal::fallback_populated(table.kind.name);
+            }
+        }
         self.columns[d].fallback = Some(s);
     }
 
@@ -640,16 +662,33 @@ impl Store {
         );
     }
 
-    /// Panics naming the component, the entity and both source lines.
+    /// Panics naming the component, the entity and both source lines. Where
+    /// either hold was taken for a read of a column that falls back to this one
+    /// (`via` for the new hold), it names the column read too, with the fix that
+    /// applies at `door`.
     #[cold]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn refuse(
         &self,
         column: &Column,
         entity: Option<Entity>,
+        door: Door,
         mutable: bool,
         at: At,
         conflict: Conflict,
+        via: Option<&Column>,
     ) -> ! {
+        if let Some(read) = via.or(conflict.via()) {
+            refusal::through(
+                column,
+                read,
+                via.is_some(),
+                door,
+                entity,
+                at,
+                Some(&conflict),
+            );
+        }
         let name = column.kind().name;
         let how = |mutable| if mutable { "written" } else { "read" };
         let by = if conflict.query {
@@ -685,10 +724,12 @@ impl Store {
         self.shared.work.add(Count::HoldsTaken, 1);
         match column
             .holds
-            .acquire(entity.index, mutable, at, &Shape::ALL, check)
+            .acquire(entity.index, mutable, at, &Shape::ALL, check, None)
         {
             Ok(hold) => Some((column, hold)),
-            Err(conflict) => self.refuse(column, Some(entity), mutable, at, conflict),
+            Err(conflict) => {
+                self.refuse(column, Some(entity), Door::Row, mutable, at, conflict, None)
+            }
         }
     }
 
@@ -703,11 +744,7 @@ impl Store {
     /// fallback, where one is bound: the column the row is read from, its hold,
     /// and the other column's. One body serves every component type.
     #[track_caller]
-    fn read_hold(
-        &self,
-        slot: usize,
-        entity: Entity,
-    ) -> Option<(&Column, u32, Option<(&Column, u32)>)> {
+    fn read_hold(&self, slot: usize, entity: Entity) -> Option<ReadHold<'_>> {
         let column = &self.columns[slot];
         if !self.alive(entity) {
             return None;
@@ -722,25 +759,36 @@ impl Store {
         self.shared.work.add(Count::HoldsTaken, 1);
         let hold = match column
             .holds
-            .acquire(entity.index, false, at, &Shape::ALL, check)
+            .acquire(entity.index, false, at, &Shape::ALL, check, None)
         {
             Ok(hold) => hold,
-            Err(conflict) => self.refuse(column, Some(entity), false, at, conflict),
+            Err(conflict) => {
+                self.refuse(column, Some(entity), Door::Row, false, at, conflict, None)
+            }
         };
         let Some(fb) = fb else {
             return Some((column, hold, None));
         };
         self.shared.work.add(Count::HoldsTaken, 1);
-        let fb_hold = match fb
-            .holds
-            .acquire(entity.index, false, at, &Shape::ALL, check)
-        {
-            Ok(fb_hold) => fb_hold,
-            Err(conflict) => {
-                column.release(hold);
-                self.refuse(fb, Some(entity), false, at, conflict);
-            }
-        };
+        let fb_hold =
+            match fb
+                .holds
+                .acquire(entity.index, false, at, &Shape::ALL, check, Some(column))
+            {
+                Ok(fb_hold) => fb_hold,
+                Err(conflict) => {
+                    column.release(hold);
+                    self.refuse(
+                        fb,
+                        Some(entity),
+                        Door::Row,
+                        false,
+                        at,
+                        conflict,
+                        Some(column),
+                    );
+                }
+            };
         Some(if own {
             (column, hold, Some((fb, fb_hold)))
         } else {
@@ -794,10 +842,10 @@ impl Store {
         self.shared.whole();
         let at = Location::caller();
         let column = self.column::<C>();
-        let reading = column.reading(at, "read by pages");
+        let reading = column.reading(at, "read by pages", None);
         let fallback = self
             .fallback_of(column)
-            .map(|fb| fb.reading(at, "read by pages"));
+            .map(|fb| fb.reading(at, "read by pages", Some(column)));
         Pages::new(reading, fallback)
     }
 

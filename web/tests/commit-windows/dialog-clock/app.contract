@@ -1,0 +1,37 @@
+component App
+  state armed = false
+  state editor = true
+  state focused = 0
+  state beats = 0
+  state draft = ""
+  action edit(value: string)
+    draft = value
+  action reveal
+    armed = true
+    showModal("dialog")
+  action removeEditor
+    armed = true
+    editor = false
+    showModal("dialog")
+  action focusDialog
+    focused = focused + 1
+  action beat
+    beats = beats + 1
+  action repaint
+    editor = true
+  task ticker when armed
+    after(30, beat)
+  view
+    column
+      button press=reveal testId="reveal"
+        text "Reveal"
+      button press=removeEditor testId="remove"
+        text "Remove editor"
+      button press=repaint testId="repaint"
+        text "Repaint"
+      if editor
+        input input=edit value=draft aria-label="Draft" testId="editor"
+      dialog id="dialog" testId="dialog"
+        input focus=focusDialog autofocus=true aria-label="Dialog focus" testId="child"
+      text `${focused}` testId="focused"
+      text `${beats}` testId="beats"

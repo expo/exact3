@@ -31,6 +31,16 @@ impl StoreDirectory for WithMaintenance {
         Ok(store)
     }
 
+    fn open_next(&self, dir: &Path) -> Result<(Maintained, Epoch), Refusal> {
+        let (store, epoch) = self.driver.open_next(dir)?;
+        let store = Maintained {
+            store,
+            published: self.published.clone(),
+        };
+        store.serve();
+        Ok((store, epoch))
+    }
+
     fn close(&self, store: Maintained) -> Result<(), Refusal> {
         self.driver.close(store.store)
     }
@@ -792,6 +802,18 @@ impl StoreDirectory for WithJobs {
         };
         store.serve();
         Ok(store)
+    }
+
+    fn open_next(&self, dir: &Path) -> Result<(Hooked, Epoch), Refusal> {
+        let (store, epoch) = self.driver.open_next(dir)?;
+        let store = Hooked {
+            store,
+            census: self.census.clone(),
+            word: self.word.clone(),
+            pending: None,
+        };
+        store.serve();
+        Ok((store, epoch))
     }
 
     fn close(&self, store: Hooked) -> Result<(), Refusal> {

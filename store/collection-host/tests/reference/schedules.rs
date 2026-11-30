@@ -313,7 +313,7 @@ fn pages() -> Schedule {
     ]);
     let end = run.begin(whole);
     run.request("regrant", vec![], None);
-    run.reference.reopen(GRANT + 1);
+    run.reference.regrant(GRANT + 1);
     run.inspect();
     run.apply(
         7,
@@ -521,7 +521,7 @@ fn ticket_handover() -> Schedule {
     run.inspect();
     let ticket = run.begin(span(Cut::Low, Cut::High));
     run.request("regrant", vec![], None);
-    run.reference.reopen(GRANT + 1);
+    run.reference.regrant(GRANT + 1);
     run.inspect();
     let mut view = Window::new(Anchor::Start, 0.0, 1);
     view.open(&mut run);
@@ -548,7 +548,7 @@ fn view_handover() -> Schedule {
     view.open(&mut run);
     run.request("view-close", vec![], None);
     run.request("regrant", vec![], None);
-    run.reference.reopen(GRANT + 1);
+    run.reference.regrant(GRANT + 1);
     run.inspect();
     let mut view = Window::new(Anchor::At(at(1)), 0.0, 2);
     view.open(&mut run);

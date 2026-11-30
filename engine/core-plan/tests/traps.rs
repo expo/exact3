@@ -35,12 +35,13 @@ impl Scope for Inputs<'_> {
             .ok_or(Trap::BadScope { pc, depth })
     }
 }
-fn compare(
+/// One wire body on the core's VM and on the runner's, in that order.
+fn both(
     p: &Plan,
     params: &[Value],
     frames: &[vm::Frame],
     body: impl FnOnce(&mut Asm),
-) -> Result<Value, String> {
+) -> [Result<Value, String>; 2] {
     let mut asm = Asm::new();
     body(&mut asm);
     let code = asm.finish();
@@ -74,6 +75,15 @@ fn compare(
     let steps = exact_core_eval::lower(&code).unwrap();
     let actual = exact_core_eval::run(&steps, p, &mut Inputs { params, frames })
         .map_err(|e| format!("{e:?}"));
+    [actual, expected]
+}
+fn compare(
+    p: &Plan,
+    params: &[Value],
+    frames: &[vm::Frame],
+    body: impl FnOnce(&mut Asm),
+) -> Result<Value, String> {
+    let [actual, expected] = both(p, params, frames, body);
     assert_eq!(actual, expected);
     actual
 }
@@ -164,8 +174,39 @@ fn scope_indices_value_sizes_and_iteration_payloads_match() {
         "StringTooLong { pc: 6 }"
     );
 }
+/// A filter that keeps every item answers the list it was given, the same allocation,
+/// on both VMs; one that drops an item answers a new list.
 #[test]
-fn formatted_ties_and_time_match_the_runner_and_casing_is_refused() {
+fn a_filter_that_keeps_every_item_answers_its_own_list() {
+    let p = plan();
+    let xs = Value::list(vec![Value::Number(1.), Value::Number(2.)]);
+    let above = |limit: f64| {
+        move |a: &mut Asm| {
+            let end = a.label();
+            a.load_param(0)
+                .each_item(Opcode::Filter, end)
+                .load_local(0)
+                .number(limit)
+                .simple(Opcode::Gt)
+                .place(end);
+        }
+    };
+    let given = |v: &Value| match (v, &xs) {
+        (Value::List(a), Value::List(b)) => exact_plan::Items::ptr_eq(a, b),
+        _ => false,
+    };
+    let [core, runner] = both(&p, std::slice::from_ref(&xs), &[], above(0.));
+    assert_eq!(core, runner);
+    assert!(given(&runner.unwrap()), "the runner's VM made a list");
+    assert!(given(&core.unwrap()), "the core's VM made a list");
+    let [core, runner] = both(&p, std::slice::from_ref(&xs), &[], above(1.));
+    assert_eq!(core, runner);
+    assert_eq!(core.clone().unwrap(), Value::list(vec![Value::Number(2.)]));
+    assert!(!given(&runner.unwrap()) && !given(&core.unwrap()));
+}
+
+#[test]
+fn formatted_ties_time_and_casing_match_the_runner() {
     let p = plan();
     for n in [
         -0.,
@@ -185,13 +226,23 @@ fn formatted_ties_and_time_match_the_runner_and_casing_is_refused() {
             .unwrap();
         }
     }
-    // Casing is refused until a shared leaf exists; it never reaches a run.
-    for f in [Stdlib::ToLowerCase, Stdlib::ToUpperCase] {
-        let mut asm = Asm::new();
-        asm.load_param(0).call(f);
-        let refused = exact_core_eval::lower(&asm.finish()).err();
-        assert_eq!(refused, Some(format!("stdlib.{}", f.name())));
+    // Casing maps through the leaf both engines call, bounded by the string limit.
+    // `ŉ` is two bytes and its uppercase three, so only that mapping passes the limit.
+    let long = "ŉ".repeat(exact_plan::strings::MAX_STRING / 2);
+    for text in ["Straße", "ΟΣ", "İ", "ǅ", "", long.as_str()] {
+        for f in [Stdlib::ToLowerCase, Stdlib::ToUpperCase] {
+            let result = compare(&p, &[Value::str(text)], &[], |a| {
+                a.load_param(0).call(f);
+            });
+            let fits = text.len() < long.len() || f == Stdlib::ToLowerCase;
+            assert_eq!(result.is_ok(), fits, "{} {result:?}", f.name());
+        }
     }
+    // A layout read has no step; it is refused by its name and never reaches a run.
+    let mut asm = Asm::new();
+    asm.load_param(0).call(Stdlib::Frame);
+    let refused = exact_core_eval::lower(&asm.finish()).err();
+    assert_eq!(refused.as_deref(), Some("stdlib.frame"));
     for (n, offset, mode) in [
         (-0.5, -60., "2-digit"),
         (0., 1081., "short"),

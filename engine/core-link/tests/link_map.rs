@@ -5,8 +5,11 @@
 //! family of symbols in a product whose plan does not use it.
 //!
 //! It builds release products, so the hourly row runs it: `cargo test -p
-//! exact-core-link --test link_map -- --ignored`. It needs an lld link map (Linux).
+//! exact-core-link --test link_map -- --ignored`. It reads the system linker’s map.
 use std::{collections::BTreeMap, path::PathBuf, process::Command};
+
+#[path = "fixtures/products/call_steps.rs"]
+mod call_steps;
 
 struct Product {
     name: &'static str,
@@ -14,11 +17,17 @@ struct Product {
     links: &'static str,
 }
 
-const PRODUCTS: [Product; 13] = [
+const PRODUCTS: [Product; 17] = [
     Product {
         name: "state",
         contract: include_str!("fixtures/state.contract"),
         links: include_str!("fixtures/body.expr"),
+    },
+    // Its bodies call nine standard functions and no other.
+    Product {
+        name: "calls",
+        contract: include_str!("fixtures/products/calls.contract"),
+        links: include_str!("fixtures/products/calls.expr"),
     },
     Product {
         name: "style",
@@ -75,11 +84,27 @@ const PRODUCTS: [Product; 13] = [
         contract: include_str!("fixtures/products/grid.contract"),
         links: include_str!("fixtures/products/grid.expr"),
     },
+    Product {
+        name: "send",
+        contract: include_str!("fixtures/products/send.contract"),
+        links: include_str!("fixtures/products/send.expr"),
+    },
+    Product {
+        name: "queued",
+        contract: include_str!("fixtures/products/queued.contract"),
+        links: include_str!("fixtures/products/queued.expr"),
+    },
     // Its one node is a text marked as a grid: a measured leaf, which no grid solver lays out.
     Product {
         name: "textgrid",
         contract: include_str!("fixtures/products/textgrid.contract"),
         links: include_str!("fixtures/products/textgrid.expr"),
+    },
+    // A text that carries two properties as columns, one of them bound.
+    Product {
+        name: "carried",
+        contract: include_str!("fixtures/products/carried.contract"),
+        links: include_str!("fixtures/products/carried.expr"),
     },
 ];
 
@@ -94,72 +119,144 @@ struct Family {
 }
 
 const ALL: &[&str] = &[
-    "state", "style", "colour", "scroll", "link", "field", "flex", "source", "fetch", "branch",
-    "keyed", "grid", "textgrid",
+    "state", "calls", "style", "colour", "scroll", "link", "field", "flex", "source", "fetch",
+    "branch", "keyed", "grid", "textgrid", "send", "queued", "carried",
 ];
 /// Plans with a button box.
 const BUTTONS: &[&str] = &[];
 /// Plans with state, actions or a property other than text need a session.
 const SESSIONS: &[&str] = &[
-    "state", "colour", "link", "field", "source", "fetch", "branch", "keyed",
+    "state", "calls", "colour", "link", "field", "source", "fetch", "branch", "keyed", "send",
+    "queued", "carried",
 ];
 
 const FAMILIES: &[Family] = &[
+    // The carried columns' store and value rules, and the number formatter a string
+    // column names: held only by a product whose plan sets a carried property.
+    Family {
+        path: &["exact_core", "scene_delta", "columns"],
+        users: &["carried"],
+        bound: Some(6_144),
+    },
+    Family {
+        path: &["exact_core_plan", "paint", "tint_pair"],
+        users: &["style"],
+        bound: None,
+    },
+    Family {
+        path: &["exact_core_plan", "computed", "bind_border"],
+        users: &["colour"],
+        bound: None,
+    },
+    Family {
+        path: &["exact_core_plan", "paint", "corner_em"],
+        users: &["style"],
+        bound: None,
+    },
+    Family {
+        path: &["exact_core_plan", "paint", "colour_role"],
+        users: &["style"],
+        bound: None,
+    },
+    Family {
+        path: &["exact_core_plan", "paint", "shadows", "shadow_layers"],
+        users: &["style"],
+        bound: None,
+    },
+    Family {
+        path: &["exact_core_plan", "paint", "object_fit"],
+        users: &["style"],
+        bound: None,
+    },
+    Family {
+        path: &["exact_core_plan", "paint", "background"],
+        users: &["style"],
+        bound: None,
+    },
+    Family {
+        path: &["exact_core_plan", "paint", "corner_percent"],
+        users: &["style"],
+        bound: None,
+    },
+    Family {
+        path: &["exact_core_plan", "paint", "border"],
+        users: &["colour"],
+        bound: None,
+    },
+    Family {
+        path: &["exact_core_plan", "paint", "corner_points"],
+        users: &["colour"],
+        bound: None,
+    },
     Family {
         path: &["exact_core_data"],
-        users: &["source", "fetch"],
+        users: &["source", "fetch", "send", "queued"],
         bound: Some(112_000),
     },
     Family {
         path: &["exact_core_data", "lower"],
-        users: &["source", "fetch"],
+        users: &["source", "fetch", "send", "queued"],
         bound: Some(32_768),
     },
     Family {
         path: &["exact_core_plan", "state", "data"],
-        users: &["source", "fetch"],
+        users: &["source", "fetch", "send", "queued"],
         bound: Some(24_576),
     },
-    // 61,304 B read on Linux with replies decoded against the held value, plus the 1,344 B
-    // that comparing each string with the held text as it is read and building a list from
-    // its first differing element add in the arm64 macOS Notes product (45,576 against
-    // 46,920): the sum is not yet read on Linux.
+    Family {
+        path: &["exact_core_data", "mutations", "host_call"],
+        users: &["send"],
+        bound: None,
+    },
+    Family {
+        path: &["exact_core_plan", "state", "scheduled"],
+        users: &["queued"],
+        bound: None,
+    },
+    // 61,304 B read on Linux with replies decoded against the held value, and 62,688 B
+    // with each string compared with the held text as it is read and a list built from its
+    // first differing element.
     Family {
         path: &["exact_core_fetch"],
-        users: &["fetch"],
+        users: &["fetch", "queued"],
         bound: Some(61_304 + 1_384),
     },
     Family {
         path: &["exact_core_http"],
-        users: &["fetch"],
+        users: &["fetch", "queued"],
         bound: Some(16_000),
     },
     // One layout path (LLP 1190 C4): every product whose plan has a node holds the driver,
     // the solvers' job and block flow without its inline phase. The bounds are the
-    // measured maxima on Linux, the grid product's (85,519 and 197,261 B in a product
-    // without a second solver). The driver's 6,177 B over the earlier
-    // reading make a native button's captions boxes when it goes, keep their order, and
-    // restore a rolled-back turn's shared styles and captions; the job's 405 B give back
-    // a revalidation's answers when it is refused part-way and cut the calculation table.
+    // measured maxima on Linux, the grid product's (82,279 and 199,121 B in a product
+    // without a second solver). The driver makes a native button's captions boxes when
+    // it goes, keeps their order, and restores a rolled-back turn's shared styles and
+    // captions; the job gives back a revalidation's answers when it is refused part-way.
+    // Of the job, 2,035 B in a product without a second solver are right-to-left block
+    // flow, a static position its containing block resolves, and the intrinsic keywords
+    // of flex items: the wider style, and their count kept through every edit and its
+    // undo, by which a keyword no flex container reads is refused (LLP 1186 §2.1). The
+    // driver's 140 B over 88,726 count the boxes a named style makes dependents of the body
+    // as they mount, restyle and unmount.
     Family {
         path: &["exact_core_layout"],
         users: ALL,
-        bound: Some(92_120),
+        bound: Some(88_866),
     },
     Family {
         path: &["exact_layout"],
         users: ALL,
-        bound: Some(201_050),
+        bound: Some(202_512),
     },
     Family {
         path: &["exact_layout_block"],
         users: ALL,
-        bound: Some(48_817),
+        bound: Some(48_796),
     },
     Family {
         path: &["exact_layout_flex"],
         users: &["flex"],
-        bound: Some(69_555),
+        bound: Some(66_445),
     },
     // No product links the solvers' inline phase or the text engine: every core text
     // reaches the solvers as a measured leaf, which asks the host. Of the unit crate a
@@ -184,7 +281,7 @@ const FAMILIES: &[Family] = &[
     Family {
         path: &["exact_layout_grid"],
         users: &["grid"],
-        bound: Some(140_705),
+        bound: Some(136_485),
     },
     Family {
         path: &["exact_layout_block", "button"],
@@ -287,11 +384,21 @@ struct Section {
 
 impl Section {
     /// A one-segment family also takes what its crate's object holds: the generic
-    /// instances it emitted, under other crates' paths.
+    /// instances it emitted, under other crates' paths, for an item of its own. An instance
+    /// over no item of the crate (a vector of integers) is shared: the compiler gives a
+    /// product whichever upstream crate's copy it chooses.
     fn of(&self, family: &[&str]) -> bool {
         let named =
             self.path.len() >= family.len() && self.path.iter().zip(family).all(|(a, b)| a == b);
-        named || family.len() == 1 && self.object == family[0]
+        named || family.len() == 1 && self.object == family[0] && self.names(family[0])
+    }
+
+    /// Whether the symbol names an item of the crate: the crate's name occurs in it other
+    /// than as the instantiating crate that ends a shared instance's name.
+    fn names(&self, krate: &str) -> bool {
+        let id = format!("{}{krate}", krate.len());
+        let name = self.name.split(".llvm.").next().unwrap_or(&self.name);
+        name.strip_suffix(&id).unwrap_or(name).contains(&id)
     }
 }
 
@@ -314,6 +421,9 @@ impl Map {
 /// Read an lld map: `VMA LMA Size Align Out In Symbol`, where an output section's
 /// name starts at column 49, an input section's 8 columns further and a symbol's 16.
 fn read_map(text: &str) -> Map {
+    if text.starts_with("# Path:") {
+        return read_object_map(text);
+    }
     let mut lines = text.lines();
     assert!(
         lines
@@ -361,6 +471,52 @@ fn read_map(text: &str) -> Map {
             size,
         });
     }
+    map
+}
+
+/// Kept symbols carry the index of their object. Dead-stripped symbols are in
+/// a separate table and contribute no bytes.
+fn read_object_map(text: &str) -> Map {
+    let mut objects = BTreeMap::new();
+    let mut table = "";
+    let mut map = Map::default();
+    for line in text.lines() {
+        if let Some(header) = line.strip_prefix("# ").filter(|s| s.ends_with(':')) {
+            table = header;
+            continue;
+        }
+        let Some((columns, entry)) = line.split_once('[') else {
+            continue;
+        };
+        let Some((index, name)) = entry.split_once(']') else {
+            continue;
+        };
+        let index = index.trim();
+        let name = name.trim();
+        if table == "Object files:" {
+            objects.insert(index, object_crate(name));
+        } else if table == "Symbols:" {
+            let size = columns
+                .split_whitespace()
+                .nth(1)
+                .and_then(|s| s.strip_prefix("0x"))
+                .and_then(|s| u64::from_str_radix(s, 16).ok())
+                .expect("symbol size");
+            let object = objects[index].clone();
+            let path = name
+                .strip_prefix("__R")
+                .and_then(symbol_path)
+                .unwrap_or_else(|| vec![object.clone()]);
+            map.total += size;
+            map.sections.push(Section {
+                path,
+                object,
+                name: name.to_owned(),
+                size,
+            });
+        }
+    }
+    assert!(map.total > 0, "no kept symbols");
     map
 }
 
@@ -465,7 +621,11 @@ fn product_in(package: &str, example: &str, plan: &[u8]) -> Map {
         .current_dir(workspace())
         .args(["rustc", "--release", "--quiet", "-p", package])
         .args(["--example", example, "--", "-C"])
-        .arg(format!("link-arg=-Wl,-Map={}", map.display()))
+        .arg(if cfg!(target_os = "macos") {
+            format!("link-arg=-Wl,-map,{}", map.display())
+        } else {
+            format!("link-arg=-Wl,-Map={}", map.display())
+        })
         .status()
         .unwrap();
     assert!(status.success(), "building {example} failed");
@@ -482,7 +642,7 @@ fn product_in(package: &str, example: &str, plan: &[u8]) -> Map {
         "{example} failed: {}",
         String::from_utf8_lossy(&run.stderr)
     );
-    read_map(&std::fs::read_to_string(&map).unwrap())
+    read_map(&String::from_utf8_lossy(&std::fs::read(&map).unwrap()))
 }
 
 fn plan(source: &str) -> exact_plan::Plan {
@@ -560,8 +720,127 @@ fn each_product_links_only_what_its_plan_uses() {
         let map = product(&format!("product_{}", p.name), &compiled.encode());
         report(p.name, &map);
         failures.extend(refusals(p.name, &map));
+        failures.extend(call_steps::refusals(p.name, &compiled, |s| {
+            step_held(&map, s)
+        }));
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// Whether a product holds a step: a section of its name in a module that defines steps.
+fn step_held(map: &Map, step: &call_steps::Step) -> bool {
+    let held = |module: &&str| map.family(&["exact_core_eval", module, step.name]) > 0;
+    step.modules().iter().any(held)
+}
+
+/// The calls product with the step of a function no plan calls: the check refuses it by
+/// that function and by nothing else.
+#[test]
+#[ignore = "builds a release product; the hourly row runs it"]
+fn the_calls_product_with_an_uncalled_function_is_refused() {
+    let calls = PRODUCTS.iter().find(|p| p.name == "calls").unwrap();
+    let compiled = plan(calls.contract);
+    let map = product("seed_calls_ceil", &compiled.encode());
+    let refused = call_steps::refusals("calls", &compiled, |s| step_held(&map, s));
+    assert_eq!(
+        refused,
+        ["calls holds the step of `ceil`, which its plan does not call"]
+    );
+}
+
+/// The calls product with the `filter` step, which no body of its plan uses: the check
+/// refuses it by that step and by nothing else.
+#[test]
+#[ignore = "builds a release product; the hourly row runs it"]
+fn the_calls_product_with_an_unused_callback_step_is_refused() {
+    let calls = PRODUCTS.iter().find(|p| p.name == "calls").unwrap();
+    let compiled = plan(calls.contract);
+    let map = product("seed_calls_filter", &compiled.encode());
+    let refused = call_steps::refusals("calls", &compiled, |s| step_held(&map, s));
+    assert_eq!(
+        refused,
+        ["calls holds the step of opcode `Filter`, which its plan does not use"]
+    );
+}
+
+/// The calls product with the dynamic resolver, which holds every step the evaluator
+/// exports: the check refuses it once by each step no body of its plan uses, so the map
+/// shows the check the symbol of every step.
+#[test]
+#[ignore = "builds a release product; the hourly row runs it"]
+fn the_calls_product_with_every_step_is_refused_by_each_unused_one() {
+    let calls = PRODUCTS.iter().find(|p| p.name == "calls").unwrap();
+    let compiled = plan(calls.contract);
+    let map = product("seed_calls_resolver", &compiled.encode());
+    let refused = call_steps::refusals("calls", &compiled, |s| step_held(&map, s));
+    let used = call_steps::used(&compiled);
+    let steps = call_steps::steps();
+    let unused = steps.iter().filter(|(_, step)| !used.contains(step));
+    let expected: Vec<_> = unused.map(|(runs, step)| unheld(runs, step)).collect();
+    assert_eq!(refused, expected);
+    println!(
+        "STEP seeds linked: {} of {} steps held unused, each refused",
+        expected.len(),
+        steps.len()
+    );
+}
+
+/// The refusal of a product that holds a step no body of its plan uses.
+fn unheld(runs: &str, step: &call_steps::Step) -> String {
+    let verb = if step.table == "calls" { "call" } else { "use" };
+    format!("calls holds the step of {runs}, which its plan does not {verb}")
+}
+
+/// The comparison of steps reads every body of the plan and the evaluator's two whole
+/// tables. Generated over every step the evaluator exports: a product that holds exactly
+/// the steps its plan uses is not refused; holding one more, whichever it is, it is
+/// refused by that step and by nothing else; and lacking one it uses, by that one.
+#[test]
+fn a_step_is_held_exactly_when_a_body_of_the_plan_uses_it() {
+    let calls = PRODUCTS.iter().find(|p| p.name == "calls").unwrap();
+    let compiled = plan(calls.contract);
+    let used = call_steps::used(&compiled);
+    let functions = used.iter().filter(|step| step.table == "calls");
+    assert_eq!(
+        functions.map(|step| step.name).collect::<Vec<_>>(),
+        [
+            "calendar_diff",
+            "format_date",
+            "format_decimal",
+            "round",
+            "sin",
+            "to_fixed",
+            "to_string",
+            "to_upper_case",
+            "trim"
+        ]
+    );
+    let refusals =
+        |held: &dyn Fn(&call_steps::Step) -> bool| call_steps::refusals("calls", &compiled, held);
+    assert_eq!(refusals(&|s| used.contains(s)), [""; 0]);
+    let steps = call_steps::steps();
+    let (mut unused, mut lacking) = (0, 0);
+    for (runs, step) in &steps {
+        if used.contains(step) {
+            let refused = refusals(&|s| used.contains(s) && s != step);
+            assert_eq!(refused.len(), 1, "{refused:?}");
+            assert!(
+                refused[0].starts_with(&format!("calls lacks the step of {runs}, ")),
+                "{refused:?}"
+            );
+            lacking += 1;
+        } else {
+            let refused = refusals(&|s| used.contains(s) || s == step);
+            assert_eq!(refused, [unheld(runs, step)]);
+            unused += 1;
+        }
+    }
+    println!(
+        "STEP seeds: {} steps exported, {unused} refused held unused, {lacking} refused lacking",
+        steps.len()
+    );
+    assert_eq!(unused + lacking, steps.len());
+    assert!(unused > 0 && lacking > 0);
 }
 
 /// The conditional product with the keyed region link: the check refuses its kept rows by
@@ -607,6 +886,24 @@ fn the_map_reader_names_crates_and_modules() {
     );
     let inherent = "NvMs0_NtCs1_12exact_kernel5styleNtB4_8Overflow9from_name";
     assert_eq!(symbol_path(inherent).unwrap(), ["exact_kernel", "style"]);
+    // A generic instantiated for a module's type is the generic's own: the drop of the
+    // erased column set, which a product that carries no column still holds, is counted
+    // to `alloc::rc` and not to the columns' family.
+    let erased = "NvMs6_NtCs6SjEax68zxx_5alloc2rcINtB5_2RcDNtNtNtCslXmIYPpdu2g_10exact_core11scene_delta7columns3SetEL_E9drop_slowBK_";
+    assert_eq!(symbol_path(erased).unwrap(), ["alloc", "rc"]);
+    // A shared instance a crate emitted over no item of its own is not its family's, and
+    // one over its own item is.
+    let section = |name: &str| Section {
+        path: symbol_path(name).unwrap(),
+        object: "exact_route".into(),
+        name: format!("__R{name}"),
+        size: 1,
+    };
+    let shared =
+        "NvMs3_NtCs6SjEax68zxx_5alloc7raw_vecINtB5_6RawVecjE8grow_oneCs4oJygdwv3t_11exact_route";
+    assert!(!section(shared).of(&["exact_route"]));
+    let own = "NvMs3_NtCs6SjEax68zxx_5alloc7raw_vecINtB5_6RawVecNtNtCs4oJygdwv3t_11exact_route5visit5VisitE8grow_oneBQ_";
+    assert!(section(own).of(&["exact_route"]));
     assert_eq!(
         object_crate("/t/x-1.exact_runner-2.exact_runner.3-cgu.0.rcgu.o.rcgu.o"),
         "exact_runner"
@@ -640,6 +937,7 @@ fn the_map_reader_names_crates_and_modules() {
 #[test]
 #[ignore = "links products with unused data roots"]
 fn unused_source_lowering_and_http_are_refused() {
+    let source = PRODUCTS.iter().find(|p| p.name == "source").unwrap();
     for (example, fixture, product_name, family) in [
         (
             "seed_state_source",
@@ -649,7 +947,7 @@ fn unused_source_lowering_and_http_are_refused() {
         ),
         (
             "seed_source_fetch",
-            PRODUCTS[7].contract,
+            source.contract,
             "source",
             "exact_core_http",
         ),
@@ -676,9 +974,9 @@ fn a_family_over_its_bound_is_refused() {
         size,
     };
     for (product, path, bytes) in [
-        ("style", "exact_core_layout", 92_120),
-        ("style", "exact_layout", 201_050),
-        ("style", "exact_layout_block", 48_817),
+        ("style", "exact_core_layout", 88_866),
+        ("style", "exact_layout", 202_512),
+        ("style", "exact_layout_block", 48_796),
         ("source", "exact_core_data", 112_000),
         ("source", "exact_core_data::lower", 32_768),
         ("source", "exact_core_plan::state::data", 24_576),
@@ -700,17 +998,25 @@ fn a_family_over_its_bound_is_refused() {
 }
 
 /// The engine's hello product, opened through `Engine::open` with its generated links,
-/// holds no source, fetch, reply or data-adapter code; the same product built with the
-/// data-enabled adapter is refused by family.
+/// holds no source, fetch, reply or data-adapter code, and, its plan having no router, no
+/// route code: neither the engine's routing, the route crates nor the location table's
+/// rule; and exactly the evaluator steps its plan uses. The same product built with the
+/// data-enabled adapter is refused by the data families, and holds no route family: its
+/// route selection is the product's.
 #[test]
 #[ignore = "builds release engine products; the hourly row runs it"]
-fn the_source_free_engine_product_links_no_data_family() {
-    let families: [&[&str]; 5] = [
+fn the_source_and_router_free_engine_product_links_neither_family() {
+    let families: [&[&str]; 10] = [
         &["exact_core_data"],
         &["exact_core_fetch"],
         &["exact_core_http"],
         &["exact_core_plan", "state", "data"],
         &["exact_core_engine", "data"],
+        &["exact_core_engine", "routing"],
+        &["exact_core_route"],
+        &["exact_route"],
+        &["exact_location", "declared"],
+        &["exact_location", "codec"],
     ];
     let held = |map: &Map| {
         families
@@ -722,6 +1028,9 @@ fn the_source_free_engine_product_links_no_data_family() {
     let hello = product_in("exact-core-engine", "adapter_hello", &[]);
     report("engine hello", &hello);
     assert!(held(&hello).is_empty(), "{:#?}", held(&hello));
+    let source = std::fs::read_to_string(workspace().join("apps/hello/app.contract")).unwrap();
+    let steps = call_steps::refusals("engine hello", &plan(&source), |s| step_held(&hello, s));
+    assert!(steps.is_empty(), "{steps:#?}");
     let seeded = product_in("exact-core-engine", "seed_adapter_hello_data", &[]);
     report("seeded engine hello", &seeded);
     let refused = held(&seeded);
@@ -731,5 +1040,14 @@ fn the_source_free_engine_product_links_no_data_family() {
             .iter()
             .any(|r| r.starts_with("exact_core_plan::state::data")),
         "{refused:#?}"
+    );
+    let routed = refused.iter().filter(|r| {
+        let route = families[5..].iter().map(|f| f.join("::"));
+        route.into_iter().any(|f| r.starts_with(&f))
+    });
+    assert_eq!(
+        routed.count(),
+        0,
+        "the seed's route selection is the product's"
     );
 }

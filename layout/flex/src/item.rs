@@ -33,6 +33,7 @@ pub(crate) fn intrinsic_input(
 pub(crate) struct Item {
     pub node: NodeKey,
     pub metrics: BoxMetrics,
+    keywords: FlexItemKeywords,
     pub axis: usize, // main axis in the child's writing mode
     pub margin: [U; 4],
     pub auto: [bool; 4],
@@ -74,13 +75,13 @@ impl Item {
         node: NodeKey,
         parent: &BoxStyle,
         s: &BoxStyle,
-        c: Container,
+        c: &Container,
         calc: &CalcTable,
     ) -> Result<Self, UnitDiagnostic> {
         let swap = usize::from(vertical(s.writing) != vertical(c.writing));
         let axis = c.main ^ swap;
         let other = 1 - axis;
-        let basis = c.basis();
+        let basis = c.item_basis();
         // The gutter consumes part of the item after its CSS size is assigned.
         let metrics = BoxMetrics::new(s, [basis[swap], basis[1 ^ swap]], basis[0], calc, false)?;
         let margin = resolve_lengths(s.margin, [basis[0]; 4], calc)?.map(|v| v.unwrap_or(ZERO));
@@ -88,6 +89,7 @@ impl Item {
         let align = align(parent, s);
         let cross_sides = c.sides(1 - c.main);
         let stretch = matches!(align, AlignItems::Stretch | AlignItems::Normal)
+            && s.flex_item_keywords.preferred(other).is_none()
             && s.size[other] == LengthValue::Auto
             && cross_sides.iter().all(|&i| !auto[i]);
         let inner_base = |v: U| match s.box_sizing {
@@ -98,7 +100,7 @@ impl Item {
         let explicit = resolve_length(s.flex_basis, basis[c.main], calc)?.map(inner_base);
         let specified = resolve_length(s.size[axis], basis[c.main], calc)?.map(inner_base);
         let base = explicit.or_else(|| {
-            (s.flex_basis == LengthValue::Auto)
+            (s.flex_basis == LengthValue::Auto && s.flex_item_keywords.basis().is_none())
                 .then_some(specified)
                 .flatten()
         });
@@ -116,12 +118,17 @@ impl Item {
         let deferred = automatic && specified.is_some() && base == specified;
         let base = base.or_else(|| {
             transfer_cross
+                .filter(|_| {
+                    s.flex_item_keywords.basis().is_none()
+                        && s.flex_item_keywords.preferred(axis).is_none()
+                })
                 .and_then(|v| metrics.ratio(s, axis, v))
                 .map(|v| (v - metrics.edges[axis]).max(ZERO))
         });
         Ok(Self {
             node,
             metrics,
+            keywords: s.flex_item_keywords,
             axis,
             margin,
             auto,
@@ -183,26 +190,26 @@ impl Item {
             shrink: s.flex_shrink,
         }
     }
-    pub fn margin_sum(&self, c: Container, a: usize) -> i64 {
+    pub fn margin_sum(&self, c: &Container, a: usize) -> i64 {
         let [i, j] = c.sides(a);
         i64::from(self.margin[i].raw()) + i64::from(self.margin[j].raw())
     }
-    pub fn stretched(&self, c: Container, line: U) -> U {
+    pub fn stretched(&self, c: &Container, line: U) -> U {
         self.metrics.clamp(
             1 - self.axis,
             unit(i64::from(line.raw()) - self.margin_sum(c, 1 - c.main)),
         )
     }
     /// The fit-content offer in the cross axis, whatever an earlier probe fixed.
-    pub fn cross_offer(&self, c: Container) -> Option<U> {
+    pub fn cross_offer(&self, c: &Container) -> Option<U> {
         c.inner[1 - c.main].map(|v| unit(i64::from(v.raw()) - self.margin_sum(c, 1 - c.main)))
     }
-    pub fn base_space(&self, s: &BoxStyle, c: Container, env: EnvRevision) -> ConstraintSpace {
+    pub fn base_space(&self, s: &BoxStyle, c: &Container, env: EnvRevision) -> ConstraintSpace {
         let mut space = ConstraintSpace {
             writing: s.writing,
             env,
             new_formatting_context: true,
-            percent_basis: c.basis(),
+            percent_basis: c.item_basis(),
             ..Default::default()
         };
         let b = 1 - self.axis;
@@ -223,7 +230,7 @@ impl Item {
     pub fn fit_inline_question(
         &self,
         s: &BoxStyle,
-        c: Container,
+        c: &Container,
         ctx: &StepContext<'_>,
         env: EnvRevision,
         probe_ratio_minimum: bool,
@@ -257,13 +264,40 @@ impl Item {
         ))
     }
     pub fn fitted_inline(&self, available: U, sizes: MinMaxSizes) -> U {
-        self.metrics
-            .clamp(0, available.min(sizes.max_content).max(sizes.min_content))
+        self.metrics.clamp(
+            0,
+            keyword_size(
+                self.keywords
+                    .preferred(0)
+                    .unwrap_or(IntrinsicSizeKeyword::FitContent),
+                available,
+                sizes,
+            ),
+        )
+    }
+
+    /// Resolve the authored inline size before the automatic minimum caps its suggestion.
+    pub fn resolve_inline_keywords(&mut self, s: &BoxStyle, offer: U, sizes: MinMaxSizes) {
+        let preferred = self
+            .keywords
+            .preferred(0)
+            .map(|k| keyword_size(k, offer, sizes));
+        if let Some(value) = preferred {
+            self.metrics.size[0] = Some(value);
+        }
+        let basis = match self.keywords.basis() {
+            Some(keyword) => Some(keyword_size(keyword, offer, sizes)),
+            None if s.flex_basis == LengthValue::Auto => preferred,
+            None => None,
+        };
+        if let Some(value) = basis {
+            self.base = Some((value - self.metrics.edges[0]).max(ZERO));
+        }
     }
     pub fn content_question(
         &self,
         s: &BoxStyle,
-        c: Container,
+        c: &Container,
         ctx: &StepContext<'_>,
         env: EnvRevision,
         fitted_inline: Option<U>,
@@ -289,29 +323,83 @@ impl Item {
             kind,
         }
     }
-    pub fn read_content(&mut self, ctx: &StepContext<'_>, offer: Available) {
+    pub fn read_content(&mut self, ctx: &StepContext<'_>, offer: Available, c: &Container) {
         let s = ctx.tree.style(self.node);
         match child_answer(ctx) {
-            FrameAnswer::Intrinsic(sizes) => self.supply_content(
-                s,
-                sizes.min_content,
-                if offer == Available::MinContent {
-                    sizes.min_content
-                } else {
-                    sizes.max_content
-                },
-                s.leaf_sizing.is_replaced(),
-            ),
+            FrameAnswer::Intrinsic(sizes) => {
+                if self.keywords != FlexItemKeywords::default() {
+                    let available = c.inner[0].map_or(sizes.max_content, |v| {
+                        unit(i64::from(v.raw()) - self.margin_sum(c, 0))
+                    });
+                    self.resolve_inline_keywords(s, available, sizes);
+                }
+                self.supply_content(
+                    s,
+                    sizes.min_content,
+                    if offer == Available::MinContent {
+                        sizes.min_content
+                    } else {
+                        sizes.max_content
+                    },
+                    s.leaf_sizing.is_replaced(),
+                );
+            }
             FrameAnswer::Layout(id) => {
                 let size = dimensions(ctx.arena.get(id).size, s.writing)[self.axis];
                 self.supply_content(s, size, size, s.leaf_sizing.is_replaced());
             }
         }
     }
+    /// The hypothetical cross size of an item in a wrapping column (Flexbox §9.4).
+    pub fn wrapped_cross_fit(
+        &self,
+        style: &BoxStyle,
+        c: &Container,
+        tree: &dyn LayoutTree,
+        parent: &ConstraintSpace,
+        kind: &mut QuestionKind,
+    ) -> Option<Available> {
+        if self.single_line || self.axis != 1 {
+            return None;
+        }
+        let measure_stretch = self.stretch && matches!(kind, QuestionKind::Measure(_));
+        let (QuestionKind::Measure(space) | QuestionKind::Layout(space)) = kind else {
+            unreachable!()
+        };
+        let offer = if style.aspect_ratio.is_some()
+            && style.size[0] == LengthValue::Auto
+            && c.inner[0].is_none()
+            && parent.available[0] == Available::MaxContent
+        {
+            // Intrinsic line widths precede transfer from the flexed height.
+            space.fixed[1] = None;
+            space.ignore_own_size[0] = false;
+            Available::MaxContent
+        } else if !self.stretch
+            && style.aspect_ratio.is_none()
+            && style.size[0] == LengthValue::Auto
+        {
+            let offer = self.cross_offer(c)?;
+            // Fit the item at its used main size, including an indefinite flex basis.
+            space.fixed[1].as_mut()?.1 = Definite(true);
+            space.ignore_own_size[0] = true;
+            Available::Definite(offer)
+        } else if measure_stretch
+            && space.fixed[0].is_none()
+            && matches!(space.available[0], Available::Definite(_))
+        {
+            space.available[0]
+        } else {
+            return None;
+        };
+        *kind = QuestionKind::Intrinsic(intrinsic_input(tree, self.node, space));
+        Some(offer)
+    }
+
     pub fn layout_question(
         &self,
         s: &BoxStyle,
-        c: Container,
+        c: &Container,
         env: EnvRevision,
         main: U,
         stretch: Option<(U, bool)>,
@@ -372,12 +460,25 @@ impl Item {
         // The fitted inline size serves the main-size probe. A column item
         // with no resolved preferred size on either axis transfers its final
         // flexed block size through the aspect ratio for cross placement.
-        self.axis == 1 && style.aspect_ratio.is_some() && self.metrics.size == [None; 2]
+        self.axis == 1
+            && style.aspect_ratio.is_some()
+            && self.metrics.size == [None; 2]
+            && self.keywords.preferred(0).is_none()
+            && self.keywords.preferred(1).is_none()
     }
 }
 
 pub(crate) fn child_answer(ctx: &StepContext<'_>) -> FrameAnswer {
-    ctx.child
-        .expect("outstanding flex child question")
-        .expect("required child solver was refused")
+    match ctx.child {
+        Some(Ok(answer)) => answer,
+        _ => unreachable!("a flex child refusal ends the job before its parent resumes"),
+    }
+}
+
+fn keyword_size(keyword: IntrinsicSizeKeyword, offer: U, sizes: MinMaxSizes) -> U {
+    match keyword {
+        IntrinsicSizeKeyword::MinContent => sizes.min_content,
+        IntrinsicSizeKeyword::MaxContent => sizes.max_content,
+        IntrinsicSizeKeyword::FitContent => offer.min(sizes.max_content).max(sizes.min_content),
+    }
 }

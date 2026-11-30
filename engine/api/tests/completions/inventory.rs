@@ -406,7 +406,7 @@ fn seeded_missing_native_receiver_is_refused() {
 
 #[test]
 fn completion_summary_counts_rows_status_and_identity_findings() {
-    assert_eq!(summary(&load()), "findings=4 native=0; rows=35 carried=15 interface=8 refused=0 absent=12; carried compares session=13 generation=14 owner=14; fully compared carried families cover 128/2379 sites");
+    assert_eq!(summary(&load()), "findings=4 native=0; rows=36 carried=16 interface=8 refused=0 absent=12; carried compares session=14 generation=15 owner=15; fully compared carried families cover 128/2379 sites");
 }
 
 #[test]

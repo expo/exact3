@@ -1,0 +1,7 @@
+check = "cargo test -p exact-sync-writer -- --ignored --test-threads=1"
+gate = false
+# 3 processor seconds; the rest of the wall time is the Mac's flushes.
+hourly_seconds = 30
+requires = ["test \"$(uname -s)\" = Darwin || test \"$(uname -s)\" = Linux"]
+package = "exact-sync-writer"
+reason = "The writer's road restarted after every step, a store tended in idle steps beside one that never is over 200 writes on each directory, and 200 writes with no idle step on SQLite's default handle, which all save."

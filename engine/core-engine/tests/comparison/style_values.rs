@@ -160,8 +160,15 @@ fn selected_style_alternatives_set_clear_and_refuse_a_foreign_value() {
     let source = include_str!("../../../core-link/tests/fixtures/colour.contract");
     let p = contract::compile(source).unwrap();
     let links = include!(concat!(env!("OUT_DIR"), "/colour.links.rs"));
-    let mut session =
-        exact_core_plan::boot_selected(&p, 1, Default::default(), "/", 0., links).unwrap();
+    let mut session = exact_core_plan::boot_selected(
+        &p,
+        1,
+        Default::default(),
+        "/",
+        0.,
+        links.in_column(exact_core_plan::StyleColumn::Web),
+    )
+    .unwrap();
     assert_eq!(
         (links.styles.unwrap().parse)(
             &p,

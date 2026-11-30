@@ -15,10 +15,26 @@ use crate::kept_tests::{first_difference, normal, seen, settle, shown_agrees};
 use exact_core::table_work::TableCounters;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "fuzz_tests/actions.rs"]
+mod actions;
+#[path = "fuzz_tests/calls.rs"]
+mod calls;
+mod image;
+use image::{differ, image};
+#[path = "fuzz_tests/carried.rs"]
+mod carried;
 #[path = "fuzz_tests/checks.rs"]
 mod checks;
+#[path = "fuzz_tests/defects.rs"]
+mod defects;
+use defects::seed;
+pub(crate) use defects::DEFECTS;
 #[path = "fuzz_tests/notes.rs"]
 mod notes;
+#[path = "fuzz_tests/routes.rs"]
+mod routes;
+#[path = "fuzz_tests/styled.rs"]
+mod styled;
 
 /// splitmix64: a sequence is its seed.
 pub(crate) struct Rng(pub u64);
@@ -61,6 +77,12 @@ pub(crate) enum Step {
     Fail(usize),
     /// A reply delivered again to the `pick`-th spent capability.
     Again(usize, Vec<Row>),
+    /// Open a location, as a host does.
+    Open(String),
+    /// The host's Back.
+    Back,
+    /// A location typed into the handler that writes the router.
+    Follow(String),
     /// Take a revision and hold it unacknowledged.
     Take,
     /// Apply and acknowledge the held revision.
@@ -81,6 +103,9 @@ impl Step {
             Step::Patched(_) => "patched",
             Step::Fail(_) => "fail",
             Step::Again(..) => "again",
+            Step::Open(_) => "open",
+            Step::Back => "back",
+            Step::Follow(_) => "follow",
             Step::Take => "take",
             Step::Ack => "ack",
             Step::Refuse => "refuse",
@@ -100,6 +125,8 @@ pub(crate) enum Variant {
     Keyed,
     /// The rows' parent carries a label a button changes.
     Parent,
+    /// A press changes the declared dimensions of a sibling of the list.
+    Styled,
     /// The rows in a 96 px scroll container.
     Scroll,
     /// A row titled "trap" traps its key, refusing the turn.
@@ -112,16 +139,28 @@ pub(crate) enum Variant {
     /// The rows in a column its insets size, beside an item of declared height: a list
     /// that overflows the column is refused at layout, after the turn's writes.
     Shrink,
+    /// Each row's text and label computed through standard calls over its item and count.
+    Calls,
+    /// Keyed, under a route table its parent reads, with opens and Back.
+    Routed,
+    /// The rows and their parent carry properties no scene table presents, each bound to
+    /// a cell a turn changes: a press changes a row's, a relabel the parent's and a reply
+    /// the rows' titles.
+    Carried,
 }
-pub(crate) const VARIANTS: [Variant; 8] = [
+pub(crate) const VARIANTS: [Variant; 12] = [
     Variant::Rows,
     Variant::Keyed,
     Variant::Parent,
+    Variant::Styled,
     Variant::Scroll,
     Variant::Trap,
     Variant::Wide,
     Variant::Nested,
     Variant::Shrink,
+    Variant::Calls,
+    Variant::Routed,
+    Variant::Carried,
 ];
 
 fn replaced(src: &str, edits: &[(&str, &str)]) -> String {
@@ -138,6 +177,8 @@ pub(crate) fn source(v: Variant) -> String {
     let row_loop = "      for item in list key=item.id\n";
     match v {
         Variant::Rows => rows.into(),
+        Variant::Calls => replaced(rows, &calls::EDITS),
+        Variant::Routed => routes::source(&source(Variant::Keyed)),
         Variant::Keyed => replaced(
             rows,
             &[
@@ -159,6 +200,7 @@ pub(crate) fn source(v: Variant) -> String {
                 ),
             ],
         ),
+        Variant::Styled => styled::source(rows),
         Variant::Scroll => replaced(
             rows,
             &[(
@@ -186,6 +228,21 @@ pub(crate) fn source(v: Variant) -> String {
                 "    column\n      for item in list key=item.id\n        Counter(item=item)\n      button press=refresh testId=\"refresh\"\n        text \"Refresh\"\n",
                 "    main width=\"100%\" height=\"100%\"\n      column position=\"absolute\" inset=0\n        for item in list key=item.id\n          Counter(item=item)\n        view height=520 testId=\"tail\"\n          text \"tail\"\n        button press=refresh testId=\"refresh\"\n          text \"Refresh\"\n",
             )],
+        ),
+        Variant::Carried => replaced(
+            rows,
+            &[
+                ("  action refresh\n", "  state title = \"rows\"\n  action relabel\n    title = `${title}!`\n  action refresh\n"),
+                ("    column\n", "    column aria-label=title aria-controls=title aria-busy=(title == \"rows\")\n"),
+                (
+                    "      button press=refresh testId=\"refresh\"\n",
+                    "      button press=relabel testId=\"relabel\"\n        text \"Relabel\"\n      button press=refresh testId=\"refresh\"\n",
+                ),
+                (
+                    "    button press=increment testId=`row-${item.id}`\n      text `${item.title} ${count}`\n",
+                    "    button press=increment aria-pressed=(count == 1) aria-selected=(count == 2) aria-keyshortcuts=item.title testId=`row-${item.id}`\n      text `${item.title} ${count}` aria-hidden=(count == 1)\n",
+                ),
+            ],
         ),
         Variant::Nested => replaced(
             rows,
@@ -269,6 +326,11 @@ struct Model {
     /// Each shown row's presses, by id.
     counts: BTreeMap<i64, u32>,
     labels: u32,
+    /// The router a fresh session is brought to, made from `stack` when the state oracle
+    /// runs.
+    router: Option<exact_route::Router>,
+    /// The visits the generated navigations leave, computed from the inputs alone.
+    stack: routes::Stack,
 }
 
 impl Model {
@@ -305,11 +367,15 @@ fn minus(a: TableCounters, b: TableCounters) -> TableCounters {
         positions_shifted: a.positions_shifted - b.positions_shifted,
         positions_visited: a.positions_visited - b.positions_visited,
         whole_projections: a.whole_projections - b.whole_projections,
+        orders_recomposed: a.orders_recomposed - b.orders_recomposed,
     }
 }
 
 /// The nodes a revision changes: its records, its side rows' nodes and its removed nodes.
 pub(crate) fn changed(r: &Revision) -> u64 {
+    changed_nodes(r).len() as u64
+}
+fn changed_nodes(r: &Revision) -> BTreeSet<u32> {
     let mut ids: BTreeSet<u32> = r.nodes.iter().map(|n| n.node).collect();
     struct Changed<'a>(&'a Revision, &'a mut BTreeSet<u32>);
     impl exact_scene::Visit for Changed<'_> {
@@ -324,7 +390,7 @@ pub(crate) fn changed(r: &Revision) -> u64 {
     let node = exact_scene::Table::Node as u32;
     let removed = r.removals.iter().filter(|x| x.table == node);
     ids.extend(removed.map(|x| x.key as u32));
-    ids.len() as u64
+    ids
 }
 
 /// How a list reply changes the shown list, by key: inserted, removed, moved (off one
@@ -368,64 +434,6 @@ fn groups_touched(old: &[Row], new: &[Row]) -> u64 {
     (0..4).filter(|&g| of(old, g) != of(new, g)).count() as u64
 }
 
-/// What a refused turn must leave as it was: the slot allocator, slots, reader, the pending
-/// delta, what the session retains (its kept index included), the host numbers and the
-/// last projection.
-fn image(h: &Host<'_>) -> Vec<String> {
-    let e = &h.engine;
-    let mut out = vec![];
-    let Some(s) = &e.session else {
-        return out;
-    };
-    #[cfg(debug_assertions)]
-    out.extend(s.retained().lines().map(|l| format!("retained {l}")));
-    #[cfg(debug_assertions)]
-    out.extend(s.core().slot_image().lines().map(|l| format!("arena {l}")));
-    for slot in 0..e.plan.slots.len() {
-        let id = exact_plan::SlotsId(slot as u32);
-        out.push(format!("slot {slot} {:?}", s.slot(id)));
-    }
-    let reader = s.reader();
-    for i in 0..reader.len() {
-        let node = reader.node_at(i);
-        let order = node.as_ref().map(|n| reader.child_order(n.id));
-        let children: Vec<_> = (order.iter())
-            .flat_map(|o| (0..o.len()).filter_map(|i| o.get(i)))
-            .collect();
-        out.push(format!("reader {node:?} children {children:?}"));
-    }
-    let core = s.core();
-    out.push(format!("pending {}", core.has_revision()));
-    match core.pending_change() {
-        Some(c) => out.push(format!(
-            "change updated {:?} created {:?} removed {:?} parents {:?}",
-            c.updated.iter().map(|n| n.id).collect::<Vec<_>>(),
-            c.created,
-            c.removed,
-            c.parents
-        )),
-        None => out.push("change none".into()),
-    }
-    out.push(format!("numbers {:?}", e.numbers));
-    if let Some(last) = &e.last {
-        out.extend(last.rows.image().iter().map(|r| format!("row {r:?}")));
-        let k = &last.keyed;
-        out.push(format!("keyed {:?} {:?} {:?}", k.backs, k.nodes, k.by_key));
-        out.extend(
-            normal(&last.tables)
-                .into_iter()
-                .map(|l| format!("last {l}")),
-        );
-    }
-    out
-}
-
-/// The first difference between an image after a refused turn and before it.
-fn differ(before: &[String], after: &[String]) -> Option<String> {
-    let d = first_difference(after, before)?;
-    Some(d.replace("live", "after").replace("cold", "before"))
-}
-
 /// Which oracles run, and the defect seeded in the live engine, if any.
 #[derive(Clone, Debug)]
 pub(crate) struct Config {
@@ -446,42 +454,6 @@ impl Default for Config {
         let defect = std::env::var("EXACT_FUZZ_DEFECT").ok();
         let defect = defect.and_then(|d| DEFECTS.iter().copied().find(|x| *x == d));
         Self { oracles, defect }
-    }
-}
-
-/// The defects seeded inside this crate's revision builder, by name.
-pub(crate) const DEFECTS: [&str; 13] = [
-    "unshifted",
-    "rebuild-siblings",
-    "unordered",
-    "full-projection",
-    "drop-row",
-    "refusal-drops-projection",
-    "stale-index",
-    "refusal-forgets-root",
-    "spent-drops-projection",
-    "one-splice",
-    "misnumbered",
-    "drop-fresh-side",
-    "blocked-walk",
-];
-
-fn seed(engine: &mut CoreEngine<'_>, defect: &str) {
-    match defect {
-        "unshifted" => engine.sites.defects.unshifted = true,
-        "stale-index" => engine.sites.defects.stale_index = true,
-        "one-splice" => engine.sites.defects.one_splice = true,
-        "misnumbered" => engine.sites.defects.misnumbered = true,
-        "drop-fresh-side" => engine.sites.defects.drop_fresh_side = true,
-        "refusal-forgets-root" => engine.seed = Seed::RefusalForgetsRoot,
-        "spent-drops-projection" => engine.seed = Seed::SpentDropsProjection,
-        "blocked-walk" => engine.seed = Seed::BlockedWalk,
-        "rebuild-siblings" => engine.sites.rebuild_siblings = true,
-        "unordered" => engine.seed = Seed::Unordered,
-        "full-projection" => engine.seed = Seed::FullProjection,
-        "drop-row" => engine.seed = Seed::DropRow,
-        "refusal-drops-projection" => engine.seed = Seed::RefusalDropsProjection,
-        _ => unreachable!("{defect}"),
     }
 }
 
@@ -523,6 +495,7 @@ impl Stats {
 /// A live engine driven by steps, with the model of its committed state.
 struct Live<'p> {
     plan: &'p Plan,
+    wide_start: Option<Plan>,
     variant: Variant,
     config: Config,
     host: Host<'p>,
@@ -540,7 +513,22 @@ struct Live<'p> {
 
 impl<'p> Live<'p> {
     fn new(plan: &'p Plan, variant: Variant, config: &Config) -> Self {
-        let mut host = Host::new(plan);
+        Self::with_styles(
+            plan,
+            variant,
+            config,
+            exact_core_link::DYNAMIC.styles.unwrap(),
+        )
+    }
+
+    fn with_styles(
+        plan: &'p Plan,
+        variant: Variant,
+        config: &Config,
+        styles: &'static exact_core_plan::StyleUnit,
+    ) -> Self {
+        let mut host = calls::host(plan, config.defect);
+        host.engine.links.styles = Some(styles);
         host.engine.open("/").expect("the plan opens");
         if config.oracles.contains("revision") {
             host.engine.check = Some((0, vec![]));
@@ -548,8 +536,10 @@ impl<'p> Live<'p> {
         if let Some(defect) = config.defect {
             seed(&mut host.engine, defect);
         }
+        let wide_start = (variant == Variant::Styled).then(|| styled::wide_start(plan));
         let mut live = Self {
             plan,
+            wide_start,
             variant,
             config: config.clone(),
             host,
@@ -662,6 +652,20 @@ impl<'p> Live<'p> {
                 v
             }
             Step::Refresh => self.press("refresh".into()),
+            Step::Open(_) | Step::Back | Step::Follow(_) => {
+                let expected = self.model.stack.step(step);
+                let before = self.host.engine.turns.len();
+                let v = routes::navigate(&mut self.host.engine, step);
+                // Every input that opens a turn is one turn, as the current engine counts it.
+                let opened = self.host.engine.turns.len() - before;
+                let one = (opened != usize::from(expected.is_some()))
+                    .then(|| format!("opened {opened} turns, the stack's {expected:?}"));
+                let found = routes::differs(&self.host.engine, &self.model.stack, expected, v);
+                for d in one.into_iter().chain(found) {
+                    self.fail("state", format!("navigation {d}"));
+                }
+                v
+            }
             Step::List(pick, rows, _) => match self.pick(*pick, Some(true)) {
                 Some(i) => {
                     let v = self.deliver(i, response(body_for(self.variant, rows)));
@@ -770,6 +774,13 @@ impl<'p> Live<'p> {
     fn take(&mut self) -> bool {
         let before = self.table();
         let idle = idle(&self.host.engine, self.held.is_some());
+        // The nodes the pending delta updates in place, by host number: one whose only
+        // change is a carried column is projected and compared, and has no record.
+        let e = &self.host.engine;
+        let pending = e.session.as_ref().and_then(|s| s.core().pending_change());
+        let updated: Vec<u32> = (pending.iter())
+            .flat_map(|c| c.updated.iter().filter_map(|n| e.numbers.held(n.id)))
+            .collect();
         let taken = self.host.engine.take_revision();
         let r = match taken {
             Ok(Some(r)) if idle => {
@@ -802,7 +813,14 @@ impl<'p> Live<'p> {
         self.stats.structural += usize::from(structural && self.based);
         self.stats.costed += usize::from(self.based);
         if cfg!(debug_assertions) {
-            let c = changed(&r);
+            let nodes = changed_nodes(&r);
+            let carried = updated.iter().filter(|n| !nodes.contains(n)).count() as u64;
+            let carried = if self.variant == Variant::Carried {
+                carried
+            } else {
+                0
+            };
+            let c = nodes.len() as u64 + carried;
             let n = self.model.shown().len() as u64;
             let mut over = vec![];
             // A nested plan publishes two parents' runs at one place from the whole
@@ -903,6 +921,8 @@ impl<'p> Live<'p> {
         // (a key that reads the title is read again when the title changes).
         let (rendered, reconciled, keys) = match (step, reply) {
             (Step::Press(_), _) => (1, 1, 4),
+            // A navigation renders and reconciles no row.
+            (Step::Open(_) | Step::Back | Step::Follow(_), _) => (0, 0, 4),
             (Step::Relabel | Step::Refresh | Step::Patched(_), _) => (0, 0, 4),
             (_, Some(new)) if self.variant == Variant::Nested => {
                 // Each group whose rows differ may render its node, and a nested region
@@ -949,16 +969,34 @@ impl<'p> Live<'p> {
     /// session's brought to the model's state.
     fn check_state(&mut self) {
         self.stats.states += 1;
-        let cold = cold(self.plan, self.variant, &self.model, self.config.defect);
-        let mut cold = match cold {
+        self.model.router = (self.variant == Variant::Routed)
+            .then(|| self.model.stack.router(self.plan))
+            .flatten();
+        // Boot the box at its final source value, without replaying any restyle.
+        let plan = self
+            .wide_start
+            .as_ref()
+            .filter(|_| self.model.labels % 2 == 1)
+            .unwrap_or(self.plan);
+        let mut cold = match cold(plan, self.variant, &self.model, self.config.defect) {
             Ok(c) => c,
             Err(e) => return self.fail("state", format!("the fresh session: {e}")),
         };
-        if let Some(d) = first_difference(&seen(&mut self.host), &seen(&mut cold)) {
+        let style_edge = (self.variant == Variant::Styled)
+            .then(|| checks::style_difference(&self.host.engine, &cold.engine))
+            .flatten();
+        let scene = first_difference(&seen(&mut self.host), &seen(&mut cold));
+        if let Some(edge) = style_edge {
+            self.fail("state", format!("cold build differs at {edge}"));
+        }
+        if let Some(d) = scene {
             self.fail("state", format!("cold build {d}"));
         }
         if let Some(d) = kept_projection(&self.host.engine) {
             self.fail("state", format!("kept projection {d}"));
+        }
+        if let Some(d) = routes::kept(&self.host.engine) {
+            self.fail("state", format!("route projection {d}"));
         }
     }
 }
@@ -978,7 +1016,7 @@ fn kept_projection(e: &CoreEngine<'_>) -> Option<String> {
     let mut numbers = e.numbers.clone();
     let whole = e
         .sites
-        .project::<true>(session.core(), &e.entries, &mut numbers);
+        .project::<true>(&session.style_reader(), &e.entries, &mut numbers);
     let whole = match whole {
         Ok(w) => w,
         Err(err) => return Some(format!("projection: {err}")),
@@ -1018,11 +1056,12 @@ fn cold<'p>(
     model: &Model,
     defect: Option<&'static str>,
 ) -> Result<Host<'p>, String> {
-    let mut h = Host::new(plan);
+    let mut h = calls::host(plan, defect);
     h.engine.open("/").map_err(|e| format!("{e:?}"))?;
     if let Some(defect) = defect {
         seed(&mut h.engine, defect);
     }
+    routes::restore(&mut h, model.router.as_ref())?;
     let work = h.engine.take_work();
     if let Some(rows) = &model.list {
         let get = work
@@ -1050,7 +1089,11 @@ fn cold<'p>(
             }
         }
     }
-    for _ in 0..model.labels {
+    for _ in 0..if variant == Variant::Styled {
+        0
+    } else {
+        model.labels
+    } {
         let found = h.engine.sync(Question::Find {
             test_id: "relabel".into(),
         });
@@ -1211,10 +1254,18 @@ fn propose(rng: &mut Rng, live: &Live<'_>, basis: &mut Vec<Row>, ids: &mut i64) 
     let shown = live.model.shown();
     loop {
         let step = match rng.below(100) {
+            0..=9 if live.variant == Variant::Routed => routes::step(rng),
             0..=19 if !shown.is_empty() => Step::Press(shown[rng.below(shown.len())].0),
             20..=21 => Step::Press(*ids + 1),
             22..=26 => Step::Refresh,
-            27..=28 if live.variant == Variant::Parent => Step::Relabel,
+            27..=28
+                if matches!(
+                    live.variant,
+                    Variant::Parent | Variant::Styled | Variant::Carried
+                ) =>
+            {
+                Step::Relabel
+            }
             // A list reply needs a released list request: refresh, then answer the PATCH.
             29..=50 if !live.work.iter().any(|w| w.1) => match live.work.iter().any(|w| !w.1) {
                 true => Step::Patched(rng.below(3)),
@@ -1431,6 +1482,12 @@ fn generated_turns_agree_with_a_fresh_session() {
                 .is_none_or(|n| n.split(',').any(|x| x == format!("{v:?}")))
         })
         .collect();
+    if named
+        .as_deref()
+        .is_none_or(|v| v.split(',').any(|name| name == "Actions"))
+    {
+        actions::campaign(base, sequences, len);
+    }
     let (report, stats, runs) = campaign(&variants, sequences, len, base, &config, shrinking);
     println!("FUZZ sequences {runs} {stats:?} failures {}", report.len());
     for line in &report {

@@ -76,7 +76,13 @@ impl<'a> Compiler<'a> {
             Place::Global(_, name) => self.global(name, false),
             Place::Named(o, k) => self.get(*o, k),
             Place::Index(o, k) => self.value(Op::GetElem, &[*o, *k]),
-            Place::Private(o, k) => self.call_core(b"\0privateGet", &[*o, *k]),
+            Place::Private(o, k) => {
+                if self.helpers {
+                    self.call_core(b"\0privateGet", &[*o, *k])
+                } else {
+                    self.value(Op::PrivateGet, &[*o, *k])
+                }
+            }
         }
     }
     pub(super) fn store(&mut self, p: &Place, v: Reg) {
@@ -103,7 +109,11 @@ impl<'a> Compiler<'a> {
             Place::Named(o, k) => self.set(*o, k, v),
             Place::Index(o, k) => self.emit(Op::SetElem, &[*o, *k, v]),
             Place::Private(o, k) => {
-                self.call_core(b"\0privateSet", &[*o, *k, v]);
+                if self.helpers {
+                    self.call_core(b"\0privateSet", &[*o, *k, v]);
+                } else {
+                    self.emit(Op::PrivateSet, &[*o, *k, v]);
+                }
             }
         }
     }
@@ -194,6 +204,10 @@ impl<'a> Compiler<'a> {
             let args = self.spread_arguments(&[], args)?;
             return Ok(self.call_core(b"\0constructArray", &[target, new_target, args]));
         }
+        if !self.helpers {
+            let (base, n) = self.arguments(&[], args)?;
+            return Ok(self.value(Op::Construct, &[target, new_target, base, n]));
+        }
         let (base, n) = self.arguments(&[target, new_target], args)?;
         let key = self.string(b"\0construct");
         let helper = self.value(Op::CoreGlobal, &[key]);
@@ -267,13 +281,100 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    fn is_stack_closure_candidate(fun: &Function) -> bool {
+        !fun.constructable
+            && !fun.asynchronous
+            && !fun.generator
+            && fun.name.is_none()
+            && fun.receiver.is_none()
+            && fun.arguments.is_none()
+            && fun.new_target.is_none()
+            && fun.rest.is_none()
+    }
+
     fn call(&mut self, callee: &'a Expr, args: &'a [Expr], new: bool) -> Result<Reg> {
         let (target, receiver) = self.call_target(callee, args)?;
         if new {
-            self.construct(target, target, args)
-        } else {
-            self.call_value(target, receiver, &[], args)
+            return self.construct(target, target, args);
         }
+        if !self.helpers && !self.seeded(|s| s.function_helper) {
+            if let Some((first, trailing)) = args.split_first() {
+                if let ExprKind::Function(fun) = &first.kind {
+                    let local_or_empty = matches!(
+                        trailing,
+                        [] | [Expr {
+                            kind: ExprKind::Local(_),
+                            ..
+                        }]
+                    );
+                    if local_or_empty && Self::is_stack_closure_candidate(fun) {
+                        let length = fun
+                            .params
+                            .iter()
+                            .take_while(|p| !matches!(p.kind, PatternKind::Default(..)))
+                            .count();
+                        if length <= i32::MAX as usize {
+                            return self.call_with_thunk(
+                                target,
+                                receiver,
+                                fun,
+                                length as u32,
+                                trailing.first(),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        self.call_value(target, receiver, &[], args)
+    }
+
+    fn call_with_thunk(
+        &mut self,
+        target: Reg,
+        receiver: Reg,
+        fun: &'a Function,
+        length: u32,
+        trailing: Option<&'a Expr>,
+    ) -> Result<Reg> {
+        let (func_idx, free) = self.compile_closure_body(fun)?;
+        let captures = free.len() as u32;
+        let cap_base = self.regs(captures + 2);
+        for (i, id) in free.iter().enumerate() {
+            let r = self.cell(*id);
+            self.into(r, cap_base + i as u32);
+        }
+        let out = self.reg();
+        let fast = self.value(Op::IsForwardingThunk, &[target]);
+        let argc = 1 + u32::from(trailing.is_some());
+        let window = self.regs(argc + 1);
+        let skip_function = self.jump(Op::JumpIfTrue, &[fast]);
+        let name = self.text(fun.display_name.as_bytes());
+        self.into(name, cap_base + captures);
+        let source = self.text(fun.source.as_bytes());
+        self.into(source, cap_base + captures + 1);
+        let flags = (length << 1) | u32::from(fun.constructable);
+        self.emit(
+            Op::NewFunction,
+            &[window + 1, func_idx, cap_base, captures + 2, flags],
+        );
+        self.here(skip_function);
+        if let Some(local) = trailing {
+            // A local can still be in its dead zone. Evaluate it once on either path.
+            let argument = self.operand(local)?;
+            self.into(argument, window + 2);
+        }
+        let call_stack = self.jump(Op::JumpIfTrue, &[fast]);
+        self.into(receiver, window);
+        self.emit(Op::CallMethod, &[out, target, window, window + 1, argc]);
+        let done = self.jump(Op::Jump, &[]);
+        self.here(call_stack);
+        self.emit(
+            Op::CallStackClosure,
+            &[out, target, func_idx, cap_base, captures],
+        );
+        self.here(done);
+        Ok(out)
     }
     fn chain(&mut self, expression: &'a Expr, delete: bool) -> Result<(Reg, Reg)> {
         let mut short = Vec::new();
@@ -418,17 +519,81 @@ impl<'a> Compiler<'a> {
         let enumerable = self.value(Op::LoadBool, &[u32::from(enumerable)]);
         self.call_core(b"\0accessor", &[obj, key, f, getter, enumerable]);
     }
+    /// A literal whose load costs one unit whatever its value. A string
+    /// literal's load is charged by its bytes, so it stays where the
+    /// literal names it, after the spread before it.
+    fn is_pure_literal(expr: &Expr) -> bool {
+        matches!(
+            expr.kind,
+            ExprKind::Number(_) | ExprKind::Bool(_) | ExprKind::Null | ExprKind::Undefined
+        )
+    }
+
+    /// How many of the properties after a leading spread its instruction
+    /// takes: the first, if it is a named literal and a run of its own. The
+    /// sequence the instruction replaces loads a property's value after the
+    /// spread has run, so a spread that throws has paid for no value; one
+    /// load before the instruction costs what the dispatch it saves does,
+    /// and a second would be a unit that sequence never spends. It defines
+    /// a longer run in one instruction, which gives the object of a spread
+    /// of no field one record for the count of its names; taking the first
+    /// of them would leave the others to be defined one at a time, so a
+    /// longer run stays whole.
+    fn pure_property_run(&self, fields: &'a [ObjectEntry]) -> usize {
+        if self.helpers || self.seeded(|s| s.literal_helpers) {
+            return 0;
+        }
+        match fields.first() {
+            Some(ObjectEntry::Property(Key::Named(_), value, None))
+                if Self::is_pure_literal(value)
+                    && (self.property_run(fields) == 1 || self.seeded(|s| s.spread_splits)) =>
+            {
+                1
+            }
+            _ => 0,
+        }
+    }
+
     fn object_literal(&mut self, fields: &'a [ObjectEntry]) -> Result<Reg> {
         let dynamic = fields
             .iter()
             .any(|field| !matches!(field, ObjectEntry::Property(Key::Named(_), _, None)));
-        let shape = self.shape(fields.iter().filter_map(|field| match field {
-            ObjectEntry::Property(Key::Named(name), _, None) if !dynamic => Some(name.as_str()),
-            _ => None,
-        }));
-        let object = self.value(Op::NewObject, &[shape]);
+        let (object, mut rest) = if dynamic {
+            if let Some(ObjectEntry::Spread(source)) = fields.first() {
+                let run = self.pure_property_run(&fields[1..]);
+                if run > 0 {
+                    let source = self.expr(source)?;
+                    let parts = fields[1..1 + run].iter().map(|field| match field {
+                        ObjectEntry::Property(Key::Named(name), value, None) => {
+                            (name.as_str(), value)
+                        }
+                        _ => unreachable!(),
+                    });
+                    let shape = self.shape(parts.clone().map(|(name, _)| name));
+                    let window = self.regs(run as u32);
+                    for (i, (_, value)) in parts.enumerate() {
+                        let value = self.expr(value)?;
+                        self.into(value, window + i as u32);
+                    }
+                    let object =
+                        self.value(Op::ObjectFromSpread, &[source, shape, window, run as u32]);
+                    (object, &fields[1 + run..])
+                } else {
+                    let shape = self.shape(std::iter::empty());
+                    (self.value(Op::NewObject, &[shape]), fields)
+                }
+            } else {
+                let shape = self.shape(std::iter::empty());
+                (self.value(Op::NewObject, &[shape]), fields)
+            }
+        } else {
+            let shape = self.shape(fields.iter().filter_map(|field| match field {
+                ObjectEntry::Property(Key::Named(name), _, None) => Some(name.as_str()),
+                _ => None,
+            }));
+            (self.value(Op::NewObject, &[shape]), fields)
+        };
         let base = self.frame().next;
-        let mut rest = fields;
         while let Some(field) = rest.first() {
             self.frame().next = base;
             let run = if dynamic { self.property_run(rest) } else { 0 };
@@ -443,7 +608,18 @@ impl<'a> Compiler<'a> {
                     let infer_name = matches!(key, Key::Computed(_))
                         && matches!(&value.kind,
                         ExprKind::Function(function) if function.display_name.is_empty());
-                    let key = self.property_name(key)?;
+                    let key = if !self.helpers && !infer_name && accessor.is_none() {
+                        match key {
+                            Key::Named(name) => self.text(name.as_bytes()),
+                            Key::Computed(key) => {
+                                let k = self.expr(key)?;
+                                self.property_key(k)
+                            }
+                            Key::Private(id) => self.read(*id),
+                        }
+                    } else {
+                        self.property_name(key)?
+                    };
                     let value = self.expr(value)?;
                     if infer_name {
                         let kind = self.value(
@@ -458,8 +634,10 @@ impl<'a> Compiler<'a> {
                     }
                     if let Some(getter) = accessor {
                         self.define_accessor(object, key, value, *getter, true);
-                    } else {
+                    } else if self.helpers || self.seeded(|s| s.literal_helpers) {
                         self.call_core(b"\0publicField", &[object, key, value]);
+                    } else {
+                        self.emit(Op::DefineField, &[object, key, value]);
                     }
                 }
                 ObjectEntry::Property(Key::Named(key), value, None) => {
@@ -588,6 +766,13 @@ impl<'a> Compiler<'a> {
                 {
                     self.lazy_argument_count(*id)
                 }
+                (ExprKind::Local(id), Key::Named(name))
+                    if name == "length" && self.frame().lazy_arrays.contains(id) =>
+                {
+                    let r = self.raw_read(*id);
+                    self.check(*id, r);
+                    self.value(Op::LazyArrayLen, &[r])
+                }
                 _ => {
                     let p = self.place(x, true)?;
                     self.read_place(&p)
@@ -626,11 +811,26 @@ impl<'a> Compiler<'a> {
             ExprKind::PrivateIn(id, object) => {
                 let key = self.read(*id);
                 let object = self.expr(object)?;
-                self.call_core(b"\0privateHas", &[object, key])
+                if self.helpers {
+                    self.call_core(b"\0privateHas", &[object, key])
+                } else {
+                    self.value(Op::PrivateHas, &[object, key])
+                }
             }
             ExprKind::DefineField(object, key, value) => {
                 let object = self.expr(object)?;
-                let name = self.property_name(key)?;
+                let name = if !self.helpers {
+                    match key {
+                        Key::Named(name) => self.text(name.as_bytes()),
+                        Key::Computed(key) => {
+                            let k = self.expr(key)?;
+                            self.property_key(k)
+                        }
+                        Key::Private(id) => self.read(*id),
+                    }
+                } else {
+                    self.property_name(key)?
+                };
                 let value = self.expr(value)?;
                 self.define_field(object, key, name, value)
             }
@@ -646,13 +846,12 @@ impl<'a> Compiler<'a> {
                 options,
             } => self.dynamic_import(*root, *request, options.as_deref(), x.span)?,
             ExprKind::Conditional(c, a, b) => {
-                let c = self.operand(c)?;
-                let alt = self.jump(Op::JumpIfFalse, &[c]);
+                let alt = self.false_exits(c)?;
                 let r = self.reg();
                 let a = self.operand(a)?;
                 self.into(a, r);
                 let end = self.jump(Op::Jump, &[]);
-                self.here(alt);
+                self.resolve_exits(alt);
                 let b = self.operand(b)?;
                 self.into(b, r);
                 self.here(end);

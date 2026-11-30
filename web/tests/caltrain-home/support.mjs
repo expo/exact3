@@ -53,13 +53,17 @@ export function leaves(page, id) {
   });
 }
 
-export async function interceptPublication(page, url, anchor, replacement) {
+export async function interceptPublication(page, url, anchor, replacement, ...additional) {
   await page.route(url, async route => {
     const response = await route.fetch();
     const html = await response.text();
-    const pieces = html.split(anchor);
-    if (pieces.length !== 2) throw Error('Expected exactly one seed anchor: ' + anchor);
-    await route.fulfill({response, body: pieces.join(replacement)});
+    const edits = [[anchor, replacement], ...additional];
+    for (const [from] of edits) {
+      if (html.split(from).length !== 2) throw Error('Expected exactly one seed anchor: ' + from);
+    }
+    const body = edits.reduce((source, [from, to]) => source.replace(from, () => to), html);
+    if (body === html) throw Error('The seed did not change the publication');
+    await route.fulfill({response, body});
   });
 }
 

@@ -221,3 +221,16 @@ mod fill;
 #[cfg(feature = "observe")]
 #[path = "native/fill_checks.rs"]
 mod fill_checks;
+
+#[test]
+fn next_writer_refuses_the_largest_format_one_epoch() {
+    use exact_store_conformance::next::*;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("maximum");
+    next_refuses_max(
+        &exact_store_file_host::Directory::default(),
+        &path,
+        || files(root.path()),
+        exact_store_api::Refusal::CannotRecover("the epoch cannot advance".into()),
+    );
+}

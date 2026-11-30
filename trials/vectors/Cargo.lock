@@ -312,6 +312,7 @@ dependencies = [
  "exact-color",
  "exact-motion",
  "exact-num",
+ "exact-stdlib",
  "exact-svg-filter",
  "exact-textflow",
  "icu_properties",
@@ -394,6 +395,7 @@ dependencies = [
  "exact-num",
  "exact-plan",
  "exact-route",
+ "exact-stdlib",
  "serde_json",
  "sha2",
 ]
@@ -449,6 +451,13 @@ dependencies = [
  "tempfile",
  "url",
  "wasmparser",
+]
+
+[[package]]
+name = "exact-stdlib"
+version = "0.1.0"
+dependencies = [
+ "exact-num",
 ]
 
 [[package]]

@@ -1044,23 +1044,23 @@ impl Pieces<'_, '_> {
         self.lifted = outer;
         let mut baselines = Baselines::default();
         let lines = frag.lines.map(|lines| {
-            let (bytes, kept) = line_output::cut_lines_with_baselines(
+            let (records, kept) = line_output::cut_lines_with_baselines(
                 &self.ctx.arena.lines(lines),
                 self.start - top,
                 self.stop.map_or(U::MAX, |stop| stop - top),
                 top - piece_top,
             );
             baselines = kept;
-            self.ctx.arena.intern_lines(bytes)
+            self.ctx.arena.intern_lines(records)
         });
         // A continuing piece reaches the column end, or the end of a line
         // or a box no break enters that it holds, if that is lower.
         let cut = lines.map(|id| self.ctx.arena.lines(id));
-        let line_ends = cut.iter().flat_map(|bytes| line_output::line_boxes(bytes));
+        let line_ends = cut.iter().flat_map(|lines| lines.iter());
         let held = children
             .iter()
             .map(|p| p.offset.y + self.ctx.arena.get(p.fragment).size.height)
-            .chain(line_ends.map(|(y, h)| y + h))
+            .chain(line_ends.map(|line| line.origin.y + line.height))
             .max()
             .map_or(piece_top, |end| piece_top + end);
         let piece_bottom = if continues {
@@ -1079,19 +1079,9 @@ impl Pieces<'_, '_> {
             height: size.height,
             ..LayoutRect::default()
         };
-        if let Some(bytes) = &cut {
-            let boxes = line_output::line_boxes(bytes);
-            for ((x, used), (y, h)) in line_output::line_inline_extents(bytes)
-                .into_iter()
-                .zip(boxes)
-            {
-                let line = LayoutRect {
-                    x,
-                    y,
-                    width: used,
-                    height: h,
-                };
-                overflow = union(overflow, line);
+        if let Some(lines) = &cut {
+            for line in lines.iter() {
+                overflow = union(overflow, line.bounds());
             }
         }
         for placed in &children {

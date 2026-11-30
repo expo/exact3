@@ -11,6 +11,7 @@ class Node {
   setAttribute(k, v) { this.attrs[k] = String(v); if (k.startsWith('data-')) this.dataset[k.slice(5)] = String(v); }
   getAttribute(k) { return this.attrs[k] ?? null; }
   removeAttribute(k) { delete this.attrs[k]; }
+  setSelectionRange(start, end, direction) { this.selectionStart = start; this.selectionEnd = end; this.selectionDirection = direction; }
   insertBefore(n, cursor) { n.remove(); n.parentElement = this; const i = cursor ? this.childNodes.indexOf(cursor) : -1; if (i < 0) this.childNodes.push(n); else this.childNodes.splice(i, 0, n); }
   append(n) { this.insertBefore(n, null); }
   remove() { if (this.parentElement) { const a = this.parentElement.childNodes; a.splice(a.indexOf(this), 1); this.parentElement = null; } }
@@ -23,7 +24,7 @@ let {html,steps,mutation,ids,replyBody} = JSON.parse(await Bun.stdin.text());
 if(typeof mutation==='number')html=seed(html,...seeds[mutation].slice(1));
 const root=new Node('body'),requests=[],pending=[];
 root.isConnected=true;
-const document={currentScript:{parentElement:root},createElement:tag=>new Node(tag),head:{insertAdjacentHTML(){}},addEventListener(){}};
+const document={currentScript:null,createElement:tag=>new Node(tag),head:{insertAdjacentHTML(){}},addEventListener(){}};
 const navigation={currentEntry:{key:'0',index:0,getState(){return this.state}},entries(){return[this.currentEntry]},updateCurrentEntry({state}){this.currentEntry.state=state},addEventListener(){}};
 const context=vm.createContext({structuredClone,navigation,URL,URLSearchParams,document,console,crypto,AbortController,Promise,queueMicrotask,setTimeout,clearTimeout,
   location:{pathname:'/',search:'',hash:'',origin:'https://requests.example'},history:{state:null,replaceState(){},pushState(){}},addEventListener(){},performance,
@@ -33,7 +34,11 @@ const context=vm.createContext({structuredClone,navigation,URL,URLSearchParams,d
 const find=id=>{let found;const walk=n=>{if(n.attrs['data-testid']===id)found=n;n.children.forEach(walk)};walk(root);return found;};
 const capture=()=>Object.fromEntries((ids??['draft','answer','reading','busy','broken','failure','saved']).map(id=>[id,find(id)?.textContent??'missing']));
 const settle=async()=>{for(let i=0;i<4;i++)await new Promise(r=>setTimeout(r,0));};
-for(const [,script]of html.matchAll(/<script>([\s\S]*?)<\/script>/g))vm.runInContext(script,context);
+for(const [,script]of html.matchAll(/<script>([\s\S]*?)<\/script>/g)){
+  document.currentScript={parentElement:root,remove(){this.parentElement=null;}};
+  vm.runInContext(script,context);
+}
+document.currentScript=null;
 await settle();const frames=[capture()];
 for(const step of steps){if(step.press){const node=find(step.press);if(!node?.onclick)throw Error('missing handler '+step.press);node.onclick({stopPropagation(){},target:node});}
 else{if(pending.length!==1)throw Error('expected one pending request, got '+pending.length);pending.shift()({status:step.status??200,text:async()=>replyBody??JSON.stringify({data:{answer:{title:step.reply}}})});}

@@ -1,13 +1,5 @@
 use exact_layout::*;
 
-pub(crate) fn reads_basis(value: LengthValue, calc: &CalcTable) -> bool {
-    match value {
-        value if value.is_percentage() => true,
-        LengthValue::Calc(id) => calc.get(id).reads_basis(),
-        _ => false,
-    }
-}
-
 pub(crate) fn as_self(value: AlignItems) -> AlignSelf {
     match value {
         AlignItems::Normal => AlignSelf::Normal,

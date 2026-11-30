@@ -1,0 +1,10 @@
+check = "cargo test --offline --manifest-path game/Cargo.toml -p exact-game-lantern-isle"
+measured_ms = 184
+budget_ms = 400
+readings_ms = [184, 173, 173, 177, 176]
+
+gate = true
+
+paths = ["game/fixtures/lantern-isle", "game/physics"]
+
+reason = "The island's scene and model bakes, triangle query reference, sixty-tick scenario, continuation pins and settled work block changes to the island or its physics."

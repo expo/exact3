@@ -296,3 +296,62 @@ fn seeded_switch_fallthrough_requires_the_optional_unit() {
         .message
         .contains("MissingBuiltin: install units [BigInt]"));
 }
+
+#[test]
+fn escape_elision_rules_and_refusals() {
+    let source = r#"
+export function main() {
+    // 1. Lazy empty array: length is 0 without allocating, materializes on push/escape.
+    const a = [];
+    if (a.length !== 0) return false;
+    a.push(10, 20);
+    if (a.length !== 2 || a[0] !== 10 || a[1] !== 20) return false;
+    const b = [];
+    const alias = b;
+    b.push(1);
+    if (alias !== b || alias.length !== 1) return false;
+    // Mutable let [] must NOT be treated as a lazy array: reassignment to null throws on .length.
+    let m = [];
+    m = null;
+    let threw = false;
+    try { void m.length; } catch (e) { threw = e instanceof TypeError; }
+    if (!threw) return false;
+
+    // 2. ObjectFromSpread: override existing key, add new key, preserve getter order on fallback.
+    const src = { a: 1, b: 2 };
+    const copy = { ...src, a: 99, c: false };
+    if (copy.a !== 99 || copy.b !== 2 || copy.c !== false) return false;
+    let getterRan = 0;
+    const gsrc = { get x() { getterRan++; return 7; } };
+    const gcopy = { ...gsrc, y: 1 };
+    if (getterRan !== 1 || gcopy.x !== 7 || gcopy.y !== 1) return false;
+
+    // 3. Stack closures: direct forwarder and empty-finally wrapper, with captures & throws.
+    const fwd = (f) => f();
+    const wrapped = (body) => { try { return body(); } finally {} };
+    let mut = 5;
+    const r1 = fwd(() => mut + 3, 123);
+    const r2 = wrapped(() => { mut += 10; return mut; });
+    if (r1 !== 8 || r2 !== 15 || mut !== 15) return false;
+    // Non-forwarding wrapper that saves its argument must materialize a real closure.
+    let saved;
+    const esc = (f) => { saved = f; return f(); };
+    if (esc(() => mut + 1) !== 16 || typeof saved !== "function" || saved() !== 16) return false;
+    // Catching wrapper must not be bypassed.
+    const catcher = (f) => { try { return f(); } catch (e) { return "caught:" + e.message; } };
+    if (catcher(() => { throw new Error("boom"); }) !== "caught:boom") return false;
+    // Exception unwinding through forwarding wrapper preserves stack & propagates error.
+    let errMsg = "";
+    try { wrapped(() => { throw new Error("inner"); }); } catch (e) { errMsg = e.message; }
+    if (errMsg !== "inner") return false;
+    // Frame depth limit still throws RangeError on mutual recursion through forwarder.
+    let overflow = false;
+    function deep(n) { return fwd(() => deep(n + 1)); }
+    try { deep(0); } catch (e) { overflow = e instanceof RangeError; }
+    if (!overflow) return false;
+
+    return true;
+}
+"#;
+    check(&mut realm(source));
+}

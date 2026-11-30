@@ -1,0 +1,24 @@
+positioned-contents-wrapper	Ltr, a block, then a positioned centred div, then Absolute contents 1 deep holding a span	2 x -640 5760
+positioned-contents-wrapper	Ltr, a block, then a positioned centred div, then Absolute contents 3 deep holding a span	2 x -640 5760
+positioned-contents-wrapper	Ltr, a block, then a positioned centred div, then Fixed contents 1 deep holding a span	2 x -640 5760
+positioned-contents-wrapper	Ltr, a block, then a positioned centred div, then Fixed contents 3 deep holding a span	2 x -640 5760
+positioned-contents-wrapper	Ltr, nothing, then a positioned centred div, then Absolute contents 1 deep holding a span	1 x -640 5760
+positioned-contents-wrapper	Ltr, nothing, then a positioned centred div, then Absolute contents 1 deep holding a positioned box and a span	1 x -640 5760
+positioned-contents-wrapper	Ltr, nothing, then a positioned centred div, then Absolute contents 3 deep holding a span	1 x -640 5760
+positioned-contents-wrapper	Ltr, nothing, then a positioned centred div, then Absolute contents 3 deep holding a positioned box and a span	1 x -640 5760
+positioned-contents-wrapper	Ltr, nothing, then a positioned centred div, then Fixed contents 1 deep holding a span	1 x -640 5760
+positioned-contents-wrapper	Ltr, nothing, then a positioned centred div, then Fixed contents 1 deep holding a positioned box and a span	1 x -640 5760
+positioned-contents-wrapper	Ltr, nothing, then a positioned centred div, then Fixed contents 3 deep holding a span	1 x -640 5760
+positioned-contents-wrapper	Ltr, nothing, then a positioned centred div, then Fixed contents 3 deep holding a positioned box and a span	1 x -640 5760
+positioned-contents-wrapper	Rtl, a block, then a positioned centred div, then Absolute contents 1 deep holding a span	2 x 12160 5760
+positioned-contents-wrapper	Rtl, a block, then a positioned centred div, then Absolute contents 3 deep holding a span	2 x 12160 5760
+positioned-contents-wrapper	Rtl, a block, then a positioned centred div, then Fixed contents 1 deep holding a span	2 x 12160 5760
+positioned-contents-wrapper	Rtl, a block, then a positioned centred div, then Fixed contents 3 deep holding a span	2 x 12160 5760
+positioned-contents-wrapper	Rtl, nothing, then a positioned centred div, then Absolute contents 1 deep holding a span	1 x 12160 5760
+positioned-contents-wrapper	Rtl, nothing, then a positioned centred div, then Absolute contents 1 deep holding a positioned box and a span	1 x 12160 5760
+positioned-contents-wrapper	Rtl, nothing, then a positioned centred div, then Absolute contents 3 deep holding a span	1 x 12160 5760
+positioned-contents-wrapper	Rtl, nothing, then a positioned centred div, then Absolute contents 3 deep holding a positioned box and a span	1 x 12160 5760
+positioned-contents-wrapper	Rtl, nothing, then a positioned centred div, then Fixed contents 1 deep holding a span	1 x 12160 5760
+positioned-contents-wrapper	Rtl, nothing, then a positioned centred div, then Fixed contents 1 deep holding a positioned box and a span	1 x 12160 5760
+positioned-contents-wrapper	Rtl, nothing, then a positioned centred div, then Fixed contents 3 deep holding a span	1 x 12160 5760
+positioned-contents-wrapper	Rtl, nothing, then a positioned centred div, then Fixed contents 3 deep holding a positioned box and a span	1 x 12160 5760

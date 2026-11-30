@@ -244,6 +244,9 @@ refusals! {
     pub(crate) clamp_f64_bounds(lo: f64, hi: f64) = "E0011": "min > max, or either was NaN. min = {lo:?}, max = {hi:?}";
     pub column_mismatch(index: u32) = "E1201": "the component at list index {index} has another type; register the matching component list";
     pub column_missing(index: u32) = "E1202": "the entity has no component at list index {index}; insert it before requiring it";
+    pub fallback_captured(column: &'static str) = "E1203": "column {column} has a capture; bind its fallback before capturing the store";
+    pub fallback_populated(column: &'static str) = "E1204": "column {column} has rows; bind its fallback before inserting rows";
+    pub mixed_page() = "E1205": "a mixed fallback page has two backing slices; read its rows with for_each_run";
     pub(crate) index_full(limit: u32) = "E0012": "an ordered index holds at most {limit} entries; keep a collection this large in a paged resource";
 }
 

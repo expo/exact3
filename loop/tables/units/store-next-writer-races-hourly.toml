@@ -1,0 +1,15 @@
+check = "cargo test --release -p exact-store-conformance -p exact-store-file-host next_races -- --ignored --nocapture"
+
+gate = false
+# 137 s for SQLite and 58 s for native format 2 in one invocation on the shared Mac.
+hourly_seconds = 195.0
+requires = ["test \"$(uname -s)\" = Darwin || test \"$(uname -s)\" = Linux"]
+
+paths = ["store/api", "store/sqlite/src", "store/file-host/src", "store/file-host/tests/native_conformance.rs", "store/conformance"]
+
+package = "exact-store-conformance"
+
+reason = "Two takers call open_next on one directory at once, in threads and in processes, 1,000 rounds each on SQLite and on native format 2: each round gives two distinct successors of the recorded epoch and one busy answer, and the two-call version kept as a seed gives one epoch twice in every round."
+
+builds = "The command compiles the conformance and native file host tests into the declared build directory."
+exclusive = ["build-directory"]

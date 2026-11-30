@@ -1,0 +1,756 @@
+//! The interim engine over a plan with an origin collection (LLP 1172.026.006 §9, patch 3):
+//! up to eight admitted edits folded over one acknowledged window, one posted at a time,
+//! on the hostless runner.
+//!
+//! A host whose delivered plan is a collection envelope names [`Collecting`]; any other
+//! names nothing here. The engine decodes the envelope with the port admitted, gives the
+//! inner plan one root slot holding the presented window and points the declared repeat's
+//! subject at it, and runs the runner over [`OriginSource`], which selects the runner's
+//! collection entries. Work for the origin port leaves through [`Collections`] with a
+//! capability minted for that one open, edit or read; answers return through
+//! [`Collections::deliver_collection`].
+//!
+//! The answers do not enter as a variant of the ordinary `Reply`: every product that
+//! clones, drops or journals a `Reply` would compile its arm. The selected receiver
+//! checks the same identity before consuming anything (session, construction, ticket,
+//! owner, the answer's kind and an edit's operation), then the answer's shape against the
+//! work it answers, and records the answer's turn through the interim's turn record, so
+//! only a plan with a collection links its door.
+//!
+//! This engine owns the collection's edit decision at each recorded turn's boundary, once
+//! its record is written ([`Answering::turn_recorded`]): an accepted turn admits one edit
+//! holding every point its commits kept, any other discards them. What is owed is published
+//! after the public entry that recorded an accepted turn has returned, as a public turn of
+//! its own caused by the latest delivery whose projection it carries.
+#![forbid(unsafe_code)]
+
+use exact_collection_api::{self as records, Cut, Row};
+use exact_collection_door::{
+    collection_id, CollectionKind, CollectionOp, CollectionReply, CollectionWork, Collections,
+    Edit, EditDelivery, EditReply, OperationId, OriginHead, OriginRefusal, Write,
+};
+use exact_engine_api::reply_authority::{ReplyEpoch, ReplyStamp};
+use exact_engine_api::*;
+use exact_engine_interim::{
+    http, Answering, Calling, Capability, Clockless, Interim, Linked, TicketHistory,
+};
+use exact_plan::collection::{Admission, CollectionPlan, Declaration};
+use exact_plan::{Code, Opcode, Plan, SlotsId, SlotsRow, TypeKind, TypesId, TypesRow, Value};
+use exact_runner::runner::{
+    DrawRefusal, Draws, Field, Head, Op, OriginAnswer, OriginCounts, OriginHooks, OriginState,
+    OriginWork, Point, PortRefusal, RecordedDraw,
+};
+use exact_runner::{DataError, DataSource, InFlight, Outcome, RequestOut, Runner, Store};
+use std::collections::BTreeMap;
+
+/// The data source of a runner whose plan has an origin collection. It answers no source
+/// call; it holds the collection's state once the session opens.
+#[derive(Default)]
+pub struct OriginSource {
+    state: Option<Box<OriginState>>,
+    /// The latest delivery, whose projection an owed publication carries.
+    owed_by: Ticket,
+    /// An accepted turn left a publication due; the public entry runs it once it returns.
+    due: bool,
+}
+
+impl DataSource for OriginSource {
+    fn query(&mut self, name: &str, _: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::UnknownSource(name.into()))
+    }
+
+    /// Every runner commit ends here: one that stood keeps its staged points for the
+    /// public turn, a refused one drops them.
+    fn keep_sent(&mut self, _: &Store, let_go: &[InFlight<'_>], refused: bool) -> Vec<Option<u64>> {
+        if let Some(state) = self.state.as_deref_mut() {
+            state.concluded(refused);
+        }
+        vec![None; let_go.len()]
+    }
+
+    fn origin_hooks() -> Option<OriginHooks<Self>> {
+        Some(OriginHooks::new(
+            |source| source.state.as_deref(),
+            |source| source.state.as_deref_mut(),
+        ))
+    }
+}
+
+impl TicketHistory for OriginSource {
+    fn finished_ticket(&mut self, _: Ticket, _: Verdict) {}
+    fn ticket_verdict(&self, _: Ticket) -> Option<Verdict> {
+        None
+    }
+}
+
+impl Answering for OriginSource {
+    const CALLS: bool = false;
+    type Clock = Clockless;
+    fn fresh() -> Self {
+        Self::default()
+    }
+    fn issued(&mut self, _: &RequestOut, _: &Capability) -> bool {
+        false
+    }
+    fn released(&mut self) -> Vec<Call<Capability>> {
+        Vec::new()
+    }
+    fn land(&mut self, _: &Plan, _: Ticket, reply: Reply) -> Result<Outcome, String> {
+        http(reply)
+    }
+    fn wrote(_: &mut Runner<Self>, _: Verdict, _: &mut Vec<exact_engine_api::Write>) {}
+
+    fn turn_recorded(engine: &mut Interim<Self>, verdict: Verdict) {
+        let accepted = verdict == Verdict::Accepted;
+        let wrote = accepted && engine.selected_wrote();
+        if let Some(runner) = engine.selected_runner() {
+            let due = runner.origin_turn_ended(accepted, wrote);
+            runner.data().due |= due;
+        }
+    }
+}
+
+/// What the session needs to reach its origin: the app's ID, the writer epoch and the
+/// source of the 16-byte draws for made keys.
+pub struct Origin {
+    pub app_id: String,
+    pub epoch: u64,
+    pub draws: Draws,
+}
+
+/// A capability for one collection operation, minted when the work is taken.
+#[derive(Clone, Debug)]
+pub struct CollectionCapability {
+    ticket: Ticket,
+    session: u64,
+    generation: u64,
+    owner: u64,
+    stamp: ReplyStamp,
+    kind: CollectionKind,
+}
+
+impl CollectionCapability {
+    /// The operation this capability was minted for.
+    pub fn kind(&self) -> CollectionKind {
+        self.kind
+    }
+}
+
+/// Collection tickets are numbered apart from the runner's request tickets, so a turn
+/// record's `Deliver` names one work item.
+const FIRST_TICKET: Ticket = 1 << 48;
+const OWNER: u64 = 1;
+
+/// One issued capability: its kind, an edit's operation, a read's demand, and whether an
+/// answer spent it.
+#[derive(Clone, Copy)]
+struct Issued {
+    kind: CollectionKind,
+    op: Option<OperationId>,
+    read: u64,
+    spent: bool,
+}
+
+struct Door {
+    epoch: ReplyEpoch,
+    next: Ticket,
+    issued: BTreeMap<Ticket, Issued>,
+}
+
+struct Pending {
+    declaration: Declaration,
+    window: SlotsId,
+    key_index: usize,
+    epoch: u64,
+    draws: Draws,
+}
+
+/// The interim engine over a collection plan.
+pub struct Collecting {
+    engine: Calling<OriginSource>,
+    session: u64,
+    door: Door,
+    app_id: String,
+    collection: records::CollectionId,
+    shape: u32,
+    pending: Option<Pending>,
+    viewport: Viewport,
+    fields: Vec<TypeKind>,
+}
+
+/// The shape version rows carry in this slice's descriptor.
+const SHAPE_VERSION: u32 = 1;
+
+impl Collecting {
+    /// Open a collection envelope (`CollectionPlan::decode` with the port admitted).
+    pub fn new(
+        envelope: &[u8],
+        session: u64,
+        host: Box<dyn Platform>,
+        viewport: Viewport,
+        links: impl Into<Linked>,
+        origin: Origin,
+    ) -> Result<Self, String> {
+        let opened =
+            CollectionPlan::decode(envelope, Admission::Open).map_err(|e| e.to_string())?;
+        let declaration = opened.declaration().clone();
+        let mut plan = Plan::decode(&opened.plan().encode()).map_err(|e| e.to_string())?;
+        let fields = row_fields(&plan, &declaration)?;
+        let key_index = (declaration.key.0 - plan.type_(declaration.shape).fields.start) as usize;
+        let window = feed_window(&mut plan, &declaration)?;
+        let collection = collection_id(&origin.app_id, &declaration.name)
+            .map_err(|e| format!("collection {:?}: {e:?}", declaration.name))?;
+        let engine = Calling::new(&plan.encode(), session, host, viewport, links)?;
+        Ok(Self {
+            engine,
+            session,
+            door: Door {
+                epoch: ReplyEpoch::default(),
+                next: FIRST_TICKET,
+                issued: BTreeMap::new(),
+            },
+            app_id: origin.app_id,
+            collection,
+            shape: declaration.shape.0,
+            fields,
+            pending: Some(Pending {
+                declaration,
+                window,
+                key_index,
+                epoch: origin.epoch,
+                draws: origin.draws,
+            }),
+            viewport,
+        })
+    }
+
+    fn state(&self) -> Option<&OriginState> {
+        self.engine.source()?.state.as_deref()
+    }
+
+    fn state_mut(&mut self) -> Option<&mut OriginState> {
+        self.engine.selected_runner()?.data().state.as_deref_mut()
+    }
+
+    /// Every draw consumed so far, in order, with its turn and placement.
+    pub fn draws(&self) -> Vec<RecordedDraw> {
+        self.state().map(OriginState::draws).unwrap_or_default()
+    }
+
+    /// The replay refusal that stopped a turn, if one did.
+    pub fn draw_refusal(&self) -> Option<DrawRefusal> {
+        self.state().and_then(OriginState::draw_refusal)
+    }
+
+    /// A replay ends with no recorded draw left over.
+    pub fn finish_replay(&self) -> Result<(), DrawRefusal> {
+        self.state().map_or(Ok(()), OriginState::finish_replay)
+    }
+
+    /// The settled head.
+    pub fn head(&self) -> Option<Head> {
+        self.state().and_then(OriginState::head)
+    }
+
+    /// Development counts of the collection's work.
+    pub fn counts(&self) -> OriginCounts {
+        self.state().map(OriginState::counts).unwrap_or_default()
+    }
+
+    /// The first window's row limit.
+    pub fn window_limit(&self) -> Option<usize> {
+        self.state().map(OriginState::limit)
+    }
+
+    /// The runner, for a check that reads its slots and journal.
+    pub fn runner(&self) -> Option<&Runner<OriginSource>> {
+        self.engine.selected_runner_ref()
+    }
+
+    /// Whether `reply` to `capability`'s work fits what is outstanding, as the door checks
+    /// it before spending the capability.
+    pub fn fits(
+        &self,
+        capability: &CollectionCapability,
+        reply: CollectionReply,
+    ) -> Result<(), &'static str> {
+        let read = self
+            .door
+            .issued
+            .get(&capability.ticket)
+            .map_or(0, |i| i.read);
+        let answer = self.answer(reply, read)?;
+        self.state()
+            .map_or(Err("the session is not open"), |s| s.fits(&answer))
+    }
+
+    /// The shape and version this engine's rows carry.
+    pub fn shape(&self) -> (u32, u32) {
+        (self.shape, SHAPE_VERSION)
+    }
+
+    /// A captured row as the port takes it; the runner checked its fields at capture.
+    fn row(&self, fields: &[Field]) -> Row {
+        let fields = fields
+            .iter()
+            .map(|field| match field {
+                Field::Text(s) => records::Value::Text(s.clone()),
+                Field::Number(n) => records::Value::Number(*n),
+                Field::Bool(b) => records::Value::Boolean(*b),
+            })
+            .collect();
+        Row {
+            shape: self.shape,
+            version: SHAPE_VERSION,
+            fields,
+        }
+    }
+
+    fn value(&self, row: &Row) -> Result<Value, &'static str> {
+        let bad = || "a row of another shape";
+        if (row.shape, row.version) != (self.shape, SHAPE_VERSION)
+            || row.fields.len() != self.fields.len()
+        {
+            return Err(bad());
+        }
+        let fields = row
+            .fields
+            .iter()
+            .zip(&self.fields)
+            .map(|(field, kind)| match (field, kind) {
+                (records::Value::Number(n), TypeKind::Number) => Ok(Value::Number(*n)),
+                (records::Value::Boolean(b), TypeKind::Bool) => Ok(Value::Bool(*b)),
+                (records::Value::Text(s), TypeKind::String) => Ok(Value::str(s)),
+                _ => Err(bad()),
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Value::record(fields))
+    }
+
+    fn mint(
+        &mut self,
+        kind: CollectionKind,
+        op: Option<OperationId>,
+        read: u64,
+    ) -> CollectionCapability {
+        let ticket = self.door.next;
+        // Wrapping would take 2^64 issued operations.
+        self.door.next += 1;
+        let (info, stamp) = self.door.epoch.issue_for_owner(self.session, ticket, OWNER);
+        let spent = false;
+        let issued = Issued {
+            kind,
+            op,
+            read,
+            spent,
+        };
+        self.door.issued.insert(ticket, issued);
+        CollectionCapability {
+            ticket,
+            session: info.session,
+            generation: info.generation,
+            owner: info.owner,
+            stamp,
+            kind,
+        }
+    }
+
+    /// Publish what is owed, once, after a public entry whose accepted turn left it due
+    /// (`run`, `sync`, `resize`, `deliver` and `open` record turns; a collection answer's own
+    /// turn carries its projection). The publication's record is `Cause::Deliver` of the
+    /// latest delivery, with no recorded input: a session journal cannot replay it from the
+    /// record, and re-derives it from the turn before it. No session selects this engine.
+    fn publish_due(&mut self, verdict: Verdict) -> Verdict {
+        let Some(runner) = self.engine.selected_runner() else {
+            return verdict;
+        };
+        let source = runner.data();
+        if std::mem::take(&mut source.due) {
+            let cause = source.owed_by;
+            self.engine.selected_delivery(cause, Runner::origin_publish);
+        }
+        verdict
+    }
+
+    fn port_op(&self, work: OriginWork) -> CollectionOp {
+        let name = || {
+            self.state()
+                .map(|s| s.declaration().name.clone())
+                .unwrap_or_default()
+        };
+        match work {
+            OriginWork::Open => CollectionOp::Open {
+                app_id: self.app_id.clone(),
+                name: name(),
+            },
+            OriginWork::Read { limit, .. } => CollectionOp::Read {
+                from: Cut::Low,
+                limit,
+            },
+            OriginWork::Edit {
+                op,
+                expected,
+                points,
+            } => CollectionOp::Edit(Edit {
+                collection: self.collection,
+                op: port_op_id(op),
+                expected_head: port_head(expected),
+                writes: points
+                    .iter()
+                    .map(|point| match point {
+                        Point::Add(row) => Write::Add(self.row(row)),
+                        Point::Put(row) => Write::Put(self.row(row)),
+                        Point::Remove(key) => {
+                            Write::Remove(vec![records::Value::Text(key.clone())])
+                        }
+                    })
+                    .collect(),
+            }),
+        }
+    }
+
+    /// The runner's form of `reply` to read `read` (if it answers a read), or why it is
+    /// malformed: a row of another shape or kind is refused here, never taken as the
+    /// port's failure.
+    fn answer(&self, reply: CollectionReply, read: u64) -> Result<OriginAnswer, &'static str> {
+        Ok(match reply {
+            CollectionReply::Opened(result) => OriginAnswer::Opened(
+                result
+                    .map(runner_head)
+                    .map_err(|why| port_refusal("collection-open", why)),
+            ),
+            CollectionReply::Edited(EditDelivery::Answer(EditReply::Committed { op, head })) => {
+                OriginAnswer::Committed {
+                    op: runner_op(op),
+                    head: runner_head(head),
+                }
+            }
+            CollectionReply::Edited(EditDelivery::Answer(EditReply::Refused { op, why })) => {
+                OriginAnswer::Refused {
+                    op: runner_op(op),
+                    why: port_refusal("collection-edit", why),
+                }
+            }
+            CollectionReply::Edited(EditDelivery::Reconcile { op }) => {
+                OriginAnswer::Reconcile { op: runner_op(op) }
+            }
+            CollectionReply::Read(Err(why)) => OriginAnswer::Window {
+                read,
+                rows: Err(port_refusal("collection-window", why)),
+            },
+            CollectionReply::Read(Ok(window)) => OriginAnswer::Window {
+                read,
+                rows: Ok((
+                    runner_head(window.head),
+                    (window.rows.iter())
+                        .map(|presented| self.value(&presented.row))
+                        .collect::<Result<Vec<_>, _>>()?,
+                )),
+            },
+        })
+    }
+}
+
+fn refusal(code: &'static str, message: &str, reason: &str) -> PortRefusal {
+    PortRefusal {
+        code,
+        message: message.into(),
+        reason: reason.into(),
+    }
+}
+
+fn port_refusal(code: &'static str, why: OriginRefusal) -> PortRefusal {
+    let reason = format!("{why:?}");
+    let reason = reason.split(['(', ' ', '{']).next().unwrap_or_default();
+    refusal(code, &why.to_string(), reason)
+}
+
+fn runner_op(op: OperationId) -> Op {
+    Op {
+        epoch: op.epoch,
+        counter: op.counter,
+    }
+}
+
+fn port_op_id(op: Op) -> OperationId {
+    OperationId {
+        epoch: op.epoch,
+        counter: op.counter,
+    }
+}
+
+fn runner_head(head: OriginHead) -> Head {
+    Head {
+        seq: head.seq,
+        last_op: head.last_op.map(runner_op),
+    }
+}
+
+fn port_head(head: Head) -> OriginHead {
+    OriginHead {
+        seq: head.seq,
+        last_op: head.last_op.map(port_op_id),
+    }
+}
+
+/// The row type's field kinds, in declaration order. A field of another kind is refused
+/// by name before the engine is built.
+fn row_fields(plan: &Plan, declaration: &Declaration) -> Result<Vec<TypeKind>, String> {
+    plan.type_(declaration.shape)
+        .fields
+        .iter()
+        .map(|id| {
+            let field = plan.field(id);
+            match plan.type_(field.ty).kind {
+                kind @ (TypeKind::String | TypeKind::Number | TypeKind::Bool) => Ok(kind),
+                _ => Err(format!(
+                    "collection {:?}: field {:?} must be a string, number or bool in this slice",
+                    declaration.name,
+                    plan.str(field.name)
+                )),
+            }
+        })
+        .collect()
+}
+
+/// Give the plan one root slot that holds the presented window, initialised as the
+/// declared repeat's subject was (an empty list), and make that subject load it. The
+/// region's rows then enter, leave and change through the ordinary keyed repeat.
+fn feed_window(plan: &mut Plan, declaration: &Declaration) -> Result<SlotsId, String> {
+    let list = match plan
+        .types
+        .iter()
+        .position(|t| t.kind == TypeKind::List && t.elem == Some(declaration.shape))
+    {
+        Some(at) => TypesId(at as u32),
+        None => {
+            let name = plan.types[declaration.shape.0 as usize].name;
+            plan.types.push(TypesRow {
+                kind: TypeKind::List,
+                elem: Some(declaration.shape),
+                fields: Default::default(),
+                name,
+            });
+            TypesId(plan.types.len() as u32 - 1)
+        }
+    };
+    let region = declaration.region.0 as usize;
+    let init = plan.regions[region].subject;
+    let name = exact_plan::StrId(plan.strings.len() as u32);
+    plan.strings.push(declaration.name.clone());
+    let slot = SlotsId(plan.slots.len() as u32);
+    plan.slots.push(SlotsRow {
+        name,
+        ty: list,
+        init,
+        owner: None,
+        late: false,
+        persist: false,
+    });
+    let code = plan.code.to_mut();
+    let offset = code.len() as u32;
+    code.push(Opcode::LoadSlot as u8);
+    code.extend(slot.0.to_le_bytes());
+    code.push(Opcode::Return as u8);
+    plan.regions[region].subject = Code { offset, len: 6 };
+    Ok(slot)
+}
+
+impl Engine for Collecting {
+    type Capability = Capability;
+    fn info(capability: &Capability) -> CapabilityInfo {
+        <Calling<OriginSource> as Engine>::info(capability)
+    }
+    fn post(&mut self, event: Event) -> Verdict {
+        self.engine.post(event)
+    }
+    fn run(&mut self) -> Verdict {
+        let verdict = self.engine.run();
+        self.publish_due(verdict)
+    }
+    fn sync(&mut self, question: Question) -> Result<Answered, Verdict> {
+        let answered = self.engine.sync(question);
+        self.publish_due(Verdict::Accepted);
+        answered
+    }
+    fn deliver(&mut self, capability: &Capability, reply: Reply) -> Verdict {
+        let verdict = self.engine.deliver(capability, reply);
+        self.publish_due(verdict)
+    }
+    fn take_work(&mut self) -> Vec<Work<Capability>> {
+        self.engine.take_work()
+    }
+    fn take_cancelled(&mut self) -> Vec<Ticket> {
+        self.engine.take_cancelled()
+    }
+    /// An accepted resize sets the window limit; when the rows the list presents change
+    /// with it, the window is published at the new limit after the resize's turn.
+    fn resize(&mut self, viewport: Viewport) -> Verdict {
+        let verdict = self.engine.resize(viewport);
+        if verdict == Verdict::Accepted {
+            self.viewport = viewport;
+            if let Some(source) = self.engine.selected_runner().map(|r| r.data()) {
+                if let Some(state) = source.state.as_deref_mut() {
+                    let due = state.set_viewport(viewport.height as f64);
+                    source.due |= due;
+                }
+            }
+        }
+        self.publish_due(verdict)
+    }
+    fn acknowledge(&mut self, shown: Acknowledgement) -> Verdict {
+        self.engine.acknowledge(shown)
+    }
+    fn refuse(&mut self, shown: Acknowledgement) -> Verdict {
+        self.engine.refuse(shown)
+    }
+    fn take_revision(&mut self) -> Result<Option<Revision>, String> {
+        self.engine.take_revision()
+    }
+    fn open(&mut self, url: &str) -> Result<String, Refusal> {
+        let opened = self.engine.open(url);
+        self.publish_due(Verdict::Accepted);
+        let opened = opened?;
+        if let Some(pending) = self.pending.take() {
+            let height = self.viewport.height as f64;
+            let data = self
+                .engine
+                .selected_runner()
+                .expect("an opened engine has a runner")
+                .data();
+            data.state = Some(Box::new(OriginState::new(
+                pending.declaration,
+                pending.window,
+                pending.key_index,
+                height,
+                pending.epoch,
+                pending.draws,
+            )));
+        }
+        Ok(opened)
+    }
+    fn url(&self) -> String {
+        self.engine.url()
+    }
+    fn turns(&self, from: u64) -> Vec<Turn> {
+        self.engine.turns(from)
+    }
+    fn next_turn_index(&self) -> u64 {
+        self.engine.next_turn_index()
+    }
+    fn forget_turns(&mut self, before: u64) {
+        self.engine.forget_turns(before)
+    }
+}
+
+impl Collections for Collecting {
+    type CollectionCapability = CollectionCapability;
+
+    fn collection_info(capability: &CollectionCapability) -> CapabilityInfo {
+        CapabilityInfo {
+            ticket: capability.ticket,
+            session: capability.session,
+            generation: capability.generation,
+            owner: capability.owner,
+            kind: Kind::OneShot,
+        }
+    }
+
+    fn take_collection_work(&mut self) -> Vec<CollectionWork<CollectionCapability>> {
+        let work = self
+            .state_mut()
+            .map(OriginState::take_work)
+            .unwrap_or_default();
+        let mut out = Vec::with_capacity(work.len());
+        for item in work {
+            let read = match item {
+                OriginWork::Read { read, .. } => read,
+                _ => 0,
+            };
+            let op = self.port_op(item);
+            let id = match &op {
+                CollectionOp::Edit(edit) => Some(edit.op),
+                _ => None,
+            };
+            let capability = self.mint(op.kind(), id, read);
+            out.push(CollectionWork { capability, op });
+        }
+        out
+    }
+
+    fn deliver_collection(
+        &mut self,
+        capability: &CollectionCapability,
+        reply: CollectionReply,
+    ) -> Verdict {
+        if capability.session != self.session {
+            return Verdict::WrongSession;
+        }
+        let construction = Construction {
+            session: capability.session,
+            generation: capability.generation,
+            stamp: capability.stamp,
+        };
+        if let Err(verdict) =
+            self.door
+                .epoch
+                .check_construction(self.session, &construction, |_| true)
+        {
+            return verdict;
+        }
+        let Some(&Issued {
+            kind,
+            op,
+            read,
+            spent,
+        }) = self.door.issued.get(&capability.ticket)
+        else {
+            return Verdict::UnknownCapability;
+        };
+        if capability.owner != OWNER {
+            return Verdict::OwnerGone;
+        }
+        if spent {
+            return Verdict::Consumed;
+        }
+        let answered_op = match &reply {
+            CollectionReply::Edited(EditDelivery::Answer(EditReply::Committed { op, .. }))
+            | CollectionReply::Edited(EditDelivery::Answer(EditReply::Refused { op, .. }))
+            | CollectionReply::Edited(EditDelivery::Reconcile { op }) => Some(*op),
+            _ => None,
+        };
+        if kind != capability.kind || reply.kind() != kind || answered_op != op {
+            return Verdict::ReplyRefused;
+        }
+        // A newer demand superseded this read: its ticket is retired, and its answer
+        // changes nothing and fails nothing.
+        if kind == CollectionKind::Read && self.state().is_some_and(|s| s.superseded(read)) {
+            self.door
+                .issued
+                .get_mut(&capability.ticket)
+                .expect("checked")
+                .spent = true;
+            return Verdict::Cancelled;
+        }
+        // A malformed answer, or one that does not fit the outstanding work, spends nothing.
+        let Ok(answer) = self.answer(reply, read) else {
+            return Verdict::ReplyRefused;
+        };
+        if self
+            .state()
+            .is_some_and(|state| state.fits(&answer).is_err())
+        {
+            return Verdict::ReplyRefused;
+        }
+        self.door
+            .issued
+            .get_mut(&capability.ticket)
+            .expect("checked")
+            .spent = true;
+        if let Some(runner) = self.engine.selected_runner() {
+            runner.data().owed_by = capability.ticket;
+        }
+        self.engine
+            .selected_delivery(capability.ticket, |runner| runner.origin_answer(answer))
+    }
+}

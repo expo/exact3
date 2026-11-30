@@ -1,0 +1,16 @@
+check = '''
+# The two independent devices exercise core WSI and the maintenance-fence double.
+EXACT_VULKAN_PROFILE=vulkan11 EXACT_VULKAN_WALK_WSI=core LP_NUM_THREADS=2 cargo test --offline --release --manifest-path gpu/vulkan/Cargo.toml --features corpus,surface-tests --lib -- --ignored --exact surfaces::walk::whole_presentation_walk --nocapture &
+core=$!
+EXACT_VULKAN_PROFILE=full EXACT_VULKAN_WALK_WSI=fenced LP_NUM_THREADS=2 cargo test --offline --release --manifest-path gpu/vulkan/Cargo.toml --features corpus,surface-tests --lib -- --ignored --exact surfaces::walk::whole_presentation_walk --nocapture
+full=$?
+wait "$core" && test "$full" -eq 0
+'''
+builds = "Cargo builds the executor and its embedded Vulkan corpus shaders."
+exclusive = ["build-directory"]
+gate = false
+hourly_seconds = 1200.0
+platform = "linux"
+paths = ["gpu/vulkan", "gpu/device", "gpu/bake", "gpu/manifest", "gpu/web/fixture"]
+requires = ["vulkaninfo --summary | grep -q VK_EXT_headless_surface", "vulkaninfo --summary | grep -q VK_LAYER_KHRONOS_validation", '''"${EXACT_SPIRV_VAL:-spirv-val}" --version | grep -q '^SPIRV-Tools v2025[.]1 '''']
+reason = "Replay every enabled two-call path from two attached windows with a present queued on the first. Compare host replies, generation and chain ownership, native release evidence and actual fault delivery under synchronization validation."

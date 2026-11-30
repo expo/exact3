@@ -50,6 +50,16 @@ fn release_examples_link_leaf_code_only_when_they_register_it() {
         );
         let symbols = String::from_utf8(nm.stdout).unwrap();
         let count = |needle: &str| symbols.lines().filter(|l| l.contains(needle)).count();
+        // None of these products installs a calculation, paragraph options or line output.
+        for optional in [
+            "calculation::resolve_comparison",
+            "TextProperties>::refusal",
+            "TextProperties::refusal",
+            "lines::LineRecord",
+            "lines::LineGlyph",
+        ] {
+            assert_eq!(count(optional), 0, "{name} links {optional}");
+        }
         let leaf = count("exact_layout::leaf::") + count("MeasureLeaf") + count("LeafTable");
         println!(
             "{name}: {leaf} leaf symbols, {} job symbols",

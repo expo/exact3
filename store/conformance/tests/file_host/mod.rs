@@ -155,3 +155,33 @@ fn generated_schedules_with_exclusive_handover() {
     assert_eq!(handovers, 1_200);
     println!("Exclusive handover: 200 schedules, 80,000 generated steps and {handovers} handovers");
 }
+
+#[test]
+fn file_host_next_answers() {
+    use exact_store_conformance::next::*;
+    let temp = tempfile::tempdir().unwrap();
+    let path = |name| temp.path().join(name);
+    let host = Directory::default();
+    next_starts_at_one(&host, &path("fresh"));
+    let fence = tempfile::tempdir().unwrap();
+    next_fences_lower_open(&host, &fence.path().join("partition"), || {
+        files(fence.path())
+    });
+    let live = tempfile::tempdir().unwrap();
+    next_is_exclusive(
+        &host,
+        &live.path().join("partition"),
+        || files(live.path()),
+        true,
+    );
+    next_follows_ordinary_open(&host, &path("epochs"));
+}
+
+#[test]
+fn seeded_file_host_split_exposes_epoch_zero() {
+    let temp = tempfile::tempdir().unwrap();
+    exact_store_conformance::next::split_creates_at_zero(
+        &Directory::default(),
+        &temp.path().join("split"),
+    );
+}

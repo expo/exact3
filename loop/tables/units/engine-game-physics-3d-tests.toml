@@ -1,10 +1,10 @@
 check = "cargo test -j 4 --manifest-path game/physics/3d/Cargo.toml --lib --test tumble -- --test-threads=1 --skip torque_free_family"
-measured_ms = 594
-budget_ms = 400
-readings_ms = [587, 584, 594, 585, 582]
+measured_ms = 1021
+budget_ms = 2100
+readings_ms = [1021, 1019, 994, 1013, 1004]
 
 gate = true
 
-paths = ["game/physics/3d", "game/physics/core", "game/physics/hulls"]
+paths = ["game/physics/3d", "game/physics/core", "game/physics/hulls", "game/physics/heightfields"]
 
-reason = "The solver and one generated geometry case run with the first tick of 960 free rotations. The spatial checks also cover soft locks at two poses and scales, impulse response and principal-axis contact capacity."
+reason = "The solver and one generated geometry case run with the first tick of 960 free rotations. The spatial checks cover soft locks at two poses and scales, impulse response, principal-axis contact capacity and the 256-cell terrain window and cold rebuild. The full-walk control and the 2,048-cell cases run hourly."

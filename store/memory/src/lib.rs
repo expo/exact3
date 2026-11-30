@@ -8,48 +8,91 @@ use exact_store_api::{
 use std::cell::{Ref, RefCell, RefMut};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 #[derive(Default)]
 pub struct Directories {
     entries: RefCell<BTreeMap<PathBuf, Rc<RefCell<Directory>>>>,
+    opened_durable: bool,
 }
 
 struct Directory {
     epoch: Epoch,
     values: BTreeMap<Vec<u8>, Value>,
+    exclusive: Weak<()>,
 }
 
 pub struct Memory {
     epoch: Epoch,
     directory: Rc<RefCell<Directory>>,
+    _lease: Option<Rc<()>>,
+    opened_durable: bool,
+}
+
+impl Directories {
+    /// Sets the simulated durability answer for handles opened by this registry.
+    pub fn with_opened_durable(mut self, durable: bool) -> Self {
+        self.opened_durable = durable;
+        self
+    }
+
+    fn open_at(&self, dir: &Path, requested: Option<Epoch>) -> Result<(Memory, Epoch), Refusal> {
+        let mut entries = self.entries.borrow_mut();
+        let directory = entries.entry(dir.to_owned()).or_insert_with(|| {
+            Rc::new(RefCell::new(Directory {
+                epoch: 0,
+                values: BTreeMap::new(),
+                exclusive: Weak::new(),
+            }))
+        });
+        if requested.is_none() && Rc::strong_count(directory) > 1 {
+            return Err(Refusal::Busy);
+        }
+        let mut state = write(directory)?;
+        if state.exclusive.strong_count() != 0 {
+            return Err(Refusal::Busy);
+        }
+        let (epoch, lease) = match requested {
+            Some(epoch) if epoch < state.epoch => {
+                return Err(Refusal::Superseded {
+                    requested: epoch,
+                    recorded: state.epoch,
+                });
+            }
+            Some(epoch) => (epoch, None),
+            None => {
+                let epoch = state
+                    .epoch
+                    .checked_add(1)
+                    .ok_or_else(|| Refusal::CannotRecover("the epoch cannot advance".into()))?;
+                let lease = Rc::new(());
+                state.exclusive = Rc::downgrade(&lease);
+                (epoch, Some(lease))
+            }
+        };
+        state.epoch = epoch;
+        Ok((
+            Memory {
+                epoch,
+                directory: directory.clone(),
+                _lease: lease,
+                opened_durable: self.opened_durable,
+            },
+            epoch,
+        ))
+    }
 }
 
 impl StoreDirectory for Directories {
     type Handle = Memory;
 
     fn open(&self, dir: &Path, epoch: Epoch) -> Result<Memory, Refusal> {
-        let directory = self
-            .entries
-            .borrow_mut()
-            .entry(dir.to_owned())
-            .or_insert_with(|| {
-                Rc::new(RefCell::new(Directory {
-                    epoch,
-                    values: BTreeMap::new(),
-                }))
-            })
-            .clone();
-        let mut state = write(&directory)?;
-        if epoch < state.epoch {
-            return Err(Refusal::Superseded {
-                requested: epoch,
-                recorded: state.epoch,
-            });
-        }
-        state.epoch = epoch;
-        drop(state);
-        Ok(Memory { epoch, directory })
+        self.open_at(dir, Some(epoch)).map(|(store, _)| store)
+    }
+
+    /// Refuses Busy while any handle in this registry holds the directory.
+    fn open_next(&self, dir: &Path) -> Result<(Memory, Epoch), Refusal> {
+        self.open_at(dir, None)
     }
 
     /// The caller closes all handles before destroying the directory.
@@ -76,6 +119,10 @@ impl Memory {
 }
 
 impl Store for Memory {
+    fn opened_durable(&self) -> bool {
+        self.opened_durable
+    }
+
     fn get(&self, key: &[u8]) -> Result<Option<Value>, Refusal> {
         validate_key(key)?;
         Ok(self.read()?.values.get(key).cloned())

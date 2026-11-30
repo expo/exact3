@@ -4,6 +4,7 @@
 
 mod coverage;
 pub mod layout;
+mod origin;
 mod pages;
 mod point;
 mod reclaim;
@@ -35,8 +36,10 @@ pub struct Engine<'a, S> {
     tickets: RefCell<Tickets>,
     reclaim_steps: u8,
     maintenance_owed: bool,
+    durable: bool,
     uncertain: Cell<bool>,
     window: window::Window,
+    origin: Option<origin::Origin<'a>>,
 }
 
 /// The partition owner's plain batch port for the binary carrier.
@@ -126,6 +129,8 @@ impl<'schema, S: Store, E: Deref<Target = Engine<'schema, S>>> SourceGrant<E> {
     }
 
     /// Reads this source's committed head and resume tokens under the partition fence.
+    /// A successful strict commit by any source sets the handle's durability answer.
+    /// An applied relaxed commit by any source clears it.
     pub fn resume(&self) -> Result<Resume, Refusal> {
         self.engine.resume(self.source)
     }
@@ -284,18 +289,30 @@ impl<'a, S: Store> Engine<'a, S> {
         allow_local: bool,
     ) -> Result<Self, DescriptorError> {
         let jobs = reclaim::load(schema, &store)
-            .map_err(|(id, error)| DescriptorError::OpenStore(id, error.remedy()))?;
+            .map_err(|(id, error)| DescriptorError::OpenStore(id, error))?;
         layout::open(schema, &mut store, allow_local)?;
-        Ok(Self {
+        Ok(Self::from_store(schema, store, jobs, None))
+    }
+
+    fn from_store(
+        schema: &'a Descriptor<'a>,
+        store: S,
+        jobs: reclaim::Jobs,
+        origin: Option<origin::Origin<'a>>,
+    ) -> Self {
+        let durable = store.opened_durable();
+        Self {
             schema,
             store,
             jobs,
             tickets: RefCell::default(),
             reclaim_steps: 0,
             maintenance_owed: true,
+            durable,
             uncertain: Cell::new(false),
             window: Default::default(),
-        })
+            origin,
+        }
     }
 
     pub fn store(&self) -> &S {
@@ -341,6 +358,7 @@ impl<'a, S: Store> Engine<'a, S> {
 
     /// Fence this handle after losing a posted commit reply.
     pub fn lose_reply(&mut self) {
+        self.durable = false;
         self.retire_partition();
         self.window.end(None);
     }
@@ -357,7 +375,10 @@ impl<'a, S: Store> Engine<'a, S> {
         self.tickets.borrow_mut().clear();
     }
 
-    /// Reads the committed head and tokens. If fenced, reopen with a new engine before resuming.
+    /// Reads the committed head, tokens and whether the handle's image survives a power cut.
+    /// A successful strict commit by any source sets the durability answer.
+    /// An applied relaxed commit, a failed commit or a lost commit reply clears it.
+    /// If fenced, reopen with a new engine before resuming.
     pub fn resume(&self, source: SourceId) -> Result<Resume, Refusal> {
         if self.uncertain.get() {
             return Err(Refusal::LostAuthority);
@@ -375,10 +396,14 @@ impl<'a, S: Store> Engine<'a, S> {
         Ok(Resume {
             head: read_head(head)?,
             tokens: state.unwrap_or_default(),
+            durable: self.durable,
         })
     }
 
     pub fn lookup(&self, collection: CollectionId, key: &[Value]) -> Result<Option<Row>, Refusal> {
+        if self.origin.is_some() {
+            return Err(Refusal::WrongCollection);
+        }
         if self.uncertain.get() {
             return Err(Refusal::LostAuthority);
         }
@@ -419,6 +444,9 @@ impl<'a, S: Store> Engine<'a, S> {
         cut: &Cut,
         before: bool,
     ) -> Result<Coverage, Refusal> {
+        if self.origin.is_some() {
+            return Err(Refusal::WrongCollection);
+        }
         if self.uncertain.get() {
             return Err(Refusal::LostAuthority);
         }
@@ -443,6 +471,9 @@ impl<'a, S: Store> Engine<'a, S> {
         }
         if local.is_empty() {
             return Ok(());
+        }
+        if self.origin.is_some() {
+            return Err(Refusal::WrongCollection);
         }
         let mut writes = point::Writes::new(None);
         self.fence(writes.local_points(self.schema, &self.store, &self.jobs, local))?;
@@ -495,6 +526,12 @@ impl<'a, S: Store> Engine<'a, S> {
         Ok(self.maintenance_owed)
     }
 
+    /// Whether the next `maintain` would ask the store for a slice. A commit that
+    /// succeeds or is refused as busy leaves one owed.
+    pub fn maintenance_owed(&self) -> bool {
+        self.maintenance_owed
+    }
+
     fn drain_store(&mut self) -> Result<(), Refusal> {
         loop {
             let result = self.store.maintain().map_err(store_refusal);
@@ -510,6 +547,9 @@ impl<'a, S: Store> Engine<'a, S> {
         &self,
         id: CollectionId,
     ) -> Result<(&exact_collection_api::Collection<'_>, SourceId), Refusal> {
+        if self.origin.is_some() {
+            return Err(Refusal::WrongCollection);
+        }
         let source = self
             .schema
             .sources
@@ -524,6 +564,9 @@ impl<'a, S: Store> Engine<'a, S> {
     }
 
     fn check_source(&self, source: SourceId) -> Result<(), Refusal> {
+        if self.origin.is_some() {
+            return Err(Refusal::WrongSource);
+        }
         self.schema
             .sources
             .iter()
@@ -659,16 +702,31 @@ impl<'a, S: Store> Engine<'a, S> {
         batch: &StoreBatch,
         durability: exact_store_api::Durability,
     ) -> Result<(), Refusal> {
+        self.commit_store(batch, durability).map_err(store_refusal)
+    }
+
+    fn commit_store(
+        &mut self,
+        batch: &StoreBatch,
+        durability: exact_store_api::Durability,
+    ) -> Result<(), StoreRefusal> {
         match self.store.commit(batch, durability) {
             Ok(()) => {
+                self.durable = durability == exact_store_api::Durability::Strict;
                 self.maintenance_owed = true;
                 Ok(())
             }
-            Err(StoreRefusal::HostFailure(_)) => {
+            Err(error @ StoreRefusal::HostFailure(_)) => {
                 self.lose_reply();
-                Err(Refusal::HostFailure)
+                Err(error)
             }
-            Err(error) => Err(store_refusal(error)),
+            Err(error) => {
+                self.durable = false;
+                if matches!(error, StoreRefusal::Busy) {
+                    self.maintenance_owed = true;
+                }
+                Err(error)
+            }
         }
     }
 }

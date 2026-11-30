@@ -41,6 +41,11 @@ fn methods(source: &str, namespace: &str) -> BTreeSet<String> {
         ("Engine::sync", "closed synchronous questions"),
         ("Engine::completions_held", "synchronous suspension query"),
         ("Engine::take_work", "outbound HTTP work"),
+        (
+            "Collections::take_collection_work",
+            "outbound collection work",
+        ),
+        ("Collections::collection_info", "capability inspection"),
         ("Engine::take_cancelled", "outbound cancellations"),
         ("Engine::resize", "synchronous viewport update"),
         (
@@ -163,6 +168,7 @@ pub fn current() -> BTreeSet<String> {
     for (file, namespace) in [
         ("lib.rs", "exact_engine_api"),
         ("images.rs", "exact_image_api"),
+        ("collections.rs", "exact_collection_door"),
     ] {
         found.extend(methods(
             &std::fs::read_to_string(root().join("engine/api/src").join(file)).unwrap(),

@@ -150,16 +150,38 @@ pub(super) fn compare(
     cases: &[(String, Node)],
     seed: impl Fn(&mut Frames),
 ) -> Vec<(String, Comparison)> {
+    compare_with_digest(family, cases, |node| document_digest(harness(), node), seed)
+}
+
+pub(super) fn compare_with_digest(
+    family: &str,
+    cases: &[(String, Node)],
+    digest: impl Fn(&Node) -> String,
+    seed: impl Fn(&mut Frames),
+) -> Vec<(String, Comparison)> {
     let mut failures = Vec::new();
     let capture = std::fs::read_to_string(data_path(&format!("controls-{family}.tsv"))).unwrap();
     assert_eq!(capture.lines().count(), cases.len());
     for ((name, node), row) in cases.iter().zip(capture.lines()) {
         let mut fields = row.split('\t');
         assert_eq!(fields.next().unwrap(), name);
-        assert_eq!(fields.next().unwrap(), document_digest(harness(), node));
+        assert_eq!(fields.next().unwrap(), digest(node));
         let expected = parse_frames(0, fields).unwrap();
-        let Reading::Frames(mut actual) = read_for(harness(), node).unwrap() else {
-            panic!("{name}: no frames");
+        // A control the engine does not read as frames differs with no
+        // field named.
+        let mut actual = match read_for(harness(), node) {
+            Ok(Reading::Frames(actual)) => actual,
+            other => {
+                println!("{name}: no frames: {other:?}");
+                failures.push((
+                    name.clone(),
+                    Comparison {
+                        difference: None,
+                        unpublished: 1,
+                    },
+                ));
+                continue;
+            }
         };
         seed(&mut actual);
         let result = compare_all(&expected, &actual);
@@ -168,6 +190,35 @@ pub(super) fn compare(
         }
     }
     failures
+}
+
+/// Compares a generated list with the one kept in the tree, row by row, or
+/// writes it with `EXACT_CONTROLS_REFRESH` set.
+pub(super) fn matches_kept(file: &str, current: &str) {
+    let path = data_path(file);
+    if std::env::var_os("EXACT_CONTROLS_REFRESH").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        atomic_write(&path, current).unwrap();
+        return;
+    }
+    let kept = std::fs::read_to_string(&path).unwrap_or_default();
+    if kept == current {
+        return;
+    }
+    let rows = |text: &'_ str| -> std::collections::BTreeSet<String> {
+        text.lines().map(str::to_owned).collect()
+    };
+    let (kept, current) = (rows(&kept), rows(current));
+    let list = |rows: Vec<&String>| {
+        let shown: Vec<_> = rows.iter().take(20).map(|r| r.as_str()).collect();
+        format!("{} rows\n{}", rows.len(), shown.join("\n"))
+    };
+    panic!(
+        "{file} is not the list the controls give; refresh it with \
+         EXACT_CONTROLS_REFRESH=1 and read the change\nnot kept: {}\nkept and gone: {}",
+        list(current.difference(&kept).collect()),
+        list(kept.difference(&current).collect()),
+    );
 }
 
 #[test]

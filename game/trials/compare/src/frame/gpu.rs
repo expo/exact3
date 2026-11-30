@@ -20,6 +20,8 @@ pub const SIZE: [u32; 2] = [1280, 720];
 /// The edge of a cube in the scene, as exact2's `Mesh::cube(1.0)`.
 pub const SIDE: f32 = 1.0;
 const TARGET: u32 = 0;
+/// The surface a scene presents to.
+pub const SURFACE: SurfaceId = SurfaceId(TARGET);
 const FENCE: u32 = 1;
 
 /// What one frame cost and carried.
@@ -60,12 +62,13 @@ pub fn cpu() -> u64 {
     0
 }
 
-/// A drawn scene, its renderer and a device.
-pub struct Scene {
+/// A drawn scene, its renderer and a device: the reference executor's, or
+/// another's that a caller made.
+pub struct Scene<D: Device = WgpuDevice> {
     pub sim: Sim,
     pub view: View,
     pub renderer: Renderer,
-    device: WgpuDevice,
+    device: D,
     submitted: u64,
     changing: Option<u64>,
 }
@@ -123,6 +126,16 @@ fn replies(replies: Vec<exact_gpu_device::Reply>) -> Result<Vec<ReplyBody>, Stri
     Ok(out)
 }
 
+/// The scene's world of `args`.
+pub fn sim(args: DrawnArgs) -> Result<Sim, String> {
+    if args.turning == super::Turning::SpinReads {
+        Sim::new::<super::SpinReads>(args, SEED, Identity::default())
+    } else {
+        Sim::new::<Drawn>(args, SEED, Identity::default())
+    }
+    .map_err(|e| format!("the scene does not register: {e:?}"))
+}
+
 impl Scene {
     /// The scene of `args` with cubes `side` units across, on a view of `size`.
     pub fn new(args: DrawnArgs, side: f32, [width, height]: [u32; 2]) -> Result<Scene, String> {
@@ -131,14 +144,23 @@ impl Scene {
         let generation = device.generation();
         let extent = Extent { width, height };
         device.attach(SurfaceId(TARGET), Handle::new(TARGET, generation), extent)?;
-        let sim = if args.turning == super::Turning::SpinReads {
-            Sim::new::<super::SpinReads>(args, SEED, Identity::default())
-        } else {
-            Sim::new::<Drawn>(args, SEED, Identity::default())
-        }
-        .map_err(|e| format!("the scene does not register: {e:?}"))?;
         let mut renderer = Renderer::new(Capabilities::default(), generation, 1);
         renderer.add(cube(side));
+        Scene::on(device, renderer, args, [width, height])
+    }
+}
+
+impl<D: Device> Scene<D> {
+    /// The scene of `args` drawn by `renderer` on `device`, whose surface
+    /// [`SURFACE`] is attached, on a view of `size`.
+    pub fn on(
+        device: D,
+        renderer: Renderer,
+        args: DrawnArgs,
+        [width, height]: [u32; 2],
+    ) -> Result<Scene<D>, String> {
+        let generation = device.generation();
+        let sim = sim(args)?;
         let size = Size {
             width: width as f32,
             height: height as f32,
@@ -313,10 +335,14 @@ impl Scene {
     }
 }
 
+/// One cell's readings on the reference executor.
+pub fn cell(args: DrawnArgs) -> Result<(), String> {
+    readings(Scene::new(args, SIDE, SIZE)?)
+}
+
 /// One cell's readings: the measured frames after the warm-up, each through
 /// `Renderer::advance`, then as many again with the advance timed in its parts.
-pub fn cell(args: DrawnArgs) -> Result<(), String> {
-    let mut scene = Scene::new(args, SIDE, SIZE)?;
+pub fn readings<D: Device>(mut scene: Scene<D>) -> Result<(), String> {
     for _ in 0..WARM {
         scene.frame()?;
     }

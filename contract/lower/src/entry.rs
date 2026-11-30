@@ -25,27 +25,18 @@ pub fn lower(
 /// the same control appearance decisions as the plan.
 pub fn lower_all(
     checked: &Checked<'_>,
-    analysis: &Analysis,
+    _analysis: &Analysis,
     asset_root: Option<&Path>,
     capture: impl Into<CaptureSites>,
     profile: Profile,
     warned: Option<&mut Vec<LowerError>>,
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
     check_collection_port(checked.file).map_err(|error| vec![error])?;
-    lower_for_port(
-        checked,
-        analysis,
-        asset_root,
-        capture.into(),
-        profile,
-        warned,
-        None,
-    )
+    lower_for_port(checked, asset_root, capture.into(), profile, warned, None)
 }
 
 fn lower_for_port(
     checked: &Checked<'_>,
-    analysis: &Analysis,
     asset_root: Option<&Path>,
     capture: CaptureSites,
     profile: Profile,
@@ -66,7 +57,6 @@ fn lower_for_port(
     let mut text_styles = warnings::TextStyles::new();
     let result = lower_with_sites(
         checked,
-        analysis,
         asset_root,
         capture,
         profile,
@@ -136,19 +126,17 @@ fn lower_selected(
         return lower_all(checked, analysis, asset_root, capture, Profile::Web, None)
             .map(|(plan, sites)| (LoweredPlan::Ordinary(plan), sites));
     };
-    lower_origin(checked, analysis, asset_root, capture, &mut origin)
+    lower_origin(checked, asset_root, capture, &mut origin)
 }
 
 pub(super) fn lower_origin(
     checked: &Checked<'_>,
-    analysis: &Analysis,
     asset_root: Option<&Path>,
     capture: CaptureSites,
     origin: &mut Origin,
 ) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
     let (plan, sites) = lower_for_port(
         checked,
-        analysis,
         asset_root,
         capture,
         Profile::Web,

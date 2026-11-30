@@ -37,3 +37,8 @@ pub extern "C" fn physics_point_hull_digest() -> u64 {
 pub extern "C" fn physics_free_digest() -> u64 {
     free::read_family(1000, |_| {}).unwrap()
 }
+
+#[no_mangle]
+pub extern "C" fn physics_heightfield_digest() -> u64 {
+    scene::earlier_save()
+}

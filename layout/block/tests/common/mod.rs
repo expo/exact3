@@ -58,24 +58,10 @@ pub fn line_summaries(
     arena: &FragmentArena,
     f: &Fragment,
 ) -> Vec<(usize, LayoutUnit, LayoutUnit, LayoutUnit)> {
-    let payload = arena.lines(f.lines.unwrap());
-    let mut bytes = payload.as_slice();
-    let mut out = vec![];
-    while !bytes.is_empty() {
-        let count =
-            |p: &[u8]| usize::try_from(u64::from_le_bytes(p[..8].try_into().unwrap())).unwrap();
-        let unit = |p: &[u8]| LayoutUnit::from_raw(i32::from_le_bytes(p[..4].try_into().unwrap()));
-        out.push((
-            count(&bytes[8..]),
-            unit(&bytes[32..]),
-            unit(&bytes[36..]),
-            unit(&bytes[48..]),
-        ));
-        let glyphs = count(&bytes[53..]);
-        // The glyphs, then the line's scrollable inline extent.
-        bytes = &bytes[61 + 48 * glyphs + 8..];
-        let atomics = count(bytes);
-        bytes = &bytes[8 + 40 * atomics..];
-    }
-    out
+    arena.with_lines(f.lines.unwrap(), |lines| {
+        lines
+            .iter()
+            .map(|l| (l.bytes.end, l.origin.x, l.origin.y, l.used))
+            .collect()
+    })
 }

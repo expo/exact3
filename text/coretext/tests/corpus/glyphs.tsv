@@ -1,0 +1,37 @@
+# The pinned glyph corpus of LLP 1186 step 5, read by tests/spike.rs. Fields are tab-separated.
+# face: PostScript name (`system` is the system font), digest of its shaping tables.
+# fixture: id, face, embedding level, operation (`whole`, or `cut:N` for the two lines a cut at byte N makes), text, glyph ids, glyph names.
+# paragraph: id, face, direction, text; laid out at 20 widths with words allowed to break.
+# Pinned on macOS 27.2.1 (26B131), arm64.
+face	system	1dce7bfb7cbc60fd
+face	HelveticaNeue	f41d612c5a79316d
+face	GeezaPro	38d3f68e8d5c6fa8
+face	NotoNastaliqUrdu	6f10e9dfb2704776
+face	KohinoorDevanagari-Regular	8931fb047f7ba94a
+face	Thonburi	5d612bbdf2b0f95d
+face	PingFangSC-Regular	741fdaa0da2a94a1
+face	AppleColorEmoji	5e6b50dff690ffe9
+fixture	fi-whole	HelveticaNeue	0	whole	fi	196	fi
+fixture	fi-cut	HelveticaNeue	0	cut:1	fi	77 80	f i
+fixture	kerned-pair	HelveticaNeue	0	whole	AV	40 61	A V
+fixture	kerned-pair-cut	HelveticaNeue	0	cut:1	AV	40 61	A V
+fixture	alternate-colon	system	0	whole	12:30	1310 1312 1778 1313 1308	one two colon.uc three zero
+fixture	alternate-colon-cut	system	0	cut:3	12:30	1310 1312 1449 1313 1308	one two colon three zero
+fixture	arabic-word	GeezaPro	1	whole	بيت	251 364 243	u062a.final.teh u064a.medial.yeh u0628.initial.beh
+fixture	arabic-word-cut-alone	GeezaPro	1	cut:2	بيت	242 251 363	u0628.beh u062a.final.teh u064a.initial.yeh
+fixture	nastaliq-word	NotoNastaliqUrdu	1	whole	بیت	12 233 15 366 115 972 303	TwoDotsAboveNS BehxFin TwoDotsBelowNS BehxMed.inT2outT2 OneDotBelowAltNS sp0 BehxIni.outT2
+fixture	nastaliq-word-cut-alone	NotoNastaliqUrdu	1	cut:2	بیت	14 232 12 259 15 972 304	OneDotBelowNS BehxSep TwoDotsAboveNS BehxFin.soft TwoDotsBelowNS sp0 BehxIni.outT2B
+fixture	devanagari-conjunct	KohinoorDevanagari-Regular	0	whole	क्षि हिंदी	787 85 1 780 83 846 68 29	uni093F.alt12 uni0915094D0937 space uni093F.alt05 uni0939 uni0902.matrai uni0926 uni0940
+fixture	thai-marks	Thonburi	0	whole	ไม่มี	94 1097 1110	saraaimaimalaithai momathai_maiekthai momathai_saraiithai
+fixture	cjk	PingFangSC-Regular	0	whole	这是。	240 215 177	gid240 gid215 gid177
+fixture	emoji-joined	AppleColorEmoji	0	whole	👨‍👩‍👧‍👦🇯🇵	3237 491	u1F9D1_u1F9D1_u1F9D2_u1F9D2 u1F1EF_u1F1F5
+paragraph	latin-kerning	HelveticaNeue	ltr	AVATAR Type Wave To Ty Va AWAY office affluent waffle efficient fjord file flow
+paragraph	latin-alternates	system	ltr	At 12:30 the ratio was 3:2 and the clock read 9:41 then 10:45 and 23:59 again
+paragraph	latin-soft-hyphens	HelveticaNeue	ltr	An extra­ordinarily long hyphen­ated af­fix and an in­ef­fi­cient of­fice
+paragraph	arabic	GeezaPro	rtl	هذا نص عربي قصير لاختبار الالتفاف الطارئ داخل الكلمات الطويلة والمتوسطة
+paragraph	nastaliq	NotoNastaliqUrdu	rtl	یہ اردو نستعلیق متن کی ایک مختصر مثال ہے جو لفظوں کے اندر ٹوٹتی ہے
+paragraph	devanagari	KohinoorDevanagari-Regular	ltr	हिंदी में यह एक छोटा वाक्य है जो क्षितिज पर स्थित शब्दों के बीच टूटता है
+paragraph	thai	Thonburi	ltr	ภาษาไทยไม่มีช่องว่างระหว่างคำในประโยคเดียวกัน
+paragraph	cjk	PingFangSC-Regular	ltr	这是一个测试，用于检查换行。这是另一个句子，里面有标点符号。
+paragraph	emoji	system	ltr	family 👨‍👩‍👧‍👦 flags 🇯🇵🇺🇸 thumbs 👍🏽 done
+paragraph	mixed-directions	system	ltr	The title is مرحبا بالعالم in Arabic and שלום עולם in Hebrew.

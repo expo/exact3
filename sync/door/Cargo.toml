@@ -1,0 +1,22 @@
+[package]
+name = "exact-sync-door"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+exact-collection-api = { path = "../../store/collection-api" }
+exact-collection-door = { path = "../../engine/api/collections" }
+exact-store-api = { path = "../../store/api" }
+exact-sync-api = { path = "../api" }
+exact-sync-device = { path = "../device" }
+exact-sync-writer = { path = "../writer" }
+
+[target.'cfg(unix)'.dev-dependencies]
+exact-partition-writer = { path = "../../engine/partition-writer" }
+exact-store-file-host = { path = "../../store/file-host" }
+exact-store-sqlite = { path = "../../store/sqlite" }
+exact-sync-client = { path = "../client" }
+exact-sync-reference = { path = "../reference" }
+tempfile = "3"

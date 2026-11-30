@@ -482,6 +482,29 @@ fn seeded_an_instruction_newer_than_its_schedule_is_refused() {
             );
         }
     }
+    for (op, args) in [
+        (ArgumentCount, &[0][..]),
+        (Construct, &[0, 1, 2, 3, 2]),
+        (DefineField, &[0, 1, 2]),
+        (PrivateField, &[0, 1, 2]),
+        (PrivateGet, &[0, 1, 2]),
+        (PrivateSet, &[0, 1, 2]),
+        (PrivateHas, &[0, 1, 2]),
+        (MaterializeIterator, &[0, 1, 2, 3]),
+        (IsForwardingThunk, &[0, 1]),
+        (LazyArrayLen, &[0, 1]),
+        (EnsureArray, &[0]),
+        (ObjectFromSpread, &[0, 1, 0, 2, 2]),
+        (CallStackClosure, &[0, 1, 0, 2, 0]),
+    ] {
+        assert!(program(op, args, 11).is_ok(), "{op:?}");
+        for schedule in [10, 9, 8] {
+            assert!(
+                matches!(program(op, args, schedule), Err(e) if e.message.contains("newer than the fuel schedule")),
+                "{op:?} under schedule {schedule}"
+            );
+        }
+    }
     assert!(program(Move, &[0, 1], 8).is_ok());
     for (op, args, refusal) in [
         (NewFunction, &[0, 0, 1, 1, 0][..], "function capture count"),
@@ -502,19 +525,40 @@ fn seeded_an_instruction_newer_than_its_schedule_is_refused() {
             "{op:?} {args:?}"
         );
     }
+    assert!(
+        matches!(program(ObjectFromSpread, &[0, 1, 0, 2, 1], 11), Err(e) if e.message.contains("one value for each of at most 64 fields"))
+    );
+    let mut caller = Function::new("run", 4);
+    caller.emit(CallStackClosure, &[0, 1, 1, 2, 0]);
+    caller.emit(Return, &[0]);
+    let mut bad_thunk = Function::new("", 2);
+    bad_thunk.emit(LoadClosure, &[1]);
+    bad_thunk.emit(Return, &[1]);
+    let bad = BytecodeArtifact::new(vec![caller, bad_thunk]).encode();
+    assert!(
+        matches!(Realm::verify_bytecode(&bad), Err(e) if e.message.contains("stack closure contract"))
+    );
 }
 
 #[test]
 fn seeded_snapshot_digest_and_rehashed_corruption() {
-    let r = load(
-        BytecodeArtifact::new(vec![body("main", 1, &[(Return, &[0])])]),
-        // The recorded budgets are part of the pinned image bytes.
-        Limits {
-            call_fuel: 1_000_000,
-            task_fuel: 1_000_000,
-            ..Limits::default()
-        },
+    let p = BytecodeArtifact::new(vec![body("main", 1, &[(Return, &[0])])]);
+    let limits = Limits {
+        call_fuel: 1_000_000,
+        task_fuel: 1_000_000,
+        ..Limits::default()
+    };
+    // The program and its fuel schedule are part of the image digest.
+    let current = image(&load(p.clone(), limits));
+    assert_eq!(
+        format!("{:x}", Sha256::digest(&current.bytes)),
+        "d9fe9d95ba64a0d15d64976f517a01970c9be3410f98b5fd10915a03f808e138"
     );
+    let mut previous_program = p.encode();
+    previous_program[8..12].copy_from_slice(&10u32.to_le_bytes());
+    let mut r = Realm::new(limits, Default::default());
+    r.load(Realm::verify_bytecode(&previous_program).unwrap())
+        .unwrap();
     let encoded = image(&r);
     assert_eq!(
         encoded.digest,

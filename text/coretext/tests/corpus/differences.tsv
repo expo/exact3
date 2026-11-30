@@ -1,0 +1,55 @@
+# The paragraphs whose line ends differ from TextKit 2's, each in a class LLP 1186 §5.7 names, read by tests/judge.rs.
+# Fields are tab-separated: corpus (`measured` or `generated`), paragraph id, face (a PostScript name, or empty for the system font),
+# then for each class, in the order tests/judge.rs lists them, the number of widths at which the paragraph differs in it,
+# and a digest of both readers' whole sequences of line ends at those widths.
+# Pinned on macOS 27.2.1 (26B131), arm64.
+measured	ja-kumo-no-ito#4		0	0	1	0	28fac3aa5ab61c2a
+measured	ja-rashomon#5		0	0	2	0	272b3e47ac552b3b
+measured	ja-rashomon#7		0	0	1	0	33dc388b64c5b689
+measured	km-prachum-reuang-preng-khmer-volume-7-stories-1-10#2		10	0	0	0	8916338354471ad4
+measured	km-prachum-reuang-preng-khmer-volume-7-stories-1-10#2	KhmerSangamMN	8	0	0	0	ee89c3f83fadcfd5
+measured	ko-sonagi#53	AppleSDGothicNeo-Regular	0	0	1	0	aac7ae0a278f05b2
+measured	long-09		0	2	0	0	bd6f8faeecca2f6b
+measured	long-10		0	1	0	0	cd4a1a4c5d341820
+measured	mixed-app-text#2		0	4	0	0	40e9e22c146945a6
+measured	mixed-app-text#2	HelveticaNeue	0	4	0	0	3a6507b68e577a9d
+measured	mixed-app-text#4	HelveticaNeue	0	0	0	1	cc9b56f19f7fe6b7
+measured	my-bad-deeds-return-to-you-teacher#1		8	0	0	0	50b77513069ab081
+measured	my-bad-deeds-return-to-you-teacher#1	MyanmarMN	7	0	0	0	fb0958cf724174ab
+measured	my-bad-deeds-return-to-you-teacher#2		12	0	0	0	95596e6dbb79f04e
+measured	my-bad-deeds-return-to-you-teacher#2	MyanmarMN	9	0	0	0	255000ba3f3bae02
+measured	my-bad-deeds-return-to-you-teacher#3		10	0	0	0	38b98b42bc88de72
+measured	my-bad-deeds-return-to-you-teacher#3	MyanmarMN	9	0	0	0	9a7860248a5b3182
+measured	my-bad-deeds-return-to-you-teacher#4		11	0	0	0	80486b7e19003a86
+measured	my-bad-deeds-return-to-you-teacher#4	MyanmarMN	12	0	0	0	e5fa817b1429d7ba
+measured	my-bad-deeds-return-to-you-teacher#5		4	0	0	0	d3cac67484316487
+measured	my-bad-deeds-return-to-you-teacher#5	MyanmarMN	2	0	0	0	bba5242b0feecd28
+measured	my-cunning-heron-teacher#1		10	0	0	0	94507193efc44a08
+measured	my-cunning-heron-teacher#1	MyanmarMN	10	0	0	0	49b273c36d1f714e
+measured	my-cunning-heron-teacher#2		9	0	0	0	f0ad34f9eaf2b639
+measured	my-cunning-heron-teacher#2	MyanmarMN	11	0	0	0	53619265b945142f
+measured	my-cunning-heron-teacher#3		11	0	0	0	3452998bea063df9
+measured	my-cunning-heron-teacher#3	MyanmarMN	9	0	0	0	9687912254ec467e
+measured	my-cunning-heron-teacher#4		9	0	0	0	0cc560c0c4e0a722
+measured	my-cunning-heron-teacher#4	MyanmarMN	12	0	0	0	d7628bed8016e9cb
+measured	my-cunning-heron-teacher#5		6	0	0	0	4255f51eede2a3b2
+measured	my-cunning-heron-teacher#5	MyanmarMN	9	0	0	0	19dcd3a55218f7b3
+measured	my-cunning-heron-teacher#6		10	0	0	0	cb0f4316f7813468
+measured	my-cunning-heron-teacher#6	MyanmarMN	8	0	0	0	26c28df23cca09aa
+measured	my-cunning-heron-teacher#7		2	0	0	0	f684b0e9ed112b4d
+measured	my-cunning-heron-teacher#7	MyanmarMN	2	0	0	0	5865d90c41ccdbba
+measured	punct-05		0	0	0	1	f1a46f8d650191d6
+measured	punct-08		0	0	0	7	d40a2c0b4bcaffea
+measured	punct-13		0	0	0	2	8bf352ec247e64c3
+measured	punct-14		0	0	0	5	44672c393b181791
+measured	zh-zhufu#1		0	0	1	0	72b5959fc6b2b0dc
+measured	zh-zhufu#15		0	0	2	0	0f570e8549b4d611
+measured	zh-zhufu#2		0	0	2	0	2f0eed0272be2f88
+generated	generated 12.0		0	167	0	0	1c391481ce12b604
+generated	generated 12.1		0	117	0	0	cc6760a256fe3648
+generated	generated 12.2		0	128	0	0	42a7a5732e0f92d4
+generated	generated 12.3		0	169	0	0	8ffcf7377a7cc7f6
+generated	generated 12.4		0	34	0	0	d41398596f5de474
+generated	generated 12.5		0	180	0	0	351b7cd31366024c
+generated	generated 12.6		0	192	0	0	a16427231ccb73c3
+generated	generated 12.7		0	83	0	0	0d7aee26dbb0cc03

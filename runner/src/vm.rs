@@ -1269,5 +1269,7 @@ impl Trap {
         }
     }
 }
+#[doc(hidden)]
+pub(crate) mod marked;
 #[cfg(test)]
 mod unsettled_tests;

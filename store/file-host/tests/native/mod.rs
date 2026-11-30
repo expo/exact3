@@ -28,6 +28,44 @@ fn image(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 }
 
 #[test]
+fn a_refused_epoch_leaves_a_closed_store_readable() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path();
+    let host = NativeDirectory::new(7, Default::default());
+    let keys = ["first", "second", "third"];
+    let mut writer = host.create(path, 11, 6).unwrap();
+    for key in keys {
+        writer.commit(&row(key, 5), Durability::Strict).unwrap();
+    }
+    host.close(writer).unwrap();
+    let before = image(path);
+
+    let refusal = match host.open(path, u64::MAX) {
+        Err(refusal) => Some(refusal),
+        Ok(writer) => {
+            for key in keys {
+                assert_eq!(writer.get(key.as_bytes()).unwrap(), Some(vec![0x61; 5]));
+            }
+            host.close(writer).unwrap();
+            None
+        }
+    };
+    let after = host.open(path, 6).map(|writer| {
+        for key in keys {
+            assert_eq!(writer.get(key.as_bytes()).unwrap(), Some(vec![0x61; 5]));
+        }
+    });
+    assert_eq!(
+        (refusal, after),
+        (
+            Some(Refusal::CannotRecover("the epoch cannot advance".into())),
+            Ok(())
+        )
+    );
+    assert!(image(path) == before);
+}
+
+#[test]
 fn final_strict_group_is_required() {
     for copy in [false, true] {
         let root = tempfile::tempdir().unwrap();
@@ -87,7 +125,9 @@ fn formats_refuse_before_mutation() {
     ] {
         assert_eq!(
             refusal,
-            Some(Refusal::UnsupportedFormat { version: 1 }),
+            Some(Refusal::DifferentStoreKind {
+                found: exact_store_api::StoreKind::NumberedFiles,
+            }),
             "format 2 must identify format 1"
         );
         assert_eq!(image(path), original);
@@ -97,7 +137,12 @@ fn formats_refuse_before_mutation() {
     for path in [root.path().to_owned(), native.active(root.path()).unwrap()] {
         let original = image(&path);
         for refusal in [legacy.open(&path, 2).err(), legacy.destroy(&path).err()] {
-            assert_eq!(refusal, Some(Refusal::UnsupportedFormat { version: 2 }));
+            assert_eq!(
+                refusal,
+                Some(Refusal::DifferentStoreKind {
+                    found: exact_store_api::StoreKind::NativeFileDirectory,
+                })
+            );
             assert_eq!(image(&path), original);
         }
     }
@@ -116,7 +161,7 @@ fn missing_files_never_create_a_partition() {
     let active = host.active(root.path()).unwrap();
     let slots = active.join("0");
     let original = fs::read(&slots).unwrap();
-    assert_eq!(original.len(), 6 * 4096);
+    assert_eq!(original.len(), 7 * 4096);
     fs::remove_file(&slots).unwrap();
     let damaged = image(root.path());
     assert!(
@@ -783,7 +828,11 @@ fn format_one_never_touches_a_format_two_directory() {
             ("open", legacy.open(&active, 1).err()),
             ("destroy", legacy.destroy(&active).err()),
         ] {
-            if refusal != Some(Refusal::UnsupportedFormat { version: 2 }) {
+            if refusal
+                != Some(Refusal::DifferentStoreKind {
+                    found: exact_store_api::StoreKind::NativeFileDirectory,
+                })
+            {
                 failures.push(format!("{case}: format 1 {call} answered {refusal:?}"));
             }
             if image(root.path()) != before {

@@ -1,5 +1,6 @@
 import { assertBunVersion } from '../../../web/bun-pin.mjs';
 assertBunVersion();
+import { cargoArtifact } from '../../../scripts/artifact.mjs';
 import assert from 'node:assert/strict';
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -9,6 +10,7 @@ import { Steps } from '../../../web/tests/steps.mjs';
 const { NIGHTLY, NIGHTLY_CARGO, NIGHTLY_RUSTC, optimizeWasm, serve } = await import('../../../web/build.mjs');
 import { stripNames } from '../../../web/build-ledger.mjs';
 import { ordinaryWorker, stationaryAcceptance } from './ordinary.mjs';
+import { timedFrame } from './frame-call.mjs';
 const { countAllocations } = await import('../../../../gpu/ring/tests/allocations.mjs');
 
 const root = 'game/trials/compare/browser';
@@ -35,15 +37,14 @@ const packages = option('--speed', '').split(',').filter(Boolean);
 assert(packages.every(p => ['render-core', 'store', 'core'].includes(p.split(':')[0])));
 const overrides = packages.flatMap(p => { const [name, level = '3'] = p.split(':'); assert(['1', '2', '3', 's', 'z'].includes(level)); return ['--config', `profile.release.package.exact-game-${name}.opt-level=${isNaN(Number(level)) ? JSON.stringify(level) : level}`]; });
 if (!process.argv.includes('--reuse')) {
-await run(['cargo', 'build', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-compare-browser', '--release', '--target', 'wasm32-unknown-unknown', ...NIGHTLY_CARGO, ...overrides], wasmEnv);
-await writeFile(`${dist}/fixture.wasm`, stripNames(await optimizeWasm(`${target}/wasm32-unknown-unknown/release/exact_game_compare_browser.wasm`, false)));
+const path = await cargoArtifact(['build', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-compare-browser', '--release', '--target', 'wasm32-unknown-unknown', ...NIGHTLY_CARGO, ...overrides],
+  { name: 'exact_game_compare_browser', kind: 'cdylib', extension: 'wasm' }, { env: wasmEnv });
+await writeFile(`${dist}/fixture.wasm`, stripNames(await optimizeWasm(path, false)));
 const argumentsRows = (await run(['cargo', 'run', '--quiet', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-compare-browser', '--example', 'arguments'])).trim().split('\n').map(JSON.parse);
 assert.equal(argumentsRows.length, 16);
 await writeFile(`${dist}/arguments.json`, JSON.stringify(argumentsRows));
 let ring = await readFile('gpu/ring/ring.mjs', 'utf8');
-const needle = "if(frame(pointer,view,phase)!==0)fail('encoder refused frame; read its message');";
-assert.equal(ring.split(needle).length, 2, 'one measured frame call');
-ring = ring.replace(needle, `const t=performance.now();${needle}globalThis.frameMicros=(performance.now()-t)*1000;`);
+ring = timedFrame(ring);
 if (seed === 'ring-allocation') ring = ring.replace('staged=work.objects;', 'staged=work.objects;void [];');
 if (uploads) ring = countAllocations(ring);
 await writeFile(`${dist}/ring/ring.mjs`, ring);

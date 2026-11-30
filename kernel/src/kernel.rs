@@ -353,7 +353,7 @@ pub struct Kernel {
     provisional_layouts: u64,
     receipts: VecDeque<RetainedReceipt>,
     publication: publication::Publication,
-    document_commit: Option<Box<txn::DocumentCommit>>,
+    document_commit: Option<Box<dyn document::Stage>>,
     region: Option<crate::region::RegionState>,
     region_leases: crate::region::RegionLeases,
     /// A kernel with layout on demand builds the engine only when a layout

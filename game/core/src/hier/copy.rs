@@ -117,11 +117,8 @@ pub(crate) fn union(a: &[u32], b: &[u32], out: &mut Vec<u32>) -> u64 {
 }
 
 impl World {
-    /// The world pose the step would give an entity for its chain's transforms as
-    /// they are now, composed from the root down by the step's own arithmetic
-    /// (`frame_now`); `None` for one with no transform, which the step gives none.
-    /// What a system reads of where an entity is before the step has run. Its work
-    /// is the entity's ancestors.
+    /// The admitted world pose from the chain's current transforms, including writes
+    /// made during this tick. Walks the ancestors. Returns `None` without a transform.
     #[inline]
     pub fn pose_now(&self, e: Entity) -> Option<crate::math::Pose> {
         super::local(self, e)?;

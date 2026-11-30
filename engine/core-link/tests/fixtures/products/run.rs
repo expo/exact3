@@ -22,8 +22,15 @@ pub fn run_with<const DATA: bool>(
         .nth(1)
         .expect("supply the compiled plan");
     let p = Plan::decode(&std::fs::read(path).unwrap()).unwrap();
-    let mut session =
-        exact_core_plan::boot_product::<DATA>(&p, 1, Default::default(), "/", 0., links).unwrap();
+    let mut session = exact_core_plan::boot_product::<DATA>(
+        &p,
+        1,
+        Default::default(),
+        "/",
+        0.,
+        links.in_column(exact_core_plan::StyleColumn::Web),
+    )
+    .unwrap();
     settle(&mut session);
     for (i, action) in p.actions.iter().enumerate() {
         if action.params.len == 0 {

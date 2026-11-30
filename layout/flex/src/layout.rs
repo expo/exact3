@@ -35,7 +35,7 @@ enum Phase {
     MinimumAnswer,
     Resolve,
     Cross,
-    CrossFitAnswer(U),
+    CrossFitAnswer(Available),
     CrossAnswer(bool),
     Pack,
     Place,
@@ -104,7 +104,7 @@ impl Layout {
     ) -> Result<Self, UnitDiagnostic> {
         let s = ctx.tree.style(node);
         let c = Container::new(s, &space, ctx.tree.calc_table())?;
-        let admission = Admission::new(node, s, c, &space, ctx.tree.calc_table());
+        let admission = Admission::new(node, s, &c, &space, ctx.tree.calc_table());
         let empty = ctx.tree.children(node).is_empty() && !rendered_text(ctx.tree, node);
         let intrinsic_ratio = s.aspect_ratio.is_some()
             && c.inner[1].is_none()
@@ -166,7 +166,7 @@ impl Layout {
     fn add_to_line(&mut self, ctx: &StepContext<'_>) {
         let item = self.items.last().unwrap();
         let s = ctx.tree.style(item.node);
-        let c = self.c;
+        let c = &self.c;
         let a = c.main;
         let target = Target::new(item.target(s));
         let extras = item.margin_sum(c, a) + i64::from(item.metrics.edges[item.axis].raw());
@@ -202,7 +202,7 @@ impl Layout {
             self.phase = Phase::BaseAnswer;
             return FrameStep::Ask(item.content_question(
                 ctx.tree.style(item.node),
-                self.c,
+                &self.c,
                 ctx,
                 self.space.env,
                 fitted_inline,
@@ -254,7 +254,7 @@ impl Layout {
             panic!("expected a flex item fragment")
         };
         let f = ctx.arena.get(id);
-        let c = self.c;
+        let c = &self.c;
         let b = 1 - c.main;
         let item = &mut self.items[self.i];
         let l = &mut self.lines[self.line];
@@ -293,7 +293,7 @@ impl Layout {
         self.phase = Phase::Cross;
     }
     fn pack(&mut self, s: &BoxStyle) {
-        let c = self.c;
+        let c = &self.c;
         let b = 1 - c.main;
         let free = i64::from(self.cross.raw()) - self.cross_sum;
         let n = self.lines.len();
@@ -319,7 +319,7 @@ impl Layout {
         self.phase = Phase::Place;
     }
     fn place(&mut self, ctx: &StepContext<'_>) -> FrameStep {
-        let c = self.c;
+        let c = &self.c;
         let a = c.main;
         let b = 1 - a;
         let l = &self.lines[self.line];
@@ -389,13 +389,20 @@ impl Layout {
         // With no aligned participant, a reversed row exports the
         // fallback of the item at its inline start, visited last.
         let reverse_row = c.main == 0 && c.flex_reverse[0];
-        if self.line == 0
+        let reverse_lines = c.main == 0 && c.flex_reverse[1];
+        let first_line = if reverse_lines {
+            self.lines.len() - 1
+        } else {
+            0
+        };
+        let last_line = self.lines.len() - 1 - first_line;
+        if self.line == first_line
             && (self.baselines.first.is_none() || !self.first_aligned && (aligned || reverse_row))
         {
             self.baselines.first = Some(block_start + f.baselines.first.unwrap_or(size[1]));
             self.first_aligned = aligned;
         }
-        if self.line + 1 == self.lines.len() && (!self.last_aligned || aligned) {
+        if self.line == last_line && (!self.last_aligned || aligned) {
             self.baselines.last = Some(block_start + f.baselines.last.unwrap_or(size[1]));
             self.last_aligned = aligned;
         }
@@ -428,17 +435,19 @@ impl Layout {
         FrameStep::Continue
     }
     fn position(&mut self, node: NodeKey, ctx: &StepContext<'_>) {
-        let c = self.c;
+        let c = &self.c;
         let parent = ctx.tree.style(ctx.node);
         let a = c.main;
         let b = 1 - a;
-        let mut alignments = [StaticAlignment::Near; 2];
-        alignments[physical(a, c.writing)] =
-            Packing::justify(parent.justify_content, c.flex_reverse[a])
-                .static_alignment(c.reverse[a]);
-        alignments[physical(b, c.writing)] =
-            cross_packing(align(parent, ctx.tree.style(node)), c.flex_reverse[b])
-                .static_alignment(c.reverse[b]);
+        let mut sides = [StaticAlignment::Near; 2];
+        sides[physical(a, c.writing)] = Packing::justify(parent.justify_content, c.flex_reverse[a])
+            .static_alignment(c.flex_reverse[a], c.reverse[a]);
+        let alignment = match align(parent, ctx.tree.style(node)) {
+            AlignItems::Baseline => AlignItems::Start,
+            other => other,
+        };
+        sides[physical(b, c.writing)] = cross_packing(alignment, c.flex_reverse[b])
+            .static_alignment(c.flex_reverse[b], c.reverse[b]);
         self.pending_oof.push_back(OutOfFlow {
             node,
             static_position: LayoutPoint {
@@ -448,7 +457,7 @@ impl Layout {
             static_writing: c.writing,
             static_rect: Some(StaticPositionRect {
                 size: physical_size(self.inner(), c.writing),
-                align: alignments,
+                align: sides,
             }),
             containing_block: None,
         });
@@ -480,7 +489,7 @@ impl Layout {
                 self.oof.push(entry);
                 return FrameStep::Continue;
             }
-            let c = self.c;
+            let c = &self.c;
             let b = c.metrics.border;
             let size = self.border_size();
             let cb = PositioningContainer {
@@ -525,7 +534,7 @@ impl Layout {
         }
     }
     fn border_size(&self) -> LayoutSize {
-        let c = self.c;
+        let c = &self.c;
         let inner = self.inner();
         physical_size(
             [inner[0] + c.metrics.edges[0], inner[1] + c.metrics.edges[1]],
@@ -541,7 +550,7 @@ impl Layout {
         ctx: &mut StepContext<'_>,
         #[cfg(debug_assertions)] budget: &mut Budget,
     ) -> FrameStep {
-        let c = self.c;
+        let c = &self.c;
         let a = c.main;
         let b = 1 - a;
         let parent = ctx.tree.style(ctx.node);
@@ -585,7 +594,7 @@ impl Layout {
                 {
                     let width = self.c.inner[0].unwrap();
                     self.c.definite[0] = true;
-                    self.space.available[0] = Available::Definite(width + c.metrics.edges[0]);
+                    self.space.available[0] = Available::Definite(width + self.c.metrics.edges[0]);
                 }
                 if self.c.definite[0] {
                     self.c.gap[0] =
@@ -688,7 +697,7 @@ impl Layout {
                 self.items
                     .last_mut()
                     .unwrap()
-                    .read_content(ctx, self.space.available[a]);
+                    .read_content(ctx, self.space.available[a], c);
                 self.add_to_line(ctx);
                 self.phase = Phase::Base;
             }
@@ -785,7 +794,7 @@ impl Layout {
             Phase::MinimumAnswer => {
                 self.proved &= a != 1 || ctx.child_proof != Some(HeightProof::Unproved);
                 let item = &mut self.items[self.i];
-                item.read_content(ctx, self.space.available[a]);
+                item.read_content(ctx, self.space.available[a], c);
                 self.targets[self.i].css.min = item.minimum.unwrap();
                 self.i += 1;
                 self.phase = Phase::Minimum;
@@ -825,7 +834,7 @@ impl Layout {
                     let measure =
                         item.stretch && (growing_ratio_cross || (stretch.is_none() && !self.fast));
                     self.phase = Phase::CrossAnswer(measure);
-                    let question = item.layout_question(
+                    let mut question = item.layout_question(
                         style,
                         c,
                         self.space.env,
@@ -834,46 +843,10 @@ impl Layout {
                         measure,
                         item.uses_ratio_content_floor(style) && !style.leaf_sizing.is_replaced(),
                     );
-                    if !item.stretch
-                        && item.axis == 1
-                        && parent.flex_wrap != FlexWrap::Nowrap
-                        && style.size[0] == LengthValue::Auto
-                        && style.aspect_ratio.is_none()
+                    if let Some(offer) =
+                        item.wrapped_cross_fit(style, c, ctx.tree, &self.space, &mut question.kind)
                     {
-                        // CSS Flexbox 1 §9.4: every item's hypothetical cross
-                        // size is fit-content at its resolved main size, not
-                        // only a stretched one's; an earlier probe had none.
-                        if let Some(offer) = item.cross_offer(c) {
-                            let mut space = item.base_space(style, c, self.space.env);
-                            let main = self.targets[self.i].size + item.metrics.edges[1];
-                            space.fixed = [None, Some((main, Definite(true)))];
-                            space.available = [offer, main].map(Available::Definite);
-                            space.ignore_own_size[0] = true;
-                            self.phase = Phase::CrossFitAnswer(offer);
-                            return FrameStep::Ask(Question {
-                                kind: QuestionKind::Intrinsic(intrinsic_input(
-                                    ctx.tree, item.node, &space,
-                                )),
-                                ..question
-                            });
-                        }
-                    }
-                    if item.stretch && parent.flex_wrap != FlexWrap::Nowrap {
-                        if let QuestionKind::Measure(space) = &question.kind {
-                            if let (1, None, Available::Definite(offer)) =
-                                (item.axis, space.fixed[0], space.available[0])
-                            {
-                                // CSS Flexbox 1 §9.4: hypothetical cross size
-                                // is fit-content at the resolved main size.
-                                self.phase = Phase::CrossFitAnswer(offer);
-                                return FrameStep::Ask(Question {
-                                    kind: QuestionKind::Intrinsic(intrinsic_input(
-                                        ctx.tree, item.node, space,
-                                    )),
-                                    ..question
-                                });
-                            }
-                        }
+                        self.phase = Phase::CrossFitAnswer(offer);
                     }
                     return FrameStep::Ask(question);
                 }
@@ -884,7 +857,14 @@ impl Layout {
                 };
                 let item = &mut self.items[self.i];
                 let style = ctx.tree.style(item.node);
-                let fitted = item.fitted_inline(offer, sizes);
+                let fitted = item.fitted_inline(
+                    match offer {
+                        Available::Definite(width) => width,
+                        Available::MaxContent => sizes.max_content,
+                        Available::MinContent => sizes.min_content,
+                    },
+                    sizes,
+                );
                 // A stretched item is measured and stretched later; any other
                 // keeps the fit-content size as its final cross size.
                 let measure = item.stretch;

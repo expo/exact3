@@ -707,7 +707,8 @@ fn exec_range(
                     None => (else_idx, else_idx),
                 };
                 let (mut st_t, mut st_e) = (st.clone(), st.clone());
-                (st_t.effects.clear(), st_e.effects.clear());
+                st_t.effects.clear();
+                st_e.effects.clear();
                 let (tc, nc) = (arena.mk_and(pc, cond), arena.mk_not(cond));
                 let ec = arena.mk_and(pc, nc);
                 exec_range(arena, vc, i + 1, then_end, tc, &mut st_t)?;

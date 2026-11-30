@@ -17,11 +17,15 @@ impl LayoutJob {
     /// question carries; their references are counted among the owners.
     pub fn state_text(&self) -> String {
         let LayoutJob {
+            tree,
+            registry: _,
+            writes,
+            state,
+        } = self;
+        let crate::job::JobState {
             session,
             generation,
             serial: _,
-            tree,
-            registry: _,
             arena,
             caches,
             observed,
@@ -36,11 +40,10 @@ impl LayoutJob {
             reclaim_next,
             accepted,
             cancellations: _,
-            writes,
             pending,
             shapes,
             shape_order,
-        } = self;
+        } = state;
         let mut out = format!("session {session} generation {generation}\n");
         tree.state_text(&mut out);
         let _ = writeln!(out, "calculations {:?}", tree.calc.expressions);

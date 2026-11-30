@@ -1,0 +1,35 @@
+routes nav
+  tab list "/"
+    detail "/detail"
+  tab other "/other"
+component App
+  state restored = 0
+  state opened = 0
+  action choose(tab: string)
+    nav = select(nav, tab)
+  action reveal
+    showModal("first-dialog")
+  action nested
+    opened = opened + 1
+    showModal("second-dialog")
+  action restoreFocus
+    restored = restored + 1
+  view
+    main navigationKey=`${top(nav).id}`
+      button press=choose("list") role="tab" testId="list"
+        text "List"
+      button press=choose("other") role="tab" testId="other"
+        text "Other"
+      button press=reveal testId="reveal"
+        text "Reveal"
+      input focus=restoreFocus aria-label="Previous focus" testId="opener"
+      text `${opened}` testId="opened"
+      text `${restored}` testId="restored"
+      dialog id="first-dialog" testId="first"
+        input focus=nested autofocus=true aria-label="First focus" testId="child"
+      dialog id="second-dialog" testId="second"
+        text "Second"
+      for tab in nav.tabs key=tab.name
+        for entry in tab.stack key=entry.id
+          column navigationKey=`${entry.id}` testId="pane"
+            text entry.name

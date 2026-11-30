@@ -1,18 +1,22 @@
 import { test, expect } from 'bun:test';
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { testSource } from '../../../../gpu/ring/tests/access.mjs';
 import { encodeFrame } from '../../../../gpu/ring/tests/frame-codec.mjs';
 import { hash } from '../../../../gpu/ring/ring.mjs';
 
 const ring = new URL('../../../../gpu/ring/', import.meta.url);
-const built = new URL('./target/pass-tests/', import.meta.url);
 const source = await readFile(new URL('ring.mjs', ring), 'utf8');
-await mkdir(built, { recursive: true });
 async function implementation(seed) {
   const needle = 'c.resolved ??=';
   if (seed) assert(source.includes(needle), 'descriptor seed must match');
   const text = seed ? source.replace(needle, 'c.resolved =') : source;
+  // Written outside the tree, so a blocking unit's inputs stay as they were while it runs, and in a directory
+  // of its own: the resolver remembers a directory's entries, and a file added after the first import is not found.
+  const built = pathToFileURL(`${await mkdtemp(join(tmpdir(), 'compare-pass-'))}/`);
   const file = new URL(`${seed ? 'seed' : 'kept'}.mjs`, built);
   await writeFile(file, testSource(text).replaceAll("from './", `from '${ring.href}`));
   return import(file.href);

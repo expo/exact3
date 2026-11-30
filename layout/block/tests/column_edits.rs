@@ -112,7 +112,10 @@ fn an_edit_cuts_only_the_columns_it_changes() {
                     let (_, cold) = read(&mut job, root);
                     assert_eq!(cold[0], u32::from(n));
                     let node = children[at];
-                    job.write(move |tree| edit(tree, node));
+                    assert_eq!(
+                        job.write(move |tree| edit(tree, node)),
+                        WriteDisposition::Applied
+                    );
                     if seeded {
                         job.arena().set_column_record(root, None);
                     }
@@ -270,7 +273,10 @@ fn edited_columns_equal_fresh_columns() {
             };
             ops.push(op);
             let mut shadow = children.clone();
-            job.write(move |t| apply(t, root, &mut shadow, op));
+            assert_eq!(
+                job.write(move |t| apply(t, root, &mut shadow, op)),
+                WriteDisposition::Applied
+            );
             let (id, work) = read(&mut job, root);
             taken_back += work[2];
             let (mut expected, _, mut fresh_children, _) = build(seed);
@@ -321,7 +327,7 @@ fn a_cancelled_layout_leaves_a_record_the_next_layout_can_trust() {
         }
     };
     let (a, b, c) = (children[10], children[40], children[63]);
-    job.write(widen(a, 5.));
+    assert_eq!(job.write(widen(a, 5.)), WriteDisposition::Applied);
     job.start(root, space(400), Solver::Block).unwrap();
     let mut slices = 0;
     while slices < 6 {
@@ -330,13 +336,13 @@ fn a_cancelled_layout_leaves_a_record_the_next_layout_can_trust() {
             other => panic!("the first edit's layout finished early: {other:?}"),
         }
     }
-    job.write(widen(b, 7.));
+    assert_eq!(job.write(widen(b, 7.)), WriteDisposition::Applied);
     let (id, _) = read(&mut job, root);
     let (mut expected, _, _) = fixture(64);
     widen(a, 5.)(&mut expected);
     widen(b, 7.)(&mut expected);
     assert_eq!(canonical(&job, id), fresh(expected, root));
-    job.write(widen(c, 9.));
+    assert_eq!(job.write(widen(c, 9.)), WriteDisposition::Applied);
     let (id, work) = read(&mut job, root);
     let (mut expected, _, _) = fixture(64);
     widen(a, 5.)(&mut expected);

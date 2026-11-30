@@ -1,0 +1,8 @@
+check = "cargo test --locked -p exact-js-vm --lib loop_differential::many_generated_cases_match_the_general_path -- --ignored --exact"
+
+gate = false
+
+package = "exact-js-vm"
+paths = ["js/vm", "js/vm-api", "js/compile", "js/syntax"]
+
+reason = "The run loop's differential at width: generated call sequences over what the loop answers or completes itself, each on the loop as built and on its general path at every fuel cut, at every heap limit a reservation asked for and at every limit that moves the mark reserve while a collection fills its stack, in fresh and warm realms, on host records, at the lifetime counter's edges and across a snapshot, restore and fork, in about twenty minutes."

@@ -427,6 +427,8 @@ layout_equality/size_cache.rs/multicol/0000015c/baseline	turn 22 #4 scrollport w
 layout_equality/size_cache.rs/multicol/0000015c/geometry	turn 22 #4 scrollport width expected 62.19389343261719 got 62.203125	62.203125	exact	eaa849ce10e4dc37
 layout_equality/size_cache.rs/multicol/0000015d/baseline	turn 28 #1 overflow x expected 0 got -22.625	-22	minimum-scroll-offset	91935ebb2d86dd4c
 layout_equality/size_cache.rs/multicol/0000015d/geometry	turn 28 #1 overflow x expected 0 got -22.625	-22	minimum-scroll-offset	e09381fc20dade7c
+layout_equality/size_cache.rs/multicol/0000015f/baseline	turn 5 #1 width expected 70.4000015258789 got 70.390625	70.390625	exact	30cd6359e66cd583
+layout_equality/size_cache.rs/multicol/0000015f/geometry	turn 5 #1 width expected 70.4000015258789 got 70.390625	70.390625	exact	30cd6359e66cd583
 layout_equality/size_cache.rs/multicol/00000162/baseline	turn 7 #25 width expected 27.010000228881836 got 27	27	exact	118ba58cdbccbb16
 layout_equality/size_cache.rs/multicol/00000162/geometry	turn 7 #25 width expected 27.010000228881836 got 27	27	exact	6aeb662f49c5b2f4
 layout_equality/size_cache.rs/multicol/00000163/baseline	turn 0 #11 scrollport height expected 188.1999969482422 got 188.1875	188.1875	exact	244ea0219b312fe3
@@ -1485,6 +1487,8 @@ layout_equality/size_cache.rs/random/000000e7/baseline	turn 16 #32 scrollport wi
 layout_equality/size_cache.rs/random/000000e7/geometry	turn 16 #32 scrollport width expected 36 got 36.015625	36.015625	exact	855f2a7ddc9bff87
 layout_equality/size_cache.rs/random/000000ea/baseline	turn 19 #1 scrollport height expected 399.3999938964844 got 399.390625	399.390625	exact	8ff564885f036295
 layout_equality/size_cache.rs/random/000000ea/geometry	turn 19 #1 scrollport height expected 399.3999938964844 got 399.390625	399.390625	exact	95b42c080747146d
+layout_equality/size_cache.rs/random/000000ec/baseline	turn 32 #1 width expected 9.399999618530273 got 9.390625	9.390625	exact	3517f164794398e3
+layout_equality/size_cache.rs/random/000000ec/geometry	turn 32 #1 width expected 9.399999618530273 got 9.390625	9.390625	exact	3517f164794398e3
 layout_equality/size_cache.rs/random/000000ed/baseline	turn 22 #38 width expected 95.99999237060547 got 96.015625	96.015625	exact	8e411356d38800bc
 layout_equality/size_cache.rs/random/000000ed/geometry	turn 22 #38 y expected 212.64999389648438 got 212.640625	212.640625	exact	d497a672d64a478a
 layout_equality/size_cache.rs/random/000000ee/baseline	turn 6 #1 content-width expected 352.29998779296875 got 355.3125	355	whole-pixel@0	59ce287bb7ae5872

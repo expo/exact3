@@ -20,7 +20,7 @@ mod fit;
 #[path = "lines.rs"]
 mod lines;
 #[path = "matrix.rs"]
-mod matrix;
+pub(super) mod matrix;
 #[path = "measured.rs"]
 mod measured;
 #[path = "roots.rs"]
@@ -56,6 +56,15 @@ pub fn scrolled(source: &str, edits: usize, ports: &[&str]) -> Outcome {
 
 /// As [`scrolled`], for a plan compiled with its files.
 pub fn compiled(plan: exact_plan::Plan, edits: usize, ports: &[&str]) -> Outcome {
+    compare_plan(plan, edits, ports, |_| {})
+}
+
+fn compare_plan(
+    plan: Plan,
+    edits: usize,
+    ports: &[&str],
+    read: impl FnOnce(&Host<Interim>),
+) -> Outcome {
     match exact_core_link::admit(&plan) {
         Ok(a) if a.missing.is_empty() => {}
         Ok(a) => {
@@ -73,6 +82,9 @@ pub fn compiled(plan: exact_plan::Plan, edits: usize, ports: &[&str]) -> Outcome
         }
     };
     open(&mut run, &mut core, &mut interim);
+    if !run.refused && interim.scene.header.revision != 0 {
+        read(&interim);
+    }
     for i in 0..edits {
         let step = format!("edit {i}");
         let found = [label(&mut core), label(&mut interim)];

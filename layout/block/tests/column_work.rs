@@ -70,11 +70,14 @@ fn sequential_column_work_counts_passes_and_exposes_edit_reflow() {
         assert!(!holds(n, n, std::array::from_fn(|i| cold[i] + repeated[i])));
         assert_eq!(read(&mut job, root).0, [0; 3]);
 
-        job.write(move |tree| {
-            let mut style = tree.style(center).clone();
-            style.size[0] = LengthValue::Px(3.);
-            tree.set_style(center, style);
-        });
+        assert_eq!(
+            job.write(move |tree| {
+                let mut style = tree.style(center).clone();
+                style.size[0] = LengthValue::Px(3.);
+                tree.set_style(center, style);
+            }),
+            WriteDisposition::Applied
+        );
         let start = Instant::now();
         let (edit, layout, _) = read(&mut job, root);
         let edit_time = start.elapsed();
@@ -91,11 +94,14 @@ fn one_track_bounds_a_whole_row_of_overflow_columns() {
     for n in [8, 64] {
         let make = || {
             let (mut job, root, _) = fixture(n);
-            job.write(move |tree| {
-                let mut style = tree.style(root).clone();
-                style.column_style_mut().count = NonZeroU16::new(2);
-                tree.set_style(root, style);
-            });
+            assert_eq!(
+                job.write(move |tree| {
+                    let mut style = tree.style(root).clone();
+                    style.column_style_mut().count = NonZeroU16::new(2);
+                    tree.set_style(root, style);
+                }),
+                WriteDisposition::Applied
+            );
             (job, root)
         };
         for repeat in [false, true] {

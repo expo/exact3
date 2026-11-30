@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { inspect } from './script-scope.mjs';
 
 const engine = Bun.env.EXACT_SCRIPT_SCOPE_BROWSER ?? 'chromium';
+const routeHref = Buffer.from((await Bun.file(new URL('../../src/route-href.js', import.meta.url)).text()).trimEnd());
 
 test('a free reference in an emitted script fails the document scope check', () => {
   const first = '<script>const items = [1]; const key = "a";</script>';
@@ -232,7 +233,7 @@ function onlyHelperAdded(before, after, missing) {
   const helpers = {
     '$num': ['const $num=', [168, 183]],
     '$fixed': ['const $fixed=', [48]],
-    routeHref: ['function routeHref(', [247]],
+    routeHref: ['function routeHref(', [routeHref.length]],
     finite: ['function finite(', [160]],
   };
   const growth = after.length - before.length;
@@ -243,15 +244,15 @@ function onlyHelperAdded(before, after, missing) {
     if (!widths.includes(growth)) return false;
     const at = after.indexOf(anchor);
     return at !== -1 && after.indexOf(anchor, at + anchor.length) === -1 &&
+      (name !== 'routeHref' || after.subarray(at, at + growth).equals(routeHref)) &&
       after.subarray(0, at).equals(before.subarray(0, at)) &&
       after.subarray(at + growth).equals(before.subarray(at));
   });
 }
 
-test('byte comparison refuses an extra byte beside a required helper', async () => {
-  const helper = await Bun.file(new URL('../../src/route-href.js', import.meta.url)).text();
+test('byte comparison refuses an extra byte beside a required helper', () => {
   const before = Buffer.from('<script>routeHref("/")</script>');
-  const after = suffix => Buffer.from('<script>' + helper + suffix + 'routeHref("/")</script>');
+  const after = suffix => Buffer.from('<script>' + routeHref + suffix + 'routeHref("/")</script>');
   const missing = inspect(before.toString()).errors;
   expect(onlyHelperAdded(before, after(''), missing)).toBe(true);
   expect(onlyHelperAdded(before, after(' '), missing)).toBe(false);
@@ -746,7 +747,7 @@ test('a press publishes the fragment written to a link slot', async () => {
     await page.getByTestId('refuse').click();
     expect(await href(), mode).toBe('/docs#purpose');
     if (mode === 'release') {
-      await seedPublishedDocument(page, '/', "const at=raw.indexOf('#');", "const at=-1;");
+      await seedPublishedDocument(page, '/', "i=r.indexOf('#')", "i=-1");
       await page.getByTestId('set-purpose').click();
       expect(await href()).toBe('/docs');
     }

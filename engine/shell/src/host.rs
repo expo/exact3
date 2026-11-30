@@ -9,9 +9,7 @@ pub const DEFAULT_VIEWPORT: Viewport = Viewport {
 impl Shell {
     /// The optional links selected by a delivered plan, before construction.
     pub fn required_links(bytes: &[u8]) -> Result<Links, String> {
-        Ok(Links::required(
-            &Plan::decode(bytes).map_err(|e| e.to_string())?,
-        ))
+        Ok(Links::required(&decoded(bytes)?))
     }
 
     /// The construction refusals, shared with the semantic census.
@@ -48,7 +46,7 @@ impl Shell {
         viewport: Viewport,
         links: exact_runner::RunnerLinks,
     ) -> Result<Self, String> {
-        let plan = Plan::decode(plan).map_err(|e| e.to_string())?;
+        let plan = decoded(plan)?;
         links.check(&plan)?;
         if let Some(class) = Self::refused_class(&plan) {
             return Err(format!(
@@ -168,4 +166,16 @@ impl Shell {
         };
         self.host.next(&self.kernel, &facts)
     }
+}
+
+/// Decode a delivered plan. A collection envelope is refused by name before anything is
+/// built: the shell has no collection port (LLP 1172.026.006 §8).
+fn decoded(bytes: &[u8]) -> Result<Plan, String> {
+    use exact_plan::collection::{Admission, CollectionPlan, Error};
+    Plan::decode(bytes).map_err(
+        |error| match CollectionPlan::decode(bytes, Admission::NoPort) {
+            Err(refusal @ Error::Collection { .. }) => format!("the shell engine: {refusal}"),
+            _ => error.to_string(),
+        },
+    )
 }

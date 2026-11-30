@@ -246,7 +246,7 @@ impl Follow {
             self.m.last = Some(cam);
             return Shot::new(cam, cut, false);
         };
-        let target = wp.0.translation;
+        let target = w.admit_world_pose(self.target, &wp).translation;
         let extra = self.offset;
 
         let (next, moving) = if let Some(cur) = self.m.focus {

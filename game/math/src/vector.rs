@@ -222,11 +222,16 @@ impl Quat {
         sqrt(self.x * self.x + self.y * self.y + self.z * self.z + self.w * self.w)
     }
 
+    #[inline]
+    fn keeps_length(squared: f32) -> bool {
+        (squared - 1.0).abs() <= 1e-5
+    }
+
     /// The rotation as a pose admits it: itself when its length is within 1e-5 of
     /// one, at length one otherwise, and the identity when it has no length.
     pub fn unit(self) -> Self {
         let squared = self.dot(self);
-        match (squared - 1.0).abs() <= 1e-5 {
+        match Self::keeps_length(squared) {
             true => self,
             false => self.normalize(),
         }
@@ -349,6 +354,50 @@ impl Pose {
         rotation: Quat::IDENTITY,
         scale: Vec3::ONE,
     };
+
+    /// Whether a byte copier can skip root admission. Exceptional arithmetic
+    /// and signed zeros go through the composition itself.
+    #[inline]
+    pub fn admission_keeps_bits(self) -> bool {
+        let t = self.translation;
+        self.keeps_root_rotation()
+            & (t.x.to_bits() != (-0.0f32).to_bits())
+            & (t.y.to_bits() != (-0.0f32).to_bits())
+            & (t.z.to_bits() != (-0.0f32).to_bits())
+    }
+
+    /// Whether composing with the identity only adds zero to the translation.
+    #[inline]
+    fn keeps_root_rotation(self) -> bool {
+        let (t, q, s) = (self.translation, self.rotation, self.scale);
+        let ordinary_zero = |f: f32| f.to_bits() != (-0.0f32).to_bits();
+        t.x.is_finite()
+            & t.y.is_finite()
+            & t.z.is_finite()
+            & ordinary_zero(q.x)
+            & ordinary_zero(q.y)
+            & ordinary_zero(q.z)
+            & ordinary_zero(q.w)
+            & s.x.is_finite()
+            & s.y.is_finite()
+            & s.z.is_finite()
+            & Quat::keeps_length(q.dot(q))
+    }
+
+    /// The world pose of this transform at the root of a hierarchy.
+    #[inline]
+    pub fn admitted(self) -> Pose {
+        if self.keeps_root_rotation() {
+            return Pose {
+                translation: self.translation + Vec3::ZERO,
+                ..self
+            };
+        }
+        Pose::IDENTITY.compose(Pose {
+            rotation: self.rotation.unit(),
+            ..self
+        })
+    }
 
     /// A point of this pose's space, in its parent's.
     #[inline]

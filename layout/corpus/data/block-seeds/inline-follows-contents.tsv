@@ -1,0 +1,8 @@
+positioned-box-ending-a-run	Ltr, nothing, then a positioned centred div in a wrapper, then a span	2 x -640 5760
+positioned-box-ending-a-run	Ltr, nothing, then a positioned centred div in a wrapper, then a span and a block	2 x -640 5760
+positioned-box-ending-a-run	Ltr, a block, then a positioned centred div in a wrapper, then a span	3 x -640 5760
+positioned-box-ending-a-run	Ltr, a block, then a positioned centred div in a wrapper, then a span and a block	3 x -640 5760
+positioned-box-ending-a-run	Rtl, nothing, then a positioned centred div in a wrapper, then a span	2 x 12160 5760
+positioned-box-ending-a-run	Rtl, nothing, then a positioned centred div in a wrapper, then a span and a block	2 x 12160 5760
+positioned-box-ending-a-run	Rtl, a block, then a positioned centred div in a wrapper, then a span	3 x 12160 5760
+positioned-box-ending-a-run	Rtl, a block, then a positioned centred div in a wrapper, then a span and a block	3 x 12160 5760

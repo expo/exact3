@@ -228,14 +228,14 @@ impl<D: DataSource> Runner<D> {
             Ok(receipt) => (Ok(receipt), None),
             Err((e, why)) => (Err(e), Some(why)),
         };
-        self.conclude(checkpoint, &result);
+        let stood = self.conclude(checkpoint, &result);
         // Its `then`, and the commit a refused ask makes, are the queued
         // send's: armed and made under its origin, invocation and causes.
-        self.as_invocation_caused(origin, id, causes, |r| r.arm_then(result.is_ok()));
+        self.as_invocation_caused(origin, id, causes, |r| r.arm_then(stood));
         // The commit that tells the view `pending` ended is the host's to
         // apply, its refusal the host's to hear, as a failed reply's is (LLP 1092).
         let mut ended = None;
-        if let Err(e) = &result {
+        if let (Err(e), false) = (&result, stood) {
             if !queue_stalls(matches!(refusal, Some(NextRefusal::Ask))) {
                 self.trace_branch("next/drop-ask-error");
                 let was = self.pending_mut[m];
@@ -262,7 +262,7 @@ impl<D: DataSource> Runner<D> {
                 self.log(format!("{name} next refused ({e:?}); waits for a change"));
             }
         }
-        self.arm_next(result.is_ok());
+        self.arm_next(stood);
         ended.unwrap_or(result)
     }
 

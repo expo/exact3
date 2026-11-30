@@ -16,6 +16,20 @@ pub(super) const OPCODES: &[(Op, Case)] = &[
     (Op::ArrayIterator, Case::ArrayIterator),
     (Op::NativeIterator, Case::NativeIterator),
     (Op::SpreadObject, Case::SpreadObject),
+    (Op::Suspend, Case::Suspend),
+    (Op::ArgumentCount, Case::ArgumentCount),
+    (Op::Construct, Case::Construct),
+    (Op::DefineField, Case::DefineField),
+    (Op::PrivateField, Case::PrivateOp),
+    (Op::PrivateGet, Case::PrivateOp),
+    (Op::PrivateSet, Case::PrivateOp),
+    (Op::PrivateHas, Case::PrivateOp),
+    (Op::MaterializeIterator, Case::MaterializeIterator),
+    (Op::IsForwardingThunk, Case::ForwardingThunk),
+    (Op::CallStackClosure, Case::CallStackClosure),
+    (Op::LazyArrayLen, Case::LazyArrayLen),
+    (Op::EnsureArray, Case::EnsureArray),
+    (Op::ObjectFromSpread, Case::ObjectFromSpread),
 ];
 
 pub(super) const BUILTINS: &[(Group, Operation, Case)] = &[
@@ -36,6 +50,11 @@ pub(super) const BUILTINS: &[(Group, Operation, Case)] = &[
     ),
     (Group::Reflect, Operation::OwnKeys, Case::EnumerateKeys),
     (Group::Global, Operation::ArgumentCount, Case::ArgumentCount),
+    (
+        Group::StructuredClone,
+        Operation::StructuredClone,
+        Case::CloneBuffer,
+    ),
 ];
 
 // Existing gaps are fixed at the current registry sizes. Increasing a table

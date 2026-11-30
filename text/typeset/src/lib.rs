@@ -1,0 +1,323 @@
+//! Who breaks a paragraph's lines (LLP 1186 §5.7). Layout reads lines through
+//! this boundary and cannot tell which implementation wrote them.
+#![forbid(unsafe_code)]
+use exact_layout::{Budget, Direction, LayoutRefusal, Shaper, TextIndent, TextStyle};
+use exact_text::{
+    items::{Cell, Flow, ItemKind, Items},
+    lines::{Exclusions, Line, LineJob, Prepared, Settings},
+    shaping::hidden,
+    whitespace::{collapses, phase_two, Trailing},
+};
+use std::{cell::RefCell, ops::Range, rc::Rc, task::Poll};
+
+/// A paragraph the typesetter cannot break as its styles ask, named by the
+/// property that asks it. The fix is to select the engine for that paragraph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Refusal(pub &'static str);
+
+/// One paragraph being broken into lines. It is its reader's to keep: what
+/// its text and styles decided stays, and a new offer lays it out again.
+pub trait ParagraphLines {
+    /// The next line below the lines already read, in the free segments
+    /// `exclusions` gives for its band; `None` after the last line. A caller
+    /// that keeps a line limit stops asking.
+    fn next_line(&mut self, exclusions: Option<&Exclusions<'_>>) -> Result<Option<Line>, Refusal>;
+    /// Begins again at the first line under `settings`: another width or
+    /// indent for the same text, styles, direction and tab size.
+    fn rewind(&mut self, settings: &Settings);
+}
+
+/// A host's selection of who breaks lines.
+pub trait Typesetter {
+    fn paragraph(
+        &mut self,
+        items: &Items,
+        styles: &[TextStyle],
+        settings: &Settings,
+    ) -> Result<Box<dyn ParagraphLines>, Refusal>;
+}
+
+/// Every line of one paragraph.
+pub fn lines(
+    typesetter: &mut dyn Typesetter,
+    items: &Items,
+    styles: &[TextStyle],
+    settings: &Settings,
+    exclusions: Option<&Exclusions<'_>>,
+) -> Result<Vec<Line>, Refusal> {
+    rest(
+        typesetter.paragraph(items, styles, settings)?.as_mut(),
+        exclusions,
+    )
+}
+
+/// The lines of a paragraph that it has not given yet.
+pub fn rest(
+    paragraph: &mut dyn ParagraphLines,
+    exclusions: Option<&Exclusions<'_>>,
+) -> Result<Vec<Line>, Refusal> {
+    let mut out = vec![];
+    while let Some(line) = paragraph.next_line(exclusions)? {
+        out.push(line);
+    }
+    Ok(out)
+}
+
+/// The engine as the breaker, over a session's shaper.
+pub struct EngineTypesetter<S>(pub Rc<RefCell<S>>);
+
+impl<S> EngineTypesetter<S> {
+    pub fn new(shaper: S) -> Self {
+        Self(Rc::new(RefCell::new(shaper)))
+    }
+}
+
+struct EngineLines<S> {
+    prepared: Prepared,
+    job: Result<LineJob, Refusal>,
+    shaper: Rc<RefCell<S>>,
+}
+
+impl<S: Shaper + 'static> Typesetter for EngineTypesetter<S> {
+    fn paragraph(
+        &mut self,
+        items: &Items,
+        styles: &[TextStyle],
+        settings: &Settings,
+    ) -> Result<Box<dyn ParagraphLines>, Refusal> {
+        let shaper = &mut *self.0.borrow_mut();
+        let prepared = Prepared::new(items, styles, settings.clone(), shaper).map_err(|why| {
+            match why {
+                LayoutRefusal::UnlinkedSolver(name) => Refusal(name),
+                // Only the resolved first-line offset carries a length diagnostic here.
+                LayoutRefusal::InvalidLength(_) => Refusal("text-indent"),
+                _ => Refusal("paragraph preparation"),
+            }
+        })?;
+        Ok(Box::new(EngineLines {
+            job: Ok(prepared.job()),
+            prepared,
+            shaper: self.0.clone(),
+        }))
+    }
+}
+
+impl<S: Shaper> ParagraphLines for EngineLines<S> {
+    fn next_line(&mut self, exclusions: Option<&Exclusions<'_>>) -> Result<Option<Line>, Refusal> {
+        let job = self.job.as_mut().map_err(|why| *why)?;
+        let shaper = &mut *self.shaper.borrow_mut();
+        loop {
+            let mut budget = Budget::new(u32::MAX);
+            if let Poll::Ready(line) = job.next(&self.prepared, shaper, exclusions, &mut budget) {
+                return Ok(line);
+            }
+        }
+    }
+    fn rewind(&mut self, settings: &Settings) {
+        self.prepared.settings = settings.clone();
+        if let Some(properties) = self
+            .prepared
+            .styles
+            .first()
+            .and_then(|style| style.properties.as_ref())
+            .filter(|p| p.indent != TextIndent::default())
+        {
+            match properties.resolve_indent(Some(settings.width), None) {
+                Ok(indent) => self.prepared.settings.indent = indent,
+                Err(_) => {
+                    self.job = Err(Refusal("text-indent"));
+                    return;
+                }
+            }
+        }
+        self.job = Ok(self.prepared.job());
+    }
+}
+
+/// A character that sets its line's text right to left, or orders it.
+fn orders(c: char) -> bool {
+    matches!(c as u32, 0x590..=0x8ff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff | 0x10800..=0x10fff)
+        || matches!(c as u32, 0x1e800..=0x1efff | 0x202a..=0x202e | 0x2066..=0x2069 | 0x200f)
+}
+
+/// How far a pen, held in 1/64 px, may stand from the pen and advance
+/// before it, in pixels.
+const PEN: f64 = 1. / 32.;
+
+/// The record's law: what every reader may assume of the lines of `flow` in
+/// `styles`, whoever broke them. The first failure is named.
+/// - In order the lines hold the whole flow with no gap and no overlap. A
+///   line begins and ends at a character of the flow's text, and its source
+///   is its cells'. Its baseline lies in its box.
+/// - A line is `forced` exactly when a hard break is its last cell, and no
+///   hard break lies inside a line.
+/// - Each glyph lies in its line, and its source begins where the cell its
+///   cluster names does. The glyphs' source ranges, one for each cluster,
+///   end at cells and do not overlap. A tab and a hard break lie in none,
+///   and neither does a space the line removes: a collapsible one that
+///   begins it, or one that ends it in a style that removes those. Every
+///   other cell lies in one, unless it is a soft hyphen or a control, which
+///   draw nothing. A space a style preserves is indentation, or hangs, and
+///   has its glyph. Where the flow has inline boxes, a space that begins a
+///   line may be either: a box's edge on it keeps it.
+/// - A soft hyphen has a glyph of its own, the hyphen, where its line ends
+///   at it and the paragraph does not, and nowhere else.
+/// - The glyphs of one cluster follow one another by their advances.
+/// - Where the paragraph has no right-to-left character, the clusters stand
+///   in visual order as in the source. Elsewhere they stand in runs, each
+///   one way, which the rule above keeps apart.
+pub fn law(
+    lines: &[Line],
+    flow: &Flow,
+    styles: &[TextStyle],
+    direction: Direction,
+) -> Result<(), String> {
+    let one_way = direction == Direction::Ltr && !flow.text.chars().any(orders);
+    let (mut at, mut source_end) = (0, 0);
+    for (i, line) in lines.iter().enumerate() {
+        if line.bytes.start != at || line.bytes.end <= at || line.bytes.end > flow.text.len() {
+            return Err(format!(
+                "line {i} holds bytes {:?} where byte {at} begins the next line",
+                line.bytes
+            ));
+        }
+        at = line.bytes.end;
+        // Before either end is read as a cell: a byte inside a character
+        // reads as the cell after it.
+        let ends = [line.bytes.start, line.bytes.end];
+        if let Some(byte) = ends.iter().find(|byte| !flow.text.is_char_boundary(**byte)) {
+            return Err(format!("line {i} ends at byte {byte}, inside a character"));
+        }
+        if line.baseline > line.height && !line.empty_inline_line {
+            return Err(format!("line {i} has its baseline below its box"));
+        }
+        let cells = &flow.cells[flow.index(line.bytes.start)..flow.index(line.bytes.end)];
+        let (first, last) = (&cells[0], &cells[cells.len() - 1]);
+        let source = first.source.start..last.source.end;
+        if line.source != source || source.start < source_end {
+            let found = &line.source;
+            return Err(format!(
+                "line {i} has source {found:?} where its cells' is {source:?}"
+            ));
+        }
+        source_end = source.end;
+        let hard = |kind: &ItemKind| *kind == ItemKind::ForcedBreak;
+        let inside = cells[..cells.len() - 1].iter().any(|c| hard(&c.kind));
+        if line.forced != hard(&last.kind) || inside {
+            let forced = line.forced;
+            return Err(format!(
+                "line {i} is forced: {forced}, and its hard breaks say otherwise"
+            ));
+        }
+        let mut clusters: Vec<Range<usize>> = vec![];
+        let mut pen = None;
+        for glyph in &line.glyphs {
+            let cluster = glyph.glyph.cluster as usize;
+            // A cluster's glyphs follow one another by their advances: a
+            // glyph that stands where the one before it stands, and moves
+            // the pen, is that glyph twice.
+            let at = glyph.inline.to_f64();
+            if pen.is_some_and(|(of, pen): (usize, f64)| of == cluster && (at - pen).abs() > PEN) {
+                return Err(format!(
+                    "line {i} sets a glyph of byte {cluster} at {at}, where the glyph before \
+                     it does not leave the pen"
+                ));
+            }
+            pen = Some((cluster, at + f64::from(glyph.glyph.advance)));
+            if !line.bytes.contains(&cluster) {
+                return Err(format!(
+                    "line {i} holds a glyph of byte {cluster} outside {:?}",
+                    line.bytes
+                ));
+            }
+            let glyph = &glyph.source;
+            if glyph.start < source.start || glyph.end > source.end || glyph.start >= glyph.end {
+                return Err(format!(
+                    "line {i} maps a glyph to source {glyph:?} outside {source:?}"
+                ));
+            }
+            // Each glyph by its own cell, before the ranges are put in
+            // order: ranges that are another glyph's are in order too.
+            let own = flow.cells.get(flow.index(cluster));
+            let own = own.filter(|cell| cell.byte == cluster && cell.source.start == glyph.start);
+            let Some(cell) = own else {
+                return Err(format!(
+                    "line {i} maps the glyph of byte {cluster} to source {glyph:?}, which does \
+                     not begin where its cluster's cell does"
+                ));
+            };
+            let shown = cluster == last.byte && line.bytes.end < flow.text.len();
+            if cell.kind == ItemKind::SoftHyphen && !shown {
+                return Err(format!(
+                    "line {i} shows a hyphen for the soft hyphen at byte {cluster}, where it \
+                     does not end"
+                ));
+            }
+            if clusters.last() != Some(glyph) {
+                clusters.push(glyph.clone());
+            }
+        }
+        if one_way && clusters.windows(2).any(|pair| pair[0].end > pair[1].start) {
+            return Err(format!(
+                "line {i} has clusters out of visual order: {clusters:?}"
+            ));
+        }
+        clusters.sort_by_key(|cluster| cluster.start);
+        if let Some(pair) = clusters.windows(2).find(|pair| pair[0].end > pair[1].start) {
+            let (a, b) = (&pair[0], &pair[1]);
+            return Err(format!("line {i} has glyphs of {a:?} and of {b:?}"));
+        }
+        // The clusters are in order and apart, so the one that holds a cell
+        // is found by its end, and each must end where a cell it holds does.
+        let mut ended = vec![false; clusters.len()];
+        let mode = |cell: &Cell| styles[cell.style].white_space;
+        let leading = cells.iter();
+        let leading = leading.take_while(|c| c.ch == ' ' && collapses(mode(c)));
+        let leading = leading.count();
+        let blank = cells.iter().rev();
+        let blank = blank.take_while(|c| c.ch == ' ' || hard(&c.kind)).count();
+        for (n, cell) in cells.iter().enumerate() {
+            let start = cell.source.start;
+            let holder = clusters.partition_point(|c| c.end <= start);
+            let held = clusters.get(holder).filter(|c| c.start <= start);
+            let covered = held.is_some() && !cell.source.is_empty();
+            if held.is_some_and(|c| c.end == cell.source.end) {
+                ended[holder] = true;
+            }
+            let alone = matches!(cell.kind, ItemKind::Tab | ItemKind::ForcedBreak);
+            let trailing = n >= cells.len() - blank && phase_two(mode(cell)) == Trailing::Remove;
+            let removed = cell.ch == ' ' && (n < leading || trailing);
+            // An inline box's edge on a space that begins a line keeps the
+            // space: where the flow has boxes, such a space may be either.
+            let either = n < leading && !flow.edges.is_empty();
+            // The soft hyphen a line ends at shows its hyphen.
+            let taken = cell.kind == ItemKind::SoftHyphen
+                && n + 1 == cells.len()
+                && line.bytes.end < flow.text.len();
+            let text = cell.kind == ItemKind::Text && !hidden(cell.ch) && !cell.ch.is_control();
+            let draws = text && !removed || taken;
+            if covered && (alone || removed && !either) {
+                return Err(format!(
+                    "line {i} has a glyph whose source holds {:?} at {start}",
+                    cell.ch
+                ));
+            }
+            if !covered && draws {
+                return Err(format!(
+                    "line {i} has no glyph for {:?} at {start}",
+                    cell.ch
+                ));
+            }
+        }
+        if let Some(cluster) = ended.iter().position(|ended| !ended) {
+            return Err(format!(
+                "line {i} has a glyph of {:?}, which is not its cells'",
+                clusters[cluster]
+            ));
+        }
+    }
+    if at != flow.text.len() {
+        return Err(format!("the lines end at byte {at} of {}", flow.text.len()));
+    }
+    Ok(())
+}

@@ -28,12 +28,17 @@ async function page(name,check,mutate=s=>s,ready=`!!document.body?.sessionHost`)
 async function controls(evaluate){
  return evaluate(`(()=>{const outcomes=[];for(const id of ['single','multi']){const n=get(id);n.value=' ';n.dispatchEvent(new InputEvent('input',{bubbles:true,data:' '}));outcomes.push([id,n.value,get('accepted').textContent]);n.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));n.value=' x ';n.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true,data:' x '}));outcomes.push([id,n.value,get('accepted').textContent]);n.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:' x '}));outcomes.push([id,n.value,get('accepted').textContent]);n.dispatchEvent(new InputEvent('input',{bubbles:true,data:' x '}));n.value='';n.dispatchEvent(new InputEvent('input',{bubbles:true,data:''}));}return outcomes;})()`);
 }
-const wantedControls=[['single','',''],['single',' x ',''],['single','x','x'],['multi','',''],['multi',' x ',''],['multi','x','x']];
+// Composition defers rewrites while the input reader receives the marked text.
+const wantedControls=[['single','',''],['single',' x ','x'],['single','x','x'],['multi','',''],['multi',' x ','x'],['multi','x','x']];
 test('every controlled event path repairs the accepted value and respects composition',async()=>{
  expect(await page('controls',controls)).toEqual(wantedControls);
 });
 test('omitting the multiple-listener repair is refused by the control outcome check',async()=>{
- expect(await page('controls',controls,s=>once(s,"&&repair(n)",''))).not.toEqual(wantedControls);
+ const seen=await page('controls',controls,s=>once(s,'if(r.contains(n))controlRepair(n);',
+   "if(r.contains(n)&&n.dataset.testid!=='multi')controlRepair(n);"));
+ const seed=structuredClone(wantedControls);
+ seed[3]=['multi',' ',''];
+ expect(seen).toEqual(seed);
 });
 
 function cacheProbe(s){return once(s,'function kept(',`r.cacheCounts=()=>({bindings:bindingCache.size,regions:regionCache.size,derives:typeof deriveCache==='undefined'?0:deriveCache.size});function kept(`)}

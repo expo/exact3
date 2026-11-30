@@ -161,7 +161,18 @@ impl Realm {
     }
 
     pub(super) fn iterator_record(&mut self, value: V, host: &mut dyn Host) -> Run<V> {
-        let (iterator, next, cursor) = match self.iterator(value, false, host)? {
+        self.iterator_record_with(value, None, host)
+    }
+
+    /// An iterator record for `value`; `read` is its `@@iterator` method
+    /// where the caller has read it already.
+    pub(super) fn iterator_record_with(
+        &mut self,
+        value: V,
+        read: Option<V>,
+        host: &mut dyn Host,
+    ) -> Run<V> {
+        let (iterator, next, cursor) = match self.iterator_with(value, false, read, host)? {
             Iter::Custom { iterator, next } if iterator.is_object() => {
                 (iterator, next, V::UNDEFINED)
             }
@@ -253,6 +264,13 @@ impl Realm {
         host: &mut dyn Host,
     ) -> Run<Option<V>> {
         let mode = Resume::decode(mode)?;
+        // From fuel schedule 11 a synchronous generator's `yield*` calls `next`
+        // itself and passes the iterator alone for a return or a throw. A
+        // program of an earlier schedule passes an iterator record or is
+        // refused, as that schedule refused it.
+        if self.fuel_version() >= 11 && !self.kind_matches(record, K::IteratorRecord) {
+            return self.delegate_completion(record, mode, value, dest, host);
+        }
         let iterator = self.word(record, K::IteratorRecord, 0)?;
         let cursor = self.word(record, K::IteratorRecord, 2)?;
         if let Some(cursor) = Self::index(cursor) {
@@ -282,6 +300,53 @@ impl Realm {
                     self.close_iterator_record(record, host)?;
                 }
                 Resume::Next => {}
+            }
+            return Err(type_error());
+        }
+        match dest {
+            Some(dest) => {
+                match self.dispatch_call(method, iterator, vec![value], false, dest, host)? {
+                    Some(result) => iterator_object(result).map(Some),
+                    None => {
+                        self.frames.last_mut().unwrap().set_iterator_result(true);
+                        Ok(None)
+                    }
+                }
+            }
+            None => iterator_object(self.callback(method, iterator, &[value], host)?).map(Some),
+        }
+    }
+    /// A return or a throw passed to the iterator a `yield*` delegates to,
+    /// as ECMA-262 §15.5.5 orders them: its `return` or `throw` method
+    /// called with the value, or without one, the value returned, or the
+    /// iterator closed and a `TypeError` thrown.
+    fn delegate_completion(
+        &mut self,
+        iterator: V,
+        mode: Resume,
+        value: V,
+        dest: Option<u32>,
+        host: &mut dyn Host,
+    ) -> Run<Option<V>> {
+        if !iterator.is_object() {
+            return Err(type_error());
+        }
+        let method = match mode {
+            Resume::Next => return Err(type_error()),
+            Resume::Return => self.get_value(iterator, Key::Name(b"return"), host)?,
+            Resume::Throw => self.get_value(iterator, Key::Name(b"throw"), host)?,
+        };
+        self.root(method)?;
+        if matches!(method, V::NULL | V::UNDEFINED) {
+            if mode == Resume::Return {
+                return self.iterator_result(value, true).map(Some);
+            }
+            let close = self.get_value(iterator, Key::Name(b"return"), host)?;
+            if !matches!(close, V::NULL | V::UNDEFINED) {
+                let result = self.callback(close, iterator, &[], host)?;
+                if !result.is_object() {
+                    return Err(type_error());
+                }
             }
             return Err(type_error());
         }
@@ -371,11 +436,33 @@ impl Realm {
                 return Ok(V::UNDEFINED);
             }
         }
+        if self.fuel_version() >= 11 {
+            return Ok(array);
+        }
         self.record(
             K::Iterator,
             &[array, V::int(arrays::ITER_VALUES), V::int(0)],
             None,
         )
+    }
+
+    /// The close lookup can expose the iterator as its receiver, even if an
+    /// accessor was installed during the loop. Give it the next unread index.
+    pub(super) fn materialize_iterator(&mut self, iter: V, native: V, cursor: V) -> Run<V> {
+        if iter.handle_id(K::Array).is_some() && native == V::bool(true) {
+            let cursor = if self.seeded(counts::Seed::CloseAtZero) {
+                V::int(0)
+            } else {
+                cursor
+            };
+            self.record(
+                K::Iterator,
+                &[iter, V::int(arrays::ITER_VALUES), cursor],
+                None,
+            )
+        } else {
+            Ok(iter)
+        }
     }
 
     pub(super) fn array_iterator_next(&mut self, iter: V, host: &mut dyn Host) -> Run<Option<V>> {
@@ -412,10 +499,30 @@ impl Realm {
         array_like: bool,
         host: &mut dyn Host,
     ) -> Run<Iter> {
+        self.iterator_with(value, array_like, None, host)
+    }
+
+    /// `iterator`, with the value's `@@iterator` method as the caller read
+    /// it, if it has: the method is then not read again.
+    fn iterator_with(
+        &mut self,
+        value: V,
+        array_like: bool,
+        read: Option<V>,
+        host: &mut dyn Host,
+    ) -> Run<Iter> {
         if value == V::NULL || value == V::UNDEFINED {
             return Err(type_error());
         }
-        if let Some(registry) = self
+        if let Some(method) = read {
+            if method != V::UNDEFINED && method != V::NULL {
+                let iterator = self.callback(method, value, &[], host)?;
+                self.root(iterator)?;
+                let next = self.get_value(iterator, Key::Name(b"next"), host)?;
+                self.root(next)?;
+                return Ok(Iter::Custom { iterator, next });
+            }
+        } else if let Some(registry) = self
             .state
             .globals
             .get(4)
@@ -497,15 +604,46 @@ impl Realm {
         i: usize,
         host: &mut dyn Host,
     ) -> Run<(Option<V>, usize)> {
-        match self.state.heap.get(obj)?.kind {
-            K::Array => Ok((
+        if let Some(id) = obj.handle_id(K::Array) {
+            let entry = self
+                .state
+                .heap
+                .entry_for(id, K::Array)
+                .ok_or_else(type_error)?;
+            if entry.elements != ElementKind::Dictionary {
+                let bytes = self.state.heap.entry_bytes(entry)?;
+                let words = bytes.as_chunks::<8>().0;
+                if i >= words.len() {
+                    return Ok((None, i.saturating_add(1)));
+                }
+                let value = V::word(u64::from_le_bytes(words[i]));
+                if value != V::HOLE && value.handle_id(K::Getter).is_none() {
+                    return Ok((Some(value), i.saturating_add(1)));
+                }
+                let value = if self.fuel_version() >= 11 {
+                    self.get_value(obj, Key::Word(V::number(i as f64)), host)?
+                } else if value == V::HOLE {
+                    V::UNDEFINED
+                } else {
+                    value
+                };
+                return Ok((Some(value), i.saturating_add(1)));
+            }
+            return Ok((
                 if i < self.array_length(obj)? {
-                    Some(self.array_element(obj, i)?)
+                    Some(if self.fuel_version() >= 11 {
+                        self.get_value(obj, Key::Word(V::number(i as f64)), host)?
+                    } else {
+                        self.array_element(obj, i)?
+                    })
                 } else {
                     None
                 },
                 i.saturating_add(1),
-            )),
+            ));
+        }
+        match self.state.heap.get(obj)?.kind {
+            K::Array => unreachable!(),
             K::String => {
                 let (bytes, index) = self.str_parts(obj)?;
                 let mut units = index.units(bytes, i as u32);

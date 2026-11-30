@@ -3,6 +3,7 @@ use exact_engine_interim::{Interim, Links, DEFAULT_VIEWPORT};
 use exact_engine_shell::{Links as ShellLinks, Shell};
 use exact_scene::Snapshot;
 use serde_json::{json, Value};
+#[cfg(test)]
 use std::time::Instant;
 
 struct Font;
@@ -21,46 +22,8 @@ impl Platform for Font {
         }
     }
 }
-#[cfg(target_os = "macos")]
-fn instructions() -> u64 {
-    let mut r = std::mem::MaybeUninit::<libc::rusage_info_v4>::zeroed();
-    // The SDK's v4 record is provided by libc; the kernel writes the entire record.
-    let status =
-        unsafe { libc::proc_pid_rusage(std::process::id() as i32, 4, r.as_mut_ptr().cast()) };
-    assert_eq!(
-        status, 0,
-        "proc_pid_rusage failed; run on macOS with process counters available"
-    );
-    let n = unsafe { r.assume_init() }.ri_instructions;
-    assert!(
-        n > 0,
-        "instruction counter unavailable; use a host exposing ri_instructions"
-    );
-    n
-}
-#[cfg(not(target_os = "macos"))]
-fn instructions() -> u64 {
-    panic!("instruction measurements need macOS ri_instructions; run on a counter-capable host");
-}
-#[derive(Clone, Default)]
-pub struct Cost {
-    pub instructions: u64,
-    pub ns: u64,
-}
-pub fn measured<T>(f: impl FnOnce() -> T) -> (T, Cost) {
-    let a = instructions();
-    let t = Instant::now();
-    let v = f();
-    let ns = t.elapsed().as_nanos() as u64;
-    let b = instructions();
-    (
-        v,
-        Cost {
-            instructions: b - a,
-            ns,
-        },
-    )
-}
+mod counter;
+pub use counter::{measured, Cost};
 #[derive(Clone, Default)]
 pub struct Sample {
     pub publications: Vec<usize>,

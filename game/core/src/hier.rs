@@ -232,7 +232,7 @@ pub enum HierFault {
     /// Membership is written on every root of change, copied entities among them,
     /// whether or not it changed.
     RewriteMembership,
-    /// The copy writes each transform as the world pose, with no composition.
+    /// An engine reader uses the raw transform of a root.
     CopyAsGiven,
     /// Ancestor memo storage is discarded before every search.
     AllocateMemo,
@@ -675,17 +675,16 @@ impl Frame {
     /// The frame of a child of this one whose transform is `local`. A child with
     /// none has this frame, and passing it on is counted as a composition is. The
     /// transform's rotation is admitted at length one ([`Quat::unit`]).
-    fn child(self, local: Option<Pose>, hier: &Hier) -> Frame {
-        self.child_raw(local, hier, true)
-    }
-
-    fn child_raw(self, local: Option<Pose>, hier: &Hier, count: bool) -> Frame {
-        if count && (local.is_some() || !hier.fault(HierFault::PassThroughUncounted)) {
+    fn child(self, local: Option<Pose>, hier: &Hier, root: bool) -> Frame {
+        if local.is_some() || !hier.fault(HierFault::PassThroughUncounted) {
             hier.count(|c| c.compositions += 1);
         }
         let Some(mut local) = local else {
             return self;
         };
+        if root {
+            return Self::root(local, hier);
+        }
         if !hier.fault(HierFault::RotationAsGiven) {
             local.rotation = local.rotation.unit();
         }
@@ -704,6 +703,15 @@ impl Frame {
         }
     }
 
+    fn root(local: Pose, hier: &Hier) -> Frame {
+        let pose = if hier.fault(HierFault::RotationAsGiven) {
+            Pose::IDENTITY.compose(local)
+        } else {
+            local.admitted()
+        };
+        Frame { pose, matrix: None }
+    }
+
     fn affine(self) -> Affine {
         self.matrix.unwrap_or(Affine::of(self.pose))
     }
@@ -714,7 +722,7 @@ impl Frame {
             return ROOT;
         };
         if links(w, e).parent.is_none() {
-            return ROOT.child_raw(local(w, e), &w.hier, false);
+            return local(w, e).map_or(ROOT, |p| Self::root(p, &w.hier));
         }
         let matrix = w.store.get::<WorldMatrix>(e).map(|m| Affine::read(m.0));
         let pose = w.store.require::<WorldPose>(e).0;
@@ -806,8 +814,9 @@ fn attach(w: &mut World, child: Entity, parent: Entity) {
 fn frame_now(w: &World, e: Entity, chain: &mut Vec<Entity>) -> Frame {
     chain.clear();
     chain.extend(successors(Some(e), |x| links(w, *x).parent));
-    let fold = |frame: Frame, x: &Entity| frame.child(local(w, *x), &w.hier);
-    chain.iter().rev().fold(ROOT, fold)
+    chain.iter().rev().enumerate().fold(ROOT, |frame, (i, &x)| {
+        frame.child(local(w, x), &w.hier, i == 0)
+    })
 }
 
 /// An entity a walk reached, its frame, or `None` with no transform, and whether
@@ -831,8 +840,12 @@ fn walk(
             path.pop();
         }
         let pose = local(w, x);
-        let frame = path.last().map_or(above, |(_, f)| *f).child(pose, &w.hier);
-        out.push((x, pose.map(|_| frame), parent.is_some()));
+        let parented = parent.is_some();
+        let frame = path
+            .last()
+            .map_or(above, |(_, f)| *f)
+            .child(pose, &w.hier, !parented);
+        out.push((x, pose.map(|_| frame), parented));
         path.push((x, frame));
         at = after(w, x, root);
     }
@@ -881,11 +894,16 @@ pub(crate) fn propagate(w: &mut World, since: Revision) {
     let walk_all =
         w.hier.fault(HierFault::SearchRoots) || w.hier.fault(HierFault::RewriteMembership);
     let since = if every { Revision(0) } else { since };
+    // A world of roots has nothing to walk, and nor has a tick that wrote no
+    // transform and reparented nothing: its walk would start from no row.
+    let still = || {
+        !w.store
+            .column_any_marked(w.store.slot::<Transform>(), since)
+    };
     if !every
         && !walk_all
         && w.hier.reparented.is_empty()
-        && w.store.own_pages::<Links>() == 0
-        && w.store.own_pages::<WorldPose>() == 0
+        && (w.store.own_pages::<Links>() == 0 && w.store.own_pages::<WorldPose>() == 0 || still())
     {
         #[cfg(debug_assertions)]
         copy::seeded_exit(w, since);
@@ -1188,7 +1206,7 @@ fn rebuild(w: &mut World, poses: bool) {
             continue;
         };
         if flat {
-            frame = ROOT.child(local(w, e), &w.hier);
+            frame = ROOT.child(local(w, e), &w.hier, true);
         }
         match (poses, frame.matrix) {
             (true, _) => w.store.insert(e, WorldPose(frame.pose)),

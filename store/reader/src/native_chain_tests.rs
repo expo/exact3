@@ -213,7 +213,7 @@ fn slot(kind: u8, store: [u8; 16], generation: u64, root: u64) -> Vec<u8> {
     b
 }
 
-/// One root of generation 1 and three head slots, two holding `heads`.
+/// One root of generation 1 and four head slots, two holding `heads`.
 fn slots(heads: [Vec<u8>; 2]) -> Vec<u8> {
     let mut b = slot(ROOT, STORE, 1, 0);
     b.resize(3 * UNIT, 0);

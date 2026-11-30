@@ -313,11 +313,14 @@ fn a_text_style_edit_keeps_an_inline_leaf_atomic_until_it_is_reposted() {
                 height: px(40)
             }
         );
-        job.write(move |tree| {
-            let mut style = tree.text_style(leaf).clone();
-            style.font.size *= 2.;
-            tree.set_text_style(leaf, style);
-        });
+        assert_eq!(
+            job.write(move |tree| {
+                let mut style = tree.text_style(leaf).clone();
+                style.font.size *= 2.;
+                tree.set_text_style(leaf, style);
+            }),
+            WriteDisposition::Applied
+        );
         assert!(job.tree().has_measured_leaf(leaf), "{display:?}");
         assert!(job.tree().measured_leaf(leaf).is_none());
         job.start(root, space(200), Solver::Block).unwrap();
@@ -336,11 +339,14 @@ fn a_text_style_edit_keeps_an_inline_leaf_atomic_until_it_is_reposted() {
         };
         assert_eq!(refused, LayoutRefusal::Leaf(LeafFailure::Unavailable));
         assert_eq!(job.accepted_root(), Some(accepted));
-        job.write(move |tree| {
-            let metrics = LeafMetrics::fixed([px(70), px(40)]);
-            tree.set_measured_leaf(leaf, tree.epoch(leaf), Some(Rc::new(metrics)))
-                .unwrap();
-        });
+        assert_eq!(
+            job.write(move |tree| {
+                let metrics = LeafMetrics::fixed([px(70), px(40)]);
+                tree.set_measured_leaf(leaf, tree.epoch(leaf), Some(Rc::new(metrics)))
+                    .unwrap();
+            }),
+            WriteDisposition::Applied
+        );
         job.start(root, space(200), Solver::Block).unwrap();
         let id = finish(&mut job, 1).root;
         let (after, size) = child_of(&job, id, leaf);

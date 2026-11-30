@@ -5,8 +5,10 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-[dev-dependencies]
+[dependencies]
 exact-store-api = { path = "../api" }
+
+[dev-dependencies]
 exact-store-faults = { path = "../faults" }
 exact-store-files = { path = "../files" }
 exact-store-web = { path = "../web" }

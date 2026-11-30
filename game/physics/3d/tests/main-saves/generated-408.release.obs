@@ -1,40 +1,40 @@
-obs generated-408 0 save=82312c3c2a0c1519 events=7409f52d7daa9b1e StepReport { active_bodies: 2, manifolds: 8, points: 17, support_manifolds: 1, support_points: 1, scalar_visits: 192, changed_manifold_rows: 1, work: Work { active_gathers: 0, stamped_slots: 0, joint_visits: 0, constraint_rows: 52, written_rows: 3, published_events: 1 }, indices: Rebuilt }
-obs generated-408 0 writes 1=pose 3:0 2=velocity 3:0 3=velocity 7:0 4=joint 9:0
-obs generated-408 1 save=23e26d9aa1a3425f events=2d0b021fa41178ec StepReport { active_bodies: 2, manifolds: 8, points: 17, support_manifolds: 0, support_points: 0, scalar_visits: 192, changed_manifold_rows: 1, work: Work { active_gathers: 0, stamped_slots: 0, joint_visits: 0, constraint_rows: 52, written_rows: 2, published_events: 0 }, indices: Kept }
-obs generated-408 1 writes 1=pose 3:0 2=velocity 3:0 3=joint 9:0
-obs generated-408 2 save=079e249c4ba1a72f events=2d0b021fa41178ec StepReport { active_bodies: 2, manifolds: 7, points: 16, support_manifolds: 0, support_points: 0, scalar_visits: 188, changed_manifold_rows: 2, work: Work { active_gathers: 0, stamped_slots: 0, joint_visits: 0, constraint_rows: 49, written_rows: 2, published_events: 0 }, indices: Kept }
-obs generated-408 2 writes 1=pose 3:0 2=velocity 3:0 3=joint 9:0
-obs generated-408 3 save=b0eb8db976dc267b events=2d0b021fa41178ec StepReport { active_bodies: 2, manifolds: 7, points: 16, support_manifolds: 0, support_points: 0, scalar_visits: 188, changed_manifold_rows: 0, work: Work { active_gathers: 0, stamped_slots: 0, joint_visits: 0, constraint_rows: 49, written_rows: 2, published_events: 0 }, indices: Kept }
-obs generated-408 3 writes 1=pose 3:0 2=velocity 3:0 3=joint 9:0
-obs generated-408 4 save=fe4e1a29f769adb7 events=f8ab7ae1688f0996 StepReport { active_bodies: 2, manifolds: 8, points: 18, support_manifolds: 1, support_points: 2, scalar_visits: 234, changed_manifold_rows: 2, work: Work { active_gathers: 0, stamped_slots: 0, joint_visits: 0, constraint_rows: 55, written_rows: 2, published_events: 1 }, indices: Kept }
-obs generated-408 4 writes 1=pose 3:0 2=velocity 3:0 3=joint 9:0
-obs generated-408 5 save=c7c841f131aa34d9 events=2d0b021fa41178ec StepReport { active_bodies: 2, manifolds: 8, points: 18, support_manifolds: 1, support_points: 2, scalar_visits: 236, changed_manifold_rows: 1, work: Work { active_gathers: 0, stamped_slots: 0, joint_visits: 0, constraint_rows: 55, written_rows: 2, published_events: 0 }, indices: Kept }
-obs generated-408 5 writes 1=pose 3:0 2=velocity 3:0 3=joint 9:0
-obs generated-408 6 save=8b407b4e8f46812a events=2d0b021fa41178ec StepReport { active_bodies: 2, manifolds: 9, points: 19, support_manifolds: 2, support_points: 3, scalar_visits: 244, changed_manifold_rows: 3, work: Work { active_gathers: 0, stamped_slots: 0, joint_visits: 0, constraint_rows: 58, written_rows: 2, published_events: 0 }, indices: Kept }
-obs generated-408 6 writes 1=pose 3:0 2=velocity 3:0 3=joint 9:0
-obs generated-408 7 save=3b57f1a888fc83d1 events=a3669cce24334a81 StepReport { active_bodies: 2, manifolds: 10, points: 20, support_manifolds: 2, support_points: 3, scalar_visits: 248, changed_manifold_rows: 5, work: Work { active_gathers: 0, stamped_slots: 0, joint_visits: 0, constraint_rows: 61, written_rows: 2, published_events: 1 }, indices: Kept }
-obs generated-408 7 writes 1=pose 3:0 2=velocity 3:0 3=joint 9:0
-obs generated-408 8 save=986cbd44dd77847c events=2d0b021fa41178ec StepReport { active_bodies: 2, manifolds: 10, points: 20, support_manifolds: 3, support_points: 4, scalar_visits: 256, changed_manifold_rows: 4, work: Work { active_gathers: 0, stamped_slots: 0, joint_visits: 0, constraint_rows: 61, written_rows: 2, published_events: 0 }, indices: Kept }
-obs generated-408 8 writes 1=pose 3:0 2=velocity 3:0 3=joint 9:0
-obs generated-408 9 save=47bd1a85265e20ec events=4a0485595c49d535 StepReport { active_bodies: 2, manifolds: 11, points: 21, support_manifolds: 2, support_points: 3, scalar_visits: 272, changed_manifold_rows: 6, work: Work { active_gathers: 0, stamped_slots: 0, joint_visits: 0, constraint_rows: 64, written_rows: 2, published_events: 2 }, indices: Kept }
-obs generated-408 9 writes 1=pose 3:0 2=velocity 3:0 3=joint 9:0
-obs generated-408 10 save=1e1bbf8723391d95 events=2d0b021fa41178ec StepReport { active_bodies: 2, manifolds: 11, points: 21, support_manifolds: 3, support_points: 4, scalar_visits: 269, changed_manifold_rows: 4, work: Work { active_gathers: 0, stamped_slots: 0, joint_visits: 0, constraint_rows: 64, written_rows: 2, published_events: 0 }, indices: Kept }
-obs generated-408 10 writes 1=pose 3:0 2=velocity 3:0 3=joint 9:0
-obs generated-408 11 save=3ad46056ddc1fcef events=7409f52d7daa9b1e StepReport { active_bodies: 2, manifolds: 11, points: 21, support_manifolds: 2, support_points: 3, scalar_visits: 252, changed_manifold_rows: 4, work: Work { active_gathers: 0, stamped_slots: 0, joint_visits: 0, constraint_rows: 64, written_rows: 2, published_events: 1 }, indices: Kept }
-obs generated-408 11 writes 1=pose 3:0 2=velocity 3:0 3=joint 9:0
-obs generated-408 12 save=0b9fbd30469c44ba events=2d0b021fa41178ec StepReport { active_bodies: 2, manifolds: 11, points: 21, support_manifolds: 2, support_points: 3, scalar_visits: 252, changed_manifold_rows: 3, work: Work { active_gathers: 0, stamped_slots: 0, joint_visits: 0, constraint_rows: 64, written_rows: 2, published_events: 0 }, indices: Kept }
-obs generated-408 12 writes 1=pose 3:0 2=velocity 3:0 3=joint 9:0
-obs generated-408 13 save=3cd84317371965c1 events=2d0b021fa41178ec StepReport { active_bodies: 2, manifolds: 11, points: 21, support_manifolds: 2, support_points: 3, scalar_visits: 252, changed_manifold_rows: 3, work: Work { active_gathers: 0, stamped_slots: 0, joint_visits: 0, constraint_rows: 64, written_rows: 2, published_events: 0 }, indices: Kept }
-obs generated-408 13 writes 1=pose 3:0 2=velocity 3:0 3=joint 9:0
-obs generated-408 14 save=e7eb0f355b0d2505 events=2d0b021fa41178ec StepReport { active_bodies: 2, manifolds: 11, points: 21, support_manifolds: 2, support_points: 3, scalar_visits: 252, changed_manifold_rows: 3, work: Work { active_gathers: 0, stamped_slots: 0, joint_visits: 0, constraint_rows: 64, written_rows: 2, published_events: 0 }, indices: Kept }
-obs generated-408 14 writes 1=pose 3:0 2=velocity 3:0 3=joint 9:0
-obs generated-408 15 save=279c402e72eecee7 events=2d0b021fa41178ec StepReport { active_bodies: 2, manifolds: 11, points: 21, support_manifolds: 2, support_points: 3, scalar_visits: 252, changed_manifold_rows: 3, work: Work { active_gathers: 0, stamped_slots: 0, joint_visits: 0, constraint_rows: 64, written_rows: 2, published_events: 0 }, indices: Kept }
-obs generated-408 15 writes 1=pose 3:0 2=velocity 3:0 3=joint 9:0
-obs generated-408 16 save=6b233f69ea0ded83 events=2d0b021fa41178ec StepReport { active_bodies: 2, manifolds: 11, points: 21, support_manifolds: 2, support_points: 3, scalar_visits: 252, changed_manifold_rows: 3, work: Work { active_gathers: 0, stamped_slots: 0, joint_visits: 0, constraint_rows: 64, written_rows: 2, published_events: 0 }, indices: Kept }
-obs generated-408 16 writes 1=pose 3:0 2=velocity 3:0 3=joint 9:0
-obs generated-408 17 save=8fddde436d6601a5 events=2d0b021fa41178ec StepReport { active_bodies: 2, manifolds: 11, points: 21, support_manifolds: 2, support_points: 3, scalar_visits: 252, changed_manifold_rows: 3, work: Work { active_gathers: 0, stamped_slots: 0, joint_visits: 0, constraint_rows: 64, written_rows: 2, published_events: 0 }, indices: Kept }
-obs generated-408 17 writes 1=pose 3:0 2=velocity 3:0 3=joint 9:0
-obs generated-408 18 save=f39ba639d91a079e events=2d0b021fa41178ec StepReport { active_bodies: 2, manifolds: 11, points: 21, support_manifolds: 2, support_points: 3, scalar_visits: 252, changed_manifold_rows: 3, work: Work { active_gathers: 0, stamped_slots: 0, joint_visits: 0, constraint_rows: 64, written_rows: 2, published_events: 0 }, indices: Kept }
-obs generated-408 18 writes 1=pose 3:0 2=velocity 3:0 3=joint 9:0
-obs generated-408 19 save=7f33f7afe5ab382a events=a3669cce24334a81 StepReport { active_bodies: 2, manifolds: 11, points: 21, support_manifolds: 2, support_points: 3, scalar_visits: 252, changed_manifold_rows: 3, work: Work { active_gathers: 0, stamped_slots: 0, joint_visits: 0, constraint_rows: 64, written_rows: 2, published_events: 1 }, indices: Kept }
-obs generated-408 19 writes 1=pose 3:0 2=velocity 3:0 3=joint 9:0
+obs generated-408 0 save=0160ffe6ada5db65 events=5b86fa5c609d4761 refused SweepDomain { body: EntityKey { index: 7, generation: 0 }, bound: Rate, value_bits: 5051071712657932288 }
+obs generated-408 0 writes 
+obs generated-408 1 save=cb076b8de4ef6a90 events=5b86fa5c609d4761 refused SweepDomain { body: EntityKey { index: 7, generation: 0 }, bound: Rate, value_bits: 5051071712657932288 }
+obs generated-408 1 writes 
+obs generated-408 2 save=5f22b79eb3e14bb3 events=5b86fa5c609d4761 refused SweepDomain { body: EntityKey { index: 7, generation: 0 }, bound: Rate, value_bits: 5051071712657932288 }
+obs generated-408 2 writes 
+obs generated-408 3 save=9ed2e8bc10c70fa6 events=5b86fa5c609d4761 refused SweepDomain { body: EntityKey { index: 7, generation: 0 }, bound: Rate, value_bits: 5051071712657932288 }
+obs generated-408 3 writes 
+obs generated-408 4 save=db8734b90aca7c69 events=5b86fa5c609d4761 refused SweepDomain { body: EntityKey { index: 7, generation: 0 }, bound: Rate, value_bits: 5051071712657932288 }
+obs generated-408 4 writes 
+obs generated-408 5 save=050e7f4ac642d334 events=5b86fa5c609d4761 refused SweepDomain { body: EntityKey { index: 7, generation: 0 }, bound: Rate, value_bits: 5051071712657932288 }
+obs generated-408 5 writes 
+obs generated-408 6 save=89361684cde80ac7 events=5b86fa5c609d4761 refused SweepDomain { body: EntityKey { index: 7, generation: 0 }, bound: Rate, value_bits: 5051071712657932288 }
+obs generated-408 6 writes 
+obs generated-408 7 save=143d8d3c36ffb94a events=5b86fa5c609d4761 refused SweepDomain { body: EntityKey { index: 7, generation: 0 }, bound: Rate, value_bits: 5051071712657932288 }
+obs generated-408 7 writes 
+obs generated-408 8 save=ef2781856056258d events=5b86fa5c609d4761 refused SweepDomain { body: EntityKey { index: 7, generation: 0 }, bound: Rate, value_bits: 5051071712657932288 }
+obs generated-408 8 writes 
+obs generated-408 9 save=0a1de36c6dd2b598 events=5b86fa5c609d4761 refused SweepDomain { body: EntityKey { index: 7, generation: 0 }, bound: Rate, value_bits: 5051071712657932288 }
+obs generated-408 9 writes 
+obs generated-408 10 save=00abbf239a67399b events=5b86fa5c609d4761 refused SweepDomain { body: EntityKey { index: 7, generation: 0 }, bound: Rate, value_bits: 5051071712657932288 }
+obs generated-408 10 writes 
+obs generated-408 11 save=093c6a036db5a54e events=5b86fa5c609d4761 refused SweepDomain { body: EntityKey { index: 7, generation: 0 }, bound: Rate, value_bits: 5051071712657932288 }
+obs generated-408 11 writes 
+obs generated-408 12 save=595c163e4917d511 events=5b86fa5c609d4761 refused SweepDomain { body: EntityKey { index: 7, generation: 0 }, bound: Rate, value_bits: 5051071712657932288 }
+obs generated-408 12 writes 
+obs generated-408 13 save=d496da405bced35c events=5b86fa5c609d4761 refused SweepDomain { body: EntityKey { index: 7, generation: 0 }, bound: Rate, value_bits: 5051071712657932288 }
+obs generated-408 13 writes 
+obs generated-408 14 save=2237845d2760dcaf events=5b86fa5c609d4761 refused SweepDomain { body: EntityKey { index: 7, generation: 0 }, bound: Rate, value_bits: 5051071712657932288 }
+obs generated-408 14 writes 
+obs generated-408 15 save=caaf68cb560a1112 events=5b86fa5c609d4761 refused SweepDomain { body: EntityKey { index: 7, generation: 0 }, bound: Rate, value_bits: 5051071712657932288 }
+obs generated-408 15 writes 
+obs generated-408 16 save=4d53420af79fa435 events=5b86fa5c609d4761 refused SweepDomain { body: EntityKey { index: 7, generation: 0 }, bound: Rate, value_bits: 5051071712657932288 }
+obs generated-408 16 writes 
+obs generated-408 17 save=32e1a6e4cbfc1be0 events=5b86fa5c609d4761 refused SweepDomain { body: EntityKey { index: 7, generation: 0 }, bound: Rate, value_bits: 5051071712657932288 }
+obs generated-408 17 writes 
+obs generated-408 18 save=1e48116b1beb7803 events=5b86fa5c609d4761 refused SweepDomain { body: EntityKey { index: 7, generation: 0 }, bound: Rate, value_bits: 5051071712657932288 }
+obs generated-408 18 writes 
+obs generated-408 19 save=c8f1b4ea99389576 events=5b86fa5c609d4761 refused SweepDomain { body: EntityKey { index: 7, generation: 0 }, bound: Rate, value_bits: 5051071712657932288 }
+obs generated-408 19 writes 

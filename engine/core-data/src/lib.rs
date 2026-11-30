@@ -6,18 +6,20 @@ use exact_core::door::CapabilityRecord;
 use exact_core::{CoreFault, Turn};
 use exact_core_eval::{ResourcePart, Scope, Step, Trap};
 use exact_plan::{FetchesRow, Plan, TypeKind, TypesId, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 mod book;
 mod mutations;
 pub use book::{Book, MutationEffects};
 use mutations::MutationChanges;
-pub use mutations::Send;
+pub use mutations::{Due, Send};
 
 pub type Lower = fn(&[u8]) -> Result<Vec<Step>, String>;
 pub type Run = fn(&[Step], &Plan, &mut dyn Scope) -> Result<Value, Trap>;
 pub type DataLink = fn(&Plan, Lower, Option<FetchLink>) -> Result<Box<dyn Book>, String>;
-pub const SOURCES: DataLink = lower;
+pub const SOURCES: DataLink = lower::<true, true>;
+pub const READS: DataLink = lower::<false, false>;
+pub const HTTP_SENDS: DataLink = lower::<true, false>;
 
 pub type FetchRequest = fn(&Plan, &FetchesRow, &[Value]) -> Option<HttpRequest>;
 /// A reply decoded against the value its target holds: what the reply leaves equal is the
@@ -31,6 +33,7 @@ pub struct FetchLink {
 }
 
 #[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(debug_assertions, derive(Debug))]
 pub struct HttpRequest {
     pub method: String,
     pub url: String,
@@ -38,6 +41,8 @@ pub struct HttpRequest {
     pub body: Vec<u8>,
 }
 
+#[derive(Clone)]
+#[cfg_attr(debug_assertions, derive(Debug))]
 pub struct HttpWork {
     pub target: String,
     pub request: HttpRequest,
@@ -69,9 +74,11 @@ impl Capability {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     Resource(usize),
-    Mutation { index: usize, fetch: usize },
+    Mutation { index: usize, fetch: Option<usize> },
 }
 
+#[derive(Clone)]
+#[cfg_attr(debug_assertions, derive(Debug))]
 pub struct Call {
     pub target: String,
     pub source: String,
@@ -117,9 +124,7 @@ impl Resource {
             .iter()
             .map(|arg| run(arg, plan, scope))
             .collect::<Result<Vec<_>, _>>()?;
-        if !args.iter().all(finite) {
-            return Err(Trap::Malformed { pc: 0 });
-        }
+        arguments(&args, None)?;
         if !force && self.asked.as_ref() == Some(&args) {
             return Ok(None);
         }
@@ -155,6 +160,13 @@ impl Resource {
     }
 }
 
+fn arguments(args: &[Value], pc: Option<usize>) -> Result<(), Trap> {
+    match args.iter().position(|arg| !finite(arg)) {
+        Some(argument) => Err(Trap::NonFiniteSourceArgument { pc, argument }),
+        None => Ok(()),
+    }
+}
+
 /// Every executor must be able to carry an argument.
 pub fn finite(value: &Value) -> bool {
     match value {
@@ -177,6 +189,8 @@ pub enum Question {
     Ask { args: Vec<Value>, work: Work },
 }
 
+#[derive(Clone)]
+#[cfg_attr(debug_assertions, derive(Debug))]
 pub enum Work {
     Call(Call),
     Http(HttpWork),
@@ -200,9 +214,10 @@ pub struct Events {
 }
 
 #[cfg_attr(all(test, debug_assertions), derive(Default))]
-struct Data {
+struct Data<const SENDS: bool = true, const CALLS: bool = true> {
     pub resources: Vec<Resource>,
     local_slots: usize,
+    mutation_by_slot: BTreeMap<exact_plan::SlotsId, usize>,
     next: u64,
     issued: Vec<Issued>,
     http: Vec<IssuedHttp>,
@@ -210,10 +225,11 @@ struct Data {
     // Terminal cancellations must still answer late deliveries by their original identity.
     retired: Readers,
     // Each live ticket's target, read at delivery from the issuing record.
-    live: BTreeMap<u64, (Capability, Target)>,
+    live: HashMap<u64, (Capability, Target)>,
     pending_failures: Vec<(Target, u64)>,
     events: Events,
     mutations: Vec<mutations::Mutation>,
+    due: mutations::Deadlines,
     // Sends are numbered when sent, so a concluded failure orders against replies.
     sent: u64,
     refresh_writers: Vec<usize>,
@@ -236,7 +252,7 @@ struct PreparedQuestion {
     cap: Option<Capability>,
     http: Option<HttpRequest>,
     // Tickets released and cancelled in this turn before `cap`, for a target refreshed again.
-    early: Vec<Capability>,
+    early: Vec<(Capability, Work)>,
 }
 
 struct Prepared {
@@ -245,7 +261,7 @@ struct Prepared {
     retired: Readers,
     next: u64,
     sent: u64,
-    sends: Vec<(IssuedHttp, Target)>,
+    sends: Vec<(Capability, Target, Work)>,
     mutations: BTreeMap<usize, mutations::Mutation>,
     refresh_writers: BTreeMap<usize, usize>,
 }
@@ -272,7 +288,7 @@ impl Prepared {
     }
 }
 
-impl Data {
+impl<const SENDS: bool, const CALLS: bool> Data<SENDS, CALLS> {
     pub fn cell(&self, resource: usize, part: ResourcePart) -> usize {
         self.local_slots + resource * 3 + part as usize
     }
@@ -307,11 +323,6 @@ impl Data {
         let mut cancelled = Vec::new();
         changes.try_reserve(questions.len())?;
         cancelled.try_reserve(questions.len())?;
-        self.issued.try_reserve(questions.len())?;
-        self.http.try_reserve(questions.len())?;
-        self.cancelled.try_reserve(questions.len())?;
-        self.events.released.try_reserve(questions.len())?;
-        self.events.cancelled.try_reserve(questions.len())?;
         let mut prepared = Prepared {
             changes,
             cancelled,
@@ -336,13 +347,13 @@ impl Data {
                 prepared.retire(turn, cap)?;
             }
             let mut early = Vec::new();
-            if matches!(question, Question::Ask { .. }) {
+            if let Question::Ask { work, .. } = &question {
                 for _ in 1..repeats.get(&index).copied().unwrap_or(0) {
                     early.try_reserve(1)?;
                     let cap = prepared.issue(turn)?;
                     prepared.cancelled.try_reserve(1)?;
                     prepared.retire(turn, cap)?;
-                    early.push(cap);
+                    early.push((cap, work.clone()));
                 }
             }
             let issue = match &question {
@@ -364,15 +375,37 @@ impl Data {
                 early,
             });
         }
-        let early: usize = prepared.changes.iter().map(|c| c.early.len()).sum();
-        self.issued.try_reserve(early)?;
-        self.http.try_reserve(early)?;
-        self.events.released.try_reserve(early)?;
-        self.prepare_mutations(plan, turn, mutations, &mut prepared)?;
+        if SENDS {
+            self.prepare_mutations(plan, turn, mutations, &mut prepared)?;
+        } else {
+            prepared.cancelled.sort_unstable();
+        }
+        let mut calls = 0;
+        let mut http = 0;
+        let mut count = |work: &Work, releases| match work {
+            Work::Call(_) => calls += releases,
+            Work::Http(_) => http += releases,
+        };
+        for q in &prepared.changes {
+            if let Question::Ask { work, .. } = &q.question {
+                count(work, q.early.len() + 1);
+            }
+        }
+        for (_, _, work) in &prepared.sends {
+            count(work, 1);
+        }
+        self.issued.try_reserve(calls)?;
+        self.http.try_reserve(http)?;
+        self.events.released.try_reserve(calls + http)?;
+        self.live.try_reserve(calls + http)?;
+        self.cancelled.try_reserve(prepared.cancelled.len())?;
+        self.events
+            .cancelled
+            .try_reserve(prepared.cancelled.len())?;
         Ok(prepared)
     }
 
-    pub fn install(&mut self, prepared: Prepared) {
+    pub fn install(&mut self, prepared: Prepared, now: f64) {
         self.next = prepared.next;
         self.sent = prepared.sent;
         self.retired = prepared.retired;
@@ -397,25 +430,11 @@ impl Data {
                 Question::Reuse { .. } => unreachable!("kept the in-flight request"),
                 Question::Rejected { args } => Some(args),
                 Question::Ask { args, work } => {
-                    for capability in early {
+                    for (capability, work) in early {
                         self.events.released.push(capability.ticket);
-                        match &work {
-                            Work::Call(call) => self.issued.push(Issued {
-                                capability,
-                                call: Call {
-                                    target: call.target.clone(),
-                                    source: call.source.clone(),
-                                    args: call.args.clone(),
-                                },
-                            }),
-                            Work::Http(work) => self.http.push(IssuedHttp {
-                                capability,
-                                work: HttpWork {
-                                    target: work.target.clone(),
-                                    request: work.request.clone(),
-                                    forced: work.forced,
-                                },
-                            }),
+                        match work {
+                            Work::Call(call) => self.issued.push(Issued { capability, call }),
+                            Work::Http(work) => self.http.push(IssuedHttp { capability, work }),
                         }
                     }
                     let capability = cap.expect("prepared work recorded a ticket");
@@ -435,17 +454,23 @@ impl Data {
             self.cancelled.push(ticket);
             self.events.cancelled.push(ticket);
         }
-        for (index, mutation) in prepared.mutations {
-            self.mutations[index] = mutation;
+        if SENDS {
+            for (index, mutation) in prepared.mutations {
+                self.install_row(index, mutation, now);
+            }
         }
         for (index, count) in prepared.refresh_writers {
             self.refresh_writers[index] = count;
         }
-        for (http, target) in prepared.sends {
-            self.events.released.push(http.capability.ticket);
-            self.live
-                .insert(http.capability.ticket, (http.capability, target));
-            self.http.push(http);
+        for (capability, target, work) in prepared.sends {
+            self.events.released.push(capability.ticket);
+            if !self.retired.contains(capability.ticket as usize) {
+                self.live.insert(capability.ticket, (capability, target));
+            }
+            match work {
+                Work::Call(call) => self.issued.push(Issued { capability, call }),
+                Work::Http(work) => self.http.push(IssuedHttp { capability, work }),
+            }
         }
     }
 
@@ -511,7 +536,11 @@ impl Data {
 }
 
 #[inline(never)]
-fn lower(plan: &Plan, lower: Lower, fetch: Option<FetchLink>) -> Result<Box<dyn Book>, String> {
+fn lower<const SENDS: bool, const CALLS: bool>(
+    plan: &Plan,
+    lower: Lower,
+    fetch: Option<FetchLink>,
+) -> Result<Box<dyn Book>, String> {
     let fetches: BTreeMap<_, _> = plan
         .fetches
         .iter()
@@ -564,18 +593,41 @@ fn lower(plan: &Plan, lower: Lower, fetch: Option<FetchLink>) -> Result<Box<dyn 
                 .transpose()?,
         });
     }
-    Ok(Box::new(Data {
+    Ok(Box::new(Data::<SENDS, CALLS> {
         resources,
         local_slots: plan.slots.len(),
+        mutation_by_slot: if SENDS {
+            plan.mutations
+                .iter()
+                .enumerate()
+                .map(|(i, m)| (m.slot, i))
+                .collect()
+        } else {
+            BTreeMap::new()
+        },
         next: 1,
         issued: Vec::new(),
         http: Vec::new(),
         cancelled: Vec::new(),
         retired: Readers::default(),
-        live: BTreeMap::new(),
+        live: HashMap::new(),
         pending_failures: Vec::new(),
         events: Events::default(),
-        mutations: vec![mutations::Mutation::default(); plan.mutations.len()],
+        mutations: if SENDS {
+            vec![mutations::Mutation::default(); plan.mutations.len()]
+        } else {
+            Vec::new()
+        },
+        due: if SENDS
+            && plan
+                .mutations
+                .iter()
+                .any(|r| r.mode == exact_plan::MutationMode::Queue || r.then.is_some())
+        {
+            mutations::Deadlines::new(plan.mutations.len())
+        } else {
+            Default::default()
+        },
         sent: 0,
         refresh_writers: vec![0; plan.resources.len()],
         #[cfg(all(test, debug_assertions))]

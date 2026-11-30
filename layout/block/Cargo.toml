@@ -16,3 +16,4 @@ exact-layout-flex = { path = "../flex" }
 exact-layout-grid = { path = "../grid" }
 exact-layout-shapes = { path = "../shapes" }
 exact-text-balance = { path = "../../text/balance" }
+libc = "0.2"

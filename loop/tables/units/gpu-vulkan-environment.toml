@@ -1,0 +1,10 @@
+check = "bun test gpu/scripts/vulkan-environment.test.mjs"
+measured_ms = 870
+budget_ms = 1800
+readings_ms = [842, 847, 870, 837, 843]
+
+gate = true
+
+paths = ["gpu/scripts/vulkan-environment.mjs", "gpu/scripts/vulkan-environment.test.mjs", "gpu/bake/src/vulkan.rs"]
+
+reason = "The Vulkan environment installer pins spirv-val at the version the bake checks and every row requires, refuses an unpinned platform and an absent installation in one line, and its check refuses a changed, missing or added file and a package that is not the pinned one; an installation that holds is neither fetched nor written, and where one is installed, the command holds it and refuses a copy with a changed manifest."

@@ -1,0 +1,307 @@
+property	kind	used	equal	unit	differs	joint_refusal	key_refusal	subject_refusal	host	reference_host	refused_host	detail
+loading	Str	1	0	35	0	0	0	5	0	0	0	
+fetchpriority	Str	1	0	35	0	0	0	5	0	0	0	
+text	Str	1	0	21	0	0	35	8	14	14	2	prop.text.non-text-node value.prop.text
+imageSource	Str	1	0	0	0	0	56	8	0	0	0	prop.imageSource prop.imageSource.non-image-node
+placeholder	Str	1	0	49	0	0	7	8	0	0	0	value.prop.placeholder
+accessibilityLabel	Str	1	0	49	0	0	7	8	49	49	15	value.prop.accessibilityLabel
+checked	Bool	0	0	21	0	0	0	3	0	0	0	
+disabled	Bool	1	0	21	0	0	0	3	14	14	2	
+showsScrollIndicator	Bool	0	0	21	0	0	0	3	0	0	0	
+selectable	Bool	0	0	21	0	0	0	3	0	0	0	
+groupedRowSeparator	Bool	1	0	21	0	0	0	3	0	0	0	
+lang	Str	0	0	21	0	0	0	3	0	0	0	
+focusable	Bool	0	0	21	0	0	0	3	14	14	2	
+testId	Str	1	0	49	0	0	7	8	49	49	15	value.prop.testId
+nativeId	Str	0	0	21	0	0	0	3	0	0	0	
+tabIndex	Int	0	0	14	0	0	0	2	0	0	0	
+href	Str	1	0	28	0	0	28	8	0	0	0	layout.button-table-item value.prop.href
+type	Str	1	0	26	6	0	25	7	0	0	13	box literal "password": 3 type "box" "bb" turn journal: core [Turn { index: 4, cause: Event(Text { node: 3, text: "" }), reads: [], writes: [], verdict: CommitRefused, released: [], cancelled: [], url: "/", arrival: None }], interim [Turn { index: 4, cause: Event(Text { node: 3, text: "bb" }), reads: [], writes: [], verdict: CommitRefused, released: [], cancelled: [], url: "/", arrival: None }]
+editable	Bool	1	0	21	0	0	0	3	0	0	0	
+value	Str	1	0	35	0	0	7	6	3	3	6	value.prop.value
+scrollLocked	Bool	0	0	21	0	0	0	3	0	0	0	
+inert	Bool	0	0	0	0	0	21	3	0	0	16	prop.inert
+accessibilityRole	Str	1	0	34	15	0	7	8	35	47	15	box literal: open scene receipts: core Ok(Some(Accepted)), interim Err("role `a` is not in scene/tables/scene.json; add it there")
+accessibilityHint	Str	0	0	21	0	0	0	3	0	0	0	
+accessibilityValueText	Str	0	0	21	0	0	0	3	0	0	0	
+accessibilityChecked	Bool	1	0	21	0	0	0	3	14	14	2	
+accessibilitySelected	Bool	1	0	21	0	0	0	3	14	14	2	
+accessibilityExpanded	Bool	0	0	21	0	0	0	3	0	0	0	
+accessibilityDisabled	Bool	0	0	21	0	0	0	3	0	0	0	
+accessibilityLive	Str	1	0	35	0	0	0	5	0	0	0	
+accessibilityBusy	Bool	1	0	21	0	0	0	3	14	14	2	
+accessibilityHeadingLevel	Int	1	0	14	0	0	0	2	1	1	0	
+accessibilityElementsHidden	Bool	1	0	21	0	0	0	3	14	14	2	
+accessibilityModal	Bool	0	0	21	0	0	0	3	0	0	0	
+semanticTag	Str	1	0	48	1	0	7	8	0	1	0	scroll literal "dialog": open node 11 PaintOrder: core [{"isolated":0,"node":11,"policy":0,"rank":1},""], interim <absent>
+nativeViewModuleName	Str	0	0	21	0	0	0	3	0	0	0	
+nativeViewProps	Str	0	0	21	0	0	0	3	0	0	0	
+scrollTop	Float	0	0	14	0	0	0	2	0	0	0	
+virtualized	Bool	1	0	0	0	0	21	3	0	0	0	prop.virtualized
+inputMode	Str	1	0	35	0	0	0	5	0	0	0	
+viewportFit	Str	1	0	35	0	0	0	5	0	0	0	
+interactiveWidget	Str	1	0	35	0	0	0	5	0	0	0	
+src	Str	1	0	35	0	0	0	5	0	0	0	
+sandbox	Str	1	0	35	0	0	0	5	0	0	0	
+id	Str	1	0	49	0	0	7	8	0	0	0	value.prop.id
+popover	Str	1	0	0	0	0	35	5	0	0	40	prop.popover
+popovertarget	Str	1	0	21	0	0	0	3	0	0	0	
+popovertargetaction	Str	1	0	35	0	0	0	5	0	0	0	
+accessibilityKeyShortcuts	Str	1	0	35	0	0	0	5	0	0	0	
+scrollFollowEnd	Bool	0	0	21	0	0	0	3	0	0	0	
+keyboardDismissMode	Str	0	0	21	0	0	0	3	0	0	0	
+navigationKey	Str	1	0	35	0	0	7	6	0	0	0	value.prop.navigationKey
+navigationBack	Str	1	0	35	0	0	7	6	0	0	0	value.prop.navigationBack
+contextTarget	Str	0	0	21	0	0	0	3	0	0	0	
+backgroundMaterial	Str	0	0	0	0	0	21	3	0	0	24	prop.backgroundMaterial
+retainFocus	Bool	1	0	21	0	0	0	3	0	0	0	
+swipeIndicator	Bool	0	0	21	0	0	0	3	0	0	0	
+autocapitalize	Str	1	0	21	0	0	0	3	0	0	0	
+autocorrect	Str	0	0	21	0	0	0	3	0	0	0	
+scrollLeft	Float	0	0	14	0	0	0	2	0	0	0	
+navigationPresentation	Str	0	0	0	0	0	21	3	0	0	0	prop.navigationPresentation
+closedby	Str	1	0	42	0	0	0	6	0	0	0	
+spellcheck	Str	0	0	21	0	0	0	3	0	0	0	
+emojiPicker	Bool	0	0	21	0	0	0	3	0	0	0	
+contextMagnify	Bool	0	0	21	0	0	0	3	0	0	0	
+swipeContent	Str	0	0	21	0	0	0	3	0	0	0	
+swipeLeading	Str	0	0	21	0	0	0	3	0	0	0	
+swipeTrailing	Str	0	0	21	0	0	0	3	0	0	0	
+destructive	Bool	1	0	21	0	0	0	3	0	0	0	
+commandfor	Str	1	0	56	0	0	0	8	0	0	0	
+command	Str	1	0	49	0	0	0	7	0	0	0	
+navigationSource	Str	0	0	0	0	0	21	3	0	0	0	prop.navigationSource
+navigationDetent	Str	0	0	0	0	0	21	3	0	0	0	prop.navigationDetent
+accessibilityOrientation	Str	0	0	21	0	0	0	3	0	0	0	
+toolbarPlacement	Str	0	0	21	0	0	0	3	0	0	0	
+heightDragFor	Str	1	0	35	0	0	0	5	0	0	0	
+transformDragFor	Str	0	0	21	0	0	0	3	0	0	0	
+reorderFor	Str	0	0	21	0	0	0	3	0	0	0	
+listItemKey	Str	0	0	21	0	0	0	3	0	0	0	
+estimatedItemHeight	Float	1	0	14	0	0	0	2	0	0	0	
+estimatedItemWidth	Float	0	0	14	0	0	0	2	0	0	0	
+initialItemCount	Float	0	0	0	0	0	14	2	0	0	0	prop.initialItemCount
+dataset	Str	1	0	21	0	0	0	3	0	0	0	
+navigationScroll	Str	1	0	49	0	0	7	8	0	0	0	value.prop.navigationScroll
+navigationSplit	Str	0	0	0	0	0	21	3	0	0	0	prop.navigationSplit
+accessibilityControls	Str	1	0	56	0	0	0	8	0	0	0	
+accessibilityActiveDescendant	Str	0	0	21	0	0	0	3	0	0	0	
+hatch	Str	1	0	56	0	0	0	8	0	0	0	
+scrollRestoration	Str	0	0	21	0	0	0	3	0	0	0	
+scrollStart	Str	0	0	21	0	0	0	3	0	0	0	
+accessibilityPressed	Str	1	0	42	0	0	0	6	14	14	2	
+accessibilityPosInSet	Int	0	0	14	0	0	0	2	0	0	0	
+accessibilitySetSize	Int	0	0	14	0	0	0	2	0	0	0	
+poster	Str	0	0	21	0	0	0	3	0	0	0	
+autoplay	Bool	0	0	21	0	0	0	3	0	0	0	
+controls	Bool	0	0	21	0	0	0	3	0	0	0	
+loop	Bool	0	0	21	0	0	0	3	0	0	0	
+muted	Bool	0	0	21	0	0	0	3	0	0	0	
+preload	Str	0	0	21	0	0	0	3	0	0	0	
+playsinline	Bool	0	0	21	0	0	0	3	0	0	0	
+crossorigin	Str	0	0	21	0	0	0	3	0	0	0	
+controlslist	Str	0	0	21	0	0	0	3	0	0	0	
+disablepictureinpicture	Bool	0	0	21	0	0	0	3	0	0	0	
+disableremoteplayback	Bool	0	0	21	0	0	0	3	0	0	0	
+volume	Float	0	0	14	0	0	0	2	0	0	0	
+playbackRate	Float	0	0	14	0	0	0	2	0	0	0	
+currentTime	Float	0	0	14	0	0	0	2	0	0	0	
+paused	Bool	0	0	21	0	0	0	3	0	0	0	
+preservesPitch	Bool	0	0	21	0	0	0	3	0	0	0	
+allowsPictureInPicturePlayback	Bool	0	0	21	0	0	0	3	0	0	0	
+canStartPictureInPictureAutomaticallyFromInline	Bool	0	0	21	0	0	0	3	0	0	0	
+entersFullScreenWhenPlaybackBegins	Bool	0	0	21	0	0	0	3	0	0	0	
+exitsFullScreenWhenPlaybackEnds	Bool	0	0	21	0	0	0	3	0	0	0	
+showsTimecodes	Bool	0	0	21	0	0	0	3	0	0	0	
+allowsVideoFrameAnalysis	Bool	0	0	21	0	0	0	3	0	0	0	
+requiresLinearPlayback	Bool	0	0	21	0	0	0	3	0	0	0	
+preferredPeakBitRate	Float	0	0	14	0	0	0	2	0	0	0	
+preferredForwardBufferDuration	Float	0	0	14	0	0	0	2	0	0	0	
+automaticallyWaitsToMinimizeStalling	Bool	0	0	21	0	0	0	3	0	0	0	
+preventsDisplaySleepDuringVideoPlayback	Bool	0	0	21	0	0	0	3	0	0	0	
+playbackVisibilityThreshold	Float	0	0	14	0	0	0	2	0	0	0	
+markup	Str	1	0	35	0	0	0	5	0	0	0	
+autofocus	Bool	1	0	21	0	0	0	3	0	0	0	
+action	Str	0	0	21	0	0	0	3	0	0	0	
+headTitle	Str	1	0	56	0	0	0	8	0	0	0	
+headDescription	Str	1	0	42	0	0	0	6	0	0	0	
+headImage	Str	0	0	21	0	0	0	3	0	0	0	
+headCanonical	Str	0	0	21	0	0	0	3	0	0	0	
+headRobots	Str	0	0	21	0	0	0	3	0	0	0	
+scrollDocument	Bool	0	0	21	0	0	0	3	0	0	0	
+headStatus	Int	1	0	14	0	0	0	2	0	0	0	
+refreshing	Bool	0	0	21	0	0	0	3	0	0	0	
+viewBox	Str	1	0	49	0	0	0	7	0	0	0	
+preserveAspectRatio	Str	0	0	21	0	0	0	3	0	0	0	
+points	Str	0	0	21	0	0	0	3	0	0	0	
+d	Str	1	0	56	0	0	0	8	0	0	0	
+pathLength	Float	0	0	14	0	0	0	2	0	0	0	
+x1	Str	0	0	0	0	0	21	3	0	0	0	prop.x1
+y1	Str	0	0	0	0	0	21	3	0	0	0	prop.y1
+x2	Str	0	0	0	0	0	21	3	0	0	0	prop.x2
+y2	Str	0	0	0	0	0	21	3	0	0	0	prop.y2
+bitmapWidth	Int	0	0	14	0	0	0	2	0	0	0	
+bitmapHeight	Int	0	0	14	0	0	0	2	0	0	0	
+fx	Str	0	0	0	0	0	21	3	0	0	0	prop.fx
+fy	Str	0	0	0	0	0	21	3	0	0	0	prop.fy
+fr	Str	0	0	0	0	0	21	3	0	0	0	prop.fr
+gradientUnits	Str	0	0	21	0	0	0	3	0	0	0	
+gradientTransform	Str	0	0	21	0	0	0	3	0	0	0	
+spreadMethod	Str	0	0	21	0	0	0	3	0	0	0	
+offset	Str	0	0	21	0	0	0	3	0	0	0	
+clipPathUnits	Str	0	0	21	0	0	0	3	0	0	0	
+textX	Str	0	0	0	0	0	21	3	0	0	0	prop.textX
+textY	Str	0	0	0	0	0	21	3	0	0	0	prop.textY
+textDx	Str	0	0	0	0	0	21	3	0	0	0	prop.textDx
+textDy	Str	0	0	0	0	0	21	3	0	0	0	prop.textDy
+markerWidth	Str	0	0	0	0	0	21	3	0	0	0	prop.markerWidth
+markerHeight	Str	0	0	0	0	0	21	3	0	0	0	prop.markerHeight
+refX	Str	0	0	0	0	0	21	3	0	0	0	prop.refX
+refY	Str	0	0	0	0	0	21	3	0	0	0	prop.refY
+orient	Str	0	0	21	0	0	0	3	0	0	0	
+markerUnits	Str	0	0	21	0	0	0	3	0	0	0	
+maskUnits	Str	0	0	21	0	0	0	3	0	0	0	
+maskContentUnits	Str	0	0	21	0	0	0	3	0	0	0	
+patternUnits	Str	0	0	21	0	0	0	3	0	0	0	
+patternContentUnits	Str	0	0	21	0	0	0	3	0	0	0	
+patternTransform	Str	0	0	21	0	0	0	3	0	0	0	
+fe	Str	0	0	21	0	0	0	3	0	0	0	
+in	Str	0	0	21	0	0	0	3	0	0	0	
+in2	Str	0	0	21	0	0	0	3	0	0	0	
+result	Str	0	0	21	0	0	0	3	0	0	0	
+stdDeviation	Str	0	0	21	0	0	0	3	0	0	0	
+feDx	Str	0	0	21	0	0	0	3	0	0	0	
+feDy	Str	0	0	21	0	0	0	3	0	0	0	
+operator	Str	0	0	21	0	0	0	3	0	0	0	
+k1	Str	0	0	21	0	0	0	3	0	0	0	
+k2	Str	0	0	21	0	0	0	3	0	0	0	
+k3	Str	0	0	21	0	0	0	3	0	0	0	
+k4	Str	0	0	21	0	0	0	3	0	0	0	
+mode	Str	0	0	21	0	0	0	3	0	0	0	
+values	Str	0	0	21	0	0	0	3	0	0	0	
+edgeMode	Str	0	0	21	0	0	0	3	0	0	0	
+feRadius	Str	0	0	21	0	0	0	3	0	0	0	
+tableValues	Str	0	0	21	0	0	0	3	0	0	0	
+slope	Str	0	0	21	0	0	0	3	0	0	0	
+intercept	Str	0	0	21	0	0	0	3	0	0	0	
+amplitude	Str	0	0	21	0	0	0	3	0	0	0	
+exponent	Str	0	0	21	0	0	0	3	0	0	0	
+baseFrequency	Str	0	0	21	0	0	0	3	0	0	0	
+numOctaves	Str	0	0	21	0	0	0	3	0	0	0	
+seed	Str	0	0	21	0	0	0	3	0	0	0	
+stitchTiles	Str	0	0	21	0	0	0	3	0	0	0	
+feScale	Str	0	0	21	0	0	0	3	0	0	0	
+xChannelSelector	Str	0	0	21	0	0	0	3	0	0	0	
+yChannelSelector	Str	0	0	21	0	0	0	3	0	0	0	
+feOrder	Str	0	0	21	0	0	0	3	0	0	0	
+kernelMatrix	Str	0	0	21	0	0	0	3	0	0	0	
+divisor	Str	0	0	21	0	0	0	3	0	0	0	
+bias	Str	0	0	21	0	0	0	3	0	0	0	
+targetX	Str	0	0	21	0	0	0	3	0	0	0	
+targetY	Str	0	0	21	0	0	0	3	0	0	0	
+preserveAlpha	Str	0	0	21	0	0	0	3	0	0	0	
+surfaceScale	Str	0	0	21	0	0	0	3	0	0	0	
+diffuseConstant	Str	0	0	21	0	0	0	3	0	0	0	
+specularConstant	Str	0	0	21	0	0	0	3	0	0	0	
+specularExponent	Str	0	0	21	0	0	0	3	0	0	0	
+azimuth	Str	0	0	21	0	0	0	3	0	0	0	
+elevation	Str	0	0	21	0	0	0	3	0	0	0	
+lightX	Str	0	0	21	0	0	0	3	0	0	0	
+lightY	Str	0	0	21	0	0	0	3	0	0	0	
+lightZ	Str	0	0	21	0	0	0	3	0	0	0	
+pointsAtX	Str	0	0	21	0	0	0	3	0	0	0	
+pointsAtY	Str	0	0	21	0	0	0	3	0	0	0	
+pointsAtZ	Str	0	0	21	0	0	0	3	0	0	0	
+limitingConeAngle	Str	0	0	21	0	0	0	3	0	0	0	
+filterUnits	Str	0	0	21	0	0	0	3	0	0	0	
+primitiveUnits	Str	0	0	21	0	0	0	3	0	0	0	
+accept	Str	0	0	21	0	0	0	3	0	0	0	
+multiple	Bool	0	0	21	0	0	0	3	0	0	0	
+min	Str	0	0	21	0	0	0	3	0	0	0	
+max	Str	1	0	35	0	0	0	5	0	0	3	
+step	Str	0	0	21	0	0	0	3	0	0	0	
+glassGroup	Float	0	0	14	0	0	0	2	0	0	0	
+buttonStyle	Str	0	0	21	0	0	0	3	0	0	0	
+symbolEffectValue	Str	0	0	21	0	0	0	3	0	0	0	
+listStyle	Str	1	0	35	0	0	0	5	0	0	0	
+sharedElement	Str	0	0	21	0	0	0	3	0	0	0	
+rows	Int	0	0	14	0	0	0	2	0	0	0	
+maxlength	Int	0	0	14	0	0	0	2	0	0	0	
+target	Str	0	0	21	0	0	0	3	0	0	0	
+enterKeyHint	Str	1	0	35	0	0	0	5	0	0	0	
+accessibilityInvalid	Str	1	0	21	0	0	0	3	0	0	0	
+accessibilityDescribedBy	Str	1	0	49	0	0	0	7	0	0	0	
+accessibilityRequired	Bool	0	0	21	0	0	0	3	0	0	0	
+accessibilityHasPopup	Str	1	0	35	0	0	0	5	0	0	0	
+accessibilityLabelledBy	Str	0	0	21	0	0	0	3	0	0	0	
+headEdited	Bool	0	0	21	0	0	0	3	0	0	0	
+title	Str	0	0	21	0	0	0	3	0	0	0	
+contextPopover	Str	0	0	21	0	0	0	3	0	0	0	
+contextPreview	Bool	0	0	21	0	0	0	3	0	0	0	
+accessibilityCurrent	Str	0	0	21	0	0	0	3	0	0	0	
+reorderGroup	Str	0	0	21	0	0	0	3	0	0	0	
+focusGuide	Str	1	0	35	0	0	0	5	0	0	0	
+name	Str	0	0	21	0	0	0	3	0	0	0	
+mediaTitle	Str	0	0	21	0	0	0	3	0	0	0	
+mediaArtist	Str	0	0	21	0	0	0	3	0	0	0	
+mediaAlbum	Str	0	0	21	0	0	0	3	0	0	0	
+mediaArtwork	Str	0	0	21	0	0	0	3	0	0	0	
+seekbackwardOffset	Float	0	0	14	0	0	0	2	0	0	0	
+seekforwardOffset	Float	0	0	14	0	0	0	2	0	0	0	
+colorSpace	Str	0	0	21	0	0	0	3	0	0	0	
+colorType	Str	0	0	21	0	0	0	3	0	0	0	
+autocomplete	Str	1	0	42	0	0	0	6	0	0	0	
+statusBarStyle	Str	0	0	21	0	0	0	3	0	0	0	
+statusBarAnimation	Str	0	0	21	0	0	0	3	0	0	0	
+accessibilityValueNow	Str	0	0	21	0	0	0	3	21	21	0	
+accessibilityValueMin	Str	0	0	21	0	0	0	3	0	0	0	
+accessibilityValueMax	Str	0	0	21	0	0	0	3	0	0	0	
+navigationBar	Str	1	0	20	15	0	7	6	15	0	0	box literal: open canonical URL or refusal reason: core Err(Table), interim Ok("/") core detail core boot refused: Refused(Fault(TypeMismatch))
+intersectMargin	Str	0	0	21	0	0	0	3	0	0	0	
+menuPlacement	Str	0	0	21	0	0	0	3	0	0	0	
+menuRemove	Str	0	0	21	0	0	0	3	0	0	0	
+listRows	Bool	1	0	21	0	0	0	3	0	0	0	
+disabledStyled	Bool	1	0	21	0	0	0	3	0	0	0	
+navigationGrabber	Str	0	0	0	0	0	21	3	0	0	0	prop.navigationGrabber
+accessibilityAtomic	Bool	0	0	21	0	0	0	3	0	0	0	
+wakelock	Str	0	0	0	0	0	21	3	0	0	0	prop.wakelock
+midiInputs	Str	0	0	21	0	0	0	3	0	0	0	
+fontShorthand	Bool	1	0	14	0	0	7	3	0	0	0	style-binding.computed
+navigationInitialDetent	Str	0	0	0	0	0	21	3	0	0	0	prop.navigationInitialDetent
+datetime	Float	1	0	14	0	0	0	2	0	0	0	
+timeFormat	Str	1	0	42	0	0	0	6	0	0	0	
+start	Float	0	0	14	0	0	0	2	0	0	0	
+end	Float	0	0	14	0	0	0	2	0	0	0	
+textReservation	Str	0	0	21	0	0	0	3	0	0	0	
+decorations	Str	0	0	0	0	0	21	3	0	0	0	prop.decorations
+decorationStyles	Str	0	0	21	0	0	0	3	0	0	0	
+alertPart	Str	1	0	49	0	0	0	7	0	0	0	
+defaultSurface	Bool	0	0	21	0	0	0	3	0	0	0	
+groupedAction	Bool	1	0	21	0	0	0	3	0	0	0	
+partition	Str	0	0	21	0	0	0	3	0	0	0	
+appleAllowsBackForwardNavigationGestures	Bool	0	0	21	0	0	0	3	0	0	0	
+appleAllowsMagnification	Bool	0	0	21	0	0	0	3	0	0	0	
+appleInactiveSchedulingPolicy	Str	0	0	21	0	0	0	3	0	0	0	
+atoms	Str	0	0	21	0	0	0	3	0	0	0	
+atomStyles	Str	0	0	21	0	0	0	3	0	0	0	
+atomFaces	Str	0	0	0	0	0	21	3	0	0	0	prop.atomFaces
+reachMargin	Str	1	0	0	0	0	42	6	0	0	0	prop.reachMargin
+orientationlock	Str	0	0	0	0	0	21	3	0	0	0	prop.orientationlock
+keepMounted	Str	0	0	0	0	0	21	3	0	0	0	prop.keepMounted
+menuKeys	Str	0	0	21	0	0	0	3	0	0	0	
+paragraphDirs	Str	0	0	21	0	0	0	3	0	0	0	
+accessibilitySort	Str	0	0	21	0	0	0	3	0	0	0	
+colSpan	Int	0	0	14	0	0	0	2	0	0	0	
+rowSpan	Int	0	0	14	0	0	0	2	0	0	0	
+scope	Str	1	0	35	0	0	0	5	0	0	0	
+navigationHistory	Str	0	0	0	0	0	21	3	0	0	0	prop.navigationHistory
+returnPresses	Str	0	0	21	0	0	0	3	0	0	0	
+systemBarsHidden	Bool	0	0	21	0	0	0	3	0	0	0	
+svgRelativeFontWeight	Str	0	0	21	0	0	0	3	0	0	0	
+menuOrder	Str	0	0	21	0	0	0	3	0	0	0	
+glassInteractive	Bool	0	0	21	0	0	0	3	0	0	0	
+rel	Str	0	0	21	0	0	0	3	0	0	0	
+tip	Str	0	0	21	0	0	0	3	0	0	0	
+tipMessage	Str	0	0	21	0	0	0	3	0	0	0	
+tipImage	Str	0	0	21	0	0	0	3	0	0	0	
+tipDone	Bool	0	0	21	0	0	0	3	0	0	0	

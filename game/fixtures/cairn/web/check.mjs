@@ -15,9 +15,9 @@ const SCRIPT = [
 ];
 /** The pictures' ticks (`tests/pictures.rs`), the world's phase then, and the SHA-256 of the frame drawn: the same on every build. */
 const PINS = [
-  { tick: 40, phase: 'throwing', digest: '2ed2864f95c4048dac4ab82850ed9385a34d873039275d705d565947fa80a2a1' },
-  { tick: 210, phase: 'throwing', digest: '09e93e4acc33113822ca2a3a50308422287560517d442277177cecc6fbe9aa04' },
-  { tick: 900, phase: 'won', digest: 'bf0c784b57710d791727f14654548f9d891ff8d824a06caa31bda5623faae60e' },
+  { tick: 40, phase: 'throwing', digest: 'e97a0d3e4ad36afbef2bec8f4b4ca8870c627158a8e8d057d528d9e786789964' },
+  { tick: 210, phase: 'throwing', digest: 'cb4f13a7f3c7e5a3f2794ecfeef7e46dcb2fd72b8755fd7889943fb106503e39' },
+  { tick: 900, phase: 'won', digest: '482259f216174342e9bed5c370431a4294fbbdb26b5232d48acbedb4f487309e' },
 ];
 /** The native straight run's hash after tick 900, from the pinned table (`tests/rollback.rs`, entry 14). */
 const pinned = (await readFile(new URL('../tests/rollback.rs', import.meta.url), 'utf8')).match(/0x[0-9a-f]{16}/g);

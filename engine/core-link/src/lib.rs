@@ -8,9 +8,10 @@ use exact_core_plan::{
     Admission, Declaration, Direction, Links, Session, StyleUnit, StyleValue, CLIPS, KEYED_REGIONS,
     ROUTES,
 };
-use exact_plan::{Opcode, Plan, Value};
+use exact_plan::{Plan, Value};
 use std::{collections::BTreeSet, fmt::Write};
 
+use exact_core_plan::{paint, style_operand, THEME};
 mod style;
 /// The current engine's rule for a binding written as a literal: a field's value policy.
 pub use exact_runner::vm::is_literal;
@@ -19,12 +20,16 @@ pub use style::parse as parse_style;
 
 /// Every link, each answering at run time: the dynamic loader's.
 pub const DYNAMIC: Links = Links {
+    style_column: None,
     layout: Some(exact_core_layout::driver_all_without_inline),
     body: exact_core_eval::lower,
     run: Some(exact_core_eval::run),
-    styles: Some(StyleUnit {
+    styles: Some(&StyleUnit {
+        metric: Some(style::metric),
+        baked: Some(exact_core_plan::baked::prepare),
+        paint: Some(&paint::BOUND),
         parse: style::parse,
-        bind: Some(exact_core_plan::bind_style),
+        bind: Some(exact_core_plan::bind_painted_style),
     }),
     routes: Some(ROUTES),
     regions: Some(KEYED_REGIONS),
@@ -32,17 +37,24 @@ pub const DYNAMIC: Links = Links {
     data: Some(exact_core_plan::SOURCES),
     fetches: Some(exact_core_fetch::FETCHES),
     theme: Some(exact_core_plan::THEME),
+    columns: Some(&exact_core_plan::COLUMNS),
 };
 
 /// Inspect table rows and referenced bodies, without issuing work or booting.
 pub fn admit(plan: &Plan) -> Result<Admission, String> {
-    DYNAMIC.admit(plan)
+    DYNAMIC
+        .in_column(exact_kernel::style::metrics::column())
+        .admit(plan)
 }
 
 /// Compile a complete admitted stateless plan to the core wire format. Root
 /// constraints are supplied by the host in 1/64 px.
 pub fn translate(plan: &Plan, space: Constraints) -> Result<Vec<u8>, String> {
-    exact_core_plan::translate(plan, space, DYNAMIC)
+    exact_core_plan::translate(
+        plan,
+        space,
+        DYNAMIC.in_column(exact_kernel::style::metrics::column()),
+    )
 }
 
 /// Boot under a fresh host-issued session identity.
@@ -58,7 +70,14 @@ pub fn boot_at<'p>(
     location: &str,
     now: f64,
 ) -> Result<Session<'p>, String> {
-    exact_core_plan::boot_selected(plan, session_id, space, location, now, DYNAMIC)
+    exact_core_plan::boot_selected(
+        plan,
+        session_id,
+        space,
+        location,
+        now,
+        DYNAMIC.in_column(exact_kernel::style::metrics::column()),
+    )
 }
 
 /// The layout driver a plan's product links, as the path the generated links name.
@@ -143,10 +162,20 @@ pub fn emit(p: &Plan) -> Result<String, String> {
         "Some(exact_core_plan::REGIONS)"
     };
     let styles = linked_styles(p).unwrap_or_else(|| "None".into());
-    let data = if !exact_core_plan::needs_data(p) {
+    let data = if !exact_core_plan::uses_data(p, &admission.used) {
         "None"
+    } else if !admission.used.contains_key("opcode.Send") {
+        "Some(exact_core_plan::READS)"
     } else {
-        "Some(exact_core_plan::SOURCES)"
+        match (
+            admission.used.contains_key("send.sources"),
+            admission.used.contains_key("send.scheduled"),
+        ) {
+            (true, true) => "Some(exact_core_plan::SOURCES)",
+            (true, false) => "Some(exact_core_plan::CALL_SENDS)",
+            (false, true) => "Some(exact_core_plan::SCHEDULED_HTTP_SENDS)",
+            (false, false) => "Some(exact_core_plan::HTTP_SENDS)",
+        }
     };
     let fetches = if p.fetches.is_empty() {
         "None"
@@ -158,9 +187,14 @@ pub fn emit(p: &Plan) -> Result<String, String> {
     } else {
         "Some(exact_core_plan::THEME)"
     };
+    let columns = if exact_core_plan::needs_columns(p) {
+        "Some(&exact_core_plan::COLUMNS)"
+    } else {
+        "None"
+    };
     writeln!(
         out,
-        "    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n}}"
+        "    style_column: None,\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n}}"
     )
     .unwrap();
     Ok(out)
@@ -170,7 +204,12 @@ pub fn emit(p: &Plan) -> Result<String, String> {
 pub fn linked_styles(p: &Plan) -> Option<String> {
     use std::fmt::Write;
     let mut arms = std::collections::BTreeSet::new();
+    let mut metrics = BTreeSet::new();
     let mut computed = false;
+    let mut paints = false;
+    let mut bound_paint = false;
+    let mut painted_edges = BTreeSet::new();
+    let mut baked = false;
     for b in p.bindings.iter() {
         if b.kind != exact_plan::BindingKind::Style {
             continue;
@@ -178,8 +217,49 @@ pub fn linked_styles(p: &Plan) -> Option<String> {
         let mut arm = |guard: String, d: Declaration| {
             let expr = match d {
                 Declaration::Set(StyleValue::Direction(d)) => format!("Set(Direction(Dir::{d:?}))"),
+                Declaration::Set(StyleValue::FlexDirection(d)) => {
+                    format!("Set(FlexDirection(exact_core::style_ir::FlexDirection::{d:?}))")
+                }
+                Declaration::Set(StyleValue::Align(a)) => {
+                    format!("Set(Align(exact_core::style_ir::Align::{a:?}))")
+                }
+                Declaration::Set(StyleValue::Calc(c)) => {
+                    format!("Set(Calc(exact_core::style_ir::{c:?}))")
+                }
                 Declaration::Set(v) => format!("Set({v:?})"),
+                Declaration::Paint(op) => {
+                    use paint::{PaintField as F, PaintValue as V};
+                    let constructor = match (op.field, op.value) {
+                        (F::Background, V::Role(role)) => {
+                            format!("role(exact_core_plan::paint::PaintField::Background, {role})")
+                        }
+                        (F::Border(i), V::Role(role)) => {
+                            format!("role(exact_core_plan::paint::PaintField::Border({i}), {role})")
+                        }
+                        (F::Background, V::Pair(c)) => format!("background({c:?})"),
+                        (F::Border(i), V::Pair(c)) => format!("border({i}, {c:?})"),
+                        (F::Tint, V::Current) => {
+                            "tint(exact_core_plan::paint::Tint::Current)".into()
+                        }
+                        (F::Tint, V::Role(r)) => {
+                            format!("tint(exact_core_plan::paint::Tint::Role({r}))")
+                        }
+                        (F::Tint, V::Pair(c)) => {
+                            format!("tint(exact_core_plan::paint::Tint::Pair({c:?}))")
+                        }
+                        (F::ObjectFit, V::Fit(i)) => format!("fit({i})"),
+                        (F::Corner(i), V::Em(n)) => format!("em({i}, {n})"),
+                        (F::Corner(i), V::Points(n)) => format!("points({i}, {n})"),
+                        (F::Corner(i), V::Percent(n)) => format!("percent({i}, {n})"),
+                        _ => unreachable!("a paint operand has its field's type"),
+                    };
+                    format!("Paint(exact_core_plan::paint::PaintOp::{constructor})")
+                }
                 Declaration::Clear => "Clear".into(),
+                Declaration::Shadows(s) => format!(
+                    "Shadows(exact_core_plan::paint::ShadowList::new(Box::new({:?})))",
+                    s.layers()
+                ),
                 Declaration::EmptyShadow => "EmptyShadow".into(),
                 Declaration::PlaceholderColour(pair) => format!("PlaceholderColour({pair:?})"),
                 Declaration::Invalid(s) => format!("Invalid({s:?}.into())"),
@@ -189,47 +269,114 @@ pub fn linked_styles(p: &Plan) -> Option<String> {
                 b.id, b.written
             ));
         };
-        if matches!(
-            exact_kernel::StyleId::from_bit(u32::from(b.id)),
-            Some(exact_kernel::StyleId::BoxShadow | exact_kernel::StyleId::PlaceholderColor)
-        ) {
-            if let Some(id) = exact_core_plan::direct(p.code(b.expr), Opcode::Str) {
-                let s = p.str(exact_plan::StrId(id));
-                arm(
-                    format!("v.as_str() == Some({s:?})"),
-                    parse_style(p, &b, &Value::str(s))?,
-                );
+        let id = exact_kernel::StyleId::from_bit(u32::from(b.id))?;
+        let paint =
+            paint::field(id.name()).is_some() || id == exact_kernel::StyleId::PlaceholderColor;
+        if let Some(v) = exact_core_plan::literal_value(p, &b).filter(|v| {
+            !b.written
+                && v.as_str()
+                    .and_then(exact_kernel::style::metrics::named)
+                    .is_some()
+        }) {
+            use exact_core_plan::StyleColumn::*;
+            let guard = style_guard(&v)?;
+            for col in [Web, Ios, Mac, Neutral, Material, Terminal] {
+                if let Some(value) = style::metric(p, &b, &v, col) {
+                    metrics.insert(format!("({}, {col:?}) if !b.written && {guard} => Some(exact_core_plan::StyleValue::{value:?}),", b.id));
+                    baked = true;
+                }
             }
+            if baked && exact_core_plan::linked_literal(p, &b, DYNAMIC).is_some() {
+                continue;
+            }
+        }
+        if let Some(value) = exact_core_plan::linked_literal(p, &b, DYNAMIC) {
+            let v = exact_core_plan::literal_value(p, &b)?;
+            arm(style_guard(&v)?, Declaration::Set(value));
+            baked = true;
             continue;
+        }
+        if paint || id == exact_kernel::StyleId::BoxShadow {
+            if let Some(v) = exact_core_plan::literal_value(p, &b) {
+                let declaration = parse_style(p, &b, &v)?;
+                paints |= paint && !matches!(declaration, Declaration::EmptyShadow);
+                arm(style_guard(&v)?, declaration);
+                continue;
+            }
+            if !paint {
+                continue;
+            }
         }
         let Some(forms) = exact_core_plan::forms(p, &b, parse_style) else {
             continue;
         };
-        computed = true;
+        computed |= !paint;
+        paints |= paint;
+        bound_paint |= paint;
+        if style_operand(id)
+            .is_some_and(|p| p.border_width_side().is_some() || p.border_style_side().is_some())
+        {
+            painted_edges.insert(b.id.to_string());
+        }
         for (v, d) in forms {
-            let guard = match v {
-                Value::Number(n) => format!(
-                    "matches!(v, exact_plan::Value::Number(n) if n.to_bits() == {})",
-                    n.to_bits()
-                ),
-                v => format!("v.as_str() == Some({:?})", v.as_str()?),
-            };
+            if !p.regions.is_empty()
+                && style_operand(id)
+                    .is_some_and(|prop| exact_core_plan::baked::selected(prop, &v, &d).is_some())
+            {
+                baked = true;
+            }
+            let guard = style_guard(&v)?;
             arm(guard, d);
         }
     }
-    if arms.is_empty() {
+    if arms.is_empty() && metrics.is_empty() {
         return None;
     }
-    let mut out = String::from("Some(exact_core_plan::StyleUnit { parse: |_, b, v| { #[allow(unused_imports)] use exact_core_plan::{Declaration::*, StyleValue::*, Direction as Dir}; match b.id {\n");
+    let mut out = String::from("Some(&exact_core_plan::StyleUnit { parse: |_, b, v| { #[allow(unused_imports)] use exact_core_plan::{Declaration::*, StyleValue::*, Direction as Dir, paint::{ShadowLayer, ShadowColour::*}}; match b.id {\n");
     for arm in arms {
         writeln!(out, "        {arm}").unwrap();
     }
     out.push_str("        _ => None, } }, bind: ");
-    out.push_str(if computed {
-        "Some(exact_core_plan::bind_style)"
+    if painted_edges.is_empty() {
+        out.push_str(if computed {
+            "Some(exact_core_plan::bind_style)"
+        } else {
+            "None"
+        });
     } else {
-        "None"
+        let fields = painted_edges.into_iter().collect::<Vec<_>>().join(" | ");
+        write!(out, "Some(|p,b,parse| match b.id {{ {fields} => exact_core_plan::bind_border(p,b,parse), _ => exact_core_plan::bind_style(p,b,parse) }})").unwrap();
+    }
+    if metrics.is_empty() {
+        out.push_str(", metric: None");
+    } else {
+        out.push_str(", metric: Some(|_, b, v, column| { use exact_core_plan::StyleColumn::*; match (b.id, column) {\n");
+        for arm in metrics {
+            writeln!(out, "        {arm}").unwrap();
+        }
+        out.push_str("        _ => None, } })");
+    }
+    out.push_str(if baked {
+        ", baked: Some(exact_core_plan::baked::prepare)"
+    } else {
+        ", baked: None"
     });
-    out.push_str(" })");
+    out.push_str(if bound_paint {
+        ", paint: Some(&exact_core_plan::paint::BOUND) })"
+    } else if paints {
+        ", paint: Some(&exact_core_plan::paint::FIXED) })"
+    } else {
+        ", paint: None })"
+    });
     Some(out)
+}
+
+fn style_guard(v: &Value) -> Option<String> {
+    Some(match v {
+        Value::Number(n) => format!(
+            "matches!(v, exact_plan::Value::Number(n) if n.to_bits() == {})",
+            n.to_bits()
+        ),
+        s => format!("v.as_str() == Some({:?})", s.as_str()?),
+    })
 }

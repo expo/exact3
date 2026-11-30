@@ -1,0 +1,192 @@
+//! The carried columns' link (LLP 1190 C4): every property of the kernel schema without
+//! a row of its own in the admission table is carried as a column of the schema's kind.
+//! A product names [`COLUMNS`] only when its plan sets such a property, so the table of
+//! kinds, the store, the value rules and admission's part are in no other product.
+use crate::{binding_name, catalog, panels, support, support::Lower, Admission};
+use exact_core::scene_delta::columns::{link, Kind, Link, Value};
+use exact_plan::{BindingKind, BindingsRow, Plan};
+
+#[derive(Clone, Copy)]
+pub struct ColumnLink {
+    /// The store and each kind's value rule.
+    pub store: &'static Link,
+    /// The kind a property of this ordinal is carried as, where it is.
+    pub kind: fn(u16) -> Option<Kind>,
+    /// What a host reads of a node's columns beside its authored state: the node's
+    /// flags with a carried `focusable` and `disabled` applied, given the flags it has
+    /// and the two bits, as the current engine's walk reads the properties.
+    pub flags: fn(&exact_core::scene_delta::Properties, u32, [u32; 2]) -> u32,
+    /// The accessibility state bits a node's columns author, by the scene's table of
+    /// states, and a range's value in millionths of its range: what a host is given of
+    /// them in the node's authored row.
+    pub state: fn(&exact_core::scene_delta::Properties) -> (u32, u32),
+    /// Admission's part: a carried property is not missing, and a shape the carried
+    /// properties select that the core does not mount is.
+    pub admit: fn(&Plan, &mut Admission),
+    /// Write one node's column from a binding's value through the store given; `false`
+    /// where the value was of another kind and the column is unset.
+    pub publish: Publish,
+    /// A repeated row's or an arm's field, where a field may be a column: written
+    /// through the product's own store.
+    pub repeated: crate::Repeated,
+}
+pub type Publish = fn(
+    &'static Link,
+    &mut exact_core::Turn<'_>,
+    exact_core::SlotId,
+    u16,
+    Kind,
+    Option<&exact_plan::Value>,
+) -> Result<bool, exact_core::CoreFault>;
+pub const COLUMNS: ColumnLink = ColumnLink {
+    store: &Link {
+        line: unset_line,
+        ..link(exact_num::push_js)
+    },
+    kind: support::carried,
+    flags,
+    state,
+    admit,
+    publish,
+    repeated: |field, turn, node, value| repeated_through(&COLUMNS, field, turn, node, value),
+};
+
+/// A repeated row's or an arm's field written through the link given: the entry a link
+/// names as its `repeated`, which has no other way to its own store.
+#[doc(hidden)]
+pub fn repeated_through(
+    link: &'static ColumnLink,
+    field: exact_core::scene_delta::Field,
+    turn: &mut exact_core::Turn<'_>,
+    node: exact_core::SlotId,
+    value: Option<&exact_plan::Value>,
+) -> Result<(), exact_core::CoreFault> {
+    let names = &mut Default::default();
+    crate::field::publish(Some(link), field, turn, names, node, value, None)
+}
+
+/// A binding's value as the operand a column's rule reads: a boolean, a number, a
+/// string, or a value that is none of them and so of no column's kind.
+fn publish(
+    store: &'static Link,
+    turn: &mut exact_core::Turn<'_>,
+    id: exact_core::SlotId,
+    column: u16,
+    kind: Kind,
+    value: Option<&exact_plan::Value>,
+) -> Result<bool, exact_core::CoreFault> {
+    use exact_core::scene_delta::Operand;
+    use exact_plan::Value;
+    let operand = value.map(|value| match value {
+        Value::Bool(on) => Operand::Bool(*on),
+        Value::Number(n) => Operand::Number(*n),
+        other => other.as_str().map_or(Operand::Other, Operand::Text),
+    });
+    turn.set_column(store, id, column, kind, operand)
+}
+
+/// The journal line for a column given a value of another kind: the column is unset and
+/// the rest of its turn stands.
+fn unset_line(column: u16) -> String {
+    let name = catalog::name(catalog::PROPS, column).unwrap_or("property");
+    format!("invalid {name} value; unset")
+}
+
+fn flags(
+    properties: &exact_core::scene_delta::Properties,
+    flags: u32,
+    [focusable, disabled]: [u32; 2],
+) -> u32 {
+    let [focus, off] = catalog::FLAGS.map(|prop| properties.flag(prop));
+    let flags = match focus {
+        Some(true) => flags | focusable,
+        Some(false) => flags & !focusable,
+        None => flags,
+    };
+    match off {
+        Some(true) => flags | disabled,
+        _ => flags,
+    }
+}
+
+fn state(properties: &exact_core::scene_delta::Properties) -> (u32, u32) {
+    let Some(set) = properties.carried() else {
+        return (0, 0);
+    };
+    let held = |&&(prop, _, word): &&(u16, u32, &str)| match set.get(prop) {
+        Some(Value::Bool(on)) => *on && word.is_empty(),
+        Some(Value::Str(text)) => !word.is_empty() && *text == word,
+        _ => false,
+    };
+    let bits = (catalog::STATES.iter().filter(held)).fold(0, |bits, row| bits | row.1);
+    // A range's `aria-valuenow` within `aria-valuemin` (0) and `aria-valuemax` (100), as
+    // the current engine's reader of accessibility reads them: a string that is no
+    // finite number is the default, and a range that is empty has no value.
+    let number = |prop: u16| match set.get(prop) {
+        Some(Value::Str(text)) => {
+            let text = text.try_string().ok();
+            Some(text.and_then(|t| t.trim().parse::<f32>().ok().filter(|v| v.is_finite())))
+        }
+        _ => None,
+    };
+    let [now, min, max] = catalog::RANGE;
+    let Some(now) = number(now) else {
+        return (bits, 0);
+    };
+    let min = number(min).flatten().unwrap_or(0.);
+    let max = number(max).flatten().unwrap_or(100.);
+    let fraction = if max - min > 0. {
+        (now.unwrap_or(min).clamp(min, max) - min) / (max - min)
+    } else {
+        0.
+    };
+    (bits | catalog::VALUED, (fraction * 1e6).round() as u32)
+}
+
+/// The kind of the column a property of this ordinal is carried as.
+pub fn carried_kind(prop: u16) -> Option<Kind> {
+    support::carried(prop)
+}
+
+/// Whether a node of the plan carries a property as a column.
+pub fn needs_columns(p: &Plan) -> bool {
+    (p.bindings.iter()).any(|b| rule_of(&b, Some(&COLUMNS)).is_some_and(|r| r.column()))
+}
+
+/// The column the link carries a binding's property as.
+#[inline(always)]
+pub(crate) fn column(b: &BindingsRow, columns: Option<&'static ColumnLink>) -> Option<Lower> {
+    match (b.kind, columns) {
+        (BindingKind::Prop, Some(c)) => (c.kind)(b.id).map(|kind| Lower::Column(b.id, kind)),
+        _ => None,
+    }
+}
+
+/// A binding's lowering: its row in the admission table, else its column.
+#[inline(always)]
+pub(crate) fn rule_of(b: &BindingsRow, columns: Option<&'static ColumnLink>) -> Option<Lower> {
+    support::lookup(&binding_name(b)).or_else(|| column(b, columns))
+}
+
+fn admit(p: &Plan, a: &mut Admission) {
+    let carried = |key: &String| {
+        let name = key.strip_prefix("prop.")?;
+        let row = catalog::PROPS.iter().find(|row| row.1 == name)?;
+        support::carried(row.0)
+    };
+    let held: Vec<String> = (a.missing.keys())
+        .filter(|key| carried(key).is_some())
+        .cloned()
+        .collect();
+    for key in held {
+        a.missing.remove(&key);
+    }
+    // A panel is refused only beside a carried property: a plan that sets none is
+    // admitted as it was before the columns, whichever links admission is run with.
+    let panels = if needs_columns(p) {
+        panels::deferred(p)
+    } else {
+        0
+    };
+    a.count("navigation.tab-panel".into(), panels, false);
+}

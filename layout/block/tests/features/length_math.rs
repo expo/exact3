@@ -47,7 +47,10 @@ fn comparison_length_edits_equal_fresh_in_block_flex_and_grid() {
             let mut retained = session(input);
             retained.start(root, space(500), solver).unwrap();
             finish(&mut retained, 16);
-            retained.write(move |t| edit(t, item, pixels));
+            assert_eq!(
+                retained.write(move |t| edit(t, item, pixels)),
+                WriteDisposition::Applied
+            );
             retained.start(root, space(500), solver).unwrap();
             let edited = finish(&mut retained, 16).root;
 
@@ -151,7 +154,10 @@ fn generated_comparison_edits_equal_fresh_and_cross_the_bound() {
             };
             log.push(edit);
             let mut applied = terms;
-            retained.write(move |t| apply_math(t, root, item, &mut applied, edit));
+            assert_eq!(
+                retained.write(move |t| apply_math(t, root, item, &mut applied, edit)),
+                WriteDisposition::Applied
+            );
             if let MathEdit::Pixels(v) = edit {
                 terms[1] = v;
             }

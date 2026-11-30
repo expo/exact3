@@ -87,6 +87,7 @@ fn paragraph(segs: &[Seg], epoch: u64, shaper: &mut dyn Shaper) -> ParagraphStat
         shaper,
         None,
     )
+    .unwrap()
 }
 
 /// Each text leaf: its path in the tree and its source offset.
@@ -259,7 +260,8 @@ fn closing_edges_after_a_trailing_space_do_not_reject_a_soft_wrap() {
                 ..Default::default()
             },
             &mut shaper,
-        );
+        )
+        .unwrap();
         // Where the first line ends in the source.
         p.layout(&mut shaper, None)[0].source.end
     };
@@ -338,7 +340,8 @@ fn an_undecorated_empty_box_does_not_split_a_shaping_run() {
             &[TextStyle::default()],
             Settings::default(),
             &mut shaper,
-        );
+        )
+        .unwrap();
         let lines = p.layout(&mut shaper, None);
         assert_eq!(lines.len(), 1);
         (shaper.0, lines[0].glyphs.len())

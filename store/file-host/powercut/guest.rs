@@ -170,24 +170,62 @@ fn independent(path: &Path) -> Result<Outcome> {
 
 #[cfg(not(feature = "powercut-native"))]
 fn independent(path: &Path) -> Result<Outcome> {
+    use std::io::Read;
+
     let mut files = std::collections::BTreeMap::new();
-    match fs::read_dir(path) {
-        Ok(entries) => {
-            for entry in entries {
-                let entry = entry?;
-                if let Some(number) = entry
-                    .file_name()
-                    .to_str()
-                    .and_then(|name| name.parse().ok())
-                {
-                    files.insert(number, fs::read(entry.path())?);
-                }
-            }
+    let entries = match fs::read_dir(path) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(exact_store_reader::Outcome::New)
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let bytes = match name.as_str() {
+            "selector" | "store.sqlite" => Vec::new(),
+            "selector.stage" | "store.sqlite-new" if entry.file_type()?.is_file() => {
+                let mut bytes = Vec::new();
+                fs::File::open(entry.path())?
+                    .take(100)
+                    .read_to_end(&mut bytes)?;
+                bytes
+            }
+            n if n.parse::<u32>().is_ok() => fs::read(entry.path())?,
+            n if entry.file_type()?.is_dir() => {
+                let incarnation = n.strip_suffix(".stage").unwrap_or(n);
+                if incarnation.len() != 32
+                    || !incarnation
+                        .bytes()
+                        .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+                {
+                    continue;
+                }
+                for file in fs::read_dir(entry.path())? {
+                    let file = file?;
+                    let Ok(leaf) = file.file_name().into_string() else {
+                        continue;
+                    };
+                    if !file.file_type()?.is_file() || !(leaf == "0" || leaf.starts_with('l')) {
+                        continue;
+                    }
+                    let limit = if leaf == "0" { 7 * 4096 } else { 16 };
+                    let mut bytes = Vec::new();
+                    fs::File::open(file.path())?
+                        .take(limit)
+                        .read_to_end(&mut bytes)?;
+                    files.insert(format!("{name}/{leaf}"), bytes);
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        files.insert(name, bytes);
     }
-    Ok(exact_store_reader::read(&files))
+    Ok(exact_store_reader::read_numbered_directory(files))
 }
 
 fn rows(store: &Handle) -> std::result::Result<Rows, Refusal> {
@@ -210,7 +248,10 @@ fn rows(store: &Handle) -> std::result::Result<Rows, Refusal> {
 fn damage(error: &Refusal) -> bool {
     matches!(
         error,
-        Refusal::CannotRecover(_) | Refusal::UnsupportedFormat { .. } | Refusal::NotAByteStore
+        Refusal::CannotRecover(_)
+            | Refusal::UnsupportedFormat { .. }
+            | Refusal::DifferentStoreKind { .. }
+            | Refusal::NotAByteStore
     )
 }
 

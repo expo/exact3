@@ -194,8 +194,12 @@ impl<D: DataSource> Runner<D> {
         let saved_last_work = self.tree.as_ref().map(|t| t.last_work);
         let result = (|| {
             let (ops, surfaces, _) = self.update_ops(settled, update)?;
-            if settled && !self.held_edges.is_empty() {
-                return self.apply_with_held_edges(ops, surfaces);
+            // Only a lists entry holds an edge, and its commit is the entry's.
+            if let Some(entry) = self
+                .list_feedback
+                .filter(|_| settled && !self.held_edges.is_empty())
+            {
+                return (entry.held)(self, ops, surfaces);
             }
             let receipt = self.apply(ops)?;
             self.publish_surfaces(surfaces);
@@ -217,7 +221,7 @@ impl<D: DataSource> Runner<D> {
     /// Apply a settled batch when covered-route edges are waiting to wake.
     /// Uses a staged document commit so a refusal while waking held edges rolls
     /// back the kernel, live times, and side channels before any receipt is published.
-    fn apply_with_held_edges(
+    pub(super) fn apply_with_held_edges(
         &mut self,
         mut ops: Vec<exact_kernel::Op>,
         surfaces: Vec<crate::instance::SurfaceUpdate>,
@@ -252,7 +256,7 @@ impl<D: DataSource> Runner<D> {
                      undos: Vec<super::live_time::LiveUndo>,
                      reorder: Vec<exact_kernel::Op>,
                      shown: crate::instance::collection::shown::RowsShown| {
-            runner.kernel.abort_document_commit();
+            runner.abort_staged();
             for undo in undos.into_iter().rev() {
                 undo.restore(&mut runner.live_times);
             }
@@ -332,10 +336,7 @@ impl<D: DataSource> Runner<D> {
         self.commit_router(change);
         self.retire_holds();
         self.publish_surfaces(surfaces);
-        if let Some(tail) = self.settle_text_axes(axes, &receipt)? {
-            super::apply::take_tail(&mut receipt, tail);
-        }
-        Ok(receipt)
+        self.settle_axes_tail(axes, receipt)
     }
     /// Evaluate one phase without publishing it. Ordinary settlement runs once;
     /// a request phase only realizes the requested windows.

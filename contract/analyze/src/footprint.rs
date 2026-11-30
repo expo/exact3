@@ -6,9 +6,7 @@
 //! properties qualify for sound component-local verification without building
 //! a second component IR.
 
-use contract_syntax::{
-    Action, Component, Expanded, Expr, File, ModuleKind, Node, PropertyKind, Stmt,
-};
+use contract_syntax::{Action, Component, Expanded, Expr, File, Node, PropertyKind, Stmt};
 use std::collections::{BTreeMap, BTreeSet};
 
 const NAV_VERBS: &[&str] = &["go", "push", "pop", "back", "open", "replace", "select"];
@@ -127,34 +125,20 @@ pub struct ProgramFootprints {
 
 /// Compute static footprints for all authored components and the expanded root.
 pub fn compute_footprints(file: &File, expanded: &Expanded) -> ProgramFootprints {
-    let host_and_module_cmds: BTreeSet<String> = contract_syntax::HOST_COMMANDS
-        .iter()
-        .map(|s| s.to_string())
-        .chain(
-            file.modules
-                .iter()
-                .filter(|m| m.kind == ModuleKind::Send)
-                .map(|m| m.name.clone()),
-        )
-        .collect();
-
     let mut components = BTreeMap::new();
     for comp in &file.components {
-        components.insert(
-            comp.name.clone(),
-            component_footprint(comp, &host_and_module_cmds),
-        );
+        components.insert(comp.name.clone(), component_footprint(comp));
     }
 
-    let root = component_footprint(&expanded.root, &host_and_module_cmds);
+    let root = component_footprint(&expanded.root);
     let mut actions = BTreeMap::new();
     for action in &expanded.root.actions {
         actions.insert(
             action.name.clone(),
-            action_footprint(&expanded.root, action, &host_and_module_cmds),
+            action_footprint(&expanded.root, action),
         );
     }
-    let clock = clock_footprint(&expanded.root, &host_and_module_cmds);
+    let clock = clock_footprint(&expanded.root);
 
     ProgramFootprints {
         components,
@@ -293,7 +277,7 @@ fn collect_expr_reads(
     }
 }
 
-fn component_footprint(c: &Component, commands: &BTreeSet<String>) -> EffectFootprint {
+fn component_footprint(c: &Component) -> EffectFootprint {
     let mut fp = EffectFootprint::default();
     for s in &c.states {
         fp.owned_slots.insert(s.name.clone());
@@ -329,7 +313,7 @@ fn component_footprint(c: &Component, commands: &BTreeSet<String>) -> EffectFoot
 
     let mut written_any = BTreeSet::new();
     for action in &c.actions {
-        let afp = action_footprint(c, action, commands);
+        let afp = action_footprint(c, action);
         for slot in afp.writes.keys() {
             written_any.insert(slot.clone());
             if !fp.owned_slots.contains(slot) {
@@ -484,19 +468,15 @@ fn scan_stmt_reads_and_sources(
     }
 }
 
-fn action_footprint(
-    root: &Component,
-    action: &Action,
-    commands: &BTreeSet<String>,
-) -> ActionFootprint {
+fn action_footprint(root: &Component, action: &Action) -> ActionFootprint {
     let mut out = ActionFootprint::default();
     let mut active = BTreeSet::new();
     let mut chain = vec![action.name.clone()];
-    walk_action(root, action, commands, &mut active, &mut chain, &mut out);
+    walk_action(root, action, &mut active, &mut chain, &mut out);
     out
 }
 
-fn clock_footprint(root: &Component, commands: &BTreeSet<String>) -> ActionFootprint {
+fn clock_footprint(root: &Component) -> ActionFootprint {
     let mut out = ActionFootprint::default();
     let mut active = BTreeSet::new();
     for task in &root.tasks {
@@ -507,7 +487,7 @@ fn clock_footprint(root: &Component, commands: &BTreeSet<String>) -> ActionFootp
             target.clone(),
         ];
         if let Some(act) = root.actions.iter().find(|a| a.name == *target) {
-            walk_action(root, act, commands, &mut active, &mut chain, &mut out);
+            walk_action(root, act, &mut active, &mut chain, &mut out);
         }
     }
     for sequence in &root.sequences {
@@ -518,7 +498,7 @@ fn clock_footprint(root: &Component, commands: &BTreeSet<String>) -> ActionFootp
                 ended.clone(),
             ];
             if let Some(act) = root.actions.iter().find(|a| a.name == *ended) {
-                walk_action(root, act, commands, &mut active, &mut chain, &mut out);
+                walk_action(root, act, &mut active, &mut chain, &mut out);
             }
         }
     }
@@ -535,7 +515,7 @@ fn clock_footprint(root: &Component, commands: &BTreeSet<String>) -> ActionFootp
                 then_name.clone(),
             ];
             if let Some(act) = root.actions.iter().find(|a| a.name == *then_name) {
-                walk_action(root, act, commands, &mut active, &mut chain, &mut out);
+                walk_action(root, act, &mut active, &mut chain, &mut out);
             }
         }
     }
@@ -545,7 +525,6 @@ fn clock_footprint(root: &Component, commands: &BTreeSet<String>) -> ActionFootp
 fn walk_action(
     root: &Component,
     action: &Action,
-    commands: &BTreeSet<String>,
     active: &mut BTreeSet<String>,
     chain: &mut Vec<String>,
     out: &mut ActionFootprint,
@@ -558,14 +537,13 @@ fn walk_action(
         ));
         return;
     }
-    walk_stmts(root, &action.body, commands, active, chain, out);
+    walk_stmts(root, &action.body, active, chain, out);
     active.remove(&action.name);
 }
 
 fn walk_stmts(
     root: &Component,
     stmts: &[Stmt],
-    commands: &BTreeSet<String>,
     active: &mut BTreeSet<String>,
     chain: &mut Vec<String>,
     out: &mut ActionFootprint,
@@ -591,7 +569,7 @@ fn walk_stmts(
                     if let Some((then_name, _)) = &m.then {
                         if let Some(act) = root.actions.iter().find(|a| a.name == *then_name) {
                             chain.push(format!("then {then_name}"));
-                            walk_action(root, act, commands, active, chain, out);
+                            walk_action(root, act, active, chain, out);
                             chain.pop();
                         }
                     }
@@ -600,10 +578,8 @@ fn walk_stmts(
             Stmt::Command { name, .. } => {
                 if let Some(callee) = root.actions.iter().find(|a| a.name == *name) {
                     chain.push(name.clone());
-                    walk_action(root, callee, commands, active, chain, out);
+                    walk_action(root, callee, active, chain, out);
                     chain.pop();
-                } else if commands.contains(name) {
-                    out.capabilities.insert(name.clone());
                 } else {
                     out.capabilities.insert(name.clone());
                 }
@@ -611,21 +587,21 @@ fn walk_stmts(
             Stmt::Call { action, body, .. } => {
                 chain.push(action.clone());
                 if !body.is_empty() {
-                    walk_stmts(root, body, commands, active, chain, out);
+                    walk_stmts(root, body, active, chain, out);
                 } else if let Some(callee) = root.actions.iter().find(|a| a.name == *action) {
-                    walk_action(root, callee, commands, active, chain, out);
+                    walk_action(root, callee, active, chain, out);
                 }
                 chain.pop();
             }
             Stmt::If {
                 then, otherwise, ..
             } => {
-                walk_stmts(root, then, commands, active, chain, out);
-                walk_stmts(root, otherwise, commands, active, chain, out);
+                walk_stmts(root, then, active, chain, out);
+                walk_stmts(root, otherwise, active, chain, out);
             }
             Stmt::Match { some, none, .. } => {
-                walk_stmts(root, &some.1, commands, active, chain, out);
-                walk_stmts(root, none, commands, active, chain, out);
+                walk_stmts(root, &some.1, active, chain, out);
+                walk_stmts(root, none, active, chain, out);
             }
             Stmt::Let { .. } | Stmt::Refresh { .. } => {}
         }

@@ -226,21 +226,8 @@ impl Columns {
                 ..Default::default()
             };
             if let Some(id) = frag.lines {
-                let bytes = ctx.arena.lines(id);
-                for ((x, width), (y, height)) in
-                    exact_layout_block::lines::line_inline_extents(&bytes)
-                        .into_iter()
-                        .zip(exact_layout_block::lines::line_boxes(&bytes))
-                {
-                    bounds = cut::union(
-                        bounds,
-                        LayoutRect {
-                            x,
-                            y,
-                            width,
-                            height,
-                        },
-                    );
+                for line in ctx.arena.lines(id).iter() {
+                    bounds = cut::union(bounds, line.bounds());
                 }
             }
             for p in &children {

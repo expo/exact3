@@ -52,6 +52,10 @@ pub(crate) struct Paragraph {
     /// A deferred float being laid out, and whether the line job restarts
     /// after it.
     placing: Option<(Child, bool)>,
+    /// The run was opened by its first box, which it takes whatever follows.
+    opener: bool,
+    /// In-flow inline content has been met in the run.
+    inline_met: bool,
 }
 pub(crate) enum InlineStep {
     Work(FrameStep),
@@ -59,30 +63,39 @@ pub(crate) enum InlineStep {
 }
 
 /// The inline phase a frame built with inline formatting starts.
-pub(crate) fn paragraph(
-    ctx: &StepContext<'_>,
-    start: LayoutPoint,
-    text: Option<NodeKey>,
-    intrinsic: bool,
-) -> Box<dyn InlinePhase> {
-    Box::new(Paragraph::new(ctx, start, text, intrinsic))
+/// What a frame with an inline phase keeps between its runs.
+#[derive(Default)]
+pub(crate) struct Held {
+    pub(crate) balance: Option<exact_text::lines::BalancePolicy>,
+    /// The look-ahead of the positioned boxes before a run, made and read
+    /// only by a frame registered with it.
+    pub(crate) lookahead: Option<Box<dyn std::any::Any>>,
+}
+
+/// The paragraph of a run that starts at the frame's cursor.
+fn start(f: &mut BlockFrame, ctx: &StepContext<'_>, text: Option<NodeKey>) -> Paragraph {
+    let y = if f.adjoins {
+        f.cursor()
+    } else {
+        f.cursor() + sum(f.pending)
+    };
+    f.own_text = false;
+    f.phase = Phase::Inline;
+    Paragraph::new(ctx, point(f.metrics.start.x, y), text, f.intrinsic())
+}
+
+pub(crate) fn paragraph(f: &mut BlockFrame, ctx: &StepContext<'_>, text: Option<NodeKey>) {
+    f.paragraph = Some(Box::new(start(f, ctx, text)));
 }
 
 struct ClampedParagraph(Paragraph, std::num::NonZeroU32);
 
-pub(crate) fn clamped_paragraph(
-    ctx: &StepContext<'_>,
-    start: LayoutPoint,
-    text: Option<NodeKey>,
-    intrinsic: bool,
-) -> Box<dyn InlinePhase> {
-    match ctx.tree.paragraph_limit(ctx.node) {
-        Some(limit) => Box::new(ClampedParagraph(
-            Paragraph::new(ctx, start, text, intrinsic),
-            limit,
-        )),
-        None => paragraph(ctx, start, text, intrinsic),
-    }
+pub(crate) fn clamped_paragraph(f: &mut BlockFrame, ctx: &StepContext<'_>, text: Option<NodeKey>) {
+    let paragraph = start(f, ctx, text);
+    f.paragraph = Some(match ctx.tree.paragraph_limit(ctx.node) {
+        Some(limit) => Box::new(ClampedParagraph(paragraph, limit)),
+        None => Box::new(paragraph),
+    });
 }
 
 impl InlinePhase for ClampedParagraph {
@@ -149,6 +162,8 @@ impl Paragraph {
             deferred: Default::default(),
             placing: None,
             balanced: None,
+            opener: text.is_none(),
+            inline_met: text.is_some(),
         };
         if let Some(node) = text {
             p.anonymous_text(ctx, node);
@@ -187,22 +202,51 @@ impl Paragraph {
         };
         self.text_cursor = Some((node, 0, style));
     }
-    fn next_node(&mut self, f: &mut BlockFrame, ctx: &StepContext<'_>) -> FlowChild {
+    fn next_node(
+        &mut self,
+        f: &mut BlockFrame,
+        ctx: &StepContext<'_>,
+    ) -> Result<FlowChild, LayoutRefusal> {
         if let Some(top) = self.stack.last_mut() {
             let n = ctx.tree.children(top.node).get(top.next).copied();
             top.next += 1;
-            return n.map_or(FlowChild::End, FlowChild::Box);
+            return Ok(n.map_or(FlowChild::End, FlowChild::Box));
         }
-        match f.peek(ctx) {
+        Ok(match f.peek(ctx) {
             FlowChild::Box(n) => {
-                if !is_inline(ctx.tree.style(n)) && ctx.tree.style(n).display != Display::None {
-                    return FlowChild::End;
+                // A positioned box of either level is in the run whose
+                // in-flow inline content stands before it or follows it:
+                // its hypothetical static box sits on a line (CSS 2.2
+                // §10.3.7).
+                let s = ctx.tree.style(n);
+                let opened = positioned(s) && std::mem::take(&mut self.opener);
+                let kept = self.inline_met && f.applies(BlockRule::InlineBeforePlaceKeepsIt);
+                let mut placed = positioned(s) && (opened || kept);
+                let decided = kept || (opened && (f.follows.is_some() || f.inline_place(s)));
+                if positioned(s) && !decided {
+                    // The look-ahead decides, reading a sibling a step; a
+                    // frame registered without it refuses the box by name.
+                    let Some(follows) = f.follows else {
+                        return Err(LayoutRefusal::UnlinkedSolver("place"));
+                    };
+                    let Some(follows) = follows(f, ctx) else {
+                        return Ok(FlowChild::Advanced);
+                    };
+                    placed = follows;
                 }
+                if !is_inline(s) && !placed && s.display != Display::None {
+                    return Ok(FlowChild::End);
+                }
+                self.inline_met |= is_inline(s);
                 f.bump();
                 FlowChild::Box(n)
             }
+            FlowChild::Text(n) => {
+                self.inline_met = true;
+                FlowChild::Text(n)
+            }
             other => other,
-        }
+        })
     }
     fn collect(
         &mut self,
@@ -276,6 +320,7 @@ impl Paragraph {
                 height: h,
                 baseline: base,
                 vertical_align: self.styles[style].vertical_align,
+                out_of_flow: false,
             };
             self.items
                 .push(kind(w), self.source..self.source + 1, style);
@@ -284,7 +329,11 @@ impl Paragraph {
             }
             self.source += 1;
         }
-        let node = match self.next_node(f, ctx) {
+        let next = match self.next_node(f, ctx) {
+            Ok(next) => next,
+            Err(refusal) => return Ok(Some(FrameStep::Refuse(refusal))),
+        };
+        let node = match next {
             FlowChild::Box(n) => Some(n),
             FlowChild::Text(n) => {
                 self.anonymous_text(ctx, n);
@@ -313,10 +362,10 @@ impl Paragraph {
             let mut text_style = ctx.tree.text_style(n).clone();
             if let VerticalAlign::Length(LengthValue::Calc(id)) = text_style.vertical_align {
                 // The text engine resolves one linear entry against the line
-                // height; a comparison is refused by name.
+                // height. Other calculation trees need the owning table.
                 if ctx.tree.calc_table().get(id).fraction.is_infinite() {
                     return Ok(Some(FrameStep::Refuse(LayoutRefusal::UnlinkedSolver(
-                        "comparison vertical-align",
+                        "vertical-align calculation tree",
                     ))));
                 }
                 let at = CalcId(self.vertical_calc.len() as u32);
@@ -326,6 +375,9 @@ impl Paragraph {
             self.styles.push(text_style);
             if positioned(s) {
                 if !f.intrinsic() {
+                    if let Err(refusal) = f.place_alignment(ctx, n) {
+                        return Ok(Some(FrameStep::Refuse(refusal)));
+                    }
                     self.push(
                         ItemKind::AtomicInline {
                             node: n,
@@ -333,6 +385,7 @@ impl Paragraph {
                             height: Z,
                             baseline: Z,
                             vertical_align: VerticalAlign::Baseline,
+                            out_of_flow: f.applies(BlockRule::SpaceBeforePlaceTrails),
                         },
                         style,
                     );
@@ -515,6 +568,16 @@ impl Paragraph {
             self.waiting = false;
         }
         if self.prepared.is_none() {
+            if (f.has_content || f.preceding_block)
+                && self.styles[0]
+                    .properties
+                    .as_ref()
+                    .is_some_and(|p| p.indent != TextIndent::default())
+            {
+                return InlineStep::Work(FrameStep::Refuse(LayoutRefusal::UnlinkedSolver(
+                    "text-indent",
+                )));
+            }
             let settings = Settings {
                 width: f.metrics.inner(0).unwrap_or(match f.space.available[0] {
                     Available::MinContent => Z,
@@ -522,6 +585,8 @@ impl Paragraph {
                 }),
                 direction: ctx.tree.style(ctx.node).writing.direction,
                 vertical_calc: self.vertical_calc.as_slice().into(),
+                #[cfg(debug_assertions)]
+                omitted: f.omitted_place(),
                 ..Default::default()
             };
             let items = if self.min_pass {
@@ -529,7 +594,17 @@ impl Paragraph {
             } else {
                 &self.items
             };
-            let mut p = Prepared::new(items, &self.styles, settings, &mut self.shaper);
+            let mut p = match Prepared::try_new(
+                items,
+                &self.styles,
+                settings,
+                &mut self.shaper,
+                f.metrics.inner(0),
+                ctx.tree.calc_table(),
+            ) {
+                Ok(prepared) => prepared,
+                Err(reason) => return InlineStep::Work(FrameStep::Refuse(reason)),
+            };
             if !self.shaper.pending.is_empty() {
                 return self.request(ctx);
             }
@@ -574,10 +649,10 @@ impl Paragraph {
                 .free(origin, top, bottom, p.settings.width, p.settings.direction),
         };
         let policy = f
-            .balance
+            .held
             .as_ref()
-            .and_then(|policy| policy.downcast_ref::<exact_text::lines::BalancePolicy>())
-            .copied()
+            .and_then(|held| held.downcast_ref::<Held>())
+            .and_then(|held| held.balance)
             .filter(|_| {
                 !f.intrinsic()
                     && self.styles[0].text_wrap == TextWrap::Balance
@@ -635,7 +710,12 @@ impl Paragraph {
                         } else {
                             line.used
                         };
-                        self.intrinsic_width = self.intrinsic_width.max(width);
+                        let indent = if self.committed == 1 {
+                            p.settings.indent
+                        } else {
+                            Z
+                        };
+                        self.intrinsic_width = self.intrinsic_width.max(indent + width);
                     } else {
                         #[cfg(debug_assertions)]
                         {
@@ -657,11 +737,25 @@ impl Paragraph {
                         } else {
                             Z
                         };
+                        // Only positioned boxes' places: no glyph, no forced
+                        // break, no box of its own on the line.
+                        let placeholders = f.applies(BlockRule::PlaceholderPhantomLine)
+                            && !line.forced
+                            && line.glyphs.is_empty()
+                            && !line.atomics.is_empty()
+                            && line
+                                .atomics
+                                .iter()
+                                .all(|a| !self.fragments.contains_key(&a.node))
+                            && line.pieces.iter().all(|piece| piece.atomic.is_some());
+                        let direction = p.line_direction(&line);
                         self.emit = Some(crate::line_output::LineOutput::new(
                             f,
                             line,
                             self.start,
                             inline_shift,
+                            placeholders,
+                            direction,
                         ));
                     }
                 }

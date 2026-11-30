@@ -11,30 +11,29 @@ use exact_core::{
 use exact_layout::*;
 
 impl CoreLayoutDriver {
+    #[inline(never)]
+    fn box_length(&mut self, value: StyleValue) -> Result<LengthValue, CoreFault> {
+        Ok(match value {
+            StyleValue::Auto => LengthValue::Auto,
+            StyleValue::Length(n) => LengthValue::Px(n as f32 / 64.),
+            StyleValue::Points(bits) => LengthValue::Px(f32::from_bits(bits)),
+            StyleValue::Percent(bp) => {
+                LengthValue::AuthoredPercent(AuthoredPercentage::from_basis_points(bp))
+            }
+            StyleValue::Calc(c) => LengthValue::Calc(self.job.intern_calc(CalcExpression {
+                px: f64::from(c.length) / 64.,
+                fraction: 0.,
+                percent: AuthoredPercentage::from_basis_points(c.basis_points),
+            })),
+            _ => return Err(CoreFault::MalformedStyle),
+        })
+    }
+
     pub(crate) fn box_style(
         &mut self,
         kind: LayoutKind,
         style: &ComputedStyle,
     ) -> Result<BoxStyle, CoreFault> {
-        let px = |units: i32| LengthValue::Px(units as f32 / 64.);
-        let mut length = |v: StyleValue| -> Result<LengthValue, CoreFault> {
-            Ok(match v {
-                StyleValue::Auto => LengthValue::Auto,
-                StyleValue::Length(n) => px(n),
-                StyleValue::Percent(bp) => {
-                    LengthValue::AuthoredPercent(AuthoredPercentage::from_basis_points(bp))
-                }
-                StyleValue::Calc(c) => {
-                    let id = self.job.intern_calc(CalcExpression {
-                        px: f64::from(c.length) / 64.,
-                        fraction: 0.,
-                        percent: AuthoredPercentage::from_basis_points(c.basis_points),
-                    });
-                    LengthValue::Calc(id)
-                }
-                _ => return Err(CoreFault::MalformedStyle),
-            })
-        };
         let uniform_border = style.border.length(0)?.unwrap_or(0).max(0);
         let painted = style.painted_border();
         let border_side = |i: usize| -> Result<LayoutUnit, CoreFault> {
@@ -88,30 +87,39 @@ impl CoreLayoutDriver {
             display,
             position,
             inset: [
-                length(style.insets[0])?,
-                length(style.insets[1])?,
-                length(style.insets[2])?,
-                length(style.insets[3])?,
+                self.box_length(style.insets[0])?,
+                self.box_length(style.insets[1])?,
+                self.box_length(style.insets[2])?,
+                self.box_length(style.insets[3])?,
             ],
-            size: [length(style.width)?, length(style.height)?],
-            min_size: [length(style.limits[0][0])?, length(style.limits[0][1])?],
-            max_size: [length(style.limits[1][0])?, length(style.limits[1][1])?],
+            size: [
+                self.box_length(style.width)?,
+                self.box_length(style.height)?,
+            ],
+            min_size: [
+                self.box_length(style.limits[0][0])?,
+                self.box_length(style.limits[0][1])?,
+            ],
+            max_size: [
+                self.box_length(style.limits[1][0])?,
+                self.box_length(style.limits[1][1])?,
+            ],
             box_sizing: if style.border_box {
                 BoxSizing::BorderBox
             } else {
                 BoxSizing::ContentBox
             },
             padding: [
-                length(style.padding[0])?,
-                length(style.padding[1])?,
-                length(style.padding[2])?,
-                length(style.padding[3])?,
+                self.box_length(style.padding[0])?,
+                self.box_length(style.padding[1])?,
+                self.box_length(style.padding[2])?,
+                self.box_length(style.padding[3])?,
             ],
             margin: [
-                length(style.margin[0])?,
-                length(style.margin[1])?,
-                length(style.margin[2])?,
-                length(style.margin[3])?,
+                self.box_length(style.margin[0])?,
+                self.box_length(style.margin[1])?,
+                self.box_length(style.margin[2])?,
+                self.box_length(style.margin[3])?,
             ],
             border: LayoutSides {
                 top: border_side(0)?,
@@ -132,8 +140,11 @@ impl CoreLayoutDriver {
             },
             flex_grow: style.grow(),
             flex_shrink: style.shrink(),
-            flex_basis: length(style.flex_basis)?,
-            gap: [length(style.gap[1])?, length(style.gap[0])?],
+            flex_basis: self.box_length(style.flex_basis)?,
+            gap: [
+                self.box_length(style.gap[1])?,
+                self.box_length(style.gap[0])?,
+            ],
             align_items: match style.align {
                 Align::Start => AlignItems::Start,
                 Align::Center => AlignItems::Center,

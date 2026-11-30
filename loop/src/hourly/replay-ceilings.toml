@@ -214,7 +214,15 @@ grow = [
   [1, "The JavaScript binding and wasm32 guide checks share one build-directory writer."],
   [2, "The short and full rigid sweep replay rows build both tiers in the shared game directory."],
   [1, "Bloom's rows add writers that each build in their own workspace's build directory."],
+  [1, "The Vulkan confinement check shares the build directory."],
   [1, "The short core turn campaign prepares its optimized test executable in the shared build directory."],
+  [1, "the layout tests gain the instruction-count readings with their awaited entries and the float-site table"],
+  [1, "The portable presentation sample builds its integration test in the shared directory."],
+  [1, "The link-map check of the platform's line breaker builds its four products in the shared build directory."],
+  [1, "the gpu scripts gain the pinned Vulkan environment installer and its check"],
+  [2, "The drawn generator's blocking sample and its hourly wide run each build their test in the shared build directory."],
+  [1, "The two-taker runs of open_next build the store's conformance and native file host tests in the shared build directory."],
+  [2, "The island's native tests and browser page each use the shared build directory."],
 ]
 
 [measured_seconds]
@@ -279,4 +287,12 @@ grow = [
   [2, "The measured layout replay brings the cold critical path to 10,235.760 seconds."],
   [50, "The JavaScript binding and wasm32 guide checks extend the measured cold path on the shared build directory."],
   [3, "The property path's hourly differential, ten thousand generated programs, extends the measured cold replay on the shared build directory."],
+  [136, "The store's hourly generator of query shapes, two hundred thousand programs and the build of its table of shapes, extends the measured cold replay."],
+  [1, "The short core turn campaign and the store's generator of query shapes together extend the measured cold replay."],
+  [22, "The hierarchy's hourly wide runs and the build of their test binary extend the measured cold replay."],
+  [437, "The planar and spatial lanes rows, the scalar piles row, the spatial piles and swept traces rows and the earlier publication row carry measured readings of their own commands, which extend the measured cold replay to 10725.326 seconds."],
+  [1, "The physics lanes, piles, swept traces and earlier publication rows beside the store and JavaScript readings since bring the measured cold replay to 10726.459 seconds."],
+  [6, "The physics lanes, piles, swept traces and earlier publication rows, the store's generator of query shapes, the hierarchy's wide runs and the core's turn law readings together bring the measured cold replay to 10891.899 seconds."],
+  [217, "The drawn generator's hourly wide run, 200,000 swept scenes a tier, brings the measured cold replay to 11108.558 seconds."],
+  [1, "The measured two-window presentation sample extends the cold replay."],
 ]

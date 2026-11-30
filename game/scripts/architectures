@@ -3,9 +3,9 @@ set -eu
 
 status_line() {
   if [ "$2" = yes ]; then
-    printf 'architecture-status ran-and-agreed=x86_64,wasm32,wasm32-optimized did-not-run=none'
+    printf 'architecture-status ran-and-agreed=%s,x86_64-apple-darwin,wasm32,wasm32-optimized did-not-run=none' "$1"
   else
-    printf 'architecture-status ran-and-agreed=%s,wasm32,wasm32-optimized did-not-run=x86_64' "$1"
+    printf 'architecture-status ran-and-agreed=%s,wasm32,wasm32-optimized did-not-run=x86_64-apple-darwin' "$1"
   fi
 }
 status_valid() {
@@ -16,7 +16,7 @@ status_valid() {
 }
 x86_ran() {
   case "$1" in
-    'architecture-status ran-and-agreed=x86_64,wasm32,wasm32-optimized '*) return 0 ;;
+    'architecture-status ran-and-agreed='*,x86_64-apple-darwin,wasm32,wasm32-optimized' did-not-run=none') return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -26,12 +26,13 @@ x86_agrees() {
 
 if [ "${1:-}" = --status-test ]; then
   omitted=$(status_line arm64 no)
-  complete=$(status_line x86_64 yes)
-  [ "$omitted" = 'architecture-status ran-and-agreed=arm64,wasm32,wasm32-optimized did-not-run=x86_64' ]
-  [ "$complete" = 'architecture-status ran-and-agreed=x86_64,wasm32,wasm32-optimized did-not-run=none' ]
+  complete=$(status_line arm64 yes)
+  [ "$omitted" = 'architecture-status ran-and-agreed=arm64,wasm32,wasm32-optimized did-not-run=x86_64-apple-darwin' ]
+  [ "$complete" = 'architecture-status ran-and-agreed=arm64,x86_64-apple-darwin,wasm32,wasm32-optimized did-not-run=none' ]
   status_valid "$omitted" || exit 1
   status_valid "$complete" || exit 1
   if x86_ran "$omitted"; then exit 1; fi
+  if x86_ran "$(status_line x86_64 no)"; then exit 1; fi
   x86_ran "$complete" || exit 1
   x86_agrees '1 abc' '1 abc' || exit 1
   if x86_agrees '1 abc' '1 def'; then exit 1; fi
@@ -78,7 +79,7 @@ if arch -x86_64 /usr/bin/true 2>/dev/null; then
   fi
   ran_x86=yes
 else
-  echo "x86-64: unavailable on this machine; not a pass" >&2
+  echo "x86_64-apple-darwin: unavailable on this machine; not a pass" >&2
 fi
 for leg in compiler optimized; do
   if [ "$leg" = compiler ]; then path="$temporary/compiler.wasm"; else path="$temporary/optimized.wasm"; fi

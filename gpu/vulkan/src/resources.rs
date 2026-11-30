@@ -13,13 +13,19 @@ pub(super) struct Resources<'a> {
     pub staged: &'a Objects,
 }
 
+impl Resources<'_> {
+    pub fn get(&self, kind: Kind, index: u32) -> Option<&Object> {
+        let key = (kind as u32, index);
+        self.staged.get(&key).or_else(|| self.live.get(&key))
+    }
+}
+
 macro_rules! resources {
     ($($kind:ident ($name:ident, $ty:ty)),+ $(,)?) => {
         pub(super) enum Object { $($kind(Rc<$ty>)),+ }
         impl Resources<'_> {$(
             pub fn $name(&self, index: u32) -> &Rc<$ty> {
-                let key = (Kind::$kind as u32, index);
-                let object = self.staged.get(&key).unwrap_or_else(|| &self.live[&key]);
+                let object = self.get(Kind::$kind, index).expect("validated resource");
                 let Object::$kind(value) = object else { unreachable!("validated resource kind") };
                 value
             }
@@ -71,7 +77,7 @@ impl Texture {
     }
 
     pub fn new(cx: &Rc<ffi::Context>, desc: &TextureDesc, levels: u32) -> Result<Self, ffi::Error> {
-        let usage = cv::texture_usage(desc);
+        let usage = cv::texture_usage(desc, cx.platform().is_some());
         let format = cv::format(desc.format);
         let samples = cv::samples(desc.samples);
         let layers = desc.layers.max(1);
@@ -107,7 +113,9 @@ pub(super) struct View {
     pub id: legacy::ViewId,
     sampled: Option<ffi::Owned<vk::ImageView>>,
     attachment: Option<ffi::Owned<vk::ImageView>>,
-    pub texture: Rc<Texture>,
+    pub desc: TextureDesc,
+    #[cfg(all(test, feature = "surface-tests"))]
+    _retained: Option<Rc<Texture>>,
     pub texture_index: u32,
 }
 
@@ -147,7 +155,10 @@ impl View {
             id,
             sampled,
             attachment,
-            texture,
+            desc: texture.desc.clone(),
+            #[cfg(all(test, feature = "surface-tests"))]
+            _retained: (cx.trace.borrow().seed == crate::trace::Seed::RetainTexture)
+                .then_some(texture),
             texture_index,
         })
     }
@@ -214,14 +225,24 @@ impl GroupLayout {
     }
 }
 
+pub(super) struct SampledImage {
+    pub texture: u32,
+    pub stages: Stage,
+    #[cfg(test)]
+    pub format: Format,
+    #[cfg(all(test, feature = "surface-tests"))]
+    _retained: Option<Rc<View>>,
+}
+
 pub(super) struct Group {
     _pool: ffi::Owned<vk::DescriptorPool>,
     pub set: vk::DescriptorSet,
-    pub buffers: Vec<(u32, Rc<ffi::Buffer>, Scope)>,
-    pub images: Vec<(Rc<View>, Stage)>,
-    /// Keeps the set's samplers alive; the device-model boundary reads them in tests.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub samplers: Vec<Rc<Sampler>>,
+    pub buffers: Vec<(u32, Scope)>,
+    pub images: Vec<SampledImage>,
+    #[cfg(test)]
+    pub linear_sampler: bool,
+    #[cfg(all(test, feature = "surface-tests"))]
+    _retained_buffers: Vec<Rc<ffi::Buffer>>,
 }
 
 impl Group {
@@ -235,7 +256,10 @@ impl Group {
         let mut counts = BTreeMap::new();
         let mut buffers = Vec::new();
         let mut images = Vec::new();
-        let mut samplers = Vec::new();
+        #[cfg(test)]
+        let mut linear_sampler = false;
+        #[cfg(all(test, feature = "surface-tests"))]
+        let mut retained_buffers = Vec::new();
         for entry in entries {
             let binding = &layout.entries[&entry.binding];
             let kind = binding.kind;
@@ -244,7 +268,7 @@ impl Group {
             *counts.entry(descriptor_type.as_raw()).or_insert(0) += 1;
             let descriptor = match entry.resource {
                 BindingResource::Buffer(h, offset, size) => {
-                    let b = r.buffer(h.index).clone();
+                    let b = r.buffer(h.index);
                     let info = vk::DescriptorBufferInfo::default()
                         .buffer(b.raw())
                         .offset(offset)
@@ -254,7 +278,11 @@ impl Group {
                     } else {
                         Access::SHADER_STORAGE_READ
                     };
-                    buffers.push((h.index, b, Scope(stages, access)));
+                    buffers.push((h.index, Scope(stages, access)));
+                    #[cfg(all(test, feature = "surface-tests"))]
+                    if cx.trace.borrow().seed == crate::trace::Seed::RetainBinding {
+                        retained_buffers.push(b.clone());
+                    }
                     ffi::Descriptor::Buffer(info)
                 }
                 BindingResource::Texture(h) => {
@@ -262,12 +290,23 @@ impl Group {
                     let info = vk::DescriptorImageInfo::default()
                         .image_view(view.sampled.as_ref().expect("validated sampled view").raw)
                         .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
-                    images.push((view.clone(), stages));
+                    images.push(SampledImage {
+                        texture: view.texture_index,
+                        stages,
+                        #[cfg(test)]
+                        format: view.desc.format,
+                        #[cfg(all(test, feature = "surface-tests"))]
+                        _retained: (cx.trace.borrow().seed == crate::trace::Seed::RetainView)
+                            .then(|| view.clone()),
+                    });
                     ffi::Descriptor::Image(info)
                 }
                 BindingResource::Sampler(h) => {
                     let sampler = r.sampler(h.index);
-                    samplers.push(sampler.clone());
+                    #[cfg(test)]
+                    {
+                        linear_sampler |= sampler.linear;
+                    }
                     ffi::Descriptor::Image(
                         vk::DescriptorImageInfo::default().sampler(sampler.raw.raw),
                     )
@@ -293,7 +332,10 @@ impl Group {
             set,
             buffers,
             images,
-            samplers,
+            #[cfg(test)]
+            linear_sampler,
+            #[cfg(all(test, feature = "surface-tests"))]
+            _retained_buffers: retained_buffers,
         })
     }
 }

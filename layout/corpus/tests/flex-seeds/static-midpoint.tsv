@@ -1,0 +1,40 @@
+flex-static-insets	fraction Rtl Column 6401 3200	1 x 1602 1601
+flex-static-insets	fraction Rtl Column 6401 3201	1 x 1602 1601
+flex-static-insets	fraction Rtl Column 6401 9601	1 x -1599 -1600
+flex-static-insets	fraction Rtl ColumnReverse 6401 3200	1 x 1602 1601
+flex-static-insets	fraction Rtl ColumnReverse 6401 3201	1 x 1602 1601
+flex-static-insets	fraction Rtl ColumnReverse 6401 9601	1 x -1599 -1600
+flex-static-insets	fraction Rtl Row 6401 3200	1 x 1602 1601
+flex-static-insets	fraction Rtl Row 6401 3201	1 x 1602 1601
+flex-static-insets	fraction Rtl Row 6401 9601	1 x -1599 -1600
+flex-static-insets	fraction Rtl RowReverse 6401 3200	1 x 1602 1601
+flex-static-insets	fraction Rtl RowReverse 6401 3201	1 x 1602 1601
+flex-static-insets	fraction Rtl RowReverse 6401 9601	1 x -1599 -1600
+flex-static-root	Column Rtl Center Center forwarded false	1 x 989 987
+flex-static-root	Column Rtl Center Center forwarded true	2 width 6278 6276
+flex-static-root	Column Rtl Center FlexStart forwarded false	1 x 989 987
+flex-static-root	Column Rtl Center FlexStart forwarded true	2 width 6278 6276
+flex-static-root	Column Rtl Center SpaceAround forwarded false	1 x -305 -306
+flex-static-root	Column Rtl Center SpaceAround forwarded true	2 x 191 190
+flex-static-root	ColumnReverse Rtl Center Center forwarded false	1 x 989 987
+flex-static-root	ColumnReverse Rtl Center Center forwarded true	2 width 6278 6276
+flex-static-root	ColumnReverse Rtl Center FlexStart forwarded false	1 x 989 987
+flex-static-root	ColumnReverse Rtl Center FlexStart forwarded true	2 width 6278 6276
+flex-static-root	ColumnReverse Rtl Center SpaceAround forwarded false	1 x -305 -306
+flex-static-root	ColumnReverse Rtl Center SpaceAround forwarded true	2 x 191 190
+flex-static-root	RowReverse Rtl Auto Center forwarded false	1 x 989 987
+flex-static-root	RowReverse Rtl Auto Center forwarded true	2 width 6278 6276
+flex-static-root	RowReverse Rtl Auto SpaceAround forwarded false	1 x -305 -306
+flex-static-root	RowReverse Rtl Auto SpaceAround forwarded true	2 x 191 190
+flex-static-root	RowReverse Rtl Baseline Center forwarded false	1 x 989 987
+flex-static-root	RowReverse Rtl Baseline Center forwarded true	2 width 6278 6276
+flex-static-root	RowReverse Rtl Baseline SpaceAround forwarded false	1 x -305 -306
+flex-static-root	RowReverse Rtl Baseline SpaceAround forwarded true	2 x 191 190
+flex-static-root	RowReverse Rtl Center Center forwarded false	1 x 989 987
+flex-static-root	RowReverse Rtl Center Center forwarded true	2 width 6278 6276
+flex-static-root	RowReverse Rtl Center SpaceAround forwarded false	1 x -305 -306
+flex-static-root	RowReverse Rtl Center SpaceAround forwarded true	2 x 191 190
+flex-static-root	RowReverse Rtl End Center forwarded false	1 x 989 987
+flex-static-root	RowReverse Rtl End Center forwarded true	2 width 6278 6276
+flex-static-root	RowReverse Rtl End SpaceAround forwarded false	1 x -305 -306
+flex-static-root	RowReverse Rtl End SpaceAround forwarded true	2 x 191 190

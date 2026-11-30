@@ -114,7 +114,10 @@ fn insertion_reuse_without_origin_and_incremental_equals_fresh() {
         let old = run(&mut job, root, w, 64).root;
         let before = identities(job.arena(), old);
         let prev = fresh_walk(job.arena(), old);
-        job.write(move |t| insertion(t, target));
+        assert_eq!(
+            job.write(move |t| insertion(t, target)),
+            WriteDisposition::Applied
+        );
         let id = run(&mut job, root, w, 64).root;
         let after = identities(job.arena(), id);
         let scene = fresh_walk(job.arena(), id);
@@ -196,7 +199,10 @@ fn receipt_edits_moves_removals_and_cached_return() {
     let mut scene = SceneModel::default();
     let a = run(&mut job, root, 140, 64);
     apply_checked(&job, &a, &mut scene);
-    job.write(move |t| t.set_text(text, "changed words".into()));
+    assert_eq!(
+        job.write(move |t| t.set_text(text, "changed words".into())),
+        WriteDisposition::Applied
+    );
     let old = scene.clone();
     let a = run(&mut job, root, 140, 64);
     let r = apply_checked(&job, &a, &mut scene);
@@ -206,7 +212,10 @@ fn receipt_edits_moves_removals_and_cached_return() {
         r,
         |op| matches!(op,ReceiptOp::Update{key,..}if key.0==text),
     );
-    job.write(move |t| insertion(t, root));
+    assert_eq!(
+        job.write(move |t| insertion(t, root)),
+        WriteDisposition::Applied
+    );
     let a = run(&mut job, root, 140, 64);
     apply_checked(&job, &a, &mut scene);
     let inserted = job.tree().children(root)[0];
@@ -217,7 +226,10 @@ fn receipt_edits_moves_removals_and_cached_return() {
     assert_eq!(a.root, back.root);
     let r = apply_checked(&job, &back, &mut scene);
     refused(old, &scene, r, |_| true);
-    job.write(move |t| t.remove(inserted));
+    assert_eq!(
+        job.write(move |t| t.remove(inserted)),
+        WriteDisposition::Applied
+    );
     let old = scene.clone();
     let a = run(&mut job, root, 140, 64);
     let r = apply_checked(&job, &a, &mut scene);
@@ -227,15 +239,21 @@ fn receipt_edits_moves_removals_and_cached_return() {
         r,
         |op| matches!(op,ReceiptOp::Remove{key}if key.0==inserted),
     );
-    job.write(move |t| t.reparent(text, root, 0));
+    assert_eq!(
+        job.write(move |t| t.reparent(text, root, 0)),
+        WriteDisposition::Applied
+    );
     let a = run(&mut job, root, 140, 64);
     apply_checked(&job, &a, &mut scene);
     let before = [empty1, empty2].map(|n| scene.records[&(n, 0)].placement);
     assert_eq!(before[0].offset, before[1].offset);
-    job.write(move |t| {
-        let i = t.children(root).iter().position(|&n| n == empty1).unwrap();
-        t.reparent(empty2, root, i)
-    });
+    assert_eq!(
+        job.write(move |t| {
+            let i = t.children(root).iter().position(|&n| n == empty1).unwrap();
+            t.reparent(empty2, root, i)
+        }),
+        WriteDisposition::Applied
+    );
     let a = run(&mut job, root, 140, 64);
     let r = apply_checked(&job, &a, &mut scene);
     assert!(r
@@ -288,7 +306,8 @@ fn linked_shape_and_balance_policies_run_in_registry() {
                     ..Default::default()
                 },
                 &mut host,
-            );
+            )
+            .unwrap();
             let expected: Vec<_> = p
                 .balanced(
                     &mut host,
@@ -355,7 +374,10 @@ impl Workload {
         let mut job = session(t);
         if matches!(self, Self::Removal) {
             run(&mut job, root, 512, limit);
-            job.write(move |t| t.remove(t.children(root)[0]));
+            assert_eq!(
+                job.write(move |t| t.remove(t.children(root)[0])),
+                WriteDisposition::Applied
+            );
         } else {
             run(&mut job, root, 390, limit);
         }

@@ -6,9 +6,9 @@
 //! names.
 
 use super::{js_digits_shortest, rounded, CURRENCIES};
-use crate::stdlib::wall_ms;
 use exact_num::date::civil;
 use exact_plan::{Stdlib, Value};
+use exact_stdlib::time::wall_ms;
 
 /// The record's fields, in `contract_lower::formats::FIELDS`' order.
 #[derive(Clone, Copy)]

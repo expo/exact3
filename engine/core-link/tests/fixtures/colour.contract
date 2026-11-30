@@ -1,6 +1,8 @@
 component App
   state ink = "red"
+  state edge = 0
   action edit
     ink = "no-colour"
+    edge = 2.5
   view
-    text "word" color=ink box-shadow="none"
+    text "word" color=ink box-shadow="none" border-bottom-left-radius=4 border-top-width=edge border-top-style="solid" border-top-color="#334455"

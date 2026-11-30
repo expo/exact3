@@ -1,0 +1,46 @@
+space-before-a-positioned-box	Rtl PreWrap, a full line and a space that fits, then a positioned div	1 y 1024 0
+space-before-a-positioned-box	Rtl PreWrap, a full line and a space that fits, then a positioned span	1 x 768 19200
+space-before-a-positioned-box	Rtl PreWrap, a full line and a space that fits, then two positioned spans	1 x 768 19200
+space-before-a-positioned-box	Rtl BreakSpaces, a full line and a space that fits, then a positioned div	1 y 1024 0
+space-before-a-positioned-box	Rtl BreakSpaces, a full line and a space that fits, then a positioned span	1 x 768 19200
+space-before-a-positioned-box	Rtl BreakSpaces, a full line and a space that fits, then two positioned spans	1 x 768 19200
+space-before-a-positioned-box	drawn "XXX XX PXXX" Rtl PreWrap 116px	1 x 256 7424
+space-before-a-positioned-box	drawn "XXX XX PXXX" Rtl BreakSpaces 116px	1 x 256 7424
+space-before-a-positioned-box	drawn "XXX XX P XXX" Rtl PreWrap 116px	1 x 256 7424
+space-before-a-positioned-box	drawn "XXX XX P XXX" Rtl BreakSpaces 116px	1 x 256 7424
+space-before-a-positioned-box	drawn "XXX XX PEXXX" Rtl PreWrap 116px	1 x 256 7424
+space-before-a-positioned-box	drawn "XXX XX PEXXX" Rtl BreakSpaces 116px	1 x 256 7424
+space-before-a-positioned-box	drawn "XXX XX DXXX" Rtl PreWrap 116px	1 y 1024 0
+space-before-a-positioned-box	drawn "XXX XX DXXX" Rtl BreakSpaces 116px	1 y 1024 0
+space-before-a-positioned-box	drawn "XXX XX D XXX" Rtl PreWrap 116px	1 y 1024 0
+space-before-a-positioned-box	drawn "XXX XX D XXX" Rtl BreakSpaces 116px	1 y 1024 0
+space-before-a-positioned-box	drawn "XXX XX WXXX" Rtl PreWrap 116px	1 x 256 7424
+space-before-a-positioned-box	drawn "XXX XX WXXX" Rtl BreakSpaces 116px	1 x 256 7424
+space-before-a-positioned-box	drawn "XXX XX W XXX" Rtl PreWrap 116px	1 x 256 7424
+space-before-a-positioned-box	drawn "XXX XX W XXX" Rtl BreakSpaces 116px	1 x 256 7424
+space-before-a-positioned-box	drawn "XXX XX PPXXX" Rtl PreWrap 116px	1 x 256 7424
+space-before-a-positioned-box	drawn "XXX XX PPXXX" Rtl BreakSpaces 116px	1 x 256 7424
+space-before-a-positioned-box	drawn "XXX XX PP XXX" Rtl PreWrap 116px	1 x 256 7424
+space-before-a-positioned-box	drawn "XXX XX PP XXX" Rtl BreakSpaces 116px	1 x 256 7424
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Rtl PreWrap 116px	1 x 256 7424
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Rtl PreWrap 40px	1 x 2560 1536
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Rtl BreakSpaces 116px	1 x 256 7424
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Rtl BreakSpaces 100px	1 x 3328 5376
+space-before-a-positioned-box	drawn "XXX XX P PXXX" Rtl BreakSpaces 40px	1 x 2560 1536
+space-before-a-positioned-box	drawn "XXX XXP P XXX" Rtl PreWrap 116px	1 x 7424 6400
+space-before-a-positioned-box	drawn "XXX XXP P XXX" Rtl BreakSpaces 116px	1 x 7424 6400
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Rtl PreWrap 116px	1 x 256 7424
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Rtl PreWrap 40px	1 x 2560 1536
+space-before-a-positioned-box	drawn "XXX XX P P XXX" Rtl BreakSpaces 116px	1 x 256 7424
+space-before-a-positioned-box	drawn "XXX XX~P PXXX" Rtl PreWrap 116px	1 x 7424 6400
+space-before-a-positioned-box	drawn "XXX XX~P PXXX" Rtl BreakSpaces 116px	1 x 7424 6400
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Rtl PreWrap 40px	1 x 2560 1536
+space-before-a-positioned-box	drawn "XXX XX  P P  XXX" Rtl BreakSpaces 40px	2 piece-x 512 1536
+space-before-a-positioned-box	drawn "XXX XX EP XXX" Rtl PreWrap 116px	1 piece-x 256 7424
+space-before-a-positioned-box	drawn "XXX XX PE XXX" Rtl PreWrap 116px	1 x 256 7424
+space-before-a-positioned-box	drawn "XXX XX PE XXX" Rtl BreakSpaces 116px	1 x 256 7424
+space-before-a-positioned-box	drawn "XXX XX ED XXX" Rtl PreWrap 116px	1 piece-x 256 7424
+space-before-a-positioned-box	drawn "XXX XX DE XXX" Rtl PreWrap 116px	1 y 1024 0
+space-before-a-positioned-box	drawn "XXX XX DE XXX" Rtl BreakSpaces 116px	1 y 1024 0
+space-before-a-positioned-box	drawn "XXX XX DEXXX" Rtl PreWrap 116px	1 y 1024 0
+space-before-a-positioned-box	drawn "XXX XX DEXXX" Rtl BreakSpaces 116px	1 y 1024 0

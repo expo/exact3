@@ -35,6 +35,24 @@ pub(super) enum Seed {
     AliasedViews,
     /// Drops the barrier a recycled staging chunk records before its first copy.
     ChunkUnprepared,
+    #[cfg(feature = "surface-tests")]
+    RetainTexture,
+    #[cfg(feature = "surface-tests")]
+    RetainView,
+    #[cfg(feature = "surface-tests")]
+    RetainBinding,
+    #[cfg(feature = "surface-tests")]
+    MissingPresentTransition,
+    #[cfg(feature = "surface-tests")]
+    ForgetCredit,
+    #[cfg(feature = "surface-tests")]
+    ForgetSurface,
+    #[cfg(feature = "surface-tests")]
+    WrongFault,
+    #[cfg(feature = "surface-tests")]
+    RetryFailedInspection,
+    #[cfg(feature = "surface-tests")]
+    RefuseExecuted,
 }
 
 /// How many observations (completion reads and timed waits) each submission reads as
@@ -107,7 +125,9 @@ impl Late {
             .remaining
             .entry(serial)
             .or_insert_with(|| delay.draw(serial));
-        if timeout == Some(u64::MAX) || (!older && *left == 0) {
+        if timeout.is_some_and(|t| t >= crate::present::BOUND.as_nanos() as u64)
+            || (!older && *left == 0)
+        {
             self.finish(serial);
             return false;
         }
@@ -125,6 +145,10 @@ impl Late {
 
 pub(super) struct Trace {
     pub seed: Seed,
+    #[cfg(feature = "surface-tests")]
+    pub read_surface: bool,
+    #[cfg(feature = "surface-tests")]
+    pub boundary: Option<crate::surface_boundary::Boundary>,
     /// Calls at a point fail with a result, the given number of times.
     pub faults: Vec<(crate::ffi::Point, vk::Result, u32)>,
     /// A test double of the signalled value: serials above it read as pending, and each wait
@@ -145,6 +169,10 @@ impl Default for Trace {
     fn default() -> Self {
         Self {
             seed: Seed::None,
+            #[cfg(feature = "surface-tests")]
+            read_surface: false,
+            #[cfg(feature = "surface-tests")]
+            boundary: None,
             faults: vec![],
             held: None,
             hold: false,
@@ -186,6 +214,10 @@ impl Trace {
     }
 
     pub fn fire(&mut self, point: crate::ffi::Point) -> Option<vk::Result> {
+        #[cfg(feature = "surface-tests")]
+        if let Some(result) = self.boundary.as_mut().and_then(|b| b.call(point)) {
+            return Some(result);
+        }
         let i = self.faults.iter().position(|f| f.0 == point)?;
         let result = self.faults[i].1;
         self.faults[i].2 -= 1;
@@ -305,6 +337,8 @@ impl Trace {
         let images: Vec<_> = images
             .iter()
             .filter(|b| match self.seed {
+                #[cfg(feature = "surface-tests")]
+                Seed::MissingPresentTransition => b.new_layout != Layout::PRESENT_SRC_KHR,
                 Seed::Transition => {
                     b.old_layout == b.new_layout || b.old_layout == Layout::UNDEFINED
                 }

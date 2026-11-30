@@ -1,3 +1,5 @@
+#[cfg(test)]
+use crate::fault::{observe, Call};
 use exact_store_api::Refusal;
 use exact_store_files::{FileInventory, FileLayer, FileNumber, FileRequests, Refusal as FileError};
 use std::{
@@ -18,6 +20,8 @@ struct Numbered {
 
 struct Volume {
     dir: PathBuf,
+    parent_syncs: usize,
+    new_writer_name: bool,
     numbers: BTreeMap<FileNumber, Numbered>,
     held: u64,
     /// Format 1's stop record: a refused file request or slice after a commit took effect.
@@ -37,20 +41,49 @@ impl Legacy {
     /// Opens format 1's files in `dir`, after format 2's guard; `names` false seeds a
     /// guard that reads headers alone.
     pub fn open(dir: &Path, names: bool) -> Result<Self, Refusal> {
-        crate::native::legacy_guard(dir, names)?;
-        fs::create_dir_all(dir).map_err(host_error)?;
+        let (fd, parent, parent_syncs) = match File::open(dir) {
+            Ok(fd) => (fd, None, 0),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let parent = if Lease::parent(dir).exists() {
+                    Some(Lease::namespace(dir, true)?)
+                } else {
+                    None
+                };
+                crate::native::kind::before_numbered(dir, names)?;
+                let absolute = std::path::absolute(dir).map_err(host_error)?;
+                let mut parent_syncs = 0;
+                for parent in absolute.ancestors().skip(1) {
+                    parent_syncs += 1;
+                    if parent.try_exists().map_err(host_error)? {
+                        break;
+                    }
+                }
+                fs::create_dir_all(dir).map_err(host_error)?;
+                (File::open(dir).map_err(host_error)?, parent, parent_syncs)
+            }
+            Err(error) => return Err(host_error(error)),
+        };
         // Both formats exclude creation on this inode before either creates its own files.
-        let _creation = Lease::claim(File::open(dir).map_err(host_error)?)?;
-        crate::native::legacy_guard(dir, names)?;
-        // Keep the lease inode across destroy so all processes lock the same object.
-        let lease = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(dir.join(".writer"))
-            .map_err(host_error)?;
-        let lease = Lease::claim(lease)?;
+        let creation = Lease::claim(fd);
+        // A directory this call made is checked again: another kind's creation can
+        // rename its staged directory over an empty one.
+        if matches!(&creation, Ok(_) | Err(Refusal::Busy)) {
+            crate::native::kind::before_numbered(dir, names)?;
+        }
+        let _creation = creation?;
+        drop(parent);
+        let path = dir.join(".writer");
+        let mut options = OpenOptions::new();
+        options.read(true).write(true);
+        let (lease, new_writer_name) = match options.open(&path) {
+            Ok(file) => (Lease::claim(file)?, false),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                // Keep the lease inode across destroy so every process locks the same object.
+                let file = options.create_new(true).open(path).map_err(host_error)?;
+                (Lease::claim(file)?, true)
+            }
+            Err(error) => return Err(host_error(error)),
+        };
         let mut numbers = BTreeMap::new();
         let mut held = 0;
         for entry in fs::read_dir(dir).map_err(host_error)? {
@@ -80,6 +113,8 @@ impl Legacy {
         }
         Ok(Self(Rc::new(RefCell::new(Volume {
             dir: dir.to_path_buf(),
+            parent_syncs,
+            new_writer_name,
             lease,
             numbers,
             held,
@@ -91,11 +126,13 @@ impl Legacy {
         }))))
     }
 
-    pub fn create(&self, number: FileNumber) -> Result<(), Refusal> {
+    pub fn create(&self, number: FileNumber) -> Result<bool, Refusal> {
         let mut volume = self.0.borrow_mut();
         if volume.numbers.contains_key(&number) {
-            return Ok(());
+            return Ok(false);
         }
+        #[cfg(test)]
+        observe(Call::Create);
         let file = OpenOptions::new()
             .create_new(true)
             .read(true)
@@ -107,7 +144,7 @@ impl Legacy {
             fault.create(number);
         }
         volume.numbers.insert(number, Numbered { file, len: 0 });
-        Ok(())
+        Ok(true)
     }
 
     pub fn remove(&self, number: FileNumber) -> Result<(), Refusal> {
@@ -132,6 +169,8 @@ impl Legacy {
     }
 
     pub fn available(&self) -> io::Result<u64> {
+        #[cfg(test)]
+        observe(Call::Allowance);
         let volume = self.0.borrow();
         let stat = rustix::fs::fstatvfs(&volume.lease)?;
         Ok(stat.f_bavail.saturating_mul(stat.f_frsize))
@@ -168,12 +207,16 @@ impl Volume {
 
 impl FileInventory for Legacy {
     fn present(&self) -> Vec<FileNumber> {
+        #[cfg(test)]
+        observe(Call::Inventory);
         self.0.borrow().numbers.keys().copied().collect()
     }
 }
 
 impl FileLayer for Legacy {
     fn len(&mut self, file: FileNumber) -> Result<u64, FileError> {
+        #[cfg(test)]
+        observe(Call::Len);
         let volume = self.0.borrow();
         #[cfg(test)]
         if let Some(fault) = &volume.fault {
@@ -183,6 +226,8 @@ impl FileLayer for Legacy {
     }
 
     fn read(&mut self, file: FileNumber, at: u64, out: &mut [u8]) -> Result<(), FileError> {
+        #[cfg(test)]
+        observe(Call::Read);
         let volume = self.0.borrow_mut();
         #[cfg(any(test, feature = "observe"))]
         let mut volume = volume;
@@ -220,6 +265,8 @@ impl FileLayer for Legacy {
     }
 
     fn write(&mut self, file: FileNumber, at: u64, bytes: &[u8]) -> Result<(), FileError> {
+        #[cfg(test)]
+        observe(Call::Write);
         let mut volume = self.0.borrow_mut();
         #[cfg(test)]
         let (bytes, refusal) = volume
@@ -255,6 +302,8 @@ impl FileLayer for Legacy {
     }
 
     fn truncate(&mut self, file: FileNumber, len: u64) -> Result<(), FileError> {
+        #[cfg(test)]
+        observe(Call::Truncate);
         let mut volume = self.0.borrow_mut();
         #[cfg(test)]
         if let Some(error) = volume.fault.as_ref().and_then(|fault| {
@@ -270,6 +319,8 @@ impl FileLayer for Legacy {
     }
 
     fn flush(&mut self, file: FileNumber) -> Result<(), FileError> {
+        #[cfg(test)]
+        observe(Call::Flush);
         let volume = self.0.borrow_mut();
         #[cfg(any(test, feature = "observe"))]
         let mut volume = volume;
@@ -307,7 +358,11 @@ pub(crate) fn with_lease_copy<T>(open: impl FnOnce() -> T) -> (T, File) {
 
 impl Lease {
     pub(super) fn claim(file: File) -> Result<Self, Refusal> {
-        claim(&file)?;
+        Self::take(file, false)
+    }
+
+    fn take(file: File, wait: bool) -> Result<Self, Refusal> {
+        claim(&file, wait)?;
         #[cfg(test)]
         LEASE_COPIES.with_borrow_mut(|copies| {
             if let Some(copies) = copies {
@@ -315,6 +370,23 @@ impl Lease {
             }
         });
         Ok(Self(file))
+    }
+
+    pub(super) fn parent(path: &Path) -> &Path {
+        path.parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or(Path::new("."))
+    }
+
+    /// Serializes partition creation while a name may be temporarily staged.
+    pub(super) fn namespace(path: &Path, wait: bool) -> Result<Self, Refusal> {
+        let parent = Self::parent(path);
+        let fd = File::open(parent).map_err(host_error)?;
+        // The parent may already be a leased partition, or a symlink may name it.
+        let wait = wait
+            && !parent.join("selector").exists()
+            && !path.symlink_metadata().is_ok_and(|meta| meta.is_symlink());
+        Self::take(fd, wait)
     }
 }
 
@@ -331,18 +403,25 @@ impl Drop for Lease {
         let _ = rustix::fs::flock(&self.0, rustix::fs::FlockOperation::Unlock);
         #[cfg(not(target_os = "android"))]
         let _ = self.0.unlock();
+        #[cfg(test)]
+        observe(Call::LeaseReleased);
     }
 }
 
 #[cfg(target_os = "android")]
-fn claim(lease: &File) -> Result<(), Refusal> {
+fn claim(lease: &File, wait: bool) -> Result<(), Refusal> {
     use rustix::{
         fs::{flock, FlockOperation},
         io::Errno,
     };
 
     // The standard library's File::try_lock rejects Android.
-    match flock(lease, FlockOperation::NonBlockingLockExclusive) {
+    let operation = if wait {
+        FlockOperation::LockExclusive
+    } else {
+        FlockOperation::NonBlockingLockExclusive
+    };
+    match flock(lease, operation) {
         Ok(()) => Ok(()),
         Err(Errno::WOULDBLOCK) => Err(Refusal::Busy),
         Err(error) => Err(host_error(error.into())),
@@ -350,7 +429,10 @@ fn claim(lease: &File) -> Result<(), Refusal> {
 }
 
 #[cfg(not(target_os = "android"))]
-fn claim(lease: &File) -> Result<(), Refusal> {
+fn claim(lease: &File, wait: bool) -> Result<(), Refusal> {
+    if wait {
+        return lease.lock().map_err(host_error);
+    }
     match lease.try_lock() {
         Ok(()) => Ok(()),
         Err(fs::TryLockError::WouldBlock) => Err(Refusal::Busy),
@@ -388,6 +470,39 @@ impl Disk {
     pub fn open_by(dir: &Path, names: bool) -> Result<Self, Refusal> {
         Legacy::open(dir, names).map(Self::One)
     }
+    /// Carries the initial file names before the first claimed epoch is published.
+    pub fn sync_new_names(&self, new_numbered_name: bool) -> Result<(), Refusal> {
+        let Self::One(legacy) = self else {
+            return Ok(());
+        };
+        let volume = legacy.0.borrow_mut();
+        #[cfg(any(test, feature = "observe"))]
+        let mut volume = volume;
+        if !new_numbered_name && !volume.new_writer_name && volume.parent_syncs == 0 {
+            return Ok(());
+        }
+        let dir = std::path::absolute(&volume.dir).map_err(host_error)?;
+        for ancestor in dir.ancestors().take(1 + volume.parent_syncs) {
+            #[cfg(test)]
+            observe(Call::DirectorySync);
+            match File::open(ancestor).and_then(|file| file.sync_all()) {
+                Ok(()) => {
+                    #[cfg(any(test, feature = "observe"))]
+                    {
+                        volume.io.directory_syncs += 1;
+                    }
+                }
+                Err(error)
+                    if ancestor != dir && error.kind() == io::ErrorKind::PermissionDenied =>
+                {
+                    break;
+                }
+                Err(error) => return Err(host_error(error)),
+            }
+        }
+        Ok(())
+    }
+
     pub fn serve(&self, requests: &impl FileRequests) -> Result<bool, Refusal> {
         let (remove, create) = self.pending(requests);
         if let Some(number) = remove {
@@ -437,10 +552,10 @@ impl Disk {
             Self::Two(v) => v.borrow_mut().available(),
         }
     }
-    pub fn create(&self, n: u32) -> Result<(), Refusal> {
+    pub fn create(&self, n: u32) -> Result<bool, Refusal> {
         match self {
             Self::One(d) => d.create(n),
-            Self::Two(v) => v.borrow_mut().create(n),
+            Self::Two(v) => v.borrow_mut().create(n).map(|()| false),
         }
     }
     pub fn remove(&self, n: u32) -> Result<(), Refusal> {

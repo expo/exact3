@@ -65,11 +65,7 @@ fn cache_turn_hooks_are_selected_and_each_has_one_anchor() {
         let journal = cache_turn(&plan, template, false).unwrap();
         assert_eq!(journal.matches("cacheUndo=[];").count(), 1);
         assert_eq!(journal.matches("cacheUndo=null;").count(), 1);
-        for marker in [
-            "function turn(body){",
-            "/*cache.begin*/",
-            "/*cache.accept*/",
-        ] {
+        for marker in ["/*cache.entry*/", "/*cache.begin*/", "/*cache.accept*/"] {
             for replacement in [String::new(), marker.repeat(2)] {
                 assert!(cache_turn(&plan, &template.replace(marker, &replacement), false).is_err());
             }

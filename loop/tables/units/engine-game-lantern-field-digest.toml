@@ -1,3 +1,4 @@
+prepare = "bun game/scripts/optimizer.mjs --install"
 check = "game/fixtures/lantern-field/scripts/two-architectures"
 
 builds = "The script builds and runs the Lantern Field digest natively and as Wasm under Bun."
@@ -5,6 +6,7 @@ builds = "The script builds and runs the Lantern Field digest natively and as Wa
 exclusive = ["build-directory"]
 
 gate = false
+requires = ["command -v bun", "rustup target list --installed | grep -Fxq wasm32-unknown-unknown", "bun game/scripts/optimizer.mjs --check-platform"]
 
 platform = "macos"
 

@@ -797,7 +797,7 @@ export function read() {{ const k = 'last'; return '' + r[k] + named.last; }}"
 /// edges in place and copies the name once, into the node that retains it,
 /// and the same store on another empty object finds the edge by one
 /// comparison and copies nothing. The base copies the name twice on each
-/// (2,097,152 bytes, measured by allocation) for the same 74 fuel and
+/// (2,097,152 bytes, measured by allocation) for the same 70 fuel and
 /// compares it no less; its share, the name's length a transition, is LLP
 /// 1189's awaited defect. A key built to probe the edges, as the path first
 /// did (`Seed::LongEdgeKey`), is refused.
@@ -805,7 +805,7 @@ export function read() {{ const k = 'last'; return '' + r[k] + named.last; }}"
 fn a_long_name_store_copies_and_compares_no_more_than_the_base() {
     const MIB: u64 = 1 << 20;
     const BASE_COPIED: u64 = 2 * MIB;
-    const BASE_FUEL: u64 = 74;
+    const BASE_FUEL: u64 = 70;
     let source = "const k = 'm'.repeat(1 << 20);
 export function warm() { return 'w'; }
 export function store() { const o = {}; o[k] = 1; return 's'; }";

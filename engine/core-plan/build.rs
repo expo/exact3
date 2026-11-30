@@ -4,23 +4,59 @@ use exact_kernel::{NodeType, PropId, StyleId, SCHEMA_DIGEST};
 use serde_json::Value;
 use std::{env, fmt::Write, fs, path::PathBuf};
 
+#[path = "src/paint_field.rs"]
+mod paint_field;
+
 macro_rules! admission {
-    (lowered { $($prop:ident => $rule:expr,)* } refused { $($no:ident,)* } constructs { $(($key:literal, $lower:expr),)* } native { $($native:literal,)* } field_events { $($field:literal,)* }) => {
+    (lowered { $($prop:ident => $rule:expr,)* } refused { $($no:ident,)* } native_tables { $($shown:ident,)* } constructs { $(($key:literal, $lower:expr),)* } mutation_work { $($mutation:literal,)* } native { $($native:literal,)* } field_events { $($field:literal,)* }) => {
         fn admission(image_nodes: bool, native: bool, field_events: bool) -> String {
             let mut out = String::from("pub(crate) const SUPPORT: &[(&str, Lower)] = &[\n");
+            // A property with no row of its own is carried as a column of the schema's
+            // kind for it: its ordinal and kind, in ordinal order.
+            let mut carried = std::collections::BTreeMap::new();
             for prop in PropId::ALL {
                 if prop == PropId::ImageSource && !image_nodes {continue;}
                 let rule = match prop {
                     $(PropId::$prop => stringify!($rule),)*
-                    $(PropId::$no)|* => continue,
+                    p if [$(PropId::$no),*].contains(&p) => continue,
+                    p if native && [$(PropId::$shown),*].contains(&p) => continue,
+                    // The kernel's table of attribute lengths: a value outside a
+                    // property's grammar is unset by the current engine.
+                    p if exact_kernel::svg::length::AttributeLength::of(p).is_some() => continue,
+                    p => {
+                        carried.insert(p as u16, p.kind() as u8);
+                        continue;
+                    }
                 };
                 writeln!(out, "(\"prop.{}\", {rule}),", prop.name()).unwrap();
+            }
+            for id in StyleId::ALL {
+                let name = id.name();
+                let text = match id {
+                    StyleId::LineHeight => Some("LINE_HEIGHT"),
+                    StyleId::FontStyle => Some("FONT_STYLE"),
+                    StyleId::FontVariantNumeric => Some("FONT_VARIANT_NUMERIC"),
+                    StyleId::FontFamily => Some("FONT_FAMILY"),
+                    _ => None,
+                };
+                if let Some(prop) = text {
+                    writeln!(out, "(\"style.{name}\", Style(P::{prop})),").unwrap();
+                } else if paint_field::field(name).is_some() {
+                    writeln!(out, "(\"style.{name}\", Paint({})),", id as u16).unwrap();
+                }
             }
             $(if image_nodes || $key != "node.Image" {
                 writeln!(out, "({:?}, {}),", $key, stringify!($lower)).unwrap();
             })*
             if native { $(writeln!(out,"({:?}, Metadata),",$native).unwrap();)* }
             if field_events { $(writeln!(out,"({:?}, Metadata),",$field).unwrap();)* }
+            out.push_str("];\npub(crate) const MUTATION_WORK: &[&str] = &[\n");
+            $(writeln!(out, "{:?},", $mutation).unwrap();)*
+            out.push_str("];\n");
+            out.push_str("pub(crate) const CARRIED: &[(u16, u8)] = &[\n");
+            for (id, kind) in carried {
+                writeln!(out, "({id}, {kind}),").unwrap();
+            }
             out.push_str("];\n");
             out
         }
@@ -30,6 +66,7 @@ include!("tables/admission.in");
 
 fn main() {
     println!("cargo:rerun-if-changed=tables/admission.in");
+    println!("cargo:rerun-if-changed=src/paint_field.rs");
     let output = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let schema = "../../plan/tables/format.json";
     println!("cargo:rerun-if-changed={schema}");
@@ -81,6 +118,39 @@ fn main() {
         }
     }
     out.push_str("];\n");
+    // The scene's accessibility states a property authors: the property's ordinal, the
+    // state's bit, and the word a string property holds for it (a boolean holds true).
+    out.push_str("pub const STATES: &[(u16, u32, &str)] = &[\n");
+    for (bit, state) in rows(&table["states"]).enumerate() {
+        let Some(prop) = state["prop"].as_str() else {
+            continue;
+        };
+        let id = PropId::ALL.into_iter().find(|p| p.name() == prop);
+        let id = id.expect("a state's property is in the kernel schema") as u16;
+        let word = state["word"].as_str().unwrap_or_default();
+        writeln!(out, "({id}, {}, {word:?}),", 1u32 << bit).unwrap();
+    }
+    out.push_str("];\n");
+    // The two properties a host reads as a node's flags.
+    writeln!(
+        out,
+        "pub const FLAGS: [u16; 2] = [{}, {}];",
+        PropId::Focusable as u16,
+        PropId::Disabled as u16,
+    )
+    .unwrap();
+    // The valued state's bit, and the properties a range's value is read from: ARIA's
+    // current value, minimum and maximum.
+    let valued = rows(&table["states"]).position(|state| state["name"] == "valued");
+    writeln!(
+        out,
+        "pub const VALUED: u32 = {};\npub const RANGE: [u16; 3] = [{}, {}, {}];",
+        1u32 << valued.expect("the scene has a valued state"),
+        PropId::AccessibilityValueNow as u16,
+        PropId::AccessibilityValueMin as u16,
+        PropId::AccessibilityValueMax as u16,
+    )
+    .unwrap();
     names(&mut out, "PROPS", PropId::ALL.map(|v| (v as u16, v.name())));
     names(
         &mut out,

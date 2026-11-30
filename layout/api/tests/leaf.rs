@@ -66,13 +66,19 @@ fn measured_leaf_rejects_a_malformed_or_refused_snapshot_before_publication() {
         ),
         (Err(LeafFailure::Unavailable), LeafFailure::Unavailable),
     ] {
-        job.write(move |tree| post(tree, node, Rc::new(Reply(value))));
+        assert_eq!(
+            job.write(move |tree| post(tree, node, Rc::new(Reply(value)))),
+            WriteDisposition::Applied
+        );
         for _ in 0..2 {
             assert_eq!(layout(&mut job, node), Err(LayoutRefusal::Leaf(failure)));
             assert_eq!(job.accepted_root(), Some(accepted));
         }
     }
-    job.write(move |tree| post(tree, node, Rc::new(LeafMetrics::fixed([px(32), px(18)]))));
+    assert_eq!(
+        job.write(move |tree| post(tree, node, Rc::new(LeafMetrics::fixed([px(32), px(18)])))),
+        WriteDisposition::Applied
+    );
     job.start(node, Default::default(), Solver::Grid).unwrap();
     job.cancel();
     assert_eq!(job.accepted_root(), Some(accepted));
@@ -225,12 +231,15 @@ fn cached_leaf_follows_its_current_formatting_context() {
         (block, 16., 80),
         (flex, 20., 40),
     ] {
-        job.write(move |tree| {
-            tree.reparent(node, parent, 0);
-            let mut style = TextStyle::default();
-            style.font.size = font;
-            tree.set_text_style(node, style);
-        });
+        assert_eq!(
+            job.write(move |tree| {
+                tree.reparent(node, parent, 0);
+                let mut style = TextStyle::default();
+                style.font.size = font;
+                tree.set_text_style(node, style);
+            }),
+            WriteDisposition::Applied
+        );
         let mut space = ConstraintSpace::default();
         space.available[0] = Available::Definite(px(80));
         job.start(node, space, Solver::Block).unwrap();
@@ -302,11 +311,14 @@ fn a_snapshot_describes_only_the_epoch_it_was_measured_at() {
     assert_eq!(width(&mut job, node), px(12));
     let before = job.tree().epoch(node);
     // A font change leaves nothing to publish until the host measures again.
-    job.write(move |tree| {
-        let mut style = TextStyle::default();
-        style.font.size = 20.;
-        tree.set_text_style(node, style);
-    });
+    assert_eq!(
+        job.write(move |tree| {
+            let mut style = TextStyle::default();
+            style.font.size = 20.;
+            tree.set_text_style(node, style);
+        }),
+        WriteDisposition::Applied
+    );
     assert_eq!(
         layout(&mut job, node),
         Err(LayoutRefusal::Leaf(LeafFailure::Unavailable))
@@ -314,12 +326,15 @@ fn a_snapshot_describes_only_the_epoch_it_was_measured_at() {
     let results = Rc::new(std::cell::RefCell::new(vec![]));
     let write = |job: &mut LayoutJob, at: Epoch, width: i32| {
         let results = results.clone();
-        job.write(move |tree| {
-            let source = Rc::new(LeafMetrics::fixed([px(width), px(9)]));
-            results
-                .borrow_mut()
-                .push(tree.set_measured_leaf(node, at, Some(source)));
-        });
+        assert_eq!(
+            job.write(move |tree| {
+                let source = Rc::new(LeafMetrics::fixed([px(width), px(9)]));
+                results
+                    .borrow_mut()
+                    .push(tree.set_measured_leaf(node, at, Some(source)));
+            }),
+            WriteDisposition::Applied
+        );
     };
     // A measurement of the old font arrives late and is refused.
     write(&mut job, before, 13);
@@ -381,10 +396,13 @@ fn reposting_the_installed_snapshot_keeps_every_cache() {
     let at = tree.epoch(root);
     let mut job = LayoutJob::new(1, 1, tree, registry());
     let first = layout(&mut job, root).unwrap();
-    job.write(move |tree| {
-        tree.set_measured_leaf(root, at, Some(source)).unwrap();
-        tree.set_measured_leaf(plain, at, None).unwrap();
-    });
+    assert_eq!(
+        job.write(move |tree| {
+            tree.set_measured_leaf(root, at, Some(source)).unwrap();
+            tree.set_measured_leaf(plain, at, None).unwrap();
+        }),
+        WriteDisposition::Applied
+    );
     assert_eq!(layout(&mut job, root), Ok(first));
     assert_eq!([job.tree().epoch(root), job.tree().epoch(plain)], [at; 2]);
 }
@@ -553,11 +571,14 @@ fn a_vertical_measured_leaf_refuses_before_reading_its_measurement() {
     let accepted = layout(&mut job, leaf).unwrap();
     let before = calls.get();
     assert!(before > 0);
-    job.write(move |tree| {
-        let mut style = tree.style(leaf).clone();
-        style.writing.mode = WritingMode::VerticalLr;
-        tree.set_style(leaf, style);
-    });
+    assert_eq!(
+        job.write(move |tree| {
+            let mut style = tree.style(leaf).clone();
+            style.writing.mode = WritingMode::VerticalLr;
+            tree.set_style(leaf, style);
+        }),
+        WriteDisposition::Applied
+    );
     assert_eq!(
         layout(&mut job, leaf),
         Err(LayoutRefusal::UnsupportedWritingMode)

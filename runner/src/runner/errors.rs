@@ -146,9 +146,21 @@ pub enum RunnerError {
         error: Box<RunnerError>,
         evaluation: String,
     },
+    /// The document advanced and a step after it failed with `error`. The turn is
+    /// committed: its slots, pending requests and sends stand with the document, and the
+    /// session must be reset before it presents again (LLP 1196 D1b item 6).
+    Committed {
+        error: Box<RunnerError>,
+    },
 }
 
 impl RunnerError {
+    /// Whether the turn is committed and its session must be reset: the document advanced
+    /// before this error, so the turn's state stands with it (LLP 1196 D1b item 6).
+    pub fn committed(&self) -> bool {
+        matches!(self, Self::Committed { .. })
+    }
+
     pub(super) fn slot_type(plan: &Plan, value: &Value, ty: TypesId, name: &str) -> Self {
         if value.typed(plan, ty) {
             Self::NonFiniteValue { name: name.into() }
@@ -162,6 +174,9 @@ impl std::fmt::Debug for RunnerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Evaluation { error, evaluation } => write!(f, "{error:?} in {evaluation}"),
+            Self::Committed { error } => {
+                write!(f, "Committed, and a reset is required: {error:?}")
+            }
             Self::KernelSchemaMismatch { plan, kernel } => f
                 .debug_struct("KernelSchemaMismatch")
                 .field("plan", plan)

@@ -1,5 +1,6 @@
 //! Persistent radix directories for the immutable reader and the dirty suffix.
 //! Slice 1 text nodes are siblings at the scene root, ordered by stable slot.
+use crate::layout_seam::Extended;
 use crate::splices::{
     coalesce_splices, ChildOrder, D2Splice, PendingSplices, SceneBase, SpliceEdit, TurnSplices,
 };
@@ -51,6 +52,8 @@ impl fmt::Debug for Text {
     }
 }
 
+#[path = "scene_delta_columns.rs"]
+pub mod columns;
 #[path = "scene_delta_properties.rs"]
 mod properties;
 pub use properties::{DisplayFields, Field, Operand, Properties, StringProperty};
@@ -305,6 +308,8 @@ pub struct ReaderProjection {
     nodes: Tree<TextNode>,
     directed: Option<Tree<SlotId>>,
     orders: crate::directory::Directory<ChildOrder>,
+    /// The border paint and scroll bounds of each node whose record has either.
+    extended: crate::directory::Directory<Extended>,
 }
 pub enum TextQuery<'a> {
     Text,
@@ -354,6 +359,17 @@ impl ReaderProjection {
     }
     pub fn get(&self, id: SlotId) -> Option<TextNode> {
         self.nodes.get(id.slot).filter(|n| n.id == id)
+    }
+    /// The border paint and scroll bounds a node's record carries, where it has either.
+    pub fn extended(&self, id: SlotId) -> Option<Extended> {
+        self.extended.get(id.bits()).copied()
+    }
+    pub(crate) fn set_extended(&mut self, id: SlotId, value: Option<Extended>) {
+        match value {
+            Some(v) => self.extended.put(id.bits(), v),
+            None if self.extended.get(id.bits()).is_some() => self.extended.remove(id.bits()),
+            None => {}
+        }
     }
     pub fn texts(
         &self,
@@ -483,10 +499,16 @@ struct EditRecord {
     edit: NodeEdit,
     directed: bool,
     promoted: bool,
+    /// Which of a border and scroll bounds follow the record's layout, and in
+    /// [`EditRecord::ORIGINAL`] whether the row the pending delta began from had either.
+    extended: u8,
 }
 impl EditRecord {
+    const ORIGINAL: u8 = 0x80;
     fn bytes(&self) -> usize {
-        self.edit.encoded_len() + usize::from(self.promoted) * 4
+        self.edit.encoded_len()
+            + Extended::wire_size(self.extended & 3)
+            + usize::from(self.promoted) * 4
             - usize::from(self.directed && !matches!(self.edit, NodeEdit::Updated(_))) * 4
     }
 }
@@ -619,6 +641,7 @@ impl Pending {
         base: &ReaderProjection,
         id: SlotId,
         new: Option<TextNode>,
+        extended: Option<Extended>,
         directed: bool,
         #[cfg(debug_assertions)] counts: &mut CoreCounters,
     ) -> Result<(), CoreFault> {
@@ -630,6 +653,14 @@ impl Pending {
             Some(_) if was_update => self.originals.get(id.slot, &base.nodes),
             Some(_) => None,
             None => base.nodes.at(id.slot, Clone::clone),
+        };
+        // A row's border and scroll bounds are known exactly at its first edit; past it the
+        // record says only whether the original had either, and an update of one that had
+        // is never taken for its original (`1190/quiet-head`).
+        let (original_extended, had) = match &previous {
+            Some(r) if was_update => (None, r.extended & EditRecord::ORIGINAL != 0),
+            Some(_) => (None, false),
+            None => (base.extended(id), base.extended(id).is_some()),
         };
         let old = original
             .as_ref()
@@ -647,7 +678,11 @@ impl Pending {
             (None, None) => None,
             (Some(old), None) => Some(NodeEdit::Removed(old.id)),
             (None, Some(new)) => Some(NodeEdit::Created(new)),
-            (Some(old), Some(new)) if old != new => Some(NodeEdit::Updated(new)),
+            (Some(old), Some(new))
+                if old != new || original_extended != extended || had && previous.is_some() =>
+            {
+                Some(NodeEdit::Updated(new))
+            }
             _ => None,
         };
         let is_update = matches!(edit, Some(NodeEdit::Updated(_)));
@@ -660,10 +695,21 @@ impl Pending {
                 counts,
             )?;
         }
+        let extended = match &edit {
+            Some(NodeEdit::Created(n) | NodeEdit::Updated(n)) if n.layout.is_some() => {
+                extended.map_or(0, |e| e.bits())
+            }
+            _ => 0,
+        } | if is_update && had {
+            EditRecord::ORIGINAL
+        } else {
+            0
+        };
         let edit = edit.map(|edit| EditRecord {
             edit,
             directed,
             promoted,
+            extended,
         });
         let bytes = (self.bytes - previous.as_ref().map_or(0, EditRecord::bytes))
             .checked_add(edit.as_ref().map_or(0, EditRecord::bytes))
@@ -693,6 +739,9 @@ pub struct PendingChange {
 pub struct SceneDelta {
     pending: Pending,
     head: ReaderProjection,
+    /// Its bytes leave out each border.
+    #[cfg(test)]
+    pub(crate) unwritten_border: bool,
 }
 impl SceneDelta {
     pub fn records(&self) -> impl Iterator<Item = (NodeEdit, Option<ChildSplice>)> + '_ {
@@ -716,6 +765,11 @@ impl SceneDelta {
             };
             Some((edit, splice))
         })
+    }
+    /// The border and scroll bounds this revision froze for a node of its records, which its
+    /// bytes encode whatever the session has done since.
+    pub fn record_extended(&self, id: SlotId) -> Option<Extended> {
+        self.head.extended(id)
     }
     pub fn child_splices(&self) -> impl Iterator<Item = D2Splice> + '_ {
         self.pending
@@ -747,6 +801,14 @@ impl SceneDelta {
                             if n.layout.is_some_and(|l| l.has_presentation()) =>
                         {
                             0x40
+                        }
+                        _ => 0,
+                    }
+                    | match &edit {
+                        NodeEdit::Created(n) | NodeEdit::Updated(n)
+                            if n.layout.is_some() && self.extended(n.id).0 != 0 =>
+                        {
+                            0x10
                         }
                         _ => 0,
                     }
@@ -808,15 +870,40 @@ impl SceneDelta {
                         bytes.extend_from_slice(&layout.text.weight.to_le_bytes());
                         let start = layout.text.start;
                         if start != Default::default() {
-                            bytes.push(
-                                u8::from(start.weight_said) | u8::from(start.leading_said) << 1,
-                            );
+                            bytes.push(u8::from(start.weight_said) | start.leading_flags());
                             bytes.extend_from_slice(&start.weight.to_le_bytes());
                             bytes.extend_from_slice(&start.leading.to_le_bytes());
                         }
+                        layout
+                            .text
+                            .face
+                            .encode(layout.text.ink_flags(), layout.dark, &mut bytes);
                     }
                     if let Some(frame) = layout.precise {
-                        for v in frame.0 {
+                        for v in frame.bits() {
+                            bytes.extend_from_slice(&v.to_le_bytes());
+                        }
+                    }
+                    #[cfg(exact_typography)]
+                    bytes.extend_from_slice(&layout.content_baseline.to_le_bytes());
+                    let (extended, beside) = self.extended(n.id);
+                    let beside = beside.unwrap_or_default();
+                    if extended != 0 {
+                        bytes.push(extended);
+                    }
+                    if extended & 1 != 0 {
+                        let border = beside.border;
+                        for w in border.widths {
+                            bytes.extend_from_slice(&w.to_le_bytes());
+                        }
+                        for (light, dark) in border.colours {
+                            bytes.extend_from_slice(&light.to_le_bytes());
+                            bytes.extend_from_slice(&dark.to_le_bytes());
+                        }
+                        bytes.push(border.roles);
+                    }
+                    if let Some(s) = beside.scroll.filter(|_| extended & 2 != 0) {
+                        for v in [s.left, s.top, s.width, s.height, s.overflow_bottom] {
                             bytes.extend_from_slice(&v.to_le_bytes());
                         }
                     }
@@ -843,8 +930,23 @@ impl SceneDelta {
                 bytes.extend_from_slice(&id.generation.to_le_bytes())
             }
         }
+        #[cfg(test)]
+        if self.unwritten_border {
+            return Ok(bytes);
+        }
         debug_assert_eq!(bytes.len(), self.pending.bytes);
         Ok(bytes)
+    }
+    /// What follows a node's layout, bit 0 its border and bit 1 its scroll bounds, and the
+    /// values the head holds.
+    fn extended(&self, id: SlotId) -> (u8, Option<Extended>) {
+        let e = self.head.extended(id);
+        let bits = e.map_or(0, |e| e.bits());
+        #[cfg(test)]
+        if self.unwritten_border {
+            return (bits & !1, e);
+        }
+        (bits, e)
     }
 }
 pub struct PublishedRevision {
@@ -915,6 +1017,8 @@ impl Scene {
             delta: SceneDelta {
                 pending,
                 head: self.reader.clone(),
+                #[cfg(test)]
+                unwritten_border: false,
             },
         })
     }

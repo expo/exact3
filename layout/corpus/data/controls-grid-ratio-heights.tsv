@@ -1,0 +1,990 @@
+2/1 stretched column automatic row, no size, normal, text ""	3b0ebeea1bf04b62004472cc65b850a8	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 stretched column automatic row, no size, normal, text "XX XXX"	c4f626d823dcba5d0a12c8c4eaf4f41e	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110;t=1280,64,3840,640
+2/1 stretched column automatic row, no size, justify start, text ""	c383fd8422d22a0c80d1453995e6e19f	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,3072,1536,48,24
+2/1 stretched column automatic row, no size, align start, text ""	6466c2c60876dc95df38d2e23672a581	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 stretched column automatic row, min-height 50px, normal, text ""	4c2f43f40e6676270525b8fd6dd0e9f9	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 stretched column automatic row, min-height 50px, normal, text "XX XXX"	4c927d7cdb701e0b39b1b7b082fd5a3a	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110;t=1280,64,3840,640
+2/1 stretched column automatic row, min-height 50px, justify start, text ""	994dcc2268ca0aab0d20bdae490a7a6b	0,0,15360,3200,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 stretched column automatic row, min-height 50px, align start, text ""	9ee5ebbf1eea57df983aeaf44698bdc4	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 stretched column automatic row, max-height 20px, normal, text ""	fc7582ba0375697e26a4d7e2b377845d	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 stretched column automatic row, max-height 20px, normal, text "XX XXX"	115de41a48faffba40684ce14571806b	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,2560,1280,40,24;t=1280,64,1280,640/1280,832,1920,640
+2/1 stretched column automatic row, max-height 20px, justify start, text ""	5999ee872d3a2aec2be9220e03292ab6	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 stretched column automatic row, max-height 20px, align start, text ""	8ec7cd559938e3ed979fc9fc76a609c1	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 stretched column automatic row, min-width 90px, normal, text ""	ea5dba389efd214850a47217a79ef70a	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 stretched column automatic row, min-width 90px, normal, text "XX XXX"	3f755b06bb719d5e65e058cb7755d00e	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110;t=1280,64,3840,640
+2/1 stretched column automatic row, min-width 90px, justify start, text ""	962435d72b2a2cb076cd758d75610a80	0,0,15360,2880,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 stretched column automatic row, min-width 90px, align start, text ""	4a5dd932dfa53b1570cfa0774fc81b20	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 stretched column automatic row, min-width 10px, normal, text ""	fbbfc50d72140af716b87e28687a4818	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 stretched column automatic row, min-width 10px, normal, text "XX XXX"	72fdf797c4bfe13e4ab623c398d35cb5	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110;t=1280,64,3840,640
+2/1 stretched column automatic row, min-width 10px, justify start, text ""	84dc8c2411583d9973cc7aae5349f18b	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,3072,1536,48,24
+2/1 stretched column automatic row, min-width 10px, align start, text ""	038c5f717862c27866b4d2141af6d3bc	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 stretched column automatic row, max-width 30px, normal, text ""	1d6ba6535a09059ad62fca79b5bd5995	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 stretched column automatic row, max-width 30px, justify start, text ""	77817f9a204eee9137e419c98e8090ba	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 stretched column automatic row, max-width 30px, align start, text ""	97fb8a4f17f7b30aa200ae889a2629ed	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 stretched column automatic row, height 30px, normal, text ""	1c221cd38bed28bda2801c88785f854f	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 stretched column automatic row, height 30px, justify start, text ""	8a244e966d52d93ba29f16bd3ea21cad	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 stretched column automatic row, height 30px, align start, text ""	9e4bb3b11a89a78abc03e576d328dbf2	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 stretched column automatic row, width 30px, normal, text ""	4d686a2cf83fb1ddb9a98e69ff53a52f	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 stretched column automatic row, width 30px, justify start, text ""	440e3e9d9ccaae3cda9ec6c9fe02c532	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 stretched column automatic row, width 30px, align start, text ""	582c3563c229609be2506e9bbe16f45d	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 stretched column fixed row, no size, normal, text ""	541aff2b4d4c913cab68d0867d5ef57a	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 stretched column fixed row, no size, normal, text "XX XXX"	592837eba1e00d624e2e2c7161dfdb31	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110;t=1280,64,3840,640
+2/1 stretched column fixed row, no size, justify start, text ""	9b2541ac5d9b37d28fd26885f5411f68	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 stretched column fixed row, no size, align start, text ""	88755057892cb0339211e3e408ae8fae	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 stretched column fixed row, min-height 50px, normal, text ""	973b3bf50e20e2cf8ffccf66b36596d7	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 stretched column fixed row, min-height 50px, normal, text "XX XXX"	da2c34ccc5c798103c323a5fbef32a6a	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110;t=1280,64,3840,640
+2/1 stretched column fixed row, min-height 50px, justify start, text ""	031759d9e43f911103e08d34d216d202	0,0,15360,2560,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 stretched column fixed row, min-height 50px, align start, text ""	b75aa509dea46cfd3b27ef346c05d18e	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 stretched column fixed row, max-height 20px, normal, text ""	86a1e55ad01dc0ebbd06c45a83ffc860	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 stretched column fixed row, max-height 20px, normal, text "XX XXX"	026d78d650aada08f5501901d285b5db	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,2560,1280,40,24;t=1280,64,1280,640/1280,832,1920,640
+2/1 stretched column fixed row, max-height 20px, justify start, text ""	78fd2228de34e2b1d92761a72ebc4394	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 stretched column fixed row, max-height 20px, align start, text ""	f73be83afecdc579e26f7c0ed99ea030	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 stretched column fixed row, min-width 90px, normal, text ""	505748de24610333d3b1573fc26f5b11	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 stretched column fixed row, min-width 90px, normal, text "XX XXX"	791cba79f437f369cc6fc1b054b87f2b	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110;t=1280,64,3840,640
+2/1 stretched column fixed row, min-width 90px, justify start, text ""	967fdf02e3c61961e2ec686e41e46204	0,0,15360,2560,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 stretched column fixed row, min-width 90px, align start, text ""	f3edc4d526309c2d130661921814f1c7	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 stretched column fixed row, min-width 10px, normal, text ""	1f1bc35c16713b7db4ec4baca574bcc0	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 stretched column fixed row, min-width 10px, normal, text "XX XXX"	aad7335782aac287767cc0ccaaf3b8aa	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110;t=1280,64,3840,640
+2/1 stretched column fixed row, min-width 10px, justify start, text ""	4d0a07a96a6bbb71152f9da329a4efb1	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 stretched column fixed row, min-width 10px, align start, text ""	c99ec00f93adcaf6554d52d5acf91bbe	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 stretched column fixed row, max-width 30px, normal, text ""	8ae5f6339852aa0bcc42b4cc1390a9cc	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 stretched column fixed row, max-width 30px, justify start, text ""	326b5f3d464762b738f08f7cc6acf6fe	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 stretched column fixed row, max-width 30px, align start, text ""	dc9fb28e9be892d43327a260cc810f9c	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 stretched column fixed row, height 30px, normal, text ""	069c8adc9a167451511ed5d270c50df5	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 stretched column fixed row, height 30px, justify start, text ""	3b94e82c64a81b2d3adc00d8a2c9c193	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 stretched column fixed row, height 30px, align start, text ""	06ba856163b4aa287335a379d02e57f2	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 stretched column fixed row, width 30px, normal, text ""	cb029de0df122fc2160cffe40d881bb4	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 stretched column fixed row, width 30px, justify start, text ""	c83bbbf657b8bd892704d7790d102848	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 stretched column fixed row, width 30px, align start, text ""	a4b5f42b74087d56ce990453a48e7240	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 stretched column flexible row, no size, normal, text ""	232565bfc860ef4edbe6341358787726	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 stretched column flexible row, no size, normal, text "XX XXX"	d506e603e652f7547920821dabc14c66	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150;t=1280,64,3840,640
+2/1 stretched column flexible row, no size, justify start, text ""	df98c5709c625eb7fba9687e66279af1	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 stretched column flexible row, no size, align start, text ""	5000ff202024939e1e61511848573294	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 stretched column flexible row, min-height 50px, normal, text ""	f0e2549e1dae50eec5e34324b9bb9de2	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 stretched column flexible row, min-height 50px, normal, text "XX XXX"	ed055322209061eda3f27825dbc1aeb0	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150;t=1280,64,3840,640
+2/1 stretched column flexible row, min-height 50px, justify start, text ""	615d6b334182e18f80e960013ec6529b	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 stretched column flexible row, min-height 50px, align start, text ""	d59ec06e770c86aeed8033cfada4dcef	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 stretched column flexible row, max-height 20px, normal, text ""	4115cc4ee52970cfedf2c76cda8c1a84	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 stretched column flexible row, max-height 20px, normal, text "XX XXX"	e82ee017f65e4f312f69ea2390b1c439	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,2560,1280,40,24;t=1280,64,1280,640/1280,832,1920,640
+2/1 stretched column flexible row, max-height 20px, justify start, text ""	63724b777e53b69846047c56a333c929	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 stretched column flexible row, max-height 20px, align start, text ""	0071c4bf3c68f09e2060d890e6b9bc85	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 stretched column flexible row, min-width 90px, normal, text ""	d551bb07b0e791aa87081ebe94d47a78	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 stretched column flexible row, min-width 90px, normal, text "XX XXX"	b8edae0145bb90e0605f39ad4709759c	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,14080,7040,220,110;t=1280,64,3840,640
+2/1 stretched column flexible row, min-width 90px, justify start, text ""	46cf234410240c83be8f0c937e23a2dc	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 stretched column flexible row, min-width 90px, align start, text ""	84bcc97cab835c85fc5bde97a9f87c3c	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 stretched column flexible row, min-width 10px, normal, text ""	fe74b73c46b745fb2f67597da9c15ff8	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 stretched column flexible row, min-width 10px, normal, text "XX XXX"	78bb5298f92cdf323313d0e872486279	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,14080,7040,220,110;t=1280,64,3840,640
+2/1 stretched column flexible row, min-width 10px, justify start, text ""	2356bc249a4af000b10cad816379cf8f	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 stretched column flexible row, min-width 10px, align start, text ""	eb2e9b91a81dd59e8c995741a2555f04	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 stretched column flexible row, max-width 30px, normal, text ""	caa01ff945219652cea336ecffaf0a91	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 stretched column flexible row, max-width 30px, justify start, text ""	4251f4ec3cb53a5f878c307f825866ef	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 stretched column flexible row, max-width 30px, align start, text ""	cde4a1420cbe620f6186509ea63484e2	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 stretched column flexible row, height 30px, normal, text ""	a40d8d8cd5cd82951cee993823bcd9be	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 stretched column flexible row, height 30px, justify start, text ""	116851ad221faac6efa9c68e87e2b641	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 stretched column flexible row, height 30px, align start, text ""	ad13e208b4dc9a96eef62eddd947978b	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 stretched column flexible row, width 30px, normal, text ""	9861fd916b73dd02a9c29e91c2f2f5fb	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 stretched column flexible row, width 30px, justify start, text ""	16f4c86abfee0378a9a57dd2be247481	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 stretched column flexible row, width 30px, align start, text ""	fccd9ff3683cabf18773bf1e8f09b265	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 fixed column automatic row, no size, normal, text ""	a3ede915eeba103938deb427ea75d7af	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 fixed column automatic row, no size, normal, text "XX XXX"	700f802c919811477342f5bd24ef2ca2	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40;t=1280,64,3840,640
+2/1 fixed column automatic row, no size, justify start, text ""	117e4173bbd8dc9a68feff716f35c3a0	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,3072,1536,48,24
+2/1 fixed column automatic row, no size, align start, text ""	9ce4a466f2b65111888f6ac175cc8177	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 fixed column automatic row, min-height 50px, normal, text ""	d5d1d02b9b5821004240020bf25a0f5f	0,0,15360,3200,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 fixed column automatic row, min-height 50px, normal, text "XX XXX"	6c463c048592a4f733ee0a5f8a68d95d	0,0,15360,3200,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50;t=1280,64,3840,640
+2/1 fixed column automatic row, min-height 50px, justify start, text ""	2ae2b3cb407067d37c0eda847e2fe5ef	0,0,15360,3200,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 fixed column automatic row, min-height 50px, align start, text ""	0401a85b2bd175d08f96c0b9f42a8f2a	0,0,15360,3200,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 fixed column automatic row, max-height 20px, normal, text ""	12ec9df3757e8a0c7d0cd4c190959ab3	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 fixed column automatic row, max-height 20px, normal, text "XX XXX"	efcb6ccf65e9e800fdf7f1a46fbf6f91	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,2560,1280,40,24;t=1280,64,1280,640/1280,832,1920,640
+2/1 fixed column automatic row, max-height 20px, justify start, text ""	ea0d4e92bfc9c9061cf1814b2e4b7064	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 fixed column automatic row, max-height 20px, align start, text ""	384ccce4d92cd9b7bfeb7582684e8a38	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 fixed column automatic row, min-width 90px, normal, text ""	c5f3e87c39bc7b9f90b29f7e56ed0c58	0,0,15360,2880,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 fixed column automatic row, min-width 90px, normal, text "XX XXX"	c172310c6a0ea3947d547ebdd256af59	0,0,15360,2880,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45;t=1280,64,3840,640
+2/1 fixed column automatic row, min-width 90px, justify start, text ""	deef28c3303ee20b551e83a6cea602f8	0,0,15360,2880,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 fixed column automatic row, min-width 90px, align start, text ""	71f803a9308972021b6f28269d961f82	0,0,15360,2880,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 fixed column automatic row, min-width 10px, normal, text ""	fabb104b5814049e27357f0d7a441989	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 fixed column automatic row, min-width 10px, normal, text "XX XXX"	6143d9baf8faebc929694a0df76945e2	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40;t=1280,64,3840,640
+2/1 fixed column automatic row, min-width 10px, justify start, text ""	8bb51c7701c22998fb6c2d60827c4d11	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,3072,1536,48,24
+2/1 fixed column automatic row, min-width 10px, align start, text ""	b7118370da13625446b5335f192db89d	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 fixed column automatic row, max-width 30px, normal, text ""	43dd3240b4d0eb003b43113ba72869f0	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 fixed column automatic row, max-width 30px, justify start, text ""	775d134c81d3b7a7cc49b324ca502322	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 fixed column automatic row, max-width 30px, align start, text ""	59d0bcad9387bc669d66173d13f272cb	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 fixed column automatic row, height 30px, normal, text ""	d08683e516716c9bd613c44122b46959	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 fixed column automatic row, height 30px, justify start, text ""	364e9506de41866d615d8f4d4f79834b	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 fixed column automatic row, height 30px, align start, text ""	10bd6b16fc75c52aa898a1660a332dab	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 fixed column automatic row, width 30px, normal, text ""	5355909fecb8ba3e6085c3e17af2f425	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 fixed column automatic row, width 30px, justify start, text ""	77603a6b8581545255414c93baae7566	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 fixed column automatic row, width 30px, align start, text ""	e2e9e9f9057f47b05039cce5df55a6c7	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 fixed column fixed row, no size, normal, text ""	8f6da6bf4973bf0752ca272882efbab7	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 fixed column fixed row, no size, normal, text "XX XXX"	f9762f2d81d4d69769c5d0da1d8ec439	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40;t=1280,64,3840,640
+2/1 fixed column fixed row, no size, justify start, text ""	83ad6111bd33dfd3eff28f97f8d172e3	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 fixed column fixed row, no size, align start, text ""	aab0e22df3f39a4c360c70bc44815f23	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 fixed column fixed row, min-height 50px, normal, text ""	3f0eb2b2118464a7fa72707abb9364d1	0,0,15360,2560,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 fixed column fixed row, min-height 50px, normal, text "XX XXX"	06e8e92a476b82bcc6d4d10274b0b29b	0,0,15360,2560,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50;t=1280,64,3840,640
+2/1 fixed column fixed row, min-height 50px, justify start, text ""	93a8da48368d30d16e14bc4caa62535e	0,0,15360,2560,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 fixed column fixed row, min-height 50px, align start, text ""	d9337b5efc7478f39bf6f85484a7e0a5	0,0,15360,2560,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 fixed column fixed row, max-height 20px, normal, text ""	71fb8aa81f7b000a03ddf0b61fc3f74b	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 fixed column fixed row, max-height 20px, normal, text "XX XXX"	2588aea2c39af8762d7a2521cb315b2d	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,2560,1280,40,24;t=1280,64,1280,640/1280,832,1920,640
+2/1 fixed column fixed row, max-height 20px, justify start, text ""	09c3d7156d3d8cbb765e0e240b65f680	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 fixed column fixed row, max-height 20px, align start, text ""	95138c871aa214aff1ff60b8339416ed	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 fixed column fixed row, min-width 90px, normal, text ""	3705766887299c2d7916fb4ccb39cfcf	0,0,15360,2560,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 fixed column fixed row, min-width 90px, normal, text "XX XXX"	8917ca38f997a89b53a6ddea166640fa	0,0,15360,2560,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45;t=1280,64,3840,640
+2/1 fixed column fixed row, min-width 90px, justify start, text ""	d9388b757f9cda431445163d1f274cb1	0,0,15360,2560,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 fixed column fixed row, min-width 90px, align start, text ""	8e49e4fb6ca0310a61da5c61e9efc03e	0,0,15360,2560,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 fixed column fixed row, min-width 10px, normal, text ""	29ca84586a894d3bb21fac3912445c40	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 fixed column fixed row, min-width 10px, normal, text "XX XXX"	8fad0b0954e7c53417755abe7a4016fe	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40;t=1280,64,3840,640
+2/1 fixed column fixed row, min-width 10px, justify start, text ""	411667b2b3b7cdb28dd6effb5d62f7b5	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 fixed column fixed row, min-width 10px, align start, text ""	0843ff7674431fef8cb401712245dee9	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 fixed column fixed row, max-width 30px, normal, text ""	8436de00192b23b0428a74f6d292d453	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 fixed column fixed row, max-width 30px, justify start, text ""	21a433b7e60d9d18cd3fe0a4f55c15b1	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 fixed column fixed row, max-width 30px, align start, text ""	0233d5e06c2007c39281e541c469ae0c	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 fixed column fixed row, height 30px, normal, text ""	5fa9de5c595a52ddd9867ad3df2c33fa	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 fixed column fixed row, height 30px, justify start, text ""	8c11c8f4c68ea08be64c2203dc9c3f1b	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 fixed column fixed row, height 30px, align start, text ""	3e3f71e4a133cd13f1824a4dc936845c	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 fixed column fixed row, width 30px, normal, text ""	ed7d7e7bfa90c67ab53dcdb1488064dd	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 fixed column fixed row, width 30px, justify start, text ""	0c7bdcb916702100c1dea57811519601	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 fixed column fixed row, width 30px, align start, text ""	5c6df708aa2b5aa47a2a228de425a45f	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 fixed column flexible row, no size, normal, text ""	e8e50a9eb67d1096a140f47919bd8ad7	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 fixed column flexible row, no size, normal, text "XX XXX"	033396ed79090519eb7aba92a8195cb9	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,5120,2560,80,40;t=1280,64,3840,640
+2/1 fixed column flexible row, no size, justify start, text ""	2966eb312d30013a8c2d1137f6294283	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 fixed column flexible row, no size, align start, text ""	b2aa1ac8eb1a1fed01af582f815de221	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 fixed column flexible row, min-height 50px, normal, text ""	31d097abd00c3c4837bed18e08cbd270	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 fixed column flexible row, min-height 50px, normal, text "XX XXX"	e65560b447ca3e354b168909238d15cf	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,6400,3200,100,50;t=1280,64,3840,640
+2/1 fixed column flexible row, min-height 50px, justify start, text ""	1461c3411d777889b183fae2b897657a	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 fixed column flexible row, min-height 50px, align start, text ""	0d3158c025e5b4b1103b72797dea4377	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 fixed column flexible row, max-height 20px, normal, text ""	15ce59507552265607eea9758283ed48	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 fixed column flexible row, max-height 20px, normal, text "XX XXX"	b245abb7b9c3f1cc95d9332500ce3acf	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,2560,1280,40,24;t=1280,64,1280,640/1280,832,1920,640
+2/1 fixed column flexible row, max-height 20px, justify start, text ""	d792be8ff61b285ecfcc0f5ed8540b95	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 fixed column flexible row, max-height 20px, align start, text ""	42824ecd526176e837689a417f475194	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 fixed column flexible row, min-width 90px, normal, text ""	67cb52782e180c94313665a4431e08c1	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 fixed column flexible row, min-width 90px, normal, text "XX XXX"	45332cf0486957acc8680f80417e4ae1	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,5760,2880,90,45;t=1280,64,3840,640
+2/1 fixed column flexible row, min-width 90px, justify start, text ""	29802adf9ed1eb4af24c9ceae6ba8461	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 fixed column flexible row, min-width 90px, align start, text ""	5cf0b95ab3e62a8490fc995d5d346a90	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 fixed column flexible row, min-width 10px, normal, text ""	439e7bf3ef7ba35bd968f9d1c85a7177	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 fixed column flexible row, min-width 10px, normal, text "XX XXX"	0432a10c05946a0667bfd4c140b06781	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,5120,2560,80,40;t=1280,64,3840,640
+2/1 fixed column flexible row, min-width 10px, justify start, text ""	ec8e313f1b767d325c09ffff2217205a	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 fixed column flexible row, min-width 10px, align start, text ""	185cdba4c4ce8135ed2e0583ed6aaea4	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 fixed column flexible row, max-width 30px, normal, text ""	d33552fcf88c4aecbf8927a96a19a5ee	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 fixed column flexible row, max-width 30px, justify start, text ""	4c443ed33ce8cf1a138e4483e9ad7893	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 fixed column flexible row, max-width 30px, align start, text ""	54908095febd13cc02d87136935104f7	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 fixed column flexible row, height 30px, normal, text ""	6ee97ad16711e40125001934f1bb9033	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 fixed column flexible row, height 30px, justify start, text ""	8cecc94a11524ef453979f22aca5eeb2	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 fixed column flexible row, height 30px, align start, text ""	0caa25862e7409712b17f1ede8fa7e7b	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 fixed column flexible row, width 30px, normal, text ""	debc49f3cebe847e772a04cafe97bf57	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 fixed column flexible row, width 30px, justify start, text ""	9fead2aacaabd311ecf666a2b2188966	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 fixed column flexible row, width 30px, align start, text ""	e6ea7494f04898f3f96f64699c7aa765	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 flexible column automatic row, no size, normal, text ""	31d4518d9901ea3ad5b5b47c8eed59d3	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 flexible column automatic row, no size, normal, text "XX XXX"	1d1a9fcd9c5bf8d3245167cbbcdb06fb	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110;t=1280,64,3840,640
+2/1 flexible column automatic row, no size, justify start, text ""	64eb45a14031874ce79284c17bcbe186	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,3072,1536,48,24
+2/1 flexible column automatic row, no size, align start, text ""	d32c4e4c9113482d2888a1a093917a52	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 flexible column automatic row, min-height 50px, normal, text ""	d1d9fb8a4ffb5d84f411d1fce09219b4	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 flexible column automatic row, min-height 50px, normal, text "XX XXX"	dbe544eb33a6b6de6e344f6b1a912a0f	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110;t=1280,64,3840,640
+2/1 flexible column automatic row, min-height 50px, justify start, text ""	ea92e777f2ae530256ef3118b96e454c	0,0,15360,3200,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 flexible column automatic row, min-height 50px, align start, text ""	bf7740ae571990a9db41efffee738390	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 flexible column automatic row, max-height 20px, normal, text ""	77113cbbb4d84650c34414bb51b3447f	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 flexible column automatic row, max-height 20px, normal, text "XX XXX"	a12a2120654eeafffe43a70bcb61f591	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,2560,1280,40,24;t=1280,64,1280,640/1280,832,1920,640
+2/1 flexible column automatic row, max-height 20px, justify start, text ""	a15b4c0f7fb6fac551851d8a621dba71	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 flexible column automatic row, max-height 20px, align start, text ""	bdf2995a815c5a77f07e38501a0078c6	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 flexible column automatic row, min-width 90px, normal, text ""	03db9223ad48ee92d11dd5dd9397b9ec	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 flexible column automatic row, min-width 90px, normal, text "XX XXX"	6b657ac3037740238e8c42056b908287	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110;t=1280,64,3840,640
+2/1 flexible column automatic row, min-width 90px, justify start, text ""	bab51457bd02c1ff83cd1b2e9d9105fd	0,0,15360,2880,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 flexible column automatic row, min-width 90px, align start, text ""	e7af44b26c35ec5257c1823a04279bf4	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 flexible column automatic row, min-width 10px, normal, text ""	22709432326671ce81a5437df85dda11	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 flexible column automatic row, min-width 10px, normal, text "XX XXX"	e70dd756b887d4886dc8bc21024bff56	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110;t=1280,64,3840,640
+2/1 flexible column automatic row, min-width 10px, justify start, text ""	e73644139ba5e0e4e54869b0e800fa25	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,3072,1536,48,24
+2/1 flexible column automatic row, min-width 10px, align start, text ""	439be8965b838f7bf97f6818bff2d520	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 flexible column automatic row, max-width 30px, normal, text ""	6c9621f0968452c5bd14fb304052b4bc	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 flexible column automatic row, max-width 30px, justify start, text ""	17d9ce6ef378a4ffb44a777f3ae62580	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 flexible column automatic row, max-width 30px, align start, text ""	79842050d76cc73ced4c8a1605cf8fa7	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 flexible column automatic row, height 30px, normal, text ""	c4e582e8b4fa30f82442d590f900df1f	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 flexible column automatic row, height 30px, justify start, text ""	04969602e9a219141c00d36ab5ccfc61	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 flexible column automatic row, height 30px, align start, text ""	4f604676e874a1550215ba1e3b6de77e	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 flexible column automatic row, width 30px, normal, text ""	31ebcc989be4a301850abe5fe6a0b376	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 flexible column automatic row, width 30px, justify start, text ""	99a8d0a0fa333b3794c5669f7229a1ff	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 flexible column automatic row, width 30px, align start, text ""	1f32ca43fb59efcf4bd10fbc74abb204	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 flexible column fixed row, no size, normal, text ""	ae5b1963bb961e4de9657e08235e36e0	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 flexible column fixed row, no size, normal, text "XX XXX"	03a24dd4d74778d7a5f9382b5029287d	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110;t=1280,64,3840,640
+2/1 flexible column fixed row, no size, justify start, text ""	63dc7430e6012973b576215ae88a4424	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 flexible column fixed row, no size, align start, text ""	81bb2eb37ef2774f0b43d9ba363e3e9a	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 flexible column fixed row, min-height 50px, normal, text ""	47c2de79a9356f8899e880333100aae0	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 flexible column fixed row, min-height 50px, normal, text "XX XXX"	634020e3dd8eaac9f013ac76549a59fa	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110;t=1280,64,3840,640
+2/1 flexible column fixed row, min-height 50px, justify start, text ""	9b9143f425c254529520df19a188482f	0,0,15360,2560,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 flexible column fixed row, min-height 50px, align start, text ""	38a6bed5c26f0d31ea149158c1547ce9	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 flexible column fixed row, max-height 20px, normal, text ""	ff722291cf3fe82304071bede075fc8e	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 flexible column fixed row, max-height 20px, normal, text "XX XXX"	9b1e47f2e36b0037529ed7cd24fbdbfa	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,2560,1280,40,24;t=1280,64,1280,640/1280,832,1920,640
+2/1 flexible column fixed row, max-height 20px, justify start, text ""	e063d3b74023f5697e6bd517fc0f688b	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 flexible column fixed row, max-height 20px, align start, text ""	05046aaec347fdf8a214e56df9216ed4	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 flexible column fixed row, min-width 90px, normal, text ""	3c1fa31d462f8c573f04bed0ce62f78b	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 flexible column fixed row, min-width 90px, normal, text "XX XXX"	47268ac9c467c10403797c505657da4d	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110;t=1280,64,3840,640
+2/1 flexible column fixed row, min-width 90px, justify start, text ""	aebc2afc283cb628b402ac10b3485e2c	0,0,15360,2560,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 flexible column fixed row, min-width 90px, align start, text ""	37bd5de9a5df1a8337f35a2163df0cb6	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 flexible column fixed row, min-width 10px, normal, text ""	42f1e30fe578fe4883319028dc8ee9c8	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 flexible column fixed row, min-width 10px, normal, text "XX XXX"	7ad744955908b1ade9942c8e507d66f9	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110;t=1280,64,3840,640
+2/1 flexible column fixed row, min-width 10px, justify start, text ""	0aed959247c63ec82387235be84093d4	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 flexible column fixed row, min-width 10px, align start, text ""	7f9ecd72eb2c7ae899ba1b2cd6a5e04a	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 flexible column fixed row, max-width 30px, normal, text ""	81bfcca8d0568aa7a3af8841a250cb45	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 flexible column fixed row, max-width 30px, justify start, text ""	713eb903e389eadd7c6e4deae5550124	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 flexible column fixed row, max-width 30px, align start, text ""	3ff37b697e7f2288f4cbe1a78d719ffe	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 flexible column fixed row, height 30px, normal, text ""	e61a824179fd6186088ce5c8d9526a7a	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 flexible column fixed row, height 30px, justify start, text ""	8b976479774d3dff25d7dac0072ff44e	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 flexible column fixed row, height 30px, align start, text ""	e5390c721412aa07e6e322d813f9b2d2	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 flexible column fixed row, width 30px, normal, text ""	e7eb1e9ee0e5dfba67fc04978cd115c8	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 flexible column fixed row, width 30px, justify start, text ""	abd954b05810efd41f2d599d41825c0d	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 flexible column fixed row, width 30px, align start, text ""	396284707b249a2b7750e19fc0b02160	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 flexible column flexible row, no size, normal, text ""	3a405f770b451757ab793cdb17d5de4b	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 flexible column flexible row, no size, normal, text "XX XXX"	67f21fe89be49dbaa5094770bc701758	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150;t=1280,64,3840,640
+2/1 flexible column flexible row, no size, justify start, text ""	319109db32c4a917689a8ac0e91f67e5	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 flexible column flexible row, no size, align start, text ""	d2db3e5b1fb3f272506c8cd9facb780c	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 flexible column flexible row, min-height 50px, normal, text ""	522df3dcc2826851a4512af810c4d5fa	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 flexible column flexible row, min-height 50px, normal, text "XX XXX"	8935a97da244e4cb05ac20af6d6796b0	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150;t=1280,64,3840,640
+2/1 flexible column flexible row, min-height 50px, justify start, text ""	2dc99c41ad4513dace9e2eac2ef66617	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 flexible column flexible row, min-height 50px, align start, text ""	16bbc937f7d66119d340efbd8eee98ac	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 flexible column flexible row, max-height 20px, normal, text ""	cea1b4ad789170f80268536a98baa865	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 flexible column flexible row, max-height 20px, normal, text "XX XXX"	f6ad9e9e5e8b51e23775ea5023e33433	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,2560,1280,40,24;t=1280,64,1280,640/1280,832,1920,640
+2/1 flexible column flexible row, max-height 20px, justify start, text ""	c37d685155622063af29c9b8fae69202	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 flexible column flexible row, max-height 20px, align start, text ""	ed054a030fe234295d0e9775067949a9	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 flexible column flexible row, min-width 90px, normal, text ""	43fabd4497474af32d45a429fa6ef83f	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 flexible column flexible row, min-width 90px, normal, text "XX XXX"	fdbc3ab8f43f58e40aee0a5a3170b1ef	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,14080,7040,220,110;t=1280,64,3840,640
+2/1 flexible column flexible row, min-width 90px, justify start, text ""	c20ea7571b391ae64378b9d36b507477	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 flexible column flexible row, min-width 90px, align start, text ""	95fa650bdb922335a0c36d8dfec60d0b	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 flexible column flexible row, min-width 10px, normal, text ""	4026495123d67da567df622bc55ab4f4	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 flexible column flexible row, min-width 10px, normal, text "XX XXX"	bc7b303026bfdb720aae300b02721cbf	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,14080,7040,220,110;t=1280,64,3840,640
+2/1 flexible column flexible row, min-width 10px, justify start, text ""	ecaee02f7e2017d0cb0518136f7e1739	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 flexible column flexible row, min-width 10px, align start, text ""	3a4bcfa9286a2111f4772f98caa548f9	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 flexible column flexible row, max-width 30px, normal, text ""	2c40f103940fec5950f903f873ba464e	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 flexible column flexible row, max-width 30px, justify start, text ""	00d4bcd7d6a3328c97f69e871aa53419	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 flexible column flexible row, max-width 30px, align start, text ""	1ac5b36d5732aac17e29294b07608ac0	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 flexible column flexible row, height 30px, normal, text ""	d8a416b88d47a4cecb0de367e74ae237	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 flexible column flexible row, height 30px, justify start, text ""	5108a4b79978e1f9006f3cb60c71f068	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 flexible column flexible row, height 30px, align start, text ""	60aafcf780ca4de2c5283d4e026b12ed	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 flexible column flexible row, width 30px, normal, text ""	dae5c4c450b3644db581a284355789e9	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 flexible column flexible row, width 30px, justify start, text ""	144185dba34a7a3c76997608d6351aaa	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 flexible column flexible row, width 30px, align start, text ""	ca3cc05dc27d1cccce363afce436bd17	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 min-content column automatic row, no size, normal, text ""	334d40105f3e149f3e95510512f89941	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,3072,1536,48,24
+2/1 min-content column automatic row, no size, normal, text "XX XXX"	3d58c8663fa740f9be2d72a1a5d60106	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,3072,1536,48,24;t=1280,64,1280,640/1280,832,1920,640
+2/1 min-content column automatic row, no size, justify start, text ""	7db7549bab0a02e736eb8495d3055deb	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,3072,1536,48,24
+2/1 min-content column automatic row, no size, align start, text ""	062d0c87bc64b19391e390cd1960dcde	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,0,0,0,0
+2/1 min-content column automatic row, min-height 50px, normal, text ""	9cd88b937773f62f062a5fdcae8bb3c8	0,0,15360,3200,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 min-content column automatic row, min-height 50px, normal, text "XX XXX"	fd676303bdca7c18e55a1ac18f02d44b	0,0,15360,3200,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50;t=1280,64,3840,640
+2/1 min-content column automatic row, min-height 50px, justify start, text ""	d9b9185b5f50ed07f912cf975e09c8a3	0,0,15360,3200,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 min-content column automatic row, min-height 50px, align start, text ""	2619b6c1e0e259cd6a84ba4d2e5269ab	0,0,15360,3200,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 min-content column automatic row, max-height 20px, normal, text ""	73dbfb58bc7761fcca88e76f036de5ea	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 min-content column automatic row, max-height 20px, normal, text "XX XXX"	46f50ddb44c835796337c5e1917c2549	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,2560,1280,40,24;t=1280,64,1280,640/1280,832,1920,640
+2/1 min-content column automatic row, max-height 20px, justify start, text ""	59a9d123b3ce2246ab6060725745a6b9	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 min-content column automatic row, max-height 20px, align start, text ""	30b52e5502f9bc64c7e55e7da8dcf862	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,0,0,0,0
+2/1 min-content column automatic row, min-width 90px, normal, text ""	3de479a39e684cfbb85447b09615d83d	0,0,15360,2880,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 min-content column automatic row, min-width 90px, normal, text "XX XXX"	c6f723c2c14a215e411c7941aba77777	0,0,15360,2880,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45;t=1280,64,3840,640
+2/1 min-content column automatic row, min-width 90px, justify start, text ""	4ead7c9e2c0c8d4d9255a73bba736739	0,0,15360,2880,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 min-content column automatic row, min-width 90px, align start, text ""	4913bc2db0217df0dcfea42dbba27125	0,0,15360,2880,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 min-content column automatic row, min-width 10px, normal, text ""	3b01be19d135be7665badd461a8acd68	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,3072,1536,48,24
+2/1 min-content column automatic row, min-width 10px, normal, text "XX XXX"	678fbb00d65ebef52624831b4e883d13	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,3072,1536,48,24;t=1280,64,1280,640/1280,832,1920,640
+2/1 min-content column automatic row, min-width 10px, justify start, text ""	6e88c568d92157361c811280bc113005	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,3072,1536,48,24
+2/1 min-content column automatic row, min-width 10px, align start, text ""	9238102aa1c43203fb36c52fd57b89c1	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,640,320,10,5
+2/1 min-content column automatic row, max-width 30px, normal, text ""	962a3793652618a2271530fc521ad199	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 min-content column automatic row, max-width 30px, justify start, text ""	4608f2c847968ac712bfe0bb0dbdadd6	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 min-content column automatic row, max-width 30px, align start, text ""	c61a9a91fe62a0c440d01266ff461094	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,0,0,0,0
+2/1 min-content column automatic row, height 30px, normal, text ""	7cafd89dee75004147e6540e2bcbb28f	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 min-content column automatic row, height 30px, justify start, text ""	35c8eaf0311fa287752391d105d890e2	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 min-content column automatic row, height 30px, align start, text ""	ff23c224fc85dfdcca6ed111b8694205	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 min-content column automatic row, width 30px, normal, text ""	db55a9dc0b96e40fe6fd0a79e075591d	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 min-content column automatic row, width 30px, justify start, text ""	23064f697ad37b3501ad5314f7e94bfa	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 min-content column automatic row, width 30px, align start, text ""	792f0bf841f70307c898a899870cee46	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 min-content column fixed row, no size, normal, text ""	10a6f54bb45c3ea4452d5588eeddf764	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 min-content column fixed row, no size, normal, text "XX XXX"	c7e62efcd284640a3d618be7d7d16482	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40;t=1280,64,3840,640
+2/1 min-content column fixed row, no size, justify start, text ""	ef4d0041debccb1d1240e30155eda48a	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 min-content column fixed row, no size, align start, text ""	e8f2a3c5fe3ef2a1fd1147e037d9f49c	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,0,0,0,0
+2/1 min-content column fixed row, min-height 50px, normal, text ""	83b4898a9beb4fd5c63fc2a3b7e912ef	0,0,15360,2560,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 min-content column fixed row, min-height 50px, normal, text "XX XXX"	54d9e962535df2a5f44fdb7695fed181	0,0,15360,2560,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50;t=1280,64,3840,640
+2/1 min-content column fixed row, min-height 50px, justify start, text ""	38409a5cd9b0b8eef731a9ee85ac8d7c	0,0,15360,2560,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 min-content column fixed row, min-height 50px, align start, text ""	d67efae7b047c28232b0bb0e6fb000f4	0,0,15360,2560,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 min-content column fixed row, max-height 20px, normal, text ""	e9e08aa3a9d8f54127f1f5edf7d9cf09	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 min-content column fixed row, max-height 20px, normal, text "XX XXX"	b50b9b23769e932849cafa0a6ae3941e	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,2560,1280,40,24;t=1280,64,1280,640/1280,832,1920,640
+2/1 min-content column fixed row, max-height 20px, justify start, text ""	11096357980a94a319cea02053941b20	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 min-content column fixed row, max-height 20px, align start, text ""	d924018bbb1d7f9b2d63cad763a68b2d	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,0,0,0,0
+2/1 min-content column fixed row, min-width 90px, normal, text ""	847b8d00a8667810a6d6ccc776b7c454	0,0,15360,2560,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 min-content column fixed row, min-width 90px, normal, text "XX XXX"	f2e0d25542c626bd4789f6c3b1a56e11	0,0,15360,2560,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45;t=1280,64,3840,640
+2/1 min-content column fixed row, min-width 90px, justify start, text ""	0148af6617a173ce1713d51b8fe910b2	0,0,15360,2560,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 min-content column fixed row, min-width 90px, align start, text ""	16288e416eb644bbaf1d13ecf4a53877	0,0,15360,2560,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 min-content column fixed row, min-width 10px, normal, text ""	06409ba6ad93528ed6bc575d07466882	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 min-content column fixed row, min-width 10px, normal, text "XX XXX"	8598c9ab0b605411db3f2de50047aade	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40;t=1280,64,3840,640
+2/1 min-content column fixed row, min-width 10px, justify start, text ""	314badca5712eb4c034ebe8cfc4f7221	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 min-content column fixed row, min-width 10px, align start, text ""	49dc0244af0df2c92bb3e3e8ac453a4f	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,640,320,10,5
+2/1 min-content column fixed row, max-width 30px, normal, text ""	5a699ecddc751f4e1ab41524482d2005	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 min-content column fixed row, max-width 30px, justify start, text ""	a918cdff4e64f550da52c35106500cca	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 min-content column fixed row, max-width 30px, align start, text ""	01b92acf64247bfa5f914657ed015ac2	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,0,0,0,0
+2/1 min-content column fixed row, height 30px, normal, text ""	0032bdbe694717e890adb5781fd92208	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 min-content column fixed row, height 30px, justify start, text ""	8382d6dad5efe96475b7ee16f15de0c9	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 min-content column fixed row, height 30px, align start, text ""	71c674fbc7bf7c04a20ceaaeff0cd72c	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 min-content column fixed row, width 30px, normal, text ""	18e4b588fb0a7627ce0069493640fcdf	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 min-content column fixed row, width 30px, justify start, text ""	71945fb3702a1c9b5609438518b28e2e	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 min-content column fixed row, width 30px, align start, text ""	a0138665429c388d759dc2a1c602b4d7	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 min-content column flexible row, no size, normal, text ""	454e31e6719b1db348dd372ee92335ee	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 min-content column flexible row, no size, normal, text "XX XXX"	b23127f2cb43931753eb764dd46e833c	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150;t=1280,64,3840,640
+2/1 min-content column flexible row, no size, justify start, text ""	9339378013d548f0810ad6962e176522	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 min-content column flexible row, no size, align start, text ""	da8cf7b7cc8cf6e433032c2deb7816a3	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,0,0,0,0
+2/1 min-content column flexible row, min-height 50px, normal, text ""	7094f1560069deea3470ae1c42540d90	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 min-content column flexible row, min-height 50px, normal, text "XX XXX"	05d42971d59d96c1cd863180dfef4a44	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150;t=1280,64,3840,640
+2/1 min-content column flexible row, min-height 50px, justify start, text ""	e818cb15c57fe964c4590c9b46a15c87	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 min-content column flexible row, min-height 50px, align start, text ""	86a3ad20a9bb956480ca6131b0fbe886	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 min-content column flexible row, max-height 20px, normal, text ""	53d6ab743b7a9537403800fdc0877b35	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 min-content column flexible row, max-height 20px, normal, text "XX XXX"	687987e688b5a801504e584917fcde01	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,2560,1280,40,24;t=1280,64,1280,640/1280,832,1920,640
+2/1 min-content column flexible row, max-height 20px, justify start, text ""	4ca1eaee8778b9c499ef1ef362b38bcc	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 min-content column flexible row, max-height 20px, align start, text ""	7f1b721af7b47b0cbce5234e0ca30dd5	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,0,0,0,0
+2/1 min-content column flexible row, min-width 90px, normal, text ""	71ad4a29cbc51b1b6a4ce44254f0bb20	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 min-content column flexible row, min-width 90px, normal, text "XX XXX"	22bc1488bcd3cf3ab3d33ddbd754024b	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150;t=1280,64,3840,640
+2/1 min-content column flexible row, min-width 90px, justify start, text ""	5a4dbce551532ad439a4b6526ff6b179	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 min-content column flexible row, min-width 90px, align start, text ""	714573f9e9f8249dd772428e7f844fa9	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 min-content column flexible row, min-width 10px, normal, text ""	929183b2af7b5c8219774fc877259fc5	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 min-content column flexible row, min-width 10px, normal, text "XX XXX"	eb29b537253b4e9f832a1622583dd0c7	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150;t=1280,64,3840,640
+2/1 min-content column flexible row, min-width 10px, justify start, text ""	870c2ee7d03279fef2e7ef1670f4dfe4	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 min-content column flexible row, min-width 10px, align start, text ""	d60e830149e82e7b4ae8b6c8a5011325	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,640,320,10,5
+2/1 min-content column flexible row, max-width 30px, normal, text ""	d302004e3ca00171eb5b64402890df6b	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 min-content column flexible row, max-width 30px, justify start, text ""	b7d531ad80f0dc5c3ccd448c16692eaa	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 min-content column flexible row, max-width 30px, align start, text ""	e9c13b6d090c9b4a0a989f0cf533d690	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,0,0,0,0
+2/1 min-content column flexible row, height 30px, normal, text ""	349a9501888858768b89039959b0be7a	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 min-content column flexible row, height 30px, justify start, text ""	f51522d00b82e11f674499edd5ac1860	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 min-content column flexible row, height 30px, align start, text ""	a76e81c69aa1e87d9303a73a188614ef	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 min-content column flexible row, width 30px, normal, text ""	c3135895848b7ae11732fbb740ed514c	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 min-content column flexible row, width 30px, justify start, text ""	ecb03d0ffc30dd19b98f066b50560998	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 min-content column flexible row, width 30px, align start, text ""	6d6af7b6a1c24f1648c3b484a3b998a1	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 max-content column automatic row, no size, normal, text ""	2682f713863692e8f871ade9367e538d	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,3072,1536,48,24
+2/1 max-content column automatic row, no size, normal, text "XX XXX"	c229ccb8e007d8800aa8ed21d559c56c	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,3840,1920,60,30;t=1280,64,3840,640
+2/1 max-content column automatic row, no size, justify start, text ""	2ab0ad28d71a8deae77fa74e9da058cd	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,3072,1536,48,24
+2/1 max-content column automatic row, no size, align start, text ""	40c42c586f3f83c6a826ee8cae7ab0c1	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,0,0,0,0
+2/1 max-content column automatic row, min-height 50px, normal, text ""	a736febc71d7a17789a1b65255ee367f	0,0,15360,3200,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 max-content column automatic row, min-height 50px, normal, text "XX XXX"	8f4816fe0a2eba774637e11b79e69b40	0,0,15360,3200,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50;t=1280,64,3840,640
+2/1 max-content column automatic row, min-height 50px, justify start, text ""	022317a49ef412fd84a98200ba7ae4de	0,0,15360,3200,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 max-content column automatic row, min-height 50px, align start, text ""	5767acebc8abc6e142c3303ed3b53140	0,0,15360,3200,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 max-content column automatic row, max-height 20px, normal, text ""	c7a05ddd652936240c628e21c86e98e5	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 max-content column automatic row, max-height 20px, normal, text "XX XXX"	814af14592cb1e87f741c2d7cd36ebfa	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,2560,1280,40,24;t=1280,64,1280,640/1280,832,1920,640
+2/1 max-content column automatic row, max-height 20px, justify start, text ""	4fd7f6cd607d905d4f15e817056268a0	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 max-content column automatic row, max-height 20px, align start, text ""	7eebb1b93845fcbec58adc3001ccfbc8	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,0,0,0,0
+2/1 max-content column automatic row, min-width 90px, normal, text ""	41e33e3f069e017904a92e8a7ec195c4	0,0,15360,2880,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 max-content column automatic row, min-width 90px, normal, text "XX XXX"	81206e7ee04d3903de1bd2206eeac789	0,0,15360,2880,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45;t=1280,64,3840,640
+2/1 max-content column automatic row, min-width 90px, justify start, text ""	f0cef8864864f5e86dbfa9bf4a6ca8fb	0,0,15360,2880,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 max-content column automatic row, min-width 90px, align start, text ""	8d6d92755b5fc22099181ebf4d876bb7	0,0,15360,2880,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 max-content column automatic row, min-width 10px, normal, text ""	54a9b93815cd9cd66f5ff6dbb4b5fec2	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,3072,1536,48,24
+2/1 max-content column automatic row, min-width 10px, normal, text "XX XXX"	fab8af1fcd236ef3444e61882f4a5fce	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,3840,1920,60,30;t=1280,64,3840,640
+2/1 max-content column automatic row, min-width 10px, justify start, text ""	161ba96018df25ee12a7021bd84fd5f3	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,3072,1536,48,24
+2/1 max-content column automatic row, min-width 10px, align start, text ""	3026371ccca83dae820369fb228c6f9a	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,640,320,10,5
+2/1 max-content column automatic row, max-width 30px, normal, text ""	929aef41f307a07c64275e7a794104a6	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 max-content column automatic row, max-width 30px, justify start, text ""	c235cbe84252d8707e69630ca390374b	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 max-content column automatic row, max-width 30px, align start, text ""	e309665225cb88068006572dd929e39e	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,0,0,0,0
+2/1 max-content column automatic row, height 30px, normal, text ""	abbfe2ddb10e352d53d9e232f7d7b1bb	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 max-content column automatic row, height 30px, justify start, text ""	c53c3d0a73177ed25a46a52989d24636	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 max-content column automatic row, height 30px, align start, text ""	66e273540d39dce5989865868e454ec6	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 max-content column automatic row, width 30px, normal, text ""	e1d3e1a5413ecb04749323707962d6b8	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 max-content column automatic row, width 30px, justify start, text ""	0ae561bfd7eb802827f748889c386e43	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 max-content column automatic row, width 30px, align start, text ""	622a4bd35599aa79fcbf0d3c1f68bfe5	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 max-content column fixed row, no size, normal, text ""	b215aed9325485ef621f4861daf9131f	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 max-content column fixed row, no size, normal, text "XX XXX"	7b5bc1b8c0a35432b0afa65ba00d40f7	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40;t=1280,64,3840,640
+2/1 max-content column fixed row, no size, justify start, text ""	f8d4d2c7043862ed7dbf39bcc193bb4d	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 max-content column fixed row, no size, align start, text ""	c4c28b843b5f21b508a3288e069a1def	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,0,0,0,0
+2/1 max-content column fixed row, min-height 50px, normal, text ""	83e1a5b017f6a6fb2749258fcb8bd711	0,0,15360,2560,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 max-content column fixed row, min-height 50px, normal, text "XX XXX"	23d1c1b43262305829b21747fff5dc28	0,0,15360,2560,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50;t=1280,64,3840,640
+2/1 max-content column fixed row, min-height 50px, justify start, text ""	ce056d46bb96bf5bc8737bccab5cb0c8	0,0,15360,2560,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 max-content column fixed row, min-height 50px, align start, text ""	5722384b9afd81eda15c48fbca314a24	0,0,15360,2560,240,50	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 max-content column fixed row, max-height 20px, normal, text ""	a51716902d15415aa11191eff01dfcbf	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 max-content column fixed row, max-height 20px, normal, text "XX XXX"	34bc1980d19ae7ba153a01697bdffaed	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,2560,1280,40,24;t=1280,64,1280,640/1280,832,1920,640
+2/1 max-content column fixed row, max-height 20px, justify start, text ""	cb2795022c2542cd18ab98291fbe1c53	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 max-content column fixed row, max-height 20px, align start, text ""	b23e8f9467c293dae2427f5e0741b3fe	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,0,0,0,0
+2/1 max-content column fixed row, min-width 90px, normal, text ""	270d7d1aad1aa8dc29c9a68cd88e4ca6	0,0,15360,2560,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 max-content column fixed row, min-width 90px, normal, text "XX XXX"	cff1d0281400a58f217c9087f8eaa33c	0,0,15360,2560,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45;t=1280,64,3840,640
+2/1 max-content column fixed row, min-width 90px, justify start, text ""	8a411ec924db9cc7870213a0bf8b077f	0,0,15360,2560,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 max-content column fixed row, min-width 90px, align start, text ""	4be5cacd3315dc87462b464ef61eaa4a	0,0,15360,2560,240,45	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 max-content column fixed row, min-width 10px, normal, text ""	da7d397a8a4996eec8f4ef862ed9d55c	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 max-content column fixed row, min-width 10px, normal, text "XX XXX"	1142b3a9453baa942881df3a57ab9912	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40;t=1280,64,3840,640
+2/1 max-content column fixed row, min-width 10px, justify start, text ""	1f16d75ca5b3eaec81fb58ac5b86bd70	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 max-content column fixed row, min-width 10px, align start, text ""	23bfd85804030ff8ee5764739f610661	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,640,320,10,5
+2/1 max-content column fixed row, max-width 30px, normal, text ""	91c2ab6b639d0ef66d8ec69a3089e405	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 max-content column fixed row, max-width 30px, justify start, text ""	c8a540a556ab25005892cebd37e4c792	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 max-content column fixed row, max-width 30px, align start, text ""	977fedebeed77b34cffb74c179d571c1	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,0,0,0,0
+2/1 max-content column fixed row, height 30px, normal, text ""	7282086ae1d5f411478c4051966891d0	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 max-content column fixed row, height 30px, justify start, text ""	0843ed560d1d4ef87c66778789f19a8a	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 max-content column fixed row, height 30px, align start, text ""	da35abd02cd4a9a5f0393e7032e8c153	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 max-content column fixed row, width 30px, normal, text ""	631fa350501d1790983547cbbdebe8fd	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 max-content column fixed row, width 30px, justify start, text ""	520ec0cd3b2d97f5e02f36ec92eb3e7d	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 max-content column fixed row, width 30px, align start, text ""	fb5a53234b9b159ba9d74676881a3c0d	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 max-content column flexible row, no size, normal, text ""	d92e5d123ec413d37f27396c558ae9db	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 max-content column flexible row, no size, normal, text "XX XXX"	aae8b3d52e24bf6ff9b622814e56dd59	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150;t=1280,64,3840,640
+2/1 max-content column flexible row, no size, justify start, text ""	5e3f2921d4d564ab3ce332384b7f925d	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 max-content column flexible row, no size, align start, text ""	4adb3427d5dfd7a42ecd872b66e47b00	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,0,0,0,0
+2/1 max-content column flexible row, min-height 50px, normal, text ""	9aa77254651d0cf8520f7ad02077cf59	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 max-content column flexible row, min-height 50px, normal, text "XX XXX"	5c6ee47c4478afa2a87a5005223340e6	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150;t=1280,64,3840,640
+2/1 max-content column flexible row, min-height 50px, justify start, text ""	425abad8f2150667772fbec25d6e287c	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 max-content column flexible row, min-height 50px, align start, text ""	f03581e03ca6550bcdf649b17b1e7d72	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,6400,3200,100,50
+2/1 max-content column flexible row, max-height 20px, normal, text ""	4ca1a3f93f7f60cc444e0df741980dff	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 max-content column flexible row, max-height 20px, normal, text "XX XXX"	c34d5151c576b567d9a90836f2e41b7b	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,2560,1280,40,24;t=1280,64,1280,640/1280,832,1920,640
+2/1 max-content column flexible row, max-height 20px, justify start, text ""	d28a46d3d70c6a02c14e72e8bd470289	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,2560,1280,40,20
+2/1 max-content column flexible row, max-height 20px, align start, text ""	b9fbeadf894e37c36cb29b8d3de1d9a7	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,0,0,0,0
+2/1 max-content column flexible row, min-width 90px, normal, text ""	79e539e86e4cc10a93b7e4abf621f31b	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 max-content column flexible row, min-width 90px, normal, text "XX XXX"	15526f7e43bef9abca606596771f0496	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150;t=1280,64,3840,640
+2/1 max-content column flexible row, min-width 90px, justify start, text ""	f864621ac02b7610b25fccff358cbf98	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 max-content column flexible row, min-width 90px, align start, text ""	c97a6d53796ffc1ac6a34017c96ffb06	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,5760,2880,90,45
+2/1 max-content column flexible row, min-width 10px, normal, text ""	0ad370f6da0a0b8d292564609ff348b3	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 max-content column flexible row, min-width 10px, normal, text "XX XXX"	eabc650f4413e2764bc77174a60d9561	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150;t=1280,64,3840,640
+2/1 max-content column flexible row, min-width 10px, justify start, text ""	37188a42fabc037a5035009879f6ac25	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 max-content column flexible row, min-width 10px, align start, text ""	cb53a24636a3f6ec88da23ad22244a29	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,640,320,10,5
+2/1 max-content column flexible row, max-width 30px, normal, text ""	1bd083c39a0490bef3cdb9c9f4eb9e38	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 max-content column flexible row, max-width 30px, justify start, text ""	449c0576df3a1273275d5c29d4726c6f	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 max-content column flexible row, max-width 30px, align start, text ""	81a062c7c173c28ec9ce548b81305fe8	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,0,0,0,0
+2/1 max-content column flexible row, height 30px, normal, text ""	e8c5a0b5053c9cfadc3d2f7aec023e60	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 max-content column flexible row, height 30px, justify start, text ""	f4b6921c7246259a892d2b54bf3b78cb	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 max-content column flexible row, height 30px, align start, text ""	877fd8e957f20ea3cc1272d7a92bdf16	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,3840,1920,60,30
+2/1 max-content column flexible row, width 30px, normal, text ""	5444d4ed42c2b50c263218314e2c625a	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 max-content column flexible row, width 30px, justify start, text ""	de2581fed813528910e64a27513baba6	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+2/1 max-content column flexible row, width 30px, align start, text ""	70af08a1c74d914b179af442331ba04a	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,960,30,15
+3/7 stretched column automatic row, no size, normal, text ""	aa7e63d1fb52ce9a002e09f2099d57ec	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column automatic row, no size, normal, text "XX XXX"	b95b88ff31854c5b282bb9c4a259ddf2	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 stretched column automatic row, no size, justify start, text ""	def81f2320529e08d5c6f478d62cf946	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24
+3/7 stretched column automatic row, no size, align start, text ""	acf3c70e900c65d94c023aaa9006bd12	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column automatic row, min-height 50px, normal, text ""	5124c0c7e4091dd7b59740a028711e7d	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column automatic row, min-height 50px, normal, text "XX XXX"	be2833181c5680caa1f38d5b1de04500	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 stretched column automatic row, min-height 50px, justify start, text ""	d759eb754e0ed0146c20c0096dc1509c	0,0,15360,3200,240,50	0,0,1280,1536,20,24	1280,0,1371,3200,21,50
+3/7 stretched column automatic row, min-height 50px, align start, text ""	e71082116872c4d3225cf2e4835024eb	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column automatic row, max-height 20px, normal, text ""	3e89ea5d9e65963121a181174ca3b7cd	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 stretched column automatic row, max-height 20px, normal, text "XX XXX"	54558bf111d6419884ee93518df15bcc	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,548,1280,30,24;t=1280,64,1280,640/1280,832,1920,640
+3/7 stretched column automatic row, max-height 20px, justify start, text ""	59c9579ca17b07b4449b069b94a817f5	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 stretched column automatic row, max-height 20px, align start, text ""	c5d700bc56ac7a225ff65a6c538428cd	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 stretched column automatic row, min-width 90px, normal, text ""	429cdc0b94e466308bbd3d2f7f6d5749	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column automatic row, min-width 90px, normal, text "XX XXX"	7a46b3a86e9c4e0dd1efb6ab5d4d02ba	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 stretched column automatic row, min-width 90px, justify start, text ""	403e494eadb2f7af37c3cc99cd223170	0,0,15360,13440,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 stretched column automatic row, min-width 90px, align start, text ""	31e9c8eac7bcee9746f7ab33232560ec	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column automatic row, min-width 10px, normal, text ""	6661b239f0df0854f3b5a27faa643826	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column automatic row, min-width 10px, normal, text "XX XXX"	16e5961176d08d95a35d34a68ece9cfc	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 stretched column automatic row, min-width 10px, justify start, text ""	08108f9d5512c7c97b60a85742953b37	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24
+3/7 stretched column automatic row, min-width 10px, align start, text ""	c17d4681f855eca2b8c726683053ce83	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column automatic row, max-width 30px, normal, text ""	513bfeded98fd23391304a9150f28753	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 stretched column automatic row, max-width 30px, justify start, text ""	82aba0fb01d6127701983ea348f643fe	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24
+3/7 stretched column automatic row, max-width 30px, align start, text ""	4d859780943dc6161ad2023b47d2af8c	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 stretched column automatic row, height 30px, normal, text ""	5dff1dbab3e5d27e826cb0dc6d4cb4db	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 stretched column automatic row, height 30px, justify start, text ""	bad029828109dd6d038ffce70c5de56b	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 stretched column automatic row, height 30px, align start, text ""	da0f0a7c9fedd114c5396c853080f8f7	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 stretched column automatic row, width 30px, normal, text ""	59c6a81aa484d45c4b547d68185cf602	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 stretched column automatic row, width 30px, justify start, text ""	1d3fda9d3b092388d7291fd2d16e76bb	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 stretched column automatic row, width 30px, align start, text ""	43b7d15571254c42a30ad10bc6a02fdd	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 stretched column fixed row, no size, normal, text ""	d77f90087a72934d42b1ade9c494c6d0	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column fixed row, no size, normal, text "XX XXX"	93094a22d777d3295c3059aa6f4ef253	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 stretched column fixed row, no size, justify start, text ""	d4f3f3bdcf745a9cad969418cfe1a539	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40
+3/7 stretched column fixed row, no size, align start, text ""	61ac43281ea2c8c9301c57c92d7def7c	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column fixed row, min-height 50px, normal, text ""	987c93fc701362a42f2dfa60ab985719	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column fixed row, min-height 50px, normal, text "XX XXX"	a12fd86ebcfcc0490ff86dea4144e7c2	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 stretched column fixed row, min-height 50px, justify start, text ""	4dfce145c76aa8eb5a00a996a1f63b53	0,0,15360,2560,240,50	0,0,1280,1536,20,24	1280,0,1371,3200,21,50
+3/7 stretched column fixed row, min-height 50px, align start, text ""	08edebf370caa5a45239af9610e8ddd5	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column fixed row, max-height 20px, normal, text ""	5d16278074c9ed7b3379ce529013ccb6	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 stretched column fixed row, max-height 20px, normal, text "XX XXX"	b4e742e96a828e0ee551d47fc0865868	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,548,1280,30,24;t=1280,64,1280,640/1280,832,1920,640
+3/7 stretched column fixed row, max-height 20px, justify start, text ""	efd1fcfb31c853368a28dfde0ee9cf02	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 stretched column fixed row, max-height 20px, align start, text ""	d1968c8d43f6f9e209ee575e4350208c	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 stretched column fixed row, min-width 90px, normal, text ""	1abbb65fbfebde8d04c2f2337283636d	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column fixed row, min-width 90px, normal, text "XX XXX"	f96da182e5305bdcc592ead36361d56d	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 stretched column fixed row, min-width 90px, justify start, text ""	2aa235559a20012cc5efb8eacddbe789	0,0,15360,2560,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 stretched column fixed row, min-width 90px, align start, text ""	92605f5b864543ddcff7d13cb3e2a4f6	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column fixed row, min-width 10px, normal, text ""	a230202431849874c4a12d5e3a78aa52	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column fixed row, min-width 10px, normal, text "XX XXX"	6361451e561a4ce4aea4cb72e7a21225	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 stretched column fixed row, min-width 10px, justify start, text ""	484bad6a7b3e2a9cb2ee3ad3793cfe07	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40
+3/7 stretched column fixed row, min-width 10px, align start, text ""	b5514d4dde0099dccad941ca31ca3649	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column fixed row, max-width 30px, normal, text ""	33c42daef1b016e2ec1bdb2e8038df05	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 stretched column fixed row, max-width 30px, justify start, text ""	0e639b845d7ebdca43e8798a53604e6e	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40
+3/7 stretched column fixed row, max-width 30px, align start, text ""	e2e930edc81a41c55ce77e4886d22d17	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 stretched column fixed row, height 30px, normal, text ""	2104804ce8ba4113596d246206371a9a	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 stretched column fixed row, height 30px, justify start, text ""	0871bd10b0a29a2fd10d645f62563326	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 stretched column fixed row, height 30px, align start, text ""	821554ab0541a7e260438c878ff0de75	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 stretched column fixed row, width 30px, normal, text ""	be61deb615bfc009f9702245747680a3	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 stretched column fixed row, width 30px, justify start, text ""	fb530432701fcb17c041fdad20aee470	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 stretched column fixed row, width 30px, align start, text ""	7683c5c57da3c4203ff0cc3166ecd624	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 stretched column flexible row, no size, normal, text ""	1a9ae9868c9e6f48d78cb07a10e96035	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column flexible row, no size, normal, text "XX XXX"	c425c2a08769ef6c39df7ffccc4b66b0	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 stretched column flexible row, no size, justify start, text ""	33433e4a6cd3f26dddd95a36d2ec7184	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150
+3/7 stretched column flexible row, no size, align start, text ""	1e96d1d7631610e05b11cc328d635f26	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column flexible row, min-height 50px, normal, text ""	c55202e32902223cc3b7d42086e6bddb	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column flexible row, min-height 50px, normal, text "XX XXX"	5babb34a20a001582a7fadd264b67963	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 stretched column flexible row, min-height 50px, justify start, text ""	13929d42b79ffbf512fd6ee16dc08914	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150
+3/7 stretched column flexible row, min-height 50px, align start, text ""	72f3ceb98bf7c5ff176de274b0fde583	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column flexible row, max-height 20px, normal, text ""	4b3e0cc2b5e29602f28481bfe5a3cd3d	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 stretched column flexible row, max-height 20px, normal, text "XX XXX"	2963e14574de94d3c9f689c82b9279b5	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,548,1280,30,24;t=1280,64,1280,640/1280,832,1920,640
+3/7 stretched column flexible row, max-height 20px, justify start, text ""	bc74a93c5773caed095d867ae2e3ddb6	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 stretched column flexible row, max-height 20px, align start, text ""	c5d3de101bbfed378b1dec1c23a693de	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 stretched column flexible row, min-width 90px, normal, text ""	df3ad9ce69a659a15ae29eb24168593e	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column flexible row, min-width 90px, normal, text "XX XXX"	965751d3878463ed1d894059ef206072	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 stretched column flexible row, min-width 90px, justify start, text ""	844fdf61e5b62c2a6cbdbc2d6140ac4b	0,0,15360,9600,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 stretched column flexible row, min-width 90px, align start, text ""	9d1d36024f65a6b66ff12986812bd8a2	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column flexible row, min-width 10px, normal, text ""	4f1e9b01f4024ed13f891cd08aff19db	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column flexible row, min-width 10px, normal, text "XX XXX"	5dc4023c7f56173d457fa58f35ffe91b	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 stretched column flexible row, min-width 10px, justify start, text ""	4cf28bd13ca6ad0e1d9860b677d6723f	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150
+3/7 stretched column flexible row, min-width 10px, align start, text ""	d853eb2d76c8c5698b61d2e924b06a91	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column flexible row, max-width 30px, normal, text ""	d1a76886c89db3a7046c4d498f0c8325	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 stretched column flexible row, max-width 30px, justify start, text ""	af5330d0d7ef33e8bddea1cb61c713b1	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 stretched column flexible row, max-width 30px, align start, text ""	5d6c141400aae4c7cba0488f6c2dcffc	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 stretched column flexible row, height 30px, normal, text ""	0c60657491fd1a345c1cecb3536f7a15	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 stretched column flexible row, height 30px, justify start, text ""	26efd64358207c47169a14c82a0f3923	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 stretched column flexible row, height 30px, align start, text ""	86f5254a97bb87d1913fe0393db5f2af	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 stretched column flexible row, width 30px, normal, text ""	32be60e9a871c512d6c801577f469ea4	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 stretched column flexible row, width 30px, justify start, text ""	f4ffd333717679b8ffe564caa846deb2	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 stretched column flexible row, width 30px, align start, text ""	15f4f2551f933ffb19fa0e3d76e74ea8	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 fixed column automatic row, no size, normal, text ""	9cea567dfe54638d0da6c1ea4c59bbea	0,0,15360,11946,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187
+3/7 fixed column automatic row, no size, normal, text "XX XXX"	77395653f8fa80e7f2a8b9d9d919f530	0,0,15360,11946,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187;t=1280,64,3840,640
+3/7 fixed column automatic row, no size, justify start, text ""	cf2a814c39381865e9df5743a8f18e39	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24
+3/7 fixed column automatic row, no size, align start, text ""	3a51cea3c13d9c52d699ac045220f0fb	0,0,15360,11946,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187
+3/7 fixed column automatic row, min-height 50px, normal, text ""	87d150138f69e8973f736d7ad6ec74c5	0,0,15360,11946,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187
+3/7 fixed column automatic row, min-height 50px, normal, text "XX XXX"	d6e9c9282f901bdd69b07badff89f558	0,0,15360,11946,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187;t=1280,64,3840,640
+3/7 fixed column automatic row, min-height 50px, justify start, text ""	6b935c555d4084c8d58ecc7a9dffefe1	0,0,15360,3200,240,50	0,0,1280,1536,20,24	1280,0,1371,3200,21,50
+3/7 fixed column automatic row, min-height 50px, align start, text ""	756981ab6f08de91af7e70ddbd025e4c	0,0,15360,11946,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187
+3/7 fixed column automatic row, max-height 20px, normal, text ""	ced14b3cdc3fd88d4c6a33e33195780f	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 fixed column automatic row, max-height 20px, normal, text "XX XXX"	5b968a01667c98f68840725106fddad0	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,548,1280,30,24;t=1280,64,1280,640/1280,832,1920,640
+3/7 fixed column automatic row, max-height 20px, justify start, text ""	4902c83052d2b91e2ac92d42c8325c47	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 fixed column automatic row, max-height 20px, align start, text ""	f3acf74aa186fd61279171383847999d	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 fixed column automatic row, min-width 90px, normal, text ""	654b1b8856d881e7a9086c6862d90ef1	0,0,15360,13440,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 fixed column automatic row, min-width 90px, normal, text "XX XXX"	b200cb8854bd269074220cc64f2f0c88	0,0,15360,13440,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210;t=1280,64,3840,640
+3/7 fixed column automatic row, min-width 90px, justify start, text ""	c1779d0f720bd7c285c17663882ed218	0,0,15360,13440,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 fixed column automatic row, min-width 90px, align start, text ""	9b9813ae9266d1b161f3e4b83f966617	0,0,15360,13440,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 fixed column automatic row, min-width 10px, normal, text ""	1d6eac0602d7d64e851c663f04614c7b	0,0,15360,11946,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187
+3/7 fixed column automatic row, min-width 10px, normal, text "XX XXX"	5652328e384cf2330d811f8d567ad234	0,0,15360,11946,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187;t=1280,64,3840,640
+3/7 fixed column automatic row, min-width 10px, justify start, text ""	a5c5e00e2c79962e9292d3e0c98cc16f	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24
+3/7 fixed column automatic row, min-width 10px, align start, text ""	ad4d59c3743e0481472d9fe770fe1ff9	0,0,15360,11946,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187
+3/7 fixed column automatic row, max-width 30px, normal, text ""	02f28fa2c74fa19718e8e400ee405756	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 fixed column automatic row, max-width 30px, justify start, text ""	630fc8499d09a0847a99796cd8c9595b	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24
+3/7 fixed column automatic row, max-width 30px, align start, text ""	5cc6c818882fd09d40df31202cfda68e	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 fixed column automatic row, height 30px, normal, text ""	6bc47748b7f59e224eadc1c035ffd77b	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 fixed column automatic row, height 30px, justify start, text ""	552bdb754aa96ce99ef8b17579321cae	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 fixed column automatic row, height 30px, align start, text ""	5781388ea56397853c6725c6367bda2a	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 fixed column automatic row, width 30px, normal, text ""	96412b08930b7a655eec15b06231cc1b	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 fixed column automatic row, width 30px, justify start, text ""	3ebff43a02cefdbf281104734b2d37df	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 fixed column automatic row, width 30px, align start, text ""	0c288e5a79a3d9ea32abce7b74d2caf6	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 fixed column fixed row, no size, normal, text ""	d5c62226eb07f44e23786e6e2f113984	0,0,15360,2560,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187
+3/7 fixed column fixed row, no size, normal, text "XX XXX"	7368900fb9dbf7f4a24e5d9bccdc6991	0,0,15360,2560,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187;t=1280,64,3840,640
+3/7 fixed column fixed row, no size, justify start, text ""	b12319cb9f4eb4b33a8609ede4181478	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40
+3/7 fixed column fixed row, no size, align start, text ""	8a8a9d436c5a2820bb0a9ec87e49ab5a	0,0,15360,2560,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187
+3/7 fixed column fixed row, min-height 50px, normal, text ""	5c2347ac08a02034c9a3ab641dd8017a	0,0,15360,2560,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187
+3/7 fixed column fixed row, min-height 50px, normal, text "XX XXX"	dce8edee9a224821817cdda3676f4ff6	0,0,15360,2560,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187;t=1280,64,3840,640
+3/7 fixed column fixed row, min-height 50px, justify start, text ""	44b3928f86da5570167d1f40a37c6168	0,0,15360,2560,240,50	0,0,1280,1536,20,24	1280,0,1371,3200,21,50
+3/7 fixed column fixed row, min-height 50px, align start, text ""	e4b36d128a7a6a504dbd72d896944c1a	0,0,15360,2560,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187
+3/7 fixed column fixed row, max-height 20px, normal, text ""	ccb453210846d13bb59c2d132b0e5095	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 fixed column fixed row, max-height 20px, normal, text "XX XXX"	cbedd25292a14678ce695b6b7b8c74c3	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,548,1280,30,24;t=1280,64,1280,640/1280,832,1920,640
+3/7 fixed column fixed row, max-height 20px, justify start, text ""	08e6ed8f77db35700567671ef1970d6e	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 fixed column fixed row, max-height 20px, align start, text ""	6d9e5fa9ed89113dd724968bdb72b2c7	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 fixed column fixed row, min-width 90px, normal, text ""	2ca0223471b9100ab202000fd985dd96	0,0,15360,2560,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 fixed column fixed row, min-width 90px, normal, text "XX XXX"	6a418c62ffef50fc756167082bffae9a	0,0,15360,2560,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210;t=1280,64,3840,640
+3/7 fixed column fixed row, min-width 90px, justify start, text ""	b6d5bda3bbc1568fb853016aecafb6e9	0,0,15360,2560,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 fixed column fixed row, min-width 90px, align start, text ""	3fe4252128648c6261b0c1d625cfbbfe	0,0,15360,2560,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 fixed column fixed row, min-width 10px, normal, text ""	dda4e5ec3541f267d6ed006236c377ce	0,0,15360,2560,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187
+3/7 fixed column fixed row, min-width 10px, normal, text "XX XXX"	c45da911c50c5e11c3bd042e2b76c6b7	0,0,15360,2560,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187;t=1280,64,3840,640
+3/7 fixed column fixed row, min-width 10px, justify start, text ""	36e5d3ab6913a73f651f403b1dbccf32	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40
+3/7 fixed column fixed row, min-width 10px, align start, text ""	a58f7e116e606a2e9967ebd6049e4c0e	0,0,15360,2560,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187
+3/7 fixed column fixed row, max-width 30px, normal, text ""	442eabbbb061b1ace13eb7981cf1de30	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 fixed column fixed row, max-width 30px, justify start, text ""	2911ff9bf4a670f5492ea2ff556e555e	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40
+3/7 fixed column fixed row, max-width 30px, align start, text ""	88abafe6c32100f0729450c6e4ba8333	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 fixed column fixed row, height 30px, normal, text ""	a76cda22f1253c7b56401b090c169cd5	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 fixed column fixed row, height 30px, justify start, text ""	f79be87b1f90c6e3476e20de444025b5	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 fixed column fixed row, height 30px, align start, text ""	307a03a56261fcab2c261ab69d6268fd	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 fixed column fixed row, width 30px, normal, text ""	68055fe2c9e1a028dc6422eac64619bd	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 fixed column fixed row, width 30px, justify start, text ""	0733756c433461b6789a7b9dbde82dc2	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 fixed column fixed row, width 30px, align start, text ""	da22ce2d099a7fa915c08e2b197bc10e	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 fixed column flexible row, no size, normal, text ""	057c0f46fecd85e87e20e6644e05798f	0,0,15360,9600,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187
+3/7 fixed column flexible row, no size, normal, text "XX XXX"	238eddf11e87186cf92cc60368b0bffb	0,0,15360,9600,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187;t=1280,64,3840,640
+3/7 fixed column flexible row, no size, justify start, text ""	ec802891b5c8d996f5a7904a44e3c2b7	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150
+3/7 fixed column flexible row, no size, align start, text ""	80673a3b7dbf16b81764a51125b63d1b	0,0,15360,9600,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187
+3/7 fixed column flexible row, min-height 50px, normal, text ""	c535f3cbe4a427fafba38bf94f54707f	0,0,15360,9600,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187
+3/7 fixed column flexible row, min-height 50px, normal, text "XX XXX"	6ccec0039e588f9a178ef84db5882433	0,0,15360,9600,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187;t=1280,64,3840,640
+3/7 fixed column flexible row, min-height 50px, justify start, text ""	6d57a7540d5b68813af7d8136ec76475	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150
+3/7 fixed column flexible row, min-height 50px, align start, text ""	ef8c3beb7c7400890ecc678473f9cd1e	0,0,15360,9600,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187
+3/7 fixed column flexible row, max-height 20px, normal, text ""	144c8c96a2ebff48555a815202ed4dc8	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 fixed column flexible row, max-height 20px, normal, text "XX XXX"	8684d29a8f226abba2756b0f7d780ef1	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,548,1280,30,24;t=1280,64,1280,640/1280,832,1920,640
+3/7 fixed column flexible row, max-height 20px, justify start, text ""	741609412f3e29fe74a44d0a07d22aaa	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 fixed column flexible row, max-height 20px, align start, text ""	6a503724f6dccd2bffd7130e61043d28	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 fixed column flexible row, min-width 90px, normal, text ""	359fb73ceef1cd2b6b4fdc4dc51a7c32	0,0,15360,9600,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 fixed column flexible row, min-width 90px, normal, text "XX XXX"	4fcfe2f188cc0d2f3ffc7982ef34e870	0,0,15360,9600,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210;t=1280,64,3840,640
+3/7 fixed column flexible row, min-width 90px, justify start, text ""	efb1e073488f5e6ca8a328dfd58e6978	0,0,15360,9600,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 fixed column flexible row, min-width 90px, align start, text ""	ec6fffa3ac15c31f9ed2951330e63b8c	0,0,15360,9600,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 fixed column flexible row, min-width 10px, normal, text ""	6fb28771f6ddc9101e65e692c23cf1c2	0,0,15360,9600,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187
+3/7 fixed column flexible row, min-width 10px, normal, text "XX XXX"	b7f56ab29978e3cdba8610eb3b8c8ee1	0,0,15360,9600,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187;t=1280,64,3840,640
+3/7 fixed column flexible row, min-width 10px, justify start, text ""	87af03a4c69381b4363e5fd74b182181	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150
+3/7 fixed column flexible row, min-width 10px, align start, text ""	f1ded8636bbcc873ac2f981bb0eb5cbe	0,0,15360,9600,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187
+3/7 fixed column flexible row, max-width 30px, normal, text ""	ac72761b9f32dc59c032f85358bd86c7	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 fixed column flexible row, max-width 30px, justify start, text ""	06e94cf79a5a0f6573c63c63410e412e	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 fixed column flexible row, max-width 30px, align start, text ""	22be3699395b97750d86108190eaf3fb	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 fixed column flexible row, height 30px, normal, text ""	8822064e09c605c4d44c668c81620afe	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 fixed column flexible row, height 30px, justify start, text ""	66c08341db45ed991d9c60edfff7d86b	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 fixed column flexible row, height 30px, align start, text ""	f4567552186478f74c8303d626319179	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 fixed column flexible row, width 30px, normal, text ""	fc4d1863ea3a3ca1a06aa68766d6d138	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 fixed column flexible row, width 30px, justify start, text ""	05aa115775e67f452e6276bc6e4b71d1	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 fixed column flexible row, width 30px, align start, text ""	b7ac0147604cc437213e07095f30b11f	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 flexible column automatic row, no size, normal, text ""	a5040d74cfdba3b49025a3c0766a377c	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column automatic row, no size, normal, text "XX XXX"	1e3ad3caf53c08ff71d2cfef8af8c23f	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 flexible column automatic row, no size, justify start, text ""	0b5d3317aa686b37c699281fc4ffda79	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24
+3/7 flexible column automatic row, no size, align start, text ""	7a45f6a86da2afa93a7bd4f07ebd82fa	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column automatic row, min-height 50px, normal, text ""	6b3522ab95d4b4fba3a24ce978530e85	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column automatic row, min-height 50px, normal, text "XX XXX"	43e26a5dd22dd14309816d62ab502bc5	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 flexible column automatic row, min-height 50px, justify start, text ""	c8502d523ab82214021e635a81e3f5c7	0,0,15360,3200,240,50	0,0,1280,1536,20,24	1280,0,1371,3200,21,50
+3/7 flexible column automatic row, min-height 50px, align start, text ""	173ef3f80b0ca7f6883a3f3ae90c0f09	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column automatic row, max-height 20px, normal, text ""	86cab525245e2247bbf98e3520328376	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 flexible column automatic row, max-height 20px, normal, text "XX XXX"	848f41b630cb3c63c2324a2e17eaf462	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,548,1280,30,24;t=1280,64,1280,640/1280,832,1920,640
+3/7 flexible column automatic row, max-height 20px, justify start, text ""	71cb4b35b73f8361ae346fb4266e826a	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 flexible column automatic row, max-height 20px, align start, text ""	89bf29922949606c4ec7d9e8e6111150	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 flexible column automatic row, min-width 90px, normal, text ""	3056f47412050347097fdddab93d14d1	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column automatic row, min-width 90px, normal, text "XX XXX"	320656caecca1b7636b6ebed9879352c	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 flexible column automatic row, min-width 90px, justify start, text ""	9889ecbc8a6bee7e5577358838ea316d	0,0,15360,13440,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 flexible column automatic row, min-width 90px, align start, text ""	e6c94f73fd553c2a9d179b5102785af9	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column automatic row, min-width 10px, normal, text ""	082e00f61bf54ec73900aca11f5b236e	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column automatic row, min-width 10px, normal, text "XX XXX"	a77609765f044399edea939f5dea4722	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 flexible column automatic row, min-width 10px, justify start, text ""	5e6a7b932d22eeb782ee9bec3499aa32	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24
+3/7 flexible column automatic row, min-width 10px, align start, text ""	7f5e237e9e81e85bce69cbe747dad018	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column automatic row, max-width 30px, normal, text ""	1a66bff6bfe52e050954d1ba64373c99	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 flexible column automatic row, max-width 30px, justify start, text ""	d59bf3df67bff003b28496eb89145b21	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24
+3/7 flexible column automatic row, max-width 30px, align start, text ""	f4a346682b6f0cf73122c62071ee7fa3	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 flexible column automatic row, height 30px, normal, text ""	cf28ae49ddac59a03e2e487f4d015a2f	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 flexible column automatic row, height 30px, justify start, text ""	5b4be9aa03175edcfa89eb5bd743e490	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 flexible column automatic row, height 30px, align start, text ""	fced62727e67b6d56f34fa6ba091325d	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 flexible column automatic row, width 30px, normal, text ""	91390e3c9ddf0ef7f95151062ad5d31a	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 flexible column automatic row, width 30px, justify start, text ""	9060c4fb68e69f3c09e691e34618c76e	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 flexible column automatic row, width 30px, align start, text ""	fe745328e240dc726c514a97198e5b6e	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 flexible column fixed row, no size, normal, text ""	48c536e978cfa1ffe35e68569ee123aa	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column fixed row, no size, normal, text "XX XXX"	85d6497cd8145bfed1493a4a31c0f637	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 flexible column fixed row, no size, justify start, text ""	2c78f34735f838bd7e1b212252e68c2d	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40
+3/7 flexible column fixed row, no size, align start, text ""	5547caab5e5e0ea12b92fe1bce271852	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column fixed row, min-height 50px, normal, text ""	36140b922a34a761d190ac7aa6bb6989	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column fixed row, min-height 50px, normal, text "XX XXX"	20d758e79b6a4264dd19df8a7c59956e	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 flexible column fixed row, min-height 50px, justify start, text ""	1ea51e3773ccad51f497d2b359e9fe1d	0,0,15360,2560,240,50	0,0,1280,1536,20,24	1280,0,1371,3200,21,50
+3/7 flexible column fixed row, min-height 50px, align start, text ""	219b73bedc6698e830f05b3d8b5f728f	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column fixed row, max-height 20px, normal, text ""	fc0b0b04f2c65c8b2ea3794e7a1630bf	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 flexible column fixed row, max-height 20px, normal, text "XX XXX"	0e2afd9426b34dd8f0757f1e836fe1ee	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,548,1280,30,24;t=1280,64,1280,640/1280,832,1920,640
+3/7 flexible column fixed row, max-height 20px, justify start, text ""	c64c318b68ff36218d93862218aaa865	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 flexible column fixed row, max-height 20px, align start, text ""	ade80d75b9b212cd9bb0c4c5ab7829fc	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 flexible column fixed row, min-width 90px, normal, text ""	6039151253859e2f12c6c2c234a3753a	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column fixed row, min-width 90px, normal, text "XX XXX"	ac24d3de812b93980d0e955777681be4	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 flexible column fixed row, min-width 90px, justify start, text ""	7d1626436992eabf6d47a0aa0b96d9d6	0,0,15360,2560,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 flexible column fixed row, min-width 90px, align start, text ""	7674ed3576913b1c60fda6d8e3c791a5	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column fixed row, min-width 10px, normal, text ""	4fca033334f0cbcf3039be19d91a5f0d	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column fixed row, min-width 10px, normal, text "XX XXX"	2be3a9ca9687654779e78515c36ac0cc	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 flexible column fixed row, min-width 10px, justify start, text ""	afd33e0ddcfc8b92643d6f960ae958a6	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40
+3/7 flexible column fixed row, min-width 10px, align start, text ""	8315aa0b88f37dd6b60565a8c6bfc3e5	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column fixed row, max-width 30px, normal, text ""	b9a4f51e769e15030d608745dd61c6ea	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 flexible column fixed row, max-width 30px, justify start, text ""	e77fd9c96e5682baf05c25b081eec067	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40
+3/7 flexible column fixed row, max-width 30px, align start, text ""	01638aea62efafac709978d4f0130c9d	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 flexible column fixed row, height 30px, normal, text ""	714b62b479fd3272e13c33a2b33f53e1	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 flexible column fixed row, height 30px, justify start, text ""	475dfe0360417c890ac2bf010799061a	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 flexible column fixed row, height 30px, align start, text ""	ef0a2352bc5332b73e29e191f2c0b65b	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 flexible column fixed row, width 30px, normal, text ""	e689865ec4526aea8d9e0baf00b543fe	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 flexible column fixed row, width 30px, justify start, text ""	0f8b429a8ca98c1a82693a1a9a7bc5fc	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 flexible column fixed row, width 30px, align start, text ""	2e4e0f141079aa20b524759c1765ea0b	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 flexible column flexible row, no size, normal, text ""	b506b22c60ea79a45e4ad93fa90b4c7c	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column flexible row, no size, normal, text "XX XXX"	7f72c56882fd94bbfad0b63c99655893	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 flexible column flexible row, no size, justify start, text ""	0b775d86059a3d7d88b0e3d22e3c7ff4	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150
+3/7 flexible column flexible row, no size, align start, text ""	07bd712e153b6f4ace38d500dba9d8dd	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column flexible row, min-height 50px, normal, text ""	b7b2ece739af06c5e81799cb08f30ac0	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column flexible row, min-height 50px, normal, text "XX XXX"	aa16c48ea49014bac163a05965c82ee8	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 flexible column flexible row, min-height 50px, justify start, text ""	2c4e1c045294688cbba715e1805a59a3	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150
+3/7 flexible column flexible row, min-height 50px, align start, text ""	bb95d81b88f1884c478a99b8a4a36d9b	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column flexible row, max-height 20px, normal, text ""	eebaf365392ebff3a72bde3f4e57d553	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 flexible column flexible row, max-height 20px, normal, text "XX XXX"	2d5f2b342d53cc508692c4876a11ca4e	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,548,1280,30,24;t=1280,64,1280,640/1280,832,1920,640
+3/7 flexible column flexible row, max-height 20px, justify start, text ""	2b8b88075b64a0a913811d66313a497d	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 flexible column flexible row, max-height 20px, align start, text ""	ac85c39fb8d9c67d5724f5452a330a02	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 flexible column flexible row, min-width 90px, normal, text ""	480c91823f1071b1642e94a6401e00dc	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column flexible row, min-width 90px, normal, text "XX XXX"	c20a625c45ccaefb1d231094da6c9c19	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 flexible column flexible row, min-width 90px, justify start, text ""	e84c68882e407f64206fffaadef5d301	0,0,15360,9600,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 flexible column flexible row, min-width 90px, align start, text ""	ed81c4b0cfc0e59d556dee00386ebdf2	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column flexible row, min-width 10px, normal, text ""	511d13d62a3c4973f5c55adb7c2f5a0a	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column flexible row, min-width 10px, normal, text "XX XXX"	2e96ab327197a6b15a744daa4c303d33	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 flexible column flexible row, min-width 10px, justify start, text ""	08a31c4650833f68ff599bb5a98e44ef	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150
+3/7 flexible column flexible row, min-width 10px, align start, text ""	eacceaf2357c5a5c7bc1f728058d3c6c	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column flexible row, max-width 30px, normal, text ""	17bb3958f0ed1239f5c6a44d42bda979	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 flexible column flexible row, max-width 30px, justify start, text ""	e000407780278427c7055fe615e570ce	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 flexible column flexible row, max-width 30px, align start, text ""	2f5738e8bb243b7ddbf7239b003a6837	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 flexible column flexible row, height 30px, normal, text ""	90aa89e8b4d54def5f525fa3f59343a8	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 flexible column flexible row, height 30px, justify start, text ""	cb6867c448f51993ad908a3562cd454b	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 flexible column flexible row, height 30px, align start, text ""	bd38545f94c84a50d63a44c3c194c2ac	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 flexible column flexible row, width 30px, normal, text ""	f822b8eae15ca9ef31ce3018b047e65a	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 flexible column flexible row, width 30px, justify start, text ""	471424f56fd6ba2291c3b2cf998a8792	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 flexible column flexible row, width 30px, align start, text ""	3922623e1a20a455c2f12d54e6124c23	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 min-content column automatic row, no size, normal, text ""	bb7c7d9bb7fdfad216c3eb826c157358	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24
+3/7 min-content column automatic row, no size, normal, text "XX XXX"	4fdb32c9eb4d130faac95f7b40a970dc	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70;t=1280,64,1280,640/1280,832,1920,640
+3/7 min-content column automatic row, no size, justify start, text ""	1532dbf24ab76cb2ff472ddc163c095b	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24
+3/7 min-content column automatic row, no size, align start, text ""	7a12b68bb6b4789d79649a1effc43e1a	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,0,0,0,0
+3/7 min-content column automatic row, min-height 50px, normal, text ""	81e3ab4b578698fcfeb9483cef98022d	0,0,15360,3200,240,50	0,0,1280,1536,20,24	1280,0,1371,3200,21,50
+3/7 min-content column automatic row, min-height 50px, normal, text "XX XXX"	32173514a9c41b4ecd094245c4ff836b	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70;t=1280,64,1280,640/1280,832,1920,640
+3/7 min-content column automatic row, min-height 50px, justify start, text ""	b98f105a3576875828d4c1c2a10005e0	0,0,15360,3200,240,50	0,0,1280,1536,20,24	1280,0,1371,3200,21,50
+3/7 min-content column automatic row, min-height 50px, align start, text ""	d3ae600fdd96d8fbfbff2818fbfff24f	0,0,15360,3200,240,50	0,0,1280,1536,20,24	1280,0,1371,3200,21,50
+3/7 min-content column automatic row, max-height 20px, normal, text ""	852847fe9567fbbb779dacfb15894d5c	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 min-content column automatic row, max-height 20px, normal, text "XX XXX"	6028d5c10816406ae80a2778f6baa85d	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,548,1280,30,24;t=1280,64,1280,640/1280,832,1920,640
+3/7 min-content column automatic row, max-height 20px, justify start, text ""	3ba662b7fe961570a831d4955f280531	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 min-content column automatic row, max-height 20px, align start, text ""	5c1f3617b23a5a1f8d014b54ee4e7fd2	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,0,0,0,0
+3/7 min-content column automatic row, min-width 90px, normal, text ""	1e04404ee36ab01cd3c1a518c09e922b	0,0,15360,13440,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 min-content column automatic row, min-width 90px, normal, text "XX XXX"	92da10f58129b56ded61c3075d03af6b	0,0,15360,13440,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210;t=1280,64,3840,640
+3/7 min-content column automatic row, min-width 90px, justify start, text ""	5cc80305a031720714bf96978275b8c5	0,0,15360,13440,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 min-content column automatic row, min-width 90px, align start, text ""	239b2b7372d28b7cb36e7db34dd0fa88	0,0,15360,13440,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 min-content column automatic row, min-width 10px, normal, text ""	e93962d0e9e2ba38e2aa6f11f1afe6cb	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24
+3/7 min-content column automatic row, min-width 10px, normal, text "XX XXX"	8c0adb4a40f5afaaa97428e8ce3d0a52	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70;t=1280,64,1280,640/1280,832,1920,640
+3/7 min-content column automatic row, min-width 10px, justify start, text ""	cc399d48f063846c653321c986bc6beb	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24
+3/7 min-content column automatic row, min-width 10px, align start, text ""	6d2aadf17efe6e7f7949c0837c73fc44	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,640,1493,10,23
+3/7 min-content column automatic row, max-width 30px, normal, text ""	050c893628f92bc7cea1b04999c38680	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24
+3/7 min-content column automatic row, max-width 30px, justify start, text ""	fe80b1a52a4758c2fee58e34996a4035	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24
+3/7 min-content column automatic row, max-width 30px, align start, text ""	5ad7912ddb47d19ce5f2505468722309	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,0,0,0,0
+3/7 min-content column automatic row, height 30px, normal, text ""	337eddeac95575f9f4ef9bff96169770	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 min-content column automatic row, height 30px, justify start, text ""	7d61dd1435feb5bd1b9fd0871069260a	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 min-content column automatic row, height 30px, align start, text ""	c8669fc4e04afdc8906c4563d9837a0c	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 min-content column automatic row, width 30px, normal, text ""	ced66b74114cab29e0b2e43a85350303	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 min-content column automatic row, width 30px, justify start, text ""	31db978eaeedfae0d646cb7544fa36cd	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 min-content column automatic row, width 30px, align start, text ""	4e1e088ed54d3d82523b6634d3858cf9	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 min-content column fixed row, no size, normal, text ""	a5d784e84d15757302d99725f044c95f	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40
+3/7 min-content column fixed row, no size, normal, text "XX XXX"	8f8553ada43b39ec8876ddba30cc5af3	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70;t=1280,64,1280,640/1280,832,1920,640
+3/7 min-content column fixed row, no size, justify start, text ""	4af491339ee5c239cf9be912687b9fc0	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40
+3/7 min-content column fixed row, no size, align start, text ""	75a9aee242545bda414108b9845ade47	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,0,0,0,0
+3/7 min-content column fixed row, min-height 50px, normal, text ""	da7cc90f8fd9c1f109d3ba086a151e30	0,0,15360,2560,240,50	0,0,1280,1536,20,24	1280,0,1371,3200,21,50
+3/7 min-content column fixed row, min-height 50px, normal, text "XX XXX"	132cb3a1aca62053a446703a07202aaa	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70;t=1280,64,1280,640/1280,832,1920,640
+3/7 min-content column fixed row, min-height 50px, justify start, text ""	372854b931031d165347fb0c0b386fe5	0,0,15360,2560,240,50	0,0,1280,1536,20,24	1280,0,1371,3200,21,50
+3/7 min-content column fixed row, min-height 50px, align start, text ""	414b7ac019b156dcc784d4a880bfbac5	0,0,15360,2560,240,50	0,0,1280,1536,20,24	1280,0,1371,3200,21,50
+3/7 min-content column fixed row, max-height 20px, normal, text ""	d4e4f13bf0af96142baa663fcfac4b9f	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 min-content column fixed row, max-height 20px, normal, text "XX XXX"	74742faa665bd5772843ccb8ca061d49	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,548,1280,30,24;t=1280,64,1280,640/1280,832,1920,640
+3/7 min-content column fixed row, max-height 20px, justify start, text ""	90cbb699d0b9abf4a7165cc30c1ce8c2	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 min-content column fixed row, max-height 20px, align start, text ""	d45aa69cb7a21c858f3f8a30d4553e4f	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,0,0,0,0
+3/7 min-content column fixed row, min-width 90px, normal, text ""	7af32bc389f0dd9f2d7514e9f54bd3da	0,0,15360,2560,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 min-content column fixed row, min-width 90px, normal, text "XX XXX"	06775e9c8db23b6806cacb74fa5b4635	0,0,15360,2560,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210;t=1280,64,3840,640
+3/7 min-content column fixed row, min-width 90px, justify start, text ""	3fdd2b9a37bc2b8a9952bd62dbe0748f	0,0,15360,2560,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 min-content column fixed row, min-width 90px, align start, text ""	9c3424603f998e8fb6d76c8bda5af1a6	0,0,15360,2560,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 min-content column fixed row, min-width 10px, normal, text ""	dbf0824e420c4480762f1e61193a1eae	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40
+3/7 min-content column fixed row, min-width 10px, normal, text "XX XXX"	c0549c5cd5eda4b246cc509d9502db05	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,30,40;t=1280,64,1280,640/1280,832,1920,640
+3/7 min-content column fixed row, min-width 10px, justify start, text ""	5dd299fa38bb1e403a0592b3b5d959f6	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40
+3/7 min-content column fixed row, min-width 10px, align start, text ""	5982e0fae109e5fe3c9fbba48e71bca2	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,640,1493,10,23
+3/7 min-content column fixed row, max-width 30px, normal, text ""	fc7b68f570ff912767d7d4e27576a510	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40
+3/7 min-content column fixed row, max-width 30px, justify start, text ""	a372af8346a706146fed76755b542cd2	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40
+3/7 min-content column fixed row, max-width 30px, align start, text ""	9c3e9459b70b07624bd707725180f4da	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,0,0,0,0
+3/7 min-content column fixed row, height 30px, normal, text ""	d10394c78e5572e7191e47071d306dd7	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 min-content column fixed row, height 30px, justify start, text ""	8c189603621027663be9756d45aef63e	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 min-content column fixed row, height 30px, align start, text ""	036ece547963466199fecfa2be837836	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 min-content column fixed row, width 30px, normal, text ""	463755dcfcdcc938441fc28131ed5764	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 min-content column fixed row, width 30px, justify start, text ""	adda706359c5ab728939716ef8578d57	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 min-content column fixed row, width 30px, align start, text ""	e94d46b711243c1fa4df97d9fd188685	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 min-content column flexible row, no size, normal, text ""	ba7a0efa8dc31c8755231e6d1c2a50f5	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150
+3/7 min-content column flexible row, no size, normal, text "XX XXX"	1e15a32bb03ceb8aed1600f4a77e6428	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150;t=1280,64,3840,640
+3/7 min-content column flexible row, no size, justify start, text ""	ad868d7ce895a0e07b030d2c9a12171a	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150
+3/7 min-content column flexible row, no size, align start, text ""	59759a150b0f7d61d6849b56046dff50	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,0,0,0,0
+3/7 min-content column flexible row, min-height 50px, normal, text ""	06fad56a281a5d8527066468fb738a31	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150
+3/7 min-content column flexible row, min-height 50px, normal, text "XX XXX"	a054809cc4b4094a7aab126e6ae63900	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150;t=1280,64,3840,640
+3/7 min-content column flexible row, min-height 50px, justify start, text ""	483cdea7e9881422d35745dfa07cf239	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150
+3/7 min-content column flexible row, min-height 50px, align start, text ""	5db2c9603037b03768751e3cd2a7f043	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1371,3200,21,50
+3/7 min-content column flexible row, max-height 20px, normal, text ""	2d667479b6d578bfb79e7039300c1ed0	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 min-content column flexible row, max-height 20px, normal, text "XX XXX"	62e6bc4f01862b545d0f19020a051a76	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,548,1280,30,24;t=1280,64,1280,640/1280,832,1920,640
+3/7 min-content column flexible row, max-height 20px, justify start, text ""	ce6a424997c72a5d85a937117d5f2c60	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 min-content column flexible row, max-height 20px, align start, text ""	579525607f7bf2b641bb81e1a4b8c517	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,0,0,0,0
+3/7 min-content column flexible row, min-width 90px, normal, text ""	bc863503d9efd80b58c15e5807748532	0,0,15360,9600,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 min-content column flexible row, min-width 90px, normal, text "XX XXX"	ca882c1d3557461c98d390450b78afeb	0,0,15360,9600,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210;t=1280,64,3840,640
+3/7 min-content column flexible row, min-width 90px, justify start, text ""	dcb1744fe80de1db22ed38eff2f82ea3	0,0,15360,9600,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 min-content column flexible row, min-width 90px, align start, text ""	7861884a74ea426c5c6478b74df67f2d	0,0,15360,9600,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 min-content column flexible row, min-width 10px, normal, text ""	807e9f4e6d234097601729a6b7021675	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150
+3/7 min-content column flexible row, min-width 10px, normal, text "XX XXX"	0ba0c601245cddd4956fe827183b7856	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150;t=1280,64,3840,640
+3/7 min-content column flexible row, min-width 10px, justify start, text ""	9fe6920b90e6f9a7f2f68185c16f56d6	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150
+3/7 min-content column flexible row, min-width 10px, align start, text ""	dbbf522a3c77475a6756a679bd75c1e4	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,640,1493,10,23
+3/7 min-content column flexible row, max-width 30px, normal, text ""	dec9150742842628e72aa23cbacc9b82	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 min-content column flexible row, max-width 30px, justify start, text ""	c98e0246e1169cc2a0a0c74f72335c40	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 min-content column flexible row, max-width 30px, align start, text ""	5a9fac3e9395f784c32fcddede0282d3	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,0,0,0,0
+3/7 min-content column flexible row, height 30px, normal, text ""	85abf4b408f9fd928a4886a77ec6a311	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 min-content column flexible row, height 30px, justify start, text ""	b888b70f91a32e838a09fc1785bde0e7	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 min-content column flexible row, height 30px, align start, text ""	59045e378c3da60db5045485e4d2e36c	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 min-content column flexible row, width 30px, normal, text ""	6e8651408b08d613c6dfbae7581bc6a5	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 min-content column flexible row, width 30px, justify start, text ""	48508a63c6c60bb67d57d0cf0d534451	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 min-content column flexible row, width 30px, align start, text ""	48f7d7756643258051aa2bfaff1f282d	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 max-content column automatic row, no size, normal, text ""	c595d7f850a98bdf8df9a8adb927ace9	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24
+3/7 max-content column automatic row, no size, normal, text "XX XXX"	7ac59937ee2ee10c2e40323299c7510d	0,0,15360,8960,240,140	0,0,1280,1536,20,24	1280,0,3840,8960,60,140;t=1280,64,3840,640
+3/7 max-content column automatic row, no size, justify start, text ""	8dfba5876ccd86a165f092ea5e2d225f	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24
+3/7 max-content column automatic row, no size, align start, text ""	52eabfb286eaa412e94cb3364c54ffb3	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,0,0,0,0
+3/7 max-content column automatic row, min-height 50px, normal, text ""	3411a15355c94df46221de4657a7c6e3	0,0,15360,3200,240,50	0,0,1280,1536,20,24	1280,0,1371,3200,21,50
+3/7 max-content column automatic row, min-height 50px, normal, text "XX XXX"	5a647a043c2b27a6106df3b485c3a1e0	0,0,15360,8960,240,140	0,0,1280,1536,20,24	1280,0,3840,8960,60,140;t=1280,64,3840,640
+3/7 max-content column automatic row, min-height 50px, justify start, text ""	459129eb322d2a6939d64091637df429	0,0,15360,3200,240,50	0,0,1280,1536,20,24	1280,0,1371,3200,21,50
+3/7 max-content column automatic row, min-height 50px, align start, text ""	1e34f120fa5ab4a0e02f8e4e08f1b3ea	0,0,15360,3200,240,50	0,0,1280,1536,20,24	1280,0,1371,3200,21,50
+3/7 max-content column automatic row, max-height 20px, normal, text ""	9e437829f25b98ab8ef6123f75073395	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 max-content column automatic row, max-height 20px, normal, text "XX XXX"	09945edbb8815f45e1120039a98efb0e	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,548,1280,30,24;t=1280,64,1280,640/1280,832,1920,640
+3/7 max-content column automatic row, max-height 20px, justify start, text ""	37da2a757c5657a2f66d6ee9893a935d	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 max-content column automatic row, max-height 20px, align start, text ""	a0cd728e8b3f225f01e3e12647065eb5	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,0,0,0,0
+3/7 max-content column automatic row, min-width 90px, normal, text ""	771fa533969cc589566bab53a422c962	0,0,15360,13440,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 max-content column automatic row, min-width 90px, normal, text "XX XXX"	47e45df7c025cbd8221b2790a8e820ab	0,0,15360,13440,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210;t=1280,64,3840,640
+3/7 max-content column automatic row, min-width 90px, justify start, text ""	b06f05a4dd802a34b389ac0a375f3ef0	0,0,15360,13440,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 max-content column automatic row, min-width 90px, align start, text ""	46fe657b4f2abc4da6425eed41079d5e	0,0,15360,13440,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 max-content column automatic row, min-width 10px, normal, text ""	532a6c800ea4d327ee3b90395442acf3	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24
+3/7 max-content column automatic row, min-width 10px, normal, text "XX XXX"	d8d379363ab6955a00d7a68b82fde5e0	0,0,15360,8960,240,140	0,0,1280,1536,20,24	1280,0,3840,8960,60,140;t=1280,64,3840,640
+3/7 max-content column automatic row, min-width 10px, justify start, text ""	39ade39609ac6c12b67aa19027bd0e21	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24
+3/7 max-content column automatic row, min-width 10px, align start, text ""	f6999dd685455397a9ff772e99bf9117	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,640,1493,10,23
+3/7 max-content column automatic row, max-width 30px, normal, text ""	2b31769317a33fb1b75d2516ae77a608	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24
+3/7 max-content column automatic row, max-width 30px, justify start, text ""	41af0d51a3cf6a212c6c618ce3a10ec5	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24
+3/7 max-content column automatic row, max-width 30px, align start, text ""	23d6bee7df71a2825ae6fb3309e61bac	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,0,0,0,0
+3/7 max-content column automatic row, height 30px, normal, text ""	845b96ea97fd59e7332fe7c7b1e3407c	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 max-content column automatic row, height 30px, justify start, text ""	b40b83f559bda13049e0a84e96f7cb7e	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 max-content column automatic row, height 30px, align start, text ""	258413f28ed42f308a24d5e21decb681	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 max-content column automatic row, width 30px, normal, text ""	86a54662010cbf9e7158b01fbda8dc2e	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 max-content column automatic row, width 30px, justify start, text ""	604b0c064e0b6183dc00388a65530c17	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 max-content column automatic row, width 30px, align start, text ""	3d8cc6167b7a32a54f21181559f942e8	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 max-content column fixed row, no size, normal, text ""	9ed16063f897d0468ff08a7aac50b40c	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40
+3/7 max-content column fixed row, no size, normal, text "XX XXX"	0c630cb46aeb0143cabaabaced913ff2	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70;t=1280,64,1280,640/1280,832,1920,640
+3/7 max-content column fixed row, no size, justify start, text ""	529a2a603b0c06d379d45f56eed7a9c8	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40
+3/7 max-content column fixed row, no size, align start, text ""	ed75d5489f310cb78e515e5e09b3e0b7	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,0,0,0,0
+3/7 max-content column fixed row, min-height 50px, normal, text ""	29b669e1ebd43797f28ec4de05deb9e1	0,0,15360,2560,240,50	0,0,1280,1536,20,24	1280,0,1371,3200,21,50
+3/7 max-content column fixed row, min-height 50px, normal, text "XX XXX"	c4ea32b5038a2f02632842a4e2f86662	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70;t=1280,64,1280,640/1280,832,1920,640
+3/7 max-content column fixed row, min-height 50px, justify start, text ""	16890b6954c222116298ca7205b62d0a	0,0,15360,2560,240,50	0,0,1280,1536,20,24	1280,0,1371,3200,21,50
+3/7 max-content column fixed row, min-height 50px, align start, text ""	9c4e269cc5466e531cd40ae65bc7bb37	0,0,15360,2560,240,50	0,0,1280,1536,20,24	1280,0,1371,3200,21,50
+3/7 max-content column fixed row, max-height 20px, normal, text ""	1826d4d7096b2404a98acbe2d664099b	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 max-content column fixed row, max-height 20px, normal, text "XX XXX"	b71d668acf1437a62ddfe5b1b0449fb1	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,548,1280,30,24;t=1280,64,1280,640/1280,832,1920,640
+3/7 max-content column fixed row, max-height 20px, justify start, text ""	47f5b1bed09e7cbde4adf6e02fbd75e9	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 max-content column fixed row, max-height 20px, align start, text ""	18648a3f746941299a4624ca04d40f4f	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,0,0,0,0
+3/7 max-content column fixed row, min-width 90px, normal, text ""	d5b905c225121d1291457c94d551b3d6	0,0,15360,2560,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 max-content column fixed row, min-width 90px, normal, text "XX XXX"	87357bd1a250ce18f454cdc2a0f8a61d	0,0,15360,2560,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210;t=1280,64,3840,640
+3/7 max-content column fixed row, min-width 90px, justify start, text ""	358af0a0875ac28bde585c9b40a49c59	0,0,15360,2560,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 max-content column fixed row, min-width 90px, align start, text ""	8e3fb46fa68d71e931558af15b9f064e	0,0,15360,2560,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 max-content column fixed row, min-width 10px, normal, text ""	1e0f37c5260618baabf1b1559b2d424c	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40
+3/7 max-content column fixed row, min-width 10px, normal, text "XX XXX"	f03a87b507906279fe57109025fb0bc2	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,30,40;t=1280,64,1280,640/1280,832,1920,640
+3/7 max-content column fixed row, min-width 10px, justify start, text ""	7709fee1247bfaf4505a4df7505cb74f	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40
+3/7 max-content column fixed row, min-width 10px, align start, text ""	834185f21e93206d21cc837e32674275	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,640,1493,10,23
+3/7 max-content column fixed row, max-width 30px, normal, text ""	d9f4466811b0e5beafe1f8f8dbbaf3a7	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40
+3/7 max-content column fixed row, max-width 30px, justify start, text ""	ea9d6b54b9b892af514354dbfadb7f73	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40
+3/7 max-content column fixed row, max-width 30px, align start, text ""	d68afaa6861b07f2b02efd4a5bd3ebed	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,0,0,0,0
+3/7 max-content column fixed row, height 30px, normal, text ""	dcb3d7502708f96fcc08b2cc4bd794e3	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 max-content column fixed row, height 30px, justify start, text ""	a6b944961ee3fd4174dcfec3e2ec96c4	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 max-content column fixed row, height 30px, align start, text ""	0b1a108c3a8999a51988a106caaa3da3	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 max-content column fixed row, width 30px, normal, text ""	d1144c7a02574a1e1793aaaf48b3f179	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 max-content column fixed row, width 30px, justify start, text ""	865fe5185add980ed453f5548fd8e040	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 max-content column fixed row, width 30px, align start, text ""	d4237b1061beba631012ab0a13a9d628	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 max-content column flexible row, no size, normal, text ""	ca3390c5f5071e0b9db49be36d158063	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150
+3/7 max-content column flexible row, no size, normal, text "XX XXX"	e99b0869b50020e6fa749e35bb21c717	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150;t=1280,64,3840,640
+3/7 max-content column flexible row, no size, justify start, text ""	7a2ee4850a3f5bfe2e3dec2d5c7aba71	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150
+3/7 max-content column flexible row, no size, align start, text ""	80dec7754e0f62f22faa55ffa3248f13	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,0,0,0,0
+3/7 max-content column flexible row, min-height 50px, normal, text ""	ee1a5eb1167701418110b62a085d13a9	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150
+3/7 max-content column flexible row, min-height 50px, normal, text "XX XXX"	9321518229ba55827255d558414b98b5	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150;t=1280,64,3840,640
+3/7 max-content column flexible row, min-height 50px, justify start, text ""	ab008a03e5e7c41c0a97cd66cf1d9a3d	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150
+3/7 max-content column flexible row, min-height 50px, align start, text ""	11532883775984c85e92db6aed427329	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1371,3200,21,50
+3/7 max-content column flexible row, max-height 20px, normal, text ""	463612abd8f29c33fe83f67e7ceb82f6	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 max-content column flexible row, max-height 20px, normal, text "XX XXX"	d47fa68bf4e7574e9dd56fb23151bedb	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,548,1280,30,24;t=1280,64,1280,640/1280,832,1920,640
+3/7 max-content column flexible row, max-height 20px, justify start, text ""	bef00f8e362683ee1f364e844870fe44	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,548,1278,9,20
+3/7 max-content column flexible row, max-height 20px, align start, text ""	5a3c9eeedf9fc78350b3f1d4b83c55b5	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,0,0,0,0
+3/7 max-content column flexible row, min-width 90px, normal, text ""	3e1683c57844f988957cb902924292a9	0,0,15360,9600,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 max-content column flexible row, min-width 90px, normal, text "XX XXX"	1c1cf336b2c510ee3b8662aec4fe7780	0,0,15360,9600,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210;t=1280,64,3840,640
+3/7 max-content column flexible row, min-width 90px, justify start, text ""	4c309ce8b6bf22d04dde57ce24da4bca	0,0,15360,9600,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 max-content column flexible row, min-width 90px, align start, text ""	5110c8fead7a7a81339f34dfc5aab8ac	0,0,15360,9600,240,210	0,0,1280,1536,20,24	1280,0,5760,13440,90,210
+3/7 max-content column flexible row, min-width 10px, normal, text ""	b16b9c0a409fabe2f37a6018611d47e8	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150
+3/7 max-content column flexible row, min-width 10px, normal, text "XX XXX"	68b32080b594c02af4b2aa65553289ec	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150;t=1280,64,3840,640
+3/7 max-content column flexible row, min-width 10px, justify start, text ""	e0603c430c39a5d8cb0abb4fdb940cf8	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150
+3/7 max-content column flexible row, min-width 10px, align start, text ""	1649a3520cc0bf5b9cf97628f2858b63	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,640,1493,10,23
+3/7 max-content column flexible row, max-width 30px, normal, text ""	aaba7e2cbc936ae925c66b9998ebc3bc	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 max-content column flexible row, max-width 30px, justify start, text ""	1d197cefb6ef0e0ee98db7eab3f11a5b	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 max-content column flexible row, max-width 30px, align start, text ""	27e21de73ace8094fabf8d6a74088dfd	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,0,0,0,0
+3/7 max-content column flexible row, height 30px, normal, text ""	b9afb92696b909b57fbaca8807786061	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 max-content column flexible row, height 30px, justify start, text ""	b2f8fbe51c4f06ad087c8c07faf1bfdf	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 max-content column flexible row, height 30px, align start, text ""	aa24a2260a6f50a1cddcf29012cf5cea	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,822,1920,13,30
+3/7 max-content column flexible row, width 30px, normal, text ""	fc3ffaccf99a71603c32ca8804706663	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 max-content column flexible row, width 30px, justify start, text ""	fd1f926d230ed1f2f4c3be7802035049	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+3/7 max-content column flexible row, width 30px, align start, text ""	328266b0047e97d6cdf2cd4bfbab0663	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,1920,4480,30,70
+2/1 stretched column automatic row, overflow Hidden, text ""	7f40d60dfb895431c770a25e4d4a495d	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110,0,0,14080,7040
+2/1 stretched column automatic row, overflow Hidden, text "XX XXX"	3ec3d229c53347267951fa46832b246a	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110,0,0,14080,7040;t=1280,64,3840,640
+2/1 stretched column automatic row, overflow Clip, text ""	c8b8f20b4f76f24adef983007a582c1e	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 stretched column automatic row, overflow Clip, text "XX XXX"	642aa7da9eaf9f8056b4dec95c08f20c	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110;t=1280,64,3840,640
+2/1 stretched column fixed row, overflow Hidden, text ""	01b20f36dccc6b1648501934b27f764d	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110,0,0,14080,7040
+2/1 stretched column fixed row, overflow Hidden, text "XX XXX"	2839dec0b14d7dc6dfd1ae0b67ad6c8f	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110,0,0,14080,7040;t=1280,64,3840,640
+2/1 stretched column fixed row, overflow Clip, text ""	f1fe12da5d9cb01eae594964fa995824	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 stretched column fixed row, overflow Clip, text "XX XXX"	9b5804a823c0559acff160c6669af4f8	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110;t=1280,64,3840,640
+2/1 stretched column flexible row, overflow Hidden, text ""	d6e4797c5f8332df04d1f58e31cd0d5a	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,14080,7040,220,110,0,0,14080,7040
+2/1 stretched column flexible row, overflow Hidden, text "XX XXX"	6c37364c8de3e7f4ec0bcace3ef117ce	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,14080,7040,220,110,0,0,14080,7040;t=1280,64,3840,640
+2/1 stretched column flexible row, overflow Clip, text ""	6aecc987bc2608896ba1ec6bd4f1fa8c	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 stretched column flexible row, overflow Clip, text "XX XXX"	cd07514831cfd44df371dcc145ae2e6b	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150;t=1280,64,3840,640
+2/1 fixed column automatic row, overflow Hidden, text ""	a0df79eb106b85e8ef92925f665a5319	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40,0,0,5120,2560
+2/1 fixed column automatic row, overflow Hidden, text "XX XXX"	fdfc953a290998bd4252d38701986c84	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40,0,0,5120,2560;t=1280,64,3840,640
+2/1 fixed column automatic row, overflow Clip, text ""	1c01b989d45abcd3751c326a9241c404	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 fixed column automatic row, overflow Clip, text "XX XXX"	48e0f02d49f480554305f7ab6f0aad8f	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40;t=1280,64,3840,640
+2/1 fixed column fixed row, overflow Hidden, text ""	a407b4fd8448ceb1cb92ed63027b50ed	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40,0,0,5120,2560
+2/1 fixed column fixed row, overflow Hidden, text "XX XXX"	088bf3dfe096f6f5a89fe1cb94e7e167	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40,0,0,5120,2560;t=1280,64,3840,640
+2/1 fixed column fixed row, overflow Clip, text ""	fbd6bd33e3e4fc2d1b3c75501227a14a	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 fixed column fixed row, overflow Clip, text "XX XXX"	dbd8ee8dc4c3e9b48eb7651342105b04	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40;t=1280,64,3840,640
+2/1 fixed column flexible row, overflow Hidden, text ""	43d05698454a9f231302d1a8d75c97cb	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,5120,2560,80,40,0,0,5120,2560
+2/1 fixed column flexible row, overflow Hidden, text "XX XXX"	b7972c4dae1aa7a9336b6208863c0346	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,5120,2560,80,40,0,0,5120,2560;t=1280,64,3840,640
+2/1 fixed column flexible row, overflow Clip, text ""	56c82edfffb015cf987b57165817aa46	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 fixed column flexible row, overflow Clip, text "XX XXX"	b0d6b57c64e4de46fc9111a1a1f58c4c	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,5120,2560,80,40;t=1280,64,3840,640
+2/1 flexible column automatic row, overflow Hidden, text ""	ed63bb562842a60b42f26e8b97a76344	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110,0,0,14080,7040
+2/1 flexible column automatic row, overflow Hidden, text "XX XXX"	915141c0e3c73bfefdb4efa5e4165bda	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110,0,0,14080,7040;t=1280,64,3840,640
+2/1 flexible column automatic row, overflow Clip, text ""	407e20c1d1af07950bead844638bb903	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 flexible column automatic row, overflow Clip, text "XX XXX"	eec0ffc6414b75357d0d4b66a1788c98	0,0,15360,7040,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110;t=1280,64,3840,640
+2/1 flexible column fixed row, overflow Hidden, text ""	b9745f0a3edcee0a3582f5c719964306	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110,0,0,14080,7040
+2/1 flexible column fixed row, overflow Hidden, text "XX XXX"	b5bcbb2bf2133ef531e6ecac1cd5aba4	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110,0,0,14080,7040;t=1280,64,3840,640
+2/1 flexible column fixed row, overflow Clip, text ""	7b7b69606c19c5cf0eeed4c913ea8d37	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110
+2/1 flexible column fixed row, overflow Clip, text "XX XXX"	461df8f5dca5edbad4bd45924d84aca9	0,0,15360,2560,240,110	0,0,1280,1536,20,24	1280,0,14080,7040,220,110;t=1280,64,3840,640
+2/1 flexible column flexible row, overflow Hidden, text ""	7632a133743a9057ff8a82c12479bccf	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,14080,7040,220,110,0,0,14080,7040
+2/1 flexible column flexible row, overflow Hidden, text "XX XXX"	10b1bd45ec3e9e9cae3216db9a565479	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,14080,7040,220,110,0,0,14080,7040;t=1280,64,3840,640
+2/1 flexible column flexible row, overflow Clip, text ""	6d38cf83d4646c41bb57396551ca55b9	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 flexible column flexible row, overflow Clip, text "XX XXX"	6add77d0cd9d76ad3ff4658fda6f4dc3	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150;t=1280,64,3840,640
+2/1 min-content column automatic row, overflow Hidden, text ""	2cd4b6d33dd11a80dff6f98980ce6982	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,3072,1536,48,24,0,0,3072,1536
+2/1 min-content column automatic row, overflow Hidden, text "XX XXX"	b075b117d0a921bfe09d1da6a7871c8d	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,3072,1536,48,24,0,0,3072,1536;t=1280,64,1280,640/1280,832,1920,640
+2/1 min-content column automatic row, overflow Clip, text ""	bf1fef2a61f3466919114a6c19349abb	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,3072,1536,48,24
+2/1 min-content column automatic row, overflow Clip, text "XX XXX"	eb0a4b2915310f28fb9f0e6b4a61bbcc	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,3072,1536,48,24;t=1280,64,1280,640/1280,832,1920,640
+2/1 min-content column fixed row, overflow Hidden, text ""	36336e91483c50fddd7b1abb5f1adbfd	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40,0,0,5120,2560
+2/1 min-content column fixed row, overflow Hidden, text "XX XXX"	cc6369e94276f7c95107447362d0cf28	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40,0,0,5120,2560;t=1280,64,3840,640
+2/1 min-content column fixed row, overflow Clip, text ""	07d9dd3db31f9320cdeeceb04fa33279	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 min-content column fixed row, overflow Clip, text "XX XXX"	ab5941f7366459d816e45cc2652ad70e	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40;t=1280,64,3840,640
+2/1 min-content column flexible row, overflow Hidden, text ""	7e43d7fbbf489db5a4fef2c44f2f944b	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150,0,0,19200,9600
+2/1 min-content column flexible row, overflow Hidden, text "XX XXX"	80b7c5c9e7c4ad6f936f7f287e2dd3b6	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150,0,0,19200,9600;t=1280,64,3840,640
+2/1 min-content column flexible row, overflow Clip, text ""	7ee5d541efc6cd8e30e684eef4eb98d8	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 min-content column flexible row, overflow Clip, text "XX XXX"	912c6e23c562c925b219c504808c2b79	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150;t=1280,64,3840,640
+2/1 max-content column automatic row, overflow Hidden, text ""	9118d3cde84a95c28655af84a81bedd6	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,3072,1536,48,24,0,0,3072,1536
+2/1 max-content column automatic row, overflow Hidden, text "XX XXX"	74fb8b4801e97f998757c9bdddcf462a	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,3840,1920,60,30,0,0,3840,1920;t=1280,64,3840,640
+2/1 max-content column automatic row, overflow Clip, text ""	7b37f105dd4a46037e6f85eb25278f19	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,3072,1536,48,24
+2/1 max-content column automatic row, overflow Clip, text "XX XXX"	825f380bdb027458e40e76c8abea3931	0,0,15360,1920,240,30	0,0,1280,1536,20,24	1280,0,3840,1920,60,30;t=1280,64,3840,640
+2/1 max-content column fixed row, overflow Hidden, text ""	ae123494b9ceb66982a54e03d045d991	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40,0,0,5120,2560
+2/1 max-content column fixed row, overflow Hidden, text "XX XXX"	11a54c8426220da70e3cf54797a872be	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40,0,0,5120,2560;t=1280,64,3840,640
+2/1 max-content column fixed row, overflow Clip, text ""	26c0abc88fdd435e7e06ea114e1df2ed	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40
+2/1 max-content column fixed row, overflow Clip, text "XX XXX"	2cca07454627cdb3808a6e75a721c1c7	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,5120,2560,80,40;t=1280,64,3840,640
+2/1 max-content column flexible row, overflow Hidden, text ""	fc9c7a867d7e373d8d8af58706925484	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150,0,0,19200,9600
+2/1 max-content column flexible row, overflow Hidden, text "XX XXX"	7b0f4e39c712a411f78f07e825b23339	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150,0,0,19200,9600;t=1280,64,3840,640
+2/1 max-content column flexible row, overflow Clip, text ""	95c40969aff16ba9d3ae9afd0d1ff254	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150
+2/1 max-content column flexible row, overflow Clip, text "XX XXX"	0bb962049ad9057855885b26742b09e9	0,0,15360,9600,320,150	0,0,1280,1536,20,24	1280,0,19200,9600,300,150;t=1280,64,3840,640
+3/7 stretched column automatic row, overflow Hidden, text ""	9b62d97b70c0b564613368ed5b495bfa	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513,0,0,14080,32853
+3/7 stretched column automatic row, overflow Hidden, text "XX XXX"	48be0eb8acacb8825359aca8c55f9e18	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513,0,0,14080,32853;t=1280,64,3840,640
+3/7 stretched column automatic row, overflow Clip, text ""	11e3784a3d7314bdf4da9a239126d09c	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column automatic row, overflow Clip, text "XX XXX"	41a3df1c7260e99feb076937b3be94a5	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 stretched column fixed row, overflow Hidden, text ""	cda0cf4b2210451fdcc2783e3fd0f719	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513,0,0,14080,32853
+3/7 stretched column fixed row, overflow Hidden, text "XX XXX"	10f7e437824bb303e46377e888f0d075	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513,0,0,14080,32853;t=1280,64,3840,640
+3/7 stretched column fixed row, overflow Clip, text ""	1e4f2be218562faf163960a815cdd537	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column fixed row, overflow Clip, text "XX XXX"	dc128ed4e789215f975f1eec59f82d72	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 stretched column flexible row, overflow Hidden, text ""	9a630e4f60a752cbd06d44717d3428dd	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513,0,0,14080,32853
+3/7 stretched column flexible row, overflow Hidden, text "XX XXX"	10b4786d2650888e65d50c3d29fdd2c9	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513,0,0,14080,32853;t=1280,64,3840,640
+3/7 stretched column flexible row, overflow Clip, text ""	93c98e97ff34d7520dfb84ea362f216d	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 stretched column flexible row, overflow Clip, text "XX XXX"	688a438465d03442ad4e610182826a2f	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 fixed column automatic row, overflow Hidden, text ""	b1860469dfa7b9d4e5f613e4a2f9337f	0,0,15360,11946,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187,0,0,5120,11946
+3/7 fixed column automatic row, overflow Hidden, text "XX XXX"	0d813d5e09b6a3e798c248247ea4ff6f	0,0,15360,11946,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187,0,0,5120,11946;t=1280,64,3840,640
+3/7 fixed column automatic row, overflow Clip, text ""	13f2b387cea0e62f0f3a0e76394c11bc	0,0,15360,11946,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187
+3/7 fixed column automatic row, overflow Clip, text "XX XXX"	ca9de2028ca23757ed490c5148e682d0	0,0,15360,11946,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187;t=1280,64,3840,640
+3/7 fixed column fixed row, overflow Hidden, text ""	90f683ba80ccf236da9d74f5581ee95b	0,0,15360,2560,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187,0,0,5120,11946
+3/7 fixed column fixed row, overflow Hidden, text "XX XXX"	53841804e5d4d85d8e5314b1991820fd	0,0,15360,2560,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187,0,0,5120,11946;t=1280,64,3840,640
+3/7 fixed column fixed row, overflow Clip, text ""	5b80178731ea50789b7c9f44fd30526d	0,0,15360,2560,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187
+3/7 fixed column fixed row, overflow Clip, text "XX XXX"	fd27f981f642b52a525acdf68f55e7a7	0,0,15360,2560,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187;t=1280,64,3840,640
+3/7 fixed column flexible row, overflow Hidden, text ""	aab1f98ddf7ea2386ccaa077713cc3b1	0,0,15360,9600,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187,0,0,5120,11946
+3/7 fixed column flexible row, overflow Hidden, text "XX XXX"	ad1b2d6b2b3fe26859841efec7b41512	0,0,15360,9600,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187,0,0,5120,11946;t=1280,64,3840,640
+3/7 fixed column flexible row, overflow Clip, text ""	50ae779a4a9ac19ef6c8f235e86db2d8	0,0,15360,9600,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187
+3/7 fixed column flexible row, overflow Clip, text "XX XXX"	d624f29bd3fd256a36586d7633f5f6a6	0,0,15360,9600,240,187	0,0,1280,1536,20,24	1280,0,5120,11946,80,187;t=1280,64,3840,640
+3/7 flexible column automatic row, overflow Hidden, text ""	a499387c4e87c345cab617a77ea9be1c	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513,0,0,14080,32853
+3/7 flexible column automatic row, overflow Hidden, text "XX XXX"	4958f54439833f803ecf04aeb803803e	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513,0,0,14080,32853;t=1280,64,3840,640
+3/7 flexible column automatic row, overflow Clip, text ""	3010b40838d8b49fd982f560bb234597	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column automatic row, overflow Clip, text "XX XXX"	6b7a4373031bfa245e07b1241818b9e4	0,0,15360,32853,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 flexible column fixed row, overflow Hidden, text ""	3e7e6b9cea96a12c76c230aba160f079	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513,0,0,14080,32853
+3/7 flexible column fixed row, overflow Hidden, text "XX XXX"	4bc6cedc3c4b34feb79264c6fed47083	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513,0,0,14080,32853;t=1280,64,3840,640
+3/7 flexible column fixed row, overflow Clip, text ""	c7b7da1751894d0ed41684c868b8b0af	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column fixed row, overflow Clip, text "XX XXX"	ca5567cb0b4eb9a66882e1265814e627	0,0,15360,2560,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 flexible column flexible row, overflow Hidden, text ""	25b7ae82ef8e06763934813dfaf85cb8	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513,0,0,14080,32853
+3/7 flexible column flexible row, overflow Hidden, text "XX XXX"	b2bd93485c05c409a72c78e012c4c7f4	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513,0,0,14080,32853;t=1280,64,3840,640
+3/7 flexible column flexible row, overflow Clip, text ""	ffdc70e8b6ddf5c42ff1644cfe9d94d6	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513
+3/7 flexible column flexible row, overflow Clip, text "XX XXX"	c0c0d063b4b5dd0d2fe3de8c57f4fa04	0,0,15360,9600,240,513	0,0,1280,1536,20,24	1280,0,14080,32853,220,513;t=1280,64,3840,640
+3/7 min-content column automatic row, overflow Hidden, text ""	750a37eb6dcc3c1be3aafbf14dff3a79	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24,0,0,658,1535
+3/7 min-content column automatic row, overflow Hidden, text "XX XXX"	b954607dfe3314503c9ce7bc14bb6fa3	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70,0,0,1920,4480;t=1280,64,1280,640/1280,832,1920,640
+3/7 min-content column automatic row, overflow Clip, text ""	60e3a92fa3e3f9879ec1df0cbd54c4bb	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24
+3/7 min-content column automatic row, overflow Clip, text "XX XXX"	6846b8d3c32349d2072415c80eff5a05	0,0,15360,4480,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70;t=1280,64,1280,640/1280,832,1920,640
+3/7 min-content column fixed row, overflow Hidden, text ""	506c5da0bbb5ff9a6699ddbf60f86fa0	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40,0,0,1097,2559
+3/7 min-content column fixed row, overflow Hidden, text "XX XXX"	9ba820dbdc8ad3a5712407d1d4e84359	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,30,40,0,0,1097,2559;t=1280,64,1280,640/1280,832,1920,640
+3/7 min-content column fixed row, overflow Clip, text ""	df5e90be7aa27ea31b8be956db649c14	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40
+3/7 min-content column fixed row, overflow Clip, text "XX XXX"	2b6e23815d9783a14b400c3da57e9f06	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70;t=1280,64,1280,640/1280,832,1920,640
+3/7 min-content column flexible row, overflow Hidden, text ""	6205a89e1524fbd743c8cfcd99611a8f	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150,0,0,4114,9599
+3/7 min-content column flexible row, overflow Hidden, text "XX XXX"	8864957effabd52b3f32768e7b78a297	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150,0,0,4114,9599;t=1280,64,3840,640
+3/7 min-content column flexible row, overflow Clip, text ""	1469fea0ded02908050ac82e4121ea1c	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150
+3/7 min-content column flexible row, overflow Clip, text "XX XXX"	2193a9486e682b32244901d4718c0174	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150;t=1280,64,3840,640
+3/7 max-content column automatic row, overflow Hidden, text ""	d65fcdad11491a774b595d255a55af18	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24,0,0,658,1535
+3/7 max-content column automatic row, overflow Hidden, text "XX XXX"	3f1d8edd036130df54d1a4d3a439a71d	0,0,15360,8960,240,140	0,0,1280,1536,20,24	1280,0,3840,8960,60,140,0,0,3840,8960;t=1280,64,3840,640
+3/7 max-content column automatic row, overflow Clip, text ""	a7c01d46ea656bf509899b0a498f2892	0,0,15360,1536,240,24	0,0,1280,1536,20,24	1280,0,658,1535,10,24
+3/7 max-content column automatic row, overflow Clip, text "XX XXX"	017b1afc6324605b3d5b23d78cd3fd01	0,0,15360,8960,240,140	0,0,1280,1536,20,24	1280,0,3840,8960,60,140;t=1280,64,3840,640
+3/7 max-content column fixed row, overflow Hidden, text ""	3884708e32d96a3c32d4547248b0bc73	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40,0,0,1097,2559
+3/7 max-content column fixed row, overflow Hidden, text "XX XXX"	ed982e0864c8721c03716203c1005e69	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,30,40,0,0,1097,2559;t=1280,64,1280,640/1280,832,1920,640
+3/7 max-content column fixed row, overflow Clip, text ""	4d4cdcb7d2170bc22ad39d7067f7e4d0	0,0,15360,2560,240,40	0,0,1280,1536,20,24	1280,0,1097,2559,17,40
+3/7 max-content column fixed row, overflow Clip, text "XX XXX"	ad3f495c64192cd73e4d13a28153f501	0,0,15360,2560,240,70	0,0,1280,1536,20,24	1280,0,1920,4480,30,70;t=1280,64,1280,640/1280,832,1920,640
+3/7 max-content column flexible row, overflow Hidden, text ""	c0909f25ce7773beb0252395ad8b39a2	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150,0,0,4114,9599
+3/7 max-content column flexible row, overflow Hidden, text "XX XXX"	9dc082768d6e903a3fe51c6171043b13	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150,0,0,4114,9599;t=1280,64,3840,640
+3/7 max-content column flexible row, overflow Clip, text ""	1e6701b21460f59c28f49693c5b3c5df	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150
+3/7 max-content column flexible row, overflow Clip, text "XX XXX"	e5f4a53f05cd88ec956a2e097d512c57	0,0,15360,9600,240,150	0,0,1280,1536,20,24	1280,0,4114,9599,64,150;t=1280,64,3840,640

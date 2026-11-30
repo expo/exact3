@@ -1,0 +1,340 @@
+positioned-contents-wrapper	Ltr, a block, then a positioned centred div, then Static contents 1 deep holding a positioned box and a span	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then a positioned centred div, then Static contents 3 deep holding a positioned box and a span	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then a positioned centred div, then Relative contents 1 deep holding a positioned box and a span	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then a positioned centred div, then Relative contents 3 deep holding a positioned box and a span	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then a positioned centred div, then Absolute contents 1 deep holding a positioned box and a span	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then a positioned centred div, then Absolute contents 3 deep holding a positioned box and a span	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then a positioned centred div, then Fixed contents 1 deep holding a positioned box and a span	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then a positioned centred div, then Fixed contents 3 deep holding a positioned box and a span	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then a positioned centred div, then Sticky contents 1 deep holding a positioned box and a span	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then a positioned centred div, then Sticky contents 3 deep holding a positioned box and a span	2 x 5760 -640
+positioned-contents-wrapper	Rtl, a block, then a positioned centred div, then Static contents 1 deep holding a positioned box and a span	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then a positioned centred div, then Static contents 3 deep holding a positioned box and a span	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then a positioned centred div, then Relative contents 1 deep holding a positioned box and a span	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then a positioned centred div, then Relative contents 3 deep holding a positioned box and a span	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then a positioned centred div, then Absolute contents 1 deep holding a positioned box and a span	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then a positioned centred div, then Absolute contents 3 deep holding a positioned box and a span	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then a positioned centred div, then Fixed contents 1 deep holding a positioned box and a span	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then a positioned centred div, then Fixed contents 3 deep holding a positioned box and a span	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then a positioned centred div, then Sticky contents 1 deep holding a positioned box and a span	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then a positioned centred div, then Sticky contents 3 deep holding a positioned box and a span	2 x 5760 12160
+positioned-contents-wrapper	Ltr, a block, then D D, then a span, then nothing	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then D D, then a span, then a block	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then D D, then text in contents, then nothing	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then D D, then text in contents, then a block	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then D s, then a span, then nothing	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then D s, then a span, then a block	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then D s, then text in contents, then nothing	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then D s, then text in contents, then a block	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then D D D, then a span, then nothing	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then D D D, then a span, then a block	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then D D D, then text in contents, then nothing	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then D D D, then text in contents, then a block	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then D none D, then a span, then nothing	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then D none D, then a span, then a block	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then D none D, then text in contents, then nothing	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then D none D, then text in contents, then a block	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then D c{} D, then a span, then nothing	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then D c{} D, then a span, then a block	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then D c{} D, then text in contents, then nothing	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then D c{} D, then text in contents, then a block	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then D c{D}, then a span, then nothing	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then D c{D}, then a span, then a block	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then D c{D}, then text in contents, then nothing	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then D c{D}, then text in contents, then a block	2 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then c{D D}, then a span, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then c{D D}, then a span, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then c{D D}, then text in contents, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then c{D D}, then text in contents, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then c{D} c{D}, then a span, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then c{D} c{D}, then a span, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then c{D} c{D}, then text in contents, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block, then c{D} c{D}, then text in contents, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then D D, then a span, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then D D, then a span, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then D D, then text in contents, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then D D, then text in contents, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then D s, then a span, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then D s, then a span, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then D s, then text in contents, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then D s, then text in contents, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then D D D, then a span, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then D D D, then a span, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then D D D, then text in contents, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then D D D, then text in contents, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then D none D, then a span, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then D none D, then a span, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then D none D, then text in contents, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then D none D, then text in contents, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then D c{} D, then a span, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then D c{} D, then a span, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then D c{} D, then text in contents, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then D c{} D, then text in contents, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then D c{D}, then a span, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then D c{D}, then a span, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then D c{D}, then text in contents, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then D c{D}, then text in contents, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then c{D D}, then a span, then nothing	4 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then c{D D}, then a span, then a block	4 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then c{D D}, then text in contents, then nothing	4 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then c{D D}, then text in contents, then a block	4 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then c{D} c{D}, then a span, then nothing	4 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then c{D} c{D}, then a span, then a block	4 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then c{D} c{D}, then text in contents, then nothing	4 x 5760 -640
+positioned-contents-wrapper	Ltr, a block in contents, then c{D} c{D}, then text in contents, then a block	4 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then D D, then a span, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then D D, then a span, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then D D, then text in contents, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then D D, then text in contents, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then D s, then a span, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then D s, then a span, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then D s, then text in contents, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then D s, then text in contents, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then D D D, then a span, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then D D D, then a span, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then D D D, then text in contents, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then D D D, then text in contents, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then D none D, then a span, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then D none D, then a span, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then D none D, then text in contents, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then D none D, then text in contents, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then D c{} D, then a span, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then D c{} D, then a span, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then D c{} D, then text in contents, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then D c{} D, then text in contents, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then D c{D}, then a span, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then D c{D}, then a span, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then D c{D}, then text in contents, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then D c{D}, then text in contents, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then c{D D}, then a span, then nothing	4 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then c{D D}, then a span, then a block	4 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then c{D D}, then text in contents, then nothing	4 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then c{D D}, then text in contents, then a block	4 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then c{D} c{D}, then a span, then nothing	4 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then c{D} c{D}, then a span, then a block	4 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then c{D} c{D}, then text in contents, then nothing	4 x 5760 -640
+positioned-contents-wrapper	Ltr, a span and a block, then c{D} c{D}, then text in contents, then a block	4 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then D D, then a span, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then D D, then a span, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then D D, then text in contents, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then D D, then text in contents, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then D s, then a span, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then D s, then a span, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then D s, then text in contents, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then D s, then text in contents, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then D D D, then a span, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then D D D, then a span, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then D D D, then text in contents, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then D D D, then text in contents, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then D none D, then a span, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then D none D, then a span, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then D none D, then text in contents, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then D none D, then text in contents, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then D c{} D, then a span, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then D c{} D, then a span, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then D c{} D, then text in contents, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then D c{} D, then text in contents, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then D c{D}, then a span, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then D c{D}, then a span, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then D c{D}, then text in contents, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then D c{D}, then text in contents, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then c{D D}, then a span, then nothing	4 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then c{D D}, then a span, then a block	4 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then c{D D}, then text in contents, then nothing	4 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then c{D D}, then text in contents, then a block	4 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then c{D} c{D}, then a span, then nothing	4 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then c{D} c{D}, then a span, then a block	4 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then c{D} c{D}, then text in contents, then nothing	4 x 5760 -640
+positioned-contents-wrapper	Ltr, a positioned box and a block, then c{D} c{D}, then text in contents, then a block	4 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then D D, then a span, then nothing	2 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then D D, then a span, then a block	2 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then D D, then text in contents, then nothing	2 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then D D, then text in contents, then a block	2 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then D s, then a span, then nothing	2 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then D s, then a span, then a block	2 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then D s, then text in contents, then nothing	2 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then D s, then text in contents, then a block	2 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then D D D, then a span, then nothing	2 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then D D D, then a span, then a block	2 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then D D D, then text in contents, then nothing	2 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then D D D, then text in contents, then a block	2 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then D none D, then a span, then nothing	2 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then D none D, then a span, then a block	2 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then D none D, then text in contents, then nothing	2 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then D none D, then text in contents, then a block	2 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then D c{} D, then a span, then nothing	2 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then D c{} D, then a span, then a block	2 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then D c{} D, then text in contents, then nothing	2 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then D c{} D, then text in contents, then a block	2 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then D c{D}, then a span, then nothing	2 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then D c{D}, then a span, then a block	2 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then D c{D}, then text in contents, then nothing	2 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then D c{D}, then text in contents, then a block	2 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then c{D D}, then a span, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then c{D D}, then a span, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then c{D D}, then text in contents, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then c{D D}, then text in contents, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then c{D} c{D}, then a span, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then c{D} c{D}, then a span, then a block	3 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then c{D} c{D}, then text in contents, then nothing	3 x 5760 -640
+positioned-contents-wrapper	Ltr, an empty block, then c{D} c{D}, then text in contents, then a block	3 x 5760 -640
+positioned-contents-wrapper	Rtl, a block, then D D, then a span, then nothing	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then D D, then a span, then a block	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then D D, then text in contents, then nothing	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then D D, then text in contents, then a block	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then D s, then a span, then nothing	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then D s, then a span, then a block	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then D s, then text in contents, then nothing	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then D s, then text in contents, then a block	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then D D D, then a span, then nothing	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then D D D, then a span, then a block	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then D D D, then text in contents, then nothing	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then D D D, then text in contents, then a block	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then D none D, then a span, then nothing	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then D none D, then a span, then a block	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then D none D, then text in contents, then nothing	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then D none D, then text in contents, then a block	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then D c{} D, then a span, then nothing	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then D c{} D, then a span, then a block	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then D c{} D, then text in contents, then nothing	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then D c{} D, then text in contents, then a block	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then D c{D}, then a span, then nothing	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then D c{D}, then a span, then a block	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then D c{D}, then text in contents, then nothing	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then D c{D}, then text in contents, then a block	2 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then c{D D}, then a span, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then c{D D}, then a span, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then c{D D}, then text in contents, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then c{D D}, then text in contents, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then c{D} c{D}, then a span, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then c{D} c{D}, then a span, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then c{D} c{D}, then text in contents, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block, then c{D} c{D}, then text in contents, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then D D, then a span, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then D D, then a span, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then D D, then text in contents, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then D D, then text in contents, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then D s, then a span, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then D s, then a span, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then D s, then text in contents, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then D s, then text in contents, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then D D D, then a span, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then D D D, then a span, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then D D D, then text in contents, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then D D D, then text in contents, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then D none D, then a span, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then D none D, then a span, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then D none D, then text in contents, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then D none D, then text in contents, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then D c{} D, then a span, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then D c{} D, then a span, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then D c{} D, then text in contents, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then D c{} D, then text in contents, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then D c{D}, then a span, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then D c{D}, then a span, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then D c{D}, then text in contents, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then D c{D}, then text in contents, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then c{D D}, then a span, then nothing	4 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then c{D D}, then a span, then a block	4 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then c{D D}, then text in contents, then nothing	4 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then c{D D}, then text in contents, then a block	4 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then c{D} c{D}, then a span, then nothing	4 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then c{D} c{D}, then a span, then a block	4 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then c{D} c{D}, then text in contents, then nothing	4 x 5760 12160
+positioned-contents-wrapper	Rtl, a block in contents, then c{D} c{D}, then text in contents, then a block	4 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then D D, then a span, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then D D, then a span, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then D D, then text in contents, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then D D, then text in contents, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then D s, then a span, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then D s, then a span, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then D s, then text in contents, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then D s, then text in contents, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then D D D, then a span, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then D D D, then a span, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then D D D, then text in contents, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then D D D, then text in contents, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then D none D, then a span, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then D none D, then a span, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then D none D, then text in contents, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then D none D, then text in contents, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then D c{} D, then a span, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then D c{} D, then a span, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then D c{} D, then text in contents, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then D c{} D, then text in contents, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then D c{D}, then a span, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then D c{D}, then a span, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then D c{D}, then text in contents, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then D c{D}, then text in contents, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then c{D D}, then a span, then nothing	4 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then c{D D}, then a span, then a block	4 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then c{D D}, then text in contents, then nothing	4 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then c{D D}, then text in contents, then a block	4 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then c{D} c{D}, then a span, then nothing	4 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then c{D} c{D}, then a span, then a block	4 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then c{D} c{D}, then text in contents, then nothing	4 x 5760 12160
+positioned-contents-wrapper	Rtl, a span and a block, then c{D} c{D}, then text in contents, then a block	4 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then D D, then a span, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then D D, then a span, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then D D, then text in contents, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then D D, then text in contents, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then D s, then a span, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then D s, then a span, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then D s, then text in contents, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then D s, then text in contents, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then D D D, then a span, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then D D D, then a span, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then D D D, then text in contents, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then D D D, then text in contents, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then D none D, then a span, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then D none D, then a span, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then D none D, then text in contents, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then D none D, then text in contents, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then D c{} D, then a span, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then D c{} D, then a span, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then D c{} D, then text in contents, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then D c{} D, then text in contents, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then D c{D}, then a span, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then D c{D}, then a span, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then D c{D}, then text in contents, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then D c{D}, then text in contents, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then c{D D}, then a span, then nothing	4 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then c{D D}, then a span, then a block	4 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then c{D D}, then text in contents, then nothing	4 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then c{D D}, then text in contents, then a block	4 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then c{D} c{D}, then a span, then nothing	4 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then c{D} c{D}, then a span, then a block	4 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then c{D} c{D}, then text in contents, then nothing	4 x 5760 12160
+positioned-contents-wrapper	Rtl, a positioned box and a block, then c{D} c{D}, then text in contents, then a block	4 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then D D, then a span, then nothing	2 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then D D, then a span, then a block	2 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then D D, then text in contents, then nothing	2 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then D D, then text in contents, then a block	2 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then D s, then a span, then nothing	2 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then D s, then a span, then a block	2 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then D s, then text in contents, then nothing	2 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then D s, then text in contents, then a block	2 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then D D D, then a span, then nothing	2 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then D D D, then a span, then a block	2 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then D D D, then text in contents, then nothing	2 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then D D D, then text in contents, then a block	2 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then D none D, then a span, then nothing	2 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then D none D, then a span, then a block	2 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then D none D, then text in contents, then nothing	2 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then D none D, then text in contents, then a block	2 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then D c{} D, then a span, then nothing	2 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then D c{} D, then a span, then a block	2 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then D c{} D, then text in contents, then nothing	2 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then D c{} D, then text in contents, then a block	2 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then D c{D}, then a span, then nothing	2 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then D c{D}, then a span, then a block	2 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then D c{D}, then text in contents, then nothing	2 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then D c{D}, then text in contents, then a block	2 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then c{D D}, then a span, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then c{D D}, then a span, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then c{D D}, then text in contents, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then c{D D}, then text in contents, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then c{D} c{D}, then a span, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then c{D} c{D}, then a span, then a block	3 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then c{D} c{D}, then text in contents, then nothing	3 x 5760 12160
+positioned-contents-wrapper	Rtl, an empty block, then c{D} c{D}, then text in contents, then a block	3 x 5760 12160

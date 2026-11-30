@@ -1,0 +1,20 @@
+positioned-box-ending-a-run	Ltr, a block then a positioned centred div, then contents holding a block, then nothing	2 x 5760 -640
+positioned-box-ending-a-run	Ltr, a block then a positioned centred div, then contents holding a block, then a block	2 x 5760 -640
+positioned-box-ending-a-run	Ltr, a block then a positioned centred div, then contents holding a block, then a span	2 x 5760 -640
+positioned-box-ending-a-run	Ltr, a block then a positioned centred div, then contents holding nothing, then nothing	2 x 5760 -640
+positioned-box-ending-a-run	Ltr, a block then a positioned centred div, then contents holding nothing, then a block	2 x 5760 -640
+positioned-box-ending-a-run	Ltr, a block then a positioned centred div, then contents holding contents holding a block, then nothing	2 x 5760 -640
+positioned-box-ending-a-run	Ltr, a block then a positioned centred div, then contents holding contents holding a block, then a block	2 x 5760 -640
+positioned-box-ending-a-run	Ltr, a block then a positioned centred div, then contents holding contents holding a block, then a span	2 x 5760 -640
+positioned-box-ending-a-run	Ltr, a block then a positioned centred div, then contents holding contents holding nothing, then nothing	2 x 5760 -640
+positioned-box-ending-a-run	Ltr, a block then a positioned centred div, then contents holding contents holding nothing, then a block	2 x 5760 -640
+positioned-box-ending-a-run	Rtl, a block then a positioned centred div, then contents holding a block, then nothing	2 x 5760 12160
+positioned-box-ending-a-run	Rtl, a block then a positioned centred div, then contents holding a block, then a block	2 x 5760 12160
+positioned-box-ending-a-run	Rtl, a block then a positioned centred div, then contents holding a block, then a span	2 x 5760 12160
+positioned-box-ending-a-run	Rtl, a block then a positioned centred div, then contents holding nothing, then nothing	2 x 5760 12160
+positioned-box-ending-a-run	Rtl, a block then a positioned centred div, then contents holding nothing, then a block	2 x 5760 12160
+positioned-box-ending-a-run	Rtl, a block then a positioned centred div, then contents holding contents holding a block, then nothing	2 x 5760 12160
+positioned-box-ending-a-run	Rtl, a block then a positioned centred div, then contents holding contents holding a block, then a block	2 x 5760 12160
+positioned-box-ending-a-run	Rtl, a block then a positioned centred div, then contents holding contents holding a block, then a span	2 x 5760 12160
+positioned-box-ending-a-run	Rtl, a block then a positioned centred div, then contents holding contents holding nothing, then nothing	2 x 5760 12160
+positioned-box-ending-a-run	Rtl, a block then a positioned centred div, then contents holding contents holding nothing, then a block	2 x 5760 12160

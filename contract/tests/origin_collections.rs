@@ -289,6 +289,16 @@ fn origin_entry_points_refuse_at_declaration() {
     }
 
     let cli_source = entries.0.join("app.contract");
+    let script_source = concat!(
+        "shape Note\n",
+        "  id: string\n",
+        "  title: string\n",
+        "collection notes: Note key id origin\n",
+        "  order (id)\n",
+        "test \"sample\"\n",
+        "  reload\n",
+    );
+    let script_path = entries.write("sample.test.contract", script_source);
     for arguments in [
         &["symbols"][..],
         &["symbols", "--editor"],
@@ -296,13 +306,19 @@ fn origin_entry_points_refuse_at_declaration() {
         &["fmt", "--check"],
         &["fmt", "--stdout"],
         &["fmt", "--uses"],
+        &["test"],
     ] {
+        let input = if arguments[0] == "test" {
+            &script_path
+        } else {
+            &cli_source
+        };
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
             .args(arguments)
-            .arg(&cli_source)
+            .arg(input)
             .output()
             .unwrap();
-        assert_eq!(output.status.code(), Some(1), "{arguments:?}");
+        assert_eq!(output.status.code(), Some(1), "{arguments:?}: {output:?}");
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert_eq!(stderr.lines().count(), 1, "{arguments:?}: {stderr}");
         assert!(stderr.contains(":4:1 [lower-collection-port] no target carries the collection port yet for `notes`"), "{arguments:?}: {stderr}");
@@ -318,6 +334,124 @@ fn origin_entry_points_refuse_at_declaration() {
     }
 }
 
+#[test]
+fn conditional_put_field_lowers_and_opens() {
+    use exact_plan::collection::Operation;
+
+    let source = SOURCE.replace(
+        "write notes.put(Note(id=n.id, title=draft))",
+        "write notes.put(Note(id=n.id, title=(draft == \"\" ? \"a\" : \"b\")))",
+    );
+    assert_ne!(source, SOURCE);
+    let file = contract_syntax::parse(&source).unwrap();
+    let selected = open_selected_with_and_without_provenance(&file);
+    let site = selected
+        .declaration()
+        .sites
+        .iter()
+        .find(|site| site.operation == Operation::Put)
+        .unwrap();
+    assert!(selected
+        .plan()
+        .code(site.argument)
+        .contains(&(exact_plan::Opcode::JumpIfFalse as u8)));
+}
+
+#[test]
+fn lifted_write_result_keeps_its_child_scope_and_slots() {
+    use exact_plan::collection::Operation;
+    use exact_plan::{Opcode, TypeKind};
+
+    let source = r#"shape Note
+  id: string
+collection notes: Note key id origin
+  order (id)
+component App
+  state saved = false
+  view
+    Child()
+component Child
+  action edit
+    write saved = notes.remove("a")
+  view
+    text "ok"
+"#;
+    let file = contract_syntax::parse(source).unwrap();
+    contract_types::check(&file, contract_lower::tags::style).unwrap();
+    let same_component = source.replace(
+        "component Child\n",
+        "component Child\n  state saved = false\n",
+    );
+    let file = contract_syntax::parse(&same_component).unwrap();
+    let refusal = contract_types::check(&file, contract_lower::tags::style)
+        .err()
+        .unwrap();
+    assert_eq!(
+        (refusal.id, refusal.span.line, refusal.span.col),
+        ("type-write-result-name", 12, 11)
+    );
+
+    // The port requires a window. Keep the same names and action placement.
+    let source = source.replace(
+        "    Child()\n",
+        "    column\n      Child()\n      list virtualized=true height=384 estimated-item-height=48\n        for n in notes\n          text n.id\n",
+    ).replace("    text \"ok\"\n", "    button \"Edit\" press=edit\n");
+    let file = contract_syntax::parse(&source).unwrap();
+    let opened = open_selected_with_and_without_provenance(&file);
+    let plan = opened.plan();
+    let [site] = opened.declaration().sites.as_slice() else {
+        panic!("expected one lifted write placement");
+    };
+    assert_eq!(site.operation, Operation::Remove);
+    let action = plan.action(site.action);
+    assert!(plan.str(action.name).starts_with("edit#"), "{action:?}");
+    assert_eq!(
+        &plan.code(action.body)[site.statement_offset as usize..][..2],
+        [Opcode::None as u8, Opcode::Pop as u8],
+    );
+    let result = plan.slot(site.result.unwrap());
+    let pending = plan.slot(site.pending.unwrap());
+    let parent = plan
+        .slots
+        .iter()
+        .find(|slot| plan.str(slot.name) == "saved")
+        .unwrap();
+    assert_eq!(plan.type_(parent.ty).kind, TypeKind::Bool);
+    assert_eq!(
+        plan.code(parent.init),
+        [Opcode::Bool as u8, 0, Opcode::Return as u8]
+    );
+    assert_eq!(plan.type_(result.ty).kind, TypeKind::Option);
+    assert_eq!(plan.type_(pending.ty).kind, TypeKind::Bool);
+    assert_ne!(plan.str(result.name), "saved");
+    assert_ne!(plan.str(pending.name), "saved");
+}
+
+fn open_selected_with_and_without_provenance(
+    file: &contract_syntax::File,
+) -> exact_plan::collection::CollectionPlan {
+    use contract_lower::LoweredPlan::Collection;
+    use exact_plan::collection::{Admission, CollectionPlan};
+
+    let checked = contract_types::check_all(file, true, contract_lower::tags::style, None).unwrap();
+    let analysis = contract_analyze::check(&checked).unwrap();
+    let Collection(release, bytes) =
+        contract_lower::lower_with_collection_port(&checked, &analysis, None).unwrap()
+    else {
+        panic!("expected the release collection envelope");
+    };
+    let (Collection(development, mapped_bytes), _) =
+        contract_lower::lower_with_collection_port_mapped(&checked, &analysis, None).unwrap()
+    else {
+        panic!("expected the development collection envelope");
+    };
+    assert_eq!(bytes, mapped_bytes);
+    let opened = CollectionPlan::decode(&bytes, Admission::Open).unwrap();
+    assert_eq!(opened, release);
+    assert_eq!(opened, development);
+    opened
+}
+
 struct Sources(std::path::PathBuf);
 
 impl Sources {
@@ -325,7 +459,8 @@ impl Sources {
         let dir =
             std::env::temp_dir().join(format!("origin-collections-{case}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
+        // The compiler reports canonical paths, and macOS's temporary directory is a symlink.
+        Self(dir.canonicalize().unwrap())
     }
 
     fn write(&self, file: &str, source: &str) -> std::path::PathBuf {

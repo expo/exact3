@@ -1,0 +1,10 @@
+[package]
+name = "exact-game-physics-heightfields"
+description = "Sampled terrain for spatial rigid bodies."
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+exact-game-math.workspace = true
+exact-game-physics-3d.workspace = true

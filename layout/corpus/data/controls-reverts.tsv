@@ -33,3 +33,25 @@ inline-repairs	closing edges out of a soft wrap's fit	148	6	pieces
 inline-repairs	hanging space out of piece overflow	148	8	scroll-width
 inline-repairs	corpus reading: glyphless text at the content edge	148	4	lines
 inline-repairs	corpus reading: a newline line as a zero-width rectangle	148	6	lines
+grid-rtl-static-position	a box with automatic insets aligned in the space its containing block leaves around the static position (reverted: in the static rectangle alone)	1252	176	x
+grid-rtl-static-position	a static position resolved by the box that is the containing block, with its own padding box and direction (reverted: resolved by the grid that exports it)	1252	88	x
+grid-rtl-static-position	an exported static rectangle read from its exporter's inline start (reverted: from the physical left, by the containing block)	1252	184	x
+grid-ratio-heights	the row's size through the ratio as the item's contribution at both content keywords, under a stated minimum and in an item that scrolls	990	49	width
+rtl-static-positions	an out-of-flow box's place is no content of its line: white space before it at a line's end trails, also before a box that ends the run its text began	360	40	x
+space-before-a-positioned-box	an out-of-flow box's place is no content of its line (reverted: an atomic inline with a fragment)	6824	1276	x
+space-before-a-positioned-box	white-space collapsing reads past a place	6824	319	piece-width
+space-before-a-positioned-box	a line's leading collapsible spaces are removed past a place	6824	286	height
+space-before-a-positioned-box	white space before a place that ends a line trails by its own white-space, not the place's	6824	58	x
+space-before-a-positioned-box	white space a reordered line keeps before its last places is reset	6824	46	x
+space-before-a-positioned-box	a wrap the text allows where a place stands may fall on either side of it	6824	504	x
+space-before-a-positioned-box	a soft hyphen taken before a place draws its hyphen	6824	96	x
+space-before-a-positioned-box	a paragraph's last break stays its end where an empty inline box and a place end it	6824	128	x
+space-before-a-positioned-box	a character the reordering removed is painted beside the cell after it, at that cell's level	6824	203	piece-x
+space-before-a-positioned-box	an empty inline box before a block-level positioned box on a line is content before it	6824	48	y
+positioned-box-ending-a-run	what follows the last child of a display: contents element is what follows the element	892	8	x
+positioned-box-ending-a-run	a positioned box stays in the inline run whose in-flow inline content stands before it	892	164	x
+positioned-box-ending-a-run	a block-level positioned box opens the inline run of the inline content that follows it	892	54	x
+positioned-box-ending-a-run	a display: contents sibling is inline content only where it holds some (reverted: wherever one follows)	892	20	x
+positioned-box-ending-a-run	a block-level positioned box in an inline run is aligned about its static position	892	144	x
+static-position-alignments	a safe start is held at the start of the space its containing block leaves (reverted: the static rectangle's start edge)	2088	36	x
+static-position-alignments	a static midpoint outside the containing block leaves an empty space at the midpoint (reverted: the space measured back across the edge)	2088	16	x

@@ -1,0 +1,7 @@
+component App
+  mutation answer as shape number
+  derive shown = match answer { case some(n) => n, case none => 0 }
+  action ask
+    send answer = read(7)
+  view
+    text shown.toString()

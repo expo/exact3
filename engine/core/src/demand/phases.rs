@@ -26,10 +26,93 @@ impl CoreSession {
     pub fn derive(&mut self, expr: Expr) -> Result<CellId, CoreFault> {
         self.demand.define(Some(expr), None, None)
     }
-    /// A retained mounted read writes its final scalar into this scene text slot.
+    /// A retained mounted read writes its final scalar into this scene text slot. The
+    /// binding is defined and indexed by its live node, or refused with nothing left: no
+    /// fallible step falls between the definition and its entry (`1190/binding-lifetime`).
     pub fn text_binding(&mut self, input: CellId, node: SlotId) -> Result<CellId, CoreFault> {
-        self.demand
-            .define(Some(Expr::Read(input)), None, Some(node))
+        #[cfg(test)]
+        let dead = self.seeds.bind_dead;
+        #[cfg(not(test))]
+        let dead = false;
+        if !dead && !self.arena.contains(node) {
+            return Err(CoreFault::StaleSlot);
+        }
+        let mut bound = self
+            .text_bindings
+            .get(node.bits())
+            .cloned()
+            .unwrap_or_default();
+        let define = |s: &mut Self| s.demand.define(Some(Expr::Read(input)), None, Some(node));
+        #[cfg(test)]
+        let early = if self.seeds.define_first {
+            Some(define(self)?)
+        } else {
+            None
+        };
+        #[cfg(test)]
+        if core::mem::take(&mut self.seeds.refuse_binding_index) {
+            return Err(CoreFault::AllocationRefused);
+        }
+        bound.try_reserve(1)?;
+        #[cfg(test)]
+        let id = match early {
+            Some(id) => id,
+            None => define(self)?,
+        };
+        #[cfg(not(test))]
+        let id = define(self)?;
+        bound.push(id);
+        self.text_bindings.put(node.bits(), bound);
+        Ok(id)
+    }
+    /// A removed node ends the mounted bindings that write it and leaves the index, in the
+    /// removing turn and journaled with it, so no subscription outlives its node and the
+    /// index holds live nodes only (`1190/binding-lifetime`).
+    pub(crate) fn end_bindings(&mut self, node: SlotId) -> Result<(), CoreFault> {
+        #[cfg(test)]
+        if self.seeds.keep_bindings {
+            return Ok(());
+        }
+        let Some(entry) = self.text_bindings.get(node.bits()).cloned() else {
+            return Ok(());
+        };
+        let bound = &entry[..];
+        #[cfg(test)]
+        let bound = &bound[..bound.len().min(if self.seeds.release_first {
+            1
+        } else {
+            usize::MAX
+        })];
+        for &id in bound {
+            let roots = self.demand.get(id)?.state.roots[RootKind::MountedBinding as usize];
+            for _ in 0..roots {
+                push(&mut self.evaluation.released, id)?;
+                let journal = &mut self.scratch.journal;
+                self.demand
+                    .root(id, RootKind::MountedBinding, false, journal)?;
+            }
+        }
+        #[cfg(test)]
+        if self.seeds.keep_index {
+            return Ok(());
+        }
+        self.scratch.journal.binding_removed(node.bits(), entry)?;
+        self.text_bindings.remove(node.bits());
+        Ok(())
+    }
+    /// Whether `id` is a binding of a live node whose removal no turn has staged.
+    fn bound(&self, id: CellId, node: SlotId) -> bool {
+        #[cfg(test)]
+        if self.seeds.retain_staged {
+            return self.arena.contains(node);
+        }
+        self.arena.contains(node)
+            && (self.text_bindings.get(node.bits())).is_some_and(|b| b.contains(&id))
+    }
+    /// How many nodes the index of text bindings holds an entry for.
+    #[doc(hidden)]
+    pub fn text_binding_nodes(&self) -> usize {
+        self.text_bindings.iter().count()
     }
     pub fn committed(&self, id: CellId) -> Option<Sample> {
         self.demand.get(id).ok()?.state.committed.map(|m| m.sample)
@@ -334,9 +417,22 @@ impl Turn<'_> {
             ) {
                 return Err(CoreFault::InvalidPlan);
             }
+            // A binding whose node is gone, or whose removal this turn staged, has nothing
+            // to write.
+            let output = s.demand.get(id)?.output;
+            if kind == RootKind::MountedBinding && output.is_some_and(|n| !s.bound(id, n)) {
+                return Err(CoreFault::StaleSlot);
+            }
             if kind == RootKind::MountedBinding && s.root_count(id, kind) == 0 {
                 s.demand.get(id)?;
                 s.demand.cells[id.0].mount_mark = s.evaluation.stamp;
+            }
+            #[cfg(test)]
+            if s.seeds.retain_once
+                && kind == RootKind::MountedBinding
+                && s.root_count(id, kind) != 0
+            {
+                return Ok(());
             }
             s.attach(id, kind)
         })

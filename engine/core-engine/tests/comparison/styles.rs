@@ -608,15 +608,18 @@ fn shadow_admission_requires_a_carrier_for_each_painted_layer() {
         let set = exact_kernel::style::BoxShadows::parse(shadow).unwrap();
         assert_eq!(set.shadows().is_empty(), empty);
         let gaps = exact_core_link::admit(&p).unwrap().missing;
-        if empty {
-            assert!(gaps.is_empty(), "{gaps:?}");
-            let (mut a, mut b) = hosts(&p, false).unwrap();
-            let mut run = Run::default();
-            open(&mut run, &mut a, &mut b);
-            assert!(run.class() < 2, "{:?} {:?}", run.other, run.summed);
-        } else {
-            assert_eq!(gaps.get("value.style.box_shadow"), Some(&1));
-        }
+        assert!(gaps.is_empty(), "{gaps:?}");
+        let session = exact_core_link::boot(&p, 7, Default::default()).unwrap();
+        let row = session.reader().node_at(0).unwrap();
+        let paint = session.style_reader().paint(0, &row, [120., 40.]);
+        assert_eq!(
+            paint.as_ref().map_or(0, |p| p.shadows.len()),
+            set.shadows().len()
+        );
+        let (mut a, mut b) = hosts(&p, false).unwrap();
+        let mut run = Run::default();
+        open(&mut run, &mut a, &mut b);
+        assert!(run.class() < 2, "{:?} {:?}", run.other, run.summed);
     }
 }
 

@@ -1,6 +1,8 @@
 import { assertBunVersion } from '../web/bun-pin.mjs';
 assertBunVersion();
 import assert from 'node:assert/strict';
+import { copyFile, mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 
 /** Selects one Cargo-reported artifact path for an exact target name and kind. */
 export function artifactPath(messages, { name, kind, extension, executable = false }) {
@@ -11,7 +13,7 @@ export function artifactPath(messages, { name, kind, extension, executable = fal
   return paths[0];
 }
 
-/** Builds with Cargo and returns the one artifact path Cargo reports for `selection`. */
+/** Builds with Cargo and returns the path for each selected target, in request order. */
 export async function cargoArtifact(args, selection, { cwd, env = {} } = {}) {
   assert(!args.some(arg => arg === '--message-format' || arg.startsWith('--message-format=')), 'cargoArtifact owns --message-format');
   const separator = args.indexOf('--');
@@ -33,7 +35,22 @@ export async function cargoArtifact(args, selection, { cwd, env = {} } = {}) {
   const messages = text.split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line));
   for (const row of messages) if (row.reason === 'compiler-message' && row.message?.rendered) await Bun.stderr.write(row.message.rendered);
   assert.equal(code, 0, `${command.join(' ')} failed`);
-  return artifactPath(messages, selection);
+  return Array.isArray(selection) ? selection.map(target => artifactPath(messages, target)) : artifactPath(messages, selection);
+}
+
+/** The delivery compiler modules retained for the link checks, grouped by Cargo target kind. */
+export const compilerCache = (target, kind) => join(target, `compiler-${kind}`);
+
+/** Builds the page's module and keeps the compiler bytes used by its delivery link checks. */
+export async function pageWasm(args, pkg, example, env, keep) {
+  const name = example ?? pkg.replaceAll('-', '_'), kind = example ? 'example' : 'cdylib';
+  const path = await cargoArtifact(args, { name, kind, extension: 'wasm' }, { env });
+  if (keep) {
+    const dir = compilerCache(env.CARGO_TARGET_DIR, kind);
+    await mkdir(dir, { recursive: true });
+    await copyFile(path, join(dir, name + '.wasm'));
+  }
+  return path;
 }
 
 function cli(argv) {

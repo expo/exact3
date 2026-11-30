@@ -219,53 +219,81 @@ fn seeded_sites_fuel_and_wire_operands() {
     );
     let (artifact, _) =
         compile_and_verify::<Realm>(&src, Mode::Module, &Default::default()).unwrap();
-    let mut saw_back = false;
-    for f in artifact.functions {
-        let mut used = vec![];
-        let mut i = 0;
-        let mut since = 0;
-        let mut prev = Op::Return;
-        while i < f.code.len() {
-            let start = i;
-            let wide = f.code[i] == WIDE;
-            i += usize::from(wide);
-            let op = Op::decode(f.code[i]).unwrap();
-            i += 1;
-            if start == 0 {
-                assert_eq!(op, Op::CheckFuel)
-            }
-            let mut args = vec![];
-            for kind in op.operands() {
-                let a = if wide {
-                    let a = u32::from_le_bytes(f.code[i..i + 4].try_into().unwrap());
-                    i += 4;
-                    a
-                } else {
-                    let a = f.code[i];
-                    i += 1;
-                    a as u32
-                };
-                args.push(a);
-                if *kind == Operand::Site {
-                    used.push(a)
+    let module = exact_js_syntax::parse(&src, Mode::Module, &Default::default()).unwrap();
+    let earlier = exact_js_compile::compile_artifact_with_helpers(&module).unwrap();
+    for (markers, artifact) in [(false, artifact), (true, earlier)] {
+        let mut saw_back = false;
+        let mut longest = 0;
+        for f in artifact.functions {
+            let mut used = vec![];
+            let mut i = 0;
+            let mut since = 0;
+            let mut prev = Op::Return;
+            while i < f.code.len() {
+                let start = i;
+                let wide = f.code[i] == WIDE;
+                i += usize::from(wide);
+                let op = Op::decode(f.code[i]).unwrap();
+                i += 1;
+                if markers && start == 0 {
+                    assert_eq!(op, Op::CheckFuel)
                 }
+                let mut args = vec![];
+                for kind in op.operands() {
+                    let a = if wide {
+                        let a = u32::from_le_bytes(f.code[i..i + 4].try_into().unwrap());
+                        i += 4;
+                        a
+                    } else {
+                        let a = f.code[i];
+                        i += 1;
+                        a as u32
+                    };
+                    args.push(a);
+                    if *kind == Operand::Site {
+                        used.push(a)
+                    }
+                }
+                if op == Op::CheckFuel {
+                    since = 0
+                } else {
+                    since += 1;
+                    longest = longest.max(since);
+                    if markers {
+                        assert!(since <= 1024)
+                    }
+                }
+                if op == Op::Jump && (args[0] as usize) < start {
+                    assert_eq!(prev, Op::CheckFuel);
+                    saw_back = true;
+                }
+                prev = op;
             }
-            if op == Op::CheckFuel {
-                since = 0
-            } else {
-                since += 1;
-                assert!(since <= 1024)
-            }
-            if op == Op::Jump && (args[0] as usize) < start {
-                assert_eq!(prev, Op::CheckFuel);
-                saw_back = true;
-            }
-            prev = op;
+            used.sort_unstable();
+            assert_eq!(used, (0..f.sites).collect::<Vec<_>>());
         }
-        used.sort_unstable();
-        assert_eq!(used, (0..f.sites).collect::<Vec<_>>());
+        assert!(saw_back);
+        if !markers {
+            assert!(longest > 1024);
+        }
     }
-    assert!(saw_back);
+    // The span still stops before the budget is exceeded, even on the
+    // straight-line part that no longer contains periodic markers.
+    for budget in [301, 2408] {
+        let mut r = realm(
+            &src,
+            Mode::Module,
+            Limits {
+                call_fuel: budget,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            call(&mut r, &Shape::Number),
+            CallOutcome::Settled(Err(Failure::Limit(LimitKind::Fuel)))
+        );
+        assert_eq!(r.fuel_spent(), budget);
+    }
 }
 
 #[test]

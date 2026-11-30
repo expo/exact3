@@ -1377,3 +1377,6 @@ fn saving_each_tick_preserves_the_front_and_the_held_trajectory() {
 }
 
 include!("prescribed_families.rs");
+include!("contact_product.rs");
+
+include!("drawn_reductions.rs");

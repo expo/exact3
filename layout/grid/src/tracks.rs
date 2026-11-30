@@ -1,8 +1,31 @@
-use crate::style::reads_basis;
 use exact_layout::*;
 use std::ops::Range;
 
 pub(crate) const ONE_FR: i128 = 1 << 43;
+
+/// A definite grid accumulates its flex factors in track order. The fixed
+/// weight scale is a power of two, so it can be kept across this conversion.
+pub(crate) fn add_fr_weight(sum: i128, weight: i128) -> i128 {
+    (sum as f32 + weight as f32) as i128
+}
+
+#[derive(Default)]
+pub(crate) struct FrRemainder(f32);
+
+impl FrRemainder {
+    /// The fraction and the carried sub-unit share have binary32 precision.
+    /// A frozen minimum spends the carry only if the share reaches its base.
+    pub fn expand(&mut self, space: i64, sum: i128, weight: i128, base: LayoutUnit) -> LayoutUnit {
+        let fraction = space as f32 / (sum as f32 / ONE_FR as f32);
+        let pending = fraction * (weight as f32 / ONE_FR as f32) + self.0;
+        let raw = (pending + f32::EPSILON) as i64;
+        if raw < i64::from(base.raw()) {
+            return base;
+        }
+        self.0 = pending - raw as f32;
+        unit(raw)
+    }
+}
 
 pub(crate) fn share(total: i64, weight: i128, denominator: i128) -> i64 {
     if total <= i64::from(i32::MAX)
@@ -76,14 +99,17 @@ fn breadth(
 }
 
 fn track_reads_basis(track: &GridTrackSize, calc: &CalcTable) -> bool {
-    let reads = |track: &GridTrackSize| match track {
-        GridTrackSize::Length(v) | GridTrackSize::FitContent(v) => reads_basis(*v, calc),
-        GridTrackSize::MinLength(values) => values.iter().any(|&v| reads_basis(v, calc)),
-        _ => false,
-    };
+    #[inline(never)]
+    fn reads(track: &GridTrackSize, calc: &CalcTable) -> bool {
+        match track {
+            GridTrackSize::Length(v) | GridTrackSize::FitContent(v) => v.reads_basis(calc),
+            GridTrackSize::MinLength(values) => values.iter().any(|&v| v.reads_basis(calc)),
+            _ => false,
+        }
+    }
     match track {
-        GridTrackSize::MinMax(pair) => reads(&pair.0) || reads(&pair.1),
-        _ => reads(track),
+        GridTrackSize::MinMax(pair) => reads(&pair.0, calc) || reads(&pair.1, calc),
+        _ => reads(track, calc),
     }
 }
 
@@ -111,6 +137,7 @@ pub(crate) struct Track {
     pub limit: Option<LayoutUnit>,
     pub start: i64,
     pub collapsed: bool,
+    pub fr_frozen: bool,
     growing_limit_group: usize,
 }
 
@@ -167,6 +194,7 @@ impl Track {
                 limit,
                 start: 0,
                 collapsed: false,
+                fr_frozen: false,
                 growing_limit_group: 0,
             },
             basis.is_none() && track_reads_basis(value, calc),
@@ -182,6 +210,7 @@ impl Track {
             limit: Some(LayoutUnit::ZERO),
             start: 0,
             collapsed: true,
+            fr_frozen: false,
             growing_limit_group: 0,
         }
     }

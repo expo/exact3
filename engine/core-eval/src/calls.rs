@@ -1,6 +1,11 @@
 //! The compiler chooses the function when it lowers Call. The linked step
 //! contains that function pointer and its declared arity.
-use super::{bounds, lists, strings, Frame, Handler, Step, Trap};
+//!
+//! A step checks its arguments, charges the evaluation's budget and maps a refusal to
+//! its trap. The function itself is the body the current engine runs: a leaf crate's
+//! (`exact-stdlib`, `exact-num`, `exact-route`, `exact-motion`) or one of the sources
+//! both engines compile (`lists`, `strings`, `format`).
+use super::{bounds, format, lists, strings, Frame, Handler, Step, Trap};
 use exact_plan::{strings::MAX_STRING, Opcode, Stdlib, Value};
 
 struct Args<'a> {
@@ -80,9 +85,6 @@ fn keep_list(items: Vec<Value>, pc: usize) -> Result<Value, Trap> {
     bounds::check(&v, pc)?;
     Ok(v)
 }
-pub(crate) fn js_space(c: char) -> bool {
-    c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}')
-}
 roster! {
     Top => top, Push => push, Go => go, Select => select, Stack => stack, Open => open,
     Back => back, SearchParam => search_param, Replace => replace,
@@ -114,6 +116,18 @@ roster! {
     EndsWith => ends_with,
     Flat => flat,
     Sum => sum,
+    Depth => depth,
+    Params => params,
+    Fragment => fragment,
+    ToLowerCase => to_lower_case,
+    ToUpperCase => to_upper_case,
+    Sin => sin,
+    Cos => cos,
+    CalendarDiff => calendar_diff,
+    FormatDecimal => format_decimal,
+    FormatDate => format_date,
+    FormatNumber => format_number,
+    FormatDay => format_day,
 }
 
 impl Args<'_> {
@@ -204,55 +218,86 @@ impl Args<'_> {
             .map(Value::Number)
             .ok_or_else(|| self.mismatch())
     }
+    fn formatted(&self, value: Option<Value>) -> Result<Value, Trap> {
+        value.ok_or_else(|| self.mismatch())
+    }
+    /// A localized entry's last argument is its format locale, and the core evaluates
+    /// `en-US`, which the compiler writes as `""`.
+    fn en_us(&self) -> Result<&[Value], Trap> {
+        match self.values.split_last() {
+            Some((locale, _)) if locale.as_str() == Some("") => Ok(self.values),
+            _ => Err(self.mismatch()),
+        }
+    }
     fn to_fixed(&self) -> Result<Value, Trap> {
-        let n = self.number(0)?;
-        let places = self.number(1)?;
-        if places.fract() != 0. || !(0.0..=100.).contains(&places) {
-            return Err(self.mismatch());
-        }
-        if !n.is_finite() {
-            return Ok(Value::str(""));
-        }
-        if n.abs() >= 1e21 {
-            return Ok(Value::str(&exact_num::js(n)));
-        }
-        let p = places as usize;
-        let mut text = exact_num::Fixed(if n == 0. { 0. } else { n }, p).to_string();
-        // The number printer rounds ties to even. For an exact half whose
-        // lower digit is even, JavaScript chooses the next digit. At a tie
-        // m * 5^p is congruent to m modulo four.
-        let bits = n.to_bits();
-        let exp = ((bits >> 52) & 2047) as i32;
-        let mantissa = (bits & ((1 << 52) - 1)) | (u64::from(exp != 0) << 52);
-        if mantissa != 0 {
-            let zeros = mantissa.trailing_zeros();
-            if exp.max(1) - 1075 + zeros as i32 + p as i32 == -1 && (mantissa >> zeros) % 4 == 1 {
-                let digit = text.pop().unwrap() as u8;
-                text.push(char::from(digit + 1));
-            }
-        }
-        Ok(Value::str(&text))
+        self.formatted(format::fixed(self.values))
+    }
+    fn format_decimal(&self) -> Result<Value, Trap> {
+        self.formatted(format::decimal(self.values))
+    }
+    fn format_date(&self) -> Result<Value, Trap> {
+        self.formatted(format::format_date(self.en_us()?))
+    }
+    fn format_number(&self) -> Result<Value, Trap> {
+        self.formatted(format::format_number(self.en_us()?))
+    }
+    fn format_day(&self) -> Result<Value, Trap> {
+        self.formatted(format::format_day(self.en_us()?))
     }
     fn format_time(&self) -> Result<Value, Trap> {
-        let (instant, offset) = (self.number(0)?, self.number(1)?);
-        let two = match (self.text(2)?, self.text(3)?) {
+        let two_digit = match (self.text(2)?, self.text(3)?) {
             ("2-digit", "") => true,
             ("short", "") => false,
             _ => return Err(self.mismatch()),
         };
-        let wall = instant.trunc() + offset * 60_000.;
-        if offset.abs() > 1080. || !(-62_135_596_800_000. ..=253_402_300_799_999.).contains(&wall) {
-            return Ok(Value::str(""));
-        }
-        let minutes = (wall.rem_euclid(86_400_000.) / 60_000.).floor() as u32;
-        let hour = minutes / 60;
-        let display = (hour + 11) % 12 + 1;
-        let width = if two { 2 } else { 1 };
-        Ok(Value::str(&format!(
-            "{display:0width$}:{:02} {}",
-            minutes % 60,
-            if hour < 12 { "AM" } else { "PM" }
-        )))
+        let text = exact_stdlib::time::format_time(self.number(0)?, self.number(1)?, two_digit);
+        Ok(Value::str(&text))
+    }
+    fn calendar_diff(&self) -> Result<Value, Trap> {
+        let months = match self.text(2)? {
+            "years" => false,
+            "months" => true,
+            _ => return Err(self.mismatch()),
+        };
+        let n = exact_stdlib::time::calendar_diff(self.text(0)?, self.text(1)?, months);
+        Ok(n.map_or(Value::NONE, |n| Value::some(Value::Number(n as f64))))
+    }
+    /// A mapping that changes nothing answers with its argument, as the current engine does.
+    fn mapped(&self, map: fn(&str, usize) -> Option<String>) -> Result<Value, Trap> {
+        let text = self.text(0)?;
+        let out = map(text, MAX_STRING).ok_or(Trap::StringTooLong { pc: self.pc })?;
+        Ok(if out == text {
+            self.values[0].clone()
+        } else {
+            Value::str(&out)
+        })
+    }
+    fn to_lower_case(&self) -> Result<Value, Trap> {
+        self.mapped(exact_stdlib::text::lowercase_bounded)
+    }
+    fn to_upper_case(&self) -> Result<Value, Trap> {
+        self.mapped(exact_stdlib::text::uppercase_bounded)
+    }
+    fn sin(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(exact_motion::math::sin(self.number(0)?)))
+    }
+    fn cos(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(exact_motion::math::cos(self.number(0)?)))
+    }
+    fn depth(&self) -> Result<Value, Trap> {
+        Ok(Value::Number(exact_route::depth(&self.router()?) as f64))
+    }
+    fn params(&self) -> Result<Value, Trap> {
+        let r = self.router()?;
+        let values = exact_route::params(&r, self.text(1)?);
+        keep_list(values.into_iter().map(Value::str).collect(), self.pc)
+    }
+    fn fragment(&self) -> Result<Value, Trap> {
+        let e = self
+            .routing()?
+            .entry(&self.values[0])
+            .ok_or_else(|| self.mismatch())?;
+        Ok(Value::str(&e.fragment))
     }
     fn to_string(&mut self) -> Result<Value, Trap> {
         text_of(&self.values[0]).ok_or_else(|| self.mismatch())
@@ -260,21 +305,20 @@ impl Args<'_> {
     fn length(&mut self) -> Result<Value, Trap> {
         let n = match &self.values[0] {
             Value::List(xs) => xs.len(),
-            _ => self.text(0)?.encode_utf16().count(),
+            _ => exact_stdlib::text::length(self.text(0)?),
         };
         Ok(Value::Number(n as f64))
     }
     fn range(&mut self) -> Result<Value, Trap> {
-        let n = self.number(0)?;
-        if !n.is_finite() || n < 0.0 || n.fract() != 0.0 {
-            return Err(Trap::RangeCount {
+        let n = exact_stdlib::number::range_count(self.number(0)?).map_err(|non_finite| {
+            Trap::RangeCount {
                 pc: self.pc,
-                non_finite: !n.is_finite(),
-            });
-        }
-        self.step(n as usize)?;
+                non_finite,
+            }
+        })?;
+        self.step(n)?;
         Ok(Value::list(
-            (0..n as usize).map(|i| Value::Number(i as f64)).collect(),
+            (0..n).map(|i| Value::Number(i as f64)).collect(),
         ))
     }
     fn encode_route_segment(&mut self) -> Result<Value, Trap> {
@@ -284,23 +328,18 @@ impl Args<'_> {
     }
     fn join(&mut self) -> Result<Value, Trap> {
         self.step(self.items(0)?.len())?;
-        let separator = self.text(1)?;
-        let mut result = String::new();
-        for (i, v) in self.items(0)?.iter().enumerate() {
-            let text = text_of(v).ok_or_else(|| self.mismatch())?;
-            let sep = if i == 0 { "" } else { separator };
-            if result
-                .len()
-                .saturating_add(sep.len())
-                .saturating_add(text.text_len())
-                > MAX_STRING
-            {
-                return Err(Trap::StringTooLong { pc: self.pc });
+        let (items, separator) = (self.items(0)?, self.text(1)?);
+        if let [only] = items {
+            if only.is_str() {
+                return Ok(only.clone());
             }
-            result.push_str(sep);
-            result.push_str(text.text());
         }
-        Ok(Value::str(&result))
+        let mut out = String::new();
+        lists::join_into(items, separator, MAX_STRING, &mut out).map_err(|e| match e {
+            lists::JoinError::Type => self.mismatch(),
+            lists::JoinError::TooLong => Trap::StringTooLong { pc: self.pc },
+        })?;
+        Ok(Value::str(&out))
     }
     fn slice(&mut self) -> Result<Value, Trap> {
         let (start, end) = (self.number(1)?, self.number(2)?);
@@ -322,10 +361,7 @@ impl Args<'_> {
         }
     }
     fn parse_number(&mut self) -> Result<Value, Trap> {
-        let parsed =
-            exact_core::vm::decimal::finite_decimal(self.text(0)?.trim_matches(js_space), |s| {
-                exact_num::parse_f64(s).ok()
-            });
+        let parsed = exact_stdlib::number::parse_number(self.text(0)?);
         Ok(parsed.map_or(Value::NONE, |n| Value::some(Value::Number(n))))
     }
     fn concat(&mut self) -> Result<Value, Trap> {
@@ -334,14 +370,8 @@ impl Args<'_> {
     }
     fn at(&mut self) -> Result<Value, Trap> {
         let xs = self.items(0)?;
-        let n = self.number(1)?;
-        let i = if n.is_nan() { 0.0 } else { n.trunc() };
-        let i = if i < 0.0 { xs.len() as f64 + i } else { i };
-        Ok(if (0.0..xs.len() as f64).contains(&i) {
-            Value::some(xs[i as usize].clone())
-        } else {
-            Value::NONE
-        })
+        let at = exact_stdlib::number::at_index(xs.len(), self.number(1)?);
+        Ok(at.map_or(Value::NONE, |i| Value::some(xs[i].clone())))
     }
     fn first(&mut self) -> Result<Value, Trap> {
         Ok(self
@@ -351,21 +381,21 @@ impl Args<'_> {
             .map_or(Value::NONE, Value::some))
     }
     fn max(&mut self) -> Result<Value, Trap> {
-        Ok(Value::Number(extreme(
-            self.number(0)?,
-            self.number(1)?,
-            true,
-        )))
+        let n = exact_stdlib::number::js_max(self.number(0)?, self.number(1)?);
+        Ok(Value::Number(n))
     }
     fn trim(&mut self) -> Result<Value, Trap> {
-        Ok(Value::str(self.text(0)?.trim_matches(js_space)))
+        let text = self.text(0)?;
+        let trimmed = exact_stdlib::text::trim(text);
+        Ok(if trimmed.len() == text.len() {
+            self.values[0].clone()
+        } else {
+            Value::str(trimmed)
+        })
     }
     fn min(&mut self) -> Result<Value, Trap> {
-        Ok(Value::Number(extreme(
-            self.number(0)?,
-            self.number(1)?,
-            false,
-        )))
+        let n = exact_stdlib::number::js_min(self.number(0)?, self.number(1)?);
+        Ok(Value::Number(n))
     }
     fn floor(&mut self) -> Result<Value, Trap> {
         Ok(Value::Number(self.number(0)?.floor()))
@@ -387,14 +417,8 @@ impl Args<'_> {
         Ok(Value::Number(n))
     }
     fn round(&mut self) -> Result<Value, Trap> {
-        let n = self.number(0)?;
-        let floor = n.floor();
-        let result = if n - floor >= 0.5 { floor + 1.0 } else { floor };
-        Ok(Value::Number(if result == 0.0 {
-            0.0f64.copysign(n)
-        } else {
-            result
-        }))
+        let n = exact_stdlib::number::js_round(self.number(0)?);
+        Ok(Value::Number(n))
     }
     fn ceil(&mut self) -> Result<Value, Trap> {
         Ok(Value::Number(self.number(0)?.ceil()))
@@ -440,16 +464,5 @@ impl Args<'_> {
         Ok(Value::Number(
             lists::sum(self.items(0)?).ok_or_else(|| self.mismatch())?,
         ))
-    }
-}
-
-fn extreme(a: f64, b: f64, max: bool) -> f64 {
-    if a.is_nan() || b.is_nan() {
-        return f64::NAN;
-    }
-    if a.total_cmp(&b).is_gt() == max {
-        a
-    } else {
-        b
     }
 }

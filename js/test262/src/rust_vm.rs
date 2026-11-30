@@ -9,6 +9,7 @@ use exact_js_compile::{compile_artifact, compile_graph};
 use exact_js_intl::EN_AND_GB;
 use exact_js_normalize::Unicode18;
 use exact_js_regexp::{RegExp, REGEXP_WITH_PROPERTIES};
+use exact_js_structured_clone::StructuredClone;
 use exact_js_syntax::{analyze_named_global, modules, parse, Diagnostic, Mode, Options};
 use exact_js_typed_arrays::TypedArrays;
 use exact_js_vm::{verify_with_units, Realm};
@@ -244,6 +245,9 @@ impl Engine for RustVm {
         }
         if has(BuiltinUnit::Normalize) {
             realm = realm.with_normalizer(&Unicode18);
+        }
+        if has(BuiltinUnit::StructuredClone) {
+            realm = realm.with_structured_clone(&StructuredClone);
         }
         if has(BuiltinUnit::Intl) {
             realm = realm.with_intl(&EN_AND_GB);

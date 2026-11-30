@@ -1,5 +1,5 @@
 use super::{
-    binding_name, catalog,
+    catalog,
     support::{lookup, Field, Lower},
 };
 use exact_core::layout_seam::LayoutKind;
@@ -20,20 +20,33 @@ pub fn layout_kind(p: &Plan, n: &exact_plan::NodesRow) -> Option<LayoutKind> {
     }
 }
 
-pub fn shape(p: &Plan) -> Result<Template, &'static str> {
+pub fn shape(
+    p: &Plan,
+    unit: Option<&'static crate::StyleUnit>,
+    columns: Option<&'static crate::ColumnLink>,
+) -> Result<Template, &'static str> {
     Template::declared(
         p,
         |n| layout_kind(p, n),
-        |b| match lookup(&binding_name(b)) {
-            Some(Lower::ControlType | Lower::PlaceholderColour | Lower::EmptyShadow) => Ok(None),
+        |b| match crate::rule_of(b, columns) {
+            Some(Lower::ControlType | Lower::PlaceholderColour) => Ok(None),
+            Some(Lower::Paint(_)) => {
+                if super::literal_value(p, b).is_some() {
+                    Ok(None)
+                } else {
+                    Err("regions.style-binding.computed")
+                }
+            }
             Some(rule) => {
                 let f = rule.field(b.written).ok_or("regions.arm-bindings")?;
-                if matches!(f, Field::Style(..))
-                    && super::code::Scan::default()
-                        .literal(p.code(b.expr))
-                        .is_err()
-                {
-                    return Err("regions.style-binding.computed");
+                if let Field::Style(property, _) = f {
+                    if super::literal_value(p, b).is_none() {
+                        super::code::closed_values(p, b, |v| {
+                            crate::baked::region_value(p, b, property, &v, unit)
+                        })
+                        .ok_or("regions.style-binding.computed")?;
+                        return Ok(Some(Field::border(b.id, property, b.written).unwrap_or(f)));
+                    }
                 }
                 Ok(Some(f))
             }

@@ -44,6 +44,17 @@ int main() {
     Solid prism{3, {.6, .2, .4}, identity};
     auto p = prism.poly(.01);
     check("prism inward parallel edge", p.pts[0].y, -.19);
+    std::vector<V> ring;
+    double angle = std::acos(-1.) / 24;
+    for (int i = 0; i < 24; ++i)
+        ring.push_back({std::cos(2*i*angle), 0, std::sin(2*i*angle)});
+    Solid cylinder{4, {1, .25, 1}, identity, &ring};
+    ball.f.c = {0, .7, 0};
+    check("cylinder cap", pair_margin(ball, cylinder), -.05);
+    V mid{std::cos(angle), 0, std::sin(angle)};
+    ball.f.c = mid * 1.4;
+    check("cylinder flat side", pair_margin(ball, cylinder), std::cos(angle) - 1);
+    check("inset cylinder", pair_margin(ball, cylinder, 0, .1), std::cos(angle) - 1.1);
     const Pose start{-1, .03125f, 0, 1, 0, 0, 0}, middle{-1, 0, 0, 1, 0, 0, 0},
                end{-1, -.03125f, 0, 1, 0, 0, 0};
     Body mover{0, start, {{0, {.0625, 0, 0}, identity}}};
@@ -51,5 +62,5 @@ int main() {
     check("fixed point crosses front", crosspoint(path, {mover}, {patch}).deepest, .03125);
     std::reverse(path.begin(), path.end());
     check("fixed point crosses from rear", crosspoint(path, {mover}, {patch}).deepest, 0.);
-    std::cout << "ten closed-form geometry controls and a coplanar union passed\n";
+    std::cout << "closed-form geometry controls and a coplanar union passed\n";
 }

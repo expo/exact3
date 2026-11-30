@@ -22,14 +22,16 @@ use maintenance::{upcoming, Job, Rewrite, Slice};
 use manifest::{Manifest, FORMAT_RUNS, MAX_RUNS};
 use rows::Rows;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::num::NonZeroU64;
-use std::path::Path;
-use std::rc::Rc;
+use std::path::{Path, PathBuf};
+use std::rc::{Rc, Weak};
 
 pub trait Host {
     type Files: FileLayer + FileInventory;
 
     /// Acquires the directory's already-open file handles under host exclusion.
+    /// The host grant excludes other workers and independent hosts from the same store.
     /// The file layer sees handles opened later. Its inventory may be a snapshot at open.
     fn files(&self, dir: &Path) -> Result<Self::Files, Refusal>;
     /// Claims this epoch for the lifetime of the file handles, or returns Busy
@@ -117,8 +119,96 @@ impl Default for Options {
     }
 }
 
+#[derive(Default)]
+struct LeaseRegistry {
+    // The worker's file grant names its directory without a path.
+    unnamed: LeaseState,
+    named: BTreeMap<PathBuf, LeaseState>,
+}
+
+impl LeaseRegistry {
+    fn registered(&mut self, dir: &Path) -> &mut LeaseState {
+        if dir.as_os_str().is_empty() {
+            &mut self.unnamed
+        } else {
+            self.named.get_mut(dir).expect("registered store lease")
+        }
+    }
+}
+
+#[derive(Default)]
+struct LeaseState {
+    handles: usize,
+    exclusive: bool,
+    published: (u64, Epoch),
+}
+
+impl LeaseState {
+    fn release(&mut self) -> bool {
+        self.handles -= 1;
+        self.exclusive = false;
+        self.handles == 0
+    }
+}
+
+#[derive(Default)]
+struct Leases(Rc<RefCell<LeaseRegistry>>);
+
+struct OpenLease {
+    registry: Weak<RefCell<LeaseRegistry>>,
+    directory: PathBuf,
+}
+
+impl Leases {
+    fn exclusive(&self, dir: &Path) -> bool {
+        let registry = self.0.borrow();
+        if dir.as_os_str().is_empty() {
+            registry.unnamed.exclusive
+        } else {
+            registry.named.get(dir).is_some_and(|lease| lease.exclusive)
+        }
+    }
+
+    fn claim(&self, dir: &Path, exclusive: bool) -> Result<OpenLease, Refusal> {
+        let mut registry = self.0.borrow_mut();
+        let lease = if dir.as_os_str().is_empty() {
+            &mut registry.unnamed
+        } else {
+            registry.named.entry(dir.to_owned()).or_default()
+        };
+        if lease.exclusive || exclusive && lease.handles != 0 {
+            return Err(Refusal::Busy);
+        }
+        lease.handles += 1;
+        lease.exclusive = exclusive;
+        Ok(OpenLease {
+            registry: Rc::downgrade(&self.0),
+            directory: dir.to_owned(),
+        })
+    }
+}
+
+impl Drop for OpenLease {
+    fn drop(&mut self) {
+        let Some(registry) = self.registry.upgrade() else {
+            return;
+        };
+        let mut registry = registry.borrow_mut();
+        let lease = registry.registered(&self.directory);
+        if lease.release() && lease.published == (0, 0) && !self.directory.as_os_str().is_empty() {
+            registry.named.remove(&self.directory);
+        }
+        #[cfg(test)]
+        {
+            drop(registry);
+            checks::next::observe_open("lease released");
+        }
+    }
+}
+
 pub struct WebDirectory<H> {
     host: Rc<H>,
+    leases: Leases,
     options: Options,
     commit_slice_limit: usize,
     #[cfg(test)]
@@ -129,6 +219,7 @@ impl<H> WebDirectory<H> {
     pub fn new(host: H) -> Self {
         Self {
             host: Rc::new(host),
+            leases: Leases::default(),
             options: Options::default(),
             commit_slice_limit: 1,
             #[cfg(test)]
@@ -239,6 +330,7 @@ pub struct WebStore<F> {
     backpressure_count: u64,
     written: (u64, u64),
     shared: u64,
+    _lease: OpenLease,
     #[cfg(test)]
     defect: checks::Defect,
 }
@@ -314,7 +406,7 @@ impl<H: Host> WebDirectory<H> {
     /// Publishes the empty directory and returns the host's removal requests. Refused,
     /// with no file changed, by a slot or a named file in a format this build does not read.
     pub fn destroy_checked(&self, dir: &Path) -> Result<Requests, Refusal> {
-        if self.host.busy(dir) {
+        if self.leases.exclusive(dir) || self.host.busy(dir) {
             return Err(Refusal::Busy);
         }
         let mut files = self.host.files(dir)?;
@@ -374,6 +466,47 @@ impl<H: Host> WebDirectory<H> {
     where
         H: 'static,
     {
+        self.open_selected(dir, Some(epoch), read)
+            .map(|(store, _)| store)
+    }
+
+    /// Takes the next epoch using manifests already read under the host's exclusive
+    /// file grant. The grant must still be held when this call is made. A superseded
+    /// read must be refreshed under the grant.
+    pub fn open_next_read(
+        &self,
+        dir: &Path,
+        read: Manifests,
+    ) -> Result<(WebStore<H::Files>, Epoch), OpenFailure>
+    where
+        H: 'static,
+    {
+        self.open_selected(dir, None, Some(read))
+    }
+
+    fn open_selected(
+        &self,
+        dir: &Path,
+        requested: Option<Epoch>,
+        read: Option<Manifests>,
+    ) -> Result<(WebStore<H::Files>, Epoch), OpenFailure>
+    where
+        H: 'static,
+    {
+        let next_writer = requested.is_none();
+        let lease = self.leases.claim(dir, next_writer)?;
+        if next_writer && self.host.busy(dir) {
+            return Err(Refusal::Busy.into());
+        }
+        if let Some(read) = read.as_ref().filter(|_| next_writer) {
+            let (generation, epoch) = read
+                .0
+                .map_or((0, 0), |(_, state)| (state.generation, state.epoch));
+            let published = self.leases.0.borrow_mut().registered(dir).published;
+            if generation <= published.0 {
+                fence(epoch, published.1)?;
+            }
+        }
         let mut files = self.host.files(dir)?;
         let present = files.present();
         if !present.contains(&0) || !present.contains(&1) {
@@ -400,6 +533,13 @@ impl<H: Host> WebDirectory<H> {
                     },
                 )
             }
+        };
+        let epoch = match requested {
+            Some(epoch) => epoch,
+            None => state
+                .epoch
+                .checked_add(1)
+                .ok_or_else(|| damage("the epoch cannot advance"))?,
         };
         let live = state.log.unwrap_or(state.next - 1);
         self.check_epoch(epoch, state.epoch)?;
@@ -511,7 +651,8 @@ impl<H: Host> WebDirectory<H> {
                 bootstrap_epoch
             };
             if state.generation == 0 || state.destroyed() {
-                let reservation = advance(state, bootstrap_epoch, None)?;
+                let reservation_epoch = if next_writer { epoch } else { bootstrap_epoch };
+                let reservation = advance(state, reservation_epoch, None)?;
                 advance(reservation, epoch, Some(live))?;
                 slot = publish(
                     &mut files,
@@ -530,6 +671,11 @@ impl<H: Host> WebDirectory<H> {
                 None,
             )
         };
+        if next_writer {
+            if let Some(refusal) = &stopped {
+                return Err(refusal.clone().into());
+            }
+        }
         if stopped.is_none() && (epoch != state.epoch || state.log.is_none()) {
             #[cfg(test)]
             let takeover = epoch > state.epoch && state.log.is_some();
@@ -560,6 +706,7 @@ impl<H: Host> WebDirectory<H> {
             backpressure_count: 0,
             written: (0, 0),
             shared: 0,
+            _lease: lease,
             files: RefCell::new(files),
             state,
             slot,
@@ -603,7 +750,12 @@ impl<H: Host> WebDirectory<H> {
         } else if store.stopped.is_none() {
             store.requests.needed = upcoming(next);
         }
-        Ok(store)
+        let mut registry = self.leases.0.borrow_mut();
+        let lease = registry.registered(dir);
+        lease.published = lease
+            .published
+            .max((store.state.generation, store.state.epoch));
+        Ok((store, epoch))
     }
 
     fn check_epoch(&self, requested: Epoch, recorded: Epoch) -> Result<(), Refusal> {
@@ -663,6 +815,12 @@ impl<H: Host + 'static> StoreDirectory for WebDirectory<H> {
 
     fn open(&self, dir: &Path, epoch: Epoch) -> Result<Self::Handle, Refusal> {
         self.open_checked(dir, epoch)
+            .map_err(|failure| failure.refusal)
+    }
+
+    /// Uses the host's file grant and refuses Busy while another handle holds the directory.
+    fn open_next(&self, dir: &Path) -> Result<(Self::Handle, Epoch), Refusal> {
+        self.open_selected(dir, None, None)
             .map_err(|failure| failure.refusal)
     }
 

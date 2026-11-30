@@ -258,34 +258,30 @@ pub(crate) fn share_dialog_copies(plan: &Plan, authored: Option<&Plan>) -> Resul
 
 pub(crate) fn turn_template(plan: &Plan, template: &str) -> Result<String, String> {
     let selection = selected(plan);
-    // An unordered dialog opens inside its turn; a refused turn closes it and restores what it hid.
+    // Focus can dispatch actions synchronously while opening or restoring a dialog.
+    // Hold those actions until the turn accepts, and discard them on rollback.
     let hooks = match (selection.dialog, transactional(plan)) {
-        (true, false) => ["", "prepareBrowserDialogs();", "", "", "", ""],
+        (true, false) => ["", "", "prepareBrowserDialogs();", "", "", "", ""],
         (true, true) => [
+            "if(dialogBusy){dialogBusy.push(body);return;}",
             "const _dc=dialogCommands,_d=[],_po=[];dialogCommands=[];let _df;",
-            "if(dialogCommands.length){const _dp=prepared;_df=document.activeElement;dialogBusy=1;try{prepareDialogs(_d,_po);}finally{prepared=_dp;}}",
+            "if(dialogCommands.length){const _dp=prepared;_df=document.activeElement;dialogBusy=[];try{prepareDialogs(_d,_po);}finally{prepared=_dp;}}",
             "if(_d.length)try{reconcileDialogs(_d);}catch{}",
-            "_d.length=0;_po.length=0;_df=null;dialogCommands=_dc;dialogBusy=0;",
-            "try{if(_d.length){dialogBusy=1;try{closeDialogs(_d);}catch{}}",
+            "_d.length=0;_po.length=0;_df=null;dialogCommands=_dc;const due=dialogBusy;dialogBusy=0;if(due)for(const body of due)queueMicrotask(()=>turn(body));",
+            "try{if(_d.length){dialogBusy=[];try{closeDialogs(_d);}catch{}}",
             "}finally{if(_d.length){try{restoreDialogs(_df,_po);}catch{}_d.length=0;_po.length=0;}_df=null;dialogBusy=0;dialogCommands=_dc;}",
         ],
-        (false, _) => [""; 6],
+        (false, _) => [""; 7],
     };
     let mut template = template.to_owned();
     for (marker, code) in TURN_MARKERS.into_iter().zip(hooks) {
         template = crate::active::events::replace_once(&template, marker, code)?;
     }
-    if transactional(plan) {
-        template = crate::active::events::replace_once(
-            &template,
-            "function turn(body){",
-            "function turn(body){if(dialogBusy){queueMicrotask(()=>turn(body));return;}",
-        )?;
-    }
     Ok(template)
 }
 
-const TURN_MARKERS: [&str; 6] = [
+const TURN_MARKERS: [&str; 7] = [
+    "/*turn.command-entry*/",
     "/*turn.command-begin*/",
     "/*turn.commands*/",
     "/*turn.effects*/",
@@ -295,7 +291,7 @@ const TURN_MARKERS: [&str; 6] = [
 ];
 
 /// Whether the page's dialogs take the turn's transaction rather than the ordered command queue.
-fn transactional(plan: &Plan) -> bool {
+pub(crate) fn transactional(plan: &Plan) -> bool {
     let selection = selected(plan);
     selection.dialog && !(selection.ordered() || plan.facts.scoped_dialog.get())
 }
@@ -478,7 +474,7 @@ mod tests {
             close_pos < put_back_pos && put_back_pos < restore_pos && restore_pos < busy_clear_pos,
             "closeDialogs must run before DOM rollback and restoreDialogs after DOM rollback before clearing dialogBusy"
         );
-        for from in TURN_MARKERS.into_iter().chain(["function turn(body){"]) {
+        for from in TURN_MARKERS {
             for changed in [
                 runtime.replace(from, ""),
                 runtime.replace(from, &from.repeat(2)),

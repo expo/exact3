@@ -33,6 +33,25 @@ fn main() {
         (h * 64.) as i32
     )
     .unwrap();
+    // The light and dark colour of each inset side, top first, as the kernel paints it:
+    // the core writes no border colour, so an inset side is shaded from the same grey.
+    let mut inset = exact_kernel::StyleProps::default();
+    inset.border_style_top = exact_kernel::BorderStyle::Inset;
+    inset.border_style_right = exact_kernel::BorderStyle::Inset;
+    inset.border_style_bottom = exact_kernel::BorderStyle::Inset;
+    inset.border_style_left = exact_kernel::BorderStyle::Inset;
+    let shades = inset
+        .border_colors(exact_kernel::ColorValue::Role(1))
+        .map(|c| match c {
+            exact_kernel::ColorValue::Fixed(c) => (c.0, c.0),
+            exact_kernel::ColorValue::LightDark(l, d) => (l.0, d.0),
+            _ => panic!("an inset side is shaded from a fixed colour"),
+        });
+    writeln!(
+        out,
+        "pub(crate) const INSET_SHADES: [(u32, u32); 4] = {shades:?};"
+    )
+    .unwrap();
     let dest = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(dest.join("fonts.rs"), out).unwrap();
 }

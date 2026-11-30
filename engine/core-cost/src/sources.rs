@@ -10,6 +10,23 @@ pub fn scroll(rows: &str) -> String {
     rows.replace(loop_, scrolled)
 }
 
+/// Hello with its text the label of a button whose press counts presses, which the label
+/// does not show: each press is a turn that writes state and publishes nothing. Hello's
+/// view must be its one text.
+#[allow(dead_code)] // The library shares this file and reads only the plan the build compiles.
+pub fn press(hello: &str) -> String {
+    let (component, text) = ("component Hello\n", "    text \"Hello world\"\n");
+    assert!(
+        hello.contains(component) && hello.contains(text),
+        "Hello's anchors"
+    );
+    let state = "  state presses = 0\n  action count\n    presses = presses + 1\n";
+    let button = "    button press=count testId=\"press\"\n      text \"Hello world\"\n";
+    hello
+        .replacen(component, &format!("{component}{state}"), 1)
+        .replacen(text, button, 1)
+}
+
 /// The E18 Rows plan whose rows' parent carries a label bound to state, and a button that
 /// changes it: a property edit on a parent with every row as its child. Each anchor must
 /// occur exactly once.

@@ -1,0 +1,29 @@
+component App
+  state focused = 0
+  state rows = 8
+  action expand
+    rows = 64
+  action reveal
+    showModal("dialog")
+  action focusDialog
+    focused = focused + 1
+  view
+    column
+      button press=reveal testId="reveal"
+        text "Reveal"
+      button press=expand testId="expand"
+        text "Expand"
+      for i in range(rows) key=i
+        Row()
+      text `${focused}` testId="focused"
+      text "/*cache.entry*/ /*events.after-dialog*/" testId="marker"
+      dialog id="dialog" testId="dialog"
+        input focus=focusDialog autofocus=true aria-label="Dialog focus" testId="child"
+
+component Row
+  state count = 0
+  action increment
+    count = count + 1
+  view
+    button press=increment testId="row"
+      text `${count}`

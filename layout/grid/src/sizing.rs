@@ -50,7 +50,6 @@ struct FindFr {
     remaining: i64,
     weights: i128,
     fraction: Option<Fraction>,
-    frozen: std::collections::BTreeSet<usize>,
     changed: bool,
 }
 
@@ -63,12 +62,19 @@ impl FindFr {
             remaining,
             weights: 0,
             fraction: None,
-            frozen: Default::default(),
             changed: false,
         }
     }
 
-    fn step(&mut self, tracks: &[Track]) -> Option<Fraction> {
+    fn add_weight(&mut self, delta: i128, definite: bool) {
+        self.weights = if definite {
+            add_fr_weight(self.weights, delta)
+        } else {
+            self.weights + delta
+        };
+    }
+
+    fn step(&mut self, tracks: &mut [Track], definite: bool) -> Option<Fraction> {
         if self.index == self.range.end {
             if let Some(fraction) = self.fraction {
                 if !self.changed {
@@ -85,21 +91,23 @@ impl FindFr {
         }
         let index = self.index;
         self.index += 1;
-        let track = &tracks[index];
+        let track = &mut tracks[index];
         let weight = track.weight();
         let base = i64::from(track.base.raw());
         if let Some(fraction) = self.fraction {
             if weight != 0
-                && !self.frozen.contains(&index)
+                && !track.fr_frozen
                 && i128::from(base) * fraction.denominator > i128::from(fraction.numerator) * weight
             {
-                self.frozen.insert(index);
+                track.fr_frozen = true;
                 self.remaining -= base;
-                self.weights -= weight;
+                self.add_weight(-weight, definite);
                 self.changed = true;
             }
         } else if weight != 0 {
-            self.weights += weight;
+            // Overlapping intrinsic spans start independent freeze searches.
+            track.fr_frozen = false;
+            self.add_weight(weight, definite);
         } else {
             self.remaining -= base;
         }
@@ -141,8 +149,7 @@ pub(crate) struct AxisSizing {
     flex_items: Vec<(Range<usize>, LayoutUnit)>,
     find_fr: Option<FindFr>,
     fraction: Fraction,
-    fraction_prefix: i128,
-    fraction_distributed: i64,
+    fr_remainder: FrRemainder,
     index: usize,
     base_sum: LayoutSum,
     growth_count: usize,
@@ -197,8 +204,7 @@ impl AxisSizing {
             flex_items: Vec::new(),
             find_fr: None,
             fraction: Fraction::new(0, ONE_FR),
-            fraction_prefix: 0,
-            fraction_distributed: 0,
+            fr_remainder: FrRemainder::default(),
             index: 0,
             base_sum: LayoutSum::ZERO,
             growth_count: 0,
@@ -560,7 +566,7 @@ impl AxisSizing {
 
     fn flex(&mut self) {
         let search = self.find_fr.as_mut().unwrap();
-        if let Some(fraction) = search.step(&self.tracks) {
+        if let Some(fraction) = search.step(&mut self.tracks, true) {
             self.find_fr = None;
             self.fraction = fraction;
             self.phase = Phase::Expand;
@@ -569,7 +575,7 @@ impl AxisSizing {
 
     fn intrinsic_flex(&mut self) {
         if let Some(search) = &mut self.find_fr {
-            if let Some(fraction) = search.step(&self.tracks) {
+            if let Some(fraction) = search.step(&mut self.tracks, false) {
                 self.fraction.include(fraction);
                 self.find_fr = None;
             }
@@ -585,19 +591,13 @@ impl AxisSizing {
         if let Some(t) = self.tracks.get_mut(self.index) {
             let weight = t.weight();
             let fraction = self.fraction;
-            if weight > 0
-                && i128::from(fraction.numerator) * weight
-                    >= i128::from(t.base.raw()) * fraction.denominator
-            {
-                let (prefix, previous) = if self.basis.is_some() {
-                    self.fraction_prefix += weight;
-                    (self.fraction_prefix, self.fraction_distributed)
-                } else {
-                    (weight, 0)
-                };
-                let end = share(fraction.numerator, prefix, fraction.denominator);
-                self.fraction_distributed = end;
-                let base = unit(end - previous).max(t.base);
+            if weight > 0 {
+                let base = self.fr_remainder.expand(
+                    fraction.numerator,
+                    fraction.denominator,
+                    weight,
+                    t.base,
+                );
                 self.base_sum = self.base_sum.add_unit(base - t.base);
                 t.base = base;
             }

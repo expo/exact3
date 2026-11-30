@@ -1,0 +1,16 @@
+static-position-alignments	midpoint past the far edge, grid Ltr in Ltr, inline safe center, narrower	2 x 9600 12800
+static-position-alignments	midpoint past the far edge, grid Ltr in Ltr, inline safe center, wider	2 x 9600 12800
+static-position-alignments	midpoint before the near edge, grid Ltr in Ltr, inline safe center, narrower	2 x -3200 0
+static-position-alignments	midpoint before the near edge, grid Ltr in Ltr, inline safe center, wider	2 x -3200 0
+static-position-alignments	midpoint past the far edge, grid Rtl in Ltr, inline safe center, narrower	2 x 9600 12800
+static-position-alignments	midpoint past the far edge, grid Rtl in Ltr, inline safe center, wider	2 x 9600 12800
+static-position-alignments	midpoint before the near edge, grid Rtl in Ltr, inline safe center, narrower	2 x -3200 0
+static-position-alignments	midpoint before the near edge, grid Rtl in Ltr, inline safe center, wider	2 x -3200 0
+static-position-alignments	midpoint past the far edge, grid Ltr in Rtl, inline safe center, narrower	2 x 7680 4480
+static-position-alignments	midpoint past the far edge, grid Ltr in Rtl, inline safe center, wider	2 x -6400 -9600
+static-position-alignments	midpoint before the near edge, grid Ltr in Rtl, inline safe center, narrower	2 x -5120 -8320
+static-position-alignments	midpoint before the near edge, grid Ltr in Rtl, inline safe center, wider	2 x -19200 -22400
+static-position-alignments	midpoint past the far edge, grid Rtl in Rtl, inline safe center, narrower	2 x 7680 4480
+static-position-alignments	midpoint past the far edge, grid Rtl in Rtl, inline safe center, wider	2 x -6400 -9600
+static-position-alignments	midpoint before the near edge, grid Rtl in Rtl, inline safe center, narrower	2 x -5120 -8320
+static-position-alignments	midpoint before the near edge, grid Rtl in Rtl, inline safe center, wider	2 x -19200 -22400

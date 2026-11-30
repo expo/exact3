@@ -50,7 +50,7 @@ path = "tests/files.rs"
 
 [[test]]
 name = "conformance"
-path = "../conformance/tests/file_host/mod.rs"
+path = "../conformance/tests/file_host/numbered.rs"
 
 [[test]]
 name = "process"

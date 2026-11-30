@@ -403,7 +403,12 @@ pub(crate) const RIDES: Rides = Rides {
 fn carried(m: &Mover<'_>, start: Vec3) -> (Vec3, bool) {
     let reader = m.view.reader();
     let ride = reader.get::<Riding>(m.e).map(|r| *r);
-    let Some((r, at)) = ride.and_then(|r| Some((r, reader.get::<WorldPose>(r.ground)?.0))) else {
+    let Some((r, at)) = ride.and_then(|r| {
+        Some((
+            r,
+            reader.admit_world_pose(r.ground, &*reader.get::<WorldPose>(r.ground)?),
+        ))
+    }) else {
         return (start, true);
     };
     let Riding { local, .. } = r;
@@ -433,7 +438,7 @@ fn kept(w: &mut World, e: Entity, points: [Vec3; 3], whole: bool, walked: &mut W
     let was = w.get::<Riding>(e).map(|r| *r);
     let on = walked
         .ground
-        .and_then(|g| Some((g, w.get::<WorldPose>(g)?.0)));
+        .and_then(|g| Some((g, w.admit_world_pose(g.index, &*w.get::<WorldPose>(g)?))));
     let seeds = w.capability::<Kinematic>().seeds();
     let whole = whole || has(seeds, Seed::BlockedCarryKept);
     let now = match on {
@@ -481,7 +486,20 @@ pub(crate) const BODIES: Bodies = Bodies {
 
 /// The hits of a sweep against the bodies whose entity's box is within the
 /// largest body's reach of the sweep's.
-fn body_hits(m: &Mover<'_>, cast: &Cast, reach: f32, (hits, sort, near): &mut Lists) {
+fn body_hits(m: &Mover<'_>, cast: &Cast, reach: f32, lists: &mut Lists) {
+    body_hits_placing(m, cast, reach, lists, Placed::new);
+}
+
+#[cfg(test)]
+mod placement;
+
+fn body_hits_placing(
+    m: &Mover<'_>,
+    cast: &Cast,
+    reach: f32,
+    (hits, sort, near): &mut Lists,
+    mut place: impl FnMut(&Shape, Vec3, &Pose) -> Result<Placed, collide::Unplaced>,
+) {
     let (p, motion) = (cast.pose.translation, cast.motion);
     let grow = reach * (1.0 + 1.0 / 1024.0)
         + m.c.height
@@ -509,12 +527,10 @@ fn body_hits(m: &Mover<'_>, cast: &Cast, reach: f32, (hits, sort, near): &mut Li
             half_height: c.height * 0.5 - c.radius,
         };
         let pose = Pose {
-            translation: at.0.translation,
+            translation: reader.admit_world_pose(o, &at).translation,
             ..Pose::IDENTITY
         };
-        let placed = Placed::new(&body, Vec3::ZERO, &pose)
-            .ok()
-            .filter(|_| blocks);
+        let placed = place(&body, Vec3::ZERO, &pose).ok().filter(|_| blocks);
         if let Some(t) = placed.and_then(|b| collide::sweep(&me, motion, &b)) {
             hits.push(Hit::of(o, &t));
         }

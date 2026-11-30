@@ -1,0 +1,8 @@
+flex-item-margins	Column Ltr Nowrap SpaceEvenly End Auto Px(-2)	2 x 128 -1408
+flex-item-margins	Column Ltr Nowrap Stretch Center Auto Auto	2 x 128 -704
+flex-item-margins	ColumnReverse Ltr Nowrap FlexEnd Center Auto Px(4)	2 x 128 -1792
+flex-item-margins	ColumnReverse Ltr Nowrap SpaceBetween End Auto Auto	2 x 128 -704
+flex-item-margins	Row Rtl Nowrap FlexEnd Center Auto Px(4)	2 y 128 -1792
+flex-item-margins	Row Rtl Nowrap SpaceBetween End Auto Auto	2 y 128 -704
+flex-item-margins	RowReverse Rtl Nowrap Center End Auto Px(4)	2 y 128 -1792
+flex-item-margins	RowReverse Rtl Nowrap End Center Auto Px(-2)	2 y 128 -1408

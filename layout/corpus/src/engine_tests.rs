@@ -173,9 +173,13 @@ fn seeded_scroll_extent_reads_the_end_border_and_the_reversed_edge() {
         axis_extent(true, 4672, [64, 0], [0, 4672], Some((64, 4672))),
         4608
     );
-    // Line records parse to their end or fail the instrument.
-    assert_eq!(line_extent(&[]), Ok(None));
-    assert!(line_extent(&[0; 40]).is_err());
+    assert_eq!(line_extent(&[]), None);
+    let line = LineRecord {
+        inline_extent: [LayoutUnit::from_raw(-10), LayoutUnit::from_raw(30)],
+        height: LayoutUnit::from_raw(40),
+        ..Default::default()
+    };
+    assert_eq!(line_extent(&[line]), Some([-10, 0, 30, 40]));
 }
 
 #[test]

@@ -7,6 +7,36 @@ use exact_store_sqlite::SqliteDirectory;
 #[allow(dead_code)]
 mod fixture;
 
+#[path = "counted.rs"]
+#[allow(dead_code)]
+mod counted;
+
+#[test]
+fn rebuilt_engine_owes_maintenance_and_drain_clears_it() {
+    use counted::Counted;
+    use fixture::SCHEMA;
+    use std::path::Path;
+
+    let dirs = exact_store_memory::Directories::default();
+    let path = Path::new("rebuild-maintenance");
+    let mut engine = Engine::new(&SCHEMA, Counted::new(dirs.open(path, 1).unwrap())).unwrap();
+    while engine.maintain().unwrap() {}
+    dirs.close(engine.into_store().into_inner()).unwrap();
+
+    let mut engine = Engine::new(&SCHEMA, Counted::new(dirs.open(path, 2).unwrap())).unwrap();
+    assert!(!engine.maintain().unwrap());
+    assert_eq!(engine.store().take().maintenance, 1);
+    assert!(!engine.maintain().unwrap());
+    assert_eq!(engine.store().take().maintenance, 0);
+    dirs.close(engine.into_store().into_inner()).unwrap();
+
+    let mut engine = Engine::new(&SCHEMA, Counted::new(dirs.open(path, 3).unwrap())).unwrap();
+    engine.drain_store().unwrap();
+    assert_eq!(engine.store().take().maintenance, 1);
+    assert!(!engine.maintain().unwrap());
+    assert_eq!(engine.store().take().maintenance, 0);
+}
+
 #[test]
 fn abandoning_a_prepared_successor_preserves_every_record() {
     use fixture::*;
@@ -75,7 +105,8 @@ fn abandoning_a_prepared_successor_preserves_every_record() {
         engine.resume(CHAT).unwrap(),
         Resume {
             head: 2,
-            tokens: vec![0, 255]
+            tokens: vec![0, 255],
+            durable: true,
         }
     );
     assert_eq!(engine.lookup(MESSAGES, &key("new")).unwrap(), None);

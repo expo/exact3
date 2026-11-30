@@ -109,6 +109,12 @@ pub(crate) struct Heap {
     /// Handle-table and page-table lookups; development only.
     #[cfg(debug_assertions)]
     pub lookups: [Cell<u64>; 2],
+    /// Development only: a reclaimed handle is never issued again, so a
+    /// read through one finds its slot vacant, and `reclaimed` counts it.
+    #[cfg(debug_assertions)]
+    pub quarantine: bool,
+    #[cfg(debug_assertions)]
+    pub reclaimed: Cell<u64>,
 }
 pub(crate) enum Payload<'a> {
     Bytes(&'a [u8]),
@@ -191,6 +197,10 @@ impl Heap {
             allocations: vec![(0, 0); 64],
             #[cfg(debug_assertions)]
             lookups: Default::default(),
+            #[cfg(debug_assertions)]
+            quarantine: false,
+            #[cfg(debug_assertions)]
+            reclaimed: Cell::new(0),
         }
     }
     /// Reserves one copy of each page and large block and the tables a
@@ -263,6 +273,12 @@ impl Heap {
     /// and the free list keeps its order), and on every schedule each list
     /// keeps only the spare capacity a later sweep needs.
     pub(crate) fn release_vacant(&mut self, len: usize) {
+        #[cfg(debug_assertions)]
+        let len = if self.quarantine {
+            self.entries.len()
+        } else {
+            len
+        };
         if self.releases_slots {
             if len < self.entries.len() {
                 self.entries.truncate(len);
@@ -302,11 +318,30 @@ impl Heap {
     }
     pub(super) fn entry_for(&self, id: u32, kind: K) -> Option<&Entry> {
         #[cfg(debug_assertions)]
-        crate::counts::bump(&self.lookups[0], 1);
+        {
+            crate::counts::bump(&self.lookups[0], 1);
+            self.note_reclaimed(id);
+        }
         self.entries
             .get(id as usize)
             .and_then(Option::as_ref)
             .filter(|e| e.kind == kind)
+    }
+    /// Development only: counts a read through a handle whose slot is vacant.
+    #[cfg(debug_assertions)]
+    fn note_reclaimed(&self, id: u32) {
+        if self.quarantine && self.entries.get(id as usize).is_none_or(Option::is_none) {
+            crate::counts::bump(&self.reclaimed, 1);
+        }
+    }
+    /// Length of a non-dictionary `K::Array` in one handle and page lookup.
+    pub(super) fn dense_array_length(&self, v: V) -> Option<usize> {
+        let id = v.handle_id(K::Array)?;
+        let entry = self.entry_for(id, K::Array)?;
+        if entry.elements == crate::ElementKind::Dictionary {
+            return None;
+        }
+        Some(self.entry_bytes(entry).ok()?.len() / 8)
     }
     fn page(&self, id: u32) -> Run<&Page> {
         #[cfg(debug_assertions)]
@@ -319,7 +354,10 @@ impl Heap {
     pub(crate) fn entry_mut(&mut self, v: V) -> Run<&mut Entry> {
         let (kind, id) = v.reference().ok_or_else(type_error)?;
         #[cfg(debug_assertions)]
-        crate::counts::bump(&self.lookups[0], 1);
+        {
+            crate::counts::bump(&self.lookups[0], 1);
+            self.note_reclaimed(id);
+        }
         self.entries
             .get_mut(id as usize)
             .and_then(Option::as_mut)
@@ -344,11 +382,14 @@ impl Heap {
             }
         })
     }
+    /// An optional kind probe can miss without creating a script exception.
+    pub(super) fn optional_record_bytes(&self, v: V, kind: K) -> Option<&[u8]> {
+        let entry = self.entry_for(v.handle_id(kind)?, kind)?;
+        self.entry_bytes(entry).ok()
+    }
     /// The bytes of a record of `kind`, with one table lookup.
     pub fn record_bytes(&self, v: V, kind: K) -> Run<&[u8]> {
-        let id = v.handle_id(kind).ok_or_else(type_error)?;
-        let entry = self.entry_for(id, kind).ok_or_else(type_error)?;
-        self.entry_bytes(entry)
+        self.optional_record_bytes(v, kind).ok_or_else(type_error)
     }
     /// The first word of a record of `kind`, with one table lookup.
     pub fn first_word(&self, v: V, kind: K) -> Run<V> {
@@ -669,6 +710,83 @@ impl Heap {
         }
         Ok(())
     }
+    /// Pops one non-hole element from a non-dictionary `K::Array` in place
+    /// when the shorter length remains valid for its slot class, invoking
+    /// `pay` before mutating.
+    pub(super) fn try_pop_dense_one(
+        &mut self,
+        id: u32,
+        keep_length: bool,
+        pay: impl FnOnce() -> Run<()>,
+    ) -> Run<Option<V>> {
+        #[cfg(debug_assertions)]
+        crate::counts::bump(&self.lookups[0], 1);
+        let Some(entry) = self
+            .entries
+            .get_mut(id as usize)
+            .and_then(Option::as_mut)
+            .filter(|e| e.kind == K::Array && e.elements != crate::ElementKind::Dictionary)
+        else {
+            return Ok(None);
+        };
+        match &mut entry.loc {
+            Location::Small { page, slot, len } => {
+                let old_len = *len as usize;
+                if old_len == 0 {
+                    pay()?;
+                    return Ok(Some(V::UNDEFINED));
+                }
+                let new_len = old_len - 8;
+                #[cfg(debug_assertions)]
+                crate::counts::bump(&self.lookups[1], 1);
+                let p = self
+                    .pages
+                    .get(*page as usize)
+                    .and_then(Option::as_ref)
+                    .ok_or_else(type_error)?;
+                let c = p.class as usize;
+                if c != 0 && new_len <= CLASSES[c - 1] {
+                    return Ok(None);
+                }
+                let start = *slot as usize * CLASSES[c] + new_len;
+                let value = V::word(u64::from_le_bytes(
+                    p.block[start..start + 8].try_into().unwrap(),
+                ));
+                if value == V::HOLE || value.handle_id(K::Getter).is_some() {
+                    return Ok(None);
+                }
+                pay()?;
+                if !keep_length {
+                    *len = new_len as u16;
+                }
+                Ok(Some(value))
+            }
+            Location::Spare(bytes) => {
+                let cap = bytes.len() - SPARE_HEADER;
+                let old_len = spare_used(bytes);
+                if old_len == 0 {
+                    pay()?;
+                    return Ok(Some(V::UNDEFINED));
+                }
+                let new_len = old_len - 8;
+                if new_len <= 4096 || new_len <= cap / 2 {
+                    return Ok(None);
+                }
+                let value = V::word(u64::from_le_bytes(
+                    bytes[SPARE_HEADER + new_len..SPARE_HEADER + old_len]
+                        .try_into()
+                        .unwrap(),
+                ));
+                if value == V::HOLE || value.handle_id(K::Getter).is_some() {
+                    return Ok(None);
+                }
+                pay()?;
+                spare_prefix(Arc::make_mut(bytes), new_len);
+                Ok(Some(value))
+            }
+            Location::Large(_) | Location::PlanText(_) => Ok(None),
+        }
+    }
     /// An array's element kind covers every word written in place, so the
     /// image it encodes is one restore admits.
     fn widen(&mut self, v: V, holes: usize, tail: &[V]) -> Run<()> {
@@ -725,6 +843,55 @@ impl Heap {
         }
         Ok(())
     }
+    /// Writes `count` words of `values` from word `offset` of a record of
+    /// words other than an array or buffer, with one table lookup.
+    pub(crate) fn write_words(
+        &mut self,
+        v: V,
+        offset: usize,
+        count: usize,
+        values: impl Iterator<Item = V>,
+    ) -> Run<()> {
+        let entry = self.get(v)?;
+        if matches!(entry.kind, K::Array | K::ArrayBuffer | K::TypedArray) {
+            return Err(type_error());
+        }
+        let at = offset.checked_mul(8).ok_or_else(type_error)?;
+        let end = count
+            .checked_mul(8)
+            .and_then(|n| n.checked_add(at))
+            .ok_or_else(type_error)?;
+        let bytes: &mut [u8] = match entry.loc {
+            Location::PlanText(_) => return Err(type_error()),
+            Location::Large(_) => {
+                let Location::Large(b) = &mut self.entry_mut(v)?.loc else {
+                    return Err(type_error());
+                };
+                Arc::make_mut(b)
+            }
+            Location::Spare(_) => {
+                let Location::Spare(b) = &mut self.entry_mut(v)?.loc else {
+                    return Err(type_error());
+                };
+                let used = spare_used(b);
+                &mut Arc::make_mut(b)[SPARE_HEADER..SPARE_HEADER + used]
+            }
+            Location::Small { page, slot, len } => {
+                let p = self
+                    .pages
+                    .get_mut(page as usize)
+                    .and_then(Option::as_mut)
+                    .ok_or_else(type_error)?;
+                let base = slot as usize * CLASSES[p.class as usize];
+                &mut Arc::make_mut(&mut p.block)[base..base + len as usize]
+            }
+        };
+        let target = bytes.get_mut(at..end).ok_or_else(type_error)?;
+        for (chunk, value) in target.chunks_exact_mut(8).zip(values) {
+            chunk.copy_from_slice(&value.bits().to_le_bytes());
+        }
+        Ok(())
+    }
     pub fn buffer_mut(&mut self, v: V) -> Run<&mut [u8]> {
         let id = v.handle_id(K::ArrayBuffer).ok_or_else(type_error)?;
         let e = self
@@ -777,6 +944,10 @@ impl Heap {
         let c = self.pool(&e.loc)?;
         self.live[c] -= 1;
         self.release(e.loc, true)?;
+        #[cfg(debug_assertions)]
+        if self.quarantine {
+            return Ok(());
+        }
         self.free_ids[c].push(id);
         self.free_handle_classes |= 1 << c;
         Ok(())

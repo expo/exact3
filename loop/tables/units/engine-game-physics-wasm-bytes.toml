@@ -5,8 +5,8 @@ exclusive = ["build-directory"]
 
 gate = false
 
-requires = ["command -v bun", "command -v c++filt"]
+requires = ["command -v bun", "command -v c++filt", "rustup target list --installed | grep -Fxq wasm32-unknown-unknown"]
 
-paths = ["game/physics", "game/core", "game/web/build-ledger.mjs", "gpu/ring/tests/wasm-bytes.mjs"]
+paths = ["game/physics", "llp/1188-cow-paged-deterministic-rigid-body-physics.rfc.md", "game/core", "game/web/build-ledger.mjs", "gpu/ring/tests/wasm-bytes.mjs"]
 
 reason = "The shipment fixture checks byte identity for unused physics and holds both exercised modules to their Brotli bars, refusing each with an added symbol, and reports the incremental cost over a shared collider query."

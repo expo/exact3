@@ -2,12 +2,12 @@
 # expect: 1 removals
 --- a/engine/core/src/lib.rs
 +++ b/engine/core/src/lib.rs
-@@ -328,7 +328,7 @@
-                 self.scene.pending = pending;
-                 #[cfg(debug_assertions)]
-                 self.table
--                    .count(|c| c.commit_reclaims += self.scene.reader.reclaims() - before);
-+                    .count(|c| c.commit_reclaims += before - before);
+@@ -400,7 +400,7 @@
+                     self.scene.pending = pending;
+                     #[cfg(debug_assertions)]
+                     self.table
+-                        .count(|c| c.commit_reclaims += self.scene.reader.reclaims() - before);
++                        .count(|c| c.commit_reclaims += before - before);
+                 }
                  self.effects
                      .extend_from_slice(&self.scratch.effects[mark.effects..]);
-                 self.timers.append(&mut self.scratch.timers);

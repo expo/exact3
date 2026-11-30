@@ -245,7 +245,9 @@ fn order(fields: &[Projection]) -> impl ExactSizeIterator<Item = (u32, bool)> + 
 }
 
 impl Field {
-    fn check(&self, value: &Value) -> Result<(), Invalid> {
+    /// Whether `value` may stand in this field: it has the field's scalar, and a
+    /// number is one the wire can carry.
+    pub fn check(&self, value: &Value) -> Result<(), Invalid> {
         let scalar = match value {
             Value::Null => return Err(Invalid::Projection),
             Value::Unsigned(_) => Scalar::Unsigned,

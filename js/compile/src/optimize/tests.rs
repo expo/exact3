@@ -1,0 +1,397 @@
+//! The oracle compiles the same source with the emitter alone, before any
+//! simplification, suspension points included. The
+//! generated programs expose reads after synchronous throws, throws into a
+//! suspended yield, pending returns and nested finalizers across turns.
+use super::{Graph, Omit, Site};
+use crate::{compile_artifact, Compiler};
+use exact_js_syntax::{Mode, Options};
+use exact_js_vm::Realm;
+use exact_js_vm_api::*;
+
+struct Quiet;
+impl Host for Quiet {
+    fn post(&mut self, _: RequestId, _: u32, _: Vec<HostArg>) {
+        unreachable!()
+    }
+    fn call_sync(&mut self, _: u32, _: Vec<HostArg>) -> Result<HostValue, String> {
+        unreachable!()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Form {
+    Reference,
+    Current,
+    ForgetHandlers,
+    /// The passes run on the emitter's functions with one case left out, or
+    /// with none.
+    Omitting(Option<Omit>),
+}
+
+fn realm(source: &str, form: Form) -> Realm {
+    admitted(source, form).unwrap()
+}
+
+/// The realm with the program loaded, or the verifier's refusal of it.
+fn admitted(source: &str, form: Form) -> Result<Realm, String> {
+    let m = exact_js_syntax::parse(source, Mode::Module, &Options::default()).unwrap();
+    let a = match form {
+        Form::Current => compile_artifact(&m).unwrap(),
+        Form::Reference | Form::ForgetHandlers | Form::Omitting(_) => {
+            let mut compiler = Compiler::new(&m);
+            compiler.optimize = false;
+            let mut a = compiler.module().unwrap();
+            for f in &mut a.functions {
+                let mut graph = Graph::decode(f);
+                match form {
+                    Form::ForgetHandlers => graph.unwind.fill(None),
+                    Form::Omitting(omit) => graph.omit = omit,
+                    _ => continue,
+                }
+                graph.forward();
+                graph.remove_dead(f.reg_count as usize);
+                if matches!(form, Form::Omitting(_)) {
+                    graph.thread();
+                }
+                graph.encode(f, &mut Vec::new());
+            }
+            a
+        }
+    };
+    let wire = a.encode();
+    let mut realm = Realm::new(Default::default(), Default::default());
+    let verified = Realm::verify_bytecode(&wire).map_err(|refusal| format!("{refusal:?}"))?;
+    realm.load(verified).unwrap();
+    Ok(realm)
+}
+
+/// A turn's answer, or how it failed.
+fn outcome(r: &mut Realm, n: u32) -> String {
+    match r.start_call(
+        "step",
+        &[Value::Number(f64::from(n))],
+        &[Shape::Number],
+        &Shape::String,
+        &mut Quiet,
+    ) {
+        CallOutcome::Settled(Ok(value)) => value.text().to_owned(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// What a generated program answers in both modes and from each
+/// continuation of the image taken after its first turn, or its refusal.
+fn outcomes(source: &str, form: Form) -> Vec<String> {
+    let mut seen = vec![];
+    for mode in [0, 1] {
+        let mut r = match admitted(source, form) {
+            Ok(r) => r,
+            Err(refusal) => {
+                seen.push(refusal);
+                continue;
+            }
+        };
+        seen.push(outcome(&mut r, mode));
+        let Ok(image) = r.snapshot() else {
+            seen.push("no image".into());
+            continue;
+        };
+        for a in [2, 3, 4] {
+            let mut fork = Realm::fork(&image).unwrap();
+            seen.extend([a, 2, 2, 2].map(|action| outcome(&mut fork, action)));
+        }
+    }
+    seen
+}
+
+fn turn(r: &mut Realm, n: u32) -> String {
+    match r.start_call(
+        "step",
+        &[Value::Number(f64::from(n))],
+        &[Shape::Number],
+        &Shape::String,
+        &mut Quiet,
+    ) {
+        CallOutcome::Settled(Ok(value)) => value.text().to_owned(),
+        other => panic!("unexpected turn {other:?}"),
+    }
+}
+
+fn turns(r: &mut Realm, actions: &[u32]) -> Vec<String> {
+    actions.iter().map(|&a| turn(r, a)).collect()
+}
+
+fn program(before: &str, effect: &str, cleanup: &str, inner: bool) -> String {
+    let body = format!("{before}; {effect}; x=91; log+='n'+x;");
+    let body = if inner {
+        format!("try {{ {body} }} finally {{ log+='i'+x; x+=3; }}")
+    } else {
+        body
+    };
+    format!(
+        r#"
+let log='';
+function fail(v) {{ if(v & 1) throw 13; return 2; }}
+function* task(mode) {{
+    let x=5, y=17;
+    const obj={{get key() {{ return fail(mode); }} }};
+    try {{ {body} }}
+    catch(e) {{ log+='c'+x+','+e; y=x+2; yield y; }}
+    finally {{ log+='f'+x; {cleanup}; log+='z'+x; }}
+    return x+y;
+}}
+let gen;
+export function step(action) {{
+    try {{
+        if(action<2) gen=task(action);
+        const r=action===3 ? gen.throw(7) : action===4 ? gen.return(23) : gen.next(11);
+        return log+'|'+r.done+'|'+r.value;
+    }} catch(e) {{ return log+'!'+e; }}
+}}"#
+    )
+}
+
+/// The generated programs: what runs before the effect, the effect, the
+/// finalizer's cleanup, and whether an inner finalizer encloses them.
+fn programs() -> Vec<String> {
+    let mut sources = vec![];
+    for before in ["x=y", "x=mode ? 31 : 7", "y=x; x=y+mode"] {
+        for effect in ["x=fail(mode)", "x=obj.key", "x=yield x", "x=yield* [x,y]"] {
+            for cleanup in ["x+=1", "x+=yield y", "if(mode) return x"] {
+                for inner in [false, true] {
+                    sources.push(program(before, effect, cleanup, inner));
+                }
+            }
+        }
+    }
+    sources
+}
+
+#[test]
+fn generated_abrupt_exits_and_resumptions_match_previous_compiler() {
+    let mut cases = 0;
+    for source in programs() {
+        for mode in [0, 1] {
+            let mut reference = realm(&source, Form::Reference);
+            let mut current = realm(&source, Form::Current);
+            assert_eq!(
+                turn(&mut current, mode),
+                turn(&mut reference, mode),
+                "{source}"
+            );
+            let old = reference.snapshot().unwrap();
+            let new = current.snapshot().unwrap();
+            let image = Realm::encode_snapshot(&new);
+            for a in [2, 3, 4] {
+                let actions = [a, 2, 2, 2];
+                let expected = turns(&mut Realm::fork(&old).unwrap(), &actions);
+                let mut fork = Realm::fork(&new).unwrap();
+                let mut restored = Realm::from_checkpoint(&image, Default::default()).unwrap();
+                assert_eq!(turns(&mut fork, &actions), expected, "{source} {mode} {a}");
+                assert_eq!(
+                    turns(&mut restored, &actions),
+                    expected,
+                    "{source} {mode} {a}"
+                );
+                assert_eq!(fork.fuel_spent(), restored.fuel_spent());
+                assert_eq!(fork.charged_bytes(), restored.charged_bytes());
+                assert_eq!(
+                    Realm::encode_snapshot(&fork.snapshot().unwrap()).bytes,
+                    Realm::encode_snapshot(&restored.snapshot().unwrap()).bytes
+                );
+                cases += 1;
+            }
+        }
+    }
+    assert_eq!(cases, 432);
+}
+
+/// A suspension point writes its two destinations when it resumes. With
+/// copies forwarded into them, or with the two free to share a register
+/// with each other or with a name live after the point, generated programs
+/// answer otherwise or are refused; with neither case left out the same
+/// passes answer as the emitter alone.
+#[test]
+fn seeded_suspension_cases_left_out_change_generated_answers() {
+    let cases = [Omit::SuspendCopies, Omit::SuspendConflicts];
+    let mut differing = [0; 2];
+    for source in programs() {
+        let reference = outcomes(&source, Form::Reference);
+        assert_eq!(
+            outcomes(&source, Form::Omitting(None)),
+            reference,
+            "{source}"
+        );
+        for (count, case) in differing.iter_mut().zip(cases) {
+            *count += usize::from(outcomes(&source, Form::Omitting(Some(case))) != reference);
+        }
+    }
+    println!("programs differing with a case left out: {differing:?} of 72");
+    assert!(differing.iter().all(|&n| n > 0), "{differing:?}");
+}
+
+#[test]
+fn deleting_the_throw_edge_changes_a_generated_answer() {
+    let source = program("x=y", "x=fail(mode)", "x+=1", false);
+    let reference = turns(&mut realm(&source, Form::Reference), &[1, 2]);
+    assert_eq!(
+        turns(&mut realm(&source, Form::Current), &[1, 2]),
+        reference
+    );
+    assert_ne!(
+        turns(&mut realm(&source, Form::ForgetHandlers), &[1, 2]),
+        reference
+    );
+}
+
+#[test]
+fn removed_copies_owe_no_dispatch_debit() {
+    let source = "export function f(a,b){let x=a;let y=x;return y+b}";
+    let m = exact_js_syntax::parse(source, Mode::Module, &Options::default()).unwrap();
+    let mut c = Compiler::new(&m);
+    c.optimize = false;
+    let old = c.module().unwrap();
+    let new = compile_artifact(&m).unwrap();
+    let copies = |f: &super::Body| {
+        Graph::decode(f)
+            .sites
+            .iter()
+            .filter(|s| matches!(s, Site::Charged(i) if i.op == super::Op::Move))
+            .count()
+    };
+    assert!(copies(&old.functions[0]) >= 4);
+    assert_eq!(copies(&new.functions[0]), 0);
+}
+
+#[test]
+fn conditional_exits_keep_effect_order_across_yield_and_finally() {
+    for test in [
+        "!((tick(1) && tick(2)) || tick(3))",
+        "tick(4) && (yield tick(5)) || tick(6)",
+        "!(tick(7) || (yield tick(8))) && tick(9)",
+        "tick(10) && (mode ? tick(11) : tick(12))",
+    ] {
+        let source = format!(
+            r#"
+            let g, log='';
+            function* run(mode) {{
+                function tick(n) {{ log+=n+','; if(mode===1 && n%3===0) throw n; return n&1; }}
+                try {{ if({test}) log+='Y'; else log+='N'; }}
+                catch(e) {{log+='C'+e;}} finally {{log+='F';}}
+                return 19;
+            }}
+            export function step(a) {{
+                if(a<2) g=run(a);
+                const r=a===3 ? g.return(42) : g.next(true);
+                return log+'|'+r.done+'|'+r.value;
+            }}"#
+        );
+        for mode in [0, 1] {
+            for resume in [2, 3] {
+                let steps = [mode, resume, 2];
+                assert_eq!(
+                    turns(&mut realm(&source, Form::Current), &steps),
+                    turns(&mut realm(&source, Form::Reference), &steps),
+                    "{test}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn independent_scalar_temporaries_share_a_short_frame() {
+    let source = "export function step(a,b){ let x=a; let y=b; let z=x+y; let q=z-y; let t=q+x; return t+z; }";
+    let m = exact_js_syntax::parse(source, Mode::Module, &Options::default()).unwrap();
+    let mut c = Compiler::new(&m);
+    c.optimize = false;
+    let old = c.module().unwrap();
+    let new = compile_artifact(&m).unwrap();
+    let (before, after) = (old.functions[0].reg_count, new.functions[0].reg_count);
+    assert!(
+        after <= 5 && after < before,
+        "{before} -> {after} registers"
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn every_fuel_cut_of_an_abrupt_resume_matches_scalar_dispatch() {
+    let source = program("x=y", "x=yield x", "x+=yield y", true);
+    let mut r = realm(&source, Form::Current);
+    turn(&mut r, 0);
+    let image = Realm::encode_snapshot(&r.snapshot().unwrap());
+    for action in [2, 3, 4] {
+        let call = |r: &mut Realm| {
+            r.start_call(
+                "step",
+                &[Value::Number(f64::from(action))],
+                &[Shape::Number],
+                &Shape::String,
+                &mut Quiet,
+            )
+        };
+        let mut full =
+            Realm::from_launch_snapshot(&image, Default::default(), Default::default()).unwrap();
+        let before = full.fuel_spent();
+        let expected = call(&mut full);
+        let spent = full.fuel_spent() - before;
+        for budget in 0..=spent + 1 {
+            let limits = Limits {
+                call_fuel: budget,
+                ..Default::default()
+            };
+            let mut fast = Realm::from_launch_snapshot(&image, limits, Default::default()).unwrap();
+            let mut scalar =
+                Realm::from_launch_snapshot(&image, limits, Default::default()).unwrap();
+            scalar.seed_general_dispatch();
+            let actual = call(&mut fast);
+            assert_eq!(actual, call(&mut scalar), "{action} at {budget}");
+            assert_eq!(fast.fuel_spent(), scalar.fuel_spent());
+            assert_eq!(fast.is_retired(), scalar.is_retired());
+            if budget >= spent {
+                assert_eq!(actual, expected);
+                assert_eq!(
+                    Realm::encode_snapshot(&fast.snapshot().unwrap()).bytes,
+                    Realm::encode_snapshot(&scalar.snapshot().unwrap()).bytes
+                );
+            } else {
+                assert_eq!(
+                    actual,
+                    CallOutcome::Settled(Err(Failure::Limit(LimitKind::Fuel)))
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_window_argument_can_overwrite_only_a_value_dead_on_both_exits() {
+    use super::{Body, HandlerRange, Op};
+    for read_after_throw in [false, true] {
+        let mut body = Body::new("", 6);
+        body.emit(Op::LoadInt, &[2, 7]);
+        body.emit(Op::Move, &[4, 2]);
+        let start = body.emit(Op::CallMethod, &[1, 0, 3, 4, 1]);
+        let end = body.emit(Op::Return, &[1]);
+        let catch = body.emit(Op::Return, &[if read_after_throw { 2 } else { 5 }]);
+        body.handlers.push(HandlerRange {
+            start,
+            end,
+            handler_pc: catch,
+            catch_reg: 5,
+        });
+        super::simplify(&mut body, &mut Vec::new(), 1);
+        let graph = Graph::decode(&body);
+        let copies = graph
+            .sites
+            .iter()
+            .filter(|site| matches!(site, Site::Charged(i) if i.op==Op::Move))
+            .count();
+        assert_eq!(
+            copies,
+            usize::from(read_after_throw),
+            "read in handler {read_after_throw}"
+        );
+    }
+}

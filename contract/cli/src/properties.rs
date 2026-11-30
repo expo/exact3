@@ -68,6 +68,7 @@ fn property_program(
 /// names the same fact itself.
 pub fn tests(src: &str) -> Result<Vec<TestDecl>, CompileError> {
     let file = contract_syntax::parse(src)?;
+    contract_lower::check_collection_port(&file)?;
     Ok(file
         .tests
         .into_iter()

@@ -173,7 +173,7 @@ macro_rules! tags {
 }
 tags!(WritingMode{HorizontalTb=0,VerticalRl=1,VerticalLr=2});
 tags!(Direction{Ltr=0,Rtl=1});
-tags!(StaticAlignment{Near=0,Far=1,Center=2,SafeCenterNear=3,SafeCenterFar=4,SafeFar=5,SafeNear=6});
+tags!(StaticAlignment{Near=0,Far=1,Center=2,SafeCenterNear=3,SafeCenterFar=4,SafeFar=5,SafeNear=6,SpaceCenter=7,SpaceEnd=8,SafeSpaceCenter=9,SafeSpaceEnd=10,SafeSpaceStart=11});
 tags!(FloatSide{None=0,Left=1,Right=2,InlineStart=3,InlineEnd=4});
 tags!(HeightProof{Definite=0,Measured=1,Unproved=2});
 impl Encode for Available {
@@ -194,6 +194,54 @@ impl Encode for ChildList {
         for v in self.iter() {
             v.encode(out)
         }
+    }
+}
+impl Encode for std::ops::Range<usize> {
+    fn encode(&self, out: &mut Vec<u8>) {
+        (self.start as u64).encode(out);
+        (self.end as u64).encode(out);
+    }
+}
+impl Encode for LineGlyph {
+    fn encode(&self, out: &mut Vec<u8>) {
+        for word in self.words() {
+            word.encode(out);
+        }
+        self.source.encode(out);
+        self.position.encode(out);
+    }
+}
+record!(LineAtomic {
+    node,
+    source,
+    bounds
+});
+impl LineRecord {
+    /// Append this record in the canonical little-endian fragment format.
+    pub fn encode_into(&self, out: &mut Vec<u8>) {
+        self.bytes.encode(out);
+        self.source.encode(out);
+        self.origin.encode(out);
+        self.height.encode(out);
+        self.baseline.encode(out);
+        self.used.encode(out);
+        self.forced.encode(out);
+        self.glyphs.encode(out);
+        for edge in self.inline_extent {
+            edge.encode(out);
+        }
+        self.atomics.encode(out);
+    }
+}
+impl Encode for std::rc::Rc<Vec<LineRecord>> {
+    fn encode(&self, out: &mut Vec<u8>) {
+        let at = out.len();
+        0u64.encode(out);
+        for line in self.iter() {
+            line.encode_into(out);
+        }
+        let size = (out.len() - at - 8) as u64;
+        out[at..at + 8].copy_from_slice(&size.to_le_bytes());
     }
 }
 impl CanonicalTree {

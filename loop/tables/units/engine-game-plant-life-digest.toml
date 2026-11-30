@@ -1,3 +1,4 @@
+prepare = "bun game/scripts/optimizer.mjs --install"
 check = "game/fixtures/plant-life/scripts/three-architectures"
 
 builds = "The script bakes the look description, then builds and runs the played session natively, for x86-64 macOS and as Wasm under Bun, as compiled and as optimized."
@@ -5,6 +6,7 @@ builds = "The script bakes the look description, then builds and runs the played
 exclusive = ["build-directory"]
 
 gate = false
+requires = ["command -v bun", "arch -x86_64 /usr/bin/true", "rustup target list --installed | grep -Fxq x86_64-apple-darwin", "rustup target list --installed | grep -Fxq wasm32-unknown-unknown", "bun game/scripts/optimizer.mjs --check-platform"]
 
 platform = "macos"
 

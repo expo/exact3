@@ -100,9 +100,10 @@ function stackDigest(site, mode, seed) {
 
 export function assertStackPublication(site, mode) {
   // A fresh entry skips placement until its first route verb.
+  // The joined runtime checks that decoded fields belong to the record itself.
   const expected = {
-    dev: 'eb2cf237ac1929f544a8bb16cccc769f91e00af636187d858fb90a21c61fd72d',
-    release: '812a6cf169812250a3b240b20b56037f7d25a59fb72836c6f1060badd2e5ead8',
+    dev: 'fedb7a94aada41f3432fe1d0bc23c86a949b74d558bf7badbe4d3647ec3018a9',
+    release: '33c558f1ef46942111e9b351b98d262df38a026535ec52f17bae05fcbc717dff',
   };
   const message = 'stack-only publication matches its recorded artifacts';
   const check = seed => assert.equal(stackDigest(site,mode,seed),expected[mode],message);

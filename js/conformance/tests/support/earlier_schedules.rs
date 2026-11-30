@@ -1,9 +1,10 @@
-//! Programs encoded by the compiler of each schedule before the compiled
-//! forms' (LLP 1189 §12.5) that a program may name: schedule 7, schedule 8,
-//! as `encode` wrote them, and schedule 9, as `encode_for_authoring` did. `images/earlier-schedules.tsv` holds
-//! each program's bytes as that compiler wrote them, with the answer, fuel,
-//! charge and image digest of its first call; `record` writes those lines
-//! from the tree it is built in.
+//! Programs encoded by the compiler of each earlier schedule that a program
+//! may name: schedule 7 and schedule 8, as `encode` wrote them, schedule 9,
+//! as `encode_for_authoring` did, and schedule 10, the compiled forms'
+//! (LLP 1189 §12.5), as `encode` wrote them while that schedule was the
+//! newest. `images/earlier-schedules.tsv` holds each program's bytes as that
+//! compiler wrote them, with the answer, fuel, charge and image digest of its
+//! first call; `record` writes those lines from the tree it is built in.
 use exact_js_conformance::LocalHost;
 use exact_js_value::Shape;
 use exact_js_vm::{verify_with_units, Realm};

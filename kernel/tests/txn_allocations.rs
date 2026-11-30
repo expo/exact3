@@ -5,7 +5,7 @@ use exact_kernel::arena::NodeArena;
 use exact_kernel::layout::{LayoutMirror, LayoutTree, Unmirrored};
 use exact_kernel::selector::SelectorIndex;
 use exact_kernel::txn::{self, Target};
-use exact_kernel::{NodeType, Op};
+use exact_kernel::{Kernel, NodeType, Op, PropId, PropValue};
 
 #[derive(Clone, Copy, Default, Debug)]
 struct Allocations {
@@ -172,4 +172,149 @@ fn create_move_destroy_churn_allocations() {
         assert!(total.bytes < bytes, "{total:?}");
         assert!(total.peak < peak, "{total:?}");
     }
+}
+
+/// One root over `n` rows.
+fn rows(n: u32) -> Kernel {
+    let mut kernel = Kernel::with_monospace();
+    let mut ops: Vec<_> = (1..n + 2).map(create).collect();
+    ops.extend([
+        Op::SetChildren {
+            id: 1,
+            children: (2..n + 2).collect(),
+        },
+        Op::AttachRoot { id: 1 },
+    ]);
+    kernel.apply(0, 1, &ops).unwrap();
+    kernel
+}
+
+/// Commit one row's new name, in one phase or staged, and accept it.
+fn rename(kernel: &mut Kernel, staged: bool, batch: u64, name: &str) {
+    let ops = [Op::SetProp {
+        id: 2,
+        prop: PropId::SharedElement,
+        value: PropValue::Str(name.into()),
+    }];
+    if staged {
+        kernel.begin_document_commit(0, batch, &ops, None).unwrap();
+        kernel.finish_document_commit().unwrap();
+    } else {
+        kernel.apply(0, batch, &ops).unwrap();
+    }
+}
+
+/// What a commit asks: of the allocator, and of the arena in rows walked or copied whole.
+/// The rows are counted in development builds, where the arena counts them.
+#[derive(Clone, Copy, Debug)]
+struct Work {
+    allocations: Allocations,
+    rows: usize,
+}
+
+/// The rows the arena has handed to walks of every slot and to copies of itself.
+fn rows_walked(kernel: &Kernel) -> usize {
+    #[cfg(debug_assertions)]
+    let rows = kernel.arena().rows_walked();
+    #[cfg(not(debug_assertions))]
+    let rows = {
+        let _ = kernel;
+        0
+    };
+    rows
+}
+
+/// What one accepted commit of a one-row edit asks over `n` rows, after one commit of the
+/// same kind has given every buffer its size. `beside` runs in the same bracket.
+fn accepted(n: u32, staged: bool, beside: impl Fn(&Kernel, &mut Vec<u32>)) -> Work {
+    let mut kernel = rows(n);
+    let mut storage = Vec::with_capacity(n as usize + 2);
+    rename(&mut kernel, staged, 2, "first");
+    beside(&kernel, &mut storage);
+    let before = rows_walked(&kernel);
+    let allocations = measured(|| {
+        rename(&mut kernel, staged, 3, "other");
+        beside(&kernel, &mut storage);
+    })
+    .1;
+    Work {
+        allocations,
+        rows: rows_walked(&kernel) - before,
+    }
+}
+
+fn alone(_: &Kernel, _: &mut Vec<u32>) {}
+
+/// The seed a count of allocations cannot see: every row's id copied into storage that
+/// is already allocated.
+fn copying_a_column(kernel: &Kernel, into: &mut Vec<u32>) {
+    let arena = kernel.arena();
+    into.clear();
+    into.extend(arena.iter_live().map(|slot| arena.local_id(slot)));
+}
+
+/// The law at one size: an accepted commit walks or copies no row of the tree whole.
+fn bounded(work: Work) -> Result<(), String> {
+    if work.rows == 0 {
+        Ok(())
+    } else {
+        Err(format!("the commit walked or copied {} rows", work.rows))
+    }
+}
+
+/// The law across sizes: an accepted commit asks the allocator for the same whatever the
+/// size of the tree.
+fn flat(small: Work, large: Work) -> Result<(), String> {
+    let (small, large) = (small.allocations, large.allocations);
+    if (small.calls, small.bytes) == (large.calls, large.bytes) {
+        Ok(())
+    } else {
+        Err(format!(
+            "the commit's work grew with the tree: {small:?} to {large:?}"
+        ))
+    }
+}
+
+#[test]
+fn an_accepted_one_phase_commit_does_no_work_that_grows_with_the_tree() {
+    let (small, large) = (accepted(1_000, false, alone), accepted(8_000, false, alone));
+    eprintln!("one phase: {small:?} at 1,000 rows, {large:?} at 8,000");
+    flat(small, large).unwrap();
+    bounded(small).unwrap();
+    bounded(large).unwrap();
+}
+
+/// The seed: a staged commit keeps a copy of the tree to be undone from, and the law
+/// refuses it. No runner without a lists entry stages one (`apply_once`).
+#[test]
+fn the_work_law_refuses_a_commit_that_copies_the_tree() {
+    let (small, large) = (accepted(1_000, true, alone), accepted(8_000, true, alone));
+    eprintln!("staged: {small:?} at 1,000 rows, {large:?} at 8,000");
+    flat(small, large).unwrap_err();
+    assert!(
+        large.allocations.bytes - small.allocations.bytes > 7_000 * 64,
+        "the copy is at least a row's columns for each row: {small:?} to {large:?}"
+    );
+}
+
+/// The seed the allocator's count accepts: a whole column copied into storage already
+/// allocated. The count of rows refuses it at each size.
+#[cfg(debug_assertions)]
+#[test]
+fn the_work_law_refuses_a_column_copied_into_storage_already_allocated() {
+    let small = accepted(1_000, false, copying_a_column);
+    let large = accepted(8_000, false, copying_a_column);
+    eprintln!("copied beside: {small:?} at 1,000 rows, {large:?} at 8,000");
+    flat(small, large).expect("the copy asks the allocator for nothing");
+    for (work, rows) in [(small, 1_000), (large, 8_000)] {
+        let refused = bounded(work).unwrap_err();
+        assert!(work.rows > rows, "{refused}");
+        eprintln!("refused at {rows} rows: {refused}");
+    }
+    // The copy a staged commit takes is counted too.
+    let (small, large) = (accepted(1_000, true, alone), accepted(8_000, true, alone));
+    assert!(
+        small.rows > 1_000 && large.rows > 8_000,
+        "{small:?} {large:?}"
+    );
 }

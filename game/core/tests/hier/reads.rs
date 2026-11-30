@@ -310,8 +310,14 @@ fn tick_readable(script: u8, at: u64, ticks: u64, seed: Option<Seed>) -> Check {
 
 #[test]
 fn what_a_tick_reads_is_the_same_after_a_save_a_rollback_a_fork_and_a_rebuild() {
-    tick_readable(RANDOM, 40, 120, None).unwrap();
+    tick_readable(RANDOM, 20, 60, None).unwrap();
     tick_readable(TAKEN_OFF, 2, 8, None).unwrap();
+}
+
+#[test]
+#[ignore = "the wide run, hourly"]
+fn wide_what_a_tick_reads_is_the_same_through_a_hundred_and_twenty_ticks() {
+    tick_readable(RANDOM, 40, 120, None).unwrap();
 }
 
 #[cfg(debug_assertions)]
@@ -332,7 +338,7 @@ fn seeded_a_pose_left_on_an_entity_whose_transform_was_taken_off_is_refused() {
 #[test]
 fn seeded_a_rebuild_that_ignores_parents_is_refused() {
     refused(
-        tick_readable(RANDOM, 40, 120, Some(Seed::Hier(HierFault::RebuildFlat))),
+        tick_readable(RANDOM, 20, 60, Some(Seed::Hier(HierFault::RebuildFlat))),
         "the world a tick reads differs after a rebuild",
     );
 }
@@ -343,8 +349,8 @@ fn seeded_a_reparent_the_step_does_not_see_is_refused() {
     refused(
         tick_readable(
             RANDOM,
-            40,
-            120,
+            20,
+            60,
             Some(Seed::Hier(HierFault::ReparentUnmarked)),
         ),
         "the world a tick reads differs after",
@@ -489,5 +495,63 @@ fn seeded_a_free_function_that_reads_a_world_with_no_key_is_refused() {
     refused(
         free_functions_are_listed(&keyless),
         "`engine::marks` takes a world and no key",
+    );
+}
+
+/// An entity detached from its parent keeps its own world pose, the last
+/// composition, until the pose step runs: until then its `WorldPose` is that
+/// former composed pose, not its transform, and the step makes it the transform
+/// (LLP 1183 §2, "A tick reads two generations").
+#[test]
+fn a_root_detached_since_the_last_step_reads_its_former_composed_pose_until_the_step() {
+    let mut sim = empty(None).unwrap();
+    sim.edit(|w| {
+        let at = |x: f32| Transform(pose([x, 0.0, 0.0], Quat::IDENTITY, [1.0; 3]));
+        let parent = w.spawn((at(10.0), Node(0)));
+        let child = w.spawn((at(1.0), Node(1)));
+        w.set_parent(child, Some(parent)).unwrap();
+        w.propagate();
+        let x = |w: &World| w.require::<WorldPose>(child).0.translation.x;
+        assert_eq!(x(w), 11.0);
+        w.set_parent(child, None).unwrap();
+        w.require_mut::<Transform>(child).0.translation.x = 2.0;
+        assert_eq!(x(w), 11.0, "the former composition, until the step");
+        w.propagate();
+        assert_eq!(x(w), 2.0, "the transform, after it");
+    });
+}
+
+/// A root's world pose is its transform's bits as written, a not-a-number's
+/// payload among them, while the world runs; a save writes every not-a-number
+/// as the one quiet NaN, so after a save and a load the root reads that
+/// (LLP 1183 §2, "A root's world pose is its transform's bits as written").
+#[test]
+fn a_saved_root_reads_every_not_a_number_as_the_one_quiet_nan() {
+    let mut sim = empty(None).unwrap();
+    let payload = f32::from_bits(0x7fc0_0001);
+    let mut root = None;
+    sim.edit(|w| {
+        let e = w.spawn((
+            Transform(pose([payload, 0.0, 0.0], Quat::IDENTITY, [1.0; 3])),
+            Node(0),
+        ));
+        root = Some(e);
+    });
+    sim.step(1);
+    let root = root.unwrap();
+    let bits = |sim: &Sim| {
+        sim.world()
+            .require::<WorldPose>(root)
+            .0
+            .translation
+            .x
+            .to_bits()
+    };
+    assert_eq!(bits(&sim), 0x7fc0_0001, "the live root keeps the payload");
+    let loaded = Sim::load::<Empty>(&sim.save()).unwrap();
+    assert_eq!(
+        bits(&loaded),
+        0x7fc0_0000,
+        "a save writes the one quiet NaN"
     );
 }

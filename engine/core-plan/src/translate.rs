@@ -15,7 +15,9 @@ use exact_plan::{NodesId, Plan, StrId};
 pub(super) enum Binding {
     Text(StrId),
     NoLayout,
+    Paint(crate::paint::PaintField),
     Style(StylePropId, StyleValue),
+    Linked(StylePropId, StyleValue),
 }
 
 pub(super) fn href(s: &str) -> bool {
@@ -30,9 +32,9 @@ pub(super) fn binding(
     binding: &exact_plan::BindingsRow,
     rule: Lower,
     v: Value,
-    styles: Option<crate::StyleLink>,
-    theme: Option<crate::ThemeLink>,
+    links: crate::Links,
 ) -> Option<Binding> {
+    let styles = links.styles.map(|s| s.parse);
     match (rule, v) {
         (Lower::Property(Field::Heading), Value::Number(n)) if crate::field::valid_level(n) => {
             Some(Binding::NoLayout)
@@ -45,30 +47,84 @@ pub(super) fn binding(
             Some(Binding::NoLayout)
         }
         (Lower::Property(Field::Text), Value::Str(s)) => Some(Binding::Text(s)),
-        (Lower::EmptyShadow | Lower::PlaceholderColour, Value::Str(s)) => {
+        // A literal of the column's kind, as the current engine's rule for a property
+        // value takes it: a number is also a string, and an integer has no fraction.
+        (Lower::Column(_, kind), v) => {
+            use exact_core::scene_delta::columns::Kind;
+            match (kind, v) {
+                (Kind::Str, Value::Str(_) | Value::Number(_))
+                | (Kind::Bool, Value::Bool(_))
+                | (Kind::Float, Value::Number(_)) => Some(Binding::NoLayout),
+                (Kind::Int, Value::Number(n))
+                    if n.fract() == 0. && n >= i64::MIN as f64 && n < -(i64::MIN as f64) =>
+                {
+                    Some(Binding::NoLayout)
+                }
+                _ => None,
+            }
+        }
+        (Lower::PlaceholderColour, Value::Str(s)) => {
             let decl = styles?(plan, binding, &exact_plan::Value::str(plan.str(s)))?;
-            matches!(
-                (rule, decl),
-                (Lower::EmptyShadow, crate::Declaration::EmptyShadow)
-                    | (
-                        Lower::PlaceholderColour,
-                        crate::Declaration::PlaceholderColour(_)
-                    )
-            )
-            .then_some(Binding::NoLayout)
+            matches!(decl, crate::Declaration::PlaceholderColour(_)).then_some(Binding::NoLayout)
+        }
+        (Lower::Paint(_), _) => {
+            let value = crate::literal_value(plan, binding)?;
+            match styles?(plan, binding, &value)? {
+                crate::Declaration::Shadows(_) => {
+                    Some(Binding::Paint(crate::paint::PaintField::Shadows))
+                }
+                crate::Declaration::EmptyShadow => Some(Binding::NoLayout),
+                crate::Declaration::Paint(op) => Some(Binding::Paint(op.field)),
+                _ => None,
+            }
         }
         (Lower::Style(id), v) => {
             let value = match v {
                 Value::Bool(b) => styles::Literal::Bool(b),
                 Value::Number(n) => styles::Literal::Number(n),
                 Value::Str(s) if id == StylePropId::COLOR => {
-                    let named = theme.and_then(|t| (t.colour)(plan, plan.str(s)));
+                    let named = links.theme.and_then(|t| (t.colour)(plan, plan.str(s)));
                     styles::Literal::Str(named.unwrap_or(plan.str(s)))
                 }
                 Value::Str(s) => styles::Literal::Str(plan.str(s)),
             };
-            Some(Binding::Style(id, styles::value(id, value)?))
+            if let Some(v) = styles::value(id, value) {
+                return Some(Binding::Style(id, v));
+            }
+            let original = crate::literal_value(plan, binding)?;
+            if !binding.written {
+                if let Some(value) = links
+                    .styles
+                    .and_then(|s| s.metric?(plan, binding, &original, links.style_column?))
+                {
+                    return Some(Binding::Linked(id, value));
+                }
+            }
+            match styles?(plan, binding, &original)? {
+                crate::Declaration::Set(v) => Some(Binding::Linked(id, v)),
+                _ => None,
+            }
         }
+        _ => None,
+    }
+}
+
+/// A literal beyond the scalar parser is compiled into the node's style program,
+/// including on an otherwise stateful mount. Settlement has no parser to run for it.
+pub fn linked_literal(
+    p: &Plan,
+    b: &exact_plan::BindingsRow,
+    links: crate::Links,
+) -> Option<StyleValue> {
+    if b.kind != exact_plan::BindingKind::Style {
+        return None;
+    }
+    let rule @ Lower::Style(_) = crate::support::lookup(&binding_name(b))? else {
+        return None;
+    };
+    let v = code::Scan::default().literal(p.code(b.expr)).ok()?;
+    match binding(p, b, rule, v, links)? {
+        Binding::Linked(_, v) => Some(v),
         _ => None,
     }
 }
@@ -82,6 +138,13 @@ pub(super) fn with_support(
 ) -> Result<Vec<u8>, String> {
     let report = inspect(p, &lookup, scan, links)?;
     report.require_supported()?;
+    if links
+        .styles
+        .and_then(|s| (s.paint?.prepare)(p, s.parse))
+        .is_some()
+    {
+        return Err("host style rows require a Contract session; use boot".into());
+    }
     if crate::needs_session(p, &report.used) {
         return Err("stateful format-6 plan requires a Contract session; use boot".into());
     }
@@ -128,20 +191,20 @@ pub(super) fn scene(
                 code::ExpressionError::Shape => format!("invalid literal expression for {key}"),
             })?;
             match lookup(&key)
-                .and_then(|rule| {
-                    binding(p, &b, rule, v, links.styles.map(|u| u.parse), links.theme)
-                })
+                .and_then(|rule| binding(p, &b, rule, v, links))
                 .ok_or(key)?
             {
-                Binding::NoLayout => {}
+                Binding::NoLayout | Binding::Paint(_) => {}
                 Binding::Text(s) => text = Some(s),
-                Binding::Style(property, value) => rules.push(StyleRule {
-                    selector: Default::default(),
-                    specificity: 0,
-                    order: rules.len() as u32,
-                    property,
-                    operand: StyleOperand::binding(value, b.written),
-                }),
+                Binding::Style(property, value) | Binding::Linked(property, value) => {
+                    rules.push(StyleRule {
+                        selector: Default::default(),
+                        specificity: 0,
+                        order: rules.len() as u32,
+                        property,
+                        operand: StyleOperand::binding(value, b.written),
+                    })
+                }
             }
         }
         let kind = match kind {

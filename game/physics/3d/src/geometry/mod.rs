@@ -188,6 +188,9 @@ impl Geometry {
         out.centre = b.origin() + b.rot.rotate(self.centre);
         out.axes = self.axes.map(|v| b.rot.rotate(v));
     }
+    pub fn solid_radius(&self) -> f32 {
+        self.sweep_slop(f32::INFINITY)
+    }
     pub fn sweep_slop(&self, slop: f32) -> f32 {
         slop.min(match &self.kind {
             Kind::Round { radius, .. } => *radius,
@@ -299,6 +302,44 @@ impl Part<'_> {
     pub(crate) fn is_mesh(&self) -> bool {
         matches!(self.0.kind, Kind::Mesh(_))
     }
+    /// The arm from a body's centre `p` to this part's witness `at`, whose
+    /// outward normal is `out`. Where the placement's spacing exceeds a
+    /// thousandth of a sphere's radius its arm is its core and radius, D2's
+    /// `R * (a - c)`, not the rounded witness.
+    pub(crate) fn arm(&self, at: V, p: V, out: V) -> V {
+        match self.0.kind {
+            Kind::Round { radius, half: 0. }
+                if p.x.abs().max(p.y.abs()).max(p.z.abs()) * f32::EPSILON > 1e-3 * radius =>
+            {
+                (self.0.centre - p) + out * radius
+            }
+            _ => at - p,
+        }
+    }
+    /// A sphere touching the interior of a box face has that authored normal.
+    /// Rounded witness subtraction can turn parallel faces into a narrow wedge.
+    pub(crate) fn clamp_normal(&self, other: &Part, original: V) -> V {
+        let (sphere, slab, sign) = match (&self.0.kind, &other.0.kind) {
+            (Kind::Round { half: 0., .. }, Kind::Box(_)) => (self.0, other.0, -1.),
+            (Kind::Box(_), Kind::Round { half: 0., .. }) => (other.0, self.0, 1.),
+            _ => return original,
+        };
+        let Kind::Box(h) = slab.kind else {
+            unreachable!()
+        };
+        let p = slab.inverse_rotate(sphere.centre - slab.centre);
+        let mut outside = [(p.x, h.x), (p.y, h.y), (p.z, h.z)]
+            .into_iter()
+            .enumerate()
+            .filter(|(_, (x, extent))| x.abs() > *extent);
+        if let (Some((i, (x, _))), None) = (outside.next(), outside.next()) {
+            let face = slab.axes[i] * (sign * x.signum());
+            if face.dot(original) > 0.999999 {
+                return face;
+            }
+        }
+        original
+    }
     /// The part's interior point, where a mesh reads its sidedness.
     pub(crate) fn interior(&self) -> V {
         self.0.interior()
@@ -380,47 +421,6 @@ impl Part<'_> {
     }
 }
 impl Proxy {
-    /// Signed sphere clearance at a box rim. Read the sphere centre in
-    /// the authored box frame before either translation is rounded.
-    pub(crate) fn sphere_clearance(
-        &self,
-        owner: &Body,
-        other: &Self,
-        mover: &Body,
-        normal: wide::Point,
-    ) -> Option<f64> {
-        let Kind::Box(h) = self.parts.kind else {
-            return None;
-        };
-        let Kind::Round { radius, half: 0. } = other.parts.kind else {
-            return None;
-        };
-        let offset = |p: &Self| {
-            wide::Point::from(p.inputs.relative.translation)
-                + wide::rotate_unit(
-                    p.inputs.relative.rotation,
-                    p.collider.unwrap().offset.into(),
-                )
-        };
-        let r = wide::Point::from(mover.pose.translation) - owner.pose.translation.into()
-            + wide::rotate_unit(mover.pose.rotation, offset(other));
-        let p = wide::rotate_unit(
-            self.inputs.relative.rotation.inverse(),
-            wide::rotate_unit(owner.pose.rotation.inverse(), r) - offset(self),
-        );
-        let half = wide::Point::from(h);
-        let outside = wide::Point(std::array::from_fn(|i| {
-            p.0[i] - p.0[i].max(-half.0[i]).min(half.0[i])
-        }));
-        let n = wide::rotate_unit(self.inputs.relative.rotation.inverse(), normal);
-        Some(
-            if outside.cross(n).length_squared() > 0.001 * outside.length_squared() {
-                outside.length() - f64::from(radius)
-            } else {
-                0.
-            },
-        )
-    }
     pub(crate) fn local_plane(
         &self,
         body: &Body,
@@ -675,3 +675,5 @@ pub(crate) fn sweep_regions(
 #[cfg(physics_sweep_progress)]
 #[path = "../../tests/unit/progress_shapes.rs"]
 mod progress_shapes;
+
+pub(crate) mod mesh_window;

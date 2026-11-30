@@ -1,6 +1,8 @@
+prepare = "bun game/scripts/optimizer.mjs --install"
 check = "env CARGO_BUILD_JOBS=4 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 bun game/web/tests/development-delivery.mjs"
 builds = "The acceptance builds its native or wasm artifacts and restores each source mutation before returning."
 exclusive = ["build-directory"]
 gate = false
+requires = ["command -v bun", "rustup target list --installed | grep -Fxq wasm32-unknown-unknown", "rustup component list --toolchain nightly-2026-08-21 --installed | grep -Fxq rust-src", "bun game/scripts/optimizer.mjs --check-platform", "test \"$(uname -s)\" != Darwin || rustup component list --toolchain nightly-2026-08-21 --installed | grep -Eq '^llvm-tools(-preview)?-'"]
 paths = ["game/core", "game/derive", "game/web", "game/scene-text", "game/fixtures/plant-life"]
 reason = "A delivery page bakes no commands, preserves the serving development description and refuses live and saved commands without mutation or panic; profile and shared-path mutations are refused."

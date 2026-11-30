@@ -25,6 +25,7 @@ use crate::wire::Op;
 mod capacity;
 mod defaults;
 mod inherited;
+pub(crate) mod staged;
 use inherited::{inherited_changed, propagate_inherited};
 mod text_style;
 
@@ -586,7 +587,6 @@ pub(crate) struct DocumentCommit {
     leavers: Vec<crate::handoff::Leaver>,
     pub(crate) failed: bool,
     pub(crate) language: Option<Box<str>>,
-    pub(crate) rollback: crate::kernel::document::RollbackSlot,
 }
 
 impl DocumentCommit {
@@ -604,7 +604,6 @@ impl DocumentCommit {
             leavers: Vec::new(),
             failed: false,
             language: None,
-            rollback: Default::default(),
         }
     }
 }
@@ -621,7 +620,6 @@ pub(crate) fn continue_document(
         #[cfg(exact_native)]
         None,
     )?;
-    commit.rollback.capture(target.arena, target.selectors);
     let Target {
         arena,
         layout,

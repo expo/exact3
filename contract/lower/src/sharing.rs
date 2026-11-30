@@ -352,7 +352,7 @@ mod svg_cost {
                     }
                     let file = contract_syntax::parse(&source).unwrap();
                     let checked = contract_types::check(&file, crate::tags::style).unwrap();
-                    let analysis = contract_analyze::check(&checked).unwrap();
+                    contract_analyze::check(&checked).unwrap();
                     for seed in [false, true] {
                         let start = std::time::Instant::now();
                         let mut fold = SvgFold {
@@ -361,7 +361,6 @@ mod svg_cost {
                         };
                         let (plan, _) = crate::lower_with_sites(
                             &checked,
-                            &analysis,
                             None,
                             crate::sites::CaptureSites::None,
                             crate::Profile::Web,

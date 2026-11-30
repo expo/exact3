@@ -1,0 +1,15 @@
+check = "cargo test --release -p exact-layout-block --test bounded_runs -- --include-ignored --test-threads=1 --nocapture"
+measured_ms = 95540
+budget_ms = 191100
+readings_ms = [91620, 93839, 92960, 95540, 94995]
+
+requires = ["test \"$(uname -sm)\" = \"Darwin arm64\""]
+
+gate = false
+platform = "macos"
+
+package = "exact-layout-block"
+
+paths = ["layout", "text", "engine/cost/src/counter.rs", "engine/cost/src/resident.rs"]
+
+reason = "Release arm64 retired instructions: every call a host makes on a layout job, creation and start to drop, with its shaping replies and releases, on the three trees of LLP 1177.018 §5 and the adversarial set, a unit a poll, in four passes and one cold pass in a process of its own. Every reading is judged against 1,000,000 by the least it can hold of the run's own instructions, its instructions less 909 for each unit of system time above its bracket's own; a bracket without two undisturbed readings fails as UNQUIET. A run past the bound is named by its own entry of layout/block/awaited.toml, whose cause a reading must show. Seeded frames without checkpoints or costly to drop, a run whose own cost varies, a step that burns and faults, a path only a first layout takes and a costly start are refused."

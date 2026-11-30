@@ -34,6 +34,9 @@ pub struct Counts {
     /// of `reductions`.
     pub ops: Vec<Cell<u64>>,
     pub reductions: Cell<u64>,
+    /// Instructions a fused word completed after its first: the dispatches
+    /// that fusing saved.
+    pub fused: Cell<u64>,
     /// Named reads answered by the dispatcher's inline path.
     pub inline_reads: Cell<u64>,
     /// Instructions the dispatcher sent down the general path, by opcode.
@@ -113,6 +116,7 @@ impl Default for Counts {
         Self {
             ops: vec![Cell::new(0); 256],
             reductions: Cell::new(0),
+            fused: Cell::new(0),
             inline_reads: Cell::new(0),
             general: vec![Cell::new(0); 256],
             calls: Default::default(),
@@ -441,7 +445,11 @@ pub enum Seed {
     /// A remembered `instanceof` check holds whatever became of the
     /// prototypes its lookup visited (wrong).
     InstanceChainUnchecked,
-    /// A computed key is looked up by walking at every read.
+    /// A remembered `prototype` read of a constructor by `new` holds whatever
+    /// became of the constructor's own storage (wrong).
+    PrototypeReadUnchecked,
+    /// A computed key is looked up by walking at every read, and `in` and a
+    /// computed store on an ordinary object take the general property path.
     KeyedWalk,
     /// A remembered computed read through a prototype ignores the epoch
     /// (wrong).
@@ -452,36 +460,78 @@ pub enum Seed {
     /// A read site's remembered entry and the span's remembered reads miss,
     /// so every named read and store takes the general path's walk.
     SiteMiss,
-    /// Runs the safe reference interpreter in place of the unchecked core.
-    SafeCore,
-    /// Unsound, for the call differential: records a frame's saved pc off by one.
-    FramePcOffByOne,
-    /// Unsound, for the call differential: debits frame fuel after the heap check.
-    ChargeAfterRefusal,
-    /// Unsound, for the call differential: skips clearing dead caller registers above arguments.
-    StaleCallArgument,
+    /// Unsound, as each below is, for the allocation-form test that must
+    /// refuse it: any function of two registers or more is taken as proven
+    /// to only call its first argument.
+    ForwardUnproven,
+    /// A native or bound call reads one argument of its window.
+    NativeWindowCut,
+    /// A pop in place leaves the array's length.
+    PopKeepsLength,
+    /// A constructor's single argument is dropped from the delivery.
+    DeliveryArgumentDropped,
+    /// A field appended to retained overflow slots is written undefined.
+    SlotAppendedUndefined,
+    /// An implicit empty array is made again at every use.
+    ArrayRemade,
+    /// A packed object's inline slots are written undefined.
+    PackedSlotUndefined,
+    /// A literal's value that overwrites a spread key is dropped.
+    SpreadValueDropped,
+    /// A literal's names after a spread of no field are found by their
+    /// bytes, and paid for, where the definitions take the layout's shape.
+    SpreadNameBytes,
+    /// A loop's iterator is made at index zero when it closes.
+    CloseAtZero,
+    /// A forwarding call skips its wrapper at the depth limit.
+    WrapperSkippedAtLimit,
+    /// Sound: a completing delegation finds the generator that delegated,
+    /// and an error its delegating generators, by walking the chain from
+    /// its outermost generator.
+    DelegatorWalked,
+    /// A computed read or `in` the span could answer from a remembered walk
+    /// leaves it, and the general path answers from the realm's table.
+    KeyedWords,
+    /// A property read of an array, map, set or built-in function is
+    /// walked at every read.
+    KindReads,
+    /// A computed store that adds a field takes the general path at every
+    /// store.
+    KeyedAdds,
 }
-const _: () = assert!((Seed::StaleCallArgument as u32) < 64);
 
 impl super::Realm {
     /// Development only: sends `site` down its general path.
     #[cfg(debug_assertions)]
     pub fn seed(&mut self, site: Seed) {
-        self.seeds |= 1 << site as u64;
-        if site == Seed::SafeCore {
-            self.set_core(crate::Core::Safe);
-        }
+        self.seeds |= 1 << site as u32
     }
 
     #[inline(always)]
     pub(crate) fn seeded(&self, site: Seed) -> bool {
         #[cfg(debug_assertions)]
-        return self.seeds & (1 << site as u64) != 0;
+        return self.seeds & (1 << site as u32) != 0;
         #[cfg(not(debug_assertions))]
         {
             let _ = site;
             false
         }
+    }
+
+    /// Development only: from here on every reservation collects first and
+    /// no reclaimed handle is issued again, so a read through one is counted
+    /// (`reclaimed_reads`) whatever is allocated after it.
+    #[cfg(debug_assertions)]
+    pub fn collect_at_every_reservation(&mut self) {
+        self.gc_stress = true;
+        self.state.heap.quarantine = true;
+    }
+
+    /// Development only: reads through a reclaimed handle since
+    /// `collect_at_every_reservation`.
+    #[cfg(debug_assertions)]
+    pub fn reclaimed_reads(&self) -> u64 {
+        self.state.heap.reclaimed.get()
     }
 
     /// Development only: every lookup site's general path.
@@ -500,7 +550,8 @@ impl super::Realm {
 
     /// Development only: every remembered answer of the property path
     /// misses (a read site's entry, the span's reads, a shape walk, a store,
-    /// a computed key and an `instanceof` check), and names are compared by
+    /// a computed key, read in the span or out of it or added, a read by a
+    /// receiver's kind and an `instanceof` check), and names are compared by
     /// their bytes, so the general path answers every access.
     #[cfg(debug_assertions)]
     pub fn refuse_remembered(&mut self) {
@@ -511,6 +562,9 @@ impl super::Realm {
             Seed::GeneralStores,
             Seed::InstanceLookups,
             Seed::KeyedWalk,
+            Seed::KeyedWords,
+            Seed::KindReads,
+            Seed::KeyedAdds,
         ] {
             self.seed(site)
         }

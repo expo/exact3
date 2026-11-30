@@ -1,6 +1,7 @@
 import { assertBunVersion } from '../../web/bun-pin.mjs';
 assertBunVersion();
 // The game's encoded frames and presented pixels, against the native reading.
+import { cargoArtifact } from '../../scripts/artifact.mjs';
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -75,8 +76,10 @@ const browser = await chromium.launch({ executablePath: selected.executable, hea
 try {
   for (const nightly of [false, true]) {
     const target = resolve(`game/target/lantern-${nightly ? 'nightly' : 'stable'}`);
-    await run(['cargo', 'build', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-2d', '--example', 'lantern_sparks_wasm', '--release', '--target', 'wasm32-unknown-unknown', ...(nightly ? NIGHTLY_CARGO : [])], { CARGO_TARGET_DIR: target, ...(nightly ? { RUSTUP_TOOLCHAIN: NIGHTLY, CARGO_ENCODED_RUSTFLAGS: NIGHTLY_RUSTC.join('\x1f') } : {}) });
-    await writeFile(`${dir}/lantern.wasm`, await optimizeWasm(`${target}/wasm32-unknown-unknown/release/examples/lantern_sparks_wasm.wasm`, false));
+    const path = await cargoArtifact(['build', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-2d', '--example', 'lantern_sparks_wasm', '--release', '--target', 'wasm32-unknown-unknown', ...(nightly ? NIGHTLY_CARGO : [])],
+      { name: 'lantern_sparks_wasm', kind: 'example', extension: 'wasm' },
+      { env: { CARGO_TARGET_DIR: target, ...(nightly ? { RUSTUP_TOOLCHAIN: NIGHTLY, CARGO_ENCODED_RUSTFLAGS: NIGHTLY_RUSTC.join('\x1f') } : {}) } });
+    await writeFile(`${dir}/lantern.wasm`, await optimizeWasm(path, false));
     const page = await browser.newPage({ viewport: { width: 640, height: 360 }, deviceScaleFactor: 1 });
     try {
       await page.goto(`http://127.0.0.1:${server.port}/lantern.html`);

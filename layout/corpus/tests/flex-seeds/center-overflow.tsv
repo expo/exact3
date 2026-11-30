@@ -1,0 +1,40 @@
+flex-item-margins	Column Rtl Nowrap Center FlexStart Px(5) Auto	1 y -864 128
+flex-item-margins	Column Rtl Wrap Center Baseline Auto Px(-2)	2 y -384 384
+flex-item-margins	ColumnReverse Rtl Nowrap Center Start Percent(7) Px(-2)	1 y 5273 4288
+flex-item-margins	ColumnReverse Rtl Wrap Center Center Px(5) Px(4)	2 y -416 -1536
+flex-item-margins	Row Ltr Nowrap Center Baseline Percent(7) Px(-2)	1 x -857 128
+flex-item-margins	Row Ltr WrapReverse Center FlexStart Auto Auto	2 x -640 192
+flex-item-margins	RowReverse Ltr Nowrap Center Center Auto Px(4)	1 x 7296 6336
+flex-item-margins	RowReverse Ltr WrapReverse Center Start Px(5) Px(-2)	2 x -416 -1344
+flex-item-margins	block Column Center Center Ltr height 91 text false Nowrap	1 y -1440 0
+flex-item-margins	block Column Center Center Ltr height 91 text false Wrap	2 y -608 320
+flex-item-margins	block Column Center Center Ltr height 91 text false WrapReverse	2 y -608 320
+flex-item-margins	block Column Center Center Ltr height 91 text true Nowrap	1 y -1440 0
+flex-item-margins	block Column Center Center Ltr height 91 text true Wrap	2 y -608 320
+flex-item-margins	block Column Center Center Ltr height 91 text true WrapReverse	2 y -608 320
+flex-item-margins	block Column Center Center Rtl height 91 text false Nowrap	1 y -1440 0
+flex-item-margins	block Column Center Center Rtl height 91 text false Wrap	2 y -608 320
+flex-item-margins	block Column Center Center Rtl height 91 text false WrapReverse	2 y -608 320
+flex-item-margins	block Column Center Center Rtl height 91 text true Nowrap	1 y -1440 0
+flex-item-margins	block Column Center Center Rtl height 91 text true Wrap	2 y -608 320
+flex-item-margins	block Column Center Center Rtl height 91 text true WrapReverse	2 y -608 320
+flex-item-margins	block Row Center Center Ltr height 91 text false Nowrap	2 y -608 320
+flex-item-margins	block Row Center Center Ltr height 91 text true Nowrap	2 y -608 320
+flex-item-margins	block Row Center Center Rtl height 91 text false Nowrap	2 y -608 320
+flex-item-margins	block Row Center Center Rtl height 91 text true Nowrap	2 y -608 320
+flex-item-margins	inline Column Center Center Ltr width 123 text false Nowrap	2 x -608 320
+flex-item-margins	inline Column Center Center Ltr width 123 text true Nowrap	2 x -608 320
+flex-item-margins	inline Column Center Center Rtl width 123 text false Nowrap	2 x -608 -1536
+flex-item-margins	inline Column Center Center Rtl width 123 text true Nowrap	2 x -608 -1536
+flex-item-margins	inline Row Center Baseline Ltr width 123 text false Nowrap	1 x -1440 0
+flex-item-margins	inline Row Center Baseline Ltr width 123 text false Wrap	2 x -608 320
+flex-item-margins	inline Row Center Baseline Ltr width 123 text false WrapReverse	2 x -608 320
+flex-item-margins	inline Row Center Baseline Ltr width 123 text true Nowrap	1 x -1440 0
+flex-item-margins	inline Row Center Baseline Ltr width 123 text true Wrap	2 x -608 320
+flex-item-margins	inline Row Center Baseline Ltr width 123 text true WrapReverse	2 x -608 320
+flex-item-margins	inline Row Center Baseline Rtl width 123 text false Nowrap	1 x 6624 5184
+flex-item-margins	inline Row Center Baseline Rtl width 123 text false Wrap	2 x -608 -1536
+flex-item-margins	inline Row Center Baseline Rtl width 123 text false WrapReverse	2 x -608 -1536
+flex-item-margins	inline Row Center Baseline Rtl width 123 text true Nowrap	1 x 6624 5184
+flex-item-margins	inline Row Center Baseline Rtl width 123 text true Wrap	2 x -608 -1536
+flex-item-margins	inline Row Center Baseline Rtl width 123 text true WrapReverse	2 x -608 -1536

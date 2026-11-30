@@ -58,6 +58,37 @@ fn accepted(reply: port::ApplyReply) -> port::Counts {
     ack.counts
 }
 
+#[test]
+fn plain_apply_store_call_counts() {
+    for retained in [8, 64] {
+        let directories = Directories::default();
+        let store = directories.open(Path::new("plain-apply"), 1).unwrap();
+        let mut engine = Engine::new(&SCHEMA, Counted::new(store)).unwrap();
+        assert_eq!(engine.store().take().open_answers, 1);
+        let fill = fixture::batch(1, (0..retained).map(|n| put(&n.to_string(), f64::from(n))));
+        assert_eq!(
+            accepted(engine.source_grant(0).apply(&fill)).inserted,
+            retained
+        );
+        engine.store().take();
+
+        let edit = fixture::batch(2, [put("new", 0.0)]);
+        assert_eq!(accepted(engine.source_grant(0).apply(&edit)).inserted, 1);
+        let counts = engine.store().take();
+        let calls = [
+            counts.gets,
+            counts.gathers,
+            counts.ranges,
+            counts.commits,
+            counts.maintenance,
+            counts.space,
+            counts.open_answers,
+        ];
+        println!("{retained} retained rows: plain apply store calls {calls:?}");
+        assert_eq!(calls, [1, 1, 1, 1, 0, 0, 0]);
+    }
+}
+
 fn check_work(n: u32, fault: Fault) -> Result<(), &'static str> {
     use port::DeltaEdit::*;
     let mut engine = prepared();

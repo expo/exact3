@@ -1,0 +1,92 @@
+//! Only box values that the solver input can represent exactly enter a closed choice.
+use exact_core::style_ir::{literal, CalcExpr, StylePropId as P, StyleValue as V};
+use exact_kernel::{Dimension, RowValue, StyleId, StyleProps};
+
+pub(super) fn supports(p: P) -> bool {
+    p.limit().is_some()
+        || p.padding_side().is_some()
+        || p.margin_side().is_some()
+        || p.border_style_side().is_some()
+        || p.border_width_side().is_some()
+        || matches!(
+            p,
+            P::WIDTH
+                | P::HEIGHT
+                | P::ROW_GAP
+                | P::COLUMN_GAP
+                | P::TOP
+                | P::RIGHT
+                | P::BOTTOM
+                | P::LEFT
+                | P::FLEX_BASIS
+                | P::SHRINK
+                | P::FLEX_GROW
+                | P::BOX_SIZING
+                | P::APPEARANCE
+                | P::FLEX_DIRECTION
+                | P::WRAP
+                | P::ALIGN
+                | P::ALIGN_SELF
+                | P::ALIGN_CONTENT
+                | P::JUSTIFY
+        )
+}
+
+fn units(n: f32, scale: f64) -> Option<i32> {
+    let scaled = f64::from(n) * scale;
+    let rounded = scaled.round();
+    if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&rounded) {
+        return None;
+    }
+    let result = rounded as i32;
+    ((f64::from(result) / scale) as f32 == n).then_some(result)
+}
+
+pub(super) fn lower(
+    p: P,
+    k: StyleId,
+    patch: &StyleProps,
+    original: &exact_plan::Value,
+) -> Option<V> {
+    if let Some((unit, n)) = patch.relative.get(k) {
+        return (unit == exact_kernel::style::relative::Unit::Em
+            && p.font_relative_length()
+            && n.is_finite())
+        .then(|| V::Em(n.to_bits()));
+    }
+    Some(match patch.get(k) {
+        RowValue::Dimension(d) => match d {
+            Dimension::Auto => V::Auto,
+            Dimension::Points(n) => V::Length(units(n, 64.)?),
+            Dimension::Percent(n) => {
+                if let Some(s) = original.as_str().and_then(|s| s.trim().strip_suffix('%')) {
+                    let bits = literal::basis_points(s.strip_prefix('-').unwrap_or(s))?;
+                    V::Percent(if s.starts_with('-') {
+                        bits.checked_neg()?
+                    } else {
+                        bits
+                    })
+                } else {
+                    V::Percent(units(n, 100.)?)
+                }
+            }
+            Dimension::Calc(percent, points) => V::Calc(CalcExpr {
+                length: units(points, 64.)?,
+                basis_points: units(percent, 100.)?,
+            }),
+            _ => return None,
+        },
+        RowValue::Number(n)
+            if p == P::SHRINK
+                || p == P::FLEX_GROW
+                || (p.border_width_side().is_some() && units(n as f32, 64.).is_some()) =>
+        {
+            literal::value(p, literal::Literal::Number(n))?
+        }
+        RowValue::Number(n) if p == P::ROW_GAP || p == P::COLUMN_GAP => {
+            V::Length(units(n as f32, 64.)?)
+        }
+        RowValue::Enum(word) => literal::value(p, literal::Literal::Str(word))?,
+        _ => return None,
+    })
+}

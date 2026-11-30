@@ -93,6 +93,9 @@ pub struct StepReport {
     pub active_bodies: u64,
     pub manifolds: u64,
     pub points: u64,
+    /// Pairs the advance budget ended before the sweep certified, accepted
+    /// with their paths unchanged (LLP 1188 D4).
+    pub uncertified_prescribed: u64,
 }
 /// What a step did that only a tool reads. None of it is saved or a function
 /// of the saved state: a world loaded, forked or rolled back reports
@@ -109,6 +112,9 @@ pub struct ToolReport {
     /// Impacts past `max_impacts` the step did not publish: the published
     /// list is the first `max_impacts` in canonical order (LLP 1188 D7).
     pub impacts_over_capacity: u64,
+    /// The steps of the attempt that coloured rows into batches for the
+    /// batched walk.
+    pub batch_setups: u64,
 }
 /// The tools' view of the most recent accepted step.
 pub fn tool_report(sim: &mut exact_game_core::Sim) -> ToolReport {

@@ -10,6 +10,7 @@ type Read = fn(&BoxStyle, &TextStyle) -> String;
 fn length(value: LengthValue) -> String {
     match value {
         LengthValue::Auto => "auto".into(),
+        LengthValue::Keyword(k) => k.name().into(),
         LengthValue::Px(px) => format!("{px}px"),
         LengthValue::Percent(p) => format!("{}%", f64::from(p) * 100.),
         LengthValue::AuthoredPercent(p) => format!("{}%", decimal(p)),
@@ -242,7 +243,7 @@ pub const ROWS: &[(&str, Read)] = &[
     ("font-size", |_, t| format!("{}px", t.font.size)),
     ("font-weight", |_, t| t.font.weight.to_string()),
     ("line-height", |_, t| {
-        t.line_height.map_or("normal".into(), |h| {
+        t.used_line_height().map_or("normal".into(), |h| {
             format!("{}px", f64::from(h.raw()) / 64.)
         })
     }),

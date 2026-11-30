@@ -2,6 +2,8 @@
 pub mod added_shapes;
 #[path = "../common/mod.rs"]
 mod common;
+#[path = "../common/field.rs"]
+mod field;
 #[path = "swept.rs"]
 pub mod swept;
 #[path = "../../../core/tests/shared/trace_query.rs"]
@@ -132,3 +134,5 @@ fn write_hertz(w: &mut World, hertz: f32) {
         .config
         .contact_hertz = hertz;
 }
+
+pub use field::earlier_save;

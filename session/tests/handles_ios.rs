@@ -1,7 +1,7 @@
 //! The real simulator leg of handle opens, including warm stage timings and contention.
 mod support;
 use exact_session::{
-    api::{Answer, Op},
+    api::{parse_checkpoint, Answer, Op},
     client::Client,
 };
 use serde_json::{json, Value};
@@ -13,13 +13,27 @@ fn exact(app: &Path, words: &[&str]) -> Value {
     support::exact(app, words).unwrap()
 }
 fn answer(value: &Value) -> Value {
+    let mut result = value["result"].clone();
+    let checkpoint = result["checkpoint"].as_str().unwrap();
+    let (turns, _) = parse_checkpoint(checkpoint).expect("the open returned a checkpoint");
+    result["checkpoint"] = json!(turns);
     json!([
-        value["result"],
+        result,
         value["findings"],
         value["verdict"],
         value["exit_code"]
     ])
 }
+
+fn assert_current_checkpoint(app: &Path, opened: &Value) {
+    let shown = exact(app, &["show", "ios"]);
+    assert_eq!(shown["verdict"], "pass", "{shown}");
+    assert_eq!(
+        shown["result"]["checkpoint"],
+        opened["result"]["checkpoint"]
+    );
+}
+
 #[test]
 #[ignore = "creates and deletes dedicated iOS simulators"]
 fn hourly_notes_and_hello_handle_opens() {
@@ -37,6 +51,7 @@ fn hourly_notes_and_hello_handle_opens() {
         assert_eq!(exact(&app, &["open", "/"])["verdict"], "pass");
         let blocking = exact(&app, &["open", "ios", "/"]);
         assert_eq!(blocking["verdict"], "pass", "{blocking}");
+        assert_current_checkpoint(&app, &blocking);
         assert_eq!(exact(&app, &["close", "ios"])["verdict"], "pass");
         let dir = exact_session::default_dir(&app).unwrap();
         let client = Client::connect(&dir).unwrap();
@@ -105,6 +120,14 @@ fn hourly_notes_and_hello_handle_opens() {
         }
         let done = exact(&app, &["wait", handle, "--within", "1000"]);
         assert_eq!(answer(&done), answer(&blocking), "{done}");
+        assert_current_checkpoint(&app, &done);
+        let previous = blocking["result"]["checkpoint"].as_str().unwrap();
+        let stale = exact(&app, &["reopen", "ios", previous]);
+        assert_eq!(
+            stale["findings"][0]["id"], "session.unknown-checkpoint",
+            "{stale}"
+        );
+        assert_current_checkpoint(&app, &done);
         // LLP 1172.025 A7: a booted simulator is leased exclusively across opens.
         // Claim this device, so the pool's other slot and its neighbours are irrelevant.
         let device = device.expect("the owned simulator is recorded");

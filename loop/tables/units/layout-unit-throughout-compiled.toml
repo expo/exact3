@@ -1,0 +1,13 @@
+check = "cargo test -p exact-layout-unit --test unit_throughout -- --include-ignored --nocapture"
+measured_ms = 4751
+budget_ms = 9600
+readings_ms = [4491, 4751, 4680, 4562, 4592]
+
+builds = "The check asks the compiler for the typed tree of the seven solver crates' libraries and of one seeded example, in the release profile."
+exclusive = ["build-directory"]
+
+gate = false
+
+paths = ["layout", "text"]
+
+reason = "Every float site of the seven solver crates, read from the sources and from the compiler's typed tree of each body in the release configuration, equals layout/unit/floats.toml an item; every crate under layout and text is scanned or named outside with its reason; and a seeded example that holds lengths in inferred floats is refused."

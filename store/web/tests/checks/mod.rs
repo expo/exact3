@@ -14,6 +14,7 @@ mod jobs;
 mod law;
 mod levels;
 mod maintenance;
+pub(super) mod next;
 mod open_law;
 mod owed;
 mod parts;
@@ -312,6 +313,7 @@ impl Drop for CountedFiles {
 
 impl CountedFiles {
     fn count(&self, edit: impl FnOnce(&mut Calls)) {
+        next::observe_open("file operation");
         if let Some(trace) = self.trace.borrow_mut().as_mut() {
             trace.push(self.disk.crash());
         }
@@ -333,6 +335,7 @@ impl CountedFiles {
 
 impl FileInventory for CountedFiles {
     fn present(&self) -> Vec<FileNumber> {
+        next::observe_open("inventory");
         self.inventory
             .clone()
             .unwrap_or_else(|| self.disk.present())
@@ -393,6 +396,7 @@ impl Host for TestHost {
     }
 
     fn claim_writer(&self, files: &mut CountedFiles, epoch: Epoch) -> Result<(), Refusal> {
+        next::observe_open("writer claim");
         if !files.writers.borrow_mut().insert(epoch) {
             return Err(Refusal::Busy);
         }
@@ -408,6 +412,7 @@ impl Host for TestHost {
     }
 
     fn allowance(&self, _: &CountedFiles) -> Option<u64> {
+        next::observe_open("allowance");
         self.asks.set(self.asks.get() + 1);
         self.allowance.get()
     }
@@ -476,6 +481,18 @@ impl StoreDirectory for Driver {
         self.open_checked(dir, epoch).map_err(|error| error.refusal)
     }
 
+    fn open_next(&self, dir: &Path) -> Result<(Self::Handle, Epoch), Refusal> {
+        if self.host.busy(dir) {
+            return Err(Refusal::Busy);
+        }
+        let disk = self.prepare(dir);
+        let (store, epoch) = self.inner.open_next(dir)?;
+        for &file in store.finished() {
+            disk.remove(file).unwrap();
+        }
+        Ok((store, epoch))
+    }
+
     fn close(&self, store: Self::Handle) -> Result<(), Refusal> {
         self.inner.close(store)
     }
@@ -496,6 +513,7 @@ fn directory(host: TestHost, defect: Defect) -> Driver {
     Driver {
         inner: WebDirectory {
             host: Rc::new(host),
+            leases: Leases::default(),
             defect,
             options: Options::default(),
             commit_slice_limit: 1,

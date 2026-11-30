@@ -247,6 +247,10 @@ impl<D: DataSource> Runner<D> {
             return Ok(None);
         }
         let next = self.batch + 1;
+        #[cfg(test)]
+        if let Err(error) = self.seeded_presentation() {
+            return self.handle_text_axes_apply_error(error, rows);
+        }
         match self.kernel.apply(0, next, &ops) {
             Ok(tail) => {
                 self.batch = next;

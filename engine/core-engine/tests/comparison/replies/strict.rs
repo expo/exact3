@@ -9,6 +9,8 @@ pub(super) enum Seed {
     LateRelease,
     DropCancellation,
     ExchangeReplies,
+    /// The core's first measured text with a height stands two units taller.
+    TallerText,
 }
 
 /// Applies one seed to the core's side of a schedule.
@@ -81,6 +83,20 @@ impl Seeding {
                 } else if self.receipts > 1 && !self.done && !receipt.releases.is_empty() {
                     self.held.push(receipt.releases.pop().unwrap());
                     self.done = true;
+                }
+            }
+            Seed::TallerText => {
+                let scene = &mut receipt.scene.scene;
+                let text = scene
+                    .properties
+                    .iter()
+                    .filter(|((_, name), kind)| name == "kind" && **kind != 0)
+                    .map(|((node, _), _)| (*node, "height".to_string()))
+                    .find(|key| scene.geometry[key].as_f64().is_some_and(|h| h > 0.));
+                if let Some(key) = text {
+                    let height = scene.geometry[&key].as_f64().unwrap();
+                    let taller = height + 2. * super::super::coordinate::UNIT;
+                    scene.geometry.insert(key, taller.into());
                 }
             }
             Seed::DropCancellation => {
@@ -357,5 +373,31 @@ fn each_comparison_seed_differs_at_its_own_property() {
         assert_eq!(class, "differs", "{seed:?}");
         assert!(detail.contains(expected), "{seed:?}: {detail}");
         println!("seed {seed:?}: {detail}");
+    }
+}
+
+/// The nine summed cases stand on the texts the comparison finds in the two scenes (the
+/// ledger holds them `summed` on the default build). One text two units taller is
+/// refused, though the scene has measured texts enough for the coordinate to fall
+/// within a unit for each.
+#[test]
+fn a_summed_case_with_one_text_two_units_off_differs() {
+    let fixtures = plans::catalogue();
+    for name in [
+        "web-fixture/requests/reuse.contract",
+        "web-fixture/tabs/app",
+    ] {
+        let fixture = fixtures.iter().find(|f| f.name == name).unwrap();
+        let (label, steps) = extra_schedules(fixture).remove(0);
+        let ran = |seed| match run_named(fixture, label, &steps, true, seed) {
+            Ran::Class(class, detail) => (class, detail.unwrap_or_default()),
+            _ => panic!("{name} is admitted"),
+        };
+        let (class, detail) = ran(Seed::None);
+        assert_ne!(class, "differs", "{name} {label}: {detail}");
+        let (class, detail) = ran(Seed::TallerText);
+        assert_eq!(class, "differs", "{name} {label}: {detail}");
+        assert!(detail.contains("past the unit"), "{name} {label}: {detail}");
+        println!("seed {:?} {name}: {detail}", Seed::TallerText);
     }
 }

@@ -756,7 +756,7 @@ fn families(store: &impl Store) -> Vec<u8> {
 fn refused_as_changed<S: Store>(
     opened: Result<Engine<'_, S>, DescriptorError>,
 ) -> Result<(), String> {
-    let changed = DescriptorError::OpenStore(MESSAGES, Refusal::SchemaChanged.remedy());
+    let changed = DescriptorError::OpenStore(MESSAGES, Refusal::SchemaChanged);
     match opened {
         Err(error) if error == changed => Ok(()),
         Err(error) => Err(format!("open refused as {error:?}")),
@@ -816,7 +816,7 @@ fn checked_open_refusal<S: Store>(
 }
 
 fn changed(id: CollectionId) -> DescriptorError {
-    DescriptorError::OpenStore(id, Refusal::SchemaChanged.remedy())
+    DescriptorError::OpenStore(id, Refusal::SchemaChanged)
 }
 
 fn paired(fields: &'static [Field]) -> [Collection<'static>; 2] {
@@ -842,10 +842,7 @@ pub fn atomic_open<S: Store>(open: &dyn Fn(&str) -> S, close: &dyn Fn(S)) -> Res
     let second = exact_collection::layout::layout_key(OTHER_MESSAGES);
     let store = Seeded::new(open("batch"), Seed::BusyCommit);
     let commits = Rc::clone(&store.commits);
-    let expected = DescriptorError::OpenStore(
-        MESSAGES,
-        exact_collection_api::store_refusal(StoreError::Busy).remedy(),
-    );
+    let expected = DescriptorError::OpenStore(MESSAGES, Refusal::Busy);
     assert_eq!(Engine::new(&marked, store).err(), Some(expected));
     assert_eq!(commits.get(), 1, "one aborted layout commit");
     let store = open("batch");
@@ -908,7 +905,7 @@ pub fn damaged_job_open() -> Result<(), String> {
             Flush::Strict,
         )
         .unwrap();
-    let expected = DescriptorError::OpenStore(MESSAGES, Refusal::DamagedStore.remedy());
+    let expected = DescriptorError::OpenStore(MESSAGES, Refusal::DamagedStore);
     checked_open_refusal(&APART_NOTES, store, &open, expected, None)?;
     Ok(())
 }

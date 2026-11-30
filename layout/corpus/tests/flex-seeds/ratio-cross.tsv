@@ -1,0 +1,40 @@
+flex-item-ratio-transfer	Column 2/1 flexed limit 0 ''	2 width 6144 0
+flex-item-ratio-transfer	Column 2/1 flexed limit 0 'XXX'	2 width 6144 1728
+flex-item-ratio-transfer	Column 2/1 flexed limit 1 ''	2 width 6144 3264
+flex-item-ratio-transfer	Column 2/1 flexed limit 1 'XXX'	2 width 6144 3264
+flex-item-ratio-transfer	Column 2/1 flexed limit 2 ''	2 width 2112 0
+flex-item-ratio-transfer	Column 2/1 flexed limit 2 'XXX'	2 width 2112 1728
+flex-item-ratio-transfer	Column 2/1 flexed limit 3 ''	2 width 6144 6016
+flex-item-ratio-transfer	Column 2/1 flexed limit 3 'XXX'	2 width 6144 6016
+flex-item-ratio-transfer	Column 2/1 flexed limit 4 ''	2 width 2688 0
+flex-item-ratio-transfer	Column 2/1 flexed limit 4 'XXX'	2 width 2688 1728
+flex-item-ratio-transfer	Column 3/4 flexed limit 0 ''	2 width 2304 0
+flex-item-ratio-transfer	Column 3/4 flexed limit 0 'XXX'	2 width 2304 1728
+flex-item-ratio-transfer	Column 3/4 flexed limit 2 ''	2 width 2112 0
+flex-item-ratio-transfer	Column 3/4 flexed limit 2 'XXX'	2 width 2112 1728
+flex-item-ratio-transfer	Column 3/4 flexed limit 3 ''	2 width 2304 2256
+flex-item-ratio-transfer	Column 3/4 flexed limit 3 'XXX'	2 width 2304 2256
+flex-item-ratio-transfer	Column 3/4 flexed limit 4 ''	2 width 1008 0
+flex-item-ratio-transfer	ColumnReverse 2/1 flexed limit 0 ''	2 width 6144 0
+flex-item-ratio-transfer	ColumnReverse 2/1 flexed limit 0 'XXX'	2 width 6144 1728
+flex-item-ratio-transfer	ColumnReverse 2/1 flexed limit 1 ''	2 width 6144 3264
+flex-item-ratio-transfer	ColumnReverse 2/1 flexed limit 1 'XXX'	2 width 6144 3264
+flex-item-ratio-transfer	ColumnReverse 2/1 flexed limit 2 ''	2 width 2112 0
+flex-item-ratio-transfer	ColumnReverse 2/1 flexed limit 2 'XXX'	2 width 2112 1728
+flex-item-ratio-transfer	ColumnReverse 2/1 flexed limit 3 ''	2 width 6144 6016
+flex-item-ratio-transfer	ColumnReverse 2/1 flexed limit 3 'XXX'	2 width 6144 6016
+flex-item-ratio-transfer	ColumnReverse 2/1 flexed limit 4 ''	2 width 2688 0
+flex-item-ratio-transfer	ColumnReverse 2/1 flexed limit 4 'XXX'	2 width 2688 1728
+flex-item-ratio-transfer	ColumnReverse 3/4 flexed limit 0 ''	2 width 2304 0
+flex-item-ratio-transfer	ColumnReverse 3/4 flexed limit 0 'XXX'	2 width 2304 1728
+flex-item-ratio-transfer	ColumnReverse 3/4 flexed limit 2 ''	2 width 2112 0
+flex-item-ratio-transfer	ColumnReverse 3/4 flexed limit 2 'XXX'	2 width 2112 1728
+flex-item-ratio-transfer	ColumnReverse 3/4 flexed limit 3 ''	2 width 2304 2256
+flex-item-ratio-transfer	ColumnReverse 3/4 flexed limit 3 'XXX'	2 width 2304 2256
+flex-item-ratio-transfer	ColumnReverse 3/4 flexed limit 4 ''	2 width 1008 0
+flex-item-ratio-transfer	bounded flexed Column Nowrap basis 14 cross 12 32	3 width 1792 1024
+flex-item-ratio-transfer	bounded flexed Column Nowrap basis 36 cross 12 32	3 width 2048 1024
+flex-item-ratio-transfer	bounded flexed Column Wrap basis 14 cross 12 32	3 width 1792 1024
+flex-item-ratio-transfer	bounded flexed Column Wrap basis 36 cross 12 32	3 width 2048 1024
+flex-item-ratio-transfer	bounded flexed Column WrapReverse basis 14 cross 12 32	2 x -576 0
+flex-item-ratio-transfer	bounded flexed Column WrapReverse basis 36 cross 12 32	3 x -1024 0

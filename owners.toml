@@ -536,3 +536,19 @@ prose = true
 [[owner]]
 path = "modules"
 owner = "modules"
+
+[[owner]]
+path = "sync"
+owner = "data"
+
+[[owner]]
+path = "text/typeset"
+owner = "kernel"
+
+[[owner]]
+path = "text/coretext"
+owner = "kernel"
+
+[[owner]]
+path = "js/builtins/structured-clone"
+owner = "runner"

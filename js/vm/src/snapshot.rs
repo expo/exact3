@@ -272,7 +272,7 @@ fn value(r: &mut Reader<'_>, h: &Heap, k: Option<K>) -> Checked<V> {
 }
 pub(super) const PROXY_REVOKE: i32 = 17;
 
-fn snapshot_callable(v: V) -> bool {
+pub(super) fn snapshot_callable(v: V) -> bool {
     v.native().is_some()
         || v.typed_id().is_some()
         || matches!(
@@ -477,6 +477,34 @@ fn records(s: &mut State, version: u32) -> Checked<()> {
                 let destination = fields.next();
                 function.is_some_and(|function| {
                     let registers = function.registers as usize;
+                    // A function with suspension points: its point's index,
+                    // words for the most registers any point restores, the
+                    // register that point writes its received value to (none
+                    // at a start, and only there, since a generator at its
+                    // start returns without running), and at a delegation
+                    // point the generator delegated to.
+                    if !function.resume.is_empty() {
+                        let point = pc.and_then(|index| function.resume.get(index));
+                        return point.is_some_and(|point| {
+                            let written = if point.start {
+                                destination == Some(V::UNDEFINED)
+                            } else {
+                                destination.and_then(Realm::index) == Some(point.dest as usize)
+                            };
+                            written
+                                && point.delegate.is_none_or(|slot| {
+                                    words()
+                                        .nth(4 + slot as usize)
+                                        .is_some_and(|v| has(v, K::Generator))
+                                })
+                        }) && argc.is_some_and(|argc| {
+                            (function.slots as usize).checked_add(if function.preserve_args {
+                                argc
+                            } else {
+                                0
+                            }) == n.checked_sub(4)
+                        });
+                    }
                     pc.is_some_and(|pc| pc < function.code.len())
                         && argc.is_some_and(|argc| {
                             registers.checked_add(if function.preserve_args { argc } else { 0 })
@@ -746,6 +774,7 @@ pub(crate) fn restore(
         bigint,
         normalizer,
         intl,
+        cloner,
     } = providers;
     require(
         <[u8; 32]>::from(Sha256::digest(&encoded.bytes)) == encoded.digest,
@@ -793,6 +822,11 @@ pub(crate) fn restore(
             }
             | if normalizer.is_some() {
                 BuiltinUnit::Normalize as u32
+            } else {
+                0
+            }
+            | if cloner.is_some() {
+                BuiltinUnit::StructuredClone as u32
             } else {
                 0
             }
@@ -880,6 +914,7 @@ pub(crate) fn restore(
         bigint,
         normalizer,
         intl,
+        cloner,
         layouts: shapes.layouts(program.as_ref())?,
         shapes,
         attributes: Default::default(),
@@ -1227,7 +1262,8 @@ pub(crate) fn restore(
             }
         }
     }
-    validate_prototypes(&s)?;
+    image_graphs::validate_prototypes(&s)?;
+    image_graphs::validate_delegations(&s)?;
     r.end()?;
     if let Some(i) = inputs {
         s.random = i.random_seed;
@@ -1244,61 +1280,6 @@ pub(crate) fn restore(
     let mut realm = Realm::open(s, generations)?;
     realm.validate_intl_states()?;
     Ok(realm)
-}
-
-// Only an encoded override can introduce a new edge from an ordinary object.
-fn validate_prototypes(s: &State) -> Checked<()> {
-    let mut verified = BTreeSet::new();
-    // Every chain that does not end at the standard prototypes starts at an
-    // object with an attribute row naming its prototype, or at a class, whose
-    // word 1 is its parent.
-    let overridden = s
-        .attributes
-        .iter()
-        .filter(|(_, row)| row.prototype.is_some())
-        .map(|(&owner, _)| owner);
-    let classes = s.heap.entries.iter().enumerate().filter_map(|(id, entry)| {
-        entry
-            .as_ref()
-            .filter(|entry| entry.kind == K::Class)
-            .map(|_| id as u32)
-    });
-    let owners: Vec<u32> = overridden.chain(classes).collect();
-    for owner in owners {
-        let mut path = BTreeSet::new();
-        let entry = s.heap.entries[owner as usize]
-            .as_ref()
-            .ok_or_else(|| invalid("prototype owner"))?;
-        let mut obj = V::handle(entry.kind, owner);
-        while let Some((kind, id)) = obj.reference() {
-            if verified.contains(&id) {
-                break;
-            }
-            require(path.insert(id), "prototype cycle")?;
-            obj = if kind == K::Instance {
-                s.heap
-                    .words(obj)
-                    .map_err(|_| invalid("instance"))?
-                    .nth(1)
-                    .ok_or_else(|| invalid("instance prototype"))?
-            } else if let Some(p) = s.attributes.get(&id).and_then(|row| row.prototype) {
-                p
-            } else if kind == K::Class {
-                match s.heap.words(obj).ok().and_then(|mut words| words.nth(1)) {
-                    Some(parent) if parent.reference().is_some() => parent,
-                    _ => s.function_proto,
-                }
-            } else if snapshot_callable(obj) {
-                s.function_proto
-            } else if obj == s.object_proto {
-                V::NULL
-            } else {
-                s.object_proto
-            };
-        }
-        verified.append(&mut path);
-    }
-    Ok(())
 }
 
 // Bound each decoded value cell before asking the plan codec to allocate it.

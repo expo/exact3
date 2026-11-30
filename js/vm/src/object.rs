@@ -49,7 +49,7 @@ impl Realm {
         if self.seeded(counts::Seed::InstanceRead) && self.kind_matches(obj, K::Instance) {
             return self.word(obj, K::Instance, 1);
         }
-        if let Ok(instance) = self.state.heap.record_bytes(obj, K::Instance) {
+        if let Some(instance) = self.state.heap.optional_record_bytes(obj, K::Instance) {
             heap::word_at(instance, 1)
         } else if let Some(p) = self
             .state
@@ -74,7 +74,7 @@ impl Realm {
             Ok(obj)
         } else if self.seeded(counts::Seed::InstanceRead) && self.kind_matches(obj, K::Instance) {
             self.word(obj, K::Instance, 0)
-        } else if let Ok(instance) = self.state.heap.record_bytes(obj, K::Instance) {
+        } else if let Some(instance) = self.state.heap.optional_record_bytes(obj, K::Instance) {
             heap::word_at(instance, 0)
         } else if self.kind_matches(obj, K::Closure) {
             Ok(self.function_fields(obj)?.map_or(obj, |fields| {

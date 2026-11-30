@@ -10,13 +10,15 @@ use exact_gpu_bake::{bake_game, shader_key, GameShaderLedger, GameTarget, Shader
 use exact_gpu_device::{Capabilities, Command as Do, VertexLayout};
 use exact_gpu_manifest::{sha256, MetalMathMode, MetalTarget};
 use std::collections::BTreeMap;
+use std::path::Path;
 
 /// Each module's text and the vertex layouts its pipelines take, in creation order.
 type Requests = Vec<(String, Vec<Vec<VertexLayout>>)>;
 
-/// What `ticks` held ticks of the game send a device that compiles source.
-fn requests<G: Game>(options: &Options<G>, ticks: u64, name: &str) -> Requests {
-    let frames = std::env::temp_dir().join(format!(
+/// What `ticks` held ticks of the game send a device that compiles source,
+/// captured in a file of `scratch`.
+fn requests<G: Game>(options: &Options<G>, ticks: u64, name: &str, scratch: &Path) -> Requests {
+    let frames = scratch.join(format!(
         "exact-game-native-bundle-{}-{name}.frames",
         std::process::id()
     ));
@@ -69,7 +71,20 @@ fn requests<G: Game>(options: &Options<G>, ticks: u64, name: &str) -> Requests {
 /// The bundle of game `G`, whose start adds `producers`, from `ticks` held ticks.
 pub fn bundle<G: Game>(
     options: &Options<G>,
-    producers: fn(&mut Renderer),
+    producers: impl Fn(&mut Renderer),
+    ticks: u64,
+    name: &str,
+) -> Vec<u8> {
+    bundle_in(&std::env::temp_dir(), options, producers, ticks, name)
+}
+
+/// The bundle as `bundle` makes it, its frames captured in `scratch`: a
+/// directory of the caller's own, where two callers of one process bake a game
+/// of one name at once.
+pub fn bundle_in<G: Game>(
+    scratch: &Path,
+    options: &Options<G>,
+    producers: impl Fn(&mut Renderer),
     ticks: u64,
     name: &str,
 ) -> Vec<u8> {
@@ -79,7 +94,7 @@ pub fn bundle<G: Game>(
     let table = renderer
         .shader_table(|text| shader_key(text).expect("a key"))
         .expect("the game's table");
-    let modules = requests(options, ticks, name);
+    let modules = requests(options, ticks, name, scratch);
     let mut ledger = vec![];
     for (text, layouts) in &modules {
         for layout in layouts {
@@ -110,10 +125,4 @@ pub fn beside_examples(game: &str, bundle: &[u8]) {
     let part = examples.join(format!("{game}.shaders.{}", std::process::id()));
     std::fs::write(&part, bundle).unwrap();
     std::fs::rename(&part, &path).unwrap();
-}
-
-/// Drift's bundle as `--example drift-metal` reads it.
-pub fn drift() -> Vec<u8> {
-    let options = super::common::drift(Default::default());
-    bundle(&options, super::common::drift_producers, 60, "drift")
 }

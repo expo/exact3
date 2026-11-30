@@ -124,17 +124,39 @@ mod domain {
                 let (op, args) = exact_core_eval::instruction(&mut r).ok()?;
                 steps.push((pc, op, args[0]));
             }
-            let [(_, Opcode::LoadSlot, guard), (_, Opcode::JumpIfFalse, other), (_, a, x), (_, Opcode::Jump, end), (at, b, y), (ret, Opcode::Return, _)] =
-                steps[..]
+            let [guard @ .., (_, Opcode::JumpIfFalse, other), (_, a, x), (_, Opcode::Jump, end), (at, b, y), (ret, Opcode::Return, _)] =
+                steps.as_slice()
             else {
                 return None;
             };
+            // A straight-line predicate can select either arm. It cannot supply a third
+            // result or transfer control past either of the two proven literals.
             if other != at
                 || end != ret
-                || p.type_(p.slot(SlotsId(guard as u32)).ty).kind != exact_plan::TypeKind::Bool
+                || guard.is_empty()
+                || !guard.iter().all(|(_, op, _)| {
+                    matches!(
+                        op,
+                        Opcode::LoadSlot
+                            | Opcode::LoadItem
+                            | Opcode::LoadIndex
+                            | Opcode::Field
+                            | Opcode::Str
+                            | Opcode::Number
+                            | Opcode::Bool
+                            | Opcode::Eq
+                            | Opcode::Not
+                    )
+                })
             {
                 return None;
             }
+            if let [(_, Opcode::LoadSlot, slot)] = guard {
+                if p.type_(p.slot(SlotsId(*slot as u32)).ty).kind != exact_plan::TypeKind::Bool {
+                    return None;
+                }
+            }
+            let (a, x, b, y) = (*a, *x, *b, *y);
             let a = literal(p, a, x)?;
             let b = literal(p, b, y)?;
             // Guard changes between identical arms must not repeat a diagnostic.

@@ -27,11 +27,13 @@ pub fn main() {
         column: exact_kernel::style::metrics::Column::Web,
     };
     const LINKS: exact_core_plan::Links = include!(concat!(env!("OUT_DIR"), "/hello.links.rs"));
-    let mut engine =
-        CoreEngine::<'_, { LINKS.data.is_some() }, { exact_core_engine::edits(&LINKS) }>::product(
-            &plan, 1, host, LINKS,
-        )
-        .unwrap();
+    let mut engine = CoreEngine::<
+        '_,
+        { LINKS.data.is_some() },
+        { exact_core_engine::edits(&LINKS) },
+        { exact_core_engine::routes(&LINKS) },
+    >::product(&plan, 1, host, LINKS)
+    .unwrap();
     assert_eq!(engine.open("/").unwrap(), "/");
     let revision = engine.take_revision().unwrap().unwrap();
     let h = revision.header;
@@ -57,11 +59,13 @@ pub fn open() -> impl Sized {
         column: exact_kernel::style::metrics::Column::Web,
     };
     const LINKS: exact_core_plan::Links = include!(concat!(env!("OUT_DIR"), "/hello.links.rs"));
-    let mut engine =
-        CoreEngine::<'_, { LINKS.data.is_some() }, { exact_core_engine::edits(&LINKS) }>::product(
-            plan, 1, host, LINKS,
-        )
-        .unwrap();
+    let mut engine = CoreEngine::<
+        '_,
+        { LINKS.data.is_some() },
+        { exact_core_engine::edits(&LINKS) },
+        { exact_core_engine::routes(&LINKS) },
+    >::product(plan, 1, host, LINKS)
+    .unwrap();
     assert_eq!(engine.open("/").unwrap(), "/");
     let revision = engine.take_revision().unwrap().unwrap();
     let h = revision.header;

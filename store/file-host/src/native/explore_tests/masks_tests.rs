@@ -217,18 +217,19 @@ fn directories_kept(images: &dyn Fn(&NativeCut, &Path) -> Vec<Image>) -> Result<
     let root = tempfile::tempdir().unwrap();
     let host = NativeDirectory::new(PARTITION, Default::default());
     let mut m = Tree::take(root.path()).model();
-    drop(host.create(&root.path().join("p"), 11, 1).unwrap());
+    let dir = root.path().join("p");
+    drop(host.create(&dir, 11, 1).unwrap());
     let events = host.events.take();
-    let made = events
+    let published = events
         .iter()
-        .position(|op| matches!(op, NativeOp::Mkdir(_)))
-        .ok_or("creation makes no directory")?;
-    let NativeOp::Mkdir(dir) = &events[made] else {
-        unreachable!()
-    };
+        .position(|op| match op {
+            NativeOp::Mkdir(path) | NativeOp::Rename(_, _, path) => path == &dir,
+            _ => false,
+        })
+        .ok_or("creation never publishes the partition directory name")?;
     let name = dir.file_name().unwrap().to_str().unwrap().to_owned() + "/";
-    let synced = made
-        + events[made..]
+    let synced = published
+        + events[published..]
             .iter()
             .position(
                 |op| matches!(op, NativeOp::Directory(p) if Some(p.as_path()) == dir.parent()),

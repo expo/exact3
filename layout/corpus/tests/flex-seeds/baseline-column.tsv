@@ -1,0 +1,19 @@
+flex-item-margins	Column Ltr WrapReverse Normal Baseline Px(5) Px(4)	1 x -1728 5056
+flex-item-margins	Column Ltr WrapReverse Stretch Baseline Px(5) Px(4)	1 x 4096 5120
+flex-item-margins	Column Rtl Nowrap SpaceBetween Baseline Percent(7) Px(4)	1 x 3840 4864
+flex-item-margins	Column Rtl Nowrap Start Baseline Percent(7) Px(4)	1 x 4096 5120
+flex-item-margins	ColumnReverse Ltr WrapReverse FlexEnd Baseline Px(5) Px(-2)	1 x 4096 5376
+flex-item-margins	ColumnReverse Rtl Nowrap Center Baseline Percent(7) Px(-2)	1 x 3840 5120
+flex-item-margins	ColumnReverse Rtl Wrap SpaceEvenly Baseline Auto Auto	1 x 4096 5376
+flex-item-margins	inline Column Center Baseline Ltr width 123 text false WrapReverse	1 x -1536 5184
+flex-item-margins	inline Column Center Baseline Ltr width 123 text true WrapReverse	1 x -1536 5184
+flex-item-margins	inline Column Center Baseline Ltr width 26 text false WrapReverse	1 x 4672 5184
+flex-item-margins	inline Column Center Baseline Ltr width 26 text true WrapReverse	1 x 4672 5184
+flex-item-margins	inline Column Center Baseline Rtl width 123 text false Nowrap	1 x -1536 5184
+flex-item-margins	inline Column Center Baseline Rtl width 123 text false Wrap	1 x -1536 5184
+flex-item-margins	inline Column Center Baseline Rtl width 123 text true Nowrap	1 x -1536 5184
+flex-item-margins	inline Column Center Baseline Rtl width 123 text true Wrap	1 x -1536 5184
+flex-item-margins	inline Column Center Baseline Rtl width 26 text false Nowrap	1 x 4672 5184
+flex-item-margins	inline Column Center Baseline Rtl width 26 text false Wrap	1 x 4672 5184
+flex-item-margins	inline Column Center Baseline Rtl width 26 text true Nowrap	1 x 4672 5184
+flex-item-margins	inline Column Center Baseline Rtl width 26 text true Wrap	1 x 4672 5184

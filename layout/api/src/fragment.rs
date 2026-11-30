@@ -1,5 +1,5 @@
 //! Immutable fragments. Each allocation, cache entry and accepted root owns a reference.
-use crate::{child_list::*, space::*, types::*};
+use crate::{child_list::*, space::*, types::*, LineRecord};
 use exact_layout_unit::*;
 use std::{
     cell::RefCell,
@@ -90,7 +90,7 @@ struct Storage {
     pending: VecDeque<Release>,
     spaces: SpaceInterner,
     exclusions: ExclusionSpaceInterner,
-    lines: Interner<Vec<u8>>,
+    lines: Option<Box<dyn crate::lines::LineTable>>,
     breaks: Interner<Vec<u8>>,
     /// Column records by container; none in an arena that never held one.
     /// Behind a trait object made only where a record is set, so an arena
@@ -191,7 +191,7 @@ impl Storage {
                 self.breaks.release(t.0);
             }
             Release::Lines(l) => {
-                self.lines.release(l.0);
+                self.lines.as_mut().unwrap().release(l.0);
             }
             Release::Directory(mut directory) => {
                 directory.pop();
@@ -279,7 +279,7 @@ impl FragmentArena {
             s.exclusions.retain(e)
         }
         if let Some(l) = f.lines {
-            s.lines.retain(l.0)
+            s.lines.as_mut().unwrap().retain(l.0)
         }
         if let Some(t) = f.break_token {
             s.breaks.retain(t.0)
@@ -376,24 +376,31 @@ impl FragmentArena {
     pub fn release_exclusions(&self, id: ExclusionSpaceId) {
         self.store.borrow_mut().exclusions.release(id);
     }
-    /// Content bytes are the owning solver's canonical payload, independent of its arena ids.
-    pub fn intern_lines(&self, bytes: Vec<u8>) -> LinesId {
-        LinesId(self.store.borrow_mut().lines.intern(bytes))
+    pub fn intern_lines(&self, records: Vec<LineRecord>) -> LinesId {
+        let mut store = self.store.borrow_mut();
+        let table = store
+            .lines
+            .get_or_insert_with(|| Box::<Interner<Vec<LineRecord>>>::default());
+        LinesId(table.insert(records))
     }
-    pub fn lines(&self, id: LinesId) -> Vec<u8> {
+    pub fn lines(&self, id: LinesId) -> Rc<Vec<LineRecord>> {
         self.store
             .borrow()
             .lines
-            .get(id.0)
+            .as_ref()
+            .and_then(|table| table.records(id.0))
             .expect("unknown lines")
-            .clone()
     }
-    /// Reads a line payload in place, without copying it.
-    pub fn with_lines<R>(&self, id: LinesId, read: impl FnOnce(&[u8]) -> R) -> R {
-        read(self.store.borrow().lines.get(id.0).expect("unknown lines"))
+    pub fn with_lines<R>(&self, id: LinesId, read: impl FnOnce(&[LineRecord]) -> R) -> R {
+        read(&self.lines(id))
     }
     pub fn release_lines(&self, id: LinesId) {
-        self.store.borrow_mut().lines.release(id.0);
+        self.store
+            .borrow_mut()
+            .lines
+            .as_mut()
+            .unwrap()
+            .release(id.0);
     }
     pub fn intern_break(&self, bytes: Vec<u8>) -> BreakTokenId {
         BreakTokenId(self.store.borrow_mut().breaks.intern(bytes))

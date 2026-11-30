@@ -730,3 +730,44 @@ fn a_wrapped_roots_top_margin_moves_its_positioned_childs_containing_block() {
         Outcome::Differs("#2 y expected 23 got 61.5".into())
     );
 }
+
+#[test]
+fn resized_grid_departure_needs_every_browser_rectangle() {
+    let line = include_str!("../../cases/browser_cases.cases")
+        .lines()
+        .find(|line| line.starts_with(r#"["998/650","#))
+        .unwrap();
+    let mut case = super::super::corpus::rust_case(line);
+    let controls = super::super::corpus::fixture_controls();
+    let rectangles = &controls["browser_cases.rs/998/650"].1;
+    let observed = |case: &_| super::evaluate_fixture(case, 0., Some(rectangles));
+    assert!(matches!(observed(&case), Outcome::Departs(_)));
+    // The recording reads the first item only. Moving the last must revoke
+    // the browser verdict even when the first track keeps the same width.
+    case.nodes
+        .last_mut()
+        .unwrap()
+        .css
+        .push_str(";margin-top:1px");
+    assert!(matches!(observed(&case), Outcome::Differs(_)));
+}
+
+#[test]
+fn raw_grid_text_content_can_end_inside_the_port() {
+    let line = include_str!("../../cases/browser_flex.cases")
+        .lines()
+        .find(|line| line.starts_with(r#"["173/display:grid;grid-template-rows:"#))
+        .unwrap();
+    let unspecified = line.replace(r#","raw_content":[1,2]"#, "");
+    assert!(super::super::corpus::rust_case(&unspecified)
+        .raw_content
+        .is_empty());
+    let mut case = super::super::corpus::rust_case(line);
+    assert!(matches!(evaluate(&case, 0.), Outcome::Partial(_)));
+    // Narrowing the child leaves the 200 px scrollWidth unchanged.
+    case.nodes[1].css.push_str(";width:95px");
+    assert_eq!(
+        evaluate(&case, 0.),
+        Outcome::Differs("#1 content-width expected 100 got 95".into())
+    );
+}

@@ -1,6 +1,7 @@
 //! Each layout parent owns one mixed child order. A zero-width marker names
 //! the end of the repeated site even when it is empty or has a trailing sibling.
 use super::*;
+use crate::splices::{coalesce_splices, PendingSplices, TurnSplices};
 impl Collections {
     pub(crate) fn children(&mut self, p: SlotId) -> &mut CountedOrderTree {
         if self.parents.get(p.bits()).is_none() {
@@ -29,6 +30,61 @@ impl CoreSession {
             batch.edits.push(edit);
         }
         Ok(())
+    }
+    /// Whether the turn's splices leave some parent's child order other than the reader's,
+    /// each parent's batches composed from the order the turn began with
+    /// (`1190/quiet-head`). A parent whose children grow or shrink has changed.
+    pub(crate) fn orders_changed(&self, epoch: u64) -> Result<bool, CoreFault> {
+        let batches = &self.scratch.splices;
+        #[cfg(test)]
+        if self.seeds.splices_change {
+            return Ok(!batches.is_empty());
+        }
+        let mut parents = Vec::new();
+        parents.try_reserve_exact(batches.len())?;
+        parents.extend(
+            batches
+                .iter()
+                .enumerate()
+                .map(|(i, b)| (b.parent.bits(), i)),
+        );
+        parents.sort_unstable();
+        for group in parents.chunk_by(|a, b| a.0 == b.0) {
+            let grows = |&(_, i): &(u64, usize)| {
+                let grows = |e: &SpliceEdit| match e {
+                    SpliceEdit::Replace { remove, insert, .. } => {
+                        insert.len() as i64 - *remove as i64
+                    }
+                    _ => 0,
+                };
+                batches[i].edits.iter().map(grows).sum::<i64>()
+            };
+            if group.iter().map(grows).sum::<i64>() != 0 {
+                return Ok(true);
+            }
+            let (base, parent) = (batches[group[0].1].base, batches[group[0].1].parent);
+            let start = self.scene.reader.child_order(parent);
+            let mut net = PendingSplices::new(base, parent, start.clone());
+            let mut work = 0;
+            for &(_, i) in group {
+                work += batches[i].edits.len() as u64;
+                let turn = TurnSplices {
+                    base,
+                    parent,
+                    anchors: &[],
+                    edits: &batches[i].edits,
+                    head: epoch,
+                };
+                net.base = base;
+                net = coalesce_splices(&net, turn)?;
+            }
+            let kept = net.keeps(&start, &mut work);
+            self.table.count(|c| c.orders_recomposed += work);
+            if !kept {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
     pub(crate) fn append_child(&mut self, p: SlotId, id: SlotId) -> Result<(), CoreFault> {
         self.scratch.journal.before_keyed(&self.keyed)?;

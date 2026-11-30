@@ -41,6 +41,159 @@ pub enum Fault {
 pub struct FaultStore<S> {
     inner: S,
     pub fault: Cell<Fault>,
+    pub read_refusal: Cell<Option<StoreError>>,
+}
+
+#[test]
+fn resume_durability_is_shared_across_sources() {
+    use std::path::Path;
+    let directories = exact_store_memory::Directories::default().with_opened_durable(true);
+    let store = directories.open(Path::new("shared-resume"), 1).unwrap();
+    let mut engine = Engine::new(&SCHEMA, store).unwrap();
+    for source in [CHAT, OTHER] {
+        assert!(
+            engine.resume(source).unwrap().durable,
+            "opened source {source}"
+        );
+    }
+
+    let relaxed = Batch {
+        source: OTHER,
+        durability: Durability::Relaxed,
+        state: SourceState::Advance(Advance {
+            expected: vec![],
+            next: vec![0, 255],
+        }),
+        ..batch(1, [])
+    };
+    assert!(matches!(
+        engine.source_grant_for(OTHER, 0).apply(&relaxed),
+        ApplyReply::Accepted(_)
+    ));
+    for source in [CHAT, OTHER] {
+        assert!(
+            !engine.resume(source).unwrap().durable,
+            "relaxed source {source}"
+        );
+    }
+
+    assert!(matches!(
+        engine.source_grant_for(CHAT, 0).apply(&batch(1, [])),
+        ApplyReply::Accepted(_)
+    ));
+    assert!(engine.source_read_grant(CHAT, 0).resume().unwrap().durable);
+    assert_eq!(
+        engine.source_read_grant(OTHER, 0).resume().unwrap(),
+        Resume {
+            head: 1,
+            tokens: vec![0, 255],
+            durable: true,
+        }
+    );
+}
+
+#[test]
+fn resume_durability_and_repeats_do_not_change_the_answer() {
+    use crate::counted::Counted;
+    use std::path::Path;
+
+    let directories = exact_store_memory::Directories::default().with_opened_durable(true);
+    let store = directories.open(Path::new("repeat-resume"), 1).unwrap();
+    let mut engine = Engine::new(&SCHEMA, Counted::new(store)).unwrap();
+    assert!(engine.resume(CHAT).unwrap().durable);
+    for (seq, durability, repeated_durability, durable) in [
+        (1, Durability::Strict, Durability::Relaxed, true),
+        (2, Durability::Relaxed, Durability::Strict, false),
+    ] {
+        let input = Batch {
+            durability,
+            ..batch(seq, [])
+        };
+        assert!(matches!(
+            engine.source_grant(0).apply(&input),
+            ApplyReply::Accepted(_)
+        ));
+        engine.store().take();
+        let resumed = engine.resume(CHAT).unwrap();
+        assert_eq!(resumed.durable, durable);
+        assert_eq!(resumed, engine.resume(CHAT).unwrap());
+        let counts = engine.store().take();
+        assert_eq!(
+            (
+                counts.gets,
+                counts.gathers,
+                counts.ranges,
+                counts.commits,
+                counts.maintenance,
+                counts.space,
+                counts.open_answers,
+            ),
+            (0, 2, 0, 0, 0, 0, 0)
+        );
+        let repeated = Batch {
+            durability: repeated_durability,
+            ..input
+        };
+        assert_eq!(
+            engine.source_grant(0).apply(&repeated),
+            ApplyReply::Repeated(seq)
+        );
+        assert_eq!(resumed, engine.resume(CHAT).unwrap());
+    }
+}
+
+#[test]
+fn resume_durability_of_a_fenced_engine_comes_from_the_next_open() {
+    use std::path::Path;
+    for durable in [false, true] {
+        let path = Path::new("fenced-resume");
+        let directories = exact_store_memory::Directories::default();
+        let store = directories.open(path, 1).unwrap();
+        let mut engine = Engine::new(&SCHEMA, store).unwrap();
+        assert!(matches!(
+            engine.source_grant(0).apply(&batch(1, [])),
+            ApplyReply::Accepted(_)
+        ));
+        engine.lose_reply();
+        assert_eq!(engine.resume(CHAT), Err(Refusal::LostAuthority));
+        directories.close(engine.into_store()).unwrap();
+
+        let directories = directories.with_opened_durable(durable);
+        let store = directories.open(path, 2).unwrap();
+        let reopened = Engine::new(&SCHEMA, store).unwrap();
+        assert_eq!(
+            reopened.resume(CHAT).unwrap(),
+            Resume {
+                head: 1,
+                tokens: vec![],
+                durable,
+            }
+        );
+    }
+}
+
+#[test]
+fn resume_durability_is_unknown_behind_a_wrapper_with_the_default() {
+    use std::path::Path;
+    let directories = exact_store_memory::Directories::default().with_opened_durable(true);
+    let store = directories.open(Path::new("wrapped-resume"), 1).unwrap();
+    assert!(store.opened_durable());
+    let wrapper = FaultStore::new(store);
+    assert!(!wrapper.opened_durable());
+    let mut engine = Engine::new(&SCHEMA, wrapper).unwrap();
+    assert!(!engine.resume(CHAT).unwrap().durable);
+    assert!(matches!(
+        engine.source_grant(0).apply(&batch(1, [])),
+        ApplyReply::Accepted(_)
+    ));
+    assert!(engine.resume(OTHER).unwrap().durable);
+    engine.store().fault.set(Fault::Busy);
+    assert_eq!(
+        engine.source_grant(0).apply(&batch(2, [])),
+        ApplyReply::Refused(Refusal::Busy)
+    );
+    assert!(!engine.resume(OTHER).unwrap().durable);
+    assert_eq!(engine.resume(CHAT).unwrap().head, 1);
 }
 
 impl<S> FaultStore<S> {
@@ -48,6 +201,7 @@ impl<S> FaultStore<S> {
         Self {
             inner,
             fault: Cell::new(Fault::None),
+            read_refusal: Cell::new(None),
         }
     }
     fn fail_once(&self, matches: impl FnOnce(&Fault) -> bool) -> Result<(), StoreError> {
@@ -92,18 +246,19 @@ pub fn is_order(key: &[u8]) -> bool {
 
 impl<S: Store> Store for FaultStore<S> {
     fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>, StoreError> {
+        self.read_refusal.take().map_or(Ok(()), Err)?;
         self.fail_once(|fault| matches!(fault, Fault::ReadGet))?;
         self.inner.get(key)
     }
 
     fn get_many(&self, keys: &[&[u8]]) -> Result<Vec<Option<Vec<u8>>>, StoreError> {
+        self.read_refusal.take().map_or(Ok(()), Err)?;
         self.fail_once(|fault| matches!(fault, Fault::ReadMany))?;
         let fault = self.fault.replace(Fault::None);
         let scan = matches!(fault, Fault::ScanPrimary);
         self.fault.set(fault);
         if let Some(primary) = keys.iter().find(|key| scan && key.starts_with(b"C\x01")) {
             // The store wrapper retains the scan's cost in the same counters.
-            assert_eq!(keys.len(), 1);
             let mut found = None;
             visit_family(&self.inner, &primary[..7], usize::MAX, &mut |key, bytes| {
                 if key == *primary {
@@ -111,7 +266,16 @@ impl<S: Store> Store for FaultStore<S> {
                 }
                 true
             })?;
-            return Ok(vec![found]);
+            return keys
+                .iter()
+                .map(|key| {
+                    if key == primary {
+                        Ok(found.clone())
+                    } else {
+                        self.inner.get(key)
+                    }
+                })
+                .collect();
         }
         self.inner.get_many(keys)
     }
@@ -121,6 +285,7 @@ impl<S: Store> Store for FaultStore<S> {
         range: Range<'_>,
         visit: &mut dyn FnMut(&[u8], &[u8]) -> bool,
     ) -> Result<(), StoreError> {
+        self.read_refusal.take().map_or(Ok(()), Err)?;
         self.fail_once(|fault| matches!(fault, Fault::ReadRange))?;
         let fault = self.fault.replace(Fault::None);
         if matches!(fault, Fault::WalkHole) && range.reverse {
@@ -393,10 +558,12 @@ fn check_atomic(fault: Fault, installed: bool) -> Result<(), &'static str> {
     let complete = Resume {
         head: 1,
         tokens: vec![0, 255],
+        durable: false,
     };
     let empty = Resume {
         head: 0,
         tokens: vec![],
+        durable: false,
     };
     if (row.is_some() && recovered != complete) || (row.is_none() && recovered != empty) {
         return Err("reopened a partial source commit");
@@ -478,7 +645,8 @@ fn check_refused_successor(fault: Fault, refusal: Refusal) -> Result<(), &'stati
         unchanged,
         Resume {
             head: 1,
-            tokens: vec![]
+            tokens: vec![],
+            durable: false,
         }
     );
     assert_eq!(
@@ -588,7 +756,8 @@ fn a_superseded_map_writer_cannot_change_its_prepared_rows() {
         current.resume(CHAT).unwrap(),
         Resume {
             head: 1,
-            tokens: vec![]
+            tokens: vec![],
+            durable: false,
         }
     );
     assert_eq!(

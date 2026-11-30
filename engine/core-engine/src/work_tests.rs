@@ -15,7 +15,7 @@ fn in_place_equals_rebuild(engine: &mut CoreEngine<'_>) {
     let mut numbers = engine.numbers.clone();
     let cold = engine
         .sites
-        .project::<true>(session.core(), &engine.entries, &mut numbers)
+        .project::<true>(&session.style_reader(), &engine.entries, &mut numbers)
         .unwrap();
     assert_eq!(engine.last.as_ref().unwrap().tables, cold.tables);
 }
@@ -427,7 +427,7 @@ fn a_moved_row_republishes_only_the_rows_whose_published_frame_changes() {
             if seed {
                 // The adapter's in-place update, given a frame that is new at every call, so
                 // every visited row reads as moved.
-                let core = host.session.as_ref().unwrap().core();
+                let core = &host.session.as_ref().unwrap().style_reader();
                 let updates = core.pending_updates().unwrap();
                 let calls = std::cell::Cell::new(0u32);
                 let frame = |_: &_| {

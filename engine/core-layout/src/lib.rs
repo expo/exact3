@@ -7,7 +7,7 @@
 #![forbid(unsafe_code)]
 use exact_core::{
     layout_seam::{
-        font_size, Constraints, DriverStats, FontSize, LayoutDelta, LayoutDriver, LayoutKind,
+        font_size, Constraints, DriverStats, LayoutDelta, LayoutDriver, LayoutKind,
         LayoutRefusalKey, Rect, ScrollBounds, TextSource,
     },
     style_ir::ComputedStyle,
@@ -291,7 +291,7 @@ impl CoreLayoutDriver {
 
     fn new(registry: SolverRegistry, buttons: Option<ButtonMap>) -> Self {
         Self {
-            job: LayoutJob::new(1, 1, SimpleTree::default(), registry),
+            job: LayoutJob::empty(1, 1, registry),
             key_to_slot: HashMap::new(),
             nodes: HashMap::new(),
             roots: Vec::new(),
@@ -603,20 +603,12 @@ fn refused(refusal: LayoutRefusal) -> CoreFault {
         LayoutRefusal::UnlinkedSolver(_) => Key::UnlinkedSolver,
         LayoutRefusal::UnsupportedSpace | LayoutRefusal::Busy => Key::Space,
         LayoutRefusal::UnsupportedFragmentation(_) => Key::Fragmentation,
-        LayoutRefusal::InvalidLength(_) => Key::Length,
+        // A sizing keyword only a flex container reads, on a box none reads it for, is a
+        // size the box cannot take. The core's styles carry no such keyword.
+        LayoutRefusal::InvalidLength(_) | LayoutRefusal::MisplacedFlexItemKeywords => Key::Length,
         LayoutRefusal::Leaf(_) => Key::Leaf,
         LayoutRefusal::UnknownNode => Key::Node,
     })
-}
-
-fn font_equal(a: FontSize, b: FontSize) -> bool {
-    a.units == b.units
-        && a.points.to_bits() == b.points.to_bits()
-        && a.weight == b.weight
-        && a.direction == b.direction
-        && a.alignment == b.alignment
-        && a.field == b.field
-        && a.leading.map(f32::to_bits) == b.leading.map(f32::to_bits)
 }
 
 impl LayoutDriver for CoreLayoutDriver {
@@ -938,8 +930,8 @@ impl LayoutDriver for CoreLayoutDriver {
         }
         let key = meta.key.ok_or(CoreFault::StaleSlot)?;
         let kind = meta.kind;
-        let font_changed = Self::is_measured_leaf(kind)
-            && !font_equal(font_size(kind, &meta.style), font_size(kind, style));
+        let font_changed =
+            Self::is_measured_leaf(kind) && font_size(kind, &meta.style) != font_size(kind, style);
         let text_copy = if font_changed {
             Some(meta.text.clone())
         } else {

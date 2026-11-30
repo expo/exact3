@@ -10,6 +10,7 @@ impl Context {
     ) -> Result<Owned<vk::RenderPass>> {
         #[cfg(test)]
         crate::model::render_pass(attachments, self.profile.render_pass2);
+        self.inject(Point::RenderPass)?;
         // SAFETY: Attachment roles and formats are preflighted. All scratch records outlive creation.
         let pass = unsafe {
             if self.profile.render_pass2 == Path::Legacy {

@@ -59,7 +59,7 @@ struct Context {
     excluded: Option<&'static str>,
 }
 
-impl LayoutJob {
+impl<T: LayoutTree> LayoutJob<T> {
     /// An owned snapshot, taken before any later write to the accepted tree.
     pub fn sticky_constraints(
         &self,
@@ -307,15 +307,18 @@ pub(crate) mod tests {
             .unwrap();
         let record = snapshot.values().next().unwrap();
         assert_eq!((record.root, record.epoch), (root, job.tree().epoch(root)));
-        job.write(move |tree| {
-            tree.set_style(
-                root,
-                BoxStyle {
-                    position: Position::Relative,
-                    ..Default::default()
-                },
-            )
-        });
+        assert_eq!(
+            job.write(move |tree| {
+                tree.set_style(
+                    root,
+                    BoxStyle {
+                        position: Position::Relative,
+                        ..Default::default()
+                    },
+                )
+            }),
+            WriteDisposition::Applied
+        );
         job.start(root, ConstraintSpace::default(), Solver::Block)
             .unwrap();
         job.cancel();

@@ -51,7 +51,8 @@ pub fn tangent_basis_3d(n: Vec3) -> (Vec3, Vec3) {
 /// Entries in xx, yy, zz, xy, xz, yz order.
 pub type Mat3Sym = [f32; 6];
 
-#[inline]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
 pub fn mul_vec([xx, yy, zz, xy, xz, yz]: Mat3Sym, v: Vec3) -> Vec3 {
     canonical_vec(Vec3::new(
         Vec3::new(xx, xy, xz).dot(v),

@@ -59,7 +59,11 @@ impl StylePropId {
     pub const MARGIN_RIGHT: Self = Self(50);
     pub const MARGIN_BOTTOM: Self = Self(51);
     pub const MARGIN_LEFT: Self = Self(52);
-    const LAST: Self = Self::MARGIN_LEFT;
+    pub const LINE_HEIGHT: Self = Self(53);
+    pub const FONT_STYLE: Self = Self(54);
+    pub const FONT_VARIANT_NUMERIC: Self = Self(55);
+    pub const FONT_FAMILY: Self = Self(56);
+    const LAST: Self = Self::FONT_FAMILY;
     pub fn margin_side(self) -> Option<usize> {
         self.0
             .checked_sub(Self::MARGIN_TOP.0)
@@ -111,13 +115,45 @@ impl StylePropId {
         }
         Ok(Self(token | 0x8000))
     }
+    /// Properties whose computed length can depend on the box's resolved font.
+    pub fn font_relative_length(self) -> bool {
+        self.limit().is_some()
+            || self.padding_side().is_some()
+            || self.margin_side().is_some()
+            || matches!(
+                self,
+                Self::WIDTH
+                    | Self::HEIGHT
+                    | Self::TOP
+                    | Self::RIGHT
+                    | Self::BOTTOM
+                    | Self::LEFT
+                    | Self::FLEX_BASIS
+                    | Self::ROW_GAP
+                    | Self::COLUMN_GAP
+            )
+    }
     fn accepts(self, v: StyleValue) -> bool {
         use StyleValue::*;
+        if let Em(bits) | Points(bits) = v {
+            let n = f32::from_bits(bits);
+            let signed = self.margin_side().is_some()
+                || matches!(self, Self::TOP | Self::RIGHT | Self::BOTTOM | Self::LEFT);
+            return self.font_relative_length() && n.is_finite() && (n >= 0. || signed);
+        }
         if let (Self::FONT_SIZE | Self::SHRINK | Self::FLEX_GROW, Factor(bits)) = (self, v) {
             let factor = f32::from_bits(bits);
             return factor.is_finite() && factor >= 0.;
         }
         match self {
+            Self::FONT_STYLE | Self::FONT_VARIANT_NUMERIC => matches!(v, Keyword(0..=1)),
+            Self::FONT_FAMILY => matches!(v, Keyword(_)),
+            Self::LINE_HEIGHT => match v {
+                Length(n) => n >= 0,
+                Factor(bits) => f32::from_bits(bits).is_finite() && f32::from_bits(bits) >= 0.,
+                Auto => true,
+                _ => false,
+            },
             Self::TOP
             | Self::RIGHT
             | Self::BOTTOM
@@ -146,7 +182,7 @@ impl StylePropId {
             | Self::FONT_SIZE => {
                 matches!(v, Length(_) | Percent(_) | Calc(_))
             }
-            Self::COLOR => matches!(v, Color(_)),
+            Self::COLOR => matches!(v, Color(_) | ColorPair(_) | ColorRole(1..)),
             Self::DISPLAY => matches!(v, Display(_)),
             Self::FLEX_DIRECTION => matches!(v, FlexDirection(_)),
             Self::JUSTIFY | Self::ALIGN_CONTENT => matches!(v, Keyword(0..=9)),
@@ -215,6 +251,9 @@ pub enum StyleValue {
     Percent(i32),
     Auto,
     Color(u32),
+    /// One plus the generated host colour-role ordinal.
+    ColorRole(u8),
+    ColorPair([u32; 2]),
     Display(Display),
     FlexDirection(FlexDirection),
     Align(Align),
@@ -224,12 +263,28 @@ pub enum StyleValue {
     Factor(u32),
     NamedFont(u16),
     HeadingWeight,
+    Em(u32),
+    Points(u32),
 }
 impl StyleValue {
+    /// The scene identity of a closed border width or style, preserved at equal geometry.
+    pub fn edge_scalar(self) -> Option<u32> {
+        match self {
+            Self::Factor(bits) => Some(bits),
+            Self::Keyword(k) => Some(k.into()),
+            _ => None,
+        }
+    }
+
     pub fn length(self, basis: i32) -> Result<Option<i32>, CoreFault> {
         match self {
             Self::Auto => Ok(None),
             Self::Length(x) => Ok(Some(x)),
+            Self::Points(bits) => {
+                let n = f32::from_bits(bits);
+                let units = crate::layout_seam::point_units(n.abs())?;
+                Ok(Some(if n.is_sign_negative() { -units } else { units }))
+            }
             Self::Percent(p) => CalcExpr {
                 length: 0,
                 basis_points: p,
@@ -512,13 +567,16 @@ impl StyleSite {
         parent: Option<&ComputedStyle>,
         column: named::FontColumn,
         kind: crate::layout_seam::LayoutKind,
+        body: BodyFont,
         work: &TokenWork,
     ) -> Result<ComputedStyle, CoreFault> {
         let mut style = ComputedStyle::default();
+        style.font_size = body.0;
         if let Some(p) = parent {
             style.text = p.text;
-            style.text.own_weight = false;
+            style.text.presence &= !8;
             style.color = p.color;
+            style.dark = p.dark;
             style.direction = p.direction;
             style.font_size = p.font_size;
         }
@@ -546,6 +604,7 @@ impl StyleSite {
         let mut named = None;
         let mut shorthand = false;
         let mut implied = 0u64;
+        let mut relative = Vec::new();
         for (i, operand) in winners.into_iter().enumerate() {
             let Some(op) = operand else { continue };
             let prop = StylePropId(i as u16 + 1);
@@ -559,10 +618,15 @@ impl StyleSite {
                 } else {
                     style.written |= 1 << i;
                 }
+                if let StyleValue::Em(bits) = v {
+                    relative.try_reserve(1)?;
+                    relative.push((prop, bits));
+                    continue;
+                }
                 match (prop, v) {
                     (StylePropId::FONT_SIZE, StyleValue::NamedFont(id)) => named = Some(id),
                     (StylePropId::FONT_SIZE, StyleValue::Factor(bits)) => {
-                        let base = parent.map_or(16., |s| s.text.size(s.font_size));
+                        let base = parent.map_or(body.points(), |s| s.text.size(s.font_size));
                         style.set_font_points(base * f32::from_bits(bits))?;
                     }
                     (StylePropId::SHORTHAND, StyleValue::Keyword(on)) => shorthand = on == 1,
@@ -571,17 +635,55 @@ impl StyleSite {
                             style.apply(prop, StyleValue::Keyword(column.heading()), 0)?;
                         }
                     }
-                    _ => style.apply(prop, v, parent.map_or(16 * 64, |p| p.font_size))?,
+                    _ => style.apply(prop, v, parent.map_or(body.0, |p| p.font_size))?,
                 }
             }
         }
         if let Some(id) = named {
-            style.font_start(column, id, shorthand);
+            // The named ramp is generated at the 16-point body alone.
+            if body != BodyFont::default() {
+                return Err(CoreFault::LayoutRefused(
+                    crate::layout_seam::LayoutRefusalKey::NamedFontBody,
+                ));
+            }
+            style.font_start(
+                column,
+                id,
+                shorthand,
+                (style.written | implied) & (1 << (StylePropId::LINE_HEIGHT.0 - 1)) != 0,
+            );
+            style.named = true;
+        }
+        for (p, multiplier) in relative {
+            let resolved = style.text.size(style.font_size) * f32::from_bits(multiplier);
+            if !resolved.is_finite() {
+                return Err(CoreFault::OutOfBounds);
+            }
+            style.apply(p, StyleValue::Points(resolved.to_bits()), 0)?;
         }
         style
             .text
             .author(implied, style.written, kind, style.appearance);
         Ok(style)
+    }
+}
+/// The session's body font in 1/64 points (LLP 1069.000 D3): a root's size, the base of its
+/// relative sizes and lengths, and what its descendants inherit. The host reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BodyFont(i32);
+impl Default for BodyFont {
+    fn default() -> Self {
+        Self(16 * 64)
+    }
+}
+impl BodyFont {
+    /// A positive size on the 1/64-point grid.
+    pub fn from_points(points: f32) -> Option<Self> {
+        let fixed = crate::layout_seam::point_units(points).ok()?;
+        (fixed > 0 && fixed as f32 / 64. == points).then_some(Self(fixed))
+    }
+    fn points(self) -> f32 {
+        self.0 as f32 / 64.
     }
 }
 #[derive(Default)]
@@ -683,22 +785,86 @@ fn resolve_tokens(
     Ok(tokens)
 }
 
+/// A border as a host paints it, a side at a time from the top.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BorderPaint {
+    /// Each side's painted width as bits, zero where it is not painted.
+    pub widths: [u32; 4],
+    /// Each painted side's light and dark colour.
+    pub colours: [(u32, u32); 4],
+    /// The painted sides whose colour is a role, which a scene row cannot carry.
+    pub roles: u8,
+}
+impl BorderPaint {
+    pub fn painted(&self) -> bool {
+        self.widths != [0; 4]
+    }
+    /// Each side's width in points and its light and dark colour, as a host paints them;
+    /// `None` where no side is painted. A painted side whose colour is a role is refused,
+    /// because a paint row cannot carry a role; a product host whose platform carries roles
+    /// publishes such a side as a colour role beside the paint instead.
+    pub fn sides(&self) -> Result<Option<[(f32, u32, u32); 4]>, &'static str> {
+        if !self.painted() {
+            return Ok(None);
+        }
+        if self.roles != 0 {
+            return Err("border needs a scene colour role");
+        }
+        Ok(Some(core::array::from_fn(|i| {
+            let (light, dark) = self.colours[i];
+            (f32::from_bits(self.widths[i]), light, dark)
+        })))
+    }
+}
+
 /// Inherited presence and values used by the scene’s font and paragraph rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TextPresentation {
+    pub face: TextFace,
+    presence: u8,
     pub start: named::FontStart,
     pub(crate) precise_size: u32,
-    pub font: bool,
-    pub colour: bool,
-    pub directed: bool,
     /// The alignment a box computes, authored or not.
     pub alignment: u8,
-    /// Whether the nearest alignment declared was written by the author.
-    pub aligned: bool,
     pub weight: u16,
-    pub own_weight: bool,
 }
+mod face;
+pub use face::TextFace;
+const _: () = assert!(core::mem::size_of::<TextPresentation>() == 20);
 impl TextPresentation {
+    pub fn font(self) -> bool {
+        self.presence & 1 != 0
+    }
+    pub fn colour(self) -> bool {
+        self.presence & 2 != 0
+    }
+    pub fn ink(self, light: u32, dark: u32) -> [u32; 2] {
+        if self.role_ink() {
+            [0; 2]
+        } else if self.paired_ink() {
+            [light, dark]
+        } else {
+            [light; 2]
+        }
+    }
+    pub fn role_ink(self) -> bool {
+        self.presence & 16 != 0
+    }
+    pub fn paired_ink(self) -> bool {
+        self.presence & 32 != 0
+    }
+    pub(crate) fn ink_flags(self) -> u8 {
+        (self.presence & (16 | 32)) >> 1
+    }
+    pub fn directed(self) -> bool {
+        self.presence & 4 != 0
+    }
+    pub fn own_weight(self) -> bool {
+        self.presence & 8 != 0
+    }
+    pub fn aligned(self) -> bool {
+        self.presence & 64 != 0
+    }
     /// A text row is authored by the nearest box that declares it, and only when its
     /// author wrote the declaration: a declaration the compiler implied decides the row
     /// and authors nothing. A native control keeps the platform's rows, so a colour,
@@ -725,22 +891,24 @@ impl TextPresentation {
             implied & bit(p) != 0 || (control && bounded && written & bit(p) == 0)
         };
         if unauthored(P::COLOR, true) {
-            self.colour = false;
+            self.presence &= !2;
         }
         if unauthored(P::FONT_SIZE, true) {
-            self.font = false;
+            self.presence &= !1;
         }
         if unauthored(P::WEIGHT, true) {
             self.weight = 0;
         }
-        self.own_weight &= written & bit(P::WEIGHT) != 0;
-        self.aligned = if written & bit(P::TEXT_ALIGN) != 0 {
-            true
-        } else {
-            self.aligned && !unauthored(P::TEXT_ALIGN, true)
-        };
+        if written & bit(P::WEIGHT) == 0 {
+            self.presence &= !8;
+        }
+        if written & bit(P::TEXT_ALIGN) != 0 {
+            self.presence |= 64;
+        } else if unauthored(P::TEXT_ALIGN, true) {
+            self.presence &= !64;
+        }
         if unauthored(P::DIRECTION, false) {
-            self.directed = false;
+            self.presence &= !4;
         }
     }
     pub fn size(self, fixed: i32) -> f32 {
@@ -761,11 +929,11 @@ impl TextPresentation {
     /// a direction, and under a written direction the computed alignment resolved.
     pub fn alignment(self, direction: Direction) -> u32 {
         let rtl = direction == Direction::Rtl;
-        if !self.aligned && !self.directed {
+        if !self.aligned() && !self.directed() {
             return 0;
         }
         match self.alignment {
-            0 | 5 if self.directed => {
+            0 | 5 if self.directed() => {
                 if rtl {
                     3
                 } else {
@@ -783,13 +951,10 @@ impl TextPresentation {
         }
     }
     pub(crate) fn flags(self) -> u8 {
-        u8::from(self.font)
-            | u8::from(self.colour) << 1
-            | u8::from(self.directed) << 2
-            | u8::from(self.own_weight) << 3
+        (self.presence & !(16 | 32))
             | u8::from(self.start != Default::default()) << 4
             | u8::from(self.precise_size != 0) << 5
-            | u8::from(self.aligned) << 6
+            | u8::from(self.face != TextFace::default() || self.ink_flags() != 0) << 7
     }
 }
 
@@ -810,7 +975,9 @@ pub struct ComputedStyle {
     pub border: StyleValue,
     pub border_style: [u16; 4],
     pub border_width: [u32; 4],
+    /// Literal RGBA or a one-based schema ordinal when the text has role ink.
     pub color: u32,
+    pub dark: u32,
     pub font_size: i32,
     pub direction: Direction,
     pub display: Display,
@@ -825,9 +992,14 @@ pub struct ComputedStyle {
     pub(crate) grow_bits: u32,
     pub flex_basis: StyleValue,
     written: u64,
-    pub(crate) inherits: u8,
+    pub(crate) inherits: u16,
+    /// Whether the size starts from a named style, whose ramp is generated at the 16-point
+    /// body alone: the box depends on the session's body.
+    pub(crate) named: bool,
     tokens: Vec<(u16, Option<StyleValue>)>,
 }
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::size_of::<ComputedStyle>() <= 384);
 impl Default for ComputedStyle {
     fn default() -> Self {
         Self {
@@ -845,6 +1017,7 @@ impl Default for ComputedStyle {
             border_style: [0; 4],
             border_width: [3.0f32.to_bits(); 4],
             color: 0x000000ff,
+            dark: 0,
             font_size: 16 * 64,
             direction: Direction::Ltr,
             display: Display::Block,
@@ -861,7 +1034,8 @@ impl Default for ComputedStyle {
             text: Default::default(),
             appearance: 0,
             written: 0,
-            inherits: 127,
+            inherits: 1023,
+            named: false,
             tokens: Vec::new(),
         }
     }
@@ -876,9 +1050,31 @@ impl ComputedStyle {
             }
         })
     }
+    /// The border a host paints, resolved as a paint is built from it: each painted side's
+    /// width and its light and dark colour. A side in the current colour takes the box's
+    /// colour, or its pair, where its author wrote one and is a role otherwise; an inset
+    /// side takes its shade, which is the same whatever the box's colour.
+    pub fn border_paint(&self) -> BorderPaint {
+        let mut paint = BorderPaint::default();
+        for (i, w) in self.painted_border().into_iter().enumerate() {
+            if w == 0. {
+                continue;
+            }
+            paint.widths[i] = w.to_bits();
+            if self.border_style[i] == 3 {
+                paint.colours[i] = named::INSET_SHADES[i];
+            } else if self.text.colour() && !self.text.role_ink() {
+                let [light, dark] = self.text.ink(self.color, self.dark);
+                paint.colours[i] = (light, dark);
+            } else {
+                paint.roles |= 1 << i;
+            }
+        }
+        paint
+    }
     fn set_font_points(&mut self, size: f32) -> Result<(), CoreFault> {
         self.font_size = crate::layout_seam::point_units(size)?;
-        self.text.font = true;
+        self.text.presence |= 1;
         self.text.precise_size = if size == self.font_size as f32 / 64. {
             0
         } else {
@@ -919,6 +1115,7 @@ impl ComputedStyle {
             && self.font_size == other.font_size
             && self.text.precise_size == other.text.precise_size
             && self.text.weight == other.text.weight
+            && self.text.face == other.text.face
             && self.text.start == other.text.start
             && self.text.alignment == other.text.alignment
             && self.direction == other.direction
@@ -938,30 +1135,38 @@ impl ComputedStyle {
             .ok()
             .and_then(|i| self.tokens[i].1)
     }
-    pub(crate) fn inherited_changes(&self, other: &Self) -> u8 {
-        u8::from(self.color != other.color || self.text.colour != other.text.colour)
-            | u8::from(
-                self.font_size != other.font_size
-                    || self.text.precise_size != other.text.precise_size
-                    || self.text.font != other.text.font,
-            ) << 1
-            | u8::from(
-                self.direction != other.direction || self.text.directed != other.text.directed,
+    pub(crate) fn inherited_changes(&self, other: &Self) -> u16 {
+        u16::from(
+            self.color != other.color
+                || self.dark != other.dark
+                || self.text.paired_ink() != other.text.paired_ink()
+                || self.text.role_ink() != other.text.role_ink()
+                || self.text.colour() != other.text.colour(),
+        ) | u16::from(
+            self.font_size != other.font_size
+                || self.text.precise_size != other.text.precise_size
+                || self.text.font() != other.text.font(),
+        ) << 1
+            | u16::from(
+                self.direction != other.direction || self.text.directed() != other.text.directed(),
             ) << 2
-            | u8::from(self.tokens != other.tokens) << 3
-            | u8::from(
+            | u16::from(self.tokens != other.tokens) << 3
+            | u16::from(
                 self.text.alignment != other.text.alignment
-                    || self.text.aligned != other.text.aligned,
+                    || self.text.aligned() != other.text.aligned(),
             ) << 4
-            | u8::from(
+            | u16::from(
                 self.text.weight != other.text.weight
                     || self.text.start.weight != other.text.start.weight
                     || self.text.start.weight_said != other.text.start.weight_said,
             ) << 5
-            | u8::from(
+            | u16::from(
                 self.text.start.leading != other.text.start.leading
-                    || self.text.start.leading_said != other.text.start.leading_said,
+                    || self.text.start.leading_kind != other.text.start.leading_kind,
             ) << 6
+            | u16::from(self.text.face.slant != other.text.face.slant) << 7
+            | u16::from(self.text.face.numeric != other.text.face.numeric) << 8
+            | u16::from(self.text.face.family != other.text.face.family) << 9
     }
     /// Geometry declarations used by both the admission proof and the retained style.
     pub(crate) fn apply_box(&mut self, p: StylePropId, v: StyleValue) -> bool {
@@ -1028,7 +1233,7 @@ impl ComputedStyle {
         }
         match (p, v) {
             (P::COLOR, _) => {
-                self.text.colour = true;
+                self.text.presence |= 2;
                 self.inherits &= !1;
             }
             (P::TEXT_ALIGN, _) => self.inherits &= !16,
@@ -1044,22 +1249,52 @@ impl ComputedStyle {
                 }
                 self.insets[usize::from(p.0 - P::TOP.0)] = value;
             }
-            (P::COLOR, StyleValue::Color(c)) => self.color = c,
+            (P::COLOR, StyleValue::Color(c)) => {
+                self.color = c;
+                self.dark = 0;
+                self.text.presence &= !(16 | 32);
+            }
+            (P::COLOR, StyleValue::ColorRole(role)) => {
+                self.color = role.into();
+                self.dark = 0;
+                self.text.presence = (self.text.presence & !32) | 16;
+            }
+            (P::COLOR, StyleValue::ColorPair([light, dark])) => {
+                self.color = light;
+                self.dark = dark;
+                self.text.presence = (self.text.presence & !16) | 32;
+            }
             (P::TEXT_ALIGN, StyleValue::Keyword(k)) => self.text.alignment = k as u8,
+            (P::FONT_STYLE, StyleValue::Keyword(k)) => {
+                self.text.face.slant = k as u8;
+                self.inherits &= !(1 << 7);
+            }
+            (P::FONT_VARIANT_NUMERIC, StyleValue::Keyword(k)) => {
+                self.text.face.numeric = k as u8;
+                self.inherits &= !(1 << 8);
+            }
+            (P::FONT_FAMILY, StyleValue::Keyword(k)) => {
+                self.text.face.family = k;
+                self.inherits &= !(1 << 9);
+            }
+            (P::LINE_HEIGHT, v) => {
+                self.text.start.set_leading(v)?;
+                self.inherits &= !64;
+            }
             (P::WEIGHT, StyleValue::Keyword(k)) => {
                 self.text.weight = k;
                 self.text.start.weight_said = true;
                 self.text.start.weight = k;
-                self.text.own_weight = true;
+                self.text.presence |= 8;
             }
             (P::APPEARANCE, StyleValue::Keyword(k)) => self.appearance = k as u8,
             (P::FONT_SIZE, v) => {
-                self.text.font = true;
+                self.text.presence |= 1;
                 self.text.precise_size = 0;
                 self.font_size = v.length(parent_font)?.ok_or(MalformedStyle)?.max(0)
             }
             (P::DIRECTION, StyleValue::Direction(d)) => {
-                self.text.directed = true;
+                self.text.presence |= 4;
                 self.direction = d;
             }
             _ => return Err(MalformedStyle),

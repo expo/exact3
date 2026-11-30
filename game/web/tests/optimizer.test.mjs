@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'bun:test';
 import { assertOptimizerVersion, optimizeWasm, OPTIMIZER_VERSION } from '../build.mjs';
-import { installOptimizer, optimizerEnv, publishOptimizer, resolveOptimizer } from '../../scripts/optimizer.mjs';
+import { installOptimizer, OPTIMIZERS, optimizerEnv, publishOptimizer, resolveOptimizer } from '../../scripts/optimizer.mjs';
 import { assertLedger, ledger, stripNames } from '../build-ledger.mjs';
 import * as build from '../build.mjs';
 
+const files = Object.keys(OPTIMIZERS[`${process.platform}-${process.arch}`]?.files ?? {});
 const moduleOf = value => Buffer.from([
   0, 97, 115, 109, 1, 0, 0, 0,
   1, 5, 1, 96, 0, 1, 127,
@@ -42,6 +43,17 @@ test('delivery optimization preserves the export, result and shipped ledger', as
   }
 });
 
+test('the optimizer platform probe can admit a host before installing its files', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'absent-optimizer-'));
+  try {
+    const result = Bun.spawnSync([process.execPath, 'game/scripts/optimizer.mjs', '--check-platform'], {
+      env: { ...process.env, EXACT3_BINARYEN: dir },
+    });
+    if (OPTIMIZERS[`${process.platform}-${process.arch}`]) assert.equal(result.exitCode, 0, result.stderr.toString());
+    else assert.match(result.stderr.toString(), /no pinned delivery optimizer/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 test('delivery optimization refuses an unpinned tool version', () => {
   assertOptimizerVersion(OPTIMIZER_VERSION);
   assert.throws(() => assertOptimizerVersion('wasm-opt version 132'), /fix: install wasm-opt 133/);
@@ -67,9 +79,9 @@ test('the optimizer is the pinned binary by content, not by what it calls itself
     const copy = join(dir, 'copy');
     await mkdir(join(copy, 'bin'), { recursive: true }), await mkdir(join(copy, 'lib'));
     const home = dirname(dirname(await resolveOptimizer()));
-    for (const file of ['bin/wasm-opt', 'lib/libbinaryen.dylib']) await writeFile(join(copy, file), await readFile(join(home, file)), { mode: 0o755 });
+    for (const file of files) await writeFile(join(copy, file), await readFile(join(home, file)), { mode: 0o755 });
     await resolveOptimizer(copy);
-    await writeFile(join(copy, 'lib/libbinaryen.dylib'), 'another library');
+    await writeFile(join(copy, files.at(-1)), 'replacement');
     await assert.rejects(resolveOptimizer(copy), /is not the pinned delivery optimizer/);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -83,7 +95,7 @@ test('a delayed optimizer publisher keeps an installation another caller complet
   const stage = async (path, marker) => {
     await mkdir(join(path, 'bin'), { recursive: true });
     await mkdir(join(path, 'lib'));
-    for (const file of ['bin/wasm-opt', 'lib/libbinaryen.dylib']) await writeFile(join(path, file), await readFile(join(installed, file)), { mode: 0o755 });
+    for (const file of files) await writeFile(join(path, file), await readFile(join(installed, file)), { mode: 0o755 });
     await writeFile(join(path, marker), marker);
   };
   try {

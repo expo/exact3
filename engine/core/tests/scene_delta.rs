@@ -149,6 +149,8 @@ fn two_splices_move_before_ack() {
             }
             expected_bytes.extend(layout.color.to_le_bytes());
             expected_bytes.extend([layout.direction as u8, layout.display as u8]);
+            #[cfg(exact_typography)]
+            expected_bytes.extend(layout.first_line().to_le_bytes());
         }
     }
     expected_bytes.extend(expected.iter().flat_map(wire));
@@ -555,6 +557,52 @@ fn a_stale_identifier_write_leaves_the_name_index() {
     assert_eq!(names.find("live"), Some(node));
 }
 
+#[test]
+fn a_refused_style_choice_preserves_the_snapshot_and_the_retry_delta() {
+    let mut session = exact_core::CoreSession::new(1);
+    let node = session.turn(|t| t.create_text("x")).unwrap();
+    let cold = session.take_revision().unwrap();
+    session.acknowledge(cold.epoch).unwrap();
+    let held = session.reader();
+    let bad = SlotId {
+        generation: node.generation + 1,
+        ..node
+    };
+    for (other, refused) in [(bad, true), (node, false)] {
+        let result = session.turn(|t| {
+            t.set_style_choice(node, 11, 4)?;
+            t.set_style_choice(other, 7, 1)
+        });
+        assert_eq!(result.is_err(), refused);
+        let read = session.reader().get(node).unwrap().properties;
+        assert_eq!(read.style_choice(11), (!refused).then_some(4));
+        assert_eq!(read.style_choice(7), (!refused).then_some(1));
+        assert_eq!(held.get(node).unwrap().properties.style_choice(11), None);
+        if refused {
+            assert!(session.take_revision().is_none());
+        }
+    }
+    let revision = session.take_revision().unwrap();
+    let actual = revision.delta.encode().unwrap();
+    let mut expected = vec![0x82];
+    for v in [node.slot, node.generation, 1] {
+        expected.extend(v.to_le_bytes());
+    }
+    expected.push(b'x');
+    // Bit 15 of the mask: a byte follows naming the choices (1) as what comes next.
+    expected.extend(0x8000u16.to_le_bytes());
+    expected.push(1);
+    expected.extend(2u32.to_le_bytes());
+    for (k, v) in [(7u16, 1u32), (11, 4)] {
+        expected.extend(k.to_le_bytes());
+        expected.extend(v.to_le_bytes());
+    }
+    assert_eq!(actual, expected);
+    session.acknowledge(revision.epoch).unwrap();
+    session.turn(|t| t.set_style_choice(node, 7, 1)).unwrap();
+    assert!(session.take_revision().is_none());
+}
+
 #[cfg(debug_assertions)]
 #[test]
 fn an_acknowledgement_reclaims_no_projection_rows_or_pages() {
@@ -670,4 +718,50 @@ fn the_first_reader_installation_reclaims_no_pages() {
         0,
         "installing over an empty reader"
     );
+}
+
+/// A revision in flight gives a typed reader of its records the border it froze, which its
+/// bytes encode, after a later turn clears that border in the session.
+#[test]
+fn a_revision_in_flight_keeps_its_border_for_a_typed_reader() {
+    use exact_core::{
+        layout_seam::{Constraints, LayoutKind},
+        scene_delta::NodeEdit,
+        style_ir::{StyleOperand, StylePropId, StyleValue},
+    };
+    let mut s = exact_core::CoreSession::new(22);
+    s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
+    let space = Constraints::new(64000, 64000);
+    let set = |s: &mut exact_core::CoreSession, id, property, value| {
+        let value = Some(StyleOperand::Value(value));
+        s.turn(|t| t.set_style_value(id, property, value)).unwrap()
+    };
+    let boxed = s
+        .turn(|t| t.layout_node("b", None, LayoutKind::Container, space, Default::default()))
+        .unwrap();
+    let one = StyleValue::Factor(1f32.to_bits());
+    set(
+        &mut s,
+        boxed,
+        StylePropId::COLOR,
+        StyleValue::Color(0x336699ff),
+    );
+    set(
+        &mut s,
+        boxed,
+        StylePropId::BORDER_STYLE_LEFT,
+        StyleValue::Keyword(2),
+    );
+    set(&mut s, boxed, StylePropId::BORDER_WIDTH_LEFT, one);
+    let revision = s.take_revision().unwrap();
+    let zero = StyleValue::Factor(0f32.to_bits());
+    set(&mut s, boxed, StylePropId::BORDER_WIDTH_LEFT, zero);
+    assert_eq!(s.reader_extended(boxed), None, "the session cleared it");
+    let (edit, _) = revision.delta.records().next().unwrap();
+    assert!(matches!(edit, NodeEdit::Created(n) if n.id == boxed));
+    let frozen = revision
+        .delta
+        .record_extended(boxed)
+        .map(|e| e.border.widths[3]);
+    assert_eq!(frozen, Some(1f32.to_bits()));
 }

@@ -39,19 +39,14 @@ pub(super) fn list_call(
     // @ref LLP 1017.003 §Refused — `range(n)`: `n` a whole
     // number at least 0, or the arguments do not fit.
     if f == Stdlib::Range {
-        let n = match args.first() {
-            Some(Value::Number(n)) if n.is_finite() && n.fract() == 0.0 && *n >= 0.0 => *n,
-            Some(Value::Number(n)) => {
-                return Err(Trap::RangeCount {
-                    pc,
-                    non_finite: !n.is_finite(),
-                })
-            }
-            _ => return Err(mismatch),
+        let Some(Value::Number(n)) = args.first() else {
+            return Err(mismatch);
         };
-        // A count past `usize` saturates, and past the bound traps here.
-        step(steps, n as usize, pc)?;
-        let built: Vec<Value> = (0..n as usize).map(|i| Value::Number(i as f64)).collect();
+        let n = exact_stdlib::number::range_count(*n)
+            .map_err(|non_finite| Trap::RangeCount { pc, non_finite })?;
+        // A count past the bound traps here.
+        step(steps, n, pc)?;
+        let built: Vec<Value> = (0..n).map(|i| Value::Number(i as f64)).collect();
         let e = extents.built(&built, pc)?;
         let v = Value::list(built);
         extents.remember(&v, e);

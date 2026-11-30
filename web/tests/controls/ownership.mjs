@@ -133,8 +133,9 @@ try {
     const reported = result.result?.control_needs ?? {};
     const expected = selects(modelPlan(routed, false));
     for (const file of ['index.html', 'away/index.html', '404.html']) {
-      if (JSON.stringify(reported[file]?.union) !== JSON.stringify(expected)) {
-        failures.push(`${mode} ${file}: a route without a turn selects ${JSON.stringify(reported[file]?.union)}, wanted ${JSON.stringify(expected)}`);
+      const actual = reported[file]?.union ?? [];
+      if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+        failures.push(`${mode} ${file}: a route without a turn selects ${JSON.stringify(actual)}, wanted ${JSON.stringify(expected)}`);
       }
     }
     inspectFiles(out, mode);

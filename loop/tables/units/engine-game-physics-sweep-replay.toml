@@ -1,11 +1,11 @@
 prepare = "cargo test --locked --offline --release --manifest-path game/Cargo.toml -p exact-game-physics-2d -p exact-game-physics-3d --lib --no-run && command -v python3 >/dev/null && command -v c++ >/dev/null && python3 game/physics/core/tests/sweep/replay.py --prepare"
-check = "python3 game/physics/core/tests/sweep/replay.py"
-measured_ms = 4095
-budget_ms = 8200
-readings_ms = [4043, 4027, 4095, 4039, 4088]
+check = "python3 game/physics/core/tests/sweep/replay.py --gate"
+measured_ms = 18306
+budget_ms = 36700
+readings_ms = [18202, 18306, 17959, 17756, 17896]
 
 gate = true
 
-paths = ["game/physics/core", "game/physics/2d", "game/physics/3d"]
+paths = ["game/physics/core", "game/physics/2d", "game/physics/3d", "game/physics/heightfields"]
 
-reason = "Replay short generated flights against finite material and count clear holds."
+reason = "Replay short generated flights against finite material and count clear holds. The undivided cylinder pile blocks and its 64-division replay runs hourly."

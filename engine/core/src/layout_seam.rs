@@ -75,24 +75,34 @@ pub(crate) fn point_units(v: f32) -> Result<i32, CoreFault> {
 }
 /// The fixed layout input, and the resolved text style a point-space host measures with:
 /// its exact size, effective weight and line height.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct FontSize {
     pub units: i32,
-    pub points: f32,
+    point_bits: u32,
     pub weight: u16,
     pub direction: Direction,
     pub alignment: u8,
     pub field: bool,
     /// A named style's leading times the size; `None` is normal.
-    pub leading: Option<f32>,
+    leading_bits: u32,
+    pub face: crate::style_ir::TextFace,
 }
+impl FontSize {
+    pub fn points(self) -> f32 {
+        f32::from_bits(self.point_bits)
+    }
+    pub fn leading(self) -> Option<f32> {
+        (self.leading_bits != u32::MAX).then(|| f32::from_bits(self.leading_bits))
+    }
+}
+const _: () = assert!(core::mem::size_of::<FontSize>() == 24);
 /// Resolve a node's host text measurement inputs from its kind and computed style.
 pub fn font_size(kind: LayoutKind, style: &ComputedStyle) -> FontSize {
     let points = style.text.size(style.font_size);
     let start = style.text.start;
     FontSize {
         units: style.font_size,
-        points,
+        point_bits: points.to_bits(),
         direction: style.direction,
         alignment: style.text.alignment,
         field: matches!(kind, LayoutKind::Field | LayoutKind::TextArea),
@@ -101,7 +111,8 @@ pub fn font_size(kind: LayoutKind, style: &ComputedStyle) -> FontSize {
             (0, start) => start,
             (own, _) => own,
         },
-        leading: (start.leading != 0).then(|| f32::from_bits(start.leading) * points),
+        leading_bits: start.line_height(points).map_or(u32::MAX, f32::to_bits),
+        face: style.text.face,
     }
 }
 /// The host boundary of text measurement. Every method is the host's to answer; a hostless
@@ -276,20 +287,73 @@ pub struct LayoutOutput {
     pub rect: Rect,
     pub baseline: i32,
     pub color: u32,
+    pub dark: u32,
     pub font_size: i32,
     pub direction: Direction,
     pub display: Display,
 }
+/// What a host is given beside a node's layout where the node has it, held apart from the
+/// record so that a node with neither pays nothing (`1190/quiet-head`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Extended {
+    /// The border a host paints, resolved to the widths and colours a paint is built
+    /// from, which can differ where the layout units do not.
+    pub border: BorderPaint,
+    /// The scroll port and extent the solver settled, from which a host's clip is built;
+    /// `None` where the box is its own port.
+    pub scroll: Option<ScrollBounds>,
+}
+impl Extended {
+    /// Bit 0 a painted border, bit 1 scroll bounds: the byte that follows a record's layout
+    /// where either is present.
+    pub(crate) fn bits(&self) -> u8 {
+        u8::from(self.border.painted()) | u8::from(self.scroll.is_some()) << 1
+    }
+    /// The bytes that follow a record's layout for these bits.
+    pub(crate) fn wire_size(bits: u8) -> usize {
+        usize::from(bits != 0) + usize::from(bits & 1) * 49 + usize::from(bits >> 1 & 1) * 20
+    }
+}
+#[cfg(not(exact_typography))]
+const _: () = assert!(core::mem::size_of::<LayoutOutput>() <= 88);
+
 impl LayoutOutput {
     pub(crate) fn wire_size(self) -> usize {
         38 + usize::from(self.precise.is_some()) * 20
             + usize::from(self.has_presentation()) * 5
             + usize::from(self.text.start != Default::default()) * 7
+            + usize::from(cfg!(exact_typography)) * 4
+            + self.text.face.wire_size(self.text.ink_flags())
+    }
+    /// The first line's baseline in points as bits, which a host's text style is given.
+    #[cfg(exact_typography)]
+    pub fn first_line(self) -> u32 {
+        self.content_baseline
+    }
+    /// The clip a host draws a scroll container's children in and its furthest vertical
+    /// offset, from this record and the scroll bounds beside it.
+    pub fn scroll_port(self, extended: Option<Extended>) -> ScrollPort {
+        let s = extended.and_then(|e| e.scroll).unwrap_or(ScrollBounds {
+            left: 0,
+            top: 0,
+            width: self.rect.width,
+            height: self.rect.height,
+            overflow_bottom: self.rect.height,
+        });
+        ScrollPort {
+            left: points(s.left),
+            top: points(s.top),
+            width: points(s.width),
+            height: points(s.height),
+            maximum: (f64::from(s.overflow_bottom) / 64. - f64::from(s.height) / 64.).max(0.),
+        }
     }
     pub(crate) fn has_presentation(self) -> bool {
         self.text != Default::default() || self.relative || self.appearance != 0
     }
 }
+mod inheritance;
+use inheritance::Subscribers;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LayoutRow {
     kind: LayoutKind,
@@ -303,10 +367,9 @@ pub(crate) struct LayoutRow {
     last: Option<SlotId>,
     prev: Option<SlotId>,
     next: Option<SlotId>,
-    // Each inherited input has its own list of direct consumers.
-    subscribers: [Option<SlotId>; 7],
-    inherit_prev: [Option<SlotId>; 7],
-    inherit_next: [Option<SlotId>; 7],
+    subscribers: Subscribers,
+    inherit_prev: Option<SlotId>,
+    inherit_next: Option<SlotId>,
     space: Constraints,
     #[cfg(exact_typography)]
     content_baseline: u32,
@@ -322,6 +385,7 @@ impl LayoutRow {
             site: self.site.clone(),
             state: self.state.try_copy()?,
             style: self.style.try_copy()?,
+            subscribers: self.subscribers.try_copy()?,
             inline: self.inline.try_copy()?,
             ..*self
         })
@@ -341,16 +405,29 @@ impl LayoutRow {
             rect: self.rect,
             baseline: self.baseline,
             color: self.style.color,
+            dark: self.style.dark,
             font_size: self.style.font_size,
             direction: self.style.direction,
             display: self.style.display,
         }
+    }
+    fn extended(&self) -> Option<Extended> {
+        let e = Extended {
+            border: self.style.border_paint(),
+            scroll: self.scroll,
+        };
+        (e.bits() != 0).then_some(e)
     }
 }
 #[derive(Default)]
 pub struct LayoutSeam {
     token_work: crate::style_ir::TokenWork,
     column: named::FontColumn,
+    pub(crate) body: BodyFont,
+    /// The mounted boxes whose size starts from a named style: the body's dependents, since
+    /// the named ramp is generated at the 16-point body alone. It counts to the session's
+    /// slot limit, so every slot the session can address can hold one.
+    pub(crate) named: u32,
     needs_flush: bool,
     pub(crate) rows: PagedColumn<LayoutRow>,
     #[cfg(debug_assertions)]
@@ -422,6 +499,9 @@ impl LayoutSeam {
     pub fn output(&self, id: SlotId) -> Option<LayoutOutput> {
         self.rows.get(id).map(LayoutRow::output)
     }
+    pub fn extended(&self, id: SlotId) -> Option<Extended> {
+        self.rows.get(id).and_then(LayoutRow::extended)
+    }
     pub fn style(&self, id: SlotId) -> Option<&ComputedStyle> {
         self.rows.get(id).map(|r| &r.style)
     }
@@ -480,6 +560,7 @@ impl LayoutSeam {
             row.parent.and_then(|p| self.style(p)),
             self.column,
             row.kind,
+            self.body,
             &self.token_work,
         )?;
         let root_space = row.parent.is_none().then_some(row.space);
@@ -487,6 +568,7 @@ impl LayoutSeam {
             d.mount(id, row.parent, row.kind, &row.style, text_str, root_space)?;
         }
         self.log(id, j)?;
+        self.depends(false, row.style.named, j)?;
         let inherits = row.style.inherits;
         self.rows.insert(id, row)?;
         self.subscribe(id, 0, inherits, j)?;
@@ -569,7 +651,9 @@ impl LayoutSeam {
             return Ok(());
         };
         let (parent, prev, next, mut child) = (row.parent, row.prev, row.next, row.first);
+        let named = row.style.named;
         self.subscribe(id, row.style.inherits, 0, j)?;
+        self.depends(named, false, j)?;
         if let Some(p) = parent {
             if let Some(prev) = prev {
                 self.edit(prev, j)?.next = next;
@@ -590,8 +674,8 @@ impl LayoutSeam {
         }
         while let Some(c) = child {
             let row = self.edit(c, j)?;
-            row.inherit_next = [None; 7];
-            row.inherit_prev = [None; 7];
+            row.inherit_next = None;
+            row.inherit_prev = None;
             child = row.next;
             row.parent = None;
             row.prev = None;
@@ -641,47 +725,38 @@ impl LayoutSeam {
         }
         Ok(())
     }
-    fn subscribe(
+    /// A new body font restyles each root and what inherits from it.
+    pub(crate) fn set_body(
         &mut self,
-        id: SlotId,
-        old: u8,
-        new: u8,
+        roots: &[SlotId],
+        body: BodyFont,
         j: &mut TxnJournal,
+        driver: &mut Option<Box<dyn LayoutDriver>>,
     ) -> Result<(), CoreFault> {
-        if old == new {
+        if body == self.body {
             return Ok(());
         }
-        let Some(parent) = self.row(id)?.parent else {
+        if self.named > 0 && body != BodyFont::default() {
+            return Err(CoreFault::LayoutRefused(LayoutRefusalKey::NamedFontBody));
+        }
+        j.before_body(self.body)?;
+        self.body = body;
+        roots.iter().try_for_each(|&id| self.restyle(id, j, driver))
+    }
+    /// Count a box whose style starts from a named style, or no longer does, as a dependent
+    /// of the body.
+    fn depends(&mut self, was: bool, is: bool, j: &mut TxnJournal) -> Result<(), CoreFault> {
+        if was == is {
             return Ok(());
+        }
+        j.before_named(self.named)?;
+        self.named = match is {
+            true => self
+                .named
+                .checked_add(1)
+                .ok_or(CoreFault::IntegerOverflow)?,
+            false => self.named - 1,
         };
-        for port in 0..7 {
-            let bit = 1 << port;
-            if (old ^ new) & bit == 0 {
-                continue;
-            }
-            if new & bit != 0 {
-                let head = self.row(parent)?.subscribers[port];
-                if let Some(next) = head {
-                    self.edit(next, j)?.inherit_prev[port] = Some(id);
-                }
-                self.edit(parent, j)?.subscribers[port] = Some(id);
-                self.edit(id, j)?.inherit_next[port] = head;
-            } else {
-                let row = self.row(id)?;
-                let (prev, next) = (row.inherit_prev[port], row.inherit_next[port]);
-                if let Some(prev) = prev {
-                    self.edit(prev, j)?.inherit_next[port] = next;
-                } else {
-                    self.edit(parent, j)?.subscribers[port] = next;
-                }
-                if let Some(next) = next {
-                    self.edit(next, j)?.inherit_prev[port] = prev;
-                }
-                let row = self.edit(id, j)?;
-                row.inherit_prev[port] = None;
-                row.inherit_next[port] = None;
-            }
-        }
         Ok(())
     }
     fn restyle(
@@ -705,28 +780,16 @@ impl LayoutSeam {
                 row.parent.and_then(|p| self.style(p)),
                 self.column,
                 row.kind,
+                self.body,
                 &self.token_work,
             )?;
             if new == row.style {
                 continue;
             }
             let changes = new.inherited_changes(&row.style);
-            for (port, head) in row.subscribers.iter().enumerate() {
-                let bit = 1 << port;
-                if changes & bit == 0 {
-                    continue;
-                }
-                let mut child = *head;
-                while let Some(c) = child {
-                    let consumer = self.row(c)?;
-                    if consumer.style.inherits & changes & (bit - 1) == 0 {
-                        todo.try_reserve(1)?;
-                        todo.push(c);
-                    }
-                    child = consumer.inherit_next[port];
-                }
-            }
+            self.enqueue_readers(&row.subscribers, changes, &mut todo)?;
             self.subscribe(id, row.style.inherits, new.inherits, j)?;
+            self.depends(self.row(id)?.style.named, new.named, j)?;
             let relayout = !new.layout_equal(&self.row(id)?.style);
             self.edit(id, j)?.style = new;
             if relayout {
@@ -809,10 +872,12 @@ pub(crate) mod tests {
     use super::*;
     use crate::{CoreFault, CoreSession, CoreVerdict, RefusalCause};
 
+    /// Every box is 100 points wide at its declared height; a scroll box's port is inset
+    /// by its layout border.
     #[derive(Default)]
     pub(crate) struct MockDriver {
-        staged: Vec<(SlotId, i32)>,
-        committed: Vec<(SlotId, i32)>,
+        staged: Vec<(SlotId, i32, Option<i32>)>,
+        committed: Vec<(SlotId, i32, Option<i32>)>,
     }
     impl LayoutDriver for MockDriver {
         fn begin(&mut self) {
@@ -829,17 +894,19 @@ pub(crate) mod tests {
             &mut self,
             id: SlotId,
             _: Option<SlotId>,
-            _: LayoutKind,
+            kind: LayoutKind,
             style: &ComputedStyle,
             _: &str,
             _: Option<Constraints>,
         ) -> Result<(), CoreFault> {
             let h = style.height.length(0)?.unwrap_or(1024);
-            self.staged.push((id, h));
+            let border = style.border.length(0)?.unwrap_or(0);
+            self.staged
+                .push((id, h, (kind == LayoutKind::Scroll).then_some(border)));
             Ok(())
         }
         fn unmount(&mut self, id: SlotId) -> Result<(), CoreFault> {
-            self.staged.retain(|(k, _)| *k != id);
+            self.staged.retain(|(k, ..)| *k != id);
             Ok(())
         }
         fn place_before(
@@ -852,8 +919,10 @@ pub(crate) mod tests {
         }
         fn set_style(&mut self, id: SlotId, style: &ComputedStyle) -> Result<(), CoreFault> {
             let h = style.height.length(0)?.unwrap_or(1024);
-            if let Some(entry) = self.staged.iter_mut().find(|(k, _)| *k == id) {
+            let border = style.border.length(0)?.unwrap_or(0);
+            if let Some(entry) = self.staged.iter_mut().find(|(k, ..)| *k == id) {
                 entry.1 = h;
+                entry.2 = entry.2.map(|_| border);
             }
             Ok(())
         }
@@ -871,7 +940,7 @@ pub(crate) mod tests {
             _: &TextSource,
             emit: &mut dyn FnMut(LayoutDelta) -> Result<(), CoreFault>,
         ) -> Result<DriverStats, CoreFault> {
-            for &(id, h) in &self.staged {
+            for &(id, h, border) in &self.staged {
                 emit(LayoutDelta {
                     id,
                     rect: Rect {
@@ -883,7 +952,13 @@ pub(crate) mod tests {
                     baseline: h,
                     first_line: 0,
                     participates: true,
-                    scroll: None,
+                    scroll: border.map(|b| ScrollBounds {
+                        left: b,
+                        top: b,
+                        width: 6400 - 2 * b,
+                        height: h - 2 * b,
+                        overflow_bottom: h - b,
+                    }),
                 })?;
             }
             Ok(DriverStats::default())
@@ -960,6 +1035,21 @@ pub(crate) mod tests {
             assert_eq!(next == before.output(), !skip);
         }
     }
+
+    /// The count of named styles reaches the session's slot limit: the box mounted in the
+    /// last slot the session can address is counted, and leaving it is too.
+    #[test]
+    fn a_named_style_in_the_last_slot_is_counted() {
+        let mut seam = LayoutSeam {
+            named: crate::slot::SLOT_LIMIT - 1,
+            ..LayoutSeam::default()
+        };
+        let mut j = TxnJournal::default();
+        assert_eq!(seam.depends(false, true, &mut j), Ok(()));
+        assert_eq!(seam.named, crate::slot::SLOT_LIMIT);
+        assert_eq!(seam.depends(true, false, &mut j), Ok(()));
+        assert_eq!(seam.named, crate::slot::SLOT_LIMIT - 1);
+    }
 }
 
 impl crate::CoreSession {
@@ -969,7 +1059,18 @@ impl crate::CoreSession {
         roots: &[crate::SlotId],
         space: Constraints,
     ) -> Result<(), crate::CoreVerdict> {
+        let body = self.layout.body;
+        self.resize_session(roots, space, body)
+    }
+    /// Apply a viewport and a body font to every root in one layout turn.
+    pub fn resize_session(
+        &mut self,
+        roots: &[crate::SlotId],
+        space: Constraints,
+        body: BodyFont,
+    ) -> Result<(), crate::CoreVerdict> {
         self.turn(|turn| {
+            turn.set_body_font(roots, body)?;
             roots
                 .iter()
                 .try_for_each(|&id| turn.constrain_root(id, space))

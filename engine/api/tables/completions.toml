@@ -67,6 +67,21 @@ finding = []
 
 [[row]]
 configuration = ["default", "exact_typography", "exact_native", "exact_typography+exact_native", "exact_canvas_draw", "exact_typography+exact_canvas_draw", "exact_native+exact_canvas_draw", "exact_typography+exact_native+exact_canvas_draw"]
+id = "q-collection"
+family = "Q"
+kind = "one-shot reply"
+protocol = ["exact_collection_door::Collections::deliver_collection"]
+compares = { session = true, generation = true, owner = true }
+in_turn = "exclusive borrow"
+status = "carried"
+interim = "collection open, edit and read"
+shell = "envelope refused at admission"
+evidence = "engine/api/src/collections.rs: Collections, CollectionReply; engine/interim/origin/src/lib.rs: Collecting::deliver_collection; engine/shell/src/host.rs: decoded"
+scope = "An origin collection's open, edit and read each answer once to a capability minted for that operation. The selected receiver compares session, construction stamp and generation, ticket, owner, the answer's kind and an edit's operation before consuming anything; a refused delivery leaves the capability and every HTTP ticket able to settle. Only a plan with a collection links it."
+finding = []
+
+[[row]]
+configuration = ["default", "exact_typography", "exact_native", "exact_typography+exact_native", "exact_canvas_draw", "exact_typography+exact_canvas_draw", "exact_native+exact_canvas_draw", "exact_typography+exact_native+exact_canvas_draw"]
 id = "q-stream"
 family = "Q"
 kind = "subscription"

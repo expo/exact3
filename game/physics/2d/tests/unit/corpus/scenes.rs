@@ -452,7 +452,8 @@ pub(crate) fn assert_clamp_iterations(
         per_arc += 6;
     }
     let arcs = 1 + dynamic * (u64::from(cap) + 5) * (pairs + 1);
-    let bound = per_arc * arcs;
+    // A prescribed pair the budget leaves uncertified is set aside once.
+    let bound = per_arc * arcs + pairs;
     assert!(
         iterations <= bound,
         "CCD iterations {iterations} exceed {bound}"

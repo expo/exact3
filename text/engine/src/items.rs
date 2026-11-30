@@ -30,11 +30,63 @@ pub enum ItemKind {
         height: LayoutUnit,
         baseline: LayoutUnit,
         vertical_align: VerticalAlign,
+        /// The place of an out-of-flow box: it has no fragment on the line,
+        /// so white space before it at a line's end is still the line's
+        /// trailing white space (CSS Text 3 §4.1.3).
+        out_of_flow: bool,
     },
     ForcedBreak,
     Tab,
     SoftHyphen,
     BidiControl(char),
+}
+/// The parts of the place rule (LLP 1186). A development paragraph can leave
+/// one out, so that a captured control family shows which of its controls
+/// each decides (LLP 1177.010 W1); a release build cannot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaceRule {
+    /// White-space collapsing reads past a place.
+    Collapsing,
+    /// A line's leading collapsible spaces are removed past a place.
+    LeadingTrim,
+    /// White space before a place that ends a line trails by its own
+    /// `white-space`, not the place's.
+    TrailingTrim,
+    /// White space a reordered line keeps before its last places is reset.
+    Reset,
+    /// A wrap the text allows where a place stands may fall on either side
+    /// of it.
+    Wrap,
+    /// A soft hyphen taken before a place draws its hyphen.
+    SoftHyphen,
+    /// A paragraph's last break stays its end where an empty inline box
+    /// and a place end the paragraph.
+    EndStays,
+    /// A character the reordering removed is painted beside the cell after
+    /// it on its line, at that cell's level.
+    RemovedBesideNext,
+}
+impl ItemKind {
+    /// The place of an out-of-flow box. It is no content of its line (LLP
+    /// 1186): white-space collapsing, the trimming of a line's leading and
+    /// trailing white space, the reset of trailing white space when a line
+    /// is reordered and the hyphen of a taken soft hyphen all read the
+    /// paragraph as if the place were not there, whatever its own style.
+    pub(crate) fn place(&self) -> bool {
+        matches!(
+            self,
+            ItemKind::AtomicInline {
+                out_of_flow: true,
+                ..
+            }
+        )
+    }
+    /// An empty inline box and an out-of-flow box's place occupy no
+    /// character in line breaking: neither introduces a soft wrap
+    /// opportunity (CSS Text 3 §5.1).
+    pub(crate) fn outside_line_breaking(&self) -> bool {
+        matches!(self, ItemKind::EmptyInline { .. }) || self.place()
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -201,11 +253,14 @@ pub struct Flow {
     pub cells: Vec<Cell>,
     pub edges: Vec<Item>,
     pub(crate) has_empty_inline: bool,
+    /// An out-of-flow box has its place in the paragraph.
+    pub(crate) has_place: bool,
     indices: Vec<u32>,
 }
 impl Flow {
     pub(crate) fn push_cell(&mut self, mut c: Cell) {
-        self.has_empty_inline |= matches!(c.kind, ItemKind::EmptyInline { .. });
+        self.has_empty_inline |= c.kind.outside_line_breaking();
+        self.has_place |= c.kind.place();
         c.byte = self.text.len();
         let i = u32::try_from(self.cells.len()).expect("paragraph exceeds cluster index range");
         self.indices.push(i);

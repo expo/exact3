@@ -77,7 +77,10 @@ fn styled_pair(plan: &Plan, seed: bool) -> Result<(Host<CoreEngine<'_>>, Host<In
     let interim =
         Interim::from_styled_plan(&plan.encode(), 7, Box::new(Styled), VIEWPORT, Links::ALL)
             .map_err(|e| format!("interim constructor: {e}"))?;
-    Ok((Host::new(core, plan), Host::new(interim, plan)))
+    Ok((
+        Host::new(core, plan),
+        Host::new(field_policy(interim, plan), plan),
+    ))
 }
 
 fn styled(name: &str, plan: &Plan, seed: bool, tally: &mut Tally) {

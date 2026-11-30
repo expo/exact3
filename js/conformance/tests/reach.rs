@@ -98,18 +98,16 @@ fn every_route_to_a_platform_global_links_its_unit_and_no_other_does() {
                 seeded_unit: None,
             };
             let row = runner::run(&fixture, "export const available = true;");
+            assert_eq!(row.stage, "equal", "{name} by {route}: {}", row.stop);
+            let linked = row.units & platform::UNITS;
             if route == "dynamic key" {
-                // An unknown key reaches every language unit. Verification
-                // names structured cloning, which this host still lacks.
-                assert_eq!(row.stage, "compiled", "{name} by {route}");
-                assert!(row
-                    .stop
-                    .starts_with("MissingBuiltin: install units [StructuredClone]"));
+                // An unknown key reaches every unit the host grants, and
+                // the language units with them.
+                assert_eq!(linked & selected, selected, "{name} by {route}");
+                assert_ne!(row.units & BuiltinUnit::StructuredClone as u32, 0);
                 checked += 1;
                 continue;
             }
-            assert_eq!(row.stage, "equal", "{name} by {route}: {}", row.stop);
-            let linked = row.units & platform::UNITS;
             let want = if reaches { selected } else { 0 };
             assert_eq!(linked, want, "{name} by {route}: linked units");
             checked += 1;

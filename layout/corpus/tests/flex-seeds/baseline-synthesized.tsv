@@ -1,0 +1,113 @@
+flex-item-margins	Row Ltr Nowrap Center Baseline Percent(7) Px(-2)	1 y 1202 754
+flex-item-margins	Row Ltr Wrap FlexStart Baseline Auto Auto	1 y 960 192
+flex-item-margins	Row Ltr WrapReverse SpaceBetween Baseline Px(5) Px(4)	1 y 3200 2688
+flex-item-margins	Row Rtl Nowrap End Baseline Percent(7) Auto	1 y 896 128
+flex-item-margins	Row Rtl Nowrap SpaceAround Baseline Percent(7) Auto	1 y 832 64
+flex-item-margins	Row Rtl Wrap Normal Baseline Auto Px(4)	1 y 768 0
+flex-item-margins	Row Rtl Wrap Stretch Baseline Auto Px(4)	1 y 1152 384
+flex-item-margins	Row Rtl WrapReverse FlexEnd Baseline Px(5) Px(-2)	1 y 3712 2944
+flex-item-margins	RowReverse Ltr Nowrap FlexStart Baseline Percent(7) Auto	1 y 1088 320
+flex-item-margins	RowReverse Ltr Nowrap SpaceEvenly Baseline Percent(7) Auto	1 y 1024 256
+flex-item-margins	RowReverse Ltr Wrap Start Baseline Auto Px(4)	1 y 960 192
+flex-item-margins	RowReverse Ltr WrapReverse Center Baseline Px(5) Px(-2)	1 y 3456 2688
+flex-item-margins	RowReverse Rtl Nowrap Normal Baseline Percent(7) Px(4)	1 y 5682 562
+flex-item-margins	RowReverse Rtl Nowrap Stretch Baseline Percent(7) Px(4)	1 y 946 498
+flex-item-margins	RowReverse Rtl Wrap FlexEnd Baseline Auto Px(-2)	1 y 1152 384
+flex-item-margins	RowReverse Rtl WrapReverse End Baseline Px(5) Auto	1 y 3712 2944
+flex-item-margins	RowReverse Rtl WrapReverse SpaceAround Baseline Px(5) Auto	1 y 3648 2880
+flex-item-margins	baseline line Nowrap Ltr bottom -2	0 height 2176 2240
+flex-item-margins	baseline line Nowrap Ltr bottom 4	4 y 1088 1664
+flex-item-margins	baseline line Nowrap Rtl bottom -2	0 height 2176 2240
+flex-item-margins	baseline line Nowrap Rtl bottom 4	4 y 1088 1664
+flex-item-margins	block Row Center Baseline Ltr height 18 text false Nowrap	1 y 640 0
+flex-item-margins	block Row Center Baseline Ltr height 18 text false Wrap	1 y 640 0
+flex-item-margins	block Row Center Baseline Ltr height 18 text false WrapReverse	1 y 3136 2304
+flex-item-margins	block Row Center Baseline Ltr height 91 text false Nowrap	1 y 5312 0
+flex-item-margins	block Row Center Baseline Ltr height 91 text false Wrap	1 y 5312 0
+flex-item-margins	block Row Center Baseline Ltr height 91 text false WrapReverse	1 y 3136 -2368
+flex-item-margins	block Row Center Baseline Rtl height 18 text false Nowrap	1 y 640 0
+flex-item-margins	block Row Center Baseline Rtl height 18 text false Wrap	1 y 640 0
+flex-item-margins	block Row Center Baseline Rtl height 18 text false WrapReverse	1 y 3136 2304
+flex-item-margins	block Row Center Baseline Rtl height 91 text false Nowrap	1 y 5312 0
+flex-item-margins	block Row Center Baseline Rtl height 91 text false Wrap	1 y 5312 0
+flex-item-margins	block Row Center Baseline Rtl height 91 text false WrapReverse	1 y 3136 -2368
+flex-item-margins	inline Row Center Baseline Ltr width 123 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row Center Baseline Ltr width 26 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row Center Baseline Ltr width 26 text false Wrap	1 y 320 0
+flex-item-margins	inline Row Center Baseline Ltr width 26 text false WrapReverse	1 y 3136 2176
+flex-item-margins	inline Row Center Baseline Rtl width 123 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row Center Baseline Rtl width 26 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row Center Baseline Rtl width 26 text false Wrap	1 y 320 0
+flex-item-margins	inline Row Center Baseline Rtl width 26 text false WrapReverse	1 y 3136 2176
+flex-item-margins	inline Row End Baseline Ltr width 123 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row End Baseline Ltr width 26 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row End Baseline Ltr width 26 text false Wrap	1 y 320 0
+flex-item-margins	inline Row End Baseline Ltr width 26 text false WrapReverse	1 y 3136 2176
+flex-item-margins	inline Row End Baseline Rtl width 123 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row End Baseline Rtl width 26 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row End Baseline Rtl width 26 text false Wrap	1 y 320 0
+flex-item-margins	inline Row End Baseline Rtl width 26 text false WrapReverse	1 y 3136 2176
+flex-item-margins	inline Row FlexEnd Baseline Ltr width 123 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row FlexEnd Baseline Ltr width 26 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row FlexEnd Baseline Ltr width 26 text false Wrap	1 y 320 0
+flex-item-margins	inline Row FlexEnd Baseline Ltr width 26 text false WrapReverse	1 y 3136 2176
+flex-item-margins	inline Row FlexEnd Baseline Rtl width 123 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row FlexEnd Baseline Rtl width 26 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row FlexEnd Baseline Rtl width 26 text false Wrap	1 y 320 0
+flex-item-margins	inline Row FlexEnd Baseline Rtl width 26 text false WrapReverse	1 y 3136 2176
+flex-item-margins	inline Row FlexStart Baseline Ltr width 123 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row FlexStart Baseline Ltr width 26 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row FlexStart Baseline Ltr width 26 text false Wrap	1 y 320 0
+flex-item-margins	inline Row FlexStart Baseline Ltr width 26 text false WrapReverse	1 y 3136 2176
+flex-item-margins	inline Row FlexStart Baseline Rtl width 123 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row FlexStart Baseline Rtl width 26 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row FlexStart Baseline Rtl width 26 text false Wrap	1 y 320 0
+flex-item-margins	inline Row FlexStart Baseline Rtl width 26 text false WrapReverse	1 y 3136 2176
+flex-item-margins	inline Row Normal Baseline Ltr width 123 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row Normal Baseline Ltr width 26 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row Normal Baseline Ltr width 26 text false Wrap	1 y 320 0
+flex-item-margins	inline Row Normal Baseline Ltr width 26 text false WrapReverse	1 y 3136 2176
+flex-item-margins	inline Row Normal Baseline Rtl width 123 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row Normal Baseline Rtl width 26 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row Normal Baseline Rtl width 26 text false Wrap	1 y 320 0
+flex-item-margins	inline Row Normal Baseline Rtl width 26 text false WrapReverse	1 y 3136 2176
+flex-item-margins	inline Row SpaceAround Baseline Ltr width 123 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row SpaceAround Baseline Ltr width 26 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row SpaceAround Baseline Ltr width 26 text false Wrap	1 y 320 0
+flex-item-margins	inline Row SpaceAround Baseline Ltr width 26 text false WrapReverse	1 y 3136 2176
+flex-item-margins	inline Row SpaceAround Baseline Rtl width 123 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row SpaceAround Baseline Rtl width 26 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row SpaceAround Baseline Rtl width 26 text false Wrap	1 y 320 0
+flex-item-margins	inline Row SpaceAround Baseline Rtl width 26 text false WrapReverse	1 y 3136 2176
+flex-item-margins	inline Row SpaceBetween Baseline Ltr width 123 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row SpaceBetween Baseline Ltr width 26 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row SpaceBetween Baseline Ltr width 26 text false Wrap	1 y 320 0
+flex-item-margins	inline Row SpaceBetween Baseline Ltr width 26 text false WrapReverse	1 y 3136 2176
+flex-item-margins	inline Row SpaceBetween Baseline Rtl width 123 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row SpaceBetween Baseline Rtl width 26 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row SpaceBetween Baseline Rtl width 26 text false Wrap	1 y 320 0
+flex-item-margins	inline Row SpaceBetween Baseline Rtl width 26 text false WrapReverse	1 y 3136 2176
+flex-item-margins	inline Row SpaceEvenly Baseline Ltr width 123 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row SpaceEvenly Baseline Ltr width 26 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row SpaceEvenly Baseline Ltr width 26 text false Wrap	1 y 320 0
+flex-item-margins	inline Row SpaceEvenly Baseline Ltr width 26 text false WrapReverse	1 y 3136 2176
+flex-item-margins	inline Row SpaceEvenly Baseline Rtl width 123 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row SpaceEvenly Baseline Rtl width 26 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row SpaceEvenly Baseline Rtl width 26 text false Wrap	1 y 320 0
+flex-item-margins	inline Row SpaceEvenly Baseline Rtl width 26 text false WrapReverse	1 y 3136 2176
+flex-item-margins	inline Row Start Baseline Ltr width 123 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row Start Baseline Ltr width 26 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row Start Baseline Ltr width 26 text false Wrap	1 y 320 0
+flex-item-margins	inline Row Start Baseline Ltr width 26 text false WrapReverse	1 y 3136 2176
+flex-item-margins	inline Row Start Baseline Rtl width 123 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row Start Baseline Rtl width 26 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row Start Baseline Rtl width 26 text false Wrap	1 y 320 0
+flex-item-margins	inline Row Start Baseline Rtl width 26 text false WrapReverse	1 y 3136 2176
+flex-item-margins	inline Row Stretch Baseline Ltr width 123 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row Stretch Baseline Ltr width 26 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row Stretch Baseline Ltr width 26 text false Wrap	1 y 320 0
+flex-item-margins	inline Row Stretch Baseline Ltr width 26 text false WrapReverse	1 y 3136 2176
+flex-item-margins	inline Row Stretch Baseline Rtl width 123 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row Stretch Baseline Rtl width 26 text false Nowrap	1 y 320 0
+flex-item-margins	inline Row Stretch Baseline Rtl width 26 text false Wrap	1 y 320 0
+flex-item-margins	inline Row Stretch Baseline Rtl width 26 text false WrapReverse	1 y 3136 2176

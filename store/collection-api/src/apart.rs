@@ -183,12 +183,7 @@ impl<'a> Layout<'a> {
             [] => local,
             [0] if local => false,
             [0] => return Err(DescriptorError::OwnershipChanged(id)),
-            _ => {
-                return Err(DescriptorError::OpenStore(
-                    id,
-                    Refusal::DamagedStore.remedy(),
-                ))
-            }
+            _ => return Err(DescriptorError::OpenStore(id, Refusal::DamagedStore)),
         };
         Ok(Self {
             fields,
@@ -205,7 +200,7 @@ impl<'a> Layout<'a> {
         wanted: Option<Vec<u8>>,
         store: &dyn Access,
     ) -> Result<Option<Operation>, DescriptorError> {
-        let opened = |error| DescriptorError::OpenStore(id, store_refusal(error).remedy());
+        let opened = |error| DescriptorError::OpenStore(id, store_refusal(error));
         let changed = self.fields != wanted.as_deref().unwrap_or_default();
         if self.adopt {
             let prefix = &key[..6];
@@ -223,10 +218,7 @@ impl<'a> Layout<'a> {
                 has_entry(store, &lo, &hi).map_err(opened)
             };
             if wanted.is_none() || holds(1)? || holds(6)? {
-                return Err(DescriptorError::OpenStore(
-                    id,
-                    Refusal::SchemaChanged.remedy(),
-                ));
+                return Err(DescriptorError::OpenStore(id, Refusal::SchemaChanged));
             }
         } else {
             return Ok(None);
@@ -266,7 +258,7 @@ fn open(
     allow_local: bool,
     writes: &mut Vec<Operation>,
 ) -> Result<Option<CollectionId>, DescriptorError> {
-    let opened = |id, error| DescriptorError::OpenStore(id, store_refusal(error).remedy());
+    let opened = |id, error| DescriptorError::OpenStore(id, store_refusal(error));
     let layouts: Vec<_> = schema
         .collections
         .iter()
@@ -275,10 +267,7 @@ fn open(
     let refs: Vec<&[u8]> = layouts.iter().map(Vec::as_slice).collect();
     let stored = store.read_many(&refs).map_err(|e| opened(0, e))?;
     if stored.len() != layouts.len() {
-        return Err(DescriptorError::OpenStore(
-            0,
-            Refusal::DamagedStore.remedy(),
-        ));
+        return Err(DescriptorError::OpenStore(0, Refusal::DamagedStore));
     }
     let mut first_change = None;
     for ((collection, key), stored) in schema.collections.iter().zip(layouts).zip(stored) {

@@ -9,6 +9,8 @@ use generate::{Generator, Step};
 #[path = "../tests/named/mod.rs"]
 mod answers;
 mod generate;
+#[path = "../tests/next/checks.rs"]
+pub mod next;
 
 pub use answers::{named_answers, same_epoch_answers};
 

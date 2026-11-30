@@ -1,0 +1,22 @@
+[package]
+name = "exact-engine-origin"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+description = "The interim engine over a plan with an origin collection (LLP 1172.026.006 §9 patch 3)"
+
+[dependencies]
+exact-engine-api = { path = "../../api" }
+exact-collection-door = { path = "../../api/collections" }
+exact-collection-api = { path = "../../../store/collection-api" }
+exact-engine-interim = { path = ".." }
+exact-runner = { path = "../../../runner" }
+exact-plan = { path = "../../../plan" }
+
+[dev-dependencies]
+contract-syntax = { path = "../../../contract/syntax" }
+contract-types = { path = "../../../contract/types" }
+contract-analyze = { path = "../../../contract/analyze" }
+contract-lower = { path = "../../../contract/lower" }
+exact-engine-shell = { path = "../../shell" }

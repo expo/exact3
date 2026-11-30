@@ -41,7 +41,25 @@ pub enum Refusal {
     HostFailure(String),
     NotAByteStore,
     UnsupportedFormat { version: u32 },
+    DifferentStoreKind { found: StoreKind },
     CannotRecover(String),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StoreKind {
+    NumberedFiles,
+    NativeFileDirectory,
+    Sqlite,
+}
+
+impl fmt::Display for StoreKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NumberedFiles => "numbered files of format 1",
+            Self::NativeFileDirectory => "the native file directory of format 2",
+            Self::Sqlite => "a SQLite store",
+        })
+    }
 }
 
 impl fmt::Display for Refusal {
@@ -71,6 +89,12 @@ impl fmt::Display for Refusal {
                 write!(
                     f,
                     "store format {version} is unsupported; use a compatible build"
+                )
+            }
+            Self::DifferentStoreKind { found } => {
+                write!(
+                    f,
+                    "Directory holds {found}. Open it with that kind of store."
                 )
             }
             Self::CannotRecover(reason) => write!(f, "store cannot recover: {reason}"),
@@ -155,6 +179,13 @@ impl Range<'_> {
 }
 
 pub trait Store {
+    /// True when every entry this handle read at open is held as a strict commit that
+    /// returned is held: no power cut after the open returned takes any of it back.
+    /// False is always a correct answer.
+    fn opened_durable(&self) -> bool {
+        false
+    }
+
     fn get(&self, key: &[u8]) -> Result<Option<Value>, Refusal>;
     fn get_many(&self, keys: &[&[u8]]) -> Result<Vec<Option<Value>>, Refusal>;
     /// Visits borrowed entries. Returning false stops the range after this entry.
@@ -183,6 +214,16 @@ pub trait StoreDirectory {
     type Handle: Store;
 
     fn open(&self, dir: &Path, epoch: Epoch) -> Result<Self::Handle, Refusal>;
+    /// Opens as the directory's next writer. Under one exclusive lease: reads the recorded
+    /// epoch, claims its successor and returns the handle with the epoch claimed. A
+    /// directory with no store is created at epoch 1.
+    ///
+    /// The epoch returned is above every epoch an earlier `open_next` returned and every
+    /// epoch any `open` recorded since the directory's store was created or last
+    /// destroyed. That is the whole guarantee: an `open` at the epoch returned is, to the
+    /// store, the same writer opening again, whoever calls it. A destroy starts the
+    /// epochs again, so its caller has ended every writer of the directory first.
+    fn open_next(&self, dir: &Path) -> Result<(Self::Handle, Epoch), Refusal>;
     fn close(&self, store: Self::Handle) -> Result<(), Refusal>;
     fn destroy(&self, dir: &Path) -> Result<(), Refusal>;
 }

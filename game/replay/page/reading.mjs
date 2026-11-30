@@ -15,6 +15,7 @@ assertBunVersion();
 // declared names, replays it to its pinned hash and refuses the text form (E0938); it records
 // the same session, and a native build opens that capsule and replays it to the same hash
 // (`tests/contract.rs`, run here).
+import { cargoArtifact } from '../../scripts/artifact.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -39,8 +40,9 @@ const env = {
   CARGO_PROFILE_RELEASE_STRIP: 'debuginfo', CARGO_PROFILE_RELEASE_OPT_LEVEL: 'z',
 };
 async function built(pkg, extra = []) {
-  output(['cargo', 'build', '--manifest-path', 'game/Cargo.toml', '-p', pkg, '--target', 'wasm32-unknown-unknown', '--release', '--locked', ...NIGHTLY_CARGO, ...extra], env);
-  const named = await readFile(`${target}/wasm32-unknown-unknown/release/${pkg.replaceAll('-', '_')}.wasm`);
+  const path = await cargoArtifact(['build', '--manifest-path', 'game/Cargo.toml', '-p', pkg, '--target', 'wasm32-unknown-unknown', '--release', '--locked', ...NIGHTLY_CARGO, ...extra],
+    { name: pkg.replaceAll('-', '_'), kind: 'cdylib', extension: 'wasm' }, { env });
+  const named = await readFile(path);
   const counted = ledger(named), stripped = stripNames(named);
   return { raw: stripped.length, brotli: brotliCompressSync(stripped).length, counted, stripped, exports: (await WebAssembly.compile(stripped)) };
 }

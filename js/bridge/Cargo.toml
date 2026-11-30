@@ -18,4 +18,5 @@ exact-js-syntax = { path = "../syntax" }
 exact-js-platform = { path = "../builtins/platform" }
 exact-js-intl = { path = "../builtins/intl" }
 exact-js-regexp = { path = "../builtins/regexp" }
+exact-js-structured-clone = { path = "../builtins/structured-clone" }
 exact-js-typed-arrays = { path = "../builtins/typed-arrays" }

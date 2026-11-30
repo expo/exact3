@@ -9,6 +9,9 @@
 #[macro_use]
 mod common;
 
+#[path = "edges/world_pose.rs"]
+mod world_pose;
+
 use common::*;
 use exact_game_audio::Fault as AudioFault;
 use exact_game_audio::Refused;

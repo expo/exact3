@@ -1,0 +1,3 @@
+flex-item-margins	content row margin width basis 10%	3 width 832 2560
+flex-item-margins	content row width 0%	0 height 1280 640
+flex-nested-zero-basis	nested width 0% basis auto	0 height 1280 640

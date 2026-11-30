@@ -28,8 +28,8 @@ inherited	rgb(0 136 255 / 0.12)  scheme=fixed	unit
 button	rgb(0 136 255 / 0.12)  scheme=fixed	equal
 field	rgb(0 136 255 / 0.12)  scheme=fixed	unit
 unused	rgb(0 136 255 / 0.12)  scheme=fixed	unit
-text	light-dark(#111111, #eeeeee)	refused theme.contextual value.style.text_color
-inherited	light-dark(#111111, #eeeeee)	refused theme.contextual value.style.text_color
-button	light-dark(#111111, #eeeeee)	refused theme.contextual value.style.text_color
-field	light-dark(#111111, #eeeeee)	refused theme.contextual value.style.text_color
+text	light-dark(#111111, #eeeeee)	refused theme.contextual
+inherited	light-dark(#111111, #eeeeee)	refused theme.contextual
+button	light-dark(#111111, #eeeeee)	refused theme.contextual
+field	light-dark(#111111, #eeeeee)	refused theme.contextual
 unused	light-dark(#111111, #eeeeee)	unit

@@ -1,5 +1,5 @@
 //! An index prepared apart from its committed reader; commit only swaps storage.
-use exact_game_data::OrderedMap;
+use exact_game_data::{shared_sort_by_with, OrderedMap, SortScratch};
 
 /// Edits a spare index and publishes it without allocation or comparison. After a
 /// commit, [`PreparedMap::settle`] brings the spare level with what was published,
@@ -9,6 +9,8 @@ pub struct PreparedMap<K, V> {
     current: OrderedMap<K, V>,
     next: OrderedMap<K, V>,
     changes: Vec<(K, Option<V>)>,
+    arrivals: Vec<(K, V)>,
+    arrival_epoch: u64,
     epoch: u64,
     editing: bool,
     rebuild: bool,
@@ -22,6 +24,8 @@ impl<K: Ord, V> Default for PreparedMap<K, V> {
             current: OrderedMap::new(),
             next: OrderedMap::new(),
             changes: Vec::new(),
+            arrivals: Vec::new(),
+            arrival_epoch: 0,
             epoch: 0,
             editing: false,
             rebuild: false,
@@ -39,9 +43,7 @@ impl<K: Ord, V> std::ops::Deref for PreparedMap<K, V> {
 }
 fn copied<K: Ord + Clone, V: Clone>(map: &OrderedMap<K, V>) -> OrderedMap<K, V> {
     let mut out = OrderedMap::new();
-    for (key, value) in map.iter() {
-        out.insert(key.clone(), value.clone());
-    }
+    out.merge_sorted(map, &[]);
     out
 }
 impl<K: Ord + Clone, V: Clone> Clone for PreparedMap<K, V> {
@@ -122,6 +124,59 @@ impl<K: Ord + Clone, V: Clone> PreparedMap<K, V> {
     pub fn planned(&self, epoch: u64, key: &K) -> Option<&V> {
         self.planned_index(epoch).get(key)
     }
+    /// Collects a distinct final insertion. Call `finish_inserts` during
+    /// preparation, after this epoch's removals and before publication.
+    pub fn stage_insert(&mut self, epoch: u64, key: K, value: V) {
+        if self.arrival_epoch != epoch {
+            self.arrivals.clear();
+            self.arrival_epoch = epoch;
+        }
+        self.arrivals.push((key, value));
+    }
+
+    /// Applies the collected insertions to the spare. A caller supplying no
+    /// sorting scratch has already ordered its distinct keys.
+    pub fn finish_inserts(&mut self, epoch: u64, sort: Option<&mut SortScratch>) {
+        if self.arrival_epoch != epoch {
+            self.arrivals.clear();
+        }
+        let bound = self.planned_len(epoch).max(self.arrivals.len());
+        crate::contract(&mut self.arrivals, bound);
+        if self.arrivals.is_empty() {
+            return;
+        }
+        let mut arrivals = std::mem::take(&mut self.arrivals);
+        if Self::dense(self.planned_len(epoch), arrivals.len()) {
+            if let Some(scratch) = sort {
+                shared_sort_by_with(&mut arrivals, scratch, |a, b| a.0.cmp(&b.0));
+            }
+            self.merge_inserts(epoch, &arrivals);
+            arrivals.clear();
+        } else {
+            for (key, value) in arrivals.drain(..) {
+                self.insert(epoch, key, value);
+            }
+        }
+        self.arrivals = arrivals;
+    }
+
+    fn dense(held: usize, arrivals: usize) -> bool {
+        arrivals >= 32 && arrivals >= held.div_ceil(8)
+    }
+
+    fn merge_inserts(&mut self, epoch: u64, arrivals: &[(K, V)]) {
+        let edited = self.editing && self.epoch == epoch;
+        self.prepare(epoch);
+        if edited {
+            let source = std::mem::take(&mut self.next);
+            self.next.merge_sorted(&source, arrivals);
+        } else {
+            self.next.merge_sorted(&self.current, arrivals);
+        }
+        self.rebuild = true;
+        self.peak = self.peak.max(self.next.len());
+    }
+
     pub fn insert(&mut self, epoch: u64, key: K, value: V) {
         self.prepare(epoch);
         self.changes.push((key.clone(), Some(value.clone())));
@@ -168,6 +223,46 @@ impl<K: Ord + Clone, V: Clone> PreparedMap<K, V> {
         self.current.set_fault(fault);
     }
 }
+
+impl<K: Ord + Clone> PreparedMap<K, usize> {
+    /// Prepares a row index before any individual edit in the epoch. Returns
+    /// the comparisons made locating the arrivals in the published index.
+    pub(crate) fn locate_arrivals<'a>(
+        &mut self,
+        epoch: u64,
+        count: usize,
+        keys: impl Iterator<Item = &'a K>,
+        mut assign: impl FnMut(&K, Option<(&K, usize)>, Option<(&K, usize)>, bool) -> usize,
+    ) -> u64
+    where
+        K: 'a,
+    {
+        self.prepare(epoch);
+        let before = self.next.comparisons();
+        self.next.merge_at(
+            &self.current,
+            count,
+            keys.map(|k| (k, ())),
+            |key, (), preceding, next, equal| {
+                assign(
+                    key,
+                    preceding.map(|(k, v)| (k, *v)),
+                    next.map(|(k, v)| (k, *v)),
+                    equal,
+                )
+            },
+        );
+        self.rebuild = true;
+        self.peak = self.peak.max(self.next.len());
+        self.next.comparisons() - before
+    }
+
+    pub(crate) fn dense_arrival(held: usize, count: usize) -> bool {
+        // A matched row also supplies its slot and its instance's owner.
+        count >= 32 && count >= held.div_ceil(20)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,5 +365,57 @@ mod tests {
         map.commit(4);
         assert_eq!(map.get(&1), None);
         assert_eq!(map.get(&3), Some(&30));
+    }
+}
+
+#[cfg(all(test, debug_assertions))]
+#[path = "prepared_arrival_tests.rs"]
+mod arrival_tests;
+
+#[cfg(test)]
+mod crossover {
+    use super::*;
+
+    #[test]
+    #[ignore = "measures the crossover of sparse edits and a sorted merge"]
+    fn measure_arrival_crossover() {
+        use std::time::Instant;
+        for old in [128u32, 4096, 65_536] {
+            for new in [
+                1,
+                8,
+                32,
+                old / 64,
+                old / 32,
+                old / 16,
+                old / 8,
+                old / 4,
+                old,
+            ] {
+                let arrivals: Vec<_> = (0..new).map(|i| (2 * (i * (old / new)) + 1, i)).collect();
+                for sample in 0..5 {
+                    for merged in [sample % 2 == 0, sample % 2 != 0] {
+                        let mut map = PreparedMap::default();
+                        let initial: Vec<_> = (0..old).map(|i| (2 * i, i)).collect();
+                        map.merge_inserts(1, &initial);
+                        map.commit(1);
+                        map.settle();
+                        let start = Instant::now();
+                        if merged {
+                            map.merge_inserts(2, &arrivals);
+                        } else {
+                            for &(key, value) in &arrivals {
+                                map.insert(2, key, value);
+                            }
+                        }
+                        map.commit(2);
+                        map.settle();
+                        let ns = start.elapsed().as_nanos();
+                        std::hint::black_box(&map);
+                        println!("held={old} new={new} sample={sample} merged={merged} ns={ns}");
+                    }
+                }
+            }
+        }
     }
 }

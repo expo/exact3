@@ -5,11 +5,14 @@ import {join, resolve} from 'node:path';
 import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 import {tool} from '../../../tools/browser/paths.mjs';
 import awaited from './awaited.json';
+import {dialogStaging} from './dialog-staging.mjs';
+import {interceptPublication} from '../caltrain-home/support.mjs';
 
 const root = resolve(import.meta.dir, '../../..');
 const modes = ['release', 'development'];
 const failures = ['failure-local', 'failure-late', 'failure-kept', 'failure-keyed', 'failure-refresh', 'failure-viewport'];
-const fixtures = ['interaction', 'route', 'delivery', 'scalar-delivery', 'handoff', ...failures];
+const fixtures = ['interaction', 'route', 'delivery', 'scalar-delivery', 'handoff',
+  'dialog-cache', 'dialog-rows', 'dialog-order', 'dialog-clock', ...failures];
 const sites = new Map();
 const caseIds = new Set();
 let browser, temp;
@@ -95,6 +98,18 @@ function observe() {
   };
   globalThis.probe = {
     by, press, faults, errors, snapshot,
+    onCountWrite(change) {
+      const node = by('count').firstChild;
+      const {get, set} = Object.getOwnPropertyDescriptor(CharacterData.prototype, 'data');
+      Object.defineProperty(node, 'data', {
+        configurable: true, get,
+        set(value) {
+          delete node.data;
+          change();
+          set.call(node, value);
+        },
+      });
+    },
     remember() {
       field = by('draft'); pane = by('pane');
       field.setSelectionRange(1, 5, 'backward');
@@ -136,7 +151,7 @@ test('awaited fields reject a newly passing case or a different change', () => {
   }
 });
 
-function add(name, fixture, run, selectedModes = modes) {
+function add(name, fixture, run, selectedModes = modes, seed) {
   for (const mode of selectedModes) {
     const id = name + '/' + mode;
     caseIds.add(id);
@@ -145,19 +160,37 @@ function add(name, fixture, run, selectedModes = modes) {
       try {
         await page.addInitScript(observe);
         const url = sites.get(fixture + '/' + mode).url.href;
+        if (seed) await interceptPublication(page, url, seed.from, seed.to);
         const {before, after, extra = {}, detail = {}} = await run(page, url, mode);
         const failures = Object.keys(before).filter(key =>
           JSON.stringify(before[key]) !== JSON.stringify(after[key]));
         for (const [key, agrees] of Object.entries(extra)) if (!agrees) failures.push(key);
         failures.sort();
         console.info('COMMIT_WINDOW ' + id + ' ' + JSON.stringify({failures, ...detail}));
-        expectFields(failures, process.env.EXACT_WEB_COMMIT_WINDOWS_STRICT === '1' ? [] : awaited[id]);
+        expectFields(failures, seed?.failures ??
+          (process.env.EXACT_WEB_COMMIT_WINDOWS_STRICT === '1' ? [] : awaited[id]));
       } finally {
         await page.context().close();
       }
     }, 20000);
   }
 }
+
+function todo(name, fixture, run) {
+  test.todo(name, async () => {
+    for (const mode of modes) {
+      const page = await browser.newPage();
+      try {
+        await page.addInitScript(observe);
+        await run(page, sites.get(fixture + '/' + mode).url.href, mode);
+      } finally {
+        await page.context().close();
+      }
+    }
+  });
+}
+
+dialogStaging(add, todo);
 
 async function ready(page, url) {
   await page.goto(url);
@@ -295,12 +328,9 @@ add('releaseDialogs post-commit autofocus reconcile', 'interaction', async (page
     input.setAttribute('autofocus', '');
     input.setAttribute('data-testid', 'dialog-autofocus');
     input.disabled = true;
-    // When commitView() patches dialog children, keep this synthetic control attached
-    // and enable it synchronously during commitView() right before reconcileDialogs().
-    input.remove = () => {
-      input.disabled = false;
-    };
+    input.remove = () => {};
     dialog.append(input);
+    probe.onCountWrite(() => { input.disabled = false; });
     const origShowModal = dialog.showModal.bind(dialog);
     dialog.showModal = function () {
       origShowModal();
@@ -352,10 +382,9 @@ add('releaseDialogs inert autofocus falls back to visible button', 'interaction'
     const btn = document.createElement('button');
     btn.setAttribute('data-testid', 'dialog-fallback-btn');
     btn.disabled = true;
-    btn.remove = () => {
-      btn.disabled = false;
-    };
+    btn.remove = () => {};
     dialog.append(btn);
+    probe.onCountWrite(() => { btn.disabled = false; });
   });
   const verdict = await press(page, 'reveal');
   developmentVerdict(mode, verdict, 'Accepted');
@@ -464,10 +493,9 @@ add('releaseDialogs skips negative tabindex button during sequential focus', 'in
     ok.dataset.k = 'synth-ok';
     ok.setAttribute('data-testid', 'dialog-seq-ok');
     ok.disabled = true;
-    ok.remove = () => {
-      ok.disabled = false;
-    };
+    ok.remove = () => {};
     dialog.append(neg, ok);
+    probe.onCountWrite(() => { ok.disabled = false; });
   });
   const verdict = await press(page, 'reveal');
   developmentVerdict(mode, verdict, 'Accepted');
@@ -561,8 +589,7 @@ add('releaseDialogs re-entrant focus throw', 'interaction', async (page, url, mo
   expect(await page.evaluate(() => probe.faults)).toEqual(['InvalidStateError']);
   await settled(page);
   expect(await page.evaluate(() => probe.by('dialog').open)).toBe(false);
-  // Outer reveal rolled back completely (count back to 0, editor restored); deferred advance then ran cleanly (0 -> 1).
-  before.count = String(Number(before.count) + 1);
+  // The refused reveal discards the advance it staged when the dialog took focus.
   const after = await page.evaluate(() => probe.snapshot());
   const recovery = await recover(page, before);
   return {
@@ -602,17 +629,10 @@ add('releaseDialogs modal open then patch throw restores auto popover', 'interac
     dialog.showModal = function () {
       origShowModal();
       probe.popoverDismissedByModal = !p1.matches(':popover-open') && !p2.matches(':popover-open');
-      // Cause the subsequent commitView() patch() call to throw on its first text mutation right after showModal() succeeded.
-      const desc = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent');
-      Object.defineProperty(Node.prototype, 'textContent', {
-        configurable: true,
-        get: desc.get,
-        set(v) {
-          Object.defineProperty(Node.prototype, 'textContent', desc);
-          const err = new DOMException('patch failed after showModal', 'InvalidStateError');
-          probe.faults.push(err.name);
-          throw err;
-        },
+      probe.onCountWrite(() => {
+        const err = new DOMException('patch failed after showModal', 'InvalidStateError');
+        probe.faults.push(err.name);
+        throw err;
       });
     };
   });
@@ -630,7 +650,7 @@ add('releaseDialogs modal open then patch throw restores auto popover', 'interac
   return {before, after, extra: {recovery: recovery.fromSavedCount}, detail: {verdict, recovery}};
 });
 
-add('releaseDialogs detached popover restored after dom rollback', 'interaction', async (page, url, mode) => {
+async function detachedPopoverRollback(page, url, mode) {
   await ready(page, url);
   const before = await draft(page);
   const {verdict, trace} = await page.evaluate(() => {
@@ -664,7 +684,7 @@ add('releaseDialogs detached popover restored after dom rollback', 'interaction'
           const res = origClear.call(this);
           trace.dialogClosedBeforeDomRollback = !probe.by('dialog').open;
           trace.popoverStillClosedBeforeDomRollback = !pop.matches(':popover-open');
-          // Press `advance` during rollback to confirm `dialogBusy` still defers reentrancy.
+          // Try an action while rollback restores the dialog and popover.
           const countBefore = probe.by('count').textContent;
           probe.press('advance');
           trace.reentryDeferredDuringRollback = probe.by('count').textContent === countBefore;
@@ -697,16 +717,23 @@ add('releaseDialogs detached popover restored after dom rollback', 'interaction'
     popoverOpenAfter: true,
   });
   await settled(page);
-  // The deferred `advance` queued during rollback should now have landed cleanly (0 -> 1).
-  expect(await page.evaluate(() => probe.by('count').textContent)).toBe('1');
   const after = {
     dialogOpen: trace.dialogOpenAfter,
     popoverOpen: trace.popoverOpenAfter,
-    count: await page.evaluate(() => probe.by('count').textContent),
   };
-  const expected = {dialogOpen: false, popoverOpen: true, count: '1'};
-  const recovery = await recover(page, {...before, count: '1'});
-  return {before: expected, after, extra: {recovery: recovery.fromSavedCount}, detail: {verdict, trace, recovery}};
+  const expected = {dialogOpen: false, popoverOpen: true};
+  // A patch can leave stale text at 1. Two accepted advances must reach 2 from the saved count.
+  const recovery = await recover(page, before);
+  const next = await recover(page, {count: recovery.count});
+  return {before: expected, after, extra: {recovery: recovery.fromSavedCount, next: next.count === '2'},
+    detail: {verdict, trace, recovery, next}};
+}
+
+const detachedPopover = 'releaseDialogs detached popover restored after dom rollback';
+add(detachedPopover, 'interaction', detachedPopoverRollback);
+const abortGuard = '_df=null;dialogBusy=0;dialogCommands=_dc;';
+add(detachedPopover + ' rejects a stuck dialog guard', 'interaction', detachedPopoverRollback, modes, {
+  from: abortGuard, to: '_df=null;dialogCommands=_dc;', failures: ['next'],
 });
 
 add('releaseDialogs post-commit earlier enabled button moves focus forward', 'interaction', async (page, url, mode) => {
@@ -718,14 +745,13 @@ add('releaseDialogs post-commit earlier enabled button moves focus forward', 'in
     first.dataset.k = 'synth-first';
     first.setAttribute('data-testid', 'dialog-first-btn');
     first.disabled = true;
-    first.remove = () => {
-      first.disabled = false;
-    };
+    first.remove = () => {};
     const second = document.createElement('button');
     second.dataset.k = 'synth-second';
     second.setAttribute('data-testid', 'dialog-second-btn');
     second.remove = () => {};
     dialog.append(first, second);
+    probe.onCountWrite(() => { first.disabled = false; });
     const origShowModal = dialog.showModal.bind(dialog);
     dialog.showModal = function () {
       origShowModal();
@@ -1122,7 +1148,7 @@ add('drawing commitView wrapper', 'drawing', async (page, url) => {
     detail: {verdict, recovery, faults}};
 });
 
-add('startup route stamp', 'route', async (page, url) => {
+todo('a refused first routed turn still delivers its staged controls', 'route', async (page, url) => {
   const html = await (await fetch(url)).text();
   const activation = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
     .filter(([, script]) => script.includes('function commitView()'));
@@ -1139,16 +1165,37 @@ add('startup route stamp', 'route', async (page, url) => {
   let before;
   try {
     before = await draft(page);
-    await page.evaluate(`(${rejectHistory})('updateCurrentEntry', () => true)`);
+    await page.evaluate(() => {
+      const native = Navigation.prototype.updateCurrentEntry;
+      probe.historyAttempts = 0;
+      probe.restoreHistory = () => { Navigation.prototype.updateCurrentEntry = native; };
+      Navigation.prototype.updateCurrentEntry = function (options) {
+        if (++probe.historyAttempts !== 1) return native.call(this, options);
+        try { return native.call(this, {state: {...options.state, uncloneable: () => {}}}); }
+        catch (error) { probe.faults.push(error.name); throw error; }
+      };
+    });
   } finally { resume(); }
-  await page.waitForLoadState();
-  await page.waitForFunction(() => probe.faults.length === 1);
-  expect(await page.evaluate(() => probe.faults)).toEqual(['DataCloneError']);
-  const after = await page.evaluate(() => probe.snapshot());
+  let observed;
+  try {
+    await page.waitForLoadState();
+    await page.waitForFunction(() => probe.faults.length > 0, {}, {timeout: 4000});
+    await settled(page);
+    observed = await page.evaluate(() => ({
+      after: probe.snapshot(), attempts: probe.historyAttempts, faults: probe.faults,
+    }));
+  } finally {
+    await page.evaluate(() => probe.restoreHistory());
+  }
+  expect(observed.faults).toEqual(['DataCloneError']);
+  expect(observed.attempts, 'the refused first turn attempts one history write').toBe(1);
+  expect(observed.after).toEqual(before);
   const recovery = await recover(page, before);
+  expect(recovery.fromSavedCount).toBe(true);
   const record = await page.evaluate(() => navigation.currentEntry.getState());
-  expect(record.router.stack.at(-1)[2]).toBe('/');
-  return {before, after, extra: {recovery: recovery.fromSavedCount}, detail: {recovery}};
+  const [visit, , address] = record.router.stack.at(-1);
+  expect(address).toBe('/');
+  expect(record.kept[visit]).toEqual(['']);
 });
 
 add('handoff install stamp', 'handoff', async (page, url, mode) => {

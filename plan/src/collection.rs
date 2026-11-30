@@ -164,11 +164,11 @@ impl std::fmt::Display for Error {
             Refusal::Name => "supply a nonempty collection name within the wire limit",
             Refusal::Authority => "use origin authority",
             Refusal::Order => "use one ascending order by the key",
-            Refusal::Pitch => "supply a finite positive estimated item height",
+            Refusal::Pitch => "use the list's finite positive literal estimated item height",
             Refusal::Shape => "reference a record type in the plan",
-            Refusal::Key => "reference a string field of the collection record",
+            Refusal::Key => "reference an unrestricted string field of the collection record",
             Refusal::Region => {
-                "reference a repeated region directly under a list with virtualized=true"
+                "reference a repeated region in the same arm as its parent list with virtualized=true"
             }
             Refusal::Action => "reference an action in the plan",
             Refusal::Statement => "supply a distinct write marker within the action body",
@@ -342,21 +342,34 @@ impl Declaration {
 
     fn check_decoded(&self, plan: &Plan) -> Result<(), Error> {
         let region = || named(&self.name, Refusal::Region);
-        let list = plan.region(self.region).parent.ok_or_else(region)?;
-        let virtualized = plan
-            .node(list)
-            .bindings
-            .iter()
-            .map(|id| plan.binding(id))
-            .filter(|binding| binding.kind == BindingKind::Prop && binding.id == VIRTUALIZED_PROP)
-            .last();
-        if !virtualized.is_some_and(|binding| {
-            plan.code(binding.expr) == [Opcode::Bool as u8, 1, Opcode::Return as u8]
-        }) {
+        let repeat = plan.region(self.region);
+        let list = plan.node(repeat.parent.ok_or_else(region)?);
+        let mut virtualized = false;
+        let mut matching_pitch = false;
+        for binding in list.bindings.iter().map(|id| plan.binding(id)) {
+            if binding.kind != BindingKind::Prop {
+                continue;
+            }
+            let code = plan.code(binding.expr);
+            match binding.id {
+                VIRTUALIZED_PROP => {
+                    virtualized = code == [Opcode::Bool as u8, 1, Opcode::Return as u8];
+                }
+                ESTIMATED_ITEM_HEIGHT_PROP => {
+                    matching_pitch = matches!(code, [op, bytes @ .., ret]
+                        if *op == Opcode::Number as u8 && *ret == Opcode::Return as u8
+                            && bytes == self.pitch.to_le_bytes());
+                }
+                _ => {}
+            }
+        }
+        if !virtualized || repeat.arm != list.arm {
             return Err(region());
         }
+        if !matching_pitch {
+            return Err(named(&self.name, Refusal::Pitch));
+        }
 
-        let repeat = plan.region(self.region);
         let key_index = self.key.0 - plan.type_(self.shape).fields.start;
         let mut key = crate::asm::Asm::new();
         key.load_item(0)
@@ -376,20 +389,26 @@ impl Declaration {
             }
             previous = Some(action.0);
             let mut code = Reader::new(plan.code(plan.action(action).body));
+            // A marker inside an inline callback body would run with the callback in
+            // progress; one at the body's end runs after it.
+            let mut callback_end = 0;
             for site in action_sites {
                 let offset = site.statement_offset as usize;
                 while code.position() < offset {
-                    instruction(&mut code).ok_or_else(statement)?;
+                    let (op, target) = instruction(&mut code).ok_or_else(statement)?;
+                    if matches!(op, Opcode::Map | Opcode::Filter) {
+                        callback_end = callback_end.max(target.unwrap_or(0) as usize);
+                    }
                 }
-                if code.position() != offset {
+                if code.position() != offset || offset < callback_end {
                     return Err(statement());
                 }
-                let has_result = match instruction(&mut code) {
+                let has_result = match instruction(&mut code).map(|(op, _)| op) {
                     Some(Opcode::Unit) => false,
                     Some(Opcode::None) => true,
                     _ => return Err(statement()),
                 };
-                if instruction(&mut code) != Some(Opcode::Pop) {
+                if instruction(&mut code).map(|(op, _)| op) != Some(Opcode::Pop) {
                     return Err(statement());
                 }
                 if has_result != site.result.is_some() {
@@ -414,13 +433,18 @@ impl Declaration {
         let mut pool = Reader::new(&plan.code);
         while !args.is_empty() && pool.position() <= last as usize {
             let expected = args.remove(&(pool.position() as u32));
-            let len = read_unit(&mut pool).ok_or_else(argument)?;
+            let (len, scalar) = read_unit(&mut pool).ok_or_else(argument)?;
             if let Some(code) = expected {
                 // An empty action can be just Return. An argument leaves a value.
                 if code.len == 1 || len != code.len as usize {
                     return Err(argument());
                 }
                 plan.check_code(code).map_err(|_| argument())?;
+                // A row argument whose value is decided as a scalar can never be a row.
+                let row = |s: &WriteSite| s.argument == code && s.operation != Operation::Remove;
+                if scalar && self.sites.iter().any(row) {
+                    return Err(argument());
+                }
             }
         }
         if !args.is_empty() {
@@ -445,24 +469,59 @@ impl Declaration {
 }
 
 // Use the ordinary validator's generated opcode layouts to find boundaries.
-fn instruction(reader: &mut Reader<'_>) -> Option<Opcode> {
+fn instruction(reader: &mut Reader<'_>) -> Option<(Opcode, Option<u32>)> {
     let op = Opcode::from_wire(reader.u8().ok()?)?;
+    let mut target = None;
     for operand in op.operands() {
         let width = match operand {
             Operand::U8 | Operand::Enum(_) => 1,
             Operand::U16 => 2,
+            Operand::U32
+                if matches!(
+                    op,
+                    Opcode::Jump
+                        | Opcode::JumpIfFalse
+                        | Opcode::JumpIfNone
+                        | Opcode::Map
+                        | Opcode::Filter
+                ) =>
+            {
+                target = Some(reader.u32().ok()?);
+                continue;
+            }
             Operand::U32 | Operand::Str | Operand::Idx(_) => 4,
             Operand::F64 => 8,
         };
         reader.bytes(width).ok()?;
     }
-    Some(op)
+    Some((op, target))
 }
 
-fn read_unit(reader: &mut Reader<'_>) -> Option<usize> {
+/// A unit's length, and whether its value is a scalar constant decided from its last
+/// instructions: the one before its final `Return` pushes a constant, no `Return` comes
+/// earlier, and no branch lands on the final one.
+fn read_unit(reader: &mut Reader<'_>) -> Option<(usize, bool)> {
     let start = reader.position();
-    while instruction(reader)? != Opcode::Return {}
-    Some(reader.position() - start)
+    let mut furthest_target = 0;
+    let (mut last, mut returned) = (None, false);
+    loop {
+        let pc = reader.position() - start;
+        let (op, target) = instruction(reader)?;
+        if let Some(target) = target {
+            furthest_target = furthest_target.max(target as usize);
+        }
+        // A branch or inline body can carry the unit past an earlier Return.
+        if op == Opcode::Return && pc >= furthest_target {
+            let constant = matches!(
+                last,
+                Some(Opcode::Number | Opcode::Bool | Opcode::Str | Opcode::Unit)
+            );
+            let scalar = constant && !returned && furthest_target < pc;
+            return Some((reader.position() - start, scalar));
+        }
+        returned |= op == Opcode::Return;
+        last = Some(op);
+    }
 }
 
 fn is_bool_slot(plan: &Plan, id: SlotsId, initial: bool) -> bool {
@@ -502,13 +561,21 @@ fn is_outcome_slot(plan: &Plan, id: SlotsId) -> bool {
 
 fn read_sites(reader: &mut Reader<'_>) -> Result<Vec<WriteSite>, PlanError> {
     let count = reader.count()?;
-    (0..count).map(|_| WriteSite::read_fields(reader)).collect()
+    if count > reader.remaining() / SITE_WIDTH {
+        return Err(PlanError::BadCount(count as u32));
+    }
+    let mut sites = Vec::with_capacity(count);
+    for _ in 0..count {
+        sites.push(WriteSite::read_fields(reader)?);
+    }
+    Ok(sites)
 }
 
 // Inspect only the v6 rows needed to resolve declaration references. The
 // ordinary decoder still reads and validates the entire normalized body.
 struct Body<'a> {
     tables: [&'a [u8]; ROW_WIDTHS.len()],
+    header_slots: [u32; HEADER_SLOT_FIELDS.len()],
     code_len: usize,
     regions_at: usize,
 }
@@ -531,9 +598,13 @@ impl<'a> Body<'a> {
             });
         }
         reader.bytes(16)?; // Kernel schema and compiler identity.
-        for &string in HEADER_STRINGS {
+        let mut header_slots = [u32::MAX; HEADER_SLOT_FIELDS.len()];
+        for (index, &string) in HEADER_STRINGS.iter().enumerate() {
             let len = if string { reader.count()? } else { 4 };
-            reader.bytes(len)?;
+            let field = reader.bytes(len)?;
+            if let Ok(slot) = HEADER_SLOT_FIELDS.binary_search(&index) {
+                header_slots[slot] = word(field, 0);
+            }
         }
         for _ in 0..reader.count()? {
             let len = reader.count()?;
@@ -558,6 +629,7 @@ impl<'a> Body<'a> {
         }
         Ok(Self {
             tables,
+            header_slots,
             code_len,
             regions_at,
         })
@@ -588,9 +660,9 @@ impl<'a> Body<'a> {
             .0
             .checked_sub(first_field)
             .is_some_and(|i| i < field_count)
-            || !self
-                .row(TYPES, word(key, FIELDS_TY))
-                .is_some_and(|ty| ty[TYPES_KIND] == TypeKind::String as u8)
+            || !self.row(TYPES, word(key, FIELDS_TY)).is_some_and(|ty| {
+                ty[TYPES_KIND] == TypeKind::String as u8 && word(ty, TYPES_FIELDS + 4) == 0
+            })
         {
             return Err(bad(Refusal::Key));
         }
@@ -645,6 +717,23 @@ impl<'a> Body<'a> {
                     }
                 }
                 _ => return Err(bad(Refusal::ResultSlot)),
+            }
+        }
+        if statuses.len() > 3 {
+            let slot_rows = [(MUTATIONS, MUTATIONS_SLOT), (WRITES, WRITES_SLOT)]
+                .into_iter()
+                .flat_map(|(table, field)| {
+                    self.tables[table]
+                        .chunks_exact(ROW_WIDTHS[table])
+                        .map(move |row| word(row, field))
+                });
+            if self
+                .header_slots
+                .into_iter()
+                .chain(slot_rows)
+                .any(|id| statuses.get(&SlotsId(id)).is_some_and(Option::is_some))
+            {
+                return Err(bad(Refusal::ResultSlot));
             }
         }
         Ok(self.regions_at + decl.region.0 as usize * ROW_WIDTHS[REGIONS] + REGIONS_KIND)

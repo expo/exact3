@@ -17,6 +17,11 @@ fn wide(ch: char) -> bool {
     ) && script(ch) != Script::Hangul
 }
 pub fn phase_one(items: &Items, styles: &[TextStyle]) -> Flow {
+    collapsed(items, styles, true)
+}
+/// `phase_one`, reading past out-of-flow places when `places` is set: a
+/// development paragraph can leave that out (`PlaceRule::Collapsing`).
+pub(crate) fn collapsed(items: &Items, styles: &[TextStyle], places: bool) -> Flow {
     let mut raw = vec![];
     let mut edges = vec![];
     for item in items.items() {
@@ -69,8 +74,16 @@ pub fn phase_one(items: &Items, styles: &[TextStyle]) -> Flow {
                     c.source.end = v.source.end;
                     i += 1;
                 }
-                let prev = flow.text.chars().next_back();
-                let next = raw.get(i).map(|v| v.ch);
+                // The characters on each side, read past any out-of-flow
+                // place: a place is no character of the text.
+                let prev = flow
+                    .cells
+                    .iter()
+                    .rev()
+                    .find(|v| !(places && v.kind.place()));
+                let prev = prev.map(|v| v.ch);
+                let next = raw[i..].iter().find(|v| !(places && v.kind.place()));
+                let next = next.map(|v| v.ch);
                 emit = !(segment
                     && (prev.is_some_and(wide) && next.is_some_and(wide)
                         || prev == Some('\u{200b}')
@@ -80,14 +93,14 @@ pub fn phase_one(items: &Items, styles: &[TextStyle]) -> Flow {
                 c.ch = ' ';
                 c.kind = ItemKind::Text;
                 // A collapsible space after a collapsible space is removed
-                // even across an empty inline's paint position or a bidi
-                // control, which are not characters of the text (CSS Text 3
-                // §4.1.1).
+                // even across an empty inline's paint position, a bidi
+                // control or an out-of-flow box's place, which are not
+                // characters of the text (CSS Text 3 §4.1.1).
                 let previous = flow.cells.iter().rev().find(|v| {
                     !matches!(
                         v.kind,
                         ItemKind::EmptyInline { .. } | ItemKind::BidiControl(_)
-                    )
+                    ) && !(places && v.kind.place())
                 });
                 if previous.is_some_and(|v| {
                     v.ch == ' '
@@ -99,10 +112,14 @@ pub fn phase_one(items: &Items, styles: &[TextStyle]) -> Flow {
                 }
             }
         }
-        map[start..i].fill(flow.text.len());
+        // The first of a run of collapsed spaces is the one kept: a box
+        // that opens or closes among the spaces after it does so after the
+        // kept space.
+        map[start] = flow.text.len();
         if emit {
             flow.push_cell(c)
         }
+        map[start + 1..i].fill(flow.text.len());
     }
     map[raw.len()] = flow.text.len();
     for (index, mut edge) in edges {

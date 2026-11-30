@@ -55,12 +55,16 @@ fn point_hull_bytes_follow_geometry_under_permutation() {
 fn point_hull_refusals_name_the_unsatisfied_bound() {
     assert_eq!(
         ConvexHull3D::from_points(vec![Vec3::ZERO; 4]),
-        Err(StepError::Invalid("too few distinct hull points"))
+        Err(StepError::Invalid(
+            "too few distinct hull points. Supply four distinct points spanning a volume"
+        ))
     );
     let plane = [Vec3::ZERO, Vec3::X, Vec3::Z, Vec3::X + Vec3::Z];
     assert_eq!(
         ConvexHull3D::from_points(plane.into()),
-        Err(StepError::Invalid("degenerate point hull"))
+        Err(StepError::Invalid(
+            "degenerate point hull. Supply a resolved three-dimensional volume"
+        ))
     );
     let cloud: Vec<_> = (0..40)
         .map(|i| {
@@ -322,7 +326,10 @@ fn generated_clouds_seal_planar_convex_hulls_in_every_order_or_refuse_by_name() 
                     }
                 }
             }
-            Err(StepError::Invalid("degenerate point hull" | "too few distinct hull points"))
+            Err(StepError::Invalid(
+                "degenerate point hull. Supply a resolved three-dimensional volume"
+                | "too few distinct hull points. Supply four distinct points spanning a volume",
+            ))
             | Err(StepError::Capacity { .. }) => {
                 refused += 1;
                 for order in orders(cloud) {
@@ -380,4 +387,25 @@ fn a_raised_corner_is_planar_within_the_tolerance_and_the_seed_is_refused() {
     let refused = hull_defect(&seeded, &sealed_by_hand).expect("the seed is refused");
     assert!(refused.contains("not planar"), "{refused}");
     println!("seed refused: {refused}");
+}
+
+#[test]
+fn an_invalid_recipe_names_a_repair() {
+    for (cloud, repair) in [
+        (vec![Vec3::ZERO; 4], "four distinct"),
+        (
+            vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::X + Vec3::Y],
+            "volume",
+        ),
+        (
+            vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::splat(f32::NAN)],
+            "finite",
+        ),
+    ] {
+        let error = ConvexHull3D::from_points(cloud).unwrap_err();
+        assert!(
+            matches!(error, StepError::Invalid(s) if s.contains(". ") && s.contains(repair)),
+            "{error:?}"
+        );
+    }
 }

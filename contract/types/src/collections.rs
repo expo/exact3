@@ -148,10 +148,28 @@ pub(super) fn declare(file: &File, shapes: &Shapes) -> Result<Option<Box<Collect
     }
     if !checked.results.is_empty() {
         for component in &file.components {
+            // Lifted actions inherit a larger scope. Check their result names
+            // against the declarations of the authored component.
+            if let Some(results) = checked.results.get(&component.span) {
+                for (name, _, _) in contract_syntax::members::declared(component) {
+                    if let Some(site) = results.get(name) {
+                        let (_, at) = checked.writes[site].result.as_ref().unwrap();
+                        return result_name_error(name, *at);
+                    }
+                }
+            }
             checked.check_bindings(component)?;
         }
     }
     Ok(Some(Box::new(checked)))
+}
+
+fn result_name_error<T>(name: &str, span: Span) -> Result<T, TypeError> {
+    err(
+        "type-write-result-name",
+        format!("`{name}` is already visible here; choose a distinct write result name"),
+        span,
+    )
 }
 
 pub(super) fn window_error(name: &str, span: Span) -> TypeError {
@@ -361,8 +379,7 @@ pub(super) fn check_write(
         );
     }
     if let Some((name, at)) = &write.result {
-        if scope.lookup(name).is_some()
-            || collections.collection(name, *at).is_some()
+        if collections.collection(name, *at).is_some()
             || shapes.fns.contains_key(name)
             || shapes.map.contains_key(name)
             || shapes.tagged_enums.contains_key(name)
@@ -371,11 +388,7 @@ pub(super) fn check_write(
             || contract_syntax::scope::STATUS_CALLS.contains(&name.as_str())
             || super::Stdlib::from_name(name).is_some()
         {
-            return err(
-                "type-write-result-name",
-                format!("`{name}` is already visible here; choose a distinct write result name"),
-                *at,
-            );
+            return result_name_error(name, *at);
         }
     }
     let [arg] = args else {

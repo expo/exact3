@@ -253,8 +253,9 @@ fn school_impl(
     reader
         .query::<&WorldPose>()
         .for_each_entity(|entity, world_pose| {
+            let pose = reader.admit_world_pose(entity, world_pose);
             if is_fault!(r.limits, CheckAllSchoolPoses) {
-                check_pose("school WorldPose", world_pose.0);
+                check_pose("school WorldPose", pose);
             }
             let at = entity.index as usize;
             scratch.poses.resize(scratch.poses.len().max(at + 1), None);
@@ -262,11 +263,7 @@ fn school_impl(
                 scratch.poses[clear_from..=at].fill(None);
                 clear_from = at + 1;
             }
-            scratch.poses[at] = Some((
-                entity.generation,
-                world_pose.0,
-                forward_of(world_pose.0.rotation, plane),
-            ));
+            scratch.poses[at] = Some((entity.generation, pose, forward_of(pose.rotation, plane)));
         });
     if !keep_projection {
         scratch.poses.truncate(clear_from);

@@ -597,6 +597,15 @@ impl<'a> Reader<'a> {
     pub fn get<C: Stored>(&self, entity: Entity) -> Option<Ref<'a, C>> {
         self.0.get(entity)
     }
+    /// Interprets the world pose row read for this entity.
+    #[inline]
+    pub fn admit_world_pose(
+        &self,
+        entity: Entity,
+        row: &exact_game_core::WorldPose,
+    ) -> exact_game_core::math::Pose {
+        self.0.admit_world_pose(entity.index, row)
+    }
     /// A registered resource, refusing an unregistered type.
     pub fn resource<R: Resource>(&self) -> Res<'a, R> {
         self.0.resource()

@@ -1,6 +1,6 @@
 use super::*;
 
-const WORK_PER_FUEL: u64 = 4;
+pub(super) const WORK_PER_FUEL: u64 = 4;
 pub(super) const BATCH: usize = 4096;
 
 #[cfg(debug_assertions)]
@@ -17,7 +17,7 @@ pub(super) struct Reading {
 }
 
 #[cfg(debug_assertions)]
-fn observe(observer: &Cell<Option<Reading>>, fuel: u64, units: usize) {
+pub(super) fn observe(observer: &Cell<Option<Reading>>, fuel: u64, units: usize) {
     if let Some(mut reading) = observer.get() {
         reading.work += units as u64;
         reading.batch = reading.batch.max(units);
@@ -25,6 +25,54 @@ fn observe(observer: &Cell<Option<Reading>>, fuel: u64, units: usize) {
         reading.unpaid = reading.unpaid.max(reading.work.saturating_sub(credit));
         observer.set(Some(reading));
     }
+}
+
+/// Development only: the work law's reading inside a run of the loop,
+/// which debits its fuel where it ends: `spent` is the lifetime counter
+/// with the fuel the run has taken so far.
+#[cfg(debug_assertions)]
+#[derive(Clone, Copy)]
+pub(super) struct Pending<'a> {
+    pub(super) reading: &'a Cell<Option<Reading>>,
+    pub(super) spent: u64,
+}
+
+#[cfg(debug_assertions)]
+impl Pending<'_> {
+    /// `units` of work paid for by `fuel` more, then done.
+    pub(super) fn paid(self, fuel: u64, units: usize) {
+        let spent = self.spent.saturating_add(fuel);
+        observe(self.reading, spent, units);
+        done(self.reading, spent, units);
+    }
+
+    /// `units` of work done before anything more is paid.
+    #[cfg(test)]
+    pub(super) fn doing(self, units: usize) {
+        done(self.reading, self.spent, units);
+    }
+}
+
+/// Development only: `units` of work done with `fuel` spent on the
+/// lifetime counter. The law counts them, holds them against the fuel
+/// spent before this point, and takes them as one batch between checks.
+#[cfg(debug_assertions)]
+fn done(observer: &Cell<Option<Reading>>, fuel: u64, units: usize) {
+    if let Some(mut reading) = observer.get() {
+        reading.done += units as u64;
+        reading.batch = reading.batch.max(units);
+        let credit = (fuel - reading.start).saturating_mul(WORK_PER_FUEL);
+        reading.unpaid = reading.unpaid.max(reading.done.saturating_sub(credit));
+        observer.set(Some(reading));
+    }
+}
+
+/// The fuel that pays for `units` of work in the run loop's string step.
+/// The general path's meter computes it itself, so the loop's reference
+/// shares no price with the loop.
+#[inline(always)]
+pub(super) fn fuel(units: usize) -> u64 {
+    (units as u64).div_ceil(WORK_PER_FUEL)
 }
 
 pub(super) struct Meter<'a> {
@@ -83,13 +131,7 @@ impl Realm {
     #[inline(always)]
     pub(super) fn doing(&self, units: usize) {
         #[cfg(debug_assertions)]
-        if let Some(mut reading) = self.work_reading.get() {
-            reading.done += units as u64;
-            reading.batch = reading.batch.max(units);
-            let credit = (self.state.fuel - reading.start).saturating_mul(WORK_PER_FUEL);
-            reading.unpaid = reading.unpaid.max(reading.done.saturating_sub(credit));
-            self.work_reading.set(Some(reading));
-        }
+        done(&self.work_reading, self.state.fuel, units);
         #[cfg(not(debug_assertions))]
         let _ = units;
     }

@@ -30,4 +30,4 @@ path = "tests/architecture/wasm.rs"
 crate-type = ["cdylib"]
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(physics_sweep_progress)', 'cfg(physics_profile)', 'cfg(physics_lanes_check)', 'cfg(physics_collision_fixture)', 'cfg(physics_added_symbol)', 'cfg(physics_surface_fixture)', 'cfg(physics_query_fixture)', 'cfg(physics_prism_fixture)', 'cfg(physics_point_hull_fixture)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(physics_sweep_progress)', 'cfg(physics_profile)', 'cfg(physics_lanes_check)', 'cfg(physics_collision_fixture)', 'cfg(physics_added_symbol)', 'cfg(physics_surface_fixture)', 'cfg(physics_query_fixture)', 'cfg(physics_prism_fixture)', 'cfg(physics_point_hull_fixture)', 'cfg(physics_heightfield_fixture)'] }

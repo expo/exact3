@@ -51,6 +51,34 @@ pub(crate) struct Check {
 #[derive(Default)]
 pub(crate) struct Checks(Vec<Check>);
 
+/// What `new` found for a constructor's own `prototype`, so a later `new`
+/// of the same constructor reads the slot without the lookup: its slot,
+/// the fuel the lookup spent, and what keeps both so, the epoch (no
+/// collection ran, so the handle names the same constructor) and the
+/// constructor's own storage with its shape word and length, which fix the
+/// keys the lookup walks and so its fuel. A read is remembered only where
+/// the storage is shaped, the lookup made no reservation and the slot holds
+/// no accessor; the slot's value is read at every `new`. Eight entries, the
+/// realm's alone, never in an image.
+#[derive(Clone, Copy)]
+struct PrototypeRead {
+    target: V,
+    epoch: u32,
+    own: Layout,
+    slot: usize,
+    fuel: u64,
+}
+
+#[derive(Default)]
+pub(crate) struct PrototypeReads(Vec<PrototypeRead>);
+
+impl PrototypeReads {
+    /// Forgets every read: the epoch is about to wrap.
+    pub(crate) fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
 impl Realm {
     /// The layout of `storage`, an ordinary object's own storage.
     fn storage_layout(&self, storage: V) -> Option<Layout> {
@@ -98,11 +126,14 @@ impl Realm {
             self.storage_of(v) == Some(layout.storage)
                 && self.storage_layout(layout.storage) == Some(*layout)
         };
+        // The constructor's own storage is the chain's first and is read by
+        // `holds` with the storage it must still be.
         (check.epoch == self.feedback.epoch
             && holds(&check.registry, registry)
             && (check
                 .chain
                 .iter()
+                .skip(1)
                 .flatten()
                 .all(|layout| self.storage_layout(layout.storage) == Some(*layout))
                 || self.seeded(counts::Seed::InstanceChainUnchecked))
@@ -245,6 +276,75 @@ impl Realm {
         if let Some(slot) = slot {
             self.instance_checks.0[entry].prototype = Some((slot, fuel));
         }
+    }
+}
+
+impl Realm {
+    /// A remembered `prototype` read of `target` that still holds: the
+    /// storage and slot to read and the fuel to spend.
+    pub(super) fn remembered_prototype_read(&self, target: V) -> Option<(V, usize, u64)> {
+        if self.seeded(counts::Seed::InstanceLookups) {
+            return None;
+        }
+        let read = *self.prototype_reads.0.iter().find(|r| r.target == target)?;
+        let holds = self.seeded(counts::Seed::PrototypeReadUnchecked)
+            || (self.storage_of(target) == Some(read.own.storage)
+                && self.storage_layout(read.own.storage) == Some(read.own));
+        (read.epoch == self.feedback.epoch && holds).then_some((
+            read.own.storage,
+            read.slot,
+            read.fuel,
+        ))
+    }
+
+    /// After the general path read `target`'s `prototype`, spending `fuel`
+    /// and making no reservation if `reservations` is unchanged, remembers
+    /// its own slot.
+    pub(super) fn remember_prototype_read(&mut self, target: V, fuel: u64, reservations: u64) {
+        if reservations != self.reservations
+            || self.seeded(counts::Seed::InstanceLookups)
+            || !matches!(target.reference(), Some((K::Closure | K::Class, _)))
+        {
+            return;
+        }
+        let Some(own) = self.storage_of(target).and_then(|s| self.storage_layout(s)) else {
+            return;
+        };
+        let Some(id) = own
+            .shape
+            .as_number()
+            .map(|n| ShapeId(n as u32))
+            .filter(|&s| s != DICTIONARY)
+        else {
+            return;
+        };
+        let slot = self
+            .state
+            .shapes
+            .find_slot(id, |candidate| {
+                Ok(matches!(candidate, ShapeKey::Name(n) if **n == *b"prototype"))
+            })
+            .ok()
+            .flatten()
+            .filter(|&slot| {
+                self.slot_value(own.storage, slot)
+                    .is_ok_and(|word| word.handle_id(K::Getter).is_none())
+            });
+        let Some(slot) = slot else {
+            return;
+        };
+        let reads = &mut self.prototype_reads.0;
+        reads.retain(|r| r.target != target);
+        if reads.len() == CHECKS {
+            reads.remove(0);
+        }
+        reads.push(PrototypeRead {
+            target,
+            epoch: self.feedback.epoch,
+            own,
+            slot,
+            fuel,
+        });
     }
 }
 

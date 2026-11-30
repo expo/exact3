@@ -63,6 +63,7 @@ pub enum OriginRefusal {
     KeyPresent { index: usize },
     InvalidWrite { index: usize, reason: Invalid },
     InvalidWindow(Invalid),
+    Store(StoreWhy),
 }
 
 impl fmt::Display for OriginRefusal {
@@ -78,11 +79,44 @@ impl fmt::Display for OriginRefusal {
             Self::KeyPresent { index } => write!(f, "key exists at write {index}. Use put"),
             Self::InvalidWrite { index, reason } => write!(f, "correct write {index} ({reason:?})"),
             Self::InvalidWindow(reason) => write!(f, "correct the window cut ({reason:?})"),
+            Self::Store(why) => fmt::Display::fmt(why, f),
         }
     }
 }
 
 impl std::error::Error for OriginRefusal {}
+
+/// The next action after a byte-store refusal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoreWhy {
+    CorrectKeySize,
+    UseApplicationKey,
+    ReduceBatch,
+    OpenAsCurrentWriter,
+    RetryWhenAvailable,
+    FreeSpaceAndRetry,
+    ReopenStore,
+    UseByteStoreDirectory,
+    UseCompatibleBuild,
+    RestoreIntactStore,
+}
+
+impl fmt::Display for StoreWhy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::CorrectKeySize => "correct the key size and submit again",
+            Self::UseApplicationKey => "choose a key outside the store's reserved prefix",
+            Self::ReduceBatch => "shorten the rows or submit fewer writes",
+            Self::OpenAsCurrentWriter => "open as the current writer",
+            Self::RetryWhenAvailable => "retry after the store is available",
+            Self::FreeSpaceAndRetry => "free store space and submit again",
+            Self::ReopenStore => "resolve the I/O failure and reopen the store",
+            Self::UseByteStoreDirectory => "use a byte-store directory",
+            Self::UseCompatibleBuild => "open with a compatible build",
+            Self::RestoreIntactStore => "preserve the data and restore from an intact store",
+        })
+    }
+}
 
 /// Rows at the head used to read them, in ascending collection order (§5).
 #[derive(Clone, Debug, PartialEq)]
@@ -100,6 +134,8 @@ pub trait OriginPort {
     fn head(&self) -> Result<OriginHead, OriginRefusal>;
 
     /// Check the full expected head and install one to eight points and the next head together (§4).
+    /// The head knows only the last operation, so §6 guarantees that points are never posted twice.
+    /// The store decides whether the encoded batch fits, and the interim's row bound can differ near that limit.
     fn edit(&mut self, edit: Edit) -> EditDelivery;
 
     /// Read up to `limit` rows beyond the cut in the selected direction, at one head (§5).
@@ -213,7 +249,10 @@ impl<'a> OriginInterim<'a> {
         let head = self.head()?;
         let addressed = edit.collection == self.collection.id;
         addressed.then_some(()).ok_or(NotOpen)?;
-        let (Some(seq), true) = (head.seq.checked_add(1), head == edit.expected_head) else {
+        let (Some(seq), true) = (
+            head.seq.checked_add(1),
+            head == edit.expected_head && head.last_op != Some(edit.op),
+        ) else {
             self.blocked = Some(Damaged);
             return Err(Damaged);
         };

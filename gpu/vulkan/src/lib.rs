@@ -1,13 +1,17 @@
-//! Offscreen Vulkan implementation of the device interface (LLP 1187).
+//! Vulkan implementation of the device interface (LLP 1187).
 #![cfg(any(target_os = "linux", target_os = "android", target_os = "windows"))]
 #![deny(unsafe_code, unsafe_op_in_unsafe_fn)]
 
 mod convert;
 mod encode;
 mod ffi;
+mod generation;
 mod hazards;
 mod legacy;
+mod native_result;
 mod preflight;
+mod present;
+pub use present::SurfacePlatform;
 mod profile;
 mod render;
 mod resources;
@@ -81,6 +85,7 @@ struct Flight {
 pub struct VulkanDevice {
     cx: Rc<ffi::Context>,
     table: ResourceTable,
+    surfaces: BTreeMap<u32, present::Surface>,
     shaders: BTreeMap<ShaderKey, Rc<Shader>>,
     flight: VecDeque<Flight>,
     passes: legacy::Cache,
@@ -89,6 +94,7 @@ pub struct VulkanDevice {
     formats: preflight::Formats,
     replies: Vec<Reply>,
     retired: VecDeque<(u64, Object)>,
+    faults: VecDeque<(u64, SubmissionId, ReplyBody)>,
     belt: Belt,
     serial: u64,
     /// The last view identity given.
@@ -96,9 +102,7 @@ pub struct VulkanDevice {
     completed: u64,
     validation: bool,
     timeline: bool,
-    lost: bool,
-    /// How long the fourth frame waits for the oldest before the device is taken as lost.
-    wait_limit: Duration,
+    loss: Option<String>,
     counters: Counters,
 }
 
@@ -112,13 +116,41 @@ impl VulkanDevice {
     }
 
     fn open(requested: Capabilities, validation: bool, timeline: bool) -> Result<Self, String> {
-        let cx = ffi::Context::open(validation, timeline, requested)?;
+        Self::open_for(requested, validation, timeline, None)
+    }
+
+    /// Opens a queue for offscreen work and surfaces of the selected window system.
+    pub fn with_surfaces(
+        requested: Capabilities,
+        validation: bool,
+        platform: SurfacePlatform,
+    ) -> Result<Self, String> {
+        Self::open_for(requested, validation, true, Some(platform))
+    }
+
+    fn open_for(
+        requested: Capabilities,
+        validation: bool,
+        timeline: bool,
+        platform: Option<SurfacePlatform>,
+    ) -> Result<Self, String> {
+        let cx = ffi::Context::open(validation, timeline, requested, platform)?;
+        Ok(Self::from_context(cx, requested, validation, timeline))
+    }
+
+    fn from_context(
+        cx: Rc<ffi::Context>,
+        requested: Capabilities,
+        validation: bool,
+        timeline: bool,
+    ) -> Self {
         let adapter = identity(&cx);
         let formats = preflight::formats(&cx);
-        Ok(Self {
+        Self {
             cx,
             formats,
             table: ResourceTable::new(1, requested).with_adapter(adapter),
+            surfaces: BTreeMap::new(),
             shaders: BTreeMap::new(),
             objects: Objects::new(),
             passes: Default::default(),
@@ -126,22 +158,23 @@ impl VulkanDevice {
             replies: vec![],
             flight: VecDeque::new(),
             retired: VecDeque::new(),
+            faults: VecDeque::new(),
             belt: Default::default(),
             serial: 0,
             view_ids: 0,
             completed: 0,
             validation,
             timeline,
-            lost: false,
-            wait_limit: Duration::from_secs(10),
+            loss: None,
             counters: Counters::default(),
-        })
+        }
     }
 
     /// Registers the call's records together, or none of them. A record is checked for
     /// corruption, shape and device limits before any driver call, and a key already
     /// registered, or named twice, with another record is refused.
     fn register(&mut self, artifacts: Vec<BakedVulkanShader>) -> Result<(), String> {
+        self.surface_live()?;
         let limits = self.cx.properties.limits;
         let mut checked: BTreeMap<_, BakedVulkanShader> = BTreeMap::new();
         for artifact in artifacts {
@@ -179,7 +212,12 @@ impl VulkanDevice {
                 .iter()
                 .map(|words| {
                     let info = vk::ShaderModuleCreateInfo::default().code(words);
-                    self.cx.shader(&info).map_err(ffi::failure)
+                    self.cx.shader(&info).map_err(|e| match e {
+                        vk::Result::ERROR_DEVICE_LOST => self.stopped(0, e.into()).reason,
+                        e => format!(
+                            "Vulkan shader module was not created ({e:?}); fix: retry the call"
+                        ),
+                    })
                 })
                 .collect::<Result<_, _>>()?;
             staged.insert(key, Rc::new(Shader { artifact, modules }));
@@ -210,106 +248,86 @@ impl VulkanDevice {
         self.counters = Counters::default();
     }
 
-    pub fn recover_device(&mut self) -> Result<(), String> {
-        if !self.lost {
-            return Err("device is live; fix: recover after loss".into());
+    fn replacement(&self) -> Result<Self, String> {
+        let cx = self
+            .cx
+            .reopen(self.timeline, self.capabilities())
+            .map_err(|e| {
+                format!("Vulkan recovery failed to open a device ({e}); fix: retry recover_device")
+            })?;
+        let mut next = Self::from_context(cx, self.capabilities(), self.validation, self.timeline);
+        #[cfg(all(test, feature = "surface-tests"))]
+        if let Some(b) = &mut self.cx.trace.borrow_mut().boundary {
+            b.next = Some(next.cx.trace.clone());
+            next.cx.trace.borrow_mut().boundary = Some(surface_boundary::Boundary {
+                profile: b.profile,
+                strict: b.strict,
+                native_fences: b.native_fences,
+                armed: b.armed.take(),
+                following: b.following.take(),
+                ..Default::default()
+            });
         }
-        let generation = self
-            .generation()
-            .checked_add(1)
-            .ok_or("Vulkan generation exhausted")?;
-        let mut next = Self::open(self.capabilities(), self.validation, self.timeline)?;
-        next.register(self.shaders.values().map(|s| s.artifact.clone()).collect())?;
-        next.table.reset(generation);
-        next.replies = std::mem::take(&mut self.replies);
-        *self = next;
-        Ok(())
+        next.register(self.shaders.values().map(|s| s.artifact.clone()).collect())
+            .map_err(|e| {
+                format!(
+                    "Vulkan recovery failed to restore shaders ({e}); fix: retry recover_device"
+                )
+            })?;
+        Ok(next)
     }
 
     fn check(&self, frame: &Frame) -> Result<ResourceChanges, Refusal> {
-        if self.lost {
-            return Err(Refusal {
-                command_index: 0,
-                reason: "Vulkan device lost; fix: recover and rebuild".into(),
-            });
-        }
+        self.surface_live().map_err(|reason| Refusal {
+            command_index: 0,
+            reason,
+        })?;
         let mut checks = preflight::Preflight::new(self, frame);
         validate_native(frame, &self.table, |c, view| checks.command(c, view))
     }
 
-    fn reply(&mut self, id: SubmissionId, body: ReplyBody) {
-        self.replies.push(Reply {
-            submission: id,
-            generation: self.generation(),
-            body,
-        });
-    }
-
-    /// The one path for device loss, wherever it is met: publishes what had completed, faults
-    /// the oldest submission still in flight and reports the loss. Work that may have reached
-    /// the queue stays owned until teardown, and recovery is available.
-    fn lose(&mut self, reason: String) {
-        if self.lost {
-            return;
-        }
-        let _ = self.reap();
-        self.lost = true;
-        if let Some(oldest) = self.flight.front() {
-            let id = oldest.id;
-            self.reply(
-                id,
-                ReplyBody::Fault {
-                    command_index: None,
-                    reason,
-                },
-            );
-        }
-        self.reply(
-            SubmissionId(0),
-            ReplyBody::DeviceLost {
-                generation: self.generation(),
-            },
-        );
-    }
-
-    /// Turns a failure into the refusal of the command that met it, taking the loss path
-    /// first when the failure is device loss.
-    fn stopped(&mut self, index: u32, error: ffi::Error) -> Refusal {
-        let lost = error.lost();
-        let reason = error.reason();
-        if lost {
-            self.lose(reason.clone());
-        }
-        Refusal {
-            command_index: index,
-            reason,
-        }
-    }
-
     /// Publishes what completed; a failure to read completion is device loss.
     fn settle(&mut self) {
-        if !self.lost
+        if self.loss.is_none()
             && let Err(e) = self.reap()
         {
-            self.lose(ffi::failure(e));
+            // Reaping already published the older completions. Retrying the failed
+            // query here could advance past the submission whose status was unavailable.
+            #[cfg(all(test, feature = "surface-tests"))]
+            if self.cx.trace.borrow().seed == trace::Seed::RetryFailedInspection {
+                self.lose(inspection(e));
+                return;
+            }
+            self.cx.observe(e);
+            self.mark_lost(inspection(e));
         }
     }
 
     fn reap(&mut self) -> Result<(), vk::Result> {
-        while let Some(next) = self.flight.front() {
-            if !self.cx.completed(next.serial)? {
-                break;
+        let status = loop {
+            let Some(next) = self.flight.front() else {
+                break Ok(());
+            };
+            match self.cx.completed(next.serial) {
+                Ok(true) => {}
+                Ok(false) => break Ok(()),
+                Err(e) => break Err(e),
             }
             #[cfg(test)]
             if self.cx.trace.borrow().hold_completion() {
-                break;
+                break Ok(());
             }
             let f = self.flight.pop_front().unwrap();
             self.completed = f.serial;
+            #[cfg(all(test, feature = "surface-tests"))]
+            if let Some(b) = self.cx.trace.borrow_mut().boundary.as_mut() {
+                b.events.push(surface_boundary::Event::Completed(f.serial));
+            }
             for body in self.belt.finish(f.transfers) {
                 self.reply(f.id, body);
             }
-        }
+            self.publish_faults(self.completed);
+        };
         while self
             .retired
             .front()
@@ -317,45 +335,26 @@ impl VulkanDevice {
         {
             if let Some((_, Object::TextureView(view))) = self.retired.pop_front()
                 && self.cx.profile.rendering == Path::Legacy
-                && view
-                    .texture
-                    .desc
-                    .usage
-                    .contains(TextureUsage::RENDER_ATTACHMENT)
+                && view.desc.usage.contains(TextureUsage::RENDER_ATTACHMENT)
             {
                 self.passes.retire(view.id);
             }
             self.counters.retired(1);
         }
         self.passes.evict(self.completed);
-        Ok(())
+        status
     }
 
-    /// Waits for the oldest submission: a bounded poll, then timed waits that recheck
-    /// completion and device loss, then a fault and device loss after `WAIT_LIMIT`.
     fn wait_oldest(&mut self) -> Result<(), String> {
         let serial = self.flight[0].serial;
-        let spin_until = Instant::now() + Duration::from_micros(100);
-        for _ in 0..4096 {
-            if self.cx.completed(serial).map_err(ffi::failure)? {
-                return Ok(());
+        self.cx.wait(serial).map_err(|e| {
+            self.cx.observe(e);
+            if e == vk::Result::TIMEOUT {
+                "Vulkan completion timed out (TIMEOUT) and the device is taken as lost; fix: recover and rebuild".into()
+            } else {
+                inspection(e)
             }
-            if Instant::now() >= spin_until {
-                break;
-            }
-            std::hint::spin_loop();
-        }
-        let limit = Instant::now() + self.wait_limit;
-        loop {
-            match self.cx.wait(serial, 20_000_000) {
-                Ok(()) => return Ok(()),
-                Err(vk::Result::TIMEOUT) if Instant::now() < limit => {}
-                Err(vk::Result::TIMEOUT) => {
-                    return Err("Vulkan completion timed out; fix: recover the device".into());
-                }
-                Err(e) => return Err(ffi::failure(e)),
-            }
-        }
+        })
     }
 
     /// Records and submits one frame's work. `Err((refusal, true))` means the work may have
@@ -366,7 +365,7 @@ impl VulkanDevice {
         frame: &Frame,
         staged: &Objects,
         pass_delta: &mut legacy::Cache,
-    ) -> Result<(), (Refusal, bool)> {
+    ) -> Result<present::Presentation, (Refusal, bool)> {
         let unavailable = |reason: String| {
             (
                 Refusal {
@@ -377,17 +376,13 @@ impl VulkanDevice {
             )
         };
         self.settle();
-        if !self.lost && self.flight.len() == 3 {
+        if self.loss.is_none() && self.flight.len() == 3 {
             match self.wait_oldest() {
                 Ok(()) => self.settle(),
-                Err(reason) => self.lose(reason),
+                Err(reason) => self.mark_lost(reason),
             }
         }
-        if self.lost {
-            return Err(unavailable(
-                "Vulkan device lost; fix: recover and rebuild".into(),
-            ));
-        }
+        self.surface_live().map_err(unavailable)?;
         if self.flight.len() == 3 {
             return Err(unavailable(
                 "Vulkan queue unavailable; fix: advance or recover completion".into(),
@@ -397,12 +392,21 @@ impl VulkanDevice {
             .serial
             .checked_add(1)
             .ok_or_else(|| unavailable("Vulkan serial exhausted".into()))?;
+        let mut batch = if self.surfaces.is_empty() {
+            present::Presentation::default()
+        } else {
+            self.acquire_surfaces(frame).map_err(|r| (r, false))?
+        };
+        if !batch.skipped.is_empty() && batch.pictures.is_empty() && !encode::has_work(frame, false)
+        {
+            return Ok(batch);
+        }
         let encoder = match self.cx.begin() {
             Ok(encoder) => encoder,
             Err(e) => return Err((self.stopped(0, e.into()), false)),
         };
         self.counters.command_buffers(1);
-        let mut recording = encode::Recording::new(&self.hazards);
+        let mut recording = encode::Recording::new(&self.hazards, &batch.pictures);
         let resources = Resources {
             live: &self.objects,
             staged,
@@ -419,19 +423,28 @@ impl VulkanDevice {
             &mut passes,
             &mut self.counters,
         );
-        let encode::Recording { access, transfers } = recording;
+        let encode::Recording {
+            access, transfers, ..
+        } = recording;
         let hazards = access.changes;
         let ended = recorded.and_then(|()| self.cx.end(&encoder).map_err(|e| (0, e.into())));
         if let Err((index, e)) = ended {
+            #[cfg(all(test, feature = "surface-tests"))]
+            if self.cx.trace.borrow().seed == trace::Seed::ForgetCredit {
+                self.surfaces
+                    .values_mut()
+                    .for_each(present::Surface::forget_credit);
+            }
             drop(encoder);
             self.belt.abort(transfers);
             return Err((self.stopped(index, e), false));
         }
-        match self.cx.submit(&encoder, serial) {
+        match self.cx.submit(&encoder, serial, &batch) {
             Ok(()) => {}
-            Err(vk::Result::ERROR_DEVICE_LOST) => {
+            Err(ffi::SubmitError::Queue(vk::Result::ERROR_DEVICE_LOST)) => {
                 // The submission counts as made: it is refused, and kept until lost-device
                 // teardown behind the older submissions the loss faults.
+                self.uncertain_surfaces(&batch, serial);
                 let refusal = self.stopped(0, vk::Result::ERROR_DEVICE_LOST.into());
                 self.serial = serial;
                 self.flight.push_back(Flight {
@@ -443,7 +456,7 @@ impl VulkanDevice {
                 });
                 return Err((refusal, true));
             }
-            Err(e) => {
+            Err(ffi::SubmitError::Before(e) | ffi::SubmitError::Queue(e)) => {
                 drop(encoder);
                 self.belt.abort(transfers);
                 return Err((self.stopped(0, e.into()), false));
@@ -465,7 +478,8 @@ impl VulkanDevice {
             _unaccepted_passes: None,
             transfers,
         });
-        Ok(())
+        self.present(&mut batch);
+        Ok(batch)
     }
 
     fn run(&mut self, id: SubmissionId, frame: &Frame) -> Result<(), Refusal> {
@@ -479,16 +493,19 @@ impl VulkanDevice {
             Ok(staged) => staged,
             Err((index, e)) => return Err(self.stopped(index, e)),
         };
-        if encode::has_work(frame) {
-            if let Err((refusal, submitted)) = self.submit_work(id, frame, &staged, &mut pass_delta)
-            {
-                if submitted {
-                    let serial = self.serial;
-                    self.retired
-                        .extend(staged.into_values().map(|object| (serial, object)));
+        let mut batch = present::Presentation::default();
+        if encode::has_work(frame, true) {
+            match self.submit_work(id, frame, &staged, &mut pass_delta) {
+                Ok(b) => batch = b,
+                Err((refusal, submitted)) => {
+                    if submitted {
+                        let serial = self.serial;
+                        self.retired
+                            .extend(staged.into_values().map(|object| (serial, object)));
+                    }
+                    drop(pass_delta);
+                    return Err(refusal);
                 }
-                drop(pass_delta);
-                return Err(refusal);
             }
             #[cfg(test)]
             if self.cx.trace.borrow().seed == trace::Seed::ExtraSubmit {
@@ -528,9 +545,24 @@ impl VulkanDevice {
                 _ => {}
             }
         }
+        #[cfg(all(test, feature = "surface-tests"))]
+        if self.cx.trace.borrow().seed == trace::Seed::RefuseExecuted && batch.has_fault() {
+            return Err(Refusal {
+                command_index: 0,
+                reason: "present failed after execution".into(),
+            });
+        }
         self.reply(id, ReplyBody::Committed);
+        self.answer_presents(id, batch);
         Ok(())
     }
+}
+
+/// A completion that cannot be read takes the device as lost, and its fault says to recover.
+fn inspection(e: vk::Result) -> String {
+    format!(
+        "Vulkan completion could not be read ({e:?}) and the device is taken as lost; fix: recover and rebuild"
+    )
 }
 
 fn identity(cx: &ffi::Context) -> AdapterIdentity {
@@ -564,30 +596,8 @@ impl Device for VulkanDevice {
     }
 }
 
-impl Drop for VulkanDevice {
-    /// Releases in-flight work once the queue is idle or the device is lost. When neither is
-    /// established, everything the queue may still use, and the device, is kept.
-    fn drop(&mut self) {
-        if self.flight.is_empty() && self.retired.is_empty() {
-            return;
-        }
-        match self.cx.idle() {
-            Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST) => {}
-            Err(_) => {
-                std::mem::forget(std::mem::take(&mut self.flight));
-                std::mem::forget(std::mem::take(&mut self.retired));
-                std::mem::forget(std::mem::take(&mut self.objects));
-                std::mem::forget(std::mem::take(&mut self.passes));
-                std::mem::forget(std::mem::take(&mut self.belt));
-                std::mem::forget(self.cx.clone());
-            }
-        }
-    }
-}
-
 #[cfg(test)]
-#[path = "../tests/support/model.rs"]
-mod model;
+use ffi::model;
 #[cfg(test)]
 #[path = "../tests/support/profile_tests.rs"]
 mod profile_tests;
@@ -610,3 +620,11 @@ mod lifetimes;
 #[cfg(all(test, feature = "corpus"))]
 #[path = "../tests/support/qualification.rs"]
 mod qualification;
+
+#[cfg(all(test, feature = "surface-tests"))]
+#[path = "../tests/support/surface_boundary.rs"]
+mod surface_boundary;
+
+#[cfg(all(test, feature = "surface-tests"))]
+#[path = "../tests/support/surfaces.rs"]
+mod surfaces;

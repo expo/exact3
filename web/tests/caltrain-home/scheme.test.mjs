@@ -286,40 +286,62 @@ test.skipIf(!publication)('scheme-only publication keeps request transport and t
 }, 15_000);
 
 for (const mode of ['release', 'development']) {
-  test.skipIf(!publication)(`${mode} keeps an outer scheme choice private during a nested focus turn`, async () => {
+  test.skipIf(!publication)(`${mode} publishes dialog focus actions only after the outer turn accepts`, async () => {
     const browser = await suiteBrowser();
-    const readings = [];
     try {
       for (const rows of [8, 64]) {
         const site = serve(join(publication, `scheme-late-${mode}-${rows}`));
         try {
-          for (const [refused, seeded] of [[true, false], [false, false], [true, true]]) {
+          for (const [refused, seeded] of [['outer', false], ['focus', false], [null, false], ['outer', true]]) {
             const page = await browser.newPage();
             try {
               await page.addInitScript(countCookies);
-              if (refused) await page.addInitScript(() => {
-                self.timerAttempts = 0;
+              if (refused) await page.addInitScript(refused => {
+                self.timerArms = [];
                 self.exactClock = {
                   now: () => 0,
                   clear() {},
                   set() {
-                    if (++self.timerAttempts === 2) throw Error('Outer timer refused');
+                    // The outer action only opens the dialog. The focus action also paints its count.
+                    const arm = document.querySelector('[data-testid=focused]').textContent === '0'
+                      ? 'outer' : 'focus';
+                    self.timerArms.push(arm);
+                    if (arm === refused) throw Error(`Refused ${arm} timer arm`);
                     return 1;
                   },
                 };
-              });
+              }, refused);
+              const errors = [];
+              page.on('pageerror', error => errors.push(error.message));
               if (seeded) await interceptPublication(page, site.url.href,
-                'const previousScheme=schemeNext;schemeNext=undefined;', 'const previousScheme=schemeNext;');
+                'if(dialogBusy){dialogBusy.push(body);return;}',
+                'if(dialogBusy){queueMicrotask(()=>turn(body));return;}');
               await page.goto(site.url.href);
               expect(await page.getByTestId('retained').count()).toBe(rows);
-              const outcome = await page.evaluate(() => self.pressAndCount('open-dialog'));
-              expect(await page.getByTestId('dialog-input').evaluate(node => document.activeElement === node)).toBe(true);
-              expect(await page.getByTestId('focused').textContent()).toBe('1');
-              if (refused) expect(await page.evaluate(() => self.timerAttempts)).toBe(2);
+              const outcome = await page.evaluate(async () => {
+                document.querySelector('[data-testid=open-dialog]').focus();
+                const {ms} = self.pressAndCount('open-dialog');
+                await new Promise(requestAnimationFrame);
+                return {
+                  ms, writes: self.cookieWrites, arms: self.timerArms,
+                  focused: document.querySelector('[data-testid=focused]').textContent,
+                  active: document.activeElement.dataset.testid,
+                  open: document.querySelector('dialog').open,
+                  scheme: getComputedStyle(document.documentElement).colorScheme,
+                };
+              });
+              console.log(JSON.stringify({mode, rows, refused, seeded, ...outcome}));
+              const rolledBack = refused === 'outer';
+              expect(outcome.open).toBe(!rolledBack);
+              expect(outcome.active).toBe(rolledBack ? 'open-dialog' : 'dialog-input');
+              // A focus timer can refuse after the focus count paints. Paint recovery has its own awaited case.
+              if (refused !== 'focus') expect(outcome.focused).toBe(rolledBack && !seeded ? '0' : '1');
+              expect(outcome.scheme).toBe(rolledBack ? 'light dark' : 'dark');
+              expect(outcome.writes).toBe(rolledBack ? 0 : 1);
+              expect((await page.context().cookies()).map(cookie => cookie.value)).toEqual(rolledBack ? [] : ['dark']);
+              if (refused) expect(outcome.arms).toEqual(rolledBack ? ['outer'] : ['outer', 'focus']);
               else await page.waitForFunction(() => document.querySelector('[data-testid=beats]').textContent === '1');
-              const scheme = await rootScheme(page);
-              readings.push([rows, refused, seeded, scheme, outcome.writes]);
-              console.log(JSON.stringify({mode, rows, refused, seeded, scheme, ...outcome}));
+              expect(errors).toEqual([]);
             } finally {
               await page.context().close();
             }
@@ -328,9 +350,6 @@ for (const mode of ['release', 'development']) {
           site.stop(true);
         }
       }
-      expect(readings).toEqual([8, 64].flatMap(rows => [
-        [rows, true, false, 'light dark', 0], [rows, false, false, 'dark', 1], [rows, true, true, 'dark', 1],
-      ]));
     } finally {
       await browser.close();
     }

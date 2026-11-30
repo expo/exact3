@@ -18,7 +18,55 @@ impl<D: DataSource> Runner<D> {
         result
     }
 
-    fn apply_in(&mut self, mut ops: Vec<exact_kernel::Op>) -> Result<CommitReceipt, RunnerError> {
+    /// A plan with a list commits through its lists entry, which carries a reorder's queued
+    /// patches and may stage the commit. Any other plan commits in one phase: the kernel
+    /// validates the whole batch before its first write, so nothing is ever undone, and
+    /// the product links neither a staged commit nor what undoes one (LLP 1172 P9).
+    fn apply_in(&mut self, ops: Vec<exact_kernel::Op>) -> Result<CommitReceipt, RunnerError> {
+        match self.list_feedback {
+            Some(entry) => (entry.apply)(self, ops),
+            None => self.apply_once(ops),
+        }
+    }
+
+    fn apply_once(&mut self, mut ops: Vec<exact_kernel::Op>) -> Result<CommitReceipt, RunnerError> {
+        let _roles = self.bind_roles(); // Its own (LLP 1121 stage 5).
+        let change = self.router_change()?;
+        #[cfg(exact_native)]
+        self.check_dialog_commands(&ops, false)?;
+        let saved_notes = self.notes.clone();
+        let saved_renewed = self.renewed.clone();
+        let live_undo = self.prepare_live_times(&mut ops);
+        let axes = self.prepare_text_axes(&ops);
+        let next_batch = self.batch + 1;
+        let (language, direction) = self.document_facts();
+        let shown = std::mem::take(&mut self.shown);
+        #[cfg(test)]
+        let checked = self.refusal_checkpoint("apply");
+        #[cfg(not(test))]
+        let checked = Ok(());
+        let committed = checked.and_then(|()| {
+            self.kernel
+                .apply_document(0, next_batch, &ops, Some((&language, direction)))
+                .map_err(RunnerError::from)
+        });
+        match committed {
+            Ok(receipt) => self.applied(ops, receipt, shown, axes, change, next_batch),
+            Err(error) => {
+                live_undo.restore(&mut self.live_times);
+                self.notes = saved_notes;
+                self.renewed = saved_renewed;
+                self.shown = shown;
+                Err(error)
+            }
+        }
+    }
+
+    /// The lists entry's commit ([`super::collection::ListEntries`]).
+    pub(super) fn apply_listed(
+        &mut self,
+        mut ops: Vec<exact_kernel::Op>,
+    ) -> Result<CommitReceipt, RunnerError> {
         let _roles = self.bind_roles(); // Its own (LLP 1121 stage 5).
                                         // The queued patches' colours stay kept until this commit marks them.
         let saved_reorder = self.reorder_ops.clone();
@@ -47,10 +95,10 @@ impl<D: DataSource> Runner<D> {
         let mut axes = self.prepare_text_axes(&ops);
         let next_batch = self.batch + 1;
         let (language, direction) = self.document_facts();
-        let mut shown = std::mem::take(&mut self.shown);
+        let shown = std::mem::take(&mut self.shown);
         let restore_pre_commit =
             |runner: &mut Self, undos: Vec<super::live_time::LiveUndo>, shown| {
-                runner.kernel.abort_document_commit();
+                runner.abort_staged();
                 for undo in undos.into_iter().rev() {
                     undo.restore(&mut runner.live_times);
                 }
@@ -66,7 +114,7 @@ impl<D: DataSource> Runner<D> {
             restore_pre_commit(self, live_undos, shown);
             return Err(error);
         }
-        let mut receipt = if self.reorder_needs_reconcile(&ops) {
+        let receipt = if self.reorder_needs_reconcile(&ops) {
             if let Err(e) =
                 self.kernel
                     .begin_document_commit(0, next_batch, &ops, Some((&language, direction)))
@@ -125,7 +173,29 @@ impl<D: DataSource> Runner<D> {
                 }
             }
         };
-        self.batch = next_batch;
+        self.applied(ops, receipt, shown, axes, change, next_batch)
+    }
+
+    /// Put the tree back as it was before a refused staged commit.
+    pub(super) fn abort_staged(&mut self) {
+        #[cfg(test)]
+        if self.keeps_refused_tree() {
+            return;
+        }
+        self.kernel.abort_document_commit();
+    }
+
+    /// What follows a commit the kernel accepted as batch `batch`.
+    fn applied(
+        &mut self,
+        ops: Vec<exact_kernel::Op>,
+        mut receipt: CommitReceipt,
+        mut shown: crate::instance::collection::shown::RowsShown,
+        axes: Option<super::text_axes::AxesBefore>,
+        change: Option<super::router::RouterChange>,
+        batch: u64,
+    ) -> Result<CommitReceipt, RunnerError> {
+        self.batch = batch;
         shown.extend(std::mem::take(&mut self.shown));
         let renewed = self.settle_shown(shown, &mut receipt);
         self.tally(&ops, &receipt.touched);
@@ -146,16 +216,30 @@ impl<D: DataSource> Runner<D> {
         }
         self.commit_router(change);
         self.retire_holds();
-        // The font rows' presented values (LLP 1019 §13 D10).
-        if let Some(tail) = self.settle_text_axes(axes, &receipt)? {
-            take_tail(&mut receipt, tail);
+        self.settle_axes_tail(axes, receipt)
+    }
+
+    /// The font rows' presented values (LLP 1019 §13 D10), once the document's commit has
+    /// stood. Nothing puts that commit back, so an error here says the turn is committed.
+    pub(super) fn settle_axes_tail(
+        &mut self,
+        axes: Option<super::text_axes::AxesBefore>,
+        mut receipt: CommitReceipt,
+    ) -> Result<CommitReceipt, RunnerError> {
+        match self.settle_text_axes(axes, &receipt) {
+            Ok(Some(tail)) => take_tail(&mut receipt, tail),
+            Ok(None) => {}
+            Err(error) => {
+                let error = Box::new(error);
+                return Err(RunnerError::Committed { error });
+            }
         }
         Ok(receipt)
     }
 }
 
 /// One receipt for a commit and the one that followed it in the same apply.
-pub(super) fn take_tail(receipt: &mut CommitReceipt, tail: CommitReceipt) {
+fn take_tail(receipt: &mut CommitReceipt, tail: CommitReceipt) {
     receipt.batch = tail.batch;
     receipt.epoch = tail.epoch;
     for key in tail.touched {

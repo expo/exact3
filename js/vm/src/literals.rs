@@ -170,6 +170,130 @@ impl Realm {
         self.copy_data(target, source, &[], true, host).map(drop)
     }
 
+    /// Creates an object literal from a leading spread followed by a run of
+    /// distinct named data properties (`{ ...source, k1: v1, ... }`). When
+    /// `source` is plain shaped storage with no accessors and the combined
+    /// property count fits a shape, transitions and allocates once without
+    /// rewriting an empty target.
+    ///
+    /// It pays what the instructions it replaces pay, in their order, and
+    /// never more: whether the source and the names suit it is decided
+    /// before any debit; it then pays for the source's fields as the spread
+    /// does before reading them, and for the names as the definitions do.
+    /// A source with no field leaves the definitions an empty object, which
+    /// takes the layout's shape for the count of its names and no work on
+    /// their bytes: so does this. Where it declines, the spread and the
+    /// definitions run from the point reached, each paying only what it
+    /// has not.
+    pub(super) fn object_from_spread(
+        &mut self,
+        source: V,
+        layout: usize,
+        first: usize,
+        host: &mut dyn Host,
+    ) -> Run<V> {
+        let program = self.program()?;
+        let keys = &program.shapes[layout];
+        let k = keys.len();
+        let name = |id: u32| match &program.constants[id as usize] {
+            verify::Literal::String(bytes) => bytes.as_slice(),
+            verify::Literal::Word(_) => unreachable!("a shape names string constants"),
+        };
+        let suited = keys.iter().all(|&id| name(id).len() <= atoms::LONGEST)
+            && !self.state.shapes.full()
+            && !self.seeded(counts::Seed::SpreadHelper)
+            && !self.seeded(counts::Seed::FieldDefine)
+            && !self.seeded(counts::Seed::SpreadAccessors)
+            && !self.seeded(counts::Seed::SpreadAttributeRows);
+        let storage = if suited {
+            self.plain_storage(source)?
+        } else {
+            None
+        };
+        // The layout's shape, where the source has no field and its names
+        // have one: what the definitions give an empty object.
+        let mut whole = None;
+        let fields = match storage {
+            Some(own) => match (self.object_shape(own)?, self.state.layouts[layout]) {
+                (shape::DICTIONARY, _) | (shape::ShapeId(0), shape::DICTIONARY) => None,
+                (shape, named) => {
+                    let seeded = self.seeded(counts::Seed::SpreadNameBytes);
+                    whole = (shape == shape::ShapeId(0) && !seeded).then_some(named);
+                    Some((own, self.field_count(own)?))
+                }
+            },
+            None => None,
+        };
+        let Some((own, src_fields)) = fields.filter(|(_, fields)| fields + k <= 64) else {
+            let object = self.empty_object()?;
+            self.root(object)?;
+            self.spread_object(object, source, host)?;
+            self.define_fields(object, layout, first, false, host)?;
+            return Ok(object);
+        };
+        let src_shape = self.object_shape(own)?;
+        if let Some(shape) = whole {
+            self.pay_sized(k)?;
+            self.doing(k);
+            let mut pairs = [V::UNDEFINED; 128];
+            for (pair, value) in pairs.chunks_exact_mut(2).zip(&self.regs[first..first + k]) {
+                pair[1] = *value;
+            }
+            #[cfg(debug_assertions)]
+            counts::bump(&self.state.counts.ordinary_fields, k as u64);
+            return self.pack_object(shape, &pairs[..2 * k], None);
+        }
+        self.pay_sized(src_fields)?;
+        self.doing(src_fields);
+        let mut pairs = self.shaped_pairs(own)?;
+        if pairs
+            .chunks_exact(2)
+            .any(|p| p[1].handle_id(K::Getter).is_some())
+        {
+            // The spread has paid as much when it finds an accessor, and
+            // goes on as its helper does.
+            let object = self.empty_object()?;
+            self.root(object)?;
+            self.copy_data(object, source, &[], true, host)?;
+            self.define_fields(object, layout, first, false, host)?;
+            return Ok(object);
+        }
+        // The names, to the debit one count of fields and names would make.
+        let units = |n: usize| n.div_ceil(work::WORK_PER_FUEL as usize);
+        let rest = units(src_fields + k) - units(src_fields);
+        self.pay_sized(rest * work::WORK_PER_FUEL as usize)?;
+        self.doing(k);
+        let mut final_shape = src_shape;
+        for (i, &id) in keys.iter().enumerate() {
+            let bytes = name(id);
+            self.pay_work(bytes.len())?;
+            let val = self.regs[first + i];
+            if let Some(slot) = self.shaped_slot(final_shape, Key::Name(bytes))? {
+                pairs[slot - 1] = if self.seeded(counts::Seed::SpreadValueDropped) {
+                    V::UNDEFINED
+                } else {
+                    val
+                };
+            } else {
+                final_shape = self.transition(final_shape, bytes)?;
+                if final_shape == shape::DICTIONARY {
+                    // The shape table has no room for a name: the object is
+                    // the spread's, and the definitions, paid for, define
+                    // every name on it.
+                    let pairs = self.shaped_pairs(own)?;
+                    let object = self.pack_object(src_shape, &pairs, None)?;
+                    self.root(object)?;
+                    self.define_fields(object, layout, first, true, host)?;
+                    return Ok(object);
+                }
+                pairs.extend([V::UNDEFINED, val]);
+            }
+        }
+        #[cfg(debug_assertions)]
+        counts::bump(&self.state.counts.ordinary_fields, k as u64);
+        self.pack_object(final_shape, &pairs, None)
+    }
+
     /// With `paid`, a sparse source's keys are paid for before they are
     /// read (`key_slots`).
     fn copy_data(

@@ -38,6 +38,9 @@ close then a torn head | second | close | sync slots | open | write root | 4
 close then a torn head | second | close | sync slots | slice | create run | 4
 close then a torn head | second | close | sync slots | slice | dirsync incarnation | 4
 close then a torn head | second | close | sync slots | the end | after the leg | 4
+close then a torn head | second | close | the end | slice | create run | 4
+close then a torn head | second | close | the end | slice | dirsync incarnation | 4
+close then a torn head | second | close | the end | the end | after the leg | 4
 close then a torn head | second | relaxed reply | the end | open | create log | 4
 close then a torn head | second | relaxed reply | the end | open | dirsync incarnation | 4
 close then a torn head | second | relaxed reply | the end | open | sync log | 4
@@ -868,6 +871,12 @@ recovery | second | open | sync slots | slice | create run | 4
 recovery | second | open | sync slots | slice | dirsync incarnation | 4
 recovery | second | open | sync slots | slice | unlink log | 4
 recovery | second | open | sync slots | the end | after the leg | 4
+recovery | second | open | unlink log | open | sync slots | 4
+recovery | second | open | unlink log | open | write head | 4
+recovery | second | open | unlink log | slice | create run | 4
+recovery | second | open | unlink log | slice | dirsync incarnation | 4
+recovery | second | open | unlink log | slice | unlink log | 4
+recovery | second | open | unlink log | the end | after the leg | 4
 recovery | second | open | write log | open | create log | 1
 recovery | second | open | write log | open | dirsync incarnation | 4
 recovery | second | open | write log | open | sync log | 4
@@ -892,14 +901,10 @@ recovery | second | relaxed reply | the end | open | write root | 4
 recovery | second | relaxed reply | the end | slice | create run | 4
 recovery | second | relaxed reply | the end | slice | dirsync incarnation | 4
 recovery | second | relaxed reply | the end | the end | after the leg | 4
-recovery | second | staging | create run | open | sync slots | 4
-recovery | second | staging | create run | open | write head | 4
 recovery | second | staging | create run | slice | create run | 4
 recovery | second | staging | create run | slice | dirsync incarnation | 4
 recovery | second | staging | create run | slice | unlink run | 4
 recovery | second | staging | create run | the end | after the leg | 4
-recovery | second | staging | dirsync incarnation | open | sync slots | 4
-recovery | second | staging | dirsync incarnation | open | write head | 4
 recovery | second | staging | dirsync incarnation | slice | create run | 4
 recovery | second | staging | dirsync incarnation | slice | dirsync incarnation | 4
 recovery | second | staging | dirsync incarnation | slice | unlink run | 4

@@ -28,6 +28,8 @@ fn notes(maxima: bool) -> (Plan, Declaration) {
     let outcome = b.option(failure);
     let none = b.constant(&Value::Option(None));
     let result = b.slot("saved", outcome, none);
+    let mutation_result = b.slot("response", outcome, none);
+    b.mutation("response", mutation_result, failure);
     let bool_ty = b.primitive(TypeKind::Bool);
     let disabled = b.constant(&Value::Bool(false));
     let enabled = b.constant(&Value::Bool(true));
@@ -38,18 +40,28 @@ fn notes(maxima: bool) -> (Plan, Declaration) {
     let mut number_bytes = [0; 8];
     number_bytes[7] = Opcode::Unit as u8;
     let number = b.constant(&Value::Number(f64::from_le_bytes(number_bytes)));
+    let pitch = b.constant(&Value::Number(48.0));
+    b.string_enum(&["id".into()]);
     let root = b.node(0, None, None, 0, &[], &[], None);
     let list = b.node(
         4,
         Some(root),
         None,
         1,
-        &[BindingsRow {
-            kind: BindingKind::Prop,
-            id: 37, // Virtualized
-            expr: enabled,
-            written: true,
-        }],
+        &[
+            BindingsRow {
+                kind: BindingKind::Prop,
+                id: 37, // Virtualized
+                expr: enabled,
+                written: true,
+            },
+            BindingsRow {
+                kind: BindingKind::Prop,
+                id: 79, // Estimated item height
+                expr: pitch,
+                written: true,
+            },
+        ],
         &[],
         None,
     );
@@ -94,7 +106,11 @@ fn notes(maxima: bool) -> (Plan, Declaration) {
         action: b.action(
             name,
             &[],
-            &[],
+            if name == "add" {
+                std::slice::from_ref(&mutation_result)
+            } else {
+                &[]
+            },
             if result.is_some() { named_body } else { body },
         ),
         statement_offset: 6,
@@ -343,6 +359,113 @@ fn key_field_requires_string_type() {
 }
 
 #[test]
+fn collection_key_excludes_string_enums() {
+    assert_refused(Refusal::Key, |plan, decl| {
+        plan.fields[decl.key.0 as usize].ty = TypesId(
+            plan.types
+                .iter()
+                .position(|ty| ty.kind == TypeKind::String && ty.fields.len > 0)
+                .unwrap() as u32,
+        );
+    });
+}
+
+#[test]
+fn collection_region_inherits_its_list_arm() {
+    assert_refused(Refusal::Region, |plan, decl| {
+        plan.regions[decl.region.0 as usize].arm = Some(ArmsId(0));
+    });
+}
+
+#[test]
+fn collection_pitch_matches_its_list_height_estimate() {
+    assert_refused(Refusal::Pitch, |_, decl| decl.pitch = 96.0);
+}
+
+#[test]
+fn a_mutation_cannot_write_a_collection_result_slot() {
+    assert_refused(Refusal::ResultSlot, |plan, decl| {
+        plan.mutations[0].slot = decl.sites[1].result.unwrap();
+    });
+}
+
+#[test]
+fn an_action_cannot_write_a_collection_pending_slot() {
+    assert_refused(Refusal::ResultSlot, |plan, decl| {
+        plan.writes[0].slot = decl.sites[1].pending.unwrap();
+    });
+}
+
+fn append_code(plan: &mut Plan, asm: Asm) -> Code {
+    let bytes = asm.finish();
+    let code = Code {
+        offset: plan.code.len() as u32,
+        len: bytes.len() as u32,
+    };
+    plan.code.to_mut().extend_from_slice(&bytes);
+    code
+}
+
+#[test]
+fn branching_argument_must_span_both_returns() {
+    let (mut plan, mut decl) = notes(false);
+    let mut asm = Asm::new();
+    let otherwise = asm.label();
+    let a = plan.strings.len() as u32;
+    plan.strings.extend(["a".into(), "b".into()]);
+    asm.bool(true)
+        .jump_if_false(otherwise)
+        .str(StrId(a))
+        .simple(Opcode::Return);
+    asm.place(otherwise).str(StrId(a + 1));
+    let whole = append_code(&mut plan, asm);
+    assert_eq!(whole.len, 19);
+    let control = CollectionPlan::encode(&plan, std::slice::from_ref(&decl)).unwrap();
+    let (_, body) = split(&control);
+    let actual = [
+        whole,
+        Code {
+            offset: whole.offset,
+            len: 13,
+        },
+        Code {
+            offset: whole.offset + 13,
+            len: 6,
+        },
+    ]
+    .map(|code| {
+        decl.sites[2].argument = code;
+        (
+            CollectionPlan::encode(&plan, std::slice::from_ref(&decl)).err(),
+            CollectionPlan::decode(
+                &envelope(&declaration_block(std::slice::from_ref(&decl)), body),
+                Admission::Open,
+            )
+            .err(),
+        )
+    });
+    let bad = || Some(named(Refusal::Argument));
+    assert_eq!(actual, [(None, None), (bad(), bad()), (bad(), bad())]);
+}
+
+#[test]
+fn argument_parameter_bounds_match_the_ordinary_action_validator() {
+    let (mut plan, mut decl) = notes(false);
+    let mut asm = Asm::new();
+    asm.load_param(0);
+    let code = append_code(&mut plan, asm);
+    let action = decl.sites[2].action;
+    let mut ordinary = plan.clone();
+    assert_eq!(ordinary.action(action).params.len, 0);
+    ordinary.actions[action.0 as usize].body = code;
+    assert_eq!(Plan::decode(&ordinary.encode()), Ok(ordinary));
+
+    decl.sites[2].argument = code;
+    let bytes = CollectionPlan::encode(&plan, &[decl]).unwrap();
+    assert!(CollectionPlan::decode(&bytes, Admission::Open).is_ok());
+}
+
+#[test]
 fn argument_cannot_start_at_the_final_return() {
     assert_refused(Refusal::Argument, |_, decl| {
         let code = &mut decl.sites[0].argument;
@@ -499,7 +622,7 @@ fn a_reader_without_the_port_names_the_collection() {
 #[test]
 fn in_place_consumers_refuse_the_collection_by_name() {
     let (plan, decl) = notes(false);
-    let block = declaration_block(&[decl.clone()]);
+    let block = declaration_block(std::slice::from_ref(&decl));
     let bytes = envelope(&block, b"invalid v6");
     let declaration_end = 16 + block.len();
     assert_eq!(
@@ -569,7 +692,8 @@ fn malformed_envelopes_are_refused_before_the_body() {
         Err(Error::Format(PlanError::TrailingBytes(1)))
     );
 
-    let cases: &[(Refusal, fn(&mut Declaration))] = &[
+    type RefusalCase = (Refusal, fn(&mut Declaration));
+    let cases: &[RefusalCase] = &[
         (Refusal::Authority, |d| d.authority = 1),
         (Refusal::Order, |d| d.order.push(KEY_ASCENDING)),
         (Refusal::Order, |d| d.order = vec![1]),

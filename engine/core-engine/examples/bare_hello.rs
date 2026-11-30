@@ -11,7 +11,7 @@ fn main() {
         Constraints::new(320 * 64, 640 * 64),
         "/",
         0.,
-        LINKS,
+        LINKS.in_column(exact_core_plan::StyleColumn::Web),
     )
     .unwrap();
     let revision = session.take_revision().unwrap();

@@ -45,18 +45,22 @@ impl Realm {
         value: V,
         host: &mut dyn Host,
     ) -> Run<()> {
-        if let Some(setter) = self.prepare_assignment(receiver, key, value, host)? {
+        if let Some(setter) = self.prepare_assignment(receiver, key, value, host, &mut None)? {
             self.callback(setter, receiver, &[value], host)?;
         }
         Ok(())
     }
 
-    fn prepare_assignment(
+    /// The setter an assignment calls, having made any other store; `walked`
+    /// holds the budget left and the reservation count where the walk passed
+    /// the whole chain without finding the key.
+    pub(super) fn prepare_assignment(
         &mut self,
         receiver: V,
         key: V,
         value: V,
         host: &mut dyn Host,
+        walked: &mut Option<(u64, u64)>,
     ) -> Run<Option<V>> {
         // The own properties a String object or a collection synthesizes (a
         // string's indices and length, the size accessor on Map.prototype and
@@ -130,6 +134,9 @@ impl Realm {
                 self.spend(1)?;
             }
         }
+        if current == V::NULL {
+            *walked = Some((self.remaining, self.reservations));
+        }
         if let Some(i) = index {
             return self.array_set(receiver, i, value).map(|()| None);
         }
@@ -142,7 +149,7 @@ impl Realm {
         value: V,
         host: &mut dyn Host,
     ) -> Run<()> {
-        if let Some(setter) = self.prepare_assignment(receiver, key, value, host)? {
+        if let Some(setter) = self.prepare_assignment(receiver, key, value, host, &mut None)? {
             self.dispatch_call(setter, receiver, vec![value], false, call::DISCARD, host)?;
         }
         Ok(())
@@ -241,15 +248,29 @@ impl Realm {
             std::cmp::Ordering::Equal => return Ok(false),
             std::cmp::Ordering::Greater => self.word(obj, K::Object, shape::INLINE + 1)?,
         };
-        let heap = &self.state.heap;
-        if heap.bytes(owner)?.len() + 8 > heap.capacity(owner)? {
-            return Ok(false);
+        let owner_len = self.state.heap.bytes(owner)?.len();
+        if owner_len + 8 <= self.state.heap.capacity(owner)? {
+            self.changed(obj);
+            let heap = &mut self.state.heap;
+            heap.extend_words(owner, 0, &[value])?;
+            heap.set_word(obj, 0, V::number(next.0 as f64))?;
+            return Ok(true);
         }
-        self.changed(obj);
-        let heap = &mut self.state.heap;
-        heap.extend_words(owner, 0, &[value])?;
-        heap.set_word(obj, 0, V::number(next.0 as f64))?;
-        Ok(true)
+        if count > shape::INLINE
+            && self.fuel_version() >= 11
+            && owner_len + 8 <= heap::CLASSES[heap::CLASSES.len() - 1]
+        {
+            let value = if self.seeded(counts::Seed::SlotAppendedUndefined) {
+                V::UNDEFINED
+            } else {
+                value
+            };
+            self.append_words(owner, 0, &[value])?;
+            self.changed(obj);
+            self.state.heap.set_word(obj, 0, V::number(next.0 as f64))?;
+            return Ok(true);
+        }
+        Ok(false)
     }
     pub(super) fn index(v: V) -> Option<usize> {
         let n = v.as_number()?;
@@ -350,7 +371,7 @@ impl Realm {
             {
                 let shape = self.state.layouts[b as usize];
                 let n = program.shapes[b as usize].len();
-                self.pack_object(shape, &vec![V::UNDEFINED; n * 2], None)?
+                self.pack_shaped(shape, std::iter::repeat_n(V::UNDEFINED, n), None)?
             }
             NewObject => {
                 let start = self.roots.len();
@@ -380,7 +401,12 @@ impl Realm {
                 use internal_methods::Lookup;
                 let named =
                     op == GetProp && matches!(obj.reference(), Some((K::Object | K::Instance, _)));
-                let before = self.state.fuel;
+                // A walk's cost is what it debits from the budget: the
+                // lifetime counter saturates. A lookup that reserved (made a
+                // prototype, say) is not remembered: a hit would pay for
+                // what is made once.
+                let before = self.remaining;
+                let reservations = self.reservations;
                 // A computed string or symbol key the realm may remember.
                 let keyed = match k {
                     Key::Word(v)
@@ -404,14 +430,13 @@ impl Realm {
                         Lookup::Ordinary(Some(self.slot_value(owner, offset)?))
                     }
                     None => {
-                        let reservations = self.reservations;
                         let (found, guarded, place) = if named {
                             self.lookup_walk::<true>(obj, k)?
                         } else {
                             self.lookup_walk::<false>(obj, k)?
                         };
                         if let (Some(key), Lookup::Ordinary(value)) = (keyed, &found) {
-                            let fuel = self.state.fuel - before;
+                            let fuel = before - self.remaining;
                             let place = match (value, place) {
                                 (None, _) => Some(None),
                                 (Some(_), Some(place)) => Some(Some(place)),
@@ -422,10 +447,43 @@ impl Realm {
                                 self.remember_keyed(obj, key, fuel, reservations, place)?;
                             }
                         }
+                        if op == GetElem && keyed.is_none() {
+                            if let (Lookup::Ordinary(value), Key::Word(key)) = (&found, k) {
+                                let fuel = before - self.remaining;
+                                let found = value.is_some();
+                                self.remember_array_keyed(
+                                    obj,
+                                    key,
+                                    fuel,
+                                    reservations,
+                                    found,
+                                    place,
+                                )?;
+                            }
+                        }
+                        if op == GetProp && !named {
+                            if let Lookup::Ordinary(value) = &found {
+                                let fuel = before - self.remaining;
+                                let found = value.is_some();
+                                self.remember_kind_read(
+                                    &program,
+                                    obj,
+                                    c,
+                                    d,
+                                    found,
+                                    place,
+                                    fuel,
+                                    reservations,
+                                )?;
+                            }
+                        }
                         let guarded =
                             guarded || (named && self.seeded(counts::Seed::AdmissionWalk));
-                        if guarded && matches!(found, Lookup::Ordinary(None)) {
-                            self.remember_absent(obj, c, d, self.state.fuel - before)?;
+                        if guarded
+                            && matches!(found, Lookup::Ordinary(None))
+                            && reservations == self.reservations
+                        {
+                            self.remember_absent(obj, c, d, before - self.remaining)?;
                         }
                         found
                     }
@@ -523,7 +581,11 @@ impl Realm {
                         return Ok(Control::Next);
                     }
                 }
-                self.dispatch_assignment(obj, key, value, host)?;
+                if obj.handle_id(K::Object).is_some() && !self.reference_path() {
+                    self.keyed_store(obj, key, value, host)?;
+                } else {
+                    self.dispatch_assignment(obj, key, value, host)?;
+                }
                 return Ok(Control::Next);
             }
             NewArray => self.record(K::Array, &[], None)?,
@@ -766,7 +828,13 @@ impl Realm {
                     return Err(type_error());
                 }
                 let key = self.to_property_key(key, host)?;
-                V::bool(self.has_property(object, Key::Word(key), host)?)
+                if matches!(object.reference(), Some((K::Object | K::Instance, _)))
+                    && !self.reference_path()
+                {
+                    V::bool(self.keyed_has(object, key, host)?)
+                } else {
+                    V::bool(self.has_property(object, Key::Word(key), host)?)
+                }
             }
             Getter => {
                 let cb = reg(b);
@@ -827,15 +895,19 @@ impl Realm {
             }
             InstanceOf => V::bool(self.instance_of(reg(b), reg(c), host)?),
             DefineFields => {
-                self.define_fields(reg(a), b as usize, base + c as usize, host)?;
+                self.define_fields(reg(a), b as usize, base + c as usize, false, host)?;
                 return Ok(Control::Next);
             }
             SpreadObject => {
                 self.spread_object(reg(a), reg(b), host)?;
                 return Ok(Control::Next);
             }
+            ObjectFromSpread => {
+                self.object_from_spread(reg(b), c as usize, base + d as usize, host)?
+            }
             ArrayIterator => self.array_iteration(reg(b), reg(c))?,
             NativeIterator => V::bool(self.steps_natively(reg(b), reg(c))?),
+            MaterializeIterator => self.materialize_iterator(reg(b), reg(c), reg(d))?,
             IteratorStep => {
                 let src = reg(b);
                 let i = Self::index(reg(c)).ok_or_else(type_error)?;

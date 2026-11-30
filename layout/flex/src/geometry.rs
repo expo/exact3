@@ -261,6 +261,9 @@ impl Container {
     pub fn basis(&self) -> [Option<U>; 2] {
         [0, 1].map(|a| self.inner[a].filter(|_| self.definite[a]))
     }
+    pub fn item_basis(&self) -> [Option<U>; 2] {
+        [self.inner[0], self.inner[1].filter(|_| self.definite[1])]
+    }
     pub fn sides(&self, axis: usize) -> [usize; 2] {
         let mut sides = axis_sides(axis, self.writing);
         if self.reverse[axis] {

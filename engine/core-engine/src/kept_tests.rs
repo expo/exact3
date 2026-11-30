@@ -105,10 +105,30 @@ pub(crate) struct Schedule {
     pub refused_takes: Vec<usize>,
 }
 
+/// Each shown node's carried columns, by the node's preorder ordinal: what no scene table
+/// presents is compared here.
+fn carried(host: &Host<'_>) -> Vec<String> {
+    let t = host.scene.tables();
+    let items: BTreeMap<u32, &exact_scene::Item> =
+        t.items.iter().map(|i| (i.node.node, i)).collect();
+    let mut pending: Vec<u32> = t.roots.iter().rev().copied().collect();
+    let (mut lines, mut ordinal) = (vec![], 0);
+    while let Some(id) = pending.pop() {
+        ordinal += 1;
+        let columns = host.engine.carried(id);
+        if !columns.is_empty() {
+            lines.push(format!("carried {ordinal} {columns:?}"));
+        }
+        pending.extend(items[&id].children.iter().rev());
+    }
+    lines
+}
+
 /// Everything a host and a later turn can see of an engine: its applied scene, what the
 /// session retains, and the texts it answers.
 pub(crate) fn seen(host: &mut Host<'_>) -> Vec<String> {
     let mut lines = normal(&host.scene.tables());
+    lines.extend(carried(host));
     #[cfg(debug_assertions)]
     if let Some(session) = &host.engine.session {
         lines.extend(session.retained().lines().map(String::from));

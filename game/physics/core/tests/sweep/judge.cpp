@@ -6,6 +6,7 @@
 #include <iostream>
 #include <sstream>
 #include <map>
+#include <set>
 #include <string>
 #include <tuple>
 #include "terrain.hpp"
@@ -37,6 +38,11 @@ struct Scene {
                     in >> v;
                 g.l = frame(q);
                 bodies.back().parts.push_back(g);
+            } else if (tag == "R") {
+                auto &ring = bodies.back().parts.back().ring;
+                float x, z;
+                in >> x >> z;
+                ring.push_back({x, 0, z});
             } else if (tag == "T") {
                 Tri t;
                 for (auto &v : t) {
@@ -48,9 +54,14 @@ struct Scene {
             } else
                 throw runtime_error("invalid geometry");
         }
+        for (const auto &body : bodies)
+            for (const auto &part : body.parts)
+                if (part.kind == 4 && part.ring.size() != 24)
+                    throw runtime_error("a cylinder needs 24 ring vertices");
         ground = regions(tri);
     }
 };
+#include "prescribed.hpp"
 struct Observation {
     uint32_t tick = 0, sub = 0, k = 0;
     double time = 0;
@@ -83,8 +94,29 @@ struct Report {
     int firstBadTick = -1, firstBadSub = -1, firstBadK = -1;
     double maxClearGap = 0;
 
-    vector<tuple<int,uint32_t,uint32_t>> clearHolds;
+    using Site = tuple<int,uint32_t,uint32_t>;
+    vector<Site> clearHolds;
+    struct Stop { float time; uint32_t peer; Pose root, owner; };
+    map<Site, Stop> adjacentBlock;
+    map<uint32_t, pair<uint32_t,float>> riders;
+    set<Site> unproved;
+    // Prescribed pairs a tick accepted uncertified at an exhausted budget,
+    // and the bodies attached to one of them in that tick, which follow its
+    // path.
+    set<Site> uncertain;
+    set<pair<int,uint32_t>> following;
     explicit Report(const string &p) : scene(p) {}
+    // Whether body `i`'s pair with the ground, which belongs to the root
+    // without parts of its own, was accepted uncertified in this tick.
+    bool ground_uncertain(int tick, size_t i) const {
+        if (following.count({tick, scene.bodies[i].id})) return true;
+        for (auto &g : scene.bodies)
+            if (g.parts.empty()) {
+                auto [low, high] = minmax(g.id, scene.bodies[i].id);
+                if (uncertain.count(Site{tick, low, high})) return true;
+            }
+        return false;
+    }
     void update(double d, int key, Observation o, bool init) {
         if (key >= (int)track.size())
             track.resize(key + 1);
@@ -102,7 +134,44 @@ struct Report {
             firstBadK = o.k;
         }
     }
+    // A paid attachment travels with its owner. Verify the rigid offset and
+    // the actual corners of the translation grid in that owner's frame.
+    bool live_stop(size_t i, const vector<Pose> &poses, const Stop &stop, bool held) const {
+        auto peer = find_if(scene.bodies.begin(), scene.bodies.end(),
+                            [&](const Body &b) { return b.id == stop.peer; });
+        if (peer == scene.bodies.end()) return false;
+        const auto &peer_pose = poses[peer - scene.bodies.begin()];
+        if (held && poses[i] == stop.root && peer_pose == stop.owner) return true;
+        auto rider = riders.find(scene.bodies[i].id);
+        if (rider == riders.end() || rider->second.second != stop.time) return false;
+        if (rider->second.first != stop.peer) {
+            auto carrier = riders.find(stop.peer);
+            if (carrier == riders.end() || carrier->second.first != rider->second.first ||
+                carrier->second.second > stop.time) return false;
+        }
+        auto owner = frame(stop.owner), now = frame(peer_pose), root = frame(stop.root);
+        auto ideal = now.place(owner.inv(root.c - owner.c));
+        double xyz[] = {ideal.x, ideal.y, ideal.z};
+        for (int j = 0; j < 3; ++j) {
+            float near = float(xyz[j]);
+            float other = nextafterf(near, xyz[j] < near ? -INFINITY : xyz[j] > near ? INFINITY : near);
+            if (poses[i][j] != near && poses[i][j] != other) return false;
+        }
+        const auto &parts = scene.bodies[i].parts;
+        if (parts.size() == 1 && parts[0].kind == 0 && parts[0].l.c.sq() == 0.) return true;
+        auto actual = frame(poses[i]);
+        for (int j = 0; j < 3; ++j)
+            if ((actual.v[j] - now.rot(owner.inv(root.v[j]))).sq() > 1e-11) return false;
+        return true;
+    }
     void see(const vector<Pose> &poses, Observation o, const vector<bool> &held) {
+        if (!adjacentBlock.empty()) for (size_t i=0; i<poses.size(); ++i) {
+            Site site{o.tick, o.sub, scene.bodies[i].id};
+            auto stop = adjacentBlock.find(site);
+            if (stop != adjacentBlock.end() && o.time > stop->second.time &&
+                !live_stop(i, poses, stop->second, held[i]))
+                adjacentBlock.erase(stop);
+        }
         if (poses == prev && !initial && none_of(held.begin(), held.end(), [](bool h){return h;}))
             return;
         if (trackPoint) {
@@ -115,7 +184,7 @@ struct Report {
             Frame f = frame(poses[b]);
             solids.emplace_back();
             for (auto &p : scene.bodies[b].parts)
-                solids.back().push_back({p.kind, p.h, f.compose(p.l)});
+                solids.back().push_back({p.kind, p.h, f.compose(p.l), &p.ring});
         }
         int key = 0;
         vector<double> gaps(held.size(), inf);
@@ -174,10 +243,14 @@ struct Report {
                             }
                         }
                         volum.see(d, o, key);
-                        update(d, key, o, initial);
+                        auto [low, high] = minmax(scene.bodies[i].id, scene.bodies[j].id);
+                        if (!uncertain.count(Site{o.tick, low, high}) &&
+                            !following.count({o.tick, low}) && !following.count({o.tick, high}))
+                            update(d, key, o, initial);
                         ++key;
                     }
             }
+            const bool loose = ground_uncertain(o.tick, i);
             for (auto &s : solids[i])
                 for (auto &r : scene.ground) {
                     if ((int)track.size() <= key)
@@ -233,7 +306,8 @@ struct Report {
                     if (front) {
                         terrain.see(u, o, key);
                     }
-                    update(front ? std::max(inside, u) : -inf, key, o, initial);
+                    if (!loose)
+                        update(front ? std::max(inside, u) : -inf, key, o, initial);
                     state.last = u;
                     ++key;
                 }
@@ -241,8 +315,14 @@ struct Report {
         for(size_t i=0;i<held.size();++i) {
             if (!held[i] || gaps[i] <= slop + 4.66e-10) continue;
             auto id = scene.bodies[i].id;
+            if (following.count({o.tick, id})) continue;
             maxClearGap = max(maxClearGap, gaps[i]);
-            clearHolds.emplace_back(o.tick, o.sub, id);
+            Site site{o.tick, o.sub, id};
+            clearHolds.push_back(site);
+            auto stop = adjacentBlock.find(site);
+            if (stop == adjacentBlock.end() || o.time < stop->second.time ||
+                !live_stop(i, poses, stop->second, true))
+                unproved.insert(site);
         }
         initial = false;
     }
@@ -260,6 +340,36 @@ struct Reader {
         return x;
     }
 };
+// A clear hold can be the last representable placement. Require a
+// material witness beyond the band at the immediately following clock.
+static void grid_stop(Reader &in, Report &r, int tick) {
+    auto sub = in.take<uint32_t>(), a = in.take<uint32_t>(), b = in.take<uint32_t>();
+    float t = in.take<float>(), next = in.take<float>();
+    if (next != std::nextafter(t, std::numeric_limits<float>::infinity()))
+        throw runtime_error("nonadjacent clock");
+    auto parts = [&](uint32_t id) -> const vector<Part>& {
+        for (const auto &body : r.scene.bodies) if (body.id == id) return body.parts;
+        throw runtime_error("unknown grid root");
+    };
+    Pose start[2];
+    bool clear = true, blocked = false;
+    for (int k=0; k<2; ++k) {
+        Pose p = in.take<Pose>(), q = in.take<Pose>();
+        if (k == 0) { start[0] = p; start[1] = q; }
+        auto lo = frame(p), hi = frame(q);
+        for (const auto &p : parts(a)) for (const auto &q : parts(b)) {
+            Solid s{p.kind,p.h,lo.compose(p.l)}, z{q.kind,q.h,hi.compose(q.l)};
+            if (k == 0) clear &= pair_margin(s,z) < -slop;
+            else blocked |= pair_margin(s,z,slop+4.66e-10,0) > 0 ||
+                            pair_margin(s,z,0,slop+4.66e-10) > 0;
+        }
+    }
+    for (int j=0; j<2; ++j) {
+        Report::Site site{tick, sub, j ? b : a};
+        if (clear && blocked) r.adjacentBlock[site] = {t, j ? a : b, start[j], start[1-j]};
+        else r.adjacentBlock.erase(site);
+    }
+}
 // A body can enter across the rim while already straddling the plane. In
 // that case the lowest point can come from behind. Follow a single point
 // whose passage through the open front is directly witnessed.
@@ -289,6 +399,8 @@ static void material_crossing(Report &r) {
                 z.h1 = -depth;
                 z.after = k;
             }
+            if (r.ground_uncertain(at.tick, z.body))
+                continue;
             r.terrain.see(depth, at, key);
             r.excess.see(depth - slop, at, key);
             if (depth > slop + 4.66e-10 && r.firstBadTick < 0) {
@@ -320,6 +432,15 @@ void run(const string &stem, bool second = false) {
             accepted.insert(accepted.end(), trial.begin(), trial.end());
             accepted.push_back(at);
             trial.clear();
+        } else if (tag == 6) {
+            trial.push_back(at);
+            b.f.seekg(12, ios::cur);
+        } else if (tag == 7) {
+            trial.push_back(at);
+            b.f.seekg(8, ios::cur);
+        } else if (tag == 5) {
+            trial.push_back(at);
+            b.f.seekg(5*4 + 4*28, ios::cur);
         } else if (tag == 1 || tag == 4) {
             b.take<uint32_t>();
             trial.push_back(at);
@@ -339,6 +460,20 @@ void run(const string &stem, bool second = false) {
     for (auto offset : accepted) {
         b.f.seekg(offset);
         auto tag = b.take<uint32_t>();
+        if (tag == 6) {
+            auto root=b.take<uint32_t>(), owner=b.take<uint32_t>();
+            r.riders[root]={owner,b.take<float>()};
+            for (auto &[tick, low, high] : r.uncertain)
+                if (tick == o.tick && (low == owner || high == owner))
+                    r.following.insert({o.tick, root});
+            continue;
+        }
+        if (tag == 5) { grid_stop(b,r,o.tick); continue; }
+        if (tag == 7) {
+            auto low = b.take<uint32_t>(), high = b.take<uint32_t>();
+            r.uncertain.insert(Report::Site{o.tick, low, high});
+            continue;
+        }
         if (tag == 2) {
             for (auto &p : poses)
                 p = b.take<Pose>();
@@ -384,6 +519,7 @@ void run(const string &stem, bool second = false) {
                 o.time = start + (end - start) * (n ? double(k) / n : 0);
                 r.see(poses, o, held);
             }
+        r.riders.clear();
     }
     if (!r.trackPoint && r.raw.value > slop && r.interior.value > 0 && r.excess.value <= 4.66e-10)
         return run(stem,true);
@@ -398,8 +534,9 @@ void run(const string &stem, bool second = false) {
         auto [tick, sub, body] = *it;
         if (it != r.clearHolds.begin()) cout << ",";
         cout << tick << "/" << sub << "/" << body;
+        if (!r.unproved.count(*it)) cout << "@grid";
     }
-    cout << "\n";
+    cout << (wrongful_refusal(r.scene, stem) ? " refused" : "") << "\n";
 }
 int main(int argc, char **argv) {
     for (int i=1; i<argc; ++i)

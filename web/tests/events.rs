@@ -262,6 +262,7 @@ fn events_unchanged_pages_keep_all_main_artifacts() {
             "finite-values",
             "state-inputs",
             "value-projections",
+            // Dialog staging defers focus actions until acceptance (+74 raw, +27 Brotli).
             "dialog-command",
             "routed-items",
             "navigation-shell",

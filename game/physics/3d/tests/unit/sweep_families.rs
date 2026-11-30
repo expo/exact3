@@ -1,5 +1,7 @@
 #[path = "../common/mod.rs"]
 mod common;
+#[path = "../common/field.rs"]
+mod field;
 use common::*;
 type Metas = ManifoldMetas3D;
 type Velocity = Velocity3D;
@@ -49,7 +51,10 @@ fn terrain(w: &mut World, e: Entity, length: f32, width: f32, split: bool) {
 #[path = "../../../core/tests/shared/sweep_families.rs"]
 mod generated;
 
-fn install_hull(w: &mut World, e: Entity, h: Vec3) {
+#[path = "../../../core/tests/shared/compound_hold.rs"]
+mod compound_hold;
+
+fn hull_table(w: &mut World, h: Vec3) {
     let mut points = vec![];
     for z in [-h.z, h.z] {
         points.extend([
@@ -67,6 +72,10 @@ fn install_hull(w: &mut World, e: Entity, h: Vec3) {
     ];
     let hull = ConvexHull3D::seal(points, faces).unwrap();
     w.insert_resource(Shapes3D::seal(vec![hull], vec![]).unwrap());
+}
+
+fn install_hull(w: &mut World, e: Entity, h: Vec3) {
+    hull_table(w, h);
     w.insert(
         e,
         ShapeRef {
@@ -76,6 +85,12 @@ fn install_hull(w: &mut World, e: Entity, h: Vec3) {
     );
 }
 
+fn spin_value(v: &Velocity) -> f32 {
+    v.angular[2]
+}
+fn vertical_segment(_: &mut World, _: Entity) {
+    unreachable!()
+}
 fn chain(_: &mut World, _: Entity, _: f32) {
     unreachable!()
 }
@@ -427,3 +442,6 @@ fn clamp_law_three_supports_in_one_substep() {
         "{count} {planes} {energy} {change}"
     );
 }
+
+#[path = "solid_flights.rs"]
+mod solid_flights;

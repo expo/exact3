@@ -1,0 +1,21 @@
+grid-fractional-tracks	frozen first, gap 0u, rtl false	3 width 7 6
+grid-fractional-tracks	frozen first, gap 0u, rtl true	3 x 0 1
+grid-fractional-tracks	frozen first, gap 1u, rtl false	3 width 7 6
+grid-fractional-tracks	frozen last, gap 0u, rtl false	2 width 7 6
+grid-fractional-tracks	frozen last, gap 0u, rtl true	2 x 7 8
+grid-fractional-tracks	frozen last, gap 1u, rtl false	2 width 7 6
+grid-fractional-tracks	inline span 14u with fixed zero track minima, gap 0u	1 width 13 12
+grid-fractional-tracks	inline span 5u with fixed zero track minima, gap 0u	1 width 5 3
+grid-fractional-tracks	inline span 65u with fixed zero track minima, gap 0u	1 width 64 63
+grid-fractional-tracks	middle maximum 7u in 20u	3 width 7 6
+grid-fractional-tracks	second minimum 19u in 127u	3 width 37 36
+grid-fractional-tracks	second minimum 19u in 127u, fixed zero peers	3 width 37 36
+grid-fractional-tracks	second minimum 20u in 127u	3 width 37 36
+grid-fractional-tracks	second minimum 20u in 127u, fixed zero peers	3 width 37 36
+grid-fractional-tracks	three equal in 14u	2 width 5 4
+grid-fractional-tracks	three equal in 41600u	2 width 13867 13866
+grid-fractional-tracks	three equal in 5u	2 width 2 1
+grid-fractional-tracks	three equal in 65u	2 width 22 21
+grid-fractional-tracks	two separated minima of 7u in 31u	3 width 6 5
+grid-fractional-tracks	unequal tenths in 65u	3 width 57 56
+grid-fractional-tracks	unequal tenths in 9u	3 width 8 7

@@ -52,7 +52,7 @@ pub fn header_version(b: &[u8]) -> Option<u16> {
 
 /// The header version of the slots file and of every log (LLP 1172.026.004.002.003 §15):
 /// 4 since one log file holds the engine's logs as segments, a root names each segment
-/// by its frame, and the slots file holds three heads. The selector and run files keep
+/// by its frame, and the slots file holds four heads. The selector and run files keep
 /// version 2.
 pub const VERSION: u8 = 4;
 
@@ -221,20 +221,21 @@ pub struct Slot {
     pub root: u64,
     /// A head's synced end of the file holding each segment.
     pub ends: [u64; 2],
-    /// A head synced after it was written, which a later head is never written over until a
-    /// newer one is synced (LLP 1172.026.004.002.003 §3).
+    /// The durable generation known before this write. Zero precedes the first head.
+    pub durable: u64,
+    /// The writer intends to sync this head (LLP 1172.026.004.002.003 §3).
     pub synced: bool,
 }
 /// The root's flag that its store's selector is durable (LLP 1172.026.004.002.001 §5).
 pub const SELECTED: u32 = 1;
-/// Three root slots and three head slots.
-pub const SLOTS: usize = 6;
+/// Three root slots and four head slots.
+pub const SLOTS: usize = 7;
 /// The first head slot.
 pub const HEADS: usize = 3;
 const ROOT: usize = 152;
 const HEAD: usize = 184;
-/// The head's flag that it was synced.
-const SYNCED: u32 = 1;
+/// The head's flag that a slots barrier follows it.
+const SYNCED: u32 = 2;
 
 impl Slot {
     /// A log file's name within its incarnation: its file number.
@@ -252,7 +253,7 @@ pub fn slot_bytes(s: Slot, head: bool) -> Vec<u8> {
 /// and each run file's number, identity, published end and referenced bytes, 28 bytes. A
 /// root's fields after its flags are its two segments of 40 bytes (log number, file,
 /// identity, frame offset, first commit, epoch), the frozen segment's end and the last
-/// commit. A head puts the root's generation, the synced ends and its flags, 32 bytes,
+/// commit. A head puts the root's generation, the synced ends and the durable generation, 32 bytes,
 /// before the same layout.
 pub fn layout_slot_bytes(s: Slot, head: bool, layout: &runs::Layout) -> Vec<u8> {
     let mut b = header(if head { 6 } else { 5 });
@@ -260,7 +261,8 @@ pub fn layout_slot_bytes(s: Slot, head: bool, layout: &runs::Layout) -> Vec<u8> 
     b.extend(s.generation.to_le_bytes());
     b.extend(s.epoch.to_le_bytes());
     b.extend(s.next.to_le_bytes());
-    b.extend(s.flags.to_le_bytes());
+    let flags = s.flags | if head && s.synced { SYNCED } else { 0 };
+    b.extend(flags.to_le_bytes());
     for i in 0..2 {
         b.extend(s.logs[i].to_le_bytes());
         b.extend(s.files[i].to_le_bytes());
@@ -271,11 +273,9 @@ pub fn layout_slot_bytes(s: Slot, head: bool, layout: &runs::Layout) -> Vec<u8> 
     b.extend(s.end.to_le_bytes());
     b.extend(s.commit.to_le_bytes());
     if head {
-        for n in [s.root, s.ends[0], s.ends[1]] {
+        for n in [s.root, s.ends[0], s.ends[1], s.durable] {
             b.extend(n.to_le_bytes());
         }
-        b.extend(u32::from(s.synced).to_le_bytes());
-        b.extend(0u32.to_le_bytes());
     }
     for at in 0..6 {
         let root = layout.tables.get(at).copied();
@@ -411,13 +411,14 @@ pub fn read_slot(b: &[u8], head: bool) -> Option<Slot> {
     }
     layout_at(b, base)?;
     let at = |i: usize, k: usize| 56 + 40 * i + k;
-    let head_flags = if head { u32_at(b, 176)? } else { 0 };
+    let wire_flags = u32_at(b, 52)?;
+    let allowed_flags = SELECTED | if head { SYNCED } else { 0 };
     let s = Slot {
         store: u128::from_le_bytes(word(b, 16)?),
         generation: u64_at(b, 32)?,
         epoch: u64_at(b, 40)?,
         next: u32_at(b, 48)?,
-        flags: u32_at(b, 52)?,
+        flags: wire_flags & SELECTED,
         logs: [u32_at(b, at(0, 0))?, u32_at(b, at(1, 0))?],
         files: [u32_at(b, at(0, 4))?, u32_at(b, at(1, 4))?],
         ids: [u64_at(b, at(0, 8))?, u64_at(b, at(1, 8))?],
@@ -432,7 +433,8 @@ pub fn read_slot(b: &[u8], head: bool) -> Option<Slot> {
         } else {
             [0; 2]
         },
-        synced: head_flags & SYNCED != 0,
+        durable: if head { u64_at(b, 176)? } else { 0 },
+        synced: wire_flags & SYNCED != 0,
     };
     let named = |i: usize| {
         if s.logs[i] == 0 {
@@ -452,8 +454,10 @@ pub fn read_slot(b: &[u8], head: bool) -> Option<Slot> {
     } else {
         s.end == 0 && (!frozen || (s.ids[0] == s.ids[1] && s.frames[0] < s.frames[1]))
     };
-    let flags = s.flags & !SELECTED == 0 && head_flags & !SYNCED == 0;
-    let head_shape = !head || u32_at(b, 180)? == 0 && (!frozen || apart || s.ends[0] == s.ends[1]);
+    let head_shape = !head
+        || (s.root != 0
+            && s.durable < s.generation
+            && (!frozen || apart || s.ends[0] == s.ends[1]));
     let most = s.logs[0].max(s.logs[1]).max(s.files[0]).max(s.files[1]);
     (s.generation > 0
         && s.next > most
@@ -463,7 +467,7 @@ pub fn read_slot(b: &[u8], head: bool) -> Option<Slot> {
         && end
         && (s.logs[0] == 0 || s.logs[0] < s.logs[1])
         && head_shape
-        && flags)
+        && wire_flags & !allowed_flags == 0)
         .then_some(s)
 }
 
@@ -484,8 +488,71 @@ pub struct Slots {
     pub root: Slot,
     pub layout: runs::Layout,
     pub roots: [Option<Slot>; 3],
-    pub heads: [Option<Slot>; 3],
+    pub heads: [Option<Slot>; SLOTS - HEADS],
+    pub view: HeadView,
     pub anchor: usize,
+}
+
+/// The durable slot and, while an open has work to do, the newest and oldest class slots.
+pub struct HeadView {
+    pub durable: Option<usize>,
+    pub class: Option<(usize, usize)>,
+}
+
+fn head_view(heads: &[Option<Slot>; SLOTS - HEADS]) -> Result<HeadView, Refusal> {
+    let entries = || {
+        heads
+            .iter()
+            .enumerate()
+            .filter_map(|(i, h)| Some((i, (*h)?)))
+    };
+    let mut view = HeadView {
+        durable: None,
+        class: None,
+    };
+    let Some((newest, head)) = entries().max_by_key(|(_, h)| h.generation) else {
+        return Ok(view);
+    };
+    view.durable = entries()
+        .find(|(_, h)| h.generation == head.durable)
+        .map(|(i, _)| i);
+    if !head.synced {
+        if head.durable != 0 && view.durable.is_none() {
+            return Err(damage("a native head names a missing durable head"));
+        }
+    } else if view.durable.is_none() {
+        view.durable = Some(newest);
+    } else {
+        let mut oldest = newest;
+        for (i, member) in entries().filter(|(_, h)| h.synced && h.durable == head.durable) {
+            if (member.root, member.ends) != (head.root, head.ends) {
+                return Err(damage("a native head class has unequal ends"));
+            }
+            if member.generation < heads[oldest].unwrap().generation {
+                oldest = i;
+            }
+        }
+        view.class = Some((newest, oldest));
+    }
+    Ok(view)
+}
+
+/// The old three-head layout has the same header version.
+pub fn slots_length(length: u64) -> Result<(), Refusal> {
+    if length == ((SLOTS - 1) * UNIT) as u64 {
+        return Err(Refusal::UnsupportedFormat {
+            version: VERSION.into(),
+        });
+    }
+    if length != (SLOTS * UNIT) as u64 {
+        return Err(damage("invalid slots file length"));
+    }
+    Ok(())
+}
+
+/// The layout carried by a head used to restate its ends.
+pub fn head_layout(b: &[u8]) -> Option<runs::Layout> {
+    layout_at(b, HEAD)
 }
 
 /// What a reading of the slots takes from its heads.
@@ -514,14 +581,24 @@ pub fn slots_version(b: &[u8]) -> Result<(), Refusal> {
     }
 }
 
+fn counter_advances(stuck: bool, counter: &str) -> Result<(), Refusal> {
+    if stuck {
+        return Err(damage(&format!("the {counter} cannot advance")));
+    }
+    Ok(())
+}
+
+/// An epoch recorded in a native root must have a successor (LLP 1172.026.004.002.001 §6).
+pub fn validate_epoch(epoch: u64) -> Result<(), Refusal> {
+    counter_advances(epoch == u64::MAX, "epoch")
+}
+
 pub fn read_slots(b: &[u8], store: u128) -> Result<Slots, Refusal> {
     read_slots_by(b, store, Heads::Sound)
 }
 
 pub fn read_slots_by(b: &[u8], store: u128, rule: Heads) -> Result<Slots, Refusal> {
-    if b.len() != SLOTS * UNIT {
-        return Err(damage("invalid slots file length"));
-    }
+    slots_length(b.len() as u64)?;
     let unit = |i: usize| &b[i * UNIT..(i + 1) * UNIT];
     let roots: [Option<Slot>; 3] = std::array::from_fn(|i| read_root(unit(i)));
     #[cfg(any(test, feature = "observe"))]
@@ -532,7 +609,7 @@ pub fn read_slots_by(b: &[u8], store: u128, rule: Heads) -> Result<Slots, Refusa
     );
     #[cfg(not(any(test, feature = "observe")))]
     let (twins, first, above) = (false, false, rule != Heads::Sound);
-    let heads: [Option<Slot>; 3] =
+    let heads: [Option<Slot>; SLOTS - HEADS] =
         std::array::from_fn(|i| read_head(unit(HEADS + i), store).filter(|_| !(first && i != 0)));
     let newest = (0..3)
         .filter_map(|i| Some((roots[i]?, i)))
@@ -559,9 +636,11 @@ pub fn read_slots_by(b: &[u8], store: u128, rule: Heads) -> Result<Slots, Refusa
         ));
     }
     // A counter that cannot advance is damage (§6, Counters).
-    if newest.0.generation == u64::MAX {
-        return Err(damage("the root generation cannot advance"));
-    }
+    let root = newest.0;
+    counter_advances(root.generation == u64::MAX, "root generation")?;
+    validate_epoch(root.epoch)?;
+    counter_advances(root.commit == u64::MAX, "last commit")?;
+    counter_advances(root.next == u32::MAX, "next file number")?;
     let anchor = (0..3)
         .filter(|&i| {
             roots[i].is_some_and(|r| heads.iter().flatten().any(|h| h.root == r.generation))
@@ -572,6 +651,7 @@ pub fn read_slots_by(b: &[u8], store: u128, rule: Heads) -> Result<Slots, Refusa
         root: newest.0,
         layout: read_layout(unit(newest.1)).ok_or_else(|| damage("invalid layout"))?,
         roots,
+        view: head_view(&heads)?,
         heads,
         anchor,
     })

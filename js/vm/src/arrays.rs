@@ -373,6 +373,27 @@ impl Realm {
         }
         self.from_units(&units)
     }
+    fn try_pop_dense_one(&mut self, a: V) -> Run<Option<V>> {
+        if self.fuel_version() < 11 {
+            return Ok(None);
+        }
+        let Some(id) = a.handle_id(K::Array) else {
+            return Ok(None);
+        };
+        if self.state.attributes.get(&id).is_some() {
+            return Ok(None);
+        }
+        let keep_length = self.seeded(counts::Seed::PopKeepsLength);
+        let mut meter = work::Meter {
+            remaining: &mut self.remaining,
+            fuel: &mut self.state.fuel,
+            #[cfg(debug_assertions)]
+            reading: &self.work_reading,
+        };
+        self.state
+            .heap
+            .try_pop_dense_one(id, keep_length, || meter.pay(1))
+    }
     pub(super) fn array_method(
         &mut self,
         name: Op,
@@ -380,6 +401,11 @@ impl Realm {
         args: &[V],
         host: &mut dyn Host,
     ) -> Run<V> {
+        if name == Op::Pop {
+            if let Some(value) = self.try_pop_dense_one(a)? {
+                return Ok(value);
+            }
+        }
         let x = arg(args, 0);
         if name == Op::IsArray {
             return self.proxy_is_array(x).map(V::bool);

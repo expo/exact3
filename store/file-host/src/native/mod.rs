@@ -4,9 +4,9 @@ use crate::disk::{file_error, Lease};
 use exact_store_files::{FileLayer, Refusal as FileError};
 use exact_store_web::native::runs::Layout;
 use exact_store_web::native::{
-    change_header, header_version, layout_slot_bytes, manifest_files, manifest_logs,
-    manifest_shown, read_selector, read_slots, run_header, selector_bytes, Group, Ids, Selector,
-    Slot, HEADS, SELECTED, SLOTS, UNIT, VERSION,
+    change_header, layout_slot_bytes, manifest_files, manifest_logs, manifest_shown, read_selector,
+    read_slots, run_header, selector_bytes, validate_epoch, Group, Ids, Selector, Slot, HEADS,
+    SELECTED, SLOTS, UNIT, VERSION,
 };
 use std::{
     collections::BTreeMap,
@@ -20,6 +20,8 @@ mod fill;
 #[cfg(any(test, feature = "observe"))]
 pub use fill::Seed as FillSeed;
 mod handles;
+mod heads;
+pub(crate) mod kind;
 #[cfg(any(test, feature = "observe"))]
 pub use handles::Seed as DescriptorSeed;
 mod log;
@@ -50,27 +52,6 @@ fn data_error(e: Refusal) -> io::Error {
 fn active_path(path: &Path, s: Selector) -> PathBuf {
     path.join(format!("{:032x}", s.store))
 }
-/// The first header that holds among format 1's two slots and format 2's four.
-fn legacy_version(dir: &Path, names: &mut Names) -> Result<Option<u32>, Refusal> {
-    for (n, slots) in [("0", SLOTS as u64), ("1", 1)] {
-        names.read(&dir.join(n)).map_err(host_error)?;
-        names::tally(&dir.join(n), names::Op::Open);
-        let file = match File::open(dir.join(n)) {
-            Ok(f) => f,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(host_error(e)),
-        };
-        for at in (0..slots).map(|i| i * UNIT as u64) {
-            let mut b = [0; 16];
-            let read = file.read_at(&mut b, at).map_err(host_error)?;
-            names::tally(&dir.join(n), names::Op::Read(read));
-            if let Some(v) = header_version(&b[..read]) {
-                return Ok(Some(v.into()));
-            }
-        }
-    }
-    Ok(None)
-}
 fn incarnation_name(s: &str) -> bool {
     s.len() == 32
         && s.bytes()
@@ -82,57 +63,6 @@ pub(super) fn partition_name(s: &str) -> bool {
     s == "selector"
         || s == "selector.stage"
         || incarnation_name(s.strip_suffix(".stage").unwrap_or(s))
-}
-/// What format 1 checks before it makes a directory `dir` or anything in it (§5): the
-/// name is not format 2's, no partition name of format 2 is in `dir` or, while `dir` is
-/// absent, in its parent, and no unit of five in `dir`'s file `0` has a header of version 2
-/// or 3, as format 2's slots have had.
-pub(super) fn legacy_guard(dir: &Path, names: bool) -> Result<(), Refusal> {
-    let two = Err(Refusal::UnsupportedFormat { version: 2 });
-    let leaf = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    if names && (leaf.ends_with(".stage") || incarnation_name(leaf)) {
-        return two;
-    }
-    let listed = match dir.try_exists().map_err(host_error)? {
-        true => dir,
-        false => match dir.parent() {
-            Some(p) if !p.as_os_str().is_empty() => p,
-            _ => Path::new("."),
-        },
-    };
-    let mut entries = match fs::read_dir(listed) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(host_error(e)),
-    };
-    // Every name is read before the answer, which the directory's order does not decide.
-    let mut found = false;
-    for entry in entries.by_ref() {
-        let name = entry.map_err(host_error)?.file_name();
-        found |= names && name.to_str().is_some_and(partition_name);
-    }
-    let file = match File::open(dir.join("0")) {
-        Ok(file) => Some(file),
-        Err(e)
-            if matches!(
-                e.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-            ) =>
-        {
-            None
-        }
-        Err(e) => return Err(host_error(e)),
-    };
-    for at in (0..SLOTS as u64).map(|i| i * UNIT as u64) {
-        let Some(file) = &file else { break };
-        let mut b = [0; 16];
-        let read = file.read_at(&mut b, at).map_err(host_error)?;
-        found |= matches!(header_version(&b[..read]), Some(2..=4));
-    }
-    match found {
-        true => two,
-        false => Ok(()),
-    }
 }
 /// Whether a staged or unselected incarnation holds only what creation makes, with no
 /// log holding anything past its first unit: what an unfinished creation or destroy left
@@ -166,12 +96,18 @@ fn remove_all(dir: &Path, names: &mut Names) -> io::Result<()> {
     }
     names.rmdir(dir)
 }
+fn partition_directory_name(path: &Path) -> Result<&std::ffi::OsStr, Refusal> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| damage("a partition directory needs a name"))?;
+    if name.as_encoded_bytes().ends_with(b".stage") {
+        return Err(damage("a partition directory name ends in .stage"));
+    }
+    Ok(name)
+}
 /// The partition directory's name with `.stage`, beside it in its parent.
 fn staging(path: &Path) -> Result<PathBuf, Refusal> {
-    let mut name = path
-        .file_name()
-        .ok_or_else(|| damage("a partition directory needs a name"))?
-        .to_owned();
+    let mut name = partition_directory_name(path)?.to_owned();
     name.push(".stage");
     Ok(path.with_file_name(name))
 }
@@ -366,63 +302,123 @@ impl NativeDirectory {
         names
     }
     fn selected(&self, path: &Path) -> Result<Selector, Refusal> {
+        self.selection(path)?
+            .ok_or_else(|| damage("required native partition file is missing"))
+    }
+
+    fn selection(&self, path: &Path) -> Result<Option<Selector>, Refusal> {
         let mut names = self.names();
-        if let Some(version) = legacy_version(path, &mut names)? {
-            return Err(Refusal::UnsupportedFormat { version });
-        }
         names.read(&path.join("selector")).map_err(host_error)?;
-        let bytes = names::read_whole(&path.join("selector")).map_err(missing)?;
+        let bytes = match names::read_whole(&path.join("selector")) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(host_error(error)),
+        };
         let s = read_selector(&bytes)?;
         if s.partition != self.partition {
             return Err(damage("selector names a different partition"));
         }
-        Ok(s)
+        Ok(Some(s))
     }
     pub fn active(&self, path: &Path) -> Result<PathBuf, Refusal> {
+        kind::before_native(path, &mut self.names())?;
         Ok(active_path(path, self.selected(path)?))
     }
-    fn lock(&self, path: &Path) -> Result<Lease, Refusal> {
+    fn claim_present(&self, path: &Path) -> Result<Option<Lease>, Refusal> {
         // The partition directory inode stays in place across every incarnation.
         names::tally(path, names::Op::Open);
-        let fd = File::open(path).map_err(missing)?;
-        self.names().claim(fd, path)
-    }
-    /// Creation (LLP 1172.026.004.002.001 §5). Step 1: the partition directory's name is
-    /// made afresh in its parent, by two renames where the directory is present without a
-    /// completed store, and the parent synced; what an unfinished creation left is removed.
-    pub fn create(&self, path: &Path, _incarnation: u128, epoch: Epoch) -> Result<Handle, Refusal> {
-        exact_store_web::native::validate_options::<Locked>(&self.options)?;
-        let mut names = self.names();
-        if let Some(version) = legacy_version(path, &mut names)? {
-            return Err(Refusal::UnsupportedFormat { version });
+        match File::open(path) {
+            Ok(fd) => self.names().claim(fd, path).map(Some),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(host_error(error)),
         }
+    }
+
+    fn lock_present(&self, path: &Path) -> Result<Option<Lease>, Refusal> {
+        let lease = self.claim_present(path)?;
+        if lease.is_some() {
+            kind::before_native(path, &mut self.names())?;
+        }
+        Ok(lease)
+    }
+
+    fn lock(&self, path: &Path) -> Result<Lease, Refusal> {
+        if let Some(lease) = self.lock_present(path)? {
+            return Ok(lease);
+        }
+        // A creator can temporarily move the partition's name to its staging name.
+        // Recheck under the namespace lock before calling the partition absent.
+        let _namespace = match Lease::namespace(path, false) {
+            Err(Refusal::HostFailure(_)) if !Lease::parent(path).exists() => {
+                return Err(damage("required native partition file is missing"));
+            }
+            result => result?,
+        };
+        if let Some(lease) = self.lock_present(path)? {
+            return Ok(lease);
+        }
+        if let Ok(staged) = staging(path) {
+            kind::before_native(&staged, &mut self.names())?;
+        }
+        Err(damage("required native partition file is missing"))
+    }
+
+    /// Creation (LLP 1172.026.004.002.001 §5).
+    pub fn create(&self, path: &Path, _incarnation: u128, epoch: Epoch) -> Result<Handle, Refusal> {
+        validate_epoch(epoch)?;
+        partition_directory_name(path)?;
+        exact_store_web::native::validate_options::<Locked>(&self.options)?;
+        let namespace = Lease::namespace(path, true)?;
+        let (lease, fresh) = self.lock_or_make(path)?;
+        self.create_locked(path, lease, namespace, fresh, epoch)
+    }
+
+    /// While the parent is locked, no other creator can make a second inode between
+    /// the two renames that make a previously unsynced partition name durable.
+    fn lock_or_make(&self, path: &Path) -> Result<(Lease, bool), Refusal> {
+        if let Some(lease) = self.lock_present(path)? {
+            return Ok((lease, false));
+        }
+        let mut names = self.names();
         let staged = staging(path)?;
-        let parent = match path.parent() {
-            Some(p) if !p.as_os_str().is_empty() => p,
-            _ => Path::new("."),
-        };
-        let lease = if names.exists(path).map_err(host_error)? {
-            let lease = self.lock(path)?;
-            self.resumable(path, &mut names)?;
-            let (from, to) = (path.to_owned(), staged.clone());
-            if !self.seeded("ParentSyncOnly") {
-                let names = &mut names;
-                exact_store_files::NativeNames::rename(names, &from, &to).map_err(host_error)?;
-                exact_store_files::NativeNames::rename(names, &to, &from).map_err(host_error)?;
-            }
-            lease
-        } else {
-            match names.exists(&staged).map_err(host_error)? {
-                // A cut between step 1's renames: the staged name goes back first.
-                true => {
-                    exact_store_files::NativeNames::rename(&mut names, &staged, &path.to_owned())
-                        .map_err(host_error)?
-                }
-                false => names.mkdir(path).map_err(host_error)?,
-            }
-            self.lock(path)?
-        };
-        names.directory(parent).map_err(host_error)?;
+        let present = names.exists(&staged).map_err(host_error)?;
+        if !present {
+            names.mkdir(&staged).map_err(host_error)?;
+        }
+        // Publish the partition name only after the inode carrying its lease is locked.
+        let lease = self
+            .claim_present(&staged)?
+            .ok_or_else(|| damage("the staged partition directory is missing"))?;
+        if present {
+            kind::before_native(&staged, &mut names)?;
+            self.resumable(&staged, &mut names)?;
+        }
+        exact_store_files::NativeNames::rename(&mut names, &staged, &path.to_owned())
+            .map_err(host_error)?;
+        Ok((lease, true))
+    }
+
+    fn create_locked(
+        &self,
+        path: &Path,
+        lease: Lease,
+        namespace: Lease,
+        fresh: bool,
+        epoch: Epoch,
+    ) -> Result<Handle, Refusal> {
+        let mut names = self.names();
+        self.resumable(path, &mut names)?;
+        if !fresh && !self.seeded("ParentSyncOnly") {
+            let staged = staging(path)?;
+            kind::before_native(&staged, &mut names)?;
+            self.resumable(&staged, &mut names)?;
+            exact_store_files::NativeNames::rename(&mut names, &path.to_owned(), &staged)
+                .map_err(host_error)?;
+            exact_store_files::NativeNames::rename(&mut names, &staged, &path.to_owned())
+                .map_err(host_error)?;
+        }
+        names.directory(Lease::parent(path)).map_err(host_error)?;
+        drop(namespace);
         self.resume(path, &mut names)?;
         self.initialize(path, lease, epoch)
     }
@@ -516,20 +512,27 @@ impl NativeDirectory {
         let opened = h.disk.settle(false, opened)?;
         Ok((h, opened))
     }
-}
 
-impl StoreDirectory for NativeDirectory {
-    type Handle = Handle;
-    fn open(&self, path: &Path, epoch: Epoch) -> Result<Handle, Refusal> {
-        let lease = self.lock(path)?;
-        let s = self.selected(path)?;
-        let v = Volume::load(active_path(path, s), s, lease, self.names(), epoch)?;
+    fn open_locked(
+        &self,
+        path: &Path,
+        selector: Selector,
+        lease: Lease,
+        epoch: Option<Epoch>,
+    ) -> Result<(Handle, Epoch), Refusal> {
+        let v = Volume::load(
+            active_path(path, selector),
+            selector,
+            lease,
+            self.names(),
+            epoch,
+        )?;
+        let epoch = v.epoch;
         let (handle, opened) = self.attach(v, epoch, false)?;
         if opened == Opened::Read {
-            return Ok(handle);
+            return Ok((handle, epoch));
         }
-        // The first attachment read these records. Recovery moved their physical
-        // frames; the second attachment uses the kept logical logs and new manifest.
+        // Recovery moved the records. Reattach to the kept logs and new manifest.
         let Disk::Two(volume) = handle.disk.clone() else {
             unreachable!()
         };
@@ -539,8 +542,51 @@ impl StoreDirectory for NativeDirectory {
             .into_inner();
         v.show_manifest()?;
         v.opening = true;
-        self.attach(v, epoch, true).map(|(handle, _)| handle)
+        self.attach(v, epoch, true)
+            .map(|(handle, _)| (handle, epoch))
     }
+}
+
+impl StoreDirectory for NativeDirectory {
+    type Handle = Handle;
+
+    /// Refuses Busy while another handle holds the partition lease.
+    fn open(&self, path: &Path, epoch: Epoch) -> Result<Handle, Refusal> {
+        let lease = self.lock(path)?;
+        validate_epoch(epoch)?;
+        let selector = self.selected(path)?;
+        self.open_locked(path, selector, lease, Some(epoch))
+            .map(|(handle, _)| handle)
+    }
+
+    /// Refuses Busy before reading the store. The returned handle retains the lease.
+    fn open_next(&self, path: &Path) -> Result<(Handle, Epoch), Refusal> {
+        partition_directory_name(path)?;
+        let (lease, namespace, fresh) = match self.lock_present(path)? {
+            Some(lease) => (lease, None, false),
+            None => {
+                let namespace = Lease::namespace(path, false)?;
+                exact_store_web::native::validate_options::<Locked>(&self.options)?;
+                let (lease, fresh) = self.lock_or_make(path)?;
+                (lease, Some(namespace), fresh)
+            }
+        };
+        if let Some(selector) = self.selection(path)? {
+            drop(namespace);
+            return self.open_locked(path, selector, lease, None);
+        }
+        let namespace = match namespace {
+            Some(namespace) => namespace,
+            None => {
+                let namespace = Lease::namespace(path, true)?;
+                exact_store_web::native::validate_options::<Locked>(&self.options)?;
+                namespace
+            }
+        };
+        self.create_locked(path, lease, namespace, fresh, 1)
+            .map(|handle| (handle, 1))
+    }
+
     /// A close leaves the store clean (§3); a stopped writer's close answers the stop,
     /// writes nothing and releases the lease.
     fn close(&self, h: Handle) -> Result<(), Refusal> {
@@ -553,7 +599,7 @@ impl StoreDirectory for NativeDirectory {
     /// and a sync of the partition directory. It reads the selector only.
     fn destroy(&self, path: &Path) -> Result<(), Refusal> {
         let lease = self.lock(path)?;
-        let active = self.active(path)?;
+        let active = active_path(path, self.selected(path)?);
         let h = self.initialize(path, lease, 0)?;
         let mut names = self.names();
         if names.exists(&active).map_err(host_error)? {

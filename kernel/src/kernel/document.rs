@@ -16,33 +16,24 @@ impl std::fmt::Debug for DocumentRollback {
     }
 }
 
-/// Rollback state for a multi-phase document commit: `awaiting` is captured
-/// immediately when the commit begins (even if Phase 1 is empty), while the
-/// heavier `(arena, selectors)` snapshot is captured lazily only after the first
-/// mutating phase validates.
+/// What a staged commit is undone from: `awaiting` as it stood when the commit began, and
+/// the arena and selector index as they stood before the first phase that wrote.
 #[derive(Debug, Default)]
 pub(crate) struct RollbackSlot {
     awaiting: Option<IdSet<NodeKey>>,
-    armed: bool,
     captured: Option<Box<DocumentRollback>>,
 }
 
 impl RollbackSlot {
-    pub(crate) fn begin(&mut self, awaiting: &IdSet<NodeKey>) {
+    fn begin(&mut self, awaiting: &IdSet<NodeKey>) {
         if self.awaiting.is_none() {
             self.awaiting = Some(awaiting.clone());
         }
     }
 
-    pub(crate) fn arm(&mut self) {
+    /// Copy the tree once, before the first phase that writes.
+    fn capture(&mut self, arena: &NodeArena, selectors: &SelectorIndex) {
         if self.captured.is_none() {
-            self.armed = true;
-        }
-    }
-
-    pub(crate) fn capture(&mut self, arena: &NodeArena, selectors: &SelectorIndex) {
-        if self.armed && self.captured.is_none() {
-            self.armed = false;
             self.captured = Some(Box::new(DocumentRollback {
                 arena: arena.snapshot_for_rollback(),
                 selectors: selectors.clone(),
@@ -50,13 +41,43 @@ impl RollbackSlot {
         }
     }
 
-    pub(crate) fn clear_pending(&mut self) {
-        self.armed = false;
+    fn take_all(&mut self) -> (Option<IdSet<NodeKey>>, Option<Box<DocumentRollback>>) {
+        (self.awaiting.take(), self.captured.take())
+    }
+}
+
+/// A commit staged over several phases, with what undoes it.
+#[derive(Debug)]
+pub(crate) struct StagedCommit {
+    pub(crate) commit: txn::DocumentCommit,
+    rollback: RollbackSlot,
+}
+
+impl StagedCommit {
+    pub(crate) fn new(batch: u64, root_id: u32, epoch: u64) -> Self {
+        Self {
+            commit: txn::DocumentCommit::new(batch, root_id, epoch),
+            rollback: RollbackSlot::default(),
+        }
+    }
+}
+
+/// How a kernel holds its staged commit: behind this table, which only
+/// [`Kernel::begin_document_commit`] names. A product whose runner stages no commit links
+/// that entry nowhere, and so links neither the copy a refusal is undone from nor its
+/// release, and its kernel holds no rollback state (LLP 1172 P9).
+pub(crate) trait Stage: std::fmt::Debug {
+    fn staged(&mut self) -> &mut StagedCommit;
+    fn into_staged(self: Box<Self>) -> StagedCommit;
+}
+
+impl Stage for StagedCommit {
+    fn staged(&mut self) -> &mut StagedCommit {
+        self
     }
 
-    pub(crate) fn take_all(&mut self) -> (Option<IdSet<NodeKey>>, Option<Box<DocumentRollback>>) {
-        self.armed = false;
-        (self.awaiting.take(), self.captured.take())
+    fn into_staged(self: Box<Self>) -> StagedCommit {
+        *self
     }
 }
 
@@ -157,37 +178,21 @@ impl Kernel {
                 "a document commit is already active",
             ));
         }
-        let mut commit = Box::new(txn::DocumentCommit::new(batch, root_id, self.epoch + 1));
+        let mut staged = Box::new(StagedCommit::new(batch, root_id, self.epoch + 1));
         if !self.detached {
-            commit.rollback.begin(&self.awaiting);
+            staged.rollback.begin(&self.awaiting);
         }
-        if let Err(err) = self.apply_document_phase(ops, language, &mut commit) {
-            let (awaiting, rollback) = commit.rollback.take_all();
-            if let Some(awaiting) = awaiting {
-                self.awaiting = awaiting;
-            }
-            if let Some(rollback) = rollback {
-                self.arena = rollback.arena;
-                self.selectors = rollback.selectors;
-                if self.layout.is_some() {
-                    self.layout = Some(Box::new(LayoutTree::rebuild(&mut self.arena)));
-                }
-                self.wide_changed();
-            }
+        if let Err(err) = self.apply_document_phase(ops, language, &mut staged) {
+            self.restore_document(&mut staged.rollback);
             return Err(err);
         }
-        self.document_commit = Some(commit);
+        self.document_commit = Some(staged);
         Ok(())
     }
 
-    /// Abort an active multi-phase document commit, restoring the arena,
-    /// selector index, awaiting set, and layout mirror to their pre-commit
-    /// state. Returns `true` when an active commit was aborted.
-    pub fn abort_document_commit(&mut self) -> bool {
-        let Some(mut commit) = self.document_commit.take() else {
-            return false;
-        };
-        let (awaiting, rollback) = commit.rollback.take_all();
+    /// Put back what `rollback` holds: the awaiting set, and the tree if a phase wrote.
+    fn restore_document(&mut self, rollback: &mut RollbackSlot) {
+        let (awaiting, rollback) = rollback.take_all();
         if let Some(awaiting) = awaiting {
             self.awaiting = awaiting;
         }
@@ -199,6 +204,17 @@ impl Kernel {
             }
             self.wide_changed();
         }
+    }
+
+    /// Abort an active multi-phase document commit, restoring the arena,
+    /// selector index, awaiting set, and layout mirror to their pre-commit
+    /// state. Returns `true` when an active commit was aborted.
+    pub fn abort_document_commit(&mut self) -> bool {
+        let Some(staged) = self.document_commit.take() else {
+            return false;
+        };
+        let mut staged = staged.into_staged();
+        self.restore_document(&mut staged.rollback);
         true
     }
 
@@ -209,19 +225,20 @@ impl Kernel {
     /// selectors, awaiting set, and layout mirror (or reset/re-snapshot if the
     /// commit is not aborted).
     pub fn continue_document_commit(&mut self, ops: &[Op]) -> Result<(), KernelError> {
-        let mut commit = self
+        let mut held = self
             .document_commit
             .take()
             .ok_or(KernelError::DocumentCommit("no document commit is active"))?;
-        let result = if commit.failed {
+        let staged = held.staged();
+        let result = if staged.commit.failed {
             Err(KernelError::DocumentCommit(
                 "the active document commit failed; reset required",
             ))
         } else {
-            self.apply_document_phase(ops, None, &mut commit)
+            self.apply_document_phase(ops, None, staged)
         };
-        commit.failed |= result.is_err();
-        self.document_commit = Some(commit);
+        staged.commit.failed |= result.is_err();
+        self.document_commit = Some(held);
         result
     }
 
@@ -230,23 +247,24 @@ impl Kernel {
     /// timeline resolution. Detached kernels retain their ordinary empty-receipt
     /// behavior, including unchanged epoch and no retained receipt history.
     pub fn finish_document_commit(&mut self) -> Result<CommitReceipt, KernelError> {
-        let commit = self
+        let held = self
             .document_commit
-            .as_ref()
+            .as_mut()
             .ok_or(KernelError::DocumentCommit("no document commit is active"))?;
-        if commit.failed {
+        if held.staged().commit.failed {
             return Err(KernelError::DocumentCommit(
                 "the active document commit failed; reset required",
             ));
         }
-        let mut commit = self
+        let held = self
             .document_commit
             .take()
             .expect("active commit checked above");
+        let mut commit = held.into_staged().commit;
         if let Some(language) = commit.language.take() {
             self.publish_language(language.into());
         }
-        let mut receipt = txn::finish_document(&mut self.arena, *commit);
+        let mut receipt = txn::finish_document(&mut self.arena, commit);
         if self.detached {
             receipt.epoch = self.epoch;
             return Ok(receipt);
@@ -262,7 +280,7 @@ impl Kernel {
         &mut self,
         ops: &[Op],
         language: Option<(&str, crate::Direction)>,
-        commit: &mut txn::DocumentCommit,
+        staged: &mut StagedCommit,
     ) -> Result<(), KernelError> {
         if self.detached {
             return Ok(());
@@ -275,9 +293,12 @@ impl Kernel {
         if !mutates {
             return Ok(());
         }
-        commit.rollback.arm();
+        // A phase that fails its validation wrote nothing and copies nothing.
+        txn::staged::validated(&self.arena, ops)?;
+        staged.rollback.capture(&self.arena, &self.selectors);
+        let commit = &mut staged.commit;
         let mut unmirrored = Unmirrored;
-        let res = txn::continue_document(
+        txn::continue_document(
             Target {
                 arena: &mut self.arena,
                 layout: match self.layout.as_deref_mut() {
@@ -289,9 +310,7 @@ impl Kernel {
             ops,
             language,
             commit,
-        );
-        commit.rollback.clear_pending();
-        res?;
+        )?;
         if let Some((lang, _)) = language.filter(|(lang, _)| *lang != self.arena.document_language)
         {
             commit.language = Some(lang.into());

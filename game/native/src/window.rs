@@ -3,9 +3,10 @@
 use crate::display::DefaultSurface;
 use crate::display::{lock, shared, Executor, Renewal, Screen, Shared};
 use crate::world::{Event, Note, Wake};
-use crate::{report, spawn_with, Command, Display, Gpu, Options, Seed};
+use crate::{report, spawn_by, Command, Display, Gpu, Options, Seed};
 use exact_game_core::{Game, PointerPhase as Phase};
 use exact_game_input::PointerButton;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -230,11 +231,65 @@ impl<I: Clone + Eq> MonitorState<I> {
 /// A window's surface on executor `E`.
 type Surface<E> = <<E as Executor>::Screen as Screen>::Surface;
 
+/// Whether a world's stop ends its window at once. A held run's does, and so
+/// does a start that was `refused` (its screen, its session or its shaders:
+/// the world never ran and the window showed nothing): the loop is left and
+/// the run fails with the one line the world gave. Any other stop keeps the
+/// window, titled with why, until it is closed.
+pub(crate) fn stop_ends(held: bool, refused: bool) -> bool {
+    held || refused
+}
+
+/// Opens the game's window.
+fn create<G: Game>(
+    el: &ActiveEventLoop,
+    command: &Command,
+    options: &Options<G>,
+) -> Result<Arc<Window>, String> {
+    let [width, height] = command.size.unwrap_or(options.size);
+    let inner = winit::dpi::LogicalSize::new(width, height);
+    let attributes = Window::default_attributes()
+        .with_title(options.title)
+        .with_inner_size(inner);
+    let fix = "fix: run where a display is reachable, or use --held";
+    let window = el.create_window(attributes);
+    Ok(Arc::new(
+        window.map_err(|e| format!("no window: {e}; {fix}"))?,
+    ))
+}
+
+/// The command a window's world runs, at the window's size and scale, and the
+/// pixels its display is made at. A held run draws at the size and scale it
+/// was given, in a window or not.
+fn sized<G: Game>(
+    window: &Window,
+    command: &Command,
+    options: &Options<G>,
+) -> Result<(Command, [u32; 2]), String> {
+    let (pixels, scale) = (window.inner_size(), window.scale_factor());
+    let points = [pixels.width, pixels.height].map(|v| (v as f64 / scale) as f32);
+    let mut command = command.clone();
+    if !command.held {
+        (command.size, command.scale) = (Some(points), Some(scale as f32));
+    }
+    let (points, scale) = (
+        command.size.unwrap_or(options.size),
+        command.scale.unwrap_or(1.0),
+    );
+    let pixels = crate::start::sized(command.seed).pixels(points, scale)?;
+    Ok((command, pixels))
+}
+
 struct App<E: Executor, G: Game> {
     options: Option<Options<G>>,
     command: Command,
     proxy: EventLoopProxy<Note>,
     windows: E::Windows,
+    /// The world's thread where it was started before its world, with the
+    /// screen it made on the window's layer.
+    early: Option<crate::Early<E::Screen>>,
+    /// The world's start was refused: its world never ran.
+    refused: Arc<AtomicBool>,
     side: Option<Side<Arc<Window>, Surface<E>>>,
     /// The cursor and scale last delivered to the world.
     at: ([f64; 2], f64),
@@ -243,28 +298,41 @@ struct App<E: Executor, G: Game> {
 }
 
 impl<E: Executor, G: Game<Args: Send>> App<E, G> {
-    fn open(&mut self, el: &ActiveEventLoop, options: Options<G>) -> Result<(), String> {
-        let [width, height] = self.command.size.unwrap_or(options.size);
-        let inner = winit::dpi::LogicalSize::new(width, height);
-        let attributes = Window::default_attributes()
-            .with_title(options.title)
-            .with_inner_size(inner);
-        let fix = "fix: run where a display is reachable, or use --held";
-        let window = Arc::new(
-            el.create_window(attributes)
-                .map_err(|e| format!("no window: {e}; {fix}"))?,
-        );
-        let (pixels, scale) = (window.inner_size(), window.scale_factor());
-        let points = [pixels.width, pixels.height].map(|v| (v as f64 / scale) as f32);
-        // A held run draws at the size and scale it was given, in a window or not.
-        let mut command = self.command.clone();
-        if !command.held {
-            (command.size, command.scale) = (Some(points), Some(scale as f32));
+    fn new(
+        options: Option<Options<G>>,
+        command: Command,
+        proxy: EventLoopProxy<Note>,
+        early: Option<crate::Early<E::Screen>>,
+    ) -> Self {
+        App {
+            options,
+            command,
+            proxy,
+            windows: E::windows(),
+            early,
+            refused: Arc::default(),
+            side: None,
+            at: ([0.0; 2], 1.0),
+            monitor: MonitorState::default(),
+            ended: None,
         }
-        let check_points = command.size.unwrap_or(options.size);
-        let check_scale = command.scale.unwrap_or(1.0);
-        crate::start::sized(command.seed).pixels(check_points, check_scale)?;
-        let surface = E::surface(&self.windows, window.clone())?;
+    }
+
+    fn open(&mut self, el: &ActiveEventLoop, options: Options<G>) -> Result<(), String> {
+        let window = create(el, &self.command, &options)?;
+        self.start(el, options, window)
+    }
+
+    /// Starts the world of an open window: on the screen its thread made
+    /// before this, or on one that thread makes of the window's surface.
+    fn start(
+        &mut self,
+        el: &ActiveEventLoop,
+        options: Options<G>,
+        window: Arc<Window>,
+    ) -> Result<(), String> {
+        let scale = window.scale_factor();
+        let (command, _) = sized(&window, &self.command, &options)?;
         let ((events, rx), surfaces) = (mpsc::channel(), shared());
         let events = Arc::new(events);
         let (proxy, tell) = (self.proxy.clone(), self.proxy.clone());
@@ -273,16 +341,32 @@ impl<E: Executor, G: Game<Args: Send>> App<E, G> {
             surfaces: surfaces.clone(),
             seed: self.command.seed,
         };
-        let handed = renewal.hold(surface);
-        let seed = command.seed;
-        let display = move |pixels| {
-            let (surface, renewal) = handed.take();
-            let made = E::for_window(surface, pixels, seed)?;
-            Ok(Box::new(Gpu::window(made, renewal)?) as Box<dyn Display>)
+        let (seed, early) = (command.seed, self.early.take());
+        type Shows<S> = Box<dyn FnOnce([u32; 2], Option<S>) -> Made + Send>;
+        let display: Shows<E::Screen> = match early.is_some() {
+            true => Box::new(move |_, made: Option<E::Screen>| {
+                let screen = made.ok_or("the world's thread made no screen before its world")?;
+                Ok(Box::new(Gpu::on(screen, Some(renewal))) as Box<dyn Display>)
+            }),
+            false => {
+                let handed = renewal.hold(E::surface(&self.windows, window.clone())?);
+                Box::new(move |pixels, _| {
+                    let (surface, renewal) = handed.take();
+                    let made = E::for_window(surface, pixels, seed)?;
+                    Ok(Box::new(Gpu::window(made, renewal)?) as Box<dyn Display>)
+                })
+            }
         };
-        let tell = move |note| drop(tell.send_event(note));
+        let refused = self.refused.clone();
+        let tell = move |told: crate::Told| {
+            let note = told.unwrap_or_else(|refusal| {
+                refused.store(true, Ordering::SeqCst);
+                Note::Stopped(refusal)
+            });
+            drop(tell.send_event(note))
+        };
         let wake = Some(Wake::new(&events));
-        let world = spawn_with::<E, G>(options, &command, display, rx, wake, tell)?;
+        let world = spawn_by::<G, E::Screen>(options, &command, display, rx, wake, tell, early)?;
         self.side = Some(Side::new(events, Some(world), surfaces, window));
         self.at.1 = scale;
         self.follow_monitor(true);
@@ -291,6 +375,12 @@ impl<E: Executor, G: Game<Args: Send>> App<E, G> {
             el.set_control_flow(ControlFlow::WaitUntil(deadline));
         }
         Ok(())
+    }
+
+    /// Ends the window's side (which joins the world), and gives how it ended.
+    fn finish(&mut self) -> Option<Result<Note, String>> {
+        drop(self.side.take());
+        self.ended.take()
     }
 
     /// Tells the world a newly learned display period. An ordinary wake compares
@@ -390,8 +480,11 @@ impl<E: Executor, G: Game<Args: Send>> ApplicationHandler<Note> for App<E, G> {
             return;
         };
         let (title, exit) = side.note(&note);
-        // A held run's window ends with its world, stopped or not.
-        let exit = exit || (self.command.held && matches!(note, Note::Stopped(_)));
+        // A held run's window ends with its world, stopped or not, and so
+        // does the window of a start that was refused.
+        let refused = self.refused.load(Ordering::SeqCst);
+        let stopped = matches!(note, Note::Stopped(_));
+        let exit = exit || (stopped && stop_ends(self.command.held, refused));
         match note {
             // A surface is made from the window on this thread, as the platform requires.
             Note::Renew => side.renewed(E::surface(&self.windows, side.window().clone())),
@@ -411,31 +504,42 @@ impl<E: Executor, G: Game<Args: Send>> ApplicationHandler<Note> for App<E, G> {
     }
 }
 
+/// A window's display, or why none was made.
+type Made = Result<Box<dyn Display>, String>;
+
+/// The loop the window's events and the world's notes arrive on.
+fn event_loop() -> Result<EventLoop<Note>, String> {
+    let fix = "fix: run where a display is reachable, or use --held";
+    let event_loop = EventLoop::<Note>::with_user_event().build();
+    event_loop.map_err(|e| format!("no event loop: {e}; {fix}"))
+}
+
+/// Reports a window's run from how its loop and its world ended.
+fn finished(
+    run: Result<(), winit::error::EventLoopError>,
+    ended: Option<Result<Note, String>>,
+    started: Instant,
+) -> Result<(), String> {
+    run.map_err(|e| format!("event loop: {e}"))?;
+    let unstarted = "the window closed before the world started";
+    report(ended.unwrap_or(Err(unstarted.into()))?, started)
+}
+
 /// Opens the window, runs until it is closed (or `--seconds` pass), and reports.
 pub(crate) fn main<E: Executor, G: Game<Args: Send>>(
     options: Options<G>,
     command: Command,
     started: Instant,
 ) -> Result<(), String> {
-    let fix = "fix: run where a display is reachable, or use --held";
-    let event_loop = EventLoop::<Note>::with_user_event().build();
-    let event_loop = event_loop.map_err(|e| format!("no event loop: {e}; {fix}"))?;
-    let mut app = App::<E, G> {
-        options: Some(options),
-        command,
-        proxy: event_loop.create_proxy(),
-        windows: E::windows(),
-        side: None,
-        at: ([0.0; 2], 1.0),
-        monitor: MonitorState::default(),
-        ended: None,
-    };
+    let event_loop = event_loop()?;
+    let proxy = event_loop.create_proxy();
+    let mut app = App::<E, G>::new(Some(options), command, proxy, None);
     let run = event_loop.run_app(&mut app);
-    drop(app.side.take());
-    run.map_err(|e| format!("event loop: {e}"))?;
-    let unstarted = "the window closed before the world started";
-    report(app.ended.unwrap_or(Err(unstarted.into()))?, started)
+    finished(run, app.finish(), started)
 }
+
+#[cfg(all(target_os = "macos", feature = "wgpu"))]
+pub(crate) mod both;
 
 #[cfg(test)]
 mod tests {

@@ -388,6 +388,7 @@ impl<S: Answering> Interim<S> {
             arrival: Default::default(),
             detail,
         });
+        S::turn_recorded(self, verdict);
         verdict
     }
 
@@ -418,8 +419,7 @@ impl<S: Answering> Interim<S> {
         text
     }
 
-    /// The record masks a secure field's captured input and its own turn's writes.
-    /// A later turn's record of app state is not masked.
+    #[doc = "The record masks a secure field's captured input and its own turn's writes.\nA later turn's record of app state is not masked."]
     #[cfg(exact_native)]
     pub(super) fn private_turn(
         &mut self,

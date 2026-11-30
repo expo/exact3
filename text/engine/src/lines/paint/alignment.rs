@@ -133,7 +133,8 @@ mod tests {
                 &[TextStyle::default()],
                 Settings::default(),
                 &mut DeterministicShaper { em: 1. },
-            );
+            )
+            .unwrap();
             let cells = p.flow.cells.len();
             let limit = cells + 7 * boxes as usize + 2;
             let run = |repeat_resolution| {

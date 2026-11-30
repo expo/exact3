@@ -70,17 +70,28 @@ impl<T: Default> Staging<T> {
         contract(&mut self.retired, slot);
         self.rows.shrink_to_fit();
     }
-    /// Orders only active declarations. Returning the order retains its storage.
+    /// Orders only active declarations: first those `kept` accepts, in the order
+    /// of `active` and of each slot's declarations, then the rest by key. Returns
+    /// the order and how many it kept; returning the order retains its storage.
     pub fn ordered<K: Ord>(
         &mut self,
         active: &[usize],
         count: impl Fn(&T) -> usize,
         key: impl Fn(&T, usize) -> &K,
+        kept: impl Fn(&T, usize) -> bool,
         retain: bool,
-    ) -> Vec<(usize, usize)> {
+    ) -> (Vec<(usize, usize)>, usize) {
         self.order.clear();
         for &i in active {
-            self.order.extend((0..count(&self.rows[i])).map(|r| (i, r)));
+            let row = &self.rows[i];
+            self.order
+                .extend((0..count(row)).filter(|&r| kept(row, r)).map(|r| (i, r)));
+        }
+        let split = self.order.len();
+        for &i in active {
+            let row = &self.rows[i];
+            self.order
+                .extend((0..count(row)).filter(|&r| !kept(row, r)).map(|r| (i, r)));
         }
         if !retain && self.order.capacity() > 4 * self.order.len().max(1) {
             self.order.shrink_to_fit();
@@ -88,10 +99,11 @@ impl<T: Default> Staging<T> {
         }
         let rows = &self.rows;
         let at = |&(i, r): &(usize, usize)| key(&rows[i], r);
-        if !self.order.windows(2).all(|w| at(&w[0]) <= at(&w[1])) {
-            shared_sort_by_with(&mut self.order, &mut self.sort, |a, b| at(a).cmp(at(b)));
+        let rest = &mut self.order[split..];
+        if !rest.windows(2).all(|w| at(&w[0]) <= at(&w[1])) {
+            shared_sort_by_with(rest, &mut self.sort, |a, b| at(a).cmp(at(b)));
         }
-        std::mem::take(&mut self.order)
+        (std::mem::take(&mut self.order), split)
     }
     /// Retained inline bytes plus a conservative ceiling for the shared sorter
     /// (two u32 vectors, each below twice the ordering capacity).
@@ -115,8 +127,25 @@ mod tests {
             let slot = staging.acquire();
             staging[slot].push(value);
         }
-        let order = staging.ordered(&[0, 1, 2, 3, 4], Vec::len, |row, i| &row[i], false);
-        assert_eq!(order, [(4, 0), (3, 0), (2, 0), (1, 0), (0, 0)]);
+        let (order, split) = staging.ordered(
+            &[0, 1, 2, 3, 4],
+            Vec::len,
+            |row, i| &row[i],
+            |_, _| false,
+            false,
+        );
+        assert_eq!(
+            (&order[..], split),
+            (&[(4, 0), (3, 0), (2, 0), (1, 0), (0, 0)][..], 0)
+        );
+        staging.recycle_order(order);
+        let kept = |row: &Vec<u32>, i: usize| row[i] % 2 == 1;
+        let (order, split) =
+            staging.ordered(&[0, 1, 2, 3, 4], Vec::len, |row, i| &row[i], kept, false);
+        assert_eq!(
+            (&order[..], split),
+            (&[(0, 0), (2, 0), (4, 0), (3, 0), (1, 0)][..], 3)
+        );
         staging.recycle_order(order);
         for slot in 0..4 {
             staging.release(slot);

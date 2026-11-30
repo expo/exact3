@@ -1,0 +1,436 @@
+//! The document and a turn's state move together (LLP 1196 D1b item 6). An action changes
+//! a visible label and an animated font weight and sends a mutation. When the kernel
+//! reports a defect of its own at the font rows' presentation, after the document has
+//! advanced, the turn is committed: its slot, its pending request and its send stand,
+//! and the error says so. When a staged commit is refused before it finishes, the tree
+//! and the state both go back. Every turn that shares the action's conclusion keeps the
+//! same rule: a reply, a queue's delivery, a route, and an origin collection's edit and
+//! its owed publication.
+use super::*;
+use crate::instance::RefusalFault;
+use crate::{Answer, Outcome, Store};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+impl<D: DataSource> Runner<D> {
+    /// The seam: the kernel's own defect at the presentation's apply, when a test arms it.
+    pub(super) fn seeded_presentation(&self) -> Result<(), exact_kernel::KernelError> {
+        let internal = exact_kernel::ApplyError::Internal {
+            op_index: 0,
+            what: "seeded".into(),
+        };
+        self.refusal_checkpoint("presentation")
+            .map_err(|_| exact_kernel::KernelError::Apply(internal))
+    }
+}
+
+/// Every send is answered later, with 1; but `save(2)` is answered at once, with 2.
+struct Later;
+impl DataSource for Later {
+    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::UnknownSource(source.into()))
+    }
+    fn answer(&mut self, _: &mut Store, _: &str, args: &[Value]) -> Result<Answer, DataError> {
+        Ok(match args.first() {
+            Some(Value::Number(n)) if *n == 2. => Answer::Now(Value::Number(2.)),
+            _ => Answer::Later(crate::Request::continuation(1)),
+        })
+    }
+    fn parse(
+        &mut self,
+        _: &mut Store,
+        _: &str,
+        _: &[Value],
+        _: Outcome,
+    ) -> Result<Answer, DataError> {
+        Ok(Answer::Now(Value::Number(1.)))
+    }
+}
+
+const ACTION: &str = r#"shape Amount
+  value: number
+component App
+  state label = "old"
+  state heavy = false
+  mutation saved as shape Amount
+  action go
+    label = "new"
+    heavy = true
+    send saved = save()
+  action seek
+    label = "new"
+    heavy = true
+    send saved = save()
+    scrollIntoView("feed", "r80")
+  view
+    column
+      text label testId="label" font-weight=(heavy ? 700 : 300) transition="font-weight 400ms linear"
+"#;
+
+const LIST: &str = r#"      list id="feed" virtualized=true height=60 estimated-item-height=20
+        for j in range(100) key=`r${j}`
+          text `${j}`
+"#;
+
+/// A runner over the action's plan: with no list and no lists row, or with both.
+fn boot(list: bool) -> Runner<Later> {
+    let source = if list {
+        format!("{ACTION}{LIST}")
+    } else {
+        ACTION.replace("    scrollIntoView(\"feed\", \"r80\")\n", "")
+    };
+    let plan = contract::compile(&source).unwrap();
+    let links = RunnerLinks {
+        lists: RunnerLinks::ALL.lists.filter(|_| list),
+        ..RunnerLinks::ALL
+    };
+    let kernel = exact_kernel::Kernel::with_monospace();
+    let (delivery, viewport) = Default::default();
+    Runner::boot_with_delivery_linked(
+        links,
+        plan,
+        Later,
+        kernel,
+        None,
+        vec![],
+        delivery,
+        viewport,
+        "/",
+    )
+    .unwrap()
+}
+
+/// Where the turn left the label, in the document and in its slot, and what it left of
+/// the send: the mutation pending, its request in flight and handed to the host.
+#[derive(Debug, PartialEq)]
+struct Left {
+    document: String,
+    slot: String,
+    sent: (bool, usize, usize),
+}
+
+fn left(r: &Runner<Later>) -> Left {
+    let label = r.kernel.find_first_by_test_id("label").unwrap();
+    let text = r.kernel.node_by_key(label).unwrap().props;
+    let slot = r.slots.iter().find_map(|v| v.as_str()).unwrap();
+    Left {
+        document: text.str(exact_kernel::PropId::Text).unwrap().into(),
+        slot: slot.into(),
+        sent: (r.pending_mut[0], r.pending.len(), r.requests.len()),
+    }
+}
+
+fn advanced() -> Left {
+    Left {
+        document: "new".into(),
+        slot: "new".into(),
+        sent: (true, 1, 1),
+    }
+}
+
+fn as_it_was() -> Left {
+    Left {
+        document: "old".into(),
+        slot: "old".into(),
+        sent: (false, 0, 0),
+    }
+}
+
+/// Arm a refusal at `point`, for the next turn that reaches it.
+fn arm<D: DataSource>(r: &mut Runner<D>, point: &'static str) -> Rc<RefCell<RefusalFault>> {
+    let fault = Rc::new(RefCell::new(RefusalFault {
+        point,
+        skip: 0,
+        hits: 0,
+        operations: Vec::new(),
+    }));
+    r.refusal_fault = Some(fault.clone());
+    fault
+}
+
+/// Run `action` with a refusal armed at `point`: the error, and what the turn left.
+fn refused_at(list: bool, action: &str, point: &'static str) -> (RunnerError, Left) {
+    let mut r = boot(list);
+    assert_eq!(left(&r), as_it_was());
+    let fault = arm(&mut r, point);
+    let error = r.act(action, vec![]).expect_err(point);
+    assert_eq!(fault.borrow().hits, 1, "{point} was not reached once");
+    (error, left(&r))
+}
+
+#[test]
+fn an_error_after_a_one_phase_commit_keeps_the_turns_state_and_says_committed() {
+    let (error, left) = refused_at(false, "go", "presentation");
+    assert_eq!(left, advanced(), "{error:?}");
+    assert!(error.committed(), "{error:?}");
+}
+
+#[test]
+fn an_error_after_a_staged_commit_finished_keeps_the_turns_state_and_says_committed() {
+    let (error, left) = refused_at(true, "seek", "presentation");
+    assert_eq!(left, advanced(), "{error:?}");
+    assert!(error.committed(), "{error:?}");
+}
+
+#[test]
+fn a_staged_commit_refused_before_it_finishes_puts_back_the_tree_and_the_state() {
+    let (error, left) = refused_at(true, "seek", "into_view");
+    assert_eq!(left, as_it_was(), "{error:?}");
+    assert!(!error.committed(), "{error:?}");
+}
+
+/// A runner over `source`, with every link.
+fn booted<D: DataSource>(source: &str, data: D) -> Runner<D> {
+    let plan = contract::compile(source).unwrap();
+    let kernel = exact_kernel::Kernel::with_monospace();
+    Runner::boot(plan, data, kernel, Default::default(), "/").unwrap()
+}
+
+/// The document's text at the label.
+fn shown<D: DataSource>(r: &Runner<D>) -> String {
+    let label = r.kernel.find_first_by_test_id("label").unwrap();
+    let text = r.kernel.node_by_key(label).unwrap().props;
+    text.str(exact_kernel::PropId::Text).unwrap().into()
+}
+
+/// Whether the armed turn failed at the presentation, once, and said it was committed.
+fn committed_at_presentation<T>(
+    fault: &Rc<RefCell<RefusalFault>>,
+    result: Result<T, RunnerError>,
+) -> bool {
+    let error = result.err().expect("the presentation fails");
+    assert_eq!(fault.borrow().hits, 1, "{error:?}");
+    error.committed()
+}
+
+fn ok() -> Outcome {
+    Outcome::Response(crate::Response {
+        status: 200,
+        headers: Vec::new(),
+        body: b"{}".to_vec(),
+    })
+}
+
+/// The label shows the mutation's answer, and is heavy once it shows `<heavy-at>`; the
+/// mutation's sends are delivered in `<mode>`.
+const ANSWERS: &str = r#"component App
+  mutation saved as shape number<mode>
+  derive n = match saved { case some(a) => a, case none => 0 }
+  action first
+    send saved = save(1)
+  action second
+    send saved = save(2)
+  action third
+    send saved = save(3)
+  view
+    column
+      text `${n}` testId="label" font-weight=(n == <heavy-at> ? 700 : 300) transition="font-weight 400ms linear"
+"#;
+
+#[test]
+fn an_error_after_a_replys_commit_keeps_the_answer_and_says_committed() {
+    let source = ANSWERS.replace("<mode>", "").replace("<heavy-at>", "1");
+    let mut r = booted(&source, Later);
+    r.act("first", vec![]).unwrap();
+    let asked = r.take_requests().remove(0);
+    assert_eq!((shown(&r).as_str(), r.pending.len()), ("0", 1));
+    let fault = arm(&mut r, "presentation");
+    let result = r.fulfill(asked.ticket, ok());
+    assert!(committed_at_presentation(&fault, result));
+    // The answer stands in the document and its slot, and its request is spent: a
+    // refused reply's request would be back in flight, and then released as failed.
+    assert_eq!((shown(&r).as_str(), r.pending.len()), ("1", 0));
+    assert_eq!(
+        (r.pending_mut[0], r.failed_mut[0].is_some()),
+        (false, false)
+    );
+}
+
+#[test]
+fn an_error_after_a_queues_delivery_keeps_the_delivery_and_the_queue_goes_on() {
+    let source = ANSWERS
+        .replace("<mode>", " queue")
+        .replace("<heavy-at>", "2");
+    let mut r = booted(&source, Later);
+    for action in ["first", "second", "third"] {
+        r.act(action, vec![]).unwrap();
+    }
+    let asked = r.take_requests().remove(0);
+    r.fulfill(asked.ticket, ok()).unwrap();
+    assert_eq!((shown(&r).as_str(), r.queues.waiting[0].len()), ("1", 2));
+    // The head is delivered and answered at once, in a commit of its own.
+    let fault = arm(&mut r, "presentation");
+    let at = r.now_ms();
+    let result = r.advance(at);
+    assert!(committed_at_presentation(&fault, result));
+    // The delivered send does not wait again, and the queue is not held as a refused
+    // delivery holds it: the send behind it is asked next.
+    assert_eq!((shown(&r).as_str(), r.queues.waiting[0].len()), ("2", 1));
+    assert!(r.queues.stalled[0].is_none());
+    r.refusal_fault = None;
+    r.advance(at).unwrap();
+    assert_eq!((r.queues.waiting[0].len(), r.take_requests().len()), (0, 1));
+}
+
+const ROUTES: &str = r#"routes nav
+  home "/"
+    away "/away"
+  notfound
+component App
+  view
+    column
+      text top(nav).name testId="label" font-weight=(top(nav).name == "away" ? 700 : 300) transition="font-weight 400ms linear"
+"#;
+
+#[test]
+fn an_error_after_a_routes_commit_keeps_the_route_and_says_committed() {
+    let mut r = booted(ROUTES, Later);
+    r.take_router_change();
+    assert_eq!(shown(&r), "home");
+    let fault = arm(&mut r, "presentation");
+    let result = r.host_go("/away");
+    assert!(committed_at_presentation(&fault, result));
+    // The document, the router's slot and the change the host hears all stand at the
+    // route: going there again leaves the router as it is.
+    assert_eq!(shown(&r), "away");
+    assert_eq!(r.take_router_change().map(|c| c.url), Some("/away".into()));
+    r.refusal_fault = None;
+    assert!(r.host_go("/away").unwrap().is_none());
+}
+
+/// The source of a runner whose plan has an origin collection. Every commit's conclusion
+/// reaches the collection through it, as the selected engine's source does.
+#[derive(Default)]
+struct Collected(Option<Box<OriginState>>);
+impl DataSource for Collected {
+    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::UnknownSource(source.into()))
+    }
+    fn keep_sent(
+        &mut self,
+        _: &Store,
+        let_go: &[crate::InFlight<'_>],
+        refused: bool,
+    ) -> Vec<Option<u64>> {
+        if let Some(state) = self.0.as_deref_mut() {
+            state.concluded(refused);
+        }
+        vec![None; let_go.len()]
+    }
+    fn origin_hooks() -> Option<OriginHooks<Self>> {
+        Some(OriginHooks::new(
+            |source| source.0.as_deref(),
+            |source| source.0.as_deref_mut(),
+        ))
+    }
+}
+
+/// The label is heavy once an action says so or the collection has failed.
+const COLLECTION: &str = r#"shape Note
+  id: string
+  title: string
+collection notes: Note key id origin
+  order (id)
+component Notes
+  state heavy = false
+  action add
+    heavy = true
+    write notes.add(Note(title="a"))
+  action nudge
+    heavy = true
+  view
+    column
+      text testId="label" font-weight=((heavy || failed(notes)) ? 700 : 300) transition="font-weight 400ms linear" failed(notes) ? "failed" : "fine"
+      list virtualized=true height=384 estimated-item-height=48
+        for n in notes
+          row height=48
+            text n.title
+"#;
+
+/// A runner over the collection's plan, lowered for the port, with the collection's
+/// state installed: the window in a root slot of its own, initialised as the declared
+/// repeat's subject is.
+fn collecting() -> Runner<Collected> {
+    use exact_plan::{SlotsId, SlotsRow, TypeKind, TypesId, TypesRow};
+    let file = contract_syntax::parse(COLLECTION).unwrap();
+    let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
+    let analysis = contract_analyze::check(&checked).unwrap();
+    let lowered = contract_lower::lower_with_collection_port(&checked, &analysis, None).unwrap();
+    let contract_lower::LoweredPlan::Collection(opened, _) = lowered else {
+        panic!("a collection selects an envelope");
+    };
+    let declaration = opened.declaration().clone();
+    let mut plan = Plan::decode(&opened.plan().encode()).unwrap();
+    let shape = declaration.shape;
+    let key_index = (declaration.key.0 - plan.type_(shape).fields.start) as usize;
+    let rows = |t: &TypesRow| t.kind == TypeKind::List && t.elem == Some(shape);
+    let list = plan.types.iter().position(rows).unwrap_or_else(|| {
+        plan.types.push(TypesRow {
+            kind: TypeKind::List,
+            elem: Some(shape),
+            fields: Default::default(),
+            name: plan.types[shape.0 as usize].name,
+        });
+        plan.types.len() - 1
+    });
+    let window = SlotsId(plan.slots.len() as u32);
+    plan.slots.push(SlotsRow {
+        name: plan.types[shape.0 as usize].name,
+        ty: TypesId(list as u32),
+        init: plan.regions[declaration.region.0 as usize].subject,
+        owner: None,
+        late: false,
+        persist: false,
+    });
+    let kernel = exact_kernel::Kernel::with_monospace();
+    let mut r = Runner::boot(plan, Collected::default(), kernel, Default::default(), "/").unwrap();
+    let draws = Draws::Live(Box::new(|| [7; 16]));
+    let state = OriginState::new(declaration, window, key_index, 384., 1, draws);
+    r.data.0 = Some(Box::new(state));
+    r
+}
+
+fn collection(r: &mut Runner<Collected>) -> &mut OriginState {
+    r.data.0.as_deref_mut().unwrap()
+}
+
+#[test]
+fn an_error_after_a_collection_edits_commit_keeps_the_edit_for_its_turn_and_says_committed() {
+    let mut r = collecting();
+    let head = Head::default();
+    r.origin_answer(OriginAnswer::Opened(Ok(head))).unwrap();
+    let work = collection(&mut r).take_work();
+    let Some(&OriginWork::Read { read, .. }) = work.last() else {
+        panic!("an opened collection reads its window");
+    };
+    let rows = Ok((head, vec![]));
+    r.origin_answer(OriginAnswer::Window { read, rows })
+        .unwrap();
+    let fault = arm(&mut r, "presentation");
+    let result = r.act("add", vec![]);
+    assert!(committed_at_presentation(&fault, result));
+    // The commit stood, so conclusion kept its point for the public turn: an engine that
+    // accepts the turn releases the edit; a refused commit's point would be dropped.
+    r.origin_turn_ended(true, true);
+    let work = collection(&mut r).take_work();
+    assert!(matches!(&work[..], [OriginWork::Edit { points, .. }] if points.len() == 1));
+}
+
+#[test]
+fn an_error_after_an_owed_publications_commit_publishes_once_and_says_committed() {
+    let mut r = collecting();
+    let why = PortRefusal {
+        code: "collection-unavailable",
+        message: "the origin is away".into(),
+        reason: "Unavailable".into(),
+    };
+    let fault = arm(&mut r, "presentation");
+    let result = r.origin_answer(OriginAnswer::Opened(Err(why)));
+    assert!(committed_at_presentation(&fault, result));
+    assert_eq!(shown(&r), "failed");
+    // What was published is owed no more: an accepted turn's boundary finds nothing owed.
+    r.refusal_fault = None;
+    r.act("nudge", vec![]).unwrap();
+    assert!(!r.origin_turn_ended(true, true));
+    assert_eq!(collection(&mut r).counts().publications, 1);
+}

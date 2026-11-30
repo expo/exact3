@@ -1,5 +1,5 @@
 check = "cargo test -p exact-core-eval -p exact-core-route -p exact-core-regions"
 gate = false
 package = "exact-core-eval"
-paths = ["runner/src/lists.rs", "runner/src/strings.rs"]
+paths = ["runner/src/lists.rs", "runner/src/strings.rs", "runner/src/format", "engine/stdlib"]
 reason = "Exercise the selected Contract evaluation, route value and text region libraries together."

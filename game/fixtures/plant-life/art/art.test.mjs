@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { encodePng } from '../../../../tools/browser/png.mjs';
-import { digest, files, PINNED } from './pin.mjs';
+import { digest, files, verify } from './pin.mjs';
 
 const HERE = import.meta.dir;
 const PNG = resolve(HERE, '../../../../tools/browser/png.mjs');
@@ -70,7 +70,7 @@ const groups = out => Object.fromEntries(files(out).filter(f => f.endsWith('.imp
 /** The checks a corpus fails, by name: none for the pinned one. */
 function fails(out) {
   const failed = [];
-  if (digest(out) !== PINNED) failed.push('digest');
+  try { verify(out); } catch { failed.push('digest'); }
   if (!rises(out, 'meadow').every(y => y > 0)) failed.push('meadow');
   const g = groups(out), crops = JSON.parse(readFileSync(join(HERE, 'crops.json'), 'utf8')).map(c => c.id);
   const opening = ['meadow', 'stall', 'barrel', 'farmer-body', 'keeper-body', 'fence-post', 'lantern', 'plant-apple-4'];
@@ -88,6 +88,54 @@ test('the generated corpus is the pinned one, written alike twice, its meadow fa
   expect(fails(a)).toEqual([]);
 });
 
+function writeModel(file, bytes, text) {
+  const json = Buffer.from(text);
+  const padded = Buffer.concat([json, Buffer.alloc((4 - json.length % 4) % 4, 32)]);
+  const changed = Buffer.concat([bytes.subarray(0, 20), padded, bytes.subarray(20 + bytes.readUInt32LE(12))]);
+  changed.writeUInt32LE(changed.length, 8);
+  changed.writeUInt32LE(padded.length, 12);
+  writeFileSync(file, changed);
+}
+
+test('the common pin keeps signed zero in material values and array elements', () => {
+  const dir = once(), file = join(dir, 'fruit-apple.glb'), bytes = readFileSync(file);
+  const text = bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)).trimEnd();
+  const common = () => digest(dir, { vertexPrecision: true }), original = common();
+  for (const [before, after] of [['"metallicFactor":0', '"metallicFactor":-0'], ['"nodes":[0]', '"nodes":[-0]']]) {
+    const changed = text.replace(before, after);
+    expect(changed).not.toBe(text);
+    writeModel(file, bytes, changed);
+    expect(common()).not.toBe(original);
+    expect(() => verify(dir)).toThrow(/the art written reads/);
+  }
+  writeModel(file, bytes, text.replace('"metallicFactor":0', '"metallicFactor":0.0'));
+  expect(common()).toBe(original);
+});
+
+test('position bounds at the same vertex precision agree, and a changed bound, vertex or scene does not', () => {
+  const dir = once(), file = join(dir, 'fruit-apple.glb'), bytes = readFileSync(file);
+  const jsonEnd = 20 + bytes.readUInt32LE(12), model = JSON.parse(bytes.toString('utf8', 20, jsonEnd));
+  const at = model.meshes[0].primitives[1].attributes.POSITION, min = model.accessors[at].min, originalMin = min[0];
+  const rewrite = () => writeModel(file, bytes, JSON.stringify(model));
+  const original = digest(dir, { vertexPrecision: true }), encoded = digest(dir);
+  min[0] = Math.fround(min[0]);
+  rewrite();
+  expect(digest(dir)).not.toBe(encoded);
+  expect(digest(dir, { vertexPrecision: true })).toBe(original);
+  min[0] -= 0.01;
+  rewrite();
+  expect(digest(dir, { vertexPrecision: true })).not.toBe(original);
+  const vertex = bytes.length - bytes.readUInt32LE(jsonEnd) + model.bufferViews[model.accessors[at].bufferView].byteOffset;
+  bytes[vertex] ^= 1;
+  writeFileSync(file, bytes);
+  expect(digest(dir, { vertexPrecision: true })).not.toBe(original);
+  bytes[vertex] ^= 1;
+  min[0] = originalMin;
+  model.scenes[0].nodes = [];
+  rewrite();
+  expect(digest(dir, { vertexPrecision: true })).not.toBe(original);
+});
+
 test('the pin reads a picture by its decoded pixels, not its compression', () => {
   const a = mkdtempSync(join(tmpdir(), 'plant-life-pin-a-')), b = mkdtempSync(join(tmpdir(), 'plant-life-pin-b-'));
   runs.push(a, b); mkdirSync(join(a, 'textures')); mkdirSync(join(b, 'textures'));
@@ -99,6 +147,9 @@ test('the pin reads a picture by its decoded pixels, not its compression', () =>
   writeFileSync(join(a, 'model.glb'), 'same'); writeFileSync(join(b, 'model.glb'), 'same');
   writeFileSync(join(a, 'textures/picture.png'), png); writeFileSync(join(b, 'textures/picture.png'), other);
   expect(digest(a)).toBe(digest(b));
+  image.data[0] ^= 1;
+  writeFileSync(join(b, 'textures/picture.png'), encodePng(image));
+  expect(digest(a)).not.toBe(digest(b));
 });
 
 // Seeds: each must be refused by the check it names.

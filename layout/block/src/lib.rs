@@ -22,8 +22,11 @@ mod flow;
 mod geometry;
 mod inline;
 mod line_output;
+mod lookahead;
 #[cfg(all(test, debug_assertions))]
 mod overflow_seed;
+#[cfg(all(test, debug_assertions))]
+mod place_seed;
 mod position;
 pub mod positioned;
 mod shaper;
@@ -49,6 +52,72 @@ use std::{
     rc::Rc,
 };
 
+/// A block rule a development build can leave out, so that a control family
+/// captured from the pinned browser shows which of its matched controls
+/// depend on it (LLP 1177.010 W1). A release build cannot leave one out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockRule {
+    /// A block-level child of a right-to-left container is placed from its
+    /// right content edge, an over-constrained one resolving on the left.
+    RightToLeftPlacement,
+    /// A right-to-left scroll container's scrollable overflow extends left
+    /// from its right padding edge.
+    RightToLeftOverflow,
+    /// Margins adjoin through a block with an alignment as through any
+    /// other block.
+    AlignedBlockMargins,
+    /// A positioned box that was inline-level takes its place in a line.
+    InlineStaticPosition,
+    /// A line of only positioned boxes' places is a phantom line.
+    PlaceholderPhantomLine,
+    /// A block-level positioned box on a line starts below it only when
+    /// in-flow content precedes it from the line's inline-start side.
+    BlockStaticPositionOnLine,
+    /// An empty inline box before a block-level positioned box on a line
+    /// is content before it: the box starts below the line.
+    BoxBeforeBlockPlace,
+    /// A positioned box's place is marked out of flow for the text engine,
+    /// so a collapsible space before it at a line's end is trailing.
+    SpaceBeforePlaceTrails,
+    /// What follows the last child of a `display: contents` element is
+    /// what follows the element.
+    InlineFollowsContents,
+    /// A block-level positioned box stays in the inline run whose in-flow
+    /// inline content stands before it.
+    InlineBeforePlaceKeepsIt,
+    /// A block-level positioned box opens the inline run of the inline
+    /// content that follows it.
+    PlaceOpensItsRun,
+    /// A `display: contents` sibling is inline content only where it holds
+    /// some.
+    InlineInsideContents,
+    /// A `display: contents` element makes no box, so its own `position`
+    /// places nothing: what it holds is read as its parent's content.
+    ContentsMakesNoPlace,
+    /// Once a block-level box in flow stands before it in its container,
+    /// only the last positioned box before inline content opens that
+    /// content's run.
+    LastPlaceOpensItsRun,
+    /// A block-level positioned box in an inline run is aligned about its
+    /// static position.
+    PlaceAlignedAboutItsPoint,
+    /// A part of the text engine's place rule, in this frame's paragraphs.
+    Place(exact_text::items::PlaceRule),
+    /// A safe start exported to this containing block is held at the start
+    /// of the space when the box overflows it.
+    SafeStartHeld,
+    /// A static midpoint outside this containing block leaves an empty
+    /// space at the midpoint.
+    CentredSpaceInContainingBlock,
+    /// A static rectangle exported to this containing block is read from
+    /// its exporter's inline start.
+    StaticRectangleFromItsStart,
+    /// A static position exported with an alignment to resolve is resolved
+    /// in the space this containing block leaves around it, with this
+    /// box's padding box and direction.
+    StaticPositionInContainingBlock,
+}
+
 pub fn block_factory(
     _: NodeKey,
     kind: &QuestionKind,
@@ -57,6 +126,18 @@ pub fn block_factory(
 }
 pub fn register_block(registry: &mut SolverRegistry) {
     registry.block = block_factory;
+}
+
+/// Block flow with inline formatting and without the look-ahead that places
+/// a positioned box beside inline content: a product whose plan lays out
+/// text and positions no box registers this and links none of that
+/// look-ahead. A positioned box whose place the look-ahead would decide is
+/// refused as `UnlinkedSolver("place")`.
+pub fn block_factory_without_places(
+    _: NodeKey,
+    kind: &QuestionKind,
+) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
+    Ok(Box::new(BlockFrame::without_places(kind)))
 }
 
 /// Block flow without inline formatting: a product whose plan lays out no
@@ -80,9 +161,14 @@ pub(crate) trait InlinePhase {
     ) -> InlineStep;
 }
 
-/// Starts the inline phase of a run: its block-start point, the box whose
-/// own text it is, and whether the question is intrinsic.
-type InlineEntry = fn(&StepContext<'_>, LayoutPoint, Option<NodeKey>, bool) -> Box<dyn InlinePhase>;
+/// Starts the inline phase of a run at the frame's cursor and leaves the
+/// frame in it: the box whose own text the run is, if any.
+type InlineEntry = fn(&mut BlockFrame, &StepContext<'_>, Option<NodeKey>);
+
+/// Whether inline content follows the positioned child at the walk's
+/// position, once its scan has ended (`BlockFrame::inline_follows`): the
+/// look-ahead, linked only by a frame registered with it.
+type Follows = fn(&mut BlockFrame, &StepContext<'_>) -> Option<bool>;
 
 enum Phase {
     Init,
@@ -118,11 +204,14 @@ pub type BandResolver = fn(
 ) -> Vec<(LayoutUnit, LayoutUnit)>;
 pub struct BlockFrame {
     shape_bands: Option<BandResolver>,
-    /// The text crates' balance policy, held opaquely: the frame's type
-    /// names nothing of the text crates.
-    balance: Option<Box<dyn std::any::Any>>,
+    /// What the inline phase keeps for the frame between its runs, held
+    /// opaquely: the frame's type names nothing of the text crates.
+    held: Option<Box<dyn std::any::Any>>,
     /// The inline phase; none in a frame built without inline formatting.
     inline: Option<InlineEntry>,
+    /// The look-ahead that places a positioned box beside inline content;
+    /// none in a frame whose plan positions no box.
+    follows: Option<Follows>,
     font_services: Option<Box<dyn Shaper>>,
     kind: QuestionKind,
     space: ConstraintSpace,
@@ -131,6 +220,8 @@ pub struct BlockFrame {
     index: usize,
     /// display: contents children being walked, with the next index in each.
     walk: Vec<(NodeKey, usize)>,
+    /// A block-level box in flow stands before the walk's position.
+    after_block: bool,
     child: Option<Child>,
     paragraph: Option<Box<dyn InlinePhase>>,
     /// Inline alignment of block-level and positioned children, when built in.
@@ -164,6 +255,7 @@ pub struct BlockFrame {
     adjoins: bool,
     separate: bool,
     has_content: bool,
+    preceding_block: bool,
     own_text: bool,
     width: U,
     height: U,
@@ -171,7 +263,7 @@ pub struct BlockFrame {
     float_top: Option<U>,
     baselines: Baselines,
     intrinsics: MinMaxSizes,
-    lines: Vec<u8>,
+    lines: Option<Box<dyn line_output::PendingLines>>,
     alignment: content_alignment::Alignment,
     overflow: LayoutRect,
     scroll_content: Option<ScrollContent>,
@@ -181,9 +273,24 @@ pub struct BlockFrame {
     /// Records translated by content alignment, counted where each moves.
     #[cfg(debug_assertions)]
     aligned_records: u32,
+    /// A rule this development frame leaves out.
+    #[cfg(debug_assertions)]
+    omitted: Option<BlockRule>,
+    /// Reads made to place positioned boxes in inline runs, not yet reported.
+    #[cfg(debug_assertions)]
+    place_reads: u32,
+    #[cfg(all(test, debug_assertions))]
+    place_excess: Option<place_seed::Excess>,
 }
 impl BlockFrame {
     pub fn new(kind: &QuestionKind) -> Self {
+        let mut frame = Self::without_places(kind);
+        frame.follows = Some(Self::inline_follows);
+        frame
+    }
+    /// A frame with inline formatting whose plan positions no box: it links
+    /// none of the look-ahead that places one beside inline content.
+    pub fn without_places(kind: &QuestionKind) -> Self {
         let mut frame = Self::without_inline(kind);
         frame.inline = Some(inline::paragraph);
         frame
@@ -211,8 +318,9 @@ impl BlockFrame {
         Self {
             justify: None,
             shape_bands: None,
-            balance: None,
+            held: None,
             inline: None,
+            follows: None,
             font_services: None,
             kind: kind.clone(),
             space,
@@ -220,6 +328,7 @@ impl BlockFrame {
             phase: Phase::Init,
             index: 0,
             walk: vec![],
+            after_block: false,
             child: None,
             paragraph: None,
             arena: None,
@@ -248,6 +357,7 @@ impl BlockFrame {
             adjoins: false,
             separate: false,
             has_content: false,
+            preceding_block: false,
             own_text: false,
             width: Z,
             height: Z,
@@ -255,7 +365,7 @@ impl BlockFrame {
             float_top: None,
             baselines: Baselines::default(),
             intrinsics: MinMaxSizes::default(),
-            lines: vec![],
+            lines: None,
             alignment: content_alignment::Alignment::default(),
             overflow: LayoutRect::default(),
             scroll_content: None,
@@ -264,6 +374,12 @@ impl BlockFrame {
             measured: true,
             #[cfg(debug_assertions)]
             aligned_records: 0,
+            #[cfg(debug_assertions)]
+            omitted: None,
+            #[cfg(debug_assertions)]
+            place_reads: 0,
+            #[cfg(all(test, debug_assertions))]
+            place_excess: None,
         }
     }
     /// Metrics, fallback, segmentation and capabilities for this frame's host.
@@ -271,6 +387,92 @@ impl BlockFrame {
     pub fn with_font_services(mut self, host: Box<dyn Shaper>) -> Self {
         self.font_services = Some(host);
         self
+    }
+    /// Leaves one rule out of this development frame (a seed).
+    #[cfg(debug_assertions)]
+    pub fn omitting(mut self, rule: BlockRule) -> Self {
+        self.omitted = Some(rule);
+        self
+    }
+    /// The part of the place rule this development frame's paragraphs leave
+    /// out.
+    #[cfg(debug_assertions)]
+    pub(crate) fn omitted_place(&self) -> Option<exact_text::items::PlaceRule> {
+        match self.omitted {
+            Some(BlockRule::Place(rule)) => Some(rule),
+            _ => None,
+        }
+    }
+    /// The static position this development frame resolves with a rule of
+    /// its resolution left out (a seed): a safe start read as the
+    /// rectangle's start edge, the rectangle read from the physical left,
+    /// as a left-to-right exporter states it, or a safely centred box whose
+    /// static midpoint lies outside the containing block moved past the
+    /// midpoint by its distance from the nearer edge, as a space measured
+    /// through that edge places it.
+    #[cfg(debug_assertions)]
+    pub(crate) fn seeded_static_entry(
+        &self,
+        mut e: OutOfFlow,
+        cb: PositioningContainer,
+    ) -> OutOfFlow {
+        use StaticAlignment::{Far, Near, SafeSpaceCenter, SafeSpaceStart};
+        let reversed = e.static_writing.reversed_physical_axes();
+        if !self.applies(BlockRule::CentredSpaceInContainingBlock) {
+            let (origin, bound) = (cb.padding_box.x, cb.padding_box.width);
+            if let Some(r) = e.static_rect.filter(|r| r.align[0] == SafeSpaceCenter) {
+                // The rectangle's start, as the exporter reads it, plus
+                // half its size toward zero.
+                let half = U::from_raw(r.size.width.raw() / 2);
+                let from_start = if reversed[0] {
+                    r.size.width - half
+                } else {
+                    half
+                };
+                let point = e.static_position.x + from_start;
+                let reach = (point - origin).min(origin + bound - point);
+                if reach < Z {
+                    e.static_position.x = if cb.writing.reversed_physical_axes()[0] {
+                        e.static_position.x + reach
+                    } else {
+                        e.static_position.x - reach
+                    };
+                }
+            }
+        }
+        let Some(rect) = &mut e.static_rect else {
+            return e;
+        };
+        if !self.applies(BlockRule::SafeStartHeld) {
+            for axis in 0..2 {
+                if rect.align[axis] == SafeSpaceStart {
+                    rect.align[axis] = if reversed[axis] { Far } else { Near };
+                }
+            }
+        }
+        if !self.applies(BlockRule::StaticRectangleFromItsStart)
+            && e.static_writing.direction == Direction::Rtl
+        {
+            e.static_writing.direction = Direction::Ltr;
+            if rect.align[0] == Far {
+                rect.align[0] = Near;
+            }
+        }
+        e
+    }
+    /// Whether the frame applies a rule: always, but in a development frame
+    /// that leaves it out.
+    #[inline(always)]
+    pub(crate) fn applies(&self, rule: BlockRule) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            self.omitted != Some(rule)
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            let _ = rule;
+            true
+        }
     }
     /// Aligns block-level and absolutely positioned children inline from
     /// `justify-self` and `justify-items` (CSS Box Alignment 3 §6.1). A frame
@@ -285,7 +487,12 @@ impl BlockFrame {
         balance: Option<exact_text::lines::BalancePolicy>,
     ) -> Self {
         self.shape_bands = bands;
-        self.balance = balance.map(|policy| Box::new(policy) as Box<dyn std::any::Any>);
+        self.held = balance.map(|policy| {
+            Box::new(inline::Held {
+                balance: Some(policy),
+                lookahead: None,
+            }) as Box<dyn std::any::Any>
+        });
         self
     }
     fn intrinsic(&self) -> bool {
@@ -587,6 +794,56 @@ impl BlockFrame {
             None => FlowChild::End,
         }
     }
+    /// Whether a positioned box's hypothetical static box is inline-level
+    /// (CSS 2.2 §10.3.7): it opens an inline run where none is open, its
+    /// place decided with the run's lines. A line that holds only such
+    /// boxes is a phantom line (CSS 2 §9.4.2).
+    pub(crate) fn inline_place(&self, s: &BoxStyle) -> bool {
+        positioned(s) && s.hypothetical_inline && self.applies(BlockRule::InlineStaticPosition)
+    }
+    /// The static-position rectangle of a block-level positioned box in an
+    /// inline run: none, or the point it stands at with its inline
+    /// alignment, which the pinned browser applies about that point. A
+    /// frame built without the alignment rules refuses a box that asks for
+    /// one, as it does outside a run.
+    pub(crate) fn place_alignment(
+        &self,
+        ctx: &StepContext<'_>,
+        n: NodeKey,
+    ) -> Result<Option<StaticPositionRect>, LayoutRefusal> {
+        let (s, parent) = (ctx.tree.style(n), ctx.tree.style(ctx.node));
+        if self.inline_place(s) || !self.applies(BlockRule::PlaceAlignedAboutItsPoint) {
+            return Ok(None);
+        }
+        match self.justify {
+            Some(rules) => (rules.positioned)(s, parent, Z),
+            None if flow::requests_alignment(s, parent) => {
+                Err(LayoutRefusal::UnlinkedSolver("block alignment"))
+            }
+            None => Ok(None),
+        }
+    }
+    /// Whether a positioned child met outside an inline run opens one: an
+    /// inline-level one does, and a block-level one that inline content
+    /// follows, which is then in that content's run. The look-ahead is
+    /// selected at registration: without it a frame with an inline phase
+    /// opens a run whose phase refuses the box by name, and a frame without
+    /// one refuses the content that follows where it meets it. Nothing
+    /// while the look-ahead has siblings to read.
+    fn opens_line(&mut self, ctx: &StepContext<'_>, n: NodeKey) -> Option<bool> {
+        let s = ctx.tree.style(n);
+        if self.intrinsic() || !positioned(s) {
+            return Some(false);
+        }
+        if self.inline_place(s) {
+            return Some(true);
+        }
+        match self.follows {
+            Some(follows) if self.applies(BlockRule::PlaceOpensItsRun) => follows(self, ctx),
+            Some(_) => Some(false),
+            None => Some(self.inline.is_some()),
+        }
+    }
     fn bump(&mut self) {
         match self.walk.last_mut() {
             Some((_, i)) => *i += 1,
@@ -603,23 +860,19 @@ impl BlockFrame {
             FlowChild::Text(n) => Some(n),
             _ => None,
         };
-        if text.is_some() || matches!(child, FlowChild::Box(n) if is_inline(ctx.tree.style(n))) {
-            let y = if self.adjoins {
-                self.cursor()
-            } else {
-                self.cursor() + sum(self.pending)
-            };
+        let opens = match child {
+            FlowChild::Box(n) if !is_inline(ctx.tree.style(n)) => match self.opens_line(ctx, n) {
+                Some(opens) => opens,
+                None => return FrameStep::Continue,
+            },
+            FlowChild::Box(_) => true,
+            _ => text.is_some(),
+        };
+        if opens {
             let Some(inline) = self.inline else {
                 return FrameStep::Refuse(LayoutRefusal::UnlinkedSolver("inline"));
             };
-            self.paragraph = Some(inline(
-                ctx,
-                point(self.metrics.start.x, y),
-                text,
-                self.intrinsic(),
-            ));
-            self.own_text = false;
-            self.phase = Phase::Inline;
+            inline(self, ctx, text);
             return FrameStep::Continue;
         }
         let n = match child {
@@ -642,6 +895,7 @@ impl BlockFrame {
         {
             return FrameStep::Refuse(LayoutRefusal::UnlinkedSolver("block alignment"));
         }
+        self.preceding_block |= !positioned(s) && s.float == FloatSide::None;
         if positioned(s) {
             if !self.intrinsic() {
                 let writing = ctx.tree.style(ctx.node).writing;
@@ -662,12 +916,13 @@ impl BlockFrame {
                     }
                     _ => self.metrics.start.x,
                 };
+                let at = point(
+                    x,
+                    self.cursor() + if self.adjoins { Z } else { sum(self.pending) },
+                );
                 self.pending_oof.push_back(OutOfFlow {
                     node: n,
-                    static_position: point(
-                        x,
-                        self.cursor() + if self.adjoins { Z } else { sum(self.pending) },
-                    ),
+                    static_position: at,
                     static_writing: writing,
                     containing_block: None,
                     static_rect: aligned,
@@ -677,6 +932,7 @@ impl BlockFrame {
             self.phase = Phase::Intrinsic(n);
             return self.ask_intrinsic(ctx, n);
         } else {
+            self.after_block |= s.float == FloatSide::None;
             match Child::new(self, ctx, n) {
                 Ok(child) => self.child = Some(child),
                 Err(error) => return error.into(),
@@ -695,8 +951,7 @@ impl BlockFrame {
             width: self.metrics.used(0, self.width),
             height: self.height,
         };
-        let lines = (!self.lines.is_empty())
-            .then(|| ctx.arena.intern_lines(std::mem::take(&mut self.lines)));
+        let lines = self.lines.take().map(|lines| lines.publish(ctx.arena));
         let collapsing = !self.separate && !self.has_content && self.metrics.empty();
         let end = if collapsing {
             join(self.leading, self.pending)
@@ -717,7 +972,12 @@ impl BlockFrame {
         };
         let style = ctx.tree.style(ctx.node);
         let scroll = self.scroll_content.and_then(|content| {
-            content.finish(style, size, style.writing.reversed_physical_axes())
+            let reverse = if self.applies(BlockRule::RightToLeftOverflow) {
+                style.writing.reversed_physical_axes()
+            } else {
+                [false; 2]
+            };
+            content.finish(style, size, reverse)
         });
         if scroll.is_none() {
             self.include_overflow(
@@ -921,6 +1181,7 @@ impl SolverFrame for BlockFrame {
             budget.layout_work.aligned_block_records += self.aligned_records - aligned_before;
             budget.layout_work.exclusion_visits += self.exclusion_visits - self.exclusion_reported;
             self.exclusion_reported = self.exclusion_visits;
+            budget.layout_work.positioned_place_reads += std::mem::take(&mut self.place_reads);
         }
         if before == budget.remaining {
             budget.charge(1);

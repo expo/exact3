@@ -58,8 +58,6 @@ pub enum Defect {
     SelectorSyncOnly,
     /// Creation that finds the partition directory present only syncs its parent.
     ParentSyncOnly,
-    /// An open takes a root whose counter cannot advance.
-    CountersUnchecked,
     /// An open reads slots of another header version as its own.
     VersionUnchecked,
     /// An open reads a manifest file at the root's generation, as version 2's did.

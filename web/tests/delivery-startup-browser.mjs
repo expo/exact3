@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {cdpBrowser, suiteBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady, stableScroll} from './support/browser.mjs';
+import {withoutStartupRefusal} from './support/reply-script.mjs';
 import {firstCaptureTests} from './delivery-first-capture.mjs';
 import './delivery-cold-scroll-browser.test.mjs';
 
@@ -205,7 +206,8 @@ const seeds = {
     '(n.scrollLeft,n.scrollLeft)!==left||n.scrollTop!==top'),
   strictAddress: html => once(html, 'const d=routeURL(routeAddress(),true)', 'const d=routeURL(routeAddress())'),
   dropFragment: html => once(html, 'published?url:url+location.hash', 'url'),
-  lostControls: html => once(html, 'if(controlRestored)controlSnapshot();', ''),
+  lostControls: html => once(html, 'controlActivate();if(controlRestored)controlSnapshot();',
+    'if(!controlRestored)controlActivate();'),
   helperChild: html => once(html,
     'const children=parent===r?Array.from(parent.children).filter(n=>n.dataset.k!==undefined):parent.children;',
     'const children=parent.children;'),
@@ -219,7 +221,7 @@ const seeds = {
   lostDeadline: html => once(html, 'timer=setTimeout(open,250);', 'timer=setTimeout(()=>{},250);'),
   extraHoldTimer: html => once(html, 'timer=setTimeout(open,250);',
     'timer=setTimeout(open,250);setTimeout(open,250);'),
-  silentFirst: html => once(html, "if(turn(()=>{})==='CommitRefused')throw turn.error;", 'turn(()=>{});'),
+  silentFirst: withoutStartupRefusal,
   lateClock: html => once(once(html, 'else startClock();', ''),
     'function activate(){try{', 'function activate(){try{startClock();'),
   missingExit: html => once(html, "addEventListener('pagehide',pageExit);", ''),
@@ -530,7 +532,7 @@ describe('cold shell', () => {
 
     for (const [variant, lowering, mutations] of [
       ['restored-control', 'managed', ['lostControls']],
-      ['gap', 'text-only', []],
+      ['gap', 'text-only', ['lostControls']],
     ]) test(`${engine} ${mode} gap reads a restored ${lowering} bound input once`, () =>
       probe({variant}, mutations, async ({page, wait, address, seed}) => {
         const draft = page.getByTestId('draft');
@@ -544,18 +546,12 @@ describe('cold shell', () => {
         expect(await draft.inputValue(), 'the browser restored the input before adoption').toBe('from history');
         await page.evaluate('startup.resume()');
         await wait('adopted input', `!!${read('draft')}?.oninput`);
-        expect(await draft.evaluate(node => node._control), 'the fixture selects its reader lowering')
-          .toBe(lowering === 'managed' ? 2 : undefined);
+        expect(await page.getByTestId('restore-check').count(), 'the fixture selects its authored controls')
+          .toBe(lowering === 'managed' ? 1 : 0);
         const value = await draft.inputValue();
         const restores = await page.getByTestId('restores').textContent();
         const check = () => expect([value, restores], 'adoption delivers the restored value once')
           .toEqual(['from history', '1']);
-        if (lowering === 'text-only' && !process.env.EXACT_STARTUP_BASELINE) {
-          expect(check).toThrow('adoption delivers the restored value once');
-          expect([value, restores]).toEqual(['initial', '0']);
-          console.info(`COLD_SHELL_AWAITED ${engine} ${mode}: text-only restoration in LLP 1172.011.000 slice 3`);
-          return;
-        }
         checkOrSeed(check, seed, 'adoption delivers the restored value once');
       }), 30000);
 

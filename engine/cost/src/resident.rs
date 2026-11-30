@@ -4,9 +4,33 @@
 //! counter counts that kernel work on the thread that writes, so it lands in whichever engine
 //! bracket first touches the page, chosen by heap layout. Here a block is only ever reused, so
 //! a bracket counts the engine and this allocator's constant work.
+//!
+//! The kernel also ages the pages a process keeps: it takes their mappings away, and the
+//! next touch of each traps to it with no fault counted. A reader that judges single
+//! brackets sets `WIRED`, and the memory taken from the platform after that is wired
+//! (`mlock`), which the kernel does not age. A block that cannot be wired is used as it is.
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Whether memory taken from the platform is wired.
+pub static WIRED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(unix)]
+extern "C" {
+    /// POSIX `mlock`, declared here so the file reads only `std`.
+    fn mlock(addr: *const std::ffi::c_void, len: usize) -> i32;
+}
+
+/// `len` bytes from the platform, page aligned, and wired when `WIRED` is set.
+unsafe fn platform(len: usize) -> *mut u8 {
+    let at = System.alloc(Layout::from_size_align_unchecked(len, PAGE));
+    #[cfg(unix)]
+    if !at.is_null() && WIRED.load(Ordering::Relaxed) {
+        mlock(at.cast(), len);
+    }
+    at
+}
 
 const PAGE: usize = 1 << 14;
 const SLAB: usize = 1 << 24;
@@ -21,6 +45,17 @@ struct Pools {
     free: [*mut u8; CLASSES],
     next: usize,
     end: usize,
+    /// The largest block of `WITNESSED` bytes or more asked for since `asked` took it.
+    asked: usize,
+}
+/// A block this large is a table's or a buffer's, and is recorded for `asked`.
+const WITNESSED: usize = 1 << 16;
+
+/// The largest block of 64 KiB or more asked for since the last call, or zero. A reader
+/// takes it around a bracket: a poll that grew a table asked for the table.
+#[allow(dead_code)]
+pub fn asked() -> usize {
+    RESIDENT.with(|p| std::mem::take(&mut p.asked))
 }
 // The pools are reached only while `lock` is held.
 unsafe impl Sync for Resident {}
@@ -39,6 +74,7 @@ impl Resident {
                 free: [std::ptr::null_mut(); CLASSES],
                 next: 0,
                 end: 0,
+                asked: 0,
             }),
         }
     }
@@ -63,18 +99,21 @@ unsafe impl GlobalAlloc for Resident {
         }
         let (c, block) = class(l.size(), l.align());
         self.with(|p| {
+            if block >= WITNESSED {
+                p.asked = p.asked.max(block);
+            }
             let head = p.free[c];
             if !head.is_null() {
                 p.free[c] = *head.cast::<*mut u8>();
                 return head;
             }
             if block > SLAB / 4 {
-                return System.alloc(Layout::from_size_align_unchecked(block, PAGE));
+                return platform(block);
             }
             let align = block.min(PAGE);
             let mut at = (p.next + align - 1) & !(align - 1);
             if p.next == 0 || at + block > p.end {
-                let slab = System.alloc(Layout::from_size_align_unchecked(SLAB, PAGE));
+                let slab = platform(SLAB);
                 if slab.is_null() {
                     return slab;
                 }

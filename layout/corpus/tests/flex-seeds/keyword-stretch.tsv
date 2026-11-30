@@ -1,0 +1,34 @@
+flex-intrinsic-keywords	Column Width FitContent 31 XXXXXXX shrink 0 Stretch	2 width 4672 1984
+flex-intrinsic-keywords	Column Width FitContent 31 XXXXXXX shrink 4 Stretch	2 width 4672 1984
+flex-intrinsic-keywords	Column Width FitContent 83 XXX X shrink 0 Stretch	2 width 3392 5312
+flex-intrinsic-keywords	Column Width FitContent 83 XXX X shrink 4 Stretch	2 width 3392 5312
+flex-intrinsic-keywords	Column Width MaxContent 31 XXXXXXX shrink 0 Stretch	2 width 4672 1984
+flex-intrinsic-keywords	Column Width MaxContent 31 XXXXXXX shrink 4 Stretch	2 width 4672 1984
+flex-intrinsic-keywords	Column Width MaxContent 39 XX XXX shrink 0 Stretch	1 height 1088 768
+flex-intrinsic-keywords	Column Width MaxContent 39 XX XXX shrink 4 Stretch	1 height 1088 768
+flex-intrinsic-keywords	Column Width MaxContent 83 XXX X shrink 0 Stretch	2 width 3392 5312
+flex-intrinsic-keywords	Column Width MaxContent 83 XXX X shrink 4 Stretch	2 width 3392 5312
+flex-intrinsic-keywords	Column Width MinContent 31 XXXXXXX shrink 0 Stretch	2 width 4672 1984
+flex-intrinsic-keywords	Column Width MinContent 31 XXXXXXX shrink 4 Stretch	2 width 4672 1984
+flex-intrinsic-keywords	Column Width MinContent 39 XX XXX shrink 0 Stretch	2 width 2112 2496
+flex-intrinsic-keywords	Column Width MinContent 39 XX XXX shrink 4 Stretch	2 width 2112 2496
+flex-intrinsic-keywords	Column Width MinContent 83 XXX X shrink 0 Stretch	1 height 768 1088
+flex-intrinsic-keywords	Column Width MinContent 83 XXX X shrink 4 Stretch	1 height 768 1088
+flex-intrinsic-keywords	Row Height FitContent 31 XXXXXXX shrink 0 Stretch	2 height 640 2048
+flex-intrinsic-keywords	Row Height FitContent 31 XXXXXXX shrink 4 Stretch	2 height 640 2048
+flex-intrinsic-keywords	Row Height FitContent 39 XX XXX shrink 0 Stretch	2 height 640 2048
+flex-intrinsic-keywords	Row Height FitContent 39 XX XXX shrink 4 Stretch	2 height 1280 2048
+flex-intrinsic-keywords	Row Height FitContent 83 XXX X shrink 0 Stretch	2 height 640 2048
+flex-intrinsic-keywords	Row Height FitContent 83 XXX X shrink 4 Stretch	2 height 640 2048
+flex-intrinsic-keywords	Row Height MaxContent 31 XXXXXXX shrink 0 Stretch	2 height 640 2048
+flex-intrinsic-keywords	Row Height MaxContent 31 XXXXXXX shrink 4 Stretch	2 height 640 2048
+flex-intrinsic-keywords	Row Height MaxContent 39 XX XXX shrink 0 Stretch	2 height 640 2048
+flex-intrinsic-keywords	Row Height MaxContent 39 XX XXX shrink 4 Stretch	2 height 1280 2048
+flex-intrinsic-keywords	Row Height MaxContent 83 XXX X shrink 0 Stretch	2 height 640 2048
+flex-intrinsic-keywords	Row Height MaxContent 83 XXX X shrink 4 Stretch	2 height 640 2048
+flex-intrinsic-keywords	Row Height MinContent 31 XXXXXXX shrink 0 Stretch	2 height 640 2048
+flex-intrinsic-keywords	Row Height MinContent 31 XXXXXXX shrink 4 Stretch	2 height 640 2048
+flex-intrinsic-keywords	Row Height MinContent 39 XX XXX shrink 0 Stretch	2 height 640 2048
+flex-intrinsic-keywords	Row Height MinContent 39 XX XXX shrink 4 Stretch	2 height 1280 2048
+flex-intrinsic-keywords	Row Height MinContent 83 XXX X shrink 0 Stretch	2 height 640 2048
+flex-intrinsic-keywords	Row Height MinContent 83 XXX X shrink 4 Stretch	2 height 640 2048

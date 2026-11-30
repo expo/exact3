@@ -1,0 +1,9 @@
+check = "cargo test --release --manifest-path game/physics/3d/Cargo.toml --lib the_repinned_traces_differ_from_their_earlier_pins_by_publication_alone -- --ignored --nocapture"
+
+gate = false
+
+paths = ["game/physics/core", "game/physics/3d"]
+
+reason = "With every swept response published as the earlier rule did, the swept, prism and point-hull traces give their earlier pins."
+
+awaited = { reason = "The prism and point-hull pins of the earlier publication were read over the motion before free spatial rotation moved both traces (game/physics/awaited.toml [publication]).", until = "The test reads the earlier publication over the present motion, or compares each trace's motion with and without it.", diagnostic = "  left: [6142755325817480473, 10619144843455462613, 16937810811769925821]" }

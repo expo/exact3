@@ -50,6 +50,7 @@ const SOURCES: &[&str] = &[
 const LITERALS: &[&str] = &[
     "{ ...s }",
     "{ ...s, x: 1 }",
+    "{ ...s, a: 7 }",
     "{ x: 1, ...s }",
     "{ a: 'before', ...s, b: 'after' }",
     "{ ...s, ...s }",
@@ -64,6 +65,7 @@ const LITERALS: &[&str] = &[
     "{ ...{ ...s } }",
     "{ k0: 0, k1: 1, k2: 2, k3: 3, k4: 4, ...s }",
     "{ ...s, 0: 'own zero', b: 'own b', 1: 'own one' }",
+    "{ ...s, b: 7, a: null, w: true }",
 ];
 
 /// Statements that answer what a program can read of the result `o`.

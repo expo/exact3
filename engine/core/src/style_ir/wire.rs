@@ -54,6 +54,13 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
         12 => V::Keyword(short(input)?),
         14 => V::NamedFont(short(input)?),
         15 => V::HeadingWeight,
+        18 => V::ColorRole(byte(input)?),
+        19 => V::ColorPair([
+            u32::from_le_bytes(bytes(input)?),
+            u32::from_le_bytes(bytes(input)?),
+        ]),
+        16 => V::Em(u32::from_le_bytes(bytes(input)?)),
+        17 => V::Points(u32::from_le_bytes(bytes(input)?)),
         13 => V::Factor(u32::from_le_bytes(bytes(input)?)),
         9 if byte(input)? == 1 => V::Calc(CalcExpr {
             length: i32::from_le_bytes(bytes(input)?),
@@ -139,6 +146,16 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
             out.extend_from_slice(&id.to_le_bytes());
         }
         V::HeadingWeight => out.push(15),
+        V::ColorRole(id) => out.extend_from_slice(&[18, id]),
+        V::ColorPair([light, dark]) => {
+            out.push(19);
+            out.extend_from_slice(&light.to_le_bytes());
+            out.extend_from_slice(&dark.to_le_bytes());
+        }
+        V::Em(bits) | V::Points(bits) => {
+            out.push(if matches!(value, V::Em(_)) { 16 } else { 17 });
+            out.extend_from_slice(&bits.to_le_bytes());
+        }
         V::Factor(bits) => {
             out.push(13);
             out.extend_from_slice(&bits.to_le_bytes());

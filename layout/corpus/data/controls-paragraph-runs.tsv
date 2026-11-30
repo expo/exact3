@@ -1,0 +1,14 @@
+# family and input, measured space advance in px, geometry in layout units
+intrinsic	float	1	9.6328125	3130	1280
+intrinsic	float	240	9.6328125	4979	1280
+intrinsic	flex	1	9.6328125	3130	1280
+intrinsic	flex	240	9.6328125	4979	1280
+prefix	float	9.6328125	1920
+prefix	absolute	9.6328125	1280
+prefix	rtl	9.6328125	2513
+tab	span	9.6328125	1233
+tab	strict	38.53125	3699
+tab	initial	9.6328125	4932
+tab	eight	9.6328125	4932
+tab	initial-near	5.0859375	5208
+tab	eight-near	5.0859375	5208

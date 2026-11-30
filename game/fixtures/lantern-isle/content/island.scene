@@ -1,0 +1,8 @@
+table of Level
+  island {
+    seed: 7,
+    lanterns: [(-4, 0.3, -4), (0, 0.3, 0), (4, 0.4875, 4)],
+    sweep: (-4, 10, 0),
+    cargo: (-1, 1.725, 0),
+    sign: "Three lanterns on the seeded island",
+  }

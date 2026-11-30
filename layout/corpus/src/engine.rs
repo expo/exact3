@@ -70,6 +70,9 @@ pub(crate) struct Seeds {
     /// Lays each round out twice, the second time as the reading.
     #[cfg(all(test, debug_assertions))]
     pub repeat_round: bool,
+    /// Builds every block frame without this rule: a seed that deletes it.
+    #[cfg(all(test, debug_assertions))]
+    pub omitted: Option<exact_layout_block::BlockRule>,
 }
 
 #[cfg(test)]
@@ -326,6 +329,8 @@ fn lay_out(
         aligned = false;
     }
     let clamps = Rc::new(clamps);
+    #[cfg(all(test, debug_assertions))]
+    let omitted = seeds.omitted;
     let clamp_sizes = exact_layout_block::ClampSizes::default();
     let registry = registry.with_configured_factory(move |question| {
         let measured = measurements
@@ -334,6 +339,11 @@ fn lay_out(
         // The alignment rules are linked only for a tree that asks for them.
         let block = move |kind: &QuestionKind| -> Box<dyn SolverFrame> {
             let frame = exact_layout_block::BlockFrame::new(kind);
+            #[cfg(all(test, debug_assertions))]
+            let frame = match omitted {
+                Some(rule) => frame.omitting(rule),
+                None => frame,
+            };
             let frame = if aligned {
                 frame.with_block_alignment()
             } else {
@@ -856,10 +866,10 @@ fn collect(
             }
         }
         if let Some(lines) = f.lines {
-            let bytes = job.arena().lines(lines);
+            let records = job.arena().lines(lines);
             if current {
                 if let Some(owner) = (f.node.index as usize).checked_sub(1) {
-                    crate::lines::attribute(&bytes, &paragraphs[owner], [x, y], text, &|size| {
+                    crate::lines::attribute(&records, &paragraphs[owner], [x, y], text, &|size| {
                         let m = face_metrics(size);
                         [m.ascent, m.descent].map(|n| (n * 64.) as i32)
                     })
@@ -871,9 +881,7 @@ fn collect(
                     })?;
                 }
             }
-            if let Some(r) =
-                line_extent(&bytes).map_err(|e| format!("box {}: {e}", f.node.index))?
-            {
+            if let Some(r) = line_extent(&records) {
                 content = Some(content.map_or(r, |u| {
                     [
                         u[0].min(r[0]),
@@ -952,44 +960,13 @@ fn axis_extent(
 
 /// The union of a fragment's line boxes: each line's scrollable inline
 /// extent (its justified ranges and inline box edges included), and its block
-/// offset and height, read from the block solver's line records. A record
-/// that does not parse to the end fails the instrument.
-pub(crate) fn line_extent(bytes: &[u8]) -> Result<Option<[i32; 4]>, String> {
-    struct Reader<'a>(&'a [u8]);
-    impl Reader<'_> {
-        fn take(&mut self, n: usize) -> Result<&[u8], String> {
-            if self.0.len() < n {
-                return Err("the line records end early; their format has changed".into());
-            }
-            let (head, rest) = self.0.split_at(n);
-            self.0 = rest;
-            Ok(head)
-        }
-        fn int(&mut self) -> Result<i32, String> {
-            Ok(i32::from_le_bytes(self.take(4)?.try_into().unwrap()))
-        }
-        fn count(&mut self) -> Result<usize, String> {
-            Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()) as usize)
-        }
-    }
-    let mut reader = Reader(bytes);
+/// offset and height from the published record.
+pub(crate) fn line_extent(lines: &[LineRecord]) -> Option<[i32; 4]> {
     let mut union: Option<[i32; 4]> = None;
-    while !reader.0.is_empty() {
-        reader.take(32)?;
-        let [_x, y, height, _baseline, _used] = [
-            reader.int()?,
-            reader.int()?,
-            reader.int()?,
-            reader.int()?,
-            reader.int()?,
-        ];
-        reader.take(1)?;
-        let glyphs = reader.count()?;
-        reader.take(glyphs.saturating_mul(48))?;
-        let [left, right] = [reader.int()?, reader.int()?];
-        let atomics = reader.count()?;
-        reader.take(atomics.saturating_mul(40))?;
-        let r = [left, y, right, y + height];
+    for line in lines {
+        let [left, right] = line.inline_extent.map(|edge| edge.raw());
+        let y = line.origin.y.raw();
+        let r = [left, y, right, y + line.height.raw()];
         union = Some(union.map_or(r, |u| {
             [
                 u[0].min(r[0]),
@@ -999,7 +976,7 @@ pub(crate) fn line_extent(bytes: &[u8]) -> Result<Option<[i32; 4]>, String> {
             ]
         }));
     }
-    Ok(union)
+    union
 }
 
 fn scroll_extent(e: &Emitted) -> [i32; 2] {
@@ -1180,7 +1157,10 @@ fn shape(request: &ShapeRequest<'_>) -> Result<ShapedRun, String> {
             unsafe_to_concat: None,
         });
     }
-    if !target.is_ascii() {
+    // The hyphen a taken soft hyphen draws is one em in the pinned face,
+    // like every glyph the corpus draws (the soft-hyphen controls of the
+    // space-before-a-positioned-box family measure it).
+    if !target.chars().all(|c| c.is_ascii() || c == '\u{2010}') {
         return Err(format!(
             "the corpus shapes only single-em ASCII glyphs, got {target:?}"
         ));

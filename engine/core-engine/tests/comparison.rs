@@ -208,19 +208,54 @@ struct Run {
     other: Option<String>,
     /// Both hosts refused the document at boot, for the same reason.
     refused: bool,
+    /// The core's detail of a boot it refused.
+    boot: Option<String>,
     differences: usize,
+    /// Every difference at every checkpoint: its step, its kind and its detail.
+    every: Vec<(String, &'static str, String)>,
+    /// What each host was given at each checkpoint, core then reference: a digest of
+    /// its applied scene and of what `Find` resolves.
+    given: Vec<[u64; 2]>,
+}
+
+/// A digest of everything a host holds of one checkpoint.
+fn given(seen: &classify::Observation) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let scene = &seen.scene;
+    format!("{:?}{:?}{:?}", scene.properties, scene.geometry, seen.finds).hash(&mut hasher);
+    hasher.finish()
 }
 
 impl Run {
+    /// Every difference past the unit, as `step\tdetail`, in the order recorded.
+    fn past_unit(&self) -> Vec<String> {
+        (self.every.iter())
+            .filter(|(_, kind, _)| *kind != "geometry")
+            .map(|(step, _, detail)| format!("{step}\t{detail}"))
+            .collect()
+    }
+
     fn difference(&mut self, step: &str, detail: String) {
         self.differences += 1;
         self.other
             .get_or_insert_with(|| format!("{step}\t{detail}"));
+        self.every.push((step.into(), "other", detail));
     }
 
-    /// What a classified checkpoint found, the first of each kind kept.
+    /// What a classified checkpoint found: every difference, and the first of each kind
+    /// named as the caller left it. A caller may move a difference to another kind (the
+    /// reply matrix refuses a sum it cannot explain), which the slots carry and the list
+    /// does not.
     fn found(&mut self, step: &str, found: classify::Difference) {
-        if let Some(detail) = found.other {
+        let others: Vec<_> = (found.every.iter())
+            .filter(|(kind, _)| *kind == "other")
+            .map(|(_, detail)| detail.clone())
+            .collect();
+        if let Some(moved) = found.other.filter(|detail| !others.contains(detail)) {
+            self.difference(step, moved);
+        }
+        for detail in others {
             self.difference(step, detail);
         }
         for (slot, detail) in [
@@ -229,6 +264,11 @@ impl Run {
         ] {
             if let Some(detail) = detail {
                 slot.get_or_insert_with(|| format!("{step}\t{detail}"));
+            }
+        }
+        for (kind, detail) in found.every {
+            if kind != "other" {
+                self.every.push((step.into(), kind, detail));
             }
         }
     }
@@ -279,6 +319,7 @@ impl Run {
         }
         let a = observe(core, published[0]);
         let b = observe(interim, published[1]);
+        self.given.push([given(&a), given(&b)]);
         let mut found = classify::classify(&a, &b);
         self.journal(step, core.new_turns(), interim.new_turns(), &mut found);
         self.found(step, found);
@@ -483,32 +524,40 @@ fn live_against_cold(source: &str, state: &str) -> Option<String> {
     })
 }
 
+/// The reference: the current engine with the publisher a product whose registry selects
+/// accessibility is linked with, which reads each node's accessibility state and progress
+/// value into its authored row. Its host holds the revisions that publisher gives it and
+/// nothing else.
 fn reference_host(plan: &Plan) -> Result<Host<Interim>, String> {
-    let interim = Interim::from_plan(&plan.encode(), 7, Box::new(Measurer), VIEWPORT, Links::ALL)
+    let links = exact_engine_interim::Linked(
+        Links::ALL,
+        exact_apple_session::accessibility::ACCESSIBLE_RECEIPTS,
+    );
+    let interim = Interim::from_plan(&plan.encode(), 7, Box::new(Measurer), VIEWPORT, links)
         .map_err(|e| format!("interim constructor: {e}"))?;
+    Ok(Host::new(field_policy(interim, plan), plan))
+}
+
+/// The current engine with the field policy a native product installs for a plan whose
+/// fields take focus, blur or submit.
+#[cfg_attr(not(exact_native), allow(unused_mut))]
+fn field_policy(mut interim: Interim, plan: &Plan) -> Interim {
     #[cfg(exact_native)]
-    let interim = {
-        let mut interim = interim;
-        if plan.handlers.iter().any(|h| {
-            matches!(
-                h.event,
-                exact_plan::EventKind::Focus
-                    | exact_plan::EventKind::Blur
-                    | exact_plan::EventKind::Submit
-            )
-        }) {
+    {
+        use exact_plan::EventKind::{Blur, Focus, Submit};
+        let takes = |events: &[exact_plan::EventKind]| {
+            plan.handlers.iter().any(|h| events.contains(&h.event))
+        };
+        if takes(&[Focus, Blur, Submit]) {
             interim.install_field_policy();
         }
-        if plan
-            .handlers
-            .iter()
-            .any(|h| h.event == exact_plan::EventKind::Submit)
-        {
+        if takes(&[Submit]) {
             interim.install_field_submit();
         }
-        interim
-    };
-    Ok(Host::new(interim, plan))
+    }
+    #[cfg(not(exact_native))]
+    let _ = plan;
+    interim
 }
 
 fn open(
@@ -522,6 +571,7 @@ fn open(
     let detail = a.as_ref().err().map(|e| e.detail.clone());
     let (a, b) = (a.map_err(|e| e.reason), b.map_err(|e| e.reason));
     run.refused = a.is_err() && a == b;
+    run.boot.clone_from(&detail);
     run.compare("open", "canonical URL or refusal reason", &a, &b);
     if let (Some(detail), Ok(_)) = (detail, &b) {
         run.other = run
@@ -824,7 +874,7 @@ fn case_input<E: Engine + Deadlines>(
 }
 
 fn program(plan: &Plan, case: &contract_difftest::script::Case) -> Run {
-    if !plan.resources.is_empty() && plan.fetches.is_empty() {
+    if (!plan.resources.is_empty() || !plan.mutations.is_empty()) && plan.fetches.is_empty() {
         return replies::call_program(plan, case);
     }
     let mut run = Run::default();
@@ -943,9 +993,24 @@ mod boundary;
 #[path = "comparison/seeds.rs"]
 mod seeds;
 
+#[path = "comparison/app_styles.rs"]
+mod app_styles;
 #[path = "comparison/browser.rs"]
 mod browser;
+#[path = "comparison/calls.rs"]
+mod calls;
+#[path = "comparison/cleared.rs"]
+mod cleared;
 #[path = "comparison/generated.rs"]
 mod generated;
+#[path = "comparison/presented.rs"]
+mod presented;
+#[path = "comparison/properties.rs"]
+mod properties;
+#[path = "comparison/routes.rs"]
+mod routes;
 #[path = "comparison/styles.rs"]
 mod styles;
+
+#[path = "comparison/text_fields.rs"]
+mod text_fields;

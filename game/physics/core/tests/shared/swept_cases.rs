@@ -136,6 +136,7 @@ fn both_redirected_paths_reach_the_middle() {
 #[test]
 fn slow_contact_with_a_clamped_blocker() {
     let mut failures = Vec::new();
+    let mut carried = None;
     for (rate, incoming, tangent) in [
         (0., 0., 5.),
         (0.1, -0.08, 0.),
@@ -196,19 +197,14 @@ fn slow_contact_with_a_clamped_blocker() {
         // The contact is at most the blocker's centre offset plus its
         // radius, core half-length and normal travel from the carrier pivot.
         let surface = rate * (0.33 + 0.25 + 0.003 + 0.02 * 0.05);
-        // The blocker retains its free tangent when the moving face
-        // arrests its normal motion. Friction can transfer that tangent.
-        let driven = rate != 0. && tangent != 0.;
-        let bound = if driven {
-            tangent.abs() + surface
-        } else {
-            incoming.abs().max(surface)
-        };
-        let wrong_direction = if driven {
-            tangent * speed <= 0.
-        } else {
-            rate > 0. && speed > 1e-5
-        };
+        // The moving carrier supplies the contact-point speed after
+        // attachment. Neither sign of the blocker's former tangent survives.
+        let bound = incoming.abs().max(surface);
+        let wrong_direction = rate > 0. && speed > 1e-5;
+        if rate > 0. && incoming == 0. {
+            let reference = *carried.get_or_insert(speed);
+            assert!((reference - speed).abs() <= 1e-5);
+        }
         println!("carrier {rate} tangent {tangent} incoming {incoming} outgoing {speed}, bound {bound}, {hits} impacts, {clamps} clamps");
         if hits == 0 || clamps == 0 || speed.abs() > bound + 1e-5 || wrong_direction {
             failures.push((rate, speed, hits, clamps));

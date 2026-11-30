@@ -33,6 +33,8 @@ agrees with the same engine's normal publication.
 `variation` measures without accepting the awaited
 list. Never run measured commands concurrently: the counter covers this process.
 An unavailable `proc_pid_rusage` v4 instruction counter refuses with its fix.
+The counter and its bracket are `src/counter.rs`, which reads only `std` and `libc`;
+`layout/block/tests/bounded_runs.rs` includes it and `src/resident.rs` by path.
 
 The counter includes kernel instructions run on the process's behalf. The platform
 allocator hands freed pages back to the kernel, and the next write to such a page
@@ -40,6 +42,13 @@ traps to the kernel with no counted fault or system call, so that work lands in
 whichever bracket first touches the page, by heap layout. The measured tests
 therefore allocate from `resident.rs`: power-of-two classes whose freed blocks stay
 in the process. A bracket counts the engine and that allocator's constant work.
+The kernel also takes back the mappings of pages a process keeps, and the next touch
+of each traps to it. That work shows as system time, so `counter::marked` returns the
+system time of the same bracket beside its instructions, and with `resident::WIRED`
+set the allocator wires (`mlock`) what it takes from the platform, which the kernel
+leaves mapped. `resident::asked` gives the largest block asked for since it was last
+called, the witness of a table that grew. `layout/block/tests/bounded_runs.rs` uses
+all three.
 `seeded_doubled_empty_publication_fails_its_flat_law` keeps a real doubling of
 engine work in a flat phase failing through the replay's own measurement.
 

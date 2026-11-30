@@ -8,7 +8,7 @@ gate = false
 
 platform = "macos"
 
-requires = ["command -v bun"]
+requires = ["command -v bun", "rustup target list --installed | grep -Fxq wasm32-unknown-unknown"]
 
 paths = ["game/dev", "game/web/host.mjs", "game/web/worker.mjs"]
 

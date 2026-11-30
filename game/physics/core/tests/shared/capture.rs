@@ -46,6 +46,13 @@ impl Capture {
                     write!(meta, " {x:e}").unwrap();
                 }
                 writeln!(meta).unwrap();
+                if *k == 4 {
+                    for i in 0..24 {
+                        let angle = i as f32 * (std::f32::consts::TAU / 24.);
+                        let (s, c) = exact_game_math::sin_cos(angle);
+                        writeln!(meta, "R {:e} {:e}", h[0] as f32 * c, h[0] as f32 * s).unwrap();
+                    }
+                }
             }
         }
         for t in tris {
@@ -115,6 +122,40 @@ impl Capture {
     }
     pub fn retry(&mut self) {
         self.u(3)
+    }
+    /// A prescribed pair the advance budget ended before certifying: the
+    /// step accepts its paths uncertified (LLP 1188 D4).
+    pub fn uncertified(&mut self, ids: [u32; 2]) {
+        if ids.into_iter().all(|id| self.ids.contains(&id)) {
+            self.u(7);
+            self.u(ids[0].min(ids[1]));
+            self.u(ids[0].max(ids[1]));
+        }
+    }
+    pub fn attachment(&mut self, root: u32, owner: u32, at: f32) {
+        self.u(6);
+        self.u(root);
+        self.u(owner);
+        self.float(at);
+    }
+    pub fn adjacent(&mut self, sub: u64, ids: [u32; 2], t: f32, poses: [[Pose; 2]; 2]) {
+        if !ids.into_iter().all(|id| self.ids.contains(&id)) {
+            return;
+        }
+        self.u(5);
+        self.u(sub as u32);
+        for id in ids {
+            self.u(id);
+        }
+        self.float(t);
+        self.float(t.next_up());
+        for pair in poses {
+            for p in pair {
+                for v in seven(p) {
+                    self.float(v);
+                }
+            }
+        }
     }
     pub fn end(&mut self, poses: &[Pose]) {
         self.u(2);

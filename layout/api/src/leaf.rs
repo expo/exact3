@@ -279,7 +279,7 @@ struct LeafFrame {
 
 /// Project the formatting parent's offer into the question before cache lookup.
 pub(crate) fn apply_block_offer(
-    tree: &SimpleTree,
+    tree: &dyn LayoutTree,
     node: NodeKey,
     space: &mut ConstraintSpace,
 ) -> Result<(), LayoutRefusal> {
@@ -302,7 +302,7 @@ pub(crate) fn apply_block_offer(
         _ => false,
     };
     if fills_block
-        && tree.measured_leaf(node).is_some()
+        && tree.has_measured_leaf(node)
         && space.fixed[0].is_none()
         && style.aspect_ratio.is_none()
         && !matches!(style.position, Position::Absolute | Position::Fixed)
@@ -370,6 +370,19 @@ impl LeafFrame {
             return Err(LayoutRefusal::Leaf(LeafFailure::HasChildren));
         }
         let style = ctx.tree.style(ctx.node);
+        if matches!(
+            style.leaf_sizing,
+            LeafSizing::BlockText | LeafSizing::Button
+        ) {
+            let text = ctx.tree.text_style(ctx.node);
+            if let Some(name) = text
+                .properties
+                .as_ref()
+                .and_then(|props| props.unsupported_measurement(text, style.writing))
+            {
+                return Err(LayoutRefusal::UnlinkedSolver(name));
+            }
+        }
         let space = &self.space;
         let calc = ctx.tree.calc_table();
         let [top, right, bottom, left] =
@@ -432,11 +445,6 @@ impl LeafFrame {
             known[0] = available_inline.map(|v| clamp(0, v));
         }
         let mut answer = self.read(ctx, known)?;
-        let cyclic = |v| match v {
-            value if value.is_percentage() => true,
-            LengthValue::Calc(id) => calc.get(id).reads_basis(),
-            _ => false,
-        };
         let authored = AspectRatio::preferred(style.aspect_ratio)?;
         let natural_ratio = matches!(
             style.leaf_sizing,
@@ -453,16 +461,17 @@ impl LeafFrame {
         let cyclic_inline =
             self.intrinsic && style.leaf_sizing.is_replaced() && space.percent_basis[0].is_none();
         // An ignored preferred size or ignored bounds take no cyclic branch.
-        let cyclic_preferred = cyclic_inline && !space.ignore_own_size[0] && cyclic(style.size[0]);
+        let cyclic_preferred =
+            cyclic_inline && !space.ignore_own_size[0] && style.size[0].reads_basis(calc);
         let cyclic_maximum =
-            cyclic_inline && !space.ignore_own_bounds[0] && cyclic(style.max_size[0]);
+            cyclic_inline && !space.ignore_own_bounds[0] && style.max_size[0].reads_basis(calc);
         let round_trip_default = cyclic_preferred && style.size[0].is_percentage_in(calc);
         if style.leaf_sizing.is_replaced() && !answer.has_natural_size && has_ratio {
             // A ratio without a natural size fills a definite offer. Its inline
             // contributions start at zero, or keep the default object width at
             // max-content when a percentage inline size cannot resolve.
             answer.contributions[0].min_content = ZERO;
-            if !cyclic(style.size[0]) {
+            if !style.size[0].reads_basis(calc) {
                 answer.contributions[0].max_content = ZERO;
             }
         }

@@ -1,0 +1,6 @@
+check = "cargo test --release -p exact-sync-client --test owner_cost -- --ignored --exact owner_medians"
+gate = false
+hourly_seconds = 1
+package = "exact-sync-client"
+block_on_dependency_change = true
+reason = "An owner's act, install and admission are timed and their allocations counted at two sizes of held records."

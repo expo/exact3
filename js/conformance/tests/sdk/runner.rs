@@ -7,6 +7,7 @@ use exact_js_compile::{compile_graph_with_provenance, Provenance};
 use exact_js_intl::EN;
 use exact_js_normalize::Unicode18;
 use exact_js_regexp::{RegExp, REGEXP_WITH_PROPERTIES};
+use exact_js_structured_clone::StructuredClone;
 use exact_js_syntax::{analyze, modules, Diagnostic, Mode};
 use exact_js_typed_arrays::TypedArrays;
 use exact_js_vm::{verify_with_units, Realm};
@@ -126,6 +127,9 @@ fn realm(units: u32) -> Realm {
     }
     if has(BuiltinUnit::Normalize) {
         realm = realm.with_normalizer(&Unicode18);
+    }
+    if has(BuiltinUnit::StructuredClone) {
+        realm = realm.with_structured_clone(&StructuredClone);
     }
     if has(BuiltinUnit::Intl) {
         realm = realm.with_intl(&EN);

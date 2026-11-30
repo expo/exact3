@@ -17,27 +17,32 @@ impl Host for Quiet {
     }
 }
 
-pub(super) fn artifact(source: &str, seeds: Seeds) -> bytecode::BytecodeArtifact {
+fn artifact(source: &str, seeds: Seeds, optimize: bool) -> bytecode::BytecodeArtifact {
     let module = exact_js_syntax::parse(source, Mode::Module, &Default::default()).unwrap();
     let mut compiler = Compiler::new(&module);
     compiler.seeds = seeds;
+    compiler.optimize = optimize;
     compiler.module().unwrap()
 }
 
 pub(super) fn realm(source: &str, seeds: Seeds) -> Realm {
+    loaded(&artifact(source, seeds, true))
+}
+
+fn loaded(artifact: &bytecode::BytecodeArtifact) -> Realm {
     let limits = Limits {
         call_fuel: 1 << 32,
         ..Default::default()
     };
     let mut realm = Realm::new(limits, Default::default());
-    let code = Realm::verify_bytecode(&artifact(source, seeds).encode()).unwrap();
+    let code = Realm::verify_bytecode(&artifact.encode()).unwrap();
     realm.load(code).unwrap();
     realm
 }
 
 /// One warm call of `main(n)`: its answer and the instructions it executed.
-fn instructions(source: &str, n: usize, seeds: Seeds) -> (f64, u64) {
-    let mut realm = realm(source, seeds);
+fn instructions(artifact: &bytecode::BytecodeArtifact, n: usize) -> (f64, u64) {
+    let mut realm = loaded(artifact);
     let run = |r: &mut Realm| match r.start_call(
         "main",
         &[Value::Number(n as f64)],
@@ -110,7 +115,7 @@ fn seeds() -> [(&'static str, Seeds); 3] {
 fn loop_law(seeds: Seeds) -> Result<(), String> {
     let mut over = vec![];
     for n in [64, 512] {
-        let (answer, ops) = instructions(LOOP, n, seeds);
+        let (answer, ops) = instructions(&artifact(LOOP, seeds, true), n);
         eprintln!("  loop {n}: {ops} instructions, answer {answer}");
         if answer != (n / 2) as f64 {
             over.push(format!("{n}: answer {answer}"));
@@ -133,21 +138,25 @@ fn register_law(seeds: Seeds) -> Result<(), String> {
     let mut over = vec![];
     for n in [8, 64] {
         let source = sum_of_locals(n);
-        let artifact = artifact(&source, seeds);
-        let registers = artifact
-            .functions
-            .iter()
-            .find(|f| f.name.is_empty() && f.reg_count as usize >= n)
-            .map(|f| f.reg_count)
-            .unwrap();
-        let (answer, _) = instructions(&source, 1, seeds);
-        let expected = 1 + n * (n - 1) / 2;
-        eprintln!("  sum of {n}: {registers} registers, answer {answer}");
-        if answer != expected as f64 {
-            over.push(format!("{n}: answer {answer} for {expected}"));
-        }
-        if registers as usize > 2 + n + 5 {
-            over.push(format!("{n}: {registers} registers over {}", 2 + n + 5));
+        // Check both the emitter's own budget and the file that runs. A
+        // later pass can repair the extra copies seeded in the emitter.
+        for optimize in [false, true] {
+            let artifact = artifact(&source, seeds, optimize);
+            let registers = artifact
+                .functions
+                .iter()
+                .find(|f| f.name.is_empty() && f.reg_count as usize >= n)
+                .map(|f| f.reg_count)
+                .unwrap();
+            let (answer, _) = instructions(&artifact, 1);
+            let expected = 1 + n * (n - 1) / 2;
+            eprintln!("  sum of {n}: {registers} registers, answer {answer}");
+            if answer != expected as f64 {
+                over.push(format!("{n}: answer {answer} for {expected}"));
+            }
+            if registers as usize > 2 + n + 5 {
+                over.push(format!("{n}: {registers} registers over {}", 2 + n + 5));
+            }
         }
     }
     if over.is_empty() {

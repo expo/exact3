@@ -212,6 +212,12 @@ impl Log {
         self.physical = self.stream.place();
         (self.synced, self.durable) = (self.physical, self.physical);
     }
+    /// At head exhaustion, check whether closing the stream advances its synced end.
+    pub fn needs_close(&self, logical: u64) -> bool {
+        // An open group needs a barrier. A closed group has no buffered copy, so
+        // test for its floor on a copy of the stream state.
+        self.stream.open() || self.stream.clone().close(logical).is_some()
+    }
     /// A close: an open group covered as a strict commit's is, then a floor with its copy
     /// under its own barrier after any group since the last floor (§3).
     pub fn close(&mut self, file: &File, io: &mut Names, logical: u64) -> io::Result<()> {

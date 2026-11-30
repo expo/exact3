@@ -458,7 +458,8 @@ for (const mode of modes) {
         return [before, await read(p)];
       },
       ([before, after]) => compositionFailures(before, after),
-      patch('if(n.composing)return;', "if(n.composing&&n.localName==='textarea'){n.value=n.model;return;}"),
+      patch('if(n.composing||n._hold){if(write)n._owed=true;return}',
+        'if(n.composing&&write)n.value=n.model;if(n.composing||n._hold){if(write)n._owed=true;return}'),
       ['marked text', 'selection']],
   ];
   for (const [name, source, run, failures, seed, reasons] of seeds) {
@@ -837,11 +838,10 @@ test('publications without focus helpers match the base publisher digests', asyn
       '1b505d8423e461b2cda5ff2b4399579b8d153c9f496e790a19f3391fc96c6070',
       'facf9004af5e292eafede43cb903089dd5738eff3ae581535e1dd7a7287ee7d5',
     ]],
-    // Staging the checked division before the write adds 14 bytes in each mode.
-    // The command opens before the commit and settles focus after it (LLP 1194 S2).
+    // Dialog staging buffers focus actions until acceptance (+74 raw in each mode).
     ['apps/web-fixture/dialog-command', [
-      '2555c6251c128e80e5aa2dab1cec5876a2b897618f069b48a3601083907b3cc0',
-      'b3cee4465fb753453e92a4ad677c2290124ce0c1661df52f94075c3407aa810e',
+      '6234a6763fbde35f6eaa3840f496e40e7a3fd23356de15ddb63d50bdea86ee3b',
+      '716cf1296bf30bb473d88bd9eeeaaa6aec84791475c99549aba42efd53e442d1',
     ]],
   ];
   for (const [fixture, expected] of fixtures) {

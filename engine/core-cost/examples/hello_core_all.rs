@@ -28,11 +28,13 @@ pub fn main() {
         layout: Some(exact_core_layout::driver_all_without_inline),
         ..BASE
     };
-    let mut engine =
-        CoreEngine::<'_, { LINKS.data.is_some() }, { exact_core_engine::edits(&LINKS) }>::product(
-            &plan, 1, host, LINKS,
-        )
-        .unwrap();
+    let mut engine = CoreEngine::<
+        '_,
+        { LINKS.data.is_some() },
+        { exact_core_engine::edits(&LINKS) },
+        { exact_core_engine::routes(&LINKS) },
+    >::product(&plan, 1, host, LINKS)
+    .unwrap();
     assert_eq!(engine.open("/").unwrap(), "/");
     let revision = engine.take_revision().unwrap().unwrap();
     let h = revision.header;

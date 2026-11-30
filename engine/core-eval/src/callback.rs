@@ -133,8 +133,14 @@ fn resume<const FILTER: bool>(f: &mut Frame<'_>, pc: usize) -> Result<(), Trap> 
     if c.index < items.len() {
         return begin(f);
     }
+    let kept_all = FILTER && c.out.len() == items.len();
     let c = f.callbacks.pop().unwrap();
     f.stack = c.caller;
-    f.stack.push(Value::list(c.out));
+    // A filter that kept every item is that list, shared, as it is on the runner's VM.
+    f.stack.push(if kept_all {
+        c.items
+    } else {
+        Value::list(c.out)
+    });
     Ok(())
 }

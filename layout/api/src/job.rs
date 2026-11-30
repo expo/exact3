@@ -66,6 +66,9 @@ pub struct LayoutWork {
     pub column_position_pieces: u32,
     /// Pieces of columns taken back from the container's column record.
     pub column_retained: u32,
+    /// Siblings a block frame reads to keep positioned boxes in an inline
+    /// run, and atomics of each line that holds one.
+    pub positioned_place_reads: u32,
 }
 #[derive(Debug)]
 pub struct AcceptedLayout {
@@ -98,6 +101,7 @@ pub enum LayoutRefusal {
     Busy,
     UnknownNode,
     UnsupportedWritingMode,
+    MisplacedFlexItemKeywords,
     GridTrackLimit { maximum: usize },
     InvalidLength(UnitDiagnostic),
     Leaf(LeafFailure),
@@ -123,7 +127,7 @@ pub type SolverFactory = fn(NodeKey, &QuestionKind) -> Result<Box<dyn SolverFram
 type LeafFrameFactory = fn(&QuestionKind, Option<Rc<dyn MeasureLeaf>>) -> Box<dyn SolverFrame>;
 struct LeafFactory {
     frame: LeafFrameFactory,
-    apply_offer: fn(&SimpleTree, NodeKey, &mut ConstraintSpace) -> Result<(), LayoutRefusal>,
+    apply_offer: fn(&dyn LayoutTree, NodeKey, &mut ConstraintSpace) -> Result<(), LayoutRefusal>,
 }
 type ConfiguredFactory = dyn Fn(&Question) -> Option<Result<Box<dyn SolverFrame>, LayoutRefusal>>;
 pub struct SolverRegistry {
@@ -171,14 +175,14 @@ impl SolverRegistry {
 
     fn frame(
         &self,
-        tree: &SimpleTree,
+        tree: &impl LayoutTree,
         question: &Question,
     ) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
         // A tree that never held a measured leaf has no table to consult. A leaf
         // answers block, flex and grid questions; any other goes to its solver.
-        if let Some(table) = &tree.leaves {
+        if tree.has_leaf_storage() {
             if matches!(question.solver, Solver::Block | Solver::Flex | Solver::Grid) {
-                if let Some(source) = table.get(question.node) {
+                if let Some(source) = tree.leaf_source(question.node) {
                     let create = self
                         .leaf
                         .ok_or(LayoutRefusal::UnlinkedSolver("measured leaf"))?;
@@ -313,17 +317,25 @@ impl Work {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use = "a tree can defer or refuse a write"]
 pub enum WriteDisposition {
     Applied,
     Queued,
+    ReadOnly,
 }
-type Write = Box<dyn FnOnce(&mut SimpleTree)>;
-pub struct LayoutJob {
+type Write<T> = Box<dyn FnOnce(&mut T)>;
+pub struct LayoutJob<T: LayoutTree = SimpleTree> {
+    pub(crate) tree: T,
+    pub(crate) registry: SolverRegistry,
+    pub(crate) writes: VecDeque<Write<T>>,
+    pub(crate) state: JobState,
+}
+
+#[derive(Default)]
+pub(crate) struct JobState {
     pub(crate) session: u64,
     pub(crate) generation: u64,
     pub(crate) serial: u64,
-    pub(crate) tree: SimpleTree,
-    pub(crate) registry: SolverRegistry,
     pub(crate) arena: FragmentArena,
     /// A box's answers and what its parent asked it are held apart from their tables,
     /// whose spare room is then a pointer wide.
@@ -341,56 +353,41 @@ pub struct LayoutJob {
     pub(crate) reclaim_next: bool,
     pub(crate) accepted: Option<FragmentId>,
     pub(crate) cancellations: u32,
-    pub(crate) writes: VecDeque<Write>,
     pub(crate) pending: HashMap<ShapeTicket, (usize, ShapeInput)>,
     pub(crate) shapes: HashMap<Rc<ShapeInput>, Rc<ShapedRun>>,
     pub(crate) shape_order: VecDeque<Rc<ShapeInput>>,
 }
+
 impl LayoutJob {
-    pub fn new(
-        session: u64,
-        generation: u64,
-        mut tree: SimpleTree,
-        registry: SolverRegistry,
-    ) -> Self {
-        tree.removed = Some(Vec::new());
+    /// Start an empty session whose tree is populated by mutation turns.
+    #[inline(never)]
+    pub fn empty(session: u64, generation: u64, registry: SolverRegistry) -> Self {
+        Self::new(session, generation, SimpleTree::default(), registry)
+    }
+}
+impl<T: LayoutTree> LayoutJob<T> {
+    pub fn new(session: u64, generation: u64, mut tree: T, registry: SolverRegistry) -> Self {
+        if let Some(edits) = tree.mutations() {
+            edits.removed_nodes();
+        }
         Self {
-            session,
-            generation,
-            serial: 0,
             tree,
             registry,
-            arena: FragmentArena::default(),
-            caches: HashMap::new(),
-            observed: HashMap::new(),
-            accepted_roots: HashMap::new(),
-            patched_live: HashMap::new(),
-            patched_above: HashMap::new(),
-            txn: crate::incremental::TxnState::default(),
-            pass_serial: 0,
-            last_root_run_serial: 0,
-            current: None,
-            retired: LinkedList::new(),
-            reclaim_next: false,
-            accepted: None,
-            cancellations: 0,
             writes: VecDeque::new(),
-            pending: HashMap::new(),
-            shapes: HashMap::new(),
-            shape_order: VecDeque::new(),
+            state: JobState::new(session, generation),
         }
     }
     pub fn arena(&self) -> &FragmentArena {
-        &self.arena
+        &self.state.arena
     }
-    pub fn tree(&self) -> &SimpleTree {
+    pub fn tree(&self) -> &T {
         &self.tree
     }
     pub fn accepted_root(&self) -> Option<FragmentId> {
-        self.accepted
+        self.state.accepted
     }
     pub fn consecutive_cancellations(&self) -> u32 {
-        self.cancellations
+        self.state.cancellations
     }
     pub fn start(
         &mut self,
@@ -398,11 +395,15 @@ impl LayoutJob {
         space: ConstraintSpace,
         solver: Solver,
     ) -> Result<(), LayoutRefusal> {
-        if self.current.is_some() {
+        if self.state.current.is_some() {
             return Err(LayoutRefusal::Busy);
         }
         self.apply_writes();
-        self.serial = self.serial.checked_add(1).expect("job counter exhausted");
+        self.state.serial = self
+            .state
+            .serial
+            .checked_add(1)
+            .expect("job counter exhausted");
         let mut work = Work::default();
         self.ask(
             &mut work,
@@ -412,27 +413,32 @@ impl LayoutJob {
                 kind: QuestionKind::Layout(space),
             },
         )?;
-        self.current = Some(work);
+        self.state.current = Some(work);
         Ok(())
     }
     /// The epoch `node` is asked at. A boundary that held below `node` left every
     /// answer cached for it, at any space, holding what the boundary replaced: the first
     /// question after that retires them all by advancing the node's own epoch.
     fn retire_patched(&mut self, node: NodeKey) -> Epoch {
-        let patched = self.observed.get(&node);
+        let patched = self.state.observed.get(&node);
         if patched.is_some_and(|o| o.has_patched_descendant) {
             self.save_observed_for_txn(node);
-            self.observed.get_mut(&node).unwrap().has_patched_descendant = false;
+            self.state
+                .observed
+                .get_mut(&node)
+                .unwrap()
+                .has_patched_descendant = false;
             let old_epoch = self.tree.epoch(node);
-            if old_epoch != self.tree.turn() {
-                if self.txn.active {
+            let edits = self.tree.mutations().expect("patched trees accept writes");
+            if old_epoch != edits.turn() {
+                if self.state.txn.active {
                     let undo = crate::incremental::TxnUndo::Epoch {
                         key: node,
                         old_epoch,
                     };
-                    self.txn.undo.push(undo);
+                    self.state.txn.undo.push(undo);
                 }
-                self.tree.touch_local(node);
+                edits.touch_local(node);
             }
         }
         self.tree.epoch(node)
@@ -442,16 +448,17 @@ impl LayoutJob {
         if !self.tree.contains(q.node) {
             return Err(LayoutRefusal::UnknownNode);
         }
+        if work.stack.is_empty() && self.tree.has_unread_keywords(q.node) {
+            return Err(LayoutRefusal::MisplacedFlexItemKeywords);
+        }
         let writing = match &q.kind {
             QuestionKind::Layout(space) | QuestionKind::Measure(space) => space.writing,
             QuestionKind::Intrinsic(input) => input.writing,
         };
-        if writing.mode != WritingMode::HorizontalTb || self.tree.vertical_boxes(q.node) != 0 {
+        if writing.mode != WritingMode::HorizontalTb {
             return Err(LayoutRefusal::UnsupportedWritingMode);
         }
-        if self.tree.deps(q.node).nan_lengths != 0 {
-            return Err(LayoutRefusal::InvalidLength(UnitDiagnostic::NanInput));
-        }
+        self.tree.check_subtree(q.node)?;
         // A column container and the block flow it measures at the same
         // node answer different questions, including on a cache hit.
         if q.solver == Solver::Block
@@ -472,14 +479,17 @@ impl LayoutJob {
         } else {
             CacheKind::Layout
         };
+        if let QuestionKind::Layout(space) | QuestionKind::Measure(space) = &mut q.kind {
+            if !(work.preserve_layout_root && work.stack.is_empty()) {
+                space.layout_root = work.stack.is_empty();
+            }
+            if let Some(leaf) = self.registry.leaf.filter(|_| self.tree.has_leaf_storage()) {
+                (leaf.apply_offer)(&self.tree, q.node, space)?;
+            }
+        }
+        let epoch = self.retire_patched(q.node);
         let input = match &mut q.kind {
             QuestionKind::Layout(space) | QuestionKind::Measure(space) => {
-                if !(work.preserve_layout_root && work.stack.is_empty()) {
-                    space.layout_root = work.stack.is_empty();
-                }
-                if let Some(leaf) = self.registry.leaf.filter(|_| self.tree.leaves.is_some()) {
-                    (leaf.apply_offer)(&self.tree, q.node, space)?;
-                }
                 let deps = self.tree.deps(q.node);
                 // The grid's row sizing reads the minimum offer even without a percentage.
                 let grid_reads;
@@ -493,65 +503,56 @@ impl LayoutJob {
                     } else {
                         deps
                     };
-                let id = self.arena.intern_space(space, deps);
-                let epoch = self.retire_patched(q.node);
-                let hit = self
-                    .caches
-                    .get(&q.node)
-                    .and_then(|c| c.lookup(q.solver, kind, (id, epoch)));
-                if let Some((hit, _)) = hit {
-                    if work.record_observations && caller.is_some() {
-                        self.record_observation(
-                            caller,
-                            q.node,
-                            q.solver,
-                            CacheInput::Box(kind, id, epoch),
-                            FrameAnswer::Layout(hit),
-                            None,
-                        );
-                    }
-                    self.arena.release_space(id);
-                    self.arena.retain(hit);
-                    work.answer = Some(Ok(FrameAnswer::Layout(hit)));
-                    return Ok(());
-                }
-                *space = self.arena.space(id);
+                let id = self.state.arena.intern_space(space, deps);
                 CacheInput::Box(kind, id, epoch)
             }
             QuestionKind::Intrinsic(i) => {
-                i.epoch = self.retire_patched(q.node);
-                let hit = self
-                    .caches
-                    .get(&q.node)
-                    .and_then(|c| c.intrinsic(q.solver, *i));
-                if let Some(hit) = hit {
-                    if work.record_observations && caller.is_some() {
-                        self.record_observation(
-                            caller,
-                            q.node,
-                            q.solver,
-                            CacheInput::Intrinsic(*i),
-                            FrameAnswer::Intrinsic(hit),
-                            None,
-                        );
-                    }
-                    work.answer = Some(Ok(FrameAnswer::Intrinsic(hit)));
-                    return Ok(());
-                }
+                i.epoch = epoch;
                 CacheInput::Intrinsic(*i)
             }
         };
+        let cached = self
+            .state
+            .caches
+            .get(&q.node)
+            .and_then(|cache| match input {
+                CacheInput::Box(kind, space, epoch) => cache
+                    .lookup(q.solver, kind, (space, epoch))
+                    .map(|(id, _)| FrameAnswer::Layout(id)),
+                CacheInput::Intrinsic(key) => {
+                    cache.intrinsic(q.solver, key).map(FrameAnswer::Intrinsic)
+                }
+            });
+        if let Some(answer) = cached {
+            if work.record_observations && caller.is_some() {
+                self.record_observation(caller, q.node, q.solver, input, answer, None);
+            }
+            if let (CacheInput::Box(_, space, _), FrameAnswer::Layout(id)) = (input, answer) {
+                self.state.arena.release_space(space);
+                self.state.arena.retain(id);
+            }
+            work.answer = Some(Ok(answer));
+            return Ok(());
+        }
+        if let (
+            CacheInput::Box(_, id, _),
+            QuestionKind::Layout(space) | QuestionKind::Measure(space),
+        ) = (input, &mut q.kind)
+        {
+            *space = self.state.arena.space(id);
+        }
         let frame = self.registry.frame(&self.tree, &q);
         match frame {
             Ok(solver) => {
-                self.caches
+                self.state
+                    .caches
                     .entry(q.node)
-                    .or_insert_with(|| Box::new(NodeCache::new(&self.arena, q.node)));
+                    .or_insert_with(|| Box::new(NodeCache::new(&self.state.arena, q.node)));
                 let run_serial = if work.record_observations
                     && matches!(input, CacheInput::Box(CacheKind::Layout, _, _))
                 {
-                    self.pass_serial = self.pass_serial.wrapping_add(1).max(1);
-                    self.pass_serial
+                    self.state.pass_serial = self.state.pass_serial.wrapping_add(1).max(1);
+                    self.state.pass_serial
                 } else {
                     0
                 };
@@ -569,23 +570,35 @@ impl LayoutJob {
             }
             Err(e) => {
                 if let CacheInput::Box(_, id, _) = input {
-                    self.arena.release_space(id)
+                    self.state.arena.release_space(id)
                 }
                 Err(e)
             }
         }
     }
     pub fn cancel(&mut self) {
-        if let Some(work) = self.current.take() {
-            self.retired.push_back(work);
-            self.cancellations = self.cancellations.saturating_add(1)
+        if let Some(work) = self.state.current.take() {
+            self.state.retired.push_back(work);
+            self.state.cancellations = self.state.cancellations.saturating_add(1)
         }
     }
     /// Call only for a layout- or text-affecting turn. Paint writes run independently.
-    pub fn write(&mut self, edit: impl FnOnce(&mut SimpleTree) + 'static) -> WriteDisposition {
+    ///
+    /// ```compile_fail
+    /// #![deny(unused_must_use)]
+    /// use exact_layout::{LayoutJob, LayoutTree};
+    /// fn edit<T: LayoutTree>(job: &mut LayoutJob<T>) {
+    ///     job.write(|_| ());
+    /// }
+    /// ```
+    pub fn write(&mut self, edit: impl FnOnce(&mut T) + 'static) -> WriteDisposition {
+        if self.tree.mutations().is_none() {
+            return WriteDisposition::ReadOnly;
+        }
         self.writes.push_back(Box::new(edit));
-        if self.cancellations >= 2
+        if self.state.cancellations >= 2
             && self
+                .state
                 .current
                 .as_ref()
                 .is_some_and(|w| w.requested == w.received)
@@ -598,36 +611,29 @@ impl LayoutJob {
     }
     fn apply_writes(&mut self) {
         if !self.writes.is_empty() {
-            self.tree.begin_turn();
+            self.tree
+                .mutations()
+                .expect("queued writes require a mutable tree")
+                .begin_turn();
         }
         for edit in self.writes.drain(..) {
             edit(&mut self.tree)
         }
-        if let Some(removed) = &mut self.tree.removed {
-            for node in removed.drain(..) {
-                self.caches.remove(&node);
-                if let Some(mut obs) = self.observed.remove(&node) {
-                    obs.release_all(&self.arena);
+        if let Some(edits) = self.tree.mutations() {
+            for node in edits.removed_nodes().drain(..) {
+                self.state.caches.remove(&node);
+                if let Some(mut obs) = self.state.observed.remove(&node) {
+                    obs.release_all(&self.state.arena);
                 }
             }
         }
         let tree = &self.tree;
-        self.arena.evict_column_records(|node| {
+        self.state.arena.evict_column_records(|node| {
             tree.contains(node) && tree.style(node).establishes_columns()
         });
     }
     pub fn drain_releases(&mut self, limit: usize) -> usize {
-        let mut spent = 0;
-        while spent < limit {
-            let Some(work) = self.retired.front_mut() else {
-                break;
-            };
-            if work.retire_one(&self.arena) {
-                self.retired.pop_front();
-            }
-            spent += 1;
-        }
-        spent + self.arena.release_queue().drain(limit - spent)
+        self.state.drain_releases(limit)
     }
     fn shape(&mut self, w: &mut Work, inputs: Vec<(NodeKey, ShapeInput)>) -> ShapeBatch {
         let mut batch = ShapeBatch::default();
@@ -639,11 +645,11 @@ impl LayoutJob {
         for (index, (node, input)) in inputs.into_iter().enumerate() {
             if !input.request().is_valid() {
                 shaping.push(Err(ShapeFailure::InvalidReply));
-                frame.provisional = Some(EstimateRevision(self.serial));
+                frame.provisional = Some(EstimateRevision(self.state.serial));
                 w.received += 1;
                 continue;
             }
-            if let Some(hit) = self.shapes.get(&input) {
+            if let Some(hit) = self.state.shapes.get(&input) {
                 shaping.push(Ok(hit.clone()));
                 w.received += 1;
                 continue;
@@ -652,15 +658,16 @@ impl LayoutJob {
             let run_index = w.next_run;
             w.next_run = w.next_run.checked_add(1).expect("job run index exhausted");
             let ticket = ShapeTicket {
-                session: self.session,
-                generation: self.generation,
-                job_id: self.serial,
+                session: self.state.session,
+                generation: self.state.generation,
+                job_id: self.state.serial,
                 node,
                 epoch: self.tree.epoch(node),
                 run_index,
             };
             assert!(
-                self.pending
+                self.state
+                    .pending
                     .insert(ticket, (index, input.clone()))
                     .is_none(),
                 "duplicate run ticket"
@@ -674,55 +681,55 @@ impl LayoutJob {
         ticket: ShapeTicket,
         result: Result<ShapedRun, ShapeFailure>,
     ) -> Result<(), Stale> {
-        let (idx, input) = self.pending.remove(&ticket).ok_or(Stale)?;
+        let (idx, input) = self.state.pending.remove(&ticket).ok_or(Stale)?;
         let result = result.and_then(|run| {
             if !input.request().accepts(&run) {
                 return Err(ShapeFailure::InvalidReply);
             }
             let run = Rc::new(run);
-            if !self.shapes.contains_key(&input) {
+            if !self.state.shapes.contains_key(&input) {
                 const CAPACITY: usize = 256;
-                if self.shape_order.len() == CAPACITY {
-                    let oldest = self.shape_order.pop_front().unwrap();
-                    self.shapes.remove(&oldest);
+                if self.state.shape_order.len() == CAPACITY {
+                    let oldest = self.state.shape_order.pop_front().unwrap();
+                    self.state.shapes.remove(&oldest);
                 }
                 let input = Rc::new(input);
-                self.shape_order.push_back(input.clone());
-                self.shapes.insert(input, run.clone());
+                self.state.shape_order.push_back(input.clone());
+                self.state.shapes.insert(input, run.clone());
             }
             Ok(run)
         });
-        if ticket.job_id != self.serial
+        if ticket.job_id != self.state.serial
             || !self.tree.contains(ticket.node)
             || self.tree.epoch(ticket.node) != ticket.epoch
         {
             return Err(Stale);
         }
-        let work = self.current.as_mut().ok_or(Stale)?;
+        let work = self.state.current.as_mut().ok_or(Stale)?;
         let frame = work.stack.last_mut().unwrap();
         if result.is_err() {
-            frame.provisional = Some(EstimateRevision(self.serial))
+            frame.provisional = Some(EstimateRevision(self.state.serial))
         }
         frame.shaping[idx] = result;
         work.received += 1;
         Ok(())
     }
     fn refuse(&mut self, work: Work, error: LayoutRefusal) -> Poll {
-        self.retired.push_back(work);
+        self.state.retired.push_back(work);
         Poll::Refused(error)
     }
 
     /// While waiting, subsequent polls issue an empty batch. An issued ticket is delivered once.
     pub fn step(&mut self, budget: &mut Budget) -> Poll {
         while budget.remaining > 0 {
-            let Some(mut w) = self.current.take() else {
+            let Some(mut w) = self.state.current.take() else {
                 if budget.charge(1) {
                     self.drain_releases(RELEASE_PER_CHARGE);
                 }
                 return Poll::Yielded;
             };
             if w.received < w.requested {
-                self.current = Some(w);
+                self.state.current = Some(w);
                 return Poll::NeedsShaping(ShapeBatch::default());
             }
             if w.stack.is_empty() && w.diff.is_none() {
@@ -730,44 +737,48 @@ impl LayoutJob {
                     unreachable!("root must answer a layout question")
                 };
                 w.root = Some(root);
-                w.diff = Some(ReceiptDiffJob::new(&self.arena, self.accepted, root));
+                w.diff = Some(ReceiptDiffJob::new(
+                    &self.state.arena,
+                    self.state.accepted,
+                    root,
+                ));
             }
             if let Some(diff) = &mut w.diff {
                 if let Some(receipt) = diff.step(budget) {
                     let root = w.root.take().unwrap();
-                    if let Some(old) = self.accepted.replace(root) {
-                        self.arena.release(old)
+                    if let Some(old) = self.state.accepted.replace(root) {
+                        self.state.arena.release(old)
                     }
                     drop(w);
-                    self.cancellations = 0;
+                    self.state.cancellations = 0;
                     self.apply_writes();
                     return Poll::Done(AcceptedLayout { root, receipt });
                 }
-                self.current = Some(w);
+                self.state.current = Some(w);
                 return Poll::Yielded;
             }
-            if self.reclaim_next
-                && (!self.retired.is_empty() || !self.arena.release_queue().is_empty())
+            if self.state.reclaim_next
+                && (!self.state.retired.is_empty() || !self.state.arena.release_queue().is_empty())
             {
                 budget.charge(1);
                 self.drain_releases(RELEASE_PER_CHARGE);
-                self.reclaim_next = false;
-                self.current = Some(w);
+                self.state.reclaim_next = false;
+                self.state.current = Some(w);
                 continue;
             }
-            self.reclaim_next = true;
+            self.state.reclaim_next = true;
             let frame = w.stack.last_mut().unwrap();
             let key = match frame.input {
                 CacheInput::Box(_, s, e) => Some((s, e)),
                 _ => None,
             };
             let proof = match w.answer {
-                Some(Ok(FrameAnswer::Layout(id))) => Some(self.arena.get(id).proof),
+                Some(Ok(FrameAnswer::Layout(id))) => Some(self.state.arena.get(id).proof),
                 _ => None,
             };
             let mut ctx = StepContext {
                 tree: &self.tree,
-                arena: &self.arena,
+                arena: &self.state.arena,
                 node: frame.node,
                 key,
                 child: w.answer,
@@ -787,7 +798,7 @@ impl LayoutJob {
                     {
                         budget.layout_work.child_questions += 1;
                     }
-                    w.clear_answer(&self.arena);
+                    w.clear_answer(&self.state.arena);
                     if let Err(e) = self.ask(&mut w, q) {
                         return self.refuse(w, e);
                     }
@@ -796,7 +807,7 @@ impl LayoutJob {
                 FrameStep::Shape(inputs) => {
                     let batch = self.shape(&mut w, inputs);
                     if !batch.requests.is_empty() {
-                        self.current = Some(w);
+                        self.state.current = Some(w);
                         if !self.writes.is_empty() {
                             self.cancel();
                             self.apply_writes();
@@ -805,28 +816,28 @@ impl LayoutJob {
                     }
                 }
                 FrameStep::Finish(mut answer) => {
-                    w.clear_answer(&self.arena);
+                    w.clear_answer(&self.state.arena);
                     let frame = w.stack.pop().unwrap();
-                    let cache = self.caches.get_mut(&frame.node).unwrap();
+                    let cache = self.state.caches.get_mut(&frame.node).unwrap();
                     let mut provisional = frame.provisional;
                     match (answer, frame.input) {
                         (FrameAnswer::Layout(id), CacheInput::Box(kind, space, epoch)) => {
-                            let f = self.arena.get(id);
+                            let f = self.state.arena.get(id);
                             assert_eq!(f.key, (space, epoch));
                             provisional = f.provisional.or(provisional);
                             let id = if provisional != f.provisional {
-                                let stamped = self.arena.insert(Fragment {
+                                let stamped = self.state.arena.insert(Fragment {
                                     provisional,
                                     ..(*f).clone()
                                 });
-                                self.arena.release(id);
+                                self.state.arena.release(id);
                                 answer = FrameAnswer::Layout(stamped);
                                 stamped
                             } else {
                                 id
                             };
                             cache.store(frame.solver_id, kind, id);
-                            self.arena.release_space(space)
+                            self.state.arena.release_space(space)
                         }
                         (FrameAnswer::Intrinsic(s), CacheInput::Intrinsic(k)) => {
                             if provisional.is_none() {
@@ -841,15 +852,42 @@ impl LayoutJob {
                     w.answer = Some(Ok(answer));
                 }
             }
-            self.current = Some(w);
+            self.state.current = Some(w);
         }
         Poll::Yielded
     }
 }
-impl Drop for LayoutJob {
+impl<T: LayoutTree> Drop for LayoutJob<T> {
     fn drop(&mut self) {
-        self.cancel();
-        self.txn.clear(&self.arena, &mut self.tree);
+        self.state.retire_session();
+    }
+}
+impl JobState {
+    fn new(session: u64, generation: u64) -> Self {
+        Self {
+            session,
+            generation,
+            ..Default::default()
+        }
+    }
+    pub fn drain_releases(&mut self, limit: usize) -> usize {
+        let mut spent = 0;
+        while spent < limit {
+            let Some(work) = self.retired.front_mut() else {
+                break;
+            };
+            if work.retire_one(&self.arena) {
+                self.retired.pop_front();
+            }
+            spent += 1;
+        }
+        spent + self.arena.release_queue().drain(limit - spent)
+    }
+    fn retire_session(&mut self) {
+        if let Some(work) = self.current.take() {
+            self.retired.push_back(work);
+        }
+        self.txn.clear(&self.arena);
         if let Some(id) = self.accepted.take() {
             self.arena.release(id)
         }
@@ -877,7 +915,7 @@ pub trait Job {
     ) -> Result<(), Stale>;
     fn cancel(self);
 }
-impl Job for &mut LayoutJob {
+impl<T: LayoutTree> Job for &mut LayoutJob<T> {
     fn step(&mut self, budget: &mut Budget) -> Poll {
         LayoutJob::step(self, budget)
     }

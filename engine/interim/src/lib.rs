@@ -130,9 +130,10 @@ pub trait Answering: DataSource + Sized + TicketHistory {
     fn released(&mut self) -> Vec<Call<Capability>>;
     /// What the runner parses for `reply` to `ticket`, or why the reply does not fit its work.
     fn land(&mut self, plan: &Plan, ticket: Ticket, reply: Reply) -> Result<Outcome, String>;
-    /// Append resource writes to an empty vector. They follow the plan's slot writes in the record.
-    /// A turn that was not accepted records none.
+    #[doc = "Append resource writes to an empty vector. They follow the plan's slot writes in the record.\nA turn that was not accepted records none."]
     fn wrote(runner: &mut Runner<Self>, verdict: Verdict, writes: &mut Vec<Write>);
+    #[doc = "The end of every committing public turn, after its record is written: a selected\nengine's turn decisions (`engine/interim/origin`). Every other source does nothing."]
+    fn turn_recorded(_: &mut Interim<Self>, _: Verdict) {}
     /// Bit-exact projection of data-source state (LLP 1196 D1a); fail-closed by default.
     #[doc(hidden)]
     fn canonical_source(
@@ -223,6 +224,9 @@ impl<S: Answering> std::ops::DerefMut for Calling<S> {
     }
 }
 impl<S: Answering> Calling<S> {
+    /// The host's links are constants where this is called, and a product links only the
+    /// entries they select, so the selection is made at the call.
+    #[inline(always)]
     pub fn new(
         plan: &[u8],
         session: u64,
@@ -489,6 +493,7 @@ impl<S: Answering> Interim<S> {
     fn interim(&mut self) -> &mut Self {
         self
     }
+    #[inline(always)]
     fn calling(
         plan: &[u8],
         session: u64,
@@ -613,6 +618,20 @@ impl<S: Answering> Interim<S> {
             input_slots: Default::default(),
         })
     }
+    /// The settled kernel, for a comparison that reads what each node holds.
+    #[doc(hidden)]
+    pub fn kernel(&self) -> Option<&Kernel> {
+        self.runner.as_ref().map(Runner::kernel)
+    }
+    /// The runner's retained journal lines, for a comparison of what each engine journals.
+    #[doc(hidden)]
+    pub fn journal_lines(&self) -> Vec<String> {
+        let lines = self
+            .runner
+            .as_ref()
+            .map(|r| r.journal().map(String::from).collect());
+        lines.unwrap_or_default()
+    }
     pub fn walk(&self) -> Result<Option<Tables>, String> {
         let facts = Facts {
             visits: &self.at.visits,
@@ -658,8 +677,7 @@ impl<S: Answering> Interim<S> {
         self.finish_turn(cause, verdict, target, handler)
     }
 
-    /// Collect the runner's committed effects. The route and its presentation are
-    /// published from the same accepted change.
+    #[doc = "Collect the runner's committed effects. The route and its presentation are\npublished from the same accepted change."]
     fn effects(&mut self, delivered: Option<Ticket>) -> (Vec<Ticket>, Vec<Ticket>) {
         if let Some(links) = self.reply_links {
             return (links.collect)(self, delivered);
@@ -1416,3 +1434,5 @@ mod lifecycle;
 pub use lifecycle::Lifecycle;
 #[doc(hidden)]
 pub use lifecycle::{LifecycleCore, LifecycleDialogs, LifecyclePublisher};
+
+mod selected;

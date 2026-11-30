@@ -181,7 +181,9 @@ impl Progress {
         for (i, state) in flight.iter().enumerate() {
             if !b[i].dynamic()
                 || !(state.clamped
-                    || state.projected && sample(i, from)?.pose == sample(i, to)?.pose)
+                    || state.projected
+                        && b[i].v == V::ZERO
+                        && sample(i, from)?.pose == sample(i, to)?.pose)
             {
                 continue;
             }

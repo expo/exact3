@@ -154,9 +154,11 @@ impl<S: Store> Trial<S> {
 
     fn verify(&self) {
         for source in self.schema.sources {
+            let actual = self.engine.resume(source.id).unwrap();
+            let expected = self.reference.resume(source.id).unwrap();
             assert_eq!(
-                &self.engine.resume(source.id).unwrap(),
-                self.reference.resume(source.id).unwrap()
+                (actual.head, &actual.tokens),
+                (expected.head, &expected.tokens)
             );
         }
         for collection in self.schema.collections {

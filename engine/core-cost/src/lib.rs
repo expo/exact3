@@ -56,8 +56,8 @@ pub fn missing(plan: &Plan) -> Vec<(String, usize)> {
     }
 }
 
-/// `engine/cost`'s viewport at a body font; the core admits only 16 points, `engine/cost`
-/// reads the current engine at 17.
+/// `engine/cost`'s viewport at a body font; the comparison reads both engines at 16 points,
+/// `engine/cost` reads the current engine at 17.
 pub const fn viewport(font: f32) -> Viewport {
     Viewport {
         font,
@@ -103,8 +103,12 @@ pub mod product {
                 pub const BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), $plan));
                 pub const LINKS: exact_core_plan::Links =
                     include!(concat!(env!("OUT_DIR"), $links));
-                pub type Core<'p> =
-                    CoreEngine<'p, { LINKS.data.is_some() }, { exact_core_engine::edits(&LINKS) }>;
+                pub type Core<'p> = CoreEngine<
+                    'p,
+                    { LINKS.data.is_some() },
+                    { exact_core_engine::edits(&LINKS) },
+                    { exact_core_engine::routes(&LINKS) },
+                >;
                 pub fn core(plan: &Plan) -> Core<'_> {
                     Core::product(plan, 7, host(), LINKS).unwrap()
                 }
@@ -112,6 +116,7 @@ pub mod product {
         };
     }
     product!(hello, "/hello.plan", "/hello.links.rs");
+    product!(press, "/press.plan", "/press.links.rs");
     product!(rows, "/rows.plan", "/rows.links.rs");
     product!(scroll, "/scroll.plan", "/scroll.links.rs");
     product!(notes, "/notes.plan", "/notes.links.rs");
@@ -131,7 +136,12 @@ fn compiled(path: &str) -> Vec<u8> {
 
 /// Every named work counter of a core engine, from its development counters' fields, as
 /// `scene.`, `layout.` and `demand.` names.
-pub fn counts(e: &CoreEngine<'_>) -> Vec<(String, u64)> {
+pub fn counts<'p, const DATA: bool, const EDITS: bool, const ROUTES: bool>(
+    e: &CoreEngine<'p, DATA, EDITS, ROUTES>,
+) -> Vec<(String, u64)>
+where
+    CoreEngine<'p, DATA, EDITS, ROUTES>: exact_core_engine::DataPath,
+{
     let Some((scene, layout, demand)) = e.work() else {
         return vec![];
     };

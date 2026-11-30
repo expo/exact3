@@ -474,7 +474,10 @@ fn refusing_or_cancelling_an_inset_keeps_the_accepted_fragment() {
         ..initial
     };
     let edited = moved.clone();
-    job.write(move |tree| tree.set_style(child, edited));
+    assert_eq!(
+        job.write(move |tree| tree.set_style(child, edited)),
+        WriteDisposition::Applied
+    );
     start(&mut job);
     assert!(matches!(job.step(&mut Budget::new(1)), Poll::Yielded));
     job.cancel();
@@ -520,7 +523,10 @@ fn refusing_or_cancelling_an_inset_keeps_the_accepted_fragment() {
         let mut invalid = moved.clone();
         invalid.size[1] = LengthValue::Px(0.);
         invalid.inset[side] = value;
-        job.write(move |tree| tree.set_style(child, invalid));
+        assert_eq!(
+            job.write(move |tree| tree.set_style(child, invalid)),
+            WriteDisposition::Applied
+        );
         // The table stores an infinite fraction as not a number, which the
         // job refuses when the layout starts; a percentage is refused when
         // it is resolved.

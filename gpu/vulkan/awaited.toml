@@ -1,5 +1,7 @@
 [surfaces]
-swapchain = "Graphics and present queue selection, per-image render-finished semaphores, resize recovery and consumer release depend on a host surface."
+display = "Both display checks pass on a virtual monitor of a headless compositor, through resize and teardown and with a signalled native present fence (README). No frame there reported out of date or suboptimal, and no physical monitor scanned a frame out. Closes with a run on a display that invalidates a chain natively."
+zero_readback = "A prior hardware run with six suites at once read a texture as zeros after queue idle; 1,260 repeats failed to reproduce it. The validation layer's fault under two threads (`ffi::layer_fault`) does not explain it: that fault needs two threads of one process using validated devices, and each surface suite runs its tests on one thread. Its cause remains unknown. Repeat the live readback serially and under load."
+consumer_release = "A completed image handed to an external consumer needs a release fence from the host."
 android = "Android device discovery, surface lifecycle, queue priority and device-loss qualification require an Android host."
 
 [admission]

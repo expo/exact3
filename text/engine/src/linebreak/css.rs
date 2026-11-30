@@ -1,8 +1,10 @@
 use super::*;
+#[cfg(test)]
+use crate::items::ItemKind;
 use crate::{
     grapheme,
-    items::{Flow, ItemKind},
-    whitespace::wraps,
+    items::Flow,
+    whitespace::{self, wraps},
 };
 use exact_layout::{
     Lang, LineBreak, OverflowWrap, Segmentation, Shaper, TextStyle, WhiteSpace, WordBreak,
@@ -62,25 +64,32 @@ pub(crate) fn for_flow(
     shaper: &mut dyn Shaper,
     clusters: &[usize],
     state: BreakState,
+    [places, end_stays]: [bool; 2],
 ) -> (Vec<CssBreak>, Vec<Segmentation>) {
     if !flow.has_empty_inline {
         return breaks_in_flow(flow, styles, shaper, clusters, state);
     }
 
     let BreakInput {
-        visible, original, ..
-    } = project_break_input(flow);
+        visible,
+        original,
+        hanging,
+        ..
+    } = project_break_input(flow, styles);
     let clusters = grapheme::boundaries(&visible.text);
-    let (mut breaks, mut words) = breaks_in_flow(&visible, styles, shaper, &clusters, state);
+    let (found, mut words) = breaks_in_flow(&visible, styles, shaper, &clusters, state);
     let map = |byte| original[visible.index(byte)];
-    for b in &mut breaks {
-        b.byte = if b.kind == BreakKind::Forced {
-            let previous = visible.index(b.byte) - 1;
-            original[previous] + visible.cells[previous].ch.len_utf8()
-        } else {
-            map(b.byte)
-        };
-    }
+    let hanging = if places { &hanging[..] } else { &[] };
+    let mut breaks = restore_breaks(
+        found,
+        &visible,
+        &original,
+        flow,
+        styles,
+        hanging,
+        [places, end_stays],
+    )
+    .breaks;
     for segmentation in &mut words {
         for byte in &mut segmentation.boundaries {
             *byte = map(*byte);
@@ -98,30 +107,155 @@ pub(crate) fn for_flow(
     (breaks, words)
 }
 
+/// The breaks of the projected text at their bytes in the flow.
+struct Restored {
+    breaks: Vec<CssBreak>,
+    /// Left-out cells read to find the places among them.
+    #[cfg(test)]
+    cells_read: usize,
+}
+
+/// Each break of the projected text takes its byte in `flow`. The cells
+/// left out before a break are read once, to find the places among them.
+/// `hanging` holds the bytes of the places that follow a hanging space
+/// inside a run of them, in order: each is a wrap opportunity of its own.
+#[inline(always)]
+fn restore_breaks(
+    found: Vec<CssBreak>,
+    visible: &Flow,
+    original: &[usize],
+    flow: &Flow,
+    styles: &[TextStyle],
+    hanging: &[usize],
+    [both, end_stays]: [bool; 2],
+) -> Restored {
+    let mut restored = Restored {
+        breaks: Vec::with_capacity(found.len() + 1 + hanging.len()),
+        #[cfg(test)]
+        cells_read: 0,
+    };
+    let mut hanging = hanging.iter().copied().peekable();
+    for mut b in found {
+        let at = visible.index(b.byte);
+        // Where the cells left out before this break begin: the end of the
+        // visible cell before it.
+        let before = match at.checked_sub(1) {
+            Some(previous) => original[previous] + visible.cells[previous].ch.len_utf8(),
+            None => 0,
+        };
+        let mut both_sides = None;
+        if b.kind == BreakKind::Forced {
+            b.byte = before;
+        } else {
+            b.byte = original[at];
+            // A wrap opportunity the text has where out-of-flow places stand
+            // lies on both sides of them: the places stay on the line when
+            // the line fits with all before them, and start the next
+            // otherwise. The places that end a paragraph stand at such an
+            // opportunity where the text before them wraps: they leave a
+            // last line that does not fit.
+            let places = flow.cells.get(flow.index(before)..flow.index(b.byte));
+            #[cfg(test)]
+            {
+                restored.cells_read += places.map_or(0, <[_]>::len);
+            }
+            let wraps = |previous: usize| {
+                b.kind != BreakKind::End
+                    || whitespace::wraps(styles[visible.cells[previous].style].white_space)
+            };
+            // An empty inline box before a place holds the opportunity
+            // after itself: the place after it starts the next line.
+            let (mut place, mut empty, mut after_empty) = (false, false, None);
+            for c in places.unwrap_or_default() {
+                if !c.kind.place() {
+                    empty = true;
+                } else if empty && !place {
+                    after_empty = Some(c.byte);
+                }
+                place |= c.kind.place();
+            }
+            if both && at.checked_sub(1).is_some_and(wraps) && place {
+                let kind = match b.kind {
+                    BreakKind::End => BreakKind::Soft,
+                    kind => kind,
+                };
+                // The paragraph's last break stays its end: the opportunity
+                // after the empty inline is a break of its own before it.
+                match after_empty {
+                    Some(byte) if b.kind == BreakKind::Soft || !end_stays => b.byte = byte,
+                    after_empty => {
+                        both_sides = Some(CssBreak {
+                            byte: after_empty
+                                .filter(|_| kind == BreakKind::Soft)
+                                .unwrap_or(before),
+                            kind,
+                            ..b
+                        })
+                    }
+                }
+            }
+        }
+        let next = both_sides.map_or(b.byte, |b| b.byte);
+        while let Some(byte) = hanging.next_if(|&byte| byte <= next) {
+            if byte < next {
+                restored.breaks.push(CssBreak {
+                    byte,
+                    kind: BreakKind::Soft,
+                    ..b
+                });
+            }
+        }
+        restored.breaks.extend(both_sides);
+        restored.breaks.push(b);
+    }
+    restored
+}
+
 struct BreakInput {
     visible: Flow,
     original: Vec<usize>,
+    /// The byte of each place that follows a hanging space with white
+    /// space after it: the line may end before the place, the space
+    /// hanging, though the spaces around it have no opportunity between
+    /// them (CSS Text 3 §4.1.3).
+    hanging: Vec<usize>,
     #[cfg(test)]
     cells_visited: usize,
 }
 
-fn project_break_input(flow: &Flow) -> BreakInput {
-    // Empty inline boxes need a paint position and occupy no character in
-    // line breaking. Keep the original byte for each retained scalar.
+fn project_break_input(flow: &Flow, styles: &[TextStyle]) -> BreakInput {
+    // Empty inline boxes and out-of-flow places need a paint position and
+    // occupy no character in line breaking. Keep the original byte for each
+    // retained scalar.
     let mut input = BreakInput {
         visible: Flow::default(),
         original: Vec::with_capacity(flow.cells.len() + 1),
+        hanging: Vec::new(),
         #[cfg(test)]
         cells_visited: 0,
     };
+    let space = |cell: &crate::items::Cell| matches!(cell.ch, ' ' | '\t');
+    // The first place since the last retained cell.
+    let mut place = None;
     for cell in &flow.cells {
         #[cfg(test)]
         {
             input.cells_visited += 1;
         }
-        if !matches!(cell.kind, ItemKind::EmptyInline { .. }) {
+        if !cell.kind.outside_line_breaking() {
+            if let (Some(byte), Some(previous)) = (place.take(), input.visible.cells.last()) {
+                if space(previous)
+                    && space(cell)
+                    && whitespace::phase_two(styles[previous.style].white_space)
+                        == whitespace::Trailing::Hang
+                {
+                    input.hanging.push(byte);
+                }
+            }
             input.visible.push_cell(cell.clone());
             input.original.push(cell.byte);
+        } else if cell.kind.place() && place.is_none() {
+            place = Some(cell.byte);
         }
     }
     input.original.push(flow.text.len());
@@ -152,9 +286,9 @@ fn projecting_break_input_visits_each_cell_once() {
         }
         for seed in [false, true] {
             let start = Instant::now();
-            let input = project_break_input(&flow);
+            let input = project_break_input(&flow, &[TextStyle::default()]);
             let repeated = if seed {
-                project_break_input(&flow).cells_visited
+                project_break_input(&flow, &[TextStyle::default()]).cells_visited
             } else {
                 0
             };
@@ -165,6 +299,93 @@ fn projecting_break_input_visits_each_cell_once() {
             );
             assert_eq!(input.visible.text.len(), cells / 2);
             assert_eq!(visits <= cells, !seed);
+        }
+    }
+}
+
+/// The cost of restoring breaks: over a flow of `n` cells with a wrap
+/// opportunity at every fourth and two places standing in it, the cells
+/// read to find places are at most the `n / 2` cells left out, at two
+/// sizes eightfold apart. Seeded: the breaks restored twice.
+#[cfg(test)]
+#[test]
+fn restoring_breaks_reads_each_left_out_cell_once() {
+    use crate::items::Cell;
+    use exact_layout::{LayoutUnit, NodeKey, VerticalAlign};
+
+    for cells in [64, 512] {
+        let mut flow = Flow::default();
+        for index in 0..cells {
+            let (ch, kind) = match index % 4 {
+                0 => ('a', ItemKind::Text),
+                1 => (' ', ItemKind::Text),
+                _ => (
+                    '\u{fffc}',
+                    ItemKind::AtomicInline {
+                        node: NodeKey::default(),
+                        width: LayoutUnit::ZERO,
+                        height: LayoutUnit::ZERO,
+                        baseline: LayoutUnit::ZERO,
+                        vertical_align: VerticalAlign::Baseline,
+                        out_of_flow: true,
+                    },
+                ),
+            };
+            flow.push_cell(Cell {
+                byte: 0,
+                source: index..index + 1,
+                ch,
+                style: 0,
+                kind,
+            });
+        }
+        let BreakInput {
+            visible, original, ..
+        } = project_break_input(&flow, &[TextStyle::default()]);
+        let state = BreakState::default();
+        let found: Vec<_> = (2..visible.text.len())
+            .step_by(2)
+            .map(|byte| CssBreak {
+                byte,
+                kind: BreakKind::Soft,
+                after_lookahead: state,
+                state,
+            })
+            .collect();
+        for seed in [false, true] {
+            let style = [TextStyle::default()];
+            let restored = restore_breaks(
+                found.clone(),
+                &visible,
+                &original,
+                &flow,
+                &style,
+                &[],
+                [true; 2],
+            );
+            let repeated = if seed {
+                restore_breaks(
+                    found.clone(),
+                    &visible,
+                    &original,
+                    &flow,
+                    &style,
+                    &[],
+                    [true; 2],
+                )
+                .cells_read
+            } else {
+                0
+            };
+            let read = restored.cells_read + repeated;
+            println!("{cells} cells, seed {seed}, {read} left-out cells read");
+            // A break on each side of every run of places.
+            assert_eq!(restored.breaks.len(), 2 * found.len());
+            assert!(restored
+                .breaks
+                .chunks(2)
+                .all(|pair| pair[0].byte + 2 * '\u{fffc}'.len_utf8() == pair[1].byte));
+            assert_eq!(read <= cells / 2, !seed);
         }
     }
 }

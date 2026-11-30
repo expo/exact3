@@ -4,7 +4,9 @@
 //! Under `EXACT_JS_GC_STRESS=1` the realm collects before every allocation, so a
 //! value a built-in holds only in a native local across the callback is freed
 //! and the program's answer is wrong.
-use exact_js_conformance::{Case, Expect};
+use exact_js_conformance::{Case, Expect, LocalHost};
+use exact_js_vm::Realm;
+use exact_js_vm_api::{CallOutcome, JsRealm, Shape, Value};
 
 /// How the receiver of a row is reached.
 #[derive(Clone, Copy, Debug)]
@@ -157,10 +159,40 @@ const ASYNC_ROWS: &[(&str, &str)] = &[
     ("Promise.allSettledKeyed", "Promise.allSettledKeyed({a: Promise.resolve({w: R[2].v}), b: Promise.reject({e: R[0].v})}).then(x => $DONE(x.a.value.w === 3 && x.b.reason.e === 1 ? undefined : x), $DONE)"),
 ];
 
+/// `structuredClone` runs getters while it holds its clones. Its unit is
+/// linked through a provider, which the shared case runner does not carry.
+const CLONE_ROW: &str = "const c = structuredClone({get a() { return {v: R[0].v + R[1].v, pad: [{}]} }, m: new Map([[{k: 1}, {v: R[2].v}]]), get z() { return [{v: R[2].v}] }}); const e = [...c.m][0]; return c.a.v === 3 && c.a.pad.length === 1 && e[0].k === 1 && e[1].v === 3 && c.z[0].v === 3";
+
+fn cloned(receiver: Receiver) -> Result<Realm, String> {
+    let source = format!(
+        "export function main() {{ {} {CLONE_ROW} }}",
+        receiver.prelude()
+    );
+    let module =
+        exact_js_syntax::parse(&source, exact_js_syntax::Mode::Module, &Default::default())
+            .map_err(|e| format!("{e:?}"))?;
+    let artifact = exact_js_compile::compile_artifact(&module).map_err(|e| format!("{e:?}"))?;
+    let code = exact_js_vm::verify_with_units(&artifact.encode(), artifact.required_units)
+        .map_err(|e| format!("{e:?}"))?;
+    let mut realm = Realm::new(Default::default(), Default::default())
+        .with_structured_clone(&exact_js_structured_clone::StructuredClone);
+    realm.load(code).map_err(|e| format!("{e:?}"))?;
+    match realm.start_call("main", &[], &[], &Shape::Bool, &mut LocalHost) {
+        CallOutcome::Settled(Ok(Value::Bool(true))) => Ok(realm),
+        other => Err(format!("{other:?}")),
+    }
+}
+
 #[test]
 fn every_callback_keeps_its_values_across_collection() {
     let mut failures = Vec::new();
     let mut run = 0;
+    for receiver in RECEIVERS {
+        run += 1;
+        if let Err(error) = cloned(receiver) {
+            failures.push(format!("structuredClone over {receiver:?}: {error}"));
+        }
+    }
     for &(name, body) in ROWS {
         for receiver in RECEIVERS {
             let program = format!("{} {body}", receiver.prelude());
@@ -209,7 +241,7 @@ fn every_callback_keeps_its_values_across_collection() {
     );
     assert_eq!(
         run,
-        (ROWS.len() + UNIT_ROWS.len() + ASYNC_ROWS.len()) * RECEIVERS.len()
+        (ROWS.len() + UNIT_ROWS.len() + ASYNC_ROWS.len() + 1) * RECEIVERS.len()
     );
 }
 
@@ -234,7 +266,7 @@ fn seeded_a_lost_value_is_refused() {
 #[test]
 fn every_script_calling_identity_ran_in_a_row() {
     use exact_js_builtins_core::CALLS_SCRIPT;
-    let mut realms = Vec::new();
+    let mut realms = vec![cloned(Receiver::Plain).unwrap()];
     for (rows, expect) in [
         (ROWS, Expect::Truth),
         (UNIT_ROWS, Expect::Truth),

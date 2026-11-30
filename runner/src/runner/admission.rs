@@ -41,11 +41,11 @@ impl<D: DataSource> Runner<D> {
             .settle(false)
             .and_then(|_| self.gate_step())
             .and_then(|_| self.update());
-        self.conclude(checkpoint, &result);
-        self.arm_next(result.is_ok());
+        let stood = self.conclude(checkpoint, &result);
+        self.arm_next(stood);
         self.log_outcome(&what, &result);
         match result {
-            Err(e) if !self.reconciling.is_empty() => {
+            Err(e) if !stood && !self.reconciling.is_empty() => {
                 let owed = std::mem::take(&mut self.reconciling);
                 self.give_up(&owed, &e);
                 self.commit_again(Vec::new(), "the reads a refused commit owed")

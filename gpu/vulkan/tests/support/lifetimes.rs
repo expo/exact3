@@ -167,18 +167,21 @@ fn a_submit_that_fails_otherwise_releases_its_unsubmitted_work() {
 
 #[test]
 fn a_failed_wait_at_teardown_keeps_everything_the_queue_may_use() {
-    for fail in [false, true] {
+    for fail in [
+        None,
+        Some(vk::Result::ERROR_OUT_OF_HOST_MEMORY),
+        Some(vk::Result::TIMEOUT),
+    ] {
         let mut d = open();
         d.cx.trace.borrow_mut().held = Some((d.serial, u32::MAX));
         d.submit(SubmissionId(2), &staged(1));
-        if fail {
-            d.cx.trace.borrow_mut().faults =
-                vec![(Point::Idle, vk::Result::ERROR_OUT_OF_HOST_MEMORY, 1)];
+        if let Some(result) = fail {
+            d.cx.trace.borrow_mut().faults = vec![(Point::Idle, result, 1)];
         }
         let before = counts(&d).1;
         let (released, _) = teardown(d);
-        if fail {
-            assert_eq!(released, before, "an unproven wait releases nothing");
+        if fail == Some(vk::Result::TIMEOUT) {
+            assert_eq!(released, before, "a missed bound releases nothing");
         } else {
             assert!(released > before, "a completed wait releases the work");
         }
@@ -192,7 +195,7 @@ fn loss_while_recording(point: Point, completed_first: bool) {
     }
     d.submit(SubmissionId(2), &read(2));
     if completed_first {
-        d.cx.wait(d.serial, u64::MAX).unwrap();
+        d.cx.wait(d.serial).unwrap();
     }
     // Completion read before the loss is still published; otherwise the loss is sticky.
     d.cx.trace.borrow_mut().faults = if completed_first {
@@ -203,7 +206,7 @@ fn loss_while_recording(point: Point, completed_first: bool) {
     let before = counts(&d);
     d.submit(SubmissionId(3), &staged(1));
     let replies = bodies(&mut d);
-    assert!(d.lost);
+    assert!(d.loss.is_some());
     if completed_first {
         assert!(
             replies
@@ -241,7 +244,6 @@ fn fourth_frame(
     waits: u32,
 ) -> (VulkanDevice, Vec<(u64, ReplyBody)>) {
     let mut d = open();
-    d.wait_limit = std::time::Duration::from_millis(50);
     d.cx.trace.borrow_mut().held = Some((d.serial, waits));
     for id in 2..5 {
         d.submit(SubmissionId(id), &read(id));
@@ -251,7 +253,7 @@ fn fourth_frame(
     let before = counts(&d);
     d.submit(SubmissionId(5), &read(5));
     let replies = bodies(&mut d);
-    if d.lost {
+    if d.loss.is_some() {
         assert_eq!(counts(&d).1, before.1, "nothing in flight is released");
         let mut trace = d.cx.trace.borrow_mut();
         trace.faults.clear();
@@ -273,8 +275,8 @@ fn loss_while_waiting_for_the_fourth_frame_faults_the_oldest() {
 /// establishes only that the oldest finished.
 #[test]
 fn a_slow_oldest_frame_is_waited_for() {
-    let (mut d, mut replies) = fourth_frame(vec![], 3);
-    assert!(!d.lost, "{replies:?}");
+    let (mut d, mut replies) = fourth_frame(vec![], 0);
+    assert!(d.loss.is_none(), "{replies:?}");
     assert!(
         replies
             .iter()

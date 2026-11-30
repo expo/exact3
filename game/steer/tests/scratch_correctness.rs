@@ -139,7 +139,7 @@ fn check_pose_consumption(fault: Fault) -> Result<(), String> {
 
     let mover_sentence = "steer: `mover WorldPose.rotation` is not a unit quaternion (Quat { x: 0.0, y: 0.0, z: 0.0, w: 2.0 }, tolerance 0.0001); normalize the rotation before steering";
     let mut bad_mover = Sim::new::<PoseConsumption>((), 1, Identity::default()).unwrap();
-    bad_mover.inject_hier(HierFault::RotationAsGiven);
+    bad_mover.inject_hier(HierFault::CopyAsGiven);
     let me = entities(&bad_mover);
     bad_mover
         .edit(|world| world.require_mut::<Transform>(me[0]).0 = bad_rotation(at(0.0, 0.0, 0.0)));
@@ -150,7 +150,7 @@ fn check_pose_consumption(fault: Fault) -> Result<(), String> {
 
     let neighbour_sentence = "steer: `neighbour WorldPose.rotation` is not a unit quaternion (Quat { x: 0.0, y: 0.0, z: 0.0, w: 2.0 }, tolerance 0.0001); normalize the rotation before steering";
     let mut bad_neighbour = Sim::new::<PoseConsumption>((), 1, Identity::default()).unwrap();
-    bad_neighbour.inject_hier(HierFault::RotationAsGiven);
+    bad_neighbour.inject_hier(HierFault::CopyAsGiven);
     let ne = entities(&bad_neighbour);
     bad_neighbour
         .edit(|world| world.require_mut::<Transform>(ne[1]).0 = bad_rotation(at(1.0, 0.5, 0.0)));
@@ -434,4 +434,49 @@ fn seeded_incomplete_scratch_cost_docs_are_refused() {
         include_str!("../src/school.rs").replace("whole `WorldPose` column", "pose column");
     let why = check_scratch_cost_docs(&seeded).expect_err("the seeded failure passed");
     assert!(why.contains("whole `WorldPose` column"), "{why}");
+}
+
+fn school_pose(rotation: Quat, child: bool, raw: bool) -> Result<([u32; 7], u64), String> {
+    let mut sim = Sim::new::<PoseConsumption>((), 1, Identity::default()).unwrap();
+    let e = entities(&sim)[0];
+    if raw {
+        sim.inject_hier(HierFault::CopyAsGiven);
+    }
+    sim.edit(|w| {
+        let p = w.spawn(Transform(Pose::IDENTITY));
+        if child {
+            w.set_parent(e, Some(p)).unwrap();
+        }
+        let mut t = w.require_mut::<Transform>(e);
+        t.0.rotation = rotation;
+        t.0.translation.x = -0.0;
+    });
+    let output = bits(one(&mut sim, e, &rule(2, Plane::Xy, Fault::None))?);
+    sim.edit(|w| w.set_parent(e, None).unwrap());
+    Ok((output, sim.hash()))
+}
+
+#[test]
+fn schooling_reads_the_admitted_mover_and_neighbours() {
+    for q in [
+        Quat::default(),
+        Quat {
+            z: 1.0,
+            w: 1.75,
+            ..Quat::default()
+        },
+        Quat::IDENTITY,
+    ] {
+        assert_eq!(
+            school_pose(q, false, false).unwrap(),
+            school_pose(q, true, false).unwrap()
+        );
+    }
+}
+
+#[test]
+fn seeded_an_unadmitted_school_mover_fails_its_rotation_check() {
+    assert!(school_pose(Quat::default(), false, true)
+        .unwrap_err()
+        .contains("mover WorldPose.rotation"));
 }

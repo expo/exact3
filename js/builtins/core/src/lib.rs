@@ -57,6 +57,7 @@ pub enum Group {
     StaticTypedArray,
     TypedArrayTag,
     StaticMap,
+    StructuredClone,
 }
 
 macro_rules! operations {
@@ -191,6 +192,7 @@ operations! {
     Zip => "zip",
     ZipKeyed => "zipKeyed",
     Normalize => "normalize",
+    StructuredClone => "structuredClone",
     PromiseTry => "try",
     WithResolvers => "withResolvers",
     AllKeyed => "allKeyed",
@@ -1104,6 +1106,11 @@ const GROUPS: &[(Group, &str, &[Operation])] = &[
         "object-proto",
         &[Operation::GetLegacyProto, Operation::SetLegacyProto],
     ),
+    (
+        Group::StructuredClone,
+        "structured-clone",
+        &[Operation::StructuredClone],
+    ),
 ];
 #[cfg(debug_assertions)]
 pub const REGISTERED_BUILTINS: usize = {
@@ -1170,6 +1177,7 @@ pub const CALLS_SCRIPT: &[(Group, Operation)] = &[
     (Group::IteratorPrototype, Operation::Filter),
     (Group::IteratorPrototype, Operation::FlatMap),
     (Group::StaticMap, Operation::GroupBy),
+    (Group::StructuredClone, Operation::StructuredClone),
 ];
 
 pub fn resolve(group: &str, name: &[u8]) -> Option<u16> {

@@ -1,0 +1,25 @@
+[package]
+name = "exact-game-native-pictures"
+description = "The pictures of the games that open the native host's window, drawn on the Metal executor and on wgpu."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+# Checks only. They are a package of their own because each game here depends
+# on the host with its wgpu screen: as test dependencies of the host they would
+# give every example built without that screen the screen again
+# (`native/tests/links.rs`).
+[dev-dependencies]
+exact-game-asset = { workspace = true }
+exact-game-asset-bake = { workspace = true }
+exact-game-belfry = { path = "../../fixtures/belfry" }
+exact-game-core = { workspace = true }
+exact-game-easel = { path = "../../fixtures/easel" }
+exact-game-guide = { path = "../../guide" }
+exact-game-native = { workspace = true }
+exact-game-web = { workspace = true }
+exact-gpu-device = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+exact-gpu-bake = { path = "../../../gpu/bake" }
+exact-gpu-manifest = { workspace = true }

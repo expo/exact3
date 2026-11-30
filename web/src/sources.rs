@@ -118,7 +118,8 @@ pub(crate) fn decode(plan: &Plan, ty: TypesId, value: &str, path: Option<&str>) 
                 )
             }
             Form::Record => {
-                let structured = transactional(plan) || plan.facts.development;
+                let structured =
+                    transactional(plan) || plan.facts.development || crate::routes::enabled(plan);
                 if !strict && row.fields.is_empty() {
                     return Ok(if structured {
                         format!("(v=>{{if(!v||typeof v!=='object'||Array.isArray(v))throw Error('expected an object, got '+(Array.isArray(v)?'an array':v===null?'null':typeof v));return []}})({value})")

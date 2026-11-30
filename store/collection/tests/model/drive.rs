@@ -235,9 +235,15 @@ impl Drive {
                         assert_eq!(head, original.heads[&batch.source].head);
                         assert_eq!(self.reference.state, original);
                     }
-                    (ApplyReply::Refused(Refusal::Aborted), ApplyReplyKind::Aborted)
-                    | (ApplyReply::Refused(Refusal::Busy), ApplyReplyKind::Busy) => {
+                    (ApplyReply::Refused(Refusal::Aborted), ApplyReplyKind::Aborted) => {
                         assert_eq!(self.reference.state, original);
+                    }
+                    (ApplyReply::Refused(Refusal::Busy), ApplyReplyKind::Busy) => {
+                        let mut expected = original;
+                        for head in expected.heads.values_mut() {
+                            head.durable = false;
+                        }
+                        assert_eq!(self.reference.state, expected);
                     }
                     (ApplyReply::Refused(actual), ApplyReplyKind::Refused(expected)) => {
                         assert_eq!(actual, expected);

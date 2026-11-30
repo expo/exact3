@@ -271,6 +271,32 @@ impl<'a> Compiler<'a> {
                     if *var && x.is_none() {
                         continue;
                     }
+                    if !*var && !self.helpers {
+                        if let (
+                            PatternKind::Id(id),
+                            Some(Expr {
+                                kind: ExprKind::Array(xs),
+                                ..
+                            }),
+                        ) = (&p.kind, x)
+                        {
+                            let s = &self.m.symbols[*id];
+                            if xs.is_empty()
+                                && s.immutable
+                                && s.lexical
+                                && !s.captured
+                                && !s.global
+                                && self.frame().locals.contains_key(id)
+                                && self.frame().lazy_arguments != Some(*id)
+                            {
+                                self.frame().lazy_arrays.insert(*id);
+                                let none = self.value(Op::LoadUndef, &[]);
+                                self.write(*id, none);
+                                self.prove(*id);
+                                continue;
+                            }
+                        }
+                    }
                     let v = if let Some(x) = x {
                         if matches!(p.kind, PatternKind::Id(_)) {
                             self.operand(x)?
@@ -303,16 +329,15 @@ impl<'a> Compiler<'a> {
                 self.emit(Op::Throw, &[r]);
             }
             StmtKind::If(c, yes, no) => {
-                let r = self.operand(c)?;
-                let alt = self.jump(Op::JumpIfFalse, &[r]);
+                let alt = self.false_exits(c)?;
                 self.stmt(yes, vec![])?;
                 if let Some(no) = no {
                     let end = self.jump(Op::Jump, &[]);
-                    self.here(alt);
+                    self.resolve_exits(alt);
                     self.stmt(no, vec![])?;
                     self.here(end)
                 } else {
-                    self.here(alt)
+                    self.resolve_exits(alt)
                 }
             }
             StmtKind::Label(l, s) => {
@@ -353,11 +378,10 @@ impl<'a> Compiler<'a> {
                     self.stmt(init, vec![])?
                 }
                 let head = self.pc();
-                let mut end = None;
+                let mut end = Vec::new();
                 if !post {
                     if let Some(c) = test {
-                        let c = self.operand(c)?;
-                        end = Some(self.jump(Op::JumpIfFalse, &[c]))
+                        end = self.false_exits(c)?
                     }
                 }
                 self.stmt(body, vec![])?;
@@ -374,14 +398,11 @@ impl<'a> Compiler<'a> {
                 }
                 if *post {
                     if let Some(c) = test {
-                        let c = self.operand(c)?;
-                        end = Some(self.jump(Op::JumpIfFalse, &[c]))
+                        end = self.false_exits(c)?
                     }
                 }
                 self.back(head);
-                if let Some(p) = end {
-                    self.here(p)
-                }
+                self.resolve_exits(end);
                 self.forget(proofs);
                 self.close();
             }
@@ -435,7 +456,7 @@ impl<'a> Compiler<'a> {
                 let native = (!self.helpers).then(|| self.reg());
                 let array = native.map(|native| {
                     self.emit(Op::ArrayIterator, &[iter, obj, method]);
-                    self.emit(Op::Move, &[native, iter]);
+                    self.emit(Op::IsObject, &[native, iter]);
                     self.jump(Op::JumpIfTrue, &[native])
                 });
                 let basic = self.jump(Op::JumpIfFalse, &[method]);
@@ -490,14 +511,14 @@ impl<'a> Compiler<'a> {
                 let thrown = self.reg();
                 self.handler(protected, body_end, thrown);
                 let close_start = self.pc();
-                self.close_iterator(method, iter, false);
+                self.close_iterator(method, iter, native, index, false);
                 let close_end = self.pc();
                 let ignored = self.reg();
                 self.handler(close_start, close_end, ignored);
                 self.emit(Op::Throw, &[thrown]);
                 for (p, exit) in transfers {
                     self.here(p);
-                    self.close_iterator(method, iter, true);
+                    self.close_iterator(method, iter, native, index, true);
                     self.exit(exit);
                 }
                 self.here(end);
@@ -561,13 +582,25 @@ impl<'a> Compiler<'a> {
         }
         Ok(())
     }
-    fn close_iterator(&mut self, method: Reg, iter: Reg, check_result: bool) {
+    fn close_iterator(
+        &mut self,
+        method: Reg,
+        iter: Reg,
+        native: Option<Reg>,
+        index: Reg,
+        check_result: bool,
+    ) {
         let builtin = self.jump(Op::JumpIfFalse, &[method]);
-        let close = self.get(iter, "return");
+        let target = if let Some(native) = native {
+            self.value(Op::MaterializeIterator, &[iter, native, index])
+        } else {
+            iter
+        };
+        let close = self.get(target, "return");
         let null = self.value(Op::LoadNull, &[]);
         let missing = self.value(Op::Eq, &[close, null]);
         let skip = self.jump(Op::JumpIfTrue, &[missing]);
-        let result = self.value(Op::CallMethod, &[close, iter, 0, 0]);
+        let result = self.value(Op::CallMethod, &[close, target, 0, 0]);
         if check_result {
             self.iterator_object(result);
         }

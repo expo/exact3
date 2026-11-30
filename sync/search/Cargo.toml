@@ -1,0 +1,14 @@
+[package]
+name = "exact-sync-search"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+exact-sync-api = { path = "../api" }
+exact-sync-reference = { path = "../reference" }
+sha2 = { version = "0.10.9", default-features = false }
+
+[dev-dependencies]
+exact-sync-client = { path = "../client" }

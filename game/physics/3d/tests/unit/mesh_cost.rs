@@ -3,9 +3,12 @@
 //! nodes and triangles a contact walks, the regions a sweep certifies, the
 //! candidates a cold rebuild walks, and each query kind's parts and feature
 //! tests. A field's work is the cells a body covers, at any size.
-use crate::fallback_tests::common::{block, body, circle, scene, velocity, Sim};
+use crate::fallback_tests::common::{self, block, body, circle, scene, velocity, Sim};
+#[path = "../common/field.rs"]
+mod field;
 use crate::*;
 use exact_game_collide::Shape;
+use field::Heightfield;
 
 /// A corrugated grid of `nx` by `nz` unit cells centred on the origin: its
 /// heights, row by row along +X.
@@ -51,26 +54,36 @@ pub(crate) fn corrugated_mesh(nx: u32, nz: u32) -> TriMesh3D {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Ground {
     Mesh,
+    Field,
 }
 
 /// A world with one terrain body of `nx` by `nz` cells, a ball rolling on
 /// it, a block left to sleep on it and a swept ball landing on it.
 fn world(ground: Ground, (nx, nz): (u32, u32)) -> (Sim, [Entity; 3]) {
-    let mut sim = scene();
+    let mut sim = match ground {
+        Ground::Mesh => scene(),
+        Ground::Field => field::field_scene(),
+    };
     let bodies = sim.edit(|w| {
-        match ground {
-            Ground::Mesh => {
-                w.insert_resource(Shapes3D::seal(vec![], vec![corrugated_mesh(nx, nz)]).unwrap());
-                let floor = body(w, 0., 0., 0, circle(1.));
-                w.insert(
-                    floor,
-                    ShapeRef {
-                        table_kind: 2,
-                        ordinal: 0,
-                    },
-                );
-            }
-        }
+        let mesh = match ground {
+            Ground::Mesh => corrugated_mesh(nx, nz),
+            Ground::Field => TriMesh3D::heightfield(
+                [nx, nz],
+                [-(nx as f32) * 0.5, -(nz as f32) * 0.5],
+                [1.; 2],
+                &corrugated(nx, nz),
+            )
+            .unwrap(),
+        };
+        w.insert_resource(Shapes3D::seal(vec![], vec![mesh]).unwrap());
+        let floor = body(w, 0., 0., 0, circle(1.));
+        w.insert(
+            floor,
+            ShapeRef {
+                table_kind: 2,
+                ordinal: 0,
+            },
+        );
         let ball = body(w, -2., 1.2, 2, circle(0.3));
         velocity(w, ball, 2., 0.);
         let block = body(w, 2., 1.0, 2, block(0.4, 0.4));
@@ -146,7 +159,11 @@ pub(crate) fn readings(ground: Ground, size: (u32, u32)) -> Vec<(&'static str, C
     out.push(("asleep", counted(&mut sim)));
     sim.edit(begin_cold_rebuild);
     out.push(("cold rebuild", counted(&mut sim)));
-    let mut loaded = Sim::load::<crate::fallback_tests::common::Scene>(&sim.save()).unwrap();
+    let mut loaded = match ground {
+        Ground::Mesh => Sim::load::<crate::fallback_tests::common::Scene>(&sim.save()),
+        Ground::Field => Sim::load::<field::FieldScene>(&sim.save()),
+    }
+    .unwrap();
     out.push(("loaded", counted(&mut loaded)));
     let at = sim.world().require::<Transform>(block).0.translation;
     let sphere = ShapeSource::Primitive(Shape::Sphere { radius: 0.3 });
@@ -227,4 +244,68 @@ fn a_mesh_fields_work_is_recorded_at_two_sizes() {
         small.iter().any(|(_, c)| c.parts > 0),
         "nothing was counted"
     );
+}
+
+/// Three local movers cover at most four unit cells along either axis in
+/// these ticks. Each cell contributes at most two cluster ordinals per pair.
+fn check_motion_window(size: (u32, u32)) {
+    for (name, counts) in readings(Ground::Field, size).into_iter().take(5) {
+        println!("{size:?} {name}: {counts:?}");
+        assert!(
+            name == "first" || counts.parts > 0,
+            "empty {name} at {size:?}"
+        );
+        assert!(counts.parts <= 3 * 4 * 4 * 2, "{size:?} {name}: {counts:?}");
+    }
+}
+
+#[test]
+fn heightfield_step_visits_parts_in_the_motion_window() {
+    check_motion_window(SIZES[0]);
+}
+
+#[test]
+#[ignore = "hourly: the 2,048-cell motion window and cold rebuild"]
+fn heightfield_step_visits_parts_in_the_motion_window_on_a_large_field() {
+    check_motion_window(SIZES[1]);
+    check_cold_resume(SIZES[1]);
+}
+
+#[test]
+#[ignore = "hourly: the full cluster walk control"]
+fn seeded_full_cluster_walk_exceeds_the_body_window() {
+    let counts = readings(Ground::Mesh, SIZES[0]);
+    assert!(counts.iter().any(|(_, c)| c.parts > 3 * 4 * 4 * 2));
+}
+
+#[test]
+fn a_cold_field_resumes_its_local_keys_with_one_unit_per_tick() {
+    check_cold_resume(SIZES[0]);
+}
+
+/// Crossing empty cluster ordinals must not consume a tick per cluster. A save
+/// made after the first eligible key resumes the same sequence of cold keys.
+fn check_cold_resume(size: (u32, u32)) {
+    let (mut sim, _) = world(Ground::Field, size);
+    sim.step(90);
+    sim.edit(|w| {
+        w.resource_mut::<Limits>().rebuild_keys_per_tick = 1;
+        begin_cold_rebuild(w);
+    });
+    sim.step(1);
+    assert_ne!(sim.world().resource::<RebuildState>().pending, 0);
+    let mut loaded = Sim::load::<field::FieldScene>(&sim.save()).unwrap();
+    let mut ticks = 1;
+    while sim.world().resource::<RebuildState>().pending != 0 && ticks < 96 {
+        sim.step(1);
+        loaded.step(1);
+        assert_eq!(sim.hash(), loaded.hash());
+        ticks += 1;
+    }
+    assert_eq!(
+        sim.world().resource::<RebuildState>().pending,
+        0,
+        "{size:?}: {ticks}"
+    );
+    println!("cold {size:?}: {ticks} ticks at quota one");
 }

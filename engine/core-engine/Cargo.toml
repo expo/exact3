@@ -27,6 +27,7 @@ exact-core-eval = { path = "../core-eval" }
 contract = { path = "../../contract/cli" }
 contract-difftest = { path = "../../semantics/difftest" }
 exact-engine-interim = { path = "../interim" }
+exact-apple-session = { path = "../../apple" }
 exact-engine-calls = { path = "../calls" }
 exact-runner = { path = "../../runner" }
 serde = "1"

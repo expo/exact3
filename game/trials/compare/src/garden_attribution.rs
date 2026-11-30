@@ -1,4 +1,4 @@
-//! Growth work split by presentation responsibility, on independent identical worlds.
+//! Full presents of individual fixture callbacks on independent identical worlds.
 use crate::garden::{growth_peak, start_drawn_ticks, Picture};
 use crate::{Stopwatch, Timed};
 use exact_game_core::*;
@@ -99,7 +99,8 @@ fn sample<const PART: u8>(n: u32, samples: usize) {
     crate::drive::line(&format!("part:{PART}:present"), presents);
 }
 /// Each part includes the engine's selection, staging, judgment, publication and retirement.
-/// Part zero is the complete present; one is logical, two picture, three publication.
+/// Part zero uses the complete fixture callback, one the logical garden, two its picture and
+/// three its publications. Each present timer includes both the callback and the engine work.
 pub fn run(n: u32, samples: usize) {
     assert!(samples > 0, "read at least one sample");
     sample::<0>(n, samples);

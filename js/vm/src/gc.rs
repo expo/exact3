@@ -19,6 +19,8 @@ struct Marker<'a> {
     visits: u64,
     remaining: &'a mut u64,
     spent: &'a mut u64,
+    #[cfg(test)]
+    collections: &'a std::cell::Cell<(u32, bool)>,
 }
 impl Marker<'_> {
     fn visit(&mut self) -> Run<()> {
@@ -52,7 +54,9 @@ impl Marker<'_> {
         if self.stack.len() < self.limit {
             self.stack.push(id)
         } else {
-            self.overflow = true
+            self.overflow = true;
+            #[cfg(test)]
+            self.collections.set((self.collections.get().0, true));
         }
         true
     }
@@ -167,7 +171,15 @@ impl Realm {
     }
 
     pub(crate) fn collect_roots(&mut self, extra: &[V], old: Option<V>) -> Run<()> {
-        self.collect_with_reserve(extra, old, mark_reserve(self.state.limits.heap_bytes))
+        let heap = self.state.limits.heap_bytes;
+        // Seeded: the reserve of a limit one step lower.
+        #[cfg(test)]
+        let heap = if self.loop_seed == 3 {
+            heap.saturating_sub(256)
+        } else {
+            heap
+        };
+        self.collect_with_reserve(extra, old, mark_reserve(heap))
     }
 
     pub(super) fn collect_with_reserve(
@@ -188,6 +200,11 @@ impl Realm {
     }
 
     fn collect_counted(&mut self, extra: &[V], old: Option<V>, limit: usize) -> Run<()> {
+        #[cfg(test)]
+        {
+            let (count, filled) = self.collections.get();
+            self.collections.set((count + 1, filled));
+        }
         #[cfg(debug_assertions)]
         {
             self.note_peak();
@@ -246,6 +263,8 @@ impl Realm {
             visits: 0,
             remaining: &mut self.remaining,
             spent: &mut self.state.fuel,
+            #[cfg(test)]
+            collections: &self.collections,
         };
         m.mark(self.state.object_proto);
         m.mark(self.state.function_proto);
@@ -263,6 +282,7 @@ impl Realm {
             .regs
             .iter()
             .chain(&self.roots)
+            .chain(&self.constructing)
             .chain(&self.kept)
             .chain(&self.state.globals)
             .chain(&self.state.shared)
@@ -294,6 +314,9 @@ impl Realm {
             for value in delivery.roots() {
                 m.mark(value);
             }
+        }
+        for &generator in &self.delegating {
+            m.mark(generator);
         }
         for fields in &self.derived_fields {
             m.mark(fields.classes);

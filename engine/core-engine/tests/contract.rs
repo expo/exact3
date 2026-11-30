@@ -350,3 +350,125 @@ fn recovery_right_after_a_refusal_presents_the_turn_committed_during_the_flight(
     let root = recovered.tables().roots[0];
     assert_eq!(recovered.item(root).unwrap().node.width, 32.);
 }
+
+/// The host's body font is the root's size; a change restyles what inherits it. A named
+/// text style, whose ramp is generated at 16 points alone, is refused at any other body.
+#[test]
+fn the_hosts_body_font_sizes_hello_and_a_change_restyles_it() {
+    let at = |font| Viewport { font, ..VIEWPORT };
+    let height = |scene: &Snapshot| scene.item(scene.tables().roots[0]).unwrap().node.height;
+    let plan = hello();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(at(17.))).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let first = received(&mut engine, &mut scene);
+    assert_eq!(height(&scene), 17.);
+    assert_eq!(engine.acknowledge(first), Verdict::Accepted);
+    assert_eq!(engine.resize(at(20.)), Verdict::Accepted);
+    let second = received(&mut engine, &mut scene);
+    assert_eq!(height(&scene), 20.);
+    assert_eq!(engine.acknowledge(second), Verdict::Accepted);
+    assert_eq!(engine.resize(at(f32::NAN)), Verdict::AppRefused);
+    let source = "component App\n  view\n    text \"x\" font-size=\"-exact-headline\"\n";
+    let named = Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
+    let mut refused = exact_core_engine::CoreEngine::new(&named, 1, host(at(17.))).unwrap();
+    let refusal = refused.open("/").unwrap_err();
+    assert_eq!(
+        (refusal.detail.as_str(), refusal.fix),
+        (NAMED_FONT_BODY, NAMED_FONT_FIX)
+    );
+    assert_eq!(refused.url(), "");
+}
+
+/// The refusal of a named style off its body, as a host reads it at open and at resize.
+const NAMED_FONT_BODY: &str = "layout.named-font-body";
+const NAMED_FONT_FIX: &str =
+    "give the text an explicit font size, or lay it out at the supported 16-point body";
+
+/// A named style is a dependent of the session's body wherever it is mounted: a resize that
+/// would leave it on the 16-point ramp at another body is refused as a turn, under the
+/// style's name and with its fix, and the revision in flight is kept and acknowledged as
+/// it was, at the root and below a container that inherits nothing from it alike.
+#[test]
+fn a_named_style_refuses_a_resize_off_its_body_and_keeps_the_revision_in_flight() {
+    let at = |font| Viewport { font, ..VIEWPORT };
+    for source in [
+        "component App\n  view\n    text \"x\" font-size=\"-exact-headline\"\n",
+        "component App\n  view\n    column\n      text \"x\" font-size=\"-exact-headline\"\n",
+        "component App\n  state n = 1\n  view\n    column\n      text n.toString() font-size=\"-exact-headline\"\n",
+    ] {
+        let named = Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
+        let mut engine = exact_core_engine::CoreEngine::new(&named, 1, host(at(16.))).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        let in_flight = received(&mut engine, &mut scene);
+        let shown = scene.tables();
+        assert_eq!(engine.resize(at(17.)), Verdict::CommitRefused, "{source}");
+        let refusal = engine.resize_refusal().expect("the resize's refusal");
+        assert_eq!((refusal.detail.as_str(), refusal.fix), (NAMED_FONT_BODY, NAMED_FONT_FIX));
+        assert_eq!(engine.acknowledge(in_flight), Verdict::Accepted, "{source}");
+        assert!(engine.take_revision().unwrap().is_none(), "{source}");
+        assert_eq!(scene.tables(), shown, "{source}");
+        assert_eq!(engine.resize(sample(300.)), Verdict::Accepted, "{source}");
+        assert_eq!(engine.resize_refusal(), None);
+        let narrower = received(&mut engine, &mut scene);
+        assert_eq!(engine.acknowledge(narrower), Verdict::Accepted, "{source}");
+    }
+}
+
+/// A host that forgets the turns it read keeps the newest, the count unchanged, and later
+/// turns numbered on from it.
+#[test]
+fn forgotten_turns_are_dropped_and_the_newest_is_kept() {
+    let plan = hello();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let clock = |e: &mut exact_core_engine::CoreEngine<'_>| {
+        let tick = exact_engine_api::Event::Clock { by_ms: Some(5.) };
+        assert_eq!(e.post(tick), Verdict::Queued);
+        e.run();
+    };
+    clock(&mut engine);
+    clock(&mut engine);
+    let next = engine.next_turn_index();
+    let indexes = |turns: Vec<exact_engine_api::Turn>| -> Vec<u64> {
+        turns.iter().map(|t| t.index).collect()
+    };
+    assert!(next >= 2);
+    engine.forget_turns(next);
+    assert_eq!(engine.next_turn_index(), next);
+    assert_eq!(indexes(engine.turns(0)), [next - 1]);
+    clock(&mut engine);
+    assert_eq!(indexes(engine.turns(next)), [next]);
+    assert_eq!(engine.next_turn_index(), next + 1);
+}
+
+/// A named style that leaves the tree is no longer the body's dependent: once its region
+/// hides it, the body changes.
+#[test]
+fn a_named_style_that_unmounts_no_longer_holds_the_body() {
+    use exact_engine_api::Event;
+    let at = |font| Viewport { font, ..VIEWPORT };
+    let source = "component App\n  state shown = true\n  action hide\n    shown = false\n  view\n    column\n      button press=hide testId=\"hide\"\n        text \"Hide\"\n      if shown\n        text \"x\" font-size=\"-exact-headline\"\n";
+    let plan = Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(at(16.))).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let first = received(&mut engine, &mut scene);
+    assert_eq!(engine.acknowledge(first), Verdict::Accepted);
+    assert_eq!(engine.resize(at(17.)), Verdict::CommitRefused);
+    let root = scene.tables().roots[0];
+    let button = scene.item(root).unwrap().children[0];
+    let generation = scene.item(button).unwrap().node.generation;
+    let press = Event::Shown {
+        revision: first.revision,
+        generation,
+        input: Box::new(Event::Press { node: button }),
+    };
+    assert_eq!(engine.post(press), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let hidden = received(&mut engine, &mut scene);
+    assert_eq!(engine.acknowledge(hidden), Verdict::Accepted);
+    assert_eq!(engine.resize(at(17.)), Verdict::Accepted);
+    assert_eq!(engine.resize_refusal(), None);
+}

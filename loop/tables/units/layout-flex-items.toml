@@ -1,0 +1,11 @@
+check = "cargo test --locked --release -p exact-layout-corpus --bin exact-layout-corpus pinned_flex_ -- --ignored --nocapture --test-threads=1"
+measured_ms = 3238
+budget_ms = 6500
+readings_ms = [3168, 3238, 3182, 3236, 3130]
+linux_budget_ms = 5500
+requires = ["bun layout/corpus/src/browser.mjs --probe"]
+gate = false
+platform = "linux"
+package = "exact-layout-corpus"
+paths = ["layout/api", "layout/flex", "layout/corpus"]
+reason = "Recapture the flex item, static root and intrinsic keyword families in the pinned browser."

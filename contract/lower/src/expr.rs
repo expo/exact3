@@ -9,6 +9,11 @@ use contract_types::{Ref, Scope, Ty};
 use exact_plan::asm::Asm;
 use exact_plan::{Opcode, Stdlib};
 
+pub(crate) struct LocalScope<'a> {
+    pub(crate) scope: &'a Scope,
+    pub(crate) locals: &'a mut u16,
+}
+
 /// A host command's arguments in the order its hosts read them. `share`'s
 /// are named (LLP 1069.003 D1) and lower as `(title, text, url, files)`,
 /// `None` for an absent one, so the plan's `Command` op stays positional.
@@ -275,7 +280,9 @@ fn emit(
             }
         }
         Expr::Binary(op, a, b, _) => compile_binary(l, asm, *op, a, b, scope, locals)?,
-        Expr::Ternary(c, a, b, _) => compile_ternary(l, asm, e, c, a, b, scope, locals)?,
+        Expr::Ternary(c, a, b, _) => {
+            compile_ternary(l, asm, e, c, a, b, LocalScope { scope, locals })?
+        }
         Expr::ParseId {
             entity,
             carrier,
@@ -291,14 +298,14 @@ fn emit(
             args,
             span,
         } => crate::tagged_enums::compile_variant(
-            l, asm, enum_name, variant, args, *span, scope, locals,
+            l, asm, enum_name, variant, args, *span, LocalScope { scope, locals },
         )?,
         Expr::EnumMatch {
             subject,
             arms,
             span,
         } => crate::tagged_enums::compile_match(
-            l, asm, e, subject, arms, *span, scope, locals,
+            l, asm, e, subject, arms, *span, LocalScope { scope, locals },
         )?,
         Expr::Match {
             subject,
@@ -306,7 +313,7 @@ fn emit(
             some,
             none,
             ..
-        } => compile_opt_match(l, asm, subject, var, some, none, scope, locals)?,
+        } => compile_opt_match(l, asm, subject, var, some, none, LocalScope { scope, locals })?,
         Expr::Let {
             name, value, body, ..
         } => compile_let(l, asm, name, value, body, scope, locals)?,
@@ -690,8 +697,7 @@ fn compile_ternary(
     c: &Expr,
     a: &Expr,
     b: &Expr,
-    scope: &Scope,
-    locals: &mut u16,
+    LocalScope { scope, locals }: LocalScope<'_>,
 ) -> Result<Ty, LowerError> {
     compile(l, asm, c, scope, locals)?;
     let want = contract_types::infer(e, scope, &l.types.shapes).ok();
@@ -720,8 +726,7 @@ fn compile_opt_match(
     var: &str,
     some: &Expr,
     none: &Expr,
-    scope: &Scope,
-    locals: &mut u16,
+    LocalScope { scope, locals }: LocalScope<'_>,
 ) -> Result<Ty, LowerError> {
     let bound_ty = match compile(l, asm, subject, scope, locals)? {
         Ty::Option(t) => *t,

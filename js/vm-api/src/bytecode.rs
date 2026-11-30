@@ -25,6 +25,21 @@
 //! undefined. NativeIterator answers whether IteratorStep on an iterator
 //! gives what calling its `next` and reading the result would. SpreadObject
 //! copies onto its first operand the own enumerable properties of its second.
+//! Suspend is a generator's suspension point: its operands are the register
+//! the resumption writes the received value to, the register it writes the
+//! resumption's kind to (0 next, 1 return, 2 throw), the value yielded, the
+//! point's index in its function, and its kind (`SUSPEND_YIELD`,
+//! `SUSPEND_FORWARD`, which yields an inner iterator's result unwrapped, or
+//! `SUSPEND_START`, the generator's creation, always index 0, or
+//! `SUSPEND_DELEGATE`). A delegation point reads the iterator from its value
+//! register, and the iterator's `next` and the value to send from its two
+//! destination registers. When the iterator is one of the realm's
+//! generators and `next` is the realm's own, the generator suspends there
+//! and the iterator answers its caller until it completes; the resumption
+//! then writes its final result and kind 0, or a return's or throw's value
+//! and kind. Otherwise it writes the value to send and kind 3 and continues.
+//! An async function's `SUSPEND_AWAIT` point awaits its value; its state
+//! record is made there, and its index may be 0, since it has no start.
 use crate::BuiltinUnit;
 pub const MAGIC: &[u8; 4] = b"EXJS";
 pub const VERSION: u32 = 1;
@@ -50,10 +65,26 @@ pub const VERSION: u32 = 1;
 /// earlier version runs the instructions its compiler emitted and holds
 /// none of the new ones. Its collation state and internationalisation image
 /// identity are version 8's: only the authors' version negotiates.
-pub const FUEL_VERSION: u32 = 10;
+/// Version 11 is the compiler that simplifies registers and branches after
+/// it emits a function, suspends a synchronous generator and an async
+/// function at `Suspend` points, and emits the direct operations and
+/// allocation forms `Op::since` dates to it. A state record holds only the
+/// registers live at each point and is written in place, so a suspension
+/// and a resumption are charged a unit for each live register, not for each
+/// register of the frame. An eligible array loop keeps its iteration state
+/// in registers, one constructor argument fits in the traced delivery, and
+/// a packed pop and a small growth of an object's overflow slots may reuse
+/// their backing (LLP 1189, allocation forms). Previously encoded instructions keep
+/// their prices, and a program of an earlier version keeps its rules.
+pub const FUEL_VERSION: u32 = 11;
 /// Author modules preserve the negotiated collation locale.
 pub const AUTHORING_SCHEDULE: u32 = 9;
 pub const WIDE: u8 = 255;
+pub const SUSPEND_YIELD: u32 = 0;
+pub const SUSPEND_FORWARD: u32 = 1;
+pub const SUSPEND_START: u32 = 2;
+pub const SUSPEND_DELEGATE: u32 = 3;
+pub const SUSPEND_AWAIT: u32 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operand {
@@ -90,7 +121,159 @@ macro_rules! isa {
         }
     }
 }
+/// Where the next instruction runs on successful completion. An explicit
+/// call can resume from a saved frame after delivering its result.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Continuation {
+    Next,
+    Jump,
+    Test,
+    Resume,
+    Exit,
+}
+
 impl Op {
+    /// Describes every VM opcode, including those the compiler never emits.
+    /// A new opcode requires a choice of both control flow and register effect.
+    fn effects(self) -> (bool, Continuation) {
+        use Op::*;
+        match self {
+            Jump => (false, Continuation::Jump),
+            JumpIfFalse | JumpIfTrue => (false, Continuation::Test),
+            Call | CallMethod | CallConstructor | CallBuiltin | CallExport | HostCall => {
+                (true, Continuation::Resume)
+            }
+            Return | Throw => (false, Continuation::Exit),
+            // A suspension point writes its first two operands when it
+            // resumes, and a delegation point reads them first: every pass
+            // treats them as both read and written, by name.
+            Suspend => (false, Continuation::Resume),
+            // A construction, a call that keeps a closure's captures in its
+            // caller's registers and a private accessor may run a frame.
+            Construct | CallStackClosure | PrivateGet | PrivateHas => (true, Continuation::Resume),
+            PrivateSet => (false, Continuation::Resume),
+            LoadConst
+            | LoadInt
+            | LoadUndef
+            | LoadNull
+            | LoadBool
+            | Move
+            | Add
+            | Sub
+            | Mul
+            | Div
+            | Mod
+            | Neg
+            | BitAnd
+            | BitOr
+            | BitXor
+            | Shl
+            | Shr
+            | UShr
+            | Not
+            | Eq
+            | StrictEq
+            | Lt
+            | Le
+            | Gt
+            | Ge
+            | TypeOf
+            | NewCell
+            | LoadCell
+            | NewClosure
+            | LoadUpvalue
+            | LoadGlobal
+            | NewObject
+            | GetProp
+            | GetElem
+            | DeleteProp
+            | NewArray
+            | ArrayLen
+            | NewPromise
+            | PromiseThen
+            | NewArrayBuffer
+            | NewUint8Array
+            | TypedArrayGet
+            | BufferByteLen
+            | DataViewGetF64
+            | NewWeakMap
+            | WeakMapGet
+            | NewWeakSet
+            | NewWeakRef
+            | WeakRefDeref
+            | NewFinalizationRegistry
+            | StrConcat
+            | StrCharCodeAt
+            | StrSlice
+            | StrLen
+            | ToNumber
+            | HasProperty
+            | DeleteElem
+            | RestArgs
+            | LoadClosure
+            | NewClass
+            | NewInstance
+            | Constructor
+            | ConstructorResult
+            | Getter
+            | InstanceOf
+            | RegistrySymbol
+            | IteratorStep
+            | GetSuper
+            | IsObject
+            | TypedGlobal
+            | CoreGlobal
+            | ErrorConstructor
+            | RegExpGlobal
+            | RegExpLiteral
+            | ToNumeric
+            | Increment
+            | Decrement
+            | BitNot
+            | BigIntLiteral
+            | NewModuleNamespace
+            | NewFunction
+            | ArrayIterator
+            | NativeIterator
+            | ArgumentCount
+            | MaterializeIterator
+            | IsForwardingThunk
+            | LazyArrayLen
+            | ObjectFromSpread => (true, Continuation::Next),
+            PushTry | PopTry | StoreCell | StoreGlobal | SetProp | SetElem | ArrayPush
+            | ResolvePromise | RejectPromise | QueueMicrotask | TypedArraySet | WeakMapSet
+            | WeakSetAdd | FinalizationRegister | CheckFuel | CheckBinding | ArrayHole
+            | CheckImportOptions | DefineFields | SpreadObject | DefineField | PrivateField => {
+                (false, Continuation::Next)
+            }
+            // The array is made in the register that held `undefined`: the
+            // register is read and written in place (`updates`).
+            EnsureArray => (false, Continuation::Next),
+        }
+    }
+
+    /// How many leading register operands the instruction reads and then
+    /// writes in place. Every pass keeps such a register's name: no copy is
+    /// forwarded into it, what was known of it ends at the instruction, and
+    /// it shares with no name live after.
+    pub fn updates(self) -> usize {
+        match self {
+            Self::Suspend => 2,
+            Self::EnsureArray => 1,
+            _ => 0,
+        }
+    }
+
+    /// Whether the first operand is defined on normal completion without
+    /// reading its old value.
+    pub fn writes_destination(self) -> bool {
+        self.effects().0
+    }
+
+    pub fn continuation(self) -> Continuation {
+        self.effects().1
+    }
+
     /// The first fuel schedule whose programs may hold this instruction; zero
     /// for those every admitted schedule holds.
     pub fn since(self) -> u32 {
@@ -100,6 +283,20 @@ impl Op {
             | Self::ArrayIterator
             | Self::NativeIterator
             | Self::SpreadObject => 10,
+            Self::Suspend
+            | Self::ArgumentCount
+            | Self::Construct
+            | Self::DefineField
+            | Self::PrivateField
+            | Self::PrivateGet
+            | Self::PrivateSet
+            | Self::PrivateHas
+            | Self::MaterializeIterator
+            | Self::IsForwardingThunk
+            | Self::CallStackClosure
+            | Self::LazyArrayLen
+            | Self::EnsureArray
+            | Self::ObjectFromSpread => 11,
             _ => 0,
         }
     }
@@ -134,6 +331,13 @@ isa! {
     CheckImportOptions(Reg),
     NewFunction(Reg,Func,Span,Count,Imm), DefineFields(Reg,Shape,Span,Count),
     ArrayIterator(Reg,Reg,Reg), NativeIterator(Reg,Reg,Reg), SpreadObject(Reg,Reg),
+    Suspend(Reg,Reg,Reg,Imm,Imm),
+    ArgumentCount(Reg), Construct(Reg,Reg,Reg,Span,Count),
+    DefineField(Reg,Reg,Reg), PrivateField(Reg,Reg,Reg),
+    PrivateGet(Reg,Reg,Reg), PrivateSet(Reg,Reg,Reg), PrivateHas(Reg,Reg,Reg),
+    MaterializeIterator(Reg,Reg,Reg,Reg),
+    IsForwardingThunk(Reg,Reg), CallStackClosure(Reg,Reg,Func,Span,Count),
+    LazyArrayLen(Reg,Reg), EnsureArray(Reg), ObjectFromSpread(Reg,Reg,Shape,Span,Count),
 }
 #[derive(Clone, Debug)]
 pub enum Constant {

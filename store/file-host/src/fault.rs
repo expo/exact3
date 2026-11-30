@@ -7,11 +7,154 @@ use std::{cell::RefCell, collections::BTreeMap, fs, path::Path, rc::Rc};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Call {
+    Inventory,
+    Allowance,
+    Create,
+    DirectorySync,
     Len,
     Read,
     Write,
     Truncate,
     Flush,
+    LeaseReleased,
+}
+
+type Observer = Box<dyn Fn(Call)>;
+
+thread_local! {
+    static OBSERVER: RefCell<Option<Observer>> = const { RefCell::new(None) };
+}
+
+pub(super) fn observe(call: Call) {
+    OBSERVER.with(|observer| {
+        if let Some(callback) = observer.take() {
+            callback(call);
+            observer.replace(Some(callback));
+        }
+    });
+}
+
+fn during<T>(observer: Observer, call: impl FnOnce() -> T) -> T {
+    OBSERVER.with(|slot| assert!(slot.replace(Some(observer)).is_none()));
+    let result = call();
+    OBSERVER.with(|slot| slot.take());
+    result
+}
+
+#[test]
+fn next_writer_holds_the_lease_through_numbered_file_open() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("partition");
+    let dir = Directory::default();
+    dir.close(dir.open(&path, 7).unwrap()).unwrap();
+    let probes = Rc::new(RefCell::new(Vec::new()));
+    let observed = probes.clone();
+    let candidate = path.clone();
+    let contender = Directory::default();
+    let first = during(
+        Box::new(move |op| {
+            if observed.borrow().is_empty() && op != Call::Read {
+                return;
+            }
+            let next = contender.open_next(&candidate).map(|(handle, epoch)| {
+                contender.close(handle).unwrap();
+                epoch
+            });
+            let ordinary = contender.open(&candidate, 8).map(|handle| {
+                contender.close(handle).unwrap();
+            });
+            observed.borrow_mut().push((op, next, ordinary));
+        }),
+        || dir.open_next(&path),
+    );
+    let probes = probes.borrow();
+    assert!(probes.iter().any(|(op, _, _)| *op == Call::Flush));
+    for (op, next, ordinary) in probes.iter() {
+        assert_eq!(
+            (next, ordinary),
+            (
+                &Err(exact_store_api::Refusal::Busy),
+                &Err(exact_store_api::Refusal::Busy)
+            ),
+            "{op:?}"
+        );
+    }
+    let (handle, epoch) = first.unwrap();
+    assert_eq!(epoch, 8);
+    assert_eq!(
+        dir.open_next(&path).err(),
+        Some(exact_store_api::Refusal::Busy)
+    );
+    assert_eq!(
+        dir.open(&path, epoch).err(),
+        Some(exact_store_api::Refusal::Busy)
+    );
+    dir.close(handle).unwrap();
+    let (handle, next) = dir.open_next(&path).unwrap();
+    assert_eq!(next, epoch + 1);
+    dir.close(handle).unwrap();
+    println!(
+        "numbered-file open_next held the lease at {} operations",
+        probes.len()
+    );
+}
+
+#[test]
+fn next_writer_syncs_new_numbered_names_and_their_ancestors_once() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = Directory::default();
+    let path = root.path().join("outer/inner/partition");
+    let (fresh, epoch) = dir.open_next(&path).unwrap();
+    assert_eq!(epoch, 1);
+    let new_names = fresh.take_io().directory_syncs;
+    assert_eq!(
+        new_names, 4,
+        "the partition and its three parents each need one sync"
+    );
+    dir.close(fresh).unwrap();
+
+    let count = |name, next| {
+        let path = root.path().join(name);
+        let disk = Disk::open(&path).unwrap();
+        let engine = dir.engine(&disk).unwrap();
+        let fault = Fault(Rc::new(RefCell::new(Trace::default())));
+        disk.fault(fault.clone());
+        for number in 0..=2 {
+            assert!(disk.create(number).unwrap());
+        }
+        // Refuse the first log write after the reservation has been flushed.
+        let trace = fault.clone();
+        let result = during(
+            Box::new(move |call| {
+                let mut trace = trace.0.borrow_mut();
+                if call == Call::Write && trace.calls.last() == Some(&Call::Flush) {
+                    trace.seed = Some((trace.calls.len() + 1, Kind::Failed));
+                }
+            }),
+            || engine.open_next(&path),
+        );
+        assert!(result.is_err() && fault.0.borrow().injected);
+        let read = engine.read_manifests(&path).unwrap();
+        assert_eq!(read.epoch(), Some(1));
+        assert_eq!(read.first_log(), Some(2));
+        drop(engine);
+        drop(disk);
+
+        let (handle, epoch) = if next {
+            dir.open_next(&path).unwrap()
+        } else {
+            (dir.open(&path, 2).unwrap(), 2)
+        };
+        assert_eq!(epoch, 2);
+        handle.take_io().directory_syncs
+    };
+    let raised = count("raised", false);
+    let next = count("next", true);
+    assert_eq!(
+        next, raised,
+        "directory syncs on an already-named reservation"
+    );
+    println!("directory syncs: {new_names} with new names, {next} with existing names, {raised} on raised open");
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -44,6 +187,7 @@ impl Kind {
 #[derive(Clone)]
 pub(super) struct Fault(Rc<RefCell<Trace>>);
 
+#[derive(Default)]
 struct Trace {
     files: Files,
     calls: Vec<Call>,
@@ -271,3 +415,6 @@ fn positioned_faults_match_the_file_model() {
     }
     println!("{} raw calls, {total} seeded cases", calls.len());
 }
+
+#[path = "../../conformance/tests/file_host/store_kind/creation_numbered.rs"]
+mod store_kind_creation;

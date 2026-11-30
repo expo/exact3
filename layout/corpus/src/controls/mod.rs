@@ -9,6 +9,8 @@
 //! the boxes marked `data-box`, and the engine's frames are read for the same
 //! boxes.
 #[cfg(test)]
+mod aligned_collapse;
+#[cfg(test)]
 mod bidi_pieces;
 #[cfg(test)]
 mod bidi_wrap;
@@ -51,15 +53,28 @@ mod flex_baseline;
 mod flex_column_ratio;
 #[cfg(test)]
 mod flex_contribution;
+mod flex_items;
+mod flex_keywords;
+mod flex_static_root;
 #[cfg(test)]
 mod floats;
 #[cfg(test)]
 mod fragment_baseline;
 #[cfg(test)]
 mod grid_block_constraint;
+#[cfg(test)]
+mod grid_fractions;
+#[cfg(test)]
+mod grid_positioned_padded;
+#[cfg(test)]
+mod grid_ratio_heights;
 mod grid_span_limits;
 #[cfg(test)]
+mod grid_static_rtl;
+#[cfg(test)]
 mod grid_stretch;
+#[cfg(test)]
+mod grid_track_minimum;
 #[cfg(test)]
 mod inline;
 #[cfg(test)]
@@ -69,6 +84,8 @@ mod leading;
 #[cfg(test)]
 mod margins;
 mod overflow_projection;
+#[cfg(test)]
+mod place_space;
 #[cfg(test)]
 mod positioned_ratio;
 mod ratio_controls;
@@ -80,11 +97,21 @@ mod repairs;
 #[cfg(test)]
 mod replaced;
 #[cfg(test)]
+mod rtl_overflow;
+#[cfg(test)]
+mod rtl_placement;
+#[cfg(test)]
 mod scroll_alignment;
 #[cfg(test)]
 mod scroll_flex;
 #[cfg(test)]
 mod scroll_measure;
+#[cfg(all(test, debug_assertions))]
+mod seeds;
+#[cfg(test)]
+mod static_alignment;
+#[cfg(test)]
+mod static_position;
 #[cfg(test)]
 mod svg_default;
 #[cfg(test)]
@@ -115,6 +142,7 @@ pub enum Extra {
     Float(FloatSide),
     Effect(effects::Effect),
     AutoRatio(u16, u16),
+    FlexIntrinsic(flex_keywords::Dimension, exact_layout::IntrinsicSizeKeyword),
 }
 
 impl Extra {
@@ -141,6 +169,7 @@ impl Extra {
                 effects::Effect::Transform => ("transform", "translateX(0px)".into()),
                 effects::Effect::Translate([x, y]) => ("translate", format!("{x}px {y}px")),
             },
+            Self::FlexIntrinsic(dimension, keyword) => dimension.css(keyword),
             Self::AutoRatio(w, h) => ("aspect-ratio", format!("auto {w} / {h}")),
         }
     }
@@ -162,6 +191,7 @@ impl Extra {
                     .lower(style)
                     .unwrap();
             }
+            Self::FlexIntrinsic(dimension, keyword) => dimension.apply(keyword, style),
             Self::AutoRatio(w, h) => {
                 style.aspect_ratio = Some(exact_layout::AspectRatio::new(w.into(), h.into()));
                 style.aspect_ratio_content_box = true;
@@ -315,3 +345,11 @@ mod column_context;
 mod column_row_height;
 #[cfg(test)]
 mod style_support;
+
+#[cfg(test)]
+mod calculated_width;
+
+#[cfg(test)]
+mod paragraph_runs;
+#[cfg(test)]
+mod text_properties;

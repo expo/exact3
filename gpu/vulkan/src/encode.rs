@@ -13,14 +13,16 @@ pub(super) const UPLOAD_RUN: usize = 2 << 20;
 
 pub(super) struct Recording<'a> {
     pub access: Accesses<'a>,
+    pictures: &'a BTreeMap<u32, present::Picture>,
     pub transfers: Transfers,
 }
 
 impl<'a> Recording<'a> {
-    pub fn new(hazards: &'a Hazards) -> Self {
+    pub fn new(hazards: &'a Hazards, pictures: &'a BTreeMap<u32, present::Picture>) -> Self {
         Self {
             access: Accesses::new(hazards),
             transfers: Transfers::default(),
+            pictures,
         }
     }
 
@@ -146,8 +148,8 @@ impl<'a> Recording<'a> {
                         z: 0,
                     };
                     encoder.copy_image(
-                        &from.raw,
-                        &to.raw,
+                        from.raw.raw(),
+                        to.raw.raw(),
                         vk::ImageCopy::default()
                             .src_subresource(layers(a))
                             .src_offset(offset(area.x, area.y))
@@ -189,7 +191,7 @@ impl<'a> Recording<'a> {
                     );
                     self.access.flush(encoder, count);
                     encoder.read_image(
-                        &texture.raw,
+                        texture.raw.raw(),
                         self.transfers.buffer(span),
                         copy(texture, span.offset, &area, 0, 0),
                     );
@@ -219,6 +221,43 @@ impl<'a> Recording<'a> {
                     i += n + 1;
                 }
                 Present {
+                    target: PresentTarget::Surface { surface, texture },
+                } => {
+                    if let Some(picture) = self.pictures.get(&surface.0) {
+                        let src = r.texture(texture.index);
+                        let range = src.range(0, 1, 0, 1);
+                        self.access
+                            .define(encoder, count, texture.index, src, range);
+                        self.access.image(
+                            texture.index,
+                            src,
+                            range,
+                            Layout::TRANSFER_SRC_OPTIMAL,
+                            TRANSFER_READ,
+                            false,
+                        );
+                        self.access.swap_image(
+                            surface.0,
+                            picture,
+                            Layout::TRANSFER_DST_OPTIMAL,
+                            TRANSFER_WRITE,
+                            true,
+                        );
+                        self.access.flush(encoder, count);
+                        let layers = vk::ImageSubresourceLayers::default()
+                            .aspect_mask(vk::ImageAspectFlags::COLOR)
+                            .layer_count(1);
+                        encoder.copy_image(
+                            src.raw.raw(),
+                            picture.image,
+                            vk::ImageCopy::default()
+                                .src_subresource(layers)
+                                .dst_subresource(layers)
+                                .extent(extent(src.desc.size)),
+                        );
+                    }
+                }
+                Present {
                     target: PresentTarget::SharedTexture(h),
                 } => {
                     let image = r.texture(h.index);
@@ -237,6 +276,54 @@ impl<'a> Recording<'a> {
                 _ => {}
             }
             i += 1;
+        }
+        for (&id, picture) in self.pictures {
+            #[cfg(all(test, feature = "surface-tests"))]
+            if let Some((size, format)) = picture.readback {
+                let layers = vk::ImageSubresourceLayers::default()
+                    .aspect_mask(vk::ImageAspectFlags::COLOR)
+                    .layer_count(1);
+                let span = self
+                    .transfers
+                    .reserve(
+                        &encoder.cx,
+                        belt,
+                        size.width as usize * size.height as usize * 4,
+                        4,
+                        count,
+                    )
+                    .map_err(|e| (picture.command, e))?;
+                self.transfers.prepare(span, encoder, count);
+                self.access.swap_image(
+                    id,
+                    picture,
+                    Layout::TRANSFER_SRC_OPTIMAL,
+                    TRANSFER_READ,
+                    false,
+                );
+                self.access.flush(encoder, count);
+                encoder.read_image(
+                    picture.image,
+                    self.transfers.buffer(span),
+                    vk::BufferImageCopy::default()
+                        .buffer_offset(span.offset as u64)
+                        .image_subresource(layers)
+                        .image_extent(extent(size)),
+                );
+                self.transfers.reads.push(Read {
+                    slice: span,
+                    id: u64::MAX - u64::from(id),
+                    size,
+                    format,
+                });
+            }
+            self.access.swap_image(
+                id,
+                picture,
+                Layout::PRESENT_SRC_KHR,
+                Scope(Stage::BOTTOM_OF_PIPE, Access::NONE),
+                false,
+            );
         }
         self.access.host_reads(self.transfers.read_chunks());
         self.access.flush(encoder, count);
@@ -359,9 +446,12 @@ fn copy(
         )
 }
 
-pub(super) fn has_work(frame: &Frame) -> bool {
+pub(super) fn has_work(frame: &Frame, surface: bool) -> bool {
     frame.commands.iter().any(|c| match c {
         Command::WriteBuffer { bytes, .. } => bytes.length != 0,
+        Command::Present {
+            target: PresentTarget::Surface { .. },
+        } => surface,
         Command::CreateBuffer(..)
         | Command::CreateTexture(..)
         | Command::CreateMipTexture(..)

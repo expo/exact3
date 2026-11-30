@@ -22,6 +22,10 @@ pub struct PositionedBox {
     containing: PositioningContainer,
     inline: usize,
     stage: Stage,
+    /// A development seed: the static position is resolved as its exporter
+    /// would have to, knowing no containing block.
+    #[cfg(debug_assertions)]
+    exporter_resolves: bool,
 }
 
 pub enum PositionedStep {
@@ -104,7 +108,39 @@ impl PositionedBox {
             containing,
             inline,
             stage: Stage::Start,
+            #[cfg(debug_assertions)]
+            exporter_resolves: false,
         })
+    }
+
+    /// Resolves the static position without this containing block (a seed):
+    /// in an unbounded space that runs the exporter's way, which is all an
+    /// exporter can assume.
+    #[cfg(debug_assertions)]
+    pub(crate) fn resolving_in_the_exporter(mut self) -> Self {
+        self.exporter_resolves = true;
+        self
+    }
+
+    /// The box a static position is resolved in: the containing block.
+    #[inline(always)]
+    fn static_container(&self) -> PositioningContainer {
+        #[cfg(debug_assertions)]
+        if self.exporter_resolves {
+            let far = U::from_raw(1 << 28);
+            let at = self.entry.static_position;
+            let size = self.entry.static_rect.map(|r| r.size).unwrap_or_default();
+            return PositioningContainer {
+                padding_box: LayoutRect {
+                    x: at.x - far,
+                    y: at.y - far,
+                    width: far + far + size.width,
+                    height: far + far + size.height,
+                },
+                writing: self.entry.static_writing,
+            };
+        }
+        self.containing
     }
 
     fn offset(&self, axis: usize, extent: U, style: &BoxStyle) -> U {
@@ -136,7 +172,9 @@ impl PositionedBox {
             }
             (Some(lo), None) => origin + lo + ms,
             (None, Some(hi)) => origin + bound - hi - extent - me,
-            (None, None) => self.entry.static_offset(axis, extent, m),
+            (None, None) => self
+                .entry
+                .static_offset(axis, extent, m, self.static_container()),
         }
     }
 

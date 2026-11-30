@@ -17,7 +17,7 @@ pub(super) fn pass(
         .map(|a| a.view)
         .or_else(|| desc.depth.as_ref().map(|a| a.view))
         .expect("preflight refused an empty pass");
-    let target = &r.view(view.index).texture.desc;
+    let target = &r.view(view.index).desc;
     let size = target.size;
     let legacy = encoder.cx.profile.rendering == Path::Legacy;
     // Contents a discarding store left undefined read as zero, as on the reference.
@@ -34,7 +34,7 @@ pub(super) fn pass(
         .chain(depth.map(|d| d.view))
         .map(|h| {
             let view = r.view(h.index);
-            (view.texture_index, &view.texture, 1, 1)
+            (view.texture_index, r.texture(view.texture_index), 1, 1)
         });
     let reads = desc.reads.iter().map(|h| {
         let image = r.texture(h.index);
@@ -49,7 +49,7 @@ pub(super) fn pass(
         .map(|h| (h.index, Stage::empty()))
         .collect();
     let mut attachment = |view: &resources::View, texture: u32, layout, scope| {
-        let image = &view.texture;
+        let image = r.texture(texture);
         access.image(texture, image, image.range(0, 1, 0, 1), layout, scope, true);
         (
             vk::RenderingAttachmentInfo::default()
@@ -134,14 +134,18 @@ pub(super) fn pass(
                 };
                 let group = entry.insert(r.group(h.index));
                 count.group_lookups(1);
-                for (id, b, scope) in &group.buffers {
-                    if buffers.insert((*id, scope.0.as_raw(), scope.1.as_raw())) {
+                for (id, scope) in &group.buffers {
+                    // An unused group may still name a destroyed buffer. Shared draw
+                    // validation checks every binding of each group that a draw reads.
+                    if buffers.insert((*id, scope.0.as_raw(), scope.1.as_raw()))
+                        && let Some(Object::Buffer(b)) = r.get(Kind::Buffer, *id)
+                    {
                         access.buffer(*id, b, *scope, false);
                     }
                 }
-                for (image, stages) in &group.images {
-                    if let Some(read) = declared_reads.get_mut(&image.texture_index) {
-                        *read |= *stages;
+                for image in &group.images {
+                    if let Some(read) = declared_reads.get_mut(&image.texture) {
+                        *read |= image.stages;
                     }
                 }
                 continue;
@@ -210,19 +214,19 @@ pub(super) fn pass(
         let view = r.view(color.view.index);
         access.stored(
             view.texture_index,
-            &view.texture,
+            r.texture(view.texture_index),
             color.store == Store::Store,
         );
         if let Some(h) = color.resolve {
             let target = r.view(h.index);
-            access.stored(target.texture_index, &target.texture, true);
+            access.stored(target.texture_index, r.texture(target.texture_index), true);
         }
     }
     if let Some(depth) = &desc.depth {
         let view = r.view(depth.view.index);
         access.stored(
             view.texture_index,
-            &view.texture,
+            r.texture(view.texture_index),
             depth.store == Store::Store,
         );
     }

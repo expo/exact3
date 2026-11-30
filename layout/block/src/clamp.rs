@@ -81,7 +81,7 @@ impl ClampFrame {
 /// would keep in its stack frame.
 struct Level {
     fragment: Rc<Fragment>,
-    /// The byte offset of the next line record of its own lines.
+    /// The index of the next line record of its own lines.
     at: usize,
     /// The next child to visit.
     child: usize,
@@ -170,20 +170,20 @@ impl Search {
         let Some(id) = level.fragment.lines else {
             return true;
         };
-        ctx.arena.with_lines(id, |bytes| loop {
+        ctx.arena.with_lines(id, |lines| loop {
             if !budget.charge(1) {
                 return false;
             }
             for _ in 0..LINES_PER_UNIT {
-                let Some(((top, height), atomic, next)) =
-                    crate::line_output::line_box_at(bytes, level.at)
-                else {
+                let Some(line) = lines.get(level.at) else {
                     return true;
                 };
+                let (top, height) = (line.origin.y, line.height);
+                let atomic = !line.glyphs.is_empty() && !line.atomics.is_empty();
                 if limit.is_some_and(|limit| top >= limit) {
                     return true;
                 }
-                level.at = next;
+                level.at += 1;
                 level.past |= level.in_run;
                 *remaining -= 1;
                 if *remaining <= 0 && level.end.is_none() {

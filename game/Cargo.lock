@@ -649,7 +649,10 @@ dependencies = [
  "exact-game-mesh",
  "exact-game-plant-life",
  "exact-game-render-core",
+ "exact-gpu-bake",
  "exact-gpu-device",
+ "exact-gpu-manifest",
+ "exact-gpu-metal",
  "exact-gpu-wgpu",
  "pollster",
 ]
@@ -799,6 +802,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-lantern-isle"
+version = "0.1.0"
+dependencies = [
+ "exact-game-asset",
+ "exact-game-asset-bake",
+ "exact-game-core",
+ "exact-game-mesh",
+ "exact-game-physics-3d",
+ "exact-game-physics-heightfields",
+ "exact-game-render-core",
+ "exact-game-scenario",
+ "exact-game-scene",
+ "exact-game-scene-text",
+ "exact-game-web",
+]
+
+[[package]]
 name = "exact-game-look-rows-fixture"
 version = "0.1.0"
 dependencies = [
@@ -864,6 +884,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-native-pictures"
+version = "0.1.0"
+dependencies = [
+ "exact-game-asset",
+ "exact-game-asset-bake",
+ "exact-game-belfry",
+ "exact-game-core",
+ "exact-game-easel",
+ "exact-game-guide",
+ "exact-game-native",
+ "exact-game-web",
+ "exact-gpu-bake",
+ "exact-gpu-device",
+ "exact-gpu-manifest",
+]
+
+[[package]]
 name = "exact-game-native-sound"
 version = "0.1.0"
 dependencies = [
@@ -917,6 +954,14 @@ dependencies = [
  "exact-game-math",
  "exact-game-physics-kinematic",
  "exact-game-spatial",
+]
+
+[[package]]
+name = "exact-game-physics-heightfields"
+version = "0.1.0"
+dependencies = [
+ "exact-game-math",
+ "exact-game-physics-3d",
 ]
 
 [[package]]

@@ -32,6 +32,9 @@ pub struct TableCounters {
     /// Revisions against an acknowledged one built from the whole projection: a change only
     /// a walk can publish.
     pub whole_projections: u64,
+    /// Splice edits a turn composed again, and inserted children compared, to learn
+    /// whether it left the child order of a parent whose length it kept as it was.
+    pub orders_recomposed: u64,
 }
 
 /// The counters a session keeps, written through a shared reference so that a publisher

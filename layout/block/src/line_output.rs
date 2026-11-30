@@ -1,9 +1,39 @@
 use super::*;
 use exact_text::lines::{Line, PlacedInline, Prepared};
 use std::collections::HashMap;
-fn range(bytes: &mut Vec<u8>, r: &std::ops::Range<usize>) {
-    for n in [r.start, r.end] {
-        bytes.extend((n as u64).to_le_bytes())
+/// Installed by the first inline line. Block flow without inline content
+/// has no line allocator, interner or coordinate translation to link.
+pub(super) trait PendingLines {
+    fn records(&mut self) -> &mut Vec<LineRecord>;
+    fn publish(self: Box<Self>, arena: &FragmentArena) -> LinesId;
+    fn shift_one(&mut self, line: &mut usize, coordinate: &mut usize, dy: U) -> bool;
+}
+impl PendingLines for Vec<LineRecord> {
+    fn records(&mut self) -> &mut Vec<LineRecord> {
+        self
+    }
+    fn publish(self: Box<Self>, arena: &FragmentArena) -> LinesId {
+        arena.intern_lines(*self)
+    }
+    fn shift_one(&mut self, index: &mut usize, coordinate: &mut usize, dy: U) -> bool {
+        let Some(line) = self.get_mut(*index) else {
+            return false;
+        };
+        let i = *coordinate;
+        let y = if i == 0 {
+            &mut line.origin.y
+        } else if i <= line.glyphs.len() {
+            &mut line.glyphs[i - 1].position.y
+        } else {
+            &mut line.atomics[i - 1 - line.glyphs.len()].bounds.y
+        };
+        *y = *y + dy;
+        *coordinate += 1;
+        if *coordinate == 1 + line.glyphs.len() + line.atomics.len() {
+            *coordinate = 0;
+            *index += 1;
+        }
+        true
     }
 }
 pub(super) struct LineOutput {
@@ -21,6 +51,20 @@ pub(super) struct LineOutput {
     cells: [usize; 2],
     /// The last glyphless or padded cell's font area.
     cell_extent_cache: Option<(usize, [U; 2])>,
+    /// Each positioned box on the line and its place's resolved bidi level,
+    /// with `BOXED` when an empty inline box stands before it on the line.
+    out_of_flow: HashMap<NodeKey, u32>,
+    /// An empty inline box has been met on the line.
+    boxed: bool,
+    /// The line holds only positioned boxes' places.
+    placeholders: bool,
+    /// The paragraph's direction on this line.
+    direction: Direction,
+    /// Whether the places below have been read.
+    places_read: bool,
+    /// The inline positions of the line's positioned boxes, in visual
+    /// order, read with it.
+    places: Vec<i32>,
 }
 
 /// The accumulated relative offset of each inline box of a paragraph, by
@@ -83,9 +127,27 @@ fn font_extents(style: &TextStyle, shaper: &mut impl Shaper) -> Result<[U; 2], U
         U::saturating_from_f64(f64::from(metrics.descent), Rounding::Ceil)?,
     ])
 }
+/// Marks a place an empty inline box stands before on its line.
+const BOXED: u32 = 1 << 8;
+
 impl LineOutput {
-    pub fn new(f: &mut BlockFrame, line: Line, mut offset: LayoutPoint, inline_shift: U) -> Self {
-        if !line.empty_inline_line {
+    /// `placeholders` says the line holds nothing but positioned boxes'
+    /// places: like a line of only empty inline boxes, it is a phantom line
+    /// (CSS 2 §9.4.2), zero-height and not in the flow.
+    pub fn new(
+        f: &mut BlockFrame,
+        mut line: Line,
+        mut offset: LayoutPoint,
+        inline_shift: U,
+        placeholders: bool,
+        direction: Direction,
+    ) -> Self {
+        let phantom = line.empty_inline_line || placeholders;
+        if placeholders {
+            line.height = Z;
+            line.baseline = Z;
+        }
+        if !phantom {
             f.adjoins = false;
             f.has_content = true;
             f.pending = MarginStrut::default();
@@ -93,41 +155,38 @@ impl LineOutput {
         }
         // A phantom line (CSS 2 §9.4.2: only empty inline boxes) is not in
         // the flow: the cursor and the pending margin stay as they were.
-        if !line.empty_inline_line {
+        if !phantom {
             f.cursor = LayoutSum::ZERO
                 .add_unit(offset.y)
                 .add_unit(line.block)
                 .add_unit(line.height);
         }
-        f.width = f.width.max(line.origin + line.used + inline_shift);
+        if !placeholders {
+            f.width = f.width.max(line.origin + line.used + inline_shift);
+        }
         offset.x = offset.x + inline_shift;
-        if !line.empty_inline_line {
+        if !phantom {
             f.baseline(
                 Some(line.baseline),
                 Some(line.baseline),
                 offset.y + line.block,
             );
         }
-        let bytes = &mut f.lines;
-        range(bytes, &line.bytes);
-        range(bytes, &line.source);
-        for (i, n) in [
-            offset.x + line.origin,
-            offset.y + line.block,
-            line.height,
-            line.baseline,
-            line.used,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if i == 1 {
-                f.alignment.coordinate(bytes.len());
-            }
-            bytes.extend(n.raw().to_le_bytes())
-        }
-        bytes.push(line.forced.into());
-        bytes.extend((line.glyphs.len() as u64).to_le_bytes());
+        f.lines
+            .get_or_insert_with(|| Box::<Vec<LineRecord>>::default())
+            .records()
+            .push(LineRecord {
+                bytes: line.bytes.clone(),
+                source: line.source.clone(),
+                origin: point(offset.x + line.origin, offset.y + line.block),
+                height: line.height,
+                baseline: line.baseline,
+                used: line.used,
+                forced: line.forced,
+                glyphs: Vec::with_capacity(line.glyphs.len()),
+                atomics: Vec::with_capacity(line.atomics.len()),
+                inline_extent: [Z; 2],
+            });
 
         let left = offset.x + line.origin;
         Self {
@@ -136,6 +195,12 @@ impl LineOutput {
             font_edges: None,
             cells: [usize::MAX; 2],
             cell_extent_cache: None,
+            out_of_flow: HashMap::new(),
+            boxed: false,
+            placeholders,
+            direction,
+            places_read: false,
+            places: Default::default(),
             line,
             offset,
             glyph: 0,
@@ -197,6 +262,7 @@ impl LineOutput {
         &mut self,
         prepared: &Prepared,
         box_edges: &HashMap<usize, Vec<(usize, [U; 2])>>,
+        fragments: &HashMap<NodeKey, FragmentId>,
         shaper: &mut impl Shaper,
     ) -> Result<bool, UnitDiagnostic> {
         let flow = &prepared.flow;
@@ -209,6 +275,17 @@ impl LineOutput {
         let [start, end] = self.cells;
         let stop = end.min(start + 128);
         for (i, cell) in flow.cells[start..stop].iter().enumerate() {
+            use exact_text::items::ItemKind as K;
+            self.boxed |= matches!(cell.kind, K::EmptyInline { .. });
+            // An atomic with no fragment of its own is a positioned box.
+            if let K::AtomicInline { node, .. } = cell.kind {
+                if !fragments.contains_key(&node) {
+                    let level = prepared.bidi.levels.get(start + i).copied().flatten();
+                    let level = u32::from(level.unwrap_or(prepared.bidi.base));
+                    let boxed = if self.boxed { BOXED } else { 0 };
+                    self.out_of_flow.insert(node, level | boxed);
+                }
+            }
             let style = &prepared.styles[cell.style];
             if style.vertical_align != VerticalAlign::Baseline {
                 continue;
@@ -272,10 +349,18 @@ impl LineOutput {
         shaper: &mut impl Shaper,
         _budget: &mut Budget,
     ) -> Result<bool, UnitDiagnostic> {
-        if !self.visit_cells(prepared, box_edges, shaper)? {
+        if !self.visit_cells(prepared, box_edges, fragments, shaper)? {
             return Ok(false);
         }
-        let bytes = &mut f.lines;
+        #[cfg(all(test, debug_assertions))]
+        if f.place_excess == Some(crate::place_seed::Excess::Reread) {
+            self.places_read = false;
+            self.places.clear();
+        }
+        if !self.out_of_flow.is_empty() {
+            self.read_line_places(f, fragments);
+        }
+        let record = f.lines.as_mut().unwrap().records().last_mut().unwrap();
         let line = &self.line;
         let offset = self.offset;
         let end = (self.glyph + 128).min(line.glyphs.len());
@@ -289,25 +374,16 @@ impl LineOutput {
             self.font_edges = Some((style, edges));
             self.block_extent[0] = self.block_extent[0].min(g.baseline + edges[0]);
             self.block_extent[1] = self.block_extent[1].max(g.baseline + edges[1]);
-            for n in [
-                g.glyph.id,
-                g.glyph.cluster,
-                g.font.0,
-                g.glyph.advance.to_bits(),
-                g.glyph.x_offset.to_bits(),
-                g.glyph.y_offset.to_bits(),
-            ] {
-                bytes.extend(n.to_le_bytes())
-            }
-            range(bytes, &g.source);
             let shift = shifts.cell(prepared, cell);
-            bytes.extend((offset.x + g.inline + shift.x).raw().to_le_bytes());
-            f.alignment.coordinate(bytes.len());
-            bytes.extend(
-                (offset.y + line.block + g.baseline + shift.y)
-                    .raw()
-                    .to_le_bytes(),
-            );
+            record.glyphs.push(LineGlyph {
+                glyph: g.glyph.clone(),
+                face: g.font.0,
+                source: g.source.clone(),
+                position: point(
+                    offset.x + g.inline + shift.x,
+                    offset.y + line.block + g.baseline + shift.y,
+                ),
+            });
         }
 
         self.glyph = end;
@@ -335,31 +411,29 @@ impl LineOutput {
         if self.atomic == 0 {
             // The line's scrollable inline extent, final once its pieces are
             // placed: the justified ranges and each inline box's edges.
-            for n in self.inline_extent {
-                bytes.extend(n.raw().to_le_bytes());
+            record.inline_extent = self.inline_extent;
+            if !self.placeholders {
+                self.publish_overflow(f, ctx);
             }
-            bytes.extend((line.atomics.len() as u64).to_le_bytes());
-            self.publish_overflow(f, ctx);
         }
-        let bytes = &mut f.lines;
         if let Some(a) = line.atomics.get(self.atomic) {
-            bytes.extend(a.node.index.to_le_bytes());
-            bytes.extend(a.node.generation.to_le_bytes());
-            range(bytes, &a.source);
-            for (i, n) in [
-                a.inline + offset.x,
-                line.block + a.top + offset.y,
-                a.size.width,
-                a.size.height,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                if i == 1 {
-                    f.alignment.coordinate(bytes.len());
-                }
-                bytes.extend(n.raw().to_le_bytes())
-            }
+            f.lines
+                .as_mut()
+                .unwrap()
+                .records()
+                .last_mut()
+                .unwrap()
+                .atomics
+                .push(LineAtomic {
+                    node: a.node,
+                    source: a.source.clone(),
+                    bounds: LayoutRect {
+                        x: a.inline + offset.x,
+                        y: line.block + a.top + offset.y,
+                        width: a.size.width,
+                        height: a.size.height,
+                    },
+                });
 
             let pos = translate(offset, point(a.inline, line.block + a.top));
             if let Some(&id) = fragments.get(&a.node) {
@@ -376,17 +450,97 @@ impl LineOutput {
                 }
                 f.place(ctx, id, at);
             } else {
+                let (static_position, static_writing) = self.static_position(f, ctx, a.node, pos);
                 f.pending_oof.push_back(OutOfFlow {
                     node: a.node,
-                    static_position: pos,
-                    static_writing: ctx.tree.style(ctx.node).writing,
+                    static_position,
+                    static_writing,
                     containing_block: None,
-                    static_rect: None,
+                    // Refused, if at all, when the box joined the run.
+                    static_rect: f.place_alignment(ctx, a.node).ok().flatten(),
                 });
             }
             self.atomic += 1;
         }
         Ok(self.atomic == line.atomics.len())
+    }
+
+    /// CSS 2.2 §10.3.7: the static position of a positioned box on this
+    /// line is the corner of its hypothetical box. An inline-level one sits
+    /// at its place in the line, at the line box's top, its inline start on
+    /// the side its resolved bidi level reads from. A block-level one starts
+    /// at the container's inline-start content edge, below the line when
+    /// in-flow content precedes it there, as the pinned browser places it.
+    fn static_position(
+        &self,
+        f: &BlockFrame,
+        ctx: &StepContext<'_>,
+        node: NodeKey,
+        at: LayoutPoint,
+    ) -> (LayoutPoint, Writing) {
+        let writing = ctx.tree.style(ctx.node).writing;
+        let top = self.offset.y + self.line.block;
+        if ctx.tree.style(node).hypothetical_inline && f.applies(BlockRule::InlineStaticPosition) {
+            let rtl = self
+                .out_of_flow
+                .get(&node)
+                .map_or(writing.direction == Direction::Rtl, |level| level % 2 == 1);
+            let direction = if rtl { Direction::Rtl } else { Direction::Ltr };
+            return (
+                point(at.x, top),
+                Writing {
+                    direction,
+                    ..writing
+                },
+            );
+        }
+        let x = match f.metrics.inner(0) {
+            Some(inner) if writing.direction == Direction::Rtl => f.metrics.start.x + inner,
+            _ => f.metrics.start.x,
+        };
+        // Preceded: the line's content reaches past the box's place on the
+        // line's inline-start side, read in visual order from that side, or
+        // an empty inline box stands before the place where the place
+        // reads in the line's direction: the box has a fragment on the
+        // line though no extent.
+        let start = self.offset.x + self.line.origin;
+        let rtl = self.direction == Direction::Rtl;
+        let boxed = f.applies(BlockRule::BoxBeforeBlockPlace)
+            && self
+                .out_of_flow
+                .get(&node)
+                .is_some_and(|l| l & BOXED != 0 && (l % 2 == 1) == rtl);
+        let preceded = !f.applies(BlockRule::BlockStaticPositionOnLine)
+            || boxed
+            || match self.direction {
+                Direction::Rtl => at.x < start + self.line.used,
+                Direction::Ltr => at.x > start,
+            };
+        let y = if preceded {
+            top + self.line.height
+        } else {
+            top
+        };
+        (point(x, y), writing)
+    }
+
+    /// The places of the line's positioned boxes, in visual order: one read
+    /// of the line's atomics, for a line that holds a positioned box.
+    fn read_line_places(&mut self, f: &mut BlockFrame, fragments: &HashMap<NodeKey, FragmentId>) {
+        if self.places_read {
+            return;
+        }
+        self.places_read = true;
+        #[cfg(debug_assertions)]
+        {
+            f.place_reads += self.line.atomics.len() as u32;
+        }
+        let _ = &f;
+        for a in &self.line.atomics {
+            if a.size.width == Z && !fragments.contains_key(&a.node) {
+                self.places.push(a.inline.raw());
+            }
+        }
     }
 
     fn publish_piece(
@@ -399,6 +553,15 @@ impl LineOutput {
         fragments: &HashMap<NodeKey, FragmentId>,
         shift: LayoutPoint,
     ) -> Result<Option<U>, UnitDiagnostic> {
+        // A positioned box's place on the line is no content of the culled
+        // box around it: it adds no rectangle (CSS 2.2 §10.3.7).
+        if piece.atomic.is_some()
+            && piece.extent_of.is_none()
+            && piece.width == Z
+            && self.places.binary_search(&piece.inline.raw()).is_ok()
+        {
+            return Ok(None);
+        }
         // A culled box's rectangle is its own text's content area, a
         // descendant box's border area or an atomic inline's border box; its
         // own padding and border are zero.
@@ -416,7 +579,7 @@ impl LineOutput {
             border.right = Z;
         }
         let (mut inline, mut width) = (piece.inline, piece.width);
-        let (top, height) = if self.line.empty_inline_line {
+        let (top, height) = if self.line.empty_inline_line || self.placeholders {
             (Z, Z)
         } else if let (Some([top, _]), Some(&id)) = (
             piece.atomic,
@@ -478,116 +641,43 @@ impl LineOutput {
     }
 }
 
-/// The byte span of each line record in published line bytes, and the
-/// offsets of its block coordinates: the line box top, each glyph's
-/// baseline and each atomic inline's top.
-fn line_records(bytes: &[u8]) -> Vec<(std::ops::Range<usize>, Vec<usize>)> {
-    let word = |at: usize, n: usize| -> usize {
-        let mut raw = [0; 8];
-        raw[..n].copy_from_slice(&bytes[at..at + n]);
-        u64::from_le_bytes(raw) as usize
-    };
-    let mut records = Vec::new();
-    let mut at = 0;
-    while at < bytes.len() {
-        let begin = at;
-        let mut coordinates = vec![at + 36];
-        at += 32 + 20 + 1;
-        let glyphs = word(at, 8);
-        at += 8;
-        for _ in 0..glyphs {
-            coordinates.push(at + 44);
-            at += 48;
-        }
-        at += 8;
-        let atomics = word(at, 8);
-        at += 8;
-        for _ in 0..atomics {
-            coordinates.push(at + 28);
-            at += 40;
-        }
-        records.push((begin..at, coordinates));
-    }
-    records
+/// Line box tops and heights in record order.
+pub fn line_boxes(lines: &[LineRecord]) -> Vec<(U, U)> {
+    lines.iter().map(|l| (l.origin.y, l.height)).collect()
 }
 
-fn read_unit(bytes: &[u8], at: usize) -> U {
-    U::from_raw(i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()))
+pub fn cut_lines(lines: &[LineRecord], from: U, to: U, dy: U) -> Vec<LineRecord> {
+    cut_lines_with_baselines(lines, from, to, dy).0
 }
-
-/// The line box top and height of the record at byte `at`, whether the line
-/// holds both glyphs and an atomic inline, and where the next record begins;
-/// none past the last record.
-pub fn line_box_at(bytes: &[u8], at: usize) -> Option<((U, U), bool, usize)> {
-    if at >= bytes.len() {
-        return None;
-    }
-    let word = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize;
-    let mut next = at + 32 + 20 + 1;
-    let glyphs = word(next);
-    next += 8 + 48 * glyphs;
-    next += 8;
-    let atomics = word(next);
-    next += 8 + 40 * atomics;
-    let mixed = glyphs > 0 && atomics > 0;
-    Some((
-        (read_unit(bytes, at + 36), read_unit(bytes, at + 40)),
-        mixed,
-        next,
-    ))
-}
-
-/// Each line box's top and height, in record order.
-pub fn line_boxes(bytes: &[u8]) -> Vec<(U, U)> {
-    line_records(bytes)
-        .into_iter()
-        .map(|(range, _)| {
-            (
-                read_unit(bytes, range.start + 36),
-                read_unit(bytes, range.start + 40),
-            )
-        })
-        .collect()
-}
-
-/// The line records whose line box top lies in `[from, to)`, each block
-/// coordinate moved by `dy`.
-pub fn cut_lines(bytes: &[u8], from: U, to: U, dy: U) -> Vec<u8> {
-    cut_lines_with_baselines(bytes, from, to, dy).0
-}
-
-/// The kept lines carry their baselines in the fragment's coordinates.
-pub fn cut_lines_with_baselines(bytes: &[u8], from: U, to: U, dy: U) -> (Vec<u8>, Baselines) {
+/// Keep the lines in the cut and translate their fragment-relative coordinates.
+pub fn cut_lines_with_baselines(
+    lines: &[LineRecord],
+    from: U,
+    to: U,
+    dy: U,
+) -> (Vec<LineRecord>, Baselines) {
     let mut out = Vec::new();
     let mut baselines = Baselines::default();
-    for (range, coordinates) in line_records(bytes) {
-        let top = read_unit(bytes, range.start + 36);
-        if top < from || top >= to {
-            continue;
+    for source in lines
+        .iter()
+        .filter(|l| from <= l.origin.y && l.origin.y < to)
+    {
+        let mut line = source.clone();
+        line.origin.y = line.origin.y + dy;
+        for glyph in &mut line.glyphs {
+            glyph.position.y = glyph.position.y + dy;
         }
-        let baseline = top + dy + read_unit(bytes, range.start + 44);
+        for atomic in &mut line.atomics {
+            atomic.bounds.y = atomic.bounds.y + dy;
+        }
+        let baseline = line.origin.y + line.baseline;
         baselines.first.get_or_insert(baseline);
         baselines.last = Some(baseline);
-        let base = out.len();
-        out.extend_from_slice(&bytes[range.clone()]);
-        for at in coordinates {
-            let moved = read_unit(bytes, at) + dy;
-            let at = base + at - range.start;
-            out[at..at + 4].copy_from_slice(&moved.raw().to_le_bytes());
-        }
+        out.push(line);
     }
     (out, baselines)
 }
 
-/// Each line box's inline start and used inline size, in record order.
-pub fn line_inline_extents(bytes: &[u8]) -> Vec<(U, U)> {
-    line_records(bytes)
-        .into_iter()
-        .map(|(range, _)| {
-            (
-                read_unit(bytes, range.start + 32),
-                read_unit(bytes, range.start + 48),
-            )
-        })
-        .collect()
+pub fn line_inline_extents(lines: &[LineRecord]) -> Vec<(U, U)> {
+    lines.iter().map(|l| (l.origin.x, l.used)).collect()
 }

@@ -2,6 +2,8 @@
 mod reply;
 #[path = "linking/request_settlement.rs"]
 mod request_settlement;
+#[path = "linking/rollback.rs"]
+mod rollback;
 #[path = "linking/scroll.rs"]
 mod scroll;
 #[path = "linking/seek.rs"]
@@ -405,7 +407,7 @@ fn main_core_bytes(root: &Path, main: &str, build: &Command, output: &Path) -> u
     let target = control.path().join("target");
     let binaries = tools::artifacts(
         cargo_at(control.path(), &target, false)
-            .args(build.get_args().filter(|arg| *arg != "--examples"))
+            .args(build.get_args())
             .args(["--example", "core-host"]),
     );
     stripped_bytes(&binaries["core-host"], &output.join("main-core-host"))
@@ -432,7 +434,6 @@ fn core_links_ship_no_optional_capability_or_development_symbols_and_all_seed_is
         "-p",
         "exact-engine-interim",
         "--release",
-        "--examples",
         "--config",
         "profile.release.lto=\"fat\"",
         "--config",
@@ -446,11 +447,18 @@ fn core_links_ship_no_optional_capability_or_development_symbols_and_all_seed_is
             &format!("profile.release.package.{p}.opt-level=3"),
         ]);
     }
-    let mut binaries = tools::artifacts(&mut build);
+    let example = |name| ["--example", name];
+    let mut binaries = tools::artifacts(
+        cargo_at(&root, &target, false).args(build.get_args()).args(
+            ["core-host", "notes-host", "navigation-host", "kept-host"]
+                .map(example)
+                .concat(),
+        ),
+    );
     binaries.extend(tools::artifacts(
         cargo_at(&root, &target, true)
-            .args(build.get_args().filter(|arg| *arg != "--examples"))
-            .args(["--example", "all-host"]),
+            .args(build.get_args())
+            .args(example("all-host")),
     ));
     let args: Vec<_> = build
         .get_args()
@@ -460,7 +468,9 @@ fn core_links_ship_no_optional_capability_or_development_symbols_and_all_seed_is
                 .replace("exact-engine-interim", "exact-engine-calls")
         })
         .collect();
-    binaries.extend(tools::artifacts(cargo_at(&root, &target, false).args(args)));
+    binaries.extend(tools::artifacts(
+        cargo_at(&root, &target, false).args(args).arg("--examples"),
+    ));
     let app = root.join("apps/hello");
     let (plan, map) = contract::compile_path_mapped(&app.join("app.contract")).unwrap();
     let output = tempfile::tempdir().unwrap();
@@ -472,16 +482,37 @@ fn core_links_ship_no_optional_capability_or_development_symbols_and_all_seed_is
     let plan =
         contract::compile(include_str!("../../api/tests/completions/drawing.contract")).unwrap();
     std::fs::write(&drawing, plan.encode()).unwrap();
-    let mut core = None;
-    for name in ["core-host", "all-host", "calls-host"] {
+    let (mut core, mut refused) = (None, Vec::new());
+    for product in rollback::PRODUCTS {
+        let name = product.name;
         let binary = binaries.get(name).unwrap_or_else(|| panic!("tool {name} is missing; run cargo build --release -p exact-engine-interim --examples"));
+        let opened = match product.plans {
+            ["apps/hello", ..] => delivered.clone(),
+            [app, ..] => {
+                let plan = contract::compile_path(&root.join(app).join("app.contract")).unwrap();
+                let opened = output.path().join(format!("{name}.plan"));
+                std::fs::write(&opened, plan.encode()).unwrap();
+                opened
+            }
+            [] => panic!("{name} has no plan"),
+        };
         assert!(Command::new(binary)
-            .arg(&delivered)
+            .arg(&opened)
             .arg(&sites)
             .arg(&drawing)
             .status()
             .unwrap()
             .success());
+        // A staged commit is linked by the lists row of the product's registry alone.
+        let lists = rollback::has_a_list(&root, product.plans);
+        let verdict = rollback::check(name, lists, &demangled_symbols(binary));
+        println!("{name}: a list {lists}, the staged commit {verdict:?}");
+        if product.seed {
+            let seed = verdict.expect_err("the seed keeps a staged symbol and must be refused");
+            assert!(seed.contains("abort_document_commit"), "{seed}");
+            continue;
+        }
+        refused.extend(verdict.err());
         let seen = symbols(binary);
         let bytes = std::fs::metadata(binary).unwrap().len();
         println!(
@@ -511,7 +542,7 @@ fn core_links_ship_no_optional_capability_or_development_symbols_and_all_seed_is
                 "core-host links presence: {presence:?}"
             );
             core = Some(stripped);
-        } else {
+        } else if name == "all-host" {
             assert!(
                 seen.contains("read_development_table"),
                 "development seed lost its reader"
@@ -525,6 +556,7 @@ fn core_links_ship_no_optional_capability_or_development_symbols_and_all_seed_is
             }
         }
     }
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
     let main_bytes = main_core_bytes(&root, main.trim(), &build, output.path());
     println!(
         "main {} core-host: {main_bytes} stripped bytes",

@@ -1,0 +1,8 @@
+check = "cargo test --manifest-path gpu/vulkan/Cargo.toml --test confinement"
+measured_ms = 181
+budget_ms = 400
+readings_ms = [147, 173, 181, 147, 172]
+
+gate = true
+paths = ["gpu/vulkan"]
+reason = "Count unsafe blocks across the executor and its tests and require their safety invariants inside the FFI boundary."

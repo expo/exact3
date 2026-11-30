@@ -1,13 +1,12 @@
 import { assertBunVersion } from './bun-pin.mjs';
 import assert from 'node:assert/strict';
-import { copyFile as copyDisk, lstat, mkdir, readFile, readdir, realpath, rename, rm, statfs, writeFile as writeDisk } from 'node:fs/promises';
-import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
+import { copyFile as copyDisk, lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, statfs, writeFile as writeDisk } from 'node:fs/promises';
+import { basename, delimiter, dirname, extname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
-import { execFileSync } from 'node:child_process';
 import { inspectWasm } from '../../gpu/ring/tests/wasm-bytes.mjs';
 import { assertNoPost } from '../post/tests/linked.mjs';
-import { stripNames, ledger, compareLedger, assertNoOrderedMap } from './build-ledger.mjs';
+import { demangle, stripNames, ledger, compareLedger, assertNoOrderedMap } from './build-ledger.mjs';
 import { placeStart } from './head.mjs';
 import { publication } from './plain.mjs';
 import { assertNoDevelopment } from './development-scan.mjs';
@@ -22,6 +21,7 @@ export const NIGHTLY = 'nightly-2026-08-21';
 export const NIGHTLY_CARGO = ['-Zbuild-std=std,panic_abort', '-Zbuild-std-features=optimize_for_size'];
 export const NIGHTLY_RUSTC = ['-Zunstable-options', '-Cpanic=immediate-abort', '-Zlocation-detail=none'];
 export const sourcePathFlags = sysroot => [[homedir(), '/home'], [resolve('.'), '/src'], [sysroot, '/rust/sysroot']].map(([a, b]) => `--remap-path-prefix=${a}=${b}`);
+import { pageWasm } from '../scripts/artifact.mjs';
 import { optimizeWasm, OPTIMIZER_VERSION, resolveOptimizer } from '../scripts/optimizer.mjs';
 export { optimizeWasm, OPTIMIZER_VERSION, assertOptimizerVersion } from '../scripts/optimizer.mjs';
 import { assertNoDeviceRules } from './tests/devices.mjs';
@@ -84,6 +84,8 @@ export const deliveryRefusalMarkers = [
   ['audio ratio refusal', 'is a finite ratio from 0 up to 256'],
   ['unlisted effect refusal', 'to its Post registration'],
 ];
+/** A marker for each piece of three words or more between a store fallback refusal's arguments, so a delivery that keeps any piece of one is refused. */
+export const storeRefusalMarkers = source => Object.entries(refusalTable(source, 6)).flatMap(([code, { template }]) => template.split(/\{\w+\}/).filter(piece => (piece.match(/[a-z]+/g) ?? []).length >= 3).map(piece => [`store fallback ${code} refusal`, piece]));
 export function assertNoRefusalSentences(wasm, markers = deliveryRefusalMarkers) {
   const found = markers.filter(([, text]) => wasm.includes(Buffer.from(text))).map(([name]) => name);
   assert.deepEqual(found, [], `delivery wasm retains refusal sentences: ${found.join(', ')}`);
@@ -131,10 +133,10 @@ export function assertKindCeilings(kinds, allow = {}) {
   assert(floats <= floatLimit, `float formatting function bodies are ${floats} bytes; the ceiling is ${floatLimit}`);
 }
 export const refusalSources = game => [
-  ['game/data/src/refusal.rs', 5], ['game/session/src/refusal.rs', 77], ['game/2d/src/refusal.rs', 38],
+  ['game/data/src/refusal.rs', 8], ['game/session/src/refusal.rs', 77], ['game/2d/src/refusal.rs', 38],
   ['game/render-core/src/refusal.rs', 69], ['game/collide/src/refusal.rs', 18], ['game/kinematic/src/refusal.rs', 8],
   ['game/steer/src/refusal.rs', 18], ['game/camera/src/refusal.rs', 21], ['game/clips/src/refusal.rs', 45], ['game/replay/src/refusal.rs', 119],
-  ['game/store/src/lending.rs', 1], ['game/core/src/scratch.rs', 1], ['game/core/src/present/scopes.rs', 5], ['game/core/src/content.rs', 10], ['game/scene/src/refusal.rs', 18], ['game/input/src/refusal.rs', 3], ['game/input/src/errors.rs', 8], ['game/mesh/src/refusal.rs', 1],
+  ['game/store/src/lending.rs', 1], ['game/store/src/refusal.rs', 6], ['game/core/src/scratch.rs', 1], ['game/core/src/present/scopes.rs', 5], ['game/core/src/content.rs', 10], ['game/scene/src/refusal.rs', 18], ['game/input/src/refusal.rs', 3], ['game/input/src/errors.rs', 8], ['game/mesh/src/refusal.rs', 1],
   ['game/core/src/save/migration.rs', 1], ['game/render-core/src/lit.rs', 2],
   ['game/core/src/development.rs', 2],
   ...(game.store ? [['game/durable/src/refusal.rs', 4]] : []),
@@ -300,6 +302,18 @@ export function bridgePublication(shape) {
   const { convert: _, ...description } = publication(shape);
   return description;
 }
+async function hasAssetInput(dir) {
+  const names = await readdir(dir).catch(error => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
+  for (const name of names) {
+    if (name.startsWith('.')) continue;
+    const path = join(dir, name);
+    if (!(await stat(path)).isDirectory() || await hasAssetInput(path)) return true;
+  }
+  return false;
+}
 export async function runtimeAssets(dist, at = 'assets') {
   const entries = await readdir(join(dist, at), { withFileTypes: true });
   return (await Promise.all(entries.map(e => { const path = at ? `${at}/${e.name}` : e.name; return e.isDirectory() ? runtimeAssets(dist, path) : path; }))).flat().sort();
@@ -316,7 +330,7 @@ export async function verifyByteTable(root, table) {
   assert.deepEqual(summed(files), table.total, 'byte table total differs from the files on disk');
 }
 function functionsOf(counted) {
-  const names = execFileSync('c++filt', { input: counted.functions.map(f => f.name).join('\n') + '\n', encoding: 'utf8' }).trim().split('\n'), kinds = {};
+  const names = demangle(counted.functions.map(f => f.name)), kinds = {};
   counted.functions.forEach((f, i) => { const k = functionKind(names[i]); kinds[k] ??= { bytes: 0, functions: 0 }; kinds[k].bytes += f.bytes; kinds[k].functions++; });
   return { names, kinds };
 }
@@ -348,10 +362,12 @@ export function assertCompilerLinks(bytes, { game, kind, sidecar = {}, heard = f
   if (!heard && !WebAssembly.Module.exports(new WebAssembly.Module(bytes)).some(e => e.name === 'messages_attach')) assertNoDeliveryQueue(game.name, names);
   assertTierLinks(game, links.rows);
 }
-const run = async (args, env) => {
+const run = async (args, env, includeReport = false) => {
   assert(['cargo', 'rustc'].includes(args[0]), 'plain exports: no binding generator');
   const child = Bun.spawn(args, { stdout: 'pipe', stderr: 'inherit', env: { ...env, CARGO_BUILD_JOBS: '4' } });
-  const text = await new Response(child.stdout).text(); assert.equal(await child.exited, 0, args.join(' ')); return text.trim();
+  const text = (await new Response(child.stdout).text()).trim();
+  assert.equal(await child.exited, 0, includeReport ? [args.join(' '), text].join('\n') : args.join(' '));
+  return text;
 };
 export function servedFile(root, pathname, path = { resolve, relative, isAbsolute, sep }) {
   const file = path.resolve(root, '.' + (pathname === '/' ? '/index.html' : pathname));
@@ -428,10 +444,12 @@ export async function build(argv = process.argv) {
   // Atomic first publication adds 4 build lines: 1 for a lone regular temporary file, 2 for rename and write tracking, 1 for this explanation.
   // Development command admission and erased-declaration scans add 16 build lines.
   // The shared artifact scanner adds 3 build lines and has its own 20-line ceiling.
-  const ceilings = [946 + 685 + 120 + 120, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1 + 6 + 6 + 2 + 6 + 40 + 1 + 10 + 4 + 16 + 3 + 1];
+  // The maker runs with this Bun when the baker would find no inputs. The asset walk and the baker’s refusal report add 14 build lines.
+  // The store's refusals of a hold through a fallback add 3 build lines: a marker for each piece of each of its rows, its note, and this explanation.
+  const ceilings = [946 + 685 + 120 + 120, 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2, 511 + 9 + 5 + 4 + 5 + 6 + 45 + 1 + 1 + 8 - 1 + 1 + 6 + 6 + 2 + 6 + 40 + 1 + 10 + 4 + 16 + 3 + 1 + 6 + 14 + 3];
   assert(rustLines <= ceilings[0] && shippedJsLines <= ceilings[1] && buildJsLines <= ceilings[2], `source ceiling: Rust ${rustLines}/${ceilings[0]}, shipped JS ${shippedJsLines}/${ceilings[1]}, build.mjs ${buildJsLines}/${ceilings[2]}`);
   assertToolchainsAgree(await readFile('loop/tables/units/engine-game-miri.toml', 'utf8'), await readFile('tools/browser/cargo-check.mjs', 'utf8'));
-  const markers = [...deliveryRefusalMarkers, ...(game.refusals?.marker ? [[`${game.name} refusal`, game.refusals.marker]] : [])];
+  const markers = [...deliveryRefusalMarkers, ...storeRefusalMarkers(await readFile('game/store/src/refusal.rs', 'utf8')), ...(game.refusals?.marker ? [[`${game.name} refusal`, game.refusals.marker]] : [])];
   const toolchain = development ? { name: 'stable', nightly: false, kind: null } : selectToolchain(argv, process.env);
   if (!development) await resolveOptimizer(); // Before anything is compiled: a delivery with no pinned optimizer is refused here.
   const { native, wasm: base } = toolchainEnv(toolchain, process.env);
@@ -469,7 +487,7 @@ export async function build(argv = process.argv) {
   const speed = (process.env.EXACT_GAME_WEB_SPEED ?? '').split(',').filter(Boolean).map(p => p.split(':'));
   assert(speed.every(([p, level = '3']) => ['render-core', 'store', 'core'].includes(p) && ['1', '2', '3', 's', 'z'].includes(level)), 'unknown speed package or level');
   const optimizations = development ? [] : speed.flatMap(([p, level = '3']) => ['--config', `profile.release.package.exact-game-${p}.opt-level=${isNaN(Number(level)) ? JSON.stringify(level) : level}`]);
-  const wasmBuild = (extra, pkg = game.package) => run(['cargo', 'build', '--manifest-path', 'game/Cargo.toml', '-p', pkg, ...extra, ...optimizations, '--target', 'wasm32-unknown-unknown', ...(development ? [] : ['--release']), '--locked', ...(toolchain.nightly ? NIGHTLY_CARGO : [])], env);
+  const wasmBuild = (example, pkg = game.package) => pageWasm(['build', '--manifest-path', 'game/Cargo.toml', '-p', pkg, ...(example ? ['--example', example] : []), ...optimizations, '--target', 'wasm32-unknown-unknown', ...(development ? [] : ['--release']), '--locked', ...(toolchain.nightly ? NIGHTLY_CARGO : [])], pkg, example, env, !development);
   const description = game.looks && resolve('game/target', `${game.wasm}${development ? '.development' : ''}.look-description`);
   if (game.looks) {
     await run(['cargo', 'run', ...(development ? [] : ['--release']), '--manifest-path', 'game/Cargo.toml', '-p', game.package, '--example', 'description', '--quiet', '--', description], native);
@@ -479,9 +497,8 @@ export async function build(argv = process.argv) {
     await run(['cargo', 'run', ...(development ? [] : ['--release']), '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-scene-text', '--bin', 'scene-check', '--quiet', '--', description, join(game.dir, game.looks), '--look-package', game.package, '--look-rust', env[`EXACT_LOOK_ROWS_${lookPackage}`], ...(development ? ['--looks', `${dist}/looks`] : [])], native);
     if (development) written.add('looks');
   }
-  await wasmBuild(game.entry ? ['--example', game.entry] : []);
+  const sourcePath = await wasmBuild(game.entry);
   const profile = development ? 'debug' : 'release';
-  const sourcePath = `${target}/wasm32-unknown-unknown/${profile}/${game.entry ? `examples/${game.entry}` : game.wasm}.wasm`;
   const compiler = await readFile(sourcePath), compilerModule = await WebAssembly.compile(compiler);
   const schema = await run(['cargo', 'run', '--manifest-path', 'game/Cargo.toml', '-p', game.package, '--example', 'schema', '--quiet'], schemaEnv);
   const commandLine = schema.match(/^export const developmentCommands = (.+);$/m);
@@ -515,10 +532,16 @@ export async function build(argv = process.argv) {
   assert.deepEqual(WebAssembly.Module.imports(module), [], 'wasm has no imports');
   if (game.assets) {
     const description = resolve(target, `${game.wasm}.description`), from = join(game.dir, game.assets);
+    const fix = `the page's assets are not all there; fix: run \`${game.made}\` in ${game.dir}`;
+    if (game.made && !await hasAssetInput(from)) {
+      const env = { ...native, PATH: [dirname(process.execPath), native.PATH].filter(Boolean).join(delimiter) };
+      const maker = Bun.spawn([process.execPath, 'exec', game.made], { cwd: game.dir, stdout: 'inherit', stderr: 'inherit', env });
+      assert.equal(await maker.exited, 0, fix);
+    }
     const cache = resolve(target, 'asset-cache', game.wasm);
     await run(['cargo', 'run', ...(development ? [] : ['--release']), '--manifest-path', 'game/Cargo.toml', '-p', game.package, '--example', 'description', '--quiet', '--', description], native);
     const bake = ['cargo', 'run', ...(development ? [] : ['--release']), '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-scene-text', '--bin', 'scene-check', '--quiet', '--', description, from, '--assets', from, cache];
-    await run(bake, native).catch(e => { throw game.made ? new Error(`${e.message}: the page's assets are not all there; fix: \`${game.made}\` makes them and builds the page`) : e; });
+    await run(bake, native, true).catch(e => { throw game.made ? new Error(`${e.message}: ${fix}`) : e; });
     for (const name of await runtimeAssets(cache, '')) if (name !== 'memo' && name !== '.lock') await copyFile(join(cache, name), join(dist, 'assets', name));
   }
   if (!development) assertNoNames(wasm, sidecar, game.namesHeld?.[toolchain.kind] ?? []);
@@ -618,8 +641,8 @@ export async function build(argv = process.argv) {
   }
   let mixer;
   if (heard) {
-    await wasmBuild([], 'exact-game-audio-web');
-    const mixerNamed = await optimizeWasm(`${target}/wasm32-unknown-unknown/${profile}/exact_game_audio_web.wasm`, development, { check: bytes => assertCompilerLinks(bytes, { game, kind: toolchain.kind, mixer: true }) }), mixerWasm = stripNames(mixerNamed);
+    const mixerPath = await wasmBuild(undefined, 'exact-game-audio-web');
+    const mixerNamed = await optimizeWasm(mixerPath, development, { check: bytes => assertCompilerLinks(bytes, { game, kind: toolchain.kind, mixer: true }) }), mixerWasm = stripNames(mixerNamed);
     assert.deepEqual(WebAssembly.Module.imports(await WebAssembly.compile(mixerWasm)), [], 'mixer.wasm has no imports');
     if (!development) assertNoRefusalSentences(mixerWasm);
     await writeFile(`${dist}/mixer.wasm`, mixerWasm); files.push('mixer.wasm');
@@ -659,8 +682,8 @@ export async function build(argv = process.argv) {
   if (argv.includes('--check') && game.check?.example) {
     const { example, wasm: probe, instrument: instrumented } = game.check, { instrument, probing, pictureCheck, soundCheck } = await import('./tests/inject.mjs');
     await mkdir(`${dist}/check`, { recursive: true });
-    await wasmBuild(['--example', example]);
-    const probes = stripNames(await optimizeWasm(`${target}/wasm32-unknown-unknown/${profile}/examples/${example}.wasm`, development));
+    const probePath = await wasmBuild(example);
+    const probes = stripNames(await optimizeWasm(probePath, development));
     if (!development) assertNoRefusalSentences(probes, markers);
     await writeFile(`${dist}/check/${probe}`, probes);
     const test = instrumented ? instrument(baseSources['./host.mjs'], baseSources['./worker.mjs'], seed, html) : probing(prodSources['./host.mjs'], baseSources['./worker.mjs'], prodHtml, checkModule);

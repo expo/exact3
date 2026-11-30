@@ -44,14 +44,14 @@ fn source(controls: u32) -> String {
 fn visits(controls: u32, passes: u32) -> Work {
     let file = contract_syntax::parse(&source(controls)).unwrap();
     let checked = contract_types::check(&file, tags::style).unwrap();
-    let analysis = contract_analyze::check(&checked).unwrap();
+    contract_analyze::check(&checked).unwrap();
     let start = Instant::now();
     let mut work = Work::default();
     for _ in 0..passes {
         let mut origin = Origin::new(&file).unwrap().unwrap();
         origin.work = work;
         let (LoweredPlan::Collection(plan, bytes), _) =
-            lower_origin(&checked, &analysis, None, CaptureSites::None, &mut origin).unwrap()
+            lower_origin(&checked, None, CaptureSites::None, &mut origin).unwrap()
         else {
             panic!("the generated controls must select a collection plan");
         };

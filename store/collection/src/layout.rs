@@ -18,7 +18,7 @@ pub(crate) fn open<S: Store>(
     store: &mut S,
     allow_local: bool,
 ) -> Result<(), DescriptorError> {
-    let opened = |id, error| DescriptorError::OpenStore(id, store_refusal(error).remedy());
+    let opened = |id, error| DescriptorError::OpenStore(id, store_refusal(error));
     let mut writes = Vec::new();
     let first = if let Some(mark) = schema.collections.iter().find_map(marker) {
         (mark.open)(schema, layout_key, store, allow_local, &mut writes)?

@@ -168,36 +168,59 @@ impl Directory {
     }
 
     fn open_disk(&self, disk: Disk, dir: &Path, epoch: Epoch) -> Result<Handle, Refusal> {
+        self.open_disk_at(disk, dir, Some(epoch))
+            .map(|(handle, _)| handle)
+    }
+
+    fn open_disk_at(
+        &self,
+        disk: Disk,
+        dir: &Path,
+        epoch: Option<Epoch>,
+    ) -> Result<(Handle, Epoch), Refusal> {
         // Fail open if the OS cannot price the volume. A later unavailable estimate
         // reserves no additional space until the host can read it again.
         disk.available().map_err(host_error)?;
         let engine = self.engine(&disk)?;
-        disk.create(0)?;
-        disk.create(1)?;
+        let mut new_numbered_name = disk.create(0)?;
+        new_numbered_name |= disk.create(1)?;
         let manifests = exact_store_web::native::runs::opening(engine.read_manifests(dir)?, &disk)?;
         if let Some(first) = manifests.first_log() {
-            disk.create(first)?;
+            if epoch.is_none() && manifests.epoch() == Some(Epoch::MAX) {
+                return Err(Refusal::CannotRecover("the epoch cannot advance".into()));
+            }
+            new_numbered_name |= disk.create(first)?;
         }
-        let store = engine
-            .open_read(dir, epoch, Some(manifests))
-            .map_err(|error| error.refusal)?;
+        if epoch.is_none() {
+            disk.sync_new_names(new_numbered_name)?;
+        }
+        let opened = match epoch {
+            Some(epoch) => engine
+                .open_read(dir, epoch, Some(manifests))
+                .map(|store| (store, epoch)),
+            None => engine.open_next_read(dir, manifests),
+        };
+        let (store, epoch) = opened.map_err(|error| error.refusal)?;
         let store = Native::new(store, self.parts.clone())?;
         let mut debt = Debt::default();
         let size = disk.held();
         debt.open(store.written(), size);
         // The worker serves no file request on open. The first maintenance or
         // accepted commit supplies one; an unserved request keeps idle work alive.
-        Ok(Handle {
-            store,
-            disk,
-            debt: RefCell::new(debt),
-            service: Service::default(),
-            options: self.options,
-            #[cfg(any(test, feature = "observe"))]
-            slices: Default::default(),
-            #[cfg(any(test, feature = "observe"))]
-            peak_size: size,
-        })
+        Ok((
+            Handle {
+                store,
+                disk,
+                debt: RefCell::new(debt),
+                service: Service::default(),
+                options: self.options,
+                #[cfg(any(test, feature = "observe"))]
+                slices: Default::default(),
+                #[cfg(any(test, feature = "observe"))]
+                peak_size: size,
+            },
+            epoch,
+        ))
     }
 }
 
@@ -206,6 +229,11 @@ impl StoreDirectory for Directory {
 
     fn open(&self, dir: &Path, epoch: Epoch) -> Result<Handle, Refusal> {
         self.open_disk(Disk::open_by(dir, self.guarded())?, dir, epoch)
+    }
+
+    /// Refuses Busy before reading numbered files. The disk keeps the writer lease.
+    fn open_next(&self, dir: &Path) -> Result<(Handle, Epoch), Refusal> {
+        self.open_disk_at(Disk::open_by(dir, self.guarded())?, dir, None)
     }
 
     fn close(&self, store: Handle) -> Result<(), Refusal> {
@@ -645,8 +673,12 @@ impl Handle {
     }
 }
 
-/// Every call answers the stop record first and settles it last.
+/// Reads and writes answer the stop record first and settle it last.
 impl Store for Handle {
+    fn opened_durable(&self) -> bool {
+        matches!(self.disk, Disk::Two(_))
+    }
+
     fn get(&self, key: &[u8]) -> Result<Option<Value>, Refusal> {
         self.disk.begin(true)?;
         let result = self.store.get(key);

@@ -430,14 +430,14 @@ impl Entry {
         number: usize,
         source: &mut String,
         seed: bool,
+        lit: bool,
     ) {
         (self.look)(r);
-        // Selected by what its text is assembled from, and named for a refusal. A
-        // page records no selection.
-        #[cfg(not(target_arch = "wasm32"))]
-        {
+        // Only a native session that records selections needs the digest.
+        if r.records_selection() {
+            let kind = self.selection_kind(MULTI, lit);
             let digest = self.snippet.digest();
-            r.shader_part_named(2, &[digest as u32, (digest >> 32) as u32], self.name);
+            r.shader_part_named(kind, &[digest as u32, (digest >> 32) as u32], self.name);
         }
         if MULTI && self.steps.is_some() {
             return;
@@ -840,7 +840,7 @@ fn post_linear_to_srgb(x: vec3f) -> vec3f {
         // built-in is.
         r.shader_part(1, &[u32::from(self.lit.is_some()), u32::from(seed)]);
         for (number, entry) in self.entries.iter_mut().enumerate() {
-            entry.register::<MULTI>(r, number, &mut source, seed);
+            entry.register::<MULTI>(r, number, &mut source, seed, LIT);
         }
         if LIT {
             (self.lit.unwrap().register)(&mut self.entries, r, &mut source);
@@ -1115,7 +1115,7 @@ const LIT: LitHooks = LitHooks {
         for (number, entry) in entries
             .iter_mut()
             .enumerate()
-            .filter(|(_, e)| !e.depth && e.steps.is_none())
+            .filter(|(_, e)| e.has_colour_only_entry())
         {
             let function = numbered("post_", number, "_effect");
             let variant = count + number;
@@ -1173,6 +1173,22 @@ const LIT: LitHooks = LitHooks {
         )
     },
 };
+
+impl Entry {
+    fn has_colour_only_entry(&self) -> bool {
+        !self.depth && self.steps.is_none()
+    }
+
+    fn selection_kind(&self, multi: bool, lit: bool) -> u32 {
+        if multi && self.steps.is_some() {
+            3 // Complete module, appended after the namespaced effects.
+        } else if lit && !self.has_colour_only_entry() {
+            4 // No colour-only fragment for this effect in a lit view.
+        } else {
+            2
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {

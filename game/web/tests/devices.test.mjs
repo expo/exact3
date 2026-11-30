@@ -1,19 +1,18 @@
+import { demangle } from '../build-ledger.mjs';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { describe, test } from 'bun:test';
 import { inspectWasm } from '../../../gpu/ring/tests/wasm-bytes.mjs';
 import { NIGHTLY, games } from '../build.mjs';
+import { cargoArtifact, compilerCache } from '../../scripts/artifact.mjs';
 import { assertNoDeviceRules } from './devices.mjs';
 
-const demangle = names => execFileSync('c++filt', { input: names.join('\n') + '\n', encoding: 'utf8' }).trim().split('\n');
 const wasmNames = wasm => demangle(inspectWasm(wasm).functions.map(f => f.name));
-const PAGES = Object.fromEntries(Object.values(games).map(game => [game.name, game.entry ? `examples/${game.entry}` : game.package.replaceAll('-', '_')]));
 
 // Each game's page under the pinned nightly and under stable, by name, where its
 // delivery build leaves its named wasm.
 const required = nightly => [[nightly, `game/target/web-${nightly}`], ['stable', 'game/web/target']].flatMap(([toolchain, target]) =>
-  Object.entries(PAGES).map(([game, crate]) => [`${game} (${toolchain})`, `${target}/wasm32-unknown-unknown/release/${crate}.wasm`]));
+  Object.values(games).map(game => [`${game.name} (${toolchain})`, `${compilerCache(target, game.entry ? 'example' : 'cdylib')}/${game.entry ?? game.package.replaceAll('-', '_')}.wasm`]));
 
 // Each page's wasm; refuses when any required page has none.
 async function built(pages) {
@@ -38,7 +37,7 @@ describe('a page links none of the device rules', () => {
 
   test('each game\'s page under the pinned nightly and under stable links none of them', async () => {
     const pages = await built(required(NIGHTLY));
-    assert.equal(pages.length, 2 * Object.keys(PAGES).length);
+    assert.equal(pages.length, 2 * Object.keys(games).length);
     for (const [page, wasm] of pages) assertNoDeviceRules(page, wasmNames(wasm));
   });
 
@@ -54,8 +53,9 @@ describe('a page links none of the device rules', () => {
   test('seeded: a page whose session installs the device rules is refused', async () => {
     const target = 'game/target/web-seed-devices';
     const env = { ...process.env, CARGO_TARGET_DIR: target, CARGO_ENCODED_RUSTFLAGS: '--cfg=web_seed_devices' };
-    execFileSync('cargo', ['build', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-web-fixture', '--release', '--target', 'wasm32-unknown-unknown'], { env, stdio: 'ignore' });
-    const names = wasmNames(await readFile(`${target}/wasm32-unknown-unknown/release/exact_game_web_fixture.wasm`));
+    const path = await cargoArtifact(['build', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-web-fixture', '--release', '--target', 'wasm32-unknown-unknown'],
+      { name: 'exact_game_web_fixture', kind: 'cdylib', extension: 'wasm' }, { env });
+    const names = wasmNames(await readFile(path));
     assert.throws(() => assertNoDeviceRules('drift', names), /drift takes no device events and its wasm links the device rules/);
   }, 600_000);
 });

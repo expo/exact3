@@ -1,0 +1,57 @@
+//! Evaluate an action against the committed snapshot and stage its intents together.
+use super::*;
+
+impl<const DATA: bool> Session<'_, DATA> {
+    pub fn action(&mut self, id: ActionsId, params: &[Value]) -> Result<(), ActionError> {
+        self.invoke(id, params, Context::default(), |_, _| Ok(()))
+            .map(drop)
+    }
+    pub(super) fn invoke(
+        &mut self,
+        id: ActionsId,
+        params: &[Value],
+        context: Context<Value>,
+        before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        let row = self
+            .plan
+            .actions
+            .get(id.0 as usize)
+            .ok_or(ActionError::UnknownAction(id))?;
+        if params.len() != row.params.len as usize {
+            return Err(ActionError::Arity {
+                action: self.plan.str(row.name).into(),
+                expected: row.params.len as usize,
+                actual: params.len(),
+            });
+        }
+        for (id, value) in row.params.iter().zip(params) {
+            let param = self.plan.param(id);
+            let name = self.plan.str(param.name);
+            check_value(self.plan, param.ty, value, name.starts_with('@'))
+                .map_err(|e| ActionError::argument(e, self.plan.str(row.name), name))?;
+        }
+        let writes = |plan: &Plan, state: &State| {
+            let snapshot = BTreeMap::new();
+            let mut scope = Image::<DATA>::new(state, &snapshot);
+            scope.context = context.clone();
+            scope.params = params;
+            scope.allowed = Some((plan, row.writes));
+            eval(state.run, &state.actions[id.0 as usize], plan, &mut scope)
+                .map_err(ActionError::Trap)?;
+            if DATA {
+                for send in &scope.sends {
+                    send.check_arguments().map_err(ActionError::Trap)?;
+                }
+            }
+            Ok(ActionIntents {
+                writes: scope.writes,
+                journal: scope.journal,
+                refresh: scope.refresh,
+                sends: scope.sends,
+                head: None,
+            })
+        };
+        self.settle(&context, writes, before_settlement)
+    }
+}

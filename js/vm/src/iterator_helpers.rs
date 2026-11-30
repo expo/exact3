@@ -6,8 +6,8 @@ use seam::Key;
 
 const WRAPPER_PROTOTYPE: u32 = (1 << 18) | 8;
 const HELPER_PROTOTYPE: u32 = (1 << 18) | 9;
-const HELPER_STATE: &[u8] = b"iteratorHelper";
-const WRAPPED_RECORD: &[u8] = b"iteratorRecord";
+pub(super) const HELPER_STATE: &[u8] = b"iteratorHelper";
+pub(super) const WRAPPED_RECORD: &[u8] = b"iteratorRecord";
 
 impl Realm {
     pub(super) fn iterator_direct(&mut self, iterator: V, host: &mut dyn Host) -> Run<V> {

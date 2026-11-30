@@ -319,7 +319,10 @@ fn browser(apps: &[(&str, &str)]) {
             .unwrap();
             let mut seeds = json!({});
             for (seed,from,to) in [
-                ("stale-href", "function routeHref(raw){", "const seedHrefs=new Map();function routeHref(raw){const key=raw.slice(0,-1);raw=seedHrefs.get(key)||raw;seedHrefs.set(key,raw);"),
+                // Anchored on the name callers use; the original runs renamed, whatever its
+                // parameters. The map hangs off the hoisted wrapper: the first view runs before
+                // the declaration's line, where a `const` would still be uninitialised.
+                ("stale-href", "function routeHref(", "function routeHref(raw){const seen=routeHref.seen??=new Map(),key=raw.slice(0,-1);raw=seen.get(key)||raw;seen.set(key,raw);return seedRouteHref(raw);}function seedRouteHref("),
                 ("document-reload", "event.intercept({focusReset:'manual',handler()", "return;event.intercept({focusReset:'manual',handler()"),
                 ("modified-intercepted", "navigation.addEventListener('navigate',event=>{\n  if(publishing", "r.addEventListener('click',e=>{if(e.ctrlKey||e.metaKey){e.preventDefault();navigation.navigate(e.target.closest('a').href);}});navigation.addEventListener('navigate',event=>{\n  if(publishing"),
                 ("noncanonical-href", "href:\"/items/a\"", "href:\"/items/%61\"")

@@ -150,6 +150,7 @@ pub enum UnitDiagnostic {
     ZeroDenominator,
     Saturated,
     FactorClamped,
+    NeedsIntrinsicSize,
 }
 
 fn narrow(v: i128) -> (LayoutUnit, Option<UnitDiagnostic>) {

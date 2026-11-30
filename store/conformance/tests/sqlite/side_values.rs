@@ -13,7 +13,7 @@ pub(super) fn drive(dir: &Path, seed: u64, exclusive: bool) {
         if exclusive {
             SqliteDirectory::open_exclusive(dir, epoch)
         } else {
-            SqliteDirectory.open(dir, epoch)
+            SqliteDirectory::open_shared(dir, epoch)
         }
     };
     let memory = Directories::default();

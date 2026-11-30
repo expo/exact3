@@ -1,0 +1,13 @@
+check = "cargo test -p exact-text-coretext --test linked -- --ignored --nocapture"
+
+builds = "The link-map check builds three release examples for this host and one for wasm32-unknown-unknown."
+exclusive = ["build-directory"]
+
+gate = false
+platform = "macos"
+
+package = "exact-text-coretext"
+
+requires = ["test \"$(uname -s)\" = Darwin", "rustup target list --installed | grep -q wasm32-unknown-unknown"]
+
+reason = "A release product links only the breaker it selects: the platform's holds none of the engine's line breaking, the engine's none of the adapter, and one built for another platform nothing of the package."

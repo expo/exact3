@@ -439,7 +439,10 @@ fn line_overflow_has_constant_work_per_published_line() {
             for word in ["x", "y"] {
                 if word == "y" {
                     let edited = text(word);
-                    job.write(move |tree| tree.set_text(root, edited));
+                    assert_eq!(
+                        job.write(move |tree| tree.set_text(root, edited)),
+                        WriteDisposition::Applied
+                    );
                 }
                 let (id, reading) = measure(&mut job, root, Solver::Block, 50, operation);
                 let fragment = job.arena().get(id);
@@ -487,7 +490,10 @@ fn grid_ratio_column_review_bounds_the_work_of_each_turn() {
             for size in [70, 90] {
                 if size == 90 {
                     let first = children[0];
-                    job.write(move |tree| tree.set_style(first, sized(10., 90.)));
+                    assert_eq!(
+                        job.write(move |tree| tree.set_style(first, sized(10., 90.))),
+                        WriteDisposition::Applied
+                    );
                 }
                 let (id, reading) = measure(&mut job, root, Solver::Grid, 50, operation);
                 let grid = job.arena().get(id);
@@ -547,7 +553,10 @@ fn capped_column_work(operation: Operation, align_items: AlignItems) {
                 if delta == 10 {
                     let mut smaller = item.clone();
                     smaller.size[0] = LengthValue::Px(20.);
-                    job.write(move |tree| tree.set_style(first, smaller));
+                    assert_eq!(
+                        job.write(move |tree| tree.set_style(first, smaller)),
+                        WriteDisposition::Applied
+                    );
                 }
                 let (id, reading) = measure(&mut job, root, Solver::Block, 3000, operation);
                 let parent = job.arena().get(id);
@@ -638,7 +647,10 @@ fn clearance_floor_uses_only_the_existing_block_questions() {
                 let mut job = LayoutJob::new(1, 1, tree, factories);
                 for edited in [false, true] {
                     if edited {
-                        job.write(move |tree| tree.set_style(first, item(-41.)));
+                        assert_eq!(
+                            job.write(move |tree| tree.set_style(first, item(-41.))),
+                            WriteDisposition::Applied
+                        );
                     }
                     let (id, reading) = measure(&mut job, root, Solver::Block, 367, operation);
                     let fragment = job.arena().get(id);
@@ -737,7 +749,10 @@ fn intrinsic_growth_limit_work_follows_contributions() {
                 let mut job = LayoutJob::new(1, 1, tree, factories);
                 for edited in [false, true] {
                     if edited {
-                        job.write(move |tree| tree.set_style(first, item(55.)));
+                        assert_eq!(
+                            job.write(move |tree| tree.set_style(first, item(55.))),
+                            WriteDisposition::Applied
+                        );
                     }
                     let (id, reading) = measure(&mut job, root, Solver::Grid, 648, operation);
                     let fragment = job.arena().get(id);
@@ -784,7 +799,10 @@ fn block_content_alignment_visits_each_record_once() {
         let mut job = LayoutJob::new(1, 1, tree, registry());
         for edited in [false, true] {
             if edited {
-                job.write(move |tree| tree.set_style(first, sized(3., 1.)));
+                assert_eq!(
+                    job.write(move |tree| tree.set_style(first, sized(3., 1.))),
+                    WriteDisposition::Applied
+                );
             }
             let (id, reading) = measure(&mut job, root, Solver::Block, 200, operation);
             let fragment = job.arena().get(id);
@@ -845,7 +863,10 @@ fn scroll_geometry_visits_two_rectangles_per_in_flow_box() {
                 let mut job = LayoutJob::new(1, 1, tree, factories);
                 for edited in [false, true] {
                     if edited {
-                        job.write(move |tree| tree.set_style(first, sized(3., 1.)));
+                        assert_eq!(
+                            job.write(move |tree| tree.set_style(first, sized(3., 1.))),
+                            WriteDisposition::Applied
+                        );
                     }
                     let (id, reading) = measure(&mut job, root, solver, 200, operation);
                     let fragment = job.arena().get(id);
@@ -898,7 +919,10 @@ fn scroll_overflow_visits_each_emitted_line_once() {
             let mut job = LayoutJob::new(1, 1, tree, registry);
             for edit in [false, true] {
                 if edit {
-                    job.write(move |tree| tree.set_text(root, vec!["XX"; n].join("\n")));
+                    assert_eq!(
+                        job.write(move |tree| tree.set_text(root, vec!["XX"; n].join("\n"))),
+                        WriteDisposition::Applied
+                    );
                 }
                 let (id, reading) = measure(&mut job, root, Solver::Block, 80, operation);
                 let f = job.arena().get(id);
@@ -944,7 +968,10 @@ fn the_standard_clamp_commits_only_the_requested_lines() {
             assert!(reading.charges <= 128 + 96 * n as u32);
             let (_, retained) = measure(&mut job, root, Solver::Block, 50, Operation::Lines);
             assert_eq!(retained.visits, 0);
-            job.write(move |tree| tree.set_paragraph_limit(root, std::num::NonZeroU32::new(1)));
+            assert_eq!(
+                job.write(move |tree| tree.set_paragraph_limit(root, std::num::NonZeroU32::new(1))),
+                WriteDisposition::Applied
+            );
             let (id, edited) = measure(&mut job, root, Solver::Block, 50, Operation::Lines);
             assert_eq!(edited.visits, 1);
             assert_eq!(line_summaries(job.arena(), &job.arena().get(id)).len(), 1);

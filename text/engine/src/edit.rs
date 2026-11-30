@@ -153,7 +153,7 @@ impl ParagraphState {
         epoch: Epoch,
         shaper: &mut dyn Shaper,
         exclusions: Option<&Exclusions<'_>>,
-    ) -> Self {
+    ) -> Result<Self, LayoutRefusal> {
         let items = Items::plain(&text);
         Self::build(
             text,
@@ -173,11 +173,11 @@ impl ParagraphState {
         epoch: Epoch,
         shaper: &mut dyn Shaper,
         exclusions: Option<&Exclusions<'_>>,
-    ) -> Self {
+    ) -> Result<Self, LayoutRefusal> {
         let styled = StyledSource::new(&source, items);
-        let mut state = Self::build(source, items, styles, settings, epoch, shaper, exclusions);
+        let mut state = Self::build(source, items, styles, settings, epoch, shaper, exclusions)?;
         state.styled = Some(styled);
-        state
+        Ok(state)
     }
     fn build(
         text: String,
@@ -187,8 +187,8 @@ impl ParagraphState {
         epoch: Epoch,
         shaper: &mut dyn Shaper,
         exclusions: Option<&Exclusions<'_>>,
-    ) -> Self {
-        let p = Rc::new(Prepared::new(items, &styles, settings.clone(), shaper));
+    ) -> Result<Self, LayoutRefusal> {
+        let p = Rc::new(Prepared::new(items, &styles, settings, shaper)?);
         let lines = p.layout(shaper, exclusions);
         let cache = lines
             .iter()
@@ -198,18 +198,18 @@ impl ParagraphState {
                 artifacts: p.clone(),
             })
             .collect();
-        Self {
+        Ok(Self {
             text,
             styles,
             styled: None,
-            settings,
+            settings: p.settings.clone(),
             epoch,
             lines,
             cache,
             had_exclusions: exclusions.is_some(),
             environment: None,
             balance: None,
-        }
+        })
     }
     /// Install the linked selection policy when resolving a balanced paragraph.
     pub fn set_balance(&mut self, policy: BalancePolicy, shaper: &mut dyn Shaper) {
@@ -221,11 +221,12 @@ impl ParagraphState {
             } else {
                 items.push_text(&self.text, 0, 0)
             }
-            let p = Rc::new(Prepared::new(
+            let p = Rc::new(Prepared::prepare(
                 &items,
                 &self.styles,
                 self.settings.clone(),
                 shaper,
+                None,
             ));
             self.lines = p.balanced(shaper, policy);
             self.cache = self
@@ -431,7 +432,7 @@ impl ParagraphState {
             } else {
                 Items::plain(slice)
             };
-            let p = Rc::new(Prepared::from_checkpoint(
+            let p = Rc::new(Prepared::prepare(
                 &items,
                 &self.styles,
                 self.settings.clone(),

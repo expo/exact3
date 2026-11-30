@@ -197,7 +197,7 @@ fn fence_path_reads_back_and_recovery_rejects_old_handles() {
         ),
         "{replies:?}"
     );
-    assert_refused(&mut d, 3, &read(), 0, "device lost");
+    assert_refused(&mut d, 3, &read(), 0, "ERROR_DEVICE_LOST");
     let diagnostics = d.take_validation_messages();
     assert!(diagnostics.is_empty(), "{}", diagnostics.join("\n"));
     d.recover_device().unwrap();
@@ -263,7 +263,7 @@ fn upload_setup(d: &mut VulkanDevice, retained: u32) {
 #[cfg(debug_assertions)]
 fn settle(d: &mut VulkanDevice) {
     if !d.flight.is_empty() {
-        d.cx.wait(d.serial, u64::MAX).unwrap();
+        d.cx.wait(d.serial).unwrap();
     }
     assert!(d.poll().is_empty(), "unexpected reply while settling");
 }
@@ -346,7 +346,7 @@ fn completion_check(ignore_hold: bool) {
                 Handle::new(1, 1),
             )]),
         );
-        d.cx.wait(d.serial, u64::MAX).unwrap();
+        d.cx.wait(d.serial).unwrap();
         if ignore_hold {
             d.cx.trace.borrow_mut().seed = crate::trace::Seed::IgnoreHold;
         }
@@ -664,7 +664,7 @@ fn legacy_pass_cache_commits_at_acceptance_and_retires_with_its_views() {
     );
     assert_eq!(d.passes.counts(), (2, 1), "view is still in flight");
     d.cx.trace.borrow_mut().hold = false;
-    d.cx.wait(d.serial, u64::MAX).unwrap();
+    d.cx.wait(d.serial).unwrap();
     assert_eq!(image(d.poll()), red);
     assert_eq!(d.passes.counts(), (2, 0));
     let diagnostics = d.take_validation_messages();

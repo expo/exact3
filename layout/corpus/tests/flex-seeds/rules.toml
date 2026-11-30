@@ -1,0 +1,186 @@
+[main-auto-margins]
+families = ["margins"]
+remove = [["layout.rs", "l.auto_margins > 0 && free > 0", "false"]]
+
+[cross-auto-margins]
+families = ["margins"]
+remove = [["layout.rs", "if item.auto[before] || item.auto[after] {", "if false {"]]
+
+[static-baseline]
+families = ["static", "root"]
+remove = [["layout.rs", "AlignItems::Baseline => AlignItems::Start,", "AlignItems::Baseline => AlignItems::FlexStart,"]]
+
+[text-minimum]
+families = ["text", "keywords"]
+remove = [["item.rs", "self.minimum = Some((suggestion - edges).max(ZERO));", "self.minimum = Some(ZERO);"]]
+
+[keyword-preference]
+families = ["keywords"]
+remove = [["item.rs", "keywords: s.flex_item_keywords,", "keywords: { let mut k = s.flex_item_keywords; k.set_preferred(0, None); k.set_preferred(1, None); k },"]]
+
+[keyword-basis]
+families = ["keywords"]
+remove = [["item.rs", "let basis = match self.keywords.basis() {", "let basis = match None {"]]
+
+[keyword-contribution]
+families = ["keywords"]
+remove = [["intrinsic.rs", "match s.flex_item_keywords.preferred(0) {", "match None {"]]
+
+[fit-content]
+families = ["keywords"]
+remove = [["item.rs", "offer.min(sizes.max_content).max(sizes.min_content)", "sizes.max_content"]]
+
+[row-basis]
+controls = '(Percent\(0\) grow|content row margin width basis 10%)'
+families = ["basis", "margins"]
+remove = [["item.rs", "resolve_length(s.flex_basis, basis[c.main], calc)", "resolve_length(s.flex_basis, c.basis()[c.main], calc)"]]
+
+[column-basis]
+controls = 'content column Percent\(0\)'
+families = ["basis"]
+remove = [["item.rs", "resolve_length(s.flex_basis, basis[c.main], calc)", "resolve_length(s.flex_basis, if c.main == 1 { basis[1].or(Some(ZERO)) } else { basis[0] }, calc)"]]
+
+[percentage-margin]
+families = ["margins"]
+remove = [["item.rs", "resolve_lengths(s.margin, [basis[0]; 4], calc)", "resolve_lengths(s.margin, [c.basis()[0]; 4], calc)"]]
+
+[percentage-preference]
+families = ["margins", "basis"]
+remove = [["item.rs", "resolve_length(s.size[axis], basis[c.main], calc)", "resolve_length(s.size[axis], c.basis()[c.main], calc)"]]
+
+[baseline-line-order]
+families = ["margins", "ratio"]
+remove = [["layout.rs", "let reverse_lines = c.main == 0 && c.flex_reverse[1];", "let reverse_lines = false;"]]
+
+[ratio-cross]
+families = ["ratio"]
+remove = [["item.rs", ".filter(|_| !ratio_content_floor)", ".filter(|_| false)"]]
+
+[keyword-stretch]
+families = ["keywords"]
+remove = [["item.rs", "&& s.flex_item_keywords.preferred(other).is_none()", ""]]
+
+[intrinsic-bounds]
+families = ["ratio"]
+remove = [["intrinsic.rs", "min_content: self.c.metrics.clamp(0, min),", "min_content: min,"],
+          ["intrinsic.rs", "max_content: self.c.metrics.clamp(0, max.max(min)),", "max_content: max.max(min),"]]
+
+[wrapped-column-contribution]
+families = ["ratio"]
+remove = [["item.rs", "&& parent.available[0] == Available::MaxContent", "&& false"]]
+
+[main-minimum-wins]
+families = ["ratio"]
+remove = [["item.rs", "min: self.minimum.unwrap_or(ZERO),", "min: self.minimum.unwrap_or(ZERO).min(self.metrics.max[self.axis].unwrap_or(U::MAX) - self.metrics.edges[self.axis]),"]]
+
+[main-auto-overflow]
+families = ["margins"]
+remove = [["layout.rs", "l.auto_margins > 0 && free > 0", "l.auto_margins > 0"]]
+
+[cross-auto-overflow]
+families = ["margins"]
+remove = [["layout.rs", "free_cross.max(0) / (1 + i64::from(item.auto[after]))", "free_cross / (1 + i64::from(item.auto[after]))"]]
+
+[distributed-overflow]
+families = ["margins"]
+remove = [["alignment.rs", "Self::Around(true) | Self::Evenly(true) => free,", "Self::Around(true) | Self::Evenly(true) => 0,"]]
+
+[row-cross-maximum]
+families = ["ratio"]
+remove = [["item.rs", ".filter(|_| cross_max_caps_content)", ""]]
+
+[center-overflow]
+families = ["margins"]
+remove = [["alignment.rs", "Self::Center(false) => free / 2,", "Self::Center(false) => free.max(0) / 2,"],
+          ["alignment.rs", "Self::Center(true) => free - free / 2,", "Self::Center(true) => free.max(0) - free.max(0) / 2,"]]
+
+[center-reversed-rounding]
+families = ["margins"]
+remove = [["alignment.rs", "Self::Center(true) => free - free / 2,", "Self::Center(true) => free / 2,"]]
+
+[cross-margin-box]
+families = ["margins"]
+remove = [["layout.rs", "i64::from(l.cross.raw()) - i64::from(size[b].raw()) - item.margin_sum(c, b);", "i64::from(l.cross.raw()) - i64::from(size[b].raw());"]]
+
+[main-margin-box]
+families = ["margins"]
+remove = [["layout.rs", "let extras = item.margin_sum(c, a) + i64::from(item.metrics.edges[item.axis].raw());", "let extras = i64::from(item.metrics.edges[item.axis].raw());"]]
+
+[baseline-margin]
+families = ["margins"]
+remove = [["layout.rs", "let ascent = item.baseline + item.margin[before];", "let ascent = item.baseline;"]]
+
+[baseline-synthesized]
+families = ["margins"]
+remove = [["layout.rs", "f.baselines.first.unwrap_or(item.natural)", "f.baselines.first.unwrap_or(ZERO)"]]
+
+[baseline-wrap-reverse]
+families = ["margins"]
+remove = [["layout.rs", "item.natural - baseline", "baseline"]]
+
+[baseline-column]
+families = ["margins"]
+remove = [["layout.rs", "} else if c.reverse[b] {", "} else if false {"]]
+
+[baseline-auto-margins]
+families = ["margins"]
+remove = [["layout.rs", "if item.align == AlignItems::Baseline && !item.auto[before] && !item.auto[after] {", "if item.align == AlignItems::Baseline {"]]
+
+[baseline-line-size]
+families = ["margins"]
+remove = [["layout.rs", "l.cross = l.cross.max(l.ascent.unwrap_or(ZERO) + l.descent);", ""]]
+
+[static-distribution]
+families = ["static", "root"]
+remove = [["alignment.rs", "Self::Center(_) | Self::Around(_) | Self::Evenly(_) => SpaceCenter,", "Self::Center(_) => SpaceCenter,"]]
+
+[static-space]
+families = ["static", "root"]
+remove = [["alignment.rs", "Self::Center(_) | Self::Around(_) | Self::Evenly(_) => SpaceCenter,", "Self::Center(_) | Self::Around(_) | Self::Evenly(_) => Center,"]]
+
+[static-midpoint]
+package = "api"
+families = ["static", "root"]
+remove = [["types.rs", "if in_space && ends_low {", "if false {"]]
+
+[static-containing-direction]
+package = "api"
+families = ["static", "root"]
+remove = [["types.rs", "let reversed = containing.writing.reversed_physical_axes()[axis];", "let reversed = ends_low;"]]
+
+[basis-caps-contribution]
+families = ["basis"]
+remove = [["intrinsic.rs", "value = value.min(base);", ""]]
+
+[basis-floors-contribution]
+families = ["basis"]
+remove = [["intrinsic.rs", "value = value.max(base);", ""]]
+
+[ratio-base]
+families = ["ratio"]
+remove = [["item.rs", ".and_then(|v| metrics.ratio(s, axis, v))", ".and_then(|_| None::<U>)"]]
+
+[minimum-transferred-upper]
+families = ["ratio"]
+remove = [["item.rs", ".and_then(|max| self.metrics.ratio(s, a, max.max(self.metrics.min[cross])))", ".and_then(|_| None::<U>)"]]
+
+[minimum-transferred-size]
+families = ["ratio"]
+remove = [["item.rs", ".and_then(|v| self.metrics.ratio(s, a, v))", ".and_then(|_| None::<U>)"]]
+
+[target-maximum]
+families = ["ratio"]
+remove = [["item.rs", "max: self.metrics.max[self.axis].unwrap_or(U::MAX) - self.metrics.edges[self.axis],", "max: U::MAX - self.metrics.edges[self.axis],"]]
+
+[transferred-cross-bounds]
+families = ["ratio"]
+remove = [["item.rs", ".map(|v| self.metrics.clamp(b, v))", ""]]
+
+[contribution-bounds]
+families = ["ratio"]
+remove = [["intrinsic.rs", "let mut border = item.metrics.clamp(0, value);", "let mut border = value;"]]
+
+[static-offer]
+package = "api"
+families = ["static", "root"]
+remove = [["types.rs", "self.static_space(axis, origin, size).1", "self.static_rect.map_or(size, |r| [r.size.width, r.size.height][axis])"]]

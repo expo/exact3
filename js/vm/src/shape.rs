@@ -588,7 +588,7 @@ impl Realm {
                 return Ok(slot);
             }
         }
-        let before = self.state.fuel;
+        let before = self.remaining;
         #[cfg(debug_assertions)]
         if self.seeded(counts::Seed::NameUnpaid) {
             let mut meter = meter!(self);
@@ -600,7 +600,7 @@ impl Realm {
         let mut meter = meter!(self);
         let slot = self.state.shapes.name_slot(shape, name, atom, &mut meter)?;
         if let Some(key) = key {
-            self.walks.put(shape.0, key, slot, self.state.fuel - before);
+            self.walks.put(shape.0, key, slot, before - self.remaining);
         }
         Ok(slot)
     }
@@ -815,20 +815,43 @@ impl Realm {
         Ok(out)
     }
     pub(super) fn pack_object(&mut self, shape: ShapeId, pairs: &[V], old: Option<V>) -> Run<V> {
-        let mut words = vec![V::number(shape.0 as f64)];
         if shape == DICTIONARY {
-            words.extend_from_slice(pairs)
-        } else {
-            let vals = pairs.iter().copied().skip(1).step_by(2);
-            words.extend(vals.clone().take(INLINE));
-            if pairs.len() / 2 > INLINE {
-                let extra = vals.skip(INLINE).collect::<Vec<_>>();
-                let overflow = self.record(K::Slots, &extra, None)?;
-                self.root(overflow)?;
-                words.push(overflow)
-            }
+            let mut words = Vec::with_capacity(pairs.len() + 1);
+            words.push(V::number(shape.0 as f64));
+            words.extend_from_slice(pairs);
+            return self.record(K::Object, &words, old);
         }
-        self.record(K::Object, &words, old)
+        self.pack_shaped(shape, pairs.chunks_exact(2).map(|p| p[1]), old)
+    }
+
+    pub(super) fn pack_shaped(
+        &mut self,
+        shape: ShapeId,
+        mut values: impl ExactSizeIterator<Item = V>,
+        old: Option<V>,
+    ) -> Run<V> {
+        let mut words = [V::UNDEFINED; INLINE + 2];
+        words[0] = V::number(shape.0 as f64);
+        let inline = values.len().min(INLINE);
+        let blank = self.seeded(counts::Seed::PackedSlotUndefined);
+        for (slot, value) in words[1..1 + inline].iter_mut().zip(values.by_ref()) {
+            *slot = if blank { V::UNDEFINED } else { value };
+        }
+        let mut len = 1 + inline;
+        if let Some(first) = values.next() {
+            let overflow = if values.len() == 0 {
+                self.record(K::Slots, &[first], None)?
+            } else {
+                let mut extra = Vec::with_capacity(1 + values.len());
+                extra.push(first);
+                extra.extend(values);
+                self.record(K::Slots, &extra, None)?
+            };
+            self.root(overflow)?;
+            words[len] = overflow;
+            len += 1;
+        }
+        self.record(K::Object, &words[..len], old)
     }
     /// A shaped object's values in slot order, each after an undefined key.
     pub(super) fn shaped_pairs(&mut self, obj: V) -> Run<Vec<V>> {

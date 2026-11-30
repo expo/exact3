@@ -4,7 +4,7 @@
 macro_rules! calls {
     ($($name:ident($s:ident $(, $arg:ident: $ty:ty)*) -> $result:ty = $body:expr;)*) => {$(
         #[doc = concat!("Session ", stringify!($name), "; poisoned calls refuse except diagnostic reads.")]
-        #[no_mangle]
+        #[cfg_attr(target_arch = "wasm32", no_mangle)]
         pub extern "C" fn $name($s: &mut $crate::Session, $($arg: $ty),*) -> $result { $body }
     )*};
 }
@@ -56,7 +56,7 @@ macro_rules! export {
             output_staged(s) -> u32 = if s.panicked() { 0 } else { s.staged() };
         }
         /// Allocates an empty session; a second session in a wasm instance returns null.
-        #[no_mangle]
+        #[cfg_attr(target_arch = "wasm32", no_mangle)]
         pub extern "C" fn session_new(generation: u32, identity: u64) -> *mut WebSession {
             #[cfg(target_arch = "wasm32")]
             if !$crate::panic::claim() { return std::ptr::null_mut(); }
@@ -65,7 +65,7 @@ macro_rules! export {
         /// Releases a healthy session; poisoned worlds are leaked.
         /// # Safety
         /// The pointer was returned by session_new and is released exactly once.
-        #[no_mangle]
+        #[cfg_attr(target_arch = "wasm32", no_mangle)]
         pub unsafe extern "C" fn session_free(s: *mut WebSession) {
             // The host owns this live Box exclusively; a poisoned world must never drop.
             if !unsafe { &*s }.panicked() { drop(unsafe { Box::from_raw(s) }); }

@@ -1,0 +1,9 @@
+flex-item-margins	Column Rtl WrapReverse FlexStart Baseline Px(5) Auto	1 x 64 384
+flex-item-margins	ColumnReverse Ltr Nowrap End Baseline Percent(7) Auto	1 x 128 562
+flex-item-margins	ColumnReverse Ltr Nowrap SpaceAround Baseline Percent(7) Auto	1 x 192 626
+flex-item-margins	Row Rtl Nowrap End Baseline Percent(7) Auto	1 y 896 5682
+flex-item-margins	Row Rtl Nowrap SpaceAround Baseline Percent(7) Auto	1 y 832 946
+flex-item-margins	Row Rtl Wrap Stretch Baseline Auto Px(4)	2 y 384 1344
+flex-item-margins	RowReverse Ltr Nowrap FlexStart Baseline Percent(7) Auto	1 y 1088 1202
+flex-item-margins	RowReverse Ltr Nowrap SpaceEvenly Baseline Percent(7) Auto	1 y 1024 1138
+flex-item-margins	RowReverse Rtl Wrap FlexEnd Baseline Auto Px(-2)	2 y 384 1344

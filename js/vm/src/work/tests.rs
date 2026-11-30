@@ -1,6 +1,6 @@
 use super::*;
 use exact_js_builtins_core::{Group, Operation};
-use exact_js_vm_api::bytecode::{BytecodeArtifact, Constant, Function, Op};
+use exact_js_vm_api::bytecode::{BytecodeArtifact, Constant, Function, Op, SUSPEND_START};
 use std::time::Instant;
 
 #[derive(Clone, Copy, Debug)]
@@ -14,6 +14,7 @@ enum Case {
     ModuleNamespace,
     ImportOptions,
     ArgumentCount,
+    CloneBuffer,
     NewFunction,
     DefineFields,
     ClassFields,
@@ -30,6 +31,16 @@ enum Case {
     FieldsProxy,
     StepMutated,
     NewFunctionFrame,
+    Suspend,
+    Construct,
+    DefineField,
+    PrivateOp,
+    MaterializeIterator,
+    ForwardingThunk,
+    CallStackClosure,
+    LazyArrayLen,
+    EnsureArray,
+    ObjectFromSpread,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -40,6 +51,22 @@ enum Entry {
 
 mod coverage;
 use coverage::{BUILTINS, OPCODES};
+
+/// The buffer copy of the clone seam, priced as the clone unit prices it.
+struct CopyBuffer;
+impl CloneProvider for CopyBuffer {
+    fn install(&self, realm: &mut Realm, global: V) -> Run<()> {
+        realm.define_structured_clone(global)
+    }
+
+    fn call(&self, cx: &mut CloneContext<'_>, args: &[V]) -> Run<V> {
+        cx.call(args, |cx, value, _| {
+            let bytes = cx.buffer_state(value)?.bytes;
+            cx.pay(bytes)?;
+            cx.buffer(value)
+        })
+    }
+}
 
 struct Local;
 impl Host for Local {
@@ -150,19 +177,100 @@ fn fixture(entry: Entry, case: Case, size: usize) -> (Realm, Vec<V>, V) {
             f.emit(Op::NewModuleNamespace, &[3, 0, args.len() as u32]);
             (args, V::number(size as f64))
         }
+        // A buffer of `size` bytes cloned through the seam by a walk that
+        // pays a unit a byte before the copy, as the clone unit prices it.
+        Case::CloneBuffer => {
+            r.state.cloner = Some(&CopyBuffer);
+            let buffer = r
+                .allocate_bounded_buffer(size, BufferBounds::default())
+                .unwrap();
+            r.root(buffer).unwrap();
+            (vec![buffer], V::number(size as f64))
+        }
         // A function that reads its own argument count, called with `size`
-        // arguments: the helper reads the calling frame.
+        // arguments: the helper or the direct instruction reads the frame.
         Case::ArgumentCount => {
             let (target, out) = (size as u32 + 1, size as u32 + 2);
             f.reg_count = size as u32 + 4;
-            constants.push(Constant::String(b"\0argumentCount".to_vec()));
-            f.emit(Op::CoreGlobal, &[target, 0]);
-            f.emit(Op::Call, &[out, target, out, 0]);
+            if matches!(entry, Entry::Opcode(Op::ArgumentCount)) {
+                f.emit(Op::ArgumentCount, &[out]);
+            } else {
+                constants.push(Constant::String(b"\0argumentCount".to_vec()));
+                f.emit(Op::CoreGlobal, &[target, 0]);
+                f.emit(Op::Call, &[out, target, out, 0]);
+            }
             f.emit(Op::Return, &[out]);
             // The first register is the receiver, which the count excludes.
             let mut args = vec![V::int(7); size + 1];
             args[0] = V::UNDEFINED;
             (args, V::number(size as f64))
+        }
+        Case::Construct => {
+            let mut ctor = Function::new("", 2);
+            ctor.emit(Op::LoadUndef, &[1]);
+            ctor.emit(Op::Return, &[1]);
+            functions.push(ctor);
+            let name = r.text(b"C").unwrap();
+            let src = r.text(b"function C(){}").unwrap();
+            let closure = r
+                .record(
+                    K::Closure,
+                    &[V::int(1), V::UNDEFINED, name, V::int(0), src, V::bool(true)],
+                    None,
+                )
+                .unwrap();
+            r.root(closure).unwrap();
+            f.reg_count = size as u32 + 4;
+            let dst = size as u32 + 2;
+            f.emit(Op::Construct, &[dst, 0, 0, 1, size as u32]);
+            f.emit(Op::IsObject, &[3, dst]);
+            let mut args = vec![V::int(7); size + 1];
+            args[0] = closure;
+            (args, V::bool(true))
+        }
+        Case::DefineField => {
+            let object = r.empty_object().unwrap();
+            let key = r.text(b"field").unwrap();
+            r.root(object).unwrap();
+            r.root(key).unwrap();
+            f.emit(Op::DefineField, &[0, 1, 2]);
+            f.emit(Op::Move, &[3, 2]);
+            (vec![object, key, V::int(7)], V::int(7))
+        }
+        Case::PrivateOp => {
+            let object = r.empty_object().unwrap();
+            let label = r.text(b"#x").unwrap();
+            let sym = r.record(K::Symbol, &[label], None).unwrap();
+            r.root(object).unwrap();
+            r.root(sym).unwrap();
+            let want = match entry {
+                Entry::Opcode(Op::PrivateField) => {
+                    f.emit(Op::PrivateField, &[0, 1, 2]);
+                    f.emit(Op::Move, &[3, 2]);
+                    V::int(7)
+                }
+                Entry::Opcode(Op::PrivateGet) => {
+                    r.define_private_field(object, sym, V::int(7), &mut Local)
+                        .unwrap();
+                    f.emit(Op::PrivateGet, &[3, 0, 1]);
+                    V::int(7)
+                }
+                Entry::Opcode(Op::PrivateSet) => {
+                    r.define_private_field(object, sym, V::int(1), &mut Local)
+                        .unwrap();
+                    f.emit(Op::PrivateSet, &[0, 1, 2]);
+                    f.emit(Op::PrivateGet, &[3, 0, 1]);
+                    V::int(7)
+                }
+                Entry::Opcode(Op::PrivateHas) => {
+                    r.define_private_field(object, sym, V::int(7), &mut Local)
+                        .unwrap();
+                    f.emit(Op::PrivateHas, &[3, 0, 1]);
+                    V::bool(true)
+                }
+                _ => unreachable!(),
+            };
+            (vec![object, sym, V::int(7)], want)
         }
         // One instruction defining `size` fields on an object with none:
         // a literal's named properties, or a class's fields on an instance.
@@ -191,13 +299,93 @@ fn fixture(entry: Entry, case: Case, size: usize) -> (Realm, Vec<V>, V) {
             r.root(array).unwrap();
             let values = V::builtin("array", b"values").unwrap();
             let next = V::builtin("iterator", b"next").unwrap();
-            f.emit(Op::ArrayIterator, &[3, 0, 1]);
             if matches!(case, Case::ArrayIterator) {
+                f.emit(Op::ArrayIterator, &[3, 0, 1]);
                 f.emit(Op::IsObject, &[3, 3]);
+                (vec![array, values, next], V::bool(true))
             } else {
-                f.emit(Op::NativeIterator, &[3, 3, 2]);
+                let iter = r
+                    .record(
+                        K::Iterator,
+                        &[array, V::int(arrays::ITER_VALUES), V::int(0)],
+                        None,
+                    )
+                    .unwrap();
+                r.root(iter).unwrap();
+                f.emit(Op::NativeIterator, &[3, 0, 1]);
+                (vec![iter, next], V::bool(true))
             }
-            (vec![array, values, next], V::bool(true))
+        }
+        Case::MaterializeIterator => {
+            let array = r.record(K::Array, &vec![V::int(7); size], None).unwrap();
+            r.root(array).unwrap();
+            f.emit(Op::MaterializeIterator, &[3, 0, 1, 2]);
+            f.emit(Op::IsObject, &[3, 3]);
+            (vec![array, V::bool(true), V::int(0)], V::bool(true))
+        }
+        Case::ForwardingThunk | Case::CallStackClosure => {
+            let mut fwd = Function::new("", 4);
+            fwd.emit(Op::LoadUndef, &[2]);
+            fwd.emit(Op::CallMethod, &[3, 1, 2, 3, 0]);
+            fwd.emit(Op::Return, &[3]);
+            let mut thunk = Function::new("", 2);
+            thunk.upvalues = 1;
+            thunk.emit(Op::LoadUpvalue, &[1, 0]);
+            thunk.emit(Op::Return, &[1]);
+            functions.push(fwd);
+            functions.push(thunk);
+            let name = r.text(b"fwd").unwrap();
+            let src = r.text(b"(f)=>f()").unwrap();
+            let closure = r
+                .record(
+                    K::Closure,
+                    &[
+                        V::int(1),
+                        V::UNDEFINED,
+                        name,
+                        V::int(1),
+                        src,
+                        V::bool(false),
+                    ],
+                    None,
+                )
+                .unwrap();
+            r.root(closure).unwrap();
+            if matches!(case, Case::ForwardingThunk) {
+                f.emit(Op::IsForwardingThunk, &[3, 0]);
+                (vec![closure], V::bool(true))
+            } else {
+                f.emit(Op::CallStackClosure, &[3, 0, 2, 1, 1]);
+                (vec![closure, V::int(42)], V::int(42))
+            }
+        }
+        Case::LazyArrayLen => {
+            f.emit(Op::LazyArrayLen, &[3, 0]);
+            (vec![V::UNDEFINED], V::int(0))
+        }
+        Case::EnsureArray => {
+            f.emit(Op::EnsureArray, &[0]);
+            f.emit(Op::IsObject, &[3, 0]);
+            (vec![V::UNDEFINED], V::bool(true))
+        }
+        Case::ObjectFromSpread => {
+            let source = r.empty_object().unwrap();
+            r.root(source).unwrap();
+            for i in 0..size / 2 {
+                r.named(source, format!("src-{i:04}").as_bytes(), V::int(7))
+                    .unwrap();
+            }
+            let added = size - size / 2;
+            for i in 0..added {
+                constants.push(Constant::String(format!("add-{i:04}").into_bytes()));
+            }
+            shapes.push((0..added as u32).collect());
+            f.reg_count = added as u32 + 4;
+            f.emit(Op::ObjectFromSpread, &[3, 0, 0, 1, added as u32]);
+            f.emit(Op::IsObject, &[3, 3]);
+            let mut args = vec![V::int(9); added + 1];
+            args[0] = source;
+            (args, V::bool(true))
         }
         // One instruction copying an ordinary object of `size` properties
         // onto an object with none.
@@ -377,6 +565,19 @@ fn fixture(entry: Entry, case: Case, size: usize) -> (Realm, Vec<V>, V) {
             f.emit(Op::IteratorStep, &[3, 0, 1, 2]);
             (vec![iterator, V::int(0), V::UNDEFINED], V::int(size as i32))
         }
+        // A generator's start with `size` registers live where it resumes,
+        // none written before it, so no earlier instruction pays for them:
+        // its state record holds them, and the start pays for each.
+        Case::Suspend => {
+            let first = 4;
+            f.reg_count = first + size as u32 + 1;
+            f.emit(Op::Suspend, &[1, 2, 1, 0, SUSPEND_START]);
+            f.emit(Op::NewArray, &[3]);
+            for i in 0..size as u32 {
+                f.emit(Op::ArrayPush, &[3, first + i]);
+            }
+            (vec![], V::bool(true))
+        }
         Case::ImportOptions => {
             let attrs = dictionary(&mut r, size);
             r.root(attrs).unwrap();
@@ -459,6 +660,10 @@ fn measure(
             .and_then(|answer| {
                 if matches!(case, Case::EnumerateKeys) {
                     r.array_length(answer).map(|len| V::number(len as f64))
+                } else if matches!(case, Case::CloneBuffer) {
+                    assert_ne!(answer, args[0]);
+                    r.buffer_bytes(answer)
+                        .map(|bytes| V::number(bytes.len() as f64))
                 } else {
                     Ok(answer)
                 }
@@ -478,6 +683,13 @@ fn measure(
                         .heap
                         .bytes(answer)
                         .map(|bytes| V::number(words(bytes) as f64)),
+                    Case::Suspend => {
+                        // The record holds every live register; past the
+                        // liveness bound, every register.
+                        let record = r.word(answer, K::Generator, 1)?;
+                        let words = r.state.heap.bytes(record)?.len() / 8;
+                        Ok(V::bool(words - 4 >= size))
+                    }
                     _ => Ok(answer),
                 }
             }),
@@ -525,19 +737,30 @@ fn seeded_operations_pay_before_work() {
     for (entry, case) in instructions.chain(builtins) {
         exercised += 1;
         let sizes = match case {
-            Case::StringEqual | Case::ShapeLookup | Case::ElementIndex => [768, 6144],
+            Case::StringEqual | Case::ShapeLookup | Case::ElementIndex | Case::Suspend => {
+                [768, 6144]
+            }
             Case::DictionaryDelete
             | Case::EnumerateKeys
             | Case::ModuleNamespace
             | Case::ImportOptions
             | Case::ArrayAt
             | Case::ArgumentCount
+            | Case::CloneBuffer
             | Case::NewFunction
             | Case::ArrayIterator
             | Case::NativeIterator
-            | Case::SpreadObject => [16, 128],
+            | Case::SpreadObject
+            | Case::Construct
+            | Case::DefineField
+            | Case::PrivateOp
+            | Case::MaterializeIterator
+            | Case::ForwardingThunk
+            | Case::CallStackClosure
+            | Case::LazyArrayLen
+            | Case::EnsureArray => [16, 128],
             // A run holds at most 64 fields.
-            Case::DefineFields => [16, 64],
+            Case::DefineFields | Case::ObjectFromSpread => [16, 64],
             Case::ClassFields
             | Case::Step
             | Case::SpreadProxy
@@ -556,7 +779,14 @@ fn seeded_operations_pay_before_work() {
                 Case::ArrayAt
                 | Case::ArgumentCount
                 | Case::ArrayIterator
-                | Case::NativeIterator => bounded_at(reading, spent),
+                | Case::NativeIterator
+                | Case::DefineField
+                | Case::PrivateOp
+                | Case::MaterializeIterator
+                | Case::ForwardingThunk
+                | Case::CallStackClosure
+                | Case::LazyArrayLen
+                | Case::EnsureArray => bounded_at(reading, spent),
                 Case::ElementIndex => true,
                 _ => reading.work >= size as u64,
             };
@@ -570,7 +800,17 @@ fn seeded_operations_pay_before_work() {
             }
             let budget = u64::from(!matches!(
                 case,
-                Case::ArrayAt | Case::ArgumentCount | Case::ArrayIterator | Case::NativeIterator
+                Case::ArrayAt
+                    | Case::ArgumentCount
+                    | Case::ArrayIterator
+                    | Case::NativeIterator
+                    | Case::DefineField
+                    | Case::PrivateOp
+                    | Case::MaterializeIterator
+                    | Case::ForwardingThunk
+                    | Case::CallStackClosure
+                    | Case::LazyArrayLen
+                    | Case::EnsureArray
             ));
             let (stopped, _, refused, _) = measure(entry, case, size, budget, false);
             if stopped != Err(Failure::Limit(LimitKind::Fuel)) || refused.unpaid != 0 {
@@ -580,6 +820,42 @@ fn seeded_operations_pay_before_work() {
     }
     assert_eq!(exercised, OPCODES.len() + BUILTINS.len());
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// The run loop's string step pays before it compares, on the loop's own
+/// path: with one unit left, two distinct equal strings of 768 bytes stop
+/// the call before a byte is compared, and with ample fuel the step's work
+/// is paid as it is done, the instruction never leaving the loop. Seeded:
+/// the step that compares, then checks its surcharge, is refused.
+#[test]
+fn seeded_a_string_step_that_compares_before_paying_is_refused() {
+    for (seed, budget, refused) in [(0, 1, false), (0, 1000, false), (4, 1, true)] {
+        let (mut r, args, expected) = fixture(Entry::Opcode(Op::StrictEq), Case::StringEqual, 768);
+        r.string_seed = seed;
+        r.remaining = budget;
+        r.work_reading.set(Some(Reading {
+            start: r.state.fuel,
+            ..Reading::default()
+        }));
+        let result = r.run(0, V::UNDEFINED, &args, &mut Local);
+        let reading = r.work_reading.get().unwrap();
+        let want = if budget == 1 {
+            Err(Failure::Limit(LimitKind::Fuel))
+        } else {
+            Ok(expected)
+        };
+        assert_eq!(result, want, "seed {seed} at {budget}");
+        assert_eq!(
+            reading.unpaid != 0,
+            refused,
+            "seed {seed} at {budget}: {reading:?}"
+        );
+        if budget > 1 {
+            assert_eq!(reading.work, 768);
+        }
+        let general = r.state.counts.general[Op::StrictEq as usize].get();
+        assert_eq!(general, 0, "the comparison left the loop");
+    }
 }
 
 /// The instructions whose work grows with a size, and the sizes read: a
@@ -793,7 +1069,7 @@ fn a_run_of_fields_is_one_batch_and_keeps_no_root() {
     r.regs = args.clone();
     r.remaining = 1 << 40;
     let roots = r.roots.len();
-    r.define_fields(args[0], 0, 1, &mut Local).unwrap();
+    r.define_fields(args[0], 0, 1, false, &mut Local).unwrap();
     assert_eq!(r.roots.len(), roots);
     assert_eq!(r.field_count(args[0]).unwrap(), 65);
 }

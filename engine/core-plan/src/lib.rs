@@ -7,44 +7,107 @@ mod catalog;
 pub use catalog::CATALOGUE;
 /// Whether the selected scene catalogue publishes image nodes.
 pub use catalog::IMAGE_NODES;
+pub mod baked;
 mod code;
 mod computed;
+pub mod paint;
+mod paint_field;
 pub use computed::{
-    bind_style, display_forms, forms, BoundStyle, Declaration, StyleLink, StyleUnit,
+    bind_border, bind_painted_style, bind_style, display_forms, forms, literal_value, BoundStyle,
+    Declaration, StyleLink, StyleUnit,
 };
 pub use exact_core::style_ir::{Direction, StyleValue};
 pub use exact_core_data::{
-    Capability as WorkCapability, Events as WorkEvents, Issued as IssuedCall, IssuedHttp,
-    Target as WorkTarget, TicketState, SOURCES,
+    Capability as WorkCapability, Due, Events as WorkEvents, Issued as IssuedCall, IssuedHttp,
+    Target as WorkTarget, TicketState,
 };
-pub use exact_core_eval::untyped;
+pub use exact_core_eval::{untyped, ReadSite, Trap};
 mod field;
+mod panels;
 mod regions;
 mod sites;
 mod state;
+pub use exact_kernel::style::metrics::Column as StyleColumn;
 pub use sites::{button_box, needs_clips, Site};
-pub use state::{boot_product, boot_selected, direct, needs_session, ActionError, Session};
+pub use state::{
+    boot_product, boot_selected, direct, needs_session, ActionError, Session, MAX_CLOCK,
+};
+/// The source book and optional current-time scheduler named by a generated product.
+pub struct SourceLinks {
+    lower: exact_core_data::DataLink,
+    sends: bool,
+    calls: bool,
+    schedule: Option<&'static state::scheduled::Schedule>,
+}
+
+impl SourceLinks {
+    pub fn has_schedule(&self) -> bool {
+        self.schedule.is_some()
+    }
+}
+
+pub const READS: &SourceLinks = &SourceLinks {
+    lower: exact_core_data::READS,
+    sends: false,
+    calls: false,
+    schedule: None,
+};
+pub const CALL_SENDS: &SourceLinks = &SourceLinks {
+    lower: exact_core_data::SOURCES,
+    sends: true,
+    calls: true,
+    schedule: None,
+};
+pub const HTTP_SENDS: &SourceLinks = &SourceLinks {
+    lower: exact_core_data::HTTP_SENDS,
+    sends: true,
+    calls: false,
+    schedule: None,
+};
+pub const SOURCES: &SourceLinks = &SourceLinks {
+    schedule: Some(state::scheduled::SCHEDULE),
+    ..*CALL_SENDS
+};
+pub const SCHEDULED_HTTP_SENDS: &SourceLinks = &SourceLinks {
+    schedule: Some(state::scheduled::SCHEDULE),
+    ..*HTTP_SENDS
+};
+
 #[derive(Clone, Copy)]
 pub struct Links {
+    /// The host may name a metric column distinct from its typography column.
+    pub style_column: Option<StyleColumn>,
     pub body: BodyLink,
     /// The session's layout driver over the solvers of LLP 1186: present exactly when the
     /// plan has a node or a region, and built from the solvers the plan's boxes use.
     pub layout: Option<exact_core::layout_seam::LayoutDriverFactory>,
     /// Present exactly when the plan needs a session.
     pub run: Option<RunLink>,
-    pub styles: Option<StyleUnit>,
+    pub styles: Option<&'static StyleUnit>,
     /// Present exactly when the plan has a router.
     pub routes: Option<RouteLinks>,
     /// Present exactly when the plan has a keyed region.
     pub regions: Option<RegionLinks>,
     /// Present exactly when the plan has a scroll view or an overflow declaration.
     pub clips: Option<ClipUnit>,
-    /// Lower sources only in a product whose plan has resources or declared HTTP rows.
-    pub data: Option<exact_core_data::DataLink>,
+    /// Present for a resource, declared fetch, or action that sends.
+    pub data: Option<&'static SourceLinks>,
     pub fetches: Option<exact_core_data::FetchLink>,
     /// Present exactly when the plan has a theme.
     pub theme: Option<ThemeLink>,
+    /// Present exactly when a node carries a property as a column.
+    pub columns: Option<&'static ColumnLink>,
 }
+mod columns;
+/// A repeated row's or an arm's field, published on its node.
+pub type Repeated = fn(
+    exact_core::scene_delta::Field,
+    &mut exact_core::Turn<'_>,
+    exact_core::SlotId,
+    Option<&exact_plan::Value>,
+) -> Result<(), exact_core::CoreFault>;
+use columns::rule_of;
+pub use columns::{carried_kind, needs_columns, repeated_through, ColumnLink, COLUMNS};
 /// A theme's fixed colour entry by name; a product whose plan has no theme names none.
 #[derive(Clone, Copy)]
 pub struct ThemeLink {
@@ -68,12 +131,29 @@ pub type LaunchRoute =
 #[derive(Clone, Copy)]
 pub struct RouteLinks {
     pub launch: LaunchRoute,
-    pub router: fn(&exact_core_eval::routes::Routes, &exact_plan::Value) -> bool,
+    /// Whether a turn may commit this router value.
+    pub router: RouterCheck,
+    /// An engine's check of the same value by its location table. It stands beside the
+    /// product's and replaces nothing: a turn commits a router both admit.
+    pub location: Option<RouterCheck>,
 }
+pub type RouterCheck = fn(&Plan, &exact_core_eval::routes::Routes, &exact_plan::Value) -> bool;
 pub const ROUTES: RouteLinks = RouteLinks {
     launch: exact_core_eval::routes::Routes::from_launch,
-    router: |routes, value| routes.router(value).is_some(),
+    router: |_, routes, value| routes.router(value).is_some(),
+    location: None,
 };
+impl RouteLinks {
+    fn admits(
+        &self,
+        plan: &Plan,
+        routes: &exact_core_eval::routes::Routes,
+        value: &exact_plan::Value,
+    ) -> bool {
+        (self.router)(plan, routes, value)
+            && self.location.is_none_or(|check| check(plan, routes, value))
+    }
+}
 /// The scroll view's clip lowering: the kernel's overflow names and its rule for two
 /// axes. A product whose plan has neither a scroll view nor an overflow names none.
 #[derive(Clone, Copy)]
@@ -90,7 +170,8 @@ pub type RunLink = fn(
     &Plan,
     &mut dyn exact_core_eval::Scope,
 ) -> Result<exact_plan::Value, exact_core_eval::Trap>;
-pub type RegionShape = fn(&Plan) -> Result<(), &'static str>;
+pub type RegionShape =
+    fn(&Plan, Option<&'static StyleUnit>, Option<&'static ColumnLink>) -> Result<(), &'static str>;
 /// The keyed region operations; a product without a region names none.
 #[derive(Clone, Copy)]
 pub struct RegionLinks {
@@ -99,7 +180,12 @@ pub struct RegionLinks {
     pub interval: fn(&Plan) -> Option<exact_core::keyed::schedule::Interval<exact_plan::NodesId>>,
     /// The lowered program, erased so that a product without a region instantiates
     /// none of its drop or render code.
-    pub lower: fn(&Plan, BodyLink) -> Result<Box<dyn std::any::Any>, String>,
+    pub lower: fn(
+        &Plan,
+        BodyLink,
+        Option<&'static StyleUnit>,
+        Option<&'static ColumnLink>,
+    ) -> Result<Box<dyn std::any::Any>, String>,
     pub render: RegionRender,
     /// Kept rows, selected for a plan with a keyed region only: a product whose regions
     /// are all conditional links and runs none of their code.
@@ -158,9 +244,13 @@ pub type RegionRender = fn(
     exact_core_eval::Trap,
 >;
 pub const REGIONS: RegionLinks = RegionLinks {
-    shape: |p| regions::shape(p).map(drop),
+    shape: |p, styles, columns| regions::shape(p, styles, columns).map(drop),
     interval: exact_core_regions::template::interval,
-    lower: |p, body| Ok(Box::new(regions::shape(p)?.lower_forest(p, body)?)),
+    lower: |p, body, styles, columns| {
+        Ok(Box::new(
+            regions::shape(p, styles, columns)?.lower_forest(p, body)?,
+        ))
+    },
     render: |program, p, scope, live, locals| {
         let forest: &exact_core_regions::template::Forest = program
             .downcast_ref()
@@ -198,6 +288,13 @@ pub const KEYED_REGIONS: RegionLinks = RegionLinks {
 };
 
 impl Links {
+    pub const fn in_column(self, column: StyleColumn) -> Self {
+        Self {
+            style_column: Some(column),
+            ..self
+        }
+    }
+
     pub fn admit(self, p: &Plan) -> Result<Admission, String> {
         inspect(p, support::lookup, &mut code::Scan::default(), self)
     }
@@ -217,6 +314,13 @@ use std::collections::BTreeMap;
 use support::Lower;
 
 pub use exact_core::vm::{Admission, Counts};
+
+/// The core operand for a schema style row, from the same table admission and mount read.
+pub use translate::linked_literal;
+
+pub fn style_operand(id: exact_kernel::StyleId) -> Option<exact_core::style_ir::StylePropId> {
+    support::lookup(&format!("style.{}", id.name()))?.style()
+}
 
 fn binding_name(b: &BindingsRow) -> String {
     let (kind, rows) = match b.kind {
@@ -257,7 +361,8 @@ fn inspect_selected<const DATA: bool>(
     let mut a = Admission::default();
     let sources = DATA.then(|| Sources::new(p));
     let mut mapped = |key: String, n| {
-        let supported = lookup(&key).is_some();
+        let supported =
+            lookup(&key).is_some() || (DATA && support::MUTATION_WORK.contains(&key.as_str()));
         a.count(key, n, supported);
     };
     if DATA {
@@ -323,8 +428,11 @@ fn inspect_selected<const DATA: bool>(
     }
     catalog::header(p, &mut |key| mapped(format!("header.{key}"), 1));
     catalog::features(p, &mut |key| mapped(key, 1));
-    let mutation_slots: std::collections::BTreeSet<_> =
-        p.mutations.iter().map(|m| m.slot).collect();
+    let mutation_slots: std::collections::BTreeSet<_> = if DATA {
+        p.mutations.iter().map(|m| m.slot).collect()
+    } else {
+        Default::default()
+    };
     p.each_code(&mut |body| {
         scan.walk(p.code(body), |i| {
             mapped(format!("opcode.{:?}", i.op), 1);
@@ -334,7 +442,10 @@ fn inspect_selected<const DATA: bool>(
             if i.op == exact_plan::Opcode::Command {
                 mapped(format!("command.{}", p.str(i.string.unwrap())), 1);
             }
-            if i.op == Opcode::StoreSlot && mutation_slots.contains(&SlotsId(i.operand as u32)) {
+            if DATA
+                && i.op == Opcode::StoreSlot
+                && mutation_slots.contains(&SlotsId(i.operand as u32))
+            {
                 mapped("mutations.assigned".into(), 1);
             }
             if i.op == exact_plan::Opcode::Send {
@@ -345,14 +456,29 @@ fn inspect_selected<const DATA: bool>(
                 if i.operand >= 1 << 24 || i.string.unwrap().0 >= 1 << 24 {
                     mapped("send.operand-range".into(), 1);
                 }
-                let signature = p.sources.iter().find(|s| Some(s.name) == i.string);
-                let mutation = p.mutations.get(i.operand as usize);
-                if signature.is_some_and(|s| {
-                    u64::from(s.params.len) != i.third || mutation.is_none_or(|m| m.ty != s.ty)
-                }) {
-                    mapped("send.signature".into(), 1);
-                }
                 let kind = sources.kind(p.str(i.string.unwrap()));
+                let mutation = p.mutations.get(i.operand as usize);
+                if matches!(kind, "sources" | "fetches") {
+                    let signature = p.sources.iter().find(|s| Some(s.name) == i.string);
+                    if signature.is_none_or(|s| {
+                        u64::from(s.params.len) != i.third || mutation.is_none_or(|m| m.ty != s.ty)
+                    }) {
+                        mapped("send.signature".into(), 1);
+                    }
+                }
+                let scheduled = mutation
+                    .is_some_and(|m| m.then.is_some() || m.mode == exact_plan::MutationMode::Queue);
+                if scheduled {
+                    mapped("send.scheduled".into(), 1);
+                }
+                if links
+                    .data
+                    .is_none_or(|d| !d.sends || (kind == "sources" && !d.calls))
+                {
+                    mapped("send.unlinked".into(), 1);
+                } else if scheduled && links.data.is_some_and(|d| d.schedule.is_none()) {
+                    mapped("send.schedule-unlinked".into(), 1);
+                }
                 for prefix in ["send", "completion"] {
                     mapped(format!("{prefix}.{kind}"), 1);
                 }
@@ -449,7 +575,10 @@ fn inspect_selected<const DATA: bool>(
         mapped("derives.cycle".into(), 1);
     }
     if !p.regions.is_empty() {
-        if let Err(reason) = shape.ok_or("regions.unlinked").and_then(|check| check(p)) {
+        if let Err(reason) = shape
+            .ok_or("regions.unlinked")
+            .and_then(|check| check(p, styles, links.columns))
+        {
             mapped(reason.into(), 1);
         }
     }
@@ -460,20 +589,25 @@ fn inspect_selected<const DATA: bool>(
         if b.kind == BindingKind::Style && !b.written {
             mapped("style-binding.implied".into(), 1);
         }
-        let rule = lookup(&key);
+        let rule = lookup(&key).or_else(|| columns::column(&b, links.columns));
         let mut constant = None;
         let mut computed_style = false;
         if let Some(rule) = rule {
             match scan.literal(p.code(b.expr)) {
                 Ok(value) => {
-                    constant = translate::binding(
-                        p,
-                        &b,
-                        rule,
-                        value,
-                        styles.map(|unit| unit.parse),
-                        links.theme,
-                    );
+                    constant = translate::binding(p, &b, rule, value, links);
+                    if matches!(constant, Some(translate::Binding::Linked(..)))
+                        && styles.and_then(|s| s.baked).is_none()
+                    {
+                        mapped("style-literal.unlinked".into(), 1);
+                    }
+                    if (matches!(rule, Lower::Paint(_))
+                        && !matches!(constant, Some(translate::Binding::NoLayout))
+                        || matches!(rule, Lower::PlaceholderColour))
+                        && styles.and_then(|s| s.paint).is_none()
+                    {
+                        mapped("paint.unlinked".into(), 1);
+                    }
                     if constant.is_none() {
                         mapped(format!("value.{key}"), 1);
                     }
@@ -492,14 +626,11 @@ fn inspect_selected<const DATA: bool>(
                     {
                         mapped("value.prop.href".into(), 1);
                     }
-                    computed_style = rule.style().is_some()
-                        && styles.and_then(|unit| unit.prepare(p, &b)).is_some();
-                    if matches!(rule, Lower::EmptyShadow) {
-                        mapped("value.style.box_shadow".into(), 1);
-                    }
+                    let paint = matches!(rule, Lower::Paint(_));
+                    computed_style = (rule.style().is_some() || paint)
+                        && styles.and_then(|unit| unit.prepare(p, &b, paint)).is_some();
                     if !computed_style
-                        && !matches!(rule, Lower::Property(_))
-                        && !matches!(rule, Lower::EmptyShadow)
+                        && !matches!(rule, Lower::Property(_) | Lower::Column(..))
                         && exact_core_eval::supported_opcode(op)
                     {
                         mapped("style-binding.computed".into(), 1);
@@ -542,7 +673,29 @@ fn inspect_selected<const DATA: bool>(
     }
     for (i, n) in p.nodes.iter().enumerate() {
         if control_ancestors.contains(&(i as u32))
-            && n.bindings.iter().any(|id| bindings[id.0 as usize].3)
+            && n.bindings.iter().any(|id| {
+                use exact_core::style_ir::StylePropId as P;
+                let (_, rule, _, computed) = &bindings[id.0 as usize];
+                *computed
+                    && match rule.and_then(Lower::style) {
+                        Some(
+                            P::COLOR
+                            | P::FONT_SIZE
+                            | P::WEIGHT
+                            | P::TEXT_ALIGN
+                            | P::DIRECTION
+                            | P::LINE_HEIGHT
+                            | P::FONT_STYLE
+                            | P::FONT_VARIANT_NUMERIC
+                            | P::FONT_FAMILY,
+                        ) => true,
+                        Some(P::APPEARANCE) => matches!(
+                            catalog::name(catalog::NODES, n.node_type.into()),
+                            Some("Control" | "Pressable" | "TextInput")
+                        ),
+                        _ => false,
+                    }
+            })
         {
             mapped("style-binding.control-inheritance".into(), 1);
         }
@@ -635,11 +788,15 @@ fn inspect_selected<const DATA: bool>(
         let declarations = n.bindings.iter().map(|id| {
             let (key, rule, literal, _) = &bindings[id.0 as usize];
             let value = match literal {
-                Some(translate::Binding::Style(_, v)) => Some(*v),
+                Some(translate::Binding::Style(_, v) | translate::Binding::Linked(_, v)) => {
+                    Some(*v)
+                }
                 _ => None,
             };
             BindingUse {
                 name: key,
+                computed: matches!(rule, Some(Lower::Style(_) | Lower::Paint(_)))
+                    .then_some(literal.is_none()),
                 style: rule.and_then(|r| r.style()).map(|p| (p, value)),
                 text: matches!(rule, Some(Lower::Property(support::Field::Text))),
                 written: p.binding(id).written,
@@ -647,9 +804,16 @@ fn inspect_selected<const DATA: bool>(
         });
         let parent = exact_core_regions::template::layout_parent;
         let direct_child = parent(p, &n).is_none_or(|id| parent(p, &p.node(id)).is_none());
-        boxes.push(BoxStyle::inspect(kind, direct_child, declarations, |key| {
-            mapped(key, 1)
-        }));
+        let mut box_style =
+            BoxStyle::inspect(kind, direct_child, declarations, |key| mapped(key, 1));
+        for id in n.bindings.iter() {
+            if let Some(translate::Binding::Paint(paint::PaintField::Border(side))) =
+                bindings[id.0 as usize].2
+            {
+                box_style.fixed_border_colours |= 1 << side;
+            }
+        }
+        boxes.push(box_style);
     }
     let layout_parent = |i: usize| {
         let n = p.node(exact_plan::NodesId(i as u32));
@@ -691,15 +855,37 @@ fn inspect_selected<const DATA: bool>(
         p.regions
             .iter()
             .filter_map(|r| r.parent.map(|n| n.0 as usize)),
+        cfg!(not(target_os = "ios")),
         |key| mapped(key.into(), 1),
     );
+    if let Some(columns) = links.columns {
+        (columns.admit)(p, &mut a);
+    }
     Ok(a)
 }
 
 struct Sources<'a>(BTreeMap<&'a str, &'static str>);
 
+/// A refused boot's detail: a solver's or the style's refusal by its public name, which the
+/// host maps to its fix, and any other by its verdict.
+pub(crate) fn boot_refused(e: exact_core::CoreVerdict) -> String {
+    use exact_core::{CoreFault, CoreVerdict, RefusalCause};
+    match e {
+        CoreVerdict::Refused(RefusalCause::Fault(CoreFault::LayoutRefused(key))) => {
+            key.key().into()
+        }
+        e => format!("core boot refused: {e:?}"),
+    }
+}
+
+/// A resource or fetch declaration needs a work book independently of action bodies.
 pub fn needs_data(plan: &Plan) -> bool {
     !plan.resources.is_empty() || !plan.fetches.is_empty()
+}
+
+/// The work book is also needed when a decoded action sends to an app source.
+pub fn uses_data(plan: &Plan, used: &Counts) -> bool {
+    needs_data(plan) || used.contains_key("opcode.Send")
 }
 
 impl<'a> Sources<'a> {
@@ -742,12 +928,16 @@ mod dynamic_style;
 /// The dynamic loader's links, for this crate's own tests.
 #[cfg(test)]
 const DYNAMIC: Links = Links {
+    style_column: Some(StyleColumn::Web),
     layout: Some(exact_core_layout::driver_all_without_inline),
     body: exact_core_eval::lower,
     run: Some(exact_core_eval::run),
-    styles: Some(StyleUnit {
+    styles: Some(&StyleUnit {
+        metric: Some(dynamic_style::metric),
+        baked: Some(baked::prepare),
+        paint: Some(&paint::BOUND),
         parse: dynamic_style::parse,
-        bind: Some(bind_style),
+        bind: Some(bind_painted_style),
     }),
     routes: Some(ROUTES),
     regions: Some(KEYED_REGIONS),
@@ -755,6 +945,7 @@ const DYNAMIC: Links = Links {
     data: Some(SOURCES),
     fetches: None,
     theme: Some(THEME),
+    columns: Some(&COLUMNS),
 };
 #[cfg(test)]
 fn admit(plan: &Plan) -> Result<Admission, String> {

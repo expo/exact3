@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Computed paragraph properties</title>
+<style>
+#outer { width:400px }
+#paragraph { width:200px; white-space:pre; font:16px monospace }
+</style>
+<div id="outer"><div id="paragraph"></div></div>
+<pre id="readings"></pre>
+<script>
+const rows = [];
+const rect = (text, start) => {
+    paragraph.textContent = text;
+    const range = document.createRange();
+    range.setStart(paragraph.firstChild, start);
+    range.setEnd(paragraph.firstChild, start + 1);
+    return range.getBoundingClientRect();
+};
+const x = (s, i) => (rect(s, i).left - paragraph.getBoundingClientRect().left) * 64;
+for (const indent of ["13px", "-7px", "12.5%", "calc(5% + 2px)"]) {
+    paragraph.style.textIndent = indent;
+    rows.push(["indent", indent, x("x\nx", 0), x("x\nx", 2)]);
+}
+paragraph.style.textIndent = "";
+const canvas = document.createElement("canvas").getContext("2d");
+canvas.font = "16px monospace";
+const space = canvas.measureText(" ").width;
+for (const tab of ["0", "1", "2", "3.5", "8", "13px", "28.5px", "30px"]) {
+    paragraph.style.tabSize = tab;
+    rows.push(["tab", tab, space, x("\tx", 1), x("\t\tx", 2), x("xxx\tx", 4)]);
+}
+for (const value of ["1.5", "150%", "calc(50% + 5px)", "13px"]) {
+    outer.style.fontSize = "20px";
+    outer.style.lineHeight = value;
+    paragraph.style.lineHeight = "inherit";
+    for (const size of [8, 20, 40]) {
+        paragraph.style.fontSize = size + "px";
+        paragraph.textContent = "x\nx";
+        rows.push(["height", value, size, paragraph.getBoundingClientRect().height * 64]);
+    }
+}
+readings.textContent = rows.map(r => r.join("\t")).join("\n");
+</script>

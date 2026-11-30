@@ -78,6 +78,24 @@ pub fn compare_all(expected: &Frames, actual: &Frames) -> Comparison {
     compare_with(expected, actual, || {})
 }
 
+/// An inline box the browser measured in pieces for which the engine
+/// published none.
+fn unpublished(want: &Frame, got: &Frame) -> bool {
+    want.pieces
+        .as_ref()
+        .is_some_and(|pieces| !pieces.is_empty())
+        && got.pieces.as_ref().is_none_or(|pieces| pieces.is_empty())
+}
+
+/// The unpublished inline boxes of the whole frame list, wherever its
+/// first difference stands.
+pub fn unpublished_in(expected: &Frames, actual: &Frames) -> Vec<usize> {
+    let both = expected.iter().zip(actual).enumerate();
+    both.filter(|(_, pair)| matches!(pair, (Some(want), Some(got)) if unpublished(want, got)))
+        .map(|(node, _)| node)
+        .collect()
+}
+
 const RECT: [&str; 4] = ["x", "y", "width", "height"];
 const PIECE: [&str; 4] = ["piece-x", "piece-y", "piece-width", "piece-height"];
 const LINE: [&str; 4] = ["line-x", "line-y", "line-width", "line-height"];
@@ -133,7 +151,7 @@ fn compare_with(
             match (expected, actual) {
                 (Some(want), Some(got)) if want.inline() => {
                     let pieces = got.pieces.as_deref().unwrap_or_default();
-                    if pieces.is_empty() && !want.pieces.as_ref().unwrap().is_empty() {
+                    if self::unpublished(want, got) {
                         unpublished += 1;
                     } else if let Some(d) = rects(
                         &mut change,
@@ -392,6 +410,16 @@ mod tests {
         engine[1].as_mut().unwrap().text.as_mut().unwrap()[1][1] += 64;
         let later = compare_all(&browser, &engine);
         assert_eq!(later.unpublished, 1);
+        // A difference before the span ends the comparison before it; the
+        // count over the whole list still holds it.
+        engine[0].as_mut().unwrap().rect[0] += 1;
+        let earlier = compare_all(&browser, &engine);
+        assert_eq!(earlier.difference.unwrap().node, 0);
+        assert_eq!(
+            (earlier.unpublished, unpublished_in(&browser, &engine)),
+            (0, vec![1])
+        );
+        engine[0].as_mut().unwrap().rect[0] -= 1;
         assert_eq!(
             later.difference.map(|d| d.to_string()),
             Some("2 height 64 65".into())

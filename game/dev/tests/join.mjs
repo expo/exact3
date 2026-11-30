@@ -25,7 +25,11 @@ if (argv.includes('--seeds')) {
   for (const name of ['', 'table-bake', ...Object.keys(seedReasons)]) {
     const child = Bun.spawn([process.execPath, import.meta.path, ...(name ? ['--seed', name, '--count', '3', '--runs', '1', ...(name === 'delivery-not-restored' ? [] : ['--skip-deliveries'])] : [])], { stdout: 'pipe', stderr: 'pipe' });
     const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-    assert.equal(code, 0, `${name || 'meeting'}: ${out.slice(-3000)} ${err.slice(-1000)}`);
+    if (code !== 0) {
+      await Bun.stderr.write(out);
+      await Bun.stderr.write(err);
+    }
+    assert.equal(code, 0, `${name || 'meeting'} exited with status ${code}`);
     assert(out.includes(name ? `"seedRefused":"${name}"` : '"meeting":"PASS"'), `${name}: no completed acceptance proof`);
     assert.deepEqual(await readFile(tracked), before, 'each meeting leaves the tracked file unchanged');
     console.log(out.split('\n').filter(line => /law11|"meeting"|seedRefused/.test(line)).join('\n'));

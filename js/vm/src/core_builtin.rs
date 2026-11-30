@@ -125,6 +125,9 @@ impl Realm {
         self.executed
             .contains(&(((group as u32) << 16) | name as u32))
     }
+    /// A core operation. A family that is one call is sent from here, so a
+    /// native callback under it nests this frame and not the arms of
+    /// `core_arm` (LLP 1189 E1).
     pub(super) fn core_call(
         &mut self,
         (group, name): (Group, Op),
@@ -138,16 +141,80 @@ impl Realm {
         self.spend(args.len() as u64)?;
         match group {
             Group::Function => self.function_builtin(name, recv, args, host),
-            Group::Proxy => match name {
-                Op::Revocable => self.revocable_proxy(x, arg(args, 1)),
-                _ => Err(type_error()),
-            },
             Group::Reflect => self.reflect(name, args, host),
-            Group::Global if name == Op::NewBigInt => self.bigint_constructor(x, host),
             Group::StaticBigInt => self.bigint_static(name, args, host),
             Group::BigInt => self.bigint_proto(name, recv, args, host),
             Group::StaticDate => self.date_static(name, args, host),
             Group::Date => self.date_method(name, recv, args, host),
+            Group::ErrorStack => self.error_stack(name, recv, x, host),
+            Group::Array | Group::StaticArray => self.array_method(name, recv, args, host),
+            Group::String | Group::StaticString => self.string_method(name, recv, args, host),
+            Group::Normalize => self.normalize_string(recv, x, host),
+            Group::StructuredClone => self.structured_clone(args, host),
+            Group::StaticTypedArray => self.typed_static(name, recv, args, host),
+            Group::TypedArrayTag => self.typed_array_tag(recv),
+            Group::StaticObject | Group::Object => self.object_builtin(name, recv, args, host),
+            Group::StaticMap => self.collection_group_by(x, arg(args, 1), true, host),
+            Group::StaticIterator if name == Op::Concat => self.iterator_concat(args, host),
+            Group::StaticIterator if matches!(name, Op::Zip | Op::ZipKeyed) => {
+                self.iterator_zip(name, x, arg(args, 1), host)
+            }
+            Group::StaticIterator => self.iterator_from(x, host),
+            Group::IteratorPrototype
+                if matches!(
+                    name,
+                    Op::Map | Op::Filter | Op::Take | Op::Drop | Op::FlatMap
+                ) =>
+            {
+                self.iterator_lazy(name, recv, x, host)
+            }
+            Group::IteratorPrototype => self.iterator_consume(name, recv, args, host),
+            Group::IteratorWrapper => self.iterator_wrapper_method(name, recv, host),
+            Group::IteratorHelper => self.iterator_helper_method(name, recv, host),
+            Group::StaticPromise | Group::Promise => {
+                self.promise_builtin(group, name, recv, args, host)
+            }
+            Group::JSON => self.json_builtin(name, args, host),
+            Group::RegExp => self.regexp()?.call(self, name, recv, args, false, host),
+            Group::Proxy
+            | Group::Global
+            | Group::TypedArray
+            | Group::Generator
+            | Group::AsyncGenerator
+            | Group::Errors
+            | Group::StaticSymbol
+            | Group::Iterator
+            | Group::Map
+            | Group::Set
+            | Group::WeakMap
+            | Group::WeakSet
+            | Group::Math
+            | Group::Number
+            | Group::Boolean
+            | Group::Symbol
+            | Group::StaticNumber => self.core_arm(group, name, recv, args, host),
+        }
+    }
+
+    /// The families whose operations are arms here; `core_call` sends every
+    /// other family itself.
+    #[cfg_attr(debug_assertions, inline(never))]
+    #[cfg_attr(not(debug_assertions), inline(always))]
+    fn core_arm(
+        &mut self,
+        group: Group,
+        name: Op,
+        recv: V,
+        args: &[V],
+        host: &mut dyn Host,
+    ) -> Run<V> {
+        let x = arg(args, 0);
+        match group {
+            Group::Proxy => match name {
+                Op::Revocable => self.revocable_proxy(x, arg(args, 1)),
+                _ => Err(type_error()),
+            },
+            Group::Global if name == Op::NewBigInt => self.bigint_constructor(x, host),
             Group::TypedArray => {
                 let view = self.view(recv)?;
                 if view.kind == 1 {
@@ -202,7 +269,12 @@ impl Realm {
             Group::Global if name == Op::AsyncIteratorProtocol => self.async_iterator_protocol(x),
             Group::Global if name == Op::IteratorIdentity => Ok(recv),
             Group::Global if name == Op::ResumeKind => Ok(V::int(self.resumption()? as i32)),
-            Group::Global if name == Op::IteratorRecord => self.iterator_record(x, host),
+            Group::Global if name == Op::IteratorRecord => {
+                // From fuel schedule 11 a delegation that has read the
+                // value's `@@iterator` method passes it, so it is read once.
+                let read = (args.len() == 2 && self.fuel_version() >= 11).then(|| args[1]);
+                self.iterator_record_with(x, read, host)
+            }
             Group::Global if name == Op::IteratorNextValue => {
                 self.iterator_next_value(x, arg(args, 1) == V::bool(true), host)
             }
@@ -357,7 +429,6 @@ impl Realm {
                 self.save_error_stack(obj, &header)?;
                 Ok(obj)
             }
-            Group::ErrorStack => self.error_stack(name, recv, x, host),
             Group::StaticSymbol => {
                 let registry = *self.state.globals.get(3).ok_or_else(type_error)?;
                 if name == Op::KeyFor {
@@ -385,29 +456,6 @@ impl Realm {
                     Ok(v)
                 }
             }
-            Group::Array | Group::StaticArray => self.array_method(name, recv, args, host),
-            Group::String | Group::StaticString => self.string_method(name, recv, args, host),
-            Group::Normalize => self.normalize_string(recv, x, host),
-            Group::StaticTypedArray => self.typed_static(name, recv, args, host),
-            Group::TypedArrayTag => self.typed_array_tag(recv),
-            Group::StaticObject | Group::Object => self.object_builtin(name, recv, args, host),
-            Group::StaticMap => self.collection_group_by(x, arg(args, 1), true, host),
-            Group::StaticIterator if name == Op::Concat => self.iterator_concat(args, host),
-            Group::StaticIterator if matches!(name, Op::Zip | Op::ZipKeyed) => {
-                self.iterator_zip(name, x, arg(args, 1), host)
-            }
-            Group::StaticIterator => self.iterator_from(x, host),
-            Group::IteratorPrototype
-                if matches!(
-                    name,
-                    Op::Map | Op::Filter | Op::Take | Op::Drop | Op::FlatMap
-                ) =>
-            {
-                self.iterator_lazy(name, recv, x, host)
-            }
-            Group::IteratorPrototype => self.iterator_consume(name, recv, args, host),
-            Group::IteratorWrapper => self.iterator_wrapper_method(name, recv, host),
-            Group::IteratorHelper => self.iterator_helper_method(name, recv, host),
             Group::Global
                 if matches!(
                     name,
@@ -438,10 +486,6 @@ impl Realm {
                 )?;
                 self.collection_method(name, recv, args, host)
             }
-            Group::StaticPromise | Group::Promise => {
-                self.promise_builtin(group, name, recv, args, host)
-            }
-            Group::JSON => self.json_builtin(name, args, host),
             Group::Math => {
                 if name == Op::SumPrecise {
                     return self.math_sum_precise(x, host);
@@ -525,7 +569,6 @@ impl Realm {
                     Ok(value)
                 }
             }
-            Group::RegExp => self.regexp()?.call(self, name, recv, args, false, host),
             Group::StaticNumber | Group::Global => {
                 let n = if (group, name) == (Group::Global, Op::NewNumber) {
                     let value = self.to_primitive(x, conversions::Hint::Number, host)?;
@@ -571,6 +614,7 @@ impl Realm {
                     _ => return Err(type_error()),
                 })
             }
+            _ => unreachable!("a family `core_call` sends itself"),
         }
     }
     pub(super) fn to_text(&mut self, v: V) -> Run<V> {

@@ -1,4 +1,4 @@
-# 1456 matched, 942 differs, 296 unsupported, 1944 partial, 1208 derived, 0 unit, 1830 departs, 27 recording (0 agree)
+# 1457 matched, 936 differs, 295 unsupported, 1945 partial, 1208 derived, 0 unit, 1835 departs, 27 recording (0 agree)
 browser_available_space.tsv/absolute block text child margins	partial	12/16 frame edges compared; unrecorded #1 (all edges)
 browser_available_space.tsv/absolute block text child margins;aspect-ratio:2	partial	12/16 frame edges compared; unrecorded #1 (all edges)
 browser_available_space.tsv/absolute flex margins	partial	40/44 frame edges compared; unrecorded #1 (all edges)
@@ -240,7 +240,7 @@ browser_cases.rs/921/width:400px;padding:20px;grid-template-columns:calc(50% - 1
 browser_cases.rs/921/width:650px;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr))	partial	12/16 frame edges compared; unrecorded #1 (all edges)
 browser_cases.rs/921/width:650px;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))	partial	8/12 frame edges compared; unrecorded #1 (all edges)
 browser_cases.rs/998/150	partial	1/16 frame edges compared; unrecorded #1 (all edges), #2 x, #2 y, #2 height, #3 (all edges), #4 (all edges)
-browser_cases.rs/998/650	differs	#2 width expected 216.6666717529297 got 216.65625, within the source's tolerance
+browser_cases.rs/998/650	departs	#2 width expected 216.6666717529297 got 216.65625, within the source's tolerance; browser rectangles in fixture-attribution.tsv
 browser_columns.rs/225/1	partial	0/40 frame edges compared; unrecorded #1 (all edges), #2 (all edges), #100 (all edges), #101 (all edges), #102 (all edges), #103 (all edges), #104 (all edges), #105 (all edges), #106 (all edges), #107 (all edges)
 browser_columns.rs/225/2	partial	0/72 frame edges compared; unrecorded #1 (all edges), #2 (all edges), #3 (all edges), #100 (all edges), #101 (all edges), #102 (all edges), #103 (all edges), #104 (all edges), #105 (all edges), #106 (all edges), #107 (all edges), #108 (all edges), #109 (all edges), #110 (all edges), #111 (all edges), #112 (all edges), #113 (all edges), #114 (all edges)
 browser_columns.rs/225/3	partial	0/24 frame edges compared; unrecorded #1 (all edges), #2 (all edges), #100 (all edges), #101 (all edges), #102 (all edges), #103 (all edges)
@@ -2054,8 +2054,8 @@ browser_flex.rs/1286/flex-shrink:0.25;height:10px;width:100px;min-width:0px	part
 browser_flex.rs/1330/nowrap display:flex;flex-direction:column	partial	4/20 frame edges compared; unrecorded #1 (all edges), #2 (all edges), #4 (all edges), #5 (all edges)
 browser_flex.rs/1330/wrap 	partial	4/20 frame edges compared; unrecorded #1 (all edges), #2 (all edges), #4 (all edges), #5 (all edges)
 browser_flex.rs/1330/wrap display:flex;flex-direction:column	partial	4/20 frame edges compared; unrecorded #1 (all edges), #2 (all edges), #4 (all edges), #5 (all edges)
-browser_flex.rs/173/display:grid;grid-template-columns:200px;justify-items:end;width:40px;height:100px	partial	2/18 frame edges compared; unrecorded #1 x, #1 y, #1 width, #1 height, #1 scrollport, #2 x, #2 y, #2 width, #2 height, #2 anonymous item (all edges)
-browser_flex.rs/173/display:grid;grid-template-rows:200px;align-items:end;width:100px;height:100px	differs	#1 content-width expected 100 got 200
+browser_flex.rs/173/display:grid;grid-template-columns:200px;justify-items:end;width:40px;height:100px	partial	4/22 frame edges compared; unrecorded #1 x, #1 y, #1 width, #1 height, #1 scrollport, #1 scroll width, #1 scroll height, #2 x, #2 y, #2 width, #2 height, #2 anonymous item (all edges)
+browser_flex.rs/173/display:grid;grid-template-rows:200px;align-items:end;width:100px;height:100px	partial	4/22 frame edges compared; unrecorded #1 x, #1 y, #1 width, #1 height, #1 scrollport, #1 scroll width, #1 scroll height, #2 x, #2 y, #2 width, #2 height, #2 anonymous item (all edges)
 browser_flex.rs/18/display:flex;align-items:center	partial	4/16 frame edges compared; unrecorded #1 (all edges), #2 (all edges), #2 anonymous item (all edges)
 browser_flex.rs/18/display:flex;align-items:center;column-count:2;column-gap:20px	partial	4/16 frame edges compared; unrecorded #1 (all edges), #2 (all edges), #2 anonymous item (all edges)
 browser_flex.rs/18/display:flex;flex-direction:column;justify-content:center	partial	4/16 frame edges compared; unrecorded #1 (all edges), #2 (all edges), #2 anonymous item (all edges)
@@ -2933,7 +2933,7 @@ browser_position.tsv/Chrome 151 ratio inline probe text definite height grow	mat
 browser_position.tsv/Chrome 151 ratio inline probe text hidden overflow	partial	8/14 frame edges compared; unrecorded #2 scrollport, #2 content-width, #2 content-height
 browser_position.tsv/Chrome 151 ratio inline probe text ratio two	matched	-
 browser_position.tsv/Chrome 151 ratio inline probe text short text	matched	-
-browser_position.tsv/Chrome 151 ratio inline probe text uncapped	unsupported	keyword-size
+browser_position.tsv/Chrome 151 ratio inline probe text uncapped	matched	-
 browser_position.tsv/Chrome 151 ratio inline probe text width cap	matched	-
 browser_position.tsv/Chrome 151 ratio inline probe text wrapped words	matched	-
 browser_position.tsv/Chrome 151 ratio inline probe text zero minimum	matched	-
@@ -4950,8 +4950,8 @@ layout_equality/size_cache.rs/multicol/0000009f/baseline	departs	turn 23 #12 y e
 layout_equality/size_cache.rs/multicol/0000009f/geometry	departs	turn 23 #12 y expected 47.62666702270508 got 47.609375; browser 47.609375; control departures.tsv/layout_equality/size_cache.rs/multicol/0000009f/geometry	turns=aab6496c5ecc800c
 layout_equality/size_cache.rs/multicol/000000a0/baseline	departs	turn 0 #1 scrollport height expected 363.5 got 394; browser 394; control departures.tsv/layout_equality/size_cache.rs/multicol/000000a0/baseline	turns=1a8529a185df4423
 layout_equality/size_cache.rs/multicol/000000a0/geometry	departs	turn 0 #1 scrollport height expected 363.5 got 394; browser 394; control departures.tsv/layout_equality/size_cache.rs/multicol/000000a0/geometry	turns=ca54c800d2828573
-layout_equality/size_cache.rs/multicol/000000a1/baseline	departs	turn 15 #1 content-height expected 211.875 got 199; browser 199; control departures.tsv/layout_equality/size_cache.rs/multicol/000000a1/baseline	turns=8a5f55d083a2457b
-layout_equality/size_cache.rs/multicol/000000a1/geometry	departs	turn 15 #1 content-height expected 211.875 got 199; browser 199; control departures.tsv/layout_equality/size_cache.rs/multicol/000000a1/geometry	turns=8a5f55d083a2457b
+layout_equality/size_cache.rs/multicol/000000a1/baseline	departs	turn 15 #1 content-height expected 211.875 got 199; browser 199; control departures.tsv/layout_equality/size_cache.rs/multicol/000000a1/baseline	turns=578be19be250e1d8
+layout_equality/size_cache.rs/multicol/000000a1/geometry	departs	turn 15 #1 content-height expected 211.875 got 199; browser 199; control departures.tsv/layout_equality/size_cache.rs/multicol/000000a1/geometry	turns=578be19be250e1d8
 layout_equality/size_cache.rs/multicol/000000a2/baseline	departs	turn 15 #1 scrollport height expected 283.8800048828125 got 283.359375; browser 283.359375; control departures.tsv/layout_equality/size_cache.rs/multicol/000000a2/baseline	turns=a9cc74f7721f36dd
 layout_equality/size_cache.rs/multicol/000000a2/geometry	departs	turn 15 #1 overflow x expected 0 got -66.015625; browser -66; control departures.tsv/layout_equality/size_cache.rs/multicol/000000a2/geometry	turns=49f1e71f36f3c234
 layout_equality/size_cache.rs/multicol/000000a3/baseline	unsupported	button label in a nested formatting context	turns=670efdfa03adf5a4
@@ -5260,8 +5260,8 @@ layout_equality/size_cache.rs/multicol/0000013a/baseline	differs	turn 0 #1 heigh
 layout_equality/size_cache.rs/multicol/0000013a/geometry	differs	turn 0 #1 height expected 272.25 got 286.5	turns=d0b2be71abac70e3
 layout_equality/size_cache.rs/multicol/0000013b/baseline	departs	turn 8 #1 content-width expected 190 got 208; browser 208; control departures.tsv/layout_equality/size_cache.rs/multicol/0000013b/baseline	turns=f2039b2b4a8c76a5
 layout_equality/size_cache.rs/multicol/0000013b/geometry	departs	turn 8 #1 content-width expected 190 got 208; browser 208; control departures.tsv/layout_equality/size_cache.rs/multicol/0000013b/geometry	turns=f2039b2b4a8c76a5
-layout_equality/size_cache.rs/multicol/0000013c/baseline	differs	turn 20 #1 content-height expected 77.26499938964844 got 77.25	turns=f57ecfc1643a3e3a
-layout_equality/size_cache.rs/multicol/0000013c/geometry	differs	turn 20 #1 content-height expected 77.26499938964844 got 77.25	turns=f57ecfc1643a3e3a
+layout_equality/size_cache.rs/multicol/0000013c/baseline	differs	turn 20 #1 content-height expected 77.26499938964844 got 77.25	turns=e80d7ecb1178cbff
+layout_equality/size_cache.rs/multicol/0000013c/geometry	differs	turn 20 #1 content-height expected 77.26499938964844 got 77.25	turns=e80d7ecb1178cbff
 layout_equality/size_cache.rs/multicol/0000013d/baseline	departs	turn 1 #1 content-width expected 192 got 206.328125; browser 206; control departures.tsv/layout_equality/size_cache.rs/multicol/0000013d/baseline	turns=d30f343e41868e85
 layout_equality/size_cache.rs/multicol/0000013d/geometry	departs	turn 1 #1 content-width expected 192 got 206.328125; browser 206; control departures.tsv/layout_equality/size_cache.rs/multicol/0000013d/geometry	turns=4e3813855e948cab
 layout_equality/size_cache.rs/multicol/0000013e/baseline	differs	turn 7 #1 content-width expected 58.5 got 59	turns=520ba54159089d1f
@@ -5330,8 +5330,8 @@ layout_equality/size_cache.rs/multicol/0000015d/baseline	departs	turn 28 #1 over
 layout_equality/size_cache.rs/multicol/0000015d/geometry	departs	turn 28 #1 overflow x expected 0 got -22.625; browser -22; control departures.tsv/layout_equality/size_cache.rs/multicol/0000015d/geometry	turns=106af35df4a829fe
 layout_equality/size_cache.rs/multicol/0000015e/baseline	unsupported	button label in a nested formatting context	turns=670efdfa03adf5a4
 layout_equality/size_cache.rs/multicol/0000015e/geometry	unsupported	button label in a nested formatting context	turns=670efdfa03adf5a4
-layout_equality/size_cache.rs/multicol/0000015f/baseline	differs	turn 5 #1 width expected 70.4000015258789 got 70.390625	turns=cdf032946d315316
-layout_equality/size_cache.rs/multicol/0000015f/geometry	differs	turn 5 #1 width expected 70.4000015258789 got 70.390625	turns=cdf032946d315316
+layout_equality/size_cache.rs/multicol/0000015f/baseline	departs	turn 5 #1 width expected 70.4000015258789 got 70.390625; browser 70.390625; control departures.tsv/layout_equality/size_cache.rs/multicol/0000015f/baseline	turns=cdf032946d315316
+layout_equality/size_cache.rs/multicol/0000015f/geometry	departs	turn 5 #1 width expected 70.4000015258789 got 70.390625; browser 70.390625; control departures.tsv/layout_equality/size_cache.rs/multicol/0000015f/geometry	turns=cdf032946d315316
 layout_equality/size_cache.rs/multicol/00000160/baseline	unsupported	button label in a nested formatting context	turns=4d8bd7322bb55048
 layout_equality/size_cache.rs/multicol/00000160/geometry	unsupported	button label in a nested formatting context	turns=bf4df36accc92c18
 layout_equality/size_cache.rs/multicol/00000161/baseline	unsupported	button label in a nested formatting context	turns=670efdfa03adf5a4
@@ -6066,8 +6066,8 @@ layout_equality/size_cache.rs/panes/000000cd/baseline	departs	turn 29 #21 width 
 layout_equality/size_cache.rs/panes/000000cd/geometry	departs	turn 29 #21 width expected 195 got 195.015625; browser 195.015625; control departures.tsv/layout_equality/size_cache.rs/panes/000000cd/geometry	turns=cc90e00fb4d266c3
 layout_equality/size_cache.rs/panes/000000ce/baseline	departs	turn 0 #6 width expected 278.5 got 172.5; browser 172.5; control departures.tsv/layout_equality/size_cache.rs/panes/000000ce/baseline	turns=c044711d78f60f8d
 layout_equality/size_cache.rs/panes/000000ce/geometry	departs	turn 0 #6 width expected 278.5 got 172.5; browser 172.5; control departures.tsv/layout_equality/size_cache.rs/panes/000000ce/geometry	turns=c044711d78f60f8d
-layout_equality/size_cache.rs/panes/000000cf/baseline	departs	turn 0 #1 content-height expected 744.56005859375 got 733.40625; browser 733; control departures.tsv/layout_equality/size_cache.rs/panes/000000cf/baseline	turns=16f814f3f4ec4f39
-layout_equality/size_cache.rs/panes/000000cf/geometry	departs	turn 0 #1 content-height expected 558.6600341796875 got 546.90625; browser 547; control departures.tsv/layout_equality/size_cache.rs/panes/000000cf/geometry	turns=90d115656d2b7da2
+layout_equality/size_cache.rs/panes/000000cf/baseline	departs	turn 0 #1 content-height expected 744.56005859375 got 733.40625; browser 733; control departures.tsv/layout_equality/size_cache.rs/panes/000000cf/baseline	turns=816d5b7f8084610d
+layout_equality/size_cache.rs/panes/000000cf/geometry	departs	turn 0 #1 content-height expected 558.6600341796875 got 546.90625; browser 547; control departures.tsv/layout_equality/size_cache.rs/panes/000000cf/geometry	turns=e5f29e2fb9e48516
 layout_equality/size_cache.rs/panes/000000d0/baseline	differs	turn 0 #1 y expected 147.1999969482422 got 147.1875	turns=7f2ddf22680ce5a8
 layout_equality/size_cache.rs/panes/000000d0/geometry	differs	turn 0 #1 y expected 147.1999969482422 got 147.1875	turns=7f2ddf22680ce5a8
 layout_equality/size_cache.rs/panes/000000d1/baseline	differs	turn 0 #8 y expected 76.47999572753906 got 76.46875	turns=996ee29c70146267	recording-only-turns=1
@@ -6352,8 +6352,8 @@ layout_equality/size_cache.rs/panes/0000015c/baseline	departs	turn 0 #17 width e
 layout_equality/size_cache.rs/panes/0000015c/geometry	departs	turn 0 #22 scrollport width expected 212.20001220703125 got 212.1875; browser 212.1875; control departures.tsv/layout_equality/size_cache.rs/panes/0000015c/geometry	turns=1c63ec8c7c7888b1
 layout_equality/size_cache.rs/panes/0000015d/baseline	differs	turn 0 #1 content-width expected 157.29998779296875 got 157.3125	turns=ce3b2d6bbd3c564f
 layout_equality/size_cache.rs/panes/0000015d/geometry	differs	turn 0 #5 scrollport width expected 110.99999237060547 got 111.015625	turns=000d1e4025057410
-layout_equality/size_cache.rs/panes/0000015e/baseline	departs	turn 0 #10 y expected 158.82693481445313 got 158.8125; browser 158.8125; control departures.tsv/layout_equality/size_cache.rs/panes/0000015e/baseline	turns=94beef199925873e
-layout_equality/size_cache.rs/panes/0000015e/geometry	departs	turn 0 #10 y expected 158.82693481445313 got 158.8125; browser 158.8125; control departures.tsv/layout_equality/size_cache.rs/panes/0000015e/geometry	turns=94beef199925873e
+layout_equality/size_cache.rs/panes/0000015e/baseline	departs	turn 0 #10 y expected 158.82693481445313 got 158.8125; browser 158.8125; control departures.tsv/layout_equality/size_cache.rs/panes/0000015e/baseline	turns=615ef7123cbad67f
+layout_equality/size_cache.rs/panes/0000015e/geometry	departs	turn 0 #10 y expected 158.82693481445313 got 158.8125; browser 158.8125; control departures.tsv/layout_equality/size_cache.rs/panes/0000015e/geometry	turns=615ef7123cbad67f
 layout_equality/size_cache.rs/panes/0000015f/baseline	differs	turn 0 #4 content-height expected 698.9299926757813 got 698.921875	turns=6a9640b83e250116	recording-only-turns=3
 layout_equality/size_cache.rs/panes/0000015f/geometry	differs	turn 0 #4 content-height expected 698.9299926757813 got 698.921875	turns=6a9640b83e250116	recording-only-turns=3
 layout_equality/size_cache.rs/panes/00000160/baseline	departs	turn 0 #3 scrollport height expected 144.43333435058594 got 144.421875; browser 144.421875; control departures.tsv/layout_equality/size_cache.rs/panes/00000160/baseline	turns=087b14ad953afe2c
@@ -6381,7 +6381,7 @@ layout_equality/size_cache.rs/panes/0000016a/geometry	departs	turn 0 #4 scrollpo
 layout_equality/size_cache.rs/panes/0000016b/baseline	unsupported	positioned subtree in fragmented flow	turns=a636f2a4f8bd89c5
 layout_equality/size_cache.rs/panes/0000016b/geometry	unsupported	positioned subtree in fragmented flow	turns=a636f2a4f8bd89c5
 layout_equality/size_cache.rs/panes/0000016c/baseline	departs	turn 0 #20 width expected 14.420000076293945 got 14.40625; browser 14.40625; control departures.tsv/layout_equality/size_cache.rs/panes/0000016c/baseline	turns=d09af40e55d3c2a2
-layout_equality/size_cache.rs/panes/0000016c/geometry	departs	turn 0 #20 width expected 14.420000076293945 got 14.40625; browser 14.40625; control departures.tsv/layout_equality/size_cache.rs/panes/0000016c/geometry	turns=5b690403c97359a3
+layout_equality/size_cache.rs/panes/0000016c/geometry	departs	turn 0 #20 width expected 14.420000076293945 got 14.40625; browser 14.40625; control departures.tsv/layout_equality/size_cache.rs/panes/0000016c/geometry	turns=f0198ab5dded814f
 layout_equality/size_cache.rs/panes/0000016d/baseline	departs	turn 0 #3 y expected 181.1999969482422 got 181.1875; browser 181.1875; control departures.tsv/layout_equality/size_cache.rs/panes/0000016d/baseline	turns=7b6e5b60fd423d4a
 layout_equality/size_cache.rs/panes/0000016d/geometry	departs	turn 0 #3 y expected 181.1999969482422 got 181.1875; browser 181.1875; control departures.tsv/layout_equality/size_cache.rs/panes/0000016d/geometry	turns=7b6e5b60fd423d4a
 layout_equality/size_cache.rs/panes/0000016e/baseline	differs	turn 0 #4 content-height expected 362.8399963378906 got 362.828125	turns=8bbcd863fe3c858a
@@ -6416,8 +6416,8 @@ layout_equality/size_cache.rs/panes/0000017c/baseline	differs	turn 0 #1 content-
 layout_equality/size_cache.rs/panes/0000017c/geometry	differs	turn 0 #1 content-width expected 378.20001220703125 got 378.21875	turns=241498bfba774d43
 layout_equality/size_cache.rs/panes/0000017d/baseline	departs	turn 22 #4 scrollport width expected 2 got 8; browser 8; control departures.tsv/layout_equality/size_cache.rs/panes/0000017d/baseline	turns=c22f2a64477f2f3d
 layout_equality/size_cache.rs/panes/0000017d/geometry	departs	turn 22 #18 scrollport width expected 318 got 104; browser 104; control departures.tsv/layout_equality/size_cache.rs/panes/0000017d/geometry	turns=c55b1e2988b2eaf9
-layout_equality/size_cache.rs/panes/0000017e/baseline	differs	turn 1 #3 content-width expected 209 got 465.8125	turns=a5705a3b858095d6
-layout_equality/size_cache.rs/panes/0000017e/geometry	differs	turn 1 #3 content-width expected 209 got 465.8125	turns=8dbdfb12e3acd531
+layout_equality/size_cache.rs/panes/0000017e/baseline	differs	turn 1 #3 content-width expected 209 got 465.8125	turns=38697e9a0383db2b
+layout_equality/size_cache.rs/panes/0000017e/geometry	differs	turn 1 #3 content-width expected 209 got 465.8125	turns=706b8415eefc8d64
 layout_equality/size_cache.rs/panes/0000017f/baseline	departs	turn 0 #1 y expected 227.1999969482422 got 227.1875; browser 227.1875; control departures.tsv/layout_equality/size_cache.rs/panes/0000017f/baseline	turns=b4091135e1256446
 layout_equality/size_cache.rs/panes/0000017f/geometry	departs	turn 0 #1 y expected 227.1999969482422 got 227.1875; browser 227.1875; control departures.tsv/layout_equality/size_cache.rs/panes/0000017f/geometry	turns=b4091135e1256446
 layout_equality/size_cache.rs/panes/00000180/baseline	departs	turn 0 #2 width expected 83.19999694824219 got 83.1875; browser 83.1875; control departures.tsv/layout_equality/size_cache.rs/panes/00000180/baseline	turns=e4ca8abda2ef9deb
@@ -6850,8 +6850,8 @@ layout_equality/size_cache.rs/random/00000055/baseline	recording	differs turn 12
 layout_equality/size_cache.rs/random/00000055/geometry	recording	differs turn 12 #1 height expected 159.3000030517578 got 159.328125	turns=87737e85a3ae2d9d	recording-only-turns=2
 layout_equality/size_cache.rs/random/00000056/baseline	departs	turn 0 #1 content-width expected 398 got 409; browser 409; control departures.tsv/layout_equality/size_cache.rs/random/00000056/baseline	turns=78de56fdad20875d
 layout_equality/size_cache.rs/random/00000056/geometry	departs	turn 0 #1 content-width expected 398 got 409; browser 409; control departures.tsv/layout_equality/size_cache.rs/random/00000056/geometry	turns=fc964de5ab0d3b0f
-layout_equality/size_cache.rs/random/00000057/baseline	departs	turn 26 #32 scrollport height expected 44.64999771118164 got 44.640625; browser 44.640625; control departures.tsv/layout_equality/size_cache.rs/random/00000057/baseline	turns=8037e75a8a245956
-layout_equality/size_cache.rs/random/00000057/geometry	departs	turn 26 #32 scrollport height expected 44.64999771118164 got 44.640625; browser 44.640625; control departures.tsv/layout_equality/size_cache.rs/random/00000057/geometry	turns=8037e75a8a245956
+layout_equality/size_cache.rs/random/00000057/baseline	departs	turn 26 #32 scrollport height expected 44.64999771118164 got 44.640625; browser 44.640625; control departures.tsv/layout_equality/size_cache.rs/random/00000057/baseline	turns=eb6bdea2f5b3615e
+layout_equality/size_cache.rs/random/00000057/geometry	departs	turn 26 #32 scrollport height expected 44.64999771118164 got 44.640625; browser 44.640625; control departures.tsv/layout_equality/size_cache.rs/random/00000057/geometry	turns=eb6bdea2f5b3615e
 layout_equality/size_cache.rs/random/00000058/baseline	departs	turn 29 #1 y expected 322.3999938964844 got 322.390625; browser 322.390625; control departures.tsv/layout_equality/size_cache.rs/random/00000058/baseline	turns=0c88fea6d06f09d9
 layout_equality/size_cache.rs/random/00000058/geometry	departs	turn 29 #1 y expected 322.3999938964844 got 322.390625; browser 322.390625; control departures.tsv/layout_equality/size_cache.rs/random/00000058/geometry	turns=0c88fea6d06f09d9
 layout_equality/size_cache.rs/random/00000059/baseline	departs	turn 7 #5 y expected 234.57742309570313 got 234.5625; browser 234.5625; control departures.tsv/layout_equality/size_cache.rs/random/00000059/baseline	turns=884e5fd5c9cac35e
@@ -6906,8 +6906,8 @@ layout_equality/size_cache.rs/random/00000071/baseline	departs	turn 5 #10 scroll
 layout_equality/size_cache.rs/random/00000071/geometry	departs	turn 5 #10 scrollport width expected 127.74102783203125 got 127.75; browser 127.75; control departures.tsv/layout_equality/size_cache.rs/random/00000071/geometry	turns=a503993b5f71fd2d
 layout_equality/size_cache.rs/random/00000072/baseline	departs	turn 34 #1 scrollport height expected 306.3999938964844 got 306.390625; browser 306.390625; control departures.tsv/layout_equality/size_cache.rs/random/00000072/baseline	turns=0005d1058f6efd21
 layout_equality/size_cache.rs/random/00000072/geometry	departs	turn 34 #1 scrollport height expected 306.3999938964844 got 306.390625; browser 306.390625; control departures.tsv/layout_equality/size_cache.rs/random/00000072/geometry	turns=0005d1058f6efd21
-layout_equality/size_cache.rs/random/00000073/baseline	departs	turn 23 #3 width expected 37.88999938964844 got 37.875; browser 37.875; control departures.tsv/layout_equality/size_cache.rs/random/00000073/baseline	turns=25f6c6a784cfe9e0
-layout_equality/size_cache.rs/random/00000073/geometry	differs	turn 23 #1 content-height expected 185.82310485839844 got 185.796875	turns=78fd68f17d9a1a52
+layout_equality/size_cache.rs/random/00000073/baseline	departs	turn 23 #3 width expected 37.88999938964844 got 37.875; browser 37.875; control departures.tsv/layout_equality/size_cache.rs/random/00000073/baseline	turns=a710f8673e4d0325
+layout_equality/size_cache.rs/random/00000073/geometry	differs	turn 23 #1 content-height expected 185.82310485839844 got 185.796875	turns=f0439cf51470c0fb
 layout_equality/size_cache.rs/random/00000074/baseline	departs	turn 0 #1 content-width expected 358 got 320; browser 320; control departures.tsv/layout_equality/size_cache.rs/random/00000074/baseline	turns=5ae8b652093ee8e4
 layout_equality/size_cache.rs/random/00000074/geometry	departs	turn 0 #1 content-width expected 358 got 320; browser 320; control departures.tsv/layout_equality/size_cache.rs/random/00000074/geometry	turns=386c66b9b31046ed
 layout_equality/size_cache.rs/random/00000075/baseline	departs	turn 4 #8 content-width expected 50.400001525878906 got 53.40625; browser 53; control departures.tsv/layout_equality/size_cache.rs/random/00000075/baseline	turns=d430baf9dc3aac96
@@ -7046,8 +7046,8 @@ layout_equality/size_cache.rs/random/000000b7/baseline	departs	turn 33 #17 scrol
 layout_equality/size_cache.rs/random/000000b7/geometry	departs	turn 33 #17 scrollport width expected 7.179999828338623 got 7.171875; browser 7.171875; control departures.tsv/layout_equality/size_cache.rs/random/000000b7/geometry	turns=77ac8704f7c81b56
 layout_equality/size_cache.rs/random/000000b8/baseline	departs	turn 0 #6 height expected 53.98400115966797 got 53.96875; browser 53.96875; control departures.tsv/layout_equality/size_cache.rs/random/000000b8/baseline	turns=9a1318d99f332496
 layout_equality/size_cache.rs/random/000000b8/geometry	departs	turn 0 #6 height expected 53.98400115966797 got 53.96875; browser 53.96875; control departures.tsv/layout_equality/size_cache.rs/random/000000b8/geometry	turns=9a1318d99f332496
-layout_equality/size_cache.rs/random/000000b9/baseline	departs	turn 11 #28 scrollport width expected 199.60000610351563 got 199.609375; browser 199.609375; control departures.tsv/layout_equality/size_cache.rs/random/000000b9/baseline	turns=ffb697be5d67ee29
-layout_equality/size_cache.rs/random/000000b9/geometry	departs	turn 11 #28 scrollport width expected 199.60000610351563 got 199.609375; browser 199.609375; control departures.tsv/layout_equality/size_cache.rs/random/000000b9/geometry	turns=ffb697be5d67ee29
+layout_equality/size_cache.rs/random/000000b9/baseline	departs	turn 11 #28 scrollport width expected 199.60000610351563 got 199.609375; browser 199.609375; control departures.tsv/layout_equality/size_cache.rs/random/000000b9/baseline	turns=d590ec119b837ad7
+layout_equality/size_cache.rs/random/000000b9/geometry	departs	turn 11 #28 scrollport width expected 199.60000610351563 got 199.609375; browser 199.609375; control departures.tsv/layout_equality/size_cache.rs/random/000000b9/geometry	turns=d590ec119b837ad7
 layout_equality/size_cache.rs/random/000000ba/baseline	differs	turn 1 #6 y expected 478.3999938964844 got 478.390625	turns=f1b95b8696aaa697
 layout_equality/size_cache.rs/random/000000ba/geometry	differs	turn 1 #6 y expected 478.3999938964844 got 478.390625	turns=8bc6102f31ce69f2
 layout_equality/size_cache.rs/random/000000bb/baseline	differs	turn 10 #5 content-width expected 80.79999542236328 got 80.8125	turns=0f23e20d6e95d8fe
@@ -7148,8 +7148,8 @@ layout_equality/size_cache.rs/random/000000ea/baseline	departs	turn 19 #1 scroll
 layout_equality/size_cache.rs/random/000000ea/geometry	departs	turn 19 #1 scrollport height expected 399.3999938964844 got 399.390625; browser 399.390625; control departures.tsv/layout_equality/size_cache.rs/random/000000ea/geometry	turns=76320c7336b72fcb
 layout_equality/size_cache.rs/random/000000eb/baseline	differs	turn 10 #1 content-width expected 62 got 62.015625	turns=0f35b1e4dc9fbda9
 layout_equality/size_cache.rs/random/000000eb/geometry	differs	turn 10 #1 content-width expected 62 got 62.015625	turns=0f35b1e4dc9fbda9
-layout_equality/size_cache.rs/random/000000ec/baseline	differs	turn 32 #1 width expected 9.399999618530273 got 9.390625	turns=03a89c739b15910e
-layout_equality/size_cache.rs/random/000000ec/geometry	differs	turn 32 #1 width expected 9.399999618530273 got 9.390625	turns=03a89c739b15910e
+layout_equality/size_cache.rs/random/000000ec/baseline	departs	turn 32 #1 width expected 9.399999618530273 got 9.390625; browser 9.390625; control departures.tsv/layout_equality/size_cache.rs/random/000000ec/baseline	turns=03a89c739b15910e
+layout_equality/size_cache.rs/random/000000ec/geometry	departs	turn 32 #1 width expected 9.399999618530273 got 9.390625; browser 9.390625; control departures.tsv/layout_equality/size_cache.rs/random/000000ec/geometry	turns=03a89c739b15910e
 layout_equality/size_cache.rs/random/000000ed/baseline	departs	turn 22 #38 width expected 95.99999237060547 got 96.015625; browser 96.015625; control departures.tsv/layout_equality/size_cache.rs/random/000000ed/baseline	turns=1ee7a19d096e7f87
 layout_equality/size_cache.rs/random/000000ed/geometry	departs	turn 22 #38 y expected 212.64999389648438 got 212.640625; browser 212.640625; control departures.tsv/layout_equality/size_cache.rs/random/000000ed/geometry	turns=0a286454af187e04
 layout_equality/size_cache.rs/random/000000ee/baseline	departs	turn 6 #1 content-width expected 352.29998779296875 got 355.3125; browser 355; control departures.tsv/layout_equality/size_cache.rs/random/000000ee/baseline	turns=1b374739cdfdaa22
@@ -7201,7 +7201,7 @@ layout_equality/size_cache.rs/random/00000104/geometry	departs	turn 32 #1 conten
 layout_equality/size_cache.rs/random/00000105/baseline	departs	turn 23 #24 content-height expected 40.97999954223633 got 40.484375; browser 40; control departures.tsv/layout_equality/size_cache.rs/random/00000105/baseline	turns=51dfb33b5e4adff0
 layout_equality/size_cache.rs/random/00000105/geometry	differs	turn 23 #24 content-height expected 40.30000305175781 got 40.3125	turns=b2dd13727b1a0830
 layout_equality/size_cache.rs/random/00000106/baseline	recording	differs turn 0 #14 y expected 47.86499786376953 got 47.875	turns=a66672a23008724b	recording-only-turns=3
-layout_equality/size_cache.rs/random/00000106/geometry	recording	differs turn 0 #14 y expected 47.86499786376953 got 47.875	turns=c2e4cb29477aafe8	recording-only-turns=2
+layout_equality/size_cache.rs/random/00000106/geometry	recording	differs turn 0 #14 y expected 47.86499786376953 got 47.875	turns=491ee7303cd2e078	recording-only-turns=2
 layout_equality/size_cache.rs/random/00000107/baseline	differs	turn 2 #1 content-height expected 672.9000244140625 got 672.890625	turns=460dbee8a8a99689
 layout_equality/size_cache.rs/random/00000107/geometry	differs	turn 2 #1 content-height expected 672.9000244140625 got 672.890625	turns=460dbee8a8a99689
 layout_equality/size_cache.rs/random/00000108/baseline	recording	differs turn 6 #5 y expected 301.8699951171875 got 301.34375	turns=f5a31fa2b17be695	recording-only-turns=2
@@ -7252,8 +7252,8 @@ layout_equality/size_cache.rs/random/0000011e/baseline	departs	turn 0 #20 width 
 layout_equality/size_cache.rs/random/0000011e/geometry	departs	turn 0 #20 width expected 91.13999938964844 got 40.609375; browser 40.609375; control departures.tsv/layout_equality/size_cache.rs/random/0000011e/geometry	turns=d6e42738817d3891
 layout_equality/size_cache.rs/random/0000011f/baseline	unsupported	button label in a nested formatting context	turns=b1a2519b3fa80ce1
 layout_equality/size_cache.rs/random/0000011f/geometry	unsupported	button label in a nested formatting context	turns=b1a2519b3fa80ce1
-layout_equality/size_cache.rs/random/00000120/baseline	departs	turn 0 #3 scrollport height expected 205.3000030517578 got 206.5; browser 206.5; control departures.tsv/layout_equality/size_cache.rs/random/00000120/baseline	turns=37e6ed880b57c0de	recording-only-turns=1
-layout_equality/size_cache.rs/random/00000120/geometry	differs	turn 0 #3 content-height expected 543.9000244140625 got 543.890625	turns=9e9b083950771dce
+layout_equality/size_cache.rs/random/00000120/baseline	departs	turn 0 #3 scrollport height expected 205.3000030517578 got 206.5; browser 206.5; control departures.tsv/layout_equality/size_cache.rs/random/00000120/baseline	turns=34fdf644e2788930	recording-only-turns=1
+layout_equality/size_cache.rs/random/00000120/geometry	differs	turn 0 #3 content-height expected 543.9000244140625 got 543.890625	turns=45c048b791608460
 layout_equality/size_cache.rs/random/00000121/baseline	departs	turn 1 #2 height expected 410.1999816894531 got 410.1875; browser 410.1875; control departures.tsv/layout_equality/size_cache.rs/random/00000121/baseline	turns=2438f89b5f752341
 layout_equality/size_cache.rs/random/00000121/geometry	departs	turn 1 #2 height expected 410.1999816894531 got 410.1875; browser 410.1875; control departures.tsv/layout_equality/size_cache.rs/random/00000121/geometry	turns=a810ac927906cf61
 layout_equality/size_cache.rs/random/00000122/baseline	departs	turn 15 #1 scrollport height expected 342.20001220703125 got 342.1875; browser 342.1875; control departures.tsv/layout_equality/size_cache.rs/random/00000122/baseline	turns=69b3db6e262f81e9	recording-only-turns=1
@@ -7308,10 +7308,10 @@ layout_equality/size_cache.rs/random/0000013a/baseline	differs	turn 0 #1 content
 layout_equality/size_cache.rs/random/0000013a/geometry	differs	turn 0 #1 content-height expected 674.7000122070313 got 674.6875	turns=6a0b462d1290b81d
 layout_equality/size_cache.rs/random/0000013b/baseline	departs	turn 8 #1 scrollport height expected 79.60000610351563 got 79.609375; browser 79.609375; control departures.tsv/layout_equality/size_cache.rs/random/0000013b/baseline	turns=d3bc3f195528cd62
 layout_equality/size_cache.rs/random/0000013b/geometry	departs	turn 8 #1 scrollport height expected 79.60000610351563 got 79.609375; browser 79.609375; control departures.tsv/layout_equality/size_cache.rs/random/0000013b/geometry	turns=d3bc3f195528cd62
-layout_equality/size_cache.rs/random/0000013c/baseline	differs	turn 20 #1 content-height expected 77.26499938964844 got 77.25	turns=721464b96c7b0156
-layout_equality/size_cache.rs/random/0000013c/geometry	differs	turn 20 #1 content-height expected 77.26499938964844 got 77.25	turns=721464b96c7b0156
-layout_equality/size_cache.rs/random/0000013d/baseline	departs	turn 0 #3 y expected 150.25999450683594 got 149.5; browser 149.5; control departures.tsv/layout_equality/size_cache.rs/random/0000013d/baseline	turns=48d89fcca9a1688e
-layout_equality/size_cache.rs/random/0000013d/geometry	differs	turn 0 #4 content-width expected 79 got 79.015625	turns=d0ea22d41b9a2bfa
+layout_equality/size_cache.rs/random/0000013c/baseline	differs	turn 20 #1 content-height expected 77.26499938964844 got 77.25	turns=ec09eabcb26adc33
+layout_equality/size_cache.rs/random/0000013c/geometry	differs	turn 20 #1 content-height expected 77.26499938964844 got 77.25	turns=ec09eabcb26adc33
+layout_equality/size_cache.rs/random/0000013d/baseline	departs	turn 0 #3 y expected 150.25999450683594 got 149.5; browser 149.5; control departures.tsv/layout_equality/size_cache.rs/random/0000013d/baseline	turns=4788ac4dd101d29d
+layout_equality/size_cache.rs/random/0000013d/geometry	differs	turn 0 #4 content-width expected 79 got 79.015625	turns=24b60fb24d825461
 layout_equality/size_cache.rs/random/0000013e/baseline	departs	turn 37 #1 height expected 223.77999877929688 got 223.765625; browser 223.765625; control departures.tsv/layout_equality/size_cache.rs/random/0000013e/baseline	turns=a32bf3fac7d659ba
 layout_equality/size_cache.rs/random/0000013e/geometry	departs	turn 37 #1 height expected 223.77999877929688 got 223.765625; browser 223.765625; control departures.tsv/layout_equality/size_cache.rs/random/0000013e/geometry	turns=a32bf3fac7d659ba
 layout_equality/size_cache.rs/random/0000013f/baseline	departs	turn 4 #7 x expected 72 got 83.5; browser 83.5; control departures.tsv/layout_equality/size_cache.rs/random/0000013f/baseline	turns=c642dd1bfd411abf

@@ -1,0 +1,118 @@
+//! A session's font catalogue over Core Text: a `FontId` is a face's index
+//! and a CSS pixel size, and a face Core Text substitutes joins the catalogue
+//! by its PostScript name.
+use crate::ffi::*;
+use exact_layout::{FontId, FontMetrics, Lang};
+use std::collections::HashMap;
+
+struct Face {
+    name: String,
+    /// Any size of the face; other sizes are copies of it.
+    font: CtFont,
+}
+
+pub struct Fonts {
+    faces: Vec<Face>,
+    sized: HashMap<FontId, CtFont>,
+    /// The fonts Core Text has reported for runs, by address.
+    met: HashMap<usize, (CtFont, FontId)>,
+    langs: Vec<(String, CfString)>,
+}
+
+impl Default for Fonts {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Fonts {
+    /// A catalogue whose face 0 is the system font.
+    pub fn new() -> Self {
+        let font = CtFont::system(16.);
+        let name = font.postscript_name();
+        Self {
+            faces: vec![Face { name, font }],
+            sized: HashMap::new(),
+            met: HashMap::new(),
+            langs: vec![],
+        }
+    }
+    /// The face with this PostScript name, at the initial size, or `None`
+    /// when the host has no such face.
+    pub fn named(&mut self, name: &str) -> Option<FontId> {
+        if let Some(i) = self.faces.iter().position(|f| f.name == name) {
+            return Some(FontId(i as u32));
+        }
+        let font = CtFont::named(&CfString::of(name), 16.)?;
+        // Core Text answers an unknown name with another face.
+        (font.postscript_name() == name).then(|| self.push(name.into(), font))
+    }
+    /// A BCP 47 tag as a `Lang`; the default `Lang` names no language.
+    pub fn lang(&mut self, tag: &str) -> Lang {
+        let i = self
+            .langs
+            .iter()
+            .position(|l| l.0 == tag)
+            .unwrap_or_else(|| {
+                self.langs.push((tag.into(), CfString::of(tag)));
+                self.langs.len() - 1
+            });
+        Lang(i as u32 + 1)
+    }
+    pub(crate) fn lang_tag(&self, lang: Lang) -> Option<&CfString> {
+        self.langs
+            .get((lang.0 as usize).wrapping_sub(1))
+            .map(|l| &l.1)
+    }
+    /// The Core Text font of a catalogue face at its size.
+    pub fn font(&mut self, id: FontId) -> &CtFont {
+        self.font_and_lang(id, Lang(0)).0
+    }
+    /// A face at its size and a language's tag, for one attributed string.
+    pub(crate) fn font_and_lang(&mut self, id: FontId, lang: Lang) -> (&CtFont, Option<&CfString>) {
+        if !self.sized.contains_key(&id) {
+            let size = f64::from(id.size());
+            let sized = if id.0 == 0 {
+                CtFont::system(size)
+            } else {
+                self.faces[id.0 as usize].font.sized(size)
+            };
+            self.sized.insert(id, sized);
+        }
+        (&self.sized[&id], self.lang_tag(lang))
+    }
+    /// The catalogue id of a font Core Text reports for a run. The
+    /// catalogue retains it.
+    pub(crate) fn intern(&mut self, font: &CtFont) -> FontId {
+        // A font met before is known by its address, which stays its own
+        // while the catalogue holds it.
+        if let Some(known) = self.met.get(&font.address()) {
+            return known.1;
+        }
+        let size = font.size() as f32;
+        let name = font.postscript_name();
+        let face = match self.faces.iter().position(|f| f.name == name) {
+            Some(i) => FontId(i as u32),
+            None => self.push(name, font.clone()),
+        };
+        let id = face.at_size(size);
+        self.met.insert(font.address(), (font.clone(), id));
+        id
+    }
+    fn push(&mut self, name: String, font: CtFont) -> FontId {
+        self.faces.push(Face { name, font });
+        FontId(self.faces.len() as u32 - 1)
+    }
+    pub fn metrics(&mut self, id: FontId) -> FontMetrics {
+        let [ascent, descent, leading, x_height] = self.font(id).metrics();
+        FontMetrics {
+            ascent: ascent as f32,
+            descent: descent as f32,
+            line_gap: leading as f32,
+            x_height: x_height as f32,
+            alphabetic_baseline: 0.,
+            ideographic_baseline: -descent as f32,
+            hanging_baseline: ascent as f32,
+        }
+    }
+}

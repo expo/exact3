@@ -76,8 +76,11 @@ impl Proxy {
             (parts.turn(centre), parts.reach(centre))
         };
         body.radius = check_finite(radius)?;
+        if body.rigid.ccd_mode & !NO_SLEEP == CcdMode::SWEPT {
+            body.check_sweep_domain(c.dt / c.substeps as f32, parts.solid_radius())?;
+        }
         let placed = parts.placed(&body);
-        Ok(Self {
+        let mut proxy = Self {
             id: EntityKey::from_entity(e),
             body,
             placed,
@@ -88,8 +91,25 @@ impl Proxy {
             core_reach,
             bound: bounds(&[body.p], 0.),
             inputs: inputs::Inputs::read(w, e, root, relative),
-        })
+        };
+        if let Some(target) = body
+            .target
+            .filter(|_| collider.is_some() && !body.moving_prescription())
+        {
+            proxy.body.endpoint_moves = proxy.endpoint_bound(target, 0.) != proxy.placed.bounds(0.);
+        }
+        Ok(proxy)
     }
+
+    fn endpoint_bound(&self, pose: Pose, slop: f32) -> Aabb {
+        let end = Body {
+            pose,
+            rot: orthonormal(pose.rotation),
+            ..self.body
+        };
+        self.parts.placed(&end).bounds(slop)
+    }
+
     pub fn resting_bound(&self, slop: f32) -> Aabb {
         self.collider
             .map_or_else(|| bounds(&[self.body.p], 0.), |_| self.placed.bounds(slop))
@@ -97,6 +117,14 @@ impl Proxy {
     fn predict(&self, c: PhysicsConfig, g: V) -> Result<Aabb, StepError> {
         let b = &self.body;
         let mut bounds = self.resting_bound(c.slop);
+        if let Some(target) = b
+            .target
+            .filter(|_| b.endpoint_moves && self.collider.is_some())
+        {
+            let end = self.endpoint_bound(target, c.slop);
+            bounds.min = minv(bounds.min, end.min);
+            bounds.max = maxv(bounds.max, end.max);
+        }
         if b.awake() || b.wake {
             // Nonnegative damping can only shorten each contribution to travel.
             let force = if b.dynamic() {
@@ -197,6 +225,10 @@ pub(crate) struct Derived {
     pub(super) classified: Option<Revision>,
     pub(super) retry_targets: Vec<u32>,
     pub target_only: Vec<u32>,
+    /// Already placed commands to consume after admission, without gathering their roots.
+    pub holds: Vec<Entity>,
+    #[cfg(test)]
+    pub wake_holds: bool,
 }
 impl Derived {
     #[cfg(test)]
@@ -209,6 +241,7 @@ impl Derived {
             + bytes(&self.adjacent)
             + bytes(&self.joints)
             + bytes(&self.known)
+            + bytes(&self.holds)
             + bytes(&self.target_only)
             + bytes(&self.retry)
             + bytes(&self.retry_targets)
@@ -605,8 +638,13 @@ impl Derived {
             .accepted_shape_table
             .is_some_and(|before| before != self.shape_digest);
         if !rebuild && (self.shape_changed || refresh_shapes) {
-            w.query::<&ShapeRef>()
-                .for_each_entity(|e, _| old.push(e.index));
+            w.query::<&ShapeRef>().for_each_entity(|e, _| {
+                old.push(e.index);
+                // A table edit also changes the referenced part's rigid root.
+                if let Some(part) = self.get(e.index) {
+                    old.push(part.body.id.index);
+                }
+            });
         }
         if repair {
             if let Some(since) = self.since {
@@ -622,14 +660,36 @@ impl Derived {
         }
         sort_unique(old);
         self.target_only.retain(|id| old.binary_search(id).is_err());
+        self.holds
+            .retain(|e| !rebuild && self.target_only.binary_search(&e.index).is_err());
         if !rebuild {
-            old.extend_from_slice(&self.target_only);
+            for &id in &self.target_only {
+                let held = self.get(id).filter(|p| {
+                    !repair
+                        && p.id == p.body.id
+                        && p.body.rigid.motion_kind == MotionKind::KINEMATIC
+                        && p.body.target.is_none()
+                        && !refresh_shapes
+                        && w.get::<KinematicTarget>(p.id.to_entity())
+                            .is_some_and(|row| {
+                                row.active == 1 && check_pose(row.pose) == Ok(p.body.pose)
+                            })
+                });
+                #[cfg(test)]
+                let held = held.filter(|_| !self.wake_holds);
+                if let Some(p) = held {
+                    self.holds.push(p.id.to_entity());
+                    continue;
+                }
+                old.push(id);
+            }
             sort_unique(old);
             self.expand(w, key, old)?;
             self.reread.clone_from(old);
         } else {
             self.reread.clear();
         }
+        self.holds.retain(|e| old.binary_search(&e.index).is_err());
         self.movers.retain(|i| old.binary_search(i).is_err());
         old.retain(|&id| {
             self.get(id).is_some()
@@ -651,6 +711,7 @@ impl Derived {
             }
         }
         let rolling = self.rolling;
+        self.walk.clear();
         for &id in old.iter() {
             #[cfg(test)]
             {
@@ -693,7 +754,24 @@ impl Derived {
                 l.max_entity_slots,
             )?;
             let mut p = Proxy::read(w, e, root, local, c, rolling)?;
-            p.body.wake = !repair && !rebuild && !self.held(&p.body);
+            if p.body.endpoint_moves {
+                self.walk.push(root.index);
+            }
+            let held = self.held(&p.body);
+            p.body.wake = !repair && !rebuild && !held;
+            // The index holds the stationary body, and the saved input still
+            // needs consuming, including on the first step after a rebuild.
+            let hold = p.body.target.is_none()
+                && p.body.rigid.motion_kind == MotionKind::KINEMATIC
+                && w.get::<KinematicTarget>(root)
+                    .is_some_and(|row| row.active == 1);
+            if hold && e == root {
+                self.holds.push(root);
+            }
+            if hold && held && !repair && !rebuild {
+                p.bound = p.resting_bound(c.slop);
+                self.tree.update(id, p.bound);
+            }
             if p.body.awake() {
                 self.movers.push(id)
             }
@@ -724,6 +802,27 @@ impl Derived {
                 self.slots.resize_with(i + 1, Default::default);
             }
             self.slots[i] = Some(p);
+        }
+        // Wake the whole support, including contacts on another child.
+        sort_unique(&mut self.walk);
+        for &root in &self.walk {
+            let children = self
+                .children
+                .get(root as usize)
+                .map_or(&[][..], Vec::as_slice);
+            for &id in std::iter::once(&root).chain(children) {
+                if let Some(p) = self.slots[id as usize].as_mut() {
+                    p.body.endpoint_moves = true;
+                }
+            }
+        }
+        sort_unique(&mut self.holds);
+        if !repair && !rebuild && !self.holds.is_empty() {
+            old.retain(|&id| {
+                self.get(id).is_none_or(|p| {
+                    !self.held(&p.body) || self.holds.binary_search(&p.body.id.to_entity()).is_err()
+                })
+            });
         }
         old.retain(|&id| self.get(id).is_some() || self.incident(id).next().is_some());
         if self.slots.len() > l.max_entity_slots as usize {
@@ -799,6 +898,10 @@ impl Derived {
     /// A target-only write that prescribes no motion, active or not, wakes
     /// nothing: a sleeping dynamic body stays asleep, an awake one moves on.
     pub fn held(&self, b: &Body) -> bool {
+        #[cfg(test)]
+        if self.wake_holds {
+            return false;
+        }
         (!b.dynamic() || !b.awake())
             && !b.moving_prescription()
             && self.target_only.binary_search(&b.id.index).is_ok()
@@ -820,7 +923,7 @@ impl Derived {
         self.visit(1);
         let q = self.get(j)?;
         (p.body.id != q.body.id && bound.intersects(&q.bound) && p.allows(q))
-            .then(|| Pair::new(p.id, q.id).unwrap())
+            .then(|| Pair::new(p.id, q.id).unwrap_or_else(|_| unreachable!()))
     }
     pub fn neighbors(&self, id: u32, include: impl Fn(u32) -> bool, out: &mut Vec<Pair>) {
         #[cfg(test)]

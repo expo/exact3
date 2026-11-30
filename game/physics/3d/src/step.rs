@@ -79,6 +79,8 @@ pub(crate) struct Buffers {
     /// warm impulse.
     reseed: Vec<u32>,
     tested: Vec<Pair>,
+    pair_tmp: Vec<Pair>,
+    pair_counts: Vec<u32>,
     cold_keys: Vec<ManifoldKey>,
     cold_neighbors: ColdNeighbors,
     cold_only: Vec<Pair>,
@@ -114,6 +116,8 @@ impl Buffers {
             + bytes(&self.required)
             + bytes(&self.reseed)
             + bytes(&self.tested)
+            + bytes(&self.pair_tmp)
+            + bytes(&self.pair_counts)
             + bytes(&self.cold_keys)
             + bytes(&self.cold_only)
             + bytes(&self.incident)
@@ -138,9 +142,18 @@ impl Buffers {
 const SWEEP_STRIDE: u64 = 64;
 pub fn step(w: &mut World) -> Result<StepReport, StepError> {
     check_subnormals()?;
-    if !w.capability::<Physics3D>().initialised && !Physics3D::initialised(w) {
+    let tier = w.capability::<Physics3D>();
+    if !tier.initialised && !Physics3D::initialised(w) {
         return Err(StepError::Invalid("physics resources not set"));
     }
+    (tier.kernel)(w)
+}
+
+pub(super) fn ordinary(w: &mut World) -> Result<StepReport, StepError> {
+    with_walk(w, &mut ())
+}
+
+pub(super) fn with_walk(w: &mut World, walk: &mut impl Walk) -> Result<StepReport, StepError> {
     w.capability_mut::<Physics3D>().settle_unopened();
     let mut state = std::mem::take(&mut w.capability_mut::<Physics3D>().state);
     state.0.rolling = w.capability::<Physics3D>().rolling;
@@ -171,11 +184,12 @@ pub fn step(w: &mut World) -> Result<StepReport, StepError> {
     let result = loop {
         #[cfg(test)]
         state.2.probe.clear_tick();
-        if let Some(result) = attempt(w, &mut state).transpose() {
+        if let Some(result) = attempt(w, &mut state, walk).transpose() {
             break result;
         }
     };
     let counted = state.2.gather_work.take();
+    let setups = core::mem::take(&mut state.2.batch_setups);
     #[cfg(test)]
     if state.1.seed == crate::work_laws::Seed::Retain {
         let v = &mut state.1.frontier;
@@ -183,6 +197,7 @@ pub fn step(w: &mut World) -> Result<StepReport, StepError> {
     }
     let result = result.map(|mut tools| {
         tools.work.active_gathers = counted.active_gathers;
+        tools.batch_setups = setups;
         tools.work.stamped_slots = counted.stamped_slots;
         tools.work.joint_visits = counted.joint_visits;
         tools.indices = indices;
@@ -313,6 +328,7 @@ impl Tier for Physics3D {
 fn attempt(
     w: &mut World,
     (d, b, scratch): &mut Workspace,
+    walk: &mut impl Walk,
 ) -> Result<Option<ToolReport>, StepError> {
     let engine_key = w.capability::<Physics3D>().key;
     admit(w)?;
@@ -346,6 +362,7 @@ fn attempt(
     }
     let fresh = d.since.is_none();
     d.refresh(w, &engine_key, &mut b.frontier, false)?;
+    walk.prepare(w, d);
     // A joint whose row differs from the one the last accepted step read, or
     // whose edit is owed, starts without its warm impulse (LLP 1188 D3): a
     // row changed and restored before the step keeps it.
@@ -457,9 +474,9 @@ fn attempt(
         }
         b.newly.clear();
         for &id in b.frontier.iter() {
-            b.incident.clear();
             let include = |j: u32| j > id || !marked(&b.visiting, j);
             if !batch {
+                b.incident.clear();
                 d.neighbors(id, include, &mut b.incident);
             }
             let active = marked(&b.awake, id);
@@ -474,12 +491,21 @@ fn attempt(
                         scratch.previous.push(k);
                     }
                     if id == k.low.index || include(k.low.index) {
-                        b.incident.push(pair(k));
+                        let p = pair(k);
+                        if batch {
+                            if b.tested.last() != Some(&p) {
+                                b.tested.push(p);
+                            }
+                        } else {
+                            b.incident.push(p);
+                        }
                     }
                 }
             }
-            sort_unique(&mut b.incident);
-            b.tested.extend_from_slice(&b.incident);
+            if !batch {
+                sort_unique(&mut b.incident);
+                b.tested.extend_from_slice(&b.incident);
+            }
         }
         b.tested.extend_from_slice(&b.extra);
         for id in b.frontier.drain(..) {
@@ -518,7 +544,7 @@ fn attempt(
         );
     }
     profile_start!(gather);
-    sort_unique(&mut b.tested);
+    boundary::sort_unique_pairs(&mut b.tested, &mut b.pair_tmp, &mut b.pair_counts);
     capacity(
         "max_active_pairs",
         b.tested.len() as u64,
@@ -529,7 +555,7 @@ fn attempt(
     if cold.pending != 0 && b.cold_walk_seed {
         b.cold_visits += d.ids().count();
     }
-    let next = cold_keys(
+    let next = boundary::cold_keys_in(
         cold,
         l.rebuild_keys_per_tick,
         |low| {
@@ -545,6 +571,7 @@ fn attempt(
                 (&mut b.cold_visits, &mut b.cold_listed),
             )
         },
+        |p, at| walk.cold(d, p, at, c.slop),
         &mut b.cold_keys,
     );
     b.cold_only.clear();
@@ -554,8 +581,10 @@ fn attempt(
             b.cold_only.push(p);
         }
     }
-    b.tested.extend_from_slice(&b.cold_only);
-    sort_unique(&mut b.tested);
+    if !b.cold_only.is_empty() {
+        b.tested.extend_from_slice(&b.cold_only);
+        sort_unique(&mut b.tested);
+    }
 
     sort_unique(&mut b.required);
     for &i in b.required.iter() {
@@ -605,19 +634,17 @@ fn attempt(
         let mechanical = solid && (a.body.dynamic() || b.body.dynamic());
         let blocking =
             mechanical || solid && (a.body.moving_prescription() || b.body.moving_prescription());
-        let cold_parts = || {
+        let cold_slice = if cold_only {
             let first = cold_keys.partition_point(|&k| boundary::pair(k) < pair);
-            cold_keys[first..]
-                .iter()
-                .take_while(|&&k| boundary::pair(k) == pair)
+            &cold_keys[first..]
+        } else {
+            &[]
         };
-        let full = (0..if cold_only { 0 } else { a.placed.len() })
-            .flat_map(|i| (0..b.placed.len()).map(move |j| (i, j)));
-        let parts = cold_only
-            .then(cold_parts)
-            .into_iter()
-            .flatten()
+        let parts = cold_slice
+            .iter()
+            .take_while(|&&k| boundary::pair(k) == pair)
             .map(|k| (k.low_subshape as usize, k.high_subshape as usize));
+        let full = walk.active(pair, a, b, c.slop, !cold_only);
         for (i, j) in full.chain(parts) {
             #[cfg(test)]
             {
@@ -755,20 +782,41 @@ fn attempt(
                 ..Default::default()
             };
 
-            let old_frame = seed.map(|((m, _), _)| tangent_basis_3d(vec3(m.normal)));
             let (t1, t2) = tangent_basis_3d(p.n);
             r.basis = [t1, t2];
+            let old_frame = seed.map(|((m, _), _)| {
+                if m.normal == meta.normal {
+                    (t1, t2)
+                } else {
+                    tangent_basis_3d(vec3(m.normal))
+                }
+            });
             // A save names a feature as the build that wrote it did.
             let named = [a.placed.part(i), b.placed.part(j)];
+            let mesh = named[0].is_mesh() || named[1].is_mesh();
+            let (inv_a, inv_b) = (a.body.rot.inverse(), b.body.rot.inverse());
+            let (pa, pb) = (a.body.p, b.body.p);
             for (i, pt) in p.points[..p.count].iter().enumerate() {
-                r.anchors[0][i] = unrotate(a.body.rot, pt.a - a.body.p);
-                r.anchors[1][i] = unrotate(b.body.rot, pt.b - b.body.p);
+                // A swept sphere's anchor on a mesh face is its core and
+                // radius (D2), free of the rounding of the face's clipped
+                // witness at a coarse coordinate.
+                let arms = if swept && mesh {
+                    [named[0].arm(pt.a, pa, p.n), named[1].arm(pt.b, pb, -p.n)]
+                } else {
+                    [pt.a - pa, pt.b - pb]
+                };
+                r.anchors[0][i] = inv_a.rotate(arms[0]);
+                r.anchors[1][i] = inv_b.rotate(arms[1]);
                 if let Some(((m, _), (v, _))) = seed {
                     let features = &m.features[..usize::from(m.count).min(4)];
-                    let same = |f: &[u32; 2]| {
-                        [named[0].canonical(f[0]), named[1].canonical(f[1])] == pt.feature
+                    let found = if !mesh && features.get(i) == Some(&pt.feature) {
+                        Some(i)
+                    } else {
+                        features.iter().position(|f| {
+                            [named[0].canonical(f[0]), named[1].canonical(f[1])] == pt.feature
+                        })
                     };
-                    if let Some(j) = features.iter().position(same) {
+                    if let Some(j) = found {
                         let old = vec3(m.normal);
                         let (u, t) = old_frame.unwrap();
                         let impulse = check_vec3(old * v.jn[j] + u * v.jt1[j] + t * v.jt2[j])?;
@@ -917,18 +965,30 @@ fn attempt(
     let sweeps = scratch.ccd.sweeps.len() as u64;
     let bytes = l.scratch_bytes(admitted, sweeps, SWEEP_STRIDE)?;
     let bytes = l.scratch_bytes(bytes, rows, 192)?;
-    scratch.solve(w, d, u64::from(l.max_scratch_bytes) - bytes)?;
+    scratch.solve(w, d, u64::from(l.max_scratch_bytes) - bytes, |paths| {
+        walk.record(paths)
+    })?;
+    let mut expanded = false;
     let n = b.extra.len();
     b.culled = culled;
     // A changed trajectory can reach a subshape its first bounds culled.
     for p in scratch.ccd.discovered.drain(..) {
-        let unseen = b.tested.binary_search(&p).is_err() || b.culled.binary_search(&p).is_ok();
+        let local = walk.rediscovered(p, d, c.slop, &scratch.ccd.sweeps);
+        expanded |= local == Some(true);
+        let unseen = match local {
+            Some(grew) => grew,
+            None => b.tested.binary_search(&p).is_err() || b.culled.binary_search(&p).is_ok(),
+        };
         if unseen && !b.extra.contains(&p) {
             b.extra.push(p);
         }
     }
-    if b.extra.len() > n {
+    if expanded || b.extra.len() > n {
         return Ok(None);
     }
     commit::finalize(w, d, scratch, next).map(Some)
 }
+
+#[path = "part_walk.rs"]
+mod part_walk;
+pub(super) use part_walk::{all_parts, Walk};

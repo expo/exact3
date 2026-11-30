@@ -1,6 +1,11 @@
+prepare = "bun game/scripts/optimizer.mjs --install"
 check = "bun game/3d/tests/page.mjs --animated"
 
+builds = "The animated page builds its Wasm examples and ring fixture and checks the rendered frames in Chromium."
+exclusive = ["build-directory", "browser"]
+
 gate = false
+requires = ["command -v bun", "rustup target list --installed | grep -Fxq wasm32-unknown-unknown", "rustup component list --toolchain nightly-2026-08-21 --installed | grep -Fxq rust-src", "bun game/scripts/optimizer.mjs --check-platform"]
 
 paths = ["game/3d", "game/render-core", "game/clips", "game/asset", "game/post", "game/web", "gpu"]
 

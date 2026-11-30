@@ -54,14 +54,16 @@ fn schema() -> Value {
 fn attribute(field: &str) -> String {
     match field {
         "text_color" => "color".into(),
+        "tint_color" => "-exact-tint-color".into(),
         "position_type" => "position".into(),
-        f if f.starts_with("border_style_") => {
-            format!("border-{}-style", &f["border_style_".len()..])
+        f => {
+            for part in ["width", "style", "color", "radius"] {
+                if let Some(side) = f.strip_prefix(&format!("border_{part}_")) {
+                    return format!("border-{}-{part}", side.replace('_', "-"));
+                }
+            }
+            f.replace('_', "-")
         }
-        f => match f.strip_prefix("border_width_") {
-            Some(edge) => format!("border-{edge}-width"),
-            None => f.replace('_', "-"),
-        },
     }
 }
 
@@ -80,7 +82,15 @@ fn forms(style: &Value, enums: &Value) -> Option<Vec<Form>> {
         }
         "f32" => vec![Num("0"), Num("2.5")],
         "u16" => vec![Num("700")],
-        "color" => vec![s("#336699"), s("light-dark(#111111, #eeeeee)")],
+        "u8" if style["keywords"].is_string() => enums[style["keywords"].as_str()?]["values"]
+            .as_array()?
+            .iter()
+            .filter_map(|v| v.as_str().map(s))
+            .collect(),
+        "line-height" => vec![Num("1.5"), Num("0"), s("24px"), s("normal")],
+        "current-color" | "auto-color" | "color" => {
+            vec![s("#336699"), s("light-dark(#111111, #eeeeee)")]
+        }
         "box-shadow" => vec![s("none"), s("0 1px 2px #000000")],
         enumeration => {
             let name = enumeration.strip_prefix("enum:")?;
@@ -200,6 +210,9 @@ fn admitted_properties() -> (Vec<Property>, Vec<String>) {
         }
         let paired = match field {
             "top" | "right" | "bottom" | "left" => Some(" position=\"relative\"".to_owned()),
+            f if f.starts_with("border_color_") => {
+                Some(" border-style=\"solid\" border-width=2".into())
+            }
             f => f
                 .strip_prefix("border_width_")
                 .map(|edge| format!(" border-{edge}-style=\"solid\"")),
@@ -222,11 +235,32 @@ fn admitted_properties() -> (Vec<Property>, Vec<String>) {
     (kept, unwritten)
 }
 
+/// Source spellings and distinct alternatives for overlapping declarations.
+pub(crate) fn style_pairs() -> Vec<(String, String, String)> {
+    admitted_properties()
+        .0
+        .into_iter()
+        .filter_map(|p| {
+            let Site::Attribute(name) = p.site else {
+                return None;
+            };
+            if !p.key.starts_with("style.") {
+                return None;
+            }
+            Some(match name.as_str() {
+                "font-weight" => (name, "500".into(), "700".into()),
+                _ if matches!(p.forms.first(), Some(Form::Num("12"))) => {
+                    (name, "12".into(), "8".into())
+                }
+                "font-family" => (name, "\"system-ui\"".into(), "\"monospace\"".into()),
+                _ => (name, p.forms.first()?.source(), p.forms.get(1)?.source()),
+            })
+        })
+        .collect()
+}
+
 /// The kind the node with test id `target` compiled to.
-fn compiled_kind(source: &str) -> String {
-    let Ok(p) = contract::compile(source) else {
-        return "uncompiled".into();
-    };
+fn compiled_kind(p: &Plan) -> String {
     for n in p.nodes.iter() {
         for b in n.bindings.iter().map(|id| p.binding(id)) {
             let target = b.kind == exact_plan::BindingKind::Prop
@@ -396,7 +430,7 @@ fn class(outcome: &generated::Outcome) -> usize {
 
 /// The matrix's cases on the default catalogue: equal, within the unit, and differing
 /// (each differing case a row of the work list).
-const MATRIX: (usize, usize, usize) = (6120, 34504, 2202);
+const MATRIX: (usize, usize, usize) = (7422, 59542, 3694);
 
 #[test]
 fn every_admitted_property_on_every_node_kind_and_parent_matches_the_current_engine() {
@@ -412,7 +446,7 @@ fn every_admitted_property_on_every_node_kind_and_parent_matches_the_current_eng
     let threads = std::thread::available_parallelism()
         .map_or(4, |n| n.get())
         .min(12);
-    let results: Vec<(usize, String, generated::Outcome)> = std::thread::scope(|scope| {
+    let results: Vec<_> = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..threads)
             .map(|t| {
                 let all = &all;
@@ -423,8 +457,28 @@ fn every_admitted_property_on_every_node_kind_and_parent_matches_the_current_eng
                             .step_by(threads)
                             .map(|i| {
                                 let c = &all[i];
-                                let kind = compiled_kind(&c.source);
-                                (i, kind, generated::scrolled(&c.source, c.edits, &c.ports))
+                                let Ok(p) = contract::compile(&c.source) else {
+                                    return (
+                                        i,
+                                        "uncompiled".into(),
+                                        generated::Outcome::Uncompiled,
+                                        None,
+                                    );
+                                };
+                                let kind = compiled_kind(&p);
+                                let mut signature = None;
+                                let outcome =
+                                    generated::compare_plan(p, c.edits, &c.ports, |host| {
+                                        use std::hash::{DefaultHasher, Hash, Hasher};
+                                        let scene = scene::Scene::read(
+                                            &host.scene,
+                                            &mut Default::default(),
+                                        );
+                                        let mut hash = DefaultHasher::new();
+                                        (scene.geometry, scene.properties).hash(&mut hash);
+                                        signature = Some(hash.finish());
+                                    });
+                                (i, kind, outcome, signature)
                             })
                             .collect::<Vec<_>>()
                     })
@@ -451,9 +505,24 @@ fn every_admitted_property_on_every_node_kind_and_parent_matches_the_current_eng
         })
         .collect();
     let mut tally = Tally::default();
-    let mut grid: BTreeMap<(String, &str), [usize; 5]> = BTreeMap::new();
+    // Across these cases only the field's value changes. Compare actual reference
+    // frames at boot, including all side rows, to establish a host witness.
+    let group = |case: &Case| {
+        let parts: Vec<_> = case.witness.split('\t').collect();
+        (
+            format!("{}\t{}\t{}", parts[0], parts[1], parts[3]),
+            case.shape,
+        )
+    };
+    let mut signatures = BTreeMap::<_, std::collections::BTreeSet<u64>>::new();
+    for (i, _, _, signature) in &results {
+        if let Some(s) = signature {
+            signatures.entry(group(&all[*i])).or_default().insert(*s);
+        }
+    }
+    let mut grid = BTreeMap::<(String, &str), [usize; 6]>::new();
     let mut compiled: BTreeMap<String, usize> = BTreeMap::new();
-    for (i, kind, outcome) in results {
+    for (i, kind, outcome, _) in results {
         let case = &all[i];
         let c = class(&outcome);
         // A shape equal on main still runs: its frames agree, or the work list names it.
@@ -462,8 +531,16 @@ fn every_admitted_property_on_every_node_kind_and_parent_matches_the_current_eng
                 *mask &= !case.shape;
             }
         }
+        let field_class = if c < 3
+            && case.property.starts_with("style.")
+            && !signatures.get(&group(case)).is_some_and(|s| s.len() > 1)
+        {
+            5
+        } else {
+            c
+        };
         grid.entry((case.property.clone(), case.parent))
-            .or_default()[c] += 1;
+            .or_default()[field_class] += 1;
         *compiled.entry(case.property.clone()).or_default() += usize::from(c != 4);
         tally.note(&format!("{kind}\t{}", case.name), outcome);
     }
@@ -472,9 +549,14 @@ fn every_admitted_property_on_every_node_kind_and_parent_matches_the_current_eng
         kinds.iter().map(|k| k.name()).collect::<Vec<_>>()
     );
     println!("style rows with no source form: {unwritten:?}");
-    println!("property\tparent\tequal\tunit\tdiffers\trefused\tuncompiled");
-    for ((property, parent), [e, unit, d, r, u]) in &grid {
-        println!("{property}\t{parent}\t{e}\t{unit}\t{d}\t{r}\t{u}");
+    println!("property\tparent\tequal\tunit\tdiffers\trefused\tuncompiled\tunobserved");
+    for ((property, parent), [e, unit, d, r, u, no]) in &grid {
+        println!("{property}\t{parent}\t{e}\t{unit}\t{d}\t{r}\t{u}\t{no}");
+    }
+    for ((field, _), counts) in &grid {
+        if field == "style.box_shadow" {
+            assert_eq!(&counts[..3], &[0; 3]);
+        }
     }
     for (property, n) in compiled {
         if n == 0 {

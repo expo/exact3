@@ -3,8 +3,19 @@
 
 pub(crate) mod adapter;
 mod copies;
+#[cfg(test)]
+mod layer_fault;
 mod legacy_barriers;
+#[cfg(test)]
+pub(crate) mod model;
 mod render_pass;
+mod swapchain;
+#[cfg(all(test, feature = "surface-tests"))]
+pub(crate) use swapchain::Window;
+#[cfg(all(test, feature = "xlib-test", target_os = "linux"))]
+pub(crate) mod xlib;
+use crate::SurfacePlatform;
+pub(super) use swapchain::{Chain, Configuration, NativeSurface};
 
 use crate::profile::{Path, Profile};
 use adapter::{Adapter, Extensions};
@@ -30,6 +41,10 @@ struct Instance {
     messenger: vk::DebugUtilsMessengerEXT,
     debug: Option<ext::debug_utils::Instance>,
     diagnostics: Arc<Diagnostics>,
+    platform: Option<SurfacePlatform>,
+    maintenance: bool,
+    #[cfg(all(test, feature = "surface-tests"))]
+    fixed_fifo: bool,
     _entry: Entry,
 }
 
@@ -61,7 +76,7 @@ unsafe extern "system" fn diagnostic(
     let message = message.to_string_lossy();
     // Tests judge the executor: this performance warning is about content that loads or
     // stores a multisampled attachment, and only the first-generation constructor reports it.
-    #[cfg(test)]
+    #[cfg(all(test, not(feature = "surface-tests")))]
     if message.contains("BestPractices-vkCreateRenderPass-image-requires-memory") {
         return vk::FALSE;
     }
@@ -72,7 +87,10 @@ unsafe extern "system" fn diagnostic(
 }
 
 impl Instance {
-    fn open(validation: bool) -> std::result::Result<Self, String> {
+    fn open(
+        validation: bool,
+        platform: Option<SurfacePlatform>,
+    ) -> std::result::Result<Self, String> {
         // SAFETY: Load the platform Vulkan loader. Instance retains it for its whole lifetime.
         let entry = unsafe { Entry::load() }.map_err(|e| format!("Vulkan loader: {e}"))?;
         // SAFETY: This is a loader-level query before any instance is created.
@@ -87,7 +105,30 @@ impl Instance {
         let api = crate::profile_tests::api(api);
         let diagnostics = Arc::new(Diagnostics::default());
         let layers = [c"VK_LAYER_KHRONOS_validation".as_ptr()];
-        let extensions = [ext::debug_utils::NAME.as_ptr()];
+        let mut extensions = Vec::new();
+        let mut maintenance = false;
+        if let Some(platform) = platform {
+            extensions.extend([khr::surface::NAME.as_ptr(), platform.extension().as_ptr()]);
+            // SAFETY: This loader query owns the returned extension names until the check ends.
+            let available = unsafe { entry.enumerate_instance_extension_properties(None) }
+                .map_err(|e| format!("enumerate Vulkan surface extensions: {e:?}"))?;
+            let has = |name: &CStr| {
+                available
+                    .iter()
+                    .any(|e| e.extension_name_as_c_str() == Ok(name))
+            };
+            maintenance =
+                has(ext::surface_maintenance1::NAME) && has(khr::get_surface_capabilities2::NAME);
+            if maintenance {
+                extensions.extend([
+                    ext::surface_maintenance1::NAME.as_ptr(),
+                    khr::get_surface_capabilities2::NAME.as_ptr(),
+                ]);
+            }
+        }
+        if validation {
+            extensions.push(ext::debug_utils::NAME.as_ptr());
+        }
         // Core checks are on by default; synchronization and best-practice checks are added.
         let on = vk::TRUE;
         let setting = |name| {
@@ -118,11 +159,12 @@ impl Instance {
             .user_data(Arc::as_ptr(&diagnostics).cast_mut().cast());
         let mut creation_messenger = messenger;
         let app = vk::ApplicationInfo::default().api_version(api);
-        let mut info = vk::InstanceCreateInfo::default().application_info(&app);
+        let mut info = vk::InstanceCreateInfo::default()
+            .application_info(&app)
+            .enabled_extension_names(&extensions);
         if validation {
             info = info
                 .enabled_layer_names(&layers)
-                .enabled_extension_names(&extensions)
                 .push_next(&mut settings)
                 .push_next(&mut creation_messenger);
         }
@@ -139,6 +181,10 @@ impl Instance {
             messenger: vk::DebugUtilsMessengerEXT::null(),
             debug: None,
             diagnostics,
+            platform,
+            maintenance,
+            #[cfg(all(test, feature = "surface-tests"))]
+            fixed_fifo: false,
             _entry: entry,
         };
         if validation {
@@ -169,8 +215,11 @@ impl MemoryPools {
 
 pub(super) struct Context {
     raw: ash::Device,
-    instance: Instance,
+    instance: Rc<Instance>,
+    idle_wait: RefCell<Option<std::sync::mpsc::Receiver<Result<()>>>>,
+    pub native_loss: std::cell::Cell<bool>,
     physical: vk::PhysicalDevice,
+    wsi: Option<swapchain::Wsi>,
     queue: vk::Queue,
     pool: vk::CommandPool,
     cache: vk::PipelineCache,
@@ -184,11 +233,22 @@ pub(super) struct Context {
     #[cfg(all(test, feature = "corpus"))]
     pub driver: vk::PhysicalDeviceDriverProperties<'static>,
     #[cfg(test)]
-    pub trace: RefCell<crate::trace::Trace>,
+    pub trace: Rc<RefCell<crate::trace::Trace>>,
 }
 
 impl Drop for Context {
     fn drop(&mut self) {
+        if self.idle_wait.get_mut().is_some() {
+            // The worker can still be using this device. Raw handles have no Rust
+            // destructor. Keep their allocator, instance, callback and loader as well.
+            std::mem::forget(self.memory.get_mut().take());
+            std::mem::forget(self.instance.clone());
+            return;
+        }
+        #[cfg(all(test, feature = "surface-tests"))]
+        if let Some(b) = &mut self.trace.borrow_mut().boundary {
+            b.destroyed_device = true;
+        }
         // SAFETY: The executor drained its one queue, and every resource holding Context is gone.
         unsafe {
             self.raw.destroy_semaphore(self.semaphore, None);
@@ -208,16 +268,56 @@ impl Context {
         validation: bool,
         timeline: bool,
         requested: Capabilities,
+        platform: Option<SurfacePlatform>,
     ) -> std::result::Result<Rc<Self>, String> {
-        let instance = Instance::open(validation)?;
+        Self::on_instance(
+            Rc::new(Instance::open(validation, platform)?),
+            timeline,
+            requested,
+        )
+    }
+
+    #[cfg(all(test, feature = "surface-tests"))]
+    pub fn walk_context(
+        fenced: bool,
+        requested: Capabilities,
+    ) -> std::result::Result<Rc<Self>, String> {
+        let mut instance = Instance::open(true, Some(SurfacePlatform::Headless))?;
+        // A fixed FIFO swapchain can pass maintenance fences without requesting a list
+        // of switchable modes, even on a headless surface with an empty compatibility list.
+        instance.fixed_fifo = fenced;
+        Self::on_instance(Rc::new(instance), false, requested)
+    }
+
+    pub fn reopen(
+        &self,
+        timeline: bool,
+        requested: Capabilities,
+    ) -> std::result::Result<Rc<Self>, String> {
+        #[cfg(all(test, feature = "surface-tests"))]
+        self.inject(Point::Reopen)
+            .map_err(|e| format!("open Vulkan device: {e:?}"))?;
+        Self::on_instance(self.instance.clone(), timeline, requested)
+    }
+
+    fn on_instance(
+        instance: Rc<Instance>,
+        timeline: bool,
+        requested: Capabilities,
+    ) -> std::result::Result<Rc<Self>, String> {
+        let platform = instance.platform;
         let a = Adapter::select(&instance, timeline, requested)?;
         let (raw, queue) = a.create(&instance, requested)?;
         let extensions = Extensions::load(a.profile, &instance.raw, &raw);
+        let wsi = platform.map(|_| swapchain::Wsi::new(&instance, &raw, &a));
         let mut device = Self {
+            wsi,
             raw,
             instance,
             queue,
             extensions,
+            idle_wait: Default::default(),
+            native_loss: Default::default(),
             physical: a.physical,
             profile: a.profile,
             properties: a.properties,
@@ -282,7 +382,7 @@ impl Context {
         Ok(())
     }
 
-    #[cfg(all(test, feature = "corpus"))]
+    #[cfg(all(test, any(feature = "corpus", feature = "surface-tests")))]
     pub fn diagnostic_log(&self) -> Arc<Diagnostics> {
         self.instance.diagnostics.clone()
     }
@@ -327,7 +427,7 @@ impl Context {
     }
 
     pub fn begin(self: &Rc<Self>) -> Result<Encoder> {
-        self.inject(Point::Begin)?;
+        self.inject(Point::AllocateCommand)?;
         let info = vk::CommandBufferAllocateInfo::default()
             .command_pool(self.pool)
             .level(vk::CommandBufferLevel::PRIMARY)
@@ -340,6 +440,7 @@ impl Context {
                 cmd,
                 cx: self.clone(),
             };
+            self.inject(Point::Begin)?;
             self.raw.begin_command_buffer(
                 cmd,
                 &vk::CommandBufferBeginInfo::default()
@@ -358,28 +459,72 @@ impl Context {
 
     /// Submits the ended encoder. `ERROR_DEVICE_LOST` leaves its work possibly queued; any
     /// other error leaves it unsubmitted.
-    pub fn submit(&self, encoder: &Encoder, serial: u64) -> Result<()> {
+    pub fn submit(
+        &self,
+        encoder: &Encoder,
+        serial: u64,
+        batch: &crate::present::Presentation,
+    ) -> std::result::Result<(), SubmitError> {
         let command = [encoder.cmd];
         let slot = self.fences[fence_slot(serial)];
-        // SAFETY: The encoder belongs to this queue and only a retired fence slot is reset.
-        let submitted = unsafe {
-            let info = vk::SubmitInfo::default().command_buffers(&command);
+        let waits: Vec<_> = batch.pictures.values().map(|p| p.wait).collect();
+        let stages = vec![vk::PipelineStageFlags::TRANSFER; waits.len()];
+        let mut signals: Vec<_> = batch.pictures.values().map(|p| p.signal).collect();
+        // SAFETY: The encoder belongs to this queue. Every wait has an acquisition and every
+        // binary signal belongs to its acquired image. Only a retired fence slot is reset.
+        unsafe {
+            let info = vk::SubmitInfo::default()
+                .command_buffers(&command)
+                .wait_semaphores(&waits)
+                .wait_dst_stage_mask(&stages);
             if self.semaphore == vk::Semaphore::null() {
-                self.raw.reset_fences(&[slot])?;
-                self.raw.queue_submit(self.queue, &[info], slot)
+                self.inject(Point::ResetFence)
+                    .map_err(SubmitError::Before)?;
+                self.raw
+                    .reset_fences(&[slot])
+                    .map_err(SubmitError::Before)?;
+                self.inject(Point::Submit).map_err(SubmitError::Queue)?;
+                self.raw
+                    .queue_submit(self.queue, &[info.signal_semaphores(&signals)], slot)
             } else {
-                let semaphores = [self.semaphore];
-                let values = [serial];
-                let mut timeline =
-                    vk::TimelineSemaphoreSubmitInfo::default().signal_semaphore_values(&values);
+                let wait_values = vec![0; waits.len()];
+                let mut values = vec![0; signals.len()];
+                let (values, native_signals) = if signals.is_empty() {
+                    (
+                        std::slice::from_ref(&serial),
+                        std::slice::from_ref(&self.semaphore),
+                    )
+                } else {
+                    values.push(serial);
+                    signals.push(self.semaphore);
+                    (values.as_slice(), signals.as_slice())
+                };
+                let mut timeline = vk::TimelineSemaphoreSubmitInfo::default()
+                    .wait_semaphore_values(&wait_values)
+                    .signal_semaphore_values(values);
+                self.inject(Point::Submit).map_err(SubmitError::Queue)?;
                 self.raw.queue_submit(
                     self.queue,
-                    &[info.signal_semaphores(&semaphores).push_next(&mut timeline)],
+                    &[info
+                        .signal_semaphores(native_signals)
+                        .push_next(&mut timeline)],
                     vk::Fence::null(),
                 )
             }
-        };
-        submitted.and_then(|()| self.inject(Point::Submit))
+        }
+        .map_err(SubmitError::Queue)?;
+        #[cfg(all(test, feature = "surface-tests"))]
+        if let Some(b) = self.trace.borrow_mut().boundary.as_mut() {
+            signals.retain(|s| *s != self.semaphore);
+            b.events.push(crate::surface_boundary::Event::Submit(
+                serial, waits, signals,
+            ));
+        }
+        #[cfg(all(test, feature = "surface-tests"))]
+        if let Some(w) = &self.wsi {
+            w.submitted.set(serial);
+        }
+        Ok(())
     }
 
     pub fn completed(&self, serial: u64) -> Result<bool> {
@@ -388,28 +533,25 @@ impl Context {
         if self.trace.borrow_mut().pending(serial, None) {
             return Ok(false);
         }
-        // SAFETY: Only submitted serials are queried, before their fence slot is reused.
-        unsafe {
-            if self.semaphore == vk::Semaphore::null() {
-                self.raw.get_fence_status(self.fences[fence_slot(serial)])
-            } else {
-                // A zero-timeout wait reads the same value and is host synchronization the
-                // validation layer recognizes, unlike a counter read.
-                match self.wait_timeline(serial, 0) {
-                    Ok(()) => Ok(true),
-                    Err(vk::Result::TIMEOUT) => Ok(false),
-                    Err(e) => Err(e),
-                }
-            }
+        // A successful wait establishes host visibility before the readback is copied.
+        match self.wait_completion(serial, 0) {
+            Ok(()) => Ok(true),
+            Err(vk::Result::TIMEOUT) => Ok(false),
+            Err(e) => Err(e),
         }
     }
 
-    pub fn wait(&self, serial: u64, timeout: u64) -> Result<()> {
+    pub fn wait(&self, serial: u64) -> Result<()> {
+        let timeout = crate::present::BOUND.as_nanos() as u64;
         self.inject(Point::Wait)?;
         #[cfg(test)]
         if self.trace.borrow_mut().pending(serial, Some(timeout)) {
             return Err(vk::Result::TIMEOUT);
         }
+        self.wait_completion(serial, timeout)
+    }
+
+    fn wait_completion(&self, serial: u64, timeout: u64) -> Result<()> {
         // SAFETY: The serial is in flight on the queue, and completion is awaited on its own object.
         unsafe {
             if self.semaphore == vk::Semaphore::null() {
@@ -435,10 +577,92 @@ impl Context {
         }
     }
 
+    #[cfg(all(test, feature = "surface-tests"))]
     pub fn idle(&self) -> Result<()> {
-        self.inject(Point::Idle)?;
-        // SAFETY: The executor owns this queue exclusively.
-        unsafe { self.raw.queue_wait_idle(self.queue) }
+        self.idle_until(std::time::Instant::now() + crate::present::BOUND)
+    }
+
+    pub fn idle_until(&self, until: std::time::Instant) -> Result<()> {
+        let dealt = self.inject(Point::Idle);
+        #[cfg(all(test, feature = "surface-tests"))]
+        if dealt == Err(vk::Result::TIMEOUT)
+            && self.boundary(|b| b.idle_return.is_some()) == Some(true)
+        {
+            // Start the real worker and withhold its return across this virtual deadline.
+            return self.wait_queue(std::time::Instant::now());
+        }
+        dealt?;
+        self.wait_queue(until)?;
+        #[cfg(all(test, feature = "surface-tests"))]
+        if let Some(w) = &self.wsi
+            && let Some(b) = self.trace.borrow_mut().boundary.as_mut()
+        {
+            b.events
+                .push(crate::surface_boundary::Event::QueueIdle(w.submitted.get()));
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn queue_idle(&self) -> Result<()> {
+        self.wait_queue(std::time::Instant::now() + crate::present::BOUND)
+    }
+
+    // A later device loss permits destruction only once the outstanding host call returns.
+    pub fn finish_idle_wait(&self, until: std::time::Instant) -> Result<()> {
+        if self.idle_wait.borrow().is_some() {
+            match self.wait_queue(until) {
+                Err(e @ vk::Result::ERROR_DEVICE_LOST) => {
+                    self.observe(e);
+                    Ok(())
+                }
+                result => result,
+            }
+        } else {
+            Ok(())
+        }
+    }
+
+    // Vulkan has no timeout on queue_wait_idle. A missed host deadline leaves the same
+    // wait in flight. Only closure can use the queue again, by collecting that result.
+    fn wait_queue(&self, until: std::time::Instant) -> Result<()> {
+        use std::sync::mpsc;
+        let mut pending = self.idle_wait.borrow_mut();
+        if pending.is_none() {
+            let (send, receive) = mpsc::channel();
+            let device = self.raw.clone();
+            let loader = self.instance._entry.clone();
+            let queue = self.queue;
+            #[cfg(all(test, feature = "surface-tests"))]
+            let late = self.boundary(|b| b.idle_return.take()).flatten();
+            std::thread::Builder::new()
+                .spawn(move || {
+                    let _loader = loader;
+                    // SAFETY: The session grants this wait exclusive queue access. A timed-out
+                    // generation retains the device and its instance until the wait returns.
+                    let result = unsafe { device.queue_wait_idle(queue) };
+                    #[cfg(all(test, feature = "surface-tests"))]
+                    if let Some((reached, release)) = late {
+                        let _ = reached.send(());
+                        let _ = release.recv();
+                    }
+                    let _ = send.send(result);
+                })
+                .map_err(|_| vk::Result::ERROR_OUT_OF_HOST_MEMORY)?;
+            *pending = Some(receive);
+        }
+        match pending
+            .as_ref()
+            .unwrap()
+            .recv_timeout(until.saturating_duration_since(std::time::Instant::now()))
+        {
+            Ok(result) => {
+                pending.take();
+                result
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(vk::Result::TIMEOUT),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(vk::Result::ERROR_UNKNOWN),
+        }
     }
 
     fn allocate(
@@ -484,6 +708,7 @@ impl Context {
             .size(size)
             .usage(usage)
             .sharing_mode(vk::SharingMode::EXCLUSIVE);
+        self.inject(Point::CreateBuffer)?;
         // SAFETY: Checked descriptor and supported usage. The handle is owned before any further work.
         let (handle, needs, dedicated) = unsafe {
             let handle = Owned::new(self.raw.create_buffer(&info, None)?, self);
@@ -520,6 +745,7 @@ impl Context {
                 "Vulkan staging needs coherent host-visible memory".into(),
             ));
         }
+        self.inject(Point::BindBuffer)?;
         // SAFETY: The allocation uses this buffer's requirements and remains owned until its destruction.
         unsafe {
             self.raw
@@ -538,6 +764,7 @@ impl Context {
     ) -> std::result::Result<Image, Error> {
         #[cfg(test)]
         crate::model::image(info);
+        self.inject(Point::CreateImage)?;
         // SAFETY: The image descriptor was checked against the physical device.
         let (handle, needs, dedicated) = unsafe {
             let handle = Owned::new(self.raw.create_image(info, None)?, self);
@@ -560,6 +787,7 @@ impl Context {
         };
         let memory = self.allocate(needs, MemoryLocation::GpuOnly, false, scheme)?;
         let allocation = memory.allocation.as_ref().unwrap();
+        self.inject(Point::BindImage)?;
         // SAFETY: This allocation was made for the image requirements and outlives the image handle.
         unsafe {
             self.raw
@@ -598,62 +826,41 @@ pub(super) fn fence_slot(serial: u64) -> usize {
     (serial % 3) as usize
 }
 
-pub(super) fn failure(e: vk::Result) -> String {
-    format!("Vulkan operation failed: {e:?}; fix: check device limits and availability")
-}
-
-/// A failed Vulkan call, or a refusal made before one. Device loss stays typed so every path
-/// that meets it reaches the executor's one loss handler.
-#[derive(Debug)]
-pub(super) enum Error {
-    Vulkan(vk::Result),
-    Refused(String),
-}
-
-impl Error {
-    pub fn lost(&self) -> bool {
-        matches!(self, Self::Vulkan(vk::Result::ERROR_DEVICE_LOST))
-    }
-
-    pub fn reason(self) -> String {
-        match self {
-            Self::Vulkan(e) => failure(e),
-            Self::Refused(reason) => reason,
-        }
-    }
-}
-
-impl From<vk::Result> for Error {
-    fn from(e: vk::Result) -> Self {
-        Self::Vulkan(e)
-    }
-}
-
-impl From<String> for Error {
-    fn from(reason: String) -> Self {
-        Self::Refused(reason)
-    }
-}
-
-/// Calls at which a test can make the next call fail as the driver would.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Point {
-    Allocate,
-    Begin,
-    #[cfg(test)]
-    End,
-    /// After the work reached the queue.
-    Submit,
-    Completed,
-    Wait,
-    Idle,
-}
+#[cfg(all(test, feature = "corpus"))]
+pub(crate) use crate::native_result::failure;
+pub(crate) use crate::native_result::{Error, Point, SubmitError};
 
 impl Context {
+    pub fn observe(&self, result: vk::Result) {
+        if result == vk::Result::ERROR_DEVICE_LOST {
+            self.native_loss.set(true);
+            #[cfg(all(test, feature = "surface-tests"))]
+            if let Some(b) = &mut self.trace.borrow_mut().boundary {
+                b.events.push(crate::surface_boundary::Event::TerminalLoss);
+            }
+        }
+    }
+
     fn inject(&self, _point: Point) -> Result<()> {
         #[cfg(test)]
-        if let Some(e) = self.trace.borrow_mut().fire(_point) {
-            return Err(e);
+        {
+            let scripted = self.trace.borrow_mut().fire(_point);
+            if let Some(e) = scripted {
+                if e == vk::Result::ERROR_DEVICE_LOST {
+                    // The physical driver under the boundary remains live.
+                    #[cfg(feature = "surface-tests")]
+                    self.settle_simulated_loss()
+                        .expect("physical queue and fences must settle before dealing device loss");
+                    #[cfg(not(feature = "surface-tests"))]
+                    self.queue_idle()
+                        .expect("physical queue must settle before dealing device loss");
+                }
+                #[cfg(feature = "surface-tests")]
+                if !matches!(_point, Point::Acquire | Point::Present | Point::CreateChain) {
+                    self.boundary(|b| b.returned(_point, e));
+                }
+                return Err(e);
+            }
         }
         Ok(())
     }
@@ -664,7 +871,7 @@ impl Context {
     }
 }
 
-pub(super) trait Destroy: Copy {
+pub(super) trait Destroy: vk::Handle + Copy {
     fn destroy(self, d: &ash::Device);
 }
 
@@ -679,6 +886,8 @@ macro_rules! owned {
     )+};
 }
 owned! {
+    Semaphore: destroy_semaphore,
+    Fence: destroy_fence,
     Buffer: destroy_buffer,
     Image: destroy_image,
     ImageView: destroy_image_view,
@@ -709,6 +918,15 @@ impl<T: Destroy> Owned<T> {
 
 impl<T: Destroy> Drop for Owned<T> {
     fn drop(&mut self) {
+        #[cfg(all(test, feature = "surface-tests"))]
+        if matches!(T::TYPE, vk::ObjectType::SEMAPHORE | vk::ObjectType::FENCE) {
+            self.cx.boundary(|b| {
+                b.events.push(crate::surface_boundary::Event::DestroySync(
+                    T::TYPE,
+                    self.raw.as_raw(),
+                ))
+            });
+        }
         self.raw.destroy(&self.cx.raw);
         self.cx.count(false);
     }
@@ -792,6 +1010,7 @@ macro_rules! create {
     ($($name:ident : $method:ident ($info:ident) -> $handle:ident),+ $(,)?) => {
         impl Context {$(
             pub fn $name(self: &Rc<Self>, info: &vk::$info<'_>) -> Result<Owned<vk::$handle>> {
+                self.inject(Point::$handle)?;
                 // SAFETY: The checked descriptor borrows its live inputs from this device.
                 unsafe { self.raw.$method(info, None) }.map(|raw| Owned::new(raw, self))
             }
@@ -818,6 +1037,7 @@ impl Context {
         info: &vk::DescriptorSetLayoutCreateInfo<'_>,
     ) -> Result<Owned<vk::DescriptorSetLayout>> {
         let mut support = vk::DescriptorSetLayoutSupport::default();
+        self.inject(Point::DescriptorSetLayout)?;
         // SAFETY: The info points to typed bindings on this device, and support is queried first.
         unsafe {
             self.raw
@@ -841,6 +1061,7 @@ impl Context {
         let info = vk::DescriptorSetAllocateInfo::default()
             .descriptor_pool(pool)
             .set_layouts(&layouts);
+        self.inject(Point::DescriptorSet)?;
         // SAFETY: The retiring group owns the pool and references every descriptor resource.
         unsafe {
             let set = self.raw.allocate_descriptor_sets(&info)?[0];
@@ -866,6 +1087,7 @@ impl Context {
         self: &Rc<Self>,
         info: vk::GraphicsPipelineCreateInfo<'_>,
     ) -> Result<Owned<vk::Pipeline>> {
+        self.inject(Point::Pipeline)?;
         // SAFETY: Checked pipeline layout, formats and shader entries belong to this device.
         unsafe {
             match self

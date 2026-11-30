@@ -205,6 +205,15 @@ impl<'a> Compiler<'a> {
     }
 
     pub(super) fn define_field(&mut self, owner: Reg, key: &Key, name: Reg, value: Reg) -> Reg {
+        if !self.helpers && !self.seeded(|s| s.field_helper) {
+            let op = if matches!(key, Key::Private(_)) {
+                Op::PrivateField
+            } else {
+                Op::DefineField
+            };
+            self.emit(op, &[owner, name, value]);
+            return value;
+        }
         let helper = if matches!(key, Key::Private(_)) {
             b"\0privateField".as_slice()
         } else {

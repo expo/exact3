@@ -1,36 +1,24 @@
 use super::*;
 
-/// Resolve the free flight against its moving support plane. Translation
-/// tangent to the face and separation from it need no correction.
+/// Place the attached root in the moving frame at the shared clock.
 pub(super) fn carry(
     body: &mut Body,
     carrier: &Body,
-    d: &Derived,
     anchor: wide::Anchor,
     t: f32,
     turn: tumble::Turn,
 ) -> Result<(), StepError> {
-    if t > anchor.at {
+    if anchor.round && t > anchor.at {
         body.drift_along(t - anchor.at, turn)?;
+    } else if !anchor.round {
+        body.pose.rotation = canonical_quat(anchor.orientation(carrier.pose.rotation))?;
+        body.rot = body.pose.rotation;
+        body.inertia = world_inv_inertia(body.rot, body.mass.inv_inertia);
+        body.spin = carrier.spin;
     }
-    let n = wide::rotate_unit(carrier.pose.rotation, anchor.outward);
-    let shape = d.get(anchor.collider).unwrap();
-    let separation = |body: &Body| {
-        shape.authored_support(anchor.part as usize, body, carrier.pose.translation, n)
-            - anchor.height
-    };
-    let constrained = separation(body) < anchor.floor;
-    if constrained {
-        body.pose.translation = anchor.tangent(carrier.pose, body.pose.translation, n, t);
-        body.pose.translation =
-            check_vec3(anchor.project(body.pose.translation, n, separation(body)))?;
-    }
-    body.p = body.pose.translation + body.rot.rotate(vec3(body.mass.local_centre));
-    if t <= anchor.at || constrained {
-        let arm = body.p - carrier.origin();
-        let slide = wide::rotate_unit(carrier.pose.rotation, anchor.slide).to_vec();
-        body.v = carrier.prescribed_linear + carrier.spin.cross(arm) + slide;
-    }
+    body.pose.translation = check_vec3(anchor.position(carrier.pose))?;
+    body.p = body.pose.translation + body.centre_offset();
+    body.v = carrier_rate(carrier, body.p);
     Ok(())
 }
 
@@ -38,7 +26,7 @@ pub(super) fn carry(
 /// that bound the speed from then on of the points of a collider whose core
 /// reaches `turn` from the body's centre of mass.
 pub(super) fn at_time(
-    d: &Derived,
+    _d: &Derived,
     b: &[Body],
     flight: &[Flight],
     (i, turn): (usize, f32),
@@ -51,13 +39,11 @@ pub(super) fn at_time(
         if t > flight[y].at {
             c.drift(t - flight[y].at)?;
         }
-        carry(&mut body, &c, d, anchor, t, f.turn)?;
-        let arm = body.p - c.origin();
+        carry(&mut body, &c, anchor, t, f.turn)?;
+        let arm = anchor.offset.length() as f32 + body.centre_offset().length();
         body.mass.inv_mass = 0.;
         body.inertia = [0.; 6];
-        let r = turn
-            + 3. * (arm.length() + (b[i].p - c.origin()).length())
-            + vec3(c.mass.local_centre).length();
+        let r = turn + arm;
         return Ok((body, c.prescribed_linear, r));
     }
     if f.clamped {
@@ -73,54 +59,6 @@ pub(super) fn at_time(
         return Ok((body, body.prescribed_linear, r));
     }
     Ok((body, body.v, turn))
-}
-
-/// A finite face ceases to block when the carried material separates
-/// along a direction beside its support plane.
-pub(super) fn lateral_clear(
-    d: &Derived,
-    b: &[Body],
-    flight: &[Flight],
-    x: usize,
-    t: f32,
-    depth: f32,
-) -> Result<bool, StepError> {
-    let f = flight[x];
-    let (y, anchor) = f.carrier.unwrap();
-    let k = f.anchor.unwrap();
-    let (mobile, obstacle, mp, wp) = if k.low.index == anchor.collider {
-        (k.low, k.high, k.low_subshape, k.high_subshape)
-    } else {
-        (k.high, k.low, k.high_subshape, k.low_subshape)
-    };
-    let mover = &at_time(d, b, flight, (x, 0.), t)?.0;
-    let root = at_time(d, b, flight, (y, 0.), t)?.0;
-    let (m, o) = (d.body(mobile).unwrap(), d.body(obstacle).unwrap());
-    let direct = o.body.id == root.id;
-    let wall_body;
-    let owner = if direct {
-        &root
-    } else {
-        let j = b.iter().position(|body| body.id == o.body.id).unwrap();
-        wall_body = at_time(d, b, flight, (j, 0.), t)?.0;
-        &wall_body
-    };
-    if direct {
-        if let Some(gap) = o.sphere_clearance(owner, m, mover, anchor.outward) {
-            return Ok(gap > f64::from(depth) * 0.25);
-        }
-    }
-    let (g, f) = (m.parts.placed(mover), o.parts.placed(owner));
-    let (held, wall) = (g.part(mp as usize), f.part(wp as usize));
-    let n = wide::rotate_unit(root.pose.rotation, anchor.outward).to_vec();
-    let axis = wall.separating_axis(&held, n);
-    if direct && axis.dot(n).abs() > 0.98 {
-        return Ok(false);
-    }
-    let at = owner.pose.translation;
-    Ok(m.support_plane(mp as usize, mover, at, axis)
-        + o.support_plane(wp as usize, owner, at, -axis)
-        > f64::from(depth) * 0.25)
 }
 
 /// A support plane fixed in a body frame can follow a turning face, including

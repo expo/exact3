@@ -97,6 +97,7 @@ struct Bound {
 pub(super) struct Preflight<'a> {
     cx: &'a ffi::Context,
     formats: &'a Formats,
+    surfaces: &'a BTreeMap<u32, present::Surface>,
     live: &'a Objects,
     shaders: &'a BTreeMap<ShaderKey, Rc<Shader>>,
     frame: &'a Frame,
@@ -232,6 +233,7 @@ impl<'a> Preflight<'a> {
         Self {
             cx: &device.cx,
             formats: &device.formats,
+            surfaces: &device.surfaces,
             live: &device.objects,
             shaders: &device.shaders,
             frame,
@@ -297,7 +299,16 @@ impl<'a> Preflight<'a> {
                 return Err("Vulkan source shader refused; fix: run the Vulkan shader bake".into());
             }
             Present {
-                target: PresentTarget::Surface { .. } | PresentTarget::CompletedImage(_),
+                target: PresentTarget::Surface { surface, texture },
+            } => {
+                let s = &self.surfaces[&surface.0];
+                let d = view.texture(texture)?;
+                if d.size != s.size || d.format != s.format {
+                    return Err("Vulkan surface format or extent differs; fix: present a matching texture or resize the surface".into());
+                }
+            }
+            Present {
+                target: PresentTarget::CompletedImage(_),
             } => {
                 return Err(
                     "Vulkan external presentation unavailable; fix: use an offscreen texture"
@@ -454,7 +465,7 @@ impl<'a> Preflight<'a> {
     }
 
     fn texture(&self, d: &TextureDesc, levels: u32) -> Result<(), String> {
-        let usage = cv::texture_usage(d);
+        let usage = cv::texture_usage(d, self.cx.platform().is_some());
         let format = cv::format(d.format);
         let limits = self.formats.images.get(&(format, usage)).ok_or(
             "Vulkan image format and usage unsupported; fix: choose another format or usage",

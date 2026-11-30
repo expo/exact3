@@ -169,14 +169,17 @@ impl<D: DataSource> Runner<D> {
 
     /// After a commit: journal the store's writes if it stood; otherwise
     /// put everything back, the tree and its allocations by the turn record.
-    pub(super) fn conclude<T>(&mut self, c: Checkpoint, result: &Result<T, RunnerError>) {
-        let refused = result.is_err();
+    /// A turn whose document advanced stands with its state, whatever failed
+    /// after it (LLP 1196 D1b item 6). Whether the turn stood.
+    pub(super) fn conclude<T>(&mut self, c: Checkpoint, result: &Result<T, RunnerError>) -> bool {
+        let refusal = result.as_ref().err().filter(|e| !e.committed());
+        let refused = refusal.is_some();
         if let Some(turn) = self.turn.take() {
             self.end_turn(turn, !refused || self.batch != c.batch);
         }
         self.conclude_router(refused);
-        match result {
-            Ok(_) => {
+        match refusal {
+            None => {
                 self.finish_timer_turn(false);
                 // Once the record lets go of what the commit replaced.
                 self.unpublished = None;
@@ -190,7 +193,7 @@ impl<D: DataSource> Runner<D> {
                 self.samples_stood();
                 self.invocations_let_go();
             }
-            Err(e) => {
+            Some(e) => {
                 self.samples_refused();
                 self.refuse_batches(c.sockets, &crate::failure::Failure::of(e).message);
                 // What the refused commit asked is let go with it.
@@ -275,6 +278,7 @@ impl<D: DataSource> Runner<D> {
         self.hear_aborted();
         self.pin_canvas_captures();
         self.sample();
+        !refused
     }
 
     /// After any restore, or a request let go outside a commit: the source
@@ -335,12 +339,12 @@ impl<D: DataSource> Runner<D> {
             theme_moved: self.ids.theme.moved,
         };
         let result = self.run_action_inner(action, args, frames);
-        if result.is_err() {
+        if result.as_ref().is_err_and(|e| !e.committed()) {
             self.ids.theme.moved = checkpoint.theme_moved;
         }
-        self.conclude(checkpoint.commit, &result);
-        self.arm_then(result.is_ok());
-        self.arm_next(result.is_ok());
+        let stood = self.conclude(checkpoint.commit, &result);
+        self.arm_then(stood);
+        self.arm_next(stood);
         result
     }
 
@@ -417,7 +421,7 @@ impl<D: DataSource> Runner<D> {
             } else {
                 eval
             };
-            eval(self.plan.code(row.body), &env, &allowed).map_err(|t| {
+            Self::eval_action(self, eval, action, row.body, &env, &allowed).map_err(|t| {
                 RunnerError::from(t).evaluated(|| format!("action {:?}", self.plan.str(row.name)))
             })?
         };
@@ -849,9 +853,13 @@ impl<D: DataSource> Runner<D> {
             self.update()
         };
         let result = apply();
+        // A turn committed before a later step failed stands as an accepted one does.
+        let stood = result
+            .as_ref()
+            .map_or_else(RunnerError::committed, |_| true);
         #[cfg(exact_native)]
-        self.finish_dialog_commands(prepared_dialogs, result.is_ok());
-        if result.is_ok() {
+        self.finish_dialog_commands(prepared_dialogs, stood);
+        if stood {
             #[cfg(debug_assertions)]
             if let Some(writes) = &mut self.assignment_writes {
                 writes.extend(outcome.write_sites.into_iter().map(|(pc, slot, value)| {

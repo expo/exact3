@@ -79,6 +79,7 @@ fn refuses_trailing_byte() {
         &Resume {
             head: 29,
             tokens: vec![0, 255],
+            durable: true,
         },
     )
     .unwrap();
@@ -95,6 +96,7 @@ fn seeded_decoder_ignores_trailing_byte() {
         &Resume {
             head: 29,
             tokens: vec![0, 255],
+            durable: false,
         },
     )
     .unwrap();
@@ -354,7 +356,7 @@ fn all_numbering_refusals_and_acknowledgements_round_trip() {
         Refusal::WrongPage,
         Refusal::StaleTicket,
         Refusal::StatePrecondition,
-        Refusal::OversizeBatch(size.clone()),
+        Refusal::OversizeBatch(size),
         Refusal::Aborted,
         Refusal::Unposted,
         Refusal::LostAuthority,
@@ -635,8 +637,12 @@ fn seeded_noncanonical_option_and_length_tags_are_refused() {
 
     let mut bytes = packet(&Resume {
         head: 4,
-        tokens: vec![8, 9],
+        tokens: vec![8, 0],
+        durable: false,
     });
+    *bytes.last_mut().unwrap() = 2;
+    assert_eq!(decode::<Resume>(&SCHEMA, &bytes), Err(Invalid::Tag));
+    *bytes.last_mut().unwrap() = 0;
     bytes[10..14].copy_from_slice(&1u32.to_be_bytes());
     assert_eq!(decode::<Resume>(&SCHEMA, &bytes), Err(Invalid::Trailing));
     bytes[10..14].copy_from_slice(&3u32.to_be_bytes());
@@ -678,4 +684,37 @@ fn seeded_apart_mark_on_the_key_the_order_or_a_fixed_width_field_is_refused() {
         assert_eq!(refused, DescriptorError::ApartField(9, number), "{place}");
         println!("{refused}");
     }
+}
+
+#[test]
+fn refusal_wire_bytes_are_stable() {
+    fn requires_copy_eq<T: Copy + Eq>() {}
+    requires_copy_eq::<DescriptorError>();
+    requires_copy_eq::<Refusal>();
+    requires_copy_eq::<Size>();
+    requires_copy_eq::<DemandSize>();
+
+    let size = Size {
+        actual: 2_000,
+        limit: 1_000,
+    };
+    let mut bytes = Vec::new();
+    size.write(&mut bytes).unwrap();
+    assert_eq!(bytes, [0, 0, 0, 0, 0, 0, 7, 208, 0, 0, 0, 0, 0, 0, 3, 232]);
+    let demand = DemandSize {
+        size,
+        before: 8,
+        after: 64,
+    };
+    bytes.clear();
+    demand.write(&mut bytes).unwrap();
+    assert_eq!(
+        bytes,
+        [0, 0, 0, 0, 0, 0, 7, 208, 0, 0, 0, 0, 0, 0, 3, 232, 0, 0, 0, 8, 0, 0, 0, 64]
+    );
+    assert_eq!(encode(&SCHEMA, &Refusal::Busy).unwrap(), [1, 7, 15]);
+    assert_eq!(
+        encode(&SCHEMA, &Refusal::OversizeDemand(demand)).unwrap(),
+        [1, 7, 22, 0, 0, 0, 0, 0, 0, 7, 208, 0, 0, 0, 0, 0, 0, 3, 232, 0, 0, 0, 8, 0, 0, 0, 64]
+    );
 }

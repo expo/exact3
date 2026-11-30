@@ -49,12 +49,21 @@ fn refusal(
         ActionError::NonFiniteValue { .. } if matches!(records, [record] if record.refusal == Some(exact_core::RefusalCause::Fault(exact_core::CoreFault::TypeMismatch))) => {
             "# refused: a write of a number that is not finite".into()
         }
+        ActionError::NonFiniteValue { .. } if records.is_empty() => {
+            "# refused: an argument of the wrong type".into()
+        }
+        ActionError::Trap(Trap::Reader { cause, .. }) => {
+            refusal(ActionError::Trap(*cause), records)
+        }
         ActionError::Trap(Trap::RangeCount {
             non_finite: false, ..
         })
         | ActionError::Event(EventError::Argument(Trap::RangeCount {
             non_finite: false, ..
         })) => "# refused: `range` of a count that is not a whole number at least 0".into(),
+        ActionError::Trap(Trap::NonFiniteSourceArgument { .. }) => {
+            "# refused: a source argument contains a non-finite number".into()
+        }
         ActionError::Trap(Trap::NonFiniteKey { .. }) => {
             "# refused: a row key that is not finite".into()
         }
@@ -89,7 +98,10 @@ fn a_nonfinite_argument_and_write_with_the_same_name_have_distinct_evidence() {
             .unwrap_err();
         refusal(error, &session.core().outcomes()[before..])
     };
-    assert!(run(0, f64::INFINITY).starts_with("#! NonFiniteValue"));
+    assert_eq!(
+        run(0, f64::INFINITY),
+        "# refused: an argument of the wrong type"
+    );
     assert_eq!(
         run(1, f64::MAX),
         "# refused: a write of a number that is not finite"
@@ -131,7 +143,7 @@ pub fn observe(plan: &Plan, case: &Case, seed: Seed) -> Observation {
     };
     out.lines.push("outcome ok".into());
     let mut mirror = Mirror::default();
-    let mut oracle = (!plan.resources.is_empty())
+    let mut oracle = (!plan.resources.is_empty() || !plan.mutations.is_empty())
         .then(|| contract_difftest::oracle::Oracle::for_case(plan, case));
     let mut effects = 0;
     let mut extra = seed.effect.then_some(u64::MAX);
@@ -152,12 +164,14 @@ pub fn observe(plan: &Plan, case: &Case, seed: Seed) -> Observation {
         return out;
     }
     for (i, event) in case.events.iter().enumerate() {
+        let mut scheduled = vec![];
         let mut handler = None;
         let mut cause = None;
         let mut argument_refusal = false;
         let result = match event {
             Event::Clock(ms) | Event::TestClock(ms) => {
-                session.advance(*ms).map_err(|e| refusal(e, &[]))
+                land(plan, &mut session, &mut oracle, &mut scheduled)
+                    .and_then(|()| session.advance(*ms).map_err(|e| refusal(e, &[])))
             }
             Event::Tap(name) | Event::Type(name, _) if !seed.skip_delivery => {
                 let text = match event {
@@ -198,7 +212,7 @@ pub fn observe(plan: &Plan, case: &Case, seed: Seed) -> Observation {
                         })
                     })
             }
-            Event::Land | Event::InputLand if plan.mutations.is_empty() => Ok(()),
+            Event::Land | Event::InputLand => land(plan, &mut session, &mut oracle, &mut scheduled),
             _ => {
                 out.gap = Some((i + 1, Gap::Delivery(event.label())));
                 return out;
@@ -216,6 +230,7 @@ pub fn observe(plan: &Plan, case: &Case, seed: Seed) -> Observation {
         if let Some(e) = &cause {
             out.lines.push(e.clone());
         }
+        out.lines.extend(scheduled);
         if let Some(id) = handler {
             out.lines.push(format!(
                 "ran handler {} {verdict}",
@@ -247,6 +262,41 @@ pub fn observe(plan: &Plan, case: &Case, seed: Seed) -> Observation {
     out
 }
 
+fn land(
+    plan: &Plan,
+    session: &mut exact_core_plan::Session<'_>,
+    oracle: &mut Option<contract_difftest::oracle::Oracle>,
+    ran: &mut Vec<String>,
+) -> Result<(), String> {
+    for _ in 0..exact_runner::TIMER_FIRE_LIMIT {
+        let Some((_, due)) = session.due() else {
+            return Ok(());
+        };
+        let (kind, name) = match due {
+            exact_core_plan::Due::Then(i) => {
+                ("then", plan.action(plan.mutations[i].then.unwrap()).name)
+            }
+            exact_core_plan::Due::Queue(i) => ("queue", plan.mutations[i].name),
+        };
+        let from = session.core().outcomes().len();
+        let result = session
+            .run_due()
+            .map_err(|e| refusal(e, &session.core().outcomes()[from..]))
+            .and_then(|_| settle(session, oracle));
+        let outcome = if result.is_ok() { "ok" } else { "refused" };
+        ran.push(format!("ran {kind} {} {outcome}", plan.str(name)));
+        if let Err(e) = &result {
+            ran.push(e.clone());
+        }
+        result?;
+    }
+    if session.due().is_none() {
+        Ok(())
+    } else {
+        Err("# refused: too many timer fires".into())
+    }
+}
+
 fn settle(
     session: &mut exact_core_plan::Session<'_>,
     oracle: &mut Option<contract_difftest::oracle::Oracle>,
@@ -275,7 +325,7 @@ fn settle(
                 .query(&issue.call.source, &args)
                 .map_err(|e| format!("{e:?}"))?;
             session
-                .settle_work(issue.capability, Some(answer))
+                .settle_answer(issue.capability, Some(answer))
                 .map_err(|e| format!("{e:?}"))?;
         }
     }
@@ -353,6 +403,15 @@ pub fn state(
     for (i, resource) in plan.resources.iter().enumerate() {
         let v = session.resource_value(i).ok_or("unsettled resource")?;
         out.push(format!("resource {} {}", plan.str(resource.name), value(v)));
+    }
+    for (i, mutation) in plan.mutations.iter().enumerate() {
+        if mutation.mode == exact_plan::MutationMode::Queue {
+            out.push(format!(
+                "queued {} {}",
+                plan.str(mutation.name),
+                session.queued(i)
+            ));
+        }
     }
     let issued = session.core().effects();
     for effect in issued[(*effects).min(issued.len())..].iter().chain(&extra) {

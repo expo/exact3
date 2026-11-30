@@ -6,7 +6,7 @@ exclusive = ["build-directory"]
 
 gate = false
 
-requires = ["command -v bun"]
+requires = ["command -v bun", "rustup target list --installed | grep -Fxq wasm32-unknown-unknown"]
 
 paths = ["game/physics", "game/collide", "game/spatial", "game/core", "game/math", "game/data"]
 

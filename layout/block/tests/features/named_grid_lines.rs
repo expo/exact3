@@ -60,11 +60,17 @@ fn editing_a_named_placement_matches_fresh_and_numeric_placement() {
         let (before, cold) = layout(&mut job, root);
         let (_, cached) = layout(&mut job, root);
         let new_line = lines.resolve("end").unwrap();
-        job.write(move |t| t.set_style(target, item(new_line)));
+        assert_eq!(
+            job.write(move |t| t.set_style(target, item(new_line))),
+            WriteDisposition::Applied
+        );
         let (edited, questions) = layout(&mut job, root);
 
         let (mut fresh, fresh_root, fresh_target) = make(items, GridLine::Line(1));
-        fresh.write(move |t| t.set_style(fresh_target, item(GridLine::Line(2))));
+        assert_eq!(
+            fresh.write(move |t| t.set_style(fresh_target, item(GridLine::Line(2)))),
+            WriteDisposition::Applied
+        );
         let (numeric, numeric_questions) = layout(&mut fresh, fresh_root);
         assert_ne!(before, edited);
         assert_eq!(edited, numeric);
@@ -76,7 +82,7 @@ fn editing_a_named_placement_matches_fresh_and_numeric_placement() {
             // Two ordinary child questions per item in this fixed-track grid.
             let within_bound = |questions| questions <= 2 * items;
             assert!(within_bound(cold) && within_bound(questions));
-            job.write(move |t| t.touch(root));
+            assert_eq!(job.write(move |t| t.touch(root)), WriteDisposition::Applied);
             let (_, repeated) = layout(&mut job, root);
             assert!(!within_bound(questions + repeated));
         }

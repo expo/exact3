@@ -817,3 +817,24 @@ impl TriMesh3D {
 #[cfg(test)]
 #[path = "../../tests/unit/mesh_seals.rs"]
 mod compatibility;
+
+impl TriMesh3D {
+    /// The vertices and upward or outward oriented triangles in saved ordinal order.
+    pub fn topology(&self) -> (&[V], &[[u32; 3]]) {
+        (&self.vertices, &self.triangles)
+    }
+
+    /// Each triangle's sealed coplanar cluster, indexed by saved triangle ordinal.
+    pub fn triangle_clusters(&self) -> Vec<u32> {
+        let mut result = vec![0; self.triangles.len()];
+        for (cluster, &root) in self.clusters.iter().enumerate() {
+            let end = self.nodes[root as usize].end;
+            for node in &self.nodes[root as usize..end as usize] {
+                if node.triangle != END {
+                    result[node.triangle as usize] = cluster as u32;
+                }
+            }
+        }
+        result
+    }
+}

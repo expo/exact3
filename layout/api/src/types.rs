@@ -125,6 +125,19 @@ pub enum StaticAlignment {
     SafeFar,
     /// Near, or far when the box overflows the rectangle.
     SafeNear,
+    /// The four below are resolved by the containing block, in the space
+    /// its padding box leaves around the static position (CSS Position 3
+    /// §4): the exporter cannot know that box. The position is the
+    /// rectangle's centre, or its end on the side `static_writing` ends.
+    SpaceCenter,
+    SpaceEnd,
+    /// The same, held at the start of the space when the box overflows it.
+    SafeSpaceCenter,
+    SafeSpaceEnd,
+    /// The rectangle's start on the side `static_writing` starts, held at
+    /// the start of the space, in the containing block's direction, when
+    /// the box overflows it.
+    SafeSpaceStart,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct StaticPositionRect {
@@ -149,37 +162,118 @@ impl Writing {
     }
 }
 impl OutOfFlow {
+    /// The space a box with both insets of `axis` automatic is sized and
+    /// aligned in, between `origin` and `origin + bound`: its low edge and
+    /// its size (CSS Position 3 §4). An end position leaves the space up to
+    /// it, a start position the space after it, and a centred one the
+    /// largest space centred on it. The centre a containing block resolves
+    /// is the rectangle's start, as `static_writing` reads it, plus half
+    /// its size toward zero.
+    fn static_space(
+        self,
+        axis: usize,
+        origin: LayoutUnit,
+        bound: LayoutUnit,
+    ) -> (LayoutUnit, LayoutUnit) {
+        use StaticAlignment::*;
+        let at = [self.static_position.x, self.static_position.y][axis];
+        let ends_low = self.static_writing.reversed_physical_axes()[axis];
+        let end = origin + bound;
+        let (align, span) = match self.static_rect {
+            Some(rect) => (rect.align[axis], [rect.size.width, rect.size.height][axis]),
+            None if ends_low => (Far, LayoutUnit::ZERO),
+            None => (Near, LayoutUnit::ZERO),
+        };
+        let half = LayoutUnit::from_raw(span.raw() / 2);
+        let in_space = matches!(align, SpaceCenter | SafeSpaceCenter);
+        match align {
+            Center | SafeCenterNear | SafeCenterFar | SpaceCenter | SafeSpaceCenter => {
+                let point = at
+                    + if in_space && ends_low {
+                        span - half
+                    } else {
+                        half
+                    };
+                // A point outside the containing block leaves no space.
+                let reach = (point - origin).min(end - point).max(LayoutUnit::ZERO);
+                (point - reach, reach + reach)
+            }
+            SpaceEnd | SafeSpaceEnd if ends_low => (at, end - at),
+            SafeSpaceStart if !ends_low => (at, end - at),
+            Far | SafeFar | SpaceEnd | SafeSpaceEnd | SafeSpaceStart => {
+                (origin, at + span - origin)
+            }
+            _ => (at, end - at),
+        }
+    }
+
+    /// The border-box offset of a box with both insets of `axis` automatic.
+    /// An alignment in a space is resolved here, by the box that is the
+    /// containing block, with its padding box and its own direction: spare
+    /// space is halved toward zero from the space's start in that
+    /// direction, and a safe alignment holds a box that overflows the space
+    /// at that start.
     pub fn static_offset(
         self,
         axis: usize,
         extent: LayoutUnit,
         margins: LayoutSides,
+        containing: PositioningContainer,
     ) -> LayoutUnit {
+        use StaticAlignment::*;
         let (at, low, high) = if axis == 0 {
             (self.static_position.x, margins.left, margins.right)
         } else {
             (self.static_position.y, margins.top, margins.bottom)
         };
+        let ends_low = self.static_writing.reversed_physical_axes()[axis];
         if let Some(rect) = self.static_rect {
+            let align = rect.align[axis];
+            let centre = matches!(align, SpaceCenter | SafeSpaceCenter);
+            let start = align == SafeSpaceStart;
+            if centre || start || matches!(align, SpaceEnd | SafeSpaceEnd) {
+                let cb = containing.padding_box;
+                let (origin, bound) = [(cb.x, cb.width), (cb.y, cb.height)][axis];
+                let (low_edge, space) = self.static_space(axis, origin, bound);
+                let free = space - extent - low - high;
+                let reversed = containing.writing.reversed_physical_axes()[axis];
+                let safe = matches!(align, SafeSpaceCenter | SafeSpaceEnd | SafeSpaceStart);
+                // One rule for every alignment: a safe one holds the box
+                // that overflows its space at the space's start.
+                let from_start = if safe && free < LayoutUnit::ZERO {
+                    LayoutUnit::ZERO
+                } else if centre {
+                    LayoutUnit::from_raw(free.raw() / 2)
+                } else if (ends_low == reversed) != start {
+                    free
+                } else {
+                    LayoutUnit::ZERO
+                };
+                return if reversed {
+                    low_edge + space - from_start - high - extent
+                } else {
+                    low_edge + from_start + low
+                };
+            }
             let size = [rect.size.width, rect.size.height][axis];
             let free = size - extent - low - high;
             return at
                 + low
-                + match rect.align[axis] {
-                    StaticAlignment::Near => LayoutUnit::ZERO,
-                    StaticAlignment::Far => free,
-                    StaticAlignment::Center => LayoutUnit::from_raw(free.raw() / 2),
-                    StaticAlignment::SafeCenterNear => LayoutUnit::from_raw(free.raw().max(0) / 2),
-                    StaticAlignment::SafeCenterFar => LayoutUnit::from_raw(if free.raw() < 0 {
+                + match align {
+                    Far => free,
+                    Center => LayoutUnit::from_raw(free.raw() / 2),
+                    SafeCenterNear => LayoutUnit::from_raw(free.raw().max(0) / 2),
+                    SafeCenterFar => LayoutUnit::from_raw(if free.raw() < 0 {
                         free.raw()
                     } else {
                         free.raw() / 2
                     }),
-                    StaticAlignment::SafeFar => free.max(LayoutUnit::ZERO),
-                    StaticAlignment::SafeNear => free.min(LayoutUnit::ZERO),
+                    SafeFar => free.max(LayoutUnit::ZERO),
+                    SafeNear => free.min(LayoutUnit::ZERO),
+                    _ => LayoutUnit::ZERO,
                 };
         }
-        if self.static_writing.reversed_physical_axes()[axis] {
+        if ends_low {
             at - high - extent
         } else {
             at + low
@@ -188,26 +282,7 @@ impl OutOfFlow {
 
     /// Space for fit-content sizing with both insets automatic.
     pub fn static_offer(self, axis: usize, origin: LayoutUnit, size: LayoutUnit) -> LayoutUnit {
-        let at = [self.static_position.x, self.static_position.y][axis] - origin;
-        let Some(rect) = self.static_rect else {
-            return if self.static_writing.reversed_physical_axes()[axis] {
-                at
-            } else {
-                size - at
-            };
-        };
-        let span = [rect.size.width, rect.size.height][axis];
-        match rect.align[axis] {
-            StaticAlignment::Near | StaticAlignment::SafeNear => size - at,
-            StaticAlignment::Far | StaticAlignment::SafeFar => at + span,
-            StaticAlignment::Center
-            | StaticAlignment::SafeCenterNear
-            | StaticAlignment::SafeCenterFar => {
-                let start = at + LayoutUnit::from_raw(span.raw() / 2);
-                let near = start.min(size - start);
-                near + near
-            }
-        }
+        self.static_space(axis, origin, size).1
     }
 
     pub fn forwarded(

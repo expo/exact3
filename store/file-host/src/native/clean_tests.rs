@@ -66,7 +66,7 @@ pub(super) fn opens(rows: usize, host: &NativeDirectory) -> ([Count; 4], [usize;
 
 /// O1: an open of a cleanly closed store writes nothing and issues no barrier; a close
 /// whose session wrote nothing writes nothing; an open at a higher epoch certifies its
-/// root: two writes and two barriers.
+/// root and writes its witness: three writes and two barriers.
 #[test]
 fn an_open_of_a_cleanly_closed_store_writes_nothing() {
     let host = NativeDirectory::new(7, Default::default());
@@ -75,7 +75,7 @@ fn an_open_of_a_cleanly_closed_store_writes_nothing() {
     assert_eq!(read, [1_000, 1_000]);
     assert_eq!((same.writes, same.barriers, same.directories), (0, 0, 0));
     assert_eq!(second, Count::default());
-    assert_eq!((raised.writes, raised.barriers, raised.made), (2, 2, 0));
+    assert_eq!((raised.writes, raised.barriers, raised.made), (3, 2, 0));
     // The seeded open that writes a head is refused.
     let seeded = NativeDirectory::new(7, Default::default());
     seeded.medium.borrow_mut().defect = super::explore_tests::Defect::OpenWritesHead;
@@ -92,5 +92,5 @@ fn an_open_of_a_large_cleanly_closed_store_writes_nothing() {
     println!("close {close:?}\nopen {same:?}\nsecond close {second:?}\nraised {raised:?}");
     assert_eq!(read, [512_000, 512_000]);
     assert_eq!((same.writes, same.barriers, same.directories), (0, 0, 0));
-    assert_eq!((raised.writes, raised.barriers, raised.made), (2, 2, 0));
+    assert_eq!((raised.writes, raised.barriers, raised.made), (3, 2, 0));
 }

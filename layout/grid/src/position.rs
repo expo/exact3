@@ -24,19 +24,6 @@ impl Axis {
             - self.margin[1].unwrap_or_default()
     }
 
-    fn static_offset(self, extent: U) -> U {
-        let start = self.margin[0].unwrap_or_default();
-        let free = self.static_size - extent - start - self.margin[1].unwrap_or_default();
-        self.static_start
-            + start
-            + match self.align {
-                _ if self.safe && free < ZERO => ZERO,
-                AlignSelf::End | AlignSelf::FlexEnd => free,
-                AlignSelf::Center => U::from_raw(free.raw() / 2),
-                _ => ZERO,
-            }
-    }
-
     fn offset(self, axis: usize, extent: U) -> U {
         let before = self.margin[0].unwrap_or_default();
         let after = self.margin[1].unwrap_or_default();
@@ -58,7 +45,9 @@ impl Axis {
             }
             [Some(lo), None] => self.origin + lo + before,
             [None, Some(hi)] => self.origin + self.bounds - hi - extent - after,
-            [None, None] => self.static_offset(extent),
+            // The containing block resolves a static position
+            // (`Positioned::offset`).
+            [None, None] => self.static_start,
         }
     }
 }
@@ -72,6 +61,9 @@ pub(crate) struct Positioned {
     parent_offset: LayoutPoint,
     physical_margins: LayoutSides,
     inherited: Option<OutOfFlow>,
+    /// The containing block a static position is resolved in: a forwarded
+    /// entry's, or the padding box or positioned grid area of this grid.
+    containing: PositioningContainer,
 }
 
 impl Positioned {
@@ -114,6 +106,16 @@ impl Positioned {
         let bounds =
             [0, 1].map(|a| track_edges[a][1].unwrap_or(size[a] - borders[a][1]) - origins[a]);
         let physical = physical_size(writing, bounds);
+        let area = physical_offset(writing, size, bounds, origins.map(|o| i64::from(o.raw())));
+        let containing = PositioningContainer {
+            padding_box: LayoutRect {
+                x: area.x + parent_offset.x,
+                y: area.y + parent_offset.y,
+                width: physical.width,
+                height: physical.height,
+            },
+            writing,
+        };
         let inset = logical_edges(
             writing,
             resolve_lengths(
@@ -218,6 +220,7 @@ impl Positioned {
             parent_offset,
             physical_margins,
             inherited,
+            containing,
         })
     }
 
@@ -240,30 +243,39 @@ impl Positioned {
             Available::Definite(sizes.max_content.min(offer).max(sizes.min_content));
     }
 
-    pub fn needs_static_size(&self, style: &BoxStyle) -> bool {
-        let sides = logical_edges(self.writing, style.inset);
-        self.axes.iter().enumerate().any(|(axis, a)| {
-            sides[axis] == [LengthValue::Auto; 2]
-                && match a.align {
-                    AlignSelf::Center => true,
-                    AlignSelf::End | AlignSelf::FlexEnd => true,
-                    _ => false,
-                }
-        })
-    }
-
-    pub fn static_entry(&self, size: LayoutSize) -> OutOfFlow {
-        let size = logical_size(self.writing, size);
-        let offset = std::array::from_fn(|a| {
-            let axis = self.axes[a];
-            i64::from((axis.static_offset(size[a]) - axis.margin[0].unwrap_or_default()).raw())
-        });
+    /// The static position another box resolves: the static rectangle and
+    /// the child's alignment in each axis. A centred or end position is
+    /// left to that box, which knows the space it leaves around the
+    /// rectangle, and so is a safe start, which that box holds at the start
+    /// of the space when the child overflows it; any other start position
+    /// is the rectangle's start edge.
+    pub fn static_entry(&self) -> OutOfFlow {
+        let size = self.axes.map(|a| a.static_size);
+        let start = self.axes.map(|a| i64::from(a.static_start.raw()));
+        let inline = usize::from(self.writing.mode != WritingMode::HorizontalTb);
+        let reversed = self.writing.reversed_physical_axes();
+        let mut align = [StaticAlignment::Near; 2];
+        for (axis, a) in self.axes.iter().enumerate() {
+            let physical = axis ^ inline;
+            align[physical] = match (a.align, a.safe) {
+                (AlignSelf::End | AlignSelf::FlexEnd, false) => StaticAlignment::SpaceEnd,
+                (AlignSelf::End | AlignSelf::FlexEnd, true) => StaticAlignment::SafeSpaceEnd,
+                (AlignSelf::Center, false) => StaticAlignment::SpaceCenter,
+                (AlignSelf::Center, true) => StaticAlignment::SafeSpaceCenter,
+                (AlignSelf::Start | AlignSelf::FlexStart, true) => StaticAlignment::SafeSpaceStart,
+                _ if reversed[physical] => StaticAlignment::Far,
+                _ => StaticAlignment::Near,
+            };
+        }
         OutOfFlow {
             node: self.node,
-            static_position: physical_offset(self.writing, self.parent_size, [ZERO; 2], offset),
+            static_position: physical_offset(self.writing, self.parent_size, size, start),
             static_writing: self.writing,
             containing_block: None,
-            static_rect: None,
+            static_rect: Some(StaticPositionRect {
+                size: physical_size(self.writing, size),
+                align,
+            }),
         }
     }
 
@@ -274,14 +286,18 @@ impl Positioned {
         let mut p = physical_offset(self.writing, self.parent_size, size, offset);
         p.x = p.x + self.parent_offset.x;
         p.y = p.y + self.parent_offset.y;
-        if let Some(inherited) = self.inherited {
-            for (axis, a) in self.axes.iter().enumerate() {
-                if a.inset == [None; 2] {
-                    if axis == 0 {
-                        p.x = inherited.static_offset(0, physical.width, self.physical_margins);
-                    } else {
-                        p.y = inherited.static_offset(1, physical.height, self.physical_margins);
-                    }
+        // A static position is resolved in the containing block by one rule
+        // (`OutOfFlow::static_offset`), whichever box exported it: this
+        // grid's own child states its entry here.
+        let entry = self.inherited.unwrap_or_else(|| self.static_entry());
+        let inline = usize::from(self.writing.mode != WritingMode::HorizontalTb);
+        let margins = self.physical_margins;
+        for (axis, a) in self.axes.iter().enumerate() {
+            if a.inset == [None; 2] {
+                if axis ^ inline == 0 {
+                    p.x = entry.static_offset(0, physical.width, margins, self.containing);
+                } else {
+                    p.y = entry.static_offset(1, physical.height, margins, self.containing);
                 }
             }
         }

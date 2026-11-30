@@ -141,6 +141,47 @@ fn no_cut_readmits_an_epoch_below_a_returned_open() {
     println!("{images} images; UnsyncedCertification: {refused}");
 }
 
+/// An `open_next` writes the epoch it claims in its root before its first head. One that
+/// fails at that head as a host failure has recorded the epoch: the store keeps every
+/// row, refuses the epoch below it and gives the next writer the one above
+/// (LLP 1172.026.004 §2, "What a refused open leaves").
+#[test]
+fn a_failed_open_next_may_leave_its_epoch_recorded() {
+    let host = NativeDirectory::new(7, Default::default());
+    let canonical = std::env::temp_dir().canonicalize().unwrap();
+    let root = tempfile::tempdir_in(canonical).unwrap();
+    let path = root.path().join("notes");
+    let mut store = host.create(&path, 0, 1).unwrap();
+    store.commit(&put(1, 50), Durability::Strict).unwrap();
+    drop(store);
+    let slots = host.active(&path).unwrap().join("0");
+    let ino = fs::metadata(slots).unwrap().ino();
+    let mut seen_root = false;
+    *host.fault.borrow_mut() = Some(Box::new(move |op| match op {
+        NativeOp::Write(i, at, _) if *i == ino && *at < 3 * UNIT => {
+            seen_root = true;
+            None
+        }
+        NativeOp::Write(i, at, _) if *i == ino && *at >= 3 * UNIT && seen_root => {
+            Some(io::ErrorKind::Other)
+        }
+        _ => None,
+    }));
+    let failed = host.open_next(&path).map(drop);
+    assert!(matches!(failed, Err(Refusal::HostFailure(_))), "{failed:?}");
+    *host.fault.borrow_mut() = None;
+    assert_eq!(
+        host.open(&path, 1).map(drop),
+        Err(Refusal::Superseded {
+            requested: 1,
+            recorded: 2
+        })
+    );
+    let (next, epoch) = host.open_next(&path).unwrap();
+    assert_eq!(epoch, 3);
+    assert_eq!(all_rows(&next).unwrap(), [row(1, 50)]);
+}
+
 /// A store whose live log holds a dead session's torn bytes and no group: the open keeps
 /// nothing; a strict commit, a kill and an open follow.
 fn empty_recovery(defect: Defect) -> Result<(), String> {
@@ -217,7 +258,7 @@ fn retry(defect: Defect, free: u64) -> Result<Count, String> {
 fn a_retry_after_an_uncertified_recovery_copies_nothing() {
     let free = 4 * UNIT as u64;
     let counts = retry(Defect::None, free).unwrap();
-    assert_eq!((counts.made, counts.writes, counts.barriers), (0, 2, 2));
+    assert_eq!((counts.made, counts.writes, counts.barriers), (0, 3, 2));
     let refused = retry(Defect::RecoverAgain, free).expect_err("the seed needs a log's room");
     println!("retry {counts:?}; RecoverAgain: {refused}");
 }
@@ -638,3 +679,6 @@ fn an_open_over_a_root_with_no_head_is_not_clean() {
     let refused = over_a_dropped_root(Defect::AnyRootsHead).expect_err("the seed is refused");
     println!("{judged} images; AnyRootsHead: {refused}");
 }
+
+#[path = "next_tests.rs"]
+mod next_tests;

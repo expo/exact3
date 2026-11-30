@@ -19,7 +19,7 @@ use position::Positioned;
 use repeat::RepeatPlan;
 use sizing::{AxisSizing, Progress};
 use std::collections::{BTreeMap, VecDeque};
-use style::{as_self, reads_basis, resolve_alignment, ContentAlign};
+use style::{as_self, resolve_alignment, ContentAlign};
 use tracks::{unit, Contribution};
 
 pub fn register_grid(registry: &mut SolverRegistry) {
@@ -46,7 +46,6 @@ enum Pending {
     Layout(usize, ItemGeometry),
     PositionedIntrinsic(Positioned),
     PositionedLayout(Positioned),
-    StaticMeasurement(Positioned),
 }
 
 #[derive(Default)]
@@ -226,8 +225,10 @@ impl GridFrame {
         let placement = self.placement.as_ref().unwrap();
         let geometry = self.geometry.as_ref().unwrap();
         let basis = retry.or(geometry.basis[axis]);
-        let gap_value = ctx.tree.style(ctx.node).gap[axis];
-        let gap = resolve_length(gap_value, basis, ctx.tree.calc_table())?
+        let style = ctx.tree.style(ctx.node);
+        let calc = ctx.tree.calc_table();
+        let gap_value = style.gap[axis];
+        let gap = resolve_length(gap_value, basis, calc)?
             .unwrap_or_default()
             .max(LayoutUnit::ZERO);
         let mut sizing = AxisSizing::new(
@@ -239,10 +240,9 @@ impl GridFrame {
             geometry.align[axis],
         );
         sizing.ratio_minimum = geometry.ratio_minimum[axis];
-        sizing.fit_range = self.repeats[axis]
-            .fit_range(ctx.tree.style(ctx.node).grid_container.auto_repeat[axis].as_ref());
-        sizing.cyclic_percentages =
-            basis.is_none() && reads_basis(gap_value, ctx.tree.calc_table());
+        sizing.fit_range =
+            self.repeats[axis].fit_range(style.grid_container.auto_repeat[axis].as_ref());
+        sizing.cyclic_percentages = basis.is_none() && gap_value.reads_basis(calc);
         self.axes[axis] = Some(sizing);
         self.phase = Phase::Size(axis);
         Ok(())
@@ -531,13 +531,25 @@ impl GridFrame {
             + area.margin[0][0].unwrap_or_default()
             + area.margin[0][1].unwrap_or_default();
         let contributions = self.inline_contributions.get_mut(&index).unwrap();
-        let mut contribution = contributions.initial;
-        if minimum > contribution.min_content || minimum > contribution.minimum {
-            contribution.min_content = contribution.min_content.max(minimum);
-            contribution.max_content = contribution.max_content.max(minimum);
-            if contribution.cap_automatic_minimum {
-                contribution.minimum = contribution.minimum.max(minimum);
-            }
+        let initial = contributions.initial;
+        // The block size the row gives decides the inline size, so the
+        // transfer is the contribution at either content keyword. Only an
+        // automatic minimum holds it at the content's own minimum (CSS
+        // Sizing 4 §5.1; the pinned browser's grid-ratio-heights controls).
+        let mut contribution = initial;
+        if initial.cap_automatic_minimum {
+            contribution.min_content = initial.min_content.max(minimum);
+            contribution.minimum = initial.minimum.max(minimum);
+        } else {
+            contribution.min_content = minimum;
+        }
+        contribution.max_content = contribution.min_content;
+        if (
+            contribution.min_content,
+            contribution.max_content,
+            contribution.minimum,
+        ) != (initial.min_content, initial.max_content, initial.minimum)
+        {
             contributions.revised = Some((self.intrinsic_min.is_some(), contribution));
             self.repeat_columns = true;
         }
@@ -793,15 +805,8 @@ impl GridFrame {
         }
         let position = Positioned::new(ctx, geometry, size, node, inherited, establishes, edges)?;
         if !contains {
-            if !position.needs_static_size(style) {
-                self.out_of_flow
-                    .push(position.static_entry(LayoutSize::default()));
-                return Ok(None);
-            }
-            let step =
-                Self::child_question(ctx, node, QuestionKind::Measure(position.space.clone()));
-            self.pending = Some(Pending::StaticMeasurement(position));
-            return Ok(Some(step));
+            self.out_of_flow.push(position.static_entry());
+            return Ok(None);
         }
         if position.needs_intrinsic(style) {
             let sp = &position.space;
@@ -936,13 +941,6 @@ impl GridFrame {
                             panic!("grid child layout returned intrinsic sizes")
                         };
                         self.record_layout(ctx, index, geometry, id);
-                    }
-                    Pending::StaticMeasurement(position) => {
-                        let FrameAnswer::Layout(id) = answer else {
-                            unreachable!("static position measurement returns a fragment")
-                        };
-                        self.out_of_flow
-                            .push(position.static_entry(ctx.arena.get(id).size));
                     }
                     Pending::PositionedIntrinsic(mut position) => {
                         let FrameAnswer::Intrinsic(sizes) = answer else {

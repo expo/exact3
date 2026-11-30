@@ -1,0 +1,7 @@
+check = "DRAWN_SEEDS=0..200000 DRAWN_OUTSIDE=0..20000 DRAWN_THREADS=8 cargo test --release --manifest-path game/Cargo.toml -p exact-game-physics-2d -p exact-game-physics-3d --test drawn -- --ignored --exact drawn::wide --nocapture"
+
+gate = false
+
+paths = ["game/physics/core", "game/physics/2d", "game/physics/3d"]
+
+reason = "Draw 200,000 swept scenes a tier from the domain LLP 1188 D4 admits and 20,000 outside it, judge each published step by the laws stated from D4, and list the scenes that break a law with their reduced causes. The row passes when the failing scenes by cause are those game/physics/awaited.toml records; a panic, a save or rerun to other bytes, or a refusal for a reason D2 and D4 do not name fails it."

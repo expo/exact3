@@ -134,24 +134,43 @@ pub fn lower(value: f64) -> f32 {
     }
 }
 
-/// A one-sided plane in the prescribed root's material frame. A blocked
-/// body's unconstrained flight is projected only while it would cross it.
+/// A root placement in the frame of a moving prescription.
 #[derive(Clone, Copy)]
 pub struct Anchor {
-    pub outward: Point,
-    pub attachment: Point,
-    pub slide: Point,
-    pub height: f64,
-    pub floor: f64,
-    pub depth: f32,
+    pub offset: Point,
+    pub translating: bool,
+    pub rotation: Quat,
+    pub owner_rotation: Quat,
     pub at: f32,
-    pub collider: u32,
-    pub part: u32,
+    pub round: bool,
+    pub normal: Point,
+    pub gap: f64,
+    pub depth: f32,
 }
-
 impl Anchor {
-    pub fn direction(owner: Quat, normal: Vec3) -> Point {
-        rotate_unit(owner.inverse(), normal.into()).unit()
+    pub fn new(
+        owner: exact_game_math::Pose,
+        mobile: exact_game_math::Pose,
+        at: f32,
+        round: bool,
+        translating: bool,
+    ) -> Self {
+        let offset = Point::from(mobile.translation) - owner.translation.into();
+        Self {
+            offset: if translating {
+                offset
+            } else {
+                rotate_unit(owner.rotation.inverse(), offset)
+            },
+            translating,
+            rotation: mobile.rotation,
+            owner_rotation: owner.rotation,
+            at,
+            round,
+            normal: Point::ZERO,
+            gap: 0.,
+            depth: 0.,
+        }
     }
     pub fn principal(self_axis: Point) -> Point {
         let mut a = Point::ZERO;
@@ -164,27 +183,30 @@ impl Anchor {
         a.0[i] = self_axis.0[i].signum();
         a
     }
-    /// The tangent is resolved in the material frame. Its normal component
-    /// is supplied by the unilateral constraint on the free flight.
-    pub fn tangent(self, owner: exact_game_math::Pose, free: Vec3, n: Point, t: f32) -> Vec3 {
-        let point = Point::from(owner.translation)
-            + rotate_unit(
-                owner.rotation,
-                self.attachment + self.slide * f64::from(t - self.at),
-            );
-        (point + n * (Point::from(free) - point).dot(n)).to_vec()
-    }
-    /// Round a corrected root onto the world grid inside the contact band.
-    pub fn project(self, root: Vec3, normal: Point, gap: f64) -> Vec3 {
-        let target = Point::from(root) + normal * (self.floor - gap);
-        let closest = target.to_vec();
-        let signed = |p: Point| self.floor + (p - target).dot(normal);
+    pub fn position(self, owner: exact_game_math::Pose) -> Vec3 {
+        let n = rotate_unit(owner.rotation, self.normal);
+        let ideal = Point::from(owner.translation)
+            + if self.translating {
+                self.offset
+            } else {
+                rotate_unit(owner.rotation, self.offset)
+            };
         let depth = f64::from(self.depth);
-        if signed(closest.into()).abs() <= depth {
-            return closest;
+        let nearest = ideal.to_vec();
+        let excess = |d: f64| {
+            let gap = self.gap + d;
+            (self.gap.min(-depth) - gap)
+                .max(gap - self.gap.max(depth))
+                .max(0.)
+        };
+        if excess((Point::from(nearest) - ideal).dot(n)) == 0. {
+            return nearest;
         }
+        // Place the root on the closest corner of the world grid within
+        // the contact band. A moving support can turn through a coarse cell.
+        let target = ideal;
         let mut best = (f64::INFINITY, f64::INFINITY);
-        let mut point = closest;
+        let mut point = nearest;
         for mask in 0..8 {
             let q = Point(std::array::from_fn(|i| {
                 f64::from(if mask & (1 << i) == 0 {
@@ -193,14 +215,20 @@ impl Anchor {
                     -lower(-target.0[i])
                 })
             }));
-            let dist = signed(q);
-            let score = ((dist.abs() - depth).max(0.), (target - q).length_squared());
+            let score = (excess((q - target).dot(n)), (q - target).length_squared());
             if score < best {
                 best = score;
                 point = q.to_vec();
             }
         }
         point
+    }
+    pub fn orientation(self, owner: Quat) -> Quat {
+        if owner == self.owner_rotation {
+            self.rotation
+        } else {
+            ((owner * self.owner_rotation.inverse()) * self.rotation).normalize()
+        }
     }
 }
 

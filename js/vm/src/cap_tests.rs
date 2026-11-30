@@ -108,7 +108,7 @@ fn name_index_storage_fits_the_occupied_slot_charge() {
     let mut realm = realm();
     for i in 0..2048 {
         realm.name_string(format!("name{i}").as_bytes()).unwrap();
-        assert!(realm.names.capacity() <= realm.state.heap.live.iter().sum());
+        assert!(realm.names.capacity() <= realm.state.heap.live.iter().sum::<usize>());
     }
     realm.collect_with_reserve(&[], None, 32).unwrap();
     assert_eq!(realm.names.capacity(), 0);

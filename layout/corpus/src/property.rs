@@ -397,6 +397,8 @@ impl Floor {
 pub enum Breadth {
     Floor(Floor),
     Fraction(NonZeroU16),
+    #[cfg(test)]
+    FractionTenths(NonZeroU16),
 }
 
 impl Css for Breadth {
@@ -404,6 +406,8 @@ impl Css for Breadth {
         match self {
             Self::Floor(floor) => floor.css(),
             Self::Fraction(fr) => format!("{fr}fr"),
+            #[cfg(test)]
+            Self::FractionTenths(n) => format!("{}fr", f32::from(n.get()) / 10.),
         }
     }
 }
@@ -413,6 +417,8 @@ impl Breadth {
         match self {
             Self::Floor(floor) => floor.engine(),
             Self::Fraction(fr) => GridTrackSize::Fr(f32::from(fr.get())),
+            #[cfg(test)]
+            Self::FractionTenths(n) => GridTrackSize::Fr(f32::from(n.get()) / 10.),
         }
     }
 
@@ -466,9 +472,9 @@ impl Track {
         };
         match self {
             Self::Breadth(Breadth::Floor(f)) => floor(f),
-            Self::Breadth(Breadth::Fraction(_)) => vec![],
+            Self::Breadth(_) => vec![],
             Self::MinMax(min, Breadth::Floor(max)) => [floor(min), floor(max)].concat(),
-            Self::MinMax(min, Breadth::Fraction(_)) => floor(min),
+            Self::MinMax(min, _) => floor(min),
             Self::FitContent(length) => vec![length],
         }
     }

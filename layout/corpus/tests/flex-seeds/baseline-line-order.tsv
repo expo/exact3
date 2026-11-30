@@ -1,0 +1,6 @@
+flex-item-ratio-transfer	bounded flexed Row WrapReverse basis 36 cross 12 32	0 height 1920 2048
+flex-item-ratio-transfer	bounded flexed Row WrapReverse basis 36 cross 20 16	0 height 2112 2240
+flex-item-ratio-transfer	intrinsic Row WrapReverse offer 42 bounds 21 52 both false	0 height 2560 2688
+flex-item-ratio-transfer	intrinsic Row WrapReverse offer 42 bounds 21 52 both true	0 height 2304 2432
+flex-item-ratio-transfer	intrinsic Row WrapReverse offer 42 bounds 51 33 both false	0 height 2560 2688
+flex-item-ratio-transfer	intrinsic Row WrapReverse offer 42 bounds 51 33 both true	0 height 2304 2432

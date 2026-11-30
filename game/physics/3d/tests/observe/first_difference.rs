@@ -6,6 +6,19 @@ pub(super) struct Difference {
     fields: &'static [(&'static str, &'static str, &'static str)],
 }
 
+/// These historical continua first attempt an out-of-domain rate on this root.
+pub(super) fn rate_bound(world: &str) -> Option<u32> {
+    Some(match world {
+        "generated-4" | "generated-64" | "generated-115" | "generated-134" | "generated-518"
+        | "generated-565" => 1,
+        "generated-106" | "generated-179" | "generated-307" => 3,
+        "generated-478" => 4,
+        "generated-147" => 5,
+        "generated-408" => 7,
+        _ => return None,
+    })
+}
+
 pub(super) fn pinned(world: &str) -> Option<Difference> {
     let (tick, reason, fields): (_, _, &[_]) = match world {
         "generated-9" => (
@@ -18,7 +31,7 @@ pub(super) fn pinned(world: &str) -> Option<Difference> {
                 ("constraint_rows", "124", "127"),
             ],
         ),
-        "generated-106" | "generated-151" | "generated-190" | "generated-211" | "generated-478"
+        "generated-151" | "generated-190" | "generated-211"
         | "generated-559" => (
             0,
             "the midpoint angular rate must be finite before the pair can advance",
@@ -54,25 +67,6 @@ pub(super) fn pinned(world: &str) -> Option<Difference> {
                 ("joint_visits", "6", "3"),
                 ("written_rows", "4", "2"),
                 ("published_events", "5", "1"),
-            ],
-        ),
-        "generated-147" => (
-            0,
-            "the projected velocity changes one fewer written row on the solved trajectory",
-            &[
-                ("save", "00c3ccfacc5a66b7", "380e6d38d2975620"),
-                ("written_rows", "15", "14"),
-            ],
-        ),
-        "generated-408" => (
-            0,
-            "the front persists at the edge and the clamp retains the constrained velocity",
-            &[
-                ("save", "e4cc4619c1da3069", "82312c3c2a0c1519"),
-                ("support_manifolds", "0", "1"),
-                ("support_points", "0", "1"),
-                ("changed_manifold_rows", "0", "1"),
-                ("written_rows", "2", "3"),
             ],
         ),
         _ => return None,

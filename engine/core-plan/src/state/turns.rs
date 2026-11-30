@@ -1,0 +1,63 @@
+//! The session's turns on its core: its layout turns, the host's publication, and the
+//! core's records of its transactions.
+use super::Session;
+use exact_core::layout_seam::Constraints;
+use exact_core::{CoreSession, SlotId};
+
+impl<const DATA: bool> Session<'_, DATA> {
+    /// The reservation bounds for this session's turns.
+    pub fn limits(&mut self) -> &mut exact_core::journal::Limits {
+        self.core.limits()
+    }
+    pub fn core(&self) -> &CoreSession {
+        &self.core
+    }
+    /// Constrain every root to a new viewport in one layout turn.
+    pub fn resize_roots(
+        &mut self,
+        roots: &[SlotId],
+        space: Constraints,
+    ) -> Result<(), exact_core::CoreVerdict> {
+        self.core.resize_roots(roots, space)
+    }
+    /// Constrain every root to a new viewport at a new body font in one layout turn.
+    pub fn resize_session(
+        &mut self,
+        roots: &[SlotId],
+        space: Constraints,
+        body: exact_core::style_ir::BodyFont,
+    ) -> Result<(), exact_core::CoreVerdict> {
+        self.core.resize_session(roots, space, body)
+    }
+    /// Freeze the reader for a host revision just taken.
+    pub fn taken(
+        &mut self,
+        host: &mut exact_core::HostPublication,
+        revision: Option<u64>,
+    ) -> Result<(), exact_core::CoreFault> {
+        host.taken(&mut self.core, revision)
+    }
+    /// Settle the host's receipt for the revision in flight: present it, or recover.
+    pub fn settle_receipt(
+        &mut self,
+        host: &mut exact_core::HostPublication,
+        revision: u64,
+        present: bool,
+    ) -> Result<(), exact_core::CoreFault> {
+        host.settle(&mut self.core, revision, present)
+    }
+    pub fn reader(&self) -> exact_core::scene_delta::ReaderProjection {
+        self.core.reader()
+    }
+    pub fn take_revision(&mut self) -> Option<exact_core::scene_delta::PublishedRevision> {
+        self.core.take_revision()
+    }
+    pub fn acknowledge(&mut self, epoch: u64) -> Result<(), exact_core::CoreFault> {
+        self.core.acknowledge(epoch)
+    }
+    /// Forget the core's record of every settled transaction but the last refusal's, which
+    /// the core reports as its status: what a host that forgets the turns it has read leaves.
+    pub fn forget_outcomes(&mut self) {
+        self.core.forget_settled_outcomes();
+    }
+}

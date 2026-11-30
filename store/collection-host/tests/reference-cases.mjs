@@ -227,16 +227,18 @@ async function lifecycleFixture() {
   const [, , run] = actions.find(([op]) => op === 'view-current');
   const firstProbe = actions.findIndex(([op]) => op === 'apply') + 1;
   const probes = actions.slice(firstProbe, actions.findIndex(([op]) => op === 'view-open'));
-  return {batch: Uint8Array.from(batch), demand: Uint8Array.from(demand), run, probes};
+  const reopenedProbes = probes.map(([op, input, expected]) =>
+    [op, input, op === 'resume' ? [...expected.slice(0, -1), 0] : expected]);
+  return {batch: Uint8Array.from(batch), demand: Uint8Array.from(demand), run, probes, reopenedProbes};
 }
 
 export async function viewQueue(prefix, name, seed = '', abort = false) {
   const worker = new Worker(`${prefix}/tests/collection-fixture?view-queue&view-seed=${seed}`, {type: 'module'});
   const {sourceGrant} = await import(`${prefix}/collection-host/collection-worker.mjs`);
   const {viewFrame} = await import(`${prefix}/collection-host/view-frame.mjs`);
-  const {batch, demand, run, probes} = await lifecycleFixture();
+  const {batch, demand, run, reopenedProbes} = await lifecycleFixture();
   const inspect = async port => {
-    for (const [op, input, expected] of probes) {
+    for (const [op, input, expected] of reopenedProbes) {
       const bytes = Uint8Array.from(input);
       same(value(await port.call(op, {source: 1, collection: 1, key: bytes, bytes})), expected, op);
     }
@@ -289,7 +291,7 @@ export async function viewHandover(prefix, name, mode, seed = '') {
   const module = `${prefix}/collection-host/collection-worker.mjs`;
   const {sourceGrant} = await import(seed ? `${module}?seed=${seed}` : module);
   const {viewFrame} = await import(`${prefix}/collection-host/view-frame.mjs`);
-  const {batch, demand, run, probes} = await lifecycleFixture();
+  const {batch, demand, run, probes, reopenedProbes} = await lifecycleFixture();
   const notices = new EventTarget();
   let worker, port, frame, blocked, visible = true;
   Object.defineProperty(document, 'visibilityState', {get: () => visible ? 'visible' : 'hidden'});
@@ -330,8 +332,8 @@ export async function viewHandover(prefix, name, mode, seed = '') {
       notices.dispatchEvent(new CustomEvent('grant', {detail: state}));
     }});
   const changed = owned => event(notices, 'grant', ({detail}) => detail.owned === owned);
-  const checkView = async (open, reason) => {
-    for (const [op, input, expected] of probes) {
+  const checkView = async (open, reason, expectedProbes = probes) => {
+    for (const [op, input, expected] of expectedProbes) {
       const bytes = Uint8Array.from(input);
       same(value(await port.call(op, {source: 1, collection: 1, key: bytes, bytes})), expected, op);
     }
@@ -379,7 +381,7 @@ export async function viewHandover(prefix, name, mode, seed = '') {
       const added = changed(true);
       signal(true);
       await added;
-      await checkView(true, 'view after regrant');
+      await checkView(true, 'view after reopen', reopenedProbes);
     })(), mode);
   } finally { await mine.end(); }
 }

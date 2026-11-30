@@ -31,6 +31,8 @@ struct Piece {
     first: usize,
     last: usize,
     has_content: bool,
+    /// Every cell of the box on this line is white space the line removed.
+    removed: bool,
     present: [bool; 2],
     edges: [InlineEdge; 2],
     left: f64,
@@ -77,8 +79,11 @@ impl Pieces {
         line: Range<usize>,
         has_content: bool,
     ) {
+        // White space the line removed: a space outside its painted cells.
+        let removed = !has_content && p.flow.cells[cell].ch == ' ';
         if let Some(&i) = self.indices.get(&index) {
             let piece = &mut self.members[i];
+            piece.removed &= removed;
             if has_content {
                 if !piece.has_content {
                     piece.first = cell;
@@ -111,6 +116,7 @@ impl Pieces {
             first: cell,
             last: cell,
             has_content,
+            removed,
             present,
             edges,
             left: 0.,
@@ -278,6 +284,12 @@ impl Pieces {
             self.members[i].runs = runs;
         }
         let piece = self.members.get(i)?;
+        // A culled box whose only cells on the line are white space the
+        // line removed has no rectangle there.
+        if boxes[piece.box_index].culled && piece.runs.is_empty() && piece.removed {
+            self.cursor = (i + 1, 0);
+            return self.next(boxes, atomics);
+        }
         let culled = boxes[piece.box_index].culled && !piece.runs.is_empty();
         if !culled {
             self.cursor = if run < piece.fragments.len() {

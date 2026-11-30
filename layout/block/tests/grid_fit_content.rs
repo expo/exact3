@@ -192,7 +192,10 @@ fn fit_content_asks_once_per_measurement_and_publication() {
                     if publication == "edit" {
                         let mut item = item.clone();
                         item.size[1] = LengthValue::Px(2.);
-                        job.write(move |tree| tree.set_style(first, item));
+                        assert_eq!(
+                            job.write(move |tree| tree.set_style(first, item)),
+                            WriteDisposition::Applied
+                        );
                     }
                     let start = Instant::now();
                     let mut questions = 0;

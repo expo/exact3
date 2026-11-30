@@ -98,8 +98,11 @@ impl Worst {
 /// frictionless slide or landing, a sphere rolling without slip) both runs
 /// are also held to it: horizontal travel at the starting velocity.
 fn flat(cases: &[Case], failures: &mut Failures) -> usize {
+    flat_surface(cases, failures, false)
+}
+fn flat_surface(cases: &[Case], failures: &mut Failures, field: bool) -> usize {
     for (index, case) in cases.iter().enumerate() {
-        let mut mesh = Run::new(case, Surface::Flat(case.seed));
+        let mut mesh = Run::on_surface(case, Surface::Flat(case.seed), field);
         let mut slab = Run::new(case, Surface::Slab);
         let scale = f64::from(1. + case.speed);
         let start = mesh.state();
@@ -164,9 +167,12 @@ fn flat(cases: &[Case], failures: &mut Failures) -> usize {
 /// The curved comparison against the binary64 reference of the faceted valley.
 #[allow(clippy::needless_range_loop)]
 fn curved(cases: &[Case], failures: &mut Failures) -> usize {
+    curved_surface(cases, failures, false)
+}
+fn curved_surface(cases: &[Case], failures: &mut Failures, field: bool) -> usize {
     for (index, case) in cases.iter().enumerate() {
         let valley = Valley::new(case.seed);
-        let mut run = Run::new(case, Surface::Valley(valley));
+        let mut run = Run::on_surface(case, Surface::Valley(valley), field);
         let energy = |run: &Run| run.energy() + GRAVITY * f64::from(run.state().p.y);
         let e0 = energy(&run);
         // What the run can spend sliding to the valley's floor.
@@ -374,4 +380,14 @@ fn a_held_body_on_the_valley_is_refused() {
     let mut failures = Failures::default();
     curved(&[case], &mut failures);
     assert!(failures.causes().contains(&"lag"), "{}", failures.report(1));
+}
+
+#[test]
+#[ignore = "hourly: heightfield sliding families"]
+fn bodies_cross_sampled_fields_as_on_the_reference_surface() {
+    let mut failures = Failures::default();
+    let n = flat_surface(&generate(FLAT_CASES, 0x5eed), &mut failures, true)
+        + curved_surface(&curved_cases(), &mut failures, true);
+    assert_eq!(n, FLAT_CASES + CURVED_CASES);
+    assert!(failures.0.is_empty(), "{}", failures.report(n));
 }

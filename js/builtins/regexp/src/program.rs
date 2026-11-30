@@ -268,47 +268,6 @@ impl Compiler<'_, '_> {
                     self.rows[end][1] = self.pc();
                 }
             }
-            Expr::Literal(ch) => {
-                self.add(Op::Char, &[canonical(*ch, self.flags)])?;
-            }
-            Expr::Class(items, invert) => {
-                let header = self.add(Op::Class, &[0, u32::from(*invert)])?;
-                for item in items {
-                    self.class_item(item)?;
-                }
-                self.rows[header][1] = self.pc();
-            }
-            Expr::Any => {
-                self.add(Op::Any, &[])?;
-            }
-            Expr::Start => {
-                self.add(Op::Start, &[])?;
-            }
-            Expr::End => {
-                self.add(Op::End, &[])?;
-            }
-            Expr::Boundary(positive) => {
-                self.add(Op::Boundary, &[u32::from(*positive)])?;
-            }
-            Expr::Backref(group) => {
-                self.add(Op::Backref, &[2 * (group - 1)])?;
-            }
-            Expr::NamedRef(name) => {
-                let names = self.names;
-                let matches = names.get(name.as_slice()).ok_or_else(|| {
-                    Failure::Thrown("SyntaxError: unknown regular expression group name".into())
-                })?;
-                if matches.len() == 1 {
-                    self.add(Op::Backref, &[2 * (matches[0].0 - 1)])?;
-                } else {
-                    let header = self.add(Op::NamedBackref, &[0])?;
-                    for &(group, _) in matches {
-                        self.budget.spend(1)?;
-                        self.add(Op::RefSlot, &[2 * (group - 1)])?;
-                    }
-                    self.rows[header][1] = self.pc();
-                }
-            }
             Expr::Modifiers(set, clear, body) => {
                 let outer = self.flags;
                 self.flags = (outer | set) & !clear;
@@ -367,6 +326,66 @@ impl Compiler<'_, '_> {
                 self.add(Op::RepeatEnd, &[id, count.start, entry as u32])?;
                 self.rows[entry][4] = self.pc();
             }
+            Expr::Literal(_)
+            | Expr::Class(..)
+            | Expr::Any
+            | Expr::Start
+            | Expr::End
+            | Expr::Boundary(_)
+            | Expr::Backref(_)
+            | Expr::NamedRef(_) => self.atom(node)?,
+        }
+        Ok(())
+    }
+
+    /// A term that holds no term. `emit` recurses once a level of nesting,
+    /// and an unoptimized build would give these arms' slots to every level.
+    #[cfg_attr(debug_assertions, inline(never))]
+    #[cfg_attr(not(debug_assertions), inline(always))]
+    fn atom(&mut self, node: &Expr) -> Result<(), Failure> {
+        match node {
+            Expr::Literal(ch) => {
+                self.add(Op::Char, &[canonical(*ch, self.flags)])?;
+            }
+            Expr::Class(items, invert) => {
+                let header = self.add(Op::Class, &[0, u32::from(*invert)])?;
+                for item in items {
+                    self.class_item(item)?;
+                }
+                self.rows[header][1] = self.pc();
+            }
+            Expr::Any => {
+                self.add(Op::Any, &[])?;
+            }
+            Expr::Start => {
+                self.add(Op::Start, &[])?;
+            }
+            Expr::End => {
+                self.add(Op::End, &[])?;
+            }
+            Expr::Boundary(positive) => {
+                self.add(Op::Boundary, &[u32::from(*positive)])?;
+            }
+            Expr::Backref(group) => {
+                self.add(Op::Backref, &[2 * (group - 1)])?;
+            }
+            Expr::NamedRef(name) => {
+                let names = self.names;
+                let matches = names.get(name.as_slice()).ok_or_else(|| {
+                    Failure::Thrown("SyntaxError: unknown regular expression group name".into())
+                })?;
+                if matches.len() == 1 {
+                    self.add(Op::Backref, &[2 * (matches[0].0 - 1)])?;
+                } else {
+                    let header = self.add(Op::NamedBackref, &[0])?;
+                    for &(group, _) in matches {
+                        self.budget.spend(1)?;
+                        self.add(Op::RefSlot, &[2 * (group - 1)])?;
+                    }
+                    self.rows[header][1] = self.pc();
+                }
+            }
+            _ => unreachable!("a term that holds terms"),
         }
         Ok(())
     }

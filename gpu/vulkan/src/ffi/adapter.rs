@@ -5,6 +5,9 @@ use exact_gpu_device::Capabilities;
 pub(super) struct Adapter {
     pub physical: vk::PhysicalDevice,
     pub family: u32,
+    pub present_fences: bool,
+    #[cfg(all(test, feature = "surface-tests"))]
+    pub fixed_fifo: bool,
     pub properties: vk::PhysicalDeviceProperties,
     pub profile: Profile,
     pub max_buffer_size: u64,
@@ -65,6 +68,13 @@ impl Adapter {
                     .iter()
                     .any(|e| CStr::from_ptr(e.extension_name.as_ptr()) == name)
             };
+            if instance.platform.is_some() && !has(khr::swapchain::NAME) {
+                return Err(
+                    "Vulkan swapchain unavailable; fix: open an adapter with presentation support"
+                        .into(),
+                );
+            }
+            let mut maintenance1 = vk::PhysicalDeviceSwapchainMaintenance1FeaturesEXT::default();
             let mut features = Features::default();
             let mut query = vk::PhysicalDeviceFeatures2::default();
             if api >= vk::API_VERSION_1_3 || has(khr::dynamic_rendering::NAME) {
@@ -84,6 +94,9 @@ impl Adapter {
             }
             if has(ext::robustness2::NAME) {
                 query = query.push_next(&mut features.robustness);
+            }
+            if instance.maintenance && has(ext::swapchain_maintenance1::NAME) {
+                query = query.push_next(&mut maintenance1);
             }
             driver.get_physical_device_features2(physical, &mut query);
             features.core = query.features;
@@ -119,12 +132,46 @@ impl Adapter {
             } else {
                 maintenance3.max_memory_allocation_size
             };
+            // Some headless implementations advertise maintenance but return no compatible
+            // mode, including FIFO itself. Select core WSI on that adapter before opening
+            // its device. A display surface is supplied by the host after device creation.
+            let mut present_fences = maintenance1.swapchain_maintenance1 != 0;
+            #[cfg(all(test, feature = "surface-tests"))]
+            let mut fixed_fifo = false;
+            if present_fences && instance.platform == Some(SurfacePlatform::Headless) {
+                let headless = ext::headless_surface::Instance::new(&instance._entry, driver);
+                let surface = headless
+                    .create_headless_surface(&vk::HeadlessSurfaceCreateInfoEXT::default(), None)
+                    .map_err(|e| format!("probe headless maintenance: {e:?}"))?;
+                let query = khr::get_surface_capabilities2::Instance::new(&instance._entry, driver);
+                let mut mode =
+                    vk::SurfacePresentModeEXT::default().present_mode(vk::PresentModeKHR::FIFO);
+                let input = vk::PhysicalDeviceSurfaceInfo2KHR::default()
+                    .surface(surface)
+                    .push_next(&mut mode);
+                let mut count = vk::SurfacePresentModeCompatibilityEXT::default();
+                let mut caps = vk::SurfaceCapabilities2KHR::default().push_next(&mut count);
+                let available =
+                    query.get_physical_device_surface_capabilities2(physical, &input, &mut caps);
+                khr::surface::Instance::new(&instance._entry, driver)
+                    .destroy_surface(surface, None);
+                available.map_err(|e| format!("query headless maintenance: {e:?}"))?;
+                present_fences = count.present_mode_count != 0;
+                #[cfg(all(test, feature = "surface-tests"))]
+                if instance.fixed_fifo && !present_fences {
+                    fixed_fifo = true;
+                    present_fences = true;
+                }
+            }
             Ok(Self {
                 physical,
                 family,
                 properties,
                 profile,
                 max_buffer_size,
+                present_fences,
+                #[cfg(all(test, feature = "surface-tests"))]
+                fixed_fifo,
                 #[cfg(all(test, feature = "corpus"))]
                 driver: vk::PhysicalDeviceDriverProperties {
                     p_next: std::ptr::null_mut(),
@@ -156,7 +203,15 @@ impl Adapter {
             vk::PhysicalDeviceMaintenance5FeaturesKHR::default().maintenance5(true);
         let mut robustness =
             vk::PhysicalDeviceRobustness2FeaturesEXT::default().robust_buffer_access2(true);
-        let extensions = p.extensions();
+        let mut extensions = p.extensions();
+        let mut maintenance1 = vk::PhysicalDeviceSwapchainMaintenance1FeaturesEXT::default()
+            .swapchain_maintenance1(true);
+        if instance.platform.is_some() {
+            extensions.push(khr::swapchain::NAME.as_ptr());
+            if self.present_fences {
+                extensions.push(ext::swapchain_maintenance1::NAME.as_ptr());
+            }
+        }
         let features = vk::PhysicalDeviceFeatures::default()
             .robust_buffer_access(true)
             .independent_blend(p.independent_blend)
@@ -168,6 +223,9 @@ impl Adapter {
             .queue_create_infos(&queues)
             .enabled_extension_names(&extensions)
             .enabled_features(&features);
+        if self.present_fences {
+            info = info.push_next(&mut maintenance1);
+        }
         if p.rendering != Path::Legacy {
             info = info.push_next(&mut rendering);
         }

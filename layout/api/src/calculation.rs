@@ -1,10 +1,11 @@
 use crate::{CalcExpression, CalcId, CalcTable, LayoutUnit};
 
-/// A length expression is linear or a bounded comparison tree (CSS Values 4 §10.2).
+/// A length expression is linear or a bounded calculation tree (CSS Values 4 §10.2).
 /// It is built by a style adapter and stored with `CalcTable::insert_value`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CalcValue {
     Linear(CalcExpression),
+    Number(f64),
     Compare(CalcComparison),
 }
 
@@ -22,9 +23,24 @@ pub enum CalcFunction {
     Clamp,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalcOperator {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Operation {
+    Function(CalcFunction),
+    Binary(CalcOperator),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct CalcComparison {
-    function: CalcFunction,
+    operation: Operation,
+    length_power: i8,
     arguments: Vec<CalcValue>,
     nodes: usize,
 }
@@ -35,17 +51,48 @@ const MAX_NODES: usize = 64;
 impl CalcValue {
     #[inline]
     pub fn compare(function: CalcFunction, arguments: Vec<Self>) -> Result<Self, &'static str> {
-        let nodes = arguments
-            .iter()
-            .fold(1usize, |n, arg| n.saturating_add(arg.nodes()));
-        if nodes > MAX_NODES
-            || arguments.is_empty()
+        let power = arguments.first().ok_or("calc")?.length_power();
+        if arguments.iter().any(|a| a.length_power() != power)
             || (function == CalcFunction::Clamp && arguments.len() != 3)
         {
             return Err("calc");
         }
+        Self::operation(Operation::Function(function), power, arguments)
+    }
+
+    /// Percentages are lengths in a length context. Products and quotients
+    /// can cancel units before the result is installed as a length.
+    pub fn binary(op: CalcOperator, left: Self, right: Self) -> Result<Self, &'static str> {
+        let (a, b) = (left.length_power(), right.length_power());
+        let power = match op {
+            CalcOperator::Multiply => a + b,
+            CalcOperator::Divide => a - b,
+            _ if a == b => a,
+            _ => return Err("calc-type"),
+        };
+        Self::operation(Operation::Binary(op), power, vec![left, right])
+    }
+    fn length_power(&self) -> i8 {
+        match self {
+            Self::Linear(_) => 1,
+            Self::Number(_) => 0,
+            Self::Compare(c) => c.length_power,
+        }
+    }
+    fn operation(
+        operation: Operation,
+        length_power: i8,
+        arguments: Vec<Self>,
+    ) -> Result<Self, &'static str> {
+        let nodes = arguments
+            .iter()
+            .fold(1usize, |n, arg| n.saturating_add(arg.nodes()));
+        if nodes > MAX_NODES {
+            return Err("calc");
+        }
         Ok(Self::Compare(CalcComparison {
-            function,
+            operation,
+            length_power,
             arguments,
             nodes,
         }))
@@ -54,7 +101,7 @@ impl CalcValue {
     #[inline]
     fn nodes(&self) -> usize {
         match self {
-            Self::Linear(_) => 1,
+            Self::Linear(_) | Self::Number(_) => 1,
             Self::Compare(value) => value.nodes,
         }
     }
@@ -63,6 +110,7 @@ impl CalcValue {
     pub fn reads_basis(&self) -> bool {
         match self {
             Self::Linear(value) => value.reads_basis(),
+            Self::Number(_) => false,
             Self::Compare(value) => value.arguments.iter().any(Self::reads_basis),
         }
     }
@@ -70,6 +118,7 @@ impl CalcValue {
     #[inline]
     fn invalid(&self) -> bool {
         match self {
+            Self::Number(_) => false,
             Self::Linear(value) => value.has_nan() || value.fraction.is_infinite(),
             Self::Compare(value) => value.arguments.iter().any(Self::invalid),
         }
@@ -81,8 +130,12 @@ impl CalcValue {
     fn flatten(&self, into: &mut Vec<CalcExpression>) {
         match self {
             Self::Linear(value) => into.push(*value),
+            Self::Number(px) => into.push(CalcExpression {
+                px: *px,
+                ..Default::default()
+            }),
             Self::Compare(value) => {
-                into.push(header(value.function, value.arguments.len()));
+                into.push(header(value.operation, value.arguments.len()));
                 for argument in &value.arguments {
                     argument.flatten(into);
                 }
@@ -95,9 +148,13 @@ impl CalcValue {
 /// expression the table resolves has, and its pixels name the function and
 /// argument count (never zero, so the entry is not read as a percentage).
 #[inline]
-fn header(function: CalcFunction, arguments: usize) -> CalcExpression {
+fn header(operation: Operation, arguments: usize) -> CalcExpression {
+    let tag = match operation {
+        Operation::Function(f) => f as usize + 1,
+        Operation::Binary(op) => op as usize + 4,
+    };
     CalcExpression {
-        px: (function as usize + 1 + 4 * arguments) as f64,
+        px: (tag + 8 * arguments) as f64,
         fraction: f64::INFINITY,
         ..Default::default()
     }
@@ -108,53 +165,81 @@ fn is_header(entry: &CalcExpression) -> bool {
     entry.fraction.is_infinite() && entry.px >= 1.
 }
 
-/// Evaluate the node at `at`, calling `linear` once for each leaf; returns
-/// the value and the entry after the node.
-#[inline]
+/// Walk prefix entries once. Comparisons use the captured precision of
+/// their terms. Arithmetic outside a comparison keeps the authored fraction.
+fn walk<V: Copy>(
+    entries: &[CalcExpression],
+    at: usize,
+    comparison: bool,
+    leaf: &mut impl FnMut(CalcExpression, bool) -> V,
+    apply: &impl Fn(u8, V, V) -> V,
+) -> (V, usize) {
+    let entry = entries[at];
+    if !is_header(&entry) {
+        return (leaf(entry, comparison), at + 1);
+    }
+    let code = entry.px as usize;
+    let (tag, count) = ((code % 8) as u8, code / 8);
+    let comparison = comparison || tag <= 3;
+    let (first, mut next) = walk(entries, at + 1, comparison, leaf, apply);
+    let mut value = first;
+    for i in 1..count {
+        let (arg, after) = walk(entries, next, comparison, leaf, apply);
+        next = after;
+        value = match (tag, i) {
+            (3, 1) => arg,
+            (3, 2) => apply(2, first, apply(1, value, arg)),
+            _ => apply(tag, value, arg),
+        };
+    }
+    (value, next)
+}
+fn scalar(tag: u8, a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        return f64::NAN;
+    }
+    match tag {
+        1 => a.min(b),
+        2 => a.max(b),
+        4 => a + b,
+        5 => a - b,
+        6 => a * b,
+        7 => a / b,
+        _ => unreachable!("invalid calculation tag"),
+    }
+}
+// CSS Values 4 §10.9: constrain the result only after the whole calculation.
+fn calculation_result(px: f64) -> f64 {
+    if px.is_nan() {
+        0.
+    } else {
+        px.clamp(LayoutUnit::MIN.to_f64(), LayoutUnit::MAX.to_f64())
+    }
+}
 fn evaluate(
     entries: &[CalcExpression],
     at: usize,
     linear: &mut impl FnMut(CalcExpression) -> f64,
 ) -> (f64, usize) {
-    // An entry past the end comes only from a malformed table: not a number.
-    let Some(&entry) = entries.get(at) else {
-        return (f64::NAN, at);
-    };
-    if !is_header(&entry) {
-        return (linear(entry), at + 1);
-    }
-    let code = entry.px as usize;
-    let (function, count) = (code % 4, code / 4);
-    let mut next = at + 1;
-    let mut values = [0f64; 3];
-    let mut folded = f64::NAN;
-    for i in 0..count {
-        let (value, after) = evaluate(entries, next, linear);
-        next = after;
-        if i < 3 {
-            values[i] = value;
-        }
-        folded = match (i, function) {
-            (0, _) => value,
-            (_, 1) => folded.min(value),
-            _ => folded.max(value),
-        };
-    }
-    if function == 3 {
-        // The lower bound wins when the bounds cross.
-        folded = values[0].max(values[1].min(values[2]));
-    }
-    (folded, next)
+    walk(entries, at, false, &mut |v, _| linear(v), &scalar)
 }
 
 impl CalcTable {
+    /// Install a calculation only if its final dimension is a length.
+    pub fn insert_length(&mut self, value: CalcValue) -> Result<CalcId, &'static str> {
+        if value.length_power() != 1 {
+            return Err("calc-type");
+        }
+        Ok(self.insert_value(value))
+    }
+
     /// Store a length expression. A comparison that reads no basis is folded
     /// to its pixels; an invalid one is stored as a not-a-number expression,
     /// refused as any is. Only this function selects the comparison evaluator.
     #[inline]
     pub fn insert_value(&mut self, value: CalcValue) -> CalcId {
         match value {
-            value if value.invalid() => self.insert(CalcExpression {
+            value if value.length_power() != 1 || value.invalid() => self.insert(CalcExpression {
                 px: f64::NAN,
                 ..Default::default()
             }),
@@ -162,7 +247,7 @@ impl CalcTable {
             value if !value.reads_basis() => {
                 let mut entries = Vec::new();
                 value.flatten(&mut entries);
-                let px = evaluate(&entries, 0, &mut |term| term.px).0;
+                let px = calculation_result(evaluate(&entries, 0, &mut |term| term.px).0);
                 self.insert(CalcExpression {
                     px,
                     ..Default::default()
@@ -188,22 +273,66 @@ impl CalcTable {
     /// `pixels + percent / 100 * basis`, and compares those values.
     #[inline]
     fn at(&self, id: CalcId, basis: LayoutUnit) -> f64 {
-        let basis = basis.to_f64() as f32;
-        let term = |term: CalcExpression| {
+        let term = |term: CalcExpression, comparison: bool| {
+            if !comparison {
+                return if term.reads_basis() {
+                    term.at(basis)
+                } else {
+                    term.px
+                };
+            }
+            // Adding an absent percentage would turn a negative zero divisor positive.
+            if !term.reads_basis() {
+                return f64::from(term.px as f32);
+            }
+            let basis = basis.to_f64() as f32;
             let percent = term.percent.fraction() * 100.;
             f64::from(term.px as f32 + percent as f32 / 100. * basis + term.fraction as f32 * basis)
         };
-        evaluate(&self.expressions, id.0 as usize, &mut { term }).0
+        walk(
+            &self.expressions,
+            id.0 as usize,
+            false,
+            &mut { term },
+            &scalar,
+        )
+        .0
     }
 
     /// An upper bound of the expression `id` over nonnegative containing
     /// sizes up to `largest`.
     #[inline]
     pub fn upper_bound(&self, id: CalcId, largest: f64) -> f64 {
-        let bound = |term: CalcExpression| {
-            term.px + (term.fraction + term.percent.fraction()).max(0.) * largest
+        let limits = |term: CalcExpression, _: bool| {
+            let end = term.px + (term.fraction + term.percent.fraction()) * largest;
+            [term.px.min(end), term.px.max(end)]
         };
-        evaluate(&self.expressions, id.0 as usize, &mut { bound }).0
+        let combine = |tag, a: [f64; 2], b: [f64; 2]| {
+            if tag == 7 && b[0] <= 0. && b[1] >= 0. {
+                return [f64::NEG_INFINITY, f64::INFINITY];
+            }
+            let corners = [
+                scalar(tag, a[0], b[0]),
+                scalar(tag, a[0], b[1]),
+                scalar(tag, a[1], b[0]),
+                scalar(tag, a[1], b[1]),
+            ];
+            if corners.iter().any(|v| v.is_nan()) {
+                return [f64::NEG_INFINITY, f64::INFINITY];
+            }
+            [
+                corners.into_iter().fold(f64::INFINITY, f64::min),
+                corners.into_iter().fold(f64::NEG_INFINITY, f64::max),
+            ]
+        };
+        walk(
+            &self.expressions,
+            id.0 as usize,
+            false,
+            &mut { limits },
+            &combine,
+        )
+        .0[1]
     }
 }
 
@@ -214,7 +343,7 @@ fn resolve_comparison(table: &CalcTable, id: CalcId, basis: LayoutUnit) -> f64 {
     if !is_header(&table.expressions[id.0 as usize]) {
         return f64::NAN;
     }
-    table.at(id, basis)
+    calculation_result(table.at(id, basis))
 }
 
 #[cfg(test)]
@@ -292,7 +421,8 @@ mod tests {
 
         // A comparison entry in a table that selected no evaluator is refused.
         let mut bare = CalcTable::default();
-        let marked = LengthValue::Calc(bare.insert(header(CalcFunction::Min, 1)));
+        let marked =
+            LengthValue::Calc(bare.insert(header(Operation::Function(CalcFunction::Min), 1)));
         bare.insert(half);
         assert_eq!(
             resolve_length(marked, Some(LayoutUnit::ZERO), &bare),
@@ -331,7 +461,8 @@ mod tests {
         let real = LengthValue::Calc(table.insert_value(real));
         // A linear expression with an infinite fraction and header pixels,
         // followed by entries a header would read as its arguments.
-        let forged = LengthValue::Calc(table.insert(header(CalcFunction::Max, 2)));
+        let forged =
+            LengthValue::Calc(table.insert(header(Operation::Function(CalcFunction::Max), 2)));
         table.insert(px_expression(1e9));
         table.insert(px_expression(7.));
         let basis = Some(LayoutUnit::from_raw(6400));

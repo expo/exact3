@@ -210,7 +210,7 @@ impl Orbit {
         let Some(wp) = w.get::<WorldPose>(self.target) else {
             return Shot::new(self.m.last.unwrap_or_else(fb), cut, false);
         };
-        let pivot = wp.0.translation + self.pivot;
+        let pivot = w.admit_world_pose(self.target, &wp).translation + self.pivot;
         let (tyaw, raw_p) = self
             .read_aim
             .read(w, self.target)

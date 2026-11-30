@@ -314,11 +314,8 @@ const SCROLL_FIELDS: [&str; 6] = [
 const ITEM_EDGES: [&str; 4] = ["item x", "item y", "item width", "item height"];
 
 fn geometry(arena: &FragmentArena, f: &Fragment, x: f64, y: f64, read_line: bool) -> Geometry {
-    let first_line_y = f.lines.filter(|_| read_line).map(|id| {
-        let bytes = arena.lines(id);
-        // Two pairs of u64 range endpoints and the inline coordinate precede block.
-        let raw = i32::from_le_bytes(bytes[36..40].try_into().unwrap());
-        y + LayoutUnit::from_raw(raw).to_f64()
+    let first_line_y = f.lines.filter(|_| read_line).and_then(|id| {
+        arena.with_lines(id, |lines| lines.first().map(|l| y + l.origin.y.to_f64()))
     });
     Geometry {
         index: f.index,
@@ -340,7 +337,49 @@ fn geometry(arena: &FragmentArena, f: &Fragment, x: f64, y: f64, read_line: bool
     }
 }
 
+/// The source's raw content field for an undecorated box with a single
+/// marginless child. Read the placed child even when it fits inside the port.
+fn raw_child_extent(
+    arena: &FragmentArena,
+    tree: &dyn LayoutTree,
+    f: &Fragment,
+) -> Result<[f64; 2], LayoutRefusal> {
+    let mut children = f.children.iter();
+    let unsupported = || LayoutRefusal::UnlinkedSolver("raw child content extent");
+    let placed = children.next().ok_or_else(unsupported)?;
+    if children.next().is_some()
+        || f.lines.is_some()
+        || f.border != LayoutSides::default()
+        || f.padding != LayoutSides::default()
+        || tree.style(f.node).writing.direction != Direction::Ltr
+    {
+        return Err(unsupported());
+    }
+    let child = arena.get(placed.fragment);
+    let style = tree.style(child.node);
+    if style.margin != [LengthValue::Px(0.); 4] {
+        return Err(unsupported());
+    }
+    let r = child.overflow_for_parent(style);
+    Ok([
+        (placed.offset.x + r.x + r.width)
+            .max(LayoutUnit::ZERO)
+            .to_f64(),
+        (placed.offset.y + r.y + r.height)
+            .max(LayoutUnit::ZERO)
+            .to_f64(),
+    ])
+}
+
 pub fn evaluate(case: &super::corpus::RecordedCase, shift: f64) -> Outcome {
+    evaluate_fixture(case, shift, None)
+}
+
+pub fn evaluate_fixture(
+    case: &super::corpus::RecordedCase,
+    shift: f64,
+    browser: Option<&super::Expected>,
+) -> Outcome {
     judge(
         case,
         &case.native,
@@ -361,7 +400,20 @@ pub fn evaluate(case: &super::corpus::RecordedCase, shift: f64) -> Outcome {
                         ));
                     }
                 }
-                compare(case, expected, &frames, shift)
+                let recorded = compare(case, expected, &frames, shift);
+                if let (Outcome::Differs(why), Some(rectangles)) = (&recorded, browser) {
+                    // Rectangle evidence can decide only a rectangle assertion.
+                    let covered = expected.iter().all(|(id, edges)| {
+                        edges[4..].iter().all(Option::is_none)
+                            && rectangles.iter().any(|(measured, _)| measured == id)
+                    });
+                    if covered && compare(case, rectangles, &frames, shift) == Outcome::Matched {
+                        return Outcome::Departs(format!(
+                            "{why}; browser rectangles in fixture-attribution.tsv"
+                        ));
+                    }
+                }
+                recorded
             }
         },
     )
@@ -851,6 +903,7 @@ fn layout(
         let (x, y) = margins.map_or((0., viewport_shift), |m| {
             m.origin(job.arena().get(fragment).size.width)
         });
+        let raw_content: Vec<_> = case.raw_content.iter().map(|id| keys[id]).collect();
         let mut stack = vec![(fragment, x, y)];
         stack.extend(extra.iter().map(|id| (*id, 0., 0.)));
         while let Some((id, x, y)) = stack.pop() {
@@ -880,6 +933,10 @@ fn layout(
                     &super::columns::visible_scroll(job.arena(), job.tree(), &f)
                         .map(LayoutUnit::to_f64),
                 );
+            }
+            if raw_content.contains(&f.node) {
+                let extent = raw_child_extent(job.arena(), job.tree(), &f)?;
+                frame.edges[4..].copy_from_slice(&extent);
             }
             if let Some(id) = column_ids.as_ref().and_then(|ids| ids.get(&f.node)) {
                 columns.add(
@@ -995,7 +1052,8 @@ fn layout(
             | "top-layer-activation-order"
             | "sticky-columns"
             | "sticky-nested-or-inline"
-            | "sticky-table"),
+            | "sticky-table"
+            | "raw child content extent"),
         ))) => Err(Outcome::unsupported(reason)),
         Ok(Err(LayoutRefusal::UnsupportedWritingMode)) => {
             Err(Outcome::unsupported("UnsupportedWritingMode"))
@@ -1167,6 +1225,7 @@ pub(super) fn compare(
     let mut missing = Vec::new();
     let mut missing_count = 0;
     let mut scroll_possible = 0;
+    let mut raw_fields = 0;
     for node in &case.nodes {
         let id = node.id;
         if let Some(edges) = recorded.get(&id) {
@@ -1180,6 +1239,11 @@ pub(super) fn compare(
             missing.push(format!("#{id} (all edges)"));
             missing_count += 4;
         }
+        let extents = recorded.get(&id).map_or([None; 2], |e| [e[4], e[5]]);
+        let raw = case.raw_content.contains(&id);
+        if raw {
+            raw_fields += extents.iter().flatten().count();
+        }
         if frames.nodes.get(&id).is_some_and(|g| g.scroll.is_some()) {
             // A scroll container's row compares its scrollport and both extents.
             scroll_possible += 6;
@@ -1187,9 +1251,13 @@ pub(super) fn compare(
                 missing.push(format!("#{id} scrollport"));
                 missing_count += 4;
             }
-            let extents = recorded.get(&id).map_or([None; 2], |e| [e[4], e[5]]);
-            for (field, value) in GEOMETRY_FIELDS[4..].iter().zip(extents) {
-                if value.is_none() {
+            let fields = if raw {
+                &["scroll width", "scroll height"][..]
+            } else {
+                &GEOMETRY_FIELDS[4..]
+            };
+            for (field, value) in fields.iter().zip(extents) {
+                if raw || value.is_none() {
                     missing.push(format!("#{id} {field}"));
                     missing_count += 1;
                 }
@@ -1212,7 +1280,8 @@ pub(super) fn compare(
     } else if missing.is_empty() {
         Outcome::Matched
     } else {
-        let possible = 4 * (case.nodes.len() + frames.anonymous.len()) + scroll_possible;
+        let possible =
+            4 * (case.nodes.len() + frames.anonymous.len()) + scroll_possible + raw_fields;
         // A recording unit beside unrecorded edges stays partial.
         let unit = unit.map_or(String::new(), |detail| format!("; recording unit {detail}"));
         Outcome::Partial(format!(

@@ -385,6 +385,18 @@ macro_rules! data_source {
                 false
             }
 
+            /// The selected origin collection's entries into the turn (LLP 1172.026.006 §4, §8).
+            /// A source without a collection returns `None`, so the runner over it compiles to
+            /// what it was before them.
+            #[doc(hidden)]
+            #[inline(always)]
+            fn origin_hooks() -> Option<crate::runner::OriginHooks<Self>>
+            where
+                Self: Sized,
+            {
+                None
+            }
+
             $(
                 $(#[$new_doc])*
                 fn $new(&mut $new_self, $($new_arg: $new_type),*) -> $new_result $new_body

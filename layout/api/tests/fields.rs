@@ -79,7 +79,16 @@ fn all_fragment_fields_survive_canonical_serialization() {
         node: key(1),
         ..Default::default()
     });
-    let lines = [arena.intern_lines(vec![1]), arena.intern_lines(vec![2])];
+    let lines = [
+        arena.intern_lines(vec![LineRecord {
+            height: u(1),
+            ..Default::default()
+        }]),
+        arena.intern_lines(vec![LineRecord {
+            height: u(2),
+            ..Default::default()
+        }]),
+    ];
     let breaks = [arena.intern_break(vec![1]), arena.intern_break(vec![2])];
     let exclusions = [exclusion(&arena, 1), exclusion(&arena, 2)];
     let size = |i| LayoutSize {
@@ -128,7 +137,10 @@ fn canonical_ids_name_contents_across_sessions_and_preserve_sharing() {
         let a = FragmentArena::default();
         if shift {
             a.intern_break(vec![255]);
-            a.intern_lines(vec![255]);
+            a.intern_lines(vec![LineRecord {
+                height: u(255),
+                ..Default::default()
+            }]);
             exclusion(&a, 255);
             a.intern_space(
                 &ConstraintSpace {
@@ -152,7 +164,10 @@ fn canonical_ids_name_contents_across_sessions_and_preserve_sharing() {
         let child = a.insert(Fragment {
             key: (s, Epoch(2)),
             node: key(2),
-            lines: Some(a.intern_lines(vec![7])),
+            lines: Some(a.intern_lines(vec![LineRecord {
+                height: u(7),
+                ..Default::default()
+            }])),
             exclusions_out: Some(e),
             break_token: Some(b),
             ..Default::default()

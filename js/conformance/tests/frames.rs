@@ -1,7 +1,9 @@
+use exact_js_bigint::{BigIntTypedArrays, BigInts};
+use exact_js_compile::compile_artifact;
 use exact_js_conformance::{module, LocalHost};
-use exact_js_syntax::Mode;
+use exact_js_syntax::{parse, Mode};
 use exact_js_value::Shape;
-use exact_js_vm::Realm;
+use exact_js_vm::{verify_with_units, Realm};
 use exact_js_vm_api::{CallOutcome, JsRealm, Limits};
 use exact_plan::Value;
 
@@ -202,6 +204,207 @@ fn native_callback_refusal_unwinds_finally_and_keeps_the_realm_live() {
         number(&mut realm, "alive"),
         CallOutcome::Settled(Ok(Value::Number(7.)))
     );
+}
+
+/// The least stack a host gives a thread that runs a realm, and what the
+/// deepest native nesting leaves of it (LLP 1189 E1).
+const STACK_FLOOR: usize = 2 << 20;
+const STACK_MARGIN: usize = 16 << 10;
+
+/// Routes by which a native operation calls back into script: `f` reenters
+/// itself through one until the realm refuses an entry, and the route states
+/// how many entries that takes. An entry is one level of nesting, or two
+/// where the operation itself takes a level before it calls `f`.
+const NATIVE_ROUTES: &[(&str, &str, u32)] = &[
+    // A built-in that takes a function.
+    ("array callback", "[1].map(f)", 33),
+    ("comparator", "[2,1].sort(f)", 33),
+    ("replacement", "'a'.replace('a',f)", 33),
+    ("construction", "Reflect.construct(f,[])", 33),
+    ("application", "Reflect.apply(f,null,[])", 33),
+    ("getter", "Reflect.get({get x(){return f()}},'x')", 33),
+    ("setter", "Reflect.set({set x(v){f()}},'x',1)", 33),
+    ("reviver", "JSON.parse('1',f)", 33),
+    ("replacer", "JSON.stringify(1,f)", 33),
+    ("serialization", "JSON.stringify({a:{toJSON:f}})", 33),
+    ("grouping", "Object.groupBy([1],f)", 33),
+    (
+        "collection callback",
+        "(f.m??=new Map([[1,1]])).forEach(f)",
+        33,
+    ),
+    ("computed entry", "new Map().getOrInsertComputed(1,f)", 33),
+    ("typed callback", "(f.t??=new Uint8Array(1)).find(f)", 33),
+    ("typed comparator", "(f.u??=new Uint8Array(2)).sort(f)", 33),
+    ("iterator helper", "[1].values().map(f).next()", 33),
+    ("iterator callback", "[1,2].values().reduce(f)", 33),
+    ("regular expression replacement", "'a'.replace(/a/,f)", 16),
+    // An instruction that converts an operand.
+    ("template", "`${{toString:f}}`", 33),
+    ("unary plus", "+{valueOf:f}", 33),
+    ("negation", "-{valueOf:f}", 33),
+    ("complement", "~{valueOf:f}", 33),
+    ("increment", "(()=>{let o={valueOf:f}; o++})()", 33),
+    ("addition", "1+{valueOf:f}", 33),
+    ("arithmetic", "2*{valueOf:f}", 33),
+    ("exponent", "2**{valueOf:f}", 33),
+    ("comparison", "1<{valueOf:f}", 33),
+    ("equality", "1=={valueOf:f}", 33),
+    ("key", "({})[{toString:f}]", 33),
+    ("key test", "({toString:f}) in {}", 33),
+    ("key removal", "delete ({})[{toString:f}]", 33),
+    ("computed key", "({[{toString:f}]:1})", 33),
+    ("instance test", "0 instanceof {[Symbol.hasInstance]:f}", 33),
+    // An instruction that iterates or copies.
+    ("spread", "[...{[Symbol.iterator]:f}]", 33),
+    (
+        "spread step",
+        "[...{[Symbol.iterator](){return {next:f}}}]",
+        33,
+    ),
+    ("argument spread", "Math.max(...{[Symbol.iterator]:f})", 33),
+    ("destructuring", "const [x]={[Symbol.iterator]:f}", 33),
+    (
+        "iterator close",
+        "const [x]={[Symbol.iterator](){return {next(){return {done:false}},return:f}}}",
+        33,
+    ),
+    ("object spread", "({...{get x(){return f()}}})", 33),
+    // A built-in that converts an argument or reads a property.
+    ("conversion", "String({toString:f})", 33),
+    ("number conversion", "Math.abs({valueOf:f})", 33),
+    ("big integer conversion", "BigInt({valueOf:f})", 33),
+    ("error message", "new Error({toString:f})", 33),
+    ("date value", "new Date(0).setFullYear({valueOf:f})", 33),
+    ("date construction", "new Date({valueOf:f})", 17),
+    ("string argument", "'a'.padStart({valueOf:f})", 33),
+    ("element text", "[{toString:f}].join()", 33),
+    (
+        "element locale text",
+        "[{toLocaleString:f}].toLocaleString()",
+        33,
+    ),
+    (
+        "length",
+        "[].includes.call({get length(){return f()}},1)",
+        33,
+    ),
+    (
+        "spreadable test",
+        "[].concat({get [Symbol.isConcatSpreadable](){return f()}})",
+        33,
+    ),
+    (
+        "tag",
+        "Object.prototype.toString.call({get [Symbol.toStringTag](){return f()}})",
+        33,
+    ),
+    (
+        "species",
+        "Object.assign([1],{constructor:{[Symbol.species]:f}}).map(x=>x)",
+        33,
+    ),
+    (
+        "descriptor",
+        "Object.defineProperty({},'x',{get value(){return f()}})",
+        33,
+    ),
+    (
+        "copied getter",
+        "Object.assign({},{get x(){return f()}})",
+        33,
+    ),
+    (
+        "format operand",
+        "new Intl.NumberFormat().format({valueOf:f})",
+        33,
+    ),
+    (
+        "format option",
+        "new Intl.NumberFormat('en',{get style(){return f()}})",
+        17,
+    ),
+    ("pattern protocol", "'a'.split({[Symbol.split]:f})", 33),
+    ("pattern step", "/a/.test.call({exec:f},'a')", 33),
+    (
+        "pattern flags",
+        "/a/[Symbol.replace].call({get flags(){return f()}},'a','b')",
+        33,
+    ),
+    // A built-in that iterates its argument.
+    (
+        "array from an iterable",
+        "Array.from({[Symbol.iterator]:f})",
+        33,
+    ),
+    ("entries", "Object.fromEntries({[Symbol.iterator]:f})", 33),
+    (
+        "collection from an iterable",
+        "new Map({[Symbol.iterator]:f})",
+        17,
+    ),
+    ("iterator zip", "Iterator.zip([{[Symbol.iterator]:f}])", 33),
+    // A proxy's trap, and a constructor a promise operation calls.
+    ("trap", "new Proxy({},{get:f}).x", 17),
+    ("membership trap", "'x' in new Proxy({},{has:f})", 17),
+    ("key trap", "Reflect.ownKeys(new Proxy({},{ownKeys:f}))", 17),
+    (
+        "construction trap",
+        "new (new Proxy(function(){},{construct:f}))()",
+        33,
+    ),
+    (
+        "promise constructor",
+        "Promise.resolve.call(function(ex){f(); ex(()=>{},()=>{})},1)",
+        33,
+    ),
+    // A unit a program links by naming it: a getter the clone's walk
+    // reads, and the form `normalize` converts.
+    ("clone getter", "structuredClone({get x(){return f()}})", 33),
+    ("normalization form", "'a'.normalize({toString:f})", 33),
+];
+
+/// A realm with every provider linked, so a route may go through any
+/// built-in.
+fn linked(src: &str) -> Realm {
+    let m = parse(src, Mode::Module, &Default::default()).unwrap();
+    let artifact = compile_artifact(&m).unwrap();
+    let program = verify_with_units(&artifact.encode(), artifact.required_units).unwrap();
+    let mut realm = Realm::with_builtins(limits(), Default::default(), &BigIntTypedArrays)
+        .with_bigint_provider(&BigInts)
+        .with_regexp(&exact_js_regexp::RegExp)
+        .with_intl(&exact_js_intl::EN)
+        .with_normalizer(&exact_js_normalize::Unicode18)
+        .with_structured_clone(&exact_js_structured_clone::StructuredClone);
+    realm.load(program).unwrap();
+    realm
+}
+
+#[test]
+fn the_deepest_native_nesting_fits_the_stack_floor() {
+    for &(name, reenter, entries) in NATIVE_ROUTES {
+        let src = format!(
+            "let entered=0;
+             function f(){{entered++; {reenter}; return 0}}
+             export function main(){{
+                 try{{f()}}catch(e){{return e instanceof RangeError ? entered : -1}}
+                 return 0
+             }}"
+        );
+        let worker = std::thread::Builder::new()
+            .stack_size(STACK_FLOOR - STACK_MARGIN)
+            .spawn(move || {
+                let mut realm = linked(&src);
+                assert_eq!(
+                    number(&mut realm, "main"),
+                    CallOutcome::Settled(Ok(Value::Number(entries.into()))),
+                    "{name}"
+                );
+                native_depth(&realm, entries);
+            })
+            .unwrap();
+        worker.join().unwrap_or_else(|_| panic!("{name}"));
+    }
 }
 
 #[test]

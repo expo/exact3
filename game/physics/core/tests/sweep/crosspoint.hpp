@@ -88,7 +88,7 @@ inline Crossing crosspoint(const std::vector<std::vector<Pose>> &hist,
             for (size_t gi = 0; gi < regions.size(); ++gi) {
                 auto &r = regions[gi];
                 for (size_t k = 1; k + 1 < f.size(); ++k) {
-                    Solid s{part.kind, part.h, f[k]};
+                    Solid s{part.kind, part.h, f[k], &part.ring};
                     if (s.round() && segregion(s.end(-1), s.end(1), r) > s.radius())
                         continue;
                     if (!s.round() && !contains_surface(s.poly(), r))

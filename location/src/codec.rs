@@ -357,8 +357,24 @@ impl Routes<'_> {
     pub fn unmatched_url(&self, url: &str) -> Result<String, Refusal> {
         let (path, query) = split_query(url)?;
         let segments = path_segments(&path)?;
-        let canonical = format!("/{}", segments.iter().map(|s| escape(s)).collect::<Vec<_>>().join("/"));
+        let canonical = format!(
+            "/{}",
+            segments
+                .iter()
+                .map(|s| escape(s))
+                .collect::<Vec<_>>()
+                .join("/")
+        );
         let canonical = exact_route::canonical(&canonical);
+        // The spelling is one this table opens again: a path whose dot segments leave it
+        // starting `//` is refused, not answered.
+        if canonical.starts_with("//") {
+            return Err(refuse(
+                Reason::Syntax,
+                "path",
+                "use an origin-relative path without a fragment or backslash",
+            ));
+        }
         let destination = decode_destination(self, "/", query)?;
         let (_, query) = encode_destination(self, &destination)?;
         Ok(join_query(&canonical, query))

@@ -1,0 +1,134 @@
+flex-static-insets	offer Column FlexStart Center Ltr contained	1 x 1280 1920
+flex-static-insets	offer Column FlexStart Center Ltr received in Ltr	2 x 1920 3200
+flex-static-insets	offer Column FlexStart Center Ltr received in Rtl	2 x 4480 5120
+flex-static-insets	offer Column FlexStart Center Rtl contained	1 x 1280 1920
+flex-static-insets	offer Column FlexStart Center Rtl received in Ltr	2 x 1920 3200
+flex-static-insets	offer Column FlexStart Center Rtl received in Rtl	2 x 4480 5120
+flex-static-insets	offer Column FlexStart FlexEnd Ltr contained	1 x 0 1920
+flex-static-insets	offer Column FlexStart FlexEnd Ltr received in Ltr	2 x 640 3200
+flex-static-insets	offer Column FlexStart FlexEnd Ltr received in Rtl	2 x 2560 5120
+flex-static-insets	offer Column FlexStart FlexEnd Rtl contained	1 width 7040 6400
+flex-static-insets	offer Column FlexStart FlexEnd Rtl received in Ltr	2 width 8960 6400
+flex-static-insets	offer Column FlexStart FlexEnd Rtl received in Rtl	2 width 7040 6400
+flex-static-insets	offer Column FlexStart FlexStart Ltr contained	1 width 7040 6400
+flex-static-insets	offer Column FlexStart FlexStart Ltr received in Ltr	2 width 8960 6400
+flex-static-insets	offer Column FlexStart FlexStart Ltr received in Rtl	2 width 7040 6400
+flex-static-insets	offer Column FlexStart FlexStart Rtl contained	1 x 0 1920
+flex-static-insets	offer Column FlexStart FlexStart Rtl received in Ltr	2 x 640 3200
+flex-static-insets	offer Column FlexStart FlexStart Rtl received in Rtl	2 x 2560 5120
+flex-static-insets	offer Row Center FlexStart Ltr contained	1 x 1280 1920
+flex-static-insets	offer Row Center FlexStart Ltr received in Ltr	2 x 1920 3200
+flex-static-insets	offer Row Center FlexStart Ltr received in Rtl	2 x 4480 5120
+flex-static-insets	offer Row Center FlexStart Rtl contained	1 x 1280 1920
+flex-static-insets	offer Row Center FlexStart Rtl received in Ltr	2 x 1920 3200
+flex-static-insets	offer Row Center FlexStart Rtl received in Rtl	2 x 4480 5120
+flex-static-insets	offer Row FlexEnd FlexStart Ltr contained	1 x 0 1920
+flex-static-insets	offer Row FlexEnd FlexStart Ltr received in Ltr	2 x 640 3200
+flex-static-insets	offer Row FlexEnd FlexStart Ltr received in Rtl	2 x 2560 5120
+flex-static-insets	offer Row FlexEnd FlexStart Rtl contained	1 width 7040 6400
+flex-static-insets	offer Row FlexEnd FlexStart Rtl received in Ltr	2 width 8960 6400
+flex-static-insets	offer Row FlexEnd FlexStart Rtl received in Rtl	2 width 7040 6400
+flex-static-insets	offer Row FlexStart FlexStart Ltr contained	1 width 7040 6400
+flex-static-insets	offer Row FlexStart FlexStart Ltr received in Ltr	2 width 8960 6400
+flex-static-insets	offer Row FlexStart FlexStart Ltr received in Rtl	2 width 7040 6400
+flex-static-insets	offer Row FlexStart FlexStart Rtl contained	1 x 0 1920
+flex-static-insets	offer Row FlexStart FlexStart Rtl received in Ltr	2 x 640 3200
+flex-static-insets	offer Row FlexStart FlexStart Rtl received in Rtl	2 x 2560 5120
+flex-static-insets	offer Row SpaceAround FlexStart Ltr contained	1 x 1280 1920
+flex-static-insets	offer Row SpaceAround FlexStart Ltr received in Ltr	2 x 1920 3200
+flex-static-insets	offer Row SpaceAround FlexStart Ltr received in Rtl	2 x 4480 5120
+flex-static-insets	offer Row SpaceAround FlexStart Rtl contained	1 x 1280 1920
+flex-static-insets	offer Row SpaceAround FlexStart Rtl received in Ltr	2 x 1920 3200
+flex-static-insets	offer Row SpaceAround FlexStart Rtl received in Rtl	2 x 4480 5120
+flex-static-insets	offer Row SpaceBetween FlexStart Ltr contained	1 width 7040 6400
+flex-static-insets	offer Row SpaceBetween FlexStart Ltr received in Ltr	2 width 8960 6400
+flex-static-insets	offer Row SpaceBetween FlexStart Ltr received in Rtl	2 width 7040 6400
+flex-static-insets	offer Row SpaceBetween FlexStart Rtl contained	1 x 0 1920
+flex-static-insets	offer Row SpaceBetween FlexStart Rtl received in Ltr	2 x 640 3200
+flex-static-insets	offer Row SpaceBetween FlexStart Rtl received in Rtl	2 x 2560 5120
+flex-static-insets	offer Row SpaceEvenly FlexStart Ltr contained	1 x 1280 1920
+flex-static-insets	offer Row SpaceEvenly FlexStart Ltr received in Ltr	2 x 1920 3200
+flex-static-insets	offer Row SpaceEvenly FlexStart Ltr received in Rtl	2 x 4480 5120
+flex-static-insets	offer Row SpaceEvenly FlexStart Rtl contained	1 x 1280 1920
+flex-static-insets	offer Row SpaceEvenly FlexStart Rtl received in Ltr	2 x 1920 3200
+flex-static-insets	offer Row SpaceEvenly FlexStart Rtl received in Rtl	2 x 4480 5120
+flex-static-root	Column Ltr Auto Center forwarded false	1 x 732 988
+flex-static-root	Column Ltr Auto Center forwarded true	2 x 1084 1660
+flex-static-root	Column Ltr Auto FlexStart forwarded false	1 x 732 988
+flex-static-root	Column Ltr Auto FlexStart forwarded true	2 x 1084 1660
+flex-static-root	Column Ltr Baseline Center forwarded true	2 width 6912 5125
+flex-static-root	Column Ltr Baseline FlexStart forwarded true	2 width 6912 5125
+flex-static-root	Column Ltr Center Center forwarded false	1 width 5478 5477
+flex-static-root	Column Ltr Center Center forwarded true	2 x 1084 1659
+flex-static-root	Column Ltr Center FlexStart forwarded false	1 width 5478 5477
+flex-static-root	Column Ltr Center FlexStart forwarded true	2 x 1084 1659
+flex-static-root	Column Ltr End Center forwarded false	1 x 732 988
+flex-static-root	Column Ltr End Center forwarded true	2 x 1084 1660
+flex-static-root	Column Ltr End FlexStart forwarded false	1 x 732 988
+flex-static-root	Column Ltr End FlexStart forwarded true	2 x 1084 1660
+flex-static-root	Column Rtl Auto Center forwarded true	2 width 6912 5125
+flex-static-root	Column Rtl Auto FlexStart forwarded true	2 width 6912 5125
+flex-static-root	Column Rtl Baseline Center forwarded false	1 x 732 988
+flex-static-root	Column Rtl Baseline Center forwarded true	2 x 1084 1660
+flex-static-root	Column Rtl Baseline FlexStart forwarded false	1 x 732 988
+flex-static-root	Column Rtl Baseline FlexStart forwarded true	2 x 1084 1660
+flex-static-root	Column Rtl Center Center forwarded false	1 x 989 988
+flex-static-root	Column Rtl Center Center forwarded true	2 x 1084 1660
+flex-static-root	Column Rtl Center FlexStart forwarded false	1 x 989 988
+flex-static-root	Column Rtl Center FlexStart forwarded true	2 x 1084 1660
+flex-static-root	Column Rtl End Center forwarded true	2 width 6912 5125
+flex-static-root	Column Rtl End FlexStart forwarded true	2 width 6912 5125
+flex-static-root	ColumnReverse Ltr Auto Center forwarded false	1 x 732 988
+flex-static-root	ColumnReverse Ltr Auto Center forwarded true	2 x 1084 1660
+flex-static-root	ColumnReverse Ltr Auto FlexStart forwarded false	1 x 732 988
+flex-static-root	ColumnReverse Ltr Auto FlexStart forwarded true	2 x 1084 1660
+flex-static-root	ColumnReverse Ltr Baseline Center forwarded true	2 y 1824 1536
+flex-static-root	ColumnReverse Ltr Baseline FlexStart forwarded true	2 y 3649 3073
+flex-static-root	ColumnReverse Ltr Center Center forwarded false	1 width 5478 5477
+flex-static-root	ColumnReverse Ltr Center Center forwarded true	2 x 1084 1659
+flex-static-root	ColumnReverse Ltr Center FlexStart forwarded false	1 width 5478 5477
+flex-static-root	ColumnReverse Ltr Center FlexStart forwarded true	2 x 1084 1659
+flex-static-root	ColumnReverse Ltr End Center forwarded false	1 x 732 988
+flex-static-root	ColumnReverse Ltr End Center forwarded true	2 x 1084 1660
+flex-static-root	ColumnReverse Ltr End FlexStart forwarded false	1 x 732 988
+flex-static-root	ColumnReverse Ltr End FlexStart forwarded true	2 x 1084 1660
+flex-static-root	ColumnReverse Rtl Auto Center forwarded true	2 y 1824 1536
+flex-static-root	ColumnReverse Rtl Auto FlexStart forwarded true	2 y 3649 3073
+flex-static-root	ColumnReverse Rtl Baseline Center forwarded false	1 x 732 988
+flex-static-root	ColumnReverse Rtl Baseline Center forwarded true	2 x 1084 1660
+flex-static-root	ColumnReverse Rtl Baseline FlexStart forwarded false	1 x 732 988
+flex-static-root	ColumnReverse Rtl Baseline FlexStart forwarded true	2 x 1084 1660
+flex-static-root	ColumnReverse Rtl Center Center forwarded false	1 x 989 988
+flex-static-root	ColumnReverse Rtl Center Center forwarded true	2 x 1084 1660
+flex-static-root	ColumnReverse Rtl Center FlexStart forwarded false	1 x 989 988
+flex-static-root	ColumnReverse Rtl Center FlexStart forwarded true	2 x 1084 1660
+flex-static-root	ColumnReverse Rtl End Center forwarded true	2 y 1824 1536
+flex-static-root	ColumnReverse Rtl End FlexStart forwarded true	2 y 3649 3073
+flex-static-root	RowReverse Ltr Auto Center forwarded false	1 width 5478 5477
+flex-static-root	RowReverse Ltr Auto Center forwarded true	2 x 1084 1659
+flex-static-root	RowReverse Ltr Auto FlexStart forwarded false	1 x 732 988
+flex-static-root	RowReverse Ltr Auto FlexStart forwarded true	2 x 1084 1660
+flex-static-root	RowReverse Ltr Baseline Center forwarded false	1 width 5478 5477
+flex-static-root	RowReverse Ltr Baseline Center forwarded true	2 x 1084 1659
+flex-static-root	RowReverse Ltr Baseline FlexStart forwarded false	1 x 732 988
+flex-static-root	RowReverse Ltr Baseline FlexStart forwarded true	2 x 1084 1660
+flex-static-root	RowReverse Ltr Center Center forwarded false	1 width 5478 5477
+flex-static-root	RowReverse Ltr Center Center forwarded true	2 x 1084 1659
+flex-static-root	RowReverse Ltr Center FlexStart forwarded false	1 x 732 988
+flex-static-root	RowReverse Ltr Center FlexStart forwarded true	2 x 1084 1660
+flex-static-root	RowReverse Ltr End Center forwarded false	1 width 5478 5477
+flex-static-root	RowReverse Ltr End Center forwarded true	2 x 1084 1659
+flex-static-root	RowReverse Ltr End FlexStart forwarded false	1 x 732 988
+flex-static-root	RowReverse Ltr End FlexStart forwarded true	2 x 1084 1660
+flex-static-root	RowReverse Rtl Auto Center forwarded false	1 x 989 988
+flex-static-root	RowReverse Rtl Auto Center forwarded true	2 x 1084 1660
+flex-static-root	RowReverse Rtl Auto FlexStart forwarded true	2 y 3649 3073
+flex-static-root	RowReverse Rtl Baseline Center forwarded false	1 x 989 988
+flex-static-root	RowReverse Rtl Baseline Center forwarded true	2 x 1084 1660
+flex-static-root	RowReverse Rtl Baseline FlexStart forwarded true	2 width 6912 5125
+flex-static-root	RowReverse Rtl Center Center forwarded false	1 x 989 988
+flex-static-root	RowReverse Rtl Center Center forwarded true	2 x 1084 1660
+flex-static-root	RowReverse Rtl Center FlexStart forwarded true	2 y 1824 1536
+flex-static-root	RowReverse Rtl End Center forwarded false	1 x 989 988
+flex-static-root	RowReverse Rtl End Center forwarded true	2 x 1084 1660
+flex-static-root	RowReverse Rtl End FlexStart forwarded true	2 y 3649 3073

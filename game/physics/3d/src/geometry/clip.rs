@@ -18,17 +18,21 @@ pub(super) fn plane(poly: &mut Vec<V>, buffer: &mut Vec<V>, origin: V, inward: V
     }
     std::mem::swap(poly, buffer);
 }
+#[allow(clippy::needless_range_loop)]
 pub(super) fn feature(g: &Geometry, face: usize, p: V) -> u32 {
     if let Kind::Box(h) = g.kind {
-        let local = g.inverse_rotate(p - g.centre);
-        let coordinates = array(local);
+        let d = p - g.centre;
+        let skip = face / 2;
         let half = array(h);
-        let mut fixed = 1 << (face / 2);
-        let mut vertex = (face % 2) << (face / 2);
+        let mut fixed = 1 << skip;
+        let mut vertex = (face % 2) << skip;
         for axis in 0..3 {
-            if (coordinates[axis].abs() - half[axis]).abs() <= 1e-5 && axis != face / 2 {
-                fixed |= 1 << axis;
-                vertex |= usize::from(coordinates[axis] > 0.) << axis;
+            if axis != skip {
+                let coord = g.axes[axis].dot(d);
+                if (coord.abs() - half[axis]).abs() <= 1e-5 {
+                    fixed |= 1 << axis;
+                    vertex |= usize::from(coord > 0.) << axis;
+                }
             }
         }
         return match fixed {
@@ -60,18 +64,46 @@ pub(super) fn feature(g: &Geometry, face: usize, p: V) -> u32 {
     }
     0x80000000 | face as u32
 }
+#[inline]
+fn box_face_pts(g: &Geometry, h: V, face: usize) -> [V; 4] {
+    let (ex, ey, ez) = (g.axes[0] * h.x, g.axes[1] * h.y, g.axes[2] * h.z);
+    let ids = g.face(face);
+    let mut out = [V::ZERO; 4];
+    for (i, &id) in ids.iter().enumerate() {
+        let vx = if id & 1 == 0 { -ex } else { ex };
+        let vy = if id & 2 == 0 { -ey } else { ey };
+        let vz = if id & 4 == 0 { -ez } else { ez };
+        out[i] = g.centre + (vx + vy + vz);
+    }
+    out
+}
+
 pub(super) fn faces(a: &Geometry, face: usize, b: &Geometry, n: V, s: &mut GeoScratch) -> Patch {
     let inc = b.incident(n);
-    let ids = a.face(face);
     s.clip.clear();
-    s.clip.extend(b.face(inc).iter().map(|&id| b.point(id)));
-    for (j, &id) in ids.iter().enumerate() {
-        let p = a.point(id);
+    if let Kind::Box(hb) = &b.kind {
+        s.clip.extend_from_slice(&box_face_pts(b, *hb, inc));
+    } else {
+        s.clip.extend(b.face(inc).iter().map(|&id| b.point(id)));
+    }
+    let a_box = if let Kind::Box(ha) = &a.kind {
+        Some(box_face_pts(a, *ha, face))
+    } else {
+        None
+    };
+    let ids = a.face(face);
+    let len = ids.len();
+    let corner = |k: usize| match &a_box {
+        Some(pts) => pts[k],
+        None => a.point(ids[k]),
+    };
+    for j in 0..len {
+        let p = corner(j);
         plane(
             &mut s.clip,
             &mut s.buffer,
             p,
-            n.cross(a.point(ids[(j + 1) % ids.len()]) - p),
+            n.cross(corner((j + 1) % len) - p),
         );
     }
     if s.clip.is_empty() {
@@ -79,7 +111,7 @@ pub(super) fn faces(a: &Geometry, face: usize, b: &Geometry, n: V, s: &mut GeoSc
         let j = b.support(-n);
         return Patch::single(n, a.point(i), b.point(j), [i, j]);
     }
-    let origin = a.point(ids[0]);
+    let origin = corner(0);
     s.points.clear();
     for &q in &s.clip {
         let p = q - n * n.dot(q - origin);

@@ -14,7 +14,7 @@ for (const mode of ['release', 'development']) {
         const page = await browser.newPage();
         try {
           if (seeded) await interceptPublication(page, site.url.href,
-            'node._retired=true;', '');
+            'node._retired=true;', '', ['c._retired=true;', '']);
           const errors = [];
           page.on('pageerror', error => errors.push(error.message));
           await page.goto(site.url.href);

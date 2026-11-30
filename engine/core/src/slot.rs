@@ -3,7 +3,7 @@ use crate::{
     journal::{TxnJournal, Undo},
     CoreFault,
 };
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec::Vec};
 
 pub const PAGE_SIZE: usize = 64;
 const PAGE_COUNT: usize = 1024;
@@ -29,8 +29,11 @@ impl SlotId {
     }
 }
 
+/// A directory of fixed pages. An entry is one pointer, and the directory holds entries up
+/// to the last page used, growing by doubling: 8 bytes for each 64 slots a column
+/// addresses, and at most as many again in reserve.
 pub(crate) struct Pages<T> {
-    pages: Vec<Option<Vec<T>>>,
+    pages: Vec<Option<Box<[T; PAGE_SIZE]>>>,
     #[cfg(test)]
     pub(crate) refuse_page: bool,
 }
@@ -78,9 +81,10 @@ impl<T: Default> Pages<T> {
         if p >= PAGE_COUNT {
             return Err(CoreFault::AllocationRefused);
         }
-        if self.pages.is_empty() {
-            self.pages.try_reserve_exact(PAGE_COUNT)?;
-            self.pages.resize_with(PAGE_COUNT, || None);
+        // The directory grows to the pages used; a page keeps its address as it grows.
+        if p >= self.pages.len() {
+            self.pages.try_reserve(p + 1 - self.pages.len())?;
+            self.pages.resize_with(p + 1, || None);
         }
         if self.pages[p].is_none() {
             #[cfg(test)]
@@ -90,7 +94,8 @@ impl<T: Default> Pages<T> {
             let mut page = Vec::new();
             page.try_reserve_exact(PAGE_SIZE)?;
             page.resize_with(PAGE_SIZE, T::default);
-            self.pages[p] = Some(page);
+            let page = page.into_boxed_slice().try_into();
+            self.pages[p] = Some(page.map_err(|_| CoreFault::OutOfBounds)?);
         }
         Ok(())
     }

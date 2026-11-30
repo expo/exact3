@@ -300,11 +300,11 @@ impl<D: DataSource> Runner<D> {
             r.fulfill_inner(p, outcome, &mut false)
         });
         self.mapper_turns.landing = false;
-        self.conclude(checkpoint, &result);
-        self.as_invocation_caused(origin, id, causes, |r| r.arm_then(result.is_ok()));
-        self.arm_next(result.is_ok());
+        let stood = self.conclude(checkpoint, &result);
+        self.as_invocation_caused(origin, id, causes, |r| r.arm_then(stood));
+        self.arm_next(stood);
         self.log_outcome(&what, &result);
-        if let (Err(e), true) = (&result, self.holds(stream)) {
+        if let (Err(e), true) = (&result, !stood && self.holds(stream)) {
             return self.release_failed_as_asked(stream, target, Failure::of(e));
         }
         result.map(Some)

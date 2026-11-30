@@ -56,6 +56,38 @@ fn each_oracle_refuses_its_seeded_defect() {
     assert!(missed.is_empty(), "{missed:#?}");
 }
 
+/// On the routed plan, a navigation that keeps the URL and entries projected before it is
+/// refused by the state oracle: the fresh session brought to the committed router projects
+/// them anew.
+#[test]
+fn a_stale_route_projection_is_refused() {
+    let config = Config {
+        oracles: ["state"].into_iter().collect(),
+        defect: Some("stale-route"),
+    };
+    let (report, ..) = campaign(&[Variant::Routed], 3, 200, 7, &config, false);
+    assert!(!report.is_empty(), "the stale route projection passes");
+    let clean = Config {
+        oracles: ["state"].into_iter().collect(),
+        defect: None,
+    };
+    let (report, ..) = campaign(&[Variant::Routed], 3, 200, 7, &clean, false);
+    assert!(report.is_empty(), "{report:?}");
+}
+
+/// On the routed plan, a Back that answers Accepted and leaves the router is refused: the
+/// stack a fresh session is brought to is computed from the inputs, not read from the
+/// session under test.
+#[test]
+fn an_inert_back_is_refused() {
+    let config = Config {
+        oracles: ["state"].into_iter().collect(),
+        defect: Some("inert-back"),
+    };
+    let (report, ..) = campaign(&[Variant::Routed], 3, 200, 7, &config, false);
+    assert!(!report.is_empty(), "the inert Back passes");
+}
+
 /// A first list reply, settled: the fresh session publishes the rows by a whole projection,
 /// so a builder that leaves the created rows' side rows out of both sessions' revisions is
 /// refused by the state oracle alone.
@@ -107,6 +139,7 @@ fn a_short_generated_pass_on_every_plan() {
     let steps = env("EXACT_FUZZ_STEPS", 16) as usize;
     let base = env("EXACT_FUZZ_SEED", 5);
     let config = Config::default();
+    actions::campaign(base, 1, steps);
     let (mut report, _, _) = campaign(&VARIANTS, 1, steps, base, &config, false);
     let (notes, ..) = notes::campaign(1, steps, base, &config, false);
     report.extend(notes);
@@ -300,4 +333,170 @@ fn probe_move_head_to_tail_time() {
         best = best.min(t.elapsed().as_micros());
     }
     println!("PROBE move-head-to-tail at {n}: take {best} us");
+}
+
+use exact_kernel::StyleId;
+
+struct Frozen<const FIELD: u16>;
+impl<const FIELD: u16> Frozen<FIELD> {
+    const STYLES: exact_core_plan::StyleUnit = exact_core_plan::StyleUnit {
+        parse: Self::parse,
+        ..*exact_core_link::DYNAMIC.styles.unwrap()
+    };
+
+    fn parse(
+        p: &Plan,
+        b: &exact_plan::BindingsRow,
+        v: &exact_plan::Value,
+    ) -> Option<exact_core_plan::Declaration> {
+        use exact_plan::Value;
+        let fixed;
+        let v = if b.id == FIELD && exact_core_plan::literal_value(p, b).is_none() {
+            fixed = match StyleId::from_bit(FIELD.into())? {
+                StyleId::Width => Value::Number(64.),
+                StyleId::BackgroundColor => Value::str("transparent"),
+                StyleId::BoxShadow => Value::str("none"),
+                StyleId::TintColor => Value::str("currentcolor"),
+                StyleId::TextColor => Value::str("light-dark(#335577, #aabbcc)"),
+                _ => unreachable!(),
+            };
+            &fixed
+        } else {
+            v
+        };
+        exact_core_link::parse_style(p, b, v)
+    }
+}
+
+#[test]
+fn the_fresh_box_refuses_each_frozen_style_rule_on_its_own_edit() {
+    let p = contract::compile(&source(Variant::Styled)).unwrap();
+    let config = Config {
+        oracles: ["state"].into_iter().collect(),
+        defect: None,
+    };
+    for (edge, styles) in [
+        ("width", &Frozen::<{ StyleId::Width as u16 }>::STYLES),
+        (
+            "background",
+            &Frozen::<{ StyleId::BackgroundColor as u16 }>::STYLES,
+        ),
+        (
+            "shadow layers",
+            &Frozen::<{ StyleId::BoxShadow as u16 }>::STYLES,
+        ),
+        ("tint", &Frozen::<{ StyleId::TintColor as u16 }>::STYLES),
+        (
+            "scoped ink",
+            &Frozen::<{ StyleId::TextColor as u16 }>::STYLES,
+        ),
+    ] {
+        for seeded in [false, true] {
+            let links = if seeded {
+                styles
+            } else {
+                exact_core_link::DYNAMIC.styles.unwrap()
+            };
+            let mut live = Live::with_styles(&p, Variant::Styled, &config, links);
+            live.run(&Step::List(0, vec![(1, "one".into())], "row"));
+            live.run(&Step::Settle);
+            assert!(live.failures.is_empty(), "{edge}: {:?}", live.failures);
+            live.run(&if edge == "scoped ink" {
+                Step::Press(1)
+            } else {
+                Step::Relabel
+            });
+            live.run(&Step::Settle);
+            assert_eq!(
+                live.failures
+                    .iter()
+                    .any(|f| f.oracle == "state"
+                        && f.detail == format!("cold build differs at {edge}")),
+                seeded,
+                "{edge}: {:?}",
+                live.failures
+            );
+            if !seeded {
+                assert!(live.failures.is_empty(), "{:?}", live.failures);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_closed_theme_choice_uses_its_own_document_in_each_fresh_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = source(Variant::Styled)
+        .replace("\"#ace\" : \"transparent\"", "\"paper\" : \"transparent\"");
+    let entry = dir.path().join("app.contract");
+    std::fs::write(&entry, src).unwrap();
+    for hex in ["#aaccee", "#aacc33"] {
+        std::fs::write(
+            dir.path().join("app.forma"),
+            format!("forma palette\n\ntheme\n  paper = {hex}  scheme=fixed\n"),
+        )
+        .unwrap();
+        let plan = contract::compile_path(&entry).unwrap();
+        let found = replay(
+            Variant::Styled,
+            &plan,
+            &[Step::Settle, Step::Relabel, Step::Settle],
+            &Config::default(),
+        );
+        assert!(found.is_empty(), "{hex}: {found:?}");
+    }
+}
+
+pub(super) fn style_difference(
+    live: &CoreEngine<'_>,
+    cold: &CoreEngine<'_>,
+) -> Option<&'static str> {
+    let read = |engine: &CoreEngine<'_>| {
+        let s = engine.session.as_ref().unwrap();
+        let id = s.target("box").unwrap();
+        let reader = s.reader();
+        let rows: Vec<_> = (0..reader.len())
+            .filter_map(|i| reader.node_at(i))
+            .collect();
+        let row = rows.iter().find(|r| r.id == id).unwrap();
+        let decl = exact_core_plan::mount_order(engine.plan, exact_core_link::DYNAMIC.regions)
+            [id.slot as usize];
+        let p = s.style_reader().paint(decl.0, row, [40., 20.]).unwrap();
+        let mut ink: Vec<_> = rows
+            .iter()
+            .filter(|r| r.text != "")
+            .filter_map(|r| {
+                r.layout.as_ref().map(|l| {
+                    (
+                        r.text.try_string().unwrap(),
+                        l.color,
+                        l.dark,
+                        l.text.role_ink(),
+                    )
+                })
+            })
+            .collect();
+        ink.sort_unstable();
+        (
+            s.core().computed_style(id).unwrap().width,
+            p.background,
+            p.shadows.to_vec(),
+            p.tint,
+            ink,
+        )
+    };
+    let a = read(live);
+    let b = read(cold);
+    [
+        (a.0 != b.0, "width"),
+        (a.1 != b.1, "background"),
+        (a.2 != b.2, "shadow layers"),
+        (a.3 != b.3, "tint"),
+        (
+            a.4.iter().map(|r| &r.0).eq(b.4.iter().map(|r| &r.0)) && a.4 != b.4,
+            "scoped ink",
+        ),
+    ]
+    .into_iter()
+    .find_map(|(diff, edge)| diff.then_some(edge))
 }

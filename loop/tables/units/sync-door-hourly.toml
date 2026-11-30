@@ -1,0 +1,7 @@
+check = "cargo test -p exact-sync-door -- --test-threads=1"
+gate = false
+# Under 1 processor second; the rest of the wall time is the Mac's flushes.
+hourly_seconds = 20
+requires = ["test \"$(uname -s)\" = Darwin || test \"$(uname -s)\" = Linux"]
+package = "exact-sync-door"
+reason = "The door's tests whenever a package under it changes: the writer, the device port, both stores, and the device-only partition's writer its replies are held equal to."

@@ -46,6 +46,7 @@ struct Part {
     int kind;
     V h;
     Frame l;
+    std::vector<V> ring;
 };
 struct Body {
     uint32_t id;
@@ -57,22 +58,26 @@ struct Plane {
 }; // inward normal
 struct Poly {
     // Parallel edge directions are stored once. Edges reference the actual vertices.
-    std::array<V, 32> pts, dirs;
-    std::array<std::array<int, 2>, 64> edges;
-    std::array<Plane, 20> faces;
+    std::array<V, 48> pts, dirs;
+    std::array<std::array<int, 2>, 72> edges;
+    std::array<Plane, 26> faces;
     int nv = 0, nd = 0, ne = 0, nf = 0;
     void face(V n, V p) { faces[nf++] = {n, p}; }
     void edge(int i, int j) { edges[ne++] = {i, j}; }
 };
+#include "prism.hpp"
 struct Solid {
     int kind;
     V h;
     Frame f;
+    const std::vector<V> *ring = nullptr;
     bool round() const { return kind < 2; }
     V end(int s) const { return kind == 1 ? f.c + f.v[1] * (s * h.y) : f.c; }
     double radius() const { return round() ? h.x : 0; }
     // The inward offset of a triangular prism is another triangular prism.
     Poly poly(double erosion = 0) const {
+        if (kind == 4)
+            return extrude(*ring, h.y, f, erosion);
         Poly p;
         if (kind == 2) {
             const V d = h - V{erosion, erosion, erosion};
@@ -117,6 +122,8 @@ struct Solid {
     double inradius() const {
         if (round())
             return radius();
+        if (kind == 4)
+            return std::min(h.x, h.y);
         if (kind == 2)
             return std::min({h.x, h.y, h.z});
         return std::min(h.z, 2 * h.y / (1 + prism_normal(2 * h.y / h.x)));

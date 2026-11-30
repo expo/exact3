@@ -62,3 +62,53 @@ fn only_a_multicol_container_selects_the_optional_factory() {
     assert!(second.x > LayoutUnit::ZERO);
     assert_eq!(second.y, LayoutUnit::ZERO);
 }
+
+/// A decimal percentage gap resolves as its `calc()` spelling does (LLP 1186 §1.1), and
+/// the gaps are summed before the one division. 9% of 60 px is 345.6 units a gap, so five
+/// gaps are 1,728 units; 25 gaps of 3.5% of 58 px are 3,248, which puts the last column
+/// at 3,688. A gap rounded before it is multiplied gives 1,727 and 3,247.
+#[test]
+fn an_authored_percentage_gap_equals_its_calc_spelling() {
+    let offsets = |width: f32, columns: u16, percent: &str, calc: bool| {
+        let mut tree = SimpleTree::default();
+        let percent: AuthoredPercentage = percent.parse().unwrap();
+        let gap = if calc {
+            LengthValue::Calc(tree.calc.insert(CalcExpression {
+                percent,
+                ..Default::default()
+            }))
+        } else {
+            LengthValue::AuthoredPercent(percent)
+        };
+        let mut style = BoxStyle {
+            display: Display::Block,
+            size: [LengthValue::Px(width), LengthValue::Px(15.)],
+            ..BoxStyle::default()
+        };
+        style.column_style_mut().count = NonZeroU16::new(columns);
+        style.column_style_mut().fill = ColumnFill::Auto;
+        style.column_style_mut().gap = gap;
+        let root = tree.insert(None, style);
+        for _ in 0..columns {
+            tree.insert(
+                Some(root),
+                BoxStyle {
+                    display: Display::Block,
+                    size: [LengthValue::Auto, LengthValue::Px(15.)],
+                    ..BoxStyle::default()
+                },
+            );
+        }
+        let mut registry = SolverRegistry::new(exact_layout_block::block_factory);
+        exact_layout_columns::register_columns(&mut registry);
+        let mut job = LayoutJob::new(1, 1, tree, registry);
+        let layout = run(&mut job, root).unwrap();
+        let fragment = job.arena().get(layout.root);
+        let column = |i| fragment.children.get(i).unwrap().offset.x.raw();
+        (0..usize::from(columns)).map(column).collect::<Vec<_>>()
+    };
+    for calc in [false, true] {
+        assert_eq!(offsets(60., 5, "9", calc), [0, 837, 1674, 2512, 3349]);
+        assert_eq!(offsets(58., 25, "3.5", calc)[24], 3688);
+    }
+}

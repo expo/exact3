@@ -4,21 +4,13 @@
 # profiled build (--cfg physics_profile).
 set -eu
 cd "$(dirname "$0")/../../.."
-manifest=game/Cargo.toml
+driver=game/physics/3d/tests/architecture/digest-wasm.mjs
 pins=game/physics/scripts/digests.txt
 native() {
-    planar_path=$(bun game/scripts/artifact.mjs --name planar_digest --kind example --executable -- build --quiet --release --manifest-path "$manifest" -p exact-game-physics-2d --example planar_digest "$@") || return
-    spatial_path=$(bun game/scripts/artifact.mjs --name spatial_digest --kind example --executable -- build --quiet --release --manifest-path "$manifest" -p exact-game-physics-3d --example spatial_digest "$@") || return
-    planar=$("$planar_path") || return
-    spatial=$("$spatial_path") || return
-    printf '2d %s\n3d %s\n' "$planar" "$spatial"
+    bun "$driver" --native "$@"
 }
 wasm() {
-    triple=wasm32-unknown-unknown
-    planar_path=$(bun game/scripts/artifact.mjs --name planar_digest_wasm --kind example --extension wasm -- build --quiet --release --manifest-path "$manifest" -p exact-game-physics-2d --example planar_digest_wasm --target "$triple") || return
-    spatial_path=$(bun game/scripts/artifact.mjs --name spatial_digest_wasm --kind example --extension wasm -- build --quiet --release --manifest-path "$manifest" -p exact-game-physics-3d --example spatial_digest_wasm --target "$triple") || return
-    bun game/physics/3d/tests/architecture/digest-wasm.mjs \
-        "$planar_path" "$spatial_path"
+    bun "$driver" --wasm --target wasm32-unknown-unknown
 }
 status=0
 leg() {

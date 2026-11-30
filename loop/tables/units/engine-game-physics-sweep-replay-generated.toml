@@ -1,8 +1,12 @@
 check = "python3 game/physics/core/tests/sweep/replay.py --long"
+measured_ms = 919415
+budget_ms = 1838900
+readings_ms = [919415, 913071, 899707, 892561, 893082]
+
 gate = false
 
 requires = ["command -v python3", "command -v c++", "command -v cargo"]
 
-paths = ["game/physics/core", "game/physics/2d", "game/physics/3d"]
+paths = ["game/physics/core", "game/physics/2d", "game/physics/3d", "game/physics/heightfields"]
 
 reason = "Replay every generated sweep, including the divided ticks and enlarged seed ranges."

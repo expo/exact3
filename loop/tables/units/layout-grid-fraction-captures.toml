@@ -1,0 +1,6 @@
+check = "cargo test --locked --release -p exact-layout-corpus --bin exact-layout-corpus -p exact-layout-parity --test parity pinned_grid_fractional_ -- --ignored --nocapture --test-threads=1"
+requires = ["bun layout/parity/browser-page.mjs --probe"]
+gate = false
+platform = "linux"
+paths = ["layout/grid", "layout/corpus", "layout/parity"]
+reason = "Recapture fractional grid tracks and the four rectangles after the recorded resize in the pinned browser."

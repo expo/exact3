@@ -30,7 +30,10 @@ fn terrain(_: &mut World, _: Entity, _: f32, _: f32, _: bool) {
 #[path = "../../../core/tests/shared/sweep_families.rs"]
 mod generated;
 
-fn install_hull(w: &mut World, e: Entity, h: Vec3) {
+#[path = "../../../core/tests/shared/compound_hold.rs"]
+mod compound_hold;
+
+fn hull_table(w: &mut World, h: Vec3) {
     use exact_game_math::Vec2;
     let triangle = vec![
         Vec2::new(-h.x, -h.y),
@@ -38,6 +41,10 @@ fn install_hull(w: &mut World, e: Entity, h: Vec3) {
         Vec2::new(0., h.y),
     ];
     w.insert_resource(Shapes2D::seal(vec![triangle], vec![]).unwrap());
+}
+
+fn install_hull(w: &mut World, e: Entity, h: Vec3) {
+    hull_table(w, h);
     w.insert(
         e,
         ShapeRef {
@@ -47,6 +54,20 @@ fn install_hull(w: &mut World, e: Entity, h: Vec3) {
     );
 }
 
+fn spin_value(v: &Velocity) -> f32 {
+    v.angular
+}
+fn vertical_segment(w: &mut World, e: Entity) {
+    let points = [0.01, 0.05, 2., 2.5].map(|y| exact_game_math::Vec2::new(0., y));
+    w.insert_resource(Shapes2D::seal(vec![], vec![points.to_vec()]).unwrap());
+    w.insert(
+        e,
+        ShapeRef {
+            table_kind: 2,
+            ordinal: 0,
+        },
+    );
+}
 fn chain(w: &mut World, e: Entity, width: f32) {
     let vertices = [-2., -1., 0., 1., 2.].map(|x| exact_game_math::Vec2::new(x * width, 0.));
     w.insert_resource(Shapes2D::seal(vec![], vec![vertices.to_vec()]).unwrap());

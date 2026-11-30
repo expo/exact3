@@ -62,8 +62,8 @@ impl Encoder {
         }
     }
 
-    pub fn read_image(&self, src: &Image, dst: &Buffer, region: vk::BufferImageCopy) {
-        let (src, dst) = (src.raw(), dst.raw());
+    pub fn read_image(&self, src: vk::Image, dst: &Buffer, region: vk::BufferImageCopy) {
+        let dst = dst.raw();
         let layout = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
         let raw = &self.cx.raw;
         // SAFETY: The subresource is a transfer source and the readback buffer covers its rows.
@@ -88,8 +88,7 @@ impl Encoder {
 }
 
 impl Encoder {
-    pub fn copy_image(&self, src: &Image, dst: &Image, region: vk::ImageCopy) {
-        let (src, dst) = (src.raw(), dst.raw());
+    pub fn copy_image(&self, src: vk::Image, dst: vk::Image, region: vk::ImageCopy) {
         let (from, to) = (
             vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
             vk::ImageLayout::TRANSFER_DST_OPTIMAL,

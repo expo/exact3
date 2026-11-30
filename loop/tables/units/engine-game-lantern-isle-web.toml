@@ -1,0 +1,17 @@
+prepare = "bun game/scripts/optimizer.mjs --install"
+check = "bun game/fixtures/lantern-isle/web/check.mjs"
+
+builds = "Builds the island page in development and on both delivery toolchains."
+hourly_seconds = 25.572
+
+exclusive = ["build-directory", "browser"]
+
+gate = false
+
+platform = "macos"
+
+requires = ["command -v bun", "rustup target list --installed | grep -Fxq wasm32-unknown-unknown", "rustup component list --toolchain nightly-2026-08-21 --installed | grep -Fxq rust-src", "bun game/scripts/optimizer.mjs --check-platform", "rustup component list --toolchain nightly-2026-08-21 --installed | grep -Eq '^llvm-tools(-preview)?-'"]
+
+paths = ["game/fixtures/lantern-isle", "game/web", "game/mesh", "game/physics"]
+
+reason = "The page must draw the crate and the four lanterns at their resting heights. All three page histories match the native tick pins and canonical save bytes."

@@ -23,6 +23,7 @@ impl Identities {
 
 type Fields = BTreeMap<(u32, String), Value>;
 
+#[derive(PartialEq)]
 pub struct Scene {
     pub count: usize,
     pub geometry: Fields,
@@ -100,8 +101,16 @@ impl Scene {
         self.properties.iter().filter(leaf).count()
     }
 
+    /// The first property that differs; the failure tests that include this file ask for
+    /// none.
+    #[allow(dead_code)]
     pub fn first_difference(&self, reference: &Self) -> Option<String> {
-        first_field(&self.properties, &reference.properties)
+        self.differences(reference).into_iter().next()
+    }
+
+    /// Every property that differs, in key order.
+    pub fn differences(&self, reference: &Self) -> Vec<String> {
+        fields(&self.properties, &reference.properties)
     }
 }
 
@@ -154,19 +163,39 @@ fn add<R: Side + Serialize>(scene: &mut Scene, identities: &Identities, rows: Ro
     }
 }
 
-fn first_field(core: &Fields, reference: &Fields) -> Option<String> {
+fn fields(core: &Fields, reference: &Fields) -> Vec<String> {
     // Compare the keys as well as the values so added and missing fields both count.
-    core.keys()
+    let keys: std::collections::BTreeSet<_> = core
+        .keys()
         .chain(reference.keys())
         .filter(|key| core.get(*key) != reference.get(*key))
-        .min()
+        .collect();
+    keys.into_iter()
         .map(|key @ (node, property)| {
+            if matches!(property.as_str(), "Paint" | "TextColour") {
+                // Keep exact side-row equality and name the first differing component.
+                let record = |v: &Value| v.get(0)?.as_object().cloned();
+                if let Some((a, b)) = core
+                    .get(key)
+                    .and_then(record)
+                    .zip(reference.get(key).and_then(record))
+                {
+                    if let Some(k) = a.keys().find(|k| a.get(*k) != b.get(*k)) {
+                        return format!(
+                            "node {node} {property}.{k}: core {}, interim {}",
+                            shown(a.get(k)),
+                            shown(b.get(k))
+                        );
+                    }
+                }
+            }
             format!(
                 "node {node} {property}: core {}, interim {}",
                 shown(core.get(key)),
                 shown(reference.get(key)),
             )
         })
+        .collect()
 }
 
 fn shown(value: Option<&Value>) -> String {

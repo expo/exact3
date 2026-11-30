@@ -862,35 +862,32 @@ async function literalRoute(page, fixture, mode) {
 async function postWriteRefusal(page, mode, wheel) {
   const trace = await page.evaluate(async wheel => {
     const {click, node, set, hold, release, settle} = scrollProbe;
-    const pane = node('pane'), dialog = node('dialog'), errors = [];
-    let retiredOn;
-    // The command requires a declared target. Detach it after the new view is written.
-    navigation.addEventListener('currententrychange', event => {
-      if (event.navigationType !== 'push') return;
-      retiredOn = [location.pathname, node('route')?.textContent, !!node('detail')];
-      dialog.remove();
-    });
-    const show = dialog.showModal;
-    dialog.showModal = function () {
-      try { return show.call(this); }
-      catch (error) { errors.push([error.name, dialog.isConnected]); throw error; }
-    };
+    const pane = node('pane');
     const offsets = () => [scrollY, pane.scrollTop];
     set(600);
     pane.scrollTop = 320;
     const before = offsets();
+    const scroll = window.scrollTo;
+    let refusedOn;
+    window.scrollTo = (...args) => {
+      scroll.apply(window, args);
+      if (location.pathname === '/detail') {
+        refusedOn = [location.pathname, node('route')?.textContent, !!node('detail')];
+        throw new DOMException('placement refused after writing the destination', 'InvalidStateError');
+      }
+    };
     hold();
-    click('refuse');
+    try { click('advance'); }
+    finally { window.scrollTo = scroll; }
     const task = offsets();
     if (wheel) pane.dispatchEvent(new WheelEvent('wheel', {bubbles:true}));
     release();
     await settle();
-    return {before, task, settled:offsets(), retiredOn, errors, samePane:pane === node('pane'),
+    return {before, task, settled:offsets(), refusedOn, samePane:pane === node('pane'),
       verdict:document.body.exact?.verdict};
   }, wheel);
   assert.deepEqual(trace.before, [600,320], 'the departing shared pane and window reach their offsets');
-  assert.deepEqual(trace.retiredOn, ['/detail','/detail',true], 'the dialog departs after Detail is written');
-  assert.deepEqual(trace.errors, [['InvalidStateError',false]], 'the native modal effect refuses the detached dialog');
+  assert.deepEqual(trace.refusedOn, ['/detail','/detail',true], 'placement refuses after Detail is written');
   if (mode === 'development') assert.equal(trace.verdict, 'CommitRefused');
   assert.ok(trace.samePane, 'the shared pane is still mounted');
   return [trace.task, trace.settled];

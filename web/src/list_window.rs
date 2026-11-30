@@ -691,9 +691,11 @@ pub(crate) fn runtime(
     };
     let measured_port = port_part("port", "rail", "port===node?port:rail");
     let direct_width = kept && !either_port;
-    let width_argument = (!direct_width)
-        .then(|| format!("{measured_port},"))
-        .unwrap_or_default();
+    let width_argument = if direct_width {
+        String::new()
+    } else {
+        format!("{measured_port},")
+    };
     let listen_pins = "node.addEventListener('focusout',queue,{signal});document.addEventListener('selectionchange',queue,{signal});";
     // Start each gesture against the published rail, including a rail
     // that an accepted append has published before mounting its rows.

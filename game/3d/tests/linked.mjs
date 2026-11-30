@@ -5,10 +5,11 @@ assertBunVersion();
 // page's delivery build leaves under game/target (run the pages' builds first),
 // or the paths given. `--seed <wasm>` names a wasm that links the crate, which the
 // check must refuse.
+import { demangle } from '../../web/build-ledger.mjs';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { inspectWasm } from '../../../gpu/ring/tests/wasm-bytes.mjs';
+import { compilerCache } from '../../scripts/artifact.mjs';
 import { NIGHTLY } from '../../web/build.mjs';
 
 export function assertNo3d(names, bytes, path) {
@@ -22,7 +23,7 @@ export function assertNo3d(names, bytes, path) {
 function check(path) {
   const bytes = readFileSync(path), functions = inspectWasm(bytes).functions;
   assert(functions.some(f => !f.name.startsWith('unnamed:')), `${path} has no names: read the named build`);
-  const names = execFileSync('c++filt', { input: functions.map(f => f.name).join('\n') + '\n', encoding: 'utf8', maxBuffer: 1 << 28 }).trim().split('\n');
+  const names = demangle(functions.map(f => f.name));
   assertNo3d(names, bytes, path);
 }
 
@@ -33,7 +34,7 @@ if (import.meta.main) {
     assert.throws(() => check(seeded), /links lit 3D/);
     console.log(`PASS a wasm that links lit 3D is refused: ${seeded}`);
   }
-  const built = [`game/target/web-${NIGHTLY}`, 'game/web/target'].map(dir => `${dir}/wasm32-unknown-unknown/release`);
+  const built = [`game/target/web-${NIGHTLY}`, 'game/web/target'].map(dir => compilerCache(dir, 'cdylib'));
   const pages = args.length ? args : built.flatMap(dir => readdirSync(dir).filter(f => f.endsWith('.wasm')).map(f => `${dir}/${f}`));
   assert(pages.length > 0, 'no page built: run the pages\' builds first');
   for (const path of pages) {

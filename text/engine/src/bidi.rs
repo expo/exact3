@@ -109,6 +109,21 @@ pub(crate) struct VisualOrder {
     /// Give each character X9 removed a paint position (the painter's
     /// order); the algorithm's own visual line leaves them out.
     paint_positions: bool,
+    /// A removed character is painted at the level of the cell after it.
+    beside_next: bool,
+    /// Cells from here to the line's end are white space and out-of-flow
+    /// places, which do not end the line's trailing white space.
+    places: usize,
+    /// The search for the level a removed character takes from the
+    /// character before it: the lowest cell it has read, and whether that
+    /// cell has a level. The removed characters before this one share it.
+    seek: Option<(usize, bool)>,
+    /// Cells that search has read.
+    #[cfg(test)]
+    level_reads: usize,
+    /// The seed for its step bound: the search run to its end in one step.
+    #[cfg(test)]
+    whole_seek: bool,
     pub(crate) result: VisualLine,
 }
 
@@ -129,6 +144,13 @@ impl VisualOrder {
             },
             cursor: len,
             paint_positions: false,
+            beside_next: true,
+            places: usize::MAX,
+            seek: None,
+            #[cfg(test)]
+            level_reads: 0,
+            #[cfg(test)]
+            whole_seek: false,
             result: VisualLine {
                 levels: Vec::with_capacity(len),
                 order: Vec::with_capacity(len),
@@ -137,8 +159,15 @@ impl VisualOrder {
     }
 
     /// The painter's order: a removed character keeps a paint position.
-    pub(crate) fn with_paint_positions(mut self) -> Self {
+    pub(crate) fn with_paint_positions(mut self, beside_next: bool) -> Self {
         self.paint_positions = true;
+        self.beside_next = beside_next;
+        self
+    }
+
+    /// The line ends in white space and out-of-flow places from this cell on.
+    pub(crate) fn with_trailing_places(mut self, from: usize) -> Self {
+        self.places = from;
         self
     }
 
@@ -161,8 +190,7 @@ impl VisualOrder {
                 self.phase = Reset;
             }
             Reset if self.cursor > 0 => {
-                self.cursor -= 1;
-                let i = self.range.start + self.cursor;
+                let i = self.range.start + self.cursor - 1;
                 let mut level = paragraph.levels[i];
                 if i + 1 == self.range.end {
                     level = self.hyphen.or(level);
@@ -170,17 +198,39 @@ impl VisualOrder {
                 if level.is_none() && self.paint_positions {
                     // A character X9 removed (a word joiner holding an empty
                     // box's place, an untaken soft hyphen, an explicit
-                    // embedding control) keeps a paint position: the level
-                    // of the character before it, or the paragraph's when it
-                    // is trailing white space's neighbour (UAX #9 §5.2).
-                    level = if self.reset {
+                    // embedding control) keeps a paint position beside the
+                    // cell after it on the line, at that cell's level. The
+                    // last on its line is at the paragraph's level when the
+                    // line's trailing white space is its neighbour, and at
+                    // the level of the character before it otherwise (UAX
+                    // #9 §5.2).
+                    level = if i + 1 < self.range.end && self.beside_next {
+                        levels.last().copied().flatten().or(Some(self.base))
+                    } else if self.reset {
                         Some(self.base)
                     } else {
-                        paragraph.levels[self.range.start..i]
-                            .iter()
-                            .rev()
-                            .find_map(|l| *l)
-                            .or(Some(self.base))
+                        // A search back from the cell, one cell a step.
+                        let (mut at, mut found) =
+                            self.seek.filter(|&(at, _)| at < i).unwrap_or((i, false));
+                        while !found && at > self.range.start {
+                            at -= 1;
+                            found = paragraph.levels[at].is_some();
+                            self.seek = Some((at, found));
+                            #[cfg(test)]
+                            {
+                                self.level_reads += 1;
+                                if self.whole_seek {
+                                    continue;
+                                }
+                            }
+                            if !found && at > self.range.start {
+                                return false;
+                            }
+                        }
+                        match found {
+                            true => paragraph.levels[at],
+                            false => Some(self.base),
+                        }
                     };
                 } else if level.is_some() {
                     let c = paragraph.original[i];
@@ -191,10 +241,11 @@ impl VisualOrder {
                         if self.reset {
                             level = Some(self.base);
                         }
-                    } else {
+                    } else if i < self.places {
                         self.reset = false;
                     }
                 }
+                self.cursor -= 1;
                 levels.push(level);
             }
             Reset => self.phase = Gather,
@@ -493,5 +544,53 @@ fn canonical(c: char) -> char {
         '\u{2329}' => '〈',
         '\u{232a}' => '〉',
         _ => c,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Cost law (LLP 1177.010 W10, LLP 1186 §3.2): the level a removed
+    /// character takes from the character before it is sought a cell a
+    /// step, and the removed characters before it share the search. A
+    /// strong character, `n` characters the algorithm removes and a strong
+    /// one, painted without the rule that puts a removed character beside
+    /// the cell after it: `n` cells read, one a step at most, at 512 and
+    /// 4,096. Seeded: the search run to its end in one step.
+    #[test]
+    fn a_removed_characters_level_is_sought_a_cell_a_step() {
+        for n in [512usize, 4096] {
+            let text: String = std::iter::once('a')
+                .chain(std::iter::repeat_n('\u{ad}', n))
+                .chain(std::iter::once('b'))
+                .collect();
+            let paragraph = resolve(&text, Some(0));
+            assert_eq!(paragraph.levels.len(), n + 2);
+            assert!(paragraph.levels[1..=n].iter().all(Option::is_none));
+            let run = |whole: bool| {
+                let mut order = VisualOrder::new(0..n + 2, 0, false).with_paint_positions(false);
+                order.whole_seek = whole;
+                let (mut steps, mut widest) = (0, 0);
+                loop {
+                    let before = order.level_reads;
+                    let done = order.step(&paragraph);
+                    steps += 1;
+                    widest = widest.max(order.level_reads - before);
+                    if done {
+                        return (order.level_reads, widest, steps, order.result.levels);
+                    }
+                }
+            };
+            let (reads, widest, steps, levels) = run(false);
+            assert_eq!(levels, vec![Some(0); n + 2]);
+            assert_eq!((reads, widest), (n, 1));
+            let (seeded, whole, _, seeded_levels) = run(true);
+            assert_eq!((seeded, seeded_levels), (reads, levels));
+            assert_eq!(whole, n);
+            println!(
+                "{n} removed: {reads} cells read in {steps} steps; seeded {whole} in one step"
+            );
+        }
     }
 }

@@ -22,6 +22,12 @@ impl Resume {
 
 pub(super) enum Delivery {
     Generator(V),
+    /// A generator resumed for `outer`, the generator whose `next` was
+    /// called, through the delegation points between them (fuel schedule 11).
+    Delegated {
+        outer: V,
+        inner: V,
+    },
     Async(V),
     AsyncGenerator {
         generator: V,
@@ -33,6 +39,7 @@ pub(super) enum Delivery {
         target: V,
         receiver: V,
         arguments: V,
+        single: bool,
     },
 }
 
@@ -47,11 +54,13 @@ impl Delivery {
             Self::AsyncGenerator { generator, answer } => {
                 [generator, answer, V::UNDEFINED, V::UNDEFINED]
             }
+            Self::Delegated { outer, inner } => [outer, inner, V::UNDEFINED, V::UNDEFINED],
             Self::Constructor {
                 ctor,
                 target,
                 receiver,
                 arguments,
+                ..
             } => [ctor, target, receiver, arguments],
         }
     }
@@ -69,24 +78,33 @@ pub(super) enum Pause {
 }
 
 impl Realm {
-    pub(super) fn suspend(&mut self, resume_dest: V) -> Run<V> {
+    /// The running frame's closure. A host export enters by function index;
+    /// its first suspension materializes the closure a continuation can name.
+    pub(super) fn frame_closure(&mut self) -> Run<V> {
         let frame = self.frames.last().ok_or_else(type_error)?;
-        let (base, pc, argc, func) = (frame.base(), frame.pc, frame.argc(), frame.func);
-        let closure = if frame.closure == V::UNDEFINED {
-            // A host export enters by function index. Its first suspension
-            // materializes the closure that a continuation can name.
+        if frame.closure == V::UNDEFINED {
             let func = V::number(f64::from(frame.func));
             let closure = self.record(K::Closure, &[func], None)?;
             self.root(closure)?;
-            closure
+            Ok(closure)
         } else {
             self.kind(frame.closure, K::Closure)?;
-            frame.closure
-        };
+            Ok(frame.closure)
+        }
+    }
+
+    pub(super) fn suspend(&mut self, resume_dest: V) -> Run<V> {
+        let closure = self.frame_closure()?;
+        let frame = self.frames.last().ok_or_else(type_error)?;
+        let (base, pc, argc, func) = (frame.base(), frame.pc, frame.argc(), frame.func);
         // The frame's own registers, and its kept arguments: the file may
         // run past them when the frame's window began at its caller's
         // arguments (fuel schedule 8).
         let body = &self.program_ref()?.functions[func as usize];
+        // A function with suspension points keeps its registers only through them.
+        if !body.resume.is_empty() {
+            return Err(type_error());
+        }
         let saved = if body.preserve_args { argc } else { 0 };
         let end = (base + body.registers as usize + saved).min(self.regs.len());
         let terms = end - base;
@@ -134,13 +152,35 @@ impl Realm {
         value: V,
         caller_dest: u32,
     ) -> Run<()> {
+        self.push_point(capsule, mode, V::int(mode as i32), value, caller_dest)
+    }
+
+    /// As `push_suspended`, writing `kind` to the register a suspension
+    /// point names for the resumption's kind.
+    pub(super) fn push_point(
+        &mut self,
+        capsule: V,
+        mode: Resume,
+        kind: V,
+        value: V,
+        caller_dest: u32,
+    ) -> Run<()> {
         self.check_frame_limit()?;
         self.count_call(counts::RESUME);
         #[cfg(debug_assertions)]
         counts::bump(&self.state.counts.frames, 1);
-        self.kind(capsule, K::Suspended)?;
-        let closure = self.word(capsule, K::Suspended, 0)?;
+        let header = self.state.heap.record_bytes(capsule, K::Suspended)?;
+        let header: [V; 3] = std::array::from_fn(|i| heap::word_at(header, i).unwrap_or(V::NULL));
+        let closure = header[0];
         let func = self.function(closure)?;
+        let program = self.program()?;
+        let body = &program.functions[func as usize];
+        if !body.resume.is_empty() {
+            let index = Self::index(header[1]).ok_or_else(type_error)?;
+            let argc = Self::index(header[2]).ok_or_else(type_error)?;
+            let resume = (index, argc, mode, kind, value, caller_dest);
+            return self.resume_point(capsule, body, func, closure, resume);
+        }
         let pc = Self::index(self.word(capsule, K::Suspended, 1)?).ok_or_else(type_error)?;
         let argc = Self::index(self.word(capsule, K::Suspended, 2)?).ok_or_else(type_error)?;
         let dest = Self::index(self.word(capsule, K::Suspended, 3)?);
@@ -157,6 +197,60 @@ impl Realm {
         let boundary = self.frames.len();
         let mut frame = Frame::new(func, closure, base, base, argc, caller_dest)?;
         frame.pc = pc as u32;
+        self.frames.push(frame);
+        self.resumptions.push((boundary + 1, mode));
+        Ok(())
+    }
+
+    /// Resumes a function with suspension points (fuel schedule 11): a fresh
+    /// frame of its registers, those live at the record's point read back
+    /// from it, the received value and the resumption's kind written where
+    /// the point names, and control at the instruction after it.
+    fn resume_point(
+        &mut self,
+        capsule: V,
+        body: &verify::Body,
+        func: u32,
+        closure: V,
+        (index, argc, mode, kind, value, caller_dest): (usize, usize, Resume, V, V, u32),
+    ) -> Run<()> {
+        let point = body.resume.get(index).ok_or_else(type_error)?;
+        let registers = body.registers as usize;
+        let slots = body.slots as usize;
+        let preserved = if body.preserve_args { argc } else { 0 };
+        let live = point.registers.len();
+        #[cfg(debug_assertions)]
+        counts::bump(
+            &self.state.counts.suspended_words[1],
+            (live + preserved) as u64,
+        );
+        self.pay_words(live + preserved)?;
+        self.ensure_roots(&[capsule, value], None, |_| {
+            (registers + preserved) * 8 + 64
+        })?;
+        let base = self.regs.len();
+        self.regs.resize(base + registers + preserved, V::UNDEFINED);
+        let bytes = self.state.heap.record_bytes(capsule, K::Suspended)?;
+        if bytes.len() != (4 + slots + preserved) * 8 {
+            self.regs.truncate(base);
+            return Err(type_error());
+        }
+        let word = |i: usize| {
+            V::word(u64::from_le_bytes(
+                bytes[i * 8..i * 8 + 8].try_into().unwrap(),
+            ))
+        };
+        for (i, r) in point.registers.iter().enumerate() {
+            self.regs[base + r as usize] = word(4 + i);
+        }
+        for i in 0..preserved {
+            self.regs[base + registers + i] = word(4 + slots + i);
+        }
+        self.regs[base + point.dest as usize] = value;
+        self.regs[base + point.mode as usize] = kind;
+        let boundary = self.frames.len();
+        let mut frame = Frame::new(func, closure, base, base, argc, caller_dest)?;
+        frame.pc = point.pc;
         self.frames.push(frame);
         self.resumptions.push((boundary + 1, mode));
         Ok(())

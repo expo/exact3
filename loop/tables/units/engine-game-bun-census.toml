@@ -1,8 +1,8 @@
-check = "bun test game/web/tests/bun-pin.test.mjs"
+check = "bun test game/web/tests/bun-pin.test.mjs game/web/tests/unit-preparation.test.mjs"
 
 gate = false
 
-paths = ["game", "gpu"]
+paths = ["game", "gpu", "loop/tables/units"]
 
 reason = "Every Bun command is discovered from the files Git carries and refuses an older Bun before reading, writing, spawning or loading anything; the complete census runs hourly because it starts every command."
 

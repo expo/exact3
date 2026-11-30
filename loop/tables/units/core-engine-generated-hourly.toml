@@ -1,11 +1,61 @@
 check = "EXACT_FUZZ_SEED=11 EXACT_FUZZ_SEQUENCES=8 EXACT_FUZZ_STEPS=300 cargo test -p exact-core-engine --lib -- --exact fuzz_tests::generated_turns_agree_with_a_fresh_session fuzz_tests::notes::generated_notes_turns_agree_with_a_fresh_session"
-measured_ms = 251392
-budget_ms = 502800
-readings_ms = [244845, 244926, 242234, 243380, 251392]
+measured_ms = 254436
+budget_ms = 508900
+readings_ms = [254436, 133230, 136904, 129237, 119009]
 
 gate = false
 platform = "linux"
-linux_budget_ms = 502800
+linux_budget_ms = 508900
 package = "exact-core-engine"
-paths = ["engine/core", "engine/core-data", "engine/core-eval", "engine/core-fetch", "engine/core-http", "engine/core-layout", "engine/core-link", "engine/core-plan", "engine/core-regions", "engine/core-route", "engine/core-engine", "apps/notes", "engine/cost/src/rows.contract", "contract", "plan", "scene"]
-reason = "Hold eight generated sequences of 300 turns on each list plan and on Notes to a fresh session at every settled presentation, to their images at every refused turn and to the cost laws at every turn and take, in a development build."
+paths = [
+    "apps/hello/app.contract",
+    "apps/notes",
+    "canvas",
+    "color",
+    "contract",
+    "data/storage.d.ts",
+    "engine/api",
+    "engine/calls",
+    "engine/core",
+    "engine/core-data",
+    "engine/core-difftest/tests/fixtures/action.contract",
+    "engine/core-engine",
+    "engine/core-eval",
+    "engine/core-fetch",
+    "engine/core-http",
+    "engine/core-layout",
+    "engine/core-link",
+    "engine/core-plan",
+    "engine/core-regions",
+    "engine/core-route",
+    "engine/cost/src/rows.contract",
+    "engine/host",
+    "engine/interim",
+    "engine/shell",
+    "forma",
+    "grants",
+    "host/svg-file",
+    "js/value",
+    "kernel",
+    "layout/api",
+    "layout/block",
+    "layout/flex",
+    "layout/grid",
+    "layout/unit",
+    "location",
+    "model",
+    "motion",
+    "num",
+    "plan",
+    "route",
+    "runner",
+    "scene",
+    "semantics/difftest",
+    "svg-filter",
+    "text/engine",
+    "text/tables",
+    "textflow",
+    "tools/browser/cargo.rs",
+    "vendor/taffy",
+]
+reason = "Run eight seeds of 300 turns per action mode and continuation pair, list plan and Notes sequence. Check all admitted sends through refusal, retry and drain, compare retained and published state, and bound work on every list turn and take."

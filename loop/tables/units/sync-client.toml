@@ -1,0 +1,8 @@
+check = "cargo test -p exact-sync-client"
+measured_ms = 402
+budget_ms = 900
+readings_ms = [399, 393, 402, 397, 393]
+gate = true
+package = "exact-sync-client"
+block_on_dependency_change = true
+reason = "The client logic of LLP 1203.000 §3.3 against cases worked by hand: certification, an added row's key, an action's capacity, dismissal, the fold of pending actions over confirmed rows, the install table's first matching row and the packet reader, with the owner's allocation laws."

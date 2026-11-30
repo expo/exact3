@@ -1,8 +1,8 @@
 // Inspect named delivery wasm before stripping; a game that registers no post
 // producer carries neither the capability nor its effect-only core paths.
+import { demangle } from '../../web/build-ledger.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { execFileSync } from 'node:child_process';
 import { inspectWasm } from '../../../gpu/ring/tests/wasm-bytes.mjs';
 
 export function assertNoPost(names, bytes) {
@@ -15,7 +15,7 @@ export function assertNoPost(names, bytes) {
 const linkedNames = async path => {
   const bytes = await readFile(path), functions = inspectWasm(bytes).functions;
   assert(functions.some(f => !f.name.startsWith('unnamed:')), 'retain function names for this check');
-  const names = execFileSync('c++filt', { input: functions.map(f => f.name).join('\n') + '\n', encoding: 'utf8' }).trim().split('\n');
+  const names = demangle(functions.map(f => f.name));
   return { names, bytes };
 };
 if (import.meta.main) {

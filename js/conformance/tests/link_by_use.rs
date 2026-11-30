@@ -181,6 +181,7 @@ fn seeded_no_parser_in_release() {
                             | "exact-js-intl"
                             | "exact-js-typed-arrays"
                             | "exact-js-normalize"
+                            | "exact-js-structured-clone"
                     ),
                 "{root}: {dep}"
             )

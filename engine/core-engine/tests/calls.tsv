@@ -1,0 +1,65 @@
+function	cases	agree	closed	verdict	first
+counted	53	of	61	cases	5677	closed	83
+cases expecting a refusal	trap	111	location	22	slot type	0
+not counted	8	t	frame	measure	elementFromPoint	elementsFromPoint	querySelectorAll	rangeFrame	sharedFiles
+performanceNow	32	32	0	agrees	
+formatTime	128	128	0	agrees	
+length	96	96	0	agrees	
+isEmpty	96	96	0	agrees	
+toString	192	192	0	agrees	
+floor	96	96	0	agrees	
+max	96	96	0	agrees	
+min	96	96	0	agrees	
+open	64	64	0	agrees	
+push	64	64	0	agrees	
+replace	64	64	0	agrees	
+back	64	64	0	agrees	
+select	64	64	0	agrees	
+go	64	64	0	agrees	
+stack	96	96	0	agrees	
+top	128	128	0	agrees	
+depth	96	96	0	agrees	
+params	96	96	0	agrees	
+searchParam	128	128	0	agrees	
+encodeURIComponent	96	96	0	agrees	
+encodeRouteSegment	94	94	2	agrees	
+includes	128	128	0	agrees	
+trim	96	96	0	agrees	
+first	96	96	0	agrees	
+t	0	0	128	refused	t/0/0: refused header.locale
+map	96	96	0	agrees	
+filter	96	96	0	agrees	
+join	176	176	16	agrees	
+formatDate	160	160	0	agrees	
+formatNumber	192	192	0	agrees	
+frame	0	0	16	refused	frame/0/0: refused stdlib.frame
+measure	0	0	16	refused	measure/0/0: refused stdlib.measure
+at	128	128	0	agrees	
+startsWith	64	64	0	agrees	
+endsWith	64	64	0	agrees	
+slice	160	160	0	agrees	
+replaceAll	96	96	0	agrees	
+toLowerCase	96	96	0	agrees	
+concat	116	116	12	agrees	
+indexOf	128	128	0	agrees	
+split	96	96	0	agrees	
+elementFromPoint	0	0	16	refused	elementFromPoint/0/0: refused stdlib.elementFromPoint
+elementsFromPoint	0	0	16	refused	elementsFromPoint/0/0: refused stdlib.elementsFromPoint
+querySelectorAll	0	0	16	refused	querySelectorAll/0/0: refused stdlib.querySelectorAll
+parseNumber	128	128	0	agrees	
+ceil	96	96	0	agrees	
+round	128	128	0	agrees	
+calendarDiff	96	96	0	agrees	
+toFixed	160	160	0	agrees	
+formatDecimal	128	128	0	agrees	
+formatDay	128	128	0	agrees	
+sin	96	96	0	agrees	
+cos	96	96	0	agrees	
+sum	113	113	15	agrees	
+sortBy	128	128	0	agrees	
+toUpperCase	96	96	0	agrees	
+range	122	122	38	agrees	
+flat	128	128	0	agrees	
+rangeFrame	0	0	16	refused	rangeFrame/0/0: refused stdlib.rangeFrame
+sharedFiles	0	0	64	refused	sharedFiles/0/0: refused stdlib.sharedFiles
+fragment	96	96	0	agrees	

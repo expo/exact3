@@ -738,8 +738,7 @@ fn mutants(base: &Base, stride: usize, want: &dyn Fn(&str) -> bool, each: &mut d
         ("root generation", 152, 8, HEADS..SLOTS),
         ("frozen synced end", 160, 8, HEADS..SLOTS),
         ("live synced end", 168, 8, HEADS..SLOTS),
-        ("synced flag", 176, 4, HEADS..SLOTS),
-        ("head padding", 180, 4, HEADS..SLOTS),
+        ("durable generation", 176, 8, HEADS..SLOTS),
         ("first table root", 184, 8, HEADS..SLOTS),
     ];
     for (v, value) in [("zero", 0u64), ("one", 1), ("maximum", u64::MAX)] {
@@ -995,7 +994,9 @@ fn format1_by(image: &Image, parent: bool, names: bool) -> Vec<(&'static str, St
                     format!("format 1's {call} panicked at '{target}'"),
                 ));
             }
-            if after != before {
+            let unmarked_partition =
+                parent && leaf == "p" && !store_kind_creation::has_native_evidence(image, "p/");
+            if after != before && !unmarked_partition {
                 let changed: BTreeSet<_> = after
                     .keys()
                     .chain(before.keys())
@@ -1104,9 +1105,9 @@ fn explore(stride: usize, only: Option<&[&str]>) -> (Vec<Violation>, usize) {
                                 .into_iter()
                                 .map(|(law, detail)| (law, m.class.clone(), detail))
                                 .collect();
-                        // Damage confined to the head slots leaves the store whole, except where
-                        // it leaves two valid heads of one generation or the newer valid head above
-                        // every root: both decoders refuse those (§6).
+                        // Damage confined to the head slots leaves the store whole if it leaves
+                        // a consistent view. Both decoders refuse duplicate generations, heads
+                        // above every root, a missing durable link or an unequal class.
                         let slots = active(&base.image) + "0";
                         let heads_only = m.image.len() == base.image.len()
                             && m.image
@@ -1129,7 +1130,19 @@ fn explore(stride: usize, only: Option<&[&str]>) -> (Vec<Violation>, usize) {
                                 .map(|r| r.generation)
                                 .max();
                             heads.windows(2).any(|h| h[0].generation == h[1].generation)
-                                || heads.last().is_some_and(|h| Some(h.root) > newest)
+                                || heads.last().is_some_and(|h| {
+                                    let prior = heads.iter().any(|p| p.generation == h.durable);
+                                    let unequal = h.synced
+                                        && prior
+                                        && heads.iter().any(|p| {
+                                            p.synced
+                                                && p.durable == h.durable
+                                                && (p.root, p.ends) != (h.root, h.ends)
+                                        });
+                                    Some(h.root) > newest
+                                        || unequal
+                                        || (!h.synced && h.durable != 0 && !prior)
+                                })
                         };
                         let read = super::reader(&m.image).map(|r| r.0);
                         if heads_only
@@ -1259,34 +1272,39 @@ fn damaged_images_find_exactly_the_pinned_findings() {
 }
 
 #[test]
-fn both_decoders_check_a_heads_shared_end_and_padding() {
+fn both_decoders_check_a_heads_shared_end_and_durable_generation() {
     use exact_store_web::native::{selector_bytes, slot_bytes, Selector, Slot};
     let store = 9;
     let selector = selector_bytes(Selector {
         partition: PARTITION,
         store,
     });
+    let root = Slot {
+        store,
+        generation: 1,
+        next: 4,
+        logs: [2, 3],
+        files: [2, 2],
+        ids: [9, 9],
+        frames: [UNIT as u64, 3 * UNIT as u64],
+        firsts: [1, 2],
+        ..Slot::default()
+    };
     let head = slot_bytes(
         Slot {
-            store,
             generation: 2,
-            root: 1,
-            next: 4,
-            logs: [2, 3],
-            files: [2, 2],
-            ids: [9, 9],
-            frames: [UNIT as u64, 3 * UNIT as u64],
-            firsts: [1, 2],
+            root: root.generation,
             ends: [5 * UNIT as u64; 2],
-            ..Slot::default()
+            ..root
         },
         true,
     );
     let mut slots = vec![0; SLOTS * UNIT];
+    slots[..UNIT].copy_from_slice(&slot_bytes(root, false));
     slots[HEADS * UNIT..(HEADS + 1) * UNIT].copy_from_slice(&head);
     assert!(read_head(&head, store).is_some());
     assert!(exact_store_reader::native_head(&selector, &slots).is_some());
-    for (field, at) in [("shared end", 161), ("reserved bytes", 180)] {
+    for (field, at) in [("shared end", 161), ("durable generation", 180)] {
         let b = &mut slots[HEADS * UNIT..(HEADS + 1) * UNIT];
         b.copy_from_slice(&head);
         b[at] ^= 0x10;
@@ -1321,9 +1339,8 @@ fn the_image_mutator_refuses_an_accepting_reader() {
     println!("seed: {}: {}", refused.0, refused.1);
 }
 
-/// Format 1's law over creation's images (§7, O6): format 1 pointed at any directory of
-/// any cut of a creation creates nothing; with format 2's guard reading headers alone, it
-/// creates a store in the staged incarnation directory before its slots file is there.
+/// Format 1 protects a partition once an image of native creation identifies it.
+/// Its reserved names also protect a staged incarnation before its slots file is there.
 fn format1_over_creation(names: bool) -> Vec<String> {
     let mut found = Vec::new();
     // What format 1 reads: the names, and the header of each unit of five in a file `0`.
@@ -1353,7 +1370,7 @@ fn format1_over_creation(names: bool) -> Vec<String> {
     found
 }
 #[test]
-fn format_1_creates_nothing_in_any_cut_of_a_creation() {
+fn format_1_preserves_identified_creation_and_reserved_names() {
     assert_eq!(format1_over_creation(true), Vec::<String>::new());
     let seeded = format1_over_creation(false);
     let at = "format1-changed | format 1's open at a staged incarnation directory";
@@ -1386,3 +1403,6 @@ fn format1_store() -> Vec<Violation> {
 
 mod runs_tests;
 mod values_tests;
+
+#[path = "../../../../conformance/tests/file_host/store_kind/creation_native.rs"]
+mod store_kind_creation;

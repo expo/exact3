@@ -225,11 +225,13 @@ pub(crate) fn list_rows(style: &'static str, span: Span) -> Vec<Attr> {
     .0
 }
 
+type ResolveClassRows<'a> = dyn Fn(&[Attr]) -> Result<Option<(String, Vec<Attr>)>, LowerError> + 'a;
+
 /// Finds the rows a node's `class` gives it (`Lowerer::class_rows`),
 /// and filters inherited dials before admission and cell checks.
 #[derive(Clone, Copy)]
 pub(crate) struct ClassRows<'a> {
-    pub(crate) rows: &'a dyn Fn(&[Attr]) -> Result<Option<(String, Vec<Attr>)>, LowerError>,
+    pub(crate) rows: &'a ResolveClassRows<'a>,
     pub(crate) without_inherited: &'a dyn Fn(&[Attr]) -> Option<Vec<Attr>>,
 }
 

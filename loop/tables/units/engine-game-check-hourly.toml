@@ -6,6 +6,8 @@ exclusive = ["build-directory"]
 
 gate = false
 
+requires = ["command -v bun", "rustup target list --installed | grep -Fxq wasm32-unknown-unknown"]
+
 paths = ["game"]
 
 reason = "The whole game workspace, including release tests and the replay retained-log scale law, runs hourly."

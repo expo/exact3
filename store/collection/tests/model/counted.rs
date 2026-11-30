@@ -5,6 +5,9 @@ use std::cell::Cell;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
+    pub gets: usize,
+    pub ranges: usize,
+    pub open_answers: usize,
     pub seeks: usize,
     pub returned: usize,
     pub submitted: usize,
@@ -13,6 +16,7 @@ pub struct Counts {
     pub returned_bytes: usize,
     pub submitted_bytes: usize,
     pub commits: usize,
+    pub strict_commits: usize,
     pub barriers: usize,
     pub maintenance: usize,
     pub space: usize,
@@ -103,8 +107,14 @@ impl<S> Counted<S> {
 }
 
 impl<S: Store> Store for Counted<S> {
+    fn opened_durable(&self) -> bool {
+        self.count(|c| c.open_answers += 1);
+        self.store.opened_durable()
+    }
+
     fn get(&self, key: &[u8]) -> Result<Option<Value>, Refusal> {
         self.count(|c| {
+            c.gets += 1;
             c.seeks += 1;
             c.seek_bytes += key.len();
             c.primary_seeks += usize::from(family(key) == Some(1));
@@ -142,6 +152,7 @@ impl<S: Store> Store for Counted<S> {
             Bound::Unbounded => 0,
         };
         self.count(|c| {
+            c.ranges += 1;
             c.seeks += 1;
             c.seek_bytes += bytes(range.lo) + bytes(range.hi);
             if let Bound::Included(key) | Bound::Excluded(key) = range.lo {
@@ -158,6 +169,7 @@ impl<S: Store> Store for Counted<S> {
     fn commit(&mut self, batch: &Batch, durability: Durability) -> Result<(), Refusal> {
         self.count(|c| {
             c.commits += 1;
+            c.strict_commits += usize::from(durability == Durability::Strict);
             if batch.entries().next().is_none() && durability == Durability::Strict {
                 c.barriers += 1;
             }

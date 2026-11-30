@@ -15,12 +15,39 @@ pub(super) type FeedbackTransaction<D> = fn(
     Advanced,
 ) -> Result<Advanced, RunnerError>;
 
-/// The scroll feedback entry selected by a lists row for this data source.
+/// What a lists row enters the runner by: its scroll feedback, and how a plan with a list
+/// commits. `apply` carries a reorder's queued patches and stages the commit a moved grip
+/// needs; `held` stages the commit that wakes a held edge. A plan with no list has no
+/// entry, commits in one phase, and links neither these nor the kernel's staged commit and
+/// what undoes it (LLP 1172 P9).
+pub(super) struct ListEntries<D: DataSource> {
+    pub(super) feedback: FeedbackTransaction<D>,
+    pub(super) apply:
+        fn(&mut Runner<D>, Vec<exact_kernel::Op>) -> Result<CommitReceipt, RunnerError>,
+    pub(super) held: fn(
+        &mut Runner<D>,
+        Vec<exact_kernel::Op>,
+        Vec<crate::instance::SurfaceUpdate>,
+    ) -> Result<CommitReceipt, RunnerError>,
+}
+
+impl<D: DataSource> Copy for ListEntries<D> {}
+impl<D: DataSource> Clone for ListEntries<D> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+/// The entries selected by a lists row for this data source.
 #[doc(hidden)]
-pub struct ListFeedbackEntry<D: DataSource>(pub(super) FeedbackTransaction<D>);
+pub struct ListFeedbackEntry<D: DataSource>(pub(super) ListEntries<D>);
 
 impl<D: DataSource> ListFeedbackEntry<D> {
-    pub const LINKED: Self = Self(Runner::collection_feedback_turn);
+    pub const LINKED: Self = Self(ListEntries {
+        feedback: Runner::collection_feedback_turn,
+        apply: Runner::apply_listed,
+        held: Runner::apply_with_held_edges,
+    });
 }
 
 impl<D: DataSource> Runner<D> {
@@ -167,7 +194,8 @@ impl<D: DataSource> Runner<D> {
             stopped_on_request: false,
             needs_apply: false,
         };
-        let (Some(lists), Some(transact)) = (self.links.lists, self.list_feedback) else {
+        let transact = self.list_feedback.map(|entry| entry.feedback);
+        let (Some(lists), Some(transact)) = (self.links.lists, transact) else {
             // A report that reaches no list did no instance work.
             if let Some(tree) = &mut self.tree {
                 tree.last_work = Default::default();

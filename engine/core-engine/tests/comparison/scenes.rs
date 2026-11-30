@@ -469,33 +469,30 @@ component App
     };
     let initial = height(&host);
     assert_eq!(initial, (16f32 * 1.2) * 2.);
-    assert_eq!(
-        host.scene
-            .tables()
-            .sides
-            .chrome
-            .values()
-            .next()
-            .unwrap()
-            .0
-            .header,
-        0
-    );
+    let cold = host.scene.tables().sides;
+    assert_eq!(cold.chrome.values().next().unwrap().0.header, 0);
+    assert!(cold.covered.is_empty());
+    // A route's chrome and coverage follow its first child's settled tag, so the section's
+    // rows are the cold publication's. A producer that did not walk the route again would
+    // leave the header's rows, which the comparison refuses at the header step. The current
+    // engine's layout keeps the header it covered: the root stays one line high after the
+    // section, where a cold publication is two lines high.
     for tag in ["header", "section"] {
         let event = contract_difftest::script::Event::Type("send".into(), tag.into());
         assert_eq!(
             case_input(&mut host, &event),
             Ok((Verdict::Queued, Verdict::Accepted))
         );
-        let received = host.receive().unwrap();
-        if tag == "header" {
-            assert_eq!(received, Some(Verdict::Accepted));
-        }
+        assert_eq!(host.receive().unwrap(), Some(Verdict::Accepted));
         let sides = host.scene.tables().sides;
-        let (chrome, text) = sides.chrome.values().next().unwrap();
-        assert_ne!(chrome.header, 0);
-        assert_eq!(text, "One two");
-        assert_eq!(sides.covered.len(), 1);
+        let settled = sides.chrome == cold.chrome && sides.covered == cold.covered;
+        assert_eq!(settled, tag == "section", "{tag}: {:?}", sides.chrome);
+        if tag == "header" {
+            let (chrome, text) = sides.chrome.values().next().unwrap();
+            assert_ne!(chrome.header, 0);
+            assert_eq!(text, "One two");
+            assert_eq!(sides.covered.len(), 1);
+        }
         assert_eq!(height(&host), initial / 2.);
     }
 }

@@ -50,21 +50,29 @@ fn authored(source: &str) -> bytecode::BytecodeArtifact {
 }
 #[test]
 fn seeded_feature_probe_reads_the_available_global() {
-    let p = code("export function probe(){return typeof structuredClone}");
-    let mut realm = Realm::new(Default::default(), Default::default());
-    realm
-        .load(
-            verify_with_units(
-                &p.encode(),
-                p.required_units | BuiltinUnit::StructuredClone as u32,
-            )
-            .unwrap(),
-        )
-        .unwrap();
+    let probe = code("export function probe(){return typeof structuredClone}");
     assert_eq!(
-        run(&mut realm, "probe", &Shape::String),
-        CallOutcome::Settled(Ok(Value::str("undefined")))
+        probe.required_units & BuiltinUnit::StructuredClone as u32,
+        0
     );
+    // The probe does not link the unit; it reads the global a program that
+    // names the unit has.
+    for (named, answer) in [
+        (BuiltinUnit::StructuredClone as u32, "function"),
+        (0, "undefined"),
+    ] {
+        let mut p = probe.clone();
+        p.required_units |= named;
+        let mut realm = Realm::new(Default::default(), Default::default())
+            .with_structured_clone(&exact_js_structured_clone::StructuredClone);
+        realm
+            .load(verify_with_units(&p.encode(), p.required_units).unwrap())
+            .unwrap();
+        assert_eq!(
+            run(&mut realm, "probe", &Shape::String),
+            CallOutcome::Settled(Ok(Value::str(answer)))
+        );
+    }
 }
 #[test]
 fn seeded_side_effect_prelude_keeps_app_exports() {

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'bun:test';
 import { acceptsReplay, expectedReplayCases, replayFailure } from '../../replay/scripts/wasm.mjs';
-import { artifactPath } from '../../scripts/artifact.mjs';
+import { artifactPath, cargoArtifact } from '../../scripts/artifact.mjs';
 
 test('Cargo artifact selection accepts exactly one target of the named kind', () => {
   const row = (path, name = 'drive', kind = 'example') => ({
@@ -20,6 +20,52 @@ test('Cargo artifact selection accepts exactly one target of the named kind', ()
   assert.throws(() => artifactPath([row('/tmp/a/drive.wasm'), row('/tmp/b/drive.wasm')], {
     name: 'drive', kind: 'example', extension: 'wasm',
   }), /found 2/);
+});
+
+test('several libraries come from one build, and each must occur exactly once', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'game artifact paths '));
+  const libraries = ['planar', 'spatial'].map(name => ({ name, kind: 'lib', extension: 'rlib' }));
+  const rows = libraries.map(({ name }) => ({
+    reason: 'compiler-artifact', target: { name, kind: ['lib'] }, filenames: [join(dir, name + '.rlib')],
+  }));
+  const build = async messages => {
+    await writeFile(join(dir, 'cargo'), '#!/bin/sh\necho build >> calls\ncat messages\n', { mode: 0o755 });
+    await writeFile(join(dir, 'calls'), '');
+    await writeFile(join(dir, 'messages'), messages.map(row => JSON.stringify(row)).join('\n'));
+    const paths = await cargoArtifact(['build'], libraries, { cwd: dir, env: { PATH: dir + ':' + process.env.PATH } });
+    assert.equal(await readFile(join(dir, 'calls'), 'utf8'), 'build\n');
+    return paths;
+  };
+  try {
+    assert.deepEqual(await build(rows.toReversed()), rows.flatMap(row => row.filenames));
+    await assert.rejects(build(rows.slice(1)), /planar.*found 0/);
+    await assert.rejects(build([...rows, rows[1]]), /spatial.*found 2/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('the store limit checks open the example Cargo reports in each profile', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'store limit artifacts ')), wasm = join(dir, 'reported.wasm');
+  const names = ['hash_limit', 'staging_limit', 'generation_limit', 'retirement_cost'];
+  const exports = names.flatMap(name => [name.length, ...Buffer.from(name), 0, 0]);
+  const row = { reason: 'compiler-artifact', target: { name: 'limits', kind: ['example'] }, filenames: [wasm] };
+  const run = flags => Bun.spawnSync([process.execPath, 'game/store/tests/limits.mjs', ...flags], {
+    env: { ...process.env, PATH: dir + ':' + process.env.PATH, ARTIFACT_ROW: JSON.stringify(row) },
+  });
+  try {
+    // One empty function exported under each limit's name.
+    await writeFile(wasm, Uint8Array.from([0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0,
+      7, exports.length + 1, names.length, ...exports, 10, 4, 1, 2, 0, 11]));
+    await writeFile(join(dir, 'cargo'), `#!/bin/sh\nprintf '%s\\n' "$ARTIFACT_ROW"\n`, { mode: 0o755 });
+    for (const flags of [[], ['--release']]) {
+      const result = run(flags);
+      assert.equal(result.exitCode, 0, result.stderr.toString());
+      assert.deepEqual(result.stdout.toString().trim().split('\n'), names.slice(0, flags.length ? 3 : 4).map(name => 'PASS wasm32 ' + name));
+    }
+    row.target.name = 'other';
+    const missing = run([]);
+    assert.notEqual(missing.exitCode, 0);
+    assert.match(missing.stderr.toString(), /limits.*found 0/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
 test('the cells architecture gate refuses an empty run and the measure gate propagates its runner', async () => {

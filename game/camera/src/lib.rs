@@ -25,7 +25,7 @@
 //! struct Good;
 //! impl Rig for Good {
 //!     fn step(&mut self, w: &Read, _: &RigTick) -> Shot {
-//!         let p = w.query::<&WorldPose>().iter().next().map_or(Pose::IDENTITY, |(_, p)| p.0);
+//!         let p = w.query::<&WorldPose>().iter().next().map_or(Pose::IDENTITY, |(e, p)| w.admit_world_pose(e, p));
 //!         Shot::new(Camera::new(p, Lens::orthographic(10.0)), false, false)
 //!     }
 //!     fn cut(&mut self) {}

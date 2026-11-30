@@ -23,13 +23,9 @@ impl Names {
         let i = self.0.binary_search_by_key(&hash, |entry| entry.0).ok()?;
         Some(self.0[i].1)
     }
-    /// Returns `true` if inserting replaced an existing entry with the same hash.
-    pub(crate) fn insert(&mut self, hash: u64, value: V, heap: &Heap) -> bool {
+    pub(crate) fn insert(&mut self, hash: u64, value: V, heap: &Heap) {
         match self.0.binary_search_by_key(&hash, |entry| entry.0) {
-            Ok(i) => {
-                self.0[i].1 = value;
-                true
-            }
+            Ok(i) => self.0[i].1 = value,
             Err(i) if self.0.len() < NAMES => {
                 if self.0.len() == self.0.capacity() {
                     let live = heap.live.iter().sum::<usize>();
@@ -38,9 +34,8 @@ impl Names {
                     self.0.reserve_exact(capacity - self.0.len());
                 }
                 self.0.insert(i, (hash, value));
-                false
             }
-            Err(_) => false,
+            Err(_) => {}
         }
     }
     #[cfg(test)]

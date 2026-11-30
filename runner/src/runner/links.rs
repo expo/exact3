@@ -2,7 +2,7 @@
 
 use super::{
     canvas2d,
-    collection::{FeedbackTransaction, ListFeedbackEntry},
+    collection::{ListEntries, ListFeedbackEntry},
     into_view::SeekDriver,
     reply::ReplyDriver,
     request_links::AppendRequest,
@@ -56,7 +56,7 @@ pub struct RunnerSelection<D: DataSource> {
     pub(super) seek: Option<SeekDriver<D>>,
     pub(super) reply: Option<ReplyDriver<D>>,
     pub(super) request_entry: Option<AppendRequest<D>>,
-    pub(super) list_feedback: Option<FeedbackTransaction<D>>,
+    pub(super) list_feedback: Option<ListEntries<D>>,
 }
 
 impl<D: DataSource> Copy for RunnerSelection<D> {}

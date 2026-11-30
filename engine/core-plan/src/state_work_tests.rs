@@ -156,6 +156,55 @@ fn region_work_skips_retained_rows_on_an_unrelated_write() {
     }
 }
 
+/// A standard call is a step of the body that holds it, so the cells its arguments read
+/// are that node's dependencies: an edit of one evaluates its derive and the binding that
+/// shows it, and an edit no call reads evaluates nothing. Seeded with every derive
+/// subscribed to the edited cell, each body runs.
+#[test]
+fn a_call_is_evaluated_with_its_node_and_by_no_other_edit() {
+    for n in [8, 64] {
+        let mut source = String::from("component App\n  state idle = 0\n");
+        for i in 0..n {
+            source.push_str(&format!(
+                "  state s{i} = \"old\"\n  derive d{i} = `${{s{i}.toUpperCase().split(\"\").join(\"-\")}} ${{formatDecimal(s{i}.length * 105, 2)}} ${{round(sin(s{i}.length) * 100)}}`\n"
+            ));
+        }
+        source.push_str("  action change(v: string)\n    s0 = v\n  action rest(v: string)\n    idle = idle + 1\n  view\n    view\n");
+        for i in 0..n {
+            let handler = match i {
+                0 => " testId=\"edit\" input=change",
+                1 => " testId=\"rest\" input=rest",
+                _ => "",
+            };
+            source.push_str(&format!("      text d{i}{handler}\n"));
+        }
+        let p = compile(&source);
+        for seed in [false, true] {
+            let mut session = crate::boot(&p, 1, Default::default()).unwrap();
+            if seed {
+                let state = session.state.as_mut().unwrap();
+                let cell = p.slots.len() - n;
+                (0..n).for_each(|i| state.graph.readers[cell].insert(i));
+            }
+            let evaluations = |s: &Session<'_>| s.state.as_ref().unwrap().evaluations;
+            let booted = evaluations(&session);
+            let rest = session.target("rest").unwrap();
+            session
+                .dispatch(rest, EventKind::Input, Some(Value::str("")))
+                .unwrap();
+            assert_eq!(evaluations(&session), booted, "an edit no call reads");
+            let target = session.target("edit").unwrap();
+            session
+                .dispatch(target, EventKind::Input, Some(Value::str("new")))
+                .unwrap();
+            let ran = evaluations(&session) - booted;
+            println!("{n} derives of calls seed={seed}: {ran} bodies");
+            assert_eq!(ran, if seed { n + 1 } else { 2 });
+            assert_eq!(session.reader().get(target).unwrap().text, "N-E-W 3.15 14");
+        }
+    }
+}
+
 #[test]
 fn a_computed_change_visits_one_derive_and_one_mounted_binding() {
     for n in [8, 64] {
@@ -265,6 +314,7 @@ fn property_publication_visits_only_the_changed_binding() {
                             if let Destination::Property(
                                 node,
                                 Field::String(StringProperty::Label),
+                                _,
                             ) = binding.target
                             {
                                 let value = if binding.reads.contains(&0) {
@@ -399,7 +449,7 @@ unsafe impl std::alloc::GlobalAlloc for Counting {
 #[global_allocator]
 static COUNTING: Counting = Counting;
 
-fn allocations(f: impl FnOnce()) -> usize {
+pub(super) fn allocations(f: impl FnOnce()) -> usize {
     ALLOCATIONS.with(|c| c.set(Some(0)));
     f();
     ALLOCATIONS.with(|c| c.replace(None)).unwrap()
@@ -473,7 +523,7 @@ fn a_guard_switch_moves_the_read_set_and_its_subscription() {
 }
 
 impl Session<'_> {
-    fn action_with(
+    pub(super) fn action_with(
         &mut self,
         id: ActionsId,
         params: &[Value],

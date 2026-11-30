@@ -92,7 +92,7 @@ impl Column {
 
     /// Reads a watched row; refuses a conflicting write hold or a poisoned store.
     pub fn encoded(&self, index: u32, at: At) -> Bytes {
-        let _reading = self.reading(at, "read for a watch");
+        let _reading = self.reading(at, "read for a watch", None);
         self.bytes(index)
     }
 
@@ -180,10 +180,10 @@ impl crate::Store {
     /// row is absent. Refuses a conflicting write hold or a poisoned store.
     pub fn column_encoded(&self, slot: usize, index: u32, at: At) -> Bytes {
         let col = &self.columns[slot];
-        let _reading = col.reading(at, "read for a watch");
+        let _reading = col.reading(at, "read for a watch", None);
         let _fb = self
             .fallback_of(col)
-            .map(|fb| fb.reading(at, "read for a watch"));
+            .map(|fb| fb.reading(at, "read for a watch", Some(col)));
         if col.has(index) {
             col.bytes(index)
         } else if let Some(fb) = self.fallback_of(col) {
@@ -219,7 +219,7 @@ mod tests {
         for index in 0..n {
             let hold = column
                 .holds
-                .acquire(index, true, Location::caller(), &Shape::ALL, true)
+                .acquire(index, true, Location::caller(), &Shape::ALL, true, None)
                 .unwrap_or_else(|_| panic!("no other hold exists"));
             let mut guard = Mut::<u32>::new(&column, index, hold);
             *guard += 1;

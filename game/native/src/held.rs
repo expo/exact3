@@ -342,6 +342,19 @@ pub fn run_on_with<E: crate::Executor, G: Game>(
     window: Option<(Box<dyn Display>, &Receiver<Event>)>,
     time: &mut dyn Time,
 ) -> Result<(World, Drawn), String> {
+    let offscreen = &mut |pixels| Ok(Box::new(E::offscreen(pixels)?) as Box<dyn Display>);
+    run_on_by(options, command, window, time, offscreen)
+}
+
+/// Runs as `run_on` does, drawing where no window is given on the display
+/// `offscreen` makes of a size in pixels.
+pub(crate) fn run_on_by<G: Game>(
+    options: &Options<G>,
+    command: &Command,
+    window: Option<(Box<dyn Display>, &Receiver<Event>)>,
+    time: &mut dyn Time,
+    offscreen: &mut dyn FnMut([u32; 2]) -> Result<Box<dyn Display>, String>,
+) -> Result<(World, Drawn), String> {
     let (display, events) = window.unzip();
     let text = command.input.as_deref().map(read).transpose()?;
     let lines = script(&String::from_utf8_lossy(&text.unwrap_or_default()))?;
@@ -393,7 +406,7 @@ pub fn run_on_with<E: crate::Executor, G: Game>(
         command.screenshot.is_some() || command.report.is_some(),
     ) {
         (Some(display), _) => display,
-        (None, true) => Box::new(E::offscreen(session.pixels(size, scale)?)?),
+        (None, true) => offscreen(session.pixels(size, scale)?)?,
         (None, false) => Box::new(()),
     };
     let mut world = World::new(session, restored.bindings, display)?

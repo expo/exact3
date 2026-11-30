@@ -431,3 +431,43 @@ fn proof_preserves_storage_through_remove_reuse_and_insert() {
 fn seeded_proof_repacking_is_refused_before_execution() {
     assert!(catch_unwind(|| proof_storage(true)).is_err());
 }
+
+#[test]
+fn restored_instance_ownership_refuses_a_second_scope_before_publication() {
+    let mut sim = Sim::new::<Scene<true, false>>((), 1, Identity::default()).unwrap();
+    sim.hold_confirmation();
+    sim.present(&Settings::default());
+    let first = sim.checkpoint();
+    let transfer = |w: &mut World| {
+        *w.resource_mut::<Plan>() = Plan {
+            phase: 1,
+            failure: 0,
+        };
+        w.query::<&mut Value>().for_each(|mut v| v.0 = 1);
+    };
+    sim.edit(transfer);
+    whole(&mut sim, false);
+    assert!(sim.looks.instances::<Seen>().all(|(_, v)| *v == Seen(1)));
+    sim.restore(&first).unwrap();
+    whole(&mut sim, false);
+    assert_eq!(sim.looks.instances::<Seen>().count(), 3);
+    assert!(sim.looks.instances::<Seen>().all(|(_, v)| *v == Seen(0)));
+    let before = sim.looks.clone();
+    sim.edit(|w| {
+        *w.resource_mut::<Plan>() = Plan {
+            phase: 1,
+            failure: 3,
+        }
+    });
+    let refusal = catch_unwind(AssertUnwindSafe(|| whole(&mut sim, false))).unwrap_err();
+    assert!(refusal
+        .downcast_ref::<String>()
+        .unwrap()
+        .contains("declare it in one scope"));
+    assert!(sim.looks.first_unlike(&before).is_none());
+    assert_eq!(sim.looks.serial(), before.serial());
+    sim.edit(transfer);
+    whole(&mut sim, false);
+    assert_eq!(sim.looks.instances::<Seen>().count(), 3);
+    assert!(sim.looks.instances::<Seen>().all(|(_, v)| *v == Seen(1)));
+}

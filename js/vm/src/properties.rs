@@ -222,7 +222,7 @@ impl Realm {
         let cell = own
             .reference()
             .and_then(|(_, id)| self.state.attributes.get(&id)?.cell);
-        if own == self.state.object_proto || cell.is_some() {
+        if own == self.state.object_proto || cell.is_some() || self.keyed.guards(own) {
             self.invalidate_prototypes()
         }
         if let Some(row) = cell.and_then(|id| self.state.attributes.get_mut(&id)) {

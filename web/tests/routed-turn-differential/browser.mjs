@@ -2,12 +2,17 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { availableParallelism } from 'node:os';
 import { documentFor } from '../routes-publication.mjs';
-import { once } from '../support/differential.mjs';
+import { editActivation, exactlyOne } from '../support/reply-script.mjs';
 import { height, reply, width } from './generate.mjs';
 
-const exception = "verdict='CommitRefused';turn.error=error;";
-export const countExceptions = html => once(html, exception,
-  exception + 'window.turnCaught.push(error.message);');
+function countExceptions(html) {
+  return editActivation(html, nodes => {
+    const turn = exactlyOne(nodes.filter(node => node.type === 'FunctionDeclaration' && node.id?.name === 'turn'), 'turn function');
+    const {handler} = exactlyOne(turn.body.body.filter(statement => statement.type === 'TryStatement' && statement.handler), 'turn catch');
+    const end = handler.body.end - 1;
+    return [[end, end, `window.turnCaught.push(${handler.param.name}.message);`]];
+  });
+}
 
 export function site(root) {
   const pages = new Map(), failures = [], tables = new Map(), documents = new Map();

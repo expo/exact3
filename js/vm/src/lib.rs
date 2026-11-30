@@ -1,5 +1,26 @@
-#![deny(unsafe_code)]
+#![forbid(unsafe_code)]
 //! Session-owned register VM (LLP 1189).
+
+/// What a realm charges, with `$state` its state and `$regs` registers in
+/// use: `Realm::charged`, and the run loop's, which holds the registers
+/// and the state's fields while it asks.
+macro_rules! charged {
+    ($realm:ident, $state:expr, $regs:expr) => {
+        $state.charge().saturating_add(
+            8 * ($regs + $realm.roots.len() + $realm.kept.len() + $realm.posted.len())
+                + 48 * $realm.frames.len()
+                + 24 * $realm.constructors.len()
+                + 16 * $realm.resumptions.len()
+                + suspension::Delivery::BYTES * $realm.deliveries.len()
+                + 8 * $realm.delegating.len()
+                + classes::DerivedFields::BYTES * $realm.derived_fields.len()
+                + $realm.scratch
+                + 48 * $realm.thrown_values.len()
+                + 32 * $realm.jobs.len(),
+        )
+    };
+}
+
 mod atoms;
 mod bytecode;
 mod call;
@@ -16,6 +37,7 @@ mod gc;
 mod generators;
 mod host_shapes;
 mod ic;
+mod image_graphs;
 mod instance_checks;
 mod keyed;
 mod literals;
@@ -38,6 +60,7 @@ mod regexp;
 mod seam;
 mod snapshot;
 mod string;
+mod structured_clone;
 mod typed;
 mod typed_array_methods;
 mod typed_statics;
@@ -69,6 +92,7 @@ pub use exact_js_builtins_core::Operation as RegExpOperation;
 pub use intl::{IntlClass, IntlContext, IntlMember, IntlPrimitive, IntlProvider, IntlState};
 pub use normalize::{NormalizeForm, NormalizeMeter, NormalizeProvider};
 pub use regexp::RegExpProvider;
+pub use structured_clone::{CloneBuffer, CloneContext, CloneKind, CloneMark, CloneProvider};
 pub use typed::{
     bigint_element_kind, BufferBounds, BufferView, BuiltinResult, TypedArrayProvider, TypedMember,
     SHARED_BUFFER_ID,
@@ -84,8 +108,6 @@ mod module_namespace;
 mod promise_any;
 mod promise_keyed;
 mod proxy;
-mod raw;
-pub use raw::Core;
 mod set_operations;
 mod verify;
 mod vm;
@@ -138,6 +160,7 @@ struct State {
     bigint: Option<&'static dyn BigIntProvider>,
     normalizer: Option<&'static dyn NormalizeProvider>,
     intl: Option<&'static dyn IntlProvider>,
+    cloner: Option<&'static dyn CloneProvider>,
     shapes: shape::Shapes,
     layouts: Vec<shape::ShapeId>,
     object_proto: V,
@@ -178,37 +201,18 @@ struct Frame {
     func: u32,
     pc: u32,
     base: u32,
+    /// Register stack length to restore on return, with the high bit set on
+    /// a forwarding frame which returns its inner call directly.
     top: u32,
-    /// The arguments passed, the receiver included, and in the top bit
-    /// whether the return delivers an iterator result.
+    /// Argument count including the receiver; the high bit requests an iterator result.
     argc_flags: u32,
     dest: u32,
 }
 const ITERATOR_RESULT: u32 = 1 << 31;
+const FORWARD_RETURN: u32 = 1 << 31;
 impl Frame {
-    pub(crate) const MAX_INDEX: usize = ITERATOR_RESULT as usize;
-    #[inline(always)]
-    pub(crate) fn new_fast(
-        func: u32,
-        closure: V,
-        base: u32,
-        top: u32,
-        argc: u32,
-        dest: u32,
-    ) -> Self {
-        debug_assert!(base < ITERATOR_RESULT && top < ITERATOR_RESULT && argc < ITERATOR_RESULT);
-        Self {
-            closure,
-            func,
-            pc: 0,
-            base,
-            top,
-            argc_flags: argc,
-            dest,
-        }
-    }
     fn new(func: u32, closure: V, base: usize, top: usize, argc: usize, dest: u32) -> Run<Self> {
-        let narrow = |n: usize| u32::try_from(n).ok().filter(|&n| n < ITERATOR_RESULT);
+        let narrow = |n: usize| u32::try_from(n).ok().filter(|&n| n < FORWARD_RETURN);
         let (Some(base), Some(top), Some(argc)) = (narrow(base), narrow(top), narrow(argc)) else {
             return Err(heap::oom());
         };
@@ -225,6 +229,9 @@ impl Frame {
     fn base(&self) -> usize {
         self.base as usize
     }
+    fn upval_base(&self) -> Option<usize> {
+        self.closure.as_number().map(|n| n as usize)
+    }
     fn argc(&self) -> usize {
         (self.argc_flags & !ITERATOR_RESULT) as usize
     }
@@ -235,18 +242,13 @@ impl Frame {
         self.argc_flags =
             (self.argc_flags & !ITERATOR_RESULT) | if on { ITERATOR_RESULT } else { 0 };
     }
+    fn forward_return(&self) -> bool {
+        self.top & FORWARD_RETURN != 0
+    }
+    fn top(&self) -> usize {
+        (self.top & !FORWARD_RETURN) as usize
+    }
 }
-/// A live frame's position and registers captured when a turn hits a fuel or
-/// heap limit, for differential verification between cores.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CutFrame {
-    pub func: u32,
-    pub pc: u32,
-    pub argc: usize,
-    pub dest: u32,
-    pub regs: Vec<u64>,
-}
-
 struct Construction {
     depth: usize,
     target: V,
@@ -257,6 +259,7 @@ pub struct Realm {
     feedback: ic::Feedback,
     walks: atoms::Walks,
     instance_checks: instance_checks::Checks,
+    prototype_reads: instance_checks::PrototypeReads,
     keyed: keyed::Keyed,
     /// Reservations made so far, so a remembered answer can tell that the
     /// lookups it stands for made none.
@@ -299,6 +302,52 @@ pub struct Realm {
     limit_message: Option<String>,
     #[cfg(test)]
     block_debits: usize,
+    /// Dispatches every fused word as its first instruction alone, so a
+    /// test can hold the fused run to the instructions' own.
+    #[cfg(test)]
+    unfused: bool,
+    /// A seeded dispatcher's fused words take fuel for their first
+    /// instruction alone, so the check can be seen to refuse it.
+    #[cfg(test)]
+    fused_unpaid: bool,
+    /// A seeded dispatcher's fused copy stopped by the fuel makes its
+    /// second copy anyway, so the check can be seen to refuse it.
+    #[cfg(test)]
+    fused_late_copy: bool,
+    /// Leaves every string comparison and `typeof` to the general path, the
+    /// run loop's string steps' reference.
+    #[cfg(test)]
+    string_steps_off: bool,
+    /// Seeds a string step: 1 takes no fuel, 2 inverts an equality, 3
+    /// names no type, 4 compares before checking its surcharge.
+    #[cfg(test)]
+    string_seed: u8,
+    /// The general path of the run loop, the differential's reference:
+    /// every run completes one instruction, no fused word, string step or
+    /// remembered read completes in the loop.
+    #[cfg(test)]
+    general_loop: bool,
+    /// At a limit, each frame's function and index and the registers, as
+    /// they stood before `finish` cleared them.
+    #[cfg(test)]
+    cut: Option<(Vec<(u32, u32)>, Vec<u64>)>,
+    /// The charge each reservation asked for, and again after the
+    /// collection it made.
+    #[cfg(test)]
+    asked: Vec<usize>,
+    /// The collections run, and whether any filled its mark stack, which
+    /// the mark reserve the heap limit sets bounds.
+    #[cfg(test)]
+    collections: std::cell::Cell<(u32, bool)>,
+    /// Seeds the run loop's side of its differential: 1 calls a proxy's
+    /// `has` trap twice when a computed `in` misses past the receiver, 2
+    /// drops the key's root from a remembered add of a symbol, 3 marks with
+    /// the mark reserve of a heap limit 256 bytes lower, 4 counts one
+    /// argument more, 5 reads each capture of a callback run from its
+    /// caller's registers from the register after its own, 6 prices a
+    /// remembered `prototype` read by the lifetime counter's difference.
+    #[cfg(test)]
+    loop_seed: u8,
     /// A seeded implementation's debits: 1 charges as written, 0 removes every
     /// debit, so a cost check can be seen to refuse uncharged work.
     #[cfg(test)]
@@ -313,7 +362,7 @@ pub struct Realm {
     peak: Option<counts::Breakdown>,
     /// Production sites sent down their general paths; development only.
     #[cfg(debug_assertions)]
-    seeds: u64,
+    seeds: u128,
     /// The largest charge a collection has left; development only.
     #[cfg(debug_assertions)]
     surviving: usize,
@@ -326,10 +375,22 @@ pub struct Realm {
     constructors: Vec<Construction>,
     resumptions: Vec<(usize, suspension::Resume)>,
     deliveries: Vec<(usize, suspension::Delivery)>,
+    /// Generators suspended at delegation points for running frames, the
+    /// one suspended last at the end: each stands for the frame the generic
+    /// `yield*` route would keep, so the frame limit counts it, and the
+    /// last is the one a completing frame resumes (fuel schedule 11).
+    delegating: Vec<V>,
     derived_fields: Vec<classes::DerivedFields>,
     pause: Option<(V, suspension::Pause)>,
     regs: Vec<V>,
     roots: Vec<V>,
+    /// What a constructor dispatch reached through bound functions and
+    /// derived classes (the class to construct, the new target and the
+    /// bound arguments), held while the new target's `prototype` is read:
+    /// a getter or a proxy trap there may unlink the chain they hang from.
+    /// Their words are those the bound arguments reserved, so holding them
+    /// is no charge.
+    constructing: Vec<V>,
     #[cfg(debug_assertions)]
     gc_stress: bool,
     #[cfg(debug_assertions)]
@@ -352,11 +413,6 @@ pub struct Realm {
     mark_stack: Vec<u32>,
     active: bool,
     launch_evaluation: bool,
-    core: raw::Core,
-    dispatch_loop: fn(&mut Realm, usize, &mut dyn Host) -> Run<V>,
-    call_cache: Option<Box<[(V, u64, u32); 64]>>,
-    typeof_cache: [(V, u64); 8],
-    cut_trace: Option<Vec<CutFrame>>,
 }
 impl State {
     /// What a clone of this state holds besides its pages and large blocks.
@@ -408,6 +464,7 @@ impl Realm {
             feedback: ic::Feedback::for_shapes(generation),
             walks: Default::default(),
             instance_checks: Default::default(),
+            prototype_reads: Default::default(),
             keyed: Default::default(),
             reservations: 0,
             constant_strings: state
@@ -434,6 +491,26 @@ impl Realm {
             #[cfg(test)]
             block_debits: 0,
             #[cfg(test)]
+            unfused: false,
+            #[cfg(test)]
+            fused_unpaid: false,
+            #[cfg(test)]
+            fused_late_copy: false,
+            #[cfg(test)]
+            string_steps_off: false,
+            #[cfg(test)]
+            string_seed: 0,
+            #[cfg(test)]
+            general_loop: false,
+            #[cfg(test)]
+            cut: None,
+            #[cfg(test)]
+            asked: Vec::new(),
+            #[cfg(test)]
+            collections: Default::default(),
+            #[cfg(test)]
+            loop_seed: 0,
+            #[cfg(test)]
             debit_scale: 1,
             #[cfg(test)]
             without_annex_b: false,
@@ -457,10 +534,12 @@ impl Realm {
             constructors: vec![],
             resumptions: vec![],
             deliveries: vec![],
+            delegating: vec![],
             derived_fields: vec![],
             pause: None,
             regs: vec![],
             roots: vec![],
+            constructing: vec![],
             #[cfg(debug_assertions)]
             gc_stress: std::env::var_os("EXACT_JS_GC_STRESS").is_some(),
             #[cfg(debug_assertions)]
@@ -480,67 +559,17 @@ impl Realm {
             mark_stack: Vec::with_capacity(reserve),
             active: false,
             launch_evaluation: false,
-            core: raw::Core::All,
-            dispatch_loop: raw::dispatch_all,
-            call_cache: None,
-            typeof_cache: [(V::HOLE, 0); 8],
-            cut_trace: None,
         })
     }
-    pub fn enable_cut_trace(&mut self) {
-        self.cut_trace = Some(Vec::new());
-    }
-    pub fn cut_frames(&self) -> &[CutFrame] {
-        self.cut_trace.as_deref().unwrap_or(&[])
-    }
-    pub fn core(&self) -> raw::Core {
-        self.core
-    }
-    pub fn set_core(&mut self, core: raw::Core) {
-        self.core = core;
-        self.dispatch_loop = raw::dispatch_for(core);
-    }
-    pub fn with_core(mut self, core: raw::Core) -> Self {
-        self.set_core(core);
-        self
-    }
-    /// Maximum bytes available for `8 * regs.len() + 48 * frames.len()` before
-    /// reaching `min(limits.heap_bytes, threshold)` (0 under GC stress or when
-    /// already at/above the cap, sending callers to `ensure_roots`).
-    #[cold]
-    #[inline(never)]
-    pub(crate) fn frame_mem_budget(&self) -> usize {
-        #[cfg(debug_assertions)]
-        if self.gc_stress {
-            return 0;
-        }
-        let charged = self.charged();
-        if charged == usize::MAX {
-            return 0;
-        }
-        let stack = 8usize
-            .saturating_mul(self.regs.len())
-            .saturating_add(48usize.saturating_mul(self.frames.len()));
-        let base = charged.saturating_sub(stack);
-        let cap = self
-            .state
-            .limits
-            .heap_bytes
-            .min(usize::try_from(self.state.threshold).unwrap_or(usize::MAX));
-        cap.saturating_sub(base).min(usize::MAX - 1)
-    }
     fn charged(&self) -> usize {
-        self.state.charge().saturating_add(
-            8 * (self.regs.len() + self.roots.len() + self.kept.len() + self.posted.len())
-                + 48 * self.frames.len()
-                + 24 * self.constructors.len()
-                + 16 * self.resumptions.len()
-                + suspension::Delivery::BYTES * self.deliveries.len()
-                + classes::DerivedFields::BYTES * self.derived_fields.len()
-                + self.scratch
-                + 48 * self.thrown_values.len()
-                + 32 * self.jobs.len(),
-        )
+        charged!(self, self.state, self.regs.len())
+    }
+    /// Whether a realm seeded to walk every computed key, the reference of
+    /// the keyed and run-loop differentials, tests and stores a key by the
+    /// general property path rather than by the keyed helpers.
+    #[inline(always)]
+    fn reference_path(&self) -> bool {
+        self.seeded(counts::Seed::KeyedWalk)
     }
     fn spend(&mut self, amount: u64) -> Run<()> {
         #[cfg(debug_assertions)]
@@ -564,10 +593,20 @@ impl Realm {
             self.stress_collect(extra, old)?;
         }
         let wanted = |r: &Self| r.charged().checked_add(additional(r));
+        #[cfg(test)]
+        {
+            let asked = wanted(self).unwrap_or(usize::MAX);
+            self.asked.push(asked);
+        }
         if wanted(self)
             .is_none_or(|v| v > self.state.limits.heap_bytes || v as u64 > self.state.threshold)
         {
             self.collect_roots(extra, old)?;
+            #[cfg(test)]
+            {
+                let asked = wanted(self).unwrap_or(usize::MAX);
+                self.asked.push(asked);
+            }
             if wanted(self).is_none_or(|v| v > self.state.limits.heap_bytes) {
                 return Err(oom());
             }
@@ -744,37 +783,11 @@ impl Realm {
             Ok(())
         }
     }
-    #[cold]
-    #[inline(never)]
-    fn capture_cut_trace<T>(&mut self, result: &Run<T>) {
-        let Some(trace) = &mut self.cut_trace else {
-            return;
-        };
-        trace.clear();
-        if !matches!(result, Err(Failure::Limit(_))) {
-            return;
-        }
-        let program = self.state.program.as_ref().map(|p| &p.0);
-        for f in &self.frames {
-            let base = f.base();
-            let end = program.map_or(self.regs.len(), |p| {
-                let body = &p.functions[f.func as usize];
-                let saved = if body.preserve_args { f.argc() } else { 0 };
-                (base + body.registers as usize + saved).min(self.regs.len())
-            });
-            let regs = self.regs[base..end].iter().map(|v| v.bits()).collect();
-            trace.push(CutFrame {
-                func: f.func,
-                pc: f.pc,
-                argc: f.argc(),
-                dest: f.dest,
-                regs,
-            });
-        }
-    }
     fn finish<T>(&mut self, result: Run<T>) -> Run<T> {
-        if self.cut_trace.is_some() {
-            self.capture_cut_trace(&result);
+        #[cfg(test)]
+        if let Err(Failure::Limit(_)) = &result {
+            let frames = self.frames.iter().map(|f| (f.func, f.pc)).collect();
+            self.cut = Some((frames, self.regs.iter().map(|v| v.bits()).collect()));
         }
         if let Err(Failure::Limit(kind)) = &result {
             self.limit_message = Some(self.describe_limit(*kind));
@@ -793,10 +806,12 @@ impl Realm {
         self.constructors = Vec::new();
         self.resumptions = Vec::new();
         self.deliveries = Vec::new();
+        self.delegating = Vec::new();
         self.derived_fields = Vec::new();
         self.pause = None;
         self.regs = Vec::new();
         self.roots = Vec::new();
+        self.constructing = Vec::new();
         self.kept = Vec::new();
         self.jobs = VecDeque::new();
         self.active = false;
@@ -821,19 +836,29 @@ mod admission_tests;
 #[cfg(test)]
 mod annex_b_tests;
 #[cfg(test)]
+mod bounds_tests;
+#[cfg(test)]
 mod cap_tests;
 #[cfg(test)]
 mod frame_tests;
+#[cfg(test)]
+mod handler_tests;
 #[cfg(test)]
 mod hardening_tests;
 #[cfg(test)]
 mod holder_tests;
 #[cfg(test)]
+mod image_tests;
+#[cfg(test)]
 mod literal_tests;
+#[cfg(test)]
+mod loop_differential;
 #[cfg(test)]
 mod relocation_tests;
 #[cfg(test)]
 mod scratch_tests;
+#[cfg(test)]
+mod string_step_tests;
 #[cfg(all(test, debug_assertions))]
 mod suspension_tests;
 #[cfg(test)]

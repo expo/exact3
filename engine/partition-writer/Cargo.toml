@@ -1,0 +1,28 @@
+[package]
+name = "exact-partition-writer"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+description = "The one writer of a partition's directory (LLP 1172.026.006 §9 patch 4)"
+
+[dependencies]
+exact-collection = { path = "../../store/collection" }
+exact-collection-api = { path = "../../store/collection-api" }
+exact-collection-door = { path = "../api/collections" }
+exact-store-api = { path = "../../store/api" }
+
+[dev-dependencies]
+contract-analyze = { path = "../../contract/analyze" }
+contract-lower = { path = "../../contract/lower" }
+contract-syntax = { path = "../../contract/syntax" }
+contract-types = { path = "../../contract/types" }
+exact-engine-api = { path = "../api" }
+exact-engine-interim = { path = "../interim" }
+exact-engine-origin = { path = "../interim/origin" }
+exact-plan = { path = "../../plan" }
+exact-runner = { path = "../../runner" }
+exact-store-memory = { path = "../../store/memory" }
+exact-store-file-host = { path = "../../store/file-host" }
+exact-store-sqlite = { path = "../../store/sqlite" }
+tempfile = "3"

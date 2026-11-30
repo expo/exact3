@@ -1,0 +1,144 @@
+positioned-box-ending-a-run	Ltr, "XXX" then a positioned centred div, then contents holding a block, then nothing	1 x -640 0
+positioned-box-ending-a-run	Ltr, "XXX" then a positioned centred div, then contents holding a block, then a block	1 x -640 0
+positioned-box-ending-a-run	Ltr, "XXX" then a positioned centred div, then contents holding a block, then a span	1 x -640 0
+positioned-box-ending-a-run	Ltr, "XXX" then a positioned centred div, then contents holding a span, then nothing	1 x -640 0
+positioned-box-ending-a-run	Ltr, "XXX" then a positioned centred div, then contents holding a span, then a block	1 x -640 0
+positioned-box-ending-a-run	Ltr, "XXX" then a positioned centred div, then contents holding a span, then a span	1 x -640 0
+positioned-box-ending-a-run	Ltr, "XXX" then a positioned centred div, then contents holding text, then nothing	1 x -640 0
+positioned-box-ending-a-run	Ltr, "XXX" then a positioned centred div, then contents holding text, then a block	1 x -640 0
+positioned-box-ending-a-run	Ltr, "XXX" then a positioned centred div, then contents holding text, then a span	1 x -640 0
+positioned-box-ending-a-run	Ltr, "XXX" then a positioned centred div, then contents holding nothing, then nothing	1 x -640 0
+positioned-box-ending-a-run	Ltr, "XXX" then a positioned centred div, then contents holding nothing, then a block	1 x -640 0
+positioned-box-ending-a-run	Ltr, "XXX" then a positioned centred div, then contents holding nothing, then a span	1 x -640 0
+positioned-box-ending-a-run	Ltr, "XXX" then a positioned centred div, then contents holding contents holding a block, then nothing	1 x -640 0
+positioned-box-ending-a-run	Ltr, "XXX" then a positioned centred div, then contents holding contents holding a block, then a block	1 x -640 0
+positioned-box-ending-a-run	Ltr, "XXX" then a positioned centred div, then contents holding contents holding a block, then a span	1 x -640 0
+positioned-box-ending-a-run	Ltr, "XXX" then a positioned centred div, then contents holding contents holding a span, then nothing	1 x -640 0
+positioned-box-ending-a-run	Ltr, "XXX" then a positioned centred div, then contents holding contents holding a span, then a block	1 x -640 0
+positioned-box-ending-a-run	Ltr, "XXX" then a positioned centred div, then contents holding contents holding a span, then a span	1 x -640 0
+positioned-box-ending-a-run	Ltr, "XXX" then a positioned centred div, then contents holding contents holding nothing, then nothing	1 x -640 0
+positioned-box-ending-a-run	Ltr, "XXX" then a positioned centred div, then contents holding contents holding nothing, then a block	1 x -640 0
+positioned-box-ending-a-run	Ltr, "XXX" then a positioned centred div, then contents holding contents holding nothing, then a span	1 x -640 0
+positioned-box-ending-a-run	Rtl, "XXX" then a positioned centred div, then contents holding a block, then nothing	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, "XXX" then a positioned centred div, then contents holding a block, then a block	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, "XXX" then a positioned centred div, then contents holding a block, then a span	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, "XXX" then a positioned centred div, then contents holding a span, then nothing	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, "XXX" then a positioned centred div, then contents holding a span, then a block	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, "XXX" then a positioned centred div, then contents holding a span, then a span	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, "XXX" then a positioned centred div, then contents holding text, then nothing	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, "XXX" then a positioned centred div, then contents holding text, then a block	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, "XXX" then a positioned centred div, then contents holding text, then a span	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, "XXX" then a positioned centred div, then contents holding nothing, then nothing	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, "XXX" then a positioned centred div, then contents holding nothing, then a block	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, "XXX" then a positioned centred div, then contents holding nothing, then a span	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, "XXX" then a positioned centred div, then contents holding contents holding a block, then nothing	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, "XXX" then a positioned centred div, then contents holding contents holding a block, then a block	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, "XXX" then a positioned centred div, then contents holding contents holding a block, then a span	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, "XXX" then a positioned centred div, then contents holding contents holding a span, then nothing	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, "XXX" then a positioned centred div, then contents holding contents holding a span, then a block	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, "XXX" then a positioned centred div, then contents holding contents holding a span, then a span	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, "XXX" then a positioned centred div, then contents holding contents holding nothing, then nothing	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, "XXX" then a positioned centred div, then contents holding contents holding nothing, then a block	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, "XXX" then a positioned centred div, then contents holding contents holding nothing, then a span	1 x 12160 11520
+positioned-box-ending-a-run	Ltr, a block then a positioned centred div, then contents holding a span, then nothing	2 x -640 0
+positioned-box-ending-a-run	Ltr, a block then a positioned centred div, then contents holding a span, then a block	2 x -640 0
+positioned-box-ending-a-run	Ltr, a block then a positioned centred div, then contents holding a span, then a span	2 x -640 0
+positioned-box-ending-a-run	Ltr, a block then a positioned centred div, then contents holding text, then nothing	2 x -640 0
+positioned-box-ending-a-run	Ltr, a block then a positioned centred div, then contents holding text, then a block	2 x -640 0
+positioned-box-ending-a-run	Ltr, a block then a positioned centred div, then contents holding text, then a span	2 x -640 0
+positioned-box-ending-a-run	Ltr, a block then a positioned centred div, then contents holding nothing, then a span	2 x -640 0
+positioned-box-ending-a-run	Ltr, a block then a positioned centred div, then contents holding contents holding a span, then nothing	2 x -640 0
+positioned-box-ending-a-run	Ltr, a block then a positioned centred div, then contents holding contents holding a span, then a block	2 x -640 0
+positioned-box-ending-a-run	Ltr, a block then a positioned centred div, then contents holding contents holding a span, then a span	2 x -640 0
+positioned-box-ending-a-run	Ltr, a block then a positioned centred div, then contents holding contents holding nothing, then a span	2 x -640 0
+positioned-box-ending-a-run	Rtl, a block then a positioned centred div, then contents holding a span, then nothing	2 x 12160 11520
+positioned-box-ending-a-run	Rtl, a block then a positioned centred div, then contents holding a span, then a block	2 x 12160 11520
+positioned-box-ending-a-run	Rtl, a block then a positioned centred div, then contents holding a span, then a span	2 x 12160 11520
+positioned-box-ending-a-run	Rtl, a block then a positioned centred div, then contents holding text, then nothing	2 x 12160 11520
+positioned-box-ending-a-run	Rtl, a block then a positioned centred div, then contents holding text, then a block	2 x 12160 11520
+positioned-box-ending-a-run	Rtl, a block then a positioned centred div, then contents holding text, then a span	2 x 12160 11520
+positioned-box-ending-a-run	Rtl, a block then a positioned centred div, then contents holding nothing, then a span	2 x 12160 11520
+positioned-box-ending-a-run	Rtl, a block then a positioned centred div, then contents holding contents holding a span, then nothing	2 x 12160 11520
+positioned-box-ending-a-run	Rtl, a block then a positioned centred div, then contents holding contents holding a span, then a block	2 x 12160 11520
+positioned-box-ending-a-run	Rtl, a block then a positioned centred div, then contents holding contents holding a span, then a span	2 x 12160 11520
+positioned-box-ending-a-run	Rtl, a block then a positioned centred div, then contents holding contents holding nothing, then a span	2 x 12160 11520
+positioned-box-ending-a-run	Ltr, nothing, then a positioned centred div, then a span	1 x -640 0
+positioned-box-ending-a-run	Ltr, nothing, then a positioned centred div, then a span and a block	1 x -640 0
+positioned-box-ending-a-run	Ltr, text, then a positioned centred div, then nothing	1 x -640 0
+positioned-box-ending-a-run	Ltr, text, then a positioned centred div, then a block	1 x -640 0
+positioned-box-ending-a-run	Ltr, text, then a positioned centred div, then a span	1 x -640 0
+positioned-box-ending-a-run	Ltr, text, then a positioned centred div, then a span and a block	1 x -640 0
+positioned-box-ending-a-run	Ltr, text, then a positioned centred div, then a positioned span	1 x -640 0
+positioned-box-ending-a-run	Ltr, text, then a positioned centred div, then a positioned span and a block	1 x -640 0
+positioned-box-ending-a-run	Ltr, a block, then a positioned centred div, then a span	2 x -640 0
+positioned-box-ending-a-run	Ltr, a block, then a positioned centred div, then a span and a block	2 x -640 0
+positioned-box-ending-a-run	Ltr, a block and a span, then a positioned centred div, then nothing	3 x -640 0
+positioned-box-ending-a-run	Ltr, a block and a span, then a positioned centred div, then a block	3 x -640 0
+positioned-box-ending-a-run	Ltr, a block and a span, then a positioned centred div, then a span	3 x -640 0
+positioned-box-ending-a-run	Ltr, a block and a span, then a positioned centred div, then a span and a block	3 x -640 0
+positioned-box-ending-a-run	Ltr, a block and a span, then a positioned centred div, then a positioned span	3 x -640 0
+positioned-box-ending-a-run	Ltr, a block and a span, then a positioned centred div, then a positioned span and a block	3 x -640 0
+positioned-box-ending-a-run	Ltr, a positioned span, then a positioned centred div, then a span	2 x -640 0
+positioned-box-ending-a-run	Ltr, a positioned span, then a positioned centred div, then a span and a block	2 x -640 0
+positioned-box-ending-a-run	Ltr, nothing, then a positioned end-aligned div, then a span	1 x -1280 0
+positioned-box-ending-a-run	Ltr, nothing, then a positioned end-aligned div, then a span and a block	1 x -1280 0
+positioned-box-ending-a-run	Ltr, text, then a positioned end-aligned div, then nothing	1 x -1280 0
+positioned-box-ending-a-run	Ltr, text, then a positioned end-aligned div, then a block	1 x -1280 0
+positioned-box-ending-a-run	Ltr, text, then a positioned end-aligned div, then a span	1 x -1280 0
+positioned-box-ending-a-run	Ltr, text, then a positioned end-aligned div, then a span and a block	1 x -1280 0
+positioned-box-ending-a-run	Ltr, text, then a positioned end-aligned div, then a positioned span	1 x -1280 0
+positioned-box-ending-a-run	Ltr, text, then a positioned end-aligned div, then a positioned span and a block	1 x -1280 0
+positioned-box-ending-a-run	Ltr, a block, then a positioned end-aligned div, then a span	2 x -1280 0
+positioned-box-ending-a-run	Ltr, a block, then a positioned end-aligned div, then a span and a block	2 x -1280 0
+positioned-box-ending-a-run	Ltr, a block and a span, then a positioned end-aligned div, then nothing	3 x -1280 0
+positioned-box-ending-a-run	Ltr, a block and a span, then a positioned end-aligned div, then a block	3 x -1280 0
+positioned-box-ending-a-run	Ltr, a block and a span, then a positioned end-aligned div, then a span	3 x -1280 0
+positioned-box-ending-a-run	Ltr, a block and a span, then a positioned end-aligned div, then a span and a block	3 x -1280 0
+positioned-box-ending-a-run	Ltr, a block and a span, then a positioned end-aligned div, then a positioned span	3 x -1280 0
+positioned-box-ending-a-run	Ltr, a block and a span, then a positioned end-aligned div, then a positioned span and a block	3 x -1280 0
+positioned-box-ending-a-run	Ltr, a positioned span, then a positioned end-aligned div, then a span	2 x -1280 0
+positioned-box-ending-a-run	Ltr, a positioned span, then a positioned end-aligned div, then a span and a block	2 x -1280 0
+positioned-box-ending-a-run	Rtl, nothing, then a positioned centred div, then a span	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, nothing, then a positioned centred div, then a span and a block	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, text, then a positioned centred div, then nothing	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, text, then a positioned centred div, then a block	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, text, then a positioned centred div, then a span	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, text, then a positioned centred div, then a span and a block	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, text, then a positioned centred div, then a positioned span	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, text, then a positioned centred div, then a positioned span and a block	1 x 12160 11520
+positioned-box-ending-a-run	Rtl, a block, then a positioned centred div, then a span	2 x 12160 11520
+positioned-box-ending-a-run	Rtl, a block, then a positioned centred div, then a span and a block	2 x 12160 11520
+positioned-box-ending-a-run	Rtl, a block and a span, then a positioned centred div, then nothing	3 x 12160 11520
+positioned-box-ending-a-run	Rtl, a block and a span, then a positioned centred div, then a block	3 x 12160 11520
+positioned-box-ending-a-run	Rtl, a block and a span, then a positioned centred div, then a span	3 x 12160 11520
+positioned-box-ending-a-run	Rtl, a block and a span, then a positioned centred div, then a span and a block	3 x 12160 11520
+positioned-box-ending-a-run	Rtl, a block and a span, then a positioned centred div, then a positioned span	3 x 12160 11520
+positioned-box-ending-a-run	Rtl, a block and a span, then a positioned centred div, then a positioned span and a block	3 x 12160 11520
+positioned-box-ending-a-run	Rtl, a positioned span, then a positioned centred div, then a span	2 x 12160 11520
+positioned-box-ending-a-run	Rtl, a positioned span, then a positioned centred div, then a span and a block	2 x 12160 11520
+positioned-box-ending-a-run	Rtl, nothing, then a positioned end-aligned div, then a span	1 x 12800 11520
+positioned-box-ending-a-run	Rtl, nothing, then a positioned end-aligned div, then a span and a block	1 x 12800 11520
+positioned-box-ending-a-run	Rtl, text, then a positioned end-aligned div, then nothing	1 x 12800 11520
+positioned-box-ending-a-run	Rtl, text, then a positioned end-aligned div, then a block	1 x 12800 11520
+positioned-box-ending-a-run	Rtl, text, then a positioned end-aligned div, then a span	1 x 12800 11520
+positioned-box-ending-a-run	Rtl, text, then a positioned end-aligned div, then a span and a block	1 x 12800 11520
+positioned-box-ending-a-run	Rtl, text, then a positioned end-aligned div, then a positioned span	1 x 12800 11520
+positioned-box-ending-a-run	Rtl, text, then a positioned end-aligned div, then a positioned span and a block	1 x 12800 11520
+positioned-box-ending-a-run	Rtl, a block, then a positioned end-aligned div, then a span	2 x 12800 11520
+positioned-box-ending-a-run	Rtl, a block, then a positioned end-aligned div, then a span and a block	2 x 12800 11520
+positioned-box-ending-a-run	Rtl, a block and a span, then a positioned end-aligned div, then nothing	3 x 12800 11520
+positioned-box-ending-a-run	Rtl, a block and a span, then a positioned end-aligned div, then a block	3 x 12800 11520
+positioned-box-ending-a-run	Rtl, a block and a span, then a positioned end-aligned div, then a span	3 x 12800 11520
+positioned-box-ending-a-run	Rtl, a block and a span, then a positioned end-aligned div, then a span and a block	3 x 12800 11520
+positioned-box-ending-a-run	Rtl, a block and a span, then a positioned end-aligned div, then a positioned span	3 x 12800 11520
+positioned-box-ending-a-run	Rtl, a block and a span, then a positioned end-aligned div, then a positioned span and a block	3 x 12800 11520
+positioned-box-ending-a-run	Rtl, a positioned span, then a positioned end-aligned div, then a span	2 x 12800 11520
+positioned-box-ending-a-run	Rtl, a positioned span, then a positioned end-aligned div, then a span and a block	2 x 12800 11520
+positioned-box-ending-a-run	Ltr, nothing, then a positioned centred div in a wrapper, then a span	2 x -640 0
+positioned-box-ending-a-run	Ltr, nothing, then a positioned centred div in a wrapper, then a span and a block	2 x -640 0
+positioned-box-ending-a-run	Ltr, a block, then a positioned centred div in a wrapper, then a span	3 x -640 0
+positioned-box-ending-a-run	Ltr, a block, then a positioned centred div in a wrapper, then a span and a block	3 x -640 0
+positioned-box-ending-a-run	Rtl, nothing, then a positioned centred div in a wrapper, then a span	2 x 12160 11520
+positioned-box-ending-a-run	Rtl, nothing, then a positioned centred div in a wrapper, then a span and a block	2 x 12160 11520
+positioned-box-ending-a-run	Rtl, a block, then a positioned centred div in a wrapper, then a span	3 x 12160 11520
+positioned-box-ending-a-run	Rtl, a block, then a positioned centred div in a wrapper, then a span and a block	3 x 12160 11520

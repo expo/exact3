@@ -18,8 +18,6 @@
   "stamp pushState/release": ["detail", "focus", "history", "inert", "route"],
   "stamp updateCurrentEntry/development": ["address", "detail", "focus", "history", "inert", "route"],
   "stamp updateCurrentEntry/release": ["address", "detail", "focus", "history", "inert", "route"],
-  "startup route stamp/development": ["draftNode", "focus", "paneNode", "scroll", "selection", "value"],
-  "startup route stamp/release": ["draftNode", "focus", "paneNode", "scroll", "selection", "value"],
   "tick clock release/development": ["count", "deadline"],
   "tick clock release/release": ["count", "deadline"]
 }

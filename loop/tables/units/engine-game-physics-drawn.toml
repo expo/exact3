@@ -1,0 +1,10 @@
+check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-physics-2d -p exact-game-physics-3d --test drawn"
+measured_ms = 411
+budget_ms = 900
+readings_ms = [406, 403, 409, 397, 411]
+
+gate = true
+
+paths = ["game/physics/core", "game/physics/2d", "game/physics/3d"]
+
+reason = "Draw 24 swept scenes a tier from the domain LLP 1188 D4 admits and their twins outside it, run, reload and rerun each, compare the scenes breaking a law by cause with game/physics/awaited.toml, and keep a seeded failure for every law the drawn generator states and for that comparison. The wide run of the same generator is hourly."

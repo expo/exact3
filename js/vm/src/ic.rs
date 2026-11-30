@@ -16,19 +16,19 @@ pub struct IcStats {
     pub inline_reads: u64,
 }
 #[derive(Clone, Copy)]
-pub(crate) struct Slot {
-    pub(crate) shape: ShapeId,
-    pub(crate) shape_word: V,
-    pub(crate) shapes_generation: u64,
-    pub(crate) key: u32,
-    pub(crate) offset: usize,
-    pub(crate) prototype: Option<(V, V, u64)>,
-    pub(crate) fuel: u64,
+struct Slot {
+    shape: ShapeId,
+    shape_word: V,
+    shapes_generation: u64,
+    key: u32,
+    offset: usize,
+    prototype: Option<(V, V, u64)>,
+    fuel: u64,
 }
 #[derive(Default)]
-pub(crate) struct Site {
-    pub(crate) entries: Vec<Slot>,
-    pub(crate) mega: bool,
+struct Site {
+    entries: Vec<Slot>,
+    mega: bool,
 }
 /// Each function's feedback sites, by its site row (its index among the
 /// functions that have sites), so the table never holds a row for a
@@ -36,9 +36,9 @@ pub(crate) struct Site {
 /// empty list. The dispatcher reads it at every re-entry of its inner loop,
 /// so it is indexed rather than searched.
 #[derive(Default)]
-pub(crate) struct FunctionSites(Vec<Vec<Site>>);
+struct FunctionSites(Vec<Vec<Site>>);
 impl FunctionSites {
-    pub(crate) fn get(&self, func: &u32) -> Option<&Vec<Site>> {
+    fn get(&self, func: &u32) -> Option<&Vec<Site>> {
         self.0.get(*func as usize).filter(|sites| !sites.is_empty())
     }
     fn get_mut(&mut self, func: &u32) -> Option<&mut Vec<Site>> {
@@ -80,11 +80,11 @@ impl core::ops::Index<&u32> for FunctionSites {
 }
 #[derive(Default)]
 pub(crate) struct Feedback {
-    pub(crate) functions: FunctionSites,
-    pub(crate) mega: BTreeMap<(ShapeId, u32), Slot>,
+    functions: FunctionSites,
+    mega: BTreeMap<(ShapeId, u32), Slot>,
     pub stats: IcStats,
     pub epoch: u32,
-    pub(crate) shapes_generation: u64,
+    shapes_generation: u64,
 }
 impl Feedback {
     pub(crate) fn for_shapes(shapes_generation: u64) -> Self {
@@ -133,6 +133,8 @@ impl verify::Program {
 }
 struct InlineRecord<'a> {
     receiver: V,
+    /// The receiver's own storage: itself, or an instance's.
+    storage: V,
     prototype: Option<V>,
     bytes: &'a [u8],
     shape: V,
@@ -150,6 +152,7 @@ impl<'a> InlineRecord<'a> {
         let bytes = heap.entry_bytes(entry).ok()?;
         Some(Self {
             receiver,
+            storage: own,
             prototype,
             bytes,
             shape: word_at(bytes, 0)?,
@@ -157,24 +160,56 @@ impl<'a> InlineRecord<'a> {
     }
 }
 
-pub(crate) fn word_at(bytes: &[u8], index: usize) -> Option<V> {
+fn word_at(bytes: &[u8], index: usize) -> Option<V> {
     let word = bytes.as_chunks::<8>().0.get(index)?;
     Some(V::word(u64::from_le_bytes(*word)))
 }
 
 /// The shape word of a dictionary object.
-pub(crate) fn dictionary_word() -> V {
+fn dictionary_word() -> V {
     V::number(f64::from(DICTIONARY.0))
+}
+
+/// The value at slot `offset` of a holder's record `bytes`: a dictionary's
+/// value word, an inline slot, or one of the overflow record the last
+/// inline word names. Development builds seeded to read a dictionary as
+/// shaped (`shaped`) do.
+#[inline(always)]
+fn slot_word(heap: &Heap, bytes: &[u8], offset: usize, shaped: bool) -> Option<V> {
+    let index = offset / 2;
+    if !shaped && word_at(bytes, 0)? == dictionary_word() {
+        word_at(bytes, offset)
+    } else if index <= shape::INLINE {
+        word_at(bytes, index)
+    } else {
+        let overflow = word_at(bytes, shape::INLINE + 1)?;
+        let entry = heap.entry_for(overflow.handle_id(K::Slots)?, K::Slots)?;
+        word_at(heap.entry_bytes(entry).ok()?, index - shape::INLINE - 1)
+    }
 }
 
 /// The offset of a site entry that records a property's absence.
 pub(crate) const ABSENT: usize = usize::MAX;
+/// The offset of a site entry that answers an array's length.
+pub(crate) const LENGTH: usize = usize::MAX - 1;
+/// A site entry's shape for a receiver that is no ordinary object: an
+/// array, map or set with no attribute row, by its kind (it has no own
+/// named property, and the prototype a read reaches is the kind's, fixed
+/// once made), and a built-in function by its own storage's shape. No
+/// shape's identity reaches either range, since the table holds at most
+/// 16,384 shapes.
+pub(crate) const KIND_SHAPE: u32 = 0x00F0_0000;
+const BUILTIN_SHAPE: u32 = 0x00E0_0000;
 
 pub(super) struct InlineReads<'a> {
     heap: &'a Heap,
     attributes: &'a AttributeTable,
+    views: &'a BTreeMap<u32, views::View>,
     object_proto: V,
     sites: Option<&'a [Site]>,
+    /// The realm's computed reads by key word, and the string generation
+    /// they must have been made in; `None` in a seeded realm.
+    keyed: Option<(&'a keyed::Keyed, u64)>,
     stats: &'a mut IcStats,
     generation: u64,
     epoch: u32,
@@ -188,13 +223,16 @@ pub(super) struct InlineReads<'a> {
 }
 
 impl<'a> InlineReads<'a> {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         heap: &'a Heap,
         attributes: &'a AttributeTable,
+        views: &'a BTreeMap<u32, views::View>,
         object_proto: V,
         feedback: &'a mut Feedback,
         row: u32,
         turn_strings: Option<(&'a [(V, u64)], u64)>,
+        keyed: Option<(&'a keyed::Keyed, u64)>,
         #[cfg(debug_assertions)] seeds: (bool, bool, bool, bool, bool, bool),
     ) -> Self {
         Self {
@@ -202,6 +240,8 @@ impl<'a> InlineReads<'a> {
             seeds,
             heap,
             attributes,
+            views,
+            keyed,
             object_proto,
             sites: feedback.functions.get(&row).map(Vec::as_slice),
             stats: &mut feedback.stats,
@@ -229,16 +269,131 @@ impl<'a> InlineReads<'a> {
         (made == generation).then_some((dest as usize, value, bytes.len() as u64))
     }
 
-    pub(super) fn execute(&mut self, word: dispatch::Word, regs: &[V]) -> Option<(usize, V, u64)> {
+    /// A read the loop completes: a named read from its site's entry, an
+    /// array element, or, with `room` (the general path's root for the
+    /// converted key could not collect), a computed read or `in` from the
+    /// realm's remembered walk.
+    pub(super) fn execute(
+        &mut self,
+        word: dispatch::Word,
+        regs: &[V],
+        room: bool,
+    ) -> Option<(usize, V, u64)> {
         use exact_js_vm_api::bytecode::Op;
         if let Some([a, b, key, site]) = word.packed_operands(Op::GetProp) {
             let (value, fuel) = self.property(regs[b as usize], key, site)?;
             return Some((a as usize, value, fuel));
         }
-        let [a, b, c, _] = word.packed_operands(Op::GetElem)?;
-        let index = Realm::index(regs[c as usize])?;
-        let value = self.heap.packed_array_element(regs[b as usize], index)?;
-        Some((a as usize, value, 0))
+        if let Some([a, b, c, _]) = word.packed_operands(Op::GetElem) {
+            let (receiver, key) = (regs[b as usize], regs[c as usize]);
+            if let Some(index) = Realm::index(key) {
+                let value = self.heap.packed_array_element(receiver, index)?;
+                return Some((a as usize, value, 0));
+            }
+            let (value, fuel) = self.keyed(room, receiver, key, false)?;
+            return Some((a as usize, value, fuel));
+        }
+        let [a, b, c, _] = word.packed_operands(Op::HasProperty)?;
+        let (value, fuel) = self.keyed(room, regs[c as usize], regs[b as usize], true)?;
+        Some((a as usize, value, fuel))
+    }
+
+    /// A computed read (`has` false: the value) or `in` (`has` true: whether
+    /// the key is found) of a string or symbol `key` on an ordinary object
+    /// or instance, from the entry the general path's walk left by the
+    /// receiver storage's shape and the key's value word, with the fuel that
+    /// walk spent. It checks what `Realm::keyed_slot` checks: the shape, and
+    /// for an inherited slot or an absence the prototype and the epoch. It
+    /// answers neither a getter nor a record view's field.
+    #[inline(never)]
+    fn keyed(&mut self, room: bool, receiver: V, key: V, has: bool) -> Option<(V, u64)> {
+        let (keyed, generation) = self.keyed?;
+        if !room || !matches!(key.reference(), Some((K::String | K::Symbol, _))) {
+            return None;
+        }
+        let heap = self.heap;
+        if let Some(id) = receiver.handle_id(K::Array) {
+            // A symbol key on an array with no attribute row, by the array
+            // kind (`Realm::remember_array_keyed`).
+            key.handle_id(K::Symbol)?;
+            if self.attributes.contains_key(&id) {
+                return None;
+            }
+            let entry = keyed.word(KIND_SHAPE | K::Array as u32, key.bits(), generation)?;
+            if entry.proto == V::UNDEFINED || entry.epoch != self.epoch {
+                return None;
+            }
+            if entry.owner == V::NULL {
+                return Some((if has { V::bool(false) } else { V::UNDEFINED }, entry.fuel));
+            }
+            let bytes = heap
+                .entry_bytes(heap.entry_for(entry.owner.handle_id(K::Object)?, K::Object)?)
+                .ok()?;
+            return self.holder_answer(entry, entry.owner, bytes, has);
+        }
+        if !matches!(receiver.reference(), Some((K::Object | K::Instance, _))) {
+            return None;
+        }
+        if self
+            .record
+            .as_ref()
+            .is_none_or(|record| record.receiver != receiver)
+        {
+            self.record = InlineRecord::read(heap, receiver);
+        }
+        let record = self.record.as_ref()?;
+        if record.shape == dictionary_word() {
+            return None;
+        }
+        let shape = record.shape.as_number()? as u32;
+        let entry = keyed.word(shape, key.bits(), generation)?;
+        let (holder, bytes) = if entry.proto == V::UNDEFINED {
+            (record.storage, record.bytes)
+        } else {
+            if entry.epoch != self.epoch {
+                return None;
+            }
+            let actual = match record.prototype {
+                Some(proto) => proto,
+                None => object::proto_for(self.attributes, self.object_proto, receiver),
+            };
+            if actual != entry.proto {
+                return None;
+            }
+            if entry.owner == V::NULL {
+                return Some((if has { V::bool(false) } else { V::UNDEFINED }, entry.fuel));
+            }
+            let id = entry.owner.handle_id(K::Object)?;
+            (
+                entry.owner,
+                heap.entry_bytes(heap.entry_for(id, K::Object)?).ok()?,
+            )
+        };
+        self.holder_answer(entry, holder, bytes, has)
+    }
+
+    /// The answer of a computed read or `in` from the holder an entry names,
+    /// whose record is `bytes`: none for a record view, a getter or an
+    /// unset field.
+    #[inline(always)]
+    fn holder_answer(
+        &self,
+        entry: keyed::Entry,
+        holder: V,
+        bytes: &[u8],
+        has: bool,
+    ) -> Option<(V, u64)> {
+        if !self.views.is_empty() && self.views.contains_key(&holder.reference()?.1) {
+            return None;
+        }
+        if has {
+            return Some((V::bool(true), entry.fuel));
+        }
+        let value = slot_word(self.heap, bytes, entry.offset, false)?;
+        if value == V::UNDEFINED || value.handle_id(K::Getter).is_some() {
+            return None;
+        }
+        Some((value, entry.fuel))
     }
 
     fn property(&mut self, receiver: V, key: u32, site: u32) -> Option<(V, u64)> {
@@ -249,6 +404,9 @@ impl<'a> InlineReads<'a> {
         let site = self.sites?.get(site as usize)?;
         if site.mega || site.entries.is_empty() {
             return None;
+        }
+        if !matches!(receiver.reference(), Some((K::Object | K::Instance, _))) {
+            return self.kind_property(receiver, key, site);
         }
         let heap = self.heap;
         if self
@@ -304,22 +462,82 @@ impl<'a> InlineReads<'a> {
         } else {
             record.bytes
         };
-        // A dictionary holder's value word, an inline slot, or one of the
-        // overflow record the last inline word names.
-        let index = slot.offset / 2;
         #[cfg(debug_assertions)]
-        let dictionary = !self.seeds.4 && word_at(bytes, 0)? == dictionary_word();
+        let value = slot_word(heap, bytes, slot.offset, self.seeds.4)?;
         #[cfg(not(debug_assertions))]
-        let dictionary = word_at(bytes, 0)? == dictionary_word();
-        let value = if dictionary {
-            word_at(bytes, slot.offset)?
-        } else if index <= shape::INLINE {
-            word_at(bytes, index)?
-        } else {
-            let overflow = word_at(bytes, shape::INLINE + 1)?;
-            let entry = heap.entry_for(overflow.handle_id(K::Slots)?, K::Slots)?;
-            word_at(heap.entry_bytes(entry).ok()?, index - shape::INLINE - 1)?
+        let value = slot_word(heap, bytes, slot.offset, false)?;
+        if value == V::UNDEFINED || value.handle_id(K::Getter).is_some() {
+            return None;
+        }
+        self.hit(site, position);
+        Some((value, slot.fuel))
+    }
+
+    /// A read of a receiver that is no ordinary object, from an entry the
+    /// general path's walk left (`Realm::remember_kind_read`): an array's
+    /// length; a built-in function's own slot, by its storage's shape; or,
+    /// on an array, map or set with no attribute row, what its kind's
+    /// prototype chain holds while the epoch does.
+    #[inline(never)]
+    fn kind_property(&mut self, receiver: V, key: u32, site: &Site) -> Option<(V, u64)> {
+        let (kind, id) = receiver.reference()?;
+        let heap = self.heap;
+        let (shape, storage) = match kind {
+            K::Array | K::Map | K::Set if !self.attributes.contains_key(&id) => {
+                (KIND_SHAPE | kind as u32, None)
+            }
+            K::BuiltinFn => {
+                let storage = word_at(heap.entry_bytes(heap.entry_for(id, kind)?).ok()?, 1)?;
+                let entry = heap.entry_for(storage.handle_id(K::Object)?, K::Object)?;
+                let bytes = heap.entry_bytes(entry).ok()?;
+                let shape = word_at(bytes, 0)?;
+                if shape == dictionary_word() {
+                    return None;
+                }
+                (
+                    BUILTIN_SHAPE | shape.as_number()? as u32,
+                    Some((storage, bytes)),
+                )
+            }
+            _ => return None,
         };
+        let shape_word = V::number(f64::from(shape));
+        let (position, slot) = site
+            .entries
+            .iter()
+            .enumerate()
+            .find(|(_, slot)| slot.key == key && slot.shape_word == shape_word)?;
+        if slot.shapes_generation != self.generation {
+            return None;
+        }
+        let (holder, bytes) = match (storage, slot.prototype) {
+            (Some(own), None) if slot.offset != ABSENT && slot.offset != LENGTH => own,
+            (None, None) if slot.offset == LENGTH => {
+                let entry = heap.entry_for(id, K::Array)?;
+                if entry.elements == ElementKind::Dictionary {
+                    return None;
+                }
+                let length = heap.entry_bytes(entry).ok()?.len() / 8;
+                self.hit(site, position);
+                return Some((V::number(length as f64), slot.fuel));
+            }
+            (None, Some((_, owner, epoch))) => {
+                if (epoch >> 32) as u32 != self.epoch {
+                    return None;
+                }
+                if slot.offset == ABSENT {
+                    self.hit(site, position);
+                    return Some((V::UNDEFINED, slot.fuel));
+                }
+                let entry = heap.entry_for(owner.handle_id(K::Object)?, K::Object)?;
+                (owner, heap.entry_bytes(entry).ok()?)
+            }
+            _ => return None,
+        };
+        if !self.views.is_empty() && self.views.contains_key(&holder.reference()?.1) {
+            return None;
+        }
+        let value = slot_word(heap, bytes, slot.offset, false)?;
         if value == V::UNDEFINED || value.handle_id(K::Getter).is_some() {
             return None;
         }
@@ -382,6 +600,7 @@ impl Realm {
         if self.feedback.epoch == u32::MAX {
             self.feedback.clear_prototype_slots();
             self.instance_checks.clear();
+            self.prototype_reads.clear();
             self.keyed.clear();
         }
         self.feedback.epoch = self.feedback.epoch.wrapping_add(1);
@@ -472,7 +691,7 @@ impl Realm {
         };
         let mut current = obj;
         let mut eligible = shape != DICTIONARY;
-        let before = self.state.fuel;
+        let before = self.remaining;
         loop {
             let owner = self.own_object(current)?;
             if !self.kind_matches(owner, K::Object) {
@@ -521,7 +740,7 @@ impl Realm {
                     prototype: validity
                         .filter(|_| owner != own)
                         .map(|epoch| (proto, owner, epoch)),
-                    fuel: self.state.fuel - before,
+                    fuel: before - self.remaining,
                 };
                 self.remember(row, site, slot, program.feedback_sites)?;
             }
@@ -722,6 +941,172 @@ impl Realm {
             fuel,
         };
         self.remember(row, site, slot, program.feedback_sites)
+    }
+
+    /// After the general path's walk read the constant name `key` at
+    /// `site` of a receiver that is no ordinary object, spending `fuel` and
+    /// making no reservation if `reservations` is unchanged, remembers it
+    /// for the run loop (`InlineReads::kind_property`): an array's length;
+    /// a built-in function's own slot, by its storage's shape; or, for an
+    /// array, map or set with no attribute row, where the walk found the
+    /// name past it (or that it found it nowhere), when every object past
+    /// the receiver up to there is a prototype the epoch guards. A name the
+    /// receiver's kind answers itself (an index, `length`, `size`) is not
+    /// remembered past it.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn remember_kind_read(
+        &mut self,
+        program: &verify::Program,
+        obj: V,
+        key: u32,
+        site: u32,
+        found: bool,
+        place: Option<(V, usize)>,
+        fuel: u64,
+        reservations: u64,
+    ) -> Run<()> {
+        if reservations != self.reservations || self.seeded(counts::Seed::KindReads) {
+            return Ok(());
+        }
+        let Some((kind, id)) = obj.reference() else {
+            return Ok(());
+        };
+        let verify::Literal::String(name) = &program.constants[key as usize] else {
+            return Ok(());
+        };
+        let (shape, prototype, offset) = match kind {
+            K::BuiltinFn => {
+                let Some((holder, offset)) = place else {
+                    return Ok(());
+                };
+                let storage = self.own_object(obj)?;
+                if holder != storage || !self.kind_matches(storage, K::Object) {
+                    return Ok(());
+                }
+                let shape = self.object_shape(storage)?;
+                if shape == DICTIONARY || self.is_view_storage(storage) {
+                    return Ok(());
+                }
+                (ShapeId(BUILTIN_SHAPE | shape.0), None, offset)
+            }
+            K::Array | K::Map | K::Set if !self.state.attributes.contains_key(&id) => {
+                let shape = ShapeId(KIND_SHAPE | kind as u32);
+                if kind == K::Array && &name[..] == b"length" {
+                    if fuel != 0 || !found {
+                        return Ok(());
+                    }
+                    (shape, None, LENGTH)
+                } else {
+                    let special = matches!(&name[..], b"length" | b"size")
+                        || name.first().is_some_and(u8::is_ascii_digit);
+                    if special {
+                        return Ok(());
+                    }
+                    let Some(holder) = self.kind_holder(obj, found, place, reservations)? else {
+                        return Ok(());
+                    };
+                    (
+                        shape,
+                        Some(holder),
+                        place.map_or(ABSENT, |(_, offset)| offset),
+                    )
+                }
+            }
+            _ => return Ok(()),
+        };
+        let func = self.frames.last().ok_or_else(heap::type_error)?.func;
+        let body = &program.functions[func as usize];
+        let row = if self.seeded(counts::Seed::FeedbackRows) {
+            func
+        } else {
+            body.site_row
+        };
+        let body_sites = body.sites;
+        #[cfg(debug_assertions)]
+        if self.feedback.functions.get(&row).is_none() {
+            let rows = self.feedback.functions.rows();
+            self.feedback.functions.sites(row, body_sites);
+            let rows = (self.feedback.functions.rows() - rows) as u64;
+            counts::bump(
+                &self.state.counts.feedback_entries,
+                rows + u64::from(body_sites),
+            );
+        }
+        self.feedback.functions.sites(row, body_sites);
+        let slot = Slot {
+            shape,
+            shape_word: V::number(f64::from(shape.0)),
+            shapes_generation: self.feedback.shapes_generation,
+            key,
+            offset,
+            prototype,
+            fuel,
+        };
+        self.remember(row, site, slot, program.feedback_sites)
+    }
+
+    /// For a receiver with no attribute row, whose walk found a key at
+    /// `place` (or found it nowhere), the receiver's prototype, the holder's
+    /// storage (`NULL` for an absence) and the epoch, when every object
+    /// past the receiver up to the holder is a prototype the epoch guards
+    /// and no reservation was made. The first, the kind's own prototype,
+    /// carries no cell: when its storage has an attribute row, so that
+    /// every change to it reaches `Realm::changed`, the realm's guard list
+    /// makes such a change advance the epoch.
+    pub(crate) fn kind_holder(
+        &mut self,
+        obj: V,
+        found: bool,
+        place: Option<(V, usize)>,
+        reservations: u64,
+    ) -> Run<Option<(V, V, u64)>> {
+        let proto = self.resolved_proto(obj)?;
+        if reservations != self.reservations {
+            return Ok(None);
+        }
+        let validity = u64::from(self.feedback.epoch) << 32;
+        let mut current = proto;
+        for step in 0..8 {
+            if current == V::NULL {
+                return Ok((!found).then_some((proto, V::NULL, validity)));
+            }
+            // The array prototype is an array; its named properties are its
+            // storage's.
+            if !matches!(
+                current.reference(),
+                Some((K::Object | K::Instance | K::Array, _))
+            ) {
+                return Ok(None);
+            }
+            let storage = self.own_object(current)?;
+            let Some(id) = storage.handle_id(K::Object) else {
+                return Ok(None);
+            };
+            let guarded = storage == self.state.object_proto
+                || self.has_cell(storage)
+                || (step == 0
+                    && self.state.attributes.contains_key(&id)
+                    && self.keyed.guard(storage));
+            if !guarded {
+                return Ok(None);
+            }
+            if place.is_some_and(|(holder, _)| holder == storage) {
+                return Ok((!self.is_view_storage(storage)).then_some((proto, storage, validity)));
+            }
+            current = self.resolved_proto(current)?;
+            if reservations != self.reservations {
+                return Ok(None);
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether a record view backs `storage`.
+    fn is_view_storage(&self, storage: V) -> bool {
+        !self.state.views.is_empty()
+            && storage
+                .reference()
+                .is_some_and(|(_, id)| self.state.views.contains_key(&id))
     }
 
     /// Puts `slot` in a site's entries, or the shared table once the site

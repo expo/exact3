@@ -28,11 +28,15 @@ impl Realm {
         object: V,
         layout: usize,
         first: usize,
+        paid: bool,
         host: &mut dyn Host,
     ) -> Run<()> {
         let program = self.program()?;
         let keys = &program.shapes[layout];
-        self.pay_sized(keys.len())?;
+        // With `paid`, the caller has paid for the run.
+        if !paid {
+            self.pay_sized(keys.len())?;
+        }
         let shape = self.state.layouts[layout];
         let assign = self.seeded(counts::Seed::FieldsAssign);
         // A shape names at most 64 properties; a longer layout is a
@@ -103,6 +107,50 @@ impl Realm {
         })
     }
 
+    pub(super) fn define_public_field(
+        &mut self,
+        object: V,
+        key: V,
+        value: V,
+        host: &mut dyn Host,
+    ) -> Run<V> {
+        let key = self.to_property_key(key, host)?;
+        if self.fuel_version() >= 6
+            && !self.seeded(counts::Seed::FieldDefine)
+            && self.plain_new_key(object, key)?
+        {
+            #[cfg(debug_assertions)]
+            counts::bump(&self.state.counts.ordinary_fields, 1);
+            // From fuel schedule 7 the key found new is not looked up again.
+            if self.fuel_version() >= 7 && !self.seeded(counts::Seed::FieldLookup) {
+                self.store_new_property(object, key, value)?;
+            } else {
+                self.store_property(object, key, value)?;
+            }
+            return Ok(value);
+        }
+        #[cfg(debug_assertions)]
+        counts::bump(&self.state.counts.descriptor_fields, 1);
+        self.define_class_data(object, key, value, CONFIGURE | ENUMERATE | WRITE, host)?;
+        Ok(value)
+    }
+
+    pub(super) fn define_private_field(
+        &mut self,
+        object: V,
+        key: V,
+        value: V,
+        host: &mut dyn Host,
+    ) -> Run<V> {
+        self.kind(key, K::Symbol)?;
+        let bag = self.private_bag(object)?;
+        if self.own_descriptor(bag, key)?.is_some() {
+            return Err(type_error());
+        }
+        self.define_class_data(bag, key, value, WRITE, host)?;
+        Ok(value)
+    }
+
     pub(super) fn class_operation(&mut self, op: Op, args: &[V], host: &mut dyn Host) -> Run<V> {
         let object = arg(args, 0);
         let key = arg(args, 1);
@@ -125,40 +173,12 @@ impl Realm {
                 self.state.heap.set_word(object, 3, key)?;
                 Ok(object)
             }
-            Op::PublicField => {
-                let key = self.to_property_key(key, host)?;
-                if self.fuel_version() >= 6
-                    && !self.seeded(counts::Seed::FieldDefine)
-                    && self.plain_new_key(object, key)?
-                {
-                    #[cfg(debug_assertions)]
-                    counts::bump(&self.state.counts.ordinary_fields, 1);
-                    // From fuel schedule 7 the key found new is not looked up again.
-                    if self.fuel_version() >= 7 && !self.seeded(counts::Seed::FieldLookup) {
-                        self.store_new_property(object, key, value)?;
-                    } else {
-                        self.store_property(object, key, value)?;
-                    }
-                    return Ok(value);
-                }
-                #[cfg(debug_assertions)]
-                counts::bump(&self.state.counts.descriptor_fields, 1);
-                self.define_class_data(object, key, value, CONFIGURE | ENUMERATE | WRITE, host)?;
-                Ok(value)
-            }
+            Op::PublicField => self.define_public_field(object, key, value, host),
             Op::PrivateName => {
                 self.kind(object, K::String)?;
                 self.record(K::Symbol, &[object], None)
             }
-            Op::PrivateField => {
-                self.kind(key, K::Symbol)?;
-                let bag = self.private_bag(object)?;
-                if self.own_descriptor(bag, key)?.is_some() {
-                    return Err(type_error());
-                }
-                self.define_class_data(bag, key, value, WRITE, host)?;
-                Ok(value)
-            }
+            Op::PrivateField => self.define_private_field(object, key, value, host),
             Op::SuperBase => self.internal_proto(object, host),
             Op::NewTarget => Ok(self
                 .constructors
@@ -501,7 +521,7 @@ impl Realm {
             incoming.extend_from_slice(args);
             self.ensure_roots(&incoming, None, |_| incoming.len() * 8)?;
             self.roots.extend(incoming);
-            match self.dispatch_constructor(target, new_target, args, 0, host)? {
+            match self.dispatch_constructor_slice(target, new_target, args, 0, host)? {
                 Some(value) => Ok(value),
                 None => self.run_current(boundary, host),
             }
@@ -511,8 +531,35 @@ impl Realm {
         result
     }
 
+    /// The `prototype` `new` reads; a read the realm remembers spends what
+    /// the lookup spent (`instance_checks::PrototypeReads`).
     fn constructor_prototype(&mut self, target: V, host: &mut dyn Host) -> Run<V> {
-        let proto = self.get_value(target, Key::Name(b"prototype"), host)?;
+        let remembered = self
+            .remembered_prototype_read(target)
+            .map(|(storage, slot, fuel)| Ok::<_, Failure>((self.slot_value(storage, slot)?, fuel)))
+            .transpose()?
+            .filter(|(word, _)| word.handle_id(K::Getter).is_none());
+        let proto = if let Some((word, fuel)) = remembered {
+            debit(&mut self.remaining, &mut self.state.fuel, fuel)?;
+            word
+        } else {
+            // The lookup's price is read on the call's budget: the
+            // lifetime counter stops at its maximum, and its difference
+            // across a lookup made there is nothing.
+            let (before, reservations) = (self.remaining, self.reservations);
+            #[cfg(test)]
+            let counted = self.state.fuel;
+            let proto = self.get_value(target, Key::Name(b"prototype"), host)?;
+            let spent = before.saturating_sub(self.remaining);
+            #[cfg(test)]
+            let spent = if self.loop_seed == 6 {
+                self.state.fuel - counted
+            } else {
+                spent
+            };
+            self.remember_prototype_read(target, spent, reservations);
+            proto
+        };
         if proto.is_object() {
             Ok(proto)
         } else {
@@ -584,7 +631,7 @@ impl Realm {
         Ok(object)
     }
 
-    pub(super) fn dispatch_constructor(
+    pub(super) fn dispatch_constructor_slice(
         &mut self,
         mut target: V,
         mut new_target: V,
@@ -597,8 +644,8 @@ impl Realm {
         loop {
             if self.kind_matches(target, K::BoundFn) {
                 self.spend(1)?;
-                let cur = owned.as_deref().unwrap_or(args);
-                owned = Some(self.bound_arguments(target, cur)?);
+                let current = owned.as_deref().unwrap_or(args);
+                owned = Some(self.bound_arguments(target, current)?);
                 let next = self.bound_target(target)?;
                 if target == new_target {
                     new_target = next;
@@ -606,15 +653,23 @@ impl Realm {
                 target = next;
                 continue;
             }
-            if target.handle_id(K::Class).is_some()
-                && self.word(target, K::Class, 0)? == V::UNDEFINED
-                && self.derived_class(target)?
-            {
-                self.spend(1)?;
-                self.reserve(8)?;
-                classes.push(target);
-                target = self.resolved_proto(target)?;
-                continue;
+            if target.handle_id(K::Class).is_some() {
+                let bytes = self.state.heap.record_bytes(target, K::Class)?;
+                let words = bytes.as_chunks::<8>().0;
+                let ctor = words
+                    .first()
+                    .map_or(V::UNDEFINED, |w| V::word(u64::from_le_bytes(*w)));
+                let derived = words.len() > 3
+                    && words
+                        .get(1)
+                        .is_some_and(|w| V::word(u64::from_le_bytes(*w)) != V::UNDEFINED);
+                if ctor == V::UNDEFINED && derived {
+                    self.spend(1)?;
+                    self.reserve(8)?;
+                    classes.push(target);
+                    target = self.resolved_proto(target)?;
+                    continue;
+                }
             }
             break;
         }
@@ -630,14 +685,18 @@ impl Realm {
                 remaining: count,
             })
         };
-        let final_args = owned.as_deref().unwrap_or(args);
-        let outcome = self.construct_leaf(target, new_target, final_args, dest, host)?;
-        self.continue_derived_fields(fields, outcome, dest)
-    }
-
-    fn derived_class(&self, target: V) -> Run<bool> {
-        Ok(self.state.heap.words(target)?.nth(3).is_some()
-            && self.word(target, K::Class, 1)? != V::UNDEFINED)
+        let current = owned.as_deref().unwrap_or(args);
+        // What the walk reached hangs from the caller's target only through
+        // the links it followed, which the code a `prototype` read runs may
+        // cut: it is held until the constructor's frame holds it.
+        let held = self.constructing.len();
+        if owned.is_some() || count != 0 {
+            self.constructing.extend([target, new_target]);
+            self.constructing.extend_from_slice(current);
+        }
+        let outcome = self.construct_leaf(target, new_target, current, dest, host);
+        self.constructing.truncate(held);
+        self.continue_derived_fields(fields, outcome?, dest)
     }
 
     fn construct_leaf(
@@ -648,14 +707,22 @@ impl Realm {
         dest: u32,
         host: &mut dyn Host,
     ) -> Run<Option<V>> {
-        self.require_constructor(target)?;
         let class = target.handle_id(K::Class).is_some();
-        let ctor = if class {
-            self.word(target, K::Class, 0)?
+        let (ctor, derived, class_init, class_template) = if class {
+            let bytes = self.state.heap.record_bytes(target, K::Class)?;
+            let words = bytes.as_chunks::<8>().0;
+            let word = |i: usize| {
+                words
+                    .get(i)
+                    .map_or(V::UNDEFINED, |w| V::word(u64::from_le_bytes(*w)))
+            };
+            let ctor = word(0);
+            let derived = words.len() > 3 && word(1) != V::UNDEFINED;
+            (ctor, derived, word(3), word(4))
         } else {
-            target
+            self.require_constructor(target)?;
+            (target, false, V::UNDEFINED, V::UNDEFINED)
         };
-        let derived = class && self.derived_class(target)?;
         if ctor.handle_id(K::Closure).is_none() && !(class && !derived && ctor == V::UNDEFINED) {
             return self
                 .construct_builtin(target, new_target, args, host)
@@ -671,16 +738,31 @@ impl Realm {
             object
         };
         if class && !derived {
-            let init = self.prepare_initializer(target, receiver)?;
+            let init = if class_template == V::UNDEFINED {
+                class_init
+            } else {
+                self.prepare_initializer(target, receiver)?
+            };
             if init != V::UNDEFINED {
                 let action = if ctor == V::UNDEFINED {
                     suspension::Delivery::Keep(receiver)
                 } else {
+                    // A single argument fits in the same traced delivery word as
+                    // an argument array, including when the argument is undefined.
+                    let single = self.fuel_version() >= 11 && args.len() == 1;
+                    let arguments = if self.seeded(counts::Seed::DeliveryArgumentDropped) {
+                        V::UNDEFINED
+                    } else if single {
+                        args[0]
+                    } else {
+                        self.record(K::Array, args, None)?
+                    };
                     suspension::Delivery::Constructor {
                         ctor,
                         target: new_target,
                         receiver,
-                        arguments: self.record(K::Array, args, None)?,
+                        arguments,
+                        single,
                     }
                 };
                 self.initializer_frame(init, receiver, dest, action)?;
@@ -736,14 +818,15 @@ impl Realm {
         args: &[V],
         dest: u32,
     ) -> Run<()> {
+        let total = args.len() + 1;
         let mut stack = [V::UNDEFINED; 9];
         let mut heap = Vec::new();
-        let argv: &[V] = if args.len() < stack.len() {
+        let argv: &[V] = if total <= stack.len() {
             stack[0] = receiver;
-            stack[1..1 + args.len()].copy_from_slice(args);
-            &stack[..1 + args.len()]
+            stack[1..total].copy_from_slice(args);
+            &stack[..total]
         } else {
-            heap.reserve_exact(args.len() + 1);
+            heap.reserve(total);
             heap.push(receiver);
             heap.extend_from_slice(args);
             &heap

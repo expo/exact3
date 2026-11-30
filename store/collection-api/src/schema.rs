@@ -1,5 +1,5 @@
 use crate::ordered::{Map, Set};
-use crate::{CollectionId, Descriptor, Holding, SourceId};
+use crate::{CollectionId, Descriptor, Holding, Refusal, SourceId};
 use std::fmt;
 
 /// An engine opening error identifies the declaration or store to correct.
@@ -18,7 +18,7 @@ pub enum DescriptorError {
     DuplicateOwner(CollectionId, SourceId, SourceId),
     MissingOwner(CollectionId),
     OwnershipChanged(CollectionId),
-    OpenStore(CollectionId, &'static str),
+    OpenStore(CollectionId, Refusal),
 }
 
 impl fmt::Display for DescriptorError {
@@ -59,7 +59,9 @@ impl fmt::Display for DescriptorError {
                 f,
                 "collection {id} has conflicting local or sourced ownership. Change the declaration to match the store. Nothing was written."
             ),
-            Self::OpenStore(id, remedy) => write!(f, "collection {id} open failed ({remedy})"),
+            Self::OpenStore(id, refusal) => {
+                write!(f, "collection {id} open failed ({})", refusal.remedy())
+            }
         }
     }
 }

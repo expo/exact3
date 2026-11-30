@@ -1,9 +1,9 @@
 use exact_gpu_painter::*;
-#[path = "support/build.rs"]
-mod build;
-use build::Build;
 #[path = "support/area.rs"]
 mod area;
+#[cfg(target_os = "macos")]
+#[path = "support/build.rs"]
+mod build;
 fn winding_case() -> (Path, SparseStripMask) {
     let p = area::star(32.);
     let m = rasterize(&p, FillRule::EvenOdd, Transform::identity(), 32, 32);
@@ -93,7 +93,7 @@ fn seeded_clip_not_restored_after_two_clips_fails_oracle() {
 mod device;
 #[cfg(target_os = "macos")]
 mod gpu {
-    use super::{device::*, *};
+    use super::{build::Build, device::*, *};
     use exact_gpu_device::*;
     const BASE: u32 = 16;
     fn painter() -> Painter {

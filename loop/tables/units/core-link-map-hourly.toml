@@ -1,5 +1,5 @@
 check = "cargo test --locked -p exact-core-link --test link_map -- --ignored --nocapture --test-threads=1"
-builds = "Link twelve core products, the engine's hello product and five seeded products, each with a release link map."
+builds = "Link twelve core products, the engine's hello product and eight seeded products, each with a release link map."
 exclusive = ["build-directory"]
 gate = false
 platform = "linux"

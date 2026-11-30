@@ -15,7 +15,11 @@ test('root derive validation precedes command preparation and native release',as
   for(const mode of ['release','dev'])for(const seed of [false,true]){
    html=readFileSync(resolve(temp,`${mode}.html`),'utf8');
    // Preserve the code under test and move only command validation ahead of derives.
-   if(seed){html=once(html,'prepareDialogs();commitView();','commitView();');html=once(html,"d0('');prepared=view();","prepareDialogs();d0('');prepared=view();");}
+   if(seed){
+    const stage='if(dialogCommands.length){const _dp=prepared;_df=document.activeElement;dialogBusy=[];try{prepareDialogs(_d,_po);}finally{prepared=_dp;}}';
+    html=once(html,stage+'commitView();','commitView();');
+    html=once(html,"d0('');prepared=view();",stage+"d0('');prepared=view();");
+   }
    const {targetId,sessionId}=await browser.page();const send=(m,p={})=>browser.cdp.send(m,p,sessionId);
    const evaluate=async expression=>{const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value};
    try{
@@ -31,6 +35,7 @@ test('root derive validation precedes command preparation and native release',as
     }
     const passes=frames.every((r,i)=>r.value===expected[i].value&&r.commands===expected[i].commands&&(expected[i].accepted||r.preparations===0));
     expect(passes).toBe(!seed);
+    if(seed)expect(frames[0]).toMatchObject({value:'10',commands:1,open:false});
     if(!seed&&mode==='dev')for(const r of frames){expect(r.work.turns).toBe(1);expect(r.work.derives).toEqual({'0':1});}
     readings.push({mode,seed,frames});
    }finally{await browser.cdp.send('Target.closeTarget',{targetId})}

@@ -52,6 +52,8 @@ pub struct Difference {
     pub other: Option<String>,
     /// The scene's measured texts.
     pub measured: usize,
+    /// Every difference of every kind, in the order found, each with its kind.
+    pub every: Vec<(&'static str, String)>,
 }
 
 impl Difference {
@@ -65,16 +67,33 @@ impl Difference {
         let summed = class == Class::Differs
             && on_grid(core)
             && (core - interim).abs() <= UNIT * self.measured as f64;
-        let slot = match class {
-            Class::Unit => &mut self.geometry,
-            _ if summed => &mut self.summed,
-            _ => &mut self.other,
-        };
-        slot.get_or_insert_with(|| {
-            let mark = if summed { SUMMED } else { "" };
-            format!("{}: core {core:?}, interim {interim:?}{mark}", field())
-        });
+        let mark = if summed { SUMMED } else { "" };
+        let detail = format!("{}: core {core:?}, interim {interim:?}{mark}", field());
+        match class {
+            Class::Unit => self.note(Kind::Geometry, detail),
+            _ if summed => self.note(Kind::Summed, detail),
+            _ => self.note(Kind::Other, detail),
+        }
     }
+
+    /// Record one difference: every one is kept, and the first of its kind is named.
+    pub fn note(&mut self, kind: Kind, detail: String) {
+        let (slot, name) = match kind {
+            Kind::Geometry => (&mut self.geometry, "geometry"),
+            Kind::Summed => (&mut self.summed, "summed"),
+            Kind::Other => (&mut self.other, "other"),
+        };
+        slot.get_or_insert_with(|| detail.clone());
+        self.every.push((name, detail));
+    }
+}
+
+/// The kind of one difference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Geometry,
+    Summed,
+    Other,
 }
 
 impl Difference {
@@ -83,15 +102,12 @@ impl Difference {
             measured: core.measured(),
             ..Self::default()
         };
-        let note = |slot: &mut Option<String>, detail: String| {
-            slot.get_or_insert(detail);
-        };
-        if let Some(detail) = core.first_difference(&interim) {
-            note(&mut d.other, detail);
+        for detail in core.differences(interim) {
+            d.note(Kind::Other, detail);
         }
         if core.count != interim.count {
             let (a, b) = (core.count, interim.count);
-            note(&mut d.other, format!("node count: core {a}, interim {b}"));
+            d.note(Kind::Other, format!("node count: core {a}, interim {b}"));
         }
         for (key, a) in &core.geometry {
             match (
@@ -99,18 +115,18 @@ impl Difference {
                 interim.geometry.get(key).and_then(|b| b.as_f64()),
             ) {
                 (Some(a), Some(b)) => d.coordinate(|| format!("node {} {}", key.0, key.1), a, b),
-                _ => note(
-                    &mut d.other,
+                _ => d.note(
+                    Kind::Other,
                     format!("{key:?}: core {a}, interim {:?}", interim.geometry.get(key)),
                 ),
             }
         }
-        if let Some((key, b)) = interim
+        for (key, b) in interim
             .geometry
             .iter()
-            .find(|(key, _)| !core.geometry.contains_key(*key))
+            .filter(|(key, _)| !core.geometry.contains_key(*key))
         {
-            note(&mut d.other, format!("{key:?}: core absent, interim {b}"));
+            d.note(Kind::Other, format!("{key:?}: core absent, interim {b}"));
         }
         d
     }

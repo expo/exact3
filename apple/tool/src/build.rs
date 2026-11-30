@@ -862,6 +862,7 @@ fn build_at(
             resident: resident.is_some(),
             development,
             observation: simulator || notes_checks,
+            notes_acceptance: notes_checks,
             tabs_acceptance: development && app == "apple-tabs",
             navigation_acceptance,
             appearance_acceptance,

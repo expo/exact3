@@ -804,6 +804,41 @@ mod ordered_tests {
     struct B(u32);
     components! { looks: [A, B], }
 
+    #[cfg(debug_assertions)]
+    #[test]
+    fn overlay_publication_visits_only_its_current_bands() {
+        fn highlight(view: &mut View, band: Option<u32>) -> u64 {
+            let before = view.looks.committed_band_visits();
+            let mut tick = view.tick();
+            if let Some(band) = band {
+                tick.look(
+                    Entity {
+                        index: band * 256,
+                        generation: 0,
+                    },
+                    A(1),
+                );
+            }
+            let run = tick.run;
+            view.apply(run, false, false);
+            view.looks.committed_band_visits() - before
+        }
+        for bands in [8, 64] {
+            for delayed in [true, false] {
+                let mut view = View::default();
+                view.looks.delay_overlay_settle = delayed;
+                for band in 0..bands {
+                    highlight(&mut view, Some(band));
+                }
+                highlight(&mut view, None);
+                let empty = highlight(&mut view, None);
+                let one = highlight(&mut view, Some(0));
+                eprintln!("{bands} bands, delayed={delayed}: empty={empty}, one={one}");
+                assert_eq!((empty, one) == (0, 1), !delayed);
+            }
+        }
+    }
+
     fn declare(view: &mut View, reversed: bool) -> ViewReport {
         let mut tick = view.tick();
         if reversed {

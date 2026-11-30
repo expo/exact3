@@ -72,6 +72,11 @@ impl StyleProps {
 /// shading below starts from this, not from `color`).
 const INSET_CURRENT: Color = Color::rgba(0xee, 0xee, 0xee, 0xff);
 
+/// The painted inset shade of one appearance, including the UA base for currentColor.
+pub fn inset_color(color: Option<Color>, shadowed: bool) -> Color {
+    inset_shade(color.unwrap_or(INSET_CURRENT), shadowed)
+}
+
 /// Each colour of a value shaded, a light/dark pair per appearance.
 fn shade(value: ColorValue, shadowed: bool) -> ColorValue {
     let one = |c: Color| inset_shade(c, shadowed);

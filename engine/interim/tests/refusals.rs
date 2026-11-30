@@ -602,3 +602,119 @@ component App
     assert_eq!(verdict, Verdict::OwnerGone);
     assert_eq!(engine.turns(0), before);
 }
+
+/// A list whose row 80 cannot be built while `divisor` is 0, so `seekBad` is refused by
+/// the turn's own update when the row is in the window and by its seek when it is not.
+const SEEKS: &str = r#"component App
+  state count = 0
+  state divisor = 1
+  action bump
+    count = count + 1
+  action seek
+    count = count + 2
+    scrollIntoView("feed", 80)
+  action seekTop
+    scrollIntoView("feed", 0)
+  action seekBad
+    count = count + 100
+    divisor = 0
+    scrollIntoView("feed", 80)
+  view
+    column
+      button "Bump" press=bump testId="bump"
+      button "Seek" press=seek testId="seek"
+      button "Top" press=seekTop testId="seekTop"
+      button "Bad" press=seekBad testId="seekBad"
+      text `${count}` testId="count"
+      list id="feed" testId="feed" virtualized=true height=60 estimated-item-height=20
+        for j in range(100) key=j
+          column testId=`row-${j}`
+            text `${j}`
+            for probe in range(1 / (j == 80 ? divisor : 1)) key=probe
+              text "probe"
+"#;
+
+/// What a session shows: its scene, with the rows its list holds, and its URL.
+fn shown(engine: &mut Interim) -> (Option<exact_scene::Tables>, String) {
+    (engine.walk().unwrap(), engine.url())
+}
+
+/// Whether the list holds the row that cannot be built while `divisor` is 0.
+fn holds_row_80(engine: &mut Interim) -> bool {
+    let found = engine.sync(Question::Find {
+        test_id: "row-80".into(),
+    });
+    matches!(found, Ok(Answered::Node(Some(_))))
+}
+
+/// Whether `session` shows what a session opened afresh shows after `accepted` alone.
+fn as_from_scratch(
+    compiled: &exact_engine_interim::Compiled,
+    session: &mut Interim,
+    accepted: &[&str],
+) -> Result<(), String> {
+    let mut fresh = Interim::compiled(compiled, 7).unwrap();
+    fresh.open("/").unwrap();
+    for turn in accepted {
+        assert_eq!(press(&mut fresh, turn), Verdict::Accepted, "{turn}");
+    }
+    if shown(session) == shown(&mut fresh) {
+        Ok(())
+    } else {
+        Err(format!("the session differs from {accepted:?} alone"))
+    }
+}
+
+/// Generated turns, accepted and refused. Each has the verdict its action gives and leaves
+/// the window where a model of the seeks puts it; after each refusal the session is the
+/// one a fresh session reaches by the accepted turns alone, and a reference with one more
+/// edit is not. Whether a refusal came after the commit's first write is observed where
+/// the phases are, in the runner's own sequence (`runner::staged_tests`).
+#[test]
+fn a_generated_sequence_is_a_fresh_session_after_each_refusal() {
+    let app = tempfile::tempdir().unwrap();
+    let path = app.path().join("app.contract");
+    std::fs::write(&path, SEEKS).unwrap();
+    let compiled = exact_engine_interim::Compiled::new(&path).unwrap();
+    let (mut refused, mut outside_the_window) = (0, 0);
+    for seed in 1..=6u64 {
+        let mut random = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut engine = Interim::compiled(&compiled, 7).unwrap();
+        engine.open("/").unwrap();
+        let mut accepted = Vec::new();
+        let mut at_row_80 = false;
+        for step in 0..40 {
+            random ^= random << 13;
+            random ^= random >> 7;
+            random ^= random << 17;
+            let turn = ["bump", "seek", "seekTop", "seekBad", "seekBad"][(random % 5) as usize];
+            let at = format!("seed {seed}, step {step}, {turn}");
+            assert_eq!(holds_row_80(&mut engine), at_row_80, "{at}: the window");
+            let verdict = press(&mut engine, turn);
+            if turn == "seekBad" {
+                assert_eq!(verdict, Verdict::CommitRefused, "{at}");
+                refused += 1;
+                outside_the_window += usize::from(!at_row_80);
+                as_from_scratch(&compiled, &mut engine, &accepted)
+                    .unwrap_or_else(|e| panic!("{at}: {e}"));
+                let mut leaked = accepted.clone();
+                leaked.push("bump");
+                as_from_scratch(&compiled, &mut engine, &leaked)
+                    .expect_err("a reference with one more edit must differ");
+            } else {
+                assert_eq!(verdict, Verdict::Accepted, "{at}");
+                accepted.push(turn);
+                at_row_80 = match turn {
+                    "seek" => true,
+                    "seekTop" => false,
+                    _ => at_row_80,
+                };
+            }
+        }
+        as_from_scratch(&compiled, &mut engine, &accepted).unwrap();
+    }
+    assert!(
+        refused >= 30 && outside_the_window >= 10,
+        "{refused} refusals, {outside_the_window} of a row outside the window"
+    );
+}

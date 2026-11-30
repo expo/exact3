@@ -1,0 +1,16 @@
+# The roster's plan-free function bodies. A leaf below the kernel, the runner and the
+# core's evaluator; its one dependency is the leaf `exact-num`.
+[package]
+name = "exact-stdlib"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Roster functions over numbers and text, each with one body"
+publish = false
+
+[lib]
+name = "exact_stdlib"
+crate-type = ["rlib"]
+
+[dependencies]
+exact-num = { path = "../../num" }

@@ -1,3 +1,4 @@
+prepare = "bun game/scripts/optimizer.mjs --install"
 check = "bun game/fixtures/lantern-field/web/build.mjs"
 
 builds = "The check builds the delivery host and Lantern Field Wasm before assembling its browser page."
@@ -8,7 +9,7 @@ gate = false
 
 platform = "macos"
 
-requires = ["rustup run nightly-2026-08-21 rustc --print sysroot", "command -v wasm-tools", "command -v brotli"]
+requires = ["rustup run nightly-2026-08-21 rustc --print sysroot", "command -v wasm-tools", "command -v brotli", "command -v bun", "rustup component list --toolchain nightly-2026-08-21 --installed | grep -Fxq rust-src", "bun game/scripts/optimizer.mjs --check-platform", "test \"$(uname -s)\" != Darwin || rustup component list --toolchain nightly-2026-08-21 --installed | grep -Eq '^llvm-tools(-preview)?-'"]
 
 paths = ["game/fixtures/lantern-field", "game/web", "game/core", "game/render-core", "game/2d", "game/mesh"]
 

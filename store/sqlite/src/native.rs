@@ -13,6 +13,8 @@ use rusqlite::{
     Statement, Transaction, TransactionState,
 };
 
+mod kind;
+
 const FILE: &str = "store.sqlite";
 const LOCK: &str = "store.sqlite-lock";
 const STAGED_JOURNAL: &str = "store.sqlite-new-journal";
@@ -70,15 +72,29 @@ impl SqliteDirectory {
     /// Opens a store as the sole handle to its directory.
     /// Returns Busy while any other handle holds the directory lease.
     pub fn open_exclusive(dir: &Path, epoch: Epoch) -> Result<Sqlite, Refusal> {
-        open(dir, epoch, true, |_| {})
+        open_selected(dir, Some(epoch), OpenMode::Reserved, |_| {})
+    }
+
+    /// Opens a shareable connection for callers that need concurrent SQLite snapshots.
+    /// An exclusive directory lease, including one from `open_next`, still returns Busy.
+    pub fn open_shared(dir: &Path, epoch: Epoch) -> Result<Sqlite, Refusal> {
+        open_selected(dir, Some(epoch), OpenMode::Shared, |_| {})
     }
 }
 
 impl StoreDirectory for SqliteDirectory {
     type Handle = Sqlite;
 
+    /// Refuses Busy while any other handle holds the directory lease.
     fn open(&self, dir: &Path, epoch: Epoch) -> Result<Sqlite, Refusal> {
-        open(dir, epoch, false, |_| {})
+        open_selected(dir, Some(epoch), OpenMode::Exclusive, |_| {})
+    }
+
+    /// Refuses Busy before opening the database and keeps the lease in the returned handle.
+    fn open_next(&self, dir: &Path) -> Result<(Sqlite, Epoch), Refusal> {
+        let store = open_selected(dir, None, OpenMode::Exclusive, |_| {})?;
+        let epoch = store.epoch;
+        Ok((store, epoch))
     }
 
     fn close(&self, store: Sqlite) -> Result<(), Refusal> {
@@ -88,6 +104,7 @@ impl StoreDirectory for SqliteDirectory {
 
     /// The caller closes all handles before destroying the directory.
     fn destroy(&self, dir: &Path) -> Result<(), Refusal> {
+        kind::before_sqlite(dir)?;
         let mut lease = match Lease::open(dir) {
             Ok(lease) => lease,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -118,13 +135,20 @@ fn leave_wal(path: &Path) -> Result<(), Refusal> {
     set_journal(&db, "PRAGMA journal_mode=DELETE", "delete").and_then(|()| close(db))
 }
 
-fn open(
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OpenMode {
+    Shared,
+    Exclusive,
+    Reserved,
+}
+
+fn open_selected(
     dir: &Path,
-    epoch: Epoch,
-    exclusive: bool,
+    requested: Option<Epoch>,
+    mode: OpenMode,
     stage: impl Fn(&str),
 ) -> Result<Sqlite, Refusal> {
-    open_with_reserve(dir, epoch, exclusive, stage, |db| {
+    open_with_reserve(dir, requested, mode, stage, |db| {
         let mut reserved = -1;
         db.file_control(Some("main"), FileControl::ReserveBytes(&mut reserved))
             .refusal()?;
@@ -134,11 +158,17 @@ fn open(
 
 fn open_with_reserve(
     dir: &Path,
-    epoch: Epoch,
-    exclusive: bool,
+    requested: Option<Epoch>,
+    mode: OpenMode,
     stage: impl Fn(&str),
     reserve: impl FnOnce(&Connection) -> Result<i32, Refusal>,
 ) -> Result<Sqlite, Refusal> {
+    let stage = |name: &str| {
+        #[cfg(test)]
+        tests::opening::observe_stage(name);
+        stage(name);
+    };
+    kind::before_sqlite(dir)?;
     fs::create_dir_all(dir).map_err(io_refusal)?;
     let path = dir.join(FILE);
     let mut lease = Lease::open(dir).map_err(io_refusal)?;
@@ -156,6 +186,10 @@ fn open_with_reserve(
             }
         }
         validate_staging(dir)?;
+        // For an exclusive existing store, settle the epoch before changing any files.
+        if exists && mode != OpenMode::Shared {
+            return Ok(false);
+        }
         remove_files(dir, STAGED.into_iter().rev())?;
         if !exists {
             // Another opener may have made directories before acquiring the lease.
@@ -185,21 +219,27 @@ fn open_with_reserve(
                 }
             }
             let staged = connect(&dir.join(STAGED[0]), RW | OpenFlags::SQLITE_OPEN_CREATE)?;
-            create(staged, dir, epoch, stage)?;
+            create(staged, dir, requested.unwrap_or(1), &stage)?;
         }
-        sync_directory(dir)
+        sync_directory(dir)?;
+        Ok(!exists)
     };
-    if exclusive {
-        lease.claim(LeaseMode::Exclusive)?;
-        prepare()?;
-    } else {
-        match lease.claim(LeaseMode::Exclusive) {
-            Ok(()) => prepare().and(lease.release())?,
-            Err(Refusal::Busy) => {}
+    let created = if mode == OpenMode::Shared {
+        let created = match lease.claim(LeaseMode::Exclusive) {
+            Ok(()) => {
+                let result = prepare();
+                lease.release()?;
+                result?
+            }
+            Err(Refusal::Busy) => false,
             Err(error) => return Err(error),
-        }
+        };
         lease.claim(LeaseMode::Shared)?;
-    }
+        created
+    } else {
+        lease.claim(LeaseMode::Exclusive)?;
+        prepare()?
+    };
     if !path.try_exists().map_err(io_refusal)? {
         return Err(Refusal::Busy);
     }
@@ -219,7 +259,7 @@ fn open_with_reserve(
     let page_size = scalar::<u32>(&db, "PRAGMA page_size")?;
     let frame = FRAME_HEADER + u64::from(page_size);
     let wal_limit = WAL_HEADER + MAX_WAL_PAGES * frame;
-    let edit_limit = if exclusive {
+    let edit_limit = if mode == OpenMode::Reserved {
         WAL_HEADER + EDIT_RESERVE_PAGES * frame
     } else {
         0
@@ -234,17 +274,40 @@ fn open_with_reserve(
     if local_payload <= 0 {
         return Err(damaged("store page has no local payload"));
     }
+    stage("reading recorded epoch");
     let (recorded, _) = read_epoch(&db)?;
+    stage("recorded epoch read");
+    let epoch = match (requested, created) {
+        (Some(epoch), _) => epoch,
+        (None, true) => 1,
+        (None, false) => recorded
+            .checked_add(1)
+            .ok_or_else(|| damaged("the epoch cannot advance"))?,
+    };
     let advance = advancing(epoch, recorded)?;
+    if mode != OpenMode::Shared && !created {
+        for name in STAGED.into_iter().rev() {
+            stage("removing staged name");
+            remove_files(dir, [name])?;
+        }
+        stage("syncing directory");
+        sync_directory(dir)?;
+    }
+    stage("selecting journal");
     set_journal(&db, "PRAGMA journal_mode=WAL", "wal")?;
     if advance {
+        stage("admitting epoch write");
         let tx = admitted(&mut db, dir, wal_limit.max(edit_limit), None)?;
+        stage("rereading recorded epoch");
         let (recorded, stamp) = read_epoch(&tx)?;
         if advancing(epoch, recorded)? {
+            stage("writing next epoch");
             write_epoch(&tx, epoch, stamp)?;
         }
+        stage("committing next epoch");
         tx.commit().refusal()?;
     }
+    stage("returning handle");
     Ok(Sqlite {
         db,
         epoch,
@@ -335,7 +398,10 @@ impl Lease {
 
     fn release(&mut self) -> Result<(), Refusal> {
         self.held = false;
-        release_lease(&self.file)
+        release_lease(&self.file)?;
+        #[cfg(test)]
+        tests::opening::observe_stage("lease released");
+        Ok(())
     }
 }
 

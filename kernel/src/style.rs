@@ -15,6 +15,7 @@ use crate::{arena::NodeArena, error::StyleValueError};
 mod backdrop;
 pub use backdrop::{link as link_backdrop_filter, BackdropFilter, BackdropOp};
 mod border;
+pub use border::inset_color;
 pub(crate) mod effects;
 mod engine;
 pub use crate::gradient::link as link_gradients;

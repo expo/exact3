@@ -104,29 +104,78 @@ fn unit(raw: i64) -> U {
     LayoutSum::from_raw(raw).saturate_to_unit()
 }
 
-fn gap_px(
-    value: LengthValue,
-    font: f32,
-    inline: U,
-    calc: &CalcTable,
-) -> Result<f64, LayoutRefusal> {
-    let px = match value {
-        LengthValue::Auto => f64::from(font),
-        LengthValue::Px(px) => f64::from(px),
-        LengthValue::Percent(percent) => inline.to_f64() * f64::from(percent),
-        LengthValue::AuthoredPercent(percent) => inline.to_f64() * percent.fraction(),
-        // A comparison entry resolves through the shared resolver.
-        LengthValue::Calc(id) if calc.get(id).fraction.is_infinite() => {
-            exact_layout::resolve_length(value, Some(inline), calc)
-                .map_err(LayoutRefusal::InvalidLength)?
-                .map_or(f64::NAN, |v| v.to_f64())
+/// One column gap as its terms against the inline size, not yet summed: the sum of
+/// several gaps is resolved before it is truncated (LLP 1186 §1.2, column track width).
+/// A percentage and its `calc()` spelling are one gap; a negative gap is none.
+#[derive(Clone, Copy)]
+pub(crate) struct Gap(CalcExpression, U);
+
+impl Gap {
+    pub(crate) fn new(
+        value: LengthValue,
+        font: f32,
+        inline: U,
+        calc: &CalcTable,
+    ) -> Result<Self, LayoutRefusal> {
+        let terms = match value {
+            LengthValue::Auto => CalcExpression {
+                px: f64::from(font),
+                ..Default::default()
+            },
+            LengthValue::Keyword(k) => return Err(LayoutRefusal::UnlinkedSolver(k.name())),
+            LengthValue::Px(px) => CalcExpression {
+                px: f64::from(px),
+                ..Default::default()
+            },
+            LengthValue::Percent(fraction) => CalcExpression {
+                fraction: f64::from(fraction),
+                ..Default::default()
+            },
+            LengthValue::AuthoredPercent(percent) => CalcExpression {
+                percent,
+                ..Default::default()
+            },
+            // A comparison entry resolves through the shared resolver.
+            LengthValue::Calc(id) if calc.get(id).fraction.is_infinite() => CalcExpression {
+                px: exact_layout::resolve_length(value, Some(inline), calc)
+                    .map_err(LayoutRefusal::InvalidLength)?
+                    .map_or(f64::NAN, |v| v.to_f64()),
+                ..Default::default()
+            },
+            LengthValue::Calc(id) => *calc.get(id),
+        };
+        let px = terms.at(inline);
+        if !px.is_finite() {
+            return Err(LayoutRefusal::InvalidLength(UnitDiagnostic::NanInput));
         }
-        LengthValue::Calc(id) => calc.get(id).at(inline),
-    };
-    if !px.is_finite() {
-        return Err(LayoutRefusal::InvalidLength(UnitDiagnostic::NanInput));
+        let terms = if px < 0. {
+            CalcExpression::default()
+        } else {
+            terms
+        };
+        Ok(Self(terms, inline))
     }
-    Ok(px.max(0.))
+
+    /// The raw units of `count` gaps: their sum, toward zero, held to the unit's
+    /// range. The authored percentage is multiplied by the count before its one
+    /// division, and the whole units of each term are added as integers, so no
+    /// product of an already rounded gap decides the last unit.
+    pub(crate) fn sum(self, count: i64) -> i64 {
+        let Self(terms, inline) = self;
+        let (whole, part) = terms.percent.sum_against(inline, count);
+        let n = count as f64;
+        let rest = terms.px * 64. * n + terms.fraction * (f64::from(inline.raw()) * n);
+        let low = rest.floor();
+        let carry = if rest == low {
+            0.
+        } else {
+            (rest - low + part).floor()
+        };
+        let sum = whole
+            .saturating_add(low as i128)
+            .saturating_add(carry as i128);
+        sum.clamp(0, i128::from(U::MAX.raw())) as i64
+    }
 }
 
 fn spans(style: &BoxStyle) -> bool {
@@ -304,7 +353,7 @@ impl Columns {
                 "indefinite column width",
             ))?;
         self.size.width = self.metrics.used(0, ZERO);
-        let gap = gap_px(
+        let gap = Gap::new(
             style.column_style().gap,
             ctx.tree.text_style(ctx.node).font.size,
             inline,
@@ -312,7 +361,7 @@ impl Columns {
         )?;
         self.tracks = Some(Tracks::new(
             inline,
-            |count| (gap * 64. * count as f64).min(f64::from(i32::MAX)) as i64,
+            |count| gap.sum(count),
             *style.column_style(),
         )?);
         self.arena = Some(ctx.arena.clone());
@@ -1103,5 +1152,82 @@ impl Drop for Columns {
                 arena.release(id);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calculated_infinite_gaps_reach_the_same_limits_as_box_lengths() {
+        use exact_layout::{CalcOperator, CalcValue};
+        let mut calc = CalcTable::default();
+        for (px, expected) in [(10., U::MAX), (-10., U::ZERO), (0., U::ZERO)] {
+            let length = CalcExpression {
+                px,
+                ..Default::default()
+            };
+            let quotient =
+                CalcValue::binary(CalcOperator::Divide, length.into(), CalcValue::Number(0.))
+                    .unwrap();
+            let gap = LengthValue::Calc(calc.insert_length(quotient).unwrap());
+            assert_eq!(
+                Gap::new(gap, 16., U::ZERO, &calc).unwrap().sum(1),
+                i64::from(expected.raw())
+            );
+        }
+    }
+
+    /// `count` gaps of a decimal percentage sum to the exact product, toward zero, in
+    /// each spelling, with and without a pixel term. The seeded defect is the product
+    /// of one resolved gap: 25 gaps of 3.5% in 58 px are 3,248 units, and it gives 3,247.
+    #[test]
+    fn a_percentage_gap_sum_is_exact_for_every_count() {
+        let cases = [
+            ("3.5", 35, 1000),
+            ("9", 9, 100),
+            ("0.1", 1, 1000),
+            ("33.333", 33_333, 100_000),
+            ("12.5", 125, 1000),
+            ("99.99", 9999, 10_000),
+            ("0.07", 7, 10_000),
+            ("150", 150, 100),
+        ];
+        let mut calc = CalcTable::default();
+        let resolved_first = |gap: Gap, count: i64| {
+            let px = gap.0.at(gap.1) * count as f64;
+            i64::from(U::saturating_from_f64(px, Rounding::Trunc).unwrap().raw())
+        };
+        let (mut sums, mut short) = (0, 0);
+        for (text, numerator, denominator) in cases {
+            let percent: AuthoredPercentage = text.parse().unwrap();
+            let term = |px| CalcExpression {
+                px,
+                percent,
+                ..Default::default()
+            };
+            let spellings = [
+                (LengthValue::AuthoredPercent(percent), 0),
+                (LengthValue::Calc(calc.insert(term(0.))), 0),
+                (LengthValue::Calc(calc.insert(term(2.))), 128),
+            ];
+            for raw in (64..=12_800).step_by(37) {
+                for count in 0..=40 {
+                    let exact = i64::from(raw) * numerator * count / denominator;
+                    for (value, px) in spellings {
+                        let gap = Gap::new(value, 16., U::from_raw(raw), &calc).unwrap();
+                        assert_eq!(gap.sum(count), exact + px * count, "{text}% of {raw}");
+                        sums += 1;
+                        short += usize::from(px == 0 && resolved_first(gap, count) != exact);
+                    }
+                }
+            }
+        }
+        let authored = LengthValue::AuthoredPercent("3.5".parse().unwrap());
+        let witness = Gap::new(authored, 16., U::from_raw(58 * 64), &calc).unwrap();
+        assert_eq!((witness.sum(25), resolved_first(witness, 25)), (3248, 3247));
+        assert!(short > 0);
+        println!("GAP {sums} sums exact; the product of a resolved gap is wrong in {short}");
     }
 }

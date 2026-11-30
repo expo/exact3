@@ -316,6 +316,32 @@ fn a_straight_line_span_debits_once_at_two_sizes() {
     }
 }
 
+/// A run continues through branches: a counted loop of a compare, a
+/// conditional jump, an add and a back jump debits its fuel once, where the
+/// run ends at the return, at two sizes, and spends one unit an instruction.
+#[test]
+fn a_loop_through_branches_debits_once_at_two_sizes() {
+    for n in [16, 128] {
+        let mut f = Function::new("main", 4);
+        f.emit(Op::LoadInt, &[0, 0]);
+        f.emit(Op::LoadInt, &[1, n]);
+        f.emit(Op::LoadInt, &[3, 1]);
+        // Jump targets are byte offsets: the head at 9, the exit at 22.
+        let head = f.emit(Op::Lt, &[2, 0, 1]);
+        f.emit(Op::JumpIfFalse, &[2, 22]);
+        f.emit(Op::Add, &[0, 0, 3]);
+        f.emit(Op::Jump, &[head]);
+        assert_eq!(f.emit(Op::Return, &[0]), 22);
+        let code = Realm::verify_bytecode(&BytecodeArtifact::new(vec![f]).encode()).unwrap();
+        let mut r = Realm::new(Default::default(), Default::default());
+        r.load(code).unwrap();
+        let answer = r.run(0, V::UNDEFINED, &[], &mut Door).unwrap();
+        assert_eq!(answer.as_number(), Some(f64::from(n)));
+        assert_eq!(r.state.fuel, 4 * u64::from(n) + 6);
+        assert_eq!(r.block_debits, 1);
+    }
+}
+
 #[test]
 fn array_index_search_reads_array_like_receivers() {
     use exact_js_builtins_core::Operation as Op;

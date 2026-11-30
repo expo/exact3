@@ -1,0 +1,7 @@
+check = "cargo test -p exact-sync-api"
+measured_ms = 156
+budget_ms = 400
+readings_ms = [154, 154, 156, 156, 154]
+gate = true
+package = "exact-sync-api"
+reason = "The owner and the session of LLP 1203.000 §10: version 1's records, a handle's two fields, an owner that hands its port back when an open is refused and is never cloned, and a session whose install calls the logic once and whose refusals leave its authority."

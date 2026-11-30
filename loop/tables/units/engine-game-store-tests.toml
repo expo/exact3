@@ -1,7 +1,7 @@
 check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-store -- --skip shared_rows_hash_past_the_32_bit_byte_count"
-measured_ms = 809
-budget_ms = 1700
-readings_ms = [738, 809, 733, 749, 754]
+measured_ms = 1618
+budget_ms = 3300
+readings_ms = [1536, 1424, 1437, 1389, 1618]
 
 gate = true
 

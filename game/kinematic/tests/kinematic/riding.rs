@@ -10,7 +10,7 @@
 use super::refused;
 use super::{inject, registration, text, Check};
 use exact_game_collide::{Collider, Shape};
-use exact_game_core::math::{Pose, Vec3};
+use exact_game_core::math::{Pose, Quat, Vec3};
 use exact_game_core::*;
 use exact_game_physics_kinematic::{touching, walk, Character, Limits, Riding, Seed};
 
@@ -155,4 +155,75 @@ fn seeded_a_carry_applied_twice_is_refused() {
 #[test]
 fn seeded_a_place_kept_only_where_the_scales_multiply_to_more_than_zero_is_refused() {
     refused(platform(true, &[Seed::ScaleProduct]), "it rides None");
+}
+
+/// The platform turns between standing and carrying. Read the rider's saved
+/// local point before and after, then equalize the hierarchy before hashing.
+fn turning_ride(rotation: [Quat; 2], child: bool, raw: bool) -> (Vec3, Vec3, u64) {
+    let mut sim = Sim::new::<Platform>(false, 1, Identity::default()).unwrap();
+    #[cfg(debug_assertions)]
+    if raw {
+        sim.inject_hier(HierFault::CopyAsGiven);
+    }
+    let _ = raw;
+    sim.edit(|w| {
+        let parent = w.spawn(Transform(Pose::IDENTITY));
+        if child {
+            w.set_parent(PLATFORM, Some(parent)).unwrap();
+        }
+        w.require_mut::<Transform>(PLATFORM).0.translation.z = -0.0;
+        w.require_mut::<Transform>(ON).0.translation.x = 0.375;
+        w.require_mut::<Transform>(PLATFORM).0.rotation = rotation[0];
+        for _ in 0..20 {
+            walk(w, ON, FALL);
+        }
+    });
+    let local = sim.world().require::<Riding>(ON).local;
+    sim.edit(|w| {
+        w.require_mut::<Transform>(PLATFORM).0.rotation = rotation[1];
+        walk(w, ON, FALL);
+        w.set_parent(PLATFORM, None).unwrap();
+    });
+    let at = sim.world().require::<Transform>(ON).0.translation;
+    (local, at, sim.hash())
+}
+
+#[test]
+fn a_turning_platform_saves_and_carries_from_the_admitted_frame() {
+    for q in [
+        Quat::default(),
+        Quat {
+            y: 1.0,
+            w: 1.75,
+            ..Quat::default()
+        },
+        Quat::IDENTITY,
+    ] {
+        for motion in [[q, Quat::IDENTITY], [Quat::IDENTITY, q]] {
+            assert_eq!(
+                turning_ride(motion, false, false),
+                turning_ride(motion, true, false)
+            );
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_a_raw_ground_frame_moves_the_rider_and_hash() {
+    let q = Quat {
+        y: 1.0,
+        w: 1.75,
+        ..Quat::default()
+    };
+    let kept = [q, Quat::IDENTITY];
+    assert_ne!(
+        turning_ride(kept, false, true).0,
+        turning_ride(kept, true, false).0
+    );
+    let carried = [Quat::IDENTITY, q];
+    assert_ne!(
+        turning_ride(carried, false, true).1,
+        turning_ride(carried, true, false).1
+    );
 }

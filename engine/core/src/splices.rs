@@ -273,6 +273,12 @@ pub struct PendingSplices {
     spans: Rope,
     // Preserve original identities while base spans are temporarily out of order.
     moved: Option<Rope>,
+    /// Seeds a list taken at its own head (`1190/splice-replay`).
+    #[cfg(test)]
+    pub(crate) replays: bool,
+    /// Seeds a list that does not advance refused as an invalid plan.
+    #[cfg(test)]
+    pub(crate) misnames: bool,
 }
 impl PendingSplices {
     pub fn new(base: SceneBase, parent: SlotId, order: ChildOrder) -> Self {
@@ -288,6 +294,10 @@ impl PendingSplices {
                 start: 0,
                 len: base_len,
             }),
+            #[cfg(test)]
+            replays: false,
+            #[cfg(test)]
+            misnames: false,
         }
     }
     pub fn order(&self) -> &ChildOrder {
@@ -303,6 +313,26 @@ impl PendingSplices {
         let tail = matches!(last.source, Source::Base) && last.start + last.len == self.base_len;
         let records = n.retains + 1 - u32::from(head) - u32::from(tail);
         records as usize * 21 + n.inserted as usize * 8
+    }
+    /// Whether these splices leave `base`, the order they were taken from, as it was: each
+    /// retained span where it was and each inserted child the one already there.
+    /// `compared` counts the inserted children it compares.
+    pub(crate) fn keeps(&self, base: &ChildOrder, compared: &mut u64) -> bool {
+        if self.order.len() != self.base_len {
+            return false;
+        }
+        let (mut at, mut same) = (0, true);
+        self.spans.visit(0, self.spans.len(), &mut |s, i, len| {
+            same &= match s.source {
+                Source::Base => s.start + i == at,
+                _ => (at..at + len).all(|k| {
+                    *compared += 1;
+                    self.order.get(k) == base.get(k)
+                }),
+            };
+            at += len;
+        });
+        same
     }
     /// The parent whose child order these splices change.
     pub(crate) fn parent(&self) -> SlotId {
@@ -335,18 +365,32 @@ impl PendingSplices {
         out
     }
 }
+/// A list's output head is past its input head, so the output never names the base the list
+/// was taken against and no list is taken twice (`1190/splice-replay`).
+fn advances(pending: &PendingSplices, turn: &TurnSplices<'_>) -> bool {
+    #[cfg(test)]
+    if pending.replays {
+        return turn.head >= turn.base.head;
+    }
+    let _ = pending;
+    turn.head > turn.base.head
+}
 pub fn coalesce_splices(
     pending: &PendingSplices,
     turn: TurnSplices<'_>,
 ) -> Result<PendingSplices, CoreFault> {
     if pending.base != turn.base
         || pending.parent != turn.parent
-        || turn.head < turn.base.head
+        || !advances(pending, &turn)
         || turn
             .anchors
             .iter()
             .any(|&(i, h)| pending.order.get(i) != Some(h))
     {
+        #[cfg(test)]
+        if pending.misnames && !advances(pending, &turn) {
+            return Err(CoreFault::InvalidPlan);
+        }
         return Err(CoreFault::StaleBase);
     }
     let mut p = pending.clone();

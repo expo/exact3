@@ -7,7 +7,7 @@
 //! fields (`Variant__field`), with inactive fields initialized to deterministic
 //! typed zero values.
 
-use crate::expr::compile;
+use crate::expr::{compile, LocalScope};
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::{EnumMatchArm, Expr, IdCarrier, Span};
 use contract_types::{Ref, Scope, Ty};
@@ -118,8 +118,7 @@ pub(crate) fn compile_variant(
     variant: &str,
     args: &[Expr],
     span: Span,
-    scope: &Scope,
-    locals: &mut u16,
+    LocalScope { scope, locals }: LocalScope<'_>,
 ) -> Result<Ty, LowerError> {
     let Some(variants) = l.types.shapes.tagged_enums.get(enum_name).cloned() else {
         return err(
@@ -155,8 +154,7 @@ pub(crate) fn compile_match(
     subject: &Expr,
     arms: &[EnumMatchArm],
     span: Span,
-    scope: &Scope,
-    locals: &mut u16,
+    LocalScope { scope, locals }: LocalScope<'_>,
 ) -> Result<Ty, LowerError> {
     let subj_ty = compile(l, asm, subject, scope, locals)?;
     let Ty::TaggedEnum(enum_name) = subj_ty else {

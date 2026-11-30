@@ -326,3 +326,88 @@ fn a_perspective_frame_too_far_out_for_a_float_is_refused() {
         "{why}"
     );
 }
+
+fn target_frames(rotation: Quat, child: bool, raw: bool) -> ([u32; 3], u32, u64) {
+    use std::sync::{Arc, Mutex};
+    let (mut sim, e) = new_stage();
+    #[cfg(debug_assertions)]
+    if raw {
+        sim.inject_hier(HierFault::CopyAsGiven);
+    }
+    let _ = raw;
+    sim.edit(|w| {
+        let p = w.spawn(Transform(exact_game_core::math::Pose::IDENTITY));
+        if child {
+            w.set_parent(e, Some(p)).unwrap();
+        }
+        let mut t = w.require_mut::<Transform>(e);
+        t.0.translation.x = -0.0;
+        t.0.rotation = rotation;
+    });
+    let offset = Vec3::splat(-0.0);
+    let at = full_tick(0, SIZE);
+    let lens = Lens::orthographic(10.0);
+    let follow = Follow::new(e, lens).offset(offset).step(&sim.world(), &at);
+    let pivot = Arc::new(Mutex::new(None));
+    let kept = pivot.clone();
+    let orbit = Orbit::new::<Aim>(e, lens, |a| (a.yaw, a.pitch))
+        .pivot_offset(offset)
+        .clearance(move |_: &Read, p: Vec3, _: Vec3| {
+            *kept.lock().unwrap() = Some(p.x.to_bits());
+            1.0
+        })
+        .step(&sim.world(), &at);
+    let frame = Frame::new::<Focus>(lens).step(&sim.world(), &at);
+    let x = [follow, orbit, frame].map(|s| s.camera.pose.translation.x.to_bits());
+    let pivot = pivot.lock().unwrap().unwrap();
+    sim.edit(|w| w.set_parent(e, None).unwrap());
+    (x, pivot, sim.hash())
+}
+
+#[test]
+fn camera_targets_use_the_admitted_world_position() {
+    for q in [
+        Quat::default(),
+        Quat {
+            z: 1.0,
+            w: 1.75,
+            ..Quat::default()
+        },
+        Quat::IDENTITY,
+    ] {
+        assert_eq!(
+            target_frames(q, false, false),
+            target_frames(q, true, false)
+        );
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_raw_camera_targets_keep_the_negative_zero() {
+    let raw = target_frames(Quat::IDENTITY, false, true);
+    let expected = target_frames(Quat::IDENTITY, true, false);
+    // The follow camera adds its offset when constructing the shot. The orbit
+    // callback receives the retained pivot before the camera projects it.
+    assert_ne!(raw.1, expected.1);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_raw_follow_keeps_a_finite_axis_of_a_nonfinite_target() {
+    let x = |raw| {
+        let (mut sim, e) = new_stage();
+        if raw {
+            sim.inject_hier(HierFault::CopyAsGiven);
+        }
+        move_hero(&mut sim, e, Vec3::new(2.0, f32::INFINITY, 0.0));
+        Follow::new(e, Lens::orthographic(10.0))
+            .step(&sim.world(), &full_tick(0, SIZE))
+            .camera
+            .pose
+            .translation
+            .x
+    };
+    assert!(x(false).is_nan());
+    assert_eq!(x(true), 2.0);
+}

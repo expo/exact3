@@ -1,4 +1,8 @@
+mod lanes;
+mod row;
 use super::*;
+use lanes::{BodyPose, BodyVel};
+pub(crate) use row::*;
 
 pub(crate) type MapRow = (
     ManifoldKey,
@@ -7,6 +11,7 @@ pub(crate) type MapRow = (
     Option<(ManifoldImpulse2D, u32)>,
     u32,
 );
+type RowOrder = (usize, bool, i32, ManifoldKey, Option<Entity>, usize);
 #[derive(Default)]
 pub(crate) struct SolverScratch {
     /// Seed: rolling resistance unbounded by the normal impulse.
@@ -18,6 +23,9 @@ pub(crate) struct SolverScratch {
     #[cfg(test)]
     pub(crate) probe: crate::support_tests::LoadProbe,
     pub bodies: Vec<Body>,
+    vels: Vec<BodyVel>,
+    poses: Vec<BodyPose>,
+    speed_l1: Vec<(f32, f32)>,
     /// Where a step is watched for pushes, the contact keys whose normal
     /// impulse was positive in any substep.
     pub(crate) pushes: Option<Vec<ManifoldKey>>,
@@ -30,6 +38,17 @@ pub(crate) struct SolverScratch {
     pub(crate) repeat_solver: bool,
     roots: Vec<usize>,
     minimum: Vec<u16>,
+    order_buf: Vec<RowOrder>,
+    counts: Vec<u32>,
+    scratch_seq: Vec<usize>,
+    sequence: Vec<usize>,
+    batches: Batches,
+    groups: Vec<Group>,
+    packs: Vec<lanes::Pack>,
+    pack_aux: Vec<lanes::PackAux>,
+    pub(crate) wide: bool,
+    #[cfg(test)]
+    pub(crate) scalar: bool,
     pub previous: Vec<ManifoldKey>,
     pub observations: Vec<(Pair, bool)>,
     pub maps: Vec<MapRow>,
@@ -41,11 +60,13 @@ pub(crate) struct SolverScratch {
     pub(crate) rolls: Vec<Roll>,
     /// Whether the world registers rolling resistance.
     pub(crate) rolling: bool,
-    /// The solve order of the rows, in a world that registers rolling
-    /// resistance: one permutation moves each row and its roll together.
-    order: Vec<usize>,
     #[cfg(physics_profile)]
     pub seed_skip_row: bool,
+    /// The scalar reference each pack operation is compared with.
+    #[cfg(physics_lanes_check)]
+    pub(crate) shadow: lanes::check::Shadow,
+    /// Batch setups since the last step's report.
+    pub(crate) batch_setups: u64,
     pub ccd: ccd::Drift,
 }
 pub(crate) type Sweep = (ManifoldKey, [usize; 2], f32, V, ccd::Support);
@@ -91,345 +112,217 @@ fn roll(rolls: &mut [Roll], row: &Row, i: usize, b: &mut [Body]) {
         r.resist(row, b);
     }
 }
-// Each coordinate holds the two points along one manifold axis.
-#[derive(Default, Clone, Copy)]
-pub(crate) struct Axis {
-    pub arm: [V; 2],
-    pub diag: V,
-    off: f32,
+/// Rows run in lanes where the target has vector lanes. A wasm32 module
+/// without `simd128` links the row walk alone, which writes the same bits.
+const LANES: bool = !cfg!(all(target_arch = "wasm32", not(target_feature = "simd128")));
+/// Portable bytes the batched walk holds per row, per body and per step, charged
+/// against the scratch the step's admission leaves, whatever the target's sizes.
+const GROUP_BYTES: u64 = 40;
+const PACK_BYTES: u64 = 648;
+const PACK_AUX_BYTES: u64 = 384;
+const WIDE_ROW_BYTES: u64 = 16 + GROUP_BYTES + (PACK_BYTES + PACK_AUX_BYTES) / 2;
+const WIDE_BODY_BYTES: u64 = 40;
+const WIDE_STEP_BYTES: u64 = 16;
+fn wide_bytes(rows: usize, bodies: usize) -> u64 {
+    rows as u64 * WIDE_ROW_BYTES + bodies as u64 * WIDE_BODY_BYTES + WIDE_STEP_BYTES
 }
-impl Axis {
-    pub fn new(arm: [V; 2], a: &Body, b: &Body) -> Self {
-        let [x, y] = arm;
-        let mass = a.mass.inv_mass + b.mass.inv_mass;
-        let (u, v) = (x * a.mass.inv_inertia, y * b.mass.inv_inertia);
+
+#[derive(Clone, Copy)]
+struct Group {
+    rows: [usize; lanes::L],
+    len: u8,
+    lanes: bool,
+    pack: u32,
+}
+impl Group {
+    fn single(i: usize) -> Self {
+        let mut rows = [0; lanes::L];
+        rows[0] = i;
         Self {
-            arm,
-            diag: V::splat(mass) + x * u + y * v,
-            off: mass + x.x * u.y + y.x * v.y,
+            rows,
+            len: 1,
+            lanes: false,
+            pack: 0,
         }
     }
-    pub fn speed(&self, a: &Body, b: &Body, n: V) -> V {
-        V::splat((b.v - a.v).dot(n)) + self.arm[1] * b.spin - self.arm[0] * a.spin
+    fn rows(&self) -> &[usize] {
+        &self.rows[..self.len as usize]
     }
-    fn product(&self, j: V) -> V {
-        self.diag * j + V::new(j.y, j.x) * self.off
-    }
-    fn normal(&self, rhs: V, old: V, enabled: [bool; 2], joint: bool) -> V {
-        let (xx, xy, yy) = (self.diag.x, self.off, self.diag.y);
-        let det = xx * yy - xy * xy;
-        if enabled == [true, true] && det > 1e-6 * xx * yy {
-            let both = V::new(yy * rhs.x - xy * rhs.y, xx * rhs.y - xy * rhs.x) / det;
-            if both.x >= 0. && both.y >= 0. {
-                return both;
-            }
-            let one = V::new((rhs.x / xx).max(0.), (rhs.y / yy).max(0.));
-            if xy * one.x >= rhs.y {
-                return V::new(one.x, 0.);
-            }
-            if xy * one.y >= rhs.x {
-                return V::new(0., one.y);
-            }
-            return V::ZERO;
-        }
-        let lower = if joint { f32::NEG_INFINITY } else { 0. };
-        let next = |on: bool, old: f32, r: f32, k: f32| {
-            if !on || k == 0. {
-                return old;
-            }
-            (r / k).max(lower)
-        };
-        let x = next(enabled[0], old.x, rhs.x - xy * old.y, xx);
-        V::new(x, next(enabled[1], old.y, rhs.y - xy * x, yy))
+    #[cfg(physics_profile)]
+    fn width(&self, rows: &[Row]) -> u64 {
+        self.rows().iter().map(|&i| rows[i].width()).sum()
     }
 }
-#[derive(Default, Clone, Copy)]
-pub(crate) struct Row {
-    pub ids: [usize; 2],
-    pub key: ManifoldKey,
-    pub bucket: i32,
-    pub joint: Option<Entity>,
-    pub locator: usize,
-    pub anchors: [[V; 2]; 2],
-    pub disc_radius: [f32; 2],
-    pub n: V,
-    pub mu: f32,
-    pub depth: f32,
-    pub restitution: f32,
-    pub rest: f32,
-    pub coeff: Option<SoftCoeffs>,
-    pub j: V,
-    pub t: V,
-    pub swept: bool,
-    /// A swept pair within the slop when the step's rows were prepared: it
-    /// rests on this manifold for the step.
-    pub touching: bool,
-    pub count: usize,
-    pub normal: Axis,
-    pub tangent: Axis,
-    pub gap: V,
-    pub geometric_gap: V,
-    pub closing_gap: [bool; 2],
-    pub approach: [f32; 2],
-    pub responded: [bool; 2],
-}
-impl Row {
-    /// A solved support can transmit the normal impulse of a simultaneous hold.
-    pub(crate) fn bears_load(&self) -> bool {
-        self.touching
-            && (0..self.count)
-                .any(|i| array(self.j)[i] > 0. && array(self.geometric_gap)[i] <= self.depth)
-    }
-    pub fn width(&self) -> u64 {
-        self.count as u64 * (1 + u64::from(self.joint.is_none()))
-    }
-    /// A swept pair has no speculative row. One within the slop when the
-    /// step's rows are prepared (`start`) is touching for the step: a point of
-    /// its manifold within the slop is at depth zero, so the pair rests on its
-    /// manifold and its friction as an unswept pair does. A point beyond the
-    /// slop, and a pair that arrives within it during the step, is open: the
-    /// sweep answers it.
-    fn refresh(&mut self, b: &[Body], slop: f32, start: bool) {
-        let [a, z] = self.ids.map(|i| &b[i]);
-        // A disc turns about its core. Its surface point remains on
-        // the contact normal while the core follows the body frame.
-        let mut ra = self.anchors[0].map(|point| rotate(a.rot, point));
-        let mut rz = self.anchors[1].map(|point| rotate(z.rot, point));
-        if self.disc_radius != [0.; 2] {
-            let [first, second] = self.disc_radius.map(|r| self.n * r);
-            ra = ra.map(|point| point + first);
-            rz = rz.map(|point| point - second);
-        }
-        let delta = z.p - a.p;
-        let d = [delta + (rz[0] - ra[0]), delta + (rz[1] - ra[1])];
-        if self.joint.is_some() {
-            self.n = if d[0] == V::ZERO {
-                V::X
-            } else {
-                d[0].normalize_or_zero()
-            };
-        }
-        self.gap = V::new(d[0].dot(self.n), d[1].dot(self.n)) - V::splat(self.rest);
-        self.geometric_gap = self.gap;
-        if start {
-            let near = self.gap.x <= slop || (self.count > 1 && self.gap.y <= slop);
-            self.touching = self.swept && self.joint.is_none() && near;
-        }
-        let thin = self.joint.is_none() && self.depth > 0. && self.depth < slop;
-        if self.touching || thin {
-            let slop = if thin && !self.touching {
-                f32::EPSILON
-            } else {
-                slop
-            };
-            let touch = |g: f32, open: bool| if !open && g > 0. && g <= slop { 0. } else { g };
-            self.gap = V::new(
-                touch(self.gap.x, self.closing_gap[0]),
-                touch(self.gap.y, self.closing_gap[1]),
-            );
-        }
-        let arms = |dir| [ra, rz].map(|[x, y]| V::new(cross(x, dir), cross(y, dir)));
-        let axis = |dir| Axis::new(arms(dir), a, z);
-        self.normal = axis(self.n);
-        self.tangent = axis(tangent_2d(self.n));
-    }
-    #[inline(always)]
-    fn apply(&self, b: &mut [Body], j: V, t: V) {
-        let p = self.n * (j.x + j.y) + tangent_2d(self.n) * (t.x + t.y);
-        for (i, sign) in [(0, -1.), (1, 1.)] {
-            let b = &mut b[self.ids[i]];
-            b.v += p * (sign * b.mass.inv_mass);
-            b.spin += sign
-                * b.mass.inv_inertia
-                * (self.normal.arm[i].dot(j) + self.tangent.arm[i].dot(t));
-        }
-    }
-    fn capture(&mut self, b: &[Body], h: f32, threshold: f32) {
-        let [a, z] = self.ids.map(|i| &b[i]);
-        let vn = array(self.normal.speed(a, z, self.n));
-        for (i, &v) in vn.iter().enumerate().take(self.count) {
-            let gap = array(self.geometric_gap)[i];
-            self.closing_gap[i] = self.swept && self.restitution > 0. && gap > 0. && v < -threshold;
-            if self.closing_gap[i] {
-                if i == 0 {
-                    self.gap.x = gap;
-                } else {
-                    self.gap.y = gap;
-                }
-            }
-            if gap > 0. && v < 0. && self.approach[i] == f32::INFINITY {
-                self.approach[i] = 0.;
-                self.responded[i] = false;
-            }
-            if gap <= (-v * h).max(0.) && self.approach[i] != f32::INFINITY {
-                self.approach[i] = self.approach[i].min(v);
-            }
-        }
-    }
-    fn warm(&mut self, b: &mut [Body]) {
-        if self.joint.is_none() {
-            let mask = V::new(f32::from(self.gap.x <= 0.), f32::from(self.gap.y <= 0.));
-            self.t = self.t * mask;
-            if self.swept {
-                self.j = self.j * mask;
-            }
-        }
-        self.apply(b, self.j, self.t);
-    }
-    fn solve<const RELAX: bool>(&mut self, b: &mut [Body], c: PhysicsConfig, h: f32) {
-        let joint = self.joint.is_some();
-        let s = self.coeff.unwrap_or(SoftCoeffs::HARD);
-        if joint && RELAX && s.bias_rate > 0. {
-            return;
-        }
-        let [a, z] = self.ids.map(|i| &b[i]);
-        let vn = self.normal.speed(a, z, self.n);
-        let seed = self.normal.product(self.j);
-        // Mass scale, impulse scale and bias of one normal coordinate (D2 row evaluation).
-        let soft = |gap: f32| {
-            if RELAX {
-                return (1., 0., 0.);
-            }
-            if !joint && gap > 0. {
-                return (1., 0., gap / h);
-            }
-            let cap = c.max_push_out_speed;
-            if joint {
-                let rate = if s.bias_rate > 0. {
-                    s.bias_rate
-                } else {
-                    h.recip()
-                };
-                return (
-                    s.mass_scale,
-                    s.impulse_scale,
-                    clamp_ordered(gap * rate, -cap, cap),
-                );
-            }
-            let bias = (s.bias_rate * (gap + self.depth).min(0.)).max(-cap);
-            (s.mass_scale, s.impulse_scale, bias)
+
+fn group(rows: &[Row], batches: &Batches, groups: &mut Vec<Group>) {
+    groups.clear();
+    let mut packs = 0u32;
+    for k in 0..batches.len() {
+        let mut open = Group {
+            lanes: true,
+            ..Group::single(0)
         };
-        let scales = [soft(self.gap.x), soft(self.gap.y)];
-        let rhs = |(mass, decay, bias): (f32, f32, f32), seed: f32, v: f32| {
-            seed - mass * (v + bias) - decay * seed
-        };
-        let on = |gap| joint || gap <= 0. || !RELAX && !self.swept;
-        let enabled = [on(self.gap.x), self.count == 2 && on(self.gap.y)];
-        let j = if enabled[0] != enabled[1] {
-            // A single row takes the specified binary32 operation order.
-            let i = usize::from(enabled[1]);
-            let at = |v: V| [v.x, v.y][i];
-            let (k, (mass, decay, bias)) = (at(self.normal.diag), scales[i]);
-            let (v, old) = (at(vn), at(self.j));
-            let lower = if joint { f32::NEG_INFINITY } else { 0. };
-            let mut j = [self.j.x, self.j.y];
-            if k != 0. {
-                j[i] = (old + (((-mass * (v + bias)) / k) - (decay * old))).max(lower);
-            }
-            V::new(j[0], j[1])
-        } else {
-            let rhs = V::new(rhs(scales[0], seed.x, vn.x), rhs(scales[1], seed.y, vn.y));
-            self.normal.normal(rhs, self.j, enabled, joint)
-        };
-        if j == V::ZERO && self.j == V::ZERO && self.t == V::ZERO {
-            return;
-        }
-        let dj = j - self.j;
-        self.responded[0] |= dj.x > 0.;
-        self.responded[1] |= dj.y > 0.;
-        self.j = j;
-        // Normal and tangent linear velocities are orthogonal. Only the angular response couples them.
-        let wf = |i: usize, b: &Body| self.normal.arm[i].dot(dj) * b.mass.inv_inertia;
-        let t = &self.tangent;
-        let vt = t.speed(a, z, tangent_2d(self.n)) + t.arm[0] * wf(0, a) + t.arm[1] * wf(1, z);
-        let friction = |gap: f32, k: f32, v: f32, old: f32, limit: f32| {
-            if joint || gap > 0. || k <= 0. {
-                old
-            } else {
-                clamp_ordered(old - v / k, -limit, limit)
-            }
-        };
-        // A two-point face can carry part of its normal load on the
-        // speculative corner. Its closed corner carries the face's dry
-        // friction while the other corner is within the support slop.
-        let mut limit = j * self.mu;
-        if self.count == 2 && !joint && self.gap.x.max(self.gap.y) <= c.slop {
-            if self.gap.x <= 0. && self.gap.y > 0. {
-                limit.x += (limit.y - self.t.y.abs()).max(0.);
-            }
-            if self.gap.y <= 0. && self.gap.x > 0. {
-                limit.y += (limit.x - self.t.x.abs()).max(0.);
-            }
-        }
-        let x = friction(self.gap.x, t.diag.x, vt.x, self.t.x, limit.x);
-        let v = vt.y + t.off * (x - self.t.x);
-        let y = friction(self.gap.y, t.diag.y, v, self.t.y, limit.y);
-        // With the second tangent fixed at its friction limit, solve
-        // the first coordinate against that final impulse.
-        let x = if y != self.t.y && self.count == 2 && y.abs() == limit.y {
-            friction(
-                self.gap.x,
-                t.diag.x,
-                vt.x + t.off * (y - self.t.y),
-                self.t.x,
-                limit.x,
-            )
-        } else {
-            x
-        };
-        let jt = V::new(x, y);
-        self.apply(b, dj, jt - self.t);
-        self.t = jt;
-    }
-    fn bounce(&mut self, b: &mut [Body], c: PhysicsConfig) {
-        for i in 0..self.count {
-            if self.joint.is_some()
-                || !self.responded[i]
-                || self.approach[i] >= -c.restitution_threshold
-            {
+        open.len = 0;
+        for &i in batches.batch(k) {
+            if rows[i].joint.is_some() {
+                groups.push(Group::single(i));
                 continue;
             }
-            let [a, z] = self.ids.map(|i| &b[i]);
-            let scale = a.p.length().max(z.p.length()).max(1.);
-            if array(self.geometric_gap)[i] > scale.next_up() - scale {
-                continue;
+            open.rows[open.len as usize] = i;
+            open.len += 1;
+            if open.len as usize == lanes::L {
+                open.pack = packs;
+                packs += 1;
+                groups.push(open);
+                open.len = 0;
             }
-            let k = array(self.normal.diag)[i];
-            let v = array(self.normal.speed(a, z, self.n))[i];
-            if k > 0. {
-                let j = ((-self.restitution * self.approach[i] - v) / k).max(0.);
-                self.apply(b, if i == 0 { V::X * j } else { V::Y * j }, V::ZERO);
-            }
-            self.approach[i] = f32::INFINITY;
+        }
+        if open.len == 1 {
+            groups.push(Group::single(open.rows[0]));
+        } else if open.len != 0 {
+            open.pack = packs;
+            packs += 1;
+            groups.push(open);
         }
     }
 }
-/// Sorts the rows by `key` and moves each roll with its row. The key is total
-/// on the rows, so the order is the one sorting the rows alone gives.
-fn reorder<K: Ord>(
+
+#[inline(never)]
+fn load_ends(ids: [usize; 2], vels: &[BodyVel], b: &mut [Body]) {
+    for i in ids {
+        b[i].v = vels[i].v;
+        b[i].spin = vels[i].spin;
+    }
+}
+
+#[inline(never)]
+fn store_ends(ids: [usize; 2], vels: &mut [BodyVel], b: &[Body]) {
+    for i in ids {
+        vels[i].v = b[i].v;
+        vels[i].spin = b[i].spin;
+    }
+}
+
+/// The reference, the packs' auxiliary rows, the operation and the poses a
+/// checked pass compares.
+#[cfg(physics_lanes_check)]
+type Check<'a> = (
+    &'a mut lanes::check::Shadow,
+    &'a mut [lanes::PackAux],
+    lanes::check::Op,
+    &'a [BodyPose],
+);
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn run_solve_pass(
+    wide: bool,
+    groups: &[Group],
+    sequence: &[usize],
+    packs: &mut [lanes::Pack],
     rows: &mut [Row],
     rolls: &mut [Roll],
-    order: &mut Vec<usize>,
-    key: impl Fn(&Row) -> K,
-) {
-    debug_assert_eq!(rows.len(), rolls.len());
-    order.clear();
-    order.extend(0..rows.len());
-    sort_by_key(order, |&i| key(&rows[i]));
-    // Place `order[k]` at `k` cycle by cycle, marking each placed slot.
-    for start in 0..order.len() {
-        let mut at = start;
-        while order[at] != usize::MAX {
-            let from = core::mem::replace(&mut order[at], usize::MAX);
-            if from == start {
-                break;
+    b: &mut [Body],
+    vels: &mut [BodyVel],
+    c: PhysicsConfig,
+    h: f32,
+    relax: bool,
+    skip: usize,
+    with_roll: bool,
+    #[cfg(test)] solver_visits: &mut u64,
+    #[cfg(physics_lanes_check)] (shadow, aux, op, poses): Check,
+) -> u64 {
+    #[cfg(physics_profile)]
+    let mut total = 0u64;
+    if wide {
+        for g in &groups[skip..] {
+            #[cfg(test)]
+            for &i in g.rows() {
+                *solver_visits += rows[i].width();
             }
-            rows.swap(at, from);
-            rolls.swap(at, from);
-            at = from;
+            if g.lanes {
+                lanes::solve(&mut packs[g.pack as usize], vels, c, h, relax);
+            } else {
+                let i = g.rows[0];
+                load_ends(rows[i].ids, vels, b);
+                rows[i].solve_inner(b, c, h, relax);
+                store_ends(rows[i].ids, vels, b);
+            }
+            #[cfg(physics_lanes_check)]
+            shadow.group(op, g, (packs, aux), rows, vels, poses, |r, b| {
+                r.solve_inner(b, c, h, relax)
+            });
+            #[cfg(physics_profile)]
+            {
+                total += g.width(rows);
+            }
+        }
+    } else {
+        for &i in &sequence[skip..] {
+            #[cfg(test)]
+            {
+                *solver_visits += rows[i].width();
+            }
+            rows[i].solve_inner(b, c, h, relax);
+            if with_roll {
+                roll(rolls, &rows[i], i, b);
+            }
+            #[cfg(physics_profile)]
+            {
+                total += rows[i].width();
+            }
         }
     }
+    #[cfg(physics_profile)]
+    {
+        total
+    }
+    #[cfg(not(physics_profile))]
+    {
+        0
+    }
 }
+
+/// The held supports' relaxation over the live state, visiting rows in
+/// `sequence`: in the batched walk the velocities are in `vels` and a packed
+/// row's impulses and gaps in its pack.
+#[allow(clippy::too_many_arguments)]
+fn relax_held(
+    ccd: &mut crate::ccd::Drift,
+    wide: bool,
+    groups: &[Group],
+    (packs, aux): (&[lanes::Pack], &[lanes::PackAux]),
+    rows: &[Row],
+    sequence: &[usize],
+    b: &mut [Body],
+    vels: &mut [BodyVel],
+) {
+    let order = |k: usize| sequence[k];
+    if !wide {
+        ccd.relax_held_supports(b, rows, order, |r| rows[r].bears_load());
+        return;
+    }
+    let mut loaded = vec![false; rows.len()];
+    for g in groups {
+        if g.lanes {
+            let p = g.pack as usize;
+            for k in 0..g.rows().len() {
+                loaded[aux[p].rows[k] as usize] = packs[p].bears_load(&aux[p], k);
+            }
+        } else {
+            loaded[g.rows[0]] = rows[g.rows[0]].bears_load();
+        }
+    }
+    for (body, vel) in b.iter_mut().zip(vels.iter()) {
+        body.v = vel.v;
+        body.spin = vel.spin;
+    }
+    ccd.relax_held_supports(b, rows, order, |r| loaded[r]);
+    for (body, vel) in b.iter().zip(vels.iter_mut()) {
+        vel.v = body.v;
+        vel.spin = body.spin;
+    }
+}
+
 fn root(roots: &mut [usize], mut i: usize) -> usize {
     while i != roots[i] {
         roots[i] = roots[roots[i]];
@@ -438,10 +331,127 @@ fn root(roots: &mut [usize], mut i: usize) -> usize {
     i
 }
 impl SolverScratch {
+    /// Order `rows` by `(island, is_joint, bucket, key, joint)` into `sequence`
+    /// without moving `Row` values.
+    /// Counting runs where its counters fit in `room`; it returns the room it
+    /// took, which the batched walk does not have.
+    #[inline(never)]
+    fn order_rows(&mut self, room: u64) -> u64 {
+        let rows = &self.rows;
+        let b = &self.bodies;
+        let roots = &self.roots;
+        let n = rows.len();
+        self.sequence.clear();
+        if n == 0 {
+            return 0;
+        }
+        let island_of = |i: usize| {
+            let [a, z] = rows[i].ids;
+            roots[if b[a].dynamic() { a } else { z }]
+        };
+        let all_contacts = rows.last().is_some_and(|r| r.joint.is_none());
+        if all_contacts {
+            let (mut lo, mut hi) = (i32::MAX, i32::MIN);
+            let mut single = true;
+            let first = island_of(0);
+            for (i, r) in rows.iter().enumerate() {
+                lo = lo.min(r.bucket);
+                hi = hi.max(r.bucket);
+                single &= island_of(i) == first;
+            }
+            let span = i64::from(hi) - i64::from(lo) + 1;
+            let bytes = boundary::counting_bytes(span as u64, b.len() as u64, n as u64, !single);
+            if span <= 4096 && bytes <= room {
+                let bucket_of = |i: usize| (i64::from(rows[i].bucket) - i64::from(lo)) as usize;
+                let dst = if single {
+                    &mut self.sequence
+                } else {
+                    &mut self.scratch_seq
+                };
+                boundary::counting_sort_indices(
+                    &mut self.counts,
+                    span as usize,
+                    None,
+                    n,
+                    &bucket_of,
+                    dst,
+                );
+                if !single {
+                    boundary::counting_sort_indices(
+                        &mut self.counts,
+                        b.len(),
+                        Some(&self.scratch_seq),
+                        n,
+                        &island_of,
+                        &mut self.sequence,
+                    );
+                }
+                #[cfg(any(test, physics_lanes_check))]
+                {
+                    let counted = std::mem::take(&mut self.sequence);
+                    self.sort_rows();
+                    assert!(
+                        counted == self.sequence,
+                        "the counted row order differs from the sorted order"
+                    );
+                }
+                return bytes;
+            }
+        }
+        self.sort_rows();
+        0
+    }
+
+    /// The row order by comparison. Contacts are gathered in key order, so
+    /// counting by bucket and then island gives the same order.
+    fn sort_rows(&mut self) {
+        let (rows, b, roots) = (&self.rows, &self.bodies, &self.roots);
+        let island_of = |i: usize| {
+            let [a, z] = rows[i].ids;
+            roots[if b[a].dynamic() { a } else { z }]
+        };
+        self.order_buf.clear();
+        self.order_buf.extend(
+            rows.iter()
+                .enumerate()
+                .map(|(i, r)| (island_of(i), r.joint.is_some(), r.bucket, r.key, r.joint, i)),
+        );
+        sort(&mut self.order_buf);
+        self.sequence.clear();
+        self.sequence.extend(self.order_buf.iter().map(|o| o.5));
+    }
+
+    fn arrange(&mut self, room: u64) -> bool {
+        #[cfg(test)]
+        let forced = self.scalar;
+        #[cfg(not(test))]
+        let forced = false;
+        let rolls = self.rolls.iter().any(|r| r.arm > 0.);
+        // A step with no row sets up no batch.
+        let fits = wide_bytes(self.rows.len(), self.bodies.len()) <= room;
+        self.wide = !forced && !rolls && !self.rows.is_empty() && fits;
+        if !self.wide {
+            return false;
+        }
+        self.batch_setups += 1;
+        let rows = &self.rows;
+        let ordered = self.sequence.iter().map(|&i| (i, rows[i].ids.map(Some)));
+        self.batches.colour(self.bodies.len(), ordered);
+        #[cfg(test)]
+        {
+            self.solver_visits += self.batches.work();
+        }
+        group(&self.rows, &self.batches, &mut self.groups);
+        true
+    }
+
     #[cfg(test)]
     pub(crate) fn held_bytes(&self) -> usize {
         use crate::work_laws::bytes;
         bytes(&self.bodies)
+            + bytes(&self.vels)
+            + bytes(&self.poses)
+            + bytes(&self.speed_l1)
             + bytes(&self.roots)
             + bytes(&self.minimum)
             + bytes(&self.previous)
@@ -450,7 +460,14 @@ impl SolverScratch {
             + bytes(&self.deleted)
             + bytes(&self.rows)
             + bytes(&self.rolls)
-            + bytes(&self.order)
+            + bytes(&self.order_buf)
+            + bytes(&self.counts)
+            + bytes(&self.scratch_seq)
+            + bytes(&self.sequence)
+            + self.batches.held_bytes()
+            + bytes(&self.groups)
+            + bytes(&self.packs)
+            + bytes(&self.pack_aux)
             + self.ccd.held_bytes()
     }
     pub fn gather(&mut self, body: &Body) {
@@ -466,6 +483,7 @@ impl SolverScratch {
         self.deleted.clear();
         self.rows.clear();
         self.rolls.clear();
+        self.wide = false;
         self.inserted = 0;
         self.ccd.sweeps.clear();
         self.ccd.impacts.clear();
@@ -476,6 +494,9 @@ impl SolverScratch {
             self.ccd.responses.clear();
             self.ccd.audit.clamps.clear();
             self.ccd.audit.redirections.clear();
+            if let Some(samples) = &mut self.ccd.audit.law {
+                samples.clear();
+            }
         }
         if let Some(pushes) = &mut self.pushes {
             pushes.clear();
@@ -492,8 +513,9 @@ impl SolverScratch {
         self.ccd.progress.reset();
         self.ccd.discovered.clear();
         self.ccd.clamped = 0;
+        self.ccd.uncertified_prescribed = 0;
     }
-    pub fn solve(&mut self, w: &World, d: &Derived) -> Result<(), StepError> {
+    pub fn solve(&mut self, w: &World, d: &Derived, room: u64) -> Result<(), StepError> {
         profile_start!(islands);
         let (c, gravity) = d.settings.unwrap();
         let l = *w.resource::<Limits>();
@@ -511,28 +533,25 @@ impl SolverScratch {
         for i in 0..b.len() {
             roots[i] = root(roots, i);
         }
-        let key = |r: &Row| {
-            let [a, z] = r.ids;
-            let island = roots[if b[a].dynamic() { a } else { z }];
-            let order = (r.bucket, r.key, r.joint);
-            (island, r.joint.is_some(), order)
-        };
+        let counted = self.order_rows(room);
         #[cfg(test)]
-        let alone = self.order_seed;
-        #[cfg(not(test))]
-        let alone = false;
-        if alone || self.rolls.is_empty() {
-            sort_by_key(&mut self.rows, key);
-        } else {
-            reorder(&mut self.rows, &mut self.rolls, &mut self.order, key);
+        if self.order_seed {
+            let rolls = self.rolls.clone();
+            for (&i, &r) in self.sequence.iter().zip(&rolls) {
+                self.rolls[i] = r;
+            }
         }
-        profile_end!(islands, self.profile, "islands/order", self.rows.len());
+        let wide = LANES && self.arrange(room - counted);
+        let (b, roots) = (&mut self.bodies, &self.roots);
+        let (rows, sequence, groups) = (&mut self.rows, &self.sequence, &self.groups);
+        let rolls = &mut self.rolls;
+        profile_end!(islands, self.profile, "islands/order", rows.len());
         // Coordinates each profiled pass visits, counted where rows are visited.
         macro_rules! tally {
-            ($count:ident, $row:expr) => {
+            ($count:ident, $width:expr) => {
                 #[cfg(physics_profile)]
                 {
-                    $count += $row.width();
+                    $count += $width;
                 }
             };
         }
@@ -543,80 +562,225 @@ impl SolverScratch {
                     self.solver_visits += $row.width();
                 }
             };
+            ($group:expr, $rows:expr) => {
+                #[cfg(test)]
+                for &i in $group.rows() {
+                    self.solver_visits += $rows[i].width();
+                }
+            };
         }
         profile_start!(prepare);
         #[cfg(physics_profile)]
         let mut prepared = 0;
         let h = c.dt / c.substeps as f32;
-        self.rows.iter_mut().for_each(|r| {
-            visit!(r);
-            r.refresh(b, c.slop, true);
-            tally!(prepared, r);
-        });
+        let packs = &mut self.packs;
+        let pack_aux = &mut self.pack_aux;
+        let vels = &mut self.vels;
+        let poses = &mut self.poses;
+        let speed_l1 = &mut self.speed_l1;
+        #[cfg(physics_lanes_check)]
+        let shadow = &mut self.shadow;
+        // One check of group `$g` after operation `$op`, whose scalar form is `$f`.
+        macro_rules! check {
+            ($op:ident, $g:expr, $f:expr) => {
+                #[cfg(physics_lanes_check)]
+                shadow.group(
+                    lanes::check::Op::$op,
+                    $g,
+                    (packs, pack_aux),
+                    rows,
+                    vels,
+                    poses,
+                    $f,
+                );
+            };
+        }
+        if wide {
+            #[cfg(physics_lanes_check)]
+            shadow.begin(rows, b, c);
+            vels.clear();
+            poses.clear();
+            for body in b.iter() {
+                vels.push(BodyVel {
+                    v: body.v,
+                    spin: body.spin,
+                });
+                poses.push(BodyPose {
+                    p: body.p,
+                    rot: body.rot,
+                });
+            }
+            speed_l1.resize(b.len(), (0., 0.));
+            let lane_count = groups.iter().filter(|g| g.lanes).count();
+            packs.resize(lane_count, lanes::Pack::default());
+            pack_aux.resize(lane_count, lanes::PackAux::default());
+            for g in groups {
+                if g.lanes {
+                    let p = g.pack as usize;
+                    visit!(g, rows);
+                    packs[p].fill(&mut pack_aux[p], rows, g.rows(), b, poses, c.slop);
+                    tally!(prepared, g.width(rows));
+                } else {
+                    let i = g.rows[0];
+                    visit!(rows[i]);
+                    rows[i].refresh(b, c.slop, true);
+                    tally!(prepared, rows[i].width());
+                }
+                check!(Prepare, g, |r, b| r.refresh(b, c.slop, true));
+            }
+        } else {
+            packs.clear();
+            pack_aux.clear();
+            for &i in sequence {
+                visit!(rows[i]);
+                rows[i].refresh(b, c.slop, true);
+                tally!(prepared, rows[i].width());
+            }
+        }
         #[cfg(test)]
         if self.repeat_solver {
             for _ in 0..512 {
-                for r in &mut self.rows {
-                    visit!(r);
-                    r.refresh(b, c.slop, true);
+                for &i in sequence {
+                    visit!(rows[i]);
+                    rows[i].refresh(b, c.slop, true);
                 }
             }
         }
         profile_end!(prepare, self.profile, "prepare", prepared);
         let mut episodes = false;
+        let mut any_bounce = false;
         for sub in 0..c.substeps {
             profile_start!(accelerate);
-            for body in b.iter_mut() {
+            let g = vec2(gravity.acceleration);
+            for (i, body) in b.iter_mut().enumerate() {
                 #[cfg(test)]
                 {
                     self.solver_visits += 1;
                 }
-                body.accelerate(vec2(gravity.acceleration), h);
+                if wide {
+                    body.v = vels[i].v;
+                    body.spin = vels[i].spin;
+                }
+                body.accelerate(g, h);
+                let va = body.v.x.abs() + body.v.y.abs();
+                let wa = body.spin.abs();
+                if wide {
+                    vels[i].v = body.v;
+                    vels[i].spin = body.spin;
+                    speed_l1[i] = (va, wa);
+                }
                 // Twice the maximum surface speed bounds every relative approach.
-                let speed = body.v.x.abs() + body.v.y.abs() + body.spin.abs() * body.radius;
+                let speed = va + wa * body.radius;
                 episodes |= 4. * speed >= c.restitution_threshold;
+            }
+            #[cfg(physics_lanes_check)]
+            if wide {
+                shadow.accelerate(g, h, vels, poses);
             }
             profile_end!(accelerate, self.profile, "accelerate", sub, 0, b.len());
             if episodes {
                 profile_start!(capture);
                 #[cfg(physics_profile)]
                 let mut captured = 0;
-                self.rows.iter_mut().for_each(|r| {
-                    visit!(r);
-                    r.capture(b, h, c.restitution_threshold);
-                    tally!(captured, r);
-                });
+                if wide {
+                    any_bounce = false;
+                    for g in groups {
+                        if g.lanes {
+                            let p = g.pack as usize;
+                            visit!(g, rows);
+                            any_bounce |= packs[p].capture(
+                                &mut pack_aux[p],
+                                vels,
+                                speed_l1,
+                                h,
+                                c.restitution_threshold,
+                            );
+                            tally!(captured, g.width(rows));
+                        } else {
+                            let i = g.rows[0];
+                            visit!(rows[i]);
+                            load_ends(rows[i].ids, vels, b);
+                            rows[i].capture(b, h, c.restitution_threshold);
+                            any_bounce |= rows[i].approach[..rows[i].count]
+                                .iter()
+                                .any(|&a| a < -c.restitution_threshold);
+                            tally!(captured, rows[i].width());
+                        }
+                        check!(Capture, g, |r, b| r.capture(b, h, c.restitution_threshold));
+                    }
+                } else {
+                    for &i in sequence {
+                        visit!(rows[i]);
+                        rows[i].capture(b, h, c.restitution_threshold);
+                        tally!(captured, rows[i].width());
+                    }
+                }
                 profile_end!(capture, self.profile, "capture", sub, 0, captured);
             }
             profile_start!(warm);
             #[cfg(physics_profile)]
             let mut warmed = 0;
-            self.rows.iter_mut().for_each(|r| {
-                visit!(r);
-                r.warm(b);
-                tally!(warmed, r);
-            });
-            self.rolls.iter_mut().for_each(|r| r.spent = 0.);
+            if wide {
+                for g in groups {
+                    if g.lanes {
+                        visit!(g, rows);
+                        packs[g.pack as usize].warm(vels);
+                        tally!(warmed, g.width(rows));
+                    } else {
+                        let i = g.rows[0];
+                        visit!(rows[i]);
+                        load_ends(rows[i].ids, vels, b);
+                        rows[i].warm(b);
+                        store_ends(rows[i].ids, vels, b);
+                        tally!(warmed, rows[i].width());
+                    }
+                    check!(Warm, g, |r, b| r.warm(b));
+                }
+            } else {
+                for &i in sequence {
+                    visit!(rows[i]);
+                    rows[i].warm(b);
+                    tally!(warmed, rows[i].width());
+                }
+            }
+            rolls.iter_mut().for_each(|r| r.spent = 0.);
             profile_end!(warm, self.profile, "warm", sub, 0, warmed);
             for _iteration in 0..c.velocity_iterations {
                 profile_start!(velocity);
                 #[cfg(physics_profile)]
-                let mut solved = 0;
-                #[cfg(physics_profile)]
                 let skip = usize::from(self.seed_skip_row && sub == 0);
                 #[cfg(not(physics_profile))]
                 let skip = 0;
-                for (i, r) in self.rows.iter_mut().enumerate().skip(skip) {
-                    visit!(r);
-                    r.solve::<false>(b, c, h);
-                    // A step that relaxes nothing bounds rolling by the
-                    // velocity pass.
-                    if c.relaxation_iterations == 0 {
-                        roll(&mut self.rolls, r, i, b);
-                    }
-                    tally!(solved, r);
+                let _solved = run_solve_pass(
+                    wide,
+                    groups,
+                    sequence,
+                    packs,
+                    rows,
+                    rolls,
+                    b,
+                    vels,
+                    c,
+                    h,
+                    false,
+                    skip,
+                    c.relaxation_iterations == 0,
+                    #[cfg(test)]
+                    &mut self.solver_visits,
+                    #[cfg(physics_lanes_check)]
+                    (shadow, pack_aux, lanes::check::Op::Velocity, poses),
+                );
+                profile_end!(velocity, self.profile, "velocity", sub, _iteration, _solved);
+            }
+            if wide {
+                for (body, vel) in b.iter_mut().zip(vels.iter()) {
+                    body.v = vel.v;
+                    body.spin = vel.spin;
                 }
-                profile_end!(velocity, self.profile, "velocity", sub, _iteration, solved);
+            }
+            #[cfg(physics_lanes_check)]
+            if wide {
+                shadow.bodies(lanes::check::Op::Velocity, vels, poses);
             }
             profile_start!(drift);
             #[cfg(test)]
@@ -634,60 +798,160 @@ impl SolverScratch {
                     self.ccd.sweeps.len() as u64,
                 );
             }
+            if wide {
+                for ((body, vel), pose) in b.iter().zip(vels.iter_mut()).zip(poses.iter_mut()) {
+                    vel.v = body.v;
+                    vel.spin = body.spin;
+                    pose.p = body.p;
+                    pose.rot = body.rot;
+                }
+                #[cfg(physics_lanes_check)]
+                shadow.drifted(b);
+            }
             profile_start!(relax);
             #[cfg(physics_profile)]
             let (mut refresh_ns, mut refreshed, mut relaxed) = (0, 0, 0);
-            for (i, row) in self.rows.iter_mut().enumerate() {
-                visit!(row);
-                profile_start!(row_refresh);
-                row.refresh(b, c.slop, false);
-                tally!(refreshed, row);
-                #[cfg(physics_profile)]
-                {
-                    refresh_ns += row_refresh.elapsed().as_nanos();
+            let solve = c.relaxation_iterations != 0;
+            if wide {
+                for g in groups {
+                    let (p, i) = (g.pack as usize, g.rows[0]);
+                    visit!(g, rows);
+                    profile_start!(row_refresh);
+                    if g.lanes {
+                        packs[p].refresh(&mut pack_aux[p], poses, c.slop, false);
+                    } else {
+                        rows[i].refresh(b, c.slop, false);
+                    }
+                    tally!(refreshed, g.width(rows));
+                    #[cfg(physics_profile)]
+                    {
+                        refresh_ns += row_refresh.elapsed().as_nanos();
+                    }
+                    check!(Refresh, g, |r, b| r.refresh(b, c.slop, false));
+                    if solve {
+                        visit!(g, rows);
+                        if g.lanes {
+                            lanes::solve(&mut packs[p], vels, c, h, true);
+                        } else {
+                            load_ends(rows[i].ids, vels, b);
+                            rows[i].solve_inner(b, c, h, true);
+                            store_ends(rows[i].ids, vels, b);
+                        }
+                        tally!(relaxed, g.width(rows));
+                        check!(RelaxFirst, g, |r, b| r.solve_inner(b, c, h, true));
+                    }
                 }
-                if c.relaxation_iterations != 0 {
-                    visit!(row);
-                    row.solve::<true>(b, c, h);
-                    roll(&mut self.rolls, row, i, b);
-                    tally!(relaxed, row);
+            } else {
+                for &i in sequence {
+                    visit!(rows[i]);
+                    profile_start!(row_refresh);
+                    rows[i].refresh(b, c.slop, false);
+                    tally!(refreshed, rows[i].width());
+                    #[cfg(physics_profile)]
+                    {
+                        refresh_ns += row_refresh.elapsed().as_nanos();
+                    }
+                    if solve {
+                        visit!(rows[i]);
+                        rows[i].solve_inner(b, c, h, true);
+                        roll(rolls, &rows[i], i, b);
+                        tally!(relaxed, rows[i].width());
+                    }
                 }
             }
             #[cfg(physics_profile)]
-            self.profile.relax(
-                relax,
-                refresh_ns,
-                sub,
-                [refreshed, relaxed],
-                c.relaxation_iterations != 0,
-            );
+            self.profile
+                .relax(relax, refresh_ns, sub, [refreshed, relaxed], solve);
             for _iteration in 1..c.relaxation_iterations {
                 profile_start!(relax);
-                #[cfg(physics_profile)]
-                let mut relaxed = 0;
-                for (i, r) in self.rows.iter_mut().enumerate() {
-                    visit!(r);
-                    r.solve::<true>(b, c, h);
-                    roll(&mut self.rolls, r, i, b);
-                    tally!(relaxed, r);
-                }
-                profile_end!(relax, self.profile, "relax", sub, _iteration, relaxed);
+                let _relaxed = run_solve_pass(
+                    wide,
+                    groups,
+                    sequence,
+                    packs,
+                    rows,
+                    rolls,
+                    b,
+                    vels,
+                    c,
+                    h,
+                    true,
+                    0,
+                    true,
+                    #[cfg(test)]
+                    &mut self.solver_visits,
+                    #[cfg(physics_lanes_check)]
+                    (shadow, pack_aux, lanes::check::Op::Relax, poses),
+                );
+                profile_end!(relax, self.profile, "relax", sub, _iteration, _relaxed);
             }
             if episodes {
                 profile_start!(bounce);
                 #[cfg(physics_profile)]
                 let mut bounced = 0;
-                self.rows.iter_mut().for_each(|r| {
-                    visit!(r);
-                    r.bounce(b, c);
-                    tally!(bounced, r);
-                });
+                if wide {
+                    if any_bounce {
+                        for g in groups {
+                            if g.lanes {
+                                let p = g.pack as usize;
+                                visit!(g, rows);
+                                if pack_aux[p].may_bounce {
+                                    packs[p].bounce(&mut pack_aux[p], vels, b, c);
+                                }
+                                tally!(bounced, g.width(rows));
+                            } else {
+                                let i = g.rows[0];
+                                visit!(rows[i]);
+                                load_ends(rows[i].ids, vels, b);
+                                rows[i].bounce(b, c);
+                                store_ends(rows[i].ids, vels, b);
+                                tally!(bounced, rows[i].width());
+                            }
+                            check!(Bounce, g, |r, b| r.bounce(b, c));
+                        }
+                    } else {
+                        // No row may bounce: neither may the reference's.
+                        #[cfg(physics_lanes_check)]
+                        for g in groups {
+                            check!(Bounce, g, |r, b| r.bounce(b, c));
+                        }
+                    }
+                } else {
+                    for &i in sequence {
+                        visit!(rows[i]);
+                        rows[i].bounce(b, c);
+                        tally!(bounced, rows[i].width());
+                    }
+                }
                 profile_end!(bounce, self.profile, "bounce", sub, 0, bounced);
             }
-            self.ccd.relax_held_supports(b, &self.rows);
+            if self.ccd.holds_supports() {
+                let live = (&packs[..], &pack_aux[..]);
+                relax_held(&mut self.ccd, wide, groups, live, rows, sequence, b, vels);
+            }
+            #[cfg(physics_lanes_check)]
+            if wide {
+                shadow.held(&mut self.ccd, sequence, vels, poses);
+            }
             // A watched step reports each substep's positive normal impulses.
             if let Some(pushes) = &mut self.pushes {
-                record_pushes(pushes, &self.rows);
+                record_pushes(pushes, wide, groups, packs, pack_aux, rows);
+            }
+        }
+        if wide {
+            for (body, vel) in b.iter_mut().zip(vels.iter()) {
+                body.v = vel.v;
+                body.spin = vel.spin;
+            }
+            for (pack, aux) in packs.iter().zip(pack_aux.iter()) {
+                pack.writeback(aux, rows);
+            }
+            #[cfg(physics_lanes_check)]
+            shadow.finish(rows);
+        }
+        if d.swept_colliders != 0 {
+            for body in b.iter() {
+                body.check_sweep_domain(h, f32::INFINITY)?;
             }
         }
         if let Some((pushes, swept)) = self.pushes.as_mut().zip(self.ccd.pushed.as_mut()) {
@@ -750,9 +1014,63 @@ mod relaxation_tests;
 /// watched step; kept out of line, off the unwatched path.
 #[cold]
 #[inline(never)]
-fn record_pushes(pushes: &mut Vec<ManifoldKey>, rows: &[Row]) {
-    let pushed = rows
-        .iter()
-        .filter(|r| r.joint.is_none() && [r.j.x, r.j.y][..r.count].iter().any(|&j| j > 0.));
-    pushes.extend(pushed.map(|r| r.key));
+fn record_pushes(
+    pushes: &mut Vec<ManifoldKey>,
+    wide: bool,
+    groups: &[Group],
+    packs: &[lanes::Pack],
+    pack_aux: &[lanes::PackAux],
+    rows: &[Row],
+) {
+    if wide {
+        for g in groups {
+            if g.lanes {
+                let p = g.pack as usize;
+                let (pack, aux) = (&packs[p], &pack_aux[p]);
+                for k in 0..g.len as usize {
+                    let count = aux.counts[k] as usize;
+                    if [pack.j[0].0[k], pack.j[1].0[k]][..count]
+                        .iter()
+                        .any(|&j| j > 0.)
+                    {
+                        pushes.push(rows[aux.rows[k] as usize].key);
+                    }
+                }
+            } else {
+                let r = &rows[g.rows[0]];
+                if r.joint.is_none() && [r.j.x, r.j.y][..r.count].iter().any(|&j| j > 0.) {
+                    pushes.push(r.key);
+                }
+            }
+        }
+    } else {
+        let pushed = rows
+            .iter()
+            .filter(|r| r.joint.is_none() && [r.j.x, r.j.y][..r.count].iter().any(|&j| j > 0.));
+        pushes.extend(pushed.map(|r| r.key));
+    }
+}
+
+/// Two contacts gathered out of key order in one island and bucket: the
+/// counting sort keeps the gathered order, which the order check refuses.
+#[cfg(test)]
+#[test]
+#[should_panic(expected = "the counted row order differs from the sorted order")]
+fn seeded_rows_gathered_out_of_key_order_are_refused() {
+    let mut s = SolverScratch {
+        bodies: vec![Body::default(); 2],
+        roots: vec![0, 1],
+        ..Default::default()
+    };
+    for low_subshape in [2, 1] {
+        s.rows.push(Row {
+            ids: [0, 1],
+            key: ManifoldKey {
+                low_subshape,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    }
+    s.order_rows(u64::MAX);
 }

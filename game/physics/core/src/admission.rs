@@ -15,10 +15,29 @@ impl FrequencyRange {
     }
 }
 
+/// Inclusive limits of the swept-placement and signed-depth certificates.
+pub const SWEEP_MAX_RATE: f32 = 8_388_608.;
+pub const SWEEP_MAX_COORDINATE: f32 = 2_097_152.;
+pub const SWEEP_MAX_SUPPORT_COORDINATE: f32 = 134_217_728.;
+pub const SWEEP_MIN_RADIUS: f32 = 1. / 1_048_576.;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SweepBound {
+    Rate,
+    Coordinate,
+    SupportCoordinate,
+    SolidRadius,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StepError {
     Invalid(&'static str),
     FrequencyRange(FrequencyRange),
+    SweepDomain {
+        body: crate::EntityKey,
+        bound: SweepBound,
+        value_bits: u64,
+    },
     IncompatiblePrescribedPaths(crate::Pair),
     /// The contacting roots and the prescribed root driving each, in contact order.
     PrescribedSqueeze {
@@ -33,6 +52,17 @@ pub enum StepError {
     },
     SubnormalEnvironment,
 }
+
+/// The magnitudes a body may bring into a step (LLP 1188 D2): a dynamic
+/// body's inverse mass, each term of its inverse inertia, its reach, which
+/// bounds every lever arm, and each component of its linear and angular
+/// velocity. Inside them, with a combined friction coefficient of at most
+/// 2^28, no product in a solver kernel overflows binary32.
+pub const MAX_INVERSE_MASS: f32 = 1048576.0;
+pub const MIN_INVERSE_MASS: f32 = 1.0 / 1048576.0;
+pub const MAX_INVERSE_INERTIA: f32 = 1048576.0;
+pub const MAX_LEVER_ARM: f32 = 65536.0;
+pub const MAX_SPEED: f32 = 16384.0;
 
 /// Check one portable logical capacity before publishing the tick.
 pub fn capacity(

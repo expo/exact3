@@ -1,0 +1,8 @@
+check = "cargo test --offline --manifest-path gpu/vulkan/Cargo.toml --test presentation"
+measured_ms = 190
+budget_ms = 400
+readings_ms = [181, 173, 183, 190, 168]
+
+gate = true
+paths = ["gpu/vulkan", "gpu/device"]
+reason = "Walk a two-window sample through the presentation and generation code with an in-memory queue that tracks native ownership until completion."

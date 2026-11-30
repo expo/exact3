@@ -4,6 +4,10 @@ type Open = fn(&Path, Epoch) -> Result<Sqlite, Refusal>;
 type Maintain = fn(&mut Sqlite) -> Result<bool, Refusal>;
 
 fn shared(dir: &Path, epoch: Epoch) -> Result<Sqlite, Refusal> {
+    SqliteDirectory::open_shared(dir, epoch)
+}
+
+fn ordinary(dir: &Path, epoch: Epoch) -> Result<Sqlite, Refusal> {
     SqliteDirectory.open(dir, epoch)
 }
 
@@ -53,6 +57,9 @@ fn exclusive_opens_are_busy_in_either_order_until_close_or_drop() {
         (shared as Open, exclusive as Open),
         (exclusive, shared),
         (exclusive, exclusive),
+        (ordinary, ordinary),
+        (ordinary, shared),
+        (shared, ordinary),
     ] {
         check_incompatible(first, second, |store| SqliteDirectory.close(store).unwrap()).unwrap();
         check_incompatible(first, second, drop).unwrap();
@@ -121,6 +128,10 @@ impl StoreDirectory for ExclusiveDirectory {
 
     fn open(&self, dir: &Path, epoch: Epoch) -> Result<Sqlite, Refusal> {
         SqliteDirectory::open_exclusive(dir, epoch)
+    }
+
+    fn open_next(&self, dir: &Path) -> Result<(Sqlite, Epoch), Refusal> {
+        SqliteDirectory.open_next(dir)
     }
 
     fn close(&self, store: Sqlite) -> Result<(), Refusal> {

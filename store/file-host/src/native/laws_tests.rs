@@ -160,7 +160,7 @@ fn anchor_kept(base: &Base, store: u128, ops: &[NativeOp]) -> Result<usize, Stri
         }
         let s = read_slots(&slots, store).map_err(|e| format!("{e:?}"))?;
         let anchor = s.roots[s.anchor].unwrap().generation;
-        let first = (0..2)
+        let first = (0..s.heads.len())
             .filter(|&i| s.heads[i].is_some_and(|h| h.root == anchor))
             .min_by_key(|&i| s.heads[i].map(|h| h.generation));
         let unit = at / UNIT;
@@ -199,8 +199,10 @@ fn history_of_roots(defect: Defect) -> Result<usize, String> {
     let mut h = host.open(root.path(), 2).unwrap();
     h.commit(&batch(4, 50), Durability::Strict).unwrap();
     drop(h);
-    drop(host.open(root.path(), 2).unwrap());
-    anchor_kept(&base, store, &take(&host))
+    let reopened = host.open(root.path(), 2);
+    let writes = anchor_kept(&base, store, &take(&host))?;
+    drop(reopened.map_err(|e| format!("{defect:?} reopen: {e:?}"))?);
+    Ok(writes)
 }
 
 /// The anchor laws as far as today's open reaches: a root goes to the older of the two
@@ -213,6 +215,7 @@ fn the_writer_never_writes_over_the_anchor() {
         .expect_err("the seeded root over the anchor must be refused");
     let head = history_of_roots(Defect::HeadOverFirst)
         .expect_err("the seeded head over the anchor's first head must be refused");
+    assert!(seeded.contains("the anchor's") && head.contains("the anchor's"));
     println!("{writes} writes to the slots file; seeds: {seeded}; {head}");
 }
 

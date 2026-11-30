@@ -1,0 +1,9 @@
+flex-intrinsic-keywords	Row Basis FitContent 39 XX XXX shrink 0 Start	2 width 2496 4032
+flex-intrinsic-keywords	Row Basis FitContent 39 XX XXX shrink 0 Stretch	2 width 2496 4032
+flex-intrinsic-keywords	Row Basis MinContent 39 XX XXX shrink 0 Start	1 width 384 0
+flex-intrinsic-keywords	Row Basis MinContent 39 XX XXX shrink 0 Stretch	1 width 384 0
+flex-intrinsic-keywords	Row Basis MinContent 83 XXX X shrink 0 Start	2 width 2112 3392
+flex-intrinsic-keywords	Row Basis MinContent 83 XXX X shrink 0 Stretch	2 width 2112 3392
+flex-intrinsic-keywords	Row Basis MinContent 83 XXX X shrink 4 Start	2 width 2112 3392
+flex-intrinsic-keywords	Row Basis MinContent 83 XXX X shrink 4 Stretch	2 width 2112 3392
+flex-intrinsic-keywords	nested Basis MinContent 153 definite false grow 0	0 height 1920 640

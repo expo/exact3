@@ -2,7 +2,10 @@
 //! Ahead-of-time register compiler for the strict module profile (LLP 1189).
 use exact_js_syntax::{hir::*, Diagnostic, Mode, Options, Result};
 use exact_js_vm_api::{
-    bytecode::{BytecodeArtifact, Constant, Function as Body, HandlerRange, Op},
+    bytecode::{
+        BytecodeArtifact, Constant, Function as Body, HandlerRange, Op, SUSPEND_AWAIT,
+        SUSPEND_DELEGATE, SUSPEND_FORWARD, SUSPEND_START, SUSPEND_YIELD,
+    },
     platform::HostEntry,
     JsRealm,
 };
@@ -16,6 +19,7 @@ mod expression;
 mod intrinsics;
 mod modules;
 mod operands;
+mod optimize;
 mod provenance;
 mod statement;
 mod suspension;
@@ -112,6 +116,7 @@ struct Compiler<'a> {
     /// and spreads are made through their helpers and a `for`-`of` steps
     /// through its protocol (`compile_artifact_with_helpers`).
     helpers: bool,
+    optimize: bool,
     m: &'a Module,
     p: BytecodeArtifact,
     globals: BTreeMap<Id, u32>,
@@ -149,6 +154,7 @@ struct Target {
 }
 struct Frame {
     body: Body,
+    inputs: u32,
     next: Reg,
     locals: BTreeMap<Id, Reg>,
     free: Vec<Id>,
@@ -159,8 +165,15 @@ struct Frame {
     asynchronous: bool,
     /// An async generator's `return` awaits its operand where it stands.
     async_generator: bool,
+    /// A synchronous generator or an async function suspends at `Suspend`
+    /// points, numbered in the order they are emitted from 0, a generator's
+    /// start.
+    suspends: Option<u32>,
     /// The `arguments` binding this function makes at its first use, not at entry.
     lazy_arguments: Option<Id>,
+    /// Local immutable uncaptured `const x = []` bindings allocated only on an
+    /// operation other than `x.length`.
+    lazy_arrays: std::collections::BTreeSet<Id>,
     positions: Vec<Option<(usize, Span)>>,
     /// Bindings proven initialised where the compiler stands, and the order
     /// they were proven in, so a scope's end forgets its own.
@@ -183,6 +196,7 @@ impl Frame {
     fn new(name: &str, args: u32) -> Self {
         Self {
             body: Body::new(name, args.max(1)),
+            inputs: args,
             next: args,
             locals: BTreeMap::new(),
             free: vec![],
@@ -192,7 +206,9 @@ impl Frame {
             derived_receiver: None,
             asynchronous: false,
             async_generator: false,
+            suspends: None,
             lazy_arguments: None,
+            lazy_arrays: Default::default(),
             positions: vec![],
             proven: Default::default(),
             proven_order: vec![],
@@ -225,6 +241,7 @@ impl<'a> Compiler<'a> {
             #[cfg(debug_assertions)]
             seeds: Default::default(),
             helpers: false,
+            optimize: true,
             m,
             p,
             globals,
@@ -416,6 +433,12 @@ impl<'a> Compiler<'a> {
         if self.frame().lazy_arguments == Some(id) {
             return self.lazy_arguments(id);
         }
+        if self.frame().lazy_arrays.contains(&id) {
+            let r = self.frame().locals[&id];
+            self.check(id, r);
+            self.emit(Op::EnsureArray, &[r]);
+            return self.value(Op::Move, &[r]);
+        }
         let r = self.raw_read(id);
         self.check(id, r);
         r
@@ -441,7 +464,11 @@ impl<'a> Compiler<'a> {
         let missing = self.value(Op::StrictEq, &[r, none]);
         let out = self.reg();
         let made = self.jump(Op::JumpIfFalse, &[missing]);
-        let count = self.call_core(b"\0argumentCount", &[]);
+        let count = if self.helpers {
+            self.call_core(b"\0argumentCount", &[])
+        } else {
+            self.value(Op::ArgumentCount, &[])
+        };
         self.emit(Op::Move, &[out, count]);
         let end = self.jump(Op::Jump, &[]);
         self.here(made);
@@ -542,9 +569,12 @@ impl<'a> Compiler<'a> {
         f.locals_end = f.next;
     }
     fn finish(&mut self) -> Result<(u32, Vec<Id>)> {
-        let f = self.frames.pop().unwrap();
+        let mut f = self.frames.pop().unwrap();
         if f.body.reg_count > 65535 {
             return self.err(Span::default(), "Function exceeds 65,535 registers");
+        }
+        if self.optimize && !self.helpers {
+            optimize::simplify(&mut f.body, &mut f.positions, f.inputs);
         }
         let idx = self.p.functions.len() as u32;
         if let Some(provenance) = &mut self.provenance {
@@ -573,6 +603,10 @@ impl<'a> Compiler<'a> {
         self.value(Op::Call, &[target, base, args.len() as u32])
     }
     fn closure(&mut self, fun: &'a Function) -> Result<Reg> {
+        let (idx, free) = self.compile_closure_body(fun)?;
+        self.wrap_closure(fun, idx, &free)
+    }
+    fn compile_closure_body(&mut self, fun: &'a Function) -> Result<(u32, Vec<Id>)> {
         self.frames
             .push(Frame::new("", 1 + fun.params.len() as u32));
         self.frame().derived_receiver = fun.receiver.filter(|_| fun.derived_constructor);
@@ -580,6 +614,9 @@ impl<'a> Compiler<'a> {
         self.frame().async_generator = fun.asynchronous && fun.generator;
         if fun.asynchronous && !fun.generator {
             self.call_core(b"\0asyncStart", &[]);
+            if !self.helpers {
+                self.frame().suspends = Some(0);
+            }
         }
         // A parameter no closure shares and with no dead zone is its argument's register.
         for (i, p) in fun.params.iter().enumerate() {
@@ -639,19 +676,19 @@ impl<'a> Compiler<'a> {
             let rest = self.value(Op::RestArgs, &[1 + fun.params.len() as u32]);
             self.bind(p, rest)?
         }
-        if fun.generator {
-            let start = if fun.asynchronous {
-                b"\0asyncGeneratorStart".as_slice()
-            } else {
-                b"\0generatorStart".as_slice()
-            };
-            self.call_core(start, &[]);
+        if fun.generator && fun.asynchronous {
+            self.call_core(b"\0asyncGeneratorStart", &[]);
+        } else if fun.generator && self.helpers {
+            self.call_core(b"\0generatorStart", &[]);
+        } else if fun.generator {
+            self.frame().suspends = Some(0);
+            let unused = self.reg();
+            self.suspend(unused, SUSPEND_START);
         }
         self.block(&fun.body)?;
         let u = self.value(Op::LoadUndef, &[]);
         self.return_value(u);
-        let (idx, free) = self.finish()?;
-        self.wrap_closure(fun, idx, &free)
+        self.finish()
     }
     fn host_closure(&mut self, fun: &Function, entry: HostEntry<'_>) -> Result<Reg> {
         self.frames.push(Frame::new("", 1 + entry.arguments));

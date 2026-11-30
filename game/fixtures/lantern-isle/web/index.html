@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lantern Isle</title>
+<style>
+:root{color-scheme:dark;background:#17232e;color:#efe8d6;font-family:Georgia,serif}
+main{max-width:960px;margin:4vh auto;padding:0 1rem}
+h1{font-weight:normal;margin:0 0 .5rem}
+canvas{display:block;width:100%;height:auto;aspect-ratio:16/9;background:#222d38}
+p{line-height:1.5;max-width:68ch}
+</style></head><body><main>
+<h1>Lantern Isle</h1>
+<canvas width="960" height="540" aria-label="Four gold lanterns and a supply crate on a terraced island"></canvas>
+<p>Three lanterns mark the ground beneath a ray. The fourth rests where a falling sphere first touches the slope.</p>
+<output aria-live="polite">Opening the island…</output>
+</main>
+<script type="module">
+import { open } from './host.mjs';
+const status = document.querySelector('output');
+window.game = open(document.querySelector('canvas'), {
+  held: new URLSearchParams(location.search).has('held'),
+  onError: message => { status.textContent = message; },
+}).then(async game => {
+  const { signUtf8 } = await game.state();
+  status.textContent = new TextDecoder().decode(Uint8Array.from(signUtf8));
+  return game;
+})
+  .catch(error => { status.textContent = String(error); throw error; });
+</script></body></html>

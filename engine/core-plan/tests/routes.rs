@@ -66,3 +66,130 @@ fn build_routes_select_deep_links_and_keep_the_session_router() {
     session.action(exact_plan::ActionsId(0), &[]).unwrap();
     assert_eq!(session.reader().node_at(0).unwrap().text, "/");
 }
+
+thread_local! {
+    /// The top URL of each router value the product's check was asked about.
+    static ASKED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn top_url(routes: &Routes, value: &Value) -> Option<String> {
+    let router = routes.router(value)?;
+    let tab = router.tabs.iter().find(|t| t.name == router.tab)?;
+    Some(tab.stack.last()?.url.clone())
+}
+
+/// A product's router check that records each value it is asked about and refuses a
+/// router whose top visit is `/p/2`.
+const PRODUCT: exact_core_plan::RouteLinks = exact_core_plan::RouteLinks {
+    router: |_, routes, value| {
+        let url = top_url(routes, value);
+        ASKED.with(|asked| asked.borrow_mut().push(url.clone().unwrap_or_default()));
+        url.is_some_and(|url| url != "/p/2")
+    },
+    ..exact_core_plan::ROUTES
+};
+
+type Session<'p> = exact_core_plan::Session<'p>;
+
+fn booted<'p>(
+    p: &'p exact_plan::Plan,
+    at: &str,
+    routes: exact_core_plan::RouteLinks,
+) -> Result<Session<'p>, String> {
+    let links = exact_core_plan::Links {
+        routes: Some(routes),
+        ..exact_core_link::DYNAMIC.in_column(exact_core_plan::StyleColumn::Web)
+    };
+    exact_core_plan::boot_selected(p, 1, Default::default(), at, 0., links)
+}
+
+fn top(session: &Session<'_>) -> String {
+    let (routes, value) = session.route().unwrap();
+    top_url(routes, value).unwrap()
+}
+
+fn action(p: &exact_plan::Plan, name: &str) -> exact_plan::ActionsId {
+    let at = p.actions.iter().position(|r| p.str(r.name) == name);
+    exact_plan::ActionsId(at.unwrap() as u32)
+}
+
+/// One way a router value enters a session: bring a router whose top visit is the URL
+/// into a session of the product, and answer whether it was admitted and the top URL the
+/// session then holds (none when no session stands).
+type Entry = fn(&exact_plan::Plan, &str) -> (bool, Option<String>);
+
+/// A session of the product open at `/`, with nothing yet asked of its check.
+fn home(p: &exact_plan::Plan) -> Session<'_> {
+    let session = booted(p, "/", PRODUCT).unwrap();
+    ASKED.with(|asked| asked.borrow_mut().clear());
+    session
+}
+
+/// Every place a router value enters a session. The core keeps no session to restore: a
+/// restored session is a boot at the location a session held, so it is the first entry
+/// again, reached from a location another product's session committed.
+const ENTRIES: [(&str, Entry); 5] = [
+    ("first open", |p, url| match booted(p, url, PRODUCT) {
+        Ok(session) => (true, Some(top(&session))),
+        Err(_) => (false, None),
+    }),
+    ("navigation", |p, url| {
+        let mut session = home(p);
+        let next = Routes::new(p).unwrap().launch(url).unwrap();
+        let admitted = session.set_route(next, None).is_ok();
+        (admitted, Some(top(&session)))
+    }),
+    ("a written router", |p, url| {
+        let mut session = home(p);
+        let admitted = session.action(action(p, "take"), &[Value::str(url)]);
+        (admitted.is_ok(), Some(top(&session)))
+    }),
+    ("a reply", |p, url| {
+        let mut session = home(p);
+        session
+            .action(action(p, "ask"), &[Value::str(url)])
+            .unwrap();
+        let [call] = session.take_calls().try_into().ok().expect("one send");
+        assert!(ASKED.with(|asked| asked.borrow().is_empty()));
+        let admitted = session.settle_work(call.capability, Some(Value::Number(1.)));
+        (admitted.is_ok(), Some(top(&session)))
+    }),
+    ("a restored session", |p, url| {
+        let mut kept = booted(p, "/", exact_core_plan::ROUTES).unwrap();
+        kept.action(action(p, "take"), &[Value::str(url)]).unwrap();
+        ASKED.with(|asked| asked.borrow_mut().clear());
+        match booted(p, &top(&kept), PRODUCT) {
+            Ok(session) => (true, Some(top(&session))),
+            Err(_) => (false, None),
+        }
+    }),
+];
+
+/// A router value enters a session at its first open, by a navigation, by an action's
+/// write, by the continuation of a reply and by a restored session's boot, and each of
+/// them asks the product's router check about that value before it is installed: the
+/// refused one is nowhere committed, and the admitted one is everywhere.
+#[test]
+fn every_entry_of_a_router_value_passes_the_products_check() {
+    let p = contract::compile(
+        "routes nav\n  tab home \"/\"\n    post \"/p/:id\"\n\ncomponent App\n  state wanted = \"/\"\n  mutation next as shape number then follow\n  action take(v: string)\n    nav = push(nav, v)\n  action ask(v: string)\n    wanted = v\n    send next = read()\n  action follow\n    nav = push(nav, wanted)\n  view\n    text top(nav).url\n",
+    )
+    .unwrap();
+    for (name, entry) in ENTRIES {
+        for (url, admitted) in [("/p/3", true), ("/p/2", false)] {
+            ASKED.with(|asked| asked.borrow_mut().clear());
+            let (found, then) = entry(&p, url);
+            let asked = ASKED.with(|asked| asked.borrow().clone());
+            assert!(
+                asked.iter().any(|a| a == url),
+                "{name} {url}: asked {asked:?}"
+            );
+            assert_eq!(found, admitted, "{name} {url}");
+            let boots = matches!(name, "first open" | "a restored session");
+            let kept = (!boots).then(|| "/".to_string());
+            let expected = if admitted { Some(url.into()) } else { kept };
+            assert_eq!(then, expected, "{name} {url}");
+        }
+    }
+    println!("ROUTER entries checked: {}", ENTRIES.len());
+}

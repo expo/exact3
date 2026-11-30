@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 /// Native futures of wgpu are ready when made; this never waits.
 #[cfg(feature = "wgpu")]
-fn ready<T>(future: impl std::future::Future<Output = T>) -> Result<T, String> {
+pub(crate) fn ready<T>(future: impl std::future::Future<Output = T>) -> Result<T, String> {
     match std::pin::pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
         Poll::Ready(value) => Ok(value),
         Poll::Pending => Err("a device request is pending; fix: run on a native backend".into()),
@@ -133,9 +133,9 @@ pub trait Screen: Device {
 #[cfg(feature = "wgpu")]
 const SURFACE: exact_gpu_device::SurfaceId = exact_gpu_device::SurfaceId(VIEW.0);
 
-/// Which executor a binary presents through. It is chosen at build, by the entry
-/// point the binary calls (`run` for wgpu, `metal::run` for the Metal executor),
-/// and only the chosen one's code is linked.
+/// Which executor a binary presents through. A binary names one by the entry
+/// point it calls (`run_with` for any, `metal::run` for the Metal executor), and
+/// then only that one's code is linked; `run` is the host's choice for the system.
 pub trait Executor: 'static {
     type Screen: Screen;
     /// What the main thread makes windows' surfaces with.
@@ -158,7 +158,7 @@ pub trait Executor: 'static {
     fn offscreen(pixels: [u32; 2]) -> Result<Gpu<Self::Screen>, String>;
 }
 
-/// The wgpu executor, the default where a binary calls `run`.
+/// The wgpu executor: `run`'s everywhere but on a Mac the Metal screen serves.
 #[cfg(feature = "wgpu")]
 pub struct Wgpu;
 

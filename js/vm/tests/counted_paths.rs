@@ -521,27 +521,28 @@ const LAWS: &[Law] = &[
     // A class field defined under a new key on a plain instance is an
     // ordinary add, and from fuel schedule 7 the key found new is not looked
     // up again: constructing an instance with two fields and reading one
-    // takes at most 57.5 handle lookups (56.4 measured, the empty shape
-    // answering before its key's bytes are read; looking the key up again
-    // takes 59.4, the general define path 82.4).
+    // takes at most 51.5 lookups per instance plus setup. Direct field
+    // definitions take 50.4 per instance at size 512. Looking the key up
+    // again takes 53.4, and the descriptor path takes 76.4.
     Law {
         name: "handle lookups of two class fields",
         sizes: [64, 512],
         read: |n, seed| {
             let lookups = counted(FIELDS, n, seed, |c| c.handle_lookups.get());
-            (lookups, 115 * n as u64 / 2 + 64)
+            (lookups, 103 * n as u64 / 2 + 64)
         },
         seeds: &[Seed::FieldDefine, Seed::FieldLookup],
     },
     // A method call on an instance reads its storage and prototype with a
-    // lookup each, and caches the closure target: an iteration takes at most
-    // 21.5 lookups (21 measured; checking the instance's kind first takes 22).
+    // lookup each: an iteration takes at most 20.5 lookups (20 measured, the
+    // built-in function's own slot read in the run loop; checking the
+    // instance's kind first takes 21).
     Law {
         name: "handle lookups of an instance's method call",
         sizes: [64, 512],
         read: |n, seed| {
             let lookups = counted(METHODS, n, seed, |c| c.handle_lookups.get());
-            (lookups, 43 * n as u64 / 2 + 16)
+            (lookups, 41 * n as u64 / 2 + 16)
         },
         seeds: &[Seed::InstanceRead],
     },
@@ -706,9 +707,14 @@ fn seeded_short_calls_use_no_vector_and_helpers_need_no_name_search() {
             Seed::ArgumentVector,
             (|c: &Counts| c.argument_vectors.get()) as fn(&Counts) -> u64,
         ),
-        (FIELDS, Seed::HelperSearch, |c: &Counts| {
-            c.helper_searches.get()
-        }),
+        // Exponentiation calls a cached core helper once per iteration.
+        (
+            "export function main(n) {
+                let k = 0; for (let i = 0; i < n; i++) k += i ** 0; return k;
+            }",
+            Seed::HelperSearch,
+            |c: &Counts| c.helper_searches.get(),
+        ),
     ] {
         for n in [64, 512] {
             for mutation in [None, Some(seed)] {

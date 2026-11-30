@@ -192,7 +192,13 @@ fn mirrored(seed: Option<Seed>, steps: u32) -> Check {
 }
 
 #[test]
-fn a_mirror_kept_from_the_changed_subtrees_is_exact_through_ten_thousand_operations() {
+fn a_mirror_kept_from_the_changed_subtrees_is_exact_through_two_thousand_operations() {
+    mirrored(None, 2_000).unwrap();
+}
+
+#[test]
+#[ignore = "the wide run, hourly"]
+fn wide_a_mirror_kept_from_the_changed_subtrees_is_exact_through_ten_thousand_operations() {
     mirrored(None, 10_000).unwrap();
 }
 

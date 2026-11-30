@@ -12,6 +12,17 @@ fn run_with_partner(
     gap: f32,
     partner: Option<(f32, bool)>,
 ) -> (f64, f64, f64, usize) {
+    observation(kind, tilt, spin, gap, partner, false)
+}
+
+fn observation(
+    kind: usize,
+    tilt: f32,
+    spin: Vec3,
+    gap: f32,
+    partner: Option<(f32, bool)>,
+    retain_rate: bool,
+) -> (f64, f64, f64, usize) {
     let mut sim = scene();
     let q = Quat::from_axis_angle(Vec3::Z, tilt);
     let offset = if kind == 4 {
@@ -151,6 +162,11 @@ fn run_with_partner(
                 .unwrap()
         };
         let (before, after, n) = (local(b.spin), local(end[i].spin), local(n));
+        let after = if retain_rate {
+            n.map(|v| v * dot(before, n) / dot(n, n))
+        } else {
+            after
+        };
         let axial_momentum = dot(inertia(before), n);
         let axial_inertia = dot(inertia(n), n);
         let target = if kind == 0 {
@@ -219,4 +235,17 @@ fn clamp_law_spinning_shapes_on_successive_normals() {
         }
     }
     assert!(reached.into_iter().all(|v| v > 0), "{reached:?}");
+}
+
+#[test]
+#[should_panic(expected = "rotational energies")]
+fn clamp_law_oracle_refuses_retaining_angular_velocity() {
+    observation(
+        1,
+        std::f32::consts::FRAC_PI_4,
+        Vec3::new(1., 1., 0.),
+        0.006,
+        None,
+        true,
+    );
 }

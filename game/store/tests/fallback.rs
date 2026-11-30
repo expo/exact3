@@ -304,3 +304,305 @@ fn fallback_marks_and_captures_follow_both_columns() {
     assert_eq!(opened.get::<DerivedVal>(e1).unwrap().0, 20);
     assert_eq!(opened.get::<DerivedVal>(e2).unwrap().0, 3);
 }
+
+/// The panic of `refused` on a store whose entities 0 and 1 have a `Source` and
+/// a `Tag`, 1 has its own `DerivedVal`, and 2 has a `Source` alone; `None` when it
+/// ran. A refusal poisons nothing, but each runs on a fresh store.
+fn refusal(refused: impl FnOnce(&Store, [Entity; 3])) -> Option<String> {
+    let (s, es) = three();
+    let caught = catch_unwind(AssertUnwindSafe(|| refused(&s, es)));
+    caught.err().map(|panic| {
+        let text = panic.downcast_ref::<String>().cloned();
+        text.or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_default()
+    })
+}
+
+fn three() -> (Store, [Entity; 3]) {
+    let mut s = store(64);
+    let e0 = s.spawn((Source(10), Tag(1)));
+    let e1 = s.spawn((Source(20), DerivedVal(200), Tag(2)));
+    let e2 = s.spawn(Source(30));
+    (s, [e0, e1, e2])
+}
+
+/// Each entity's `Source` after `edit` on a fresh store.
+fn sources_after(edit: impl FnOnce(&Store, [Entity; 3])) -> Vec<u32> {
+    let (s, es) = three();
+    edit(&s, es);
+    es.iter().map(|&e| s.get::<Source>(e).unwrap().0).collect()
+}
+
+/// Whether a refusal names both columns and says each phrase.
+fn names_both(found: &Option<String>, phrases: &[&str]) -> Result<(), String> {
+    let m = found.as_deref().ok_or("it ran")?;
+    if !(m.contains("`DerivedVal`") && m.contains("`Source`")) {
+        return Err(format!("it names one column: {m}"));
+    }
+    match phrases.iter().find(|p| !m.contains(**p)) {
+        Some(p) => Err(format!("it does not say {p:?}: {m}")),
+        None => Ok(()),
+    }
+}
+
+/// A `with` filter on the column read through the fallback, on a query that
+/// writes the source, is told to write in a query that does not read it; run
+/// as written, with its holds unchecked, the refused query writes exactly the
+/// rows that query writes.
+#[test]
+fn a_with_filter_through_the_fallback_is_told_to_write_without_it_and_that_writes_the_same_rows() {
+    let found = refusal(|s, _| {
+        s.query::<&mut Source>()
+            .with::<DerivedVal>()
+            .for_each(|mut v| v.0 += 1);
+    });
+    let phrases = [
+        "a query that reads `DerivedVal` and writes `Source` is refused",
+        "then write `Source` in a second query that does not read `DerivedVal`",
+    ];
+    names_both(&found, &phrases).unwrap();
+    let dropped = sources_after(|s, _| s.query::<&mut Source>().for_each(|mut v| v.0 += 1));
+    assert_eq!(dropped, [11, 21, 31]);
+    #[cfg(debug_assertions)]
+    assert_eq!(as_refused(true), dropped);
+}
+
+/// A `without` filter there is told the query writes nothing and to remove it;
+/// run as written, the refused query writes no row, as removing it does. So is
+/// one whose terms read the column too, which a read of its own first does not
+/// help.
+#[test]
+fn a_without_filter_through_the_fallback_is_told_the_query_writes_nothing() {
+    let phrases = [
+        "`.without::<DerivedVal>()` is refused",
+        "it writes nothing",
+        "remove the query",
+    ];
+    let alone = refusal(|s, _| {
+        s.query::<&mut Source>()
+            .without::<DerivedVal>()
+            .for_each(|mut v| v.0 += 1);
+    });
+    let read_too = refusal(|s, _| {
+        s.query::<(&mut Source, Option<&DerivedVal>)>()
+            .without::<DerivedVal>()
+            .for_each(|(mut v, _)| v.0 += 1);
+    });
+    for found in [alone, read_too] {
+        names_both(&found, &phrases).unwrap();
+        assert!(!found.unwrap().contains("in a second query"));
+    }
+    let removed = sources_after(|_, _| {});
+    assert_eq!(removed, [10, 20, 30]);
+    #[cfg(debug_assertions)]
+    assert_eq!(as_refused(false), removed);
+}
+
+/// The refused query of the two tests above, `with` or `without` the column read
+/// through the fallback, run with its holds unchecked.
+#[cfg(debug_assertions)]
+fn as_refused(with: bool) -> Vec<u32> {
+    sources_after(|s, _| {
+        // SAFETY: the query reads no row of the column it writes.
+        unsafe { s.work().inject_unsound(Fault::NoQueryHoldCheck) };
+        let q = s.query::<&mut Source>();
+        match with {
+            true => q.with::<DerivedVal>().for_each(|mut v| v.0 += 1),
+            false => q.without::<DerivedVal>().for_each(|mut v| v.0 += 1),
+        }
+    })
+}
+
+/// A query that writes every row of the source (a dense run) meets a query of
+/// the column read through it, in either order: the refusal says to end the
+/// first, and suggests no filter, which no filter could follow here. Ended
+/// first, the read and then the same write run. With its holds unchecked the
+/// refused code is refused still, by the same row and before the read reaches
+/// a row: a slice is the store's own reference for the whole of its call, and
+/// no fault lets a second hold meet it. What it meant is what it writes with
+/// the write made by rows, whose guards the unchecked run can keep apart.
+#[test]
+fn a_hold_on_every_row_is_told_to_end_the_first() {
+    let dense = |s: &Store, filtered: bool| {
+        s.query::<&mut Source>().for_each_run(|_, rows| {
+            match filtered {
+                true => s.query::<&DerivedVal>().without::<Tag>().for_each(|_| {}),
+                false => s.query::<&DerivedVal>().for_each(|_| {}),
+            }
+            rows.iter_mut().for_each(|v| v.0 += 1);
+        })
+    };
+    let phrases = [
+        "meets another hold of `Source`",
+        "end the first before the second begins",
+    ];
+    for filtered in [false, true] {
+        let found = refusal(|s, _| dense(s, filtered));
+        names_both(&found, &phrases).unwrap();
+        assert!(!found.unwrap().contains(".without::<"));
+    }
+    let reversed = refusal(|s, _| {
+        s.query::<&DerivedVal>().for_each(|_| {
+            s.query::<&mut Source>().for_each_run(|_, _| {});
+        });
+    });
+    names_both(&reversed, &phrases).unwrap();
+    let ended = sources_after(|s, _| {
+        s.query::<&DerivedVal>().for_each(|_| {});
+        s.query::<&mut Source>().for_each_run(|_, rows| {
+            rows.iter_mut().for_each(|v| v.0 += 1);
+        });
+    });
+    assert_eq!(ended, [11, 21, 31]);
+    #[cfg(debug_assertions)]
+    {
+        for filtered in [false, true] {
+            let found = refusal(|s, _| {
+                // SAFETY: no guard is dereferenced under the fault.
+                unsafe { s.work().inject_unsound(Fault::NoQueryHoldCheck) };
+                dense(s, filtered)
+            });
+            names_both(&found, &phrases).unwrap();
+        }
+        let by_rows = sources_after(|s, _| {
+            // SAFETY: each row's guard is dereferenced after the inner query,
+            // whose items are dropped, has ended.
+            unsafe { s.work().inject_unsound(Fault::NoQueryHoldCheck) };
+            s.query::<&mut Source>().for_each(|mut v| {
+                s.query::<&DerivedVal>().for_each(|_| {});
+                v.0 += 1;
+            })
+        });
+        assert_eq!(by_rows, ended);
+    }
+    // Two row queries: the same advice, though a filter parts them.
+    let two = refusal(|s, _| {
+        s.query::<(&mut Source, &Tag)>().for_each(|_| {
+            s.query::<&DerivedVal>().for_each(|_| {});
+        });
+    });
+    names_both(&two, &phrases).unwrap();
+    assert!(!two.unwrap().contains(".without::<"));
+    let parted = refusal(|s, _| {
+        s.query::<(&mut Source, &Tag)>().for_each(|_| {
+            s.query::<&DerivedVal>().without::<Tag>().for_each(|_| {});
+        });
+    });
+    assert_eq!(parted, None);
+}
+
+/// A query that reads the source and the column read through it holds the
+/// source for both, whichever term comes first: a write of the source's row
+/// inside it is refused naming both columns, in either order.
+#[test]
+fn a_hold_another_term_took_records_the_fallback_in_every_order() {
+    let phrases = ["`Source` of entity 0v0 cannot be written while `DerivedVal` is read"];
+    let first = refusal(|s, [e0, ..]| {
+        s.query::<(&Source, &DerivedVal)>()
+            .for_each_entity(|e, _| drop(s.get_mut::<Source>(e).filter(|_| e == e0)));
+    });
+    let second = refusal(|s, [e0, ..]| {
+        s.query::<(&DerivedVal, &Source)>()
+            .for_each_entity(|e, _| drop(s.get_mut::<Source>(e).filter(|_| e == e0)));
+    });
+    let filtered = refusal(|s, [e0, ..]| {
+        s.query::<&Source>()
+            .with::<DerivedVal>()
+            .for_each_entity(|e, _| drop(s.get_mut::<Source>(e).filter(|_| e == e0)));
+    });
+    for found in [first, second, filtered] {
+        names_both(&found, &phrases).unwrap();
+    }
+}
+
+/// Pages, and a development watch, of the column read through the fallback,
+/// while the source is written: refused naming both, and told to end the write,
+/// after which they read.
+#[test]
+fn a_read_of_every_row_through_the_fallback_names_both_columns() {
+    let phrases = [
+        "`DerivedVal` cannot be read whole while `Source` is written",
+        "end the write",
+    ];
+    let by_pages = refusal(|s, [e0, ..]| {
+        let _write = s.get_mut::<Source>(e0);
+        drop(s.pages::<DerivedVal>());
+    });
+    names_both(&by_pages, &phrases).unwrap();
+    let in_a_query = refusal(|s, _| {
+        s.query::<&mut Source>()
+            .for_each(|_| drop(s.pages::<DerivedVal>()));
+    });
+    names_both(&in_a_query, &phrases).unwrap();
+    #[cfg(debug_assertions)]
+    {
+        let by_a_watch = refusal(|s, [e0, ..]| {
+            let _write = s.get_mut::<Source>(e0);
+            let slot = s.slot::<DerivedVal>();
+            s.column_encoded(slot, e0.index, std::panic::Location::caller());
+        });
+        names_both(&by_a_watch, &phrases).unwrap();
+    }
+    let ended = refusal(|s, [e0, ..]| {
+        drop(s.get_mut::<Source>(e0));
+        let pages = s.pages::<DerivedVal>();
+        assert_eq!(pages.len(), 1);
+    });
+    assert_eq!(ended, None);
+}
+
+/// The checks above refuse the sentences this change replaced: the one that told
+/// a `without` filter to drop it, and the one that named `Source` alone.
+#[test]
+fn seeded_the_replaced_sentences_are_refused() {
+    let filter = "the query at a.rs:1 writes `Source` and filters on `DerivedVal`, which \
+                  falls back to `Source` where it has no row of its own, so every row the \
+                  query writes is a row of `DerivedVal`: `.with::<DerivedVal>()` keeps them \
+                  all and `.without::<DerivedVal>()` none, so drop the filter";
+    let without = ["`.without::<DerivedVal>()` is refused", "remove the query"];
+    assert!(names_both(&Some(filter.into()), &without).is_err());
+    let pages = "`Source` is written by the borrow at a.rs:1, so it cannot be read by pages \
+                 at a.rs:2: end the write first";
+    let whole = ["cannot be read whole while `Source` is written"];
+    assert!(names_both(&Some(pages.into()), &whole)
+        .unwrap_err()
+        .contains("names one column"));
+}
+
+/// A query's words inspected count every presence word it reads: on a page
+/// where both columns are allocated, the coverage scan reads each word of both
+/// pages, and a page whose own rows do not cover the fallback's reads both in
+/// every word it matches. A wasm32 build makes no scan and reads both.
+#[test]
+#[cfg(debug_assertions)]
+fn the_coverage_scan_is_counted_as_words_inspected() {
+    let counted = |own_every: bool| {
+        let mut s = store(512);
+        for i in 0..512u32 {
+            let e = s.spawn(Source(i));
+            if own_every || i % 2 == 0 {
+                s.insert(e, DerivedVal(i));
+            }
+        }
+        s.work().reset();
+        s.query::<&DerivedVal>().for_each(|_| {});
+        s.work().counters().words_inspected()
+    };
+    // Covered: 8 words of each page scanned, then 8 matched from the own page.
+    // Not covered: the same scan, then 8 matched from each page. On wasm32,
+    // which scans nothing, both match 8 words from each page.
+    let (covered, mixed) = match cfg!(target_arch = "wasm32") {
+        true => (16, 16),
+        false => (8 + 8 + 8, 8 + 8 + 16),
+    };
+    assert_eq!(counted(true), covered);
+    assert_eq!(counted(false), mixed);
+    // No own page: the fallback's words alone, and no scan.
+    let mut s = store(512);
+    for i in 0..512 {
+        s.spawn(Source(i));
+    }
+    s.work().reset();
+    s.query::<&DerivedVal>().for_each(|_| {});
+    assert_eq!(s.work().counters().words_inspected(), 8);
+}

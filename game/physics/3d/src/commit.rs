@@ -9,6 +9,7 @@ pub(crate) fn finalize(
     let l = *w.resource::<Limits>();
     let mut report = StepReport {
         scalar_visits: s.visits,
+        uncertified_prescribed: s.ccd.uncertified_prescribed,
         ..StepReport::default()
     };
     let mut work = Work::default();
@@ -130,6 +131,9 @@ pub(crate) fn finalize(
     d.saved_pairs = None;
     profile_end!(verify, s.profile, "commit validation", work.constraint_rows);
     profile_start!(bodies);
+    for e in d.holds.drain(..) {
+        w.insert(e, KinematicTarget::default());
+    }
     d.movers.clear();
     for mut b in s.bodies.drain(..) {
         let e = b.id.to_entity();
@@ -190,9 +194,8 @@ pub(crate) fn finalize(
         d.joints.retain(|(id, _)| *id != e);
         w.despawn(e);
     }
-    // Joint impulses are published in gathered order, whatever order solved them.
-    let joints = s.wide.then_some(&s.joints[..]);
-    solver::joint_rows(&s.rows, joints, |r| {
+    // Joint impulses are published in gathered order, which `s.rows` preserves.
+    for r in &s.rows {
         if let Some(e) = r.joint {
             let impulse = norm_zero(r.j[0]);
             if w.get::<JointImpulse3D>(e)
@@ -201,7 +204,7 @@ pub(crate) fn finalize(
                 set(w, e, JointImpulse3D { impulse });
             }
         }
-    });
+    }
     for &k in remove.iter() {
         w.resource_mut::<ManifoldMetas3D>().0.remove(&k);
         w.resource_mut::<ManifoldImpulses3D>().0.remove(&k);

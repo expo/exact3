@@ -1,5 +1,8 @@
 //! The generated runs of the sliding instrument and the surfaces they cross.
-use super::common::*;
+use super::common::{self, *};
+#[path = "../common/field.rs"]
+mod field;
+use field::{field_scene, Heightfield};
 
 pub const FLAT_CASES: usize = 384;
 pub const CURVED_CASES: usize = 192;
@@ -369,12 +372,46 @@ fn hex_prism() -> ConvexHull3D {
 }
 impl Run {
     pub fn new(case: &Case, surface: Surface) -> Self {
-        let mut sim = scene();
+        Self::on_surface(case, surface, false)
+    }
+    pub fn on_surface(case: &Case, surface: Surface, field: bool) -> Self {
+        let mut sim = if field { field_scene() } else { scene() };
         let (body, ground) = sim.edit(|w| {
             let mut meshes = Vec::new();
             let ground = match surface {
                 Surface::Slab => {
                     meshes.push(slab());
+                    body(w, 0., 0., 0, circle(1.))
+                }
+                Surface::Flat(_) if field => {
+                    let (n, origin) = if case.recorded {
+                        (8, 0.)
+                    } else {
+                        (2 * HALF as u32, -HALF as f32)
+                    };
+                    let heights: Vec<_> = (0..=n)
+                        .flat_map(|_| {
+                            (0..=n).map(|x| if case.raised && x == 3 { 0.05 } else { 0. })
+                        })
+                        .collect();
+                    meshes.push(
+                        TriMesh3D::heightfield([n, n], [origin; 2], [1.; 2], &heights).unwrap(),
+                    );
+                    body(w, 0., 0., 0, circle(1.))
+                }
+                Surface::Valley(valley) if field => {
+                    let heights: Vec<_> = (0..=32)
+                        .flat_map(|_| (-NODES..=NODES).map(|k| valley.node(k)[1] as f32))
+                        .collect();
+                    meshes.push(
+                        TriMesh3D::heightfield(
+                            [2 * NODES as u32, 32],
+                            [valley.node(-NODES)[0] as f32, -16.],
+                            [valley.width as f32, 1.],
+                            &heights,
+                        )
+                        .unwrap(),
+                    );
                     body(w, 0., 0., 0, circle(1.))
                 }
                 Surface::Flat(_) if case.recorded => {

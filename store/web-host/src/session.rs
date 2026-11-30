@@ -57,6 +57,14 @@ impl Session {
                 self.fields[0] = version.into();
                 9
             }
+            Refusal::DifferentStoreKind { found } => {
+                self.fields[0] = match found {
+                    exact_store_api::StoreKind::NumberedFiles => 1,
+                    exact_store_api::StoreKind::NativeFileDirectory => 2,
+                    exact_store_api::StoreKind::Sqlite => 2,
+                };
+                9
+            }
             Refusal::CannotRecover(reason) => self.explain(reason, 10),
         }
     }

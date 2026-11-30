@@ -363,3 +363,46 @@ fn an_added_hull_replacing_a_supporting_part_wakes_exactly_what_it_touches() {
         assert_eq!(woken, [true, true, false], "{name}");
     }
 }
+
+#[test]
+fn unrepresentable_prism_dimensions_name_the_repair() {
+    for (radius, half_height) in [
+        (0., 1.),
+        (1., f32::INFINITY),
+        (1e-30, 1e-30),
+        (f32::MAX, 1.),
+    ] {
+        assert!(matches!(
+            ConvexHull3D::prism(radius, half_height),
+            Err(StepError::Invalid(reason)) if reason.contains("prism") && reason.contains(". ")
+        ));
+    }
+}
+
+/// Inspect the sealed vertices, independently of the recipe's trigonometry.
+/// The farthest corner and nearest side bound every horizontal direction.
+#[test]
+fn every_prism_side_meets_the_recorded_radial_error() {
+    use exact_game_data::{Data, Reader};
+    for radius in [0.03125, 0.4, 8., 1024.] {
+        let height = radius * 0.75;
+        let hull = ConvexHull3D::prism(radius, height).unwrap();
+        let bytes = exact_game_data::encode(&hull);
+        let mut reader = Reader::new(&bytes);
+        let vertices = Vec::<Vec3>::decode(&mut reader).unwrap();
+        let faces = Vec::<Vec<u32>>::decode(&mut reader).unwrap();
+        assert_eq!((vertices.len(), faces.len()), (48, 26));
+        let r = f64::from(radius);
+        let allowance = 4. * f64::from(f32::EPSILON) * r;
+        let inradius = r * (std::f64::consts::PI / 24.).cos();
+        for (i, &v) in vertices[..24].iter().enumerate() {
+            let next = vertices[(i + 1) % 24];
+            let [x, z, u, w] = [v.x, v.z, next.x, next.z].map(f64::from);
+            assert!((x.hypot(z) - r).abs() <= allowance);
+            let mid_side = (x * w - z * u).abs() / (u - x).hypot(w - z);
+            assert!((mid_side - inradius).abs() <= allowance);
+            assert_eq!(v.y, -height);
+            assert_eq!(vertices[i + 24], Vec3::new(v.x, height, v.z));
+        }
+    }
+}

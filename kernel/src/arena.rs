@@ -162,6 +162,10 @@ pub struct NodeArena {
     text_revisions: Vec<TextRevisions>,
     text_domain: TextDomain,
     text_serial: u64,
+    /// Rows a walk of every slot was handed and rows a copy of the arena took: work in
+    /// proportion to the tree, counted in development builds for the laws that bound it.
+    #[cfg(debug_assertions)]
+    walked: std::sync::atomic::AtomicUsize,
 }
 
 impl Clone for NodeArena {
@@ -232,6 +236,8 @@ impl Clone for NodeArena {
             text_domain: TextDomain::default(),
             text_serial: 0,
             kept: crate::style::wide::Keep::of(|m| self.wide_colors_shared(m)),
+            #[cfg(debug_assertions)]
+            walked: (self.count_walk() + self.live.len()).into(),
         }
     }
 }
@@ -509,7 +515,23 @@ impl NodeArena {
 
     /// Every live slot, ascending.
     pub fn iter_live(&self) -> impl Iterator<Item = u32> + '_ {
+        #[cfg(debug_assertions)]
+        self.count_walk();
         (0..self.live.len() as u32).filter(move |s| self.live[*s as usize])
+    }
+
+    /// Count one pass over every slot; the rows counted before it.
+    #[cfg(debug_assertions)]
+    fn count_walk(&self) -> usize {
+        let order = std::sync::atomic::Ordering::Relaxed;
+        self.walked.fetch_add(self.live.len(), order)
+    }
+
+    /// Rows handed to walks of every slot and taken by copies of the arena so far.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn rows_walked(&self) -> usize {
+        self.walked.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Whether `ancestor` is a proper ancestor of `node`.

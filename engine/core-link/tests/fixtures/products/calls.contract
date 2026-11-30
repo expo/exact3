@@ -1,0 +1,13 @@
+fn years(v: option<number>): string = match v { case some(n) => n.toString(), case none => "none" }
+
+component App
+  state word = " Straße "
+  state n = 3
+  state born = "2024-02-29"
+  state label = ""
+  action refresh
+    label = `${word.trim().toUpperCase()} ${formatDecimal(round(n * 105), 2)} ${sin(n).toFixed(3)}`
+  view
+    view
+      text label
+      text `${formatDate(born, 0, "medium")} ${years(calendarDiff(born, "2026-03-01", "years"))}`

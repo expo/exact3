@@ -35,21 +35,10 @@ one_minute_load() {
 	printf '%s\n' "$1" | awk '{ value = $(NF - 2); gsub(",", "", value); print value }'
 }
 
-reported_executable() {
+artifact() {
 	name=$1
-	messages=$2
-	lines=$(awk -v name="$name" 'index($0, "\"reason\":\"compiler-artifact\"") && index($0, "\"name\":\"" name "\"") && index($0, "\"kind\":[\"bin\"") { print }' "$messages")
-	count=$(printf '%s\n' "$lines" | awk 'NF { n++ } END { print n + 0 }')
-	[ "$count" -eq 1 ] || {
-		echo "one Cargo executable for $name; found $count" >&2
-		return 2
-	}
-	path=$(printf '%s\n' "$lines" | sed -n 's/.*"executable":"\([^"\\]*\)".*/\1/p')
-	[ -n "$path" ] || {
-		echo "Cargo reported an executable path for $name that the shell cannot decode safely; fix: use a checkout and target path without quotes, backslashes or control characters" >&2
-		return 2
-	}
-	printf '%s\n' "$path"
+	shift
+	bun "$game/scripts/artifact.mjs" --name "$name" --kind bin --executable -- "$@"
 }
 
 build() {
@@ -110,20 +99,10 @@ build() {
 	EOF
 	# The game workspace's lock pins what exact2 resolves for its renderer.
 	[ -f "$harness/Cargo.lock" ] || cp "$EXACT2/game/Cargo.lock" "$harness/Cargo.lock"
-	messages=$(mktemp "${TMPDIR:-/tmp}/exact-game-compare-frame.XXXXXX")
-	trap 'rm -f "$messages"' EXIT HUP INT TERM
-	if ! (cd "$harness" && CARGO_TARGET_DIR="$CMP_TARGET" cargo "+$toolchain" build --release --offline --message-format=json-render-diagnostics) >"$messages"; then
-		cat "$messages" >&2
-		exit 1
-	fi
-	cp "$(reported_executable compare-exact2-frame "$messages")" "$exact2_bin"
-	if ! cargo build --release --manifest-path "$game/Cargo.toml" -p exact-game-compare --message-format=json-render-diagnostics >"$messages"; then
-		cat "$messages" >&2
-		exit 1
-	fi
-	cp "$(reported_executable exact-game-compare "$messages")" "$exact3_bin"
-	rm -f "$messages"
-	trap - EXIT HUP INT TERM
+	binary=$(cd "$harness" && CARGO_TARGET_DIR="$CMP_TARGET" artifact compare-exact2-frame "+$toolchain" build --release --offline)
+	cp "$binary" "$exact2_bin"
+	binary=$(artifact exact-game-compare build --release --manifest-path "$game/Cargo.toml" -p exact-game-compare)
+	cp "$binary" "$exact3_bin"
 }
 
 require_build() {

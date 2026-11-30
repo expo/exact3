@@ -39,6 +39,8 @@ pub enum ActionFault<A, E, T> {
     NonFiniteClock,
     ClockOutOfRange,
     MissingRouter,
+    /// The route link refuses the router the turn would commit.
+    RouterRefused,
 }
 
 impl<A, E, T> ActionFault<A, E, T> {

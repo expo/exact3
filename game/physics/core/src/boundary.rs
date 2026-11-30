@@ -187,13 +187,117 @@ pub fn sort_by_key<T, K: Ord>(v: &mut [T], mut key: impl FnMut(&T) -> K) {
     sort_by(v, |a, b| key(a) < key(b));
 }
 
+/// The scratch counting `rows` contact rows takes, at portable strides: a
+/// counter of four bytes per bucket in `span`, or per body where they span
+/// several islands, and an index of eight bytes per row for the second pass.
+pub fn counting_bytes(span: u64, bodies: u64, rows: u64, islands: bool) -> u64 {
+    match islands {
+        true => 4 * span.max(bodies) + 8 * rows,
+        false => 4 * span,
+    }
+}
+
+/// The bins a counting sort of `n` pairs whose largest index is `max_index`
+/// takes, where its counters cannot overflow and the bins are few and dense;
+/// `None` sends the pairs to the comparison sort.
+pub fn pair_bins(max_index: u32, n: usize) -> Option<usize> {
+    let dense = (max_index as usize) < n.saturating_mul(4);
+    (max_index < 16384 && dense && u32::try_from(n).is_ok()).then(|| max_index as usize + 1)
+}
+
+/// Stable O(n + bins) counting sort over row indices `src` (or `0..len` when `src` is `None`).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub fn counting_sort_indices(
+    counts: &mut Vec<u32>,
+    bins: usize,
+    src: Option<&[usize]>,
+    len: usize,
+    key: &dyn Fn(usize) -> usize,
+    dst: &mut Vec<usize>,
+) {
+    counts.clear();
+    counts.resize(bins, 0);
+    for k in 0..len {
+        let i = src.map_or(k, |s| s[k]);
+        counts[key(i)] += 1;
+    }
+    let mut sum = 0u32;
+    for c in counts.iter_mut() {
+        let n = *c;
+        *c = sum;
+        sum += n;
+    }
+    dst.resize(len, 0);
+    for k in 0..len {
+        let i = src.map_or(k, |s| s[k]);
+        let slot = &mut counts[key(i)];
+        dst[*slot as usize] = i;
+        *slot += 1;
+    }
+}
+
+/// Sorts and deduplicates `items` into canonical `Pair` order using a two-pass
+/// LSD counting sort on `(high.index, low.index)` when indices are dense,
+/// falling back to [`sort_unique`] otherwise.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub fn sort_unique_pairs(items: &mut Vec<Pair>, tmp: &mut Vec<Pair>, counts: &mut Vec<u32>) {
+    fn pass(src: &[Pair], dst: &mut [Pair], counts: &mut [u32], key: fn(&Pair) -> u32) {
+        counts.fill(0);
+        for p in src {
+            counts[key(p) as usize] += 1;
+        }
+        let mut sum = 0u32;
+        for c in counts.iter_mut() {
+            let k = *c;
+            *c = sum;
+            sum += k;
+        }
+        for &p in src {
+            let slot = &mut counts[key(&p) as usize];
+            dst[*slot as usize] = p;
+            *slot += 1;
+        }
+    }
+    let n = items.len();
+    if n > 64 && !items.is_sorted() {
+        let mut max_idx = 0u32;
+        for p in items.iter() {
+            max_idx = max_idx.max(p.low.index).max(p.high.index);
+        }
+        if let Some(bins) = pair_bins(max_idx, n) {
+            let empty = Pair {
+                low: EntityKey::default(),
+                high: EntityKey::default(),
+            };
+            counts.resize(bins, 0);
+            tmp.resize(n, empty);
+            pass(items, &mut tmp[..n], &mut counts[..bins], |p| p.high.index);
+            pass(&tmp[..n], items, &mut counts[..bins], |p| p.low.index);
+        }
+    }
+    sort_unique(items);
+}
+
 /// Select cold keys without mixing their quota with ordinary candidate work.
 /// A quota unit advances one subshape or skips a low key with no later neighbor.
 pub fn cold_keys(
     state: RebuildState,
     quota: u32,
+    find_low: impl FnMut(EntityKey) -> Option<EntityKey>,
+    candidate: impl FnMut(Pair) -> Option<(Pair, [usize; 2], Option<u32>)>,
+    out: &mut Vec<ManifoldKey>,
+) -> Option<ManifoldKey> {
+    cold_keys_in(state, quota, find_low, candidate, |_, at| Some(at), out)
+}
+
+/// As `cold_keys`, with a seek to the first admissible subshape at or after
+/// the saved ordinal. A skipped empty range costs one unit of the quota.
+pub fn cold_keys_in(
+    state: RebuildState,
+    quota: u32,
     mut find_low: impl FnMut(EntityKey) -> Option<EntityKey>,
     mut candidate: impl FnMut(Pair) -> Option<(Pair, [usize; 2], Option<u32>)>,
+    mut seek: impl FnMut(Pair, (usize, usize)) -> Option<(usize, usize)>,
     out: &mut Vec<ManifoldKey>,
 ) -> Option<ManifoldKey> {
     out.clear();
@@ -241,6 +345,10 @@ pub fn cold_keys(
             cursor = next?;
             continue;
         }
+        let Some((i, j)) = seek(pair, (i, j)) else {
+            cursor = next?;
+            continue;
+        };
         let k = key(pair, i as u32, j as u32);
         out.push(k);
         cursor = if j + 1 < columns {
@@ -391,3 +499,7 @@ impl<J: JointRow> JointRead<J> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/sorts.rs"]
+mod sort_tests;

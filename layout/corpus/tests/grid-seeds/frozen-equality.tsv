@@ -1,0 +1,7 @@
+grid-fractional-tracks	frozen middle, gap 0u, rtl false	3 width 6 7
+grid-fractional-tracks	frozen middle, gap 0u, rtl true	3 x 1 0
+grid-fractional-tracks	frozen middle, gap 1u, rtl false	3 width 6 7
+grid-fractional-tracks	second minimum 19u in 127u	4 width 6 7
+grid-fractional-tracks	second minimum 19u in 127u, fixed zero peers	4 width 6 7
+grid-fractional-tracks	unequal tenths in 65u	3 width 57 56
+grid-fractional-tracks	unequal tenths in 9u	3 width 8 7

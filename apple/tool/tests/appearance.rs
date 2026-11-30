@@ -224,11 +224,19 @@ const uint8_t *exact_snapshot_side_text(const void *s, uint32_t t, uint64_t k, s
 
     let probe_swift = r#"import UIKit
 
+func isSceneScrollSurface(_ view: UIView) -> Bool {
+    view is SceneScroll && !CommandLine.arguments.contains("--scroll-surface-occludes")
+}
+
 func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String {
     var count = 0
     return String(decoding: UnsafeBufferPointer(start: read(&count), count: count), as: UTF8.self)
 }
 struct NativeTarget { var target: ExactSceneTarget }
+
+final class HoverEvent: UIEvent {
+    override var type: UIEvent.EventType { .hover }
+}
 
 final class Snapshot {
     let raw = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
@@ -297,6 +305,7 @@ final class SessionView: UIView {
     func placement(_ id: UInt32) -> (UIView, CGRect)? { snapshot?.node(id).map { (self, $0.frame) } }
     func accessibleContent(_ root: UInt32?, forAutomation: Bool = false) -> [Any] { [] }
     func refuse(_ message: String) {}
+    func notifyExternalHrefCompleted(_ destination: String, _ opened: Bool) {}
     func platformFont(_ id: UInt32) -> UIFont { .preferredFont(forTextStyle: .body) }
     func styleText(_ label: UILabel, _ id: UInt32) {}
     func packedControlColour(_ light: UInt32, _ dark: UInt32) -> UIColor { packedColour(light, dark) }
@@ -311,6 +320,57 @@ final class SessionView: UIView {
     private func center(of view: UIView, in window: UIWindow) -> CGPoint {
         let r = view.convert(view.bounds, to: window)
         return CGPoint(x: r.midX, y: r.midY)
+    }
+
+    private func checkScrollHits(_ window: UIWindow, _ s: Snapshot, _ check: (Bool, String) -> Void) {
+        let rear = SceneScroll(frame: CGRect(x: 0, y: 0, width: 120, height: 80))
+        let front = SceneScroll(frame: CGRect(x: 60, y: 80, width: 140, height: 100))
+        for (id, scroll) in [(UInt32(31), rear), (UInt32(32), front)] {
+            scroll.host = self
+            scroll.tag = Int(id)
+            s.add(id, parent: -1, kind: .scroll, flags: SceneFlag.scrolls, frame: scroll.frame)
+            views[id] = scroll
+            clip(id, scroll)
+            addSubview(scroll)
+        }
+        defer { rear.removeFromSuperview(); front.removeFromSuperview() }
+        front.contentSize = CGSize(width: 140, height: 200)
+        let rearControl = SceneControl(frame: CGRect(x: 40, y: 100, width: 100, height: 40))
+        let frontControl = SceneControl(frame: CGRect(x: 10, y: 20, width: 40, height: 40))
+        for (id, control, scroll) in [(UInt32(33), rearControl, rear), (UInt32(34), frontControl, front)] {
+            control.tag = Int(id)
+            s.add(id, parent: Int64(scroll.tag), kind: .pressable, flags: SceneFlag.pressable, frame: control.frame)
+            views[id] = control
+        }
+        rear.addSubview(rearControl)
+        let overlap = center(of: rearControl, in: window)
+        let background = front.convert(CGPoint(x: 100, y: 60), to: window)
+        check(window.hitTest(overlap, with: nil) === rearControl, "front scroller hides overflowing control behind it")
+        check(window.hitTest(background, with: nil) === front, "unoccupied front scroller loses its touch surface")
+        front.addSubview(frontControl)
+        check(window.hitTest(overlap, with: nil) === frontControl, "front scroller's control loses to the control behind it")
+        frontControl.removeFromSuperview()
+
+        let frontPressable = SceneControl(frame: front.frame)
+        frontPressable.tag = 35
+        s.add(35, parent: -1, kind: .pressable, flags: SceneFlag.pressable, frame: frontPressable.frame)
+        s.parents[32] = 35
+        s.childrenMap[35] = [32]
+        views[35] = frontPressable
+        addSubview(frontPressable)
+        front.frame = frontPressable.bounds
+        frontPressable.addSubview(front)
+        let pressHit = window.hitTest(overlap, with: nil)
+        check(pressHit?.isDescendant(of: frontPressable) == true, "scroll surface in front pressable yields to rear control")
+        front.frame = frontPressable.frame
+        addSubview(front)
+        frontPressable.removeFromSuperview()
+        s.parents[32] = -1
+        s.childrenMap[35] = nil
+
+        s.nodesMap[32]?.flags |= SceneFlag.nativeHover
+        updateHover(front, s.node(32)!)
+        check(window.hitTest(overlap, with: HoverEvent()) === front, "front scroller with hover yields to rear control")
     }
 
     private func mountControls(in content: SceneContent, base: UInt32, s: Snapshot) -> (SceneButton, UITextField, LinkTextControl, SceneButton, UILabel, SceneBox, SceneButton) {
@@ -382,6 +442,8 @@ final class SessionView: UIView {
             writeResult(["window or root controller missing"])
             return
         }
+
+        checkScrollHits(window, s, check)
 
         // Case 1: Pushed UINavigationController route whose root view is SceneContent.
         let routeVC = UIViewController()
@@ -513,7 +575,7 @@ final class SessionView: UIView {
             "-D".into(),
             "FIELD".into(),
             "-D".into(),
-            "DEVELOPMENT".into(),
+            "SCROLL".into(),
             "-import-objc-header".into(),
             dir.join("HitProbe.h").display().to_string(),
             dir.join("Scene.swift").display().to_string(),
@@ -557,16 +619,24 @@ final class SessionView: UIView {
     let mut device = Simulator::named(&format!("hit-probe-{}", std::process::id()))?;
     let outcome = (|| -> Result<()> {
         device.install(&product)?;
-        let _ = fs::remove_file(device.documents(&product)?.join("result.json"));
-        let pid = device.start(&product, &[])?;
-        let record = device.tree(&product, "result.json", pid);
-        device.stop(pid)?;
-        let record = record?;
-        let failures = record["failures"].as_array().ok_or("missing failures")?;
-        assert!(
-            failures.is_empty(),
-            "SceneContent hit-testing probe failed: {failures:#?}"
-        );
+        for (arguments, expected) in [
+            (&[][..], serde_json::json!([])),
+            (
+                &["--scroll-surface-occludes"][..],
+                serde_json::json!(["front scroller hides overflowing control behind it"]),
+            ),
+        ] {
+            let _ = fs::remove_file(device.documents(&product)?.join("result.json"));
+            let pid = device.start(&product, arguments)?;
+            let record = device.tree(&product, "result.json", pid);
+            device.stop(pid)?;
+            let record = record?;
+            assert_eq!(record["failures"], expected, "{arguments:?}");
+            eprintln!(
+                "SceneContent hit-testing {arguments:?}: {}",
+                record["failures"]
+            );
+        }
         Ok(())
     })();
     let deleted = device.delete();

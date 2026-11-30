@@ -1,4 +1,5 @@
 //! Compiles a literal operand to the exact fixed-point representation of its style row.
+#[derive(Clone, Copy)]
 pub enum Literal<'a> {
     Bool(bool),
     Number(f64),
@@ -6,12 +7,17 @@ pub enum Literal<'a> {
 }
 use super::{Align, Direction, Display, FlexDirection, StylePropId as P, StyleValue as V};
 
+/// The selected product's additional typed constants, shared by its mounted rows.
+pub trait Baked {
+    fn get(&self, property: P, written: bool, value: Literal<'_>) -> Option<V>;
+}
+
 fn fixed(n: f64, scale: f64) -> Option<i32> {
     let v = n * scale;
     (v == f64::from(v as i32) && v >= 0. && v <= i32::MAX as f64).then_some(v as i32)
 }
 
-fn basis_points(s: &str) -> Option<i32> {
+pub fn basis_points(s: &str) -> Option<i32> {
     let negative = s.starts_with('-');
     let s = s.strip_prefix(['+', '-']).unwrap_or(s);
     let (mantissa, exponent) = match s.split_once(['e', 'E']) {

@@ -18,5 +18,5 @@ readings_ms = [190, 196, 201, 196, 180]
 
 gate = true
 package = "exact-layout-parity"
-paths = ["layout/parity", "kernel/tests/it/fixtures", "llp/1186-css-layoutng-and-unified-text-engine.rfc.md"]
+paths = ["layout/parity", "layout/corpus/src/box_page.rs", "kernel/tests/it/fixtures", "llp/1186-css-layoutng-and-unified-text-engine.rfc.md"]
 reason = "Redraw a sample of the stored case inputs, bind the page and measuring script, and compare every attribution with the ledger in both directions."

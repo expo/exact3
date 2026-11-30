@@ -177,7 +177,7 @@ fn ledger() -> (String, [usize; 4]) {
     (format!("{header}{rows}{details}"), totals)
 }
 
-fn check_ledger(actual: &str, expected: &str) -> Result<(), String> {
+pub(super) fn check_ledger(actual: &str, expected: &str) -> Result<(), String> {
     let mut actual = actual.lines();
     let mut expected = expected.lines();
     for index in 1.. {

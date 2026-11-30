@@ -1,19 +1,9 @@
 // Sample every authored box at each recorded point, from front to back.
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { readings } from "./browser-page.mjs";
 
 const fixture = new URL("../../kernel/tests/it/fixtures/browser_paint_order.tsv", import.meta.url);
 const rows = readFileSync(fixture, "utf8").trimEnd().split("\n").map(line => line.split("\t"));
-const cache = join(homedir(), ".cache", "ms-playwright");
-const paths = process.env.EXACT_CORPUS_CHROME ? [process.env.EXACT_CORPUS_CHROME] : [
-    "chrome-headless-shell", "chromium", "google-chrome",
-    ...(existsSync(cache) ? readdirSync(cache) : []).filter(p => p.startsWith("chromium_headless_shell-"))
-        .map(p => join(cache, p, "chrome-headless-shell-linux64", "chrome-headless-shell")),
-];
-const chrome = paths.find(p => Bun.which(p) && Bun.spawnSync([p, "--version"]).stdout.toString().trim() === "Google Chrome for Testing 156.0.8078.4");
-if (!chrome) throw new Error("Set EXACT_CORPUS_CHROME to the pinned browser");
-
 // Each row carries the same document and probes the replay will consume.
 function paintFamily() {
     const rows = [];
@@ -145,17 +135,8 @@ function topLayer(ports) {
     document.body.replaceChildren(out);
 }
 
-const dir = mkdtempSync(join(tmpdir(), "paint-order-"));
-try {
-    const page = join(dir, "page.html");
-    const top = process.argv.includes("--top-layer");
-    const inputs = top ? readFileSync(new URL("cases/browser_columns.cases",import.meta.url),"utf8")
+const top = process.argv.includes("--top-layer");
+const inputs = top ? readFileSync(new URL("cases/browser_columns.cases",import.meta.url),"utf8")
         .split("\n").filter(l=>l.startsWith("[")).map(l=>JSON.parse(l)).filter(p=>p[3]==="top-layer") : process.argv.includes("--family") ? paintFamily() : rows;
-    writeFileSync(page, '<!doctype html><style>*{box-sizing:content-box;font:16px/18px monospace}body{margin:0}</style><body><script>(' + (process.argv.includes('--top-layer') ? topLayer : capture) + ')(' + JSON.stringify(inputs) + ')</script>');
-    const result = Bun.spawnSync([chrome, "--no-sandbox", "--disable-gpu", "--window-size=800,600", "--dump-dom", "--user-data-dir=" + dir, "file://" + page]);
-    const readings = result.stdout.toString().match(/<pre id="readings">([^<]+)<\/pre>/);
-    if (result.exitCode || !readings) throw new Error("The browser did not return all paint-order observations");
-    console.log(top ? readings[1] : decodeURIComponent(readings[1]));
-} finally {
-    rmSync(dir, {recursive: true, force: true});
-}
+const result = readings('<!doctype html><style>*{box-sizing:content-box;font:16px/18px monospace}body{margin:0}</style><body><script>(' + (process.argv.includes('--top-layer') ? topLayer : capture) + ')(' + JSON.stringify(inputs) + ')</script>');
+console.log(top ? result : decodeURIComponent(result));

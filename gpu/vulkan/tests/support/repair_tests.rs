@@ -65,7 +65,7 @@ fn two_views(seed: Seed) {
     );
     d.submit(SubmissionId(4), &through_b);
     d.cx.trace.borrow_mut().held = Some((2, u32::MAX));
-    d.cx.wait(2, u64::MAX).unwrap();
+    d.cx.wait(2).unwrap();
     d.poll();
     assert_eq!(
         d.completed, 2,
@@ -73,7 +73,7 @@ fn two_views(seed: Seed) {
     );
     let framebuffers = d.passes.counts().1;
     d.cx.trace.borrow_mut().held = None;
-    d.cx.wait(d.serial, u64::MAX).unwrap();
+    d.cx.wait(d.serial).unwrap();
     d.poll();
     model::select(None);
     assert_eq!(
@@ -208,7 +208,7 @@ fn many_targets(unbounded: bool) {
             bytes: vec![],
         },
     );
-    d.cx.wait(d.serial, u64::MAX).unwrap();
+    d.cx.wait(d.serial).unwrap();
     d.poll();
     let (_, framebuffers) = d.passes.counts();
     let again = Frame {

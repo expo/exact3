@@ -1,27 +1,327 @@
 use super::*;
-use exact_js_builtins_core::Group;
-use exact_js_builtins_core::Operation as Builtin;
 use exact_js_vm_api::bytecode::Op;
 use heap::type_error;
 use suspension::{Delivery, Segment};
 use verify::Literal;
+/// The frames a call may stack, the generators delegating for running
+/// frames included.
+pub(crate) const FRAME_LIMIT: usize = 10_000;
 pub(crate) enum Control {
     Next,
     Return(V),
     Throw(V),
 }
+/// One run of the loop: every instruction it completes, through branches,
+/// up to the one the general path takes; its value is that instruction, its
+/// function and the position it ends at. A build compiles this text once,
+/// where it runs fastest or nests least (LLP 1189 E1). An optimized build
+/// expands it in `dispatch`: the loop's state is `dispatch`'s own, the
+/// program's constants are read in the arms that take one, and the
+/// instruction is unpacked into the slot `execute` reads. An unoptimized
+/// build keeps every arm's slots in the frame of the function that holds
+/// the loop, so there it is the body of `span`, which has returned before
+/// that instruction runs: a native callback nests none of it.
+macro_rules! run_loop {
+    ($self:ident, $p:ident) => {{
+        let f = $self.frames.last().unwrap();
+        let (func, base, closure, argc, upval_base) =
+            (f.func, f.base(), f.closure, f.argc(), f.upval_base());
+        let body = &$p.functions[func as usize];
+        #[cfg(debug_assertions)]
+        let seeded = $self.general_dispatch();
+        #[cfg(all(test, debug_assertions))]
+        let seeded = seeded || $self.general_loop;
+        #[cfg(debug_assertions)]
+        let record_words = $self.seeded(counts::Seed::RecordWord);
+        // From fuel schedule 7 a bitwise operator on numbers completes in
+        // the span; earlier schedules keep the general path's reservations.
+        let bitwise = $p.fuel_version >= 7;
+        // The seeded helper search leaves every `CoreGlobal` to the general path.
+        let helpers: &[Option<V>] = if $self.seeded(counts::Seed::HelperSearch) {
+            &[]
+        } else {
+            &$p.helpers
+        };
+        let mut pc = f.pc;
+        let inst = loop {
+            if $self.remaining == 0 {
+                $self.frames.last_mut().unwrap().pc = pc;
+                return Err(Failure::Limit(LimitKind::Fuel));
+            }
+            // One run: every instruction completed here, through
+            // branches, until one needs the general path or the fuel is
+            // gone. `left` is the fuel not yet spent; the run debits what
+            // it used once, where it ends. A metered read reserves its
+            // surcharge before storing its answer.
+            let entry = $self.remaining;
+            let mut left = entry;
+            // A string constant made earlier in the turn, while no
+            // collection has run since, is the answer the general path gives.
+            #[cfg(debug_assertions)]
+            let span_seeds = (
+                $self.seeded(counts::Seed::SpanReads),
+                $self.seeded(counts::Seed::SpanAbsenceUnguarded),
+                $self.seeded(counts::Seed::PrototypeIdentity),
+                $self.seeded(counts::Seed::SiblingParent),
+                $self.seeded(counts::Seed::DictionarySlotShaped),
+                $self.seeded(counts::Seed::SiteMiss),
+            );
+            let turn_strings = state_strings_current($self)
+                .then_some((&$self.constant_strings[..], $self.string_generation));
+            // A realm seeded to check a key's kind before its bytes, or
+            // one whose every reservation collects, leaves computed reads
+            // to the general path that does so.
+            #[cfg(debug_assertions)]
+            let stressed = $self.gc_stress;
+            #[cfg(not(debug_assertions))]
+            let stressed = false;
+            let general = $self.seeded(counts::Seed::KeyBytes) || stressed;
+            #[cfg(test)]
+            let general = general || $self.general_loop;
+            let keyed = (!general).then_some((&$self.keyed, $self.string_generation));
+            // The names made earlier in the turn answer `typeof` as the
+            // general path would.
+            let engine_names = turn_strings.is_some() && !$self.seeded(counts::Seed::EngineNames);
+            #[cfg(not(test))]
+            let strings = true;
+            #[cfg(test)]
+            let strings = !$self.string_steps_off && !$self.general_loop;
+            // Whether the root the general path reserves for a computed
+            // key could not collect: nothing in a run allocates, so the
+            // answer, asked at the first computed read, holds to its end.
+            let mut room = None;
+            let state = &mut $self.state;
+            let mut inline = ic::InlineReads::new(
+                &state.heap,
+                &state.attributes,
+                &state.views,
+                state.object_proto,
+                &mut $self.feedback,
+                body.site_row,
+                turn_strings,
+                keyed,
+                #[cfg(debug_assertions)]
+                span_seeds,
+            );
+            let names = engine_names.then_some(&$self.names);
+            let (caller_regs, regs) = $self.regs.split_at_mut(base);
+            let upvals: &[V] = match upval_base {
+                Some(at) => &caller_regs[at..],
+                None => &[],
+            };
+            // Seeded: the loop counts one argument more, or reads each
+            // capture of a callback from the register after its own.
+            #[cfg(test)]
+            let (argc, upvals) = match $self.loop_seed {
+                4 => (argc + 1, upvals),
+                5 if upvals.len() > 1 => (argc, &upvals[1..]),
+                _ => (argc, upvals),
+            };
+            let exit = loop {
+                if left == 0 {
+                    break Exit::Spent;
+                }
+                #[cfg(test)]
+                if $self.general_loop && left != entry {
+                    break Exit::Ran;
+                }
+                let word = body.code[pc as usize];
+                pc += 1;
+                left -= 1;
+                // A seeded realm completes one instruction a dispatch.
+                #[cfg(debug_assertions)]
+                let word = if seeded || record_words {
+                    word.scalar()
+                } else {
+                    word
+                };
+                #[cfg(test)]
+                let word = if $self.unfused { word.scalar() } else { word };
+                #[cfg(debug_assertions)]
+                if word.reduction_index().is_none() {
+                    counts::bump(&state.counts.ops[word.scalar().opcode() as usize], 1);
+                }
+                #[cfg(debug_assertions)]
+                if (seeded && word.seeded_general()) || (record_words && word.reads_record()) {
+                    break Exit::General(word);
+                }
+                #[cfg(debug_assertions)]
+                let (first, before) = (pc as usize, left);
+                #[cfg(test)]
+                let (paid, at) = (left, pc);
+                if word.step(
+                    regs,
+                    upvals,
+                    &mut state.globals,
+                    &state.heap,
+                    closure,
+                    argc,
+                    &$p.constants,
+                    &body.code,
+                    &mut pc,
+                    &mut left,
+                ) {
+                    // The instructions a fused word completed after its
+                    // first are counted as their own words would be.
+                    #[cfg(debug_assertions)]
+                    for at in first..first + (before - left) as usize {
+                        let opcode = body.code[at].scalar().opcode();
+                        counts::bump(&state.counts.ops[opcode as usize], 1);
+                        counts::bump(&state.counts.fused, 1);
+                    }
+                    #[cfg(test)]
+                    if $self.fused_unpaid {
+                        left = paid;
+                    }
+                    // Seeded: a fused copy stopped by the fuel makes its
+                    // second copy anyway.
+                    #[cfg(test)]
+                    if $self.fused_late_copy && left == 0 && pc == at {
+                        word.seeded_second_copy(regs);
+                    }
+                    continue;
+                }
+                let word = word.scalar();
+                if word.rare() && word.step_rare(regs, helpers, bitwise, &mut pc) {
+                    continue;
+                }
+                #[cfg(test)]
+                if $self.general_loop {
+                    break Exit::General(word);
+                }
+                let read = if word.loads_constant() {
+                    inline.constant(word, &$p.constants)
+                } else if strings && word.reads_strings() {
+                    let read = word.step_string(
+                        regs,
+                        &state.heap,
+                        names,
+                        left,
+                        #[cfg(debug_assertions)]
+                        work::Pending {
+                            reading: &$self.work_reading,
+                            spent: state.fuel.saturating_add(entry - left),
+                        },
+                        #[cfg(test)]
+                        ($self.string_seed == 4),
+                    );
+                    #[cfg(test)]
+                    let read = read.map(|(dest, value, fuel)| match $self.string_seed {
+                        1 => (dest, value, 0),
+                        2 if value.as_bool().is_some() => {
+                            (dest, V::bool(value != V::bool(true)), fuel)
+                        }
+                        3 if value.as_bool().is_none() => (dest, V::UNDEFINED, fuel),
+                        _ => (dest, value, fuel),
+                    });
+                    read
+                } else {
+                    if room.is_none() && word.computed_read() {
+                        let wanted = charged!($self, state, base + regs.len()).checked_add(8);
+                        room = Some(wanted.is_some_and(|v| {
+                            v <= state.limits.heap_bytes && v as u64 <= state.threshold
+                        }));
+                    }
+                    let read = inline.execute(word, regs, room == Some(true));
+                    #[cfg(debug_assertions)]
+                    if read.is_some() {
+                        counts::bump(&state.counts.inline_reads, 1);
+                    }
+                    read
+                };
+                if let Some((dest, value, fuel)) = read {
+                    if fuel > left {
+                        break Exit::Short;
+                    }
+                    left -= fuel;
+                    regs[dest] = value;
+                    continue;
+                }
+                break Exit::General(word);
+            };
+            #[cfg(test)]
+            {
+                $self.block_debits += 1;
+            }
+            let word = match exit {
+                // Nothing is left for the next instruction: the turn ends
+                // at it, with all its fuel spent.
+                Exit::Spent => {
+                    $self.spend(entry)?;
+                    continue;
+                }
+                // A surcharge the fuel cannot cover ends the turn after
+                // its instruction, with all its fuel spent.
+                Exit::Short => {
+                    $self.frames.last_mut().unwrap().pc = pc;
+                    $self.spend($self.remaining)?;
+                    return Err(Failure::Limit(LimitKind::Fuel));
+                }
+                #[cfg(test)]
+                Exit::Ran => {
+                    $self.spend(entry - left)?;
+                    continue;
+                }
+                Exit::General(word) => word,
+            };
+            if let Some(index) = word.reduction_index() {
+                // A reduction is tried with the fuel its own word has not
+                // yet taken, and answers before that word is counted.
+                $self.spend(entry - left - 1)?;
+                if $self.reduce_bytes(&body.reductions[index], base).is_some() {
+                    #[cfg(debug_assertions)]
+                    counts::bump(&$self.state.counts.reductions, 1);
+                    pc -= 1;
+                    continue;
+                }
+                #[cfg(debug_assertions)]
+                counts::bump(&$self.state.counts.ops[word.opcode() as usize], 1);
+                $self.spend(1)?;
+            } else {
+                $self.spend(entry - left)?;
+            }
+            $self.frames.last_mut().unwrap().pc = pc;
+            if $self.store_hit(word, base, body.site_row)? || $self.add_hit(word, base)? {
+                continue;
+            }
+            let inst = body.unpack(word);
+            #[cfg(debug_assertions)]
+            counts::bump(&$self.state.counts.general[inst.op as usize], 1);
+            break inst;
+        };
+        (inst, func, pc)
+    }};
+}
 impl Realm {
+    /// An error's stack: the newest 32 frames, where a generator suspended
+    /// at a delegation point for a running frame stands as the frame the
+    /// iterator record's route keeps for it, just outside the frame it
+    /// delegates to.
     pub(super) fn stack_text(&mut self, header: &[u8]) -> Run<V> {
+        const LINES: usize = 32;
+        let mut lines: Vec<(u32, u32)> = Vec::with_capacity(LINES);
+        let mut delivered = self.deliveries.len();
+        let mut suspended = self.delegating.len();
+        for depth in (1..=self.frames.len()).rev() {
+            if lines.len() == LINES {
+                break;
+            }
+            let frame = &self.frames[depth - 1];
+            lines.push((frame.func, frame.pc));
+            while delivered > 0 && self.deliveries[delivered - 1].0 > depth {
+                delivered -= 1;
+            }
+            if delivered == 0 || self.deliveries[delivered - 1].0 != depth {
+                continue;
+            }
+            if let Delivery::Delegated { outer, inner } = self.deliveries[delivered - 1].1 {
+                let most = LINES - lines.len();
+                lines.extend(self.delegators(outer, inner, most, &mut suspended)?);
+            }
+        }
         let mut bytes = header.to_vec();
-        for f in self.frames.iter().rev().take(32) {
-            bytes.extend(
-                format!(
-                    "\n    at function {} (pc {})",
-                    f.func,
-                    f.pc.saturating_sub(1)
-                )
-                .bytes(),
-            )
+        for (func, pc) in lines {
+            bytes.extend(format!("\n    at function {func} (pc {})", pc.saturating_sub(1)).bytes())
         }
         self.text(&bytes)
     }
@@ -80,12 +380,12 @@ impl Realm {
             .ok_or_else(|| Refusal::new("NoModule", "load verified bytecode").into())
     }
     pub(super) fn check_frame_limit(&self) -> Run<()> {
-        if self.frames.len() >= 10_000 {
+        if self.frames.len() + self.delegating.len() >= FRAME_LIMIT {
             return Err(Failure::Thrown("RangeError: call stack depth".into()));
         }
         Ok(())
     }
-    pub(crate) fn frame(&mut self, func: u32, closure: V, args: &[V], dest: u32) -> Run<()> {
+    pub(super) fn frame(&mut self, func: u32, closure: V, args: &[V], dest: u32) -> Run<()> {
         self.check_frame_limit()?;
         #[cfg(debug_assertions)]
         counts::bump(&self.state.counts.frames, 1);
@@ -101,13 +401,8 @@ impl Realm {
             (count, keep)
         };
         let saved = if keep { args.len() } else { 0 };
-        if self.seeded(counts::Seed::ChargeAfterRefusal) {
-            self.ensure_roots(args, Some(closure), |_| (count + saved) * 8 + 48)?;
-            self.spend((count / 4096) as u64)?;
-        } else {
-            self.spend((count / 4096) as u64)?;
-            self.ensure_roots(args, Some(closure), |_| (count + saved) * 8 + 48)?;
-        }
+        self.spend((count / 4096) as u64)?;
+        self.ensure_roots(args, Some(closure), |_| (count + saved) * 8 + 48)?;
         let base = self.regs.len();
         self.regs.resize(base + count, V::UNDEFINED);
         let n = args.len().min(count);
@@ -135,7 +430,7 @@ impl Realm {
     /// window, where `frame` puts them. The file grows only past its present
     /// end, and the return truncates it to its length before the call and
     /// clears what the window left below that length.
-    pub(crate) fn frame_in_place(
+    pub(super) fn frame_in_place(
         &mut self,
         func: u32,
         closure: V,
@@ -144,23 +439,16 @@ impl Realm {
         dest: u32,
     ) -> Run<()> {
         let top = self.regs.len();
-        if !self.seeded(counts::Seed::StaleCallArgument) {
-            self.regs[at + argc..top].fill(V::UNDEFINED);
-        }
+        self.regs[at + argc..top].fill(V::UNDEFINED);
         self.check_frame_limit()?;
         #[cfg(debug_assertions)]
         counts::bump(&self.state.counts.frames, 1);
         let body = &self.program_ref()?.functions[func as usize];
         let (count, keep) = (body.registers as usize, body.preserve_args);
         let saved = if keep { argc } else { 0 };
+        self.spend((count / 4096) as u64)?;
         let end = (at + count + saved).max(top);
-        if self.seeded(counts::Seed::ChargeAfterRefusal) {
-            self.ensure_roots(&[], Some(closure), |_| (end - top) * 8 + 48)?;
-            self.spend((count / 4096) as u64)?;
-        } else {
-            self.spend((count / 4096) as u64)?;
-            self.ensure_roots(&[], Some(closure), |_| (end - top) * 8 + 48)?;
-        }
+        self.ensure_roots(&[], Some(closure), |_| (end - top) * 8 + 48)?;
         self.regs.resize(end, V::UNDEFINED);
         if keep && !self.seeded(counts::Seed::WindowDropsArguments) {
             self.regs.copy_within(at..at + argc, at + count);
@@ -173,7 +461,7 @@ impl Realm {
     }
     /// Whether the running frame's windowed calls may begin their callee's
     /// window at the receiver (`verify::Body::windows`).
-    fn windows(&self) -> Run<bool> {
+    pub(super) fn windows(&self) -> Run<bool> {
         let func = self.frames.last().unwrap().func;
         Ok(self.program_ref()?.functions[func as usize].windows)
     }
@@ -188,7 +476,6 @@ impl Realm {
             .as_number()
             .ok_or_else(type_error)? as u32)
     }
-    #[inline]
     pub(super) fn pop(&mut self) -> Frame {
         self.take_derived_fields();
         if self
@@ -206,14 +493,11 @@ impl Realm {
             self.resumptions.pop();
         }
         let frame = self.frames.pop().unwrap();
-        let (base, top) = (frame.base(), frame.top as usize);
+        let (base, top) = (frame.base(), frame.top());
         self.regs.truncate(top);
         // A window begun inside the caller's leaves its values there; the
         // caller reads none of those registers again.
-        if base < top
-            && !self.seeded(counts::Seed::WindowKeepsValues)
-            && !self.seeded(counts::Seed::StaleCallArgument)
-        {
+        if base < top && !self.seeded(counts::Seed::WindowKeepsValues) {
             self.regs[base..top].fill(V::UNDEFINED);
         }
         frame
@@ -243,135 +527,12 @@ impl Realm {
     }
 
     fn dispatch(&mut self, boundary: usize, host: &mut dyn Host) -> Run<V> {
-        (self.dispatch_loop)(self, boundary, host)
-    }
-
-    pub(crate) fn dispatch_safe(&mut self, boundary: usize, host: &mut dyn Host) -> Run<V> {
         let p = self.program()?;
         loop {
-            let f = self.frames.last().unwrap();
-            let (func, base, closure) = (f.func, f.base(), f.closure);
-            let body = &p.functions[func as usize];
+            #[cfg(not(debug_assertions))]
+            let (inst, func, pc) = run_loop!(self, p);
             #[cfg(debug_assertions)]
-            let seeded = self.general_dispatch();
-            #[cfg(debug_assertions)]
-            let record_words = self.seeded(counts::Seed::RecordWord);
-            // From fuel schedule 7 a bitwise operator on numbers completes in
-            // the span; earlier schedules keep the general path's reservations.
-            let bitwise = p.fuel_version >= 7;
-            // The seeded helper search leaves every `CoreGlobal` to the general path.
-            let helpers: &[Option<V>] = if self.seeded(counts::Seed::HelperSearch) {
-                &[]
-            } else {
-                &p.helpers
-            };
-            let mut pc = f.pc;
-            let inst = loop {
-                if self.remaining == 0 {
-                    self.frames.last_mut().unwrap().pc = pc;
-                    return Err(Failure::Limit(LimitKind::Fuel));
-                }
-                let start = pc as usize;
-                let first = body.code[start];
-                if let Some(index) = first.reduction_index() {
-                    if self.reduce_bytes(&body.reductions[index], base).is_some() {
-                        #[cfg(debug_assertions)]
-                        counts::bump(&self.state.counts.reductions, 1);
-                        continue;
-                    }
-                }
-                let span = first.span().min(self.remaining) as usize;
-                let mut cold = None;
-                let mut used = span;
-                let mut extra = 0;
-                let mut end = span;
-                // A string constant made earlier in the turn, while no
-                // collection has run since, is the answer the general path gives.
-                #[cfg(debug_assertions)]
-                let span_seeds = (
-                    self.seeded(counts::Seed::SpanReads),
-                    self.seeded(counts::Seed::SpanAbsenceUnguarded),
-                    self.seeded(counts::Seed::PrototypeIdentity),
-                    self.seeded(counts::Seed::SiblingParent),
-                    self.seeded(counts::Seed::DictionarySlotShaped),
-                    self.seeded(counts::Seed::SiteMiss),
-                );
-                let turn_strings = state_strings_current(self)
-                    .then_some((&self.constant_strings[..], self.string_generation));
-                let state = &mut self.state;
-                let mut inline = ic::InlineReads::new(
-                    &state.heap,
-                    &state.attributes,
-                    state.object_proto,
-                    &mut self.feedback,
-                    body.site_row,
-                    turn_strings,
-                    #[cfg(debug_assertions)]
-                    span_seeds,
-                );
-                let globals = &mut state.globals;
-                let regs = &mut self.regs[base..];
-                for (offset, &word) in body.code[start..start + span].iter().enumerate() {
-                    if offset == end {
-                        used = end;
-                        break;
-                    }
-                    pc += 1;
-                    #[cfg(debug_assertions)]
-                    counts::bump(&state.counts.ops[word.count_opcode() as usize], 1);
-                    #[cfg(debug_assertions)]
-                    if (seeded && word.seeded_general()) || (record_words && word.reads_record()) {
-                        cold = Some(word);
-                        used = offset + 1;
-                        break;
-                    }
-                    if word.step(regs, globals, &state.heap, closure, &p.constants, &mut pc)
-                        || (word.rare() && word.step_rare(regs, helpers, bitwise, &mut pc))
-                    {
-                        continue;
-                    }
-                    let read = if word.loads_constant() {
-                        inline.constant(word, &p.constants)
-                    } else {
-                        let read = inline.execute(word, regs);
-                        #[cfg(debug_assertions)]
-                        if read.is_some() {
-                            counts::bump(&state.counts.inline_reads, 1);
-                        }
-                        read
-                    };
-                    if let Some((dest, value, fuel)) = read {
-                        if fuel > self.remaining - (offset as u64 + 1) - extra {
-                            self.frames.last_mut().unwrap().pc = pc;
-                            self.spend(self.remaining)?;
-                            return Err(Failure::Limit(LimitKind::Fuel));
-                        }
-                        extra += fuel;
-                        end = (span as u64).min(self.remaining - extra) as usize;
-                        regs[dest] = value;
-                        continue;
-                    }
-                    cold = Some(word);
-                    used = offset + 1;
-                    break;
-                }
-                // The span reserves its instruction fuel before dispatch. The
-                // metered reads also reserve their surcharge before storing the answer.
-                #[cfg(test)]
-                {
-                    self.block_debits += 1;
-                }
-                self.spend(used as u64 + extra)?;
-                let Some(word) = cold else { continue };
-                self.frames.last_mut().unwrap().pc = pc;
-                if self.store_hit(word, base, body.site_row)? {
-                    continue;
-                }
-                let inst = body.unpack(word);
-                #[cfg(debug_assertions)]
-                counts::bump(&self.state.counts.general[inst.op as usize], 1);
-                break inst;
-            };
+            let (inst, func, pc) = self.span(&p)?;
             let scratch = self.roots.len();
             let step = self.execute(inst, host);
             self.roots.truncate(scratch);
@@ -379,7 +540,12 @@ impl Realm {
                 Ok(Control::Next) => continue,
                 Ok(Control::Return(value)) if !self.special_return() => {
                     let value = self.constructor_result(value);
-                    let frame = self.pop();
+                    let mut frame = self.pop();
+                    while self.frames.len() > boundary
+                        && self.frames.last().unwrap().forward_return()
+                    {
+                        frame = self.pop();
+                    }
                     if self.frames.len() == boundary {
                         return Ok(value);
                     }
@@ -417,29 +583,16 @@ impl Realm {
             }
         }
     }
-    #[inline]
-    pub(crate) fn special_depth(&self) -> usize {
-        if self.pause.is_some() {
-            return usize::MAX;
-        }
-        let mut floor = 0usize;
-        if let Some((at, _)) = self.deliveries.last() {
-            floor = floor.max(*at);
-        }
-        if let Some(entry) = self.derived_fields.last() {
-            floor = floor.max(entry.depth);
-        }
-        if let Some(entry) = self.constructors.last() {
-            floor = floor.max(entry.depth);
-        }
-        if let Some((depth, _)) = self.resumptions.last() {
-            floor = floor.max(*depth);
-        }
-        floor
-    }
 
-    #[inline]
-    pub(crate) fn special_return(&self) -> bool {
+    /// The run loop as a function of its own, in a build that does not
+    /// optimize: `dispatch` holds none of this frame while the instruction
+    /// it answers runs.
+    #[cfg(debug_assertions)]
+    #[inline(never)]
+    fn span(&mut self, p: &verify::Program) -> Run<(verify::Instruction, u32, u32)> {
+        Ok(run_loop!(self, p))
+    }
+    fn special_return(&self) -> bool {
         let depth = self.frames.len();
         self.pause.is_some()
             || self.deliveries.last().is_some_and(|(at, _)| *at == depth)
@@ -450,8 +603,7 @@ impl Realm {
             || self.frames.last().unwrap().iterator_result()
     }
 
-    #[inline]
-    pub(crate) fn constructor_result(&self, value: V) -> V {
+    fn constructor_result(&self, value: V) -> V {
         match self.constructors.last() {
             Some(entry) if self.frames.len() == entry.depth && !value.is_object() => entry.receiver,
             _ => value,
@@ -459,11 +611,7 @@ impl Realm {
     }
 
     #[cold]
-    pub(crate) fn return_segment(
-        &mut self,
-        segment: Segment,
-        host: &mut dyn Host,
-    ) -> Run<(u32, Option<V>)> {
+    fn return_segment(&mut self, segment: Segment, host: &mut dyn Host) -> Run<(u32, Option<V>)> {
         let delivery = self.take_delivery();
         let fields = self.take_derived_fields();
         let scratch = self.roots.len();
@@ -486,6 +634,14 @@ impl Realm {
             Some(Delivery::Generator(generator)) => {
                 self.generator_segment(generator, segment).map(Some)
             }
+            Some(Delivery::Delegated { outer, inner }) => match segment {
+                Segment::Returned(value) => self.iterator_result(value, true).and_then(|result| {
+                    let flag = frame.iterator_result();
+                    self.delegation_completed(outer, inner, result, frame.dest, flag)?;
+                    Ok(None)
+                }),
+                Segment::Paused { .. } => Err(type_error()),
+            },
             Some(Delivery::Async(promise)) => self.async_segment(promise, segment, host).map(Some),
             Some(Delivery::AsyncGenerator { generator, answer }) => self
                 .async_generator_segment(generator, segment, host)
@@ -496,10 +652,15 @@ impl Realm {
                 target,
                 receiver,
                 arguments,
+                single,
             }) => {
                 let result = (|| {
-                    let args = self.materialize(arguments)?;
-                    self.constructor_frame(ctor, target, receiver, &args, frame.dest)?;
+                    if single {
+                        self.constructor_frame(ctor, target, receiver, &[arguments], frame.dest)?;
+                    } else {
+                        let args = self.materialize(arguments)?;
+                        self.constructor_frame(ctor, target, receiver, &args, frame.dest)?;
+                    }
                     self.frames
                         .last_mut()
                         .unwrap()
@@ -534,7 +695,7 @@ impl Realm {
     }
 
     #[cold]
-    pub(crate) fn unwind_throw(
+    fn unwind_throw(
         &mut self,
         program: &verify::Program,
         boundary: usize,
@@ -543,21 +704,39 @@ impl Realm {
     ) -> Run<Option<V>> {
         loop {
             let frame = self.frames.last_mut().unwrap();
+            let forward = frame.forward_return();
             let pc = frame.pc.checked_sub(1);
             let handlers = &program.functions[frame.func as usize].handlers;
             self.spend(1 + handlers.len() as u64)?;
-            if let Some(handler) = handlers
-                .iter()
-                .filter(|h| pc.is_some_and(|pc| h.start <= pc && pc < h.end))
-                .min_by_key(|h| h.end - h.start)
-            {
-                let frame = self.frames.last_mut().unwrap();
-                frame.pc = handler.handler_pc;
-                self.regs[frame.base() + handler.catch_reg as usize] = thrown;
-                return Ok(None);
+            if !forward {
+                if let Some(handler) = handlers
+                    .iter()
+                    .filter(|h| pc.is_some_and(|pc| h.start <= pc && pc < h.end))
+                    .min_by_key(|h| h.end - h.start)
+                {
+                    let frame = self.frames.last_mut().unwrap();
+                    frame.pc = handler.handler_pc;
+                    self.regs[frame.base() + handler.catch_reg as usize] = thrown;
+                    return Ok(None);
+                }
             }
             match self.take_delivery() {
                 Some(Delivery::Generator(generator)) => self.complete_generator(generator)?,
+                Some(Delivery::Delegated { outer, inner }) => {
+                    // The throw continues from the delegating generator's
+                    // delegation point, in the frame's place. The frame's
+                    // registers go with it and the delegating generator's
+                    // are restored before its handler receives the value,
+                    // so the realm holds the value until then.
+                    let frame = self.pop();
+                    let flag = frame.iterator_result();
+                    let held = self.thrown.replace(thrown);
+                    let completed =
+                        self.delegation_completed(outer, inner, V::UNDEFINED, frame.dest, flag);
+                    self.thrown = held;
+                    completed?;
+                    continue;
+                }
                 Some(Delivery::Async(promise)) => {
                     let scratch = self.roots.len();
                     self.ensure_roots(&[promise, thrown], None, |_| 16)?;
@@ -723,17 +902,34 @@ impl Realm {
             }
         }
         let v = self.text(bytes)?;
-        if self.names.insert(hash, v, &self.state.heap) {
-            self.typeof_cache = [(V::HOLE, 0); 8];
-        }
+        self.names.insert(hash, v, &self.state.heap);
         Ok(v)
     }
     #[inline(never)]
-    pub(crate) fn execute(
+    /// One instruction on the general path. A call leaves from here, and a
+    /// data instruction once `plain_instruction` has declined it, so a native
+    /// callback under either nests this frame and none of that function's
+    /// arms (LLP 1189 E1).
+    fn execute(&mut self, inst: verify::Instruction, host: &mut dyn Host) -> Run<Control> {
+        if matches!(inst.op, Op::Call | Op::CallMethod | Op::CallConstructor) {
+            return self.call_instruction(inst, host);
+        }
+        if let Some(control) = self.plain_instruction(inst, host)? {
+            return Ok(control);
+        }
+        let base = self.frames.last().unwrap().base();
+        self.data_instruction(inst, base, host)
+    }
+
+    /// An instruction that is neither a call nor a data instruction; `None`
+    /// for a data instruction.
+    #[cfg_attr(debug_assertions, inline(never))]
+    #[cfg_attr(not(debug_assertions), inline(always))]
+    fn plain_instruction(
         &mut self,
         inst: verify::Instruction,
         host: &mut dyn Host,
-    ) -> Run<Control> {
+    ) -> Run<Option<Control>> {
         use Op::*;
         let [a, b, c, d, e] = inst.args;
         let f = self.frames.last().unwrap();
@@ -752,17 +948,18 @@ impl Realm {
                 Literal::Word(word) => *word,
                 Literal::String(s) => self.constant_string(b as usize, s)?,
             },
-            Return => return Ok(Control::Return(reg(a))),
-            Throw => return Ok(Control::Throw(reg(a))),
+            Return => return Ok(Some(Control::Return(reg(a)))),
+            Throw => return Ok(Some(Control::Throw(reg(a)))),
             Jump | JumpIfFalse | JumpIfTrue => {
                 if op == Jump {
                     self.frames.last_mut().unwrap().pc = a
                 } else if self.builtin_truthy(reg(a)) == (op == JumpIfTrue) {
                     self.frames.last_mut().unwrap().pc = b
                 }
-                return Ok(Control::Next);
+                return Ok(Some(Control::Next));
             }
-            CheckFuel | PushTry | PopTry => return Ok(Control::Next),
+            CheckFuel | PushTry | PopTry => return Ok(Some(Control::Next)),
+            Suspend => return self.suspend_at([a, b, c], d, e, host).map(Some),
             LoadGlobal => self.state.globals[b as usize],
             StoreGlobal => {
                 let global = reg(b);
@@ -771,7 +968,7 @@ impl Realm {
                 } else {
                     self.state.globals[a as usize] = global;
                 }
-                return Ok(Control::Next);
+                return Ok(Some(Control::Next));
             }
             NewCell => self.record(K::Cell, &[reg(b)], None)?,
             LoadCell => self.word(reg(b), K::Cell, 0)?,
@@ -785,245 +982,15 @@ impl Realm {
                 } else {
                     self.record(K::Cell, &[val], Some(cell))?;
                 }
-                return Ok(Control::Next);
+                return Ok(Some(Control::Next));
             }
-            NewClosure => {
-                let mut words = vec![V::int(b as i32)];
-                words.extend_from_slice(&self.regs[base + c as usize..base + (c + d) as usize]);
-                self.record(K::Closure, &words, None)?
-            }
-            NewFunction => {
-                // The verifier proved the window holds the name and the
-                // source after the function's captures.
-                let (first, captures) = (base + c as usize, d as usize - 2);
-                let (name, source) = (self.regs[first + captures], self.regs[first + captures + 1]);
-                if !self.kind_matches(name, K::String) || !self.kind_matches(source, K::String) {
-                    return Err(type_error());
-                }
-                let fields = [
-                    V::UNDEFINED,
-                    name,
-                    V::int((e >> 1) as i32),
-                    source,
-                    V::bool(e & 1 != 0),
-                ];
-                // The record of a function of few captures is laid out
-                // without a vector. Each batch of captures is paid for
-                // before it is copied, and the vector grows only for a
-                // batch paid for.
-                let (mut few, mut many) = ([V::UNDEFINED; 14], Vec::new());
-                let total = captures + 1 + functions::FUNCTION_FIELDS;
-                if let Some(words) = few.get_mut(..total) {
-                    self.pay_sized(captures)?;
-                    self.doing(captures);
-                    words[0] = V::int(b as i32);
-                    words[1..=captures].copy_from_slice(&self.regs[first..first + captures]);
-                    words[captures + 1..].copy_from_slice(&fields);
-                    self.record(K::Closure, words, None)?
+            NewClosure | NewFunction => self.closure_instruction(inst, base)?,
+            LoadUpvalue => {
+                if let Some(at) = f.upval_base() {
+                    self.regs[at + b as usize]
                 } else {
-                    for at in (0..captures).step_by(work::BATCH) {
-                        let batch = work::BATCH.min(captures - at);
-                        self.pay_sized(batch)?;
-                        self.doing(batch);
-                        many.reserve(batch + usize::from(at == 0));
-                        if at == 0 {
-                            many.push(V::int(b as i32));
-                        }
-                        many.extend_from_slice(&self.regs[first + at..first + at + batch]);
-                        self.holding(many.capacity());
-                    }
-                    many.reserve_exact(fields.len());
-                    many.extend_from_slice(&fields);
-                    self.record(K::Closure, &many, None)?
+                    self.word(closure, K::Closure, 1 + b as usize)?
                 }
-            }
-            LoadUpvalue => self.word(closure, K::Closure, 1 + b as usize)?,
-            Call | CallMethod | CallConstructor => {
-                let mut target = reg(b);
-                let (start, len) = if op == Call { (c, d) } else { (d, e) };
-                if self.kind_matches(target, K::BoundFn) || target.handle_id(K::Proxy).is_some() {
-                    let receiver = (op != Call).then(|| reg(c)).unwrap_or(V::UNDEFINED);
-                    let args =
-                        self.regs[base + start as usize..base + (start + len) as usize].to_vec();
-                    let outcome =
-                        self.dispatch_call(target, receiver, args, op == CallConstructor, a, host)?;
-                    return self.store_call(a, outcome);
-                }
-                let mut allocated = None;
-                if self.kind_matches(target, K::Class) {
-                    let ctor = self.word(target, K::Class, 0)?;
-                    if !matches!(ctor.core_operation(), Some((Group::Errors, _))) {
-                        return Err(type_error());
-                    }
-                    let obj = self.instance(self.word(target, K::Class, 2)?)?;
-                    self.root(obj)?;
-                    allocated = Some(obj);
-                    target = ctor;
-                }
-                if self.kind_matches(target, K::NativeFn) {
-                    let mut args = [V::UNDEFINED; 2];
-                    let count = (len as usize).min(args.len());
-                    let start = base + start as usize;
-                    args[..count].copy_from_slice(&self.regs[start..start + count]);
-                    self.regs[base + a as usize] =
-                        self.call_resolver(target, &args[..count], host)?;
-                    return Ok(Control::Next);
-                }
-                let identity = self.builtin_identity(target)?.unwrap_or(target);
-                if let Some(id) = identity.typed_id() {
-                    if (op == CallConstructor) != self.typed()?.is_constructor(id) {
-                        return Err(type_error());
-                    }
-                    let receiver = allocated.unwrap_or_else(|| {
-                        if op != Call {
-                            self.regs[base + c as usize]
-                        } else {
-                            V::UNDEFINED
-                        }
-                    });
-                    let from = base + start as usize;
-                    let argc = len as usize;
-                    let mut stack = [V::UNDEFINED; 8];
-                    let mut heap = Vec::new();
-                    let args: &[V] = if argc <= stack.len() {
-                        stack[..argc].copy_from_slice(&self.regs[from..from + argc]);
-                        &stack[..argc]
-                    } else {
-                        heap.extend_from_slice(&self.regs[from..from + argc]);
-                        &heap
-                    };
-                    self.regs[base + a as usize] =
-                        self.typed()?.call(self, id, receiver, args, host)?;
-                    return Ok(Control::Next);
-                }
-                if let Some(method) = identity.core_operation() {
-                    let receiver = allocated.unwrap_or_else(|| {
-                        if op != Call {
-                            self.regs[base + c as usize]
-                        } else {
-                            V::UNDEFINED
-                        }
-                    });
-                    let from = base + start as usize;
-                    let argc = len as usize;
-                    if method.0 == Group::Global {
-                        match method.1 {
-                            Builtin::GeneratorStart => {
-                                return Ok(Control::Return(self.generator_start(false, host)?));
-                            }
-                            Builtin::AsyncGeneratorStart => {
-                                return Ok(Control::Return(self.generator_start(true, host)?));
-                            }
-                            Builtin::AsyncStart => {
-                                self.async_start()?;
-                                return Ok(Control::Next);
-                            }
-                            Builtin::Yield | Builtin::Await => {
-                                let arg0 = if argc > 0 {
-                                    self.regs[from]
-                                } else {
-                                    V::UNDEFINED
-                                };
-                                let arg1 = if argc > 1 {
-                                    self.regs[from + 1]
-                                } else {
-                                    V::UNDEFINED
-                                };
-                                self.resumption()?;
-                                let mut value = arg0;
-                                let pause = if method.1 == Builtin::Await {
-                                    value = self.await_resolved(value, host)?;
-                                    self.root(value)?;
-                                    suspension::Pause::Await
-                                } else {
-                                    suspension::Pause::Yield(arg1 == V::bool(true))
-                                };
-                                let frame = self.suspend(V::number(a.into()))?;
-                                self.pause = Some((frame, pause));
-                                return Ok(Control::Return(value));
-                            }
-                            _ => {}
-                        }
-                    }
-                    let construct = op == CallConstructor;
-                    let outcome = if matches!(
-                        method,
-                        (Group::Function, Builtin::Call | Builtin::Apply)
-                            | (Group::Global, Builtin::CallArray)
-                    ) {
-                        let args = self.regs[from..from + argc].to_vec();
-                        self.dispatch_call(identity, receiver, args, construct, a, host)?
-                    } else {
-                        let mut stack = [V::UNDEFINED; 8];
-                        let mut heap = Vec::new();
-                        let args: &[V] = if argc <= stack.len() {
-                            stack[..argc].copy_from_slice(&self.regs[from..from + argc]);
-                            &stack[..argc]
-                        } else {
-                            heap.extend_from_slice(&self.regs[from..from + argc]);
-                            &heap
-                        };
-                        self.dispatch_builtin(method, receiver, args, construct, a, host)?
-                    };
-                    return self.store_call(a, outcome);
-                }
-                if let Some(id) = identity.intl_id() {
-                    let receiver = if op == Call {
-                        V::UNDEFINED
-                    } else {
-                        self.regs[base + c as usize]
-                    };
-                    let from = base + start as usize;
-                    let argc = len as usize;
-                    let mut stack = [V::UNDEFINED; 8];
-                    let mut heap = Vec::new();
-                    let args: &[V] = if argc <= stack.len() {
-                        stack[..argc].copy_from_slice(&self.regs[from..from + argc]);
-                        &stack[..argc]
-                    } else {
-                        heap.extend_from_slice(&self.regs[from..from + argc]);
-                        &heap
-                    };
-                    self.regs[base + a as usize] =
-                        self.call_intl(id, receiver, args, op == CallConstructor, host)?;
-                    return Ok(Control::Next);
-                }
-                let func = self.function(target)?;
-                let receiver = usize::from(op != Call);
-                let argc = receiver + len as usize;
-                // From fuel schedule 8 a method call whose receiver register
-                // is just below its arguments starts the callee's window at
-                // the receiver, nothing copied, in a function the verifier
-                // proved safe for it (`liveness`).
-                let window = op == CallMethod && c + 1 == start && self.windows()?;
-                if window && !self.seeded(counts::Seed::FrameCopy) {
-                    self.count_call(counts::ORDINARY);
-                    self.frame_in_place(func, target, base + c as usize, argc, a)?;
-                    return Ok(Control::Next);
-                }
-                let mut stack = [V::UNDEFINED; 9];
-                let mut heap = Vec::new();
-                let args = if argc <= stack.len() && !self.seeded(counts::Seed::ArgumentVector) {
-                    &mut stack[..argc]
-                } else {
-                    #[cfg(debug_assertions)]
-                    counts::bump(&self.state.counts.argument_vectors, u64::from(argc != 0));
-                    heap.resize(argc, V::UNDEFINED);
-                    &mut heap[..]
-                };
-                if op != Call {
-                    args[0] = self.regs[base + c as usize];
-                }
-                let from = base + start as usize;
-                args[receiver..].copy_from_slice(&self.regs[from..from + len as usize]);
-                if window {
-                    // As a window would, the copying route leaves the dead
-                    // registers from the receiver up cleared.
-                    self.regs[base + c as usize..].fill(V::UNDEFINED);
-                }
-                self.count_call(counts::ORDINARY);
-                self.frame(func, target, args, a)?;
-                return Ok(Control::Next);
             }
             HostCall | CallBuiltin => {
                 self.allow_session_access()?;
@@ -1054,6 +1021,12 @@ impl Realm {
             Not => V::bool(!self.builtin_truthy(reg(b))),
             ToNumber => V::number(self.to_number(reg(b), host)?),
             LoadClosure => closure,
+            ArgumentCount => V::number(f.argc().saturating_sub(1) as f64),
+            Construct => return self.construct_instruction(inst, base, host).map(Some),
+            DefineField | PrivateField | PrivateGet | PrivateSet | PrivateHas
+            | IsForwardingThunk | CallStackClosure | LazyArrayLen | EnsureArray => {
+                return self.form_instruction(inst, base, host).map(Some);
+            }
             RestArgs => {
                 let saved = base + self.program()?.functions[f.func as usize].registers as usize;
                 let end = saved + f.argc();
@@ -1073,7 +1046,7 @@ impl Realm {
                 args.extend_from_slice(&self.regs[saved..saved + n]);
                 self.count_call(counts::ORDINARY);
                 self.frame(func, target, &args, a)?;
-                return Ok(Control::Next);
+                return Ok(Some(Control::Next));
             }
             Neg => {
                 let value = self.to_primitive(reg(b), conversions::Hint::Number, host)?;
@@ -1085,37 +1058,18 @@ impl Realm {
             }
             TypeOf => {
                 let v = reg(b);
-                let (idx, name) = if v.native().is_some() || v.typed_id().is_some() {
-                    (6usize, "function")
-                } else if v.as_bool().is_some() {
-                    (1, "boolean")
-                } else if v.as_number().is_some() {
-                    (2, "number")
-                } else if v == V::UNDEFINED {
-                    (0, "undefined")
-                } else {
-                    match v.reference() {
-                        Some((K::String, _)) => (3, "string"),
-                        Some((K::BigInt, _)) => (5, "bigint"),
-                        Some((K::Proxy, _)) if self.proxy_flags(v) & 1 != 0 => (6, "function"),
-                        Some((
-                            K::Closure | K::Class | K::NativeFn | K::BuiltinFn | K::BoundFn,
-                            _,
-                        )) => (6, "function"),
-                        Some((K::Symbol, _)) => (4, "symbol"),
-                        _ => (7, "object"),
-                    }
+                let name = match dispatch::type_name(v) {
+                    Some(name) => name,
+                    None if self.proxy_flags(v) & 1 != 0 => "function",
+                    None => "object",
                 };
-                let bytes = name.as_bytes();
-                let res = self.name_string(bytes)?;
-                if self.fuel_version() >= 6
-                    && !self.seeded(counts::Seed::EngineNames)
-                    && !self.constant_strings_stale
-                    && self.names.get(strings::name_hash(bytes)) == Some(res)
-                {
-                    self.typeof_cache[idx] = (res, self.string_generation);
-                }
-                res
+                #[cfg(all(test, debug_assertions))]
+                let name = if self.general_loop {
+                    loop_differential::reference::type_name(self, v)
+                } else {
+                    name
+                };
+                self.name_string(name.as_bytes())?
             }
             StrictEq => V::bool(self.equal(reg(b), reg(c))?),
             Eq => V::bool(self.abstract_equal(reg(b), reg(c), host)?),
@@ -1124,17 +1078,29 @@ impl Realm {
             Sub | Mul | Div | Mod | BitAnd | BitOr | BitXor | Shl | Shr | UShr => {
                 self.numeric_binary(op, reg(b), reg(c), host)?
             }
-            _ => return self.data_instruction(inst, base, host),
+            _ => return Ok(None),
         };
         self.regs[base + a as usize] = value;
-        Ok(Control::Next)
+        Ok(Some(Control::Next))
     }
+}
+
+/// How a run of the loop ends.
+enum Exit {
+    /// No fuel is left before the next instruction.
+    Spent,
+    /// A surcharge exceeds the fuel left after its instruction.
+    Short,
+    /// The instruction goes to the general path.
+    General(dispatch::Word),
+    /// The general path's reference ran one instruction.
+    #[cfg(test)]
+    Ran,
 }
 
 /// Whether the turn's string constants answer as `constant_string` would,
 /// without refreshing them.
-#[inline]
-pub(crate) fn state_strings_current(realm: &Realm) -> bool {
+fn state_strings_current(realm: &Realm) -> bool {
     realm.fuel_version() >= 6
         && !realm.seeded(counts::Seed::ConstantStrings)
         && !realm.constant_strings_stale

@@ -65,7 +65,12 @@ fn core_product_closure() {
         true,
     )
     .unwrap();
+}
 
+/// The closure check refuses a product whose normal tree gains a dependency. It is the
+/// check's own seed, so it runs with the full suite and not in the blocking row.
+#[test]
+fn the_closure_check_refuses_an_extra_dependency() {
     let seed = tempfile::tempdir().unwrap();
     fs::write(seed.path().join("lib.rs"), "#![no_std]\n").unwrap();
     fs::create_dir(seed.path().join("extra")).unwrap();

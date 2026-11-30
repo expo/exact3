@@ -551,6 +551,16 @@ fn saved_worlds_continue_with_the_pinned_observations() {
         let expected = std::fs::read_to_string(expected(&name)).unwrap();
         let mut loaded = Sim::load::<Observed>(&save).unwrap();
         assert_eq!(loaded.save(), save, "{name}: loaded boundary");
+        if let Some(index) = first_difference::rate_bound(&name) {
+            let mut trial = Sim::load::<Observed>(&save).unwrap();
+            let refusal = trial.edit(step).unwrap_err();
+            assert!(
+                matches!(refusal, exact_game_physics_core::StepError::SweepDomain {
+                body, bound: exact_game_physics_core::SweepBound::Rate, value_bits,
+            } if body.index == index && f64::from_bits(value_bits) > f64::from(exact_game_physics_core::SWEEP_MAX_RATE))
+            );
+            assert_eq!(trial.save(), save);
+        }
         let (lines, _) = observe(&name, &mut loaded, 20, |_, _| {});
         if let Some(change) = first_difference::pinned(&name) {
             let original =

@@ -386,7 +386,7 @@ fn column_text_seed_refuses_the_offered_width_in_place_of_fit_content() {
 struct QuestionTap {
     inner: Box<dyn SolverFrame>,
     counts: Rc<Cell<[usize; 2]>>,
-    seed: bool,
+    repeat: fn(&QuestionKind) -> bool,
     repeated: Option<Question>,
 }
 
@@ -396,11 +396,9 @@ impl SolverFrame for QuestionTap {
             FrameStep::Ask(question)
         } else {
             let step = self.inner.step(ctx, budget);
-            if self.seed {
-                if let FrameStep::Ask(question) = &step {
-                    if matches!(question.kind, QuestionKind::Intrinsic(_)) {
-                        self.repeated = Some(question.clone());
-                    }
+            if let FrameStep::Ask(question) = &step {
+                if (self.repeat)(&question.kind) {
+                    self.repeated = Some(question.clone());
                 }
             }
             step
@@ -416,8 +414,48 @@ impl SolverFrame for QuestionTap {
     }
 }
 
-fn column_text_work(count: usize, force_general: bool, excess: bool) -> [usize; 2] {
-    let (tree, root) = column_text_tree(65., LengthValue::Auto, count);
+fn observe_flex_questions(
+    r: SolverRegistry,
+    root: NodeKey,
+    repeat: fn(&QuestionKind) -> bool,
+) -> (SolverRegistry, Rc<Cell<[usize; 2]>>) {
+    let counts_at_frame = Rc::new(Cell::new([0; 2]));
+    let tally = counts_at_frame.clone();
+    let factory = r.flex;
+    let registry = r.with_configured_factory(move |question| {
+        (question.node == root && question.solver == Solver::Flex).then(|| {
+            factory(question.node, &question.kind).map(|inner| {
+                Box::new(QuestionTap {
+                    inner,
+                    counts: tally.clone(),
+                    repeat,
+                    repeated: None,
+                }) as Box<dyn SolverFrame>
+            })
+        })
+    });
+    (registry, counts_at_frame)
+}
+
+fn column_text_work(
+    count: usize,
+    force_general: bool,
+    excess: bool,
+    keyword: Option<IntrinsicSizeKeyword>,
+) -> [usize; 2] {
+    let (mut tree, root) = column_text_tree(65., LengthValue::Auto, count);
+    if let Some(value) = keyword {
+        for child in tree.children(root).to_vec() {
+            let mut style = tree.style(child).clone();
+            style.flex_item_keywords.set_preferred(0, Some(value));
+            tree.set_style(child, style);
+        }
+    }
+    let expected = match keyword {
+        Some(IntrinsicSizeKeyword::MinContent) => 40.,
+        Some(IntrinsicSizeKeyword::MaxContent) => 80.,
+        _ => 65.,
+    };
     let space = ConstraintSpace::default();
     assert_eq!(
         exact_layout_flex::diagnose_fast_path_exit(&tree, root, &space).unwrap(),
@@ -427,21 +465,15 @@ fn column_text_work(count: usize, force_general: bool, excess: bool) -> [usize; 
     if force_general {
         r.flex = exact_layout_flex::general_flex_factory;
     }
-    let counts_at_frame = Rc::new(Cell::new([0; 2]));
-    let tally = counts_at_frame.clone();
-    let factory = r.flex;
-    let r = r.with_configured_factory(move |question| {
-        (question.node == root && question.solver == Solver::Flex).then(|| {
-            factory(question.node, &question.kind).map(|inner| {
-                Box::new(QuestionTap {
-                    inner,
-                    counts: tally.clone(),
-                    seed: excess,
-                    repeated: None,
-                }) as Box<dyn SolverFrame>
-            })
-        })
-    });
+    let (r, counts_at_frame) = observe_flex_questions(
+        r,
+        root,
+        if excess {
+            |kind| matches!(kind, QuestionKind::Intrinsic(_))
+        } else {
+            |_| false
+        },
+    );
     let start = std::time::Instant::now();
     let (result, requests) = observe(tree, root, r, Solver::Flex, space);
     let counts = counts_at_frame.get();
@@ -455,9 +487,9 @@ fn column_text_work(count: usize, force_general: bool, excess: bool) -> [usize; 
     assert_eq!(children(&result).len(), count);
     assert!(children(&result)
         .iter()
-        .all(|(_, size)| size.width == px(65.)));
+        .all(|(_, size)| size.width == px(expected)));
     println!(
-        "{count} items, general={force_general}, seed={excess}: {counts:?} in {:?}",
+        "{count} items, {keyword:?}, general={force_general}, seed={excess}: {counts:?} in {:?}",
         start.elapsed()
     );
     counts
@@ -471,10 +503,17 @@ fn column_text_within_work_bound(items: usize, [intrinsic, total]: [usize; 2]) -
 fn column_text_uses_at_most_three_questions_per_item() {
     for force_general in [false, true] {
         for items in [8, 64] {
-            assert!(column_text_within_work_bound(
-                items,
-                column_text_work(items, force_general, false)
-            ));
+            for keyword in [
+                None,
+                Some(IntrinsicSizeKeyword::MinContent),
+                Some(IntrinsicSizeKeyword::MaxContent),
+                Some(IntrinsicSizeKeyword::FitContent),
+            ] {
+                assert!(column_text_within_work_bound(
+                    items,
+                    column_text_work(items, force_general, false, keyword)
+                ));
+            }
         }
     }
 }
@@ -482,10 +521,12 @@ fn column_text_uses_at_most_three_questions_per_item() {
 #[test]
 fn column_text_work_seed_refuses_a_repeated_intrinsic_question() {
     for items in [8, 64] {
-        assert!(!column_text_within_work_bound(
-            items,
-            column_text_work(items, false, true)
-        ));
+        for keyword in [None, Some(IntrinsicSizeKeyword::MinContent)] {
+            assert!(!column_text_within_work_bound(
+                items,
+                column_text_work(items, false, true, keyword)
+            ));
+        }
     }
 }
 
@@ -589,5 +630,66 @@ fn an_inline_flex_measured_under_min_content_uses_the_min_content_base() {
             result.fragments[result.root.0 as usize].size.width,
             px(expected)
         );
+    }
+}
+
+/// Both zero bases are definite here. This counts collection and child questions
+/// on the fixed-size path. Intrinsic resolution is checked by the nested controls.
+#[cfg(debug_assertions)]
+#[test]
+fn fixed_container_visits_each_item_once() {
+    for n in [8, 64] {
+        for general in [false, true] {
+            for position in [Position::Static, Position::Absolute] {
+                for basis in [LengthValue::Px(0.), LengthValue::Percent(0.)] {
+                    for excess in [false, true] {
+                        let child = BoxStyle {
+                            display: Display::Block,
+                            position,
+                            flex_basis: basis,
+                            size: [LengthValue::Px(5.); 2],
+                            min_size: [LengthValue::Px(0.); 2],
+                            ..Default::default()
+                        };
+                        let parent = BoxStyle {
+                            size: [LengthValue::Px(129.015625); 2],
+                            position: Position::Relative,
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            ..container()
+                        };
+                        let (tree, root) = flat(parent, &vec![child; n]);
+                        let mut registry = SolverRegistry::new(exact_layout_block::block_factory);
+                        register_flex(&mut registry);
+                        if general {
+                            registry.flex = exact_layout_flex::general_flex_factory;
+                        }
+                        let (registry, _) = observe_flex_questions(
+                            registry,
+                            root,
+                            if excess { |_| true } else { |_| false },
+                        );
+                        let mut job = LayoutJob::new(1, 1, tree, registry);
+                        job.start(root, ConstraintSpace::default(), Solver::Flex)
+                            .unwrap();
+                        let mut budget = Budget::new(u32::MAX);
+                        let start = std::time::Instant::now();
+                        let Poll::Done(answer) = job.step(&mut budget) else {
+                            panic!("a fixed-size empty child must finish synchronously")
+                        };
+                        let fragment = job.arena().get(answer.root);
+                        assert_eq!(fragment.children.len(), n);
+                        let work = budget.layout_work;
+                        println!("{n} {position:?} {basis:?} general={general} repeated={excess}: {} visits, {} questions in {:?}", work.flex_items, work.child_questions, start.elapsed());
+                        assert_eq!(work.flex_items as usize, n);
+                        assert_eq!(
+                            work.child_questions as usize,
+                            if excess { 2 * n } else { n }
+                        );
+                        assert_eq!(work.child_questions as usize <= n, !excess);
+                    }
+                }
+            }
+        }
     }
 }

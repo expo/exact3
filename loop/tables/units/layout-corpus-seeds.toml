@@ -1,0 +1,19 @@
+check = "cargo test --locked -p exact-layout-corpus --bin exact-layout-corpus seeded_block_rule -- --nocapture --test-threads=4"
+
+gate = false
+platform = "linux"
+package = "exact-layout-corpus"
+paths = [
+    "layout/api",
+    "layout/block",
+    "layout/columns",
+    "layout/corpus",
+    "layout/flex",
+    "layout/grid",
+    "layout/parity/tests/suite/effects.rs",
+    "layout/unit",
+    "text/engine",
+    "text/tables",
+]
+
+reason = "A development build of the corpus leaves each block rule out in turn and checks that the family it decides refuses it: right-to-left placement, overflow and static positions, margins through an aligned block, a space before a positioned box, each part of the place rule, a positioned box that ends an inline run or a `display: contents` element, a safe start held in its space, and a grid's static position and rectangle resolved by its containing block."

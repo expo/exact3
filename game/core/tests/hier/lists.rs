@@ -131,7 +131,13 @@ fn operations(seed: Option<Seed>, steps: u32, every: u32, at: &Cell<u32>) -> Che
 }
 
 #[test]
-fn ten_thousand_random_operations_keep_every_list_whole() {
+fn two_thousand_random_operations_keep_every_list_whole() {
+    random_operations(None, 2_000, 100).unwrap();
+}
+
+#[test]
+#[ignore = "the wide run, hourly"]
+fn wide_ten_thousand_random_operations_keep_every_list_whole() {
     random_operations(None, 10_000, 500).unwrap();
 }
 

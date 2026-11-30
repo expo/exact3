@@ -10,12 +10,13 @@ pub struct NormalizeForm {
 
 /// Optional UAX #15 implementation. Its data and algorithm link together.
 pub trait NormalizeProvider: Sync {
+    /// The form of `input`, or `None` when `input` is in the form already.
     fn normalize(
         &self,
         input: &[u16],
         form: NormalizeForm,
         meter: &mut NormalizeMeter<'_>,
-    ) -> Run<Vec<u16>>;
+    ) -> Run<Option<Vec<u16>>>;
 }
 
 pub struct NormalizeMeter<'a>(&'a mut Realm);
@@ -27,6 +28,11 @@ impl NormalizeMeter<'_> {
 
     pub fn reserve(&mut self, held: &mut usize, bytes: usize) -> Run<()> {
         self.0.scratch_grow(held, bytes)
+    }
+
+    /// The fuel schedule of the program that asked, which selects the price.
+    pub fn schedule(&self) -> u32 {
+        self.0.fuel_version()
     }
 }
 
@@ -68,8 +74,10 @@ impl Realm {
                 compose,
                 compatibility,
             };
-            let output = provider.normalize(&units, form, &mut NormalizeMeter(r))?;
-            r.from_units(&output)
+            match provider.normalize(&units, form, &mut NormalizeMeter(r))? {
+                Some(output) => r.from_units(&output),
+                None => Ok(text),
+            }
         })
     }
 }

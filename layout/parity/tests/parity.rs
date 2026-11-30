@@ -100,6 +100,7 @@ struct Case {
     recording_clamp: bool,
     disabled_paragraph_limit: Option<u32>,
     scroll_sizes: bool,
+    raw_content: Vec<u32>,
     flex_root_in_viewport: bool,
     columns: Option<columns::Capture>,
     sticky: Option<sticky::Capture>,
@@ -128,6 +129,7 @@ impl Default for Case {
             recording_clamp: false,
             disabled_paragraph_limit: None,
             scroll_sizes: false,
+            raw_content: vec![],
             flex_root_in_viewport: false,
             columns: None,
             sticky: None,
@@ -298,6 +300,7 @@ fn check(stride: usize, refresh: bool) {
     let mut contexts: BTreeMap<String, [usize; 8]> = BTreeMap::new();
     let departures = departures::Departures::load();
     let attributed = attribution::load();
+    let fixture_controls = corpus::fixture_controls();
     let mut clamp_rows = clamp_verdicts::load();
     let mut replay = generated::Replay::default();
     let mut stale_clamps = Vec::new();
@@ -383,7 +386,23 @@ fn check(stride: usize, refresh: bool) {
                     }
                     _ => unreachable!(),
                 };
-                let recorded = match engine::evaluate(&c, 0.) {
+                let browser = fixture_controls
+                    .get(entry.id.as_str())
+                    .map(|(digest, rects)| {
+                        let source = match input {
+                            corpus::Input::Rust(s) | corpus::Input::Fixture(s, _) => s,
+                            _ => unreachable!(),
+                        };
+                        assert_eq!(
+                            *digest,
+                            departures::digest(source),
+                            "recapture {}",
+                            entry.id
+                        );
+                        held.insert(entry.id.as_str());
+                        rects
+                    });
+                let recorded = match engine::evaluate_fixture(&c, 0., browser) {
                     Outcome::Matched if c.paint.is_some() => Outcome::Partial(format!(
                         "paint hit stacks agree; 0/{} frame edges compared; unrecorded {}",
                         c.nodes.len() * 4,

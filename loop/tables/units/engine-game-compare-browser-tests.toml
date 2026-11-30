@@ -1,0 +1,10 @@
+check = "bun test game/trials/compare/browser"
+measured_ms = 232
+budget_ms = 500
+readings_ms = [232, 221, 220, 222, 224]
+
+gate = true
+
+paths = ["game/trials/compare/browser", "game/web/worker.mjs", "gpu/ring"]
+
+reason = "The comparison's page check times the ring's frame call and runs the ordinary worker's own loop by rewriting their text; these tests hold both rewrites to the text as it stands, so an edit to the ring or the worker fails here and not at the next reading."

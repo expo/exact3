@@ -108,6 +108,23 @@ impl AuthoredPercentage {
         }
     }
 
+    /// `count` times the percentage of `basis` in raw layout units: the whole units,
+    /// toward negative infinity, and the fraction of a unit left. The numerator is
+    /// multiplied by the count before the one division, so the sum of several equal
+    /// percentages is exact where the product of a resolved one is not (LLP 1186 §1.2).
+    pub fn sum_against(self, basis: LayoutUnit, count: i64) -> (i128, f64) {
+        let raw = (i128::from(basis.raw()) * i128::from(self.coefficient))
+            .saturating_mul(i128::from(count));
+        if self.exponent >= 0 {
+            let multiplier = 10_i128.checked_pow(self.exponent as u32);
+            return (raw.saturating_mul(multiplier.unwrap_or(i128::MAX)), 0.);
+        }
+        match 10_i128.checked_pow(self.exponent.unsigned_abs()) {
+            Some(d) => (raw.div_euclid(d), raw.rem_euclid(d) as f64 / d as f64),
+            None => (0, 0.),
+        }
+    }
+
     pub(crate) fn against(self, basis: LayoutUnit) -> LayoutUnit {
         let raw = i128::from(basis.raw()) * i128::from(self.coefficient);
         let raw = if raw == 0 {

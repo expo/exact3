@@ -174,10 +174,15 @@ impl Node {
             parent,
             Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
         );
-        if item
-            || style.float != exact_layout::FloatSide::None
-            || matches!(style.position, Position::Absolute | Position::Fixed)
-        {
+        let positioned = matches!(style.position, Position::Absolute | Position::Fixed);
+        // The static position of a positioned box that was inline-level is
+        // its place in a line (CSS 2.2 §10.3.7).
+        style.hypothetical_inline = positioned
+            && matches!(
+                style.display,
+                Display::Inline | Display::InlineBlock | Display::InlineFlex | Display::InlineGrid
+            );
+        if item || style.float != exact_layout::FloatSide::None || positioned {
             style.display = match style.display {
                 Display::Inline | Display::InlineBlock => Display::Block,
                 Display::InlineFlex => Display::Flex,

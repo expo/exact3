@@ -1018,6 +1018,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-collection-door"
+version = "0.1.0"
+dependencies = [
+ "exact-collection-api",
+ "exact-engine-api",
+]
+
+[[package]]
 name = "exact-collection-host"
 version = "0.1.0"
 dependencies = [
@@ -1099,6 +1107,7 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "contract-difftest",
+ "exact-apple-session",
  "exact-core",
  "exact-core-eval",
  "exact-core-layout",
@@ -1129,9 +1138,11 @@ dependencies = [
  "contract",
  "exact-core",
  "exact-core-route",
+ "exact-motion",
  "exact-num",
  "exact-plan",
  "exact-route",
+ "exact-stdlib",
 ]
 
 [[package]]
@@ -1195,6 +1206,7 @@ dependencies = [
  "exact-core-link",
  "exact-core-regions",
  "exact-kernel",
+ "exact-num",
  "exact-plan",
  "exact-runner",
  "serde_json",
@@ -1412,6 +1424,23 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml 0.8.23",
+]
+
+[[package]]
+name = "exact-engine-origin"
+version = "0.1.0"
+dependencies = [
+ "contract-analyze",
+ "contract-lower",
+ "contract-syntax",
+ "contract-types",
+ "exact-collection-api",
+ "exact-collection-door",
+ "exact-engine-api",
+ "exact-engine-interim",
+ "exact-engine-shell",
+ "exact-plan",
+ "exact-runner",
 ]
 
 [[package]]
@@ -1652,6 +1681,7 @@ dependencies = [
  "exact-js-intl",
  "exact-js-normalize",
  "exact-js-regexp",
+ "exact-js-structured-clone",
  "exact-js-syntax",
  "exact-js-typed-arrays",
  "exact-js-value",
@@ -1681,6 +1711,7 @@ dependencies = [
  "exact-js-intl",
  "exact-js-platform",
  "exact-js-regexp",
+ "exact-js-structured-clone",
  "exact-js-syntax",
  "exact-js-typed-arrays",
  "exact-js-value",
@@ -1720,6 +1751,7 @@ dependencies = [
  "exact-js-normalize",
  "exact-js-platform",
  "exact-js-regexp",
+ "exact-js-structured-clone",
  "exact-js-syntax",
  "exact-js-typed-arrays",
  "exact-js-value",
@@ -1894,6 +1926,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-js-structured-clone"
+version = "0.1.0"
+dependencies = [
+ "exact-js-vm",
+ "exact-js-vm-api",
+]
+
+[[package]]
 name = "exact-js-syntax"
 version = "0.1.0"
 dependencies = [
@@ -1918,6 +1958,7 @@ dependencies = [
  "exact-js-intl",
  "exact-js-normalize",
  "exact-js-regexp",
+ "exact-js-structured-clone",
  "exact-js-syntax",
  "exact-js-typed-arrays",
  "exact-js-value",
@@ -1988,6 +2029,7 @@ dependencies = [
  "exact-color",
  "exact-motion",
  "exact-num",
+ "exact-stdlib",
  "exact-svg-filter",
  "exact-textflow",
  "icu_properties",
@@ -2017,6 +2059,7 @@ dependencies = [
  "exact-layout-unit",
  "exact-text",
  "exact-text-balance",
+ "libc",
 ]
 
 [[package]]
@@ -2339,6 +2382,29 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tiny-skia",
+]
+
+[[package]]
+name = "exact-partition-writer"
+version = "0.1.0"
+dependencies = [
+ "contract-analyze",
+ "contract-lower",
+ "contract-syntax",
+ "contract-types",
+ "exact-collection",
+ "exact-collection-api",
+ "exact-collection-door",
+ "exact-engine-api",
+ "exact-engine-interim",
+ "exact-engine-origin",
+ "exact-plan",
+ "exact-runner",
+ "exact-store-api",
+ "exact-store-file-host",
+ "exact-store-memory",
+ "exact-store-sqlite",
+ "tempfile",
 ]
 
 [[package]]
@@ -3051,7 +3117,10 @@ name = "exact-runner"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "contract-analyze",
  "contract-lower",
+ "contract-syntax",
+ "contract-types",
  "exact-canvas",
  "exact-engine-cost",
  "exact-grants",
@@ -3061,6 +3130,7 @@ dependencies = [
  "exact-num",
  "exact-plan",
  "exact-route",
+ "exact-stdlib",
  "serde_json",
  "sha2 0.10.9",
 ]
@@ -3318,6 +3388,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-stdlib"
+version = "0.1.0"
+dependencies = [
+ "exact-num",
+]
+
+[[package]]
 name = "exact-store-api"
 version = "0.1.0"
 
@@ -3397,6 +3474,7 @@ version = "0.1.0"
 dependencies = [
  "exact-store-api",
  "exact-store-conformance",
+ "exact-store-file-host",
  "libc",
  "rusqlite",
  "rustix",
@@ -3509,6 +3587,95 @@ name = "exact-svg-filter"
 version = "0.1.0"
 
 [[package]]
+name = "exact-sync-api"
+version = "0.1.0"
+
+[[package]]
+name = "exact-sync-client"
+version = "0.1.0"
+dependencies = [
+ "exact-sync-api",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "exact-sync-conformance"
+version = "0.1.0"
+dependencies = [
+ "exact-sync-reference",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "exact-sync-device"
+version = "0.1.0"
+dependencies = [
+ "exact-collection",
+ "exact-collection-api",
+ "exact-store-api",
+ "exact-store-faults",
+ "exact-store-file-host",
+ "exact-store-memory",
+ "exact-sync-api",
+ "exact-sync-client",
+ "exact-sync-reference",
+ "exact-sync-search",
+ "tempfile",
+]
+
+[[package]]
+name = "exact-sync-door"
+version = "0.1.0"
+dependencies = [
+ "exact-collection-api",
+ "exact-collection-door",
+ "exact-partition-writer",
+ "exact-store-api",
+ "exact-store-file-host",
+ "exact-store-sqlite",
+ "exact-sync-api",
+ "exact-sync-client",
+ "exact-sync-device",
+ "exact-sync-reference",
+ "exact-sync-writer",
+ "tempfile",
+]
+
+[[package]]
+name = "exact-sync-reference"
+version = "0.1.0"
+dependencies = [
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "exact-sync-search"
+version = "0.1.0"
+dependencies = [
+ "exact-sync-api",
+ "exact-sync-client",
+ "exact-sync-reference",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "exact-sync-writer"
+version = "0.1.0"
+dependencies = [
+ "exact-collection",
+ "exact-collection-api",
+ "exact-store-api",
+ "exact-store-file-host",
+ "exact-store-sqlite",
+ "exact-sync-api",
+ "exact-sync-client",
+ "exact-sync-device",
+ "exact-sync-reference",
+ "tempfile",
+]
+
+[[package]]
 name = "exact-text"
 version = "0.1.0"
 dependencies = [
@@ -3526,8 +3693,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-text-coretext"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-layout-unit",
+ "exact-text",
+ "exact-text-typeset",
+]
+
+[[package]]
 name = "exact-text-tables"
 version = "0.1.0"
+
+[[package]]
+name = "exact-text-typeset"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-text",
+]
 
 [[package]]
 name = "exact-textflow"

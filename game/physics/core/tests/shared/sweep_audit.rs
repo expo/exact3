@@ -1,18 +1,59 @@
 //! Development-only work counts and poses on the intervals the step actually flew.
 use super::*;
 
-pub(crate) type ClampSample = (V, [usize; 2], Vec<Body>, Vec<Body>);
+pub(crate) type ClampSample = (V, [usize; 2], Vec<Body>, Vec<Body>, u64, Vec<(usize, V)>);
+
+#[derive(Clone, Copy)]
+pub(crate) struct Meeting {
+    pair: [EntityKey; 2],
+    substep: u32,
+    time: f32,
+    normal: V,
+    centres: [V; 2],
+    mobile: [bool; 2],
+    incoming: [(V, wide::Point); 2],
+    redirected: bool,
+    stopped: bool,
+}
+
+impl Meeting {
+    pub(super) fn new(
+        b: &[Body],
+        f: &[Flight],
+        ids: [usize; 2],
+        substep: u32,
+        time: f32,
+        normal: V,
+    ) -> Self {
+        Self {
+            pair: ids.map(|i| b[i].id),
+            substep,
+            time,
+            normal,
+            centres: ids.map(|i| b[i].p),
+            mobile: ids.map(|i| b[i].dynamic() && !f[i].clamped),
+            incoming: ids.map(|i| (b[i].v, audit_spin(&b[i]))),
+            redirected: false,
+            stopped: false,
+        }
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Audit {
     pub law: Option<Vec<ClampSample>>,
     pub cost: Cost,
-    pub clamps: Vec<([EntityKey; 2], u32, f32, V)>,
+    pub clamps: Vec<Meeting>,
     pub watched_body: Option<EntityKey>,
     pub held_intervals: u64,
     pub redirections: Vec<(ManifoldKey, f32)>,
     pub record: Option<crate::capture::Capture>,
     pub counts: [u64; 5], // substeps, search entries, distance iterations, clamps, trial endpoints
+}
+
+fn prescribed_rate(owner: &Body, point: V) -> V {
+    let arm = wide_vector(point) - owner.pose.translation.into();
+    narrow_vector(wide_vector(owner.prescribed_linear) + audit_spin(owner).cross(arm))
 }
 
 impl Audit {
@@ -30,10 +71,33 @@ impl Audit {
         for (k, body) in input.iter_mut().enumerate() {
             if flight[k].clamped {
                 *body = at_time(d, b, flight, (k, 0.), clock)?.0;
+                if let Some((owner, _)) = flight[k].carrier {
+                    let c = at_time(d, b, flight, (owner, 0.), clock)?.0;
+                    body.v = prescribed_rate(&c, body.p);
+                }
                 body.rigid.motion_kind = MotionKind::KINEMATIC;
             }
         }
         Ok(Some(input))
+    }
+    pub(super) fn adjacent(
+        &mut self,
+        d: &Derived,
+        b: &[Body],
+        flight: &[Flight],
+        ids: [usize; 2],
+        t: f32,
+    ) -> Result<(), StepError> {
+        if let Some(record) = self.record.as_mut().filter(|_| self.law.is_some()) {
+            let at = |t| paths::pair_at(d, b, flight, ids, [0.; 2], t).map(|p| p.map(|x| x.pose));
+            record.adjacent(
+                self.counts[0],
+                ids.map(|i| b[i].id.index),
+                t,
+                [at(t)?, at(t.next_up())?],
+            );
+        }
+        Ok(())
     }
     pub(super) fn motion(
         &mut self,
@@ -45,8 +109,12 @@ impl Audit {
         bodies: &[Body],
         flight: &[Flight],
     ) -> Result<(), StepError> {
+        if let Some(hit) = self.clamps.last_mut() {
+            hit.redirected = hit.incoming != ids.map(|i| (bodies[i].v, audit_spin(&bodies[i])));
+            hit.stopped = (0..2).any(|e| hit.mobile[e] && flight[ids[e]].clamped);
+        }
         if let (Some(samples), Some(input)) = (&mut self.law, input) {
-            let output = (0..bodies.len())
+            let output: Vec<Body> = (0..bodies.len())
                 .map(|k| {
                     if !input[k].dynamic() {
                         return Ok(input[k]);
@@ -60,24 +128,49 @@ impl Audit {
                     Ok(b)
                 })
                 .collect::<Result<_, StepError>>()?;
-            samples.push((n, ids, input, output));
+            let mut attachments = vec![];
+            for i in ids {
+                if input[i].dynamic() {
+                    if let Some((owner, _)) = flight[i].carrier {
+                        let c = at_time(d, bodies, flight, (owner, 0.), clock)?.0;
+                        let p = at_time(d, bodies, flight, (i, 0.), clock)?.0.p;
+                        attachments.push((i, prescribed_rate(&c, p)));
+                    }
+                }
+            }
+            samples.push((n, ids, input, output, self.counts[0], attachments));
         }
         Ok(())
     }
-    /// The first projection can leave a tangent flight. A different face
-    /// reached later can stop that same pair a second time.
-    pub(crate) fn later_planes(&self) -> u64 {
+    /// A redirected flight can reach the material again. Repeating its final
+    /// unresolved plane can stop the body once, after demonstrated travel.
+    pub(crate) fn later_meetings(&self) -> u64 {
         let mut extra = 0;
-        for (i, &(pair, sub, time, normal)) in self.clamps.iter().enumerate() {
+        for (i, hit) in self.clamps.iter().enumerate() {
             let prior = self.clamps[..i]
                 .iter()
-                .filter(|e| e.0 == pair && e.1 == sub);
-            if normal != V::ZERO
-                && prior.clone().any(|e| e.2 < time)
-                && prior
-                    .clone()
-                    .all(|e| e.2 < time && e.3 != V::ZERO && normal.dot(e.3).abs() < 0.99)
-            {
+                .filter(|e| e.pair == hit.pair && e.substep == hit.substep);
+            let Some(last) = prior.clone().next_back() else {
+                continue;
+            };
+            if prior.clone().count() > 3 {
+                continue;
+            }
+            let incident = |e: &Meeting| wide_vector(e.centres[1]) - wide_vector(e.centres[0]);
+            let travelled = |e: &Meeting| hit.time > e.time && incident(hit) != incident(e);
+            let terminal =
+                hit.stopped && !prior.clone().any(|e| e.stopped) && prior.clone().any(travelled);
+            let changed_face = hit.normal != V::ZERO
+                && prior.clone().all(|e| {
+                    let alignment = if hit.normal.dot(e.normal) < 0. {
+                        -e.normal
+                    } else {
+                        e.normal
+                    };
+                    e.normal != V::ZERO && (hit.normal - alignment).length() > 64. * f32::EPSILON
+                });
+            let mobile_pair = hit.mobile == [true; 2] && last.mobile == [true; 2];
+            if terminal || travelled(last) && (changed_face || last.redirected || mobile_pair) {
                 extra += 1;
             }
         }
@@ -105,6 +198,8 @@ impl Audit {
         }
         self.cost.frame(self.counts[0], d, b, flight, from, to);
         if let Some(cap) = &mut self.record {
+            // A nonzero projected velocity drifts freely, including intervals
+            // on which that exact drift rounds to a single coordinate.
             // Absolute holds and exhausted stationary projections apply to the
             // whole interval. A unilateral moving plane acts only at the samples
             // where it actually changes the root's unconstrained placement.
@@ -115,10 +210,16 @@ impl Audit {
                     f.carrier.is_none()
                         && (f.clamped
                             || f.projected
+                                && b[i].v == V::ZERO
                                 && at_time(d, b, flight, (i, 0.), from).unwrap().0.pose
                                     == at_time(d, b, flight, (i, 0.), to).unwrap().0.pose)
                 })
                 .collect();
+            for (i, f) in flight.iter().enumerate() {
+                if let Some((owner, anchor)) = f.carrier {
+                    cap.attachment(b[i].id.index, b[owner].id.index, anchor.at);
+                }
+            }
             cap.flight(self.counts[0], from, to, |id, t| {
                 let i = b.iter().position(|v| v.id.index == id)?;
                 if flight.is_empty() {
@@ -241,25 +342,99 @@ impl Drop for Cost {
 }
 
 #[test]
-fn a_second_clamp_needs_a_later_nonparallel_face() {
+fn extra_clamps_require_a_later_material_meeting() {
     let mut a = Audit::default();
-    let pair = [
-        EntityKey {
-            index: 0,
-            generation: 0,
+    let pair = [0, 1].map(|index| EntityKey {
+        index,
+        generation: 0,
+    });
+    let first = Meeting {
+        pair,
+        substep: 0,
+        time: 0.25,
+        normal: V::Y,
+        centres: [V::ZERO, V::Y],
+        mobile: [false, true],
+        incoming: [(V::ZERO, wide::Point::default()); 2],
+        redirected: false,
+        stopped: false,
+    };
+    let arrived = Meeting {
+        time: 0.5,
+        centres: [V::ZERO, V::X + V::Y],
+        ..first
+    };
+    for (second, expected) in [
+        (
+            Meeting {
+                normal: V::X,
+                ..first
+            },
+            0,
+        ),
+        (
+            Meeting {
+                normal: V::X,
+                time: 0.5,
+                ..first
+            },
+            0,
+        ),
+        (
+            Meeting {
+                normal: -V::Y,
+                ..arrived
+            },
+            0,
+        ),
+        (
+            Meeting {
+                normal: V::Y + V::X * f32::EPSILON,
+                ..arrived
+            },
+            0,
+        ),
+        (
+            Meeting {
+                normal: V::Y + V::X * 0.00002,
+                ..arrived
+            },
+            1,
+        ),
+    ] {
+        a.clamps = vec![first, second];
+        assert_eq!(a.later_meetings(), expected);
+    }
+    a.clamps = vec![
+        Meeting {
+            redirected: true,
+            ..first
         },
-        EntityKey {
-            index: 1,
-            generation: 0,
+        arrived,
+    ];
+    assert_eq!(a.later_meetings(), 1);
+    a.clamps.push(Meeting {
+        stopped: true,
+        ..arrived
+    });
+    assert_eq!(a.later_meetings(), 2);
+    a.clamps.push(Meeting {
+        stopped: true,
+        ..arrived
+    });
+    assert_eq!(a.later_meetings(), 2);
+    let moving = Meeting {
+        mobile: [true; 2],
+        ..first
+    };
+    a.clamps = vec![
+        moving,
+        Meeting {
+            mobile: [true; 2],
+            ..arrived
         },
     ];
-    a.clamps.push((pair, 0, 0.25, V::Y));
-    a.clamps.push((pair, 0, 0.25, V::X));
-    assert_eq!(a.later_planes(), 0);
-    a.clamps.pop();
-    a.clamps.push((pair, 0, 0.5, V::Y));
-    assert_eq!(a.later_planes(), 0);
-    a.clamps.pop();
-    a.clamps.push((pair, 0, 0.5, V::X));
-    assert_eq!(a.later_planes(), 1);
+    assert_eq!(a.later_meetings(), 1);
+    a.clamps[1].centres = [V::X, V::X + V::Y];
+    assert_eq!(a.later_meetings(), 0);
 }

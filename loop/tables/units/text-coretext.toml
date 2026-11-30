@@ -1,0 +1,11 @@
+check = "cargo test -p exact-text-coretext"
+
+gate = false
+platform = "macos"
+
+package = "exact-text-coretext"
+paths = ["textflow/tests/corpus/breaks.txt"]
+
+requires = ["test \"$(uname -s)\" = Darwin", "xcrun --sdk macosx --show-sdk-path"]
+
+reason = "The Core Text shaper gives the pinned glyph corpus its pinned glyphs and every committed line its reference shaping; the typesetter adapter writes the engine's line record, and its lines are the ones TextKit 2 lays out on the measured and generated paragraphs outside four named classes; every foreign name is one the SDK's headers declare. A host without the pinned faces fails by the face it lacks."

@@ -786,81 +786,36 @@ pub use web_entry::web_entry_url;
 pub type Url = fn(&exact_plan::Plan, Option<&str>) -> Result<String, Refusal>;
 /// `None` validates the plan's table at construction; `Some` opens a URL.
 pub fn canonical_url(plan: &exact_plan::Plan, raw: Option<&str>) -> Result<String, Refusal> {
-    use exact_location::*;
-    let bad = || Refusal {
-        reason: Reason::Table,
-        detail: "router parameter declaration".into(),
-        fix: "supply the router's typed Params record",
-    };
-    let mut ty = plan.slot(plan.router.ok_or_else(bad)?).ty;
+    use exact_location::{canonical, undeclared, Declared};
+    let mut ty = plan.slot(plan.router.ok_or_else(undeclared)?).ty;
     for name in ["tabs", "stack", "params"] {
         let fields = plan.type_(ty).fields;
         let field = fields
             .iter()
             .map(|id| plan.field(id))
             .find(|f| plan.str(f.name) == name);
-        ty = field.ok_or_else(bad)?.ty;
+        ty = field.ok_or_else(undeclared)?.ty;
         if name != "params" {
-            ty = plan.type_(ty).elem.ok_or_else(bad)?;
+            ty = plan.type_(ty).elem.ok_or_else(undeclared)?;
         }
     }
     let declared = plan.type_(ty).fields;
-    let params: Vec<Vec<_>> = plan
-        .routes
+    let params: Vec<_> = declared
         .iter()
-        .map(|r| {
-            plan.str(r.pattern)
-                .split('/')
-                .filter_map(|s| s.strip_prefix(':'))
-                .filter(|n| declared.iter().any(|f| plan.str(plan.field(f).name) == *n))
-                .map(|name| (name, true))
-                .chain(plan.query_params.iter().map(|q| (plan.str(q.name), false)))
-                .map(|(name, required)| Param {
-                    name,
-                    kind: Kind::Text,
-                    required,
-                })
-                .collect()
-        })
+        .map(|f| plan.str(plan.field(f).name))
         .collect();
+    let queries: Vec<_> = plan.query_params.iter().map(|q| plan.str(q.name)).collect();
     let rows: Vec<_> = plan
         .routes
         .iter()
-        .zip(&params)
-        .filter(|(r, _)| !r.notfound)
-        .map(|(r, params)| Route {
+        .map(|r| Declared {
             name: plan.str(r.name),
             pattern: plan.str(r.pattern),
-            params,
-            places: &[Place::Main],
-            contexts: &[],
-            default_context: None,
-            outlets: &[],
-            parent: r.parent.map(|p| plan.str(plan.routes[p.0 as usize].name)),
-            presentation: Presentation::Column,
+            parent: r.parent.map(|p| p.0 as usize),
+            notfound: r.notfound,
         })
         .collect();
-    let table = Routes::new(&rows)?;
-    let Some(url) = raw else {
-        return Ok(String::new());
-    };
-    match table.open(url) {
-        Ok(value) => table.url(&value),
-        Err(error) if error.reason == Reason::UnknownRoute => {
-            let Some(i) = plan.routes.iter().position(|r| r.notfound) else {
-                return Err(error);
-            };
-            let rows = [Route {
-                name: "notfound",
-                pattern: "/",
-                params: &params[i],
-                parent: None,
-                ..rows.first().ok_or_else(bad)?.clone()
-            }];
-            Routes::new(&rows)?.unmatched_url(url)
-        }
-        Err(error) => Err(error),
-    }
+    canonical(&rows, &params, &queries, raw)
 }
 
 /// A styled host receives the complete kernel request without flattening its runs.

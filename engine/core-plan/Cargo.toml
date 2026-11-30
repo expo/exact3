@@ -12,6 +12,7 @@ exact-core-eval = { path = "../core-eval" }
 exact-core = { path = "../core" }
 exact-core-data = { path = "../core-data" }
 exact-plan = { path = "../../plan" }
+exact-num = { path = "../../num" }
 
 [build-dependencies]
 exact-kernel = { path = "../../kernel" }

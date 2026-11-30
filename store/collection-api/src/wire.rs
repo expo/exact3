@@ -51,8 +51,9 @@ macro_rules! record {
 }
 
 macro_rules! choice {
-    ($name:ident { $($tag:literal $variant:ident $(($ty:ident))?),* $(,)? }) => {
+    ($(#[$meta:meta])* $name:ident { $($tag:literal $variant:ident $(($ty:ident))?),* $(,)? }) => {
         #[derive(Clone, Debug, PartialEq)]
+        $(#[$meta])*
         pub enum $name { $($variant $(($ty))?),* }
         impl Wire for $name {
             fn write(&self, out: &mut Vec<u8>) -> Result<(), Invalid> {

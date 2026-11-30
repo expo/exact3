@@ -23,6 +23,7 @@ pub enum LayoutRefusalKey {
     Length,
     Leaf,
     Node,
+    NamedFontBody,
 }
 impl LayoutRefusalKey {
     pub fn key(self) -> &'static str {
@@ -40,7 +41,37 @@ impl LayoutRefusalKey {
             Self::Length => "layout.length",
             Self::Leaf => "layout.measured-leaf",
             Self::Node => "layout.node",
+            Self::NamedFontBody => "layout.named-font-body",
         }
+    }
+    /// What the author does about the refusal.
+    pub fn fix(self) -> &'static str {
+        match self {
+            Self::NamedFontBody => {
+                "give the text an explicit font size, or lay it out at the supported 16-point body"
+            }
+            _ => "repair the plan or launch URL, or regenerate its evaluator links",
+        }
+    }
+    /// The refusal a key names.
+    pub fn named(key: &str) -> Option<Self> {
+        const ALL: [LayoutRefusalKey; 14] = [
+            LayoutRefusalKey::GridTrackLimit,
+            LayoutRefusalKey::WritingMode,
+            LayoutRefusalKey::PositionedBlockAlignment,
+            LayoutRefusalKey::UnlinkedFlex,
+            LayoutRefusalKey::UnlinkedGrid,
+            LayoutRefusalKey::UnlinkedInline,
+            LayoutRefusalKey::UnlinkedColumns,
+            LayoutRefusalKey::UnlinkedSolver,
+            LayoutRefusalKey::Space,
+            LayoutRefusalKey::Fragmentation,
+            LayoutRefusalKey::Length,
+            LayoutRefusalKey::Leaf,
+            LayoutRefusalKey::Node,
+            LayoutRefusalKey::NamedFontBody,
+        ];
+        ALL.into_iter().find(|k| k.key() == key)
     }
 }
 

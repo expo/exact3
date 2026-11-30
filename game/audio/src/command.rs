@@ -394,7 +394,9 @@ fn last_tick(read: &Read) -> Tick {
 
 fn state(voice: &Voice, owner: &Owner, read: &Read) -> VoiceState {
     let place = match owner {
-        Owner::Entity(entity) => read.get::<WorldPose>(*entity).map(|p| p.0.translation),
+        Owner::Entity(entity) => read
+            .get::<WorldPose>(*entity)
+            .map(|p| read.admit_world_pose(*entity, &p).translation),
         Owner::Instance { .. } => None,
     };
     VoiceState {
@@ -409,7 +411,10 @@ fn state(voice: &Voice, owner: &Owner, read: &Read) -> VoiceState {
 /// Where the listener is: its entity's world pose, or the origin when no entity
 /// hears or it has no pose.
 fn hears(listener: Option<Entity>, read: &Read) -> AudioKind {
-    let pose = listener.and_then(|e| read.get::<WorldPose>(e).map(|p| p.0));
+    let pose = listener.and_then(|e| {
+        read.get::<WorldPose>(e)
+            .map(|p| read.admit_world_pose(e, &p))
+    });
     let pose = pose.unwrap_or(Pose::IDENTITY);
     AudioKind::Listener {
         position: pose.translation,

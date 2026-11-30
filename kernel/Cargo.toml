@@ -16,6 +16,7 @@ cssparser = { version = "0.37.0", default-features = false }
 exact-color = { path = "../color" }
 exact-motion = { path = "../motion" }
 exact-num = { path = "../num" }
+exact-stdlib = { path = "../engine/stdlib" }
 exact-svg-filter = { path = "../svg-filter" }
 exact-textflow = { path = "../textflow" }
 icu_properties = "2.3.0"

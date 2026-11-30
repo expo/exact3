@@ -324,3 +324,38 @@ fn origin_windows_seek_both_ways_at_the_whole_head() {
         }
     );
 }
+
+#[test]
+fn origin_refuses_a_repost_at_the_current_head() {
+    use OriginRefusal::Damaged;
+    let catalog = Descriptor {
+        sources: &[],
+        collections: &[collection(ID)],
+    };
+    let mut origin = OriginInterim::admit(&catalog, APP, NAME).unwrap();
+    let zero = origin.open(APP, NAME).unwrap();
+    let first = edit(1, zero, vec![Write::Put(row("a", "first"))]);
+    let one = after(1, 1);
+    assert_eq!(origin.edit(first.clone()), committed(operation(1), one));
+    let before = origin.read(&Cut::Low, false, 8).unwrap();
+
+    let mut first = first;
+    first.expected_head = one;
+    assert_eq!(origin.edit(first.clone()), refused(operation(1), Damaged));
+    assert_eq!(origin.head(), Err(Damaged));
+    assert_eq!(origin.read(&Cut::Low, false, 8), Err(Damaged));
+    assert_eq!(origin.open(APP, NAME), Ok(one));
+    assert_eq!(origin.read(&Cut::Low, false, 8), Ok(before));
+
+    let two = after(2, 2);
+    assert_eq!(
+        origin.edit(edit(2, one, vec![Write::Put(row("a", "updated"))])),
+        committed(operation(2), two)
+    );
+    first.expected_head = two;
+    assert_eq!(origin.edit(first), committed(operation(1), after(1, 3)));
+    assert_eq!(
+        origin.read(&Cut::Low, false, 8).unwrap().rows[0].row,
+        row("a", "first")
+    );
+}

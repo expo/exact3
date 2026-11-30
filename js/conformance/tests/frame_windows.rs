@@ -236,8 +236,10 @@ export function main() {
         };
         let copied = realm.counts().copied_registers.get();
         eprintln!(
-            "{seed:?}: {answer}, fuel {}, copied {copied}",
-            realm.fuel_spent()
+            "{seed:?}: {answer}, fuel {}, copied {copied}, collector fuel {}, collections {}",
+            realm.fuel_spent(),
+            realm.counts().collector_fuel.get(),
+            realm.counts().collections.get()
         );
         seen.push((answer, realm.fuel_spent(), copied));
     }

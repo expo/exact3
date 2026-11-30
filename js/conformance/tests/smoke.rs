@@ -204,11 +204,11 @@ fn seeded_no_json_seam() {
 mod earlier_schedules;
 
 /// A schedule means one thing for ever: each program the compiler of
-/// schedule 7, 8 or 9 encoded gives here the answer, fuel, charge and image of
-/// its first call there, the collator's negotiated region at schedule 9
-/// among them; the author compiler, which selects schedule 9, writes the
-/// bytes it wrote; and a program of the forms' schedule, 10, collates as one
-/// of schedule 8.
+/// schedule 7, 8, 9 or 10 encoded gives here the answer, fuel, charge and
+/// image of its first call there, the collator's negotiated region at
+/// schedule 9 among them; the author compiler, which selects schedule 9,
+/// writes the bytes it wrote for the first three; and a program of the
+/// forms' schedule, 10, or of the newest collates as one of schedule 8.
 #[test]
 fn seeded_programs_of_earlier_schedules_answer_as_they_did() {
     let fixture = include_str!("images/earlier-schedules.tsv");
@@ -231,6 +231,12 @@ fn seeded_programs_of_earlier_schedules_answer_as_they_did() {
             want,
             "{name} at schedule {schedule}"
         );
+        schedules.push(schedule.parse::<u32>().unwrap());
+        if schedule == "10" {
+            // The compiled forms' own compiler wrote these bytes; the
+            // author compiler keeps the helpers.
+            continue;
+        }
         let source = earlier_schedules::PROGRAMS
             .iter()
             .find(|p| p.0 == name)
@@ -245,11 +251,11 @@ fn seeded_programs_of_earlier_schedules_answer_as_they_did() {
             .encode_for_authoring();
         authored[8..12].copy_from_slice(&bytes[8..12]);
         assert!(authored == bytes, "{name} at schedule {schedule}: bytes");
-        schedules.push(schedule.parse::<u32>().unwrap());
     }
-    assert_eq!(schedules, [7, 8, 9, 7, 8, 9]);
+    assert_eq!(schedules, [7, 8, 9, 10, 7, 8, 9, 10]);
     assert_eq!(AUTHORING_SCHEDULE, 9);
-    // The forms' schedule keeps the collation state of schedule 8.
+    // The newest schedule keeps the collation state of schedule 8, as the
+    // table's schedule-10 line shows the forms' does.
     let (_, export, source) = earlier_schedules::PROGRAMS[0];
     let graph = exact_js_syntax::modules::link("app.mjs", source, &Default::default(), |_, _| None)
         .unwrap();
@@ -257,6 +263,6 @@ fn seeded_programs_of_earlier_schedules_answer_as_they_did() {
         .unwrap()
         .0
         .encode();
-    assert_eq!(u32::from_le_bytes(now[8..12].try_into().unwrap()), 10);
+    assert_eq!(u32::from_le_bytes(now[8..12].try_into().unwrap()), 11);
     assert_eq!(earlier_schedules::reading(&now, export).0, "en");
 }

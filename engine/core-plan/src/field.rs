@@ -2,17 +2,51 @@ use crate::{catalog::ROLES, support::Field};
 use exact_core::{CoreFault, SlotId, Turn};
 use exact_plan::Value;
 
+/// Publish a bound field's value on a node. A value of another kind refuses its own write
+/// and nothing else: the property is unset, as the current engine unsets it, and the
+/// journal given has its line. A carried column is written by the columns' link, which
+/// only a product whose plan sets one gives, and its line is read from the turn's writes.
+#[inline(never)]
 pub(super) fn publish(
+    columns: Option<&'static crate::ColumnLink>,
     field: Field,
     turn: &mut Turn<'_>,
     names: &mut exact_core::scene_names::Names,
     id: SlotId,
     value: Option<&Value>,
+    journal: Option<&mut Vec<String>>,
 ) -> Result<(), CoreFault> {
     use exact_core::scene_delta::Operand;
+    if let Field::Column(column, kind) = field {
+        let link = columns.ok_or(CoreFault::InvalidPlan)?;
+        return (link.publish)(link.store, turn, id, column, kind, value).map(drop);
+    }
+    // A value that is no string, boolean or number is of no kind a property with a
+    // string field of its own takes. A number, which the current engine shows as its
+    // text, still refuses its turn below: the formatter of numbers is code only a
+    // product with the columns' link holds.
+    let string = matches!(field, Field::String(_) | Field::Role);
+    let scalar = |v: &Value| matches!(v, Value::Number(_)) || v.as_str().is_some();
     let value = match value {
         Some(Value::Number(n)) if matches!(field, Field::Heading) && valid_level(*n) => {
             Some(Operand::Level(*n as u32))
+        }
+        Some(v) if string && !scalar(v) => {
+            if let Some(journal) = journal {
+                let name = crate::support::named(field).unwrap_or("property");
+                journal.push(format!("invalid {name} value; unset"));
+            }
+            None
+        }
+        // A level that is no whole number the property's 64 bits hold is of another
+        // kind. A whole level outside the scene's range is refused with its turn below:
+        // the current engine holds it and its publisher refuses the scene, so no host
+        // is given it.
+        Some(v) if matches!(field, Field::Heading) && !whole(v) => {
+            if let Some(journal) = journal {
+                journal.push("invalid accessibilityHeadingLevel value; unset".into());
+            }
+            None
         }
         Some(Value::Bool(b)) => Some(Operand::Bool(*b)),
         Some(Value::Number(n)) => Some(Operand::Number(*n)),
@@ -21,16 +55,34 @@ pub(super) fn publish(
     };
     field.publish(turn, names, id, value, ROLES)
 }
+
+/// Whether a value is an integer by the current engine's rule for an integer property:
+/// a finite whole number its 64 bits hold.
+fn whole(value: &Value) -> bool {
+    let in_bits = |n: f64| n >= i64::MIN as f64 && n < -(i64::MIN as f64);
+    matches!(value, Value::Number(n) if n.is_finite() && n.fract() == 0. && in_bits(*n))
+}
+
+/// Whether a literal level is one the scene's row holds.
 pub(super) fn valid_level(n: f64) -> bool {
     let [min, max] = crate::catalog::HEADING_LEVEL;
     n.fract() == 0. && (f64::from(min)..=f64::from(max)).contains(&n)
 }
 
+/// A repeated row's or an arm's field, in a product without the carried columns.
 pub(super) fn repeated(
     field: Field,
     turn: &mut Turn<'_>,
     node: SlotId,
     value: Option<&Value>,
 ) -> Result<(), CoreFault> {
-    publish(field, turn, &mut Default::default(), node, value)
+    publish(
+        None,
+        field,
+        turn,
+        &mut Default::default(),
+        node,
+        value,
+        None,
+    )
 }

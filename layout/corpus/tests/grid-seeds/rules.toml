@@ -1,0 +1,44 @@
+[frozen-equality]
+package = "grid"
+families = ["grid"]
+remove = [["tracks.rs", "if raw < i64::from(base.raw())", "if raw <= i64::from(base.raw())"]]
+
+[below-base-drop]
+package = "grid"
+families = ["grid"]
+remove = [["tracks.rs", "return base;", "self.0 = 0.; return base;"]]
+
+[below-base-spend]
+package = "grid"
+families = ["grid"]
+remove = [["tracks.rs", "return base;", "self.0 = pending - raw as f32; return base;"]]
+
+[skip-frozen]
+package = "grid"
+families = ["grid"]
+remove = [["sizing.rs", "if weight > 0 {\n                let base = self.fr_remainder", "if weight > 0 && !t.fr_frozen {\n                let base = self.fr_remainder"]]
+
+[omit-epsilon]
+package = "grid"
+families = ["grid"]
+remove = [["tracks.rs", "(pending + f32::EPSILON) as i64", "pending as i64"]]
+
+[pixel-epsilon]
+package = "grid"
+families = ["grid"]
+remove = [["tracks.rs", "pending + f32::EPSILON", "pending + 64. * f32::EPSILON"]]
+
+[omit-carry]
+package = "grid"
+families = ["grid"]
+remove = [["tracks.rs", "+ self.0;", ";"]]
+
+[factor-sum]
+package = "grid"
+families = ["grid"]
+remove = [["tracks.rs", "(sum as f32 + weight as f32) as i128", "sum + weight"]]
+
+[intrinsic-expansion]
+package = "grid"
+families = ["grid"]
+remove = [["sizing.rs", "self.fr_remainder.expand(\n                    fraction.numerator,\n                    fraction.denominator,\n                    weight,\n                    t.base,\n                )", "if self.basis.is_some() { self.fr_remainder.expand(\n                    fraction.numerator,\n                    fraction.denominator,\n                    weight,\n                    t.base,\n                ) } else { unit(share(fraction.numerator, weight, fraction.denominator)).max(t.base) }"]]

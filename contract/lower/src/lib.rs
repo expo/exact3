@@ -187,7 +187,6 @@ pub use theme::rows;
 pub use theme::{retention, synthetic_candidates};
 pub use warnings::{warnings, MAX_WARNINGS};
 
-use contract_analyze::Analysis;
 use contract_syntax::{Attr, Expr, File, FnDecl, Node, Owner, Span};
 use contract_types::{Checked, Ref, Scope, Ty, Types};
 use exact_kernel::{NodeType, StyleId};
@@ -365,7 +364,6 @@ impl From<LowerError> for Vec<LowerError> {
 #[rustfmt::skip] // Keep cfg-only hooks from moving linked panic locations.
 fn lower_with_sites(
     checked: &Checked<'_>,
-    _analysis: &Analysis,
     asset_root: Option<&Path>,
     capture: CaptureSites,
     profile: Profile,

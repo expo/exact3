@@ -1,8 +1,9 @@
+prepare = "bun game/scripts/optimizer.mjs --install"
 check = "bun game/dev/tests/join.mjs --seeds"
 builds = "The serving build exports Plant Life's description, bakes its look part and builds its development page. The check builds delivery constants for three drag values, the saved values and the pinned values."
 exclusive = ["build-directory", "browser"]
 gate = false
 platform = "macos"
-requires = ["command -v bun"]
+requires = ["command -v bun", "rustup target list --installed | grep -Fxq wasm32-unknown-unknown", "bun game/scripts/optimizer.mjs --check-platform"]
 paths = ["game/dev", "game/scene-text", "game/web/build.mjs", "game/web/pages.mjs", "game/fixtures/plant-life"]
 reason = "The real panel and Plant Life meet on presented pixels: 200 answered edits in each of three timed drags, put back, save spans, reload, ordered revisions, canonical delivery rows, command controls, the lost answer and ten seeded refusals. Timings are reported, never asserted."

@@ -4,10 +4,9 @@ routes nav
   tab other "/other" render=build
 component RefusedPlacement
   state count = 0
-  action refuse
+  action advance
     count = count + 1
     nav = push(nav, "/detail")
-    showModal("departing")
   view
     main navigationKey=`${top(nav).id}`
       scroll height=160 overflow="auto" testId="pane"
@@ -15,10 +14,8 @@ component RefusedPlacement
       text top(nav).url testId="route"
       text count.toString() testId="count"
       if top(nav).name == "home"
-        button press=refuse testId="refuse"
-          text "Refuse"
-      dialog id="departing" testId="dialog"
-        text "Departing dialog"
+        button press=advance testId="advance"
+          text "Advance"
       if top(nav).name == "detail"
         text "Detail" testId="detail"
       text "Page extent" height=2400 min-height=2400

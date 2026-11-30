@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { inspectWasm } from '../../gpu/ring/tests/wasm-bytes.mjs';
+
+/** Rust symbol names in the form used by the page's link checks. */
+export function demangle(names) {
+  if (!names.length) return [];
+  const gnu = spawnSync('c++filt', ['--version'], { encoding: 'utf8' }).stdout?.startsWith('GNU');
+  return execFileSync('c++filt', gnu ? ['-i'] : [], {
+    input: names.join('\n') + '\n', encoding: 'utf8', maxBuffer: 1 << 28,
+  }).trimEnd().split('\n');
+}
 
 /** Removes custom sections, including names, from the delivered module. */
 export function stripNames(bytes) {
@@ -31,7 +40,7 @@ export function definingPath(name) {
 
 /** Raw bodies, data and framing sum to shipped bytes; surviving names cannot attribute merged or inlined origins. */
 export function ledger(named, accounting = inspectWasm(named), names) {
-  names ??= accounting.functions.length ? execFileSync('c++filt', { input: accounting.functions.map(f => f.name).join('\n') + '\n', encoding: 'utf8' }).trim().split('\n') : [];
+  names ??= demangle(accounting.functions.map(f => f.name));
   assert.equal(names.length, accounting.functions.length, 'ledger function names');
   const rows = { header: 8 }, functions = accounting.functions.map((f, i) => ({ name: names[i], bytes: f.bytes }));
   for (const f of functions) {

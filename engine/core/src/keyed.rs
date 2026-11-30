@@ -378,6 +378,7 @@ impl Turn<'_> {
             if !s.arena.contains(parent) || s.keyed.get(parent).is_some() {
                 return Err(CoreFault::StaleBase);
             }
+            s.require_region_parent(parent)?;
             let collection = KeyedCollection::empty(s.keyed.session, parent, schema, binding)?;
             s.scratch.journal.before_keyed(&s.keyed)?;
             let order = s.keyed.children(parent);
@@ -407,6 +408,8 @@ impl Turn<'_> {
         })?;
         self.set_text(id, &text)
     }
+    /// Apply a receipt against the scene base it was read with: a base the session has
+    /// moved past, or a receipt whose collection has changed since, is refused.
     pub fn apply_keyed_against(
         &mut self,
         expected: SceneBase,

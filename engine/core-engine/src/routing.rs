@@ -7,15 +7,28 @@ pub(super) struct Entries {
     #[cfg(exact_native)]
     pub pushed: std::collections::BTreeSet<u64>,
 }
-/// A committed router has a top visit and a representable order for each entry.
-pub(super) fn projection<const DATA: bool>(session: &Session<'_, DATA>) -> (String, Entries) {
-    let Some((routes, value)) = session.route() else {
-        return ("/".into(), Entries::default());
+/// The location table's spelling of a router's top visit, which an action may have written
+/// in another spelling: `None` when the table refuses it. A router write is admitted by
+/// this rule and a committed router's URL is spelled by it.
+fn spelled(plan: &Plan, router: &exact_route::Router) -> Option<String> {
+    let top = exact_route::top(router)?;
+    exact_engine_host::canonical_url(plan, Some(&top.location())).ok()
+}
+
+/// A committed router has a top visit and a representable order for each entry. The URL is
+/// the location table's spelling of the top visit and never the raw visit: `None` when the
+/// table refuses it, as it can a launch's. A product that links no router (`ROUTES` false)
+/// has none, and links none of this.
+pub(super) fn projection<const DATA: bool, const ROUTES: bool>(
+    plan: &Plan,
+    session: &Session<'_, DATA>,
+) -> Option<(String, Entries)> {
+    let route = if ROUTES { session.route() } else { None };
+    let Some((routes, value)) = route else {
+        return Some(("/".into(), Entries::default()));
     };
     let router = routes.router(value).expect("validated router");
-    let url = exact_route::top(&router)
-        .expect("validated visit")
-        .location();
+    let url = spelled(plan, &router)?;
     let mut entries = Entries::default();
     let declared = &routes.table.routes;
     #[cfg(exact_native)]
@@ -42,10 +55,38 @@ pub(super) fn projection<const DATA: bool>(session: &Session<'_, DATA>) -> (Stri
         }
         entries.rows.insert(visit.id, (row, visit.url.clone()));
     }
-    (url, entries)
+    Some((url, entries))
 }
 
-impl<const DATA: bool, const EDITS: bool> CoreEngine<'_, DATA, EDITS>
+/// Project a committed router into `url` and `entries`. A router write is admitted only
+/// when the table spells its top, so a committed router has a spelling; one without keeps
+/// the URL and entries last projected, so a host is told only a spelling the table gave.
+pub(super) fn reproject<const DATA: bool, const ROUTES: bool>(
+    plan: &Plan,
+    session: &Session<'_, DATA>,
+    url: &mut String,
+    entries: &mut Entries,
+) {
+    if let Some(projected) = projection::<DATA, ROUTES>(plan, session) {
+        (*url, *entries) = projected;
+    }
+}
+
+/// The router link an engine's session runs: the product's, and beside its check the
+/// location table's check of the visit a written router selects. A turn that writes a URL
+/// the table refuses (a repeated query parameter, a path parameter that encodes a
+/// separator, a fragment) is a refused turn, as it is on the current engine, whose router
+/// makes the same check in each commit (`engine/interim/src/checked.rs`).
+pub fn checked(routes: exact_core_plan::RouteLinks) -> exact_core_plan::RouteLinks {
+    exact_core_plan::RouteLinks {
+        location: Some(|plan, routes, value| {
+            (routes.router(value)).is_some_and(|router| spelled(plan, &router).is_some())
+        }),
+        ..routes
+    }
+}
+
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool> CoreEngine<'_, DATA, EDITS, ROUTES>
 where
     Self: DataPath,
 {
@@ -58,6 +99,10 @@ where
 
     /// Pop the selected stack; a root is unchanged.
     pub(super) fn back(&mut self, writes: &mut Vec<Write>) -> Verdict {
+        #[cfg(test)]
+        if self.seed == Seed::InertBack {
+            return Verdict::Accepted;
+        }
         self.navigate(|table, router| exact_route::back(table, router).0, writes)
     }
 
@@ -77,6 +122,10 @@ where
         step: impl FnOnce(&exact_route::Table, exact_route::Router) -> exact_route::Router,
         writes: &mut Vec<Write>,
     ) -> Verdict {
+        // Boot refuses a router a product does not link, so without one there is no route.
+        if !ROUTES {
+            return Verdict::CommitRefused;
+        }
         let sample = self.clock.as_mut().map(|clock| clock());
         let session = self.session.as_mut().expect("open document");
         let Some((routes, current)) = session.route() else {
@@ -91,7 +140,12 @@ where
             }
             let slot = self.plan.router.unwrap();
             writes.push(journal::write(self.plan, slot, session.slot(slot).unwrap()));
-            (self.url, self.entries) = projection(session);
+            #[cfg(test)]
+            if self.seed == Seed::StaleRoute {
+                self.publication.changed(true);
+                return Verdict::Accepted;
+            }
+            reproject::<DATA, ROUTES>(self.plan, session, &mut self.url, &mut self.entries);
             self.publication.changed(true);
         }
         Verdict::Accepted

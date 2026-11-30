@@ -1,0 +1,752 @@
+//! Core Foundation and Core Text as typed handles (LLP 1186 §5.7). Every
+//! foreign call of the crate is made here, behind a function that takes by
+//! reference the handles it needs: safe code can hand the frameworks no
+//! object that is dead or of another type, and no raw pointer enters or
+//! leaves a safe function. `tests/foreign.rs` holds the count of `unsafe`
+//! blocks and that each states the fact it relies on.
+//!
+//! A value of a dropped owner is not passed on:
+//!
+//! ```compile_fail,E0505
+//! use exact_text_coretext::ffi::*;
+//! let (key, value) = (CfString::of("key"), CfNumber::i8(1));
+//! let entry = (key.object(), value.object());
+//! drop(value);
+//! CfDictionary::new(&[entry]);
+//! ```
+//!
+//! A string is not a line:
+//!
+//! ```compile_fail,E0308
+//! use exact_text_coretext::ffi::*;
+//! let string = CfString::of("not a line");
+//! CtLine::runs(&string);
+//! ```
+//!
+//! A run is not kept past its line:
+//!
+//! ```compile_fail,E0597
+//! use exact_text_coretext::ffi::*;
+//! let mut string = CfMutableAttributedString::new(&[0x61]);
+//! string.set_font(string.all(), &CtFont::system(16.));
+//! let typesetter = CtTypesetter::new(&string.freeze(), None);
+//! let runs = {
+//!     let line = typesetter.line(CFRange::default(), 0.).unwrap();
+//!     line.runs()
+//! };
+//! assert_eq!(runs.len(), 1);
+//! ```
+//!
+//! While the line lives, each of the three compiles:
+//!
+//! ```
+//! use exact_text_coretext::ffi::*;
+//! let (key, value) = (CfString::of("key"), CfNumber::i8(1));
+//! CfDictionary::new(&[(key.object(), value.object())]);
+//! let mut string = CfMutableAttributedString::new(&[0x61]);
+//! string.set_font(string.all(), &CtFont::system(16.));
+//! let typesetter = CtTypesetter::new(&string.freeze(), None);
+//! let line = typesetter.line(CFRange::default(), 0.).unwrap();
+//! assert_eq!(CtLine::runs(&line).len(), 1);
+//! ```
+pub mod sys;
+use std::{ffi::c_void, marker::PhantomData, mem::ManuallyDrop, ops::Deref, ptr::NonNull};
+use sys::*;
+pub use sys::{CFIndex, CFRange, CFTypeRef, CGGlyph, CGPoint, CGSize};
+
+/// A live object of any type, borrowed from its owner for `'a`.
+#[derive(Clone, Copy)]
+pub struct Ref<'a>(NonNull<c_void>, PhantomData<&'a ()>);
+impl Ref<'static> {
+    /// # Safety
+    /// `object` is one of the frameworks' constant objects.
+    unsafe fn constant(object: CFTypeRef) -> Self {
+        Self(
+            NonNull::new(object.cast_mut()).expect("a constant"),
+            PhantomData,
+        )
+    }
+}
+
+/// A handle whose object its owner keeps alive for `'a`. It is never
+/// released, and the borrow checker ends it with its owner.
+pub struct Borrowed<'a, T> {
+    handle: ManuallyDrop<T>,
+    owner: PhantomData<&'a ()>,
+}
+impl<T> Deref for Borrowed<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.handle
+    }
+}
+
+/// One owning handle type for one foreign type.
+macro_rules! handle {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        pub struct $name(NonNull<c_void>);
+        impl $name {
+            /// Takes a reference the caller owns: a Create or Copy result.
+            ///
+            /// # Safety
+            /// `object` is null or one owned reference to an object of this
+            /// type.
+            pub unsafe fn own(object: CFTypeRef) -> Option<Self> {
+                NonNull::new(object.cast_mut()).map(Self)
+            }
+            /// A reference the caller borrowed: a Get result.
+            ///
+            /// # Safety
+            /// `object` is null or an object of this type that lives for `'a`.
+            pub unsafe fn borrow<'a>(object: CFTypeRef) -> Option<Borrowed<'a, Self>> {
+                NonNull::new(object.cast_mut()).map(|object| Borrowed {
+                    handle: ManuallyDrop::new(Self(object)),
+                    owner: PhantomData,
+                })
+            }
+            /// The object, for a foreign call this module does not make.
+            ///
+            /// # Safety
+            /// The pointer is used only while this handle lives, and only as
+            /// an object of this type.
+            pub unsafe fn as_ptr(&self) -> CFTypeRef {
+                self.0.as_ptr()
+            }
+            /// The object as a dictionary's key or value.
+            pub fn object(&self) -> Ref<'_> {
+                Ref(self.0, PhantomData)
+            }
+        }
+        impl Drop for $name {
+            fn drop(&mut self) {
+                // SAFETY: the handle holds one reference to a live object,
+                // and gives it back once.
+                unsafe { CFRelease(self.0.as_ptr()) }
+            }
+        }
+    };
+}
+
+handle!(
+    /// A `CFString`.
+    CfString
+);
+handle!(
+    /// A `CFNumber`.
+    CfNumber
+);
+handle!(
+    /// A `CFArray`.
+    CfArray
+);
+handle!(
+    /// A `CFDictionary` whose keys and values it retains.
+    CfDictionary
+);
+handle!(
+    /// A `CFLocale`.
+    CfLocale
+);
+handle!(
+    /// A `CFStringTokenizer`.
+    CfTokenizer
+);
+handle!(
+    /// A `CFMutableAttributedString` whose text and attributes are being set.
+    CfMutableAttributedString
+);
+handle!(
+    /// A `CFAttributedString` that nothing changes any longer.
+    CfAttributedString
+);
+handle!(
+    /// A `CTFont`.
+    CtFont
+);
+handle!(
+    /// A `CTParagraphStyle`.
+    CtParagraphStyle
+);
+handle!(
+    /// A `CTTypesetter`.
+    CtTypesetterObject
+);
+handle!(
+    /// A `CTLine`.
+    CtLine
+);
+handle!(
+    /// A `CTRun`. A line owns its runs, so one is met as a `Borrowed`.
+    CtRun
+);
+
+impl CfString {
+    pub fn new(utf16: &[u16]) -> Self {
+        let length = utf16.len() as CFIndex;
+        // SAFETY: the characters are read from a live slice of the length
+        // passed, and copied.
+        unsafe {
+            Self::own(CFStringCreateWithCharacters(
+                std::ptr::null(),
+                utf16.as_ptr(),
+                length,
+            ))
+        }
+        .expect("a string")
+    }
+    pub fn of(text: &str) -> Self {
+        Self::new(&text.encode_utf16().collect::<Vec<_>>())
+    }
+    /// The string's length in UTF-16 units.
+    pub fn units(&self) -> CFIndex {
+        // SAFETY: the handle is a live string.
+        unsafe { CFStringGetLength(self.0.as_ptr()) }
+    }
+    pub fn text(&self) -> String {
+        let mut buffer = vec![0u8; self.units() as usize * 4 + 1];
+        let (size, utf8) = (buffer.len() as CFIndex, kCFStringEncodingUTF8);
+        // SAFETY: the handle is a live string, and the buffer is as long as
+        // the size passed.
+        if unsafe { CFStringGetCString(self.0.as_ptr(), buffer.as_mut_ptr(), size, utf8) } == 0 {
+            return String::new();
+        }
+        let end = buffer.iter().position(|&b| b == 0).unwrap_or(0);
+        String::from_utf8_lossy(&buffer[..end]).into_owned()
+    }
+}
+
+impl CfNumber {
+    pub fn i8(value: i8) -> Self {
+        // SAFETY: the number copies one byte from a live `i8`, the size of
+        // the kind passed.
+        unsafe {
+            Self::own(CFNumberCreate(
+                std::ptr::null(),
+                kCFNumberSInt8Type,
+                (&raw const value).cast(),
+            ))
+        }
+        .expect("a number")
+    }
+}
+
+impl CfArray {
+    fn empty() -> Self {
+        // SAFETY: no value is read for a count of zero, and the callbacks
+        // are the framework's own for objects.
+        unsafe {
+            Self::own(CFArrayCreate(
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+                &raw const kCFTypeArrayCallBacks,
+            ))
+        }
+        .expect("an array")
+    }
+}
+
+impl CfDictionary {
+    /// A dictionary of live objects, which it retains.
+    pub fn new(pairs: &[(Ref<'_>, Ref<'_>)]) -> Self {
+        let (mut keys, mut values) = (vec![], vec![]);
+        for (key, value) in pairs {
+            keys.push(key.0.as_ptr().cast_const());
+            values.push(value.0.as_ptr().cast_const());
+        }
+        // SAFETY: every key and value is an object its `Ref` keeps alive
+        // through this call, each array holds the count passed, and the
+        // callbacks are the framework's own for objects.
+        unsafe {
+            Self::own(CFDictionaryCreate(
+                std::ptr::null(),
+                keys.as_ptr(),
+                values.as_ptr(),
+                pairs.len() as CFIndex,
+                &raw const kCFTypeDictionaryKeyCallBacks,
+                &raw const kCFTypeDictionaryValueCallBacks,
+            ))
+        }
+        .expect("a dictionary")
+    }
+}
+
+impl CfLocale {
+    pub fn new(tag: &CfString) -> Option<Self> {
+        // SAFETY: the identifier is a live string.
+        unsafe { Self::own(CFLocaleCreate(std::ptr::null(), tag.0.as_ptr())) }
+    }
+}
+
+/// The ranges of the words of `string` as `locale` divides it, in UTF-16
+/// units, or `None` when the platform gives no tokenizer.
+pub fn words(string: &CfString, locale: Option<&CfLocale>) -> Option<Vec<CFRange>> {
+    let all = CFRange {
+        location: 0,
+        length: string.units(),
+    };
+    let locale = match locale {
+        Some(locale) => locale.0.as_ptr().cast_const(),
+        None => std::ptr::null(),
+    };
+    let unit = kCFStringTokenizerUnitWordBoundary;
+    // SAFETY: the string is live and the range is the whole of it, the
+    // locale is live or null, and the string outlives the tokenizer, which
+    // is dropped before this returns.
+    let tokenizer = unsafe {
+        CfTokenizer::own(CFStringTokenizerCreate(
+            std::ptr::null(),
+            string.0.as_ptr(),
+            all,
+            unit,
+            locale,
+        ))
+    }?;
+    let mut out = vec![];
+    // SAFETY: the tokenizer and the string it reads are live.
+    while unsafe { CFStringTokenizerAdvanceToNextToken(tokenizer.0.as_ptr()) } != 0 {
+        // SAFETY: the tokenizer is live and stands at a token.
+        out.push(unsafe { CFStringTokenizerGetCurrentTokenRange(tokenizer.0.as_ptr()) });
+    }
+    Some(out)
+}
+
+/// The version of Core Foundation the process runs on.
+pub fn core_foundation_version() -> f64 {
+    // SAFETY: the framework sets its version before any code of the process
+    // runs, and nothing writes it.
+    unsafe { kCFCoreFoundationVersionNumber }
+}
+
+/// An attribute's name, which decides the type of its value.
+enum Attribute {
+    Font,
+    Language,
+    ParagraphStyle,
+}
+
+impl CfMutableAttributedString {
+    /// `utf16` with no attributes.
+    pub fn new(utf16: &[u16]) -> Self {
+        let text = CfString::new(utf16);
+        // SAFETY: a null allocator and no length limit are what the function
+        // documents; its result is owned or null.
+        let out = unsafe { Self::own(CFAttributedStringCreateMutable(std::ptr::null(), 0)) }
+            .expect("an attributed string");
+        // SAFETY: both are live and of the types asked, and the empty range
+        // lies in the new, empty string.
+        unsafe {
+            CFAttributedStringReplaceString(out.0.as_ptr(), CFRange::default(), text.0.as_ptr())
+        };
+        out
+    }
+    /// The string's length in UTF-16 units.
+    pub fn units(&self) -> CFIndex {
+        // SAFETY: the handle is a live attributed string.
+        unsafe { CFAttributedStringGetLength(self.0.as_ptr()) }
+    }
+    /// The whole string's range.
+    pub fn all(&self) -> CFRange {
+        CFRange {
+            location: 0,
+            length: self.units(),
+        }
+    }
+    pub fn set_font(&mut self, range: CFRange, font: &CtFont) {
+        self.set(range, Attribute::Font, font.object())
+    }
+    /// The language of `range`, as a BCP 47 tag.
+    pub fn set_language(&mut self, range: CFRange, tag: &CfString) {
+        self.set(range, Attribute::Language, tag.object())
+    }
+    pub fn set_paragraph_style(&mut self, range: CFRange, style: &CtParagraphStyle) {
+        self.set(range, Attribute::ParagraphStyle, style.object())
+    }
+    /// Only the three setters above call this: each pairs a name with a
+    /// value of the type Core Text reads under it.
+    fn set(&mut self, range: CFRange, name: Attribute, value: Ref<'_>) {
+        let inside = range.location >= 0
+            && range.length >= 0
+            && range.location.saturating_add(range.length) <= self.units();
+        assert!(inside, "an attribute's range lies in its string");
+        // SAFETY: the string and the value are live, the range lies in the
+        // string, the name is the framework's constant, and the value is of
+        // the type that name takes.
+        unsafe {
+            let name = match name {
+                Attribute::Font => kCTFontAttributeName,
+                Attribute::Language => kCTLanguageAttributeName,
+                Attribute::ParagraphStyle => kCTParagraphStyleAttributeName,
+            };
+            CFAttributedStringSetAttribute(self.0.as_ptr(), range, name, value.0.as_ptr())
+        }
+    }
+    /// The string as it now is. No handle that could change it remains.
+    pub fn freeze(self) -> CfAttributedString {
+        CfAttributedString(ManuallyDrop::new(self).0)
+    }
+}
+
+impl CfAttributedString {
+    /// The string's length in UTF-16 units.
+    pub fn units(&self) -> CFIndex {
+        // SAFETY: the handle is a live attributed string.
+        unsafe { CFAttributedStringGetLength(self.0.as_ptr()) }
+    }
+}
+
+impl CtFont {
+    /// The system's interface font.
+    pub fn system(size: f64) -> Self {
+        // SAFETY: the kind is the header's constant, and a null language
+        // asks for the user's own.
+        unsafe {
+            Self::own(CTFontCreateUIFontForLanguage(
+                kCTFontUIFontSystem,
+                size,
+                std::ptr::null(),
+            ))
+        }
+        .expect("the system font")
+    }
+    /// The face Core Text answers this PostScript name with, which is
+    /// another face when the host has none of that name.
+    pub fn named(name: &CfString, size: f64) -> Option<Self> {
+        // SAFETY: the name is a live string, and a null matrix is the
+        // identity.
+        unsafe {
+            Self::own(CTFontCreateWithName(
+                name.0.as_ptr(),
+                size,
+                std::ptr::null(),
+            ))
+        }
+    }
+    /// The same face at another size.
+    pub fn sized(&self, size: f64) -> Self {
+        let null = std::ptr::null();
+        // SAFETY: the handle is a live font; a null matrix and null
+        // attributes change nothing but the size.
+        unsafe {
+            Self::own(CTFontCreateCopyWithAttributes(
+                self.0.as_ptr(),
+                size,
+                null,
+                null,
+            ))
+        }
+        .expect("a sized copy of a face")
+    }
+    pub fn postscript_name(&self) -> String {
+        // SAFETY: the handle is a live font; the name is an owned string or
+        // null.
+        unsafe { CfString::own(CTFontCopyPostScriptName(self.0.as_ptr())) }
+            .map(|name| name.text())
+            .unwrap_or_default()
+    }
+    pub fn size(&self) -> f64 {
+        // SAFETY: the handle is a live font.
+        unsafe { CTFontGetSize(self.0.as_ptr()) }
+    }
+    /// The face's ascent, descent, leading and x-height, in pixels.
+    pub fn metrics(&self) -> [f64; 4] {
+        let font = self.0.as_ptr();
+        // SAFETY: the handle is a live font.
+        unsafe {
+            [
+                CTFontGetAscent(font),
+                CTFontGetDescent(font),
+                CTFontGetLeading(font),
+                CTFontGetXHeight(font),
+            ]
+        }
+    }
+    /// Whether the two are the same font to Core Foundation.
+    pub fn same(&self, other: &CtFont) -> bool {
+        // SAFETY: both handles are live objects.
+        unsafe { CFEqual(self.0.as_ptr(), other.0.as_ptr()) != 0 }
+    }
+    /// The object's address, which is its own while a handle holds it.
+    pub fn address(&self) -> usize {
+        self.0.as_ptr() as usize
+    }
+}
+impl Clone for CtFont {
+    fn clone(&self) -> Self {
+        // SAFETY: the handle is a live object, and the reference retained
+        // is the new handle's to release.
+        unsafe { Self::own(CFRetain(self.0.as_ptr())) }.expect("a retained font")
+    }
+}
+
+impl CtParagraphStyle {
+    /// A base direction, and tab stops every `interval` pixels with none
+    /// authored.
+    pub fn new(rtl: bool, interval: f64) -> Self {
+        let direction = if rtl {
+            kCTWritingDirectionRightToLeft
+        } else {
+            kCTWritingDirectionLeftToRight
+        };
+        let none = CfArray::empty();
+        let stops: CFTypeRef = none.0.as_ptr();
+        let settings = [
+            CTParagraphStyleSetting {
+                spec: kCTParagraphStyleSpecifierBaseWritingDirection,
+                value_size: size_of_val(&direction),
+                value: (&raw const direction).cast(),
+            },
+            CTParagraphStyleSetting {
+                spec: kCTParagraphStyleSpecifierTabStops,
+                value_size: size_of_val(&stops),
+                value: (&raw const stops).cast(),
+            },
+            CTParagraphStyleSetting {
+                spec: kCTParagraphStyleSpecifierDefaultTabInterval,
+                value_size: size_of_val(&interval),
+                value: (&raw const interval).cast(),
+            },
+        ];
+        // SAFETY: each setting points at a live local of the size it states
+        // and of the type its specifier takes, and the style copies or
+        // retains each before this returns.
+        unsafe { Self::own(CTParagraphStyleCreate(settings.as_ptr(), settings.len())) }
+            .expect("a paragraph style")
+    }
+}
+
+/// A `CTTypesetter` with the length of its string, which bounds every index
+/// it is asked about.
+pub struct CtTypesetter(CtTypesetterObject, CFIndex);
+
+impl CtTypesetter {
+    /// The typesetter of `string`, with its embedding level forced when one
+    /// is given.
+    pub fn new(string: &CfAttributedString, level: Option<u8>) -> Self {
+        let level = level.map(|level| CfNumber::i8(level as i8));
+        // SAFETY: the frameworks' constant objects are set before any code
+        // of the process runs, and live as long as it does.
+        let [unbounded, yes, forced] = unsafe {
+            [
+                Ref::constant(kCTTypesetterOptionAllowUnboundedLayout),
+                Ref::constant(kCFBooleanTrue),
+                Ref::constant(kCTTypesetterOptionForcedEmbeddingLevel),
+            ]
+        };
+        let mut options = vec![(unbounded, yes)];
+        if let Some(level) = &level {
+            options.push((forced, level.object()));
+        }
+        let options = CfDictionary::new(&options);
+        // SAFETY: the string and the options are live, and each option's
+        // value is of the type its key documents: a boolean and a number.
+        let typesetter = unsafe {
+            CtTypesetterObject::own(CTTypesetterCreateWithAttributedStringAndOptions(
+                string.0.as_ptr(),
+                options.0.as_ptr(),
+            ))
+        }
+        .expect("a typesetter");
+        Self(typesetter, string.units())
+    }
+    /// The length of the typesetter's string in UTF-16 units.
+    pub fn units(&self) -> CFIndex {
+        self.1
+    }
+    /// The line of `range`, whose tab stops are measured from `offset`
+    /// before its start. A range of no length runs to the string's end. A
+    /// range outside the string has no line.
+    pub fn line(&self, range: CFRange, offset: f64) -> Option<CtLine> {
+        let inside = range.location >= 0
+            && range.length >= 0
+            && range.location.saturating_add(range.length) <= self.1;
+        if !inside {
+            return None;
+        }
+        // SAFETY: the handle is a live typesetter and the range lies in its
+        // string; the line is owned or null.
+        unsafe {
+            CtLine::own(CTTypesetterCreateLineWithOffset(
+                self.0 .0.as_ptr(),
+                range,
+                offset,
+            ))
+        }
+    }
+    /// How many units from `start` a line `width` wide holds when it breaks
+    /// between words; none from a `start` outside the string.
+    pub fn suggest_line_break(&self, start: CFIndex, width: f64, offset: f64) -> CFIndex {
+        if !(0..self.1).contains(&start) {
+            return 0;
+        }
+        // SAFETY: the handle is a live typesetter and the start lies in its
+        // string.
+        unsafe { CTTypesetterSuggestLineBreakWithOffset(self.0 .0.as_ptr(), start, width, offset) }
+    }
+    /// The same, breaking between clusters.
+    pub fn suggest_cluster_break(&self, start: CFIndex, width: f64, offset: f64) -> CFIndex {
+        if !(0..self.1).contains(&start) {
+            return 0;
+        }
+        // SAFETY: the handle is a live typesetter and the start lies in its
+        // string.
+        unsafe {
+            CTTypesetterSuggestClusterBreakWithOffset(self.0 .0.as_ptr(), start, width, offset)
+        }
+    }
+}
+
+/// One glyph run of a line, in the line's visual order: its values copied
+/// out, and its font, which the line keeps alive.
+pub struct Run<'a> {
+    pub font: Borrowed<'a, CtFont>,
+    /// The run's range in the typesetter's string, in UTF-16 units.
+    pub range: CFRange,
+    /// Whether the run's text is set right to left.
+    pub rtl: bool,
+    /// The run's typographic width.
+    pub width: f64,
+    pub glyphs: Vec<CGGlyph>,
+    pub positions: Vec<CGPoint>,
+    pub advances: Vec<CGSize>,
+    /// Each glyph's index in the typesetter's string, in UTF-16 units.
+    pub indices: Vec<CFIndex>,
+}
+
+impl CtLine {
+    /// The line's typographic width.
+    pub fn width(&self) -> f64 {
+        let null = std::ptr::null_mut();
+        // SAFETY: the handle is a live line, and a null asks for no ascent,
+        // descent or leading.
+        unsafe { CTLineGetTypographicBounds(self.0.as_ptr(), null, null, null) }
+    }
+    pub fn trailing_whitespace_width(&self) -> f64 {
+        // SAFETY: the handle is a live line.
+        unsafe { CTLineGetTrailingWhitespaceWidth(self.0.as_ptr()) }
+    }
+    /// The line's runs in visual order, each alive while the line is.
+    pub fn glyph_runs(&self) -> Vec<Borrowed<'_, CtRun>> {
+        // SAFETY: the handle is a live line, which keeps its array of runs
+        // while it lives.
+        let Some(array) = (unsafe { CfArray::borrow(CTLineGetGlyphRuns(self.0.as_ptr())) }) else {
+            return vec![];
+        };
+        // SAFETY: the array is live.
+        let count = unsafe { CFArrayGetCount(array.0.as_ptr()) };
+        (0..count)
+            .filter_map(|i| {
+                // SAFETY: the index is below the array's count, and the
+                // array of a line holds runs, which the line keeps.
+                unsafe { CtRun::borrow(CFArrayGetValueAtIndex(array.0.as_ptr(), i)) }
+            })
+            .collect()
+    }
+    /// The line's runs with their values copied out.
+    pub fn runs(&self) -> Vec<Run<'_>> {
+        let mut out = vec![];
+        for run in self.glyph_runs() {
+            let (glyphs, positions, advances, indices) = run.glyphs();
+            if let Some(font) = run.font() {
+                out.push(Run {
+                    font,
+                    range: run.range(),
+                    rtl: run.rtl(),
+                    width: run.width(),
+                    glyphs,
+                    positions,
+                    advances,
+                    indices,
+                });
+            }
+        }
+        out
+    }
+}
+
+impl CtRun {
+    /// The run's range in the typesetter's string, in UTF-16 units.
+    pub fn range(&self) -> CFRange {
+        // SAFETY: the handle is a live run.
+        unsafe { CTRunGetStringRange(self.0.as_ptr()) }
+    }
+    /// Whether the run's text is set right to left.
+    pub fn rtl(&self) -> bool {
+        // SAFETY: the handle is a live run.
+        unsafe { CTRunGetStatus(self.0.as_ptr()) & kCTRunStatusRightToLeft != 0 }
+    }
+    /// The run's typographic width.
+    pub fn width(&self) -> f64 {
+        let (all, null) = (CFRange::default(), std::ptr::null_mut());
+        // SAFETY: the handle is a live run, a range of no length is the
+        // whole of it, and a null asks for no ascent, descent or leading.
+        unsafe { CTRunGetTypographicBounds(self.0.as_ptr(), all, null, null, null) }
+    }
+    /// Each glyph, its position on the line, its advance and its index in
+    /// the typesetter's string.
+    #[allow(clippy::type_complexity)]
+    pub fn glyphs(&self) -> (Vec<CGGlyph>, Vec<CGPoint>, Vec<CGSize>, Vec<CFIndex>) {
+        let (run, all) = (self.0.as_ptr().cast_const(), CFRange::default());
+        // SAFETY: the handle is a live run.
+        let n = unsafe { CTRunGetGlyphCount(run) }.max(0) as usize;
+        let mut glyphs = vec![0; n];
+        let mut positions = vec![CGPoint::default(); n];
+        let mut advances = vec![CGSize::default(); n];
+        let mut indices = vec![0; n];
+        // SAFETY: a range of no length asks for every glyph of the run, and
+        // each buffer holds the run's glyph count.
+        unsafe {
+            CTRunGetGlyphs(run, all, glyphs.as_mut_ptr());
+            CTRunGetPositions(run, all, positions.as_mut_ptr());
+            CTRunGetAdvances(run, all, advances.as_mut_ptr());
+            CTRunGetStringIndices(run, all, indices.as_mut_ptr());
+        }
+        (glyphs, positions, advances, indices)
+    }
+}
+impl<'a> Borrowed<'a, CtRun> {
+    /// The font the run is set in, which the run's line keeps alive.
+    pub fn font(&self) -> Option<Borrowed<'a, CtFont>> {
+        // SAFETY: the handle is a live run, which keeps its attributes
+        // while its line lives.
+        let attributes = unsafe { CfDictionary::borrow(CTRunGetAttributes(self.0.as_ptr())) }?;
+        // SAFETY: the dictionary is live, and under the font attribute's
+        // name a run's attributes hold the font it is set in, or nothing.
+        unsafe {
+            CtFont::borrow(CFDictionaryGetValue(
+                attributes.0.as_ptr(),
+                kCTFontAttributeName,
+            ))
+        }
+    }
+}
+
+/// A paragraph's UTF-16 text with the byte offset of each unit, and of the end.
+pub struct Utf16 {
+    pub units: Vec<u16>,
+    pub bytes: Vec<u32>,
+}
+impl Utf16 {
+    pub fn new(s: &str) -> Self {
+        let mut units = Vec::with_capacity(s.len());
+        let mut bytes = Vec::with_capacity(s.len() + 1);
+        for (byte, ch) in s.char_indices() {
+            let mut pair = [0; 2];
+            for &unit in ch.encode_utf16(&mut pair).iter() {
+                units.push(unit);
+                bytes.push(byte as u32);
+            }
+        }
+        bytes.push(s.len() as u32);
+        Self { units, bytes }
+    }
+    /// The byte offset of the scalar holding UTF-16 unit `index`.
+    pub fn byte(&self, index: CFIndex) -> usize {
+        self.bytes[(index.max(0) as usize).min(self.units.len())] as usize
+    }
+    /// The UTF-16 offset of the scalar starting at `byte`.
+    pub fn unit(&self, byte: usize) -> CFIndex {
+        self.bytes.partition_point(|&b| (b as usize) < byte) as CFIndex
+    }
+}

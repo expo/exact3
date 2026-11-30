@@ -50,8 +50,15 @@ convert!(binding, BindingKind, DescriptorType,
     DepthTexture => SAMPLED_IMAGE, TextureArray => SAMPLED_IMAGE, Sampler => SAMPLER, ComparisonSampler => SAMPLER);
 convert!(store, Store, AttachmentStoreOp, Store => STORE, Discard => DONT_CARE);
 
-pub(super) fn texture_usage(d: &TextureDesc) -> vk::ImageUsageFlags {
+pub(super) fn texture_usage(d: &TextureDesc, presentation: bool) -> vk::ImageUsageFlags {
     let mut flags = vk::ImageUsageFlags::TRANSFER_DST;
+    if presentation
+        && d.usage.contains(TextureUsage::RENDER_ATTACHMENT)
+        && matches!(d.format, Format::Bgra8Unorm | Format::Rgba8Unorm)
+        && d.samples == SampleCount::One
+    {
+        flags |= vk::ImageUsageFlags::TRANSFER_SRC;
+    }
     for (ex, vk) in [
         (TextureUsage::COPY_SRC, vk::ImageUsageFlags::TRANSFER_SRC),
         (TextureUsage::TEXTURE_BINDING, vk::ImageUsageFlags::SAMPLED),

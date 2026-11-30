@@ -303,40 +303,45 @@ fn decimal_percent_parses_exact_basis_points_and_admits() {
 
 #[test]
 fn each_schema_property_reaches_its_wire_disposition() {
+    use exact_core::scene_delta::columns::Kind;
     let mut p = hello();
     let check = |plan: &Plan, id, name: &str, lookup: fn(&str) -> Option<Lower>| {
         let key = format!("prop.{name}");
         let report = inspect(plan, lookup, &mut code::Scan::default(), DYNAMIC).unwrap();
-        let supported = matches!(
-            name,
-            "text"
-                | "type"
-                | "testId"
-                | "accessibilityRole"
-                | "href"
-                | "placeholder"
-                | "semanticTag"
-                | "navigationKey"
-                | "navigationBack"
-                | "navigationBar"
-                | "navigationScroll"
-                | "id"
-                | "accessibilityLabel"
-                | "accessibilityHeadingLevel"
-                | "fontShorthand"
-                | "value"
-        );
         assert_eq!(plan.bindings.get(0).unwrap().id, id);
-        report.used.get(&key) == Some(&1) && report.missing.contains_key(&key) != supported
+        report.used.get(&key) == Some(&1)
+            && report.missing.contains_key(&key)
+                == (support::lookup(&key).is_none() && support::carried(id).is_none())
     };
     let schema: serde_json::Value =
         serde_json::from_str(include_str!("../../../kernel/tables/schema.json")).unwrap();
+    let (mut carried, mut refused) = (0, vec![]);
     for row in schema["props"].as_array().unwrap() {
         let id = u16::try_from(row["id"].as_u64().unwrap()).unwrap();
         let name = row["name"].as_str().unwrap();
         p.bindings.to_mut()[0].id = id;
         let wire = Plan::decode(&p.encode()).unwrap();
         assert!(check(&wire, id, name, support::lookup), "{name}");
+        // A carried property is a column of its own ordinal and of the schema's kind.
+        match crate::rule_of(&wire.bindings.get(0).unwrap(), Some(&crate::COLUMNS)) {
+            Some(Lower::Column(column, kind)) => {
+                let named = match kind {
+                    Kind::Str => "str",
+                    Kind::Bool => "bool",
+                    Kind::Int => "int",
+                    Kind::Float => "float",
+                };
+                assert_eq!(
+                    (column, named),
+                    (id, row["kind"].as_str().unwrap()),
+                    "{name}"
+                );
+                assert_eq!(crate::carried_kind(id), Some(kind), "{name}");
+                carried += 1;
+            }
+            Some(_) => assert_eq!(crate::carried_kind(id), None, "{name}"),
+            None => refused.push(name),
+        }
         if name == "accessibilityRole" {
             assert!(!check(&wire, id, name, |key| {
                 if key == "prop.accessibilityRole" {
@@ -347,4 +352,18 @@ fn each_schema_property_reaches_its_wire_disposition() {
             }));
         }
     }
+    // Every refused property is named with its reason in the awaited record, by its own
+    // row or in a row for its group; a property that joins the schema is carried unless a
+    // row of the admission table refuses it.
+    let awaited = include_str!("../tests/awaited.tsv");
+    for name in &refused {
+        let (key, word) = (format!("prop.{name}\t"), format!("`{name}`"));
+        let stated = (awaited.lines().filter(|l| l.starts_with("prop.")))
+            .any(|l| l.starts_with(&key) || l.contains(&word));
+        assert!(stated, "{name} is refused for no stated reason");
+    }
+    assert_eq!(
+        carried + refused.len() + 16,
+        306 - usize::from(catalog::IMAGE_NODES)
+    );
 }

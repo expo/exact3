@@ -2,7 +2,9 @@
 //! The scalar words remain available at every entry, bailout and fuel edge.
 //! Two forms are recognised: the 27 words the compiler emitted before it
 //! read locals in place (a checkpoint's program keeps them), and the 8 it
-//! emits now, with no binding check and no temporary copies.
+//! emits now, with no binding check and no temporary copies. From fuel
+//! schedule 11 the compiler's register pass may give that form's three
+//! temporaries one register.
 use crate::{dispatch::Word, verify::Instruction, Realm, K, V};
 use exact_js_vm_api::bytecode::Op::{self, *};
 
@@ -149,9 +151,18 @@ impl Reduction {
         {
             return None;
         }
-        let mut registers = [test, element, one, index, end, sum, view];
-        registers.sort_unstable();
-        if registers.windows(2).any(|pair| pair[0] == pair[1]) {
+        // The loop's four variables are distinct from each other and from
+        // every temporary. Each temporary is written and then read before
+        // the next is written, so the three may share a register.
+        let variables = [index, end, sum, view];
+        let shared = |at: usize, reg: &u32| {
+            variables[..at].contains(reg) || [test, element, one].contains(reg)
+        };
+        if variables
+            .iter()
+            .enumerate()
+            .any(|(at, reg)| shared(at, reg))
+        {
             return None;
         }
         let mut temps = [0; TEMPS];
@@ -259,6 +270,8 @@ impl Realm {
         ];
         let regs = &mut self.regs[base..];
         if loop_.direct {
+            // In the order the loop writes them: where the temporaries
+            // share a register it keeps the last, the step's constant.
             let values = [V::bool(true), V::number(f64::from(last)), V::int(1)];
             for (&reg, value) in loop_.temps.iter().zip(values) {
                 regs[reg as usize] = value;

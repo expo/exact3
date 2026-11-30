@@ -5,6 +5,7 @@ mod scene;
 
 #[cfg(not(test))]
 fn main() {
+    eprintln!("heightfield {:#018x}", scene::earlier_save());
     println!(
         "{:#018x} {:#018x} {:#018x} {:#018x} {:#018x} {:#018x} {:#018x}",
         scene::digest(),

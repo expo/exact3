@@ -1,0 +1,140 @@
+DefId(0:5 ~ seeded_float_sum[e714]::gaps):
+    arms: [],
+    blocks: [
+            span: layout/unit/examples/seeded_float_sum.rs:9:38: 12:2 (#0),
+    exprs: [
+        Expr {
+            kind: VarRef {
+            ty: f64,
+            span: layout/unit/examples/seeded_float_sum.rs:10:18: 10:41 (#0),
+        Expr {
+            kind: Borrow {
+                arg: e0,
+            ty: &'{erased} f64,
+            span: layout/unit/examples/seeded_float_sum.rs:10:18: 10:41 (#0),
+        Expr {
+            kind: Closure(
+            ty: Closure(
+            span: layout/unit/examples/seeded_float_sum.rs:10:18: 10:41 (#0),
+        Expr {
+            kind: Scope {
+            ty: Closure(
+            span: layout/unit/examples/seeded_float_sum.rs:10:18: 10:41 (#0),
+        Expr {
+            kind: VarRef {
+            ty: i64,
+            span: layout/unit/examples/seeded_float_sum.rs:11:12: 11:17 (#0),
+        Expr {
+            kind: Scope {
+            ty: i64,
+            span: layout/unit/examples/seeded_float_sum.rs:11:12: 11:17 (#0),
+        Expr {
+            kind: Tuple {
+            ty: (i64,),
+            span: layout/unit/examples/seeded_float_sum.rs:11:5: 11:18 (#0),
+        Expr {
+            kind: ZstLiteral {
+            ty: FnDef(
+            span: layout/unit/examples/seeded_float_sum.rs:11:5: 11:11 (#0),
+        Expr {
+            kind: VarRef {
+            ty: Closure(
+            span: layout/unit/examples/seeded_float_sum.rs:11:5: 11:11 (#0),
+        Expr {
+            kind: Borrow {
+                arg: e8,
+            ty: &'{erased} Closure(DefId(0:6 ~ seeded_float_sum[e714]::gaps::{closure#0}), [i8, Binder { value: extern "RustCall" fn((i64,)) -> f64, bound_vars: [] }, (&'{erased} f64,)]),
+            span: layout/unit/examples/seeded_float_sum.rs:11:5: 11:11 (#0),
+        Expr {
+            kind: Scope {
+            ty: &'{erased} Closure(DefId(0:6 ~ seeded_float_sum[e714]::gaps::{closure#0}), [i8, Binder { value: extern "RustCall" fn((i64,)) -> f64, bound_vars: [] }, (&'{erased} f64,)]),
+            span: layout/unit/examples/seeded_float_sum.rs:11:5: 11:11 (#0),
+        Expr {
+            kind: Call {
+                args: [
+                    e10,
+                    e6,
+            ty: f64,
+            span: layout/unit/examples/seeded_float_sum.rs:11:5: 11:18 (#0),
+        Expr {
+            kind: Scope {
+            ty: f64,
+            span: layout/unit/examples/seeded_float_sum.rs:11:5: 11:18 (#0),
+        Expr {
+            kind: Cast {
+                source: e12,
+            ty: i64,
+            span: layout/unit/examples/seeded_float_sum.rs:11:5: 11:25 (#0),
+        Expr {
+            kind: Scope {
+            ty: i64,
+            span: layout/unit/examples/seeded_float_sum.rs:11:5: 11:25 (#0),
+        Expr {
+            kind: Block {
+            ty: i64,
+            span: layout/unit/examples/seeded_float_sum.rs:9:38: 12:2 (#0),
+        Expr {
+            kind: Scope {
+            ty: i64,
+            span: layout/unit/examples/seeded_float_sum.rs:9:38: 12:2 (#0),
+    stmts: [
+            kind: Let {
+                    span: layout/unit/examples/seeded_float_sum.rs:10:9: 10:15 (#0),
+                    kind: Binding {
+                        ty: Closure(
+                span: layout/unit/examples/seeded_float_sum.rs:10:5: 10:41 (#0),
+    params: [
+                    span: layout/unit/examples/seeded_float_sum.rs:9:9: 9:12 (#0),
+                    kind: Binding {
+                        ty: f64,
+            ty: f64,
+                    span: layout/unit/examples/seeded_float_sum.rs:9:19: 9:24 (#0),
+                    kind: Binding {
+                        ty: i64,
+            ty: i64,
+DefId(0:6 ~ seeded_float_sum[e714]::gaps::{closure#0}):
+    arms: [],
+    blocks: [],
+    exprs: [
+        Expr {
+            kind: UpvarRef {
+            ty: f64,
+            span: layout/unit/examples/seeded_float_sum.rs:10:27: 10:30 (#0),
+        Expr {
+            kind: Scope {
+            ty: f64,
+            span: layout/unit/examples/seeded_float_sum.rs:10:27: 10:30 (#0),
+        Expr {
+            kind: VarRef {
+            ty: i64,
+            span: layout/unit/examples/seeded_float_sum.rs:10:33: 10:34 (#0),
+        Expr {
+            kind: Scope {
+            ty: i64,
+            span: layout/unit/examples/seeded_float_sum.rs:10:33: 10:34 (#0),
+        Expr {
+            kind: Cast {
+                source: e3,
+            ty: f64,
+            span: layout/unit/examples/seeded_float_sum.rs:10:33: 10:41 (#0),
+        Expr {
+            kind: Scope {
+            ty: f64,
+            span: layout/unit/examples/seeded_float_sum.rs:10:33: 10:41 (#0),
+        Expr {
+            kind: Binary {
+                op: Mul,
+                lhs: e1,
+            ty: f64,
+            span: layout/unit/examples/seeded_float_sum.rs:10:27: 10:41 (#0),
+        Expr {
+            kind: Scope {
+            ty: f64,
+            span: layout/unit/examples/seeded_float_sum.rs:10:27: 10:41 (#0),
+    stmts: [],
+    params: [
+            ty: &'{erased} Closure(DefId(0:6 ~ seeded_float_sum[e714]::gaps::{closure#0}), [i8, Binder { value: extern "RustCall" fn((i64,)) -> f64, bound_vars: [] }, (&'{erased} f64,)]),
+                    span: layout/unit/examples/seeded_float_sum.rs:10:19: 10:20 (#0),
+                    kind: Binding {
+                        ty: i64,
+            ty: i64,

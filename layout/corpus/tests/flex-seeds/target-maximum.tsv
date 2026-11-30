@@ -1,0 +1,56 @@
+flex-item-ratio-transfer	Column 2/1 flexed limit 4 ''	2 width 2688 6144
+flex-item-ratio-transfer	Column 2/1 flexed limit 4 'XXX'	2 width 2688 6144
+flex-item-ratio-transfer	Column 2/1 stretch limit 4 ''	1 height 832 752
+flex-item-ratio-transfer	Column 2/1 stretch limit 4 'XXX'	1 height 832 752
+flex-item-ratio-transfer	Column 3/4 cross limit 4 ''	1 height 832 781
+flex-item-ratio-transfer	Column 3/4 cross limit 4 'XXX'	1 height 832 781
+flex-item-ratio-transfer	Column 3/4 flexed limit 4 ''	2 width 1008 2304
+flex-item-ratio-transfer	Column 3/4 flexed limit 4 'XXX'	2 width 1008 2304
+flex-item-ratio-transfer	Column 3/4 stretch limit 4 ''	1 height 832 321
+flex-item-ratio-transfer	Column 3/4 stretch limit 4 'XXX'	1 height 832 321
+flex-item-ratio-transfer	ColumnReverse 2/1 flexed limit 4 ''	2 y 1728 0
+flex-item-ratio-transfer	ColumnReverse 2/1 flexed limit 4 'XXX'	2 y 1728 0
+flex-item-ratio-transfer	ColumnReverse 2/1 stretch limit 4 ''	1 y 3072 3152
+flex-item-ratio-transfer	ColumnReverse 2/1 stretch limit 4 'XXX'	1 y 3072 3152
+flex-item-ratio-transfer	ColumnReverse 3/4 cross limit 4 ''	1 y 3072 3123
+flex-item-ratio-transfer	ColumnReverse 3/4 cross limit 4 'XXX'	1 y 3072 3123
+flex-item-ratio-transfer	ColumnReverse 3/4 flexed limit 4 ''	2 y 1728 0
+flex-item-ratio-transfer	ColumnReverse 3/4 flexed limit 4 'XXX'	2 y 1728 0
+flex-item-ratio-transfer	ColumnReverse 3/4 stretch limit 4 ''	1 y 3072 3583
+flex-item-ratio-transfer	ColumnReverse 3/4 stretch limit 4 'XXX'	1 y 3072 3583
+flex-item-ratio-transfer	Row 2/1 cross limit 2 ''	2 width 2112 3968
+flex-item-ratio-transfer	Row 2/1 cross limit 2 'XXX'	2 width 2112 3968
+flex-item-ratio-transfer	Row 2/1 flexed limit 2 ''	2 width 2112 5504
+flex-item-ratio-transfer	Row 2/1 flexed limit 2 'XXX'	2 width 2112 5504
+flex-item-ratio-transfer	Row 2/1 stretch limit 2 ''	1 width 1472 1107
+flex-item-ratio-transfer	Row 2/1 stretch limit 2 'XXX'	1 width 1472 1107
+flex-item-ratio-transfer	Row 3/4 flexed limit 2 ''	2 width 2112 5504
+flex-item-ratio-transfer	Row 3/4 flexed limit 2 'XXX'	2 width 2112 5504
+flex-item-ratio-transfer	Row 3/4 stretch limit 2 ''	2 width 2112 2928
+flex-item-ratio-transfer	Row 3/4 stretch limit 2 'XXX'	2 width 2112 2928
+flex-item-ratio-transfer	RowReverse 2/1 cross limit 2 ''	2 x 3392 1536
+flex-item-ratio-transfer	RowReverse 2/1 cross limit 2 'XXX'	2 x 3392 1536
+flex-item-ratio-transfer	RowReverse 2/1 flexed limit 2 ''	2 x 3392 0
+flex-item-ratio-transfer	RowReverse 2/1 flexed limit 2 'XXX'	2 x 3392 0
+flex-item-ratio-transfer	RowReverse 2/1 stretch limit 2 ''	1 x 5504 5869
+flex-item-ratio-transfer	RowReverse 2/1 stretch limit 2 'XXX'	1 x 5504 5869
+flex-item-ratio-transfer	RowReverse 3/4 flexed limit 2 ''	2 x 3392 0
+flex-item-ratio-transfer	RowReverse 3/4 flexed limit 2 'XXX'	2 x 3392 0
+flex-item-ratio-transfer	RowReverse 3/4 stretch limit 2 ''	2 x 3392 2576
+flex-item-ratio-transfer	RowReverse 3/4 stretch limit 2 'XXX'	2 x 3392 2576
+flex-item-ratio-transfer	bounded flexed Column Wrap basis 36 cross 12 32	0 height 2176 2304
+flex-item-ratio-transfer	bounded flexed Column Wrap basis 36 cross 20 16	0 height 2176 2304
+flex-item-ratio-transfer	bounded flexed Column WrapReverse basis 36 cross 12 32	0 height 2176 2304
+flex-item-ratio-transfer	bounded flexed Column WrapReverse basis 36 cross 20 16	0 height 2176 2304
+flex-item-ratio-transfer	bounded flexed Row Wrap basis 36 cross 12 32	0 height 1920 2080
+flex-item-ratio-transfer	bounded flexed Row Wrap basis 36 cross 20 16	3 width 2176 2496
+flex-item-ratio-transfer	bounded flexed Row WrapReverse basis 36 cross 12 32	0 height 1920 2080
+flex-item-ratio-transfer	bounded flexed Row WrapReverse basis 36 cross 20 16	3 width 2176 2496
+flex-item-ratio-transfer	intrinsic Row Nowrap offer 119 bounds 21 52 both false	2 width 1472 1434
+flex-item-ratio-transfer	intrinsic Row Nowrap offer 119 bounds 51 33 both false	2 width 1472 1415
+flex-item-ratio-transfer	intrinsic Row Nowrap offer 42 bounds 21 52 both false	2 width 1472 1434
+flex-item-ratio-transfer	intrinsic Row Nowrap offer 42 bounds 51 33 both false	2 width 1472 1415
+flex-item-ratio-transfer	intrinsic Row Wrap offer 119 bounds 21 52 both false	0 height 1728 2560
+flex-item-ratio-transfer	intrinsic Row Wrap offer 119 bounds 51 33 both false	0 height 1728 2560
+flex-item-ratio-transfer	intrinsic Row WrapReverse offer 119 bounds 21 52 both false	0 height 1728 2560
+flex-item-ratio-transfer	intrinsic Row WrapReverse offer 119 bounds 51 33 both false	0 height 1728 2560

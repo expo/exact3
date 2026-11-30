@@ -638,8 +638,8 @@ impl<D: DataSource> Runner<D> {
                 .and_then(|_| self.update())
                 .map(Some)
         });
-        self.conclude(checkpoint, &result);
-        self.arm_next(result.is_ok());
+        let stood = self.conclude(checkpoint, &result);
+        self.arm_next(stood);
         match result {
             Ok(receipt) => {
                 if let Some(receipt) = &receipt {
@@ -816,8 +816,7 @@ impl<D: DataSource> Runner<D> {
                 }
             }
         };
-        self.conclude(checkpoint, &result);
-        let dropped = result.is_err();
+        let dropped = !self.conclude(checkpoint, &result);
         // Refused, the sends it asked are not asked again (a host makes one
         // `data_ready`): they are dropped, said in the journal, and their
         // writes end.
@@ -832,8 +831,8 @@ impl<D: DataSource> Runner<D> {
             }
             self.sync_pending_flags();
         }
-        self.arm_then(result.is_ok());
-        self.arm_next(result.is_ok());
+        self.arm_then(!dropped);
+        self.arm_next(!dropped);
         self.log_outcome(&what, &result);
         // The refusal is in the journal; the commit that ends them, and asks
         // what `data_ready` owed, is the host's to apply, as after a failed

@@ -1,7 +1,6 @@
 //! Counters (LLP 1172.026.004.002.001 §6, O7): the epoch, the last commit and the next
 //! file number, which the root carries, each refuse at open with `CannotRecover` naming the
 //! counter when they cannot advance.
-use super::explore_tests::Defect;
 use super::*;
 use exact_store_api::Operation;
 use exact_store_web::native::{crc32, read_root};
@@ -38,15 +37,14 @@ fn at_maximum(active: &Path, counter: &str) {
     fs::write(path, slots).unwrap();
 }
 
-/// What an open answers with each counter at its maximum, under `defect`.
-fn opens(defect: Defect) -> Vec<(&'static str, Result<(), Refusal>)> {
+/// What an open answers with each counter at its maximum.
+fn opens() -> Vec<(&'static str, Result<(), Refusal>)> {
     let counters = ["epoch", "last commit", "next file number"];
     let mut out = Vec::new();
     for counter in counters {
         let (root, active) = store();
         at_maximum(&active, counter);
         let host = NativeDirectory::new(7, Default::default());
-        host.medium.borrow_mut().defect = defect;
         // The epoch at its maximum is asked for by an open at that epoch, which nothing
         // else refuses.
         let epoch = if counter == "epoch" { u64::MAX } else { 2 };
@@ -81,7 +79,7 @@ fn reads() -> Vec<(&'static str, exact_store_reader::Outcome)> {
 
 #[test]
 fn a_counter_at_its_maximum_is_refused_at_open() {
-    for (counter, answer) in opens(Defect::None) {
+    for (counter, answer) in opens() {
         let named = format!("the {counter} cannot advance");
         assert_eq!(answer, Err(Refusal::CannotRecover(named)), "{counter}");
     }
@@ -93,12 +91,16 @@ fn a_counter_at_its_maximum_is_refused_at_open() {
             "the reader with the {counter} at its maximum: {read:?}"
         );
     }
-    let seeded = opens(Defect::CountersUnchecked);
-    println!("seed: an open that does not check its counters answered {seeded:?}");
-    // Unchecked, three counters open and the last commit is refused later, by the runs,
-    // without naming the counter as §6 asks.
-    for (counter, answer) in seeded {
-        let named = format!("the {counter} cannot advance");
-        assert_ne!(answer, Err(Refusal::CannotRecover(named)), "{counter}");
-    }
+}
+
+#[test]
+fn next_writer_refuses_a_root_already_at_the_maximum() {
+    let (root, active) = store();
+    at_maximum(&active, "epoch");
+    let host = NativeDirectory::new(7, Default::default());
+    let before = exact_store_conformance::next::files(root.path());
+    let refusal = Some(damage("the epoch cannot advance"));
+    assert_eq!(host.open_next(root.path()).err(), refusal);
+    assert_eq!(host.open(root.path(), Epoch::MAX).err(), refusal);
+    assert_eq!(exact_store_conformance::next::files(root.path()), before);
 }

@@ -512,7 +512,12 @@ pub(crate) fn script(
         runtime.replace("args.forEach(finite);", "")
     };
     let blur = retire && kinds.contains(&exact_plan::EventKind::Blur);
-    let runtime = crate::active::events::retirement_turn(runtime, hover, blur)?;
+    let runtime = crate::active::events::retirement_turn(
+        runtime,
+        hover,
+        blur,
+        crate::commands::transactional(plan),
+    )?;
     let runtime = crate::commands::scheme_turn(plan, runtime, census.scheme_cookie.as_ref())?;
     let runtime = crate::number_rows::wire(plan, runtime, true)?;
     let runtime = crate::commands::wire(plan, runtime, development)?;

@@ -192,3 +192,173 @@ fn the_pinned_swept_trace_shows_every_event() {
     assert_eq!(digest, expected, "swept trace");
     println!("{digest:#018x}");
 }
+
+/// A prescribed ball that meets a resting compound at 1,310,720 units a
+/// second carries it: attachment keeps every part of the compound in its
+/// place on the carrier (D4), so the step is not refused as a squeeze. A
+/// scene reduced from the drawn generator (LLP 1188 D4).
+#[test]
+fn a_fast_carrier_takes_a_compound_without_a_squeeze() {
+    let mut sim = scene();
+    let (carrier, load) = sim.edit(|w| {
+        no_gravity(w);
+        let mut c = w.resource_mut::<PhysicsConfig>();
+        c.substeps = 1;
+        c.contact_hertz = 12.;
+        drop(c);
+        let mut def = BodyDef::new(Motion::Kinematic, Pose::IDENTITY);
+        def.material.friction = 0.;
+        let round = BodyShape::new(Shape::Sphere { radius: 0.25 });
+        let carrier = spawn_body(w, def, &[round]).unwrap();
+        let at = Pose {
+            translation: Vec3::new(-1., 0.25, 0.),
+            ..Pose::IDENTITY
+        };
+        let mut def = BodyDef::new(Motion::Dynamic, at);
+        def.swept = true;
+        def.material.friction = 0.;
+        let half = Vec3::new(0.25, 0.125, 0.25);
+        let mut ball = BodyShape::new(Shape::Sphere { radius: 0.125 });
+        ball.pose.translation = Vec3::new(0.3125, 0.0625, 0.);
+        let parts = [BodyShape::new(Shape::Box { half }), ball];
+        (carrier, spawn_body(w, def, &parts).unwrap())
+    });
+    let target = Pose {
+        translation: Vec3::new(-1310720. / 60., 0., 0.),
+        ..Pose::IDENTITY
+    };
+    sim.edit(|w| {
+        move_kinematic(w, carrier, KinematicMotion::Pose(target)).unwrap();
+        step(w).map(|_| ())
+    })
+    .unwrap();
+    let at = sim.world().require::<Transform>(load).0.translation;
+    assert!(at.x < target.translation.x - 0.5, "{at:?}");
+}
+
+/// A prescribed ball touching a box's corner leaves it, descending and
+/// level, within their resting depth, and every tick is accepted at its
+/// target: required trajectories may meet and finish within the resting
+/// depth (D4). A scene reduced from the drawn generator.
+#[test]
+fn a_prescribed_ball_leaves_a_corner_it_touches() {
+    for rise in [-3., 0.] {
+        let mut sim = scene();
+        let ball = sim.edit(|w| {
+            no_gravity(w);
+            let mut c = w.resource_mut::<PhysicsConfig>();
+            c.substeps = 1;
+            c.contact_hertz = 12.;
+            drop(c);
+            let at = Pose {
+                translation: Vec3::new(-4., -0.5, 0.),
+                ..Pose::IDENTITY
+            };
+            let half = Vec3::new(4., 0.25, 4.);
+            let floor = [BodyShape::new(Shape::Box { half })];
+            spawn_body(w, BodyDef::new(Motion::Static, at), &floor).unwrap();
+            let mut def = BodyDef::new(Motion::Kinematic, Pose::IDENTITY);
+            def.swept = true;
+            let round = [BodyShape::new(Shape::Sphere { radius: 0.25 })];
+            spawn_body(w, def, &round).unwrap()
+        });
+        for tick in 1..=4 {
+            let t = tick as f32 / 60.;
+            let target = Pose {
+                translation: Vec3::new(60. * t, rise * t, 0.),
+                ..Pose::IDENTITY
+            };
+            sim.edit(|w| {
+                move_kinematic(w, ball, KinematicMotion::Pose(target)).unwrap();
+                step(w).map(|_| ())
+            })
+            .unwrap_or_else(|e| panic!("rise {rise}, tick {tick}: {e:?}"));
+            let at = sim.world().require::<Transform>(ball).0.translation;
+            assert_eq!(at, target.translation, "rise {rise}, tick {tick}");
+        }
+    }
+}
+
+/// A prescribed plate resting at its depth in a thin wall, the larger of
+/// their inscribed radii, leaves it at 60 units a second, and every tick is
+/// accepted at its target: a pair that moves apart along each coordinate
+/// of the plane goes no deeper, whatever its gap rounds to (D4). A scene
+/// reduced from the drawn generator.
+#[test]
+fn a_prescribed_plate_leaves_the_wall_it_rests_in() {
+    let mut sim = scene();
+    let plate = sim.edit(|w| {
+        no_gravity(w);
+        let mut c = w.resource_mut::<PhysicsConfig>();
+        c.substeps = 1;
+        c.contact_hertz = 12.;
+        drop(c);
+        let at = Pose {
+            translation: Vec3::new(0.5, 0., 0.),
+            rotation: exact_game_math::Quat::from_axis_angle(Vec3::Z, std::f32::consts::FRAC_PI_2),
+            ..Pose::IDENTITY
+        };
+        let half = Vec3::new(4., 0.001, 4.);
+        let wall = [BodyShape::new(Shape::Box { half })];
+        spawn_body(w, BodyDef::new(Motion::Static, at), &wall).unwrap();
+        let mut def = BodyDef::new(Motion::Kinematic, Pose::IDENTITY);
+        def.swept = true;
+        let half = Vec3::new(0.5, 0.001, 0.5);
+        spawn_body(w, def, &[BodyShape::new(Shape::Box { half })]).unwrap()
+    });
+    for tick in 1..=2 {
+        let target = Pose {
+            translation: Vec3::new(-(tick as f32), 0., 0.),
+            ..Pose::IDENTITY
+        };
+        sim.edit(|w| {
+            move_kinematic(w, plate, KinematicMotion::Pose(target)).unwrap();
+            step(w).map(|_| ())
+        })
+        .unwrap_or_else(|e| panic!("tick {tick}: {e:?}"));
+        let at = sim.world().require::<Transform>(plate).0.translation;
+        assert_eq!(at, target.translation, "tick {tick}");
+    }
+}
+
+/// A swept compound at rest beside a box at 2^19, where the coordinates'
+/// spacing is 2^-4, stays at rest: its witnesses are placed about a nearby
+/// root, so neither its box's arm nor its gap takes the coordinates'
+/// rounding (D4: coarse coordinates). A scene reduced from the drawn
+/// generator.
+#[test]
+fn a_far_compound_at_rest_beside_a_box_stays_at_rest() {
+    let far = 524288.;
+    let mut sim = scene();
+    let load = sim.edit(|w| {
+        no_gravity(w);
+        let mut c = w.resource_mut::<PhysicsConfig>();
+        c.substeps = 1;
+        c.contact_hertz = 12.;
+        drop(c);
+        let at = Pose {
+            translation: Vec3::new(far + 0.8, 0.25, 0.),
+            ..Pose::IDENTITY
+        };
+        let half = Vec3::new(0.5, 0.25, 0.5);
+        let mut def = BodyDef::new(Motion::Static, at);
+        def.material.friction = 0.;
+        spawn_body(w, def, &[BodyShape::new(Shape::Box { half })]).unwrap();
+        let at = Pose {
+            translation: Vec3::new(far + 0.3, 0.7, 0.),
+            rotation: exact_game_math::Quat::from_axis_angle(Vec3::Z, 0.7853982),
+            ..Pose::IDENTITY
+        };
+        let mut def = BodyDef::new(Motion::Dynamic, at);
+        def.swept = true;
+        def.material.friction = 0.;
+        let half = Vec3::new(0.25, 0.125, 0.25);
+        let mut ball = BodyShape::new(Shape::Sphere { radius: 0.125 });
+        ball.pose.translation = Vec3::new(0.3125, 0.0625, 0.);
+        let parts = [BodyShape::new(Shape::Box { half }), ball];
+        spawn_body(w, def, &parts).unwrap()
+    });
+    sim.edit(step).unwrap();
+    let v = sim.world().require::<Velocity2D>(load);
+    assert_eq!((v.linear, v.angular), ([0.; 2], 0.), "{v:?}");
+}

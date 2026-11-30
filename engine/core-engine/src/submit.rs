@@ -84,7 +84,8 @@ pub(super) fn field_flags(plan: &Plan, site: exact_core_plan::Site<'_>) -> u32 {
     flags
 }
 
-impl<const DATA: bool, const EDITS: bool> ShownInputs for CoreEngine<'_, DATA, EDITS>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool> ShownInputs
+    for CoreEngine<'_, DATA, EDITS, ROUTES>
 where
     Self: DataPath,
 {
@@ -132,7 +133,7 @@ where
         self.enqueue(event, secure, true)
     }
 }
-impl<const DATA: bool, const EDITS: bool> CoreEngine<'_, DATA, EDITS>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool> CoreEngine<'_, DATA, EDITS, ROUTES>
 where
     Self: DataPath,
 {

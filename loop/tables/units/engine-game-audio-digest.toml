@@ -1,3 +1,4 @@
+prepare = "bun game/scripts/optimizer.mjs --install"
 check = "game/audio/scripts/three-architectures"
 
 builds = "The script builds and runs the audio digest natively, for x86-64 macOS and as Wasm under Bun."
@@ -5,6 +6,7 @@ builds = "The script builds and runs the audio digest natively, for x86-64 macOS
 exclusive = ["build-directory"]
 
 gate = false
+requires = ["command -v bun", "arch -x86_64 /usr/bin/true", "rustup target list --installed | grep -Fxq x86_64-apple-darwin", "rustup target list --installed | grep -Fxq wasm32-unknown-unknown", "bun game/scripts/optimizer.mjs --check-platform"]
 
 platform = "macos"
 

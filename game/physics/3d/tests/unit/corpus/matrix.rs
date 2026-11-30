@@ -120,7 +120,7 @@ pub(crate) struct Sample {
     pub rows: Vec<Vec<u8>>,
     pub verdict: Verdict,
     pub clamps: u64,
-    pub later_planes: u64,
+    pub later_meetings: u64,
     pub impacts: usize,
 }
 
@@ -327,10 +327,10 @@ pub(crate) fn sample(case: Case, reverse: bool, seed: Seed) -> Sample {
         });
     }
     let clamps = clamps_of(&sim);
-    let later_planes = sim.edit(|w| {
+    let later_meetings = sim.edit(|w| {
         let audit = &w.capability::<Physics3D>().state.2.ccd.audit;
         assert_eq!(audit.clamps.len() as u64, clamps);
-        audit.later_planes()
+        audit.later_meetings()
     });
     let verdict = judge(&tracked, &before, &after, &hits, PLANAR, H);
     Sample {
@@ -338,7 +338,7 @@ pub(crate) fn sample(case: Case, reverse: bool, seed: Seed) -> Sample {
         rows: bystanders.iter().map(|&e| rows_of(&sim, e)).collect(),
         verdict,
         clamps,
-        later_planes,
+        later_meetings,
         impacts: hits.len(),
     }
 }
@@ -420,7 +420,7 @@ pub(crate) fn violations(case: Case, seed: Seed, alone: &[Vec<u8>]) -> [bool; 6]
         got.verdict.penetration > SLOP + 1e-5,
         !got.verdict.crossing.is_empty(),
         response_changed(&got.verdict, pin) || response_changed(&permuted.verdict, pin),
-        got.clamps > affected + got.later_planes,
+        got.clamps > affected + got.later_meetings,
         got.rows != alone,
         got.hash != permuted.hash,
     ]

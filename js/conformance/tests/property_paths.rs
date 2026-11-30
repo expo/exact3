@@ -168,6 +168,13 @@ const ACCESSES: &[(&str, &str)] = &[
          show(o[String.fromCharCode(122, 122)]) + show(o[Symbol.toPrimitive]);",
     ),
     (
+        "construct",
+        "const z = new F(); new K(); if (round === 1) { F.zz = round; K.yy = round; } if \
+         (round === 2) F.prototype = {fresh: round}; const a = new F(); const b = new K(); \
+         return show(Object.getPrototypeOf(a) === F.prototype) + ',' + show(z instanceof F) + \
+         ',' + show(b instanceof K) + ',' + show(b.k);",
+    ),
+    (
         "constructors",
         "if (round === 1) F.prototype = {fresh: 1}; if (round === 2) delete \
          Function.prototype.apply; const B = F.bind(null); const t = (c) => { try { return o \
@@ -377,6 +384,7 @@ fn seeded_property_paths_match_the_paths_before() {
         Seed::DictionarySlotShaped,
         Seed::StoreUnchecked,
         Seed::InstanceChainUnchecked,
+        Seed::PrototypeReadUnchecked,
         Seed::KeyedUnguarded,
     ] {
         let (_, differ) = family(&cases, &[seed]);

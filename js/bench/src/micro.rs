@@ -77,6 +77,24 @@ pub(crate) const MICRO: &[(&str, &str, &str, u64)] = &[
         HALF,
     ),
     (
+        "call-generator-delegate-1",
+        "function* g0(){for(let k=0;;k++)yield k&1} const it=opaque(function*(){yield* g0()})();",
+        "s+=it.next().value",
+        HALF,
+    ),
+    (
+        "call-generator-delegate-3",
+        "function* g0(){for(let k=0;;k++)yield k&1} function* g1(){yield* g0()} function* g2(){yield* g1()} const it=opaque(function*(){yield* g2()})();",
+        "s+=it.next().value",
+        HALF,
+    ),
+    (
+        "call-generator-delegate-plain",
+        "class S{constructor(v){this.v=v;this.c=false} next(a){return this.c?{value:a,done:true}:(this.c=true,{value:this.v,done:false})} [Symbol.iterator](){return this}} const it=opaque(function*(){for(let k=0;;k++){const r=yield* new S(k&1);if(r!==undefined)throw 0}})();",
+        "s+=it.next().value",
+        HALF,
+    ),
+    (
         "call-apply",
         "const f=opaque(function(a,b,c){return c}); const args=[0,0,1];",
         "s+=f.apply(null,args)",

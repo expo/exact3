@@ -344,6 +344,7 @@ fn margin_bound(laid: &LaidOut, value: LengthValue, widest: f64) -> f64 {
             return laid.job.tree().calc.upper_bound(id, widest).max(0.);
         }
         LengthValue::Auto => (0., 0.),
+        LengthValue::Keyword(k) => panic!("{} is not a margin length", k.name()),
     };
     (px + fraction.max(0.) * widest).max(0.)
 }

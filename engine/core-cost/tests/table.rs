@@ -19,7 +19,7 @@ pub enum Bound {
 }
 
 /// The counters in the order the laws name them.
-pub const NAMES: [&str; 12] = [
+pub const NAMES: [&str; 13] = [
     "rows_rendered",
     "rows_reconciled",
     "bindings_run",
@@ -32,6 +32,7 @@ pub const NAMES: [&str; 12] = [
     "positions_shifted",
     "positions_visited",
     "whole_projections",
+    "orders_recomposed",
 ];
 fn field(c: &TableCounters, name: &str) -> u64 {
     match name {
@@ -47,6 +48,7 @@ fn field(c: &TableCounters, name: &str) -> u64 {
         "positions_shifted" => c.positions_shifted,
         "positions_visited" => c.positions_visited,
         "whole_projections" => c.whole_projections,
+        "orders_recomposed" => c.orders_recomposed,
         _ => unreachable!("{name}"),
     }
 }
@@ -64,6 +66,7 @@ fn minus(a: TableCounters, b: TableCounters) -> TableCounters {
         positions_shifted: a.positions_shifted - b.positions_shifted,
         positions_visited: a.positions_visited - b.positions_visited,
         whole_projections: a.whole_projections - b.whole_projections,
+        orders_recomposed: a.orders_recomposed - b.orders_recomposed,
     }
 }
 
@@ -133,10 +136,12 @@ pub fn laws(op: &str) -> Vec<(&'static str, Bound)> {
         // revision is built from the nodes it changes: the row, its parent's child list and
         // the rows whose place or frame the edit moves. A routed plan whose rows carry a
         // navigation key obeys the same laws.
-        "insert-head" | "insert-middle" | "insert-tail" => structural(1, 1),
-        "remove-head" | "remove-middle" | "remove-tail" => structural(0, 1),
-        // The moved row is taken out of the run and placed again: two order edits.
-        "move-head-to-tail" => structural(0, 2),
+        "insert-head" | "insert-middle" | "insert-tail" => structural(1, 1, 0),
+        "remove-head" | "remove-middle" | "remove-tail" => structural(0, 1, 0),
+        // The moved row is taken out of the run and placed again: two order edits. The
+        // parent keeps its length, so the turn composes its splices again to learn whether
+        // its order changed: two edits and the moved row compared.
+        "move-head-to-tail" => structural(0, 2, 3),
         _ => match op.strip_prefix("keyed-") {
             Some(op) => laws(op),
             None => vec![],
@@ -144,11 +149,12 @@ pub fn laws(op: &str) -> Vec<(&'static str, Bound)> {
     }
 }
 
-fn structural(rendered: u64, reconciled: u64) -> Vec<(&'static str, Bound)> {
+fn structural(rendered: u64, reconciled: u64, recomposed: u64) -> Vec<(&'static str, Bound)> {
     use Bound::*;
     vec![
         ("rows_rendered", AtMost(rendered)),
         ("rows_reconciled", AtMost(reconciled)),
+        ("orders_recomposed", AtMost(recomposed)),
         ("bindings_run", Flat),
         (
             "keys_compared",
@@ -317,6 +323,7 @@ fn the_laws_refuse_each_seeded_excess() {
         positions_shifted: 0,
         positions_visited: 0,
         whole_projections: 0,
+        orders_recomposed: 0,
     };
     let readings = |large: TableCounters| vec![(10, small, 2), (10_000, large, 2)];
     assert!(refusals("press-head", &readings(small)).is_empty());
@@ -436,6 +443,23 @@ fn the_laws_refuse_each_seeded_excess() {
     };
     let refused = refusals("keyed-insert-tail", &edit(whole));
     assert_eq!(refused.len(), 4, "{refused:?}");
+    // A move whose turn composes its parent's splices a second time over.
+    let moved = TableCounters {
+        rows_rendered: 0,
+        orders_recomposed: 3,
+        ..insert
+    };
+    let kept = refusals("move-head-to-tail", &edit(moved));
+    assert!(kept.is_empty(), "{kept:?}");
+    let again = TableCounters {
+        orders_recomposed: 6,
+        ..moved
+    };
+    let refused = refusals("move-head-to-tail", &edit(again));
+    assert!(
+        !refused.is_empty() && refused.iter().all(|r| r.contains("orders_recomposed")),
+        "{refused:?}"
+    );
     // The press to the detail rebuilt from the whole projection.
     let press = TableCounters {
         sites_projected: 20_006,

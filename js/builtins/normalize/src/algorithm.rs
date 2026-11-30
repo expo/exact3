@@ -1,13 +1,39 @@
-use super::{combining_class, composition, decomposition};
-use exact_js_vm::{BuiltinResult as Run, NormalizeForm, NormalizeMeter};
+//! UAX #15 over UTF-16, and its price in work units, each paid before the
+//! work it pays for. From `CHECKED_SCHEDULE` a string is checked first, for
+//! one unit a code unit examined, and a string in its form costs no more
+//! and holds nothing. A string the check does not pass, and every string
+//! under an earlier schedule, pays a lookup for each code point decomposed
+//! and each it becomes, one for each code point ordered, four for each in a
+//! run that is out of order and 512 for the run, `COMPOSE_WORK + 1` for each
+//! code point composed, one for each code point written, and one for each a
+//! buffer holds when it grows. A lookup is `LOOKUP_WORK` from
+//! `CHECKED_SCHEDULE` and `BISECTED_WORK` before it, so a program of an
+//! earlier schedule spends what it spent when a lookup bisected a table.
+use super::{
+    composition, decomposition, word, Meter, CANONICAL, COMPATIBILITY, NFC_UNSURE, NFKC_UNSURE,
+    TRAILING,
+};
+use exact_js_vm::{BuiltinResult as Run, NormalizeForm};
 use exact_js_vm_api::{Failure, LimitKind};
 
 fn oom() -> Failure {
     Failure::Limit(LimitKind::Heap)
 }
 
-const LOOKUP_WORK: usize = 16;
+/// The first fuel schedule that checks a string before normalizing it and
+/// pays a lookup what the trie's costs.
+pub(super) const CHECKED_SCHEDULE: u32 = 11;
+/// A trie lookup is two loads.
+const LOOKUP_WORK: usize = 2;
+/// What a lookup cost when it bisected a table, which earlier schedules pay.
+const BISECTED_WORK: usize = 16;
+/// A composition lookup bisects the pairs.
+const COMPOSE_WORK: usize = 16;
+/// The code units the quick check examines between payments.
+const BATCH: usize = 4096;
 const CODE_POINT: u32 = 0x1f_ffff;
+/// Set beside a decomposed code point that is the second of a pair.
+const PAIRS: u32 = 1 << 21;
 const HANGUL: u32 = 0xac00;
 const L_BASE: u32 = 0x1100;
 const V_BASE: u32 = 0x1161;
@@ -17,12 +43,76 @@ const V_COUNT: u32 = 21;
 const T_COUNT: u32 = 28;
 const SYLLABLES: u32 = L_COUNT * V_COUNT * T_COUNT;
 
+/// The form of `units`, or `None` when `units` is in the form already.
 pub(super) fn normalize(
     units: &[u16],
     form: NormalizeForm,
-    meter: &mut NormalizeMeter<'_>,
+    meter: &mut impl Meter,
+) -> Run<Option<Vec<u16>>> {
+    if meter.schedule() < CHECKED_SCHEDULE {
+        return full(units, form, meter, BISECTED_WORK).map(Some);
+    }
+    if in_form(units, form, meter)? {
+        return Ok(None);
+    }
+    full(units, form, meter, LOOKUP_WORK).map(Some)
+}
+
+/// The quick check of UAX #15 section 9, with "maybe" taken as no: every
+/// code point answers yes for the form and no combining class falls below
+/// the one before it. It holds no memory.
+pub(super) fn in_form(units: &[u16], form: NormalizeForm, meter: &mut impl Meter) -> Run<bool> {
+    let refused = match (form.compose, form.compatibility) {
+        (false, false) => CANONICAL,
+        (false, true) => COMPATIBILITY,
+        (true, false) => NFC_UNSURE,
+        (true, true) => NFKC_UNSURE,
+    };
+    let (mut at, mut paid, mut last) = (0, 0, 0);
+    // Pays for the unit at `at`, with the batch it begins, before it is read.
+    let mut pay = |at: usize, meter: &mut _| -> Run<()> {
+        if at >= paid {
+            let batch = BATCH.min(units.len() - paid);
+            Meter::pay(meter, batch)?;
+            paid += batch;
+        }
+        Ok(())
+    };
+    while at < units.len() {
+        pay(at, meter)?;
+        let unit = units[at];
+        at += 1;
+        if unit < 0xa0 {
+            last = 0;
+            continue;
+        }
+        let mut point = u32::from(unit);
+        if (0xd800..0xdc00).contains(&unit) && at < units.len() {
+            // The unit after the first half of a pair may begin a batch.
+            pay(at, meter)?;
+            if let low @ 0xdc00..0xe000 = units[at] {
+                point = 0x10000 + ((point - 0xd800) << 10) + (u32::from(low) - 0xdc00);
+                at += 1;
+            }
+        }
+        let word = word(point);
+        let class = word & 255;
+        if word & refused != 0 || class != 0 && class < last {
+            return Ok(false);
+        }
+        last = class;
+    }
+    Ok(true)
+}
+
+/// The form of `units` by decomposition, canonical ordering and composition.
+pub(super) fn full(
+    units: &[u16],
+    form: NormalizeForm,
+    meter: &mut impl Meter,
+    lookup: usize,
 ) -> Run<Vec<u16>> {
-    let mut decomposed = normalize_decompose(meter, units, form.compatibility)?;
+    let mut decomposed = normalize_decompose(meter, units, form.compatibility, lookup)?;
     normalize_order(meter, &mut decomposed)?;
     if form.compose {
         normalize_compose(meter, &mut decomposed)?;
@@ -47,41 +137,49 @@ pub(super) fn normalize(
 }
 
 fn normalize_decompose(
-    meter: &mut NormalizeMeter<'_>,
+    meter: &mut impl Meter,
     units: &[u16],
     compatibility: bool,
+    lookup: usize,
 ) -> Run<Vec<u32>> {
     let (mut values, mut held) = (Vec::new(), 0);
     for point in char::decode_utf16(units.iter().copied()) {
         let point = point
             .map(u32::from)
             .unwrap_or_else(|e| u32::from(e.unpaired_surrogate()));
-        meter.pay(LOOKUP_WORK)?;
-        let hangul;
-        let mapping = if (HANGUL..HANGUL + SYLLABLES).contains(&point) {
+        meter.pay(lookup)?;
+        // The longest decomposition is eighteen code points.
+        let mut mapping = [point; 18];
+        let mut length = 1;
+        if (HANGUL..HANGUL + SYLLABLES).contains(&point) {
             let i = point - HANGUL;
-            hangul = [
+            mapping[..3].copy_from_slice(&[
                 L_BASE + i / (V_COUNT * T_COUNT),
                 V_BASE + (i / T_COUNT) % V_COUNT,
                 T_BASE + i % T_COUNT,
-            ];
-            &hangul[..if i % T_COUNT == 0 { 2 } else { 3 }]
+            ]);
+            length = if i % T_COUNT == 0 { 2 } else { 3 };
         } else {
-            decomposition(point, compatibility).unwrap_or(std::slice::from_ref(&point))
-        };
-        meter.pay(LOOKUP_WORK * mapping.len())?;
+            let pooled = decomposition(point, compatibility);
+            for (slot, member) in char::decode_utf16(pooled.iter().copied()).enumerate() {
+                mapping[slot] = member.map_or(0, u32::from);
+                length = slot + 1;
+            }
+        }
+        let mapping = &mapping[..length];
+        meter.pay(lookup * mapping.len())?;
         normalize_room(meter, &mut values, &mut held, mapping.len())?;
-        values.extend(
-            mapping
-                .iter()
-                .map(|&p| p | (u32::from(combining_class(p)) << 24)),
-        );
+        values.extend(mapping.iter().map(|&p| {
+            let word = word(p);
+            let pairs = if word & TRAILING != 0 { PAIRS } else { 0 };
+            p | pairs | (u32::from(word & 255) << 24)
+        }));
     }
     Ok(values)
 }
 
 fn normalize_room(
-    meter: &mut NormalizeMeter<'_>,
+    meter: &mut impl Meter,
     buffer: &mut Vec<u32>,
     held: &mut usize,
     extra: usize,
@@ -100,7 +198,7 @@ fn normalize_room(
     Ok(())
 }
 
-fn normalize_order(meter: &mut NormalizeMeter<'_>, values: &mut [u32]) -> Run<()> {
+fn normalize_order(meter: &mut impl Meter, values: &mut [u32]) -> Run<()> {
     meter.pay(values.len())?;
     let mut table = 0;
     let (mut ordered, mut held) = (Vec::new(), 0);
@@ -131,8 +229,8 @@ fn normalize_order(meter: &mut NormalizeMeter<'_>, values: &mut [u32]) -> Run<()
     Ok(())
 }
 
-fn normalize_compose(meter: &mut NormalizeMeter<'_>, points: &mut Vec<u32>) -> Run<()> {
-    meter.pay(points.len().checked_mul(LOOKUP_WORK + 1).ok_or_else(oom)?)?;
+fn normalize_compose(meter: &mut impl Meter, points: &mut Vec<u32>) -> Run<()> {
+    meter.pay(points.len().checked_mul(COMPOSE_WORK + 1).ok_or_else(oom)?)?;
     let mut starter = None;
     let mut written = 0;
     let mut last_class = 0;
@@ -142,8 +240,9 @@ fn normalize_compose(meter: &mut NormalizeMeter<'_>, points: &mut Vec<u32>) -> R
         if let Some(slot) = starter {
             if last_class == 0 || last_class < class {
                 let begin = points[slot];
-                if let Some(joined) =
-                    hangul_compose(begin, point).or_else(|| composition(begin, point))
+                let pairs = points[i] & PAIRS != 0;
+                if let Some(joined) = hangul_compose(begin, point)
+                    .or_else(|| pairs.then(|| composition(begin, point)).flatten())
                 {
                     points[slot] = joined;
                     continue;

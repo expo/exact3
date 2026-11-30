@@ -51,6 +51,8 @@ fn missing_fields(field: &str) -> &[&'static str] {
         ],
         "content-width" => &["content-width"],
         "content-height" => &["content-height"],
+        "scroll width" => &["scroll width"],
+        "scroll height" => &["scroll height"],
         "anonymous item (all edges)" => &["item x", "item y", "item width", "item height"],
         _ => panic!("unknown unrecorded geometry {field}"),
     }

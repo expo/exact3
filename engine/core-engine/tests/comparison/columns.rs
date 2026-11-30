@@ -119,8 +119,7 @@ pub fn cases() -> Vec<(String, String)> {
 }
 
 /// Named members: each a source and the class it must have. A layout style a run can
-/// change is refused before any rule reads it, so no alternative escapes the shrink and
-/// limit checks.
+/// change must continue to satisfy the shrink and limit checks.
 fn members() -> Vec<(String, String, &'static str)> {
     let app =
         "component App\n  state v = \"0\"\n  action go(value: string)\n    v = value\n  view\n";
@@ -142,7 +141,7 @@ fn members() -> Vec<(String, String, &'static str)> {
         out.push((
             format!("closed-{name}"),
             format!("{app}    column\n      column height=40\n        text \"t\"\n        view {attribute}\n      text v input=go testId=\"label\"\n"),
-            "style-binding.computed",
+            if name == "overflow" { "style-binding.computed" } else { "equal" },
         ));
     }
     out
@@ -195,4 +194,4 @@ fn automatic_columns_with_gaps_lay_out_alike_in_both_engines() {
 
 /// The programs this family admits on each catalogue: default, native, fields, native
 /// with typography, images.
-const PINNED: [Option<usize>; 5] = [Some(865); 5];
+const PINNED: [Option<usize>; 5] = [Some(869); 5];

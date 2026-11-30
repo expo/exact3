@@ -200,7 +200,7 @@ fn project(
             stack.push((child.fragment, [x + ox, y + oy]));
         }
         if let Some(lines) = f.lines {
-            if let Some(r) = line_extent(&job.arena().lines(lines))? {
+            if let Some(r) = line_extent(&job.arena().lines(lines)) {
                 content = union(content, r);
             }
         }

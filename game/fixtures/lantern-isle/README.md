@@ -1,0 +1,17 @@
+# Lantern Isle
+
+Three lanterns follow the ground across a seeded island. A fourth drops as a sphere and comes to rest on the slope. A supply crate sits between the first two.
+
+| The predecessor | Lantern Isle | Difference |
+| --- | --- | --- |
+| Register physics, a crate and a typed level. Require the loaded model. Read seed 7, the sign, three lantern positions and the crate position at startup. Reseed the world. | Spatial rigid bodies, a baked glTF crate and a typed scene table. The page starts with the level's seed. | The page carries its baked content. |
+| Generate sixteen row-major samples over a 12-by-12 island. Tint low ground green and the ledge ochre. Spawn ground with a static collider and a separate crate. | Draw and collide with the same upward triangles of the sampled terrain. Place the baked crate at the authored transform. | The sampled terrain splits the opposite cell diagonal. The island's four corners in every cell are coplanar. |
+| Generate a nine-sample rock. Reuse it beside each of three gold spheres at authored positions. | Share a rock mesh and lantern mesh. The level stores the three horizontal positions and clearances. | Ground heights come from the rays. |
+| Cast down from height 10 at (−4, −4), (0, 0) and (4, 4) for 20 units. Sweep a sphere of radius 0.2 down the same distance at (−4, 0). Publish three ground heights, the sweep's centre height, the sign and readiness. | Three ground rays place the fixed lights. A radius-0.2 sphere starts 0.75 above the sweep’s contact height with its rotation locked. | The fourth lantern falls through the midpoint save and sleeps on the slope by tick 60. Its centre needs no clearance beyond the swept radius. |
+| Set a blue background without bloom or fog. Aim a camera from (−9, 9, 12) at (0, 0.6, 0). Publish the tick each turn. | A blue water plane, a view camera at the same pose and the simulation's clock. | The page draws unlit vertex colours. |
+| Native test checks a nonempty baked model, the four heights and tick 0 and 60 pins. The proof saves at 30, loads in a fresh process, advances to 60 and pins the continuation bytes. Its repin compares continuous, restored and fresh runs. | A hostless scenario and an independent triangle reference pin the island. The native run, WebAssembly and the held page compare their tick-60 saves byte for byte. | Save formats have different digests. |
+| Host tests exercise name validation, escaped requests, 404s, retry, cancellation and deadlines. The proof additionally holds readiness and saves behind delivery, restores forwarded input, checks named failures, draw grouping, bounds, residency, texture requests and identical pixels after device loss. | A held page observes the simulation and its presented island. | The transport and device-recovery proof belongs to the predecessor's hosts. |
+
+The predecessor pins world hashes `ecf1a718edfdd9c5` at tick 0 and `e2b1403b8cf82448` at tick 60, and SHA-256 `4fb4c06954ee19bbcfb047465c10400704d172459153528badd458b8ebd8efab` for the continuation save. Its first three probes read 0.375, 1.4375 and 2.25. The fourth reads 0.6399267 within 0.0001.
+
+The crate's six original faces carry its 16-by-16 picture as flat vertex-coloured patches in `art/crate.gltf`. The asset bake flattens the glTF into the record consumed by the mesh producer. The scene checker bakes `content/island.scene` and resolves its named row to the level carried by the page. The package build produces both records. The content test compares them byte for byte with a bake against the game's registration.

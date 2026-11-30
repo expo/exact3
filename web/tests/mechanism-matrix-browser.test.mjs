@@ -61,7 +61,7 @@ test('every published mechanism pair boots in Chrome and retains both standalone
    ['boot error',s=>once(s,'<script>','<script>throw Error("matrix boot seed");')],
   ]){const {observed,errors}=await read(pair,seed);expect(differences(expected,observed,errors).length,name).toBeGreaterThan(0);console.info('MATRIX_SEED_REFUSED='+name);}
   for(const [name,pairName,seed]of [
-   ['fragment selection','routed-href',s=>once(s,"const at=raw.indexOf('#');","const at=-1;")],
+   ['fragment selection','routed-href',s=>once(s,"(i=r.indexOf('#'))","(i=-1)")],
    ['edge callback','event-multiple+paged-append',s=>once(s,'n._eventRun=row.press;listEdge(n,row);','listEdge(n,row);')],
    ['indexed instance keys','indexed-list+owned-state',s=>{const pattern=/const k=JSON.stringify\(\[\.\.\.JSON.parse\(parentKey\|\|'\[\]'\),\[(\d+),key\]\]\);/g;expect([...s.matchAll(pattern)].length).toBeGreaterThan(0);return s.replace(pattern,"const k='r$1:'+key;");}],
   ]){const row=receipt.cases.find(r=>r.name===pairName),expected=Object.fromEntries(row.ids.map(i=>{const m=receipt.mechanisms[i];return [m.id,solos.get(m.id)]}));const {observed,errors}=await read(row,seed);expect(differences(expected,observed,errors).length,name).toBeGreaterThan(0);console.info('MATRIX_SEED_REFUSED='+name);}

@@ -218,6 +218,25 @@ fn snapped_size(f: f64, size: f64) -> f64 {
     }
 }
 
+#[test]
+#[ignore = "requires the pinned browser"]
+fn pinned_grid_fractional_resize() {
+    use super::corpus::{box_page, fixture_controls, grid_resize_page, RESIZED_GRID};
+    let rows = box_page::read(&grid_resize_page());
+    let rectangles = &fixture_controls()[RESIZED_GRID].1;
+    assert_eq!((rows.len(), rectangles.len()), (4, 4));
+    for (i, (row, (id, expected))) in rows.iter().zip(rectangles).enumerate() {
+        assert_eq!(*id as usize, i + 1);
+        for axis in 0..4 {
+            assert_eq!(
+                Some(f64::from(row[axis]) / 64.),
+                expected[axis],
+                "box {id} edge {axis}"
+            );
+        }
+    }
+}
+
 /// The recorded turn and a controlled extent either side of each boundary
 /// compare the DOM getter and endpoint snapping at the same location.
 #[test]
@@ -275,6 +294,76 @@ fn scroll_extents_at_fractional_offsets() {
             panic!("missing measured offset")
         };
         assert_eq!(snapped_size(f, size), snapped, "{size}");
+    }
+    flex_overflow_endpoints(&mut browser);
+}
+
+/// These boxes overflow on the positive side, beyond their own ports.
+/// Moving their direct children together lets the whole-pixel getter
+/// distinguish two candidate ends one layout unit apart without reflow.
+fn flex_overflow_endpoints(browser: &mut attribution::Browser) {
+    for (seed, turn, node, axis, modes) in [
+        (0x8f, 11, 1, 1, &[false][..]),
+        (0x9a, 28, 1, 1, &[false, true][..]),
+        (0x116, 21, 32, 1, &[false][..]),
+        (0x152, 32, 1, 0, &[false, true][..]),
+    ] {
+        for &baseline in modes {
+            let d = attribution::draw("flex extent", ("random", seed, 40, baseline), turn, None);
+            let field = ["content-width", "content-height"][axis];
+            let published = super::engine::solved(&d.case)
+                .unwrap()
+                .field(node, field)
+                .unwrap();
+            let recorded =
+                d.expected.iter().find(|(id, _)| *id == node).unwrap().1[4 + axis].unwrap();
+            let owner = d.case.nodes.iter().find(|n| n.id == node).unwrap();
+            assert!(owner.text.is_empty());
+            let children: Vec<_> = d
+                .case
+                .nodes
+                .iter()
+                .filter(|n| n.parent == Some(node))
+                .collect();
+            assert!(!children.is_empty());
+            let mut pages = vec![d.page];
+            for units in 1..=64 {
+                let mut case = attribution::clone_case(&d.case);
+                for child in case.nodes.iter_mut().filter(|n| n.parent == Some(node)) {
+                    let translation = if axis == 0 {
+                        "translateX"
+                    } else {
+                        "translateY"
+                    };
+                    child.css.push_str(&format!(
+                        ";transform:{translation}({}px)",
+                        f64::from(units) / 64.
+                    ));
+                }
+                pages.push(departures::page(&case));
+            }
+            let observed = browser.measure(&pages).unwrap();
+            let getters: Vec<_> = observed.iter().map(|m| m[&node].scroll[axis]).collect();
+            let first = getters.iter().position(|&v| v == getters[0] + 1.).unwrap();
+            assert!(getters[..first].iter().all(|&v| v == getters[0]));
+            assert!(getters[first..].iter().all(|&v| v == getters[0] + 1.));
+            let endpoint = getters[0] + 0.5 - first as f64 / 64.;
+            assert_eq!(
+                endpoint, published,
+                "{seed:x} turn {turn} {baseline} {field}"
+            );
+            assert_ne!(
+                endpoint,
+                (recorded * 64.).round() / 64.,
+                "nearest recording unit"
+            );
+            let before = &observed[0];
+            for child in children {
+                let mut translated = before[&child.id].frame.unwrap();
+                translated[axis] += 1.;
+                assert_eq!(observed[64][&child.id].frame, Some(translated));
+            }
+        }
     }
 }
 
@@ -842,7 +931,7 @@ fn every_differing_fixture_has_its_observation() {
             let mut fields = row.split('\t');
             let (id, state, detail) = (fields.next()?, fields.next()?, fields.next()?);
             (!id.starts_with("layout_equality") && matches!(state, "differs" | "departs"))
-                .then_some((id, detail))
+                .then_some((id, detail.split("; browser ").next().unwrap()))
         })
         .collect::<BTreeMap<_, _>>();
     let inputs = super::corpus::inventory()
@@ -860,7 +949,8 @@ fn every_differing_fixture_has_its_observation() {
     let mut observations = BTreeMap::new();
     for line in fixtures.lines().skip(1) {
         let fields = line.split('\t').collect::<Vec<_>>();
-        assert_eq!(fields.len(), 5);
+        assert_eq!(fields.len(), 7);
+        assert_eq!(fields[5] == "-", fields[6] == "-");
         assert_eq!(
             fields[4],
             format!("{:016x}", inputs[fields[0]]),

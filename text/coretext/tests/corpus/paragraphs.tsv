@@ -1,0 +1,121 @@
+# Paragraphs written to probe line breaking, read by tests/judge.rs with the browser-capture corpus of textflow/tests/corpus/breaks.txt.
+# Fields are tab-separated: id, script, language, direction, white-space, face (a PostScript name, or empty for the system font), text (`\n` is a line feed).
+plain-01	Latin	en	ltr	normal		The quick brown fox jumps over the lazy dog.
+plain-02	Latin	en	ltr	normal		Save your changes before leaving this page, or discard them to return to the previous list.
+plain-03	Latin	en	ltr	normal		Settings are synced automatically across your devices whenever an internet connection is available.
+plain-04	Latin	en	ltr	normal		A short label
+plain-05	Latin	en	ltr	normal		Confirm deletion of this workspace?
+plain-06	Latin	en	ltr	normal		Notifications alert you when teammates mention you in a thread, assign a task, or publish a release.
+plain-07	Latin	en	ltr	normal		Enable automatic updates so security fixes and performance improvements install overnight while idle.
+plain-08	Latin	en	ltr	normal		Choose a strong passphrase with at least four unrelated words so it stays memorable and hard to guess.
+plain-09	Latin	en	ltr	normal		Your subscription renews on the first of next month unless you cancel at least twenty four hours earlier.
+plain-10	Latin	en	ltr	normal		Search results update as you type, ranking exact title matches above partial matches in older archives.
+plain-11	Latin	en	ltr	normal		Drag columns to reorder them, or click any header to sort ascending and click again to reverse.
+plain-12	Latin	en	ltr	normal		Offline edits are stored locally and merged once the connection returns without losing your cursor.
+plain-13	Latin	en	ltr	normal		Keyboard shortcuts let you jump between panes, filter items, and open quick actions without touching the mouse.
+plain-14	Latin	en	ltr	normal		Import a plain text file or paste structured rows directly from your clipboard to populate the table.
+plain-15	Latin	en	ltr	normal		Dark appearance reduces glare in dim rooms while preserving contrast across labels, borders, and charts.
+plain-16	Latin	en	ltr	normal		Typography matters most when nobody notices it: even rhythm, clean wraps, and steady baselines.
+plain-17	Latin	en	ltr	normal		Each line should end naturally without awkward orphans, clipped descenders, or drifting baselines.
+plain-18	Latin	en	ltr	normal		When a window resizes smoothly, reflowing paragraphs must stay fast enough to hold every frame.
+plain-19	Latin	en	ltr	normal		This paragraph has several short words: it is up to us to do it as well as we can in no time at all.
+plain-20	Latin	en	ltr	normal		Alternatively, polysyllabic documentation introduces significantly longer tokens between whitespace boundaries.
+plain-21	Latin	en	ltr	normal		Smart typography uses “curly double quotes,” ‘single quotes,’ apostrophes like don’t and it’s, and proper dashes.
+plain-22	Latin	en	ltr	normal		Accented European names: café, naïve, résumé, Zürich, São Paulo, Łódź, Reykjavík, and français.
+plain-23	Latin	en	ltr	pre-line		Line one is short.\nLine two follows a forced newline.\nLine three finishes the block.
+plain-24	Latin	en	ltr	normal		One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen.
+long-01	Latin	en	ltr	normal		Supercalifragilisticexpialidocious appears inside an otherwise ordinary English sentence.
+long-02	Latin	en	ltr	normal		Antidisestablishmentarianism and floccinaucinihilipilification test narrow columns sharply.
+long-03	Latin	en	ltr	normal		German compound: Donaudampfschifffahrtsgesellschaftskapitän und Rechtsschutzversicherungsgesellschaften.
+long-04	Latin	en	ltr	normal		Visit https://example.com/organizations/engineering/deployments/2026-11-29/artifacts?format=json&verbose=true now.
+long-05	Latin	en	ltr	normal		Path: /srv/example/projects/cross-platform-engine/layout/inline/src/line_breaking/opportunities.rs
+long-06	Latin	en	ltr	normal		Identifier: exact_layout_inline_formatting_context_resumable_checkpoint_state_machine_v2
+long-07	Latin	en	ltr	normal		UUID 550e8400-e29b-41d4-a716-446655440000 and SHA-256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.
+long-08	Latin	en	ltr	normal		Hyphenated: well-known state-of-the-art cross-platform high-resolution non-breaking-style compound-words.
+long-09	Latin	en	ltr	normal		Soft hyphens: trans­atlan­tic micro­arch­i­tec­ture in­ter­na­tion­al­iza­tion.
+long-10	Latin	en	ltr	normal		Soft hyphen in narrow column: un­be­liev­able com­pre­hen­sive documentation.
+long-11	Latin	en	ltr	normal		Zero-width space: alpha​beta​gamma​delta​epsilon​zeta​eta​theta​iota.
+long-12	Latin	en	ltr	normal		Word joiner: never⁠break⁠here and keep⁠-⁠together inside a narrow box.
+long-13	Latin	en	ltr	normal		Email address: first.middle.last+notifications@subdomain.enterprise.example.org for billing inquiries.
+long-14	Latin	en	ltr	normal		Continuous token: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA end.
+long-15	Latin	en	ltr	normal		CamelCaseIdentifierWithManySegmentsThatExceedsNarrowWidths and AnotherVeryLongCamelCaseTokenName.
+long-16	Latin	en	ltr	normal		Slashes: north/south/east/west/northeast/northwest/southeast/southwest/central/coastal/highland.
+num-01	Latin	en	ltr	normal		Total due: $1,234,567.89 (including $45.67 tax and -$100.00 promotional credit).
+num-02	Latin	en	ltr	normal		Schedule: 08:30-10:15, 10:30–12:00, 13:15-15:45, and 16:00–18:30 PST.
+num-03	Latin	en	ltr	normal		Build versions v0.1.0, v2.3.1-rc.4, v10.24.0+build.20261129, and release 2026/11/29.
+num-04	Latin	en	ltr	normal		Measurements: 50 kg, 12.5 km, 98.6 °F, 37.0 °C, 100 ms, and 60 Hz.
+num-05	Latin	en	ltr	normal		French narrow non-breaking spaces: 10 000 €, 250 000 habitants, et 99,95 % de réussite.
+num-06	Latin	en	ltr	normal		Coordinates: 37.7749° N, 122.4194° W; elevation -86 m to +4,421 m; delta ±0.0025.
+num-07	Latin	en	ltr	normal		Phone numbers: +1 (415) 555-0199, +44 20 7946 0958, and 1-800-555-0142 ext. 402.
+num-08	Latin	en	ltr	normal		Ratios and fractions: 16:9, 4:3, 1/64 px, 3/4, ½, ¼, ¾, 2.5×, and 100%–200%.
+num-09	Latin	en	ltr	normal		Negative and signed sequences: -1, -2.5, -100, +42, -0.001, 10-20, 2025-2026, a-1, 1-a.
+num-10	Latin	en	ltr	normal		Currency mix: $99.99, €89.50, £79.00, ¥12,800, ₹4,999, ₩120,000, CHF 85.00.
+num-11	Latin	en	ltr	normal		Long numeric string: 3.14159265358979323846264338327950288419716939937510 rounded.
+num-12	Latin	en	ltr	normal		IP and ports: 198.51.100.24:8080, 203.0.113.7:443, and [2001:db8::1]:8443.
+num-13	Latin	en	ltr	normal		Scientific notation: 6.022e23, 1.602×10⁻¹⁹ C, 2.998e+8 m/s, and 1e-9 s.
+num-14	Latin	en	ltr	normal		Percentages and punctuation: (99.9%), [0.01%], "100%", 50%/50%, 10%–20%, 5%.
+num-15	Latin	en	ltr	normal		Serial codes: AB-1234-CD-5678, 0001/0002/0003, #42, #100-200, No. 7.
+punct-01	Latin	en	ltr	normal		Wait—what? Really?! Yes... absolutely! No—never; maybe: someday, somehow.
+punct-02	Latin	en	ltr	normal		Nested brackets: ((alpha [beta {gamma}]) + (delta [epsilon])) = result; done.
+punct-03	Latin	en	ltr	normal		Quotes: "Hello," she said, "don't forget 'nested' quotes—or “smart ‘nested’ quotes”—today."
+punct-04	Latin	en	ltr	normal		Dashes: en–dash, em—dash, double--hyphen, triple---hyphen, spaced — em — dash, and -leading.
+punct-05	Latin	en	ltr	normal		Repeated punctuation: What?!?!?! Wait...... Okay!!! Maybe??? --- *** /// ===.
+punct-06	Latin	en	ltr	normal		Comparison operators: a <= b && c >= d || x != y -> z => (p + q) / (r - s) * t.
+punct-07	Latin	en	ltr	normal		HTML-like tags: <div><span>hello</span><br/><a href="x">link</a></div> end.
+punct-08	Latin	en	ltr	normal		French guillemets: « Bonjour ! » dit-il ; « Comment allez-vous ? » demanda-t-elle : « Très bien. »
+punct-09	Latin	en	ltr	normal		Ellipsis & periods: Vol. I. p. 123, Ph.D., shipped to St. Louis, Mo., U.S.A. on Jan. 5th...
+punct-10	Latin	en	ltr	normal		Trailing spaces (normal): Alpha beta gamma delta epsilon zeta eta theta iota kappa.   
+punct-11	Latin	en	ltr	pre-wrap		Trailing spaces (pre-wrap): Alpha   beta   gamma   delta   epsilon   zeta   eta   theta.   
+punct-12	Latin	en	ltr	pre-wrap		Leading & multi spaces (pre-wrap):    Indented   with   wide   gaps   between   words   here.
+punct-13	Latin	en	ltr	normal		Punctuation after space: word . word , word ; word : word ! word ? word ) word ] end.
+punct-14	Latin	en	ltr	normal		Punctuation before space: ( word ) [ word ] { word } “ word ” ‘ word ’ « word ».
+punct-15	Japanese	ja	ltr	normal		CJK punctuation mix: これは「テスト（確認用）」です。はい、わかりました！本当ですか？ええ……。
+punct-16	Latin	en	ltr	normal		Slashes & colons: foo/bar, a/b/c, http://a/b, key:value, a::b::c, one|two|three.
+mix-01	mixed	ja	ltr	normal		English with 日本語テキスト and back to English words in one flowing paragraph.
+mix-02	mixed		ltr	normal		Shipping to 東京, 서울, 北京, القاهرة, תל אביב, मुंबई, and กรุงเทพฯ this week.
+mix-03	mixed	en	ltr	normal		Math symbols: ∀x ∈ ℝ, ∃ε > 0 such that |f(x) − L| < ε whenever 0 < |x − c| < δ; ∑ᵢ xᵢ² ≥ 0.
+mix-04	mixed	en	ltr	normal		Greek & Cyrillic: αβγδεζηθικλμνξοπρστυφχψω and Привет мир, проверка переноса строк в кириллице.
+mix-05	mixed	hi	ltr	normal		Mixed Hindi & English: आपका order #4821 कल सुबह 10:00 बजे तक deliver हो जाएगा। कृपया phone पास रखें।
+mix-06	mixed	th	ltr	normal		Mixed Thai & English: กรุณาตรวจสอบ status ของ release v2.4 ก่อนกดปุ่ม Deploy ไปยัง production server ทันที
+mix-07	mixed	ko	ltr	normal		Mixed Korean & English: 새로운 Layout Engine이 한글과 English 텍스트를 함께 줄바꿈하는지 확인합니다.
+mix-08	mixed	zh-Hans	ltr	normal		Mixed Chinese (SC) & English: 这个段落同时包含简体中文、English words、数字 2026 以及标点符号。
+mix-09	mixed	zh-Hant	ltr	normal		Mixed Chinese (TC) & English: 這個段落同時包含繁體中文、English words、數字 2026 以及標點符號。
+mix-10	mixed	en	ltr	normal		Arrows & UI symbols: ← ↑ → ↓ ↔ ⌘ ⌥ ⌃ ⇧ ⌫ ⏎ ⎋ ★ ☆ ✓ ✗ • ◦ § ¶ † ‡ © ® ™.
+mix-11	mixed	en	ltr	normal		Box & currency: ₿0.042, ₹1,250, ₩50,000, ₽3,400, ₺890, ₫120,000, ₴450, ₦9,000.
+mix-12	mixed	vi	ltr	normal		Combining Latin & Vietnamese: Tiếng Việt có nhiều dấu thanh như ệ, ữ, ợ, ẳ, ỹ và tổ hợp ệ.
+emoji-01	emoji	en	ltr	normal		Launch checklist 🚀 build ✅ tests ✅ review 👀 deploy 🎉 celebrate 🥳 tonight!
+emoji-02	emoji	en	ltr	normal		Packed emoji without spaces: 😀😁😂🤣😃😄😅😆😉😊😋😎😍😘🥰😗😙😚☺🙂🤗🤩🤔🤨😐😑😶🙄😏😣😥😮.
+emoji-03	emoji	en	ltr	normal		ZWJ professions: 👩‍💻 👨‍💻 👩‍🔬 👨‍🔬 👩‍🚀 👨‍🚀 👩‍🎨 👨‍🎨 👩‍⚕️ 👨‍⚕️ 👩‍🍳 👨‍🍳.
+emoji-04	emoji	en	ltr	normal		ZWJ families: 👨‍👩‍👧 👨‍👩‍👧‍👦 👩‍👩‍👦 👨‍👨‍👧‍👧 👩‍👦 👨‍👧‍👦 together in one line.
+emoji-05	emoji	en	ltr	normal		Skin tones: 👍 👍🏻 👍🏼 👍🏽 👍🏾 👍🏿 👋 👋🏻 👋🏽 👋🏿 🧑🏽‍💻 👩🏻‍🔬.
+emoji-06	emoji	en	ltr	normal		Flags: 🇺🇸 🇬🇧 🇯🇵 🇰🇷 🇫🇷 🇩🇪 🇮🇳 🇧🇷 🇨🇦 🇦🇺 🏳️‍🌈 🏳️‍⚧️ 🏴‍☠️.
+emoji-07	emoji	en	ltr	normal		Variation selectors text vs emoji: ❤ ❤︎ ❤️ ☀ ☀︎ ☀️ ✈ ✈︎ ✈️ ☎ ☎︎ ☎️.
+emoji-08	emoji	en	ltr	normal		Keycaps: 0️⃣ 1️⃣ 2️⃣ 3️⃣ 4️⃣ 5️⃣ #️⃣ *️⃣ done.
+emoji-09	emoji	en	ltr	normal		Emoji adjacent to punctuation: (🚀), "🎉!", [👩‍💻], 🔥—cool, ✅/❌, ⭐×5.
+emoji-10	emoji	en	ltr	normal		Text + emoji wrap edge: Superlongprefixwordbeforeemoji👨‍👩‍👧‍👦andmoretextafterwards.
+emoji-11	emoji	en	ltr	normal		Double emoji clusters: 🇺🇸🇺🇸🇺🇸🇺🇸🇺🇸🇺🇸🇺🇸🇺🇸🇺🇸🇺🇸🇺🇸🇺🇸.
+emoji-12	emoji	en	ltr	normal		Copyright & trademark VS: © ©︎ ©️ ® ®︎ ®️ ™ ™︎ ™️ ‼ ‼︎ ‼️.
+rtl-01	Arabic	ar	rtl	normal		مرحبا بكم في اختبار محرك النصوص العربي ومقارنة فواصل الأسطر مع النظام.
+rtl-02	Arabic	ar	rtl	normal		بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ — اختبار التشكيل العربي والحركات فوق الحروف وتحتها.
+rtl-03	Arabic	ar	rtl	normal		تم شحن الطلب رقم 12345 بتاريخ 2026/11/29 بسعر $49.99 بنجاح.
+rtl-04	Arabic	ar	rtl	normal		استخدم الأمر git status أو افتح الرابط https://example.com/docs للمزيد من التفاصيل.
+rtl-05	Arabic	ar	rtl	normal		قال المطور: «هذا النص يحتوي على (أقواس متداخلة [مثل هذا]) وعلامات ترقيم متعددة!»
+rtl-06	Hebrew	he	rtl	normal		שלום עולם, זוהי פסקה בעברית לבדיקת שבירת שורות, רוחב שורה וגובה פסקה.
+rtl-07	Hebrew	he	rtl	normal		הזמנה מס׳ 98765 אושרה בתאריך 29/11/2026 — סה״כ לתשלום: ₪249.90 (כולל מע״מ).
+rtl-08	Hebrew	he	rtl	normal		מערכת העימוד משלבת Hebrew text עם English phrases ומספרים כמו 1,234.56 בתוך (סוגריים).
+rtl-09	mixed	en	ltr	normal		LTR base with embedded Arabic: Click "تأكيد الحجز" (Booking #402) before 14:30 UTC.
+rtl-10	mixed	en	ltr	normal		LTR base with embedded Hebrew: Open "הגדרות מערכת" -> "שפה ואזור" to switch locale.
+rtl-11	mixed	en	ltr	normal		Bidi isolates: User ⁨كتاب⁩ posted 3 replies to ⁨ספרים⁩ (2 min ago).
+rtl-12	Arabic	ur	rtl	normal		یہ اردو عبارت لائن بریکنگ اور نستعلیق یا عربی فونٹ کے موازنے کے لیے لکھی گئی ہے۔
+kern-01	Latin	en	ltr	normal		AVATAR WAVE YOYO TOTO LTLT VAVA TYTY WEWE AVATAR WAVE YOYO TOTO LTLT VAVA.
+kern-02	Latin	en	ltr	normal		To Wa Yo Ve Ta Va We Wo Ya Ye Yo LT LY LV LW AV AW AY FA PA TA VA WA YA.
+kern-03	Latin	en	ltr	normal		Waffle office official offline difficult fluffy affinity baffle sniffle shuffle.
+kern-04	Latin	en	ltr	normal	Baskerville	Waffle office official offline difficult fluffy affinity baffle sniffle shuffle.
+kern-05	Latin	en	ltr	normal	Baskerville	AVATAR WAVE YOYO TOTO LTLT VAVA TYTY WEWE AVATAR WAVE YOYO TOTO.
+kern-06	Latin	en	ltr	normal	HoeflerText-Regular	Five fine figs filled fifty fluffy flasks for festive final flights.
+kern-07	Latin	en	ltr	normal		A V A T A R   W A V E   T O   W A   Y O   V A   L T.
+kern-08	Latin	en	ltr	normal		Typographic kerning pairs like To, We, Av, Va, Ta, Yo, Ly, and P. sit near every break.
+kern-09	Latin	en	ltr	normal	Baskerville	First figure fifteen profiles officially affirm efficient workflow modifications.
+kern-10	Latin	en	ltr	normal		AWARD VAGUE TOTAL WATER YACHT FACET PANEL TABLE VALUE WALTZ YIELD.
+kern-11	Latin	en	ltr	normal		The "Wave" of 'AV' and (To) — Yo! "AV" 'To' (We) [Va] {Ta}.
+kern-12	Latin	en	ltr	normal	Baskerville	fffffff iiiiiii fffffff iiiiiii fifififi flflflfl ffiffiffi.

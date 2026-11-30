@@ -135,7 +135,10 @@ impl BranchState {
         use BinOp::*;
         *vis += 1;
         match expr {
-            Expr::Bool(b, _) => Ok(self.const_bool(*b ^ neg)),
+            Expr::Bool(b, _) => {
+                self.const_bool(*b ^ neg);
+                Ok(())
+            }
             Expr::Unary(UnOp::Not, x, _) => self.assume_expr(x, old, !neg, vis),
             Expr::Binary(op, a, b, _) if (*op == And && !neg) || (*op == Or && neg) => {
                 self.assume_expr(a, old, neg, vis)?;
@@ -158,8 +161,14 @@ impl BranchState {
                 self.assume_cmp(op, va, vb)
             }
             Expr::Ident(n, _) => match self.slots.get(n).cloned() {
-                Some(SymVal::Bool(Some(v), p)) => Ok(self.bools.push((v, p ^ neg))),
-                Some(SymVal::Bool(None, b)) => Ok(self.const_bool(b ^ neg)),
+                Some(SymVal::Bool(Some(v), p)) => {
+                    self.bools.push((v, p ^ neg));
+                    Ok(())
+                }
+                Some(SymVal::Bool(None, b)) => {
+                    self.const_bool(b ^ neg);
+                    Ok(())
+                }
                 _ => Err(format!("non-boolean `{n}`")),
             },
             _ => Err("unsupported connective".into()),
@@ -185,10 +194,12 @@ impl BranchState {
             }
             (SymVal::Bool(Some(v), p), SymVal::Bool(None, l))
             | (SymVal::Bool(None, l), SymVal::Bool(Some(v), p)) => {
-                Ok(self.bools.push((v, (p == l) == (op == Eq))))
+                self.bools.push((v, (p == l) == (op == Eq)));
+                Ok(())
             }
             (SymVal::Bool(a, pa), SymVal::Bool(b, pb)) if a == b => {
-                Ok(self.const_bool((pa == pb) == (op == Eq)))
+                self.const_bool((pa == pb) == (op == Eq));
+                Ok(())
             }
             (SymVal::Sym(a), SymVal::Sym(b)) => {
                 if op == Eq {

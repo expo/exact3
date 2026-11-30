@@ -2,9 +2,45 @@
 //! `includes` and `indexOf` over a list, as JavaScript's `Array.prototype`
 //! has them; `sum`, and `sortBy`'s order once its keys are known. What
 //! each costs — its list steps and the extent of a list it builds — is the
-//! VM's to charge (`vm.rs`, the `Call` arm), as it charges `join`'s.
+//! VM's to charge (`vm.rs`, the `Call` arm), as it charges `join`'s, whose
+//! text is built here too.
 
 use exact_plan::Value;
+
+/// Why `join` refused.
+#[derive(Debug, PartialEq)]
+pub enum JoinError {
+    /// Not a list and a string, or an item that is not a string, number or bool.
+    Type,
+    /// The result would pass the limit.
+    TooLong,
+}
+
+/// `join(items, separator)` (LLP 1017.003 D4), appended to `out`: the web's
+/// `Array.prototype.join` over strings, numbers and bools, each printed as `toString`
+/// prints it, in at most `limit` bytes.
+pub fn join_into(
+    items: &[Value],
+    separator: &str,
+    limit: usize,
+    out: &mut String,
+) -> Result<(), JoinError> {
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            out.push_str(separator);
+        }
+        match item {
+            v if v.is_str() => out.push_str(v.as_str().unwrap_or_default()),
+            Value::Number(n) => exact_num::push_js(*n, out),
+            Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+            _ => return Err(JoinError::Type),
+        }
+        if out.len() > limit {
+            return Err(JoinError::TooLong);
+        }
+    }
+    Ok(())
+}
 
 /// `xs.concat(ys)`: the items of both, in order.
 pub fn concat(xs: &[Value], ys: &[Value]) -> Vec<Value> {

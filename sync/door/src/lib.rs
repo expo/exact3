@@ -1,0 +1,582 @@
+//! The runner's collection door for a synced Notes partition (LLP 1203.000 §6.1).
+//!
+//! Step active calls and pace recovery rounds for held calls or store failures.
+//! After a recovery answer, keep stepping until a step returns none. Work behind
+//! the held call had no wake of its own. The host keeps any edit returned by
+//! `post` and posts it again after the slot opens.
+//!
+//! A busy reopen cannot distinguish a live successor from a short wait. The
+//! host bounds that wait and calls `retire` when it expires or at shutdown. It
+//! steps the retired door to drain answers, then drops it to release the lease.
+
+#![forbid(unsafe_code)]
+
+mod refusals;
+
+use exact_collection_api::{
+    Collection, Cut, Identity, Invalid, Located, Presented, Row, Scalar, Value,
+};
+use exact_collection_door::{
+    collection_id, CollectionOp, CollectionReply, CollectionWork, Edit, EditDelivery, EditReply,
+    OperationId, OriginHead, OriginRefusal, OriginWindow, Write as TurnWrite,
+};
+use exact_store_api::{Epoch, Refusal, StoreDirectory};
+use exact_sync_api::{
+    Availability, CallError, Failure, Handle, Installed, Intent, Poll, Stopped, ViewRow, Write,
+    Written,
+};
+use exact_sync_device::{Error, Table};
+use exact_sync_writer::{Answer, Held, Partition, Posted, Refused, Reply, Work, Writer};
+use std::{collections::VecDeque, path::Path, sync::Arc};
+
+/// The app's declaration of the Notes collection and its two-text-field row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AppCollection<'a> {
+    pub app_id: &'a str,
+    pub name: &'a str,
+    /// The shape identifier in the app plan.
+    pub shape: u32,
+    /// The shape version in the app plan.
+    pub version: u32,
+}
+
+/// The synced partition's side of the collection door.
+pub struct Door<'a, D: StoreDirectory, C> {
+    writer: Writer<'a, D, Token>,
+    notes: &'a Collection<'a>,
+    table: Table,
+    app: AppCollection<'a>,
+    queue: VecDeque<Queued<C>>,
+    in_flight: Option<InFlight<C>>,
+    edit_outstanding: bool,
+    opened: bool,
+    retired_by_host: bool,
+    head: OriginHead,
+}
+
+enum Queued<C> {
+    Collection(CollectionWork<C>),
+    Install(Vec<u8>),
+}
+
+enum InFlight<C> {
+    Open(C),
+    Edit {
+        capability: C,
+        op: OperationId,
+        read_passed: bool,
+    },
+    Install,
+}
+
+enum Token {
+    Open,
+    Edit,
+    Install,
+}
+
+/// One answer for the runner or the host.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Stepped<C> {
+    /// The runner's answer, for the host to deliver with its capability.
+    Collection {
+        capability: C,
+        reply: CollectionReply,
+    },
+    /// The answer to the host's install.
+    Installed(Installed<Error>),
+}
+
+impl<'a, D: StoreDirectory, C> Door<'a, D, C> {
+    /// Take the directory as the partition's one writer. The Notes order must
+    /// be its single text key ascending.
+    pub fn launch(
+        directory: D,
+        path: &Path,
+        partition: Partition<'a>,
+        app: AppCollection<'a>,
+    ) -> Result<Self, Refused> {
+        let table = partition.binding.notes;
+        if collection_id(app.app_id, app.name) != Ok(table.collection) {
+            return Err(Refused::Binding);
+        }
+        let notes = partition
+            .catalog
+            .collection(table.collection)
+            .map_err(|_| Refused::Binding)?;
+        if !matches!(notes.order, [order]
+            if !order.descending && notes.primary == [order.field]
+                && notes.fields.first().is_some_and(|key|
+                    key.number == order.field && key.scalar == Scalar::Text))
+        {
+            return Err(Refused::Binding);
+        }
+        Ok(Self {
+            writer: Writer::launch(directory, path, partition)?,
+            notes,
+            table,
+            app,
+            queue: VecDeque::new(),
+            in_flight: None,
+            edit_outstanding: false,
+            opened: false,
+            retired_by_host: false,
+            head: OriginHead::default(),
+        })
+    }
+
+    /// Queue the runner's work. Return a second edit unchanged while an edit
+    /// is queued or awaiting its answer.
+    pub fn post(&mut self, work: CollectionWork<C>) -> Result<(), CollectionWork<C>> {
+        if matches!(work.op, CollectionOp::Edit(_)) {
+            if self.edit_outstanding {
+                return Err(work);
+            }
+            self.edit_outstanding = true;
+        }
+        self.queue.push_back(Queued::Collection(work));
+        Ok(())
+    }
+
+    /// Queue the host's own install of a server's reply.
+    pub fn install(&mut self, reply: Vec<u8>) {
+        self.queue.push_back(Queued::Install(reply));
+    }
+
+    /// Run one queued operation or one writer step. A held call blocks the
+    /// queue. One oldest read can pass an active edit before its retry.
+    pub fn step(&mut self) -> Option<Stepped<C>> {
+        if self.retired() {
+            return self.retire_in_flight().or_else(|| self.retire_next());
+        }
+        if self.in_flight.is_some() && !self.admit_read_during_retry() {
+            let answer = self.writer.step();
+            return self.finish(answer);
+        }
+        match self.queue.pop_front() {
+            Some(Queued::Collection(work)) => self.run_collection(work),
+            Some(Queued::Install(reply)) => self.start(InFlight::Install, Work::Install(reply)),
+            None => {
+                self.writer.step();
+                None
+            }
+        }
+    }
+
+    /// Run one recovery round and return the held call's answer if it settles
+    /// or the writer retires. An active call waits for `step`.
+    /// A busy reopen cannot distinguish a live successor from a short wait.
+    /// The host bounds the wait and calls `retire` when it expires.
+    pub fn recover(&mut self) -> Option<Stepped<C>> {
+        if self.retired_by_host {
+            return None;
+        }
+        let answer = self.writer.recover();
+        self.finish(answer)
+    }
+
+    /// Give the directory up for good. The door then answers as one whose writer was
+    /// superseded and never calls the store again.
+    pub fn retire(&mut self) {
+        if !self.retired() {
+            self.retired_by_host = true;
+        }
+    }
+
+    /// Whether a definitely unsaved call is waiting for slices or its retry.
+    pub fn active(&self) -> bool {
+        !self.retired_by_host && self.writer.active()
+    }
+
+    /// The writer's call whose outcome is unknown, including after retirement.
+    pub fn held(&self) -> Option<Held> {
+        self.writer.held()
+    }
+
+    /// The head the next reply would carry.
+    pub fn head(&self) -> OriginHead {
+        self.head
+    }
+
+    /// The writer's next request bytes, if ready and exchanging.
+    pub fn request(&self) -> Option<Vec<u8>> {
+        if self.retired_by_host {
+            return None;
+        }
+        self.writer.request()
+    }
+
+    /// Whether an idle writer step would run a maintenance slice.
+    pub fn owed(&self) -> bool {
+        !self.retired_by_host && self.writer.owed()
+    }
+
+    /// The writer's latest idle maintenance refusal.
+    pub fn tending(&self) -> Option<Refusal> {
+        if self.retired_by_host {
+            return None;
+        }
+        self.writer.tending()
+    }
+
+    /// The session's revision for this launch.
+    pub fn revision(&self) -> u64 {
+        self.writer.revision()
+    }
+
+    /// The directory epoch held by this launch.
+    pub fn epoch(&self) -> Epoch {
+        self.writer.epoch()
+    }
+
+    /// The session's availability.
+    pub fn availability(&self) -> Availability<Error> {
+        let state = self.writer.availability();
+        if self.retired_by_host && state != Availability::Unsettled {
+            return Availability::Failed(Arc::new(Self::retirement_failure()));
+        }
+        state
+    }
+
+    /// The session's cause of failure or paused recovery.
+    pub fn failure(&self) -> Option<Failure<Error>> {
+        if self.retired_by_host {
+            return Some(Self::retirement_failure());
+        }
+        self.writer.failure()
+    }
+
+    /// Whether the door permanently gave up its epoch or the writer lost it.
+    pub fn retired(&self) -> bool {
+        self.retired_by_host || self.writer.retired()
+    }
+
+    /// The session's reason for stopping exchanges.
+    pub fn stopped(&self) -> Stopped {
+        self.writer.stopped()
+    }
+
+    /// Pending writes and kept refusals in write number order.
+    pub fn writes(&self) -> Option<Vec<Write>> {
+        if self.retired_by_host {
+            return None;
+        }
+        self.writer.writes()
+    }
+
+    /// The number of saved writes awaiting a verdict.
+    pub fn waiting(&self) -> Option<u64> {
+        if self.retired_by_host {
+            return None;
+        }
+        self.writer.waiting()
+    }
+
+    /// The writer's current status for a saved write handle.
+    pub fn poll(&self, handle: Handle) -> Option<Result<Poll, CallError<Error>>> {
+        if self.retired_by_host {
+            return None;
+        }
+        self.writer.poll(handle)
+    }
+
+    fn retirement_failure() -> Failure<Error> {
+        Failure::Load(Error::Collection(
+            exact_collection_api::Refusal::LostAuthority,
+        ))
+    }
+
+    fn admit_read_during_retry(&mut self) -> bool {
+        if !self.active()
+            || !matches!(
+                self.queue.front(),
+                Some(Queued::Collection(CollectionWork {
+                    op: CollectionOp::Read { .. },
+                    ..
+                }))
+            )
+        {
+            return false;
+        }
+        match &mut self.in_flight {
+            Some(InFlight::Edit { read_passed, .. }) if !*read_passed => {
+                *read_passed = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn run_collection(&mut self, work: CollectionWork<C>) -> Option<Stepped<C>> {
+        let CollectionWork { capability, op } = work;
+        match op {
+            CollectionOp::Open { app_id, name } => {
+                if app_id != self.app.app_id || name != self.app.name {
+                    return Some(collection_answer(
+                        capability,
+                        CollectionReply::Opened(Err(OriginRefusal::Descriptor)),
+                    ));
+                }
+                if self.opened {
+                    return Some(collection_answer(
+                        capability,
+                        CollectionReply::Opened(self.check_open().map(|()| self.head)),
+                    ));
+                }
+                self.start(InFlight::Open(capability), Work::Certify)
+            }
+            CollectionOp::Edit(edit) => {
+                let op = edit.op;
+                match self.check_open().and_then(|()| self.intent(edit)) {
+                    Ok(intent) => self.start(
+                        InFlight::Edit {
+                            capability,
+                            op,
+                            read_passed: false,
+                        },
+                        Work::Write {
+                            intent,
+                            edits: vec![],
+                        },
+                    ),
+                    Err(why) => Some(self.answer_edit(capability, EditReply::Refused { op, why })),
+                }
+            }
+            CollectionOp::Read { from, limit } => Some(collection_answer(
+                capability,
+                CollectionReply::Read(self.read(&from, limit)),
+            )),
+        }
+    }
+
+    fn start(&mut self, call: InFlight<C>, work: Work) -> Option<Stepped<C>> {
+        let capability = match call {
+            InFlight::Open(_) => Token::Open,
+            InFlight::Edit { .. } => Token::Edit,
+            InFlight::Install => Token::Install,
+        };
+        self.in_flight = Some(call);
+        self.writer.post(Posted { capability, work });
+        let answer = self.writer.step();
+        self.finish(answer)
+    }
+
+    fn finish(&mut self, answer: Option<Answer<Token>>) -> Option<Stepped<C>> {
+        let Some(answer) = answer else {
+            return if self.retired() {
+                self.retire_in_flight()
+            } else {
+                None
+            };
+        };
+        let call = self
+            .in_flight
+            .take()
+            .expect("the writer answers one call in flight");
+        Some(match (call, answer.capability, answer.reply) {
+            (InFlight::Open(capability), Token::Open, Reply::Certified(availability)) => {
+                let result = refusals::availability(&availability).map(|()| {
+                    self.opened = true;
+                    self.head
+                });
+                collection_answer(capability, CollectionReply::Opened(result))
+            }
+            (InFlight::Edit { capability, op, .. }, Token::Edit, Reply::Written(written)) => {
+                let reply = match written {
+                    Written::Saved { .. } => {
+                        self.head.seq += 1;
+                        self.head.last_op = Some(op);
+                        EditReply::Committed {
+                            op,
+                            head: self.head,
+                        }
+                    }
+                    other => EditReply::Refused {
+                        op,
+                        why: refusals::write(&other),
+                    },
+                };
+                self.answer_edit(capability, reply)
+            }
+            (InFlight::Install, Token::Install, Reply::Installed(installed)) => {
+                Stepped::Installed(installed)
+            }
+            _ => unreachable!("the writer answered a different call"),
+        })
+    }
+
+    fn answer_edit(&mut self, capability: C, reply: EditReply) -> Stepped<C> {
+        self.edit_outstanding = false;
+        collection_answer(
+            capability,
+            CollectionReply::Edited(EditDelivery::Answer(reply)),
+        )
+    }
+
+    // Writer retirement answers an active call in the same step. Host retirement
+    // can also leave an active call in hand, whose save was definitely refused.
+    // Only edits and installs can be held with an unknown outcome.
+    fn retire_in_flight(&mut self) -> Option<Stepped<C>> {
+        let call = self.in_flight.take()?;
+        let held = self.held().is_some();
+        let why = OriginRefusal::RecoveryRequired;
+        Some(match call {
+            InFlight::Edit { capability, op, .. } if held => {
+                self.edit_outstanding = false;
+                collection_answer(
+                    capability,
+                    CollectionReply::Edited(EditDelivery::Reconcile { op }),
+                )
+            }
+            InFlight::Edit { capability, op, .. } => {
+                self.answer_edit(capability, EditReply::Refused { op, why })
+            }
+            InFlight::Install if held => Stepped::Installed(Installed::Unsettled),
+            InFlight::Install => Stepped::Installed(Installed::Unavailable(self.availability())),
+            InFlight::Open(capability) => {
+                collection_answer(capability, CollectionReply::Opened(Err(why)))
+            }
+        })
+    }
+
+    fn retire_next(&mut self) -> Option<Stepped<C>> {
+        let why = OriginRefusal::RecoveryRequired;
+        Some(match self.queue.pop_front()? {
+            Queued::Collection(CollectionWork { capability, op }) => match op {
+                CollectionOp::Open { .. } => {
+                    collection_answer(capability, CollectionReply::Opened(Err(why)))
+                }
+                CollectionOp::Edit(edit) => {
+                    self.answer_edit(capability, EditReply::Refused { op: edit.op, why })
+                }
+                CollectionOp::Read { .. } => {
+                    collection_answer(capability, CollectionReply::Read(Err(why)))
+                }
+            },
+            Queued::Install(_) => Stepped::Installed(Installed::Unavailable(self.availability())),
+        })
+    }
+
+    fn check_open(&self) -> Result<(), OriginRefusal> {
+        if !self.opened {
+            return Err(OriginRefusal::NotOpen);
+        }
+        if self.availability() != Availability::Ready {
+            return Err(OriginRefusal::RecoveryRequired);
+        }
+        Ok(())
+    }
+
+    fn intent(&self, edit: Edit) -> Result<Intent, OriginRefusal> {
+        if edit.collection != self.table.collection {
+            return Err(OriginRefusal::NotOpen);
+        }
+        let size = edit.writes.len();
+        let Ok([write]) = <[_; 1]>::try_from(edit.writes) else {
+            return Err(OriginRefusal::EditSize(size));
+        };
+        let intent = match write {
+            TurnWrite::Add(row) => {
+                let (key, title) = self.texts(row)?;
+                Intent::Add { key, title }
+            }
+            TurnWrite::Put(row) => {
+                let (key, title) = self.texts(row)?;
+                Intent::Replace { key, title }
+            }
+            TurnWrite::Remove(key) => {
+                let Ok([key]) = <[_; 1]>::try_from(key) else {
+                    return Err(refusals::invalid_write(Invalid::Projection));
+                };
+                self.notes.fields[0]
+                    .check(&key)
+                    .map_err(refusals::invalid_write)?;
+                let Value::Text(key) = key else {
+                    unreachable!("the binding has a text key");
+                };
+                Intent::Remove {
+                    key: key.into_bytes(),
+                }
+            }
+        };
+        Ok(intent)
+    }
+
+    fn read(&self, from: &Cut, limit: usize) -> Result<OriginWindow, OriginRefusal> {
+        self.check_open()?;
+        self.notes
+            .cut_key(&[], from)
+            .map_err(OriginRefusal::InvalidWindow)?;
+        let mut window = OriginWindow {
+            head: self.head,
+            rows: Vec::new(),
+        };
+        if limit == 0 || matches!(from, Cut::High) {
+            return Ok(window);
+        }
+        let view = self.writer.window().ok_or(OriginRefusal::Damaged)?;
+        let start = match from {
+            Cut::Low => 0,
+            Cut::Before(position) | Cut::After(position) => {
+                let ([Value::Text(order)], [Value::Text(key)]) =
+                    (position.order.as_slice(), position.key.as_slice())
+                else {
+                    unreachable!("the validated cut has one text in each component");
+                };
+                let after = order < key || (order == key && matches!(from, Cut::After(_)));
+                // The view is sorted by key bytes. The text encoding preserves that order.
+                view.partition_point(|row| {
+                    row.key.as_slice() < order.as_bytes() || (after && row.key == order.as_bytes())
+                })
+            }
+            Cut::High => unreachable!("high has no forward rows"),
+        };
+        window.rows = view
+            .into_iter()
+            .skip(start)
+            .take(limit)
+            .map(|row| self.present(row))
+            .collect::<Result<_, _>>()?;
+        Ok(window)
+    }
+
+    fn present(&self, view: ViewRow) -> Result<Presented, OriginRefusal> {
+        let damaged = OriginRefusal::Damaged;
+        let row = self.table.note_row(&view.key, &view.row).ok_or(damaged)?;
+        let position = self.notes.position(&row).map_err(|_| damaged)?;
+        let identity = Identity {
+            collection: self.table.collection,
+            key: position.key.clone(),
+        };
+        let [key, title, _body] = <[_; 3]>::try_from(row.fields).map_err(|_| damaged)?;
+        Ok(Presented {
+            at: Located { identity, position },
+            row: Row {
+                shape: self.app.shape,
+                version: self.app.version,
+                fields: vec![key, title],
+            },
+        })
+    }
+
+    fn texts(&self, row: Row) -> Result<(Vec<u8>, Vec<u8>), OriginRefusal> {
+        if (row.shape, row.version) != (self.app.shape, self.app.version) {
+            return Err(refusals::invalid_write(Invalid::Shape));
+        }
+        let Ok([key, title]) = <[_; 2]>::try_from(row.fields) else {
+            return Err(refusals::invalid_write(Invalid::Projection));
+        };
+        for (field, value) in self.notes.fields.iter().zip([&key, &title]) {
+            field.check(value).map_err(refusals::invalid_write)?;
+        }
+        let (Value::Text(key), Value::Text(title)) = (key, title) else {
+            unreachable!("the binding has a text key and title");
+        };
+        Ok((key.into_bytes(), title.into_bytes()))
+    }
+}
+
+fn collection_answer<C>(capability: C, reply: CollectionReply) -> Stepped<C> {
+    Stepped::Collection { capability, reply }
+}

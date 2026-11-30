@@ -23,9 +23,16 @@ export function linksTests({test,tab}){
     }
     if(sites.links){await linkCheck(sites.links,tab);await linkJourney(sites.links,tab);}
     if(sites.linkRelease)await linkCheck(sites.linkRelease,tab);
+    // Each seed is refused by the assertion it breaks, not by an earlier failure it causes.
+    const linkRefusals={
+      'document-reload':'zero document navigate/reload requests',
+      'modified-intercepted':'modified click stays in the current page',
+      'noncanonical-href':'href uses the route table canonical address',
+      'stale-href':'runner location, stack, scene and exact url addresses at 2',
+    };
     for(const [name,site]of Object.entries(sites.linkSeeds||{})){
       await assert.rejects(async()=>{await linkCheck(site,tab);await linkJourney(site,tab);},e=>
-        e.code==='ERR_ASSERTION'&&(name!=='document-reload'||e.message.startsWith('zero document navigate/reload requests')));
+        e.code==='ERR_ASSERTION'&&e.message.split('\n',1)[0]===linkRefusals[name]);
       console.info('link seed refused: '+name);
     }
     if(sites.navigate)await navigateCheck(sites.navigate,tab);

@@ -8,7 +8,7 @@ pub struct CanonicalTree {
     pub fragments: Vec<Fragment>,
     pub spaces: Vec<ConstraintSpace>,
     pub exclusions: Vec<ExclusionSpace>,
-    pub lines: Vec<Vec<u8>>,
+    pub lines: Vec<std::rc::Rc<Vec<LineRecord>>>,
     pub breaks: Vec<Vec<u8>>,
 }
 struct Table<T> {

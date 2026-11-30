@@ -18,7 +18,10 @@ choice! {
 choice! { Durability { 0 Strict, 1 Relaxed } }
 choice! { SourceState { 0 Keep, 1 Advance(Advance) } }
 record! { Advance { expected: Vec<u8>, next: Vec<u8> } }
-record! { Resume { head: u64, tokens: Vec<u8> } }
+record! {
+    /// A source checkpoint with the partition handle's current durability answer.
+    Resume { head: u64, tokens: Vec<u8>, durable: bool }
+}
 record! {
     Batch { source: SourceId, seq: u64, state: SourceState, durability: Durability, deltas: Vec<Delta> }
 }
@@ -90,15 +93,18 @@ pub enum RecordEdit<'a> {
 choice! { ApplyReply { 0 Accepted(Ack), 1 Repeated(u64), 2 Refused(Refusal) } }
 record! {
     /// An oversize refusal reports bytes or rows in the unit of the named limit.
+    #[derive(Copy, Eq)]
     Size { actual: u64, limit: u64 }
 }
 
 record! {
     /// Largest visible request within the row and byte caps, with its limiting size.
+    #[derive(Copy, Eq)]
     DemandSize { size: Size, before: u32, after: u32 }
 }
 
 choice! {
+    #[derive(Copy, Eq)]
     Refusal {
         0 Gap(u64), 1 WrongSource, 2 WrongCollection, 3 WrongShape, 4 WrongKey, 5 WrongNumber,
         6 WrongSpan, 7 WrongPage, 8 StaleTicket, 9 StatePrecondition, 10 OversizeBatch(Size),
@@ -258,9 +264,9 @@ pub fn store_refusal(error: StoreRefusal) -> Refusal {
         StoreRefusal::Superseded { .. } => Refusal::LostAuthority,
         StoreRefusal::Busy => Refusal::Busy,
         StoreRefusal::Full => Refusal::Full,
-        StoreRefusal::NotAByteStore | StoreRefusal::UnsupportedFormat { .. } => {
-            Refusal::IncompatibleStore
-        }
+        StoreRefusal::NotAByteStore
+        | StoreRefusal::UnsupportedFormat { .. }
+        | StoreRefusal::DifferentStoreKind { .. } => Refusal::IncompatibleStore,
         StoreRefusal::HostFailure(_) => Refusal::HostFailure,
         StoreRefusal::BatchOutOfBounds | StoreRefusal::CannotRecover(_) => {
             Refusal::IncompatibleStore

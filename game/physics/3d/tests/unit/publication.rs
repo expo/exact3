@@ -104,8 +104,8 @@ fn saved_motion_agrees_under_both_clipped_gap_rules() {
         [
             0xcdcb_24bb_d52e_81ab,
             0xb8e8_2d1d_6484_9e83,
-            0x5170_63b5_3040_8fb7,
-            0xfba8_a1df_c8aa_bfff,
+            0xb0e4_101b_da90_3645,
+            0x540e_75d2_027d_8ced,
         ]
     );
 }

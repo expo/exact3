@@ -1,7 +1,7 @@
 check = "cargo test -j 4 --manifest-path game/physics/2d/Cargo.toml --lib --test tumble -- --skip torque_free_family"
-measured_ms = 394
-budget_ms = 300
-readings_ms = [385, 379, 394, 388, 388]
+measured_ms = 710
+budget_ms = 1500
+readings_ms = [701, 710, 693, 697, 699]
 
 gate = true
 

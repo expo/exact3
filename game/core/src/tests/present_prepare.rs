@@ -872,3 +872,35 @@ mod values;
 #[cfg(debug_assertions)]
 #[path = "present_reads.rs"]
 mod reads;
+
+#[test]
+fn duplicate_ownership_abandons_the_dense_arrival_before_the_swap() {
+    let mut sim = harness();
+    let draw = |p: &mut Present, n: u32, duplicate: bool| {
+        p.global(|out| {
+            for key in 0..n {
+                out.instance(&key).look(Seen(key));
+            }
+        });
+        p.global(|out| {
+            if duplicate {
+                out.instance(&(n - 1)).look(Seen(0));
+            }
+        });
+    };
+    drive(&mut sim, |_, p, _| draw(p, 2, false));
+    let before = sim.looks.clone();
+    sim.scopes.settings = None;
+    let failure = catch_unwind(AssertUnwindSafe(|| {
+        drive(&mut sim, |_, p, _| draw(p, 256, true));
+    }))
+    .expect_err("two owners of the last arriving key must refuse the batch");
+    assert!(failure
+        .downcast_ref::<String>()
+        .unwrap()
+        .contains("declare it in one scope"));
+    assert!(observable(&sim.looks, &before));
+    assert_eq!(sim.looks.serial(), before.serial());
+    drive(&mut sim, |_, p, _| draw(p, 256, false));
+    assert_eq!(sim.looks.instances::<Seen>().count(), 256);
+}

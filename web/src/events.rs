@@ -448,20 +448,21 @@ pub(crate) fn retirement_turn(
     mut runtime: String,
     hover: bool,
     blur: bool,
+    dialog: bool,
 ) -> Result<String, String> {
     let reset = format!(
         "{}{}",
         if blur { "retiredBlur=undefined;" } else { "" },
         if hover { "retiredHover=undefined;" } else { "" }
     );
-    let release = format!(
-        "{}{}",
-        if blur { "releaseBlur();" } else { "" },
-        if hover { "releaseHover();" } else { "" }
-    );
+    let blur = if blur { "releaseBlur();" } else { "" };
+    // The staged focus actions must be queued before a removed node's blur.
+    let (before, after) = if dialog { ("", blur) } else { (blur, "") };
+    let release = format!("{before}{}", if hover { "releaseHover();" } else { "" });
     for (anchor, body) in [
         ("/*events.begin*/", reset.as_str()),
         ("/*events.commit*/", release.as_str()),
+        ("/*events.after-dialog*/", after),
         ("/*events.refuse*/", reset.as_str()),
     ] {
         runtime = replace_once(&runtime, anchor, body)?;

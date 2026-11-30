@@ -202,6 +202,29 @@ impl Geometry {
         self.place(b, &mut out);
         out
     }
+    /// Part `i` placed by `b` about a nearby `origin`, keeping its own
+    /// extent where the placement's coordinates are coarse (LLP 1188 D4): a
+    /// chain segment with its two ghosts, or the whole of any other shape;
+    /// with the part's index in the result.
+    pub fn placed_about(&self, b: &Body, i: usize, origin: V) -> (Self, usize) {
+        let (mut out, from, part) = if self.chain {
+            let window = Self {
+                count: 4,
+                chain: true,
+                interior_ends: [i != 0, i + 1 != self.len()],
+                ..Self::default()
+            };
+            (window, i, 0)
+        } else {
+            (self.clone(), 0, i)
+        };
+        let at = b.origin() - origin;
+        for (dst, &v) in out.vertices_mut().iter_mut().zip(&self.vertices()[from..]) {
+            *dst = at + rotate(b.rot, v);
+        }
+        out.axis = self.axis.map(|axis| rotate(b.rot, axis));
+        (out, part)
+    }
     /// Part `i` alone, placed by `b`: a chain segment with its two ghosts, or
     /// the whole of any other shape; with the part's index in the result and
     /// how many vertices were transformed.
@@ -316,6 +339,13 @@ impl Geometry {
     }
     /// No penetration allowance for a part too thin to contain a disc of
     /// the slop's radius. The mean of a convex polygon's vertices is inside.
+    pub fn solid_radius(&self) -> f32 {
+        if self.chain || self.len() == 0 {
+            f32::INFINITY
+        } else {
+            self.inner_radius
+        }
+    }
     pub fn sweep_slop(&self, slop: f32) -> f32 {
         self.inner_radius.min(slop)
     }
@@ -440,6 +470,10 @@ pub(crate) struct Witness {
     pub a: V,
     pub b: V,
     pub feature: [u32; 2],
+    /// Each side's point on its core and the rounding radius out to `a`
+    /// or `b`, unrounded by the placement's coordinates.
+    pub core: [V; 2],
+    pub reach: [V; 2],
 }
 #[derive(Default, Clone)]
 pub(crate) struct Patch {
@@ -567,14 +601,16 @@ pub(crate) fn patch(a: &Hull, b: &Hull, last: V) -> Patch {
             } else {
                 0x8000_0000 | ((edge as u32) * 2) | end
             };
-            (p + dir * s.radius, id)
+            (p, dir * s.radius, id)
         };
-        let (pa, fa) = sample(a, sa, n);
-        let (pb, fb) = sample(b, sb, -n);
+        let (ca, ra, fa) = sample(a, sa, n);
+        let (cb, rb, fb) = sample(b, sb, -n);
         Witness {
-            a: pa,
-            b: pb,
+            a: ca + ra,
+            b: cb + rb,
             feature: [fa, fb],
+            core: [ca, cb],
+            reach: [ra, rb],
         }
     };
     let mut points = [endpoint(lo, 0), Witness::default()];

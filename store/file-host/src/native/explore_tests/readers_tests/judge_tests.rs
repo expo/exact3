@@ -14,8 +14,7 @@ pub struct Promise {
     pub offered: usize,
     /// No commit past this one had a completed barrier: a head names no more.
     pub barriered: usize,
-    /// The newest head a completed barrier made durable and no later write has begun to
-    /// overwrite names this commit.
+    /// The newest head a completed barrier made durable names this commit.
     pub head: usize,
     /// Rows an open of this store returned before the cut.
     pub returned: Option<Rows>,

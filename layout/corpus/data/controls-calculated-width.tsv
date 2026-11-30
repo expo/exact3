@@ -1,0 +1,11 @@
+# containing width in px or calculation case	observed width or offset in layout units
+20	1024
+30	1024
+80	3424
+101.25	4444
+140	6304
+zero-over-zero	0
+positive-over-zero	6400
+negative-over-zero	-6400
+percentage-indeterminate	0
+negative-zero-divisor	-6400

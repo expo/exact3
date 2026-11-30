@@ -16,5 +16,14 @@ exact-gpu-device.workspace = true
 exact-gpu-wgpu.workspace = true
 pollster.workspace = true
 
+# The frame comparison's cells on the Metal executor (`tests/frame_metal.rs`),
+# from shaders baked there. Test dependencies only: the bake asks more of the
+# shader translator than a game's build does, and a build of this library with
+# it would differ from every other build of the games.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+exact-gpu-bake = { path = "../../../gpu/bake" }
+exact-gpu-manifest.workspace = true
+exact-gpu-metal = { path = "../../../gpu/metal" }
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_game_development)'] }

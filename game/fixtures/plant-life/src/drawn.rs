@@ -38,9 +38,11 @@ components! {
 
 /// What a scope sees as the player's choice, recording that it read it.
 pub fn shown(read: &Read) -> Shown {
-    let mut found = Shown::DEFAULT;
-    read.query::<&Shown>().for_each(|s| found = *s);
-    found
+    choices(read)()
+}
+
+pub(crate) fn choices<'a>(read: &'a Read<'_>) -> impl Fn() -> Shown + 'a {
+    read.shared_fold(Shown::DEFAULT, |_, row: &Shown| *row)
 }
 
 /// The window's controls: the simulation's, and Z to hold the overview.
@@ -123,8 +125,8 @@ impl Game for Drawn {
     }
 
     fn present(read: &Read, out: &mut Present, _: &Settings) {
-        crate::present::garden(read, out);
-        picture::present(read, out);
+        crate::present::gardener_and_status(read, out);
+        picture::garden_picture(read, out);
         published::present(read, out);
     }
 

@@ -44,7 +44,7 @@ pub(super) fn mask(event: &mut Event, writes: &mut [Write]) {
     }
 }
 
-impl<const DATA: bool, const EDITS: bool> CoreEngine<'_, DATA, EDITS>
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool> CoreEngine<'_, DATA, EDITS, ROUTES>
 where
     Self: DataPath,
 {
@@ -136,9 +136,11 @@ where
             return None;
         }
         if self.publication.dirty() && self.plan.router.is_some() {
-            let tables =
-                self.sites
-                    .project::<EDITS>(s.core(), &self.entries, &mut self.numbers.clone());
+            let tables = self.sites.project::<EDITS>(
+                &s.style_reader(),
+                &self.entries,
+                &mut self.numbers.clone(),
+            );
             #[cfg(exact_native)]
             {
                 let mut producer = Producer::new(self.scene.session(), self.generation).ok()?;
@@ -287,13 +289,29 @@ where
     ) -> Verdict {
         let session = self.session.as_mut().expect("mounted target");
         let sample = self.clock.as_mut().map(|clock| clock());
-        let Ok(changed) = session.dispatch_at(id, kind, payload, sample) else {
-            return Verdict::CommitRefused;
+        let changed = match session.dispatch_at(id, kind, payload, sample) {
+            Ok(changed) => changed,
+            Err(error) => {
+                self.refused.push((
+                    self.forgotten + self.turns.len() as u64,
+                    refusal::Reason::Action(ActionRefusal {
+                        action: session.handler(id, kind),
+                        retry: false,
+                        error,
+                    }),
+                ));
+                return Verdict::CommitRefused;
+            }
         };
         for slot in changed {
             writes.push(journal::write(self.plan, slot, session.slot(slot).unwrap()));
             if Some(slot) == self.plan.router {
-                (self.url, self.entries) = routing::projection(session);
+                routing::reproject::<DATA, ROUTES>(
+                    self.plan,
+                    session,
+                    &mut self.url,
+                    &mut self.entries,
+                );
                 self.publication.changed(true);
             }
         }

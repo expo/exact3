@@ -16,6 +16,8 @@
 #[cfg(all(not(feature = "wgpu"), not(target_os = "macos")))]
 compile_error!("the native host needs a screen: enable its wgpu feature, or build for macOS, where the Metal screen serves");
 
+#[cfg(all(target_os = "macos", feature = "wgpu"))]
+mod chosen;
 mod display;
 mod durable;
 pub mod held;
@@ -186,19 +188,48 @@ impl Command {
         }
         Ok(c)
     }
+
+    /// Whether the run makes a device: a held run that asks for no picture and
+    /// has no window makes none.
+    #[cfg(all(target_os = "macos", feature = "wgpu"))]
+    fn displays(&self) -> bool {
+        !self.held || self.window || self.screenshot.is_some() || self.report.is_some()
+    }
 }
 
-/// Runs a game from the command line on wgpu: in a window, offscreen, or held.
+/// Runs a game from the command line on the host's wgpu screen: in a window,
+/// offscreen, or held. On a Mac the binary holds the Metal screen too, and this
+/// entry chooses at start (LLP 1187 D1): a game that gave its shader bundle runs
+/// on the Metal executor where the GPU is Apple's, and any other start stays on
+/// wgpu. The first line it logs says which screen, with the cause of a stay.
+/// `run_with` names one executor instead.
 #[cfg(feature = "wgpu")]
 pub fn run<G: Game<Args: Send>>(options: Options<G>) -> ExitCode {
-    run_with::<Wgpu, G>(options)
+    #[cfg(not(target_os = "macos"))]
+    return run_with::<Wgpu, G>(options);
+    #[cfg(target_os = "macos")]
+    {
+        let started = Instant::now();
+        let command = Command::parse(std::env::args().skip(1));
+        ended(command.and_then(|command| chosen::run(options, command, started)))
+    }
 }
 
 /// Runs a game from the command line on executor `E`: in a window, offscreen, or
 /// held.
 pub fn run_with<E: Executor, G: Game<Args: Send>>(options: Options<G>) -> ExitCode {
     let started = Instant::now();
-    let result = Command::parse(std::env::args().skip(1)).and_then(|command| match command {
+    let command = Command::parse(std::env::args().skip(1));
+    ended(command.and_then(|command| run_command::<E, G>(options, command, started)))
+}
+
+/// Runs `command` on executor `E`.
+fn run_command<E: Executor, G: Game<Args: Send>>(
+    options: Options<G>,
+    command: Command,
+    started: Instant,
+) -> Result<(), String> {
+    match command {
         Command { held: true, .. } if !command.window => held::run_with::<E, G>(&options, &command)
             .and_then(|(mut world, drawn)| held::write(&command, &mut world, &drawn))
             .map(|out| print!("{out}")),
@@ -206,7 +237,11 @@ pub fn run_with<E: Executor, G: Game<Args: Send>>(options: Options<G>) -> ExitCo
             offscreen: true, ..
         } => offscreen::<E, G>(options, command, started),
         _ => window::main::<E, G>(options, command, started),
-    });
+    }
+}
+
+/// A run's exit: a refusal is printed and fails.
+fn ended(result: Result<(), String>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -225,13 +260,23 @@ fn offscreen<E: Executor, G: Game<Args: Send>>(
     command: Command,
     started: Instant,
 ) -> Result<(), String> {
-    let ((events, rx), (notes, note)) = (mpsc::channel(), mpsc::channel());
     let make = |pixels| Ok(Box::new(E::offscreen(pixels)?) as Box<dyn Display>);
+    offscreen_by(options, command, started, make)
+}
+
+/// Runs as `offscreen` does, on the target `make` makes on the world's thread.
+fn offscreen_by<G: Game<Args: Send>>(
+    options: Options<G>,
+    command: Command,
+    started: Instant,
+    make: impl FnOnce([u32; 2]) -> Result<Box<dyn Display>, String> + Send + 'static,
+) -> Result<(), String> {
+    let ((events, rx), (notes, note)) = (mpsc::channel(), mpsc::channel());
     let events = std::sync::Arc::new(events);
     let wake = Some(Wake::new(&events));
-    let world = spawn_with::<E, G>(options, &command, make, rx, wake, move |n| {
-        drop(notes.send(n))
-    })?;
+    let tell = move |told: Told| drop(notes.send(told.unwrap_or_else(Note::Stopped)));
+    let make = move |pixels, _: Option<()>| make(pixels);
+    let world = spawn_by::<G, ()>(options, &command, make, rx, wake, tell, None)?;
     if let Some(seconds) = command.seconds {
         std::thread::sleep(Duration::from_secs_f64(seconds));
         let _ = events.send(Event::Close);
@@ -305,6 +350,35 @@ pub fn spawn_with<E: Executor, G: Game<Args: Send>>(
     wake: Option<Wake>,
     tell: impl Fn(Note) + Send + 'static,
 ) -> Result<std::thread::JoinHandle<()>, String> {
+    let display = move |pixels, _: Option<()>| display(pixels);
+    let tell = move |told: Told| tell(told.unwrap_or_else(Note::Stopped));
+    spawn_by::<G, ()>(options, command, display, events, wake, tell, None)
+}
+
+/// A world's thread started before its world, which made an `S` first: none
+/// but on a Mac whose binary holds both screens.
+#[cfg(all(target_os = "macos", feature = "wgpu"))]
+pub(crate) type Early<S> = chosen::Early<S>;
+#[cfg(not(all(target_os = "macos", feature = "wgpu")))]
+pub(crate) type Early<S> = (std::convert::Infallible, std::marker::PhantomData<S>);
+
+/// What a world's thread tells when it ends: its note, or the refusal of a
+/// start whose world never ran (its display, its session, its shaders).
+pub(crate) type Told = Result<Note, String>;
+
+/// Starts the world thread as `spawn` does, or gives the world to the thread
+/// `early` started, whose display is made with what that thread made first.
+/// The display is made before the session, and from the session on nothing
+/// falls to another screen: a refusal there is told as the start's.
+pub(crate) fn spawn_by<G: Game<Args: Send>, S: 'static>(
+    options: Options<G>,
+    command: &Command,
+    display: impl FnOnce([u32; 2], Option<S>) -> Result<Box<dyn Display>, String> + Send + 'static,
+    events: Receiver<Event>,
+    wake: Option<Wake>,
+    tell: impl Fn(Told) + Send + 'static,
+    early: Option<Early<S>>,
+) -> Result<std::thread::JoinHandle<()>, String> {
     let (points, scale) = (
         command.size.unwrap_or(options.size),
         command.scale.unwrap_or(1.0),
@@ -313,16 +387,18 @@ pub fn spawn_with<E: Executor, G: Game<Args: Send>>(
     // The display's size is validated on the caller's thread before transferring
     // any window surface onto the world thread.
     let pixels = start::sized(seed).pixels(points, scale)?;
-    let body = move || {
+    let body = move |first: Option<S>| {
+        let ran = std::cell::Cell::new(false);
         let note = world::caught(|| {
             let twice = cfg!(debug_assertions) && seed == Some(Seed::HeldMakesTwice);
             let made = twice.then(|| options.start.session(seed)).transpose()?;
-            let display = display(pixels)?;
+            let display = display(pixels, first)?;
             drop(made);
             if command.held {
-                let window = Some((display, &events));
-                let (mut world, drawn) =
-                    held::run_on_with::<E, G>(&options, &command, window, &mut Instant::now())?;
+                let (window, time) = (Some((display, &events)), &mut Instant::now());
+                // The window's display is the one given.
+                let none = &mut |_| Err("a held run in a window made a display".to_string());
+                let (mut world, drawn) = held::run_on_by(&options, &command, window, time, none)?;
                 print!("{}", held::write(&command, &mut world, &drawn)?);
                 return Ok(Note::Closed(Summary::default()));
             }
@@ -349,10 +425,22 @@ pub fn spawn_with<E: Executor, G: Game<Args: Send>>(
                 world.consume(reader, consumer);
             }
             world.timing = timing;
+            ran.set(true);
             Ok(world.run(events))
         });
-        tell(note.unwrap_or_else(Note::Stopped));
+        tell(match note {
+            Err(refusal) if !ran.get() => Err(refusal),
+            note => Ok(note.unwrap_or_else(Note::Stopped)),
+        });
     };
-    let thread = std::thread::Builder::new().name("world".into()).spawn(body);
+    let thread = match early {
+        #[cfg(all(target_os = "macos", feature = "wgpu"))]
+        Some(early) => Ok(early.run(Box::new(move |first| body(Some(first))))),
+        #[cfg(not(all(target_os = "macos", feature = "wgpu")))]
+        Some((never, _)) => match never {},
+        None => std::thread::Builder::new()
+            .name("world".into())
+            .spawn(move || body(None)),
+    };
     thread.map_err(|e| format!("no world thread: {e}; fix: free a thread"))
 }

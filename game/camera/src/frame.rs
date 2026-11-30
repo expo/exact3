@@ -16,7 +16,7 @@ const TOO_FAR: &str = "the camera framing these points (frame points nearer the 
 fn collect<C: Stored>(w: &Read, out: &mut Vec<Vec3>) -> u64 {
     out.clear();
     w.query::<(&WorldPose, &C)>()
-        .for_each(|(p, _)| out.push(p.0.translation));
+        .for_each_entity(|e, (p, _)| out.push(w.admit_world_pose(e, p).translation));
     out.len() as u64
 }
 
@@ -319,3 +319,36 @@ impl Frame {
 }
 
 rig_impl!(Frame);
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::collect;
+    use exact_game_core::{
+        math::Pose, Game, HierFault, Identity, Input, Registration, Sim, Transform, World,
+    };
+
+    struct Point;
+    impl Game for Point {
+        type Args = ();
+        fn registration() -> Registration {
+            Registration::new()
+        }
+        fn setup(w: &mut World, _: &()) {
+            let mut pose = Pose::IDENTITY;
+            pose.translation.x = -0.0;
+            w.spawn(Transform(pose));
+        }
+        fn tick(_: &mut World, _: &Input, _: &()) {}
+    }
+
+    #[test]
+    fn seeded_raw_frame_collection_retains_a_different_point() {
+        let sim = Sim::new::<Point>((), 1, Identity::default()).unwrap();
+        let mut points = Vec::new();
+        assert_eq!(collect::<Transform>(&sim.world(), &mut points), 1);
+        assert_eq!(points[0].x.to_bits(), 0);
+        sim.inject_hier(HierFault::CopyAsGiven);
+        assert_eq!(collect::<Transform>(&sim.world(), &mut points), 1);
+        assert_eq!(points[0].x.to_bits(), (-0.0f32).to_bits());
+    }
+}

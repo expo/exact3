@@ -261,11 +261,11 @@ pub(super) fn visible_scroll(
             return floor;
         }
         let ink = f.lines.map_or(floor, |id| {
-            let bytes = arena.lines(id);
+            let records = arena.lines(id);
             let lines = if axis == 0 {
-                exact_layout_block::lines::line_inline_extents(&bytes)
+                exact_layout_block::lines::line_inline_extents(&records)
             } else {
-                exact_layout_block::lines::line_boxes(&bytes)
+                exact_layout_block::lines::line_boxes(&records)
             };
             lines.into_iter().fold(floor, |extent, (start, span)| {
                 extent.max(if reverse[axis] {
@@ -289,19 +289,11 @@ pub(super) fn visible_scroll(
     })
 }
 
-fn line_starts(mut bytes: &[u8], [x, y]: [f64; 2]) -> Vec<[f64; 2]> {
-    let pos = |bytes: &[u8]| {
-        LayoutUnit::from_raw(i32::from_le_bytes(bytes[..4].try_into().unwrap())).to_f64()
-    };
-    let count =
-        |bytes: &[u8]| usize::try_from(u64::from_le_bytes(bytes[..8].try_into().unwrap())).unwrap();
-    let mut result = Vec::new();
-    while !bytes.is_empty() {
-        result.push([x + pos(&bytes[32..]), y + pos(&bytes[36..])]);
-        bytes = &bytes[69 + 48 * count(&bytes[53..])..];
-        bytes = &bytes[8 + 40 * count(bytes)..];
-    }
-    result
+fn line_starts(lines: &[exact_layout::LineRecord], [x, y]: [f64; 2]) -> Vec<[f64; 2]> {
+    lines
+        .iter()
+        .map(|l| [x + l.origin.x.to_f64(), y + l.origin.y.to_f64()])
+        .collect()
 }
 
 #[test]

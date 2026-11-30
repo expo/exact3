@@ -103,6 +103,14 @@ impl SourceStore for Carrier {
 }
 
 impl Store for Carrier {
+    fn opened_durable(&self) -> bool {
+        self.0
+            .session
+            .borrow()
+            .store()
+            .is_ok_and(Store::opened_durable)
+    }
+
     fn get(&self, key: &[u8]) -> Result<Option<Value>, Refusal> {
         self.0.session.borrow().store()?.get(key)
     }

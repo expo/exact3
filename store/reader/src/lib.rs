@@ -6,7 +6,8 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
-use alloc::{collections::BTreeMap, vec::Vec};
+use alloc::{collections::BTreeMap, string::String, vec::Vec};
+use exact_store_api::StoreKind;
 type FileNumber = u32;
 
 #[cfg(test)]
@@ -31,6 +32,8 @@ pub enum Outcome {
     NotAByteStore,
     /// A verified header declares a format or tear unit this reader does not support.
     Unsupported { format: u16 },
+    /// A foreign store's files identify the directory.
+    DifferentStoreKind { found: StoreKind },
     /// The store cannot recover, and the rule of the text that says so.
     CannotRecover(Rule),
 }
@@ -121,6 +124,71 @@ pub(crate) enum Seed {
 /// What a directory of numbered files holds, as recovery would leave it. Reads only.
 pub fn read(files: &BTreeMap<FileNumber, Vec<u8>>) -> Outcome {
     read_seeded(files, Seed::Sound)
+}
+
+/// Reads numbered files from a directory image whose file names are relative to its root.
+pub fn read_numbered_directory(files: BTreeMap<String, Vec<u8>>) -> Outcome {
+    if files.contains_key("selector")
+        || files
+            .get("selector.stage")
+            .is_some_and(|b| native::selector_store(b).is_some())
+        || files
+            .iter()
+            .any(|(name, bytes)| native_incarnation_file(name, bytes))
+        || files.get("0").is_some_and(|bytes| native_slots(bytes))
+    {
+        return Outcome::DifferentStoreKind {
+            found: StoreKind::NativeFileDirectory,
+        };
+    }
+    if files.contains_key("store.sqlite")
+        || files.get("store.sqlite-new").is_some_and(|b| {
+            b.len() >= 72 && b.starts_with(b"SQLite format 3\0") && &b[68..72] == b"EXST"
+        })
+    {
+        return Outcome::DifferentStoreKind {
+            found: StoreKind::Sqlite,
+        };
+    }
+    let numbered = files
+        .into_iter()
+        .filter_map(|(name, bytes)| Some((name.parse::<FileNumber>().ok()?, bytes)))
+        .collect();
+    read(&numbered)
+}
+
+fn native_header(bytes: &[u8]) -> bool {
+    bytes.starts_with(&MAGIC)
+        && matches!(u16_at(bytes, 8), Some(2..=4))
+        && bytes
+            .get(..12)
+            .is_some_and(|b| u32_at(bytes, 12) == Some(crc(b)))
+}
+
+fn native_slots(bytes: &[u8]) -> bool {
+    bytes.chunks(UNIT).take(7).any(native_header)
+}
+
+fn native_incarnation_file(name: &str, bytes: &[u8]) -> bool {
+    let Some((incarnation, name)) = name.split_once('/') else {
+        return false;
+    };
+    let incarnation = incarnation.strip_suffix(".stage").unwrap_or(incarnation);
+    if incarnation.len() != 32
+        || !incarnation
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    {
+        return false;
+    }
+    if name == "0" {
+        return native_slots(bytes);
+    }
+    name.strip_prefix('l')
+        .and_then(|number| number.parse::<u32>().ok())
+        .is_some_and(|number| alloc::format!("l{number}") == name)
+        && bytes.get(10) == Some(&LOG)
+        && native_header(bytes)
 }
 
 type Files = BTreeMap<FileNumber, Vec<u8>>;

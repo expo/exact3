@@ -36,7 +36,7 @@ impl AddedHulls for ConvexHull3D {
     fn prism(radius: f32, half_height: f32) -> Result<Self, StepError> {
         valid(
             radius.is_finite() && radius > 0. && half_height.is_finite() && half_height > 0.,
-            "prism dimensions",
+            "invalid prism dimensions. Supply a positive finite radius and half-height",
         )?;
         let mut vertices = Vec::with_capacity((PRISM_SIDES * 2) as usize);
         for y in [-half_height, half_height] {
@@ -51,7 +51,9 @@ impl AddedHulls for ConvexHull3D {
             let j = (i + 1) % n;
             faces.push(vec![i, i + n, j + n, j]);
         }
-        Self::seal(vertices, faces)
+        Self::seal(vertices, faces).map_err(|_| StepError::Invalid(
+            "prism faces collapse or overflow. Rescale the radius and half-height to resolved local lengths",
+        ))
     }
 
     fn from_points(points: Vec<V>) -> Result<Self, StepError> {
@@ -92,7 +94,8 @@ struct Work {
 fn build(mut input: Vec<V>, #[cfg(test)] work: &mut Work) -> Result<ConvexHull3D, StepError> {
     capacity("point hull points", input.len() as u64, MAX_POINTS)?;
     for point in &mut input {
-        *point = check_vec3(*point)?;
+        *point = check_vec3(*point)
+            .map_err(|_| StepError::Invalid("nonfinite hull point. Supply finite coordinates"))?;
     }
     sort_by(&mut input, |a, b| {
         a.x.total_cmp(&b.x)
@@ -101,7 +104,10 @@ fn build(mut input: Vec<V>, #[cfg(test)] work: &mut Work) -> Result<ConvexHull3D
             .is_lt()
     });
     input.dedup();
-    valid(input.len() >= 4, "too few distinct hull points")?;
+    valid(
+        input.len() >= 4,
+        "too few distinct hull points. Supply four distinct points spanning a volume",
+    )?;
     let wide = |v: &V| [v.x, v.y, v.z].map(f64::from);
     let lo = input.iter().fold(wide(&input[0]), |m, v| {
         std::array::from_fn(|i| m[i].min(wide(v)[i]))
@@ -149,13 +155,19 @@ fn build(mut input: Vec<V>, #[cfg(test)] work: &mut Work) -> Result<ConvexHull3D
                     #[cfg(test)]
                     work,
                 );
-                valid(face.len() >= 3, "degenerate point hull")?;
+                valid(
+                    face.len() >= 3,
+                    "degenerate point hull. Supply a resolved three-dimensional volume",
+                )?;
                 held.push(mask);
                 faces.push(face);
             }
         }
     }
-    valid(faces.len() >= 4, "degenerate point hull")?;
+    valid(
+        faces.len() >= 4,
+        "degenerate point hull. Supply a resolved three-dimensional volume",
+    )?;
     sort(&mut faces);
     let used = faces
         .iter()
@@ -169,7 +181,9 @@ fn build(mut input: Vec<V>, #[cfg(test)] work: &mut Work) -> Result<ConvexHull3D
     for i in faces.iter_mut().flatten() {
         *i = (used & ((1 << *i) - 1)).count_ones();
     }
-    ConvexHull3D::seal(vertices, faces).map_err(|_| StepError::Invalid("degenerate point hull"))
+    ConvexHull3D::seal(vertices, faces).map_err(|_| {
+        StepError::Invalid("degenerate point hull. Supply a resolved three-dimensional volume")
+    })
 }
 
 fn plane(points: &[P], [i, j, k]: [usize; 3], #[cfg(test)] work: &mut Work) -> Option<(u64, P)> {

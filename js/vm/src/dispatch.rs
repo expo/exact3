@@ -2,42 +2,94 @@
 //! and instruction indices stay the same, including in stack traces.
 use crate::{
     heap::{self, Heap},
+    strings::{self, Names},
     verify::{Instruction, Literal},
-    HandleKind as K, V,
+    work, HandleKind as K, V,
 };
 use exact_js_vm_api::bytecode::Op;
 
 macro_rules! opcode {
-    ($($linear:ident => $linear_id:ident),+; $($end:ident => $end_id:ident),+) => {
-        $(pub(crate) const $linear_id: u8 = Op::$linear as u8;)+
-        $(pub(crate) const $end_id: u8 = Op::$end as u8;)+
-        /// One load per instruction, whatever the opcodes' values.
-        const LINEAR: [bool; 256] = {
-            let mut table = [false; 256];
-            $(table[$linear_id as usize] = true;)+
-            table
-        };
-        #[inline(always)]
-        fn linear(opcode: u8) -> bool {
-            LINEAR[opcode as usize]
-        }
+    ($($op:ident => $id:ident),+) => {
+        $(const $id: u8 = Op::$op as u8;)+
     };
 }
 opcode! {
     LoadConst => LOAD_CONST, LoadInt => LOAD_INT, LoadUndef => LOAD_UNDEF,
-    LoadNull => LOAD_NULL, LoadBool => LOAD_BOOL, LoadClosure => LOAD_CLOSURE,
-    LoadGlobal => LOAD_GLOBAL, StoreGlobal => STORE_GLOBAL,
-    LoadUpvalue => LOAD_UPVALUE, LoadCell => LOAD_CELL,
+    LoadNull => LOAD_NULL, LoadBool => LOAD_BOOL, LoadGlobal => LOAD_GLOBAL,
+    StoreGlobal => STORE_GLOBAL, LoadUpvalue => LOAD_UPVALUE, LoadCell => LOAD_CELL,
     Move => MOVE, CheckBinding => CHECK_BINDING, CheckFuel => CHECK_FUEL,
-    ToNumber => TO_NUMBER, ToNumeric => TO_NUMERIC, Neg => NEG, Add => ADD, Sub => SUB,
+    ToNumber => TO_NUMBER, ToNumeric => TO_NUMERIC, Add => ADD, Sub => SUB,
     Increment => INCREMENT, Decrement => DECREMENT, Mul => MUL, Div => DIV,
     Mod => MOD, Lt => LT, Le => LE, Gt => GT, Ge => GE, Not => NOT,
-    StrictEq => STRICT_EQ, Eq => EQ, IsObject => IS_OBJECT, TypeOf => TYPE_OF,
-    BitNot => BIT_NOT, BitAnd => BIT_AND, BitOr => BIT_OR, BitXor => BIT_XOR,
-    Shl => SHL, Shr => SHR, UShr => USHR,
-    CoreGlobal => CORE_GLOBAL, GetProp => GET_PROP, GetElem => GET_ELEM;
+    StrictEq => STRICT_EQ, Eq => EQ, IsObject => IS_OBJECT, BitAnd => BIT_AND,
+    BitOr => BIT_OR, BitXor => BIT_XOR, Shl => SHL, Shr => SHR, UShr => USHR,
+    CoreGlobal => CORE_GLOBAL, GetElem => GET_ELEM, TypeOf => TYPE_OF,
+    ArgumentCount => ARGUMENT_COUNT, LazyArrayLen => LAZY_ARRAY_LEN,
     Jump => JUMP, JumpIfTrue => JUMP_IF_TRUE, JumpIfFalse => JUMP_IF_FALSE
 }
+/// Fused words. One dispatch completes the instruction at the word's index
+/// and the one or two that follow it, each exactly as its own word would:
+/// every register is written, each instruction takes its unit of fuel, and a
+/// fused word stops after any instruction when the fuel is gone or the next
+/// one needs another path, leaving the index at that instruction. The words
+/// after a fused one are unchanged, so a branch into the sequence, a
+/// resumption and the general path meet the instructions the program holds.
+/// A fused opcode is its first instruction's opcode in `SCALAR`, with the
+/// operand bits that instruction does not use carrying the rest. The fused
+/// opcodes sit just below the reduction word, above every instruction.
+const FUSED: u8 = REDUCTION - SCALAR.len() as u8;
+const F_LT_JF: u8 = FUSED;
+const F_LT_JT: u8 = FUSED + 1;
+const F_LE_JF: u8 = FUSED + 2;
+const F_LE_JT: u8 = FUSED + 3;
+const F_GT_JF: u8 = FUSED + 4;
+const F_GT_JT: u8 = FUSED + 5;
+const F_GE_JF: u8 = FUSED + 6;
+const F_GE_JT: u8 = FUSED + 7;
+const F_STRICT_EQ_JF: u8 = FUSED + 8;
+const F_STRICT_EQ_JT: u8 = FUSED + 9;
+const F_EQ_JF: u8 = FUSED + 10;
+const F_EQ_JT: u8 = FUSED + 11;
+const F_GLOBAL_CHECK: u8 = FUSED + 12;
+const F_CELL_CHECK: u8 = FUSED + 13;
+const F_UPVALUE_CELL: u8 = FUSED + 14;
+const F_INT_ADD: u8 = FUSED + 15;
+const F_FUEL_JUMP: u8 = FUSED + 16;
+const F_INT_BITWISE: u8 = FUSED + 17;
+const F_MOVE_MOVE: u8 = FUSED + 18;
+const F_UNDEF_MOVE: u8 = FUSED + 19;
+/// Each fused opcode's first instruction, and how many low bits of the word
+/// are that instruction's own.
+const SCALAR: [(u8, u32); 20] = [
+    (LT, 44),
+    (LT, 44),
+    (LE, 44),
+    (LE, 44),
+    (GT, 44),
+    (GT, 44),
+    (GE, 44),
+    (GE, 44),
+    (STRICT_EQ, 44),
+    (STRICT_EQ, 44),
+    (EQ, 44),
+    (EQ, 44),
+    (LOAD_GLOBAL, 52),
+    (LOAD_CELL, 32),
+    (LOAD_UPVALUE, 32),
+    (LOAD_INT, 52),
+    (CHECK_FUEL, 8),
+    (LOAD_INT, 52),
+    (MOVE, 32),
+    (LOAD_UNDEF, 20),
+];
+const _: () = assert!(Op::ALL.len() < FUSED as usize);
+/// Where a fused test keeps its branch target, and the widest it holds.
+const TARGET_SHIFT: u32 = 44;
+const MAX_TARGET: u32 = (1 << 20) - 1;
+/// Where a fused load keeps a global's index.
+const STASH_SHIFT: u32 = 52;
+/// Where a fused copy keeps the register its second copy reads.
+const MOVE_SHIFT: u32 = 44;
 /// Opcodes whose second field is one 32-bit immediate (a constant, an
 /// integer, a global or a jump target) beside at most one 12-bit register.
 const IMMEDIATE: [bool; 256] = {
@@ -54,12 +106,9 @@ const IMMEDIATE: [bool; 256] = {
 /// The opcodes `step_rare` completes.
 const RARE: [bool; 256] = {
     let mut table = [false; 256];
-    table[LOAD_CLOSURE as usize] = true;
-    table[NEG as usize] = true;
     table[JUMP_IF_TRUE as usize] = true;
     table[JUMP_IF_FALSE as usize] = true;
     table[EQ as usize] = true;
-    table[BIT_NOT as usize] = true;
     table[BIT_AND as usize] = true;
     table[BIT_OR as usize] = true;
     table[BIT_XOR as usize] = true;
@@ -75,15 +124,12 @@ const RARE: [bool; 256] = {
 const SPAN_CASES: [bool; 256] = {
     let mut table = [false; 256];
     table[STORE_GLOBAL as usize] = true;
-    table[LOAD_CLOSURE as usize] = true;
     table[LOAD_UPVALUE as usize] = true;
     table[LOAD_CELL as usize] = true;
-    table[NEG as usize] = true;
     table[NOT as usize] = true;
     table[STRICT_EQ as usize] = true;
     table[EQ as usize] = true;
     table[IS_OBJECT as usize] = true;
-    table[BIT_NOT as usize] = true;
     table[BIT_AND as usize] = true;
     table[BIT_OR as usize] = true;
     table[BIT_XOR as usize] = true;
@@ -94,36 +140,144 @@ const SPAN_CASES: [bool; 256] = {
     table[JUMP_IF_TRUE as usize] = true;
     table[JUMP_IF_FALSE as usize] = true;
     table[LOAD_CONST as usize] = true;
+    table[TYPE_OF as usize] = true;
+    table[ARGUMENT_COUNT as usize] = true;
+    table[LAZY_ARRAY_LEN as usize] = true;
     table
 };
-pub(crate) const WIDE: u8 = u8::MAX;
+const HAS_PROPERTY: u8 = Op::HasProperty as u8;
+const WIDE: u8 = u8::MAX;
 const REDUCTION: u8 = WIDE - 1;
-pub(crate) const CALL_WINDOWED: u8 = WIDE - 2;
-pub(crate) const CALL: u8 = Op::Call as u8;
-pub(crate) const RETURN: u8 = Op::Return as u8;
 const OPERAND_MASK: u64 = 0xfff;
-const SPAN_SHIFT: u32 = 52;
-const MAX_SPAN: u64 = 1024;
 
 #[derive(Clone, Copy)]
-pub(crate) struct Word(pub(crate) u64);
+pub(super) struct Word(u64);
 impl Word {
-    #[inline(always)]
-    pub(crate) fn opcode(self) -> u8 {
-        self.0 as u8
-    }
     #[cfg(debug_assertions)]
-    #[inline(always)]
-    pub(crate) fn count_opcode(self) -> u8 {
-        let op = self.0 as u8;
-        if op == CALL_WINDOWED {
-            Op::CallMethod as u8
-        } else {
-            op
-        }
+    pub(super) fn opcode(self) -> u8 {
+        self.0 as u8
     }
     pub(super) fn reduction(index: usize) -> Self {
         Self((index as u64) << 8 | u64::from(REDUCTION))
+    }
+
+    /// Rewrites the first word of each sequence a fused word completes.
+    /// `code` is the verified instructions the words were packed from; a
+    /// sequence is fused only where each of its words holds its instruction
+    /// in the register or immediate format, so that the word's own dispatch
+    /// would have completed it here too. `bitwise` is whether the loop
+    /// completes a bitwise operator on numbers (fuel schedule 7 on).
+    pub(super) fn fuse(code: &[Instruction], words: &mut [Self], bitwise: bool) {
+        let plain: Vec<bool> = code
+            .iter()
+            .zip(words.iter())
+            .map(|(inst, word)| word.0 as u8 == inst.op as u8)
+            .collect();
+        let next = |i: usize, op: Op| plain.get(i) == Some(&true) && code[i].op == op;
+        for i in 0..code.len() {
+            if !plain[i] {
+                continue;
+            }
+            let (inst, word) = (code[i], words[i].0);
+            let a = inst.args[0];
+            let with = |opcode: u8, extra: u64| Self((word & !0xff) | u64::from(opcode) | extra);
+            let fused = match inst.op {
+                Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::StrictEq | Op::Eq => {
+                    let (sense, jump) = if next(i + 1, Op::JumpIfFalse) {
+                        (0, code[i + 1])
+                    } else if next(i + 1, Op::JumpIfTrue) {
+                        (1, code[i + 1])
+                    } else {
+                        continue;
+                    };
+                    if jump.args[0] != a || jump.args[1] > MAX_TARGET {
+                        continue;
+                    }
+                    let test = match inst.op {
+                        Op::Lt => F_LT_JF,
+                        Op::Le => F_LE_JF,
+                        Op::Gt => F_GT_JF,
+                        Op::Ge => F_GE_JF,
+                        Op::StrictEq => F_STRICT_EQ_JF,
+                        _ => F_EQ_JF,
+                    };
+                    with(test + sense, u64::from(jump.args[1]) << TARGET_SHIFT)
+                }
+                Op::LoadGlobal if next(i + 1, Op::CheckBinding) && code[i + 1].args[0] == a => {
+                    with(
+                        F_GLOBAL_CHECK,
+                        u64::from(code[i + 1].args[1]) << STASH_SHIFT,
+                    )
+                }
+                Op::LoadCell if next(i + 1, Op::CheckBinding) && code[i + 1].args[0] == a => {
+                    with(F_CELL_CHECK, u64::from(code[i + 1].args[1]) << 32)
+                }
+                Op::LoadUpvalue if next(i + 1, Op::LoadCell) && code[i + 1].args[1] == a => {
+                    let cell = code[i + 1].args[0];
+                    // The checked sentinel's index and one, or zero for none.
+                    let check = if next(i + 2, Op::CheckBinding) && code[i + 2].args[0] == cell {
+                        code[i + 2].args[1] + 1
+                    } else {
+                        0
+                    };
+                    if u64::from(check) > OPERAND_MASK {
+                        continue;
+                    }
+                    with(
+                        F_UPVALUE_CELL,
+                        u64::from(cell) << 32 | u64::from(check) << STASH_SHIFT,
+                    )
+                }
+                Op::LoadInt if next(i + 1, Op::Add) || next(i + 1, Op::Increment) => {
+                    with(F_INT_ADD, 0)
+                }
+                Op::LoadInt
+                    if bitwise
+                        && plain.get(i + 1) == Some(&true)
+                        && matches!(
+                            code[i + 1].op,
+                            Op::BitAnd | Op::BitOr | Op::BitXor | Op::Shl | Op::Shr | Op::UShr
+                        ) =>
+                {
+                    with(F_INT_BITWISE, 0)
+                }
+                Op::Move | Op::LoadUndef if next(i + 1, Op::Move) => {
+                    let [to, from, ..] = code[i + 1].args;
+                    let form = if inst.op == Op::Move {
+                        F_MOVE_MOVE
+                    } else {
+                        F_UNDEF_MOVE
+                    };
+                    with(form, u64::from(to) << 32 | u64::from(from) << MOVE_SHIFT)
+                }
+                Op::CheckFuel if next(i + 1, Op::Jump) => {
+                    with(F_FUEL_JUMP, u64::from(code[i + 1].args[0]) << 20)
+                }
+                _ => continue,
+            };
+            debug_assert_eq!(fused.scalar().0, word);
+            words[i] = fused;
+        }
+    }
+
+    /// Seeded: the second copy of a fused copy, made whatever the fuel.
+    #[cfg(test)]
+    pub(super) fn seeded_second_copy(self, regs: &mut [V]) {
+        if matches!(self.0 as u8, F_MOVE_MOVE | F_UNDEF_MOVE) {
+            regs[self.c()] = regs[(self.0 >> MOVE_SHIFT) as usize & OPERAND_MASK as usize];
+        }
+    }
+
+    /// The word of the instruction at this word's index: a fused word's
+    /// first instruction, any other word itself.
+    #[inline(always)]
+    pub(super) fn scalar(self) -> Self {
+        let opcode = self.0 as u8;
+        if !(FUSED..REDUCTION).contains(&opcode) {
+            return self;
+        }
+        let (first, bits) = SCALAR[(opcode - FUSED) as usize];
+        Self((self.0 & ((1 << bits) - 1) & !0xff) | u64::from(first))
     }
 
     pub(super) fn reduction_index(self) -> Option<usize> {
@@ -142,18 +296,6 @@ impl Word {
             if reg <= OPERAND_MASK as u32 {
                 return Self(u64::from(inst.op as u8) | u64::from(reg) << 8 | u64::from(imm) << 20);
             }
-        } else if inst.op == Op::CallMethod
-            && c + 1 == d
-            && (a | b | c) <= OPERAND_MASK as u32
-            && e <= u8::MAX.into()
-        {
-            return Self(
-                u64::from(CALL_WINDOWED)
-                    | u64::from(a) << 8
-                    | u64::from(b) << 20
-                    | u64::from(c) << 32
-                    | u64::from(e) << 44,
-            );
         } else if (a | b | c) <= OPERAND_MASK as u32 && d <= u8::MAX.into() && e == 0 {
             return Self(
                 u64::from(inst.op as u8)
@@ -166,27 +308,6 @@ impl Word {
         let index = wide.len() as u64;
         wide.push(inst);
         Self(index << 8 | u64::from(WIDE))
-    }
-
-    pub(super) fn set_spans(code: &mut [Self]) {
-        let mut tail = 0;
-        for word in code.iter_mut().rev() {
-            if word.reduction_index().is_some() {
-                tail = 0;
-                continue;
-            }
-            // A branch or a potentially effectful instruction may end a span.
-            tail = if linear(word.0 as u8) {
-                (tail + 1).min(MAX_SPAN)
-            } else {
-                1
-            };
-            word.0 = (word.0 & ((1 << SPAN_SHIFT) - 1)) | ((tail - 1) << SPAN_SHIFT);
-        }
-    }
-
-    pub(super) fn span(self) -> u64 {
-        (self.0 >> SPAN_SHIFT) + 1
     }
 
     /// The operands of a word in the register format.
@@ -206,22 +327,10 @@ impl Word {
         if self.0 as u8 == WIDE {
             return wide[(self.0 >> 8) as usize];
         }
-        if self.0 as u8 == CALL_WINDOWED {
-            let c = self.c() as u32;
-            return Instruction {
-                op: Op::CallMethod,
-                args: [
-                    self.a() as u32,
-                    self.b() as u32,
-                    c,
-                    c + 1,
-                    (self.0 >> 44) as u8 as u32,
-                ],
-            };
-        }
-        let op = Op::decode(self.0 as u8).unwrap();
+        let this = self.scalar();
+        let op = Op::decode(this.0 as u8).unwrap();
         if IMMEDIATE[op as usize] {
-            let (reg, imm) = (self.a() as u32, self.imm());
+            let (reg, imm) = (this.a() as u32, this.imm());
             let args = match op {
                 Op::Jump => [imm, 0, 0, 0, 0],
                 Op::StoreGlobal => [imm, reg, 0, 0, 0],
@@ -230,12 +339,12 @@ impl Word {
             return Instruction { op, args };
         }
         Instruction {
-            op: Op::decode(self.0 as u8).unwrap(),
+            op,
             args: [
-                self.a() as u32,
-                self.b() as u32,
-                self.c() as u32,
-                (self.0 >> 44) as u8 as u32,
+                this.a() as u32,
+                this.b() as u32,
+                this.c() as u32,
+                (this.0 >> 44) as u8 as u32,
                 0,
             ],
         }
@@ -258,6 +367,79 @@ impl Word {
     }
 
     #[inline(always)]
+    pub(super) fn reads_strings(self) -> bool {
+        matches!(self.0 as u8, STRICT_EQ | TYPE_OF)
+    }
+
+    /// Strict equality of two strings, and `typeof` where the turn already
+    /// holds the name: the destination, the answer, and the fuel the general
+    /// path takes beyond the instruction's own unit. Strings longer than one
+    /// batch, a proxy and a name not yet made are left to the general path.
+    /// A comparison's surcharge is checked against `left`, the fuel the run
+    /// has not taken, before any byte is compared: an answer whose fuel
+    /// exceeds `left` is not computed, and the run ends short of it.
+    /// `pending` tells the work law what is paid and done, with the fuel
+    /// the run has taken but not yet debited.
+    #[inline(never)]
+    pub(super) fn step_string(
+        self,
+        regs: &[V],
+        heap: &Heap,
+        names: Option<&Names>,
+        left: u64,
+        #[cfg(debug_assertions)] pending: work::Pending<'_>,
+        #[cfg(test)] late: bool,
+    ) -> Option<(usize, V, u64)> {
+        match self.0 as u8 {
+            STRICT_EQ => {
+                let (x, y) = (regs[self.b()], regs[self.c()]);
+                let first = heap.record_bytes(x, K::String).ok()?;
+                let second = heap.record_bytes(y, K::String).ok()?;
+                // One string is equal to itself and two of different lengths
+                // are unequal, both free; two of one length are paid for,
+                // then compared.
+                if x == y || first.len() != second.len() {
+                    return Some((self.a(), V::bool(x == y), 0));
+                }
+                if first.len() > work::BATCH {
+                    return None;
+                }
+                let fuel = work::fuel(first.len());
+                // Seeded: the bytes are compared before the fuel is checked.
+                #[cfg(test)]
+                if late {
+                    #[cfg(debug_assertions)]
+                    pending.doing(first.len());
+                    std::hint::black_box(first == second);
+                }
+                if fuel > left {
+                    return Some((self.a(), V::UNDEFINED, fuel));
+                }
+                #[cfg(debug_assertions)]
+                pending.paid(fuel, first.len());
+                Some((self.a(), V::bool(first == second), fuel))
+            }
+            TYPE_OF => {
+                let name = type_name(regs[self.b()])?.as_bytes();
+                let v = names?.get(strings::name_hash(name))?;
+                (heap.record_bytes(v, K::String).ok()? == name).then_some((
+                    self.a(),
+                    v,
+                    name.len() as u64,
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether the word is a computed read or `in`, whose key the general
+    /// path converts and roots.
+    #[inline(always)]
+    pub(super) fn computed_read(self) -> bool {
+        matches!(self.0 as u8, GET_ELEM | HAS_PROPERTY)
+    }
+
+    #[inline(always)]
     pub(super) fn rare(self) -> bool {
         RARE[self.0 as u8 as usize]
     }
@@ -273,20 +455,16 @@ impl Word {
         (self.0 as u8 == op as u8).then(|| (self.a() as u32, self.imm()))
     }
 
-    #[inline(always)]
-    pub(crate) fn imm(self) -> u32 {
+    fn imm(self) -> u32 {
         (self.0 >> 20) as u32
     }
-    #[inline(always)]
-    pub(crate) fn a(self) -> usize {
+    fn a(self) -> usize {
         ((self.0 >> 8) & OPERAND_MASK) as usize
     }
-    #[inline(always)]
-    pub(crate) fn b(self) -> usize {
+    fn b(self) -> usize {
         ((self.0 >> 20) & OPERAND_MASK) as usize
     }
-    #[inline(always)]
-    pub(crate) fn c(self) -> usize {
+    fn c(self) -> usize {
         ((self.0 >> 32) & OPERAND_MASK) as usize
     }
 
@@ -294,15 +472,51 @@ impl Word {
     pub(super) fn step(
         self,
         regs: &mut [V],
+        upvals: &[V],
         globals: &mut [V],
         heap: &Heap,
         closure: V,
+        argc: usize,
         constants: &[Literal],
+        code: &[Self],
         pc: &mut u32,
+        left: &mut u64,
     ) -> bool {
         let a = self.a();
         let b = self.b();
         let opcode = self.0 as u8;
+        // A fused comparison: the test's register, then the branch on it.
+        macro_rules! test_jump {
+            ($test:expr, $sense:expr) => {{
+                let test: bool = $test;
+                regs[a] = V::bool(test);
+                if *left != 0 {
+                    *left -= 1;
+                    *pc = if test == $sense {
+                        (self.0 >> TARGET_SHIFT) as u32
+                    } else {
+                        *pc + 1
+                    };
+                }
+                return true;
+            }};
+        }
+        macro_rules! compare {
+            ($op:ident) => {{
+                let (Some(x), Some(y)) = (regs[b].as_number(), regs[self.c()].as_number()) else {
+                    return false;
+                };
+                number_binary(Op::$op, x, y) == V::bool(true)
+            }};
+        }
+        macro_rules! equal {
+            ($equal:ident) => {{
+                let Some(equal) = $equal(regs[b], regs[self.c()]) else {
+                    return false;
+                };
+                equal
+            }};
+        }
         macro_rules! numeric {
             ($op:ident) => {{
                 let (Some(x), Some(y)) = (regs[b].as_number(), regs[self.c()].as_number()) else {
@@ -316,7 +530,6 @@ impl Word {
             LOAD_UNDEF => V::UNDEFINED,
             LOAD_NULL => V::NULL,
             LOAD_BOOL => V::bool(b != 0),
-            LOAD_CLOSURE => closure,
             LOAD_GLOBAL => globals[self.imm() as usize],
             LOAD_CONST => {
                 let Literal::Word(word) = constants[self.imm() as usize] else {
@@ -334,10 +547,14 @@ impl Word {
                 return true;
             }
             LOAD_UPVALUE => {
-                let Some(v) = record_word(heap, closure, K::Closure, 1 + b) else {
-                    return false;
-                };
-                v
+                if !upvals.is_empty() {
+                    upvals[b]
+                } else {
+                    let Some(v) = record_word(heap, closure, K::Closure, 1 + b) else {
+                        return false;
+                    };
+                    v
+                }
             }
             LOAD_CELL => {
                 let Some(v) = record_word(heap, regs[b], K::Cell, 0) else {
@@ -367,12 +584,6 @@ impl Word {
                 };
                 V::number(n)
             }
-            NEG => {
-                let Some(n) = regs[b].as_number() else {
-                    return false;
-                };
-                V::number(-n)
-            }
             NOT => {
                 let Some(test) = truthy(regs[b]) else {
                     return false;
@@ -386,6 +597,17 @@ impl Word {
                 V::bool(equal)
             }
             IS_OBJECT => V::bool(regs[b].is_object()),
+            ARGUMENT_COUNT => V::number(argc.saturating_sub(1) as f64),
+            LAZY_ARRAY_LEN => {
+                let value = regs[b];
+                if value == V::UNDEFINED {
+                    V::int(0)
+                } else if let Some(len) = heap.dense_array_length(value) {
+                    V::number(len as f64)
+                } else {
+                    return false;
+                }
+            }
             ADD | INCREMENT => numeric!(Add),
             SUB | DECREMENT => numeric!(Sub),
             MUL => numeric!(Mul),
@@ -395,6 +617,120 @@ impl Word {
             LE => numeric!(Le),
             GT => numeric!(Gt),
             GE => numeric!(Ge),
+            F_LT_JF => test_jump!(compare!(Lt), false),
+            F_LT_JT => test_jump!(compare!(Lt), true),
+            F_LE_JF => test_jump!(compare!(Le), false),
+            F_LE_JT => test_jump!(compare!(Le), true),
+            F_GT_JF => test_jump!(compare!(Gt), false),
+            F_GT_JT => test_jump!(compare!(Gt), true),
+            F_GE_JF => test_jump!(compare!(Ge), false),
+            F_GE_JT => test_jump!(compare!(Ge), true),
+            F_STRICT_EQ_JF => test_jump!(equal!(strictly_equal), false),
+            F_STRICT_EQ_JT => test_jump!(equal!(strictly_equal), true),
+            F_EQ_JF => test_jump!(equal!(loosely_equal), false),
+            F_EQ_JT => test_jump!(equal!(loosely_equal), true),
+            // A global and its binding check, which passes unless the value
+            // is the sentinel; a failing check is left to its own word.
+            F_GLOBAL_CHECK => {
+                let v = globals[self.imm() as usize];
+                regs[a] = v;
+                if *left != 0 && v != globals[(self.0 >> STASH_SHIFT) as usize] {
+                    *left -= 1;
+                    *pc += 1;
+                }
+                return true;
+            }
+            F_CELL_CHECK => {
+                let Some(v) = record_word(heap, regs[b], K::Cell, 0) else {
+                    return false;
+                };
+                regs[a] = v;
+                if *left != 0 && v != globals[self.c()] {
+                    *left -= 1;
+                    *pc += 1;
+                }
+                return true;
+            }
+            // A captured variable's cell, the cell's word, and its check.
+            F_UPVALUE_CELL => {
+                let cell = if !upvals.is_empty() {
+                    upvals[b]
+                } else {
+                    let Some(cell) = record_word(heap, closure, K::Closure, 1 + b) else {
+                        return false;
+                    };
+                    cell
+                };
+                regs[a] = cell;
+                if *left == 0 {
+                    return true;
+                }
+                let Some(v) = record_word(heap, cell, K::Cell, 0) else {
+                    return true;
+                };
+                regs[self.c()] = v;
+                *left -= 1;
+                *pc += 1;
+                let check = (self.0 >> STASH_SHIFT) as usize;
+                if check != 0 && *left != 0 && v != globals[check - 1] {
+                    *left -= 1;
+                    *pc += 1;
+                }
+                return true;
+            }
+            // An integer, then the sum the next word names.
+            F_INT_ADD => {
+                regs[a] = V::int(self.imm() as i32);
+                if *left == 0 {
+                    return true;
+                }
+                let sum = code[*pc as usize];
+                let (Some(x), Some(y)) = (regs[sum.b()].as_number(), regs[sum.c()].as_number())
+                else {
+                    return true;
+                };
+                regs[sum.a()] = number_binary(Op::Add, x, y);
+                *left -= 1;
+                *pc += 1;
+                return true;
+            }
+            F_FUEL_JUMP => {
+                if *left != 0 {
+                    *left -= 1;
+                    *pc = self.imm();
+                }
+                return true;
+            }
+            // An integer, then the bitwise operator the next word names.
+            F_INT_BITWISE => {
+                regs[a] = V::int(self.imm() as i32);
+                if *left == 0 {
+                    return true;
+                }
+                let next = code[*pc as usize];
+                let (Some(x), Some(y)) = (regs[next.b()].as_number(), regs[next.c()].as_number())
+                else {
+                    return true;
+                };
+                regs[next.a()] = bitwise(next.0 as u8, x, y);
+                *left -= 1;
+                *pc += 1;
+                return true;
+            }
+            // A copy or `undefined`, then the copy the high bits name.
+            F_MOVE_MOVE | F_UNDEF_MOVE => {
+                regs[a] = if opcode == F_MOVE_MOVE {
+                    regs[b]
+                } else {
+                    V::UNDEFINED
+                };
+                if *left != 0 {
+                    regs[self.c()] = regs[(self.0 >> MOVE_SHIFT) as usize & OPERAND_MASK as usize];
+                    *left -= 1;
+                    *pc += 1;
+                }
+                return true;
+            }
             _ => return false,
         };
         regs[a] = v;
@@ -434,12 +770,6 @@ impl Word {
                 };
                 V::bool(equal)
             }
-            BIT_NOT => {
-                let Some(x) = regs[b].as_number() else {
-                    return false;
-                };
-                V::int(!((x.trunc() % 4294967296.) as i64 as i32))
-            }
             BIT_AND | BIT_OR | BIT_XOR | SHL | SHR | USHR => {
                 let (true, Some(x), Some(y)) =
                     (bitwise, regs[b].as_number(), regs[self.c()].as_number())
@@ -463,14 +793,58 @@ impl Word {
 
 /// Word `i` of a record of `kind`, or `None` for the general path to refuse.
 #[inline(always)]
-pub(crate) fn record_word(heap: &Heap, v: V, kind: K, i: usize) -> Option<V> {
+fn record_word(heap: &Heap, v: V, kind: K, i: usize) -> Option<V> {
     heap::word_at(heap.record_bytes(v, kind).ok()?, i).ok()
+}
+
+/// ToInt32 of a number: a 32-bit integer is itself, and any other number is
+/// truncated modulo 2^32.
+#[inline(always)]
+pub(super) fn int32(v: f64) -> i32 {
+    let i = v as i32;
+    if f64::from(i) == v {
+        i
+    } else {
+        wrapped(v)
+    }
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn wrapped(v: f64) -> i32 {
+    (v.trunc() % 4294967296.) as i64 as i32
+}
+
+/// The name `typeof` answers for a value, or `None` for a proxy, which
+/// answers as its target does.
+#[inline(always)]
+pub(super) fn type_name(v: V) -> Option<&'static str> {
+    Some(if v.native().is_some() || v.typed_id().is_some() {
+        "function"
+    } else if v.as_bool().is_some() {
+        "boolean"
+    } else if v.as_number().is_some() {
+        "number"
+    } else if v == V::UNDEFINED {
+        "undefined"
+    } else {
+        match v.reference() {
+            Some((K::String, _)) => "string",
+            Some((K::BigInt, _)) => "bigint",
+            Some((K::Proxy, _)) => return None,
+            Some((K::Closure | K::Class | K::NativeFn | K::BuiltinFn | K::BoundFn, _)) => {
+                "function"
+            }
+            Some((K::Symbol, _)) => "symbol",
+            _ => "object",
+        }
+    })
 }
 
 /// A value's truth when no record need be read: a string's length and a
 /// BigInt's value are left to the general path.
 #[inline(always)]
-pub(crate) fn truthy(v: V) -> Option<bool> {
+fn truthy(v: V) -> Option<bool> {
     if let Some(test) = v.as_bool() {
         return Some(test);
     }
@@ -487,8 +861,7 @@ pub(crate) fn truthy(v: V) -> Option<bool> {
 /// does.
 #[inline(always)]
 pub(super) fn bitwise(opcode: u8, x: f64, y: f64) -> V {
-    let word = |v: f64| (v.trunc() % 4294967296.) as i64 as i32;
-    let (i, j) = (word(x), word(y));
+    let (i, j) = (int32(x), int32(y));
     match opcode {
         BIT_AND => V::int(i & j),
         BIT_OR => V::int(i | j),
@@ -502,7 +875,7 @@ pub(super) fn bitwise(opcode: u8, x: f64, y: f64) -> V {
 /// Loose equality where it agrees with strict equality or one side is
 /// `null` or `undefined`; every conversion is left to the general path.
 #[inline(always)]
-pub(crate) fn loosely_equal(x: V, y: V) -> Option<bool> {
+fn loosely_equal(x: V, y: V) -> Option<bool> {
     if strictly_equal(x, y)? {
         return Some(true);
     }
@@ -516,7 +889,7 @@ pub(crate) fn loosely_equal(x: V, y: V) -> Option<bool> {
 /// Strict equality when no record need be read: two distinct strings or two
 /// distinct BigInts are compared, and metered, on the general path.
 #[inline(always)]
-pub(crate) fn strictly_equal(x: V, y: V) -> Option<bool> {
+fn strictly_equal(x: V, y: V) -> Option<bool> {
     if let (Some(a), Some(b)) = (x.as_number(), y.as_number()) {
         return Some(a == b);
     }
@@ -596,3 +969,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "fusion_tests.rs"]
+mod fusion_tests;

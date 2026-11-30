@@ -266,6 +266,8 @@ struct Port(
 );
 #[derive(Default, Deserialize)]
 struct Options {
+    #[serde(default)]
+    raw_content: Vec<u32>,
     button_advance_em: Option<f32>,
     offer: Option<[String; 2]>,
     relative: Option<(u32, u32)>,
@@ -328,6 +330,7 @@ pub fn rust_case(line: &str) -> RecordedCase {
             }
             _ => extra,
         },
+        raw_content: options.raw_content,
         scroll_sizes: options.scroll_sizes,
         anonymous: options.anonymous,
         rule: options.rule,
@@ -389,6 +392,58 @@ fn frames(field: &str) -> Expected {
             let (id, rect) = item.split_once('=').unwrap();
             let values: Vec<_> = rect.split(',').map(|n| Some(n.parse().unwrap())).collect();
             (id.parse().unwrap(), geometry(values))
+        })
+        .collect()
+}
+
+#[path = "../../../corpus/src/box_page.rs"]
+pub(super) mod box_page;
+
+pub(super) const RESIZED_GRID: &str = "browser_cases.rs/998/650";
+
+pub(super) fn grid_resize_page() -> String {
+    let initial = include_str!("../../cases/browser_cases.cases")
+        .lines()
+        .find(|line| line.starts_with(r#"["998/150","#))
+        .unwrap();
+    let markup = departures::page(&rust_case(initial));
+    box_page::page(
+        &markup,
+        r##"
+const grid = document.querySelector("#n1");
+if (grid.getBoundingClientRect().width !== 150 || grid.firstElementChild.getBoundingClientRect().width !== 150)
+    throw Error("expected one 150px track before resizing");
+grid.style.width = "650px";
+for (const [i, box] of document.querySelectorAll("[id]").entries()) {
+    if (box.id !== "n" + (i + 1)) throw Error("unexpected recorded box order");
+    box.dataset.box = i;
+}"##,
+    )
+}
+
+/// Recaptured border rectangles, bound to the source case they measure.
+pub fn fixture_controls() -> BTreeMap<&'static str, (u64, Expected)> {
+    include_str!("../../fixture-attribution.tsv")
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let fields: Vec<_> = line.split('\t').collect();
+            (fields[5] != "-").then(|| {
+                assert_eq!(fields[2], "recorded kernel departure");
+                assert_eq!(fields[0], RESIZED_GRID);
+                assert_eq!(
+                    format!("{:016x}", departures::digest(&grid_resize_page())),
+                    fields[6],
+                    "recapture the resized grid"
+                );
+                (
+                    fields[0],
+                    (
+                        u64::from_str_radix(fields[4], 16).unwrap(),
+                        frames(fields[5]),
+                    ),
+                )
+            })
         })
         .collect()
 }
@@ -550,4 +605,45 @@ fn captured_scroll_padding_compares_both_axes() {
         count += 1;
     }
     assert_eq!(count, 17);
+}
+
+#[test]
+fn none_clears_the_previous_maximum_on_a_ratio_item() {
+    let line = include_str!("../../../../kernel/tests/it/fixtures/browser_position.tsv")
+        .lines()
+        .find(|line| line.contains("ratio inline probe text uncapped\t"))
+        .unwrap();
+    let mut case = fixture("browser_position.tsv", line, Variant::Original);
+    assert_eq!(engine::evaluate(&case, 0.), Outcome::Matched);
+    case.nodes[1].css = case.nodes[1].css.replace(";max-height:none", "");
+    assert_eq!(
+        engine::evaluate(&case, 0.),
+        Outcome::Differs("#1 height expected 80 got 60".into())
+    );
+}
+
+#[test]
+fn grid_spans_from_style_size_the_items_on_both_axes() {
+    let fixtures = include_str!("../../../../kernel/tests/it/fixtures/browser_position.tsv");
+    for (suffix, placement, edge) in [
+        ("span included fraction", "grid-column:1/3", "width"),
+        ("span rows included fraction", "grid-row:1/3", "height"),
+    ] {
+        let name = format!("Chrome 151 grid ratio {suffix}");
+        let line = fixtures.lines().find(|l| l.starts_with(&name)).unwrap();
+        let mut case = fixture("browser_position.tsv", line, Variant::Original);
+        assert_eq!(engine::evaluate(&case, 0.), Outcome::Matched, "{name}");
+        let item = case.nodes.iter_mut().find(|node| node.id == 2).unwrap();
+        item.css = item
+            .css
+            .split(';')
+            .filter(|d| *d != placement)
+            .collect::<Vec<_>>()
+            .join(";");
+        assert_eq!(
+            engine::evaluate(&case, 0.),
+            Outcome::Differs(format!("#2 {edge} expected 50 got 60")),
+            "{name}"
+        );
+    }
 }

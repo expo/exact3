@@ -1,3 +1,4 @@
+import { demangle } from '../build-ledger.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -6,7 +7,6 @@ import { assertNothingDescriptive } from '../build.mjs';
 import { inspectWasm } from '../../../gpu/ring/tests/wasm-bytes.mjs';
 import { cargoArtifact } from '../../scripts/artifact.mjs';
 
-const demangle = names => execFileSync('c++filt', { input: names.join('\n') + '\n', encoding: 'utf8' }).trim().split('\n');
 const wasmNames = wasm => demangle(inspectWasm(wasm).functions.map(f => f.name));
 const section = (id, payload) => Buffer.from([id, payload.length, ...payload]);
 const namedModule = name => {
@@ -29,7 +29,7 @@ async function page() {
 // Lantern Field's native `schema` example, which links the export (`--description`): its symbols' paths.
 async function schema() {
   const file = await cargoArtifact(['build', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-lantern-field', '--example', 'schema'], { name: 'schema', kind: 'example', executable: true });
-  return demangle(execFileSync('nm', ['-j', file], { encoding: 'utf8' }).trim().split('\n').map(n => n.replace(/^_/, '')));
+  return demangle(execFileSync('nm', ['-j', file], { encoding: 'utf8' }).trim().split('\n').map(n => process.platform === 'darwin' ? n.replace(/^_/, '') : n));
 }
 
 // The seed: an optimized wasm that keeps a type's notes as data and holds no function of the description.

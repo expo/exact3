@@ -5,6 +5,9 @@ readings_ms = [1476, 1418, 1376, 1423, 1363]
 
 gate = true
 
+# Its creation-cut test is shared with the other kinds of store and lives beside theirs.
+paths = ["store/conformance/tests/file_host/store_kind"]
+
 package = "exact-store-sqlite"
 
 reason = "The SQLite store runs its own tests."

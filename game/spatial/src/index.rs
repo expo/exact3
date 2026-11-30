@@ -285,7 +285,13 @@ impl Index {
                 self.count(|c| c.rows += 1);
                 let matrix = matrix.map(|m| &m.0);
                 let offset = self.offset(w, e);
-                let entry = self.made(e, &pose.0, matrix, (offset, extent.half), layers);
+                let entry = self.made(
+                    e,
+                    &w.admit_world_pose(e.index, pose),
+                    matrix,
+                    (offset, extent.half),
+                    layers,
+                );
                 self.set(e.index, Some(entry));
             });
         self.settle();
@@ -306,7 +312,13 @@ impl Index {
         let (pose, extent) = (w.get::<WorldPose>(e)?, w.get::<Extent>(e)?);
         let (matrix, layers) = (w.get::<WorldMatrix>(e), w.get::<Layers>(e));
         let (matrix, offset) = (matrix.as_ref().map(|m| &m.0), self.offset(w, e));
-        Some(self.made(e, &pose.0, matrix, (offset, extent.half), layers.as_deref()))
+        Some(self.made(
+            e,
+            &w.admit_world_pose(e.index, &pose),
+            matrix,
+            (offset, extent.half),
+            layers.as_deref(),
+        ))
     }
 
     #[track_caller]

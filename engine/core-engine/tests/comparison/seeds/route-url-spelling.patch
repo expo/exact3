@@ -1,0 +1,14 @@
+diff --git a/engine/core-engine/src/routing.rs b/engine/core-engine/src/routing.rs
+index fbf459e24..ed0f0fc44 100644
+--- a/engine/core-engine/src/routing.rs
++++ b/engine/core-engine/src/routing.rs
+@@ -28,7 +28,8 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool>(
+         return Some(("/".into(), Entries::default()));
+     };
+     let router = routes.router(value).expect("validated router");
+-    let url = spelled(plan, &router)?;
++    // Seed: the URL is the visit's own spelling, not the location table's.
++    let (_, url) = (plan, exact_route::top(&router)?.location());
+     let mut entries = Entries::default();
+     let declared = &routes.table.routes;
+     #[cfg(exact_native)]

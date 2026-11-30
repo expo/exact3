@@ -1,9 +1,9 @@
 //! One checkpoint's observation of each host, and the class of their difference.
 //!
-pub use super::coordinate::Difference;
+pub use super::coordinate::{Difference, Kind};
 use super::scene::{Identities, Scene};
 use exact_scene::Snapshot;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub struct Observation {
     /// The host took a revision at this checkpoint.
@@ -80,30 +80,27 @@ fn hit(snapshot: &Snapshot, ids: &BTreeMap<u32, u32>, (x, y): (f32, f32)) -> u32
 
 pub fn classify(core: &Observation, interim: &Observation) -> Difference {
     let mut d = Difference::scene(&core.scene, &interim.scene);
-    let note = |slot: &mut Option<String>, detail: String| {
-        slot.get_or_insert(detail);
-    };
-    for name in core.finds.keys().chain(interim.finds.keys()) {
+    for name in keys(&core.finds, &interim.finds) {
         let (a, b) = (core.finds.get(name), interim.finds.get(name));
         if a != b {
-            note(
-                &mut d.other,
+            d.note(
+                Kind::Other,
                 format!("Find {name:?}: core {a:?}, interim {b:?}"),
             );
         }
     }
-    for key in core.handlers.keys().chain(interim.handlers.keys()) {
+    for key in keys(&core.handlers, &interim.handlers) {
         let (a, b) = (core.handlers.get(key), interim.handlers.get(key));
         if a != b {
             let (node, input) = key;
             let detail = format!("handler probe {input} at node {node}: core {a:?}, interim {b:?}");
-            note(&mut d.other, detail);
+            d.note(Kind::Other, detail);
         }
     }
     // Each host is asked around its own frames, and the answers are compared point for
     // point: where two frames are one unit apart, the same point lies on different
     // sides of their edges, and that difference is the frame's, already classed.
-    for control in core.controls.keys().chain(interim.controls.keys()) {
+    for control in keys(&core.controls, &interim.controls) {
         let (a, b) = (core.controls.get(control), interim.controls.get(control));
         let (Some(a), Some(b)) = (a, b) else {
             let detail = format!(
@@ -111,7 +108,7 @@ pub fn classify(core: &Observation, interim: &Observation) -> Difference {
                 a.is_some(),
                 b.is_some()
             );
-            note(&mut d.other, detail);
+            d.note(Kind::Other, detail);
             continue;
         };
         for ((at, selected), (there, other)) in a.iter().zip(b) {
@@ -119,18 +116,23 @@ pub fn classify(core: &Observation, interim: &Observation) -> Difference {
                 let detail = format!(
                     "hit around control {control}: core selects {selected} at {at:?}, interim {other} at {there:?}"
                 );
-                note(&mut d.other, detail);
+                d.note(Kind::Other, detail);
             }
         }
     }
     if core.published != interim.published {
         let name = if core.published { "core" } else { "interim" };
-        note(
-            &mut d.other,
+        d.note(
+            Kind::Other,
             format!("publication: only {name} took a revision"),
         );
     }
     d
+}
+
+/// The keys of either map, each once.
+fn keys<'a, K: Ord, V>(a: &'a BTreeMap<K, V>, b: &'a BTreeMap<K, V>) -> BTreeSet<&'a K> {
+    a.keys().chain(b.keys()).collect()
 }
 
 /// Remove only the coordinates already compared from the journal comparison.

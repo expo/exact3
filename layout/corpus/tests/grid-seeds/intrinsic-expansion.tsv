@@ -1,0 +1,3 @@
+grid-fractional-tracks	inline span 14u with fixed zero track minima, gap 0u	1 width 13 12
+grid-fractional-tracks	inline span 5u with fixed zero track minima, gap 0u	1 width 5 3
+grid-fractional-tracks	inline span 65u with fixed zero track minima, gap 0u	1 width 64 63

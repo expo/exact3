@@ -24,7 +24,7 @@ enum Entry {
     Group(usize),
 }
 
-impl LayoutJob {
+impl<T: LayoutTree> LayoutJob<T> {
     /// Paint in returned order. Coordinates are relative to the accepted root.
     /// Mark a document element as isolated. A subtree root can itself
     /// participate in its enclosing stacking context.
@@ -237,15 +237,18 @@ mod tests {
         job.cancel();
         assert_eq!(job.accepted_root(), accepted);
         assert_eq!(job.paint_order(|_| Default::default()).unwrap(), before);
-        job.write(move |tree| {
-            tree.set_style(
-                root,
-                BoxStyle {
-                    display: Display::Table,
-                    ..Default::default()
-                },
-            );
-        });
+        assert_eq!(
+            job.write(move |tree| {
+                tree.set_style(
+                    root,
+                    BoxStyle {
+                        display: Display::Table,
+                        ..Default::default()
+                    },
+                );
+            }),
+            WriteDisposition::Applied
+        );
         assert_eq!(
             job.paint_order(|_| Default::default()),
             Err(LayoutRefusal::UnsupportedSpace)

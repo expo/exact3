@@ -1,9 +1,12 @@
-//! The velocity and relaxation passes over the contact rows of one batch, `L` rows
-//! at a time (LLP 1188 D3). Each lane performs the binary32 operations `Row::solve`
-//! performs, in its order; a select stands for each branch, a lane whose row lacks
-//! a stage, or that has no row, writes nothing, and a lane divides only where its
-//! row divides (D2). The rows of a batch share no body, so each lane writes both of
-//! its bodies as `Row::solve` does.
+//! The solver passes over the contact rows of one batch, `L` rows at a time
+//! (LLP 1188 D3). Each pack owns its impulses, gaps and held terms in lanes, and
+//! reads and writes compact body velocity and pose arrays, so substeps touch no
+//! `Row` or `Body` table. Each lane performs the scalar row's binary32 operations
+//! in its order; a select stands for each branch, an inactive lane writes nothing,
+//! and a lane divides only where its row divides (D2).
+// Lanes index several parallel arrays by one lane or slot index, and a negated
+// comparison keeps a NaN on the conservative side.
+#![allow(clippy::needless_range_loop, clippy::neg_cmp_op_on_partial_ord)]
 use super::*;
 use core::ops::{Add, Sub};
 pub(crate) use exact_game_physics_core::lanes::L;
@@ -39,15 +42,11 @@ impl Sub for W {
     }
 }
 impl W {
-    #[inline(always)]
-    fn gather(f: impl Fn(usize) -> V) -> W {
-        let v: [V; L] = core::array::from_fn(f);
-        W {
-            x: each(|k| v[k].x),
-            y: each(|k| v[k].y),
-            z: each(|k| v[k].z),
-        }
-    }
+    const ZERO: W = W {
+        x: ZERO,
+        y: ZERO,
+        z: ZERO,
+    };
     #[inline(always)]
     fn lane(self, k: usize) -> V {
         V::new(self.x.0[k], self.y.0[k], self.z.0[k])
@@ -82,6 +81,14 @@ impl W {
     }
 }
 
+#[inline(always)]
+fn put_w(w: &mut W, k: usize, v: V) {
+    (w.x.0[k], w.y.0[k], w.z.0[k]) = (v.x, v.y, v.z);
+}
+
+const ALL_ON: M = [!0; L];
+const ALL_OFF: M = [0; L];
+
 /// The two bodies of each lane.
 struct Ends {
     v: [W; 2],
@@ -89,17 +96,41 @@ struct Ends {
 }
 impl Ends {
     #[inline(always)]
+    fn load(ends: &[[u32; L]; 2], vels: &[BodyVel]) -> Self {
+        let mut out = Self {
+            v: [W::ZERO; 2],
+            spin: [W::ZERO; 2],
+        };
+        for e in 0..2 {
+            for k in 0..L {
+                let b = vels[ends[e][k] as usize];
+                put_w(&mut out.v[e], k, b.v);
+                put_w(&mut out.spin[e], k, b.spin);
+            }
+        }
+        out
+    }
+    #[inline(always)]
+    fn store(&self, ends: &[[u32; L]; 2], len: usize, vels: &mut [BodyVel]) {
+        for k in 0..len {
+            for e in 0..2 {
+                let body = &mut vels[ends[e][k] as usize];
+                body.v = self.v[e].lane(k);
+                body.spin = self.spin[e].lane(k);
+            }
+        }
+    }
+    #[inline(always)]
     fn relative(&self, [ra, rb]: [W; 2]) -> W {
         (self.v[1] + self.spin[1].cross(rb)) - (self.v[0] + self.spin[0].cross(ra))
     }
     /// `push` in lanes: only the lanes `on` change.
     #[inline(always)]
-    fn push(&mut self, pack: &Pack, on: M, p: W, w: [W; 2]) {
-        let [a, z] = [on, on];
-        self.v[0] = W::select(a, self.v[0] - p.scale(pack.inverse[0]), self.v[0]);
-        self.spin[0] = W::select(a, self.spin[0] - w[0], self.spin[0]);
-        self.v[1] = W::select(z, self.v[1] + p.scale(pack.inverse[1]), self.v[1]);
-        self.spin[1] = W::select(z, self.spin[1] + w[1], self.spin[1]);
+    fn push(&mut self, inv_mass: [F; 2], on: M, p: W, w: [W; 2]) {
+        self.v[0] = W::select(on, self.v[0] - p.scale(inv_mass[0]), self.v[0]);
+        self.spin[0] = W::select(on, self.spin[0] - w[0], self.spin[0]);
+        self.v[1] = W::select(on, self.v[1] + p.scale(inv_mass[1]), self.v[1]);
+        self.spin[1] = W::select(on, self.spin[1] + w[1], self.spin[1]);
     }
 }
 
@@ -110,26 +141,45 @@ struct Held {
     wn: [W; 2],
     kn: F,
 }
-/// A point's held friction terms.
+/// A point's held friction terms (arms are shared with `slots`).
 #[derive(Clone, Copy, Default)]
 struct Friction {
-    arms: [W; 2],
     wt: [[W; 2]; 2],
     kt: [F; 3],
 }
 
-/// The terms of up to `L` contact rows of one batch that hold through a step, in
+/// Auxiliary per-pack state touched only by refresh, capture, bounce and writeback,
+/// kept out of `Pack` so warm, velocity and relaxation passes never stream it.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct PackAux {
+    pub(crate) rows: [u32; L],
+    counts: [u8; L],
+    /// Each slot's anchors in its two root frames, in lanes.
+    anchors: [[W; 2]; 4],
+    raw_gap: [[f32; 4]; L],
+    support_slop: [f32; L],
+    restitution: [f32; L],
+    approach: [[f32; 4]; L],
+    closing_gap: [[bool; 4]; L],
+    max_arm: [[f32; 2]; L],
+    bounced: bool,
+    has_closing: bool,
+    pub(crate) may_bounce: bool,
+}
+
+/// The hot terms and live impulses of up to `L` contact rows of one batch, in
 /// lanes. A lane with no row repeats the first row's indices and is never active.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Pack {
-    len: usize,
-    rows: [usize; L],
-    ends: [[usize; L]; 2],
+    pub(crate) len: u8,
+    uniform_order: bool,
+    common_order: [u8; 4],
+    ends: [[u32; L]; 2],
+    /// Slot `s` of lane `k` holds natural point `slot[k][s]`, `order[min(s, count - 1)]`.
+    slot: [[u8; 4]; L],
+    /// Natural point `p` of lane `k` sits in slot `order[k][p]` (for `p < count`).
+    order: [[u8; 4]; L],
     inverse: [F; 2],
-    /// Slot `s` of lane `k` holds point `slot[k][s]`, `order[min(s, count - 1)]`:
-    /// the pair stages' order.
-    slot: [[usize; 4]; L],
-    order: [[usize; 4]; L],
     /// Lanes with a pair stage, lanes whose stage has one point, lanes with a point.
     stage: [M; 2],
     same: [M; 2],
@@ -142,270 +192,483 @@ pub(crate) struct Pack {
     mass_scale: F,
     impulse_scale: F,
     bias_rate: F,
+    depth: F,
     coupling: [F; 2],
     slots: [Held; 4],
     points: [Friction; 4],
+    /// Live solver state owned by the pack across substeps: impulses and support gaps.
+    pub(crate) j: [F; 4],
+    t: [[F; 2]; 4],
+    gap: [F; 4],
+    responded: [M; 4],
 }
 
 impl Pack {
-    /// Pack the contact rows `group` after their terms are computed for the step.
+    /// Pack already-prepared contact rows into `self` and `aux`.
+    /// Callers prepare the group's rows into stack-local `rps` right before
+    /// this call so all four stay resident in L1 cache while transposing.
     #[inline(never)]
-    /// Every field is written for every lane.
-    pub(crate) fn fill(&mut self, rows: &[Row], group: &[usize], b: &[Body]) {
+    pub(crate) fn fill(
+        &mut self,
+        aux: &mut PackAux,
+        rows: &[Row],
+        group: &[usize],
+        rps: &[RowPoints],
+        b: &[Body],
+    ) {
         let len = group.len();
         debug_assert!(len <= L && group.iter().all(|&i| rows[i].joint.is_none()));
-        let pack = self;
-        pack.len = len;
-        fn put(w: &mut W, k: usize, v: V) {
-            (w.x.0[k], w.y.0[k], w.z.0[k]) = (v.x, v.y, v.z);
-        }
+        self.len = len as u8;
+        aux.bounced = false;
+        aux.has_closing = false;
+        aux.may_bounce = false;
+        let on = |c: bool| u32::from(c).wrapping_neg();
+
         for k in 0..L {
             let real = k < len;
-            let index = group[if real { k } else { 0 }];
+            let src = if real { k } else { 0 };
+            let index = group[src];
             let row = &rows[index];
+            let rp = &rps[src];
             let count = if real { row.count } else { 0 };
-            let on = |c: bool| u32::from(c).wrapping_neg();
-            pack.rows[k] = index;
+            aux.rows[k] = index as u32;
+            aux.counts[k] = count as u8;
             for e in 0..2 {
-                let body = &b[row.ids[e]];
-                pack.ends[e][k] = row.ids[e];
-                pack.inverse[e].0[k] = body.mass.inv_mass;
+                self.ends[e][k] = row.ids[e] as u32;
+                self.inverse[e].0[k] = b[row.ids[e]].mass.inv_mass;
             }
             let last = row.count.max(1) - 1;
-            pack.slot[k] = core::array::from_fn(|s| row.order[s.min(last)]);
-            pack.order[k] = row.order;
+            let mut sl = [0usize; 4];
+            for s in 0..4 {
+                let pi = rp.order[s.min(last)] as usize;
+                sl[s] = pi;
+                self.slot[k][s] = pi as u8;
+                self.order[k][s] = rp.order[s];
+            }
             for s in 0..2 {
-                pack.stage[s][k] = on(count > 2 * s);
-                pack.same[s][k] = on(count == 2 * s + 1);
-                pack.coupling[s].0[k] = row.coupling[s];
+                self.stage[s][k] = on(count > 2 * s);
+                self.same[s][k] = on(count == 2 * s + 1);
+                self.coupling[s].0[k] = rp.coupling[s];
             }
             for p in 0..4 {
-                pack.has[p][k] = on(p < count);
+                self.has[p][k] = on(p < count);
+                self.t[p][0].0[k] = row.t[p][0];
+                self.t[p][1].0[k] = row.t[p][1];
             }
-            put(&mut pack.normal, k, row.n);
-            put(&mut pack.basis[0], k, row.basis[0]);
-            put(&mut pack.basis[1], k, row.basis[1]);
-            pack.mu.0[k] = row.mu;
-            pack.rough[k] = on(row.mu != 0.);
-            pack.swept[k] = on(row.swept);
+            put_w(&mut self.normal, k, row.n);
+            put_w(&mut self.basis[0], k, row.basis[0]);
+            put_w(&mut self.basis[1], k, row.basis[1]);
+            self.mu.0[k] = row.mu;
+            self.rough[k] = on(row.mu != 0.);
+            self.swept[k] = on(row.swept);
             let soft = row.coeff.unwrap_or(SoftCoeffs::HARD);
-            pack.mass_scale.0[k] = soft.mass_scale;
-            pack.impulse_scale.0[k] = soft.impulse_scale;
-            pack.bias_rate.0[k] = soft.bias_rate;
+            self.mass_scale.0[k] = soft.mass_scale;
+            self.impulse_scale.0[k] = soft.impulse_scale;
+            self.bias_rate.0[k] = soft.bias_rate;
+            self.depth.0[k] = row.depth;
+            aux.support_slop[k] = rp.support_slop;
+            aux.restitution[k] = row.restitution;
+
+            let mut max_arm = [0.0f32; 2];
             for s in 0..4 {
-                let (p, held) = (&row.points[pack.slot[k][s]], &mut pack.slots[s]);
+                let pi = sl[s];
+                let (p, held) = (&rp.points[pi], &mut self.slots[s]);
                 for e in 0..2 {
-                    put(&mut held.arms[e], k, p.arms[e]);
-                    put(&mut held.wn[e], k, p.wn[e]);
+                    put_w(&mut held.arms[e], k, p.arms[e]);
+                    put_w(&mut held.wn[e], k, p.wn[e]);
+                    put_w(&mut aux.anchors[s][e], k, row.anchors[e][pi]);
+                    let l1 = p.arms[e].x.abs() + p.arms[e].y.abs() + p.arms[e].z.abs();
+                    max_arm[e] = max_arm[e].max(l1);
                 }
                 held.kn.0[k] = p.kn;
+                self.j[s].0[k] = row.j[pi];
+                aux.raw_gap[k][s] = p.gap;
+                self.gap[s].0[k] = Row::support_gap(rp, pi);
+                self.responded[s][k] = on(p.responded);
+                aux.approach[k][s] = p.approach;
+                aux.closing_gap[k][s] = p.closing_gap;
             }
-            for (p, f) in row.points.iter().zip(&mut pack.points) {
+            aux.max_arm[k] = max_arm;
+            for (p, f) in rp.points.iter().zip(&mut self.points) {
                 for e in 0..2 {
-                    put(&mut f.arms[e], k, p.arms[e]);
-                    put(&mut f.wt[0][e], k, p.wt[0][e]);
-                    put(&mut f.wt[1][e], k, p.wt[1][e]);
+                    put_w(&mut f.wt[0][e], k, p.wt[0][e]);
+                    put_w(&mut f.wt[1][e], k, p.wt[1][e]);
                 }
                 for q in 0..3 {
                     f.kt[q].0[k] = p.kt[q];
                 }
             }
         }
+        self.common_order = self.order[0];
+        self.uniform_order = (1..len).all(|k| self.order[k] == self.common_order);
+    }
+
+    /// Cold gather for `warm_slot` when lanes in a pack have differing point orders.
+    #[cold]
+    #[inline(never)]
+    fn gather_warm_slot(&mut self, s: usize, open: M) -> (F, F, [W; 2], [W; 2]) {
+        let (mut jt, mut ju) = (ZERO, ZERO);
+        let (mut wt0, mut wt1) = ([W::ZERO; 2], [W::ZERO; 2]);
+        for k in 0..L {
+            let pt = self.slot[k][s] as usize;
+            if open[k] != 0 {
+                self.t[pt][0].0[k] = 0.;
+                self.t[pt][1].0[k] = 0.;
+            }
+            jt.0[k] = self.t[pt][0].0[k];
+            ju.0[k] = self.t[pt][1].0[k];
+            let f = &self.points[pt];
+            for e in 0..2 {
+                put_w(&mut wt0[e], k, f.wt[0][e].lane(k));
+                put_w(&mut wt1[e], k, f.wt[1][e].lane(k));
+            }
+        }
+        (jt, ju, wt0, wt1)
+    }
+
+    #[inline(always)]
+    fn warm_slot(&mut self, s: usize, active: M) -> (W, [W; 2]) {
+        let open = and(active, self.gap[s].gt(ZERO));
+        if open != ALL_OFF && self.swept != ALL_OFF {
+            self.j[s] = select(and(open, self.swept), ZERO, self.j[s]);
+        }
+        let (jt, ju, wt0, wt1) = if self.uniform_order {
+            let pt = self.common_order[s] as usize;
+            if open != ALL_OFF {
+                self.t[pt][0] = select(open, ZERO, self.t[pt][0]);
+                self.t[pt][1] = select(open, ZERO, self.t[pt][1]);
+            }
+            let f = &self.points[pt];
+            (self.t[pt][0], self.t[pt][1], f.wt[0], f.wt[1])
+        } else {
+            self.gather_warm_slot(s, open)
+        };
+        let jn = self.j[s];
+        let [t_dir, u_dir] = self.basis;
+        let dp = (self.normal.scale(jn) + t_dir.scale(jt)) + u_dir.scale(ju);
+        let dm0 = (self.slots[s].wn[0].scale(jn) + wt0[0].scale(jt)) + wt1[0].scale(ju);
+        let dm1 = (self.slots[s].wn[1].scale(jn) + wt0[1].scale(jt)) + wt1[1].scale(ju);
+        (dp, [dm0, dm1])
+    }
+
+    /// Warm-start impulses for this pack's rows in lanes, matching `Row::warm` bit for bit.
+    #[inline(never)]
+    pub(crate) fn warm(&mut self, vels: &mut [BodyVel]) {
+        let mut ends = Ends::load(&self.ends, vels);
+        for stage in 0..2 {
+            let act = self.stage[stage];
+            if act == ALL_OFF {
+                continue;
+            }
+            let same = self.same[stage];
+            let (mut sum, mut m) = self.warm_slot(2 * stage, act);
+            let active1 = and(act, not(same));
+            if active1 != ALL_OFF {
+                let (dp1, dm1) = self.warm_slot(2 * stage + 1, active1);
+                sum = W::select(same, sum, sum + dp1);
+                m[0] = W::select(same, m[0], m[0] + dm1[0]);
+                m[1] = W::select(same, m[1], m[1] + dm1[1]);
+            }
+            ends.push(self.inverse, act, sum, m);
+        }
+        ends.store(&self.ends, self.len as usize, vels);
+    }
+
+    /// Refresh contact gaps from compact `poses`, matching `Row::relax_refresh` bit for bit:
+    /// each lane turns the normal into both root frames as `unrotate` does, and a slot
+    /// its row lacks writes nothing.
+    #[inline(never)]
+    pub(crate) fn refresh(&mut self, aux: &mut PackAux, poses: &[BodyPose]) {
+        let n = self.normal;
+        let (mut p, mut q, mut qw) = ([W::ZERO; 2], [W::ZERO; 2], [ZERO; 2]);
+        for e in 0..2 {
+            for k in 0..L {
+                let pose = poses[self.ends[e][k] as usize];
+                put_w(&mut p[e], k, pose.p);
+                let inverse = pose.rot.inverse();
+                put_w(&mut q[e], k, V::new(inverse.x, inverse.y, inverse.z));
+                qw[e].0[k] = inverse.w;
+            }
+        }
+        let turn = |q: W, w: F| {
+            let t = q.cross(n).scale(F::splat(2.0));
+            (n + t.scale(w)) + q.cross(t)
+        };
+        let (low, high) = (turn(q[0], qw[0]), turn(q[1], qw[1]));
+        let base = (p[1] - p[0]).dot(n);
+        let slop = F(aux.support_slop);
+        for s in 0..4 {
+            let on = self.has[s];
+            if on == ALL_OFF {
+                continue;
+            }
+            let [la, lb] = aux.anchors[s];
+            let raw = (base + lb.dot(high)) - la.dot(low);
+            let closing: M =
+                core::array::from_fn(|k| u32::from(aux.closing_gap[k][s]).wrapping_neg());
+            let touching = and(not(closing), and(raw.gt(ZERO), raw.le(slop)));
+            self.gap[s] = select(on, select(touching, ZERO, raw), self.gap[s]);
+            for k in 0..L {
+                if on[k] != 0 {
+                    aux.raw_gap[k][s] = raw.0[k];
+                }
+            }
+        }
+    }
+
+    /// Capture approach speeds for restitution, skipping a pack whose every
+    /// closing speed is provably below `threshold`: where no point has bounced
+    /// or closed, such a capture changes no value a later pass reads (D3).
+    #[inline(never)]
+    pub(crate) fn capture(
+        &mut self,
+        aux: &mut PackAux,
+        vels: &[BodyVel],
+        speed_l1: &[(f32, f32)],
+        h: f32,
+        threshold: f32,
+    ) -> bool {
+        if !aux.bounced && !aux.has_closing {
+            let mut fast = false;
+            for k in 0..self.len as usize {
+                let (va, wa) = speed_l1[self.ends[0][k] as usize];
+                let (vz, wz) = speed_l1[self.ends[1][k] as usize];
+                let bound = (va + wa * aux.max_arm[k][0]) + (vz + wz * aux.max_arm[k][1]);
+                let n = self.normal.lane(k);
+                let long = n.x.abs() > 1. || n.y.abs() > 1. || n.z.abs() > 1.;
+                if long || !below(bound, threshold) {
+                    fast = true;
+                    break;
+                }
+            }
+            if !fast {
+                return aux.may_bounce;
+            }
+        }
+        let mut has_closing = false;
+        let mut may_bounce = false;
+        for k in 0..self.len as usize {
+            let count = aux.counts[k] as usize;
+            let va = vels[self.ends[0][k] as usize];
+            let vz = vels[self.ends[1][k] as usize];
+            let n = self.normal.lane(k);
+            let swept_rest = self.swept[k] != 0 && aux.restitution[k] > 0.;
+            let slop = aux.support_slop[k];
+            for s in 0..count {
+                let ra = self.slots[s].arms[0].lane(k);
+                let rb = self.slots[s].arms[1].lane(k);
+                let vn = rel_vel(va.v, va.spin, vz.v, vz.spin, [ra, rb]).dot(n);
+                let raw = aux.raw_gap[k][s];
+                let mut resp = self.responded[s][k] != 0;
+                may_bounce |= capture_point(
+                    vn,
+                    raw,
+                    swept_rest,
+                    h,
+                    threshold,
+                    &mut aux.closing_gap[k][s],
+                    &mut aux.approach[k][s],
+                    &mut resp,
+                );
+                if !resp {
+                    self.responded[s][k] = 0;
+                }
+                let cg = aux.closing_gap[k][s];
+                has_closing |= cg;
+                if cg || aux.has_closing {
+                    self.gap[s].0[k] = if !cg && raw > 0. && raw <= slop {
+                        0.
+                    } else {
+                        raw
+                    };
+                }
+            }
+        }
+        aux.has_closing = has_closing;
+        aux.may_bounce = may_bounce;
+        may_bounce
+    }
+
+    /// Apply restitution for packs that captured an approach past `restitution_threshold`.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn bounce(
+        &mut self,
+        aux: &mut PackAux,
+        vels: &mut [BodyVel],
+        b: &[Body],
+        c: PhysicsConfig,
+    ) {
+        let mut still = false;
+        for k in 0..self.len as usize {
+            let count = aux.counts[k] as usize;
+            let [ia, iz] = [self.ends[0][k] as usize, self.ends[1][k] as usize];
+            let (ba, bz) = (&b[ia], &b[iz]);
+            let [mut va, mut vz] = [vels[ia], vels[iz]];
+            let n = self.normal.lane(k);
+            let rest = aux.restitution[k];
+            for p in 0..count {
+                let s = self.order[k][p] as usize;
+                let approach = aux.approach[k][s];
+                let kn = self.slots[s].kn.0[k];
+                if approach >= -c.restitution_threshold || kn <= 0. {
+                    continue;
+                }
+                if self.responded[s][k] == 0 {
+                    still = true;
+                    continue;
+                }
+                let arms = [self.slots[s].arms[0].lane(k), self.slots[s].arms[1].lane(k)];
+                if bounce_point(
+                    ba,
+                    bz,
+                    &mut va,
+                    &mut vz,
+                    arms,
+                    n,
+                    rest,
+                    approach,
+                    kn,
+                    aux.raw_gap[k][s],
+                ) {
+                    aux.approach[k][s] = f32::INFINITY;
+                    aux.bounced = true;
+                } else {
+                    still = true;
+                }
+            }
+            (vels[ia], vels[iz]) = (va, vz);
+        }
+        aux.may_bounce = still;
+    }
+
+    /// Whether lane `k`'s row bears load, as `Row::bears_load` reads it.
+    pub(crate) fn bears_load(&self, aux: &PackAux, k: usize) -> bool {
+        self.swept[k] != 0
+            && (0..aux.counts[k] as usize)
+                .any(|s| self.j[s].0[k] > 0. && aux.raw_gap[k][s] <= self.depth.0[k])
+    }
+
+    /// Write the pack's final impulses back to `rows` once after all substeps.
+    pub(crate) fn writeback(&self, aux: &PackAux, rows: &mut [Row]) {
+        for k in 0..self.len as usize {
+            let r = &mut rows[aux.rows[k] as usize];
+            let count = aux.counts[k] as usize;
+            for p in 0..count {
+                r.t[p] = [self.t[p][0].0[k], self.t[p][1].0[k]];
+            }
+            for s in 0..count {
+                let at = self.slot[k][s] as usize;
+                r.j[at] = self.j[s].0[k];
+            }
+        }
+    }
+
+    /// Record keys whose normal impulse is positive this substep (cold watched path).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn record_pushes(&self, aux: &PackAux, rows: &[Row], pushes: &mut Vec<ManifoldKey>) {
+        for k in 0..self.len as usize {
+            let count = aux.counts[k] as usize;
+            if (0..count).any(|s| self.j[s].0[k] > 0.) {
+                pushes.push(rows[aux.rows[k] as usize].key);
+            }
+        }
     }
 }
 
-/// Solve one pack's rows through lanes; return the scalar visits `Row::solve`
-/// would count. One kernel serves both passes: the relaxation pass is a flag, not
-/// a second copy of the code.
-#[inline(always)]
-pub(crate) fn solve<const RELAX: bool>(
-    pack: &Pack,
-    rows: &mut [Row],
-    b: &mut [Body],
-    c: PhysicsConfig,
-    h: f32,
-) -> u64 {
-    kernel::<false>(pack, rows, b, (c, h), RELAX)
+/// Rare gather when a pack's lanes have differing point permutations.
+#[cold]
+#[inline(never)]
+fn gather_point(pack: &Pack, p: usize) -> (F, F, [W; 2]) {
+    let (mut gap, mut support, mut arms) = (ZERO, ZERO, [W::ZERO; 2]);
+    for k in 0..L {
+        let s = pack.order[k][p].min(3) as usize;
+        gap.0[k] = pack.gap[s].0[k];
+        support.0[k] = pack.j[s].0[k];
+        put_w(&mut arms[0], k, pack.slots[s].arms[0].lane(k));
+        put_w(&mut arms[1], k, pack.slots[s].arms[1].lane(k));
+    }
+    (gap, support, arms)
 }
 
-/// `SEED` reassociates the normal right side, a difference the comparison with
-/// the scalar row must refuse; only the tests instantiate it.
+/// Cold friction-disk projection when at least one lane exceeds `mu * j`.
+#[cold]
 #[inline(never)]
-fn kernel<const SEED: bool>(
-    pack: &Pack,
-    rows: &mut [Row],
-    b: &mut [Body],
-    (c, h): (PhysicsConfig, f32),
-    relax: bool,
-) -> u64 {
-    let mut ends = Ends {
-        v: pack.ends.map(|ids| W::gather(|k| b[ids[k]].v)),
-        spin: pack.ends.map(|ids| W::gather(|k| b[ids[k]].spin)),
-    };
-    let row = |k: usize| &rows[pack.rows[k]];
-    let mut j: [F; 4] = core::array::from_fn(|s| each(|k| row(k).j[pack.slot[k][s]]));
-    let gaps: [F; 4] = core::array::from_fn(|s| each(|k| row(k).support_gap(pack.slot[k][s])));
-    let mut responded: [M; 4] =
-        core::array::from_fn(|s| mask(|k| row(k).points[pack.slot[k][s]].responded));
-    let mut visits = [0u64; L];
-    let (slop, cap) = (each(|k| row(k).depth), F::splat(c.max_push_out_speed));
-    let normal = pack.normal;
-    for stage in 0..2 {
-        let (i, jj) = (2 * stage, 2 * stage + 1);
-        let (act, same) = (pack.stage[stage], pack.same[stage]);
-        let cross = select(same, ZERO, pack.coupling[stage]);
-        let speeds = |p: &Held, gap: F| {
-            let vn = ends.relative(p.arms).dot(normal);
-            if relax {
-                return (vn, ONE, ZERO, ZERO);
-            }
-            let open = gap.gt(ZERO);
-            let bias = up(pack.bias_rate * low(gap + slop, ZERO), -cap);
-            let mass = select(open, ONE, pack.mass_scale);
-            let decay = select(open, ZERO, pack.impulse_scale);
-            (
-                vn,
-                mass,
-                decay,
-                select(open, gap.div_on(open, F::splat(h)), bias),
-            )
-        };
-        let (pi, pj) = (&pack.slots[i], &pack.slots[jj]);
-        let si = speeds(pi, gaps[i]);
-        let sj = speeds(pj, gaps[jj]);
-        let rhs = |k: F, own: F, other: F, (vn, mass, decay, bias): (F, F, F, F)| {
-            let seed = k * own + cross * other;
-            if SEED {
-                return seed - (mass * (vn + bias) + decay * seed);
-            }
-            seed - mass * (vn + bias) - decay * seed
-        };
-        // A single row's numerator and its accumulation from the quotient.
-        let push_out = |(vn, mass, _, bias): (F, F, F, F)| -mass * (vn + bias);
-        let single =
-            |q: F, old: F, (_, _, decay, _): (F, F, F, F)| up(old + (q - (decay * old)), ZERO);
-        let enabled = |p: &Held, gap: F| {
-            let free = if relax { [0; L] } else { not(pack.swept) };
-            let closed = gap.le(ZERO);
-            let open_ok: M = core::array::from_fn(|k| closed[k] | free[k]);
-            and(p.kn.gt(ZERO), open_ok)
-        };
-        let (ji, jj_old) = (j[i], j[jj]);
-        let x = rhs(pi.kn, ji, jj_old, si);
-        let y = rhs(pj.kn, jj_old, ji, sj);
-        let (aa, bb) = (pi.kn, pj.kn);
-        let det = aa * bb - cross * cross;
-        let on0 = and(act, enabled(pi, gaps[i]));
-        let second = and(act, not(same));
-        let on1 = and(second, enabled(pj, gaps[jj]));
-        for k in 0..L {
-            visits[k] += u64::from(on0[k] & 1) + u64::from(on1[k] & 1);
-        }
-        // Both points, with a regular block.
-        let block = and(and(on0, on1), det.gt(F::splat(1e-6) * aa * bb));
-        let u0 = (bb * x - cross * y).div_on(block, det);
-        let v0 = (aa * y - cross * x).div_on(block, det);
-        let both = and(u0.ge(ZERO), v0.ge(ZERO));
-        // The first point alone, the second alone, or the sequential fallback.
-        let only0 = and(on0, not(on1));
-        let only1 = and(not(on0), on1);
-        // Each lane divides by `aa` once, for the branch its row takes: the
-        // block's clamped first coordinate, the single row or the sequential row.
-        let a_num = select(block, x, select(only0, push_out(si), x - cross * jj_old));
-        let qa = a_num.div_on(on0, aa);
-        let xa = up(qa, ZERO);
-        let seq_u = select(on0, xa, ji);
-        let first = (cross * xa).ge(y);
-        let b_num = select(block, y, select(only1, push_out(sj), y - cross * seq_u));
-        let qb = b_num.div_on(on1, bb);
-        let ya = up(qb, ZERO);
-        let seq_v = select(on1, ya, jj_old);
-        let block_u = select(both, u0, select(first, xa, ZERO));
-        let block_v = select(both, v0, select(first, ZERO, ya));
-        let u = select(
+fn disk_clamp(big: M, candidate: [F; 2], squared: F, limit: F) -> [F; 2] {
+    let root = each(|k| exact_game_math::sqrt(select(big, squared, ONE).0[k]));
+    let scale = limit.div_on(big, root);
+    [0, 1].map(|d| select(big, candidate[d] * scale, candidate[d]))
+}
+
+/// Rare normal-block clamping, single-point or sequential fallback when not all
+/// four lanes take the interior 2x2 block solution.
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn normal_fallback(
+    block: M,
+    both: M,
+    on0: M,
+    on1: M,
+    u0: F,
+    v0: F,
+    x: F,
+    y: F,
+    aa: F,
+    bb: F,
+    cross: F,
+    ji: F,
+    jj_old: F,
+    si: (F, F, F, F),
+    sj: (F, F, F, F),
+) -> (F, F) {
+    let push_out = |(vn, mass, _, bias): (F, F, F, F)| -mass * (vn + bias);
+    let single = |q: F, old: F, (_, _, decay, _): (F, F, F, F)| up(old + (q - (decay * old)), ZERO);
+    let only0 = and(on0, not(on1));
+    let only1 = and(not(on0), on1);
+    let a_num = select(block, x, select(only0, push_out(si), x - cross * jj_old));
+    let qa = a_num.div_on(on0, aa);
+    let xa = up(qa, ZERO);
+    let seq_u = select(on0, xa, ji);
+    let first = (cross * xa).ge(y);
+    let b_num = select(block, y, select(only1, push_out(sj), y - cross * seq_u));
+    let qb = b_num.div_on(on1, bb);
+    let ya = up(qb, ZERO);
+    let seq_v = select(on1, ya, jj_old);
+    let block_u = select(both, u0, select(first, xa, ZERO));
+    let block_v = select(both, v0, select(first, ZERO, ya));
+    (
+        select(
             block,
             block_u,
             select(only0, single(qa, ji, si), select(only1, ji, seq_u)),
-        );
-        let v = select(
+        ),
+        select(
             block,
             block_v,
             select(only0, jj_old, select(only1, single(qb, jj_old, sj), seq_v)),
-        );
-        let du = u - ji;
-        let dv = select(same, ZERO, v - jj_old);
-        j[i] = select(act, u, ji);
-        j[jj] = select(second, v, jj_old);
-        responded[i] = core::array::from_fn(|k| responded[i][k] | (act[k] & du.gt(ZERO)[k]));
-        responded[jj] = core::array::from_fn(|k| responded[jj][k] | (second[k] & dv.gt(ZERO)[k]));
-        let w = |e: usize| pi.wn[e].scale(du) + pj.wn[e].scale(dv);
-        ends.push(pack, act, normal.scale(du + dv), [w(0), w(1)]);
-    }
-    // Natural point `p` sits in slot `order[p]`.
-    let support: [F; 4] = core::array::from_fn(|p| each(|k| j[pack.order[k][p].min(3)].0[k]));
-    let [t, u] = pack.basis;
-    let mut tangent = [[ZERO; 2]; 4];
-    for (p, f) in pack.points.iter().enumerate() {
-        let gap = each(|k| row(k).support_gap(p));
-        let act = and(and(pack.has[p], pack.rough), not(gap.gt(ZERO)));
-        for k in 0..L {
-            visits[k] += 2 * u64::from(act[k] & 1);
-        }
-        let [xx, xy, yy] = f.kt;
-        let v = ends.relative(f.arms);
-        let (x, y) = friction(act, xx, xy, yy, -v.dot(t), -v.dot(u));
-        let old = [0, 1].map(|d| each(|k| row(k).t[p][d]));
-        let mut candidate = [old[0] + x, old[1] + y];
-        let degenerate = (xx * yy - xy * xy).le(F::splat(1e-6) * xx * yy);
-        let wide = xx.ge(yy);
-        candidate[1] = select(and(degenerate, wide), ZERO, candidate[1]);
-        candidate[0] = select(and(degenerate, not(wide)), ZERO, candidate[0]);
-        let limit = pack.mu * support[p];
-        let squared = candidate[0] * candidate[0] + candidate[1] * candidate[1];
-        let big = and(act, squared.gt(limit * limit));
-        let root = each(|k| exact_game_math::sqrt(select(big, squared, ONE).0[k]));
-        let scale = limit.div_on(big, root);
-        let next = [0, 1].map(|d| select(big, candidate[d] * scale, candidate[d]));
-        let next = [0, 1].map(|d| select(act, next[d], old[d]));
-        let (dt, du) = (next[0] - old[0], next[1] - old[1]);
-        let w = |e: usize| f.wt[0][e].scale(dt) + f.wt[1][e].scale(du);
-        ends.push(pack, act, t.scale(dt) + u.scale(du), [w(0), w(1)]);
-        tangent[p] = next;
-    }
-    let mut total = 0;
-    for k in 0..pack.len {
-        let r = &mut rows[pack.rows[k]];
-        for (p, next) in tangent.iter().enumerate().take(r.count) {
-            r.t[p] = [next[0].0[k], next[1].0[k]];
-        }
-        for s in 0..r.count {
-            let at = pack.slot[k][s];
-            r.j[at] = j[s].0[k];
-            r.points[at].responded = responded[s][k] != 0;
-        }
-        for e in 0..2 {
-            let body = &mut b[pack.ends[e][k]];
-            body.v = ends.v[e].lane(k);
-            body.spin = ends.spin[e].lane(k);
-        }
-        total += visits[k];
-    }
-    total
+        ),
+    )
 }
 
-/// `solve_2x2_friction` in the lanes `on`.
-#[inline(always)]
-fn friction(on: M, k00: F, k01: F, k11: F, rhs0: F, rhs1: F) -> (F, F) {
-    let product = k00 * k11;
-    let det = product - (k01 * k01);
+/// Rare friction fallback when a lane is inactive or its 2x2 tangent block is degenerate.
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn friction_fallback(
+    on: M,
+    regular: M,
+    k00: F,
+    k01: F,
+    k11: F,
+    det: F,
+    rhs0: F,
+    rhs1: F,
+) -> (F, F) {
     let pos = |x: F| x.gt(ZERO);
-    let regular = and(
-        on,
-        and(and(pos(k00), pos(k11)), det.gt(F::splat(1e-6) * product)),
-    );
     let first = and(and(on, not(regular)), and(k00.ge(k11), pos(k00)));
     let second = and(and(on, not(regular)), and(not(first), pos(k11)));
-    // One division a coordinate, by the determinant or the chosen diagonal.
     let x_on = or(regular, first);
     let x_num = select(regular, (k11 * rhs0) - (k01 * rhs1), rhs0);
     let x = select(x_on, x_num.div_on(x_on, select(regular, det, k00)), ZERO);
@@ -416,13 +679,197 @@ fn friction(on: M, k00: F, k01: F, k11: F, rhs0: F, rhs1: F) -> (F, F) {
     (zero(x), zero(y))
 }
 
+/// Solve one pack's rows through lanes; return the scalar visits `Row::solve`
+/// would count. One kernel serves both passes: the relaxation pass is a flag, not
+/// a second copy of the code.
+#[inline(always)]
+pub(crate) fn solve(
+    pack: &mut Pack,
+    vels: &mut [BodyVel],
+    c: PhysicsConfig,
+    h: f32,
+    relax: bool,
+) -> u64 {
+    kernel::<false>(pack, vels, (c, h), relax)
+}
+
+/// A stage point's normal speed, and its mass scale, impulse scale and bias.
+#[inline(always)]
+fn speeds(
+    ends: &Ends,
+    pack: &Pack,
+    p: &Held,
+    gap: F,
+    relax: bool,
+    (slop, cap, fh): (F, F, F),
+) -> (F, F, F, F) {
+    let vn = ends.relative(p.arms).dot(pack.normal);
+    if relax {
+        return (vn, ONE, ZERO, ZERO);
+    }
+    let open = gap.gt(ZERO);
+    let mut bias = up(pack.bias_rate * low(gap + slop, ZERO), -cap);
+    let mut mass = pack.mass_scale;
+    let mut decay = pack.impulse_scale;
+    if open != ALL_OFF {
+        mass = select(open, ONE, mass);
+        decay = select(open, ZERO, decay);
+        bias = select(open, gap.div_on(open, fh), bias);
+    }
+    (vn, mass, decay, bias)
+}
+
+/// `SEED` reassociates the normal right side, a difference the comparison with
+/// the scalar row must refuse; only the tests instantiate it.
+#[inline(never)]
+fn kernel<const SEED: bool>(
+    pack: &mut Pack,
+    vels: &mut [BodyVel],
+    (c, h): (PhysicsConfig, f32),
+    relax: bool,
+) -> u64 {
+    let mut ends = Ends::load(&pack.ends, vels);
+    let len = pack.len as usize;
+    let mut visits = 0u64;
+    let (slop, cap) = (pack.depth, F::splat(c.max_push_out_speed));
+    let normal = pack.normal;
+    let fh = F::splat(h);
+
+    for stage in 0..2 {
+        let (i, jj) = (2 * stage, 2 * stage + 1);
+        let (act, same) = (pack.stage[stage], pack.same[stage]);
+        if act == ALL_OFF {
+            continue;
+        }
+        let cross = select(same, ZERO, pack.coupling[stage]);
+        let (pi, pj) = (&pack.slots[i], &pack.slots[jj]);
+        let (gi, gj) = (pack.gap[i], pack.gap[jj]);
+        let si = speeds(&ends, pack, pi, gi, relax, (slop, cap, fh));
+        let sj = speeds(&ends, pack, pj, gj, relax, (slop, cap, fh));
+        let (ji, jj_old) = (pack.j[i], pack.j[jj]);
+        let rhs = |k: F, own: F, other: F, (vn, mass, decay, bias): (F, F, F, F)| {
+            let seed = k * own + cross * other;
+            if SEED {
+                return seed - (mass * (vn + bias) + decay * seed);
+            }
+            seed - mass * (vn + bias) - decay * seed
+        };
+        let x = rhs(pi.kn, ji, jj_old, si);
+        let y = rhs(pj.kn, jj_old, ji, sj);
+        let (aa, bb) = (pi.kn, pj.kn);
+        let det = aa * bb - cross * cross;
+        let enabled = |p: &Held, gap: F| {
+            let free = if relax { ALL_OFF } else { not(pack.swept) };
+            let closed = gap.le(ZERO);
+            let open_ok: M = core::array::from_fn(|k| closed[k] | free[k]);
+            and(p.kn.gt(ZERO), open_ok)
+        };
+        let on0 = and(act, enabled(pi, gi));
+        let second = and(act, not(same));
+        let on1 = and(second, enabled(pj, gj));
+        for k in 0..len {
+            visits += u64::from(on0[k] & 1) + u64::from(on1[k] & 1);
+        }
+        let block = and(and(on0, on1), det.gt(F::splat(1e-6) * aa * bb));
+        let u0 = (bb * x - cross * y).div_on(block, det);
+        let v0 = (aa * y - cross * x).div_on(block, det);
+        let both = and(u0.ge(ZERO), v0.ge(ZERO));
+
+        let (u, v) = if and(block, both) == ALL_ON {
+            (u0, v0)
+        } else {
+            normal_fallback(
+                block, both, on0, on1, u0, v0, x, y, aa, bb, cross, ji, jj_old, si, sj,
+            )
+        };
+        let du = u - ji;
+        let dv = select(same, ZERO, v - jj_old);
+        pack.j[i] = select(act, u, ji);
+        pack.j[jj] = select(second, v, jj_old);
+        pack.responded[i] =
+            core::array::from_fn(|k| pack.responded[i][k] | (act[k] & du.gt(ZERO)[k]));
+        pack.responded[jj] =
+            core::array::from_fn(|k| pack.responded[jj][k] | (second[k] & dv.gt(ZERO)[k]));
+        let w = [
+            pi.wn[0].scale(du) + pj.wn[0].scale(dv),
+            pi.wn[1].scale(du) + pj.wn[1].scale(dv),
+        ];
+        ends.push(pack.inverse, act, normal.scale(du + dv), w);
+    }
+
+    let [t, u] = pack.basis;
+    let uniform = pack.uniform_order;
+    for p in 0..4 {
+        let (gap, support, arms) = if uniform {
+            let s = pack.common_order[p] as usize;
+            (pack.gap[s], pack.j[s], pack.slots[s].arms)
+        } else {
+            gather_point(pack, p)
+        };
+        let act = and(and(pack.has[p], pack.rough), not(gap.gt(ZERO)));
+        if act == ALL_OFF {
+            continue;
+        }
+        for k in 0..len {
+            visits += 2 * u64::from(act[k] & 1);
+        }
+        let f = &pack.points[p];
+        let [xx, xy, yy] = f.kt;
+        let v = ends.relative(arms);
+        let (rhs0, rhs1) = (-v.dot(t), -v.dot(u));
+        let product = xx * yy;
+        let det = product - (xy * xy);
+        let regular = and(
+            act,
+            and(
+                and(xx.gt(ZERO), yy.gt(ZERO)),
+                det.gt(F::splat(1e-6) * product),
+            ),
+        );
+        let (x, y) = if regular == ALL_ON {
+            let zero = |q: F| select(q.eq(ZERO), ZERO, q);
+            (
+                zero(((yy * rhs0) - (xy * rhs1)) / det),
+                zero(((xx * rhs1) - (xy * rhs0)) / det),
+            )
+        } else {
+            friction_fallback(act, regular, xx, xy, yy, det, rhs0, rhs1)
+        };
+        let old = pack.t[p];
+        let mut candidate = [old[0] + x, old[1] + y];
+        let degenerate = det.le(F::splat(1e-6) * xx * yy);
+        if degenerate != ALL_OFF {
+            let wide = xx.ge(yy);
+            candidate[1] = select(and(degenerate, wide), ZERO, candidate[1]);
+            candidate[0] = select(and(degenerate, not(wide)), ZERO, candidate[0]);
+        }
+        let limit = pack.mu * support;
+        let squared = candidate[0] * candidate[0] + candidate[1] * candidate[1];
+        let big = and(act, squared.gt(limit * limit));
+        if big != ALL_OFF {
+            candidate = disk_clamp(big, candidate, squared, limit);
+        }
+        let next = [0, 1].map(|d| select(act, candidate[d], old[d]));
+        let (dt, du) = (next[0] - old[0], next[1] - old[1]);
+        pack.t[p] = next;
+        let w = [
+            f.wt[0][0].scale(dt) + f.wt[1][0].scale(du),
+            f.wt[0][1].scale(dt) + f.wt[1][1].scale(du),
+        ];
+        ends.push(pack.inverse, act, t.scale(dt) + u.scale(du), w);
+    }
+    ends.store(&pack.ends, len, vels);
+    visits
+}
+
 #[cfg(test)]
 #[path = "../../tests/unit/lanes.rs"]
 mod tests;
 
-/// The scalar reference of each lane group, run on copies of its rows and bodies
-/// and compared bit for bit after the lanes run.
-#[cfg(physics_lanes_check)]
+/// The scalar reference of a batched step and its comparison with every pack
+/// operation (LLP 1188 D3).
+#[cfg(any(test, physics_lanes_check))]
+#[cfg_attr(not(physics_lanes_check), allow(dead_code))]
 pub(crate) mod check {
     use super::*;
 
@@ -435,64 +882,326 @@ pub(crate) mod check {
             norm_zero(x).to_bits()
         }
     }
-
-    pub(crate) struct Reference {
-        rows: Vec<Row>,
-        bodies: Vec<(usize, Body)>,
-        visits: u64,
+    fn vector(v: V) -> [u32; 3] {
+        [v.x, v.y, v.z].map(same)
     }
 
-    pub(crate) fn scalar<const RELAX: bool>(
-        rows: &[Row],
-        group: &[usize],
-        b: &[Body],
-        c: PhysicsConfig,
-        h: f32,
-    ) -> Reference {
-        let (mut ids, mut local) = (Vec::new(), Vec::new());
-        let mut copies: Vec<Row> = group.iter().map(|&i| rows[i]).collect();
-        for r in &mut copies {
-            for e in 0..2 {
-                let id = r.ids[e];
-                r.ids[e] = ids.iter().position(|&x| x == id).unwrap_or_else(|| {
-                    ids.push(id);
-                    local.push(b[id]);
-                    ids.len() - 1
-                });
+    /// The batched walk's operations on a pack.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum Op {
+        Prepare,
+        Capture,
+        Warm,
+        Velocity,
+        RelaxFirst,
+        Relax,
+        Refresh,
+        Bounce,
+    }
+    #[cfg(test)]
+    impl Op {
+        pub(crate) const ALL: [Op; 8] = [
+            Op::Prepare,
+            Op::Capture,
+            Op::Warm,
+            Op::Velocity,
+            Op::RelaxFirst,
+            Op::Relax,
+            Op::Refresh,
+            Op::Bounce,
+        ];
+    }
+
+    /// The scalar reference of a batched step: the step's gathered rows, their
+    /// points and the bodies, moved by the scalar row operations alone in the
+    /// batches' order, and by the drift the step applies to the bodies.
+    /// Nothing in it is read from a pack.
+    #[derive(Default)]
+    pub(crate) struct Shadow {
+        rows: Vec<Row>,
+        points: Vec<RowPoints>,
+        bodies: Vec<Body>,
+        threshold: f32,
+        /// Seed: lane `k` of the first pack that holds it changes after its
+        /// first operation `op`.
+        pub(crate) seed: Option<(Op, usize)>,
+        /// Seed: the change after prepare is to the lane's longest arm.
+        pub(crate) reach_seed: bool,
+    }
+
+    /// An approach that has not passed the threshold is never read: bounce
+    /// reads it past the threshold, and capture tests it for infinity.
+    fn approach(a: f32, threshold: f32) -> u32 {
+        if a < -threshold || a == f32::INFINITY {
+            same(a)
+        } else {
+            0
+        }
+    }
+
+    /// The longest arm at each end, as the scalar row's points give it.
+    fn reach(r: &Row, rp: &RowPoints) -> [f32; 2] {
+        let mut reach = [0.0f32; 2];
+        for p in &rp.points[..r.count.min(4)] {
+            for (e, a) in p.arms.iter().enumerate() {
+                reach[e] = reach[e].max(a.x.abs() + a.y.abs() + a.z.abs());
             }
         }
-        let visits = copies
-            .iter_mut()
-            .map(|r| r.solve::<RELAX>(&mut local, c, h))
-            .sum();
-        Reference {
-            rows: copies,
-            bodies: ids.into_iter().zip(local).collect(),
-            visits,
-        }
+        reach
     }
 
-    pub(crate) fn compare(r: Reference, visits: u64, rows: &[Row], group: &[usize], b: &[Body]) {
-        assert_eq!(r.visits, visits, "lane visits differ from the scalar rows");
-        let bits = |x: &Row| {
-            (
-                x.j.map(same),
-                x.t.map(|t| t.map(same)),
-                x.points.map(|p| p.responded),
-            )
-        };
-        for (copy, &i) in r.rows.iter().zip(group) {
+    /// Every value a contact row and its points hold for its pack's
+    /// operations, in the scalar row's form; `support` is each point's
+    /// support gap, `masses` each end's inverse mass and `reach` each end's
+    /// longest arm.
+    fn bits(
+        r: &Row,
+        rp: &RowPoints,
+        (support, masses, reach): ([f32; 4], [f32; 2], [f32; 2]),
+        th: f32,
+    ) -> Vec<u32> {
+        let mut out = Vec::with_capacity(160);
+        for v in [r.n, r.basis[0], r.basis[1]] {
+            out.extend(vector(v));
+        }
+        let soft = r.coeff.unwrap_or(SoftCoeffs::HARD);
+        let terms = [
+            r.mu,
+            r.depth,
+            r.restitution,
+            rp.support_slop,
+            masses[0],
+            masses[1],
+        ];
+        out.extend(terms.map(same));
+        out.extend([soft.mass_scale, soft.impulse_scale, soft.bias_rate].map(same));
+        out.extend(rp.coupling.map(same));
+        out.extend(rp.order.map(u32::from));
+        out.extend([r.ids[0] as u32, r.ids[1] as u32, r.count as u32]);
+        out.extend([r.swept, r.mu != 0.].map(u32::from));
+        for i in 0..r.count.min(4) {
+            let p = &rp.points[i];
+            for e in 0..2 {
+                out.extend(vector(r.anchors[e][i]));
+                out.extend(vector(p.arms[e]));
+                out.extend(vector(p.wn[e]));
+                out.extend(vector(p.wt[0][e]));
+                out.extend(vector(p.wt[1][e]));
+            }
+            out.extend([p.kn, p.kt[0], p.kt[1], p.kt[2], p.gap, support[i]].map(same));
+            out.extend([r.j[i], r.t[i][0], r.t[i][1]].map(same));
+            out.push(approach(p.approach, th));
+            out.extend([p.closing_gap, p.responded].map(u32::from));
+        }
+        out.extend(reach.map(same));
+        out
+    }
+
+    /// Lane `k` of a pack in the scalar row's form, over the row it was filled
+    /// from, with each point's support gap and each end's inverse mass.
+    fn lane(
+        pack: &Pack,
+        aux: &PackAux,
+        k: usize,
+        row: &Row,
+    ) -> (Row, RowPoints, [f32; 4], [f32; 2]) {
+        let mut r = *row;
+        let mut rp = RowPoints::default();
+        let count = aux.counts[k] as usize;
+        let on = |c: bool| u32::from(c).wrapping_neg();
+        let masks = (0..2).all(|s| {
+            pack.stage[s][k] == on(count > 2 * s) && pack.same[s][k] == on(count == 2 * s + 1)
+        }) && (0..4).all(|p| pack.has[p][k] == on(p < count));
+        let last = count.max(1) - 1;
+        let slots = (0..4).all(|s| pack.slot[k][s] == pack.order[k][s.min(last)]);
+        r.count = if masks && slots { count } else { usize::MAX };
+        rp.support_slop = aux.support_slop[k];
+        rp.order = pack.order[k];
+        rp.coupling = [pack.coupling[0].0[k], pack.coupling[1].0[k]];
+        r.n = pack.normal.lane(k);
+        r.basis = [pack.basis[0].lane(k), pack.basis[1].lane(k)];
+        r.mu = pack.mu.0[k];
+        if (pack.rough[k] != 0) != (r.mu != 0.) {
+            r.count = usize::MAX;
+        }
+        r.swept = pack.swept[k] != 0;
+        r.depth = pack.depth.0[k];
+        r.restitution = aux.restitution[k];
+        r.coeff = Some(SoftCoeffs {
+            mass_scale: pack.mass_scale.0[k],
+            impulse_scale: pack.impulse_scale.0[k],
+            bias_rate: pack.bias_rate.0[k],
+        });
+        if row.coeff.is_none() && r.coeff == Some(SoftCoeffs::HARD) {
+            r.coeff = None;
+        }
+        r.ids = [0, 1].map(|e| pack.ends[e][k] as usize);
+        let masses = [0, 1].map(|e| pack.inverse[e].0[k]);
+        let mut support = [0.; 4];
+        for p in 0..count.min(4) {
+            r.t[p] = [pack.t[p][0].0[k], pack.t[p][1].0[k]];
+            let f = &pack.points[p];
+            for e in 0..2 {
+                rp.points[p].wt[0][e] = f.wt[0][e].lane(k);
+                rp.points[p].wt[1][e] = f.wt[1][e].lane(k);
+            }
+            rp.points[p].kt = [f.kt[0].0[k], f.kt[1].0[k], f.kt[2].0[k]];
+        }
+        for s in 0..count.min(4) {
+            let at = pack.slot[k][s] as usize;
+            let held = &pack.slots[s];
+            r.j[at] = pack.j[s].0[k];
+            for e in 0..2 {
+                r.anchors[e][at] = aux.anchors[s][e].lane(k);
+            }
+            let point = &mut rp.points[at];
+            point.arms = [held.arms[0].lane(k), held.arms[1].lane(k)];
+            point.wn = [held.wn[0].lane(k), held.wn[1].lane(k)];
+            point.kn = held.kn.0[k];
+            point.gap = aux.raw_gap[k][s];
+            point.closing_gap = aux.closing_gap[k][s];
+            point.approach = aux.approach[k][s];
+            point.responded = pack.responded[s][k] != 0;
+            support[at] = pack.gap[s].0[k];
+        }
+        (r, rp, support, masses)
+    }
+
+    impl Shadow {
+        /// Take the step's gathered rows and bodies before any is prepared.
+        pub(crate) fn begin(&mut self, rows: &[Row], b: &[Body], c: PhysicsConfig) {
+            self.rows.clear();
+            self.rows.extend_from_slice(rows);
+            self.points.clear();
+            self.points.resize(rows.len(), RowPoints::default());
+            self.bodies.clear();
+            self.bodies.extend_from_slice(b);
+            self.threshold = c.restitution_threshold;
+        }
+
+        fn want(&self, i: usize) -> Vec<u32> {
+            let (r, rp) = (&self.rows[i], &self.points[i]);
+            let support = core::array::from_fn(|p| Row::support_gap(rp, p));
+            let masses = r.ids.map(|id| self.bodies[id].mass.inv_mass);
+            bits(r, rp, (support, masses, reach(r, rp)), self.threshold)
+        }
+
+        /// Run `scalar` on the reference's rows of group `g`, then compare its
+        /// pack, or its lone row, and its bodies; `visits` is what the group's
+        /// operation counted.
+        #[allow(clippy::too_many_arguments)]
+        pub(in crate::solver) fn group(
+            &mut self,
+            op: Op,
+            g: &Group,
+            (packs, aux, rows, points): (&mut [Pack], &mut [PackAux], &[Row], &[RowPoints]),
+            vels: &mut [BodyVel],
+            visits: u64,
+            mut scalar: impl FnMut(&mut Row, &mut RowPoints, &mut [Body]) -> u64,
+        ) {
+            let mut counted = 0;
+            for &i in g.rows() {
+                counted += scalar(&mut self.rows[i], &mut self.points[i], &mut self.bodies);
+            }
+            assert_eq!(
+                counted, visits,
+                "{op:?}: visits differ from the scalar rows"
+            );
+            let p = g.pack as usize;
+            if g.lanes {
+                let (pack, aux) = (&mut packs[p], &mut aux[p]);
+                self.perturb(op, pack, aux, vels);
+                assert!(pack.len as usize == g.rows().len(), "{op:?}: pack length");
+                for (k, &i) in g.rows().iter().enumerate() {
+                    let (r, rp, support, masses) = lane(pack, aux, k, &rows[i]);
+                    let terms = (support, masses, aux.max_arm[k]);
+                    let got = bits(&r, &rp, terms, self.threshold);
+                    assert!(
+                        aux.rows[k] as usize == i && got == self.want(i),
+                        "{op:?}: lane {k} of row {i} differs from the scalar row"
+                    );
+                }
+            } else {
+                let (i, rp) = (g.rows[0], &points[p]);
+                let support = core::array::from_fn(|q| Row::support_gap(rp, q));
+                let masses = rows[i].ids.map(|id| self.bodies[id].mass.inv_mass);
+                let terms = (support, masses, reach(&rows[i], rp));
+                let got = bits(&rows[i], rp, terms, self.threshold);
+                assert!(
+                    got == self.want(i),
+                    "{op:?}: row {i} differs from the scalar row"
+                );
+            }
+            for &i in g.rows() {
+                for id in self.rows[i].ids {
+                    self.body(op, id, vels);
+                }
+            }
+        }
+
+        fn body(&self, op: Op, id: usize, vels: &[BodyVel]) {
+            let (body, got) = (&self.bodies[id], vels[id]);
             assert!(
-                bits(copy) == bits(&rows[i]),
-                "lane row {i} differs from the scalar row"
+                [body.v, body.spin].map(vector) == [got.v, got.spin].map(vector),
+                "{op:?}: body {id} differs from the scalar rows"
             );
         }
-        let motion = |x: &Body| [x.v, x.spin].map(|v| [v.x, v.y, v.z].map(same));
-        for (id, body) in &r.bodies {
-            assert!(
-                motion(body) == motion(&b[*id]),
-                "lane body {id} differs from the scalar row"
-            );
+
+        /// Every body's velocity against the reference.
+        pub(crate) fn bodies(&self, op: Op, vels: &[BodyVel]) {
+            for id in 0..self.bodies.len() {
+                self.body(op, id, vels);
+            }
+        }
+
+        /// The step's acceleration of every body, then every body compared.
+        pub(crate) fn accelerate(&mut self, g: V, h: f32, vels: &[BodyVel]) {
+            for body in &mut self.bodies {
+                body.accelerate(g, h);
+            }
+            self.bodies(Op::Velocity, vels);
+        }
+
+        /// The bodies after the step's drift, which the reference shares.
+        pub(crate) fn drifted(&mut self, b: &[Body]) {
+            self.bodies.clear();
+            self.bodies.extend_from_slice(b);
+        }
+
+        /// The held supports' relaxation on the reference's rows and bodies.
+        pub(crate) fn held(&mut self, ccd: &mut crate::ccd::Drift, vels: &[BodyVel]) {
+            let (rows, points) = (&self.rows, &self.points);
+            let load = |r: usize| rows[r].bears_load(&points[r]);
+            ccd.relax_held_supports(&mut self.bodies, rows, |k| k, load);
+            self.bodies(Op::Bounce, vels);
+        }
+
+        /// The impulses the step leaves in its rows.
+        pub(crate) fn finish(&self, rows: &[Row]) {
+            for (i, (got, want)) in rows.iter().zip(&self.rows).enumerate() {
+                let held = |r: &Row| (r.j.map(same), r.t.map(|t| t.map(same)));
+                assert!(held(got) == held(want), "row {i} keeps other impulses");
+            }
+        }
+
+        fn perturb(&mut self, op: Op, pack: &mut Pack, aux: &mut PackAux, vels: &mut [BodyVel]) {
+            let Some((seeded, k)) = self.seed else {
+                return;
+            };
+            if seeded != op || k >= pack.len as usize {
+                return;
+            }
+            self.seed = None;
+            let flip = |x: &mut f32| *x = f32::from_bits(x.to_bits() ^ 1);
+            match op {
+                Op::Prepare if self.reach_seed => flip(&mut aux.max_arm[k][0]),
+                Op::Prepare => flip(&mut pack.slots[0].kn.0[k]),
+                Op::Refresh => flip(&mut aux.raw_gap[k][0]),
+                Op::Capture => aux.closing_gap[k][0] = !aux.closing_gap[k][0],
+                Op::Warm => flip(&mut pack.t[0][0].0[k]),
+                Op::Velocity | Op::RelaxFirst | Op::Relax => flip(&mut pack.j[0].0[k]),
+                Op::Bounce => flip(&mut vels[pack.ends[1][k] as usize].v.x),
+            }
         }
     }
 }

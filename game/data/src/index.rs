@@ -406,6 +406,154 @@ impl<K, V> OrderedMap<K, V> {
     }
 }
 
+fn reserve_merge<T>(values: &mut Vec<T>, rows: usize) {
+    let capacity = if rows >= 32 {
+        rows.saturating_add(32)
+    } else {
+        rows
+    };
+    values.reserve(capacity.saturating_sub(values.len()));
+}
+
+impl Tree {
+    /// Builds an AVL tree whose slots are the positions in an ordered value slab.
+    fn ordered_subtree(&mut self, start: u32, end: u32) -> u32 {
+        if start == end {
+            return NONE;
+        }
+        let mid = start + (end - start) / 2;
+        let left = self.ordered_subtree(start, mid);
+        let right = self.ordered_subtree(mid + 1, end);
+        let at = self.nodes.len() as u32;
+        self.nodes.push(Node {
+            key: 0,
+            slot: mid,
+            left,
+            right,
+            height: (u32::BITS - (end - start).leading_zeros()) as u8,
+        });
+        self.slot_to_node[mid as usize] = at;
+        at
+    }
+
+    fn index_ordered_values(&mut self, count: usize) {
+        if count > self.limit() as usize {
+            crate::refusal::index_full(self.limit());
+        }
+        self.nodes.clear();
+        self.free.clear();
+        reserve_merge(&mut self.nodes, count);
+        self.slot_to_node.clear();
+        reserve_merge(&mut self.slot_to_node, count);
+        self.slot_to_node.resize(count, 0);
+        self.root = self.ordered_subtree(0, count as u32);
+        self.len = count;
+        self.add_moves(3 * count as u64);
+        #[cfg(debug_assertions)]
+        if self.fault == IndexFault::SortedVec {
+            self.sorted.clear();
+            self.sorted.extend((0..count as u32).map(|slot| (0, slot)));
+        }
+    }
+}
+
+impl<K: Ord + Clone, V: Clone> OrderedMap<K, V> {
+    /// Replaces this spare with the source and a nondecreasing run.
+    /// Each arrival receives the nearest preceding source entry, the lower
+    /// bound in the source, and whether that bound is an exact match.
+    /// Equal arrivals share one entry with the last assigned value.
+    pub fn merge_at<'a, T>(
+        &mut self,
+        source: &Self,
+        count: usize,
+        arrivals: impl Iterator<Item = (&'a K, T)>,
+        mut assign: impl FnMut(&K, T, Option<(&K, &V)>, Option<(&K, &V)>, bool) -> V,
+    ) where
+        K: 'a,
+    {
+        let mut held = source.iter();
+        let mut before = None;
+        let mut next = held.next();
+        let mut previous_bounds = (None, None, false);
+        self.values.clear();
+        reserve_merge(&mut self.values, source.len().saturating_add(count));
+        for (key, arrival) in arrivals {
+            let start = self.values.len();
+            let mut equal = false;
+            while let Some((old, value)) = next {
+                #[cfg(debug_assertions)]
+                self.tree.comparisons.set(self.tree.comparisons.get() + 1);
+                match old.cmp(key) {
+                    Ordering::Less => {
+                        self.values.push((old.clone(), value.clone()));
+                        before = next;
+                        next = held.next();
+                    }
+                    order => {
+                        equal = order == Ordering::Equal;
+                        break;
+                    }
+                }
+            }
+            // With no source key separating these arrivals they may name the same entry.
+            let same_gap = !equal && self.values.len() == start;
+            if let Some((last, value)) = self.values.last_mut().filter(|_| same_gap) {
+                #[cfg(debug_assertions)]
+                self.tree.comparisons.set(self.tree.comparisons.get() + 1);
+                if last == key {
+                    let (preceding, bound, matched) = previous_bounds;
+                    *value = assign(key, arrival, preceding, bound, matched);
+                    continue;
+                }
+            }
+            previous_bounds = (before, next, equal);
+            self.values
+                .push((key.clone(), assign(key, arrival, before, next, equal)));
+            if equal {
+                before = next;
+                next = held.next();
+            }
+        }
+        self.values.extend(
+            next.into_iter()
+                .chain(held)
+                .map(|(k, v)| (k.clone(), v.clone())),
+        );
+        self.tree.index_ordered_values(self.values.len());
+    }
+
+    /// Replaces this spare with the source and its sorted insertions, keeping the last
+    /// value for each repeated key.
+    pub fn merge_sorted(&mut self, source: &Self, arrivals: &[(K, V)]) {
+        let packed = source.tree.nodes.len() == source.len() && source.tree.free.is_empty();
+        #[cfg(debug_assertions)]
+        let packed =
+            packed && self.tree.fault == IndexFault::None && source.tree.fault == IndexFault::None;
+        if arrivals.is_empty() && packed {
+            if source.len() > self.tree.limit() as usize {
+                crate::refusal::index_full(self.tree.limit());
+            }
+            reserve_merge(&mut self.values, source.len());
+            reserve_merge(&mut self.tree.nodes, source.len());
+            reserve_merge(&mut self.tree.slot_to_node, source.len());
+            self.values.clone_from(&source.values);
+            self.tree.nodes.clone_from(&source.tree.nodes);
+            self.tree.slot_to_node.clone_from(&source.tree.slot_to_node);
+            self.tree.free.clear();
+            self.tree.root = source.tree.root;
+            self.tree.len = source.len();
+            self.tree.add_moves(3 * source.len() as u64);
+            return;
+        }
+        self.merge_at(
+            source,
+            arrivals.len(),
+            arrivals.iter().map(|(k, v)| (k, v)),
+            |_, value, _, _, _| value.clone(),
+        );
+    }
+}
+
 /// An ordered set over the shared balanced index.
 pub struct OrderedSet<K>(OrderedMap<K, ()>);
 #[rustfmt::skip] impl<K: Ord> Default for OrderedSet<K> { fn default() -> Self { Self::new() } }
@@ -428,3 +576,86 @@ pub struct OrderedSet<K>(OrderedMap<K, ()>);
 pub type SortedMap<K, V> = OrderedMap<K, V>;
 /// A bounded set sharing the engine's one ordered index.
 pub type SortedSet<K> = OrderedSet<K>;
+
+#[cfg(all(test, debug_assertions))]
+mod dense_copy {
+    use super::*;
+
+    #[test]
+    fn repeated_arrivals_receive_the_same_source_neighbours() {
+        let mut held = OrderedMap::new();
+        held.insert(2, 20);
+        held.insert(4, 40);
+        let keys = [1, 1, 2, 2, 2, 3, 3, 5, 5];
+        let mut spare = OrderedMap::new();
+        spare.merge_at(
+            &held,
+            keys.len(),
+            keys.iter().zip(0..),
+            |key, value, before, next, equal| {
+                assert_eq!(before, held.predecessor(key));
+                assert_eq!(next, held.lower_bound(key));
+                assert_eq!(equal, held.contains_key(key));
+                value
+            },
+        );
+        assert!(spare
+            .iter()
+            .map(|(&k, &v)| (k, v))
+            .eq([(1, 1), (2, 4), (3, 6), (4, 40), (5, 8)]));
+    }
+
+    #[test]
+    fn sparse_insertions_after_a_merge_leave_the_key_storage_in_place() {
+        for n in [128, 1024] {
+            for packed in [false, true] {
+                let mut merged = OrderedMap::new();
+                let arrivals: Vec<_> = (0..n).map(|key| (key, ())).collect();
+                merged.merge_sorted(&OrderedMap::new(), &arrivals);
+                let mut spare = OrderedMap::new();
+                spare.merge_sorted(&merged, &[]);
+                for map in [&mut merged, &mut spare] {
+                    if packed {
+                        map.values.shrink_to_fit();
+                        map.tree.nodes.shrink_to_fit();
+                        map.tree.slot_to_node.shrink_to_fit();
+                    }
+                    let before = map.moves();
+                    for key in n..n + 8 {
+                        map.insert(key, ());
+                    }
+                    let moved = map.moves() - before;
+                    assert_eq!(
+                        moved > 64,
+                        packed,
+                        "{n} held, eight arrivals: {moved} moves"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_dense_copy_keeps_the_existing_tree_shape() {
+        for n in [128, 1024] {
+            let mut source = OrderedMap::new();
+            for key in (0..n).rev() {
+                source.insert(key, key * 2);
+            }
+            for walk in [false, true] {
+                if walk {
+                    source.set_fault(IndexFault::AllocatingWalk);
+                }
+                source.tree.visited.set(0);
+                let mut spare = OrderedMap::new();
+                spare.merge_sorted(&source, &[]);
+                assert_eq!(source.tree.visited.get() > 0, walk);
+                assert!(spare
+                    .iter()
+                    .map(|(k, v)| (*k, *v))
+                    .eq((0..n).map(|k| (k, k * 2))));
+                assert_eq!(spare.remove(&(n / 2)), Some(n));
+            }
+        }
+    }
+}

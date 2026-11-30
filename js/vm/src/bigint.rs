@@ -347,6 +347,12 @@ impl Realm {
         let x = self.to_number(x, host)?;
         let y = self.to_number(y, host)?;
         Ok(match op {
+            #[cfg(all(test, debug_assertions))]
+            Op::BitAnd | Op::BitOr | Op::BitXor | Op::Shl | Op::Shr | Op::UShr
+                if self.general_loop =>
+            {
+                super::loop_differential::reference::bitwise(op, x, y)
+            }
             Op::BitAnd | Op::BitOr | Op::BitXor | Op::Shl | Op::Shr | Op::UShr => {
                 dispatch::bitwise(op as u8, x, y)
             }

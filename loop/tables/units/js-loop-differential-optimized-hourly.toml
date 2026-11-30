@@ -1,0 +1,8 @@
+check = "cargo test --locked --release -p exact-js-vm --lib loop_differential"
+
+gate = false
+
+package = "exact-js-vm"
+paths = ["js/vm", "js/vm-api", "js/compile", "js/syntax"]
+
+reason = "The run loop's differential in an optimized build, which compiles the loop's text in `dispatch` where an unoptimized build compiles it as a function: the ordinary cases against that build's general path, the readings both builds must compute and a seeded loop that computes others, in under a minute."

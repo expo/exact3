@@ -50,9 +50,12 @@ fn painted_button_incremental_layout_equals_fresh() {
             let (tree, root, keys) = button(count, None);
             let mut job = session(tree);
             run(&mut job, root, 500, 8);
-            job.write(move |tree| {
-                tree.set_style(keys[edit as usize], sized(10. + (edit % 7) as f32, 5.));
-            });
+            assert_eq!(
+                job.write(move |tree| {
+                    tree.set_style(keys[edit as usize], sized(10. + (edit % 7) as f32, 5.));
+                }),
+                WriteDisposition::Applied
+            );
             let got = run(&mut job, root, 500, 8).root;
 
             let (mut tree, fresh_root, fresh_keys) = button(count, Some(edit));
@@ -97,7 +100,10 @@ fn painted_button_counts_each_translation_once_per_layout() {
             |initial, cached, edited| initial == children && cached == 0 && edited == children;
         let initial = placements(&mut job, root);
         let cached = placements(&mut job, root);
-        job.write(move |tree| tree.set_style(keys[0], sized(10., 5.)));
+        assert_eq!(
+            job.write(move |tree| tree.set_style(keys[0], sized(10., 5.))),
+            WriteDisposition::Applied
+        );
         let edited = placements(&mut job, root);
         println!(
             "{children} children: {initial} initial, {cached} cached, {edited} after edit; {:?}",
@@ -106,7 +112,10 @@ fn painted_button_counts_each_translation_once_per_layout() {
         assert!(law(initial, cached, edited));
 
         // A second forced reflow repeats the translations for the same input.
-        job.write(move |tree| tree.touch(root));
+        assert_eq!(
+            job.write(move |tree| tree.touch(root)),
+            WriteDisposition::Applied
+        );
         let repeated = placements(&mut job, root);
         assert!(!law(initial, cached, edited + repeated));
     }
@@ -272,7 +281,10 @@ mod fitted {
         let cold = count(&mut job);
         let cached = count(&mut job);
         let last = *keys.last().unwrap();
-        job.write(move |tree| tree.set_style(last, sized(31., 3.)));
+        assert_eq!(
+            job.write(move |tree| tree.set_style(last, sized(31., 3.))),
+            WriteDisposition::Applied
+        );
         let edited = count(&mut job);
         [cold, cached, edited]
     }
@@ -360,7 +372,10 @@ mod fitted {
             kinds[kind] += 1;
             if let Some(edit) = edit {
                 let (keys, applied) = (shared.clone(), edit.clone());
-                job.write(move |tree| apply(tree, button, &mut keys.borrow_mut(), &applied));
+                assert_eq!(
+                    job.write(move |tree| apply(tree, button, &mut keys.borrow_mut(), &applied)),
+                    WriteDisposition::Applied
+                );
                 log.push(edit);
             }
             let (id, _) = lay_out(&mut job, root, width);

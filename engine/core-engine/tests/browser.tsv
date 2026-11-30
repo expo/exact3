@@ -5,7 +5,7 @@ cases/776/a child's margin stays inside the centred box	equal	4/4
 cases/776/align-content does not move it	equal	4/4	
 cases/776/padding	equal	8/8	
 cases/776/min-height	equal	8/8	
-cases/776/border-box with padding and border	refused	-	paint.border-current-colour
+cases/776/border-box with padding and border	equal	8/8	
 cases/776/a nested block is centred whole	equal	8/8	
 cases/776/a flex button is a row that starts its items	equal	12/12	
 cases/776/a flex column button centres by justify-content	equal	4/4	
@@ -15,7 +15,7 @@ cases/776/stretched in a grid	equal	8/8
 cases/776/an absolute child's static position follows the centred content	equal	8/8	
 cases/776/a lone absolute child's static position is the centre	equal	4/4	
 cases/776/a text label	unstated	-	the recorded option button_advance_em
-cases/622/calc	refused	-	value.style.height value.style.margin_left value.style.padding_left value.style.width
+cases/622/calc	equal	12/12	
 cases/921/width:150px;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr))	refused	-	style.grid_template_columns
 cases/921/width:650px;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr))	refused	-	style.grid_template_columns
 cases/921/width:650px;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))	refused	-	style.grid_template_columns
@@ -77,7 +77,7 @@ columns/391/4	refused	-	style.column_count
 columns/391/5	refused	-	style.column_count
 columns/391/6	refused	-	style.column_count
 columns/391/7	refused	-	style.column_count
-columns/391/8	refused	-	paint.border-current-colour style.column_count
+columns/391/8	refused	-	style.column_count
 columns/391/9	refused	-	style.column_count
 columns/391/10	refused	-	style.column_count
 columns/391/11	refused	-	style.column_count style.column_fill
@@ -1496,8 +1496,8 @@ flex/793/block stretch	unstated	-	node type Text
 flex/828/1	unstated	-	node type Text
 flex/570/a newly mounted block ignores order	unstated	-	the recorded option offer
 flex/570/a newly mounted block ignores order [2]	unstated	-	the recorded option offer
-flex/173/display:grid;grid-template-rows:200px;align-items:end;width:100px;height:100px	unstated	-	node type Text
-flex/173/display:grid;grid-template-columns:200px;justify-items:end;width:40px;height:100px	unstated	-	node type Text
+flex/173/display:grid;grid-template-rows:200px;align-items:end;width:100px;height:100px	unstated	-	the recorded option raw_content
+flex/173/display:grid;grid-template-columns:200px;justify-items:end;width:40px;height:100px	unstated	-	the recorded option raw_content
 flex/51/height:100px;align-items:end	unstated	-	the recorded option anonymous
 flex/51/height:100px;align-items:center;grid-template-rows:10px	unstated	-	the recorded option anonymous
 flex/51/height:100px;align-items:stretch	unstated	-	the recorded option anonymous
@@ -1659,8 +1659,8 @@ ratio/555/flex row: ratio item with width	refused	-	style.aspect_ratio
 ratio/555/flex column: auto 4/3 box	refused	-	style.aspect_ratio
 ratio/350/content-box padding: ratio of the content box	refused	-	style.aspect_ratio
 ratio/350/border-box padding: ratio of the border box	refused	-	style.aspect_ratio
-ratio/350/content-box border	refused	-	paint.border-current-colour style.aspect_ratio
-ratio/350/border-box border	refused	-	paint.border-current-colour style.aspect_ratio
+ratio/350/content-box border	refused	-	style.aspect_ratio
+ratio/350/border-box border	refused	-	style.aspect_ratio
 ratio/350/border-box, auto 2/1: ratio of the content box	refused	-	style.aspect_ratio
 ratio/350/content-box, auto 2/1	refused	-	style.aspect_ratio
 ratio/350/degenerate 0 behaves as auto	refused	-	style.aspect_ratio

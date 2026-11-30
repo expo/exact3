@@ -44,5 +44,17 @@ path = "tests/fixtures/core_host.rs"
 name = "all-host"
 path = "tests/fixtures/all_host.rs"
 
+[[example]]
+name = "notes-host"
+path = "tests/fixtures/notes_host.rs"
+
+[[example]]
+name = "navigation-host"
+path = "tests/fixtures/navigation_host.rs"
+
+[[example]]
+name = "kept-host"
+path = "tests/fixtures/kept_host.rs"
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_canvas_images)', 'cfg(exact_canvas_draw)', 'cfg(exact_native)', 'cfg(exact_vectors)', 'cfg(exact_app_calls)', 'cfg(exact_canvas_field_events)', 'cfg(exact_slot_tests)'] }

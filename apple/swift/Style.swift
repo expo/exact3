@@ -42,6 +42,7 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   #endif
   let clipped =
     mask.flatMap { m in m.path.map { !$0.contains(view.layer.convert(point, to: m)) } } ?? false
+  var scrollSurface: UIView?
   for child in clipped ? [] : view.subviews.reversed() {
     let p = child.convert(point, from: view)
     if let hit =
@@ -49,12 +50,23 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
       ? sceneHit(child, p, event) : child.hitTest(p, with: event)
     {
       #if VISUAL_STYLE
-        if cssCanReceive(hit) { return hit }
-      #else
-        return hit
+        guard cssCanReceive(hit) else { continue }
       #endif
+      let panSurface = (event?.type ?? .touches) == .touches && isSceneScrollSurface(hit)
+      if (!panSurface && scrollSurface == nil)
+        || sequence(first: hit, next: \.superview).prefix(while: { $0 !== view }).contains(where: {
+          $0 is UIControl
+        })
+      {
+        return hit
+      }
+      if panSurface {
+        // Keep the front scroll surface for a pan when no control takes the hit.
+        scrollSurface = scrollSurface ?? hit
+      }
     }
   }
+  if let scrollSurface { return scrollSurface }
   #if HOVER
     if let hover = view.gestureRecognizers?.first(where: { $0 is SceneHover }) as? SceneHover,
       let host = hover.host, let node = host.snapshot?.node(UInt32(clamping: view.tag))

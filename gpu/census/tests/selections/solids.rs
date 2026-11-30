@@ -1,6 +1,6 @@
 //! The lit producer's family: its cascades, lamps, panes, every set of model
-//! picture pools a catalogue gives, animated models, its shadows' side, and every
-//! fault and lamp seed a development build plants.
+//! picture pools a catalogue gives, animated models with and without sockets, its
+//! shadows' side, and every fault and lamp seed a development build plants.
 use super::drive::{Groups, case, generate};
 #[cfg(debug_assertions)]
 use exact_game_3d::ClusterFault;
@@ -205,9 +205,10 @@ fn assets(mask: usize) -> Option<ModelAssets> {
 }
 
 /// The axes: cascades, lamps, panes, models (none, or a catalogue's pool set),
-/// animation, the shadows' side, the fault and the lamp seed.
+/// animation (none, palettes, or palettes with sockets), the shadows' side, the
+/// fault and the lamp seed.
 fn axes() -> [usize; 8] {
-    [5, 2, 2, 1 + (1 << pools().len()), 2, 2, 1 + 45, 1 + 6]
+    [5, 2, 2, 1 + (1 << pools().len()), 3, 2, 1 + 45, 1 + 6]
 }
 
 pub fn family(groups: &mut Groups) {
@@ -215,13 +216,15 @@ pub fn family(groups: &mut Groups) {
         let name = case("solids", p);
         let p = p.clone();
         groups.register(&name, move |r| {
+            // Sockets take their lamps after the producer is made (`socket_lamps`).
+            let socketed = p[3] > 0 && p[4] == 2;
             let mut s = Solids::new();
             s.shape(Shape::plane(1., 1.));
             if p[0] > 0 {
                 let side = [16, 1024][p[5]];
                 s.shadows(Shadows::new().cascades(p[0] as u32).size(side));
             }
-            if p[1] == 1 {
+            if p[1] == 1 && !socketed {
                 s.lamps();
             }
             if p[2] == 1 {
@@ -232,7 +235,7 @@ pub fn family(groups: &mut Groups) {
                 s.inject(FAULTS[p[6] - 1]);
             }
             #[cfg(debug_assertions)]
-            if p[7] > 0 {
+            if p[7] > 0 && !socketed {
                 s.cluster_seed(LAMP_SEEDS[p[7] - 1]);
             }
             let models = (p[3] > 0).then(|| assets(p[3] - 1).expect("a catalogue"));
@@ -240,6 +243,17 @@ pub fn family(groups: &mut Groups) {
                 (Some(m), 1) => {
                     let (animated, _state) = s.animated_models(m, 1, 4).unwrap();
                     r.add(animated);
+                }
+                (Some(m), 2) => {
+                    let (mut socketed, _state) = s.socket_models(m, 1, 4).unwrap();
+                    if p[1] == 1 {
+                        socketed.socket_lamps();
+                    }
+                    #[cfg(debug_assertions)]
+                    if p[7] > 0 {
+                        socketed.cluster_seed(LAMP_SEEDS[p[7] - 1]);
+                    }
+                    r.add(socketed);
                 }
                 (Some(m), _) => {
                     s.models(m);

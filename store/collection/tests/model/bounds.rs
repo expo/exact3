@@ -240,7 +240,8 @@ fn repeat_at_exhaustion_does_not_wrap_to_a_new_head() {
         engine.resume(CHAT).unwrap(),
         Resume {
             head: u64::MAX,
-            tokens: vec![0, 255]
+            tokens: vec![0, 255],
+            durable: true,
         }
     );
 }

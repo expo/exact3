@@ -87,6 +87,11 @@ impl Manifest<'_> {
             p.intl.is_some(),
             "Providers.intl = Some(&exact_js_intl::EN) or a matching locale slice",
         );
+        check(
+            StructuredClone,
+            p.cloner.is_some(),
+            "Providers.cloner = Some(&exact_js_structured_clone::StructuredClone)",
+        );
         let missing = required & !self.grants();
         for unit in [
             RegExp,

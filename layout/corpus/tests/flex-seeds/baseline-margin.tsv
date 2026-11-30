@@ -1,0 +1,49 @@
+flex-item-margins	Column Ltr Nowrap FlexEnd Baseline Percent(7) Px(-2)	1 x 562 128
+flex-item-margins	Column Ltr WrapReverse Normal Baseline Px(5) Px(4)	1 x -1728 -1472
+flex-item-margins	ColumnReverse Rtl WrapReverse SpaceBetween Baseline Px(5) Px(4)	2 x 1707 1387
+flex-item-margins	ColumnReverse Rtl WrapReverse Start Baseline Px(5) Px(4)	1 x 384 64
+flex-item-margins	Row Ltr Nowrap Center Baseline Percent(7) Px(-2)	1 y 1202 1088
+flex-item-margins	Row Ltr WrapReverse SpaceBetween Baseline Px(5) Px(4)	1 y 3200 3456
+flex-item-margins	Row Ltr WrapReverse Start Baseline Px(5) Px(4)	2 y 2027 2283
+flex-item-margins	RowReverse Rtl Nowrap Normal Baseline Percent(7) Px(4)	1 y 5682 5248
+flex-item-margins	RowReverse Rtl Nowrap Stretch Baseline Percent(7) Px(4)	1 y 946 832
+flex-item-margins	baseline line WrapReverse Ltr bottom -2	0 height 2752 2880
+flex-item-margins	baseline line WrapReverse Ltr bottom 4	0 height 3136 2880
+flex-item-margins	baseline line WrapReverse Rtl bottom -2	0 height 2752 2880
+flex-item-margins	baseline line WrapReverse Rtl bottom 4	0 height 3136 2880
+flex-item-margins	block Row Center Baseline Ltr height 18 text false Nowrap	1 y 640 320
+flex-item-margins	block Row Center Baseline Ltr height 18 text false Wrap	1 y 640 320
+flex-item-margins	block Row Center Baseline Ltr height 18 text true WrapReverse	1 y 2816 2688
+flex-item-margins	block Row Center Baseline Ltr height 91 text false Nowrap	1 y 5312 4992
+flex-item-margins	block Row Center Baseline Ltr height 91 text false Wrap	1 y 5312 4992
+flex-item-margins	block Row Center Baseline Ltr height 91 text true WrapReverse	1 y -1856 -1984
+flex-item-margins	block Row Center Baseline Rtl height 18 text false Nowrap	1 y 640 320
+flex-item-margins	block Row Center Baseline Rtl height 18 text false Wrap	1 y 640 320
+flex-item-margins	block Row Center Baseline Rtl height 18 text true WrapReverse	1 y 2816 2688
+flex-item-margins	block Row Center Baseline Rtl height 91 text false Nowrap	1 y 5312 4992
+flex-item-margins	block Row Center Baseline Rtl height 91 text false Wrap	1 y 5312 4992
+flex-item-margins	block Row Center Baseline Rtl height 91 text true WrapReverse	1 y -1856 -1984
+flex-item-margins	inline Column Center Baseline Ltr width 123 text false Nowrap	1 x 320 0
+flex-item-margins	inline Column Center Baseline Ltr width 123 text false Wrap	1 x 320 0
+flex-item-margins	inline Column Center Baseline Ltr width 123 text false WrapReverse	1 x -1536 -1664
+flex-item-margins	inline Column Center Baseline Ltr width 123 text true Nowrap	1 x 320 0
+flex-item-margins	inline Column Center Baseline Ltr width 123 text true Wrap	1 x 320 0
+flex-item-margins	inline Column Center Baseline Ltr width 123 text true WrapReverse	1 x -1536 -1664
+flex-item-margins	inline Column Center Baseline Ltr width 26 text false Nowrap	1 x 320 0
+flex-item-margins	inline Column Center Baseline Ltr width 26 text false Wrap	1 x 320 0
+flex-item-margins	inline Column Center Baseline Ltr width 26 text false WrapReverse	1 x 4672 4544
+flex-item-margins	inline Column Center Baseline Ltr width 26 text true Nowrap	1 x 320 0
+flex-item-margins	inline Column Center Baseline Ltr width 26 text true Wrap	1 x 320 0
+flex-item-margins	inline Column Center Baseline Ltr width 26 text true WrapReverse	1 x 4672 4544
+flex-item-margins	inline Column Center Baseline Rtl width 123 text false Nowrap	1 x -1536 -1664
+flex-item-margins	inline Column Center Baseline Rtl width 123 text false Wrap	1 x -1536 -1664
+flex-item-margins	inline Column Center Baseline Rtl width 123 text false WrapReverse	1 x 320 0
+flex-item-margins	inline Column Center Baseline Rtl width 123 text true Nowrap	1 x -1536 -1664
+flex-item-margins	inline Column Center Baseline Rtl width 123 text true Wrap	1 x -1536 -1664
+flex-item-margins	inline Column Center Baseline Rtl width 123 text true WrapReverse	1 x 320 0
+flex-item-margins	inline Column Center Baseline Rtl width 26 text false Nowrap	1 x 4672 4544
+flex-item-margins	inline Column Center Baseline Rtl width 26 text false Wrap	1 x 4672 4544
+flex-item-margins	inline Column Center Baseline Rtl width 26 text false WrapReverse	1 x 320 0
+flex-item-margins	inline Column Center Baseline Rtl width 26 text true Nowrap	1 x 4672 4544
+flex-item-margins	inline Column Center Baseline Rtl width 26 text true Wrap	1 x 4672 4544
+flex-item-margins	inline Column Center Baseline Rtl width 26 text true WrapReverse	1 x 320 0

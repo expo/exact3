@@ -1092,7 +1092,7 @@ fn hourly_every_failed_operation_keeps_the_api_promises() {
 fn a_full_run_slice_refuses_before_the_first_append() {
     let histories = histories();
     let long = histories.iter().find(|h| h.name == "long").unwrap();
-    let reproduction = "long 0 space#263 full";
+    let reproduction = "long 0 space#264 full";
     let (_, step, class, nth, kind) = parse(reproduction);
     let (found, runs) = explore(long, Some(&[(step, class, nth, kind)]), Some(1));
     assert_eq!(runs, 1);

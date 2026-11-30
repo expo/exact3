@@ -1399,7 +1399,10 @@ fn standalone_roots_resolve_positioned_children_after_nested_use() {
         );
         // Invalidate only the ancestor; its child asks the nested question again.
         let style = job.tree().style(outer).clone();
-        job.write(move |tree| tree.set_style(outer, style));
+        assert_eq!(
+            job.write(move |tree| tree.set_style(outer, style)),
+            WriteDisposition::Applied
+        );
         job.start(outer, space(200), Solver::Block).unwrap();
         let id = finish(&mut job, 1).root;
         let again = placements(job.arena(), id);

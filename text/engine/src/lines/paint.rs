@@ -3,7 +3,9 @@ use super::*;
 use crate::shaping::{Edges, IsolatedShape, LineSource};
 use std::ops::Range;
 mod alignment;
+mod ends;
 use alignment::{Alignment, Attachment, Extent};
+use ends::Ends;
 
 #[derive(Default, Clone)]
 struct Slot {
@@ -20,7 +22,7 @@ struct Slot {
     measured: bool,
 }
 fn extents(m: FontMetrics, s: &TextStyle) -> Extent {
-    let leading = s.line_height.map_or(f64::from(m.line_gap), |h| {
+    let leading = s.used_line_height().map_or(f64::from(m.line_gap), |h| {
         h.to_f64() - f64::from(m.ascent + m.descent)
     });
     let above = f64::from(m.ascent) + (leading * 0.5).floor();
@@ -97,6 +99,11 @@ pub(super) struct PaintJob {
     first: usize,
     fit_end: usize,
     ink_end: usize,
+    /// Where the line's trailing white space, and the out-of-flow places
+    /// among it, begin.
+    places: usize,
+    /// The byte after the soft hyphen the line ends at, when it takes one.
+    hyphen_end: Option<usize>,
     cursor: usize,
     run: usize,
     run_start: usize,
@@ -142,6 +149,19 @@ pub(super) struct PaintJob {
     alignment_lookups: usize,
     #[cfg(test)]
     justification_corrections: usize,
+    /// The walk in progress of the three that find where the line's
+    /// content, its trailing white space and its last places end, in a
+    /// paragraph that has a place: each reads one cell a step, before the
+    /// line's own steps.
+    ends: Option<Ends>,
+    /// White space trails before the places that end the line.
+    space: bool,
+    /// Cells each of the three walks has read.
+    #[cfg(test)]
+    end_reads: [usize; 3],
+    /// The seed for the slice bound: a walk run to its end in one step.
+    #[cfg(test)]
+    whole_walk: Option<usize>,
     /// The seed for the lookup count: a lookup at every cell of every box.
     #[cfg(test)]
     lookup_every_cell: bool,
@@ -177,16 +197,18 @@ impl PaintJob {
     ) -> Self {
         let end = p.flow.index(b.byte);
         let first = p.trim_start[start].min(end);
+        // An out-of-flow box's place is no content of its line: white space
+        // that would trail without it trails before it (CSS Text 3 §4.1.3).
+        // The place stays on the line only where that space fits, so the
+        // measure counts the space and the painted line does not. The line's
+        // content ends before the last run of trailing white space and
+        // places, however they alternate.
+        // In a paragraph with no place the line's content ends where its
+        // trailing white space is trimmed, and no cell is read to find it.
+        // With one, three walks back from the line's end find it, a cell a
+        // step (`find_ends`).
         let fit_end = p.trim_end[end].max(first);
-        let leading_and_trailing = p.styles[0].white_space == WhiteSpace::BreakSpaces
-            && fit_end > first
-            && p.flow.cells[first].ch == ' '
-            && p.flow.cells[fit_end - 1].ch == ' ';
-        let skipped_space = if p.bases[start] == 1 && !leading_and_trailing {
-            first
-        } else {
-            fit_end.saturating_sub(1)
-        };
+        let space = fit_end < end;
         let root = extents(p.strut, &p.styles[0]);
         Self {
             phase: Phase::Trim,
@@ -194,6 +216,8 @@ impl PaintJob {
             end,
             first,
             fit_end,
+            places: fit_end,
+            hyphen_end: None,
             ink_end: end,
             cursor: 0,
             run: p
@@ -210,7 +234,7 @@ impl PaintJob {
             used: 0.,
             available,
             spaces: 0,
-            skipped_space,
+            skipped_space: 0,
             share: 0.,
             break_spaces_text: p.styles[0].white_space == WhiteSpace::BreakSpaces,
             leading_end: first,
@@ -240,6 +264,12 @@ impl PaintJob {
             alignment_lookups: 0,
             #[cfg(test)]
             justification_corrections: 0,
+            ends: Some(Ends::Content { stepped: false }),
+            space,
+            #[cfg(test)]
+            end_reads: [0; 3],
+            #[cfg(test)]
+            whole_walk: None,
             #[cfg(test)]
             lookup_every_cell: false,
         }
@@ -256,6 +286,9 @@ impl PaintJob {
                 #[cfg(test)]
                 {
                     self.steps += 1;
+                }
+                if self.find_ends(p) {
+                    continue;
                 }
                 if self.step(p, shaper) {
                     return Poll::Ready(self.finish(p));
@@ -282,7 +315,9 @@ impl PaintJob {
             Phase::Trim => {
                 if self.ink_end > self.fit_end {
                     let c = &p.flow.cells[self.ink_end - 1];
+                    // A place is passed whatever its own `white-space`.
                     if c.kind == ItemKind::ForcedBreak
+                        || (c.kind.place() && p.settings.applies(PlaceRule::TrailingTrim))
                         || whitespace::phase_two(p.styles[c.style].white_space)
                             != whitespace::Trailing::Hang
                     {
@@ -575,9 +610,7 @@ impl PaintJob {
         let edges = Edges {
             join_start: joining && joined(range.start),
             join_end: joining && joined(range.end),
-            hyphen: range.end == self.b.byte
-                && self.b.byte < p.flow.text.len()
-                && p.flow.text[..self.b.byte].ends_with('\u{ad}'),
+            hyphen: Some(range.end) == self.hyphen_end,
         };
         self.phase = match cache.line_source(
             &p.styles[cache.run.style],
@@ -653,7 +686,7 @@ impl PaintJob {
                 || run_of(p, i) == run_of(p, i - 1));
         if p.flow.cells[i].kind == ItemKind::Tab && (self.first..self.ink_end).contains(&i) {
             let t = p.tabs.binary_search_by_key(&i, |p| p.0).unwrap();
-            slot.advance = tab_advance(self.x + p.edge_width[i].0, p.tabs[t].1);
+            slot.advance = p.tabs[t].1.advance(self.x + p.edge_width[i].0);
         }
         slot.advance += p.edge_width[i].0 + p.edge_width[i].1;
         let advance = slot.advance;
@@ -735,10 +768,22 @@ impl PaintJob {
             let [first, last] = widths.map(|v| unit(v, Rounding::Ceil).to_f64());
             self.justification_edges = Some([self.x + first, self.x + first + last]);
         }
-        let hyphen =
-            self.b.byte < p.flow.text.len() && p.flow.text[..self.b.byte].ends_with('\u{ad}');
         self.phase = Phase::Visual(
-            bidi::VisualOrder::new(self.start..self.end, base, hyphen).with_paint_positions(),
+            bidi::VisualOrder::new(self.start..self.end, base, self.hyphen_end.is_some())
+                .with_paint_positions(p.settings.applies(PlaceRule::RemovedBesideNext))
+                // White space the line keeps before or among the places
+                // that end it is the line's trailing white space (UAX #9
+                // L1). Where the line removed it, a place stays beside the
+                // run it follows.
+                .with_trailing_places(
+                    if p.settings.applies(PlaceRule::Reset)
+                        && (self.places < self.fit_end || self.ink_end > self.fit_end)
+                    {
+                        self.places
+                    } else {
+                        self.end
+                    },
+                ),
         );
     }
 
@@ -925,7 +970,8 @@ mod tests {
                             ..Settings::default()
                         },
                         &mut shaper,
-                    );
+                    )
+                    .unwrap();
                     let b = *p
                         .breaks
                         .iter()
@@ -1016,6 +1062,7 @@ mod tests {
                         height: LayoutUnit::ZERO,
                         baseline: LayoutUnit::ZERO,
                         vertical_align: VerticalAlign::Baseline,
+                        out_of_flow: false,
                     },
                     count + 1..count + 2,
                     0,
@@ -1029,7 +1076,8 @@ mod tests {
                         ..Settings::default()
                     },
                     &mut shaper,
-                );
+                )
+                .unwrap();
                 let cells = count + 2;
                 let ancestry = (count + 1) * depth as usize;
                 let pieces = if depth == 0 { 0 } else { 3 };
@@ -1106,7 +1154,8 @@ mod tests {
                 &[TextStyle::default()],
                 Settings::default(),
                 &mut shaper,
-            );
+            )
+            .unwrap();
             let limit = cells + 2 * cells * depth as usize + 2 * depth as usize + 3;
             let mut paint = |duplicate_observation| {
                 let mut job =

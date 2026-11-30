@@ -1,10 +1,13 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { encodeFrame } from '../../../../gpu/ring/tests/frame-codec.mjs';
 
-const directory = new URL('./target/law-tests/', import.meta.url);
-await mkdir(directory, { recursive: true });
+// The rewritten module is written outside the tree: a blocking unit's inputs stay as they were while it runs.
+const directory = pathToFileURL(`${await mkdtemp(join(tmpdir(), 'compare-law-'))}/`);
 const source = await readFile(new URL('./upload-law.mjs', import.meta.url), 'utf8');
 const ring = new URL('../../../../gpu/ring/', import.meta.url).href;
 await writeFile(new URL('law.mjs', directory), source.replaceAll("'./ring/", `'${ring}`));

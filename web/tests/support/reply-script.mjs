@@ -37,6 +37,16 @@ export function resourceValue(node, index) {
     node.object.property.value === index;
 }
 
+export function withoutStartupRefusal(html) {
+  return editActivation(html, nodes => {
+    const activate = exactlyOne(nodes.filter(node => node.type === 'FunctionDeclaration' &&
+      node.id?.name === 'activate'), 'startup activation');
+    const refusal = exactlyOne([...syntax(activate.body)].filter(node => node.type === 'ThrowStatement' &&
+      node.argument.object?.name === 'turn' && node.argument.property?.name === 'error'), 'startup refusal');
+    return [[refusal.start, refusal.end, ';']];
+  });
+}
+
 export function editActivation(html, changes) {
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   const activations = scripts.flatMap(match => {

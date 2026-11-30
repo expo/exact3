@@ -521,7 +521,10 @@ fn grid_style_edit_matches_a_fresh_solve_and_refusal_preserves_the_old_fragment(
     let first_bytes = canonicalize_fragment_tree(job.arena(), first).to_bytes();
     let first_geometry = geometry(&job, first);
 
-    job.write(move |tree| tree.set_style(root, repeated_positioned_grid(8, Some(false))));
+    assert_eq!(
+        job.write(move |tree| tree.set_style(root, repeated_positioned_grid(8, Some(false)))),
+        WriteDisposition::Applied
+    );
     job.start(root, ConstraintSpace::default(), Solver::Grid)
         .unwrap();
     assert!(matches!(job.step(&mut Budget::new(1)), Poll::Yielded));
@@ -532,12 +535,15 @@ fn grid_style_edit_matches_a_fresh_solve_and_refusal_preserves_the_old_fragment(
         first_bytes
     );
 
-    job.write(move |tree| {
-        tree.set_style(
-            root,
-            repeated_positioned_grid(MAX_GRID_TRACKS + 1, Some(false)),
-        )
-    });
+    assert_eq!(
+        job.write(move |tree| {
+            tree.set_style(
+                root,
+                repeated_positioned_grid(MAX_GRID_TRACKS + 1, Some(false)),
+            )
+        }),
+        WriteDisposition::Applied
+    );
     job.start(root, ConstraintSpace::default(), Solver::Grid)
         .unwrap();
     let mut budget = Budget::new(128);
@@ -551,7 +557,10 @@ fn grid_style_edit_matches_a_fresh_solve_and_refusal_preserves_the_old_fragment(
         first_bytes
     );
 
-    job.write(move |tree| tree.set_style(root, repeated_positioned_grid(8, Some(false))));
+    assert_eq!(
+        job.write(move |tree| tree.set_style(root, repeated_positioned_grid(8, Some(false)))),
+        WriteDisposition::Applied
+    );
     let (replacement, _, _) = run(&mut job, root, 16);
     let (tree, fresh_root) = make(false);
     let mut fresh = LayoutJob::new(2, 1, tree, registry());
@@ -940,7 +949,10 @@ fn changing_one_cells_text_reuses_the_other_cell_fragments() {
         .map(|child| child.fragment)
         .collect();
     let edited = keys[1];
-    job.write(move |tree| tree.set_text(edited, "changed".into()));
+    assert_eq!(
+        job.write(move |tree| tree.set_text(edited, "changed".into())),
+        WriteDisposition::Applied
+    );
     let (after, _, _) = run(&mut job, root, 16);
     for (i, child) in job.arena().get(after).children.iter().enumerate() {
         assert_eq!(child.fragment == before[i], i != 1);
@@ -1294,18 +1306,21 @@ fn an_empty_auto_fit_track_is_validated_before_collapse() {
     let (tree, root, _) = fixture(source(vec![], vec![]), 0);
     let mut job = LayoutJob::new(1, 1, tree, registry());
     let (accepted, _, _) = run(&mut job, root, 1);
-    job.write(move |tree| {
-        let mut style = tree.style(root).clone();
-        style.grid_container.auto_repeat[0] = Some(GridAutoRepeat {
-            at: 0,
-            tracks: vec![GridTrackSize::MinMax(Box::new((
-                length(10.),
-                GridTrackSize::Fr(f32::NAN),
-            )))],
-            fit: true,
-        });
-        tree.set_style(root, style);
-    });
+    assert_eq!(
+        job.write(move |tree| {
+            let mut style = tree.style(root).clone();
+            style.grid_container.auto_repeat[0] = Some(GridAutoRepeat {
+                at: 0,
+                tracks: vec![GridTrackSize::MinMax(Box::new((
+                    length(10.),
+                    GridTrackSize::Fr(f32::NAN),
+                )))],
+                fit: true,
+            });
+            tree.set_style(root, style);
+        }),
+        WriteDisposition::Applied
+    );
     job.start(root, ConstraintSpace::default(), Solver::Grid)
         .unwrap();
     loop {
@@ -1467,3 +1482,6 @@ fn a_block_min_content_offer_keeps_flexible_rows_at_their_bases() {
         }
     }
 }
+
+#[path = "grid_solver/fractional_tracks.rs"]
+mod fractional_tracks;

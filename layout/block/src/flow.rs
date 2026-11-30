@@ -191,6 +191,18 @@ fn is_right(child: &BoxStyle, parent: &BoxStyle) -> bool {
         GridAlignment::Right { .. }
     )
 }
+/// Whether a block carries an alignment: its own or its parent's inline
+/// alignment, a block-axis `align-self` or a `text-align` other than start.
+/// Read only by a development frame that leaves out the rule that such a
+/// block's margins adjoin as any block's do.
+fn aligned(s: &BoxStyle, text: &TextStyle, justify: Option<(Justify, bool)>) -> bool {
+    justify.is_some()
+        || !matches!(
+            s.grid_item.align_self,
+            GridAlignment::Standard(AlignSelf::Auto | AlignSelf::Normal | AlignSelf::Stretch)
+        )
+        || text.text_align != TextAlign::Start
+}
 impl Child {
     pub fn new(
         f: &BlockFrame,
@@ -209,8 +221,14 @@ impl Child {
         let adjoins = f.adjoins && !float;
         let base = f.cursor();
         let y = if adjoins { base } else { base + sum(strut) };
+        let justify = f
+            .justify
+            .and_then(|rules| (rules.block)(s, ctx.tree.style(ctx.node)));
         // Replaced elements and measured controls have an independent flow box.
-        let bfc = separate(s) || ctx.tree.has_measured_leaf(node);
+        let bfc = separate(s)
+            || ctx.tree.has_measured_leaf(node)
+            || !f.applies(BlockRule::AlignedBlockMargins)
+                && aligned(s, ctx.tree.text_style(node), justify);
         space.new_formatting_context = bfc;
         let mut measure = space.clone();
         measure.available[0] = Available::MaxContent;
@@ -242,9 +260,7 @@ impl Child {
             attempts: 0,
             export_origin: LayoutPoint::default(),
             exports: vec![],
-            justify: f
-                .justify
-                .and_then(|rules| (rules.block)(s, ctx.tree.style(ctx.node))),
+            justify,
         })
     }
     fn reset_band(&mut self, f: &BlockFrame) {
@@ -259,7 +275,8 @@ impl Child {
     /// inline-start edge, the right one when its direction is rtl.
     fn inline_offset(&self, f: &BlockFrame, ctx: &StepContext<'_>, width: U) -> U {
         let s = ctx.tree.style(self.node);
-        let rtl = ctx.tree.style(ctx.node).writing.direction == Direction::Rtl;
+        let rtl = ctx.tree.style(ctx.node).writing.direction == Direction::Rtl
+            && f.applies(BlockRule::RightToLeftPlacement);
         if f.metrics.inner(0).is_none() {
             return self.x;
         }

@@ -218,12 +218,12 @@ impl<D: DataSource> Runner<D> {
         let result = self.as_invocation_caused(origin, id, causes, |r| {
             r.fulfill_inner(p, outcome, &mut attempted_commit)
         });
-        self.conclude(checkpoint, &result);
+        let stood = self.conclude(checkpoint, &result);
         // Its `then` is armed under the same origin, invocation and causes.
-        self.as_invocation_caused(origin, id, causes, |r| r.arm_then(result.is_ok()));
-        self.arm_next(result.is_ok());
+        self.as_invocation_caused(origin, id, causes, |r| r.arm_then(stood));
+        self.arm_next(stood);
         self.log_outcome(&what, &result);
-        if let (Some(handles), Err(_)) = (handles, &result) {
+        if let (Some(handles), false) = (handles, stood) {
             self.dispose(handles, "its commit was refused");
         }
         if let Err(e) = result {
@@ -236,7 +236,7 @@ impl<D: DataSource> Runner<D> {
             // what the host needs now is the commit that takes the target out
             // of `pending`. Admission refusal alone cannot restart a source
             // whose earlier turns may have written.
-            if self.holds(ticket) {
+            if !stood && self.holds(ticket) {
                 // Its own turn over its budget: asked again (`overrun.rs`).
                 if self.hold_overrun_reply(ticket, target, &e) {
                     return Ok(None);
@@ -299,10 +299,10 @@ impl<D: DataSource> Runner<D> {
         let left = !self.store.take_sockets().is_empty();
         let mapper = |b: &crate::SocketSend| matches!(b.origin, crate::SocketOrigin::Mapper(_));
         let replied = left || self.sockets[before..].iter().any(mapper);
-        self.conclude(checkpoint, &result);
-        crate::stream_timing::committed(result.is_ok());
-        self.as_invocation_caused(origin, id, causes, |r| r.arm_then(result.is_ok()));
-        self.arm_next(result.is_ok());
+        let stood = self.conclude(checkpoint, &result);
+        crate::stream_timing::committed(stood);
+        self.as_invocation_caused(origin, id, causes, |r| r.arm_then(stood));
+        self.arm_next(stood);
         self.log_outcome(&what, &result);
         // Or by one whose answer reopened the stream, which sends none.
         if replied && (result.is_err() || left) {
@@ -312,7 +312,7 @@ impl<D: DataSource> Runner<D> {
                 });
             self.log(sockets::refused(&crate::SocketOrigin::Mapper(name), &why));
         }
-        if let (Err(e), true) = (&result, self.holds(ticket)) {
+        if let (Err(e), true) = (&result, !stood && self.holds(ticket)) {
             let released =
                 self.release_failed_as_asked(ticket, target, crate::failure::Failure::of(e));
             return if D::numbered_subscriptions() {

@@ -18,6 +18,8 @@ pub(crate) struct Body {
     pub spin: V,
     pub momentum: Option<exact_game_physics_core::wide::Point>,
     pub prescribed_linear: V,
+    /// A zero-rate endpoint changes a collider's placed bounds in this family.
+    pub endpoint_moves: bool,
     pub wake: bool,
     pub radius: f32,
 }
@@ -77,7 +79,8 @@ impl Body {
         let prescribed = target.active == 1 && kind == 1;
         valid(target.active == 0 || prescribed, "kinematic target")?;
         if target.active == 1 {
-            b.target = Some(rigid_pose(target.pose)?);
+            let endpoint = rigid_pose(target.pose)?;
+            b.target = (endpoint != pose).then_some(endpoint);
         }
         b.pose = pose;
         if kind != 2 {
@@ -87,15 +90,20 @@ impl Body {
         b.axes = tumble::Axes::of(b.mass.inv_inertia);
         b.sync();
         if let Some(t) = b.target {
-            let q = canonical_quat(t.rotation * pose.rotation.inverse())?;
-            let axis = V::new(q.x, q.y, q.z);
-            b.spin = axis.normalize_or_zero() * (2. * atan2(axis.length(), q.w) / dt);
             b.prescribed_linear = (t.translation - pose.translation) / dt;
+            b.spin = if b.prescribed_linear == V::ZERO && t.rotation == pose.rotation {
+                V::ZERO
+            } else {
+                let q = canonical_quat(t.rotation * pose.rotation.inverse())?;
+                let axis = V::new(q.x, q.y, q.z);
+                axis.normalize_or_zero() * (2. * atan2(axis.length(), q.w) / dt)
+            };
             b.v = b.prescribed_linear + b.spin.cross(b.rot.rotate(vec3(b.mass.local_centre)));
         }
         Ok(b)
     }
     pub fn sync(&mut self) {
+        self.endpoint_moves = false;
         self.momentum = None;
         self.rot = orthonormal(self.pose.rotation);
         self.p = self.pose.translation + self.rot.rotate(vec3(self.mass.local_centre));
@@ -110,7 +118,8 @@ impl Body {
         self.rigid.motion_kind == 2
     }
     pub fn moving_prescription(&self) -> bool {
-        self.target.is_some() && (self.v != V::ZERO || self.spin != V::ZERO)
+        self.target.is_some()
+            && (self.prescribed_linear != V::ZERO || self.spin != V::ZERO || self.endpoint_moves)
     }
     pub fn awake(&self) -> bool {
         self.dynamic() && (self.saved.flags & FLAG_ASLEEP == 0 || self.force != Forces3D::default())
@@ -135,6 +144,13 @@ impl Body {
     }
     pub fn centre_offset(&self) -> V {
         self.rot.rotate(vec3(self.mass.local_centre))
+    }
+    pub(crate) fn angular_component(&self) -> f32 {
+        self.spin
+            .x
+            .abs()
+            .max(self.spin.y.abs())
+            .max(self.spin.z.abs())
     }
     pub fn origin(&self) -> V {
         self.pose.translation

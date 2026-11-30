@@ -14,6 +14,7 @@ export const places = {
   'fixtures/drift cdylib': { drift: 'drift' },
   'fixtures/easel cdylib': { easel: 'easel' },
   'fixtures/easel bin:exact-game-easel': { 'native-easel': 'easel' },
+  'fixtures/lantern-isle cdylib': { 'lantern-isle': 'compare-cubes' },
   'fixtures/lantern-field cdylib': { 'lantern-field': 'lantern-field' },
   'fixtures/look-rows example:drawn': { 'look-rows': 'look-rows-fixture' },
   'fixtures/look-rows example:window': { 'native-look-rows': 'look-rows-fixture' },
@@ -27,6 +28,7 @@ export const places = {
   'fixtures/wharf cdylib': { wharf: 'bridge' },
   'fixtures/cairn cdylib': { cairn: 'bridge' },
   'guide lib': { guide: 'guide', 'native-guide': 'guide' },
+  'native example:default-entry': { 'native-default-entry': 'bridge' },
   'native example:drift': { 'native-drift': 'drift' },
   'native example:drift-metal': { 'native-drift-metal': 'drift' },
   'native example:lantern-field': { 'native-lantern-field': 'native-lantern-field' },
@@ -46,6 +48,7 @@ export const notGames = ['fixtures/belfry example:rollback', 'fixtures/belfry ex
   'fixtures/belfry example:wasm_drive', 'fixtures/bridge example:schema',
   'fixtures/drift example:hash', 'fixtures/easel example:description',
   'fixtures/easel example:hostile', 'fixtures/easel example:schema',
+  'fixtures/lantern-isle example:isle_save', 'fixtures/lantern-isle example:schema',
   'fixtures/lantern-field example:architecture_hash',
   'fixtures/lantern-field example:capability_refusals',
   'fixtures/lantern-field example:lantern_from_scene', 'fixtures/lantern-field example:schema',
@@ -66,7 +69,7 @@ export const notGames = ['fixtures/belfry example:rollback', 'fixtures/belfry ex
 // Engine and tool packages: their examples and binaries are pages of their own checks.
 export const engine = ['2d', '3d', 'asset', 'asset-bake', 'audio', 'audio/web', 'bench', 'camera',
   'clips', 'clips/indexed', 'collide', 'core', 'data', 'derive', 'durable', 'fx', 'input', 'kinematic', 'math',
-  'mesh', 'physics/2d', 'physics/3d', 'physics/core', 'physics/hulls', 'player', 'post', 'render-core', 'replay',
+  'mesh', 'native/pictures', 'physics/2d', 'physics/3d', 'physics/core', 'physics/heightfields', 'physics/hulls', 'player', 'post', 'render-core', 'replay',
   'replay/page', 'save-check', 'scenario', 'scene', 'scene-text', 'session', 'sound', 'spatial',
   'steer', 'store', 'tiles', 'web/pictures', 'web/sound', 'web/store'];
 

@@ -95,12 +95,9 @@ pub const TYPES: &[(&str, &str, Methods)] = &[
             // Its text follows the catalogue's pools and the motion; the selections
             // family (`tests/selections`) registers it.
             ("animated_models", "asset"),
-            // Animation's text with socket vertex stages and their pipelines added: it
-            // follows the catalogue's pools and the motion, as `animated_models`' does.
-            ("socket_models", "asset"),
-            // Adds the text `lamps` adds (the same hooks), on a producer only
-            // `socket_models` makes: its text follows that producer's.
-            ("socket_lamps", "asset"),
+            // The selections family's socketed animation choice, crossed with its lamp axis.
+            ("socket_models", "swept"),
+            ("socket_lamps", "swept"),
             ("shape", "data"),
             ("material", "data"),
             ("fitted", "query"),
@@ -139,6 +136,8 @@ pub const TYPES: &[(&str, &str, Methods)] = &[
         &[
             ("new", "swept"),
             ("effect", "swept"),
+            ("declare", "swept"),
+            ("registered", "swept"),
             ("builtins", "swept"),
             ("lit", "swept"),
             ("seeded", "development"),

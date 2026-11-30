@@ -139,8 +139,10 @@ fn a_present_after_one_spawn_or_despawn_replays_what_it_changed() {
 #[test]
 fn seeded_a_spare_that_replays_at_its_next_edit_is_refused() {
     let found = law(Some(PresentFault::SpareAtNextEdit)).expect_err("the law passed the seed");
+    // The next spawn edits one partial look band and the dependency index.
+    let delayed = 1_000 + 1_000 % 256;
     assert!(
-        found.contains("1000 held, one spawn: 3000 replayed")
+        found.contains(&format!("1000 held, one spawn: {delayed} replayed"))
             && found.contains("replayed; the law"),
         "refused, but not by the spawn after the batch: {found}"
     );

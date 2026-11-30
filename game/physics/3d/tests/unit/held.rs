@@ -15,7 +15,7 @@ fn bodies() -> [Body; 2] {
     b
 }
 /// A contact row whose points overlap by 0.01 along +Y at general arms.
-fn contact(b: &[Body; 2], count: usize, mu: f32) -> Row {
+fn contact(b: &[Body; 2], count: usize, mu: f32) -> (Row, RowPoints) {
     let (t, u) = tangent_basis_3d(V::Y);
     let mut r = Row {
         ids: [0, 1],
@@ -31,18 +31,19 @@ fn contact(b: &[Body; 2], count: usize, mu: f32) -> Row {
         r.anchors[0][k] = unrotate(b[0].rot, arm);
         r.anchors[1][k] = unrotate(b[1].rot, arm - V::Y * 0.01);
     }
-    r.prepare();
-    r.refresh(b, PhysicsConfig::default().slop);
-    r
+    let mut rp = RowPoints::default();
+    r.prepare(&mut rp);
+    r.refresh(&mut rp, b, PhysicsConfig::default().slop);
+    (r, rp)
 }
 /// The largest relative velocity left along `d` at the row's points after one pass,
 /// measured with the arms and full inertia rather than the held terms.
-fn residual(mut b: [Body; 2], r: &mut Row, tangential: bool) -> f32 {
-    r.solve::<true>(&mut b, PhysicsConfig::default(), 1. / 240.);
+fn residual(mut b: [Body; 2], (r, rp): &mut (Row, RowPoints), tangential: bool) -> f32 {
+    r.solve_inner(rp, &mut b, PhysicsConfig::default(), 1. / 240., true);
     let [t, u] = r.basis;
     (0..r.count)
         .flat_map(|i| {
-            let v = relative(&b[0], &b[1], r.points[i].arms);
+            let v = relative(&b[0], &b[1], rp.points[i].arms);
             if tangential {
                 vec![v.dot(t), v.dot(u)]
             } else {
@@ -61,17 +62,17 @@ fn a_pass_on_held_terms_stops_a_normal_block_and_a_frictional_point() {
 fn seeded_inconsistent_held_terms_leave_relative_velocity() {
     let b = bodies();
     let mut r = contact(&b, 2, 0.);
-    let n = r.n;
-    r.points[0].wn = r.points[0].arms.map(|arm| arm.cross(n));
+    let n = r.0.n;
+    r.1.points[0].wn = r.1.points[0].arms.map(|arm| arm.cross(n));
     assert!(
         residual(b, &mut r, false) > 1e-2,
         "response without inertia"
     );
     let mut r = contact(&b, 2, 0.);
-    r.coupling[0] = -r.coupling[0];
+    r.1.coupling[0] = -r.1.coupling[0];
     assert!(residual(b, &mut r, false) > 1e-2, "block coupling sign");
     let mut r = contact(&b, 1, 10.);
-    r.points[0].wt.swap(0, 1);
+    r.1.points[0].wt.swap(0, 1);
     assert!(
         residual(b, &mut r, true) > 1e-2,
         "tangent responses swapped"
@@ -88,14 +89,20 @@ fn blocks_with_tiny_diagonals_solve_to_finite_impulses() {
         b
     });
     for (count, mu) in [(2, 0.), (1, 10.)] {
-        let mut r = contact(&b, count, mu);
-        for p in &mut r.points[..count] {
+        let (mut r, mut rp) = contact(&b, count, mu);
+        for p in &mut rp.points[..count] {
             p.kn = 1e-20;
             p.kt = [1e-20, 0., 1e-20];
         }
-        r.coupling[0] = 0.;
+        rp.coupling[0] = 0.;
         let mut bodies = b;
-        r.solve::<true>(&mut bodies, PhysicsConfig::default(), 1. / 240.);
+        r.solve_inner(
+            &mut rp,
+            &mut bodies,
+            PhysicsConfig::default(),
+            1. / 240.,
+            true,
+        );
         let finite = |x: f32| x.is_finite();
         assert!(r.j[..count].iter().all(|&j| finite(j)), "{:?}", r.j);
         assert!(

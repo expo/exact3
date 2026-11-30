@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Calculated widths in layout units</title>
+<div id="basis"><div id="child"></div></div>
+<pre id="readings"></pre>
+<script>
+const rows = [];
+for (const width of [20, 30, 80, 101.25, 140]) {
+    basis.style.width = width + "px";
+    child.style.width = "calc(1px + (max(15px, 50%) - 5px) / 2px * 3px)";
+    rows.push([width, child.getBoundingClientRect().width * 64].join("\t"));
+}
+for (const [name, value] of [
+    ["zero-over-zero", "calc(7px + 0px / 0)"],
+    ["positive-over-zero", "clamp(-100px, 10px / 0, 100px)"],
+    ["negative-over-zero", "clamp(-100px, -10px / 0, 100px)"],
+    ["percentage-indeterminate", "calc(10% / 0 * 0)"],
+    ["negative-zero-divisor", "clamp(-100px, 10% / -0, 100px)"],
+]) {
+    child.style.position = "relative";
+    child.style.left = value;
+    const left = child.getBoundingClientRect().left - basis.getBoundingClientRect().left;
+    rows.push([name, left * 64].join("\t"));
+}
+readings.textContent = rows.join("\n");
+</script>

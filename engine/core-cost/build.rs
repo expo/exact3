@@ -1,6 +1,6 @@
 //! Each measured plan compiled, with the core links its product would generate, as
-//! `engine/core-engine`'s product example builds Hello's: Hello, the E18 Rows plan, that
-//! plan in a scroll container, and Notes.
+//! `engine/core-engine`'s product example builds Hello's: Hello, Hello with a button that
+//! counts presses, the E18 Rows plan, that plan in a scroll container, and Notes.
 use std::{env, fs, path::PathBuf};
 
 #[path = "src/sources.rs"]
@@ -17,6 +17,10 @@ fn main() {
     let read = |path: &str| fs::read_to_string(path).unwrap();
     let plans = [
         ("hello", contract::compile(&read(hello)).unwrap()),
+        (
+            "press",
+            contract::compile(&sources::press(&read(hello))).unwrap(),
+        ),
         ("rows", contract::compile(&read(rows)).unwrap()),
         (
             "scroll",

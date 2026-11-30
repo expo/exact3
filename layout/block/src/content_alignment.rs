@@ -12,7 +12,8 @@ pub(super) struct Alignment {
     shift: U,
     child: usize,
     positioned: usize,
-    line_coordinates: Vec<usize>,
+    line: usize,
+    coordinate: usize,
 }
 
 impl Alignment {
@@ -25,12 +26,6 @@ impl Alignment {
         Self {
             divisor,
             ..Default::default()
-        }
-    }
-
-    pub(super) fn coordinate(&mut self, at: usize) {
-        if self.divisor.is_some() {
-            self.line_coordinates.push(at);
         }
     }
 
@@ -52,10 +47,12 @@ impl Alignment {
             if let Some(cb) = &mut entry.containing_block {
                 cb.padding_box.y = cb.padding_box.y + dy;
             }
-        } else if let Some(at) = self.line_coordinates.pop() {
-            let bytes = &mut f.lines[at..at + size_of::<i32>()];
-            let y = U::from_raw(i32::from_le_bytes(bytes.try_into().unwrap()));
-            bytes.copy_from_slice(&(y + dy).raw().to_le_bytes());
+        } else if f
+            .lines
+            .as_mut()
+            .is_some_and(|lines| lines.shift_one(&mut self.line, &mut self.coordinate, dy))
+        {
+            // One line, glyph or atomic coordinate.
         } else {
             f.baselines.first = f.baselines.first.map(|y| y + dy);
             f.baselines.last = f.baselines.last.map(|y| y + dy);

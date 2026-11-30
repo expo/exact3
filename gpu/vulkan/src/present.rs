@@ -1,0 +1,721 @@
+//! Binary acquire semaphores follow submissions. The semaphore a present waits on follows
+//! its image, because rendering completion says nothing about a presentation engine's wait.
+//! A swapchain is destroyed under a release rule of LLP 1187 §9, so a surface keeps its
+//! current chain and at most one retired chain that still waits.
+use crate::{ffi, *};
+use std::ffi::CStr;
+use vk::Result as R;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SurfacePlatform {
+    Headless,
+    Xlib,
+    Wayland,
+}
+
+impl SurfacePlatform {
+    pub(crate) fn extension(self) -> &'static CStr {
+        match self {
+            Self::Headless => ash::ext::headless_surface::NAME,
+            Self::Xlib => ash::khr::xlib_surface::NAME,
+            Self::Wayland => ash::khr::wayland_surface::NAME,
+        }
+    }
+}
+
+/// The rule a swapchain is destroyed under (LLP 1187 §9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Release {
+    /// The chain has never acquired an image.
+    Evidence,
+    /// All native uses completed.
+    Closure,
+    /// Confirmed native loss.
+    Loss,
+}
+
+/// How long one closure waits, in all, for the newest submission and for its fences.
+pub(super) const BOUND: Duration = Duration::from_secs(1);
+const REATTACH: &str = "detach the surface and attach it again";
+/// `VK_ERROR_PRESENT_TIMING_QUEUE_FULL_EXT`, the first error of registered extension 209,
+/// which the bindings do not name. The executor enables no present timing, so a driver
+/// has no reason to return it.
+const TIMING_QUEUE_FULL: R = R::from_raw(-1_000_208_000);
+
+/// What the specification says a result of the present call did with its queue operations.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Queued {
+    /// Accepted, or rejected by the presentation engine with the operations still
+    /// enqueued: the semaphore wait executes and a present fence signals.
+    Yes,
+    /// Nothing was enqueued, and every semaphore and fence is as it was.
+    No,
+    /// Device loss, or an error the call does not list: nothing says what was enqueued.
+    Unknown,
+}
+
+fn queued(result: Result<bool, R>) -> Queued {
+    match result {
+        Ok(_)
+        | Err(
+            R::ERROR_OUT_OF_DATE_KHR
+            | R::ERROR_SURFACE_LOST_KHR
+            | R::ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT
+            | TIMING_QUEUE_FULL,
+        ) => Queued::Yes,
+        Err(R::ERROR_OUT_OF_HOST_MEMORY | R::ERROR_OUT_OF_DEVICE_MEMORY) => Queued::No,
+        Err(_) => Queued::Unknown,
+    }
+}
+
+/// The native timeout remaining in this host operation.
+pub(super) fn left(until: Instant) -> Result<u64, R> {
+    let nanos = until.saturating_duration_since(Instant::now()).as_nanos() as u64;
+    if nanos == 0 {
+        Err(R::TIMEOUT)
+    } else {
+        Ok(nanos)
+    }
+}
+
+/// The host call a refusal answers, which decides what its fix can name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Call {
+    Attach,
+    Resize,
+    Detach,
+}
+
+struct Slot {
+    semaphore: ffi::Owned<vk::Semaphore>,
+    fence: ffi::Owned<vk::Fence>,
+    acquired: bool,
+    last: u64,
+}
+
+struct Image {
+    raw: vk::Image,
+    finished: ffi::Owned<vk::Semaphore>,
+    fence: Option<ffi::Owned<vk::Fence>>,
+    fence_pending: bool,
+}
+
+struct Swapchain {
+    chain: ffi::Chain,
+    images: Vec<Image>,
+    slots: Vec<Slot>,
+    /// An acquisition survives an aborted recording; the next recording can consume it.
+    pending: Option<(usize, u32)>,
+    last: u64,
+    #[cfg(all(test, feature = "surface-tests"))]
+    readable: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SurfaceStatus {
+    Ready,
+    Rebuild,
+    Lost,
+}
+
+pub(super) struct Surface {
+    chain: Option<Swapchain>,
+    retired: Option<Swapchain>,
+    pub native: Rc<ffi::NativeSurface>,
+    pub size: Size,
+    pub format: Format,
+    status: SurfaceStatus,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Picture {
+    pub image: vk::Image,
+    pub index: u32,
+    pub wait: vk::Semaphore,
+    pub signal: vk::Semaphore,
+    pub command: u32,
+    #[cfg(all(test, feature = "surface-tests"))]
+    pub readback: Option<(Size, Format)>,
+}
+
+#[derive(Default)]
+pub(super) struct Presentation {
+    pub pictures: BTreeMap<u32, Picture>,
+    order: Vec<u32>,
+    pub skipped: Vec<u32>,
+    faults: Vec<(u32, String)>,
+    loss: Option<R>,
+}
+
+#[cfg(all(test, feature = "surface-tests"))]
+impl Presentation {
+    pub fn has_fault(&self) -> bool {
+        !self.faults.is_empty()
+    }
+}
+
+/// A presentation failure in a frame: the surface it names and what the host does next.
+fn fault(what: &str, id: u32, e: ffi::Error) -> String {
+    let (status, fix) = match e {
+        ffi::Error::Vulkan(vk::Result::ERROR_DEVICE_LOST) => {
+            ("ERROR_DEVICE_LOST".to_string(), "recover and rebuild")
+        }
+        ffi::Error::Vulkan(vk::Result::ERROR_SURFACE_LOST_KHR) => {
+            ("ERROR_SURFACE_LOST_KHR".to_string(), REATTACH)
+        }
+        ffi::Error::Vulkan(e) => (format!("{e:?}"), "present again"),
+        other => return format!("Vulkan {what} on surface {id}: {}", other.reason()),
+    };
+    format!("Vulkan {what} on surface {id}: {status}; fix: {fix}")
+}
+
+impl Swapchain {
+    fn new(
+        cx: &Rc<ffi::Context>,
+        surface: &Rc<ffi::NativeSurface>,
+        config: &ffi::Configuration,
+        old: Option<&ffi::Chain>,
+    ) -> Result<Self, ffi::Error> {
+        let (chain, handles) = surface.chain(cx, config, old)?;
+        let parts = (|| {
+            let mut images = Vec::new();
+            for raw in handles {
+                images.push(Image {
+                    raw,
+                    finished: cx.binary()?,
+                    fence: cx.present_fences().then(|| cx.fence()).transpose()?,
+                    fence_pending: false,
+                });
+            }
+            let mut slots = Vec::new();
+            for _ in 0..3 {
+                slots.push(Slot {
+                    semaphore: cx.binary()?,
+                    fence: cx.fence()?,
+                    acquired: false,
+                    last: 0,
+                });
+            }
+            Ok((images, slots))
+        })();
+        match parts {
+            Ok((images, slots)) => Ok(Self {
+                chain,
+                slots,
+                images,
+                pending: None,
+                last: 0,
+                #[cfg(all(test, feature = "surface-tests"))]
+                readable: config.readable(),
+            }),
+            Err(e) => {
+                chain.destroy(Release::Evidence);
+                Err(e)
+            }
+        }
+    }
+
+    fn acquire(
+        &mut self,
+        cx: &ffi::Context,
+        completed: u64,
+    ) -> Result<(usize, u32, bool), vk::Result> {
+        if let Some((slot, index)) = self.pending {
+            return Ok((slot, index, false));
+        }
+        let slot = self
+            .slots
+            .iter()
+            .position(|s| s.last <= completed)
+            .expect("fewer than three frames outstanding");
+        let s = &mut self.slots[slot];
+        if s.acquired {
+            cx.wait_wsi(s.fence.raw)?;
+            cx.reset_wsi(s.fence.raw)?;
+            s.acquired = false;
+        }
+        let acquired = self.chain.acquire(&mut s.semaphore, &mut s.fence);
+        #[cfg(all(test, feature = "surface-tests"))]
+        cx.received(
+            ffi::Point::Acquire,
+            &acquired,
+            acquired.is_ok_and(|(_, s)| s),
+        );
+        let (index, suboptimal) = acquired?;
+        s.acquired = true;
+        self.pending = Some((slot, index));
+        Ok((slot, index, suboptimal))
+    }
+
+    fn touched(&self) -> bool {
+        self.last != 0 || self.pending.is_some()
+    }
+
+    // The queue idle already covers rendering and every unfenced present. A fence
+    // passed to a native acquisition or present still needs its own signal.
+    fn finish(&mut self, cx: &ffi::Context, until: Instant) -> Result<(), R> {
+        for slot in self.slots.iter().filter(|s| s.acquired) {
+            cx.wait_wsi_for(slot.fence.raw, left(until)?)?;
+        }
+        for image in &mut self.images {
+            if image.fence_pending {
+                cx.wait_wsi_for(image.fence.as_ref().unwrap().raw, left(until)?)?;
+            }
+        }
+        #[cfg(all(test, feature = "surface-tests"))]
+        self.chain.finish_front(until)?;
+        Ok(())
+    }
+}
+
+impl Surface {
+    fn unbuilt(native: Rc<ffi::NativeSurface>, size: Size, format: Format) -> Self {
+        Self {
+            native,
+            size,
+            format,
+            chain: None,
+            retired: None,
+            status: SurfaceStatus::Rebuild,
+        }
+    }
+
+    fn build(&mut self, cx: &Rc<ffi::Context>) -> Result<(), ffi::Error> {
+        let config = self.native.configuration(cx, self.size, self.format)?;
+        self.replace(cx, self.size, &config)
+    }
+
+    pub(super) fn recovered(&self, cx: &Rc<ffi::Context>) -> Result<Self, ffi::Error> {
+        let mut next = Self::unbuilt(self.native.clone(), self.size, self.format);
+        if self.status == SurfaceStatus::Lost {
+            next.status = SurfaceStatus::Lost;
+        } else {
+            match next.build(cx) {
+                Ok(()) | Err(ffi::Error::Extent(_)) => (),
+                Err(ffi::Error::Vulkan(R::ERROR_SURFACE_LOST_KHR)) => {
+                    next.status = SurfaceStatus::Lost
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(next)
+    }
+
+    fn replace(
+        &mut self,
+        cx: &Rc<ffi::Context>,
+        size: Size,
+        config: &ffi::Configuration,
+    ) -> Result<(), ffi::Error> {
+        self.status = SurfaceStatus::Rebuild;
+        self.size = size;
+        let old = self.chain.take();
+        let next = Swapchain::new(cx, &self.native, config, old.as_ref().map(|c| &c.chain));
+        // Passing oldSwapchain retires it even when creation fails. Never acquire it again.
+        debug_assert!(self.retired.is_none());
+        if let Some(chain) = old {
+            if chain.touched() {
+                self.retired = Some(chain);
+            } else {
+                chain.chain.destroy(Release::Evidence);
+            }
+        }
+        self.chain = Some(next?);
+        self.status = SurfaceStatus::Ready;
+        Ok(())
+    }
+
+    pub fn touched(&self) -> bool {
+        self.retired.is_some() || self.chain.as_ref().is_some_and(Swapchain::touched)
+    }
+
+    pub fn finish(&mut self, cx: &ffi::Context, until: Instant) -> Result<(), R> {
+        for chain in self.retired.iter_mut().chain(&mut self.chain) {
+            chain.finish(cx, until)?;
+        }
+        Ok(())
+    }
+
+    pub fn release(&mut self, rule: Release) {
+        for chain in self.retired.take().into_iter().chain(self.chain.take()) {
+            chain.chain.destroy(rule);
+        }
+    }
+}
+
+impl VulkanDevice {
+    /// A refused host call, with a fix the host can make in the state the call left.
+    pub(super) fn surface_error(&mut self, call: Call, e: ffi::Error) -> String {
+        match (call, e) {
+            // A failed attach attached nothing, so there is nothing to detach.
+            (Call::Attach, ffi::Error::Vulkan(R::ERROR_SURFACE_LOST_KHR)) => {
+                "Vulkan native surface lost before it was attached (ERROR_SURFACE_LOST_KHR); fix: retry the call".into()
+            }
+            // The creation retired the chain it replaced, and the retry closes that first.
+            (Call::Resize, ffi::Error::Vulkan(R::ERROR_NATIVE_WINDOW_IN_USE_KHR)) => {
+                "Vulkan window is held by a swapchain this surface retired (ERROR_NATIVE_WINDOW_IN_USE_KHR); fix: retry the call".into()
+            }
+            (_, ffi::Error::Vulkan(e))
+                if !matches!(
+                    e,
+                    R::ERROR_DEVICE_LOST | R::TIMEOUT
+                        | R::ERROR_SURFACE_LOST_KHR
+                        | R::ERROR_NATIVE_WINDOW_IN_USE_KHR
+                ) =>
+            {
+                format!("Vulkan surface call failed: {e:?}; fix: retry the call")
+            }
+            (_, e) => self.stopped(0, e).reason,
+        }
+    }
+
+    pub(super) fn check_attach(
+        &mut self,
+        id: SurfaceId,
+        size: Size,
+        format: Format,
+    ) -> Result<(), String> {
+        self.surface_live()?;
+        if self.cx.platform().is_none() {
+            return Err("Vulkan presentation disabled; fix: open with_surfaces".into());
+        }
+        if self.surfaces.contains_key(&id.0) {
+            return Err("surface already attached; fix: detach it first".into());
+        }
+        Self::check_extent(size)?;
+        if !matches!(format, Format::Bgra8Unorm | Format::Rgba8Unorm) {
+            return Err(
+                "invalid Vulkan surface; fix: attach a positive RGBA8 or BGRA8 extent".into(),
+            );
+        }
+        Ok(())
+    }
+
+    pub fn attach_headless_surface(
+        &mut self,
+        id: SurfaceId,
+        size: Size,
+        format: Format,
+    ) -> Result<(), String> {
+        self.check_attach(id, size, format)?;
+        let surface = self
+            .cx
+            .headless()
+            .map_err(|e| self.surface_error(Call::Attach, e))?;
+        self.attach(id, size, format, surface)
+    }
+
+    pub(super) fn attach(
+        &mut self,
+        id: SurfaceId,
+        size: Size,
+        format: Format,
+        native: Rc<ffi::NativeSurface>,
+    ) -> Result<(), String> {
+        let mut surface = Surface::unbuilt(native, size, format);
+        match surface.build(&self.cx) {
+            Ok(()) => (),
+            Err(ffi::Error::Extent(size)) => {
+                return Err(format!(
+                    "unsupported surface extent {size:?}; fix: attach at the window's pixel extent"
+                ));
+            }
+            Err(e) => return Err(self.surface_error(Call::Attach, e)),
+        }
+        self.own_surface(id, surface);
+        Ok(())
+    }
+
+    pub(super) fn own_surface(&mut self, id: SurfaceId, surface: Surface) {
+        self.surfaces.insert(id.0, surface);
+        self.table.attach(id);
+    }
+
+    fn check_extent(size: Size) -> Result<(), String> {
+        if size.width == 0 || size.height == 0 {
+            return Err(
+                "invalid Vulkan surface extent; fix: supply a positive width and height".into(),
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn surface_live(&self) -> Result<(), String> {
+        match &self.loss {
+            Some(reason) => Err(reason.clone()),
+            None => Ok(()),
+        }
+    }
+
+    fn rebuild_surface(&mut self, id: SurfaceId, size: Size) -> Result<(), ffi::Error> {
+        let s = self
+            .surfaces
+            .get_mut(&id.0)
+            .ok_or_else(|| "unknown Vulkan surface; fix: attach it first".to_string())?;
+        if s.status == SurfaceStatus::Lost {
+            return Err(R::ERROR_SURFACE_LOST_KHR.into());
+        }
+        let config = s.native.configuration(&self.cx, size, s.format)?;
+        if let Some(retired) = &mut s.retired {
+            let until = Instant::now() + BOUND;
+            self.cx.idle_until(until)?;
+            retired.finish(&self.cx, until)?;
+            s.retired.take().unwrap().chain.destroy(Release::Closure);
+        }
+        self.hazards.remove_surface(id.0);
+        s.replace(&self.cx, size, &config)
+    }
+
+    pub fn resize_surface(&mut self, id: SurfaceId, size: Size) -> Result<(), String> {
+        self.surface_live()?;
+        Self::check_extent(size)?;
+        let result = self.rebuild_surface(id, size);
+        let status = match result {
+            Err(ffi::Error::Vulkan(R::ERROR_SURFACE_LOST_KHR)) => Some(SurfaceStatus::Lost),
+            _ => None,
+        };
+        if let Some(status) = status {
+            self.surfaces
+                .get_mut(&id.0)
+                .expect("queried surface")
+                .status = status;
+        }
+        result.map_err(|e| self.surface_error(Call::Resize, e))
+    }
+
+    /// Closes the surface under the closure rule and frees its id and its window at once.
+    /// A closure that fails refuses the detach and destroys nothing.
+    pub fn detach_surface(&mut self, id: SurfaceId) -> Result<(), String> {
+        self.surface_live()?;
+        let s = self
+            .surfaces
+            .get_mut(&id.0)
+            .ok_or_else(|| "unknown Vulkan surface; fix: attach it first".to_string())?;
+        if s.touched() {
+            let until = Instant::now() + BOUND;
+            if let Err(e) = self
+                .cx
+                .idle_until(until)
+                .and_then(|()| s.finish(&self.cx, until))
+            {
+                return Err(self.surface_error(Call::Detach, e.into()));
+            }
+        }
+        s.release(Release::Closure);
+        self.surfaces.remove(&id.0);
+        self.hazards.remove_surface(id.0);
+        self.table.detach(id);
+        Ok(())
+    }
+
+    /// The image this frame presents to the surface.
+    fn picture(&mut self, id: u32, command: u32) -> Result<Picture, (&'static str, ffi::Error)> {
+        let s = self.surfaces.get_mut(&id).expect("validated surface");
+        if s.status == SurfaceStatus::Lost {
+            return Err(("present", vk::Result::ERROR_SURFACE_LOST_KHR.into()));
+        }
+        if s.chain.is_none() || matches!(s.status, SurfaceStatus::Rebuild) {
+            let size = s.size;
+            self.rebuild_surface(SurfaceId(id), size)
+                .map_err(|e| ("rebuild", e))?;
+        }
+        let s = self.surfaces.get_mut(&id).unwrap();
+        let chain = s.chain.as_mut().expect("rebuilt swapchain");
+        let (slot, index, suboptimal) = chain
+            .acquire(&self.cx, self.completed)
+            .map_err(|e| ("acquire", e.into()))?;
+        if suboptimal {
+            s.status = SurfaceStatus::Rebuild;
+        }
+        let image = &mut chain.images[index as usize];
+        // Reacquisition permits semaphore reuse. The fence must also signal before reset.
+        if image.fence_pending {
+            self.cx
+                .wait_wsi(image.fence.as_ref().unwrap().raw)
+                .map_err(|e| ("present fence", e.into()))?;
+
+            self.cx
+                .reset_wsi(image.fence.as_ref().expect("present fence").raw)
+                .map_err(|e| ("present fence", e.into()))?;
+        }
+        image.fence_pending = false;
+        Ok(Picture {
+            image: image.raw,
+            index,
+            wait: chain.slots[slot].semaphore.raw,
+            signal: image.finished.raw,
+            command,
+            #[cfg(all(test, feature = "surface-tests"))]
+            readback: (chain.readable && self.cx.trace.borrow().read_surface)
+                .then_some((s.size, s.format)),
+        })
+    }
+
+    /// That image, or none when the frame skips the surface: it is out of date, waits for
+    /// the host's extent, or an acquisition or a closure has yet to finish.
+    fn acquire_surface(
+        &mut self,
+        id: u32,
+        command: u32,
+    ) -> Result<Option<Picture>, (&'static str, ffi::Error)> {
+        use ffi::Error;
+        let result = self.picture(id, command);
+        let s = self.surfaces.get_mut(&id).unwrap();
+        s.status = match &result {
+            Err((_, Error::Vulkan(R::ERROR_OUT_OF_DATE_KHR))) => SurfaceStatus::Rebuild,
+            Err((_, Error::Extent(_))) => SurfaceStatus::Rebuild,
+            Err((_, Error::Vulkan(R::ERROR_SURFACE_LOST_KHR))) => SurfaceStatus::Lost,
+            _ => s.status,
+        };
+        match result {
+            Ok(picture) => Ok(Some(picture)),
+            Err((_, Error::Extent(_) | Error::Vulkan(R::ERROR_OUT_OF_DATE_KHR | R::NOT_READY))) => {
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    pub(super) fn acquire_surfaces(&mut self, frame: &Frame) -> Result<Presentation, Refusal> {
+        let mut batch = Presentation::default();
+        let mut tried = std::collections::BTreeSet::new();
+        for (i, c) in frame.commands.iter().enumerate() {
+            let Command::Present {
+                target: PresentTarget::Surface { surface: id, .. },
+            } = c
+            else {
+                continue;
+            };
+            if !tried.insert(id.0) {
+                continue;
+            }
+            match self.acquire_surface(id.0, i as u32) {
+                Ok(Some(picture)) => {
+                    batch.order.push(id.0);
+                    batch.pictures.insert(id.0, picture);
+                }
+                Ok(None) => batch.skipped.push(id.0),
+                Err((_, e)) if e.lost() => return Err(self.stopped(i as u32, e)),
+                Err((what, e)) => {
+                    batch.skipped.push(id.0);
+                    batch.faults.push((i as u32, fault(what, id.0, e)));
+                }
+            }
+        }
+        Ok(batch)
+    }
+
+    pub(super) fn uncertain_surfaces(&mut self, batch: &Presentation, serial: u64) {
+        for id in batch.pictures.keys() {
+            self.surfaces
+                .get_mut(id)
+                .unwrap()
+                .chain
+                .as_mut()
+                .unwrap()
+                .last = serial;
+        }
+    }
+
+    pub(super) fn present(&mut self, batch: &mut Presentation) {
+        for &id in &batch.order {
+            let picture = &batch.pictures[&id];
+            let s = self.surfaces.get_mut(&id).unwrap();
+            let chain = s.chain.as_mut().unwrap();
+            let (slot, _) = chain.pending.take().expect("submitted acquisition");
+            chain.slots[slot].last = self.serial;
+            chain.last = self.serial;
+            if batch.loss.is_some() {
+                batch.skipped.push(id);
+                continue;
+            }
+            let image = &mut chain.images[picture.index as usize];
+            let fence = image.fence.as_ref().map(|f| f.raw);
+            let result = chain.chain.present(picture.index, picture.signal, fence);
+            #[cfg(all(test, feature = "surface-tests"))]
+            self.cx
+                .received(ffi::Point::Present, &result, result == Ok(true));
+            // A queued present keeps its fence until that signals, whatever the result.
+            // One that was not queued leaves the image acquired and nothing pending.
+            // Where nothing says, no evidence is to come and the device is taken as lost.
+            let enqueued = queued(result);
+            image.fence_pending = enqueued != Queued::No && fence.is_some();
+            if enqueued == Queued::No {
+                // The image is still acquired. Its rendering signalled the next copy's
+                // wait and consumed the semaphore that copy can now signal.
+                std::mem::swap(&mut chain.slots[slot].semaphore, &mut image.finished);
+                chain.pending = Some((slot, picture.index));
+            }
+            match result {
+                Ok(suboptimal) => {
+                    if suboptimal {
+                        s.status = SurfaceStatus::Rebuild;
+                    }
+                }
+                Err(e) => {
+                    batch.skipped.push(id);
+                    if e == R::ERROR_SURFACE_LOST_KHR {
+                        s.status = SurfaceStatus::Lost;
+                    }
+                    self.cx.observe(e);
+                    batch.loss = (enqueued == Queued::Unknown).then_some(e);
+                    let reason = match e {
+                        R::ERROR_OUT_OF_DATE_KHR => {
+                            s.status = SurfaceStatus::Rebuild;
+                            continue;
+                        }
+                        R::ERROR_DEVICE_LOST => fault("present", id, e.into()),
+                        _ if batch.loss.is_some() => format!(
+                            "Vulkan present on surface {id}: {e:?}, which says nothing of what was queued, so the device is taken as lost; fix: recover and rebuild"
+                        ),
+                        _ => fault("present", id, e.into()),
+                    };
+                    if batch.loss.is_some() {
+                        // A lost device takes no fix but its recovery, which closes every
+                        // surface. The frame's other faults name fixes it cannot take.
+                        batch.faults.clear();
+                    }
+                    batch.faults.push((picture.command, reason));
+                }
+            }
+        }
+    }
+
+    pub(super) fn answer_presents(&mut self, id: SubmissionId, batch: Presentation) {
+        for s in batch.skipped {
+            self.reply(
+                id,
+                ReplyBody::PresentSkipped {
+                    surface: SurfaceId(s),
+                },
+            );
+        }
+        for (command, reason) in batch.faults {
+            #[cfg(all(test, feature = "surface-tests"))]
+            let id = if self.cx.trace.borrow().seed == crate::trace::Seed::WrongFault {
+                self.flight.front().map_or(id, |f| f.id)
+            } else {
+                id
+            };
+            self.faults.push_back((
+                self.serial,
+                id,
+                ReplyBody::Fault {
+                    command_index: Some(command),
+                    reason,
+                },
+            ));
+        }
+        if let Some(error) = batch.loss {
+            self.lose(format!(
+                "Vulkan device generation lost ({error:?}); fix: recover and rebuild"
+            ));
+        } else {
+            self.publish_faults(self.completed);
+        }
+    }
+}
+
+#[cfg(all(test, feature = "surface-tests"))]
+#[path = "../tests/support/surface_accounting.rs"]
+mod accounting;

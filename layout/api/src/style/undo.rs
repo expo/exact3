@@ -16,48 +16,51 @@ impl SimpleTree {
         }
     }
     /// Restore a node's own fields captured by `snapshot_fields`, repairing ancestor
-    /// `SubtreeDeps` and `vertical_boxes` in O(depth).
+    /// `SubtreeDeps` and `unsupported_boxes` in O(depth).
     pub(crate) fn restore_fields(&mut self, k: NodeKey, snap: NodeFieldsSnapshot) {
-        let old_vert = self.vertical_boxes(k);
+        let old_vert = self.unsupported_boxes(k);
         let parent = self.parent(k);
         // What the node counts for now, read before its leaf is put back: a removed
         // leaf no longer counts, and the restored one must be counted again.
         let cur_own_deps = self.own_deps(k);
+        let keywords = self.node(k).keyword_uses();
         if let Some(table) = &mut self.leaves {
             table.restore(k, snap.has_leaf);
         }
         let node = self.node_mut(k);
-        let child_vert = node.vertical_boxes
-            - vertical_box(&node.style, &node.text, node.text_style.white_space);
+        let child_vert =
+            node.unsupported_boxes - unsupported_box(&node.style, &node.text, &node.text_style);
         node.style = snap.style;
         node.anonymous = std::cell::OnceCell::new();
         node.text_style = snap.text_style;
         node.text = snap.text;
         node.paragraph_limit = snap.paragraph_limit;
         node.epoch = snap.epoch;
-        node.vertical_boxes =
-            child_vert + vertical_box(&node.style, &node.text, node.text_style.white_space);
+        node.unsupported_boxes =
+            child_vert + unsupported_box(&node.style, &node.text, &node.text_style);
+        self.adjust_keywords(parent, keywords, self.node(k).keyword_uses());
         let new_own_deps = self.own_deps(k);
         self.adjust(Some(k), cur_own_deps, new_own_deps);
-        let new_vert = self.vertical_boxes(k);
-        self.adjust_vertical(parent, old_vert, new_vert);
+        let new_vert = self.unsupported_boxes(k);
+        self.adjust_unsupported(parent, old_vert, new_vert);
     }
     /// Undo a reparent of a box that had no parent: take it out of the parent the
     /// turn gave it, with what it counted there, and leave it a root again.
     pub(crate) fn undo_adoption(&mut self, k: NodeKey) {
         let Some(p) = self.parent(k) else { return };
         self.node_mut(p).children.retain(|&child| child != k);
-        self.adjust_vertical(Some(p), self.vertical_boxes(k), 0);
+        self.adjust_unsupported(Some(p), self.unsupported_boxes(k), 0);
+        self.adjust_keywords(Some(p), self.node(k).keyword_uses(), KeywordUses::default());
         self.adjust(Some(p), *self.deps(k), SubtreeDeps::default());
         self.node_mut(k).parent = None;
     }
     fn own_deps(&self, k: NodeKey) -> SubtreeDeps {
         let n = self.node(k);
         let mut d = n.style.dependencies(&self.calc);
-        if matches!(n.text_style.vertical_align, VerticalAlign::Length(l) if l.has_nan(&self.calc))
-        {
-            d.nan_lengths += 1;
-        }
+        d.replace(
+            SubtreeDeps::default(),
+            n.text_style.dependencies(&self.calc),
+        );
         if self.has_measured_leaf(k) {
             d.available_block += 1;
         }
@@ -73,7 +76,8 @@ impl SimpleTree {
             } else {
                 children.retain(|&c| c != k);
             }
-            self.adjust_vertical(Some(p), self.vertical_boxes(k), 0);
+            self.adjust_unsupported(Some(p), self.unsupported_boxes(k), 0);
+            self.adjust_keywords(Some(p), self.node(k).keyword_uses(), KeywordUses::default());
             self.adjust(Some(p), *self.deps(k), SubtreeDeps::default());
         }
         if let Some(table) = &mut self.leaves {
@@ -107,7 +111,8 @@ impl SimpleTree {
         let parent_epoch = parent.map(|p| self.epoch(p));
         if let Some(p) = parent {
             self.node_mut(p).children.remove(index.unwrap());
-            self.adjust_vertical(Some(p), self.vertical_boxes(k), 0);
+            self.adjust_unsupported(Some(p), self.unsupported_boxes(k), 0);
+            self.adjust_keywords(Some(p), self.node(k).keyword_uses(), KeywordUses::default());
             self.adjust_crossed(Some(p), *self.deps(k), SubtreeDeps::default(), crossed);
             self.touch_local(p);
             self.node_mut(k).parent = None;
@@ -152,10 +157,11 @@ impl SimpleTree {
         slot.0 -= 1;
         debug_assert_eq!(slot.0, removed.key.generation);
         let deps = removed.node.deps;
+        let keywords = removed.node.keyword_uses();
         let vert = if removed.node.style.display == Display::None {
             0
         } else {
-            removed.node.vertical_boxes
+            removed.node.unsupported_boxes
         };
         slot.1 = Some(removed.node);
         if let Some(table) = &mut self.leaves {
@@ -168,7 +174,8 @@ impl SimpleTree {
         }
         if let (Some(p), Some(idx)) = (removed.parent, removed.index) {
             self.node_mut(p).children.insert(idx, removed.key);
-            self.adjust_vertical(Some(p), 0, vert);
+            self.adjust_unsupported(Some(p), 0, vert);
+            self.adjust_keywords(Some(p), KeywordUses::default(), keywords);
             self.adjust(Some(p), SubtreeDeps::default(), deps);
             if let Some(ep) = removed.parent_epoch {
                 self.node_mut(p).epoch = ep;

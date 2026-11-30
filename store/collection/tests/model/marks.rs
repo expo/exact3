@@ -79,9 +79,11 @@ fn verify<S: Store>(
     cuts: &[Cut],
 ) {
     for source in schema.sources {
+        let actual = engine.resume(source.id).unwrap();
+        let expected = reference.resume(source.id).unwrap();
         assert_eq!(
-            &engine.resume(source.id).unwrap(),
-            reference.resume(source.id).unwrap()
+            (actual.head, &actual.tokens),
+            (expected.head, &expected.tokens)
         );
     }
     for id in ["a", "b\0", "c"]

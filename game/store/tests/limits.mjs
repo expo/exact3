@@ -4,7 +4,7 @@ assertBunVersion();
 // --seeds restores each source file after an out-of-band mutation and requires
 // the same exported acceptance check to trap. Seeds use development builds only.
 import { readFileSync, writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { cargoArtifact } from '../../scripts/artifact.mjs';
 import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
 
@@ -12,24 +12,19 @@ const root = resolve(import.meta.dir, '../../..');
 const release = process.argv.includes('--release');
 const seeds = process.argv.includes('--seeds');
 assert(!(release && seeds), 'seeds are development-only');
-const wasm = resolve(root, `game/target/wasm32-unknown-unknown/${release ? 'release' : 'debug'}/examples/limits.wasm`);
 function build() {
-  const result = spawnSync('cargo', ['build', '--manifest-path', 'game/Cargo.toml', '-p',
-    'exact-game-store', '--example', 'limits', '--target', 'wasm32-unknown-unknown',
-    ...(release ? ['--release'] : [])], {
-    cwd: root, stdio: 'inherit', env: { ...process.env, CARGO_BUILD_JOBS: '4',
-      CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0' },
-  });
-  assert.equal(result.status, 0, 'the limit fixture builds');
+  return cargoArtifact(['build', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-store',
+    '--example', 'limits', '--target', 'wasm32-unknown-unknown', ...(release ? ['--release'] : [])],
+    { name: 'limits', kind: 'example', extension: 'wasm' }, { cwd: root });
 }
-async function run(name) {
+async function run(wasm, name) {
   const { instance } = await WebAssembly.instantiate(readFileSync(wasm), {});
   instance.exports[name]();
 }
-build();
+const wasm = await build();
 for (const name of ['hash_limit', 'staging_limit', 'generation_limit',
   ...(release ? [] : ['retirement_cost'])]) {
-  await run(name);
+  await run(wasm, name);
   console.log(`PASS wasm32 ${name}`);
 }
 if (seeds) {
@@ -60,12 +55,12 @@ if (seeds) {
         changed = changed.replace(before, after);
       }
       writeFileSync(path, changed);
-      build();
-      await assert.rejects(run(name), WebAssembly.RuntimeError);
+      const seeded = await build();
+      await assert.rejects(run(seeded, name), WebAssembly.RuntimeError);
       console.log(`PASS refused seed ${name}`);
     } finally {
       writeFileSync(path, original);
     }
   }
-  build();
+  await build();
 }

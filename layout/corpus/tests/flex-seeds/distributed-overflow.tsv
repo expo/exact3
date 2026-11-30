@@ -1,0 +1,8 @@
+flex-item-margins	ColumnReverse Rtl Wrap SpaceAround End Px(5) Px(-2)	2 y 704 -1152
+flex-item-margins	ColumnReverse Rtl Wrap SpaceEvenly Start Auto Auto	2 y 384 -1280
+flex-item-margins	ColumnReverse Rtl WrapReverse SpaceAround Stretch Auto Px(4)	2 y 192 -1728
+flex-item-margins	ColumnReverse Rtl WrapReverse SpaceEvenly Center Percent(7) Px(-2)	2 y 626 -1344
+flex-item-margins	RowReverse Ltr Nowrap SpaceAround End Auto Px(-2)	1 x 7872 6336
+flex-item-margins	RowReverse Ltr Nowrap SpaceEvenly Start Percent(7) Auto	1 x 8434 6336
+flex-item-margins	RowReverse Ltr Wrap SpaceAround Stretch Percent(7) Px(4)	2 x 498 -1856
+flex-item-margins	RowReverse Ltr Wrap SpaceEvenly Center Px(5) Px(-2)	2 x 384 -1472

@@ -1,0 +1,7 @@
+check = "RUSTFLAGS='--cfg physics_lanes_check' cargo test --release --manifest-path game/physics/2d/Cargo.toml --lib -- --include-ignored --skip support_tests && RUSTFLAGS='--cfg physics_lanes_check' cargo test --release --manifest-path game/physics/2d/Cargo.toml --test stacks --test constraints --test sweep --test topology --test compounds --test kinematic --test cost_laws --test continuation"
+
+gate = false
+
+paths = ["game/physics/core", "game/physics/2d"]
+
+reason = "The planar corpus, constraints, stacks, sweeps, topology, compounds, costs and the save and edit matrix compare each lane pack with its scalar rows and each counted row order with the sorted one. This includes 200 generated groups."

@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {cdpBrowser} from '../../tools/browser/launch.mjs';
 import {turnFailures} from './turn-laws.mjs';
+import {fixtureReady} from './support/browser.mjs';
 describe('counted turn work',()=>{
 let browser,server,temp,html,releaseHTML;
 function once(s,a,b){if(s.split(a).length!==2)throw Error('counter or seed requires one hook: '+a);return s.replace(a,b)}
@@ -44,12 +45,16 @@ async function outcomes(evaluate,n,query,count){
   if(actual.found!==found)throw Error(`Presented search results: expected ${found}, received ${actual.found}`);
   expect(actual).toEqual({input:query,found,count:String(count),badge:'0',windowed:actual.windowed,prices:Array.from({length:visible},(_,i)=>[`${i}.50`,String(n),`${i}.50`]),verdict:'Accepted'});
 }
-async function run(n,mutate=s=>s,{echo=false,own=false,styles=false}={}){
+async function run(n,mutate=s=>s,{echo=false,own=false,styles=false,cold=false}={}){
   const original=html;html=mutate(html);
   const {targetId,sessionId}=await browser.page(),send=(method,params)=>browser.cdp.send(method,params,sessionId);
   const evaluate=async expression=>{const answer=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(answer.exceptionDetails)throw Error(JSON.stringify(answer.exceptionDetails));return answer.result.value};
   try{
     await send('Page.enable');await send('Runtime.enable');await send('Page.navigate',{url:server.url.href});
+    if(cold){
+      await fixtureReady({evaluate},'cold turn activation',"!!document.querySelector('[data-testid=increment]')?.onclick");
+      return await evaluate("[...document.querySelectorAll('[data-testid=count]')].map(n=>n.textContent)");
+    }
     for(let i=0;i<500&&!await evaluate('!!document.body?.turnWork');i++)await pause(10);
     await evaluate(`globalThis.root=document.body;globalThis.click=id=>document.querySelector('[data-testid="'+id+'"]').click();`);
     if(n)await evaluate(`click('load-${n}')`);
@@ -145,9 +150,14 @@ test('removing the own-history guard restores the repeated native turn',async()=
 
 test('cold adoption refuses a map that discards duplicate server keys',async()=>{
   const from='const old=new Map();for(const n of parent.children)old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);';
-  const mutated=once(html,from,'const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));');
-  const rows=await run(0,()=>mutated);
-  expect(turnFailures(rows,[0]).some(f=>f.law==='writes')).toBe(true);
+  for (const source of [html, releaseHTML]) {
+    const [row] = source.match(/<div data-k="[^"]+" data-testid="count">0<\/div>/) ?? [];
+    expect(row, 'server renders the counter row').toBeDefined();
+    const duplicate = once(source, row, row + row);
+    const mutated = once(duplicate, from, 'const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));');
+    expect(await run(0, () => duplicate, {cold:true})).toEqual(['0']);
+    expect(await run(0, () => mutated, {cold:true})).toEqual(['0','0']);
+  }
   console.info('TURN_SEED_REFUSED=orphan server rows');
 },30000);
 

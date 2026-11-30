@@ -285,6 +285,7 @@ pub fn descriptor_steps(schema: &Descriptor<'_>) -> (DescriptorCases, Vec<Step>)
                     Resume {
                         head,
                         tokens: tokens.clone(),
+                        durable: false,
                     },
                 ));
                 let key = extract(&changed);

@@ -35,11 +35,13 @@ pub fn main() {
         column: exact_kernel::style::metrics::Column::Web,
     };
     const LINKS: exact_core_plan::Links = include!(concat!(env!("OUT_DIR"), "/notes.links.rs"));
-    let mut engine =
-        CoreEngine::<'_, { LINKS.data.is_some() }, { exact_core_engine::edits(&LINKS) }>::product(
-            &plan, 1, host, LINKS,
-        )
-        .unwrap();
+    let mut engine = CoreEngine::<
+        '_,
+        { LINKS.data.is_some() },
+        { exact_core_engine::edits(&LINKS) },
+        { exact_core_engine::routes(&LINKS) },
+    >::product(&plan, 1, host, LINKS)
+    .unwrap();
     assert_eq!(engine.open("/").unwrap(), "/");
     let work = engine.take_work().pop().unwrap();
     let body = std::hint::black_box(list(n));

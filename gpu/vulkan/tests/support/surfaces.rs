@@ -1,0 +1,585 @@
+//! D2 lifetime and submission checks over actual swapchain images.
+use super::*;
+
+fn frame(commands: Vec<Command>) -> Frame {
+    Frame {
+        commands,
+        bytes: vec![],
+    }
+}
+
+#[test]
+#[ignore = "requires a Vulkan driver"]
+fn destroyed_texture_retires_while_its_view_is_live() {
+    retirement(trace::Seed::None);
+}
+
+#[test]
+#[ignore = "requires a Vulkan driver"]
+#[should_panic(expected = "a view kept a destroyed texture")]
+fn seeded_view_owning_its_destroyed_texture_is_refused() {
+    retirement(trace::Seed::RetainTexture);
+}
+
+fn retirement(seed: trace::Seed) {
+    let mut d = VulkanDevice::new(Capabilities::default()).unwrap();
+    d.cx.trace.borrow_mut().seed = seed;
+    d.submit(SubmissionId(1), &tests::clear([1., 0., 0., 1.]));
+    let Object::Texture(texture) = &d.objects[&(Kind::Texture as u32, 0)] else {
+        unreachable!()
+    };
+    let texture = Rc::downgrade(texture);
+    d.submit(
+        SubmissionId(2),
+        &frame(vec![Command::Destroy(Kind::Texture, Handle::new(0, 1))]),
+    );
+    d.cx.idle().unwrap();
+    let replies = d.poll();
+    assert!(
+        replies
+            .iter()
+            .all(|r| !matches!(r.body, ReplyBody::Refused(_))),
+        "{replies:?}"
+    );
+    assert!(
+        texture.upgrade().is_none(),
+        "a view kept a destroyed texture allocated past completion"
+    );
+}
+
+const SIZE: Size = Size {
+    width: 3,
+    height: 2,
+};
+
+fn present(surface: u32) -> Command {
+    Command::Present {
+        target: PresentTarget::Surface {
+            surface: SurfaceId(surface),
+            texture: Handle::new(0, 1),
+        },
+    }
+}
+
+fn open(timeline: bool, strict: bool) -> VulkanDevice {
+    let d = VulkanDevice::open_for(
+        Capabilities::default(),
+        true,
+        timeline,
+        Some(SurfacePlatform::Headless),
+    )
+    .unwrap();
+    d.cx.trace.borrow_mut().boundary = Some(surface_boundary::Boundary {
+        strict,
+        ..Default::default()
+    });
+    d
+}
+
+fn attach(d: &mut VulkanDevice, id: u32) {
+    d.attach_headless_surface(SurfaceId(id), SIZE, Format::Bgra8Unorm)
+        .unwrap();
+}
+
+fn setup(index: u32, size: Size, generation: u32) -> Frame {
+    let mut f = tests::clear([1., 0.5, 0., 1.]);
+    let Command::CreateTexture(h, desc) = &mut f.commands[0] else {
+        unreachable!()
+    };
+    *h = Handle::new(index, generation);
+    desc.format = Format::Bgra8Unorm;
+    desc.size = size;
+    f.commands[1] = Command::CreateTextureView(
+        Handle::new(index, generation),
+        Handle::new(index, generation),
+    );
+    let Command::BeginRenderPass(p) = &mut f.commands[2] else {
+        unreachable!()
+    };
+    p.colors[0].view = Handle::new(index, generation);
+    f.commands[4] = Command::ReadTexture {
+        texture: Handle::new(index, generation),
+        into: 1,
+    };
+    f
+}
+
+fn draw(index: u32, generation: u32, value: u8) -> Vec<Command> {
+    vec![
+        Command::BeginRenderPass(PassDesc {
+            colors: vec![ColorAttachment {
+                view: Handle::new(index, generation),
+                resolve: None,
+                load: ColorLoad::Clear([value as f32 / 255., 0.25, 0.75, 1.].map(Scalar::new)),
+                store: Store::Store,
+            }],
+            depth: None,
+            reads: vec![],
+            pass: 0,
+        }),
+        Command::EndRenderPass,
+    ]
+}
+
+fn output(d: &mut VulkanDevice) -> Vec<Reply> {
+    d.cx.idle().unwrap();
+    d.cx.trace.borrow_mut().held = None;
+    d.poll()
+}
+
+fn committed(r: &[Reply], id: u64) {
+    assert_eq!(
+        r.iter()
+            .filter(|r| r.submission.0 == id && matches!(r.body, ReplyBody::Committed))
+            .count(),
+        1,
+        "{r:?}"
+    );
+    assert!(
+        !r.iter().any(|r| r.submission.0 == id
+            && matches!(
+                r.body,
+                ReplyBody::Refused(_) | ReplyBody::Fault { .. } | ReplyBody::PresentSkipped { .. }
+            )),
+        "{r:?}"
+    );
+}
+
+fn compare(r: &[Reply], id: u64, surface: u32, readable: bool, size: Size) {
+    committed(r, id);
+    let bytes = |key| {
+        r.iter().find_map(|r| match &r.body {
+            ReplyBody::Readback { id: k, bytes, .. } if r.submission.0 == id && *k == key => {
+                Some(bytes)
+            }
+            _ => None,
+        })
+    };
+    let expected = bytes(1).expect("offscreen readback");
+    assert_eq!(
+        expected.len(),
+        size.width as usize * size.height as usize * 4
+    );
+    assert!(expected.iter().any(|b| *b != 0));
+    if readable {
+        assert_eq!(
+            bytes(u64::MAX - u64::from(surface)),
+            Some(expected),
+            "swapchain bytes"
+        );
+    }
+}
+
+fn account(d: &VulkanDevice) {
+    d.cx.trace
+        .borrow()
+        .boundary
+        .as_ref()
+        .unwrap()
+        .check(d)
+        .unwrap();
+}
+
+fn clean(d: VulkanDevice) {
+    let cx = d.cx.clone();
+    let log = cx.diagnostic_log();
+    drop(d);
+    if let Some(b) = &cx.trace.borrow().boundary {
+        b.check_releases().unwrap();
+    }
+    drop(cx);
+    assert!(log.lock().unwrap().is_empty(), "{:?}", log.lock().unwrap());
+}
+
+#[test]
+#[ignore = "requires a real headless surface and synchronization validation"]
+fn validated_surface_frames() {
+    for timeline in [true, false] {
+        let mut d = open(timeline, true);
+        attach(&mut d, 0);
+        real_frames(&mut d, SIZE);
+        d.detach_surface(SurfaceId(0)).unwrap();
+        clean(d);
+    }
+}
+
+fn real_frames(d: &mut VulkanDevice, size: Size) {
+    let s = &d.surfaces[&0];
+    let config = s.native.configuration(&d.cx, s.size, s.format).unwrap();
+    let s = s.account().unwrap();
+    eprintln!(
+        "Vulkan adapter {:?}, {:?}",
+        d.cx.properties.device_name_as_c_str().unwrap(),
+        d.cx.properties.device_type
+    );
+    eprintln!(
+        "modes {:?}, image limits {:?}, images {}, transfer source {}, completion {:?}",
+        config.modes,
+        config.limits,
+        s.finished.len(),
+        s.readable,
+        d.profile().completion
+    );
+    d.cx.trace.borrow_mut().read_surface = true;
+    d.submit(SubmissionId(1), &setup(0, size, 1));
+    committed(&output(d), 1);
+    for group in 0..4 {
+        d.cx.trace.borrow_mut().held = Some((d.completed, u32::MAX));
+        for n in 0..3 {
+            let id = 2 + group * 3 + n;
+            let mut work = draw(0, 1, 9 * id as u8);
+            work.extend([
+                present(0),
+                Command::ReadTexture {
+                    texture: Handle::new(0, 1),
+                    into: 1,
+                },
+            ]);
+            d.submit(SubmissionId(id), &frame(work));
+            account(d);
+        }
+        assert_eq!(d.flight.len(), 3);
+        let r = output(d);
+        for n in 0..3 {
+            compare(&r, 2 + group * 3 + n, 0, s.readable, size);
+        }
+    }
+    {
+        let t = d.cx.trace.borrow();
+        let b = t.boundary.as_ref().unwrap();
+        let native = b
+            .events
+            .iter()
+            .filter(|e| matches!(e, surface_boundary::Event::Present(..)))
+            .count();
+        assert_eq!((native, b.fired.len()), (12, 0));
+        eprintln!(
+            "{native} native presents, {} compared bytes per frame, {} native suboptimal, {} native out of date",
+            if s.readable {
+                size.width * size.height * 4
+            } else {
+                0
+            },
+            b.native_suboptimal,
+            b.native_out_of_date
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires headless Vulkan and synchronization validation"]
+#[should_panic(expected = "real-path reading refused a boundary double")]
+fn seeded_real_path_refuses_the_double() {
+    let mut d = open(true, true);
+    attach(&mut d, 0);
+    arm(&d, ffi::Point::Acquire, 0, vk::Result::TIMEOUT);
+    let mut f = setup(0, SIZE, 1);
+    f.commands.push(present(0));
+    d.submit(SubmissionId(1), &f);
+}
+
+fn arm(d: &VulkanDevice, point: ffi::Point, nth: usize, result: vk::Result) {
+    d.cx.trace.borrow_mut().boundary.as_mut().unwrap().armed = Some((point, nth, result));
+}
+
+#[test]
+#[ignore = "requires headless Vulkan and synchronization validation"]
+fn validated_surface_statuses_and_resize() {
+    use ffi::Point::{Acquire, Present};
+    use vk::Result as R;
+    for (at, status, skip, rebuild, fault) in [
+        (Acquire, R::TIMEOUT, true, false, false),
+        (Acquire, R::NOT_READY, true, false, false),
+        (Acquire, R::ERROR_OUT_OF_HOST_MEMORY, true, false, true),
+        (Acquire, R::ERROR_OUT_OF_DATE_KHR, true, true, false),
+        (Present, R::ERROR_OUT_OF_DATE_KHR, true, true, false),
+        (Acquire, R::SUBOPTIMAL_KHR, false, true, false),
+        (Present, R::SUBOPTIMAL_KHR, false, true, false),
+        (Present, R::ERROR_OUT_OF_HOST_MEMORY, true, false, true),
+        (Acquire, R::ERROR_SURFACE_LOST_KHR, true, false, true),
+        (Present, R::ERROR_SURFACE_LOST_KHR, true, false, true),
+    ] {
+        let mut d = open(true, false);
+        attach(&mut d, 0);
+        d.submit(SubmissionId(1), &setup(0, SIZE, 1));
+        committed(&output(&mut d), 1);
+        d.cx.trace.borrow_mut().read_surface = true;
+        arm(&d, at, 0, status);
+        let mut commands = draw(0, 1, 83);
+        commands.extend([
+            present(0),
+            present(0),
+            Command::ReadTexture {
+                texture: Handle::new(0, 1),
+                into: 1,
+            },
+        ]);
+        d.submit(SubmissionId(2), &frame(commands));
+        let r = output(&mut d);
+        if status == R::TIMEOUT {
+            assert!(d.loss.is_some());
+            assert!(
+                r.iter().any(
+                    |r| matches!(&r.body, ReplyBody::Refused(e) if e.reason.contains("recover"))
+                )
+            );
+            d.recover_device().unwrap();
+            assert!(d.surfaces[&0].account().is_some());
+            clean(d);
+            continue;
+        }
+        let stat = d.surfaces[&0].account().unwrap();
+        assert_eq!(
+            (stat.rebuild, stat.lost),
+            (
+                rebuild
+                    || at == Present
+                        && status != R::ERROR_SURFACE_LOST_KHR
+                        && surface_boundary::Profile::default()
+                            == surface_boundary::Profile::Suboptimal,
+                status == R::ERROR_SURFACE_LOST_KHR
+            ),
+            "{at:?} {status:?}"
+        );
+        assert_eq!(
+            r.iter()
+                .filter(|r| matches!(
+                    r.body,
+                    ReplyBody::PresentSkipped {
+                        surface: SurfaceId(0)
+                    }
+                ))
+                .count(),
+            skip as usize
+        );
+        assert_eq!(
+            r.iter()
+                .filter(|r| matches!(r.body, ReplyBody::Fault { .. }))
+                .count(),
+            fault as usize
+        );
+        assert_eq!(
+            r.iter()
+                .filter(|r| matches!(r.body, ReplyBody::Committed))
+                .count(),
+            1
+        );
+        assert!(
+            r.iter()
+                .any(|r| matches!(r.body, ReplyBody::Readback { id: 1, .. }))
+        );
+        let copied = at == Present || !skip;
+        assert_eq!(
+            r.iter()
+                .filter(|r| matches!(r.body, ReplyBody::Readback { id: u64::MAX, .. }))
+                .count(),
+            usize::from(copied)
+        );
+        {
+            let t = d.cx.trace.borrow();
+            let b = t.boundary.as_ref().unwrap();
+            assert_eq!(
+                b.calls.iter().filter(|p| **p == Acquire).count(),
+                1,
+                "one acquisition per surface"
+            );
+            assert_eq!(b.fired.len(), 1);
+            b.check(&d).unwrap();
+        }
+        if stat.lost {
+            d.submit(SubmissionId(3), &frame(vec![present(0)]));
+            let r = output(&mut d);
+            assert!(
+                r.iter()
+                    .any(|r| matches!(r.body, ReplyBody::PresentSkipped { .. }))
+            );
+            d.detach_surface(SurfaceId(0)).unwrap();
+            attach(&mut d, 0);
+        }
+        d.submit(SubmissionId(4), &frame(vec![present(0)]));
+        committed(&output(&mut d), 4);
+        if rebuild && !stat.lost {
+            assert_ne!(d.surfaces[&0].account().unwrap().chain, stat.chain);
+        }
+        let size = Size {
+            width: 17,
+            height: 13,
+        };
+        d.resize_surface(SurfaceId(0), size).unwrap();
+        let calls = d.cx.trace.borrow().boundary.as_ref().unwrap().calls.len();
+        d.submit(SubmissionId(5), &frame(vec![present(0)]));
+        assert!(matches!(
+            &d.poll()[..],
+            [Reply {
+                body: ReplyBody::Refused(_),
+                ..
+            }]
+        ));
+        assert_eq!(
+            d.cx.trace.borrow().boundary.as_ref().unwrap().calls.len(),
+            calls
+        );
+        let mut f = setup(1, size, 1);
+        f.commands.push(Command::Present {
+            target: PresentTarget::Surface {
+                surface: SurfaceId(0),
+                texture: Handle::new(1, 1),
+            },
+        });
+        d.submit(SubmissionId(6), &f);
+        compare(&output(&mut d), 6, 0, stat.readable, size);
+        clean(d);
+    }
+}
+
+#[test]
+#[ignore = "requires headless Vulkan and synchronization validation"]
+fn validated_surface_barrier_traces() {
+    barrier_traces(trace::Seed::None);
+}
+
+#[test]
+#[ignore = "requires headless Vulkan and synchronization validation"]
+#[should_panic(expected = "unexpected swapchain transitions")]
+fn validated_seeded_surface_barrier_traces() {
+    barrier_traces(trace::Seed::MissingPresentTransition);
+}
+
+fn barrier_traces(seed: trace::Seed) {
+    use hazards::{Access, Layout as L, Scope, Stage, TRANSFER_READ as R, TRANSFER_WRITE as W};
+    let mut d = open(true, true);
+    attach(&mut d, 0);
+    d.submit(SubmissionId(1), &setup(0, SIZE, 1));
+    committed(&output(&mut d), 1);
+    d.cx.trace.borrow_mut().seed = seed;
+    let mut used = std::collections::BTreeSet::new();
+    let legacy = d.profile().barriers == Path::Legacy;
+    let exit = Scope(Stage::BOTTOM_OF_PIPE, Access::NONE);
+    for id in 2..10 {
+        let read = id % 2 == 0 && d.surfaces[&0].account().unwrap().readable;
+        d.cx.trace.borrow_mut().read_surface = read;
+        d.cx.trace.borrow_mut().images.clear();
+        d.submit(SubmissionId(id), &frame(vec![present(0)]));
+        committed(&output(&mut d), id);
+        let trace = d.cx.trace.borrow();
+        let index = trace
+            .boundary
+            .as_ref()
+            .unwrap()
+            .events
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                surface_boundary::Event::Present(_, i, _, _) => Some(*i),
+                _ => None,
+            })
+            .unwrap();
+        let old = if used.insert(index) {
+            L::UNDEFINED
+        } else {
+            L::PRESENT_SRC_KHR
+        };
+        let transfer = Scope(Stage::ALL_TRANSFER, Access::NONE);
+        let mut expected = vec![(old, L::TRANSFER_DST_OPTIMAL, transfer, W)];
+        if read {
+            expected.push((L::TRANSFER_DST_OPTIMAL, L::TRANSFER_SRC_OPTIMAL, W, R));
+            expected.push((L::TRANSFER_SRC_OPTIMAL, L::PRESENT_SRC_KHR, transfer, exit));
+        } else {
+            expected.push((L::TRANSFER_DST_OPTIMAL, L::PRESENT_SRC_KHR, W, exit));
+        }
+        assert_eq!(
+            trace.images, expected,
+            "unexpected swapchain transitions for image {index}, legacy {legacy}"
+        );
+    }
+    assert!(used.len() < 8, "the trace must exercise reacquisition");
+    clean(d);
+}
+
+#[path = "surface_lifetimes.rs"]
+mod lifetimes;
+
+#[path = "surface_failures.rs"]
+mod failures;
+
+#[cfg(all(feature = "xlib-test", target_os = "linux"))]
+#[test]
+#[ignore = "requires a real X display and synchronization validation"]
+fn validated_xlib_window_and_resize() {
+    xlib_window(false);
+}
+
+#[cfg(all(feature = "xlib-test", target_os = "linux"))]
+#[test]
+#[ignore = "requires a live X display, swapchain maintenance and synchronization validation"]
+fn validated_xlib_present_fences_and_resize() {
+    xlib_window(true);
+}
+
+#[cfg(all(feature = "xlib-test", target_os = "linux"))]
+fn xlib_window(require_present_fences: bool) {
+    let size = Size {
+        width: 320,
+        height: 240,
+    };
+    let window = ffi::xlib::Window::open(size);
+    let mut d =
+        VulkanDevice::with_surfaces(Capabilities::default(), true, SurfacePlatform::Xlib).unwrap();
+    d.cx.trace.borrow_mut().boundary = Some(surface_boundary::Boundary {
+        strict: true,
+        ..Default::default()
+    });
+    if require_present_fences {
+        assert!(
+            d.cx.present_fences(),
+            "display qualification requires VK_EXT_swapchain_maintenance1"
+        );
+    }
+    window.attach(&mut d, size);
+    real_frames(&mut d, size);
+    let size = Size {
+        width: 400,
+        height: 300,
+    };
+    window.resize(size);
+    d.resize_surface(SurfaceId(0), size).unwrap();
+    drop(window);
+    let s = d.surfaces[&0].account().unwrap();
+    let mut f = setup(1, size, 1);
+    f.commands.push(Command::Present {
+        target: PresentTarget::Surface {
+            surface: SurfaceId(0),
+            texture: Handle::new(1, 1),
+        },
+    });
+    d.submit(SubmissionId(20), &f);
+    compare(&output(&mut d), 20, 0, s.readable, size);
+    d.detach_surface(SurfaceId(0)).unwrap();
+    let cx = d.cx.clone();
+    let log = cx.diagnostic_log();
+    clean(d);
+    if require_present_fences {
+        use surface_boundary::Event;
+        let trace = cx.trace.borrow();
+        let events = &trace.boundary.as_ref().unwrap().events;
+        assert!(
+            events.iter().enumerate().any(|(i, e)| matches!(e,
+            Event::PresentFence(_, _, f, true) if events[i + 1..].iter().any(|s| matches!(s,
+                Event::FenceSignalled(g) if g == f)))),
+            "no presented image had a confirmed present fence"
+        );
+    }
+    drop(cx);
+    assert!(log.lock().unwrap().is_empty());
+}
+
+#[path = "surface_recreation.rs"]
+mod recreation;
+
+#[path = "surface_fences.rs"]
+mod fences;
+
+#[path = "presentation_model.rs"]
+mod presentation_model;
+#[path = "presentation_walk.rs"]
+mod walk;

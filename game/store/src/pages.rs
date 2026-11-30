@@ -155,8 +155,13 @@ pub struct Page<'p, C> {
 }
 
 impl<'p, C> Page<'p, C> {
-    /// Every row of the page, present or not, for a reader that copies bytes.
+    /// The contiguous backing rows whose initialized slots are named by [`Self::word`].
+    /// A page backed by two columns refuses this borrow. Use [`Self::for_each_run`]
+    /// to borrow its initialized spans.
     pub fn rows(&self) -> &'p [MaybeUninit<C>] {
+        if self.fallback.is_some() {
+            exact_game_data::refusal::mixed_page();
+        }
         self.rows
     }
 

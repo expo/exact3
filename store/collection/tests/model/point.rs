@@ -143,6 +143,7 @@ fn compare<S: Store>(
             while candidate.maintain().unwrap() {}
             close(candidate.into_store().into_inner());
             candidate = Engine::new(schema, FaultStore::new(open())).unwrap();
+            reference.reopen(0);
             for (&collection, rows) in &reference.state.collections {
                 for key in rows.live.keys() {
                     compare_lookup(&candidate, &reference, collection, &key.0);

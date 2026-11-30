@@ -24,9 +24,16 @@ fn main() {
         platform: Box::new(Fixed),
         column: exact_kernel::style::metrics::Column::Web,
     };
-    // Seed: the data-enabled adapter for a plan without sources.
+    // Seed: the data-enabled adapter for a plan without sources; its other selections are
+    // the product's.
     const LINKS: exact_core_plan::Links = include!(concat!(env!("OUT_DIR"), "/hello.links.rs"));
-    let mut engine = CoreEngine::<'_, true>::product(&plan, 1, host, LINKS).unwrap();
+    let mut engine = CoreEngine::<
+        '_,
+        true,
+        { exact_core_engine::edits(&LINKS) },
+        { exact_core_engine::routes(&LINKS) },
+    >::product(&plan, 1, host, LINKS)
+    .unwrap();
     assert_eq!(engine.open("/").unwrap(), "/");
     let revision = engine.take_revision().unwrap().unwrap();
     let h = revision.header;

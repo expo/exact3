@@ -1297,9 +1297,9 @@ impl<D: DataSource> Runner<D> {
             .and_then(|_| self.settle(false))
             .and_then(|_| self.gate_step())
             .and_then(|_| self.update());
-        self.conclude(checkpoint, &result);
-        self.arm_then(result.is_ok());
-        self.arm_next(result.is_ok());
+        let stood = self.conclude(checkpoint, &result);
+        self.arm_then(stood);
+        self.arm_next(stood);
         self.log_outcome(what, &result);
         result.map(Some)
     }

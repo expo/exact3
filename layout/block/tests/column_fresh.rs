@@ -345,7 +345,10 @@ fn run(seeds: std::ops::Range<u64>, steps: usize) -> Tally {
             let (kind, ops) = step_ops(&mut r);
             if kind == 12 {
                 let first = ops[0];
-                job.write(move |t| apply(t, root, first));
+                assert_eq!(
+                    job.write(move |t| apply(t, root, first)),
+                    WriteDisposition::Applied
+                );
                 job.start(root, space(300), Solver::Block).unwrap();
                 for _ in 0..1 + step % 5 {
                     if !matches!(job.step(&mut Budget::new(8)), Poll::Yielded) {
@@ -353,10 +356,16 @@ fn run(seeds: std::ops::Range<u64>, steps: usize) -> Tally {
                     }
                 }
                 let second = ops[1];
-                job.write(move |t| apply(t, root, second));
+                assert_eq!(
+                    job.write(move |t| apply(t, root, second)),
+                    WriteDisposition::Applied
+                );
             } else {
                 for &op in &ops {
-                    job.write(move |t| apply(t, root, op));
+                    assert_eq!(
+                        job.write(move |t| apply(t, root, op)),
+                        WriteDisposition::Applied
+                    );
                 }
             }
             history.extend(ops);
@@ -432,7 +441,7 @@ fn edited_equals_fresh(
     let (tree, root, node) = make();
     let mut job = LayoutJob::new(1, 1, tree, registry());
     let (before, _) = read(&mut job, root);
-    job.write(move |t| edit(t, node));
+    assert_eq!(job.write(move |t| edit(t, node)), WriteDisposition::Applied);
     let (edited, work) = read(&mut job, root);
     let (mut expected, _, _) = make();
     edit(&mut expected, node);

@@ -1,22 +1,21 @@
 # family	matched	differs	refused	trapped	unpublished	recoverable
-deep	498	2	0	0	0	0
-all	498	2	0	0	0	0
+deep	499	1	0	0	0	0
+all	499	1	0	0	0	0
 # differing documents that also hold an unpublished inline box	0
 # variety	documents	layout shapes	topologies
 deep	500	500	500
 # stratum	matched	differs	refused	trapped	unpublished	recoverable
 one visible box	0	0	0	0	0	0
 an authored zero width or height	0	0	0	0	0	0
-an empty leaf box	498	2	0	0	0	0
-text at line-height: normal	498	2	0	0	0	0
-a percentage that is not a binary fraction	85	1	0	0	0	0
-right-to-left	270	1	0	0	0	0
+an empty leaf box	499	1	0	0	0	0
+text at line-height: normal	499	1	0	0	0	0
+a percentage that is not a binary fraction	86	0	0	0	0	0
+right-to-left	271	0	0	0	0	0
 a reversed flex axis	0	0	0	0	0	0
 # scenario	matched	differs	refused	trapped	unpublished	recoverable
-a block root over a flex column and a grid	166	1	0	0	0	0
+a block root over a flex column and a grid	167	0	0	0	0	0
 a grid inside flex, one level deeper	167	0	0	0	0	0
 alternating grid and flex, two levels deeper	165	1	0	0	0	0
 # matched seeds (first and last of each run)
-13500	13709
-13711	13972
+13500	13972
 13974	13999

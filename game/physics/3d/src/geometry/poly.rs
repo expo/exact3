@@ -221,6 +221,7 @@ pub(super) fn sat(a: &Geometry, b: &Geometry, s: &mut GeoScratch) -> Patch {
 }
 /// Whether an edge axis of squared length `l` whose gap along the unnormalised axis
 /// is `g`, with rounding at most `e`, certainly scores at most `c` once normalised.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn ruled_out(g: f32, e: f32, l: f32, c: f32, screen: f32) -> bool {
     let high = g + e;
     if c >= 0. {
@@ -229,6 +230,7 @@ fn ruled_out(g: f32, e: f32, l: f32, c: f32, screen: f32) -> bool {
         high < 0. && high * high > c * c * l * (1. + screen)
     }
 }
+#[allow(clippy::needless_range_loop)]
 fn sat_preferring(
     a: &Geometry,
     b: &Geometry,
@@ -263,19 +265,39 @@ fn sat_preferring(
     };
     if let (Kind::Box(ha), Kind::Box(hb)) = (&a.kind, &b.kind) {
         let delta = b.centre - a.centre;
-        let gap = |v| delta.dot(v).abs() - a.radius_on(v, *ha) - b.radius_on(v, *hb);
-        for (i, g) in [a, b].into_iter().enumerate() {
-            for (j, v) in g.axes.into_iter().enumerate() {
-                let positive = delta.dot(v) >= 0.;
-                select(
-                    if positive { v } else { -v },
-                    gap(v),
-                    Winner::Face(i, 2 * j + usize::from(positive == (i == 0))),
-                );
+        let mut abs_c = [[0.0f32; 3]; 3];
+        for i in 0..3 {
+            for j in 0..3 {
+                abs_c[i][j] = a.axes[i].dot(b.axes[j]).abs();
             }
         }
-        for (i, u) in a.axes.into_iter().enumerate() {
-            for (j, v) in b.axes.into_iter().enumerate() {
+        // Face axes of A and B: reuse `abs_c` and its transpose instead of
+        // repeating nine axis dot products.
+        for j in 0..3 {
+            let v = a.axes[j];
+            let d = delta.dot(v);
+            let positive = d >= 0.;
+            let rb = (abs_c[j][0] * hb.x + abs_c[j][1] * hb.y) + abs_c[j][2] * hb.z;
+            select(
+                if positive { v } else { -v },
+                d.abs() - a.radius_on(v, *ha) - rb,
+                Winner::Face(0, 2 * j + usize::from(positive)),
+            );
+        }
+        for j in 0..3 {
+            let v = b.axes[j];
+            let d = delta.dot(v);
+            let positive = d >= 0.;
+            let ra = (abs_c[0][j] * ha.x + abs_c[1][j] * ha.y) + abs_c[2][j] * ha.z;
+            select(
+                if positive { v } else { -v },
+                d.abs() - ra - b.radius_on(v, *hb),
+                Winner::Face(1, 2 * j + usize::from(!positive)),
+            );
+        }
+        let gap = |v| delta.dot(v).abs() - a.radius_on(v, *ha) - b.radius_on(v, *hb);
+        for (i, &u) in a.axes.iter().enumerate() {
+            for (j, &v) in b.axes.iter().enumerate() {
                 let axis = u.cross(v);
                 let l = axis.length_squared();
                 if l <= 1e-12 {

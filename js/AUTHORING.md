@@ -172,6 +172,7 @@ Grant each required `BuiltinUnit` in `Manifest.units` and register its implement
 | `TypedArrays` | `exact-js-typed-arrays` | `typed`, `&exact_js_typed_arrays::TypedArrays` |
 | `BigInt` | `exact-js-bigint` | `bigint`, `&exact_js_bigint::BigInts` |
 | `Normalize` | `exact-js-normalize` | `normalizer`, `&exact_js_normalize::Unicode18` |
+| `StructuredClone` | `exact-js-structured-clone` | `cloner`, `&exact_js_structured_clone::StructuredClone` |
 
 Use `Some(provider)` in the indicated field. The `Fetch` unit posts method, URL, header pairs and optional text body to the host, which supplies status, header pairs and body. Timers, intervals, base64, elapsed performance time and seeded random bytes also have platform units. Supply the source of `exact:abort` or `exact:request` in the resolver when granting their constructors.
 

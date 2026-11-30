@@ -308,7 +308,11 @@ impl Names {
     pub fn exists(&mut self, path: &Path) -> io::Result<bool> {
         #[cfg(any(test, feature = "powercut-native"))]
         self.record(|| Ok(NativeOp::Exists(path.to_owned())))?;
-        path.try_exists()
+        match path.symlink_metadata() {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
     }
     /// Takes the exclusive lease on `path`, opened as `lease`.
     pub fn claim(&mut self, lease: File, _path: &Path) -> Result<Lease, Refusal> {

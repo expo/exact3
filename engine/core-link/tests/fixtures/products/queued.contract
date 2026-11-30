@@ -1,0 +1,12 @@
+source read(n: number) as shape number
+  url "https://source.example/{n}"
+
+component App
+  state n = 0
+  mutation answer as shape number queue then finish
+  action ask
+    send answer = read(n)
+  action finish
+    n = n + 1
+  view
+    text n.toString()

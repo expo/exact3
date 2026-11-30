@@ -116,12 +116,11 @@ fn seeded_a_load_that_does_not_check_the_relation_is_refused() {
     );
 }
 
-/// Random valid hierarchies of up to twelve entities, each saved and loaded.
-#[test]
-fn ten_thousand_random_valid_hierarchies_load() {
+/// `steps` random valid hierarchies of up to twelve entities, each saved and loaded.
+fn valid_hierarchies_load(steps: u32) {
     let mut sim = empty(None).unwrap();
     let (mut roll, mut model) = (Roll(0xfee1), Model::default());
-    for step in 0..10_000u32 {
+    for step in 0..steps {
         for _ in 0..3 {
             let alive: Vec<Entity> = model.parent.keys().copied().collect();
             let pick = |roll: &mut Roll| alive[roll.below(alive.len())];
@@ -156,13 +155,24 @@ fn ten_thousand_random_valid_hierarchies_load() {
     }
 }
 
+#[test]
+fn two_thousand_random_valid_hierarchies_load() {
+    valid_hierarchies_load(2_000);
+}
+
+#[test]
+#[ignore = "the wide run, hourly"]
+fn wide_ten_thousand_random_valid_hierarchies_load() {
+    valid_hierarchies_load(10_000);
+}
+
 /// The check's work, dense and sparse, each at two sizes eightfold apart: `n`
-/// related entities from index 0, and from index 1,000,000 after as many with no
-/// relation. Its work is counted from its first instruction: the runs and rows it
-/// decodes, the entries it allocates and fills, the rows it reads and the page
-/// slots it touches (one for a row's links, two for whether an entity is alive or
-/// which one an index holds). The bound, stated before the run, is thirty for each
-/// relation row, and four:
+/// related entities from index 0 (`dense` and eight times it), and from index
+/// `far` after as many with no relation (2 and 16). Its work is counted from its
+/// first instruction: the runs and rows it decodes, the entries it allocates and
+/// fills, the rows it reads and the page slots it touches (one for a row's links,
+/// two for whether an entity is alive or which one an index holds). The bound,
+/// stated before the run, is thirty for each relation row, and four:
 ///
 /// - decoding: at most `n` runs, read once and held in at most twice their number
 ///   of entries (four at least), and `n` rows, allocated and filled (5 n + 4);
@@ -173,13 +183,8 @@ fn ten_thousand_random_valid_hierarchies_load() {
 ///   root, with its first child and its next read (3 n).
 // Work counters and the laws that read them exist only in development builds.
 #[cfg(debug_assertions)]
-fn check_is_linear(seed: Option<HierFault>) -> Check {
-    let cases = [
-        (1_000usize, 0u32),
-        (8_000, 0),
-        (2, 1_000_000),
-        (16, 1_000_000),
-    ];
+fn check_is_linear(dense: usize, far: u32, seed: Option<HierFault>) -> Check {
+    let cases = [(dense, 0), (8 * dense, 0), (2, far), (16, far)];
     let mut over = Vec::new();
     for (n, from) in cases {
         let mut sim = empty(None)?;
@@ -187,10 +192,17 @@ fn check_is_linear(seed: Option<HierFault>) -> Check {
             for _ in 0..from {
                 w.spawn(());
             }
-            let line = chain(w, &vec![Pose::IDENTITY; n / 2]);
+            let line: Vec<Entity> = (0..n / 2)
+                .map(|i| w.spawn((Transform(Pose::IDENTITY), Node(i as u32))))
+                .collect();
             for i in 0..n / 2 {
                 let leaf = w.spawn(Node(i as u32));
                 w.set_parent(leaf, Some(line[i / 4])).unwrap();
+            }
+            // Linked from the bottom, each parent has none yet, so the cycle test
+            // above it is one step and the world is built in linear time.
+            for i in (1..n / 2).rev() {
+                w.set_parent(line[i], Some(line[i - 1])).unwrap();
             }
         });
         let saved = sim.save();
@@ -212,18 +224,33 @@ fn check_is_linear(seed: Option<HierFault>) -> Check {
     Ok(())
 }
 
+/// The blocking sample: dense rows at 500 and 4,000, and sparse rows from 128
+/// pages of 512 slots past the first, twice the bound on two rows for a check that
+/// walks every page slot, and two for each index below for one that marks by index.
+#[cfg(debug_assertions)]
+const DENSE: usize = 500;
+#[cfg(debug_assertions)]
+const FAR: u32 = 1 << 16;
+
 #[cfg(debug_assertions)]
 #[test]
 fn a_loads_check_of_the_relation_costs_its_rows_wherever_they_are() {
-    check_is_linear(None).unwrap();
+    check_is_linear(DENSE, FAR, None).unwrap();
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[ignore = "the wide run, hourly"]
+fn wide_a_loads_check_of_the_relation_costs_its_rows_at_eight_thousand_and_a_million_on() {
+    check_is_linear(1_000, 1_000_000, None).unwrap();
 }
 
 #[cfg(debug_assertions)]
 #[test]
 fn seeded_a_check_that_walks_each_rows_ancestors_is_refused() {
     refused(
-        check_is_linear(Some(HierFault::ValidateByAncestors)),
-        "1000 relation rows from index 0: a load's check did",
+        check_is_linear(DENSE, FAR, Some(HierFault::ValidateByAncestors)),
+        "500 relation rows from index 0: a load's check did",
     );
 }
 
@@ -231,8 +258,8 @@ fn seeded_a_check_that_walks_each_rows_ancestors_is_refused() {
 #[test]
 fn seeded_a_check_that_collects_its_rows_through_a_query_is_refused() {
     refused(
-        check_is_linear(Some(HierFault::CollectedByQuery)),
-        "2 relation rows from index 1000000: a load's check did",
+        check_is_linear(DENSE, FAR, Some(HierFault::CollectedByQuery)),
+        "2 relation rows from index 65536: a load's check did",
     );
 }
 
@@ -240,8 +267,8 @@ fn seeded_a_check_that_collects_its_rows_through_a_query_is_refused() {
 #[test]
 fn seeded_a_check_that_marks_what_it_reached_by_index_is_refused() {
     refused(
-        check_is_linear(Some(HierFault::ReachedByIndex)),
-        "2 relation rows from index 1000000: a load's check did",
+        check_is_linear(DENSE, FAR, Some(HierFault::ReachedByIndex)),
+        "2 relation rows from index 65536: a load's check did",
     );
 }
 

@@ -1,0 +1,36 @@
+static-position-alignments	grid Rtl in Ltr Static, Rtl child, inline safe start, wider	3 x 0 -2816
+static-position-alignments	grid Rtl in Ltr Static, Rtl child, inline safe self-start, wider	3 x 0 -2816
+static-position-alignments	grid Rtl in Ltr Static, Rtl child, inline safe right, wider	3 x 0 -2816
+static-position-alignments	grid Rtl in Ltr Static, Ltr child, inline safe start, wider	3 x 0 -2816
+static-position-alignments	grid Rtl in Ltr Static, Ltr child, inline safe self-end, wider	3 x 0 -2816
+static-position-alignments	grid Rtl in Ltr Static, Ltr child, inline safe right, wider	3 x 0 -2816
+static-position-alignments	grid Ltr in Rtl Static, Ltr child, inline safe start, wider	3 x 4672 8320
+static-position-alignments	grid Ltr in Rtl Static, Ltr child, inline safe self-start, wider	3 x 4672 8320
+static-position-alignments	grid Ltr in Rtl Static, Ltr child, inline safe left, wider	3 x 4672 8320
+static-position-alignments	grid Ltr in Rtl Static, Rtl child, inline safe start, wider	3 x 4672 8320
+static-position-alignments	grid Ltr in Rtl Static, Rtl child, inline safe self-end, wider	3 x 4672 8320
+static-position-alignments	grid Ltr in Rtl Static, Rtl child, inline safe left, wider	3 x 4672 8320
+static-position-alignments	midpoint inside, grid Rtl in Ltr, inline safe start, wider	2 x 0 -11520
+static-position-alignments	midpoint inside, grid Rtl in Ltr, inline safe self-start, wider	2 x 0 -11520
+static-position-alignments	midpoint inside, grid Rtl in Ltr, inline safe right, wider	2 x 0 -11520
+static-position-alignments	midpoint on the far edge, grid Rtl in Ltr, inline safe start, wider	2 x 0 -6400
+static-position-alignments	midpoint on the far edge, grid Rtl in Ltr, inline safe self-start, wider	2 x 0 -6400
+static-position-alignments	midpoint on the far edge, grid Rtl in Ltr, inline safe right, wider	2 x 0 -6400
+static-position-alignments	midpoint on the near edge, grid Rtl in Ltr, inline safe start, wider	2 x 0 -12800
+static-position-alignments	midpoint on the near edge, grid Rtl in Ltr, inline safe self-start, wider	2 x 0 -12800
+static-position-alignments	midpoint on the near edge, grid Rtl in Ltr, inline safe right, wider	2 x 0 -12800
+static-position-alignments	midpoint before the near edge, grid Rtl in Ltr, inline safe start, wider	2 x 0 -12800
+static-position-alignments	midpoint before the near edge, grid Rtl in Ltr, inline safe self-start, wider	2 x 0 -12800
+static-position-alignments	midpoint before the near edge, grid Rtl in Ltr, inline safe right, wider	2 x 0 -12800
+static-position-alignments	midpoint inside, grid Ltr in Rtl, inline safe start, wider	2 x -9600 640
+static-position-alignments	midpoint inside, grid Ltr in Rtl, inline safe self-start, wider	2 x -9600 640
+static-position-alignments	midpoint inside, grid Ltr in Rtl, inline safe left, wider	2 x -9600 640
+static-position-alignments	midpoint on the far edge, grid Ltr in Rtl, inline safe start, wider	2 x -9600 3200
+static-position-alignments	midpoint on the far edge, grid Ltr in Rtl, inline safe self-start, wider	2 x -9600 3200
+static-position-alignments	midpoint on the far edge, grid Ltr in Rtl, inline safe left, wider	2 x -9600 3200
+static-position-alignments	midpoint past the far edge, grid Ltr in Rtl, inline safe start, wider	2 x -9600 3200
+static-position-alignments	midpoint past the far edge, grid Ltr in Rtl, inline safe self-start, wider	2 x -9600 3200
+static-position-alignments	midpoint past the far edge, grid Ltr in Rtl, inline safe left, wider	2 x -9600 3200
+static-position-alignments	midpoint on the near edge, grid Ltr in Rtl, inline safe start, wider	2 x -9600 -3200
+static-position-alignments	midpoint on the near edge, grid Ltr in Rtl, inline safe self-start, wider	2 x -9600 -3200
+static-position-alignments	midpoint on the near edge, grid Ltr in Rtl, inline safe left, wider	2 x -9600 -3200

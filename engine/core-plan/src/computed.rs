@@ -13,22 +13,33 @@ pub enum Declaration {
     Set(StyleValue),
     Clear,
     EmptyShadow,
+    Shadows(crate::paint::ShadowList),
+    Paint(crate::paint::PaintOp),
     PlaceholderColour([u32; 2]),
     Invalid(String),
 }
 
+pub type Bind = fn(&Plan, &BindingsRow, StyleLink) -> Option<Box<dyn BoundStyle>>;
 pub type StyleLink = fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>;
 
 /// The generated product supplies the parser's answers for its own wire rows. Only
 /// a product with a dynamic declaration takes the evaluator for a bound style.
 #[derive(Clone, Copy)]
 pub struct StyleUnit {
+    pub metric: Option<fn(&Plan, &BindingsRow, &Value, crate::StyleColumn) -> Option<StyleValue>>,
+    pub baked: Option<crate::baked::Prepare>,
+    pub paint: Option<&'static crate::paint::PaintUnit>,
     pub parse: StyleLink,
-    pub bind: Option<fn(&Plan, &BindingsRow, StyleLink) -> Option<Box<dyn BoundStyle>>>,
+    pub bind: Option<Bind>,
 }
 impl StyleUnit {
-    pub(crate) fn prepare(self, p: &Plan, b: &BindingsRow) -> Option<Box<dyn BoundStyle>> {
-        self.bind?(p, b, self.parse)
+    pub(crate) fn prepare(
+        self,
+        p: &Plan,
+        b: &BindingsRow,
+        paint: bool,
+    ) -> Option<Box<dyn BoundStyle>> {
+        (if paint { self.paint?.bind } else { self.bind })?(p, b, self.parse)
     }
 }
 pub trait BoundStyle {
@@ -42,6 +53,8 @@ pub trait BoundStyle {
         view: u32,
     ) -> Result<(), CoreFault>;
 }
+// A product selecting both ordinary and physical-edge bindings keeps each link root.
+#[inline(never)]
 pub fn bind_style(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Box<dyn BoundStyle>> {
     Some(Box::new(alternatives(p, b, parse)?))
 }
@@ -50,6 +63,59 @@ pub fn bind_style(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Box<dyn
 pub(crate) struct Alternatives {
     numbers: BTreeMap<u64, Declaration>,
     strings: BTreeMap<String, Declaration>,
+}
+
+/// A changed border can leave the frame unchanged. Its selected scalar also belongs
+/// to the immutable host row used to decide whether to publish paint.
+pub fn bind_painted_style(
+    p: &Plan,
+    b: &BindingsRow,
+    parse: StyleLink,
+) -> Option<Box<dyn BoundStyle>> {
+    let property = crate::support::lookup(&crate::binding_name(b))?.style()?;
+    if property.border_width_side().is_none() && property.border_style_side().is_none() {
+        return bind_style(p, b, parse);
+    }
+    bind_border(p, b, parse)
+}
+
+/// The product selected a bound physical edge by its schema ordinal.
+#[inline(never)]
+pub fn bind_border(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Box<dyn BoundStyle>> {
+    Some(Box::new(BorderBinding(b.id, alternatives(p, b, parse)?)))
+}
+
+struct BorderBinding(u16, Alternatives);
+
+impl Alternatives {
+    fn get(&self, value: &Value) -> Result<&Declaration, CoreFault> {
+        match value {
+            Value::Number(n) => self.numbers.get(&n.to_bits()),
+            v => v.as_str().and_then(|s| self.strings.get(s)),
+        }
+        .ok_or(CoreFault::InvalidPlan)
+    }
+}
+
+impl BoundStyle for BorderBinding {
+    fn publish(
+        &self,
+        turn: &mut Turn<'_>,
+        site: SlotId,
+        field: crate::support::Field,
+        value: &Value,
+        journal: &mut Vec<String>,
+        view: u32,
+    ) -> Result<(), CoreFault> {
+        let d = self.1.get(value)?;
+        let scalar = match d {
+            Declaration::Set(v) => v.edge_scalar().ok_or(CoreFault::InvalidPlan)?,
+            Declaration::Clear | Declaration::Invalid(_) => u32::MAX,
+            _ => return Err(CoreFault::InvalidPlan),
+        };
+        d.publish(turn, site, field, journal, view)?;
+        turn.set_style_choice(site, self.0, scalar)
+    }
 }
 
 impl BoundStyle for Alternatives {
@@ -62,20 +128,29 @@ impl BoundStyle for Alternatives {
         journal: &mut Vec<String>,
         view: u32,
     ) -> Result<(), CoreFault> {
+        self.get(value)?.publish(turn, site, field, journal, view)
+    }
+}
+
+impl Declaration {
+    fn publish(
+        &self,
+        turn: &mut Turn<'_>,
+        site: SlotId,
+        field: crate::support::Field,
+        journal: &mut Vec<String>,
+        view: u32,
+    ) -> Result<(), CoreFault> {
         let crate::support::Field::Style(property, written) = field else {
             return Err(CoreFault::InvalidPlan);
         };
-        let declaration = match value {
-            Value::Number(n) => self.numbers.get(&n.to_bits()),
-            v => v.as_str().and_then(|s| self.strings.get(s)),
-        }
-        .ok_or(CoreFault::InvalidPlan)?;
-        let operand = match declaration {
+        let operand = match self {
             Declaration::Set(v) => Some(StyleOperand::binding(*v, written)),
             Declaration::Clear => None,
-            Declaration::PlaceholderColour(_) | Declaration::EmptyShadow => {
-                return Err(CoreFault::InvalidPlan)
-            }
+            Declaration::Paint(_)
+            | Declaration::PlaceholderColour(_)
+            | Declaration::Shadows(_)
+            | Declaration::EmptyShadow => return Err(CoreFault::InvalidPlan),
             Declaration::Invalid(detail) => {
                 journal.push(format!("view {view}: {detail}"));
                 None
@@ -86,9 +161,6 @@ impl BoundStyle for Alternatives {
 }
 
 pub(crate) fn alternatives(p: &Plan, b: &BindingsRow, parse: StyleLink) -> Option<Alternatives> {
-    if !p.theme.is_empty() {
-        return None;
-    }
     let mut out = Alternatives::default();
     closed_values(p, b, |v: Value| {
         let d = parse(p, b, &v)?;
@@ -149,4 +221,15 @@ pub fn display_forms(p: &Plan) -> Option<std::collections::BTreeSet<String>> {
         }
     }
     Some(forms)
+}
+
+/// The typed literal a generated style link answers for, including numeric paint rows.
+pub fn literal_value(p: &Plan, b: &BindingsRow) -> Option<Value> {
+    Some(
+        match crate::code::Scan::default().literal(p.code(b.expr)).ok()? {
+            crate::code::Value::Number(n) => Value::Number(n),
+            crate::code::Value::Bool(v) => Value::Bool(v),
+            crate::code::Value::Str(s) => Value::str(p.str(s)),
+        },
+    )
 }

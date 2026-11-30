@@ -1,6 +1,6 @@
 check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-native --test links -- --include-ignored --nocapture"
 
-builds = "The check builds Wharf's two examples in release into game/target/links, a target directory of its own."
+builds = "The check builds two binaries in release, Wharf's Metal example without the host's wgpu screen and the default entry's driver with it, into game/target/links, a target directory of its own."
 exclusive = ["build-directory"]
 
 gate = false
@@ -9,4 +9,4 @@ platform = "macos"
 
 paths = ["game/native", "gpu/metal", "gpu/wgpu"]
 
-reason = "Read from each release example's link map: Wharf on the Metal screen links the Metal executor and no wgpu function, its Metal backend included, and Wharf on the wgpu screen links none of the Metal executor; each map read as the other screen's is refused."
+reason = "Read from each release build's link map, the same on every Mac: Wharf's Metal example built as a Mac's product is, without the host's wgpu screen, links the Metal executor and no symbol of wgpu or naga, its Metal backend included; the default entry's driver, Wharf through the host's default entry and built with that screen, holds both executors and is refused as a Metal binary, as the product is refused as a binary with both. Then each runs, and its outcome is the one documented for what the Metal executor makes of this Mac: with no bundle the binary with both stays on wgpu and says so first; with its bundle, on an Apple GPU both draw the picture wgpu draws on the Metal executor, a GPU that is not Apple's the product refuses by name and the binary with both stays on wgpu and names it, and where the executor makes no device the product refuses with the executor's refusal and the binary with both stays on wgpu with it. Each outcome is judged forced for the three and refused when judged as another's, with three seeds refused. Each binary's bytes, its bytes stripped and its largest crates are printed."

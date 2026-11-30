@@ -1,3 +1,4 @@
+prepare = "bun game/scripts/optimizer.mjs --install"
 check = "bun game/web/check.mjs"
 
 builds = "The check builds the delivery Wasm and JavaScript, on the pinned nightly and on stable, before driving the game host in Chromium."
@@ -8,7 +9,7 @@ gate = false
 
 platform = "macos"
 
-requires = ["rustup run nightly-2026-08-21 rustc --print sysroot"]
+requires = ["rustup run nightly-2026-08-21 rustc --print sysroot", "command -v bun", "rustup target list --installed | grep -Fxq wasm32-unknown-unknown", "rustup component list --toolchain nightly-2026-08-21 --installed | grep -Fxq rust-src", "bun game/scripts/optimizer.mjs --check-platform", "test \"$(uname -s)\" != Darwin || rustup component list --toolchain nightly-2026-08-21 --installed | grep -Eq '^llvm-tools(-preview)?-'"]
 
 paths = ["game/web", "game/audio", "game/core", "game/render-core", "game/2d", "game/mesh", "game/fixtures/drift"]
 

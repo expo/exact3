@@ -11,6 +11,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[cfg(target_os = "macos")]
+#[path = "../../core-link/tests/fixtures/products/call_steps.rs"]
+mod call_steps;
+
+#[cfg(target_os = "macos")]
 const WARMUPS: usize = 2;
 #[cfg(target_os = "macos")]
 const READINGS: usize = 5;
@@ -69,6 +73,23 @@ fn crate_of(symbol: &str) -> Option<String> {
 /// generic is the crate that instantiated it; in the example's own object, by the symbol's
 /// mangled crate root; outside Rust, by the library's file.
 fn families(map: &str) -> BTreeMap<String, u64> {
+    families_by(map, |family, _| Some(family.to_owned()))
+}
+
+#[cfg(target_os = "macos")]
+/// Each crate's own code: the bytes of every symbol whose mangled crate root is that crate,
+/// in whichever object holds it. A generic another crate defines, instantiated in this
+/// crate's object and shared with the crates that depend on it, as a build optimized for
+/// size shares it, is the defining crate's code; and a crate's function another crate's
+/// object holds is still its own.
+fn own_code(map: &str) -> BTreeMap<String, u64> {
+    families_by(map, |_, symbol| crate_of(symbol))
+}
+
+#[cfg(target_os = "macos")]
+/// Symbol bytes by the family `by` names for each symbol, given its object's family and
+/// its name, leaving out the symbols it names none for.
+fn families_by(map: &str, by: impl Fn(&str, &str) -> Option<String>) -> BTreeMap<String, u64> {
     let mut objects = BTreeMap::new();
     let mut out = BTreeMap::new();
     let mut section = "";
@@ -98,7 +119,9 @@ fn families(map: &str) -> BTreeMap<String, u64> {
                 Some(Some(c)) => c.clone(),
                 _ => crate_of(name.trim()).unwrap_or_else(|| "(example)".into()),
             };
-            *out.entry(family).or_default() += size;
+            if let Some(family) = by(&family, name.trim()) {
+                *out.entry(family).or_default() += size;
+            }
         }
     }
     out
@@ -193,9 +216,129 @@ fn launch(exe: &Path) -> serde_json::Value {
 /// share, each with the core products whose plans use it: flex, and the button frame of
 /// a pressable without a destination.
 const SELECTED: [(&str, &[&str]); 2] = [
-    ("17exact_layout_flex", &["notes_core", "product_flex"]),
+    (
+        "17exact_layout_flex",
+        &["notes_core", "product_flex", "rows_core"],
+    ),
     ("11ButtonFrame", &["notes_core"]),
 ];
+
+#[cfg(target_os = "macos")]
+/// The crates of a router's code, by the link map's rows, which only a routed plan's
+/// product holds: the route table and the core's route links. A product without a router
+/// holds of the location crate only the refusal record every open returns.
+const ROUTE_CODE: [&str; 2] = ["exact_route", "exact_core_route"];
+
+#[cfg(target_os = "macos")]
+/// The calls product's stripped bytes over the state product's, as measured on arm64
+/// macOS: the steps of the nine functions its plan calls and the bodies they reach.
+const CALLS_OVER_STATE: u64 = 33_712;
+
+#[cfg(target_os = "macos")]
+/// The plan a core product was linked for.
+fn plan_of(example: &str) -> exact_plan::Plan {
+    let fixtures = workspace().join("engine/core-link/tests/fixtures");
+    let source = |path: &str| std::fs::read_to_string(fixtures.join(path)).unwrap();
+    let bytes = match example {
+        "hello_core" | "adapter_hello" => {
+            include_bytes!(concat!(env!("OUT_DIR"), "/hello.plan")).to_vec()
+        }
+        "rows_core" => include_bytes!(concat!(env!("OUT_DIR"), "/rows.plan")).to_vec(),
+        "notes_core" => include_bytes!(concat!(env!("OUT_DIR"), "/notes.plan")).to_vec(),
+        "product_state" => contract::compile(&source("state.contract"))
+            .unwrap()
+            .encode(),
+        _ => {
+            let name = example.strip_prefix("product_").unwrap();
+            let source = source(&format!("products/{name}.contract"));
+            contract::compile(&source).unwrap().encode()
+        }
+    };
+    exact_plan::Plan::decode(&bytes).unwrap()
+}
+
+#[cfg(target_os = "macos")]
+/// A release example's stripped bytes over the state product's.
+fn over_state(example: &str) -> u64 {
+    let examples = workspace().join("target/release/examples");
+    let bytes = |name: &str| examples.join(name).metadata().unwrap().len();
+    bytes(example) - bytes("product_state")
+}
+
+#[cfg(target_os = "macos")]
+/// Every selected family a product holds that its plan does not use, every used one it
+/// lacks, and the same for each step of the evaluator against the steps the plan's bodies
+/// use.
+fn selected_refusals(example: &str, plan: &exact_plan::Plan, map: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (family, users) in SELECTED {
+        let used = users.contains(&example);
+        if map.contains(family) != used {
+            out.push(format!("{example}: {family} held {}, used {used}", !used));
+        }
+    }
+    let held = |step: &call_steps::Step| {
+        let symbol = |module: &&str| {
+            let (at, name) = (module.len(), step.name);
+            format!("15exact_core_eval{at}{module}{}{name}", name.len())
+        };
+        (step.modules().iter()).any(|module| map.contains(&symbol(module)))
+    };
+    out.extend(call_steps::refusals(example, plan, held));
+    out
+}
+
+#[cfg(target_os = "macos")]
+/// The calls product with the step of a function no plan calls: the check refuses it by
+/// that function, and its bytes are over the calls product's bound.
+#[test]
+#[ignore = "builds release products on arm64 macOS"]
+fn a_product_holding_the_step_of_a_function_no_plan_calls_is_refused() {
+    let dir = workspace().join("target/core-cost");
+    std::fs::create_dir_all(&dir).unwrap();
+    linked("exact-core-link", "product_state", &dir);
+    let map = std::fs::read(linked("exact-core-link", "seed_calls_ceil", &dir)).unwrap();
+    let map = String::from_utf8_lossy(&map);
+    let refused = selected_refusals("product_calls", &plan_of("product_calls"), &map);
+    assert_eq!(
+        refused,
+        ["product_calls holds the step of `ceil`, which its plan does not call"]
+    );
+    let over = over_state("seed_calls_ceil");
+    assert!(over > CALLS_OVER_STATE, "{over} B");
+}
+
+#[cfg(target_os = "macos")]
+/// A step held by both products is not hidden by the bytes between them. With the
+/// `filter` step, which neither plan uses, held by the calls product and by the state
+/// product alike, the calls product's bytes over the state product's are within their
+/// ratchet, and each product is refused by that step against its own plan.
+#[test]
+#[ignore = "builds release products on arm64 macOS"]
+fn a_step_held_by_both_products_is_refused_in_each() {
+    let dir = workspace().join("target/core-cost");
+    std::fs::create_dir_all(&dir).unwrap();
+    let examples = workspace().join("target/release/examples");
+    let mut bytes = Vec::new();
+    for (seeded, product) in [
+        ("seed_state_filter", "product_state"),
+        ("seed_calls_filter", "product_calls"),
+    ] {
+        let map = std::fs::read(linked("exact-core-link", seeded, &dir)).unwrap();
+        let map = String::from_utf8_lossy(&map);
+        let refused = selected_refusals(product, &plan_of(product), &map);
+        assert_eq!(
+            refused,
+            [format!(
+                "{product} holds the step of opcode `Filter`, which its plan does not use"
+            )]
+        );
+        bytes.push(examples.join(seeded).metadata().unwrap().len());
+    }
+    let over = bytes[1] - bytes[0];
+    println!("PRODUCT seeded calls over seeded state: {over} B");
+    assert!(over <= CALLS_OVER_STATE, "{over} B");
+}
 
 #[cfg(target_os = "macos")]
 #[test]
@@ -226,8 +369,12 @@ fn hello_and_text_free_products_on_both_engines() {
         ("exact-core-cost", "hello_interim", Some("launch_interim")),
         ("exact-core-link", "product_flex", None),
         ("exact-core-link", "product_scroll", None),
+        ("exact-core-cost", "rows_core", None),
+        ("exact-core-link", "product_state", None),
+        ("exact-core-link", "product_calls", None),
         ("exact-core-cost", "notes_core", None),
         ("exact-core-cost", "notes_interim", None),
+        ("exact-core-engine", "adapter_hello", None),
     ] {
         let map = std::fs::read(linked(package, example, &dir)).unwrap();
         // A map can hold symbol names that are not UTF-8; their bytes still count.
@@ -240,13 +387,24 @@ fn hello_and_text_free_products_on_both_engines() {
             "families": by, "launch": launch});
         println!("PRODUCT {line}");
         // A solver links only where a plan can produce its boxes: Notes has a flex
-        // container and a pressable without a destination, the flex product the first,
-        // Hello and the scroll product neither.
-        if example.ends_with("core") || example.starts_with("product_") {
-            for (family, users) in SELECTED {
-                let used = users.contains(&example);
-                assert_eq!(map.contains(family), used, "{example}: {family}");
+        // container and a pressable without a destination, the flex product and Rows the first,
+        // Hello and the scroll product neither. Route code links only with a router,
+        // which Notes alone declares: not with a region, which Rows has without one, nor
+        // in the adapter's Hello.
+        let core = example.ends_with("core") || example == "adapter_hello";
+        if core || example.starts_with("product_") {
+            let refused = selected_refusals(example, &plan_of(example), &map);
+            assert!(refused.is_empty(), "{refused:#?}");
+            let own = own_code(&map);
+            for family in ROUTE_CODE {
+                let held = own.get(family).is_some_and(|&b| b > 0);
+                assert_eq!(held, example == "notes_core", "{example}: {family}");
             }
+        }
+        // The leaf crate of the roster's bodies is held only by a product that calls one.
+        let leaf = by.iter().any(|f| f.0 == "exact_stdlib");
+        if example != "notes_interim" && example != "hello_interim" {
+            assert_eq!(leaf, example == "product_calls", "{example}: exact_stdlib");
         }
         if example == "hello_core" {
             assert!(
@@ -255,6 +413,13 @@ fn hello_and_text_free_products_on_both_engines() {
             );
         }
     }
+    // What the calls product pays for its nine functions is a ratchet.
+    let over = over_state("product_calls");
+    println!("PRODUCT calls over state: {over} B");
+    assert!(
+        over <= CALLS_OVER_STATE,
+        "the calls product is {over} B over the state product, above {CALLS_OVER_STATE} B"
+    );
 }
 
 #[test]
@@ -267,4 +432,32 @@ fn a_mangled_name_names_its_crate() {
     let object = "/t/hello-0a.exact_core-1b2c3d4e5f607182.exact_core.4f-cgu.0.rcgu.o.rcgu.o";
     assert_eq!(object_crate(object).as_deref(), Some("exact_core"));
     assert_eq!(object_crate("/t/hello-0a.hello.4f-cgu.0.rcgu.o"), None);
+}
+
+/// A crate's own code leaves out a generic of another crate's that its object holds, and
+/// keeps its own functions.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_shared_generic_is_not_its_instantiating_crates_code() {
+    let map = "# Object files:\n\
+        [  1] /t/rows-0a.exact_route-1b2c.exact_route.4f-cgu.0.rcgu.o.rcgu.o\n\
+        # Symbols:\n\
+        0x1\t0x00000060\t[  1] __RNvMs3_NtCs6SjEax68zxx_5alloc7raw_vecINtB5_6RawVecTNtNtB7_6string6StringBN_EE8grow_oneCsgUpUeexekfW_11exact_route\n";
+    assert_eq!(families(map).get("exact_route"), Some(&0x60));
+    assert_eq!(own_code(map).get("exact_route"), None);
+    let routed = format!("{map}0x2\t0x00000010\t[  1] __RNvCsgUpUeexekfW_11exact_route2go\n");
+    assert_eq!(own_code(&routed).get("exact_route"), Some(&0x10));
+}
+
+/// A route crate's function that another crate's object holds is still the route crate's
+/// own code.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_route_symbol_in_another_crates_object_is_route_code() {
+    let map = "# Object files:\n\
+        [  1] /t/rows-0a.exact_core_engine-1b2c.exact_core_engine.4f-cgu.0.rcgu.o.rcgu.o\n\
+        # Symbols:\n\
+        0x1\t0x00000020\t[  1] __RNvCsgUpUeexekfW_11exact_route2go\n";
+    assert_eq!(own_code(map).get("exact_route"), Some(&0x20));
+    assert_eq!(own_code(map).get("exact_core_engine"), None);
 }

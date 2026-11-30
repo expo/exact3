@@ -170,6 +170,23 @@ whose edges carry no preserved space. Every length reaches the engine in
 pixels, so no rule rewrites units. The pinned browser lays out `calc(p%)`
 as `p%` in every control with a percentage (`browser_` test).
 
+## Kept lists
+
+Two results are lists kept in the tree and compared row for row, so a
+control that changes sides fails by name.
+`data/controls-space-before-a-positioned-box-differing.tsv` judges every
+control of its family. Its header counts the controls that match, the ones
+with places that stand beside a differing place-free baseline (every place
+where the browser puts it, every other box differing exactly as the
+baseline does) and the ones that differ, by cause; each differing control
+is a row with its name, its cause and its first differing field.
+`data/block-seeds/` has one list for each rule a positioned box's place
+depends on: the controls that turn when a development build leaves the
+rule out, each with the edge that differs. A control that is unpublished
+or not read as frames under a seed fails the test, and a control that
+differs before the seed is not counted as turned.
+`EXACT_CONTROLS_REFRESH=1` rewrites a list from the current solver.
+
 ## Writers
 
 Both writers start from the browser's user-agent values: a `div` is a
@@ -192,6 +209,13 @@ measurement freezes the other axis while the accepted fragment still has the
 measured size and scroll geometry. If the accepted geometry diverges, it can
 request another bar. Forced bars are present before the first question.
 
+The grid-fractional-tracks controls use empty boxes. Their page digest
+covers the authored markup and the script that reads each border rectangle
+and both integer scroll extents. The inline grid’s parent has zero font
+size and line height, so the readings require only the pinned browser.
+The same page reader measures the four rectangles of the recorded grid
+resize. The `layout-grid-fraction-captures` row reproduces both readings.
+
 Every stored capture row is bound to a digest of the serialised document
 and the browser script that holds the page fixture and the measuring code.
 Replay fails for a seed whose document the writers would now serialise
@@ -205,6 +229,15 @@ chosen by `EXACT_CORPUS_ROTATION`.
 The hourly row sets it to `hour`, the hours since the Unix epoch at the
 run, so every document is rechecked every 32 hours; the run prints the
 value, and a failure is reproducible with it.
+
+The standalone control pages in `data/controls-calculated-width.html`,
+`data/controls-text-properties.html` and `data/controls-paragraph-runs.html` publish their observations in the
+`readings` element. Its text is the matching TSV after the header.
+Paragraph rows include the observed space advance used by the tab controls.
+The replay compares the same box, first glyph, tab stop and inherited height
+in layout units. Intrinsic widths cover floats and row flex items. The
+first-line and tab controls also measure text in an inline child. Calculated
+offsets include division by signed zero and a zero numerator.
 
 ## Commands
 
@@ -329,11 +362,11 @@ reading on the solvers of the capture.
 | Wrapping | 499 / 1 / 0 / 0 / 0 | 499 / 1 / 0 / 0 / 0 / 0 | 500 / 229 / 34 |
 | Inline boxes | 498 / 2 / 0 / 0 / 0 | 497 / 3 / 0 / 0 / 0 / 0 | 500 / 206 / 111 |
 | Floats | 500 / 0 / 0 / 0 / 0 | 499 / 1 / 0 / 0 / 0 / 0 | 500 / 215 / 42 |
-| Scroll | 499 / 1 / 0 / 0 / 0 | 499 / 1 / 0 / 0 / 0 / 0 | 500 / 229 / 200 |
+| Scroll | 499 / 1 / 0 / 0 / 0 | 500 / 0 / 0 / 0 / 0 / 0 | 500 / 229 / 200 |
 | Margins | 500 / 0 / 0 / 0 / 0 | 498 / 2 / 0 / 0 / 0 / 0 | 500 / 215 / 215 |
 | Sizing | 500 / 0 / 0 / 0 / 0 | 500 / 0 / 0 / 0 / 0 / 0 | 500 / 127 / 88 |
 | Replaced | 500 / 0 / 0 / 0 / 0 | 500 / 0 / 0 / 0 / 0 / 0 | 500 / 445 / 87 |
-| Deeper trees | 497 / 3 / 0 / 0 / 0 | 498 / 2 / 0 / 0 / 0 / 0 | 500 / 500 / 500 |
+| Deeper trees | 497 / 3 / 0 / 0 / 0 | 499 / 1 / 0 / 0 / 0 / 0 | 500 / 500 / 500 |
 | Columns | 354 / 20 / 126 / 0 / 0 | 359 / 29 / 112 / 0 / 0 / 0 | 500 / 308 / 276 |
 
 The five threshold strata of the scroll family put their decided axis at
@@ -376,7 +409,7 @@ bidirectional text. By family:
 - Within an end border the scrolling area is read from the children's
   overflow contributions and the block solver's line records; a solver that
   leaves a child out of its own overflow there reads as including it. A
-  change to the line record format fails the instrument.
+  line contributes its typed scrollable inline extent, block offset and height.
 - The browser serialises `normal` gaps and spacing, which the engine
   stores as zero; the observation compares those as zero.
 - A held-out digest says per seed whether the engine matched. It also

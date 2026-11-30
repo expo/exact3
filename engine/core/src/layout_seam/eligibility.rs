@@ -10,6 +10,8 @@ pub struct BoxStyle {
     pub button: bool,
     leaf: bool,
     literal_colour: Option<bool>,
+    /// Sides with a represented colour of their own.
+    pub fixed_border_colours: u8,
     /// A button whose caption the host centres: a native button, or a button box
     /// that keeps a native face.
     captioned: bool,
@@ -21,6 +23,8 @@ pub struct BoxStyle {
 pub struct BindingUse<'a> {
     pub name: &'a str,
     pub style: Option<(P, Option<V>)>,
+    /// Whether this box, text or paint declaration can change after mount.
+    pub computed: Option<bool>,
     pub text: bool,
     /// The declaration is authored, not a default the compiler wrote.
     pub written: bool,
@@ -55,6 +59,14 @@ impl BoxStyle {
         }
         let mut styles = alloc::collections::BTreeMap::new();
         for b in bindings {
+            if let Some(computed) = b.computed {
+                if styles
+                    .insert(b.name, computed)
+                    .is_some_and(|old| old || computed)
+                {
+                    gap("style-binding.duplicate-computed".into());
+                }
+            }
             if let Some((p, v)) = b.style {
                 if p == P::COLOR {
                     result.literal_colour = Some(matches!(v, Some(V::Color(_))));
@@ -64,12 +76,6 @@ impl BoxStyle {
                 // A button box with no native face is a plain box: its caption is its own.
                 if p == P::APPEARANCE && kind.button_box && v == Some(V::Keyword(2)) {
                     result.captioned = false;
-                }
-                if styles
-                    .insert(b.name, v.is_none())
-                    .is_some_and(|dynamic| dynamic || v.is_none())
-                {
-                    gap("style-binding.duplicate-computed".into());
                 }
                 if let Some(v) = v {
                     result.apply(p, v);
@@ -201,6 +207,7 @@ pub fn tree_gaps(
     boxes: &[BoxStyle],
     parent: impl Fn(usize) -> Option<usize>,
     repeated_parents: impl Iterator<Item = usize>,
+    role_paint: bool,
     mut gap: impl FnMut(&str),
 ) {
     use super::MAX_LAYOUT_DEPTH;
@@ -218,7 +225,11 @@ pub fn tree_gaps(
         }
     }
     let mut depths = vec![0; boxes.len()];
-    let mut colours = vec![false; boxes.len()];
+    let mut colours = if role_paint {
+        Vec::new()
+    } else {
+        vec![false; boxes.len()]
+    };
     let mut path = Vec::new();
     for (i, style) in boxes.iter().enumerate() {
         let mut at = Some(i);
@@ -230,17 +241,23 @@ pub fn tree_gaps(
         while let Some(j) = path.pop() {
             depth += 1;
             depths[j] = depth;
-            colours[j] = boxes[j]
-                .literal_colour
-                .unwrap_or_else(|| parent(j).is_some_and(|p| colours[p]));
+            if !role_paint {
+                colours[j] = boxes[j]
+                    .literal_colour
+                    .unwrap_or_else(|| parent(j).is_some_and(|p| colours[p]));
+            }
         }
-        if !colours[i]
+        if !role_paint
+            && !colours[i]
             && style
                 .style
                 .painted_border()
                 .iter()
                 .zip(style.style.border_style)
-                .any(|(&width, kind)| width > 0. && kind != 3)
+                .enumerate()
+                .any(|(side, (&width, kind))| {
+                    width > 0. && kind != 3 && style.fixed_border_colours & (1 << side) == 0
+                })
         {
             gap("paint.border-current-colour");
         }

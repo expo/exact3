@@ -1,0 +1,81 @@
+# Runs of retired instructions between two checkpoints of a layout job that exceed the
+# 1,000,000 of `1186/bounded-runs` (LLP 1186 §3.3), read in a release build on arm64
+# macOS by `layout/block/tests/bounded_runs.rs`. Every reading of a run, in four passes
+# and one cold pass, is judged by its lower bound: its instructions less 909 for each
+# unit of system time its bracket holds above what every pass of that bracket shows.
+# A run whose lower bound is past the bound on any reading is excused only by the entry
+# that names it: the tree; the solver and question of the frame the run was spent in,
+# or `reply` for a shaping reply, `diff` for the receipt and `drop` for the job's drop;
+# the layout, first or second; the box stepped; and the run's place among the runs of
+# that layout at that frame and box. `run` is the dearest reading recorded. The check
+# fails when a named run meets the bound, when it exceeds its recorded reading by more
+# than 5%, when an entry names no run, when a run past the bound has no entry, and when
+# no reading past the bound shows the entry's cause. A run without two undisturbed
+# readings fails as `UNQUIET`, which is the machine's and not the bound's.
+#
+# A cause is stated once, with the `witness` a reading must show for an entry of it to
+# excuse the run: `block`, the poll asked the allocator for a block of at least the
+# entry's `asked` bytes, the table it grew or the buffer it filled; `end`, the poll
+# before its frame's last, a place where the cause is not located; `reply`, `drop` and
+# `balance`, the call or the frame itself. Each table's growth was confirmed on the
+# list or the removal by giving the table its final capacity at construction, which
+# removes the run; a run of the same cause on another tree, or at another size of the
+# same table, is inferred from its site and size.
+
+[causes]
+prepare = { reason = "`Prepared::new` (text/engine/src/lines.rs) collapses white space, resolves bidi, segments, itemizes and finds every break opportunity of the text in the one step `Paragraph::step` (layout/block/src/inline.rs) calls it from, and takes no budget: 379,381,150 instructions called alone on the paragraph's 108,887 characters and 172,626,804 on the word's 50,000, linear in the text.", until = "Preparation is a resumable step charged each 1,024 code points (LLP 1186 §3.2) and the run is at most 1,000,000.", witness = "block" }
+request = { reason = "The poll before `prepare`'s: the frame reads the whole text into a buffer of its size before it yields, and on a paragraph's first question the poll ends in its shaping request. Which pass of that step holds the instructions is not attributed.", until = "The run is attributed, and the step is charged as `prepare`'s is.", witness = "block" }
+finish = { reason = "One of the frame's last polls, after its lines are broken: 10.7 M to 21.4 M instructions on the paragraph and 4.8 M to 6.0 M on the word, in proportion to the text. By its place the step stores the lines of the whole paragraph at once; not attributed further.", until = "The run is attributed, and the step is charged a line or a run of glyphs at a time.", witness = "end" }
+reply = { reason = "The text is one shaping request, and `LayoutJob::deliver_shaping` (layout/api/src/job.rs) checks each glyph of the reply (`ShapeRequest::accepts`) and stores the run under its hashed request in one call: 108,887 glyphs on the paragraph, 50,000 on the word.", until = "A paragraph is requested in chunks whose replies are each checked within the bound (LLP 1186 §5.4), or the check is charged a step.", witness = "reply" }
+balance = { reason = "`Paragraph::step` (layout/block/src/inline.rs) takes all balanced lines from one call of `Prepared::balanced` (text/engine/src/lines/balance.rs), which breaks greedily and then runs the whole selection through `exact_text_balance::select` under a budget of its own: each pair of the 140 opportunities the selection weighs is a line painted and reshaped, with no charge reaching the job.", until = "The block frame polls `Balance::poll` with the job's budget, a measured candidate is charged as a painted line is, and the run is at most 1,000,000.", witness = "balance" }
+answers = { reason = "The job's table of answers by box (`LayoutJob::caches`, a `HashMap` filled in `LayoutJob::ask`) grows at its 7,169th box and moves every entry in that step. On the removal the run is the root's, stepped as its 7,169th child is asked.", until = "The table grows without moving all its entries in one step, and the run is at most 1,000,000.", witness = "block" }
+fragments = { reason = "The arena's fragment table (`Storage::fragments` in layout/api/src/fragment.rs, a `HashMap` filled by `FragmentArena::insert`) grows past 14,336 fragments and moves every entry in that step. In the list's second layout its next growth, twice the size, falls at a poll the hash seed chooses between boxes 3,900 and 4,200, once a reading: fragments released from the table leave tombstones, and the seed decides which insertions reuse one. That run is inferred from its size and its one occurrence a reading.", until = "The table grows without moving all its entries in one step, and the run is at most 1,000,000.", witness = "block" }
+spaces = { reason = "The arena's tables of interned spaces (`Interner::by_value` and `values` in layout/api/src/space.rs) grow at boxes 4479 and 8959 of the list, 4478 and 8958 of the grid, and move every entry in that step.", until = "The tables grow without moving all their entries in one step, and the run is at most 1,000,000.", witness = "block" }
+chunks = { reason = "The arena's table of child-list chunks (`Storage::chunks` in layout/api/src/fragment.rs) grows and moves every entry in that step.", until = "The table grows without moving all its entries in one step, and the run is at most 1,000,000.", witness = "block" }
+receipt = { reason = "The receipt's list of operations (`ReceiptDiffJob::ops` in layout/api/src/receipt.rs, a `Vec`) grows while the diff re-places 9,999 children and copies every operation recorded so far in that step; at its final capacity from the start the longest diff run is 591,708.", until = "The list grows in chunks, as `ChildList` does, and the run is at most 1,000,000.", witness = "block" }
+drop = { reason = "`LayoutJob::drop` (layout/api/src/job.rs) releases the accepted tree, clears the caches and drains the whole release queue in one call a host cannot interrupt: 4.8 M instructions for the dense grid's 2,001 boxes, 48.8 M for the list's 10,001.", until = "A job is retired by polls under a budget before it is dropped, or its drop hands what is left to a queue a host drains, and the run is at most 1,000,000.", witness = "drop" }
+
+[runs]
+"list.block.measure pass 1 box 4479 step 12" = { run = 1_233_029, asked = 65_536, cause = "spaces" }
+"list.flex.intrinsic pass 1 box 7168 step 3" = { run = 1_411_403, asked = 524_288, cause = "answers" }
+"list.block.layout pass 1 box 7169 step 25" = { run = 1_934_596, asked = 1_048_576, cause = "fragments" }
+"list.block.measure pass 1 box 8959 step 12" = { run = 2_566_894, asked = 131_072, cause = "spaces" }
+"list.flex.layout pass 1 box 2923 step 72" = { run = 1_119_195, asked = 524_288, cause = "chunks" }
+"list.wanders pass 2 boxes 3900..4200" = { run = 3_844_847, asked = 2_097_152, cause = "fragments" }
+"list.drop pass 2 step 1" = { run = 49_080_761, cause = "drop" }
+"grid.flex.intrinsic pass 1 box 7167 step 3" = { run = 1_459_514, asked = 524_288, cause = "answers" }
+"grid.block.measure pass 1 box 4478 step 16" = { run = 1_245_328, asked = 65_536, cause = "spaces" }
+"grid.block.measure pass 1 box 7961 step 8" = { run = 2_075_095, asked = 1_048_576, cause = "fragments" }
+"grid.block.measure pass 1 box 8958 step 16" = { run = 2_517_492, asked = 131_072, cause = "spaces" }
+"grid.flex.measure pass 1 box 8964 step 27" = { run = 1_058_303, asked = 524_288, cause = "chunks" }
+"grid.drop pass 2 step 1" = { run = 37_063_598, cause = "drop" }
+"paragraph.block.measure pass 1 box 1 step 110" = { run = 362_273_848, asked = 16_777_216, cause = "request" }
+"paragraph.reply pass 1 step 1" = { run = 3_934_326, cause = "reply" }
+"paragraph.block.measure pass 1 box 1 step 111" = { run = 362_087_134, asked = 16_777_216, cause = "prepare" }
+"paragraph.block.measure pass 1 box 1 step 44557" = { run = 10_828_873, cause = "finish" }
+"paragraph.block.layout pass 1 box 1 step 110" = { run = 347_956_374, asked = 16_777_216, cause = "request" }
+"paragraph.block.layout pass 1 box 1 step 111" = { run = 365_324_084, asked = 16_777_216, cause = "prepare" }
+"paragraph.block.layout pass 1 box 1 step 44557" = { run = 13_422_026, cause = "finish" }
+"paragraph.block.measure pass 2 box 1 step 110" = { run = 346_189_283, asked = 16_777_216, cause = "request" }
+"paragraph.block.measure pass 2 box 1 step 111" = { run = 362_213_623, asked = 16_777_216, cause = "prepare" }
+"paragraph.block.measure pass 2 box 1 step 44558" = { run = 21_521_985, cause = "finish" }
+"paragraph.block.layout pass 2 box 1 step 110" = { run = 351_881_192, asked = 16_777_216, cause = "request" }
+"paragraph.block.layout pass 2 box 1 step 111" = { run = 360_939_157, asked = 16_777_216, cause = "prepare" }
+"paragraph.block.layout pass 2 box 1 step 44558" = { run = 13_433_516, cause = "finish" }
+"paragraph.drop pass 2 step 1" = { run = 22_567_939, cause = "drop" }
+"word.block.layout pass 1 box 0 step 52" = { run = 163_874_203, asked = 8_388_608, cause = "request" }
+"word.reply pass 1 step 1" = { run = 1_823_454, cause = "reply" }
+"word.block.layout pass 1 box 0 step 53" = { run = 178_665_116, asked = 8_388_608, cause = "prepare" }
+"word.block.layout pass 1 box 0 step 4745" = { run = 4_810_150, cause = "finish" }
+"word.block.layout pass 2 box 0 step 52" = { run = 164_372_747, asked = 8_388_608, cause = "request" }
+"word.block.layout pass 2 box 0 step 53" = { run = 170_799_459, asked = 8_388_608, cause = "prepare" }
+"word.block.layout pass 2 box 0 step 4745" = { run = 6_009_569, cause = "finish" }
+"word.drop pass 2 step 1" = { run = 4_830_476, cause = "drop" }
+"dense-grid.drop pass 2 step 1" = { run = 4_936_082, cause = "drop" }
+"balanced-break-all.balance.layout pass 1 box 0 step 5" = { run = 2_580_253_290, cause = "balance" }
+"balanced-break-all.balance.layout pass 2 box 0 step 5" = { run = 2_654_034_746, cause = "balance" }
+"removal.block.layout pass 1 box 0 step 35840" = { run = 1_411_027, asked = 524_288, cause = "answers" }
+"removal.block.layout pass 2 box 4337 step 2" = { run = 1_932_515, asked = 1_048_576, cause = "fragments" }
+"removal.diff pass 2 step 33" = { run = 1_108_005, asked = 8_388_608, cause = "receipt" }
+"removal.drop pass 2 step 1" = { run = 22_530_286, cause = "drop" }
+"release.drop pass 2 step 1" = { run = 46_522_633, cause = "drop" }

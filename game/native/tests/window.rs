@@ -22,6 +22,9 @@ const SCRIPT: &str = "0 draw 0.5
 45 draw 0.75
 ";
 
+/// The default entry's driver: Wharf through `run`, with its bundle beside it.
+const DEFAULT_ENTRY: &str = "default-entry";
+
 /// A held run of `game` over the script, in a window or not: what it printed,
 /// its screenshot and its report.
 fn held_run(game: &str, window: bool, seed: Option<&str>) -> Result<[Vec<u8>; 3], String> {
@@ -47,8 +50,16 @@ fn held_run(game: &str, window: bool, seed: Option<&str>) -> Result<[Vec<u8>; 3]
         command.args(["--seed", seed]);
     }
     let out = command.output().unwrap();
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).into_owned());
+    let logged = String::from_utf8_lossy(&out.stderr);
+    // The default entry's driver with its bundle runs on the Metal screen on
+    // this Mac, and says so on the first line it logs: a stay is refused.
+    let first = logged
+        .lines()
+        .find(|line| !line.ends_with("Metal API Validation Enabled"))
+        .unwrap_or("");
+    let chose = game != DEFAULT_ENTRY || first.starts_with("the host runs on the Metal screen (");
+    if !out.status.success() || !chose {
+        return Err(logged.into_owned());
     }
     let read = |path| std::fs::read(path).unwrap();
     Ok([out.stdout, read(&png), read(&json)])
@@ -104,9 +115,12 @@ fn seeded_a_blit_that_transposes_the_picture_is_refused() {
     );
 }
 
-/// On the Metal executor, from Drift's bundle and with no shader source
-/// compiled: the window's run draws what the run with none draws, and that is
-/// what the reference draws.
+/// On the Metal executor's screen, from Drift's bundle and with no shader
+/// source compiled: the window's run draws what the run with none draws, and
+/// that is what the reference draws. Then through the host's default entry,
+/// which holds both screens and chooses once its window is open: with Wharf's
+/// bundle beside it, it says first that it runs on the Metal screen, in a
+/// window and with none, and draws there what Wharf draws on the reference.
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "opens a window"]
@@ -118,7 +132,8 @@ fn metal_a_held_script_in_a_window_draws_the_picture_it_draws_with_none_and_the_
         println!("NOT RUN here: {why}; fix: run in the console session with its display awake");
         std::process::exit(77);
     }
-    bundle::beside_examples("drift", &bundle::drift());
+    let drift = bundle::bundle(&drift(Default::default()), drift_producers, 60, "drift");
+    bundle::beside_examples("drift", &drift);
     same_picture("drift-metal", None).unwrap();
     let (metal, reference) = (
         held_run("drift-metal", true, None).unwrap(),
@@ -143,5 +158,31 @@ fn metal_a_held_script_in_a_window_draws_the_picture_it_draws_with_none_and_the_
     };
     let colours = |r: &str| r.split_once("\"colours\"").map(|c| c.1.to_string());
     assert!(digests(&metal).len() >= 3 && digests(&metal) == digests(&reference));
+    let first = |r: &str| r.split("\"digest\":\"").nth(1).map(|d| d[..16].to_string());
+    assert!(
+        first(&metal).is_some() && first(&metal) != first(&reference),
+        "the default entry's first frame is the reference's: it made its modules from text"
+    );
     assert!(colours(&metal).is_some() && colours(&metal) == colours(&reference));
+    let start = exact_game_native::Start::new(exact_game_wharf::IDENTITY, Default::default());
+    let start = start.seed(1).producers(exact_game_wharf::producers);
+    let options = exact_game_native::Options::<exact_game_wharf::WharfGame> {
+        title: "Wharf",
+        start,
+        bindings: None,
+        size: [960.0, 540.0],
+    };
+    let wharf = bundle::bundle(&options, exact_game_wharf::producers, 60, "wharf");
+    bundle::beside_examples("wharf", &wharf);
+    same_picture(DEFAULT_ENTRY, None).unwrap();
+    let (chosen, reference) = (
+        held_run(DEFAULT_ENTRY, true, None).unwrap(),
+        held_run("wharf", false, None).unwrap(),
+    );
+    for (at, what) in ["hashes", "screenshots"].into_iter().enumerate() {
+        assert!(
+            chosen[at] == reference[at],
+            "the {what} through the default entry and on the reference differ"
+        );
+    }
 }

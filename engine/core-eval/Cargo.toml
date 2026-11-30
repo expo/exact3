@@ -9,7 +9,9 @@ publish = false
 exact-core = { path = "../core" }
 exact-core-route = { path = "../core-route" }
 exact-plan = { path = "../../plan" }
+exact-motion = { path = "../../motion" }
 exact-num = { path = "../../num" }
+exact-stdlib = { path = "../stdlib" }
 exact-route = { path = "../../route" }
 
 [dev-dependencies]

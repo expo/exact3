@@ -86,6 +86,7 @@ fn release_link_map_proves_paid_by_use() {
         "full_layout",
         "with_columns",
         "block_without_inline",
+        "text_only",
     ]
     .into_iter()
     .enumerate()
@@ -127,6 +128,14 @@ fn release_link_map_proves_paid_by_use() {
             [true, matches!(index, 1 | 2), index == 2, index == 3],
             "{name} {counts:?}"
         );
+        // Only a registration with the look-ahead that places a positioned
+        // box beside inline content links it: a product with text and no
+        // positioned box links none, and one without text links none.
+        let lookahead = symbols
+            .lines()
+            .filter(|l| l.contains("exact_layout_block::lookahead::") || l.contains("LookAhead"))
+            .count();
+        assert_eq!(lookahead > 0, index < 4, "{name} {lookahead}");
         let (total, parts) = sections(&map);
         // Every example with inline formatting links the text crates; the
         // one registered without it links none of them.
@@ -137,7 +146,9 @@ fn release_link_map_proves_paid_by_use() {
         assert_eq!(parts[5] != [0; 2], matches!(index, 1 | 2));
         assert_eq!(parts[6] != [0; 2], index == 2);
         assert_eq!(parts[7] != [0; 2], index == 3);
-        println!("{name} symbols {counts:?}; section bytes .text .rodata");
+        println!(
+            "{name} symbols {counts:?}, {lookahead} of the look-ahead; section bytes .text .rodata"
+        );
         println!("  executable {} {}", total[0], total[1]);
         for (k, [code, data]) in CRATES.iter().zip(parts) {
             println!("  {k} {code} {data}");
@@ -148,6 +159,15 @@ fn release_link_map_proves_paid_by_use() {
 fn lay_out(
     factory: exact_layout::SolverFactory,
     text: bool,
+) -> Result<exact_layout::CanonicalTree, exact_layout::LayoutRefusal> {
+    lay_out_with(factory, text, false)
+}
+
+/// Two blocks, then a positioned box if asked, then a paragraph if asked.
+fn lay_out_with(
+    factory: exact_layout::SolverFactory,
+    text: bool,
+    positioned: bool,
 ) -> Result<exact_layout::CanonicalTree, exact_layout::LayoutRefusal> {
     use exact_layout::*;
     let mut tree = SimpleTree::default();
@@ -167,11 +187,24 @@ fn lay_out(
     for height in [12., 30.] {
         tree.insert(Some(root), block(height));
     }
+    if positioned {
+        tree.insert(
+            Some(root),
+            BoxStyle {
+                position: Position::Absolute,
+                ..block(4.)
+            },
+        );
+    }
     if text {
         let leaf = tree.insert(
             Some(root),
             BoxStyle {
-                display: Display::Block,
+                display: if positioned {
+                    Display::Inline
+                } else {
+                    Display::Block
+                },
                 ..Default::default()
             },
         );
@@ -217,4 +250,24 @@ fn block_flow_without_inline_refuses_a_paragraph_by_name() {
         Err(exact_layout::LayoutRefusal::UnlinkedSolver("inline"))
     );
     assert!(lay_out(block_factory, true).is_ok());
+}
+
+/// Block flow with inline formatting and without the look-ahead lays out
+/// text as block flow with it does, and refuses by name a positioned box
+/// outside an inline run, whose place the look-ahead decides. Seed: the
+/// same boxes through `block_factory` are laid out, so the refusal is the
+/// registration's.
+#[test]
+fn block_flow_without_places_refuses_a_positioned_box_before_text_by_name() {
+    use exact_layout_block::{block_factory, block_factory_without_places};
+    assert!(lay_out(block_factory, true).is_ok());
+    assert_eq!(
+        lay_out(block_factory_without_places, true),
+        lay_out(block_factory, true)
+    );
+    assert_eq!(
+        lay_out_with(block_factory_without_places, true, true),
+        Err(exact_layout::LayoutRefusal::UnlinkedSolver("place"))
+    );
+    assert!(lay_out_with(block_factory, true, true).is_ok());
 }

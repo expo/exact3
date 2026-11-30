@@ -178,6 +178,24 @@ struct AdmissionView<'a> {
     replacement: BoxStyle,
 }
 impl LayoutTree for AdmissionView<'_> {
+    fn check_subtree(&self, _: NodeKey) -> Result<(), LayoutRefusal> {
+        unreachable!("only a solver frame receives this view")
+    }
+    fn has_leaf_storage(&self) -> bool {
+        unreachable!("only a solver frame receives this view")
+    }
+    fn leaf_source(&self, _: NodeKey) -> Option<Option<&std::rc::Rc<dyn MeasureLeaf>>> {
+        unreachable!("only a solver frame receives this view")
+    }
+    fn mutations(&mut self) -> Option<&mut dyn TreeMutations> {
+        None
+    }
+    fn has_unread_keywords(&self, root: NodeKey) -> bool {
+        self.tree.has_unread_keywords(root)
+    }
+    fn contains(&self, n: NodeKey) -> bool {
+        self.tree.contains(n)
+    }
     fn has_measured_leaf(&self, n: NodeKey) -> bool {
         self.tree.has_measured_leaf(n)
     }
@@ -436,15 +454,18 @@ fn infinite_percentage_with_zero_basis_refuses_in_flex_job() {
     let Poll::Done(accepted) = job.step(&mut Budget::new(100)) else {
         panic!("valid layout did not produce an accepted root");
     };
-    job.write(move |tree| {
-        tree.set_style(
-            root,
-            BoxStyle {
-                padding: [LengthValue::Percent(f32::INFINITY); 4],
-                ..container()
-            },
-        )
-    });
+    assert_eq!(
+        job.write(move |tree| {
+            tree.set_style(
+                root,
+                BoxStyle {
+                    padding: [LengthValue::Percent(f32::INFINITY); 4],
+                    ..container()
+                },
+            )
+        }),
+        WriteDisposition::Applied
+    );
     let refused = match job.start(root, space, Solver::Block) {
         Err(error) => error,
         Ok(()) => match job.step(&mut Budget::new(100)) {

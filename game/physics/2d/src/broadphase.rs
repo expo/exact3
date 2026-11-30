@@ -75,6 +75,9 @@ impl Proxy {
             parts.attach(local);
         }
         body.radius = check_finite(parts.reach(vec2(body.mass.local_centre)))?;
+        if body.rigid.ccd_mode & !NO_SLEEP == CcdMode::SWEPT {
+            body.check_sweep_domain(c.dt / c.substeps as f32, parts.solid_radius())?;
+        }
         let placed = parts.placed(&body);
         Ok(Self {
             id: EntityKey::from_entity(e),
@@ -563,8 +566,13 @@ impl Derived {
             .accepted_shape_table
             .is_some_and(|before| before != self.shape_digest);
         if !rebuild && (self.shape_changed || refresh_shapes) {
-            w.query::<&ShapeRef>()
-                .for_each_entity(|e, _| old.push(e.index));
+            w.query::<&ShapeRef>().for_each_entity(|e, _| {
+                old.push(e.index);
+                // A table edit also changes the referenced part's rigid root.
+                if let Some(part) = self.get(e.index) {
+                    old.push(part.body.id.index);
+                }
+            });
         }
         if self.shape_changed || refresh_shapes {
             self.tables = None;
@@ -811,7 +819,7 @@ impl Derived {
         self.visit(1);
         let q = self.get(j)?;
         (p.body.id != q.body.id && bound.intersects(&q.bound) && p.allows(q))
-            .then(|| Pair::new(p.id, q.id).unwrap())
+            .then(|| Pair::new(p.id, q.id).unwrap_or_else(|_| unreachable!()))
     }
     pub fn neighbors(&self, id: u32, include: impl Fn(u32) -> bool, out: &mut Vec<Pair>) {
         #[cfg(test)]

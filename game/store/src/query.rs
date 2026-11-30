@@ -6,6 +6,7 @@ use crate::component::{Entity, Stored};
 use crate::guard::{Mut, COVERED};
 use crate::holds::{At, Shape, FILTERS, ROWS, TERMS};
 use crate::page::{offset_of, Kind};
+use crate::refusal::{self, Door};
 use crate::work::{Count, Fault, Work};
 use crate::Store;
 use std::marker::PhantomData;
@@ -114,6 +115,12 @@ unsafe impl<C: Stored> Term for Option<&C> {
     }
 }
 
+/// Each term's fallback page at the cursor's page, or null.
+type Alts = [*mut u8; TERMS];
+
+/// No term's fallback page.
+const NO_ALTS: Alts = [std::ptr::null_mut(); TERMS];
+
 /// The columns a query reads and the ones that only filter it.
 pub struct Plan {
     terms: [*const Column; TERMS],
@@ -197,15 +204,54 @@ impl Plan {
         (!self.filter_fallbacks[i].is_null()).then(|| unsafe { &*self.filter_fallbacks[i] })
     }
 
-    fn shape(&self) -> Shape {
-        let mut shape = Shape::ALL;
+    /// The column read through `column`, its fallback, by a read term or a
+    /// filter of the plan, if one is.
+    fn read_through(&self, column: &Column) -> Option<&Column> {
+        let column: *const Column = column;
+        for i in 0..self.len {
+            if self.fallbacks[i] == column {
+                return Some(self.column(i));
+            }
+        }
+        for i in 0..self.filtered {
+            if self.filter_fallbacks[i] == column {
+                return Some(self.filter_column(i));
+            }
+        }
+        None
+    }
+
+    /// A column the plan writes and reads through a column that falls back to
+    /// it, which no hold can allow: the column read, the one written, and
+    /// [`Door::Empty`] where a `without` filter excludes the column read, so
+    /// the query can write no row, else [`Door::Own`].
+    fn own(&self) -> Option<(&Column, &Column, Door)> {
+        for i in 0..self.len {
+            if self.mutable >> i & 1 == 0 {
+                continue;
+            }
+            let held = self.column(i);
+            for f in 0..self.filtered {
+                if self.excluded >> f & 1 == 1 && self.filter_fallbacks[f] == self.terms[i] {
+                    return Some((self.filter_column(f), held, Door::Empty));
+                }
+            }
+            if let Some(read) = self.read_through(held) {
+                return Some((read, held, Door::Own));
+            }
+        }
+        None
+    }
+
+    fn shape(&self, store: &Store) -> Shape {
+        let mut shape = Shape::of(store.columns.as_ptr());
         for i in (0..self.len).filter(|i| self.required >> i & 1 == 1) {
-            shape.push(self.column(i), self.fallback(i), false);
+            shape.push(self.column(i), self.fallback(i).is_some(), false);
         }
         for i in 0..self.filtered {
             shape.push(
                 self.filter_column(i),
-                self.filter_fallback(i),
+                self.filter_fallback(i).is_some(),
                 self.excluded >> i & 1 == 1,
             );
         }
@@ -400,9 +446,10 @@ impl<'w, Q: Fetch> Query<'w, Q> {
         )
     }
 
-    /// Calls `row` with the cursor at each page and each matching row of it.
+    /// Calls `row` with the cursor at each page, the fallback pages its rows are
+    /// read from, and each matching row of it.
     #[inline(always)]
-    fn scan(&mut self, entities: bool, row: impl FnMut(&Cursor<'_>, usize)) {
+    fn scan(&mut self, entities: bool, row: impl FnMut(&Cursor<'_>, &Alts, usize)) {
         let mut cursor = self.cursor(false);
         #[cfg(debug_assertions)]
         if let Some(seed) = cursor.work.permuted() {
@@ -416,15 +463,17 @@ impl<'w, Q: Fetch> Query<'w, Q> {
     pub fn for_each(&mut self, mut each: impl FnMut(Q::Item<'_>)) {
         // SAFETY: as `Iter::next`: the row is present in every required term's
         // page, and the holds are live for the call, which is all an item lives.
-        self.scan(false, |cursor, row| each(unsafe { cursor.item::<Q>(row) }));
+        self.scan(false, |cursor, alts, row| {
+            each(unsafe { cursor.item_in::<Q>(alts, row) })
+        });
     }
 
     /// As [`Query::for_each`], with each row's entity.
     #[inline]
     pub fn for_each_entity(&mut self, mut each: impl FnMut(Entity, Q::Item<'_>)) {
         // SAFETY: as `for_each`; the cursor entered the page with its generations.
-        self.scan(true, |cursor, row| unsafe {
-            each(cursor.entity(row), cursor.item::<Q>(row))
+        self.scan(true, |cursor, alts, row| unsafe {
+            each(cursor.entity(row), cursor.item_in::<Q>(alts, row))
         });
     }
 
@@ -485,9 +534,13 @@ impl Holding {
     /// shared one on every filter's column and fallback that no term holds, or
     /// none: a column that is refused releases the holds taken before it, so a
     /// query whose refusal was caught is refused again and never iterates under
-    /// part of its holds. With `whole`, a written column is held whole, as a
-    /// dense traversal lends rows the query's shape does not name. One body for
-    /// every query's type: it reads nothing of the terms' types.
+    /// part of its holds. A plan that writes a column it also reads through is
+    /// refused before it takes one. With `whole`, a written column is held whole, as a
+    /// dense traversal lends rows the query's shape does not name, and its plan
+    /// and its holds are checked whatever fault is injected: the slices it lends
+    /// are the store's own references, which no caller can keep apart from a
+    /// second one. One body for every query's type: it reads nothing of the
+    /// terms' types.
     #[inline(never)]
     fn take(&mut self, store: &Store, plan: &Plan, at: At, whole: bool) {
         if self.held > 0 && (self.whole || !whole) {
@@ -495,9 +548,10 @@ impl Holding {
         }
         self.release();
         store.shared.whole();
+        let lends = whole && plan.mutable != 0;
         let whole = whole && !store.work().fault(Fault::DenseShapeHold);
         self.whole = whole;
-        let (work, shape) = (store.work(), plan.shape());
+        let (work, shape) = (store.work(), plan.shape(store));
         let term = |i: usize| (plan.column(i), plan.mutable >> i & 1 == 1);
         (0..plan.len).for_each(|i| store.writable(plan.column(i), term(i).1));
         let a_term = |column: &Column| (0..plan.len).any(|i| std::ptr::eq(plan.column(i), column));
@@ -505,22 +559,35 @@ impl Holding {
             (0..plan.len)
                 .any(|i| plan.mutable >> i & 1 == 0 && std::ptr::eq(plan.column(i), column))
         };
+        let check = lends || !work.fault(Fault::NoQueryHoldCheck);
+        if let Some((read, held, door)) = plan.own().filter(|_| check) {
+            refusal::through(held, read, false, door, None, at, None);
+        }
         let mut held = 0;
         let mut shared_mask = 0u32;
-        let mut acquire = |column: &Column, mutable: bool, dedup_shared: bool| {
-            if dedup_shared
+        // `via` is the column, a term's or a filter's, read through `column`, its
+        // fallback; such a hold is shared and taken once. Every hold on a column
+        // the plan reads through records that read, whichever term took it, so a
+        // refusal names both columns in every order of the terms.
+        let mut acquire = |column: &Column, mutable: bool, via: Option<&Column>| {
+            if via.is_some()
                 && (0..held)
                     .any(|k| shared_mask >> k & 1 == 1 && std::ptr::eq(self.holds[k].0, column))
             {
                 return;
             }
+            let via = if via.is_some() {
+                via
+            } else {
+                plan.read_through(column)
+            };
             column.shared.work.add(Count::HoldsTaken, 1);
             let rows = if whole && mutable {
                 &Shape::ALL
             } else {
                 &shape
             };
-            match column.holds.acquire(ROWS, mutable, at, rows, true) {
+            match column.holds.acquire(ROWS, mutable, at, rows, check, via) {
                 Ok(hold) => {
                     self.holds[held] = (column, hold);
                     shared_mask |= (!mutable as u32) << held;
@@ -534,26 +601,26 @@ impl Holding {
                         // SAFETY: every column pointer names a column of `store`.
                         taken.for_each(|(col, hold)| unsafe { (**col).release(*hold) });
                     }
-                    store.refuse(column, None, mutable, at, conflict)
+                    store.refuse(column, None, Door::Query, mutable, at, conflict, via)
                 }
             }
         };
         for i in 0..plan.len {
             let (col, mutable) = term(i);
-            acquire(col, mutable, false);
+            acquire(col, mutable, None);
             if let Some(fb) = plan.fallback(i) {
-                acquire(fb, false, true);
+                acquire(fb, false, Some(col));
             }
         }
         if !work.fault(Fault::NoFilterHold) {
             for i in 0..plan.filtered {
                 let col = plan.filter_column(i);
                 if !a_term(col) {
-                    acquire(col, false, false);
+                    acquire(col, false, None);
                 }
                 if let Some(fb) = plan.filter_fallback(i) {
                     if !a_read_term(fb) {
-                        acquire(fb, false, true);
+                        acquire(fb, false, Some(col));
                     }
                 }
             }
@@ -665,17 +732,31 @@ impl<'q> Cursor<'q> {
     }
 
     #[inline(always)]
-    fn scan_rows(&mut self, entities: bool, mut row: impl FnMut(&Self, usize)) {
+    fn scan_rows(&mut self, entities: bool, mut row: impl FnMut(&Self, &Alts, usize)) {
         for page in self.first_page..self.last {
             if !self.enter(page, entities) {
                 continue;
             }
-            for word in 0..self.words {
-                let mut bits = self.matching(word);
-                while bits != 0 {
-                    row(self, word << 6 | bits.trailing_zeros() as usize);
-                    bits &= bits - 1;
-                }
+            // A page no term reads a fallback row of is scanned with the
+            // fallback pages known to be absent, so no row tests for one.
+            // A delivery keeps one loop, for its bytes.
+            let none = self.alt_pages.iter().all(|alt| alt.is_null());
+            if none && cfg!(not(target_arch = "wasm32")) {
+                self.rows(&NO_ALTS, &mut row);
+            } else {
+                let alts = self.alt_pages;
+                self.rows(&alts, &mut row);
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn rows(&self, alts: &Alts, row: &mut impl FnMut(&Self, &Alts, usize)) {
+        for word in 0..self.words {
+            let mut bits = self.matching(word);
+            while bits != 0 {
+                row(self, alts, word << 6 | bits.trailing_zeros() as usize);
+                bits &= bits - 1;
             }
         }
     }
@@ -703,7 +784,13 @@ impl<'q> Cursor<'q> {
                 self.alt_pages[i] = std::ptr::null_mut();
             } else {
                 self.pages[i] = primary;
-                self.alt_pages[i] = fb;
+                // A page whose own rows cover every fallback row reads none. A
+                // delivery reads both pages there, as at a mixed page, for its bytes.
+                let scanned = !fb.is_null() && cfg!(not(target_arch = "wasm32"));
+                self.alt_pages[i] = match scanned && self.covers(primary, fb) {
+                    true => std::ptr::null_mut(),
+                    false => fb,
+                };
             }
             if self.pages[i].is_null() && self.plan.required >> i & 1 == 1 {
                 return false;
@@ -730,6 +817,18 @@ impl<'q> Cursor<'q> {
         true
     }
 
+    /// Whether every row present in `fallback` is present in `own`, two pages
+    /// at one place of a column and its fallback. It reads every presence word
+    /// of both pages, and counts them as inspected.
+    #[inline]
+    fn covers(&self, own: *mut u8, fallback: *mut u8) -> bool {
+        // SAFETY: both are pages their columns' tables hold, as `enter` read them.
+        let (own, fallback) = unsafe { (Kind::mask(own), Kind::mask(fallback)) };
+        let words = own.iter().zip(fallback).take(self.words);
+        self.work.add(Count::WordsInspected, 2 * self.words as u64);
+        words.fold(true, |all, (o, f)| all & (f.get() & !o.get() == 0))
+    }
+
     /// The rows of a word of the current page that match: one presence word of
     /// each required term and each filter, and no row looked at on its own.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
@@ -743,6 +842,7 @@ impl<'q> Cursor<'q> {
             let mut has = read(self.pages[i]);
             if !self.alt_pages[i].is_null() {
                 has |= read(self.alt_pages[i]);
+                words += 1;
             }
             bits &= has;
             words += 1;
@@ -752,6 +852,7 @@ impl<'q> Cursor<'q> {
             let mut has = if present { read(self.filters[i]) } else { 0 };
             if !self.alt_filters[i].is_null() {
                 has |= read(self.alt_filters[i]);
+                words += 1;
             }
             words += present as u64;
             bits &= if self.plan.excluded >> i & 1 == 1 {
@@ -782,13 +883,14 @@ impl<'q> Cursor<'q> {
     /// accepted, and the query's holds are live for `'q`.
     #[inline(always)]
     unsafe fn item<Q: Fetch>(&self, row: usize) -> Q::Item<'q> {
-        Q::item(
-            self.plan,
-            &self.pages,
-            &self.alt_pages,
-            row,
-            self.first | row as u32,
-        )
+        self.item_in::<Q>(&self.alt_pages, row)
+    }
+
+    /// # Safety
+    /// As [`Cursor::item`], with `alts` the page's fallback pages or none.
+    #[inline(always)]
+    unsafe fn item_in<Q: Fetch>(&self, alts: &Alts, row: usize) -> Q::Item<'q> {
+        Q::item(self.plan, &self.pages, alts, row, self.first | row as u32)
     }
 
     /// # Safety
@@ -807,18 +909,26 @@ impl<'q> Cursor<'q> {
 #[cfg(debug_assertions)]
 impl Cursor<'_> {
     #[cold]
-    fn scan_permuted(&mut self, seed: u64, entities: bool, mut row: impl FnMut(&Self, usize)) {
+    fn scan_permuted(
+        &mut self,
+        seed: u64,
+        entities: bool,
+        mut row: impl FnMut(&Self, &Alts, usize),
+    ) {
         let mut page = usize::MAX;
         for index in self.shuffled(seed, entities) {
             let at = self.seek(&mut page, index, entities);
-            row(self, at);
+            let alts = self.alt_pages;
+            row(self, &alts, at);
         }
     }
 
     #[cold]
     pub(crate) fn shuffled(&mut self, seed: u64, entities: bool) -> Vec<u32> {
         let mut rows = Vec::new();
-        self.scan_rows(entities, |cursor, row| rows.push(cursor.first | row as u32));
+        self.scan_rows(entities, |cursor, _, row| {
+            rows.push(cursor.first | row as u32)
+        });
         let mix = |x: u64| (x ^ x >> 31).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         let key = |x: u32| mix(mix(seed.wrapping_add(1)) ^ x as u64);
         let key = |row: &u32| (key(row >> self.shift), key(!row));

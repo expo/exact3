@@ -650,6 +650,7 @@ grow = [
   [50, "Retain UIKit settlements by editing session, wait for authoritative publications, and recover stale draft owners."],
   [186, "Keep each UIKit completion's capture and owner, read its own verdict, and let other fields settle while its edit waits."],
   [104, "Reduce the Apple build keys to relevant workspace inputs, key reached package membership, and keep archives with raw root manifest reads local."],
+  [25, "Keep empty UIKit scroll surfaces available for panning while giving overlapping scene controls the hit."],
 ]
 # +21 buys shared Swift source/debug/object remapping and a strict generated-path ledger; Rust catalogue paths use the release wrapper.
 # +318 buys the accessibility presenter, linked only by use: Accessibility.swift and its
@@ -1038,6 +1039,10 @@ grow = [
   [52, "The slot snapshot holds the runner's values, and the turn record encodes an old value only when a difference cannot be shown without it."],
   [687, "Keep absolute turn cursors, discard forgotten records, and test deferred write and detail export against the eager journal."],
   [84, "Read absolute cursors and borrowed turn heads, distinguish null transitions, and let a measured data source count journal encodings in release tests."],
+  [794, "The origin collection's first slice (LLP 1172.026.006 §9 patch 3): its selected engine (engine/interim/origin, 651) over the interim's two generic entries (39), its receiver (engine/api/src/collections.rs, 92) and the shell's refusal by name (+10); counted from the diff of non-test sources."],
+  [-5, "The origin engine converts rows the runner checked at capture without a fallible path, and checks an answer against the outstanding work before its door spends anything (engine/interim/origin, 657 to 652)."],
+  [75, "The origin engine decides at each public turn's boundary (release or discard, an owed publication as its own turn), converts answers fallibly, keeps one live read and cancels a superseded one (engine/interim/origin, 652 to 725; the collection door's rustdoc, +2; the interim's hook, line-neutral)."],
+  [29, "The origin engine publishes what is owed after the public entry that recorded its turn, not inside that turn, and cancels a faithful window ahead of the settled head; the interim reports whether its latest record wrote a slot (engine piece 23,478 to 23,507 counted)."],
 ]
 # +39: the development screen read and the state read (root paths in, persisted values out),
 # generic over the engine so an app that never asks links none of it; the evaluator is the session's.
@@ -1093,6 +1098,17 @@ grow = [
   [44, "Sample a timed post at worker admission and forward the stamp with the queued event."],
   [1, "Route worker posts through the engine's worker receiver when it is selected."],
 ]
+
+[[piece]]
+path = "engine/partition-writer"
+check = "cargo test -p exact-partition-writer"
+seeded = "cargo test -p exact-partition-writer seeded_"
+interface = "engine/partition-writer/src/lib.rs"
+# The one writer of a partition's directory (LLP 1172.026.006 §9 patch 4): the epoch a
+# launch takes, one posted edit at a time, idle maintenance and a reopen at the same epoch.
+# Under the 420 lines §9 plans for the native carrier.
+ceiling = 209
+grow = []
 
 [[piece]]
 path = "loop"
@@ -2485,7 +2501,7 @@ ceiling = 600
 [[piece]]
 path = "layout/api"
 check = "cargo test -p exact-layout"
-seeded = "cargo test -p exact-layout -- --exact cached_root_return_removal_and_same_offset_reorder_refuse_seeded_receipts cache_hits_require_the_solver_that_answered_each_question editing_a_paragraph_evicts_old_shapes measured_leaf_rejects_a_malformed_or_refused_snapshot_before_publication constrained_snapshot_reads_are_independent_of_retained_nodes cached_leaf_follows_its_current_formatting_context a_leaf_answers_intrinsic_offers_on_both_axes a_snapshot_describes_only_the_epoch_it_was_measured_at reposting_the_installed_snapshot_keeps_every_cache a_leaf_answers_no_question_for_a_solver_that_is_not_linked a_min_content_width_is_measured_for_its_own_height"
+seeded = "cargo test -p exact-layout -- --exact cached_root_return_removal_and_same_offset_reorder_refuse_seeded_receipts cache_hits_require_the_solver_that_answered_each_question editing_a_paragraph_evicts_old_shapes measured_leaf_rejects_a_malformed_or_refused_snapshot_before_publication constrained_snapshot_reads_are_independent_of_retained_nodes cached_leaf_follows_its_current_formatting_context a_leaf_answers_intrinsic_offers_on_both_axes a_snapshot_describes_only_the_epoch_it_was_measured_at reposting_the_installed_snapshot_keeps_every_cache a_leaf_answers_no_question_for_a_solver_that_is_not_linked a_min_content_width_is_measured_for_its_own_height inherited_line_height_preserves_a_number_and_resolves_a_percentage_once unrealisable_text_styles_refuse_their_property_even_below_contents measured_text_refuses_paragraph_options_absent_from_its_offer typed_lines_preserve_the_canonical_payload_and_refuse_changed_fields arithmetic_keeps_dimensions_operands_and_the_percentage_basis size_keywords_are_refused_before_any_parent_reads_or_caches_a_child_size two_tree_stores_answer_the_same_documents_and_charge_the_same_work"
 interface = "layout/api/src/lib.rs"
 ceiling = 2600
 grow = [
@@ -2497,10 +2513,11 @@ grow = [
 ]
 
 # Seeded refusals are kept as tests.
+
 [[piece]]
 path = "layout/block"
 check = "cargo test -p exact-layout-block"
-seeded = "cargo test -p exact-layout-block --tests -- --exact receipt_edits_moves_removals_and_cached_return non_finite_aspect_ratio_refuses_before_layout"
+seeded = "cargo test -p exact-layout-block --tests -- --exact the_same_block_flex_and_grid_documents_have_identical_fragments_and_charges receipt_edits_moves_removals_and_cached_return non_finite_aspect_ratio_refuses_before_layout"
 interface = "layout/block/src/lib.rs"
 ceiling = 2400
 grow = [
@@ -2508,6 +2525,7 @@ grow = [
 ]
 
 # Seeded refusals are kept as tests.
+
 [[piece]]
 path = "layout/flex"
 check = "cargo test -p exact-layout-flex"
@@ -2543,11 +2561,12 @@ ceiling = 700
 [[piece]]
 path = "text"
 check = "cargo test -p exact-layout-unit -p exact-layout -p exact-layout-block -p exact-layout-flex -p exact-layout-grid -p exact-layout-shapes -p exact-text -p exact-text-tables -p exact-text-balance -p exact-layout-parity --tests -- --exact conversion_and_saturation_edges exact_distribution_in_css_order style::tests::authored_lengths_resolve_with_one_rounding_rule inline_edges_atomic_baseline_and_async_advances missing_nested_solver_refuses_and_keeps_the_accepted_root stable_order_and_reverse_wrap sized_tracks_fit_limits_and_stretch shape_margin_expands_the_circle line_break bidi_characters tests::version_and_table_budget tests::minimizes_squared_slack_at_fixed_count tests::resumes_inside_row_and_honors_limit comparison_refuses_an_offset inverted_shaping_range_is_provisional_and_never_cached unordered_clusters_are_provisional_and_never_cached direct_preparation_refuses_a_cluster_at_paragraph_end infinite_percentage_with_zero_basis_refuses_in_flex_job nan_padding_refuses_in_fast_path_diagnostic lines::tests::paint_progress_refuses_a_deferred_traversal lines::tests::a_whole_joining_run_is_charged_even_when_only_one_glyph_paints no_process_state_and_interleaved_sessions"
-seeded = "cargo test -p exact-text -- --exact bracket_stack_overflow_discards_preceding_pairs harness_rejects_seeded_rule_failures law_refuses_a_full_preparation_window direct_preparation_refuses_a_cluster_at_paragraph_end lines::tests::paint_progress_refuses_a_deferred_traversal"
+seeded = "cargo test -p exact-text -- --exact bracket_stack_overflow_discards_preceding_pairs harness_rejects_seeded_rule_failures law_refuses_a_full_preparation_window direct_preparation_refuses_a_cluster_at_paragraph_end direct_paragraph_input_resolves_indent_and_refuses_unmapped_source_text lines::tests::paint_progress_refuses_a_deferred_traversal"
 interface = "text/engine/src/lib.rs"
 ceiling = 0
 
 # Seeded refusals are kept as tests.
+
 [[piece]]
 path = "text/tables"
 check = "cargo test -p exact-text-tables"
@@ -2559,7 +2578,7 @@ ceiling = 3000
 [[piece]]
 path = "text/engine"
 check = "cargo test -p exact-text"
-seeded = "cargo test -p exact-text -- --exact bracket_stack_overflow_discards_preceding_pairs harness_rejects_seeded_rule_failures law_refuses_a_full_preparation_window direct_preparation_refuses_a_cluster_at_paragraph_end lines::tests::paint_progress_refuses_a_deferred_traversal"
+seeded = "cargo test -p exact-text -- --exact bracket_stack_overflow_discards_preceding_pairs harness_rejects_seeded_rule_failures law_refuses_a_full_preparation_window direct_preparation_refuses_a_cluster_at_paragraph_end direct_paragraph_input_resolves_indent_and_refuses_unmapped_source_text lines::tests::paint_progress_refuses_a_deferred_traversal"
 interface = "text/engine/src/lib.rs"
 ceiling = 2800
 grow = [
@@ -2570,7 +2589,9 @@ grow = [
     [14, "Check that a virtual joining edge has the same line geometry with bounded local paint work."],
 ]
 
-# Seeded refusals are kept as tests.
+# Seeded refusals are kept as tests. The piece implements the line boundary
+# and the shaping boundary of layout/api/src/shaper.rs.
+
 [[piece]]
 path = "text/balance"
 check = "cargo test -p exact-text-balance"
@@ -2612,6 +2633,7 @@ grow = [
   [3600, "LLP 1190 Slice 6 completion schedules and release probes."],
     [373, "Supply text binding inputs, compile observation out of release, and measure layout from owned text."],
     [16, "Share the layout depth limit, honor block flow and signed alignment, and check release sampler storage."],
+    [401, "Group children by their inherited style reads, encode selected font faces, and carry each schema property a plan sets as a column behind a link (LLP 1190 C4)."],
 ]
 
 [[piece]]
@@ -2636,11 +2658,17 @@ interface = "engine/api"
 # An adapter will implement this boundary. The probes compile against CoreSession today. Seeds are kept as tests.
 ceiling = 1450
 grow = [
+    [95, "Settle the reply, continuation and queue head as separate demand transactions."],
+    [50, "Select host mutations and settle writes against the mutation index."],
     [197, "Share text constants, bound static layout admission, and count active format-6 features and exact percentages."],
     [28, "Refuse flex rows whose cross-axis alignment needs an unproven line height."],
+    [92, "Select the current-time scheduling entry points from decoded send instructions."],
+    [73, "Preserve committed delivery receipts, visit eligible mutations and retain the trapping expression."],
+    [552, "Keep parsed literals on mounts, bind closed box and paint declarations in the session column, and link the carried columns with kinds generated from the schema and the tab panel refused; the admission table loses its refused rows (LLP 1190 C4)."],
 ]
 
 # Shared rigid-body schemas, deterministic arithmetic and saved manifold maps.
+
 [[piece]]
 path = "game/physics/core"
 # Shared saved schemas, limits and registration. The step contracts live in the two tiers.
@@ -2653,9 +2681,11 @@ grow = [
   [36, "Validate quaternion normalization and signed-zero impact bytes at decode"],
   [16, "Validate saved pair endpoint slots and store the accepted settings receipt"],
   [30, "Diff saved pair map roots so live and reloaded steps validate the same changed keys"],
+  [14, "Seek cold subshape ordinals inside registered terrain windows"],
 ]
 
 # Planar rigid bodies, deterministic constraint solving and swept contacts.
+
 [[piece]]
 path = "game/physics/2d"
 # Planar step and report. Callers link this tier to compile against its step contract.
@@ -2681,7 +2711,12 @@ interface = "game/physics/3d/src/lib.rs"
 ceiling = 4900
 grow = [
   [55, "Validate live slot needs, meter actual gathers and recover pending settings edits"],
+  [366, "Select mesh windows at registration and revisit redirected motion in canonical cluster order"],
+  [8, "Merge redirected bounds by collider and skip path collection without indexed meshes"],
+  [-1, "Walk the selected cold keys directly from their ordered slice"],
 ]
+# Static terrain recipes and the index recovered from a sealed grid.
+
 [[piece]]
 path = "gpu/manifest"
 check = "cargo test --manifest-path gpu/manifest/Cargo.toml"
@@ -2820,7 +2855,10 @@ check = "cargo test -p exact-core-difftest"
 seeded = "cargo test -p exact-core-difftest seeded_observation"
 interface = "semantics/difftest"
 ceiling = 320
-grow = []
+grow = [
+    [34, "Generate action programs and settle their mutation calls at the observation boundary."],
+    [62, "Read committed style choices and extended text in the differential subject and drive real shadow turns."],
+]
 
 [[piece]]
 path = "engine/core-eval"
@@ -2828,7 +2866,10 @@ check = "cargo test -p exact-core-plan --test state"
 seeded = "cargo test -p exact-core-plan slot_write_updates_the_scene_and_its_reader_only"
 interface = "engine/core-eval/src/lib.rs"
 ceiling = 1146
-grow = []
+grow = [
+    [4, "Keep the argument position and send offset of a non-finite source argument."],
+    [55, "Carry the plan expression and instruction offset through a reader refusal."],
+]
 
 [[piece]]
 path = "engine/core-route"
@@ -2844,7 +2885,9 @@ check = "cargo test -p exact-core-plan --test regions"
 seeded = "cargo test -p exact-core-plan region_work"
 interface = "engine/core-regions/src/lib.rs"
 ceiling = 540
-grow = []
+grow = [
+    [10, "Retain the originating region or binding through nested evaluation."],
+]
 
 [[piece]]
 path = "engine/core-link"
@@ -2852,7 +2895,12 @@ check = "cargo test -p exact-core-link"
 seeded = "cargo test -p exact-core-link selected_bodies_boot_and_refuse_a_foreign_body"
 interface = "engine/core-link/src/lib.rs"
 ceiling = 110
-grow = []
+grow = [
+    [12, "Select and exercise a product that releases a typed host call."],
+    [18, "Select the mutation work book required by the compiled send operands."],
+    [28, "Emit the selected send and scheduler roots and exercise the queued product."],
+    [462, "Select typed alternatives, ordered paint and metric operands in generated products."],
+]
 
 [[piece]]
 path = "layout/wpt"
@@ -2892,15 +2940,27 @@ check = "cargo test -p exact-core-engine -- --skip oracle::"
 seeded = "cargo test -p exact-core-engine --test comparison seeded_classifier_refuses_each_difference"
 interface = "engine/api/src/lib.rs"
 ceiling = 1256
-grow = []
+grow = [
+    [155, "Run due mutation work at the host clock and verify ordering, retry and the cold scene."],
+    [305, "Observe host action refusals and compare generated action and reply turns."],
+    [32, "Render the recorded action and trap on host request."],
+    [544, "Drive live input deadlines and verify every admitted send through refusal, exhaustion and retry."],
+    [1290, "Compare mounted style operands, host witnesses and fresh sessions through edits, and read a carried disabled and focusable as node flags through the columns' link (LLP 1190 C4)."],
+]
 
 [[piece]]
 path = "gpu/vulkan"
-check = "cargo test --manifest-path gpu/vulkan/Cargo.toml --features corpus --lib"
+check = "cargo test --manifest-path gpu/vulkan/Cargo.toml --features corpus --lib --test confinement -- --test-threads=1"
 seeded = "cargo test --manifest-path gpu/vulkan/Cargo.toml --features corpus --lib seeded_"
 interface = "gpu/device/src/lib.rs"
 ceiling = 3800
-grow = []
+grow = [
+  [2413, "Surface acquisition, presentation, bounded swapchain retirement and the native window boundary."],
+  [306, "Parked window adoption, continued presentation at the chain limits and bounded collection of native release evidence."],
+  [-215, "Presentation keeps a current chain and one retired chain under named release rules, without parking, adoption, chain limits or a retirement handle."],
+  [83, "Each queued present keeps its image's fence until collection, and each surface fault names its command and an available host repair."],
+  [92, "A missed bound stops the generation. Closure waits for queue idle and outstanding fences. Recovery retains each attached window, and a full present-timing queue enqueues its wait."],
+]
 
 [[piece]]
 path = "gpu/manifest/src/vulkan"
@@ -2932,7 +2992,7 @@ check = "cargo test -p exact-js-normalize"
 seeded = "cargo test -p exact-js-normalize seeded_"
 interface = "js/vm/src/normalize.rs"
 ceiling = 400
-grow = []
+grow = [[234, "Build the two-level trie and derive the quick-check answers, check a string before normalizing it, and price both by fuel schedule (LLP 1189 6.1)."]]
 
 [[piece]]
 path = "js/builtins/platform"
@@ -2956,7 +3016,9 @@ check = "cargo test -p exact-core-layout --test laws"
 seeded = "cargo test -p exact-core-layout --test fresh everything_published_is_a_fresh_layout_after_every_generated_turn"
 interface = "engine/core/src/layout_seam/driver.rs"
 ceiling = 331
-grow = []
+grow = [
+    [1, "Invalidate a measured leaf when its resolved face changes."],
+]
 
 [[piece]]
 path = "js/builtins/intl"
@@ -2980,7 +3042,11 @@ check = "cargo test -p exact-core-engine --test comparison replies:: -- --ignore
 seeded = "cargo test -p exact-core-engine --test comparison replies::strict::each_comparison_seed_differs_at_its_own_property"
 interface = "engine/core-data/src/lib.rs"
 ceiling = 901
-grow = []
+grow = [
+    [160, "Stage host calls and explicit mutation assignments with their issuing records."],
+    [6, "Keep mutation work out of a read-only source book."],
+    [55, "Reserve the combined outbox and index deferred deadlines in fixed storage."],
+]
 
 [[piece]]
 path = "engine/core-fetch"
@@ -3864,4 +3930,143 @@ seeded = "cargo test -p exact-store-collection seeded_"
 interface = "store/collection-slice/src/lib.rs"
 # Collection vertical slice over store/api::Store with outbox overlay, rekey, overflow, and indexes (LLP 1192).
 ceiling = 1650
+grow = []
+
+[[piece]]
+path = "game/physics/heightfields"
+check = "cargo test --manifest-path game/physics/heightfields/Cargo.toml"
+seeded = "cargo test --manifest-path game/physics/heightfields/Cargo.toml seeded_missing_cells"
+interface = "game/physics/heightfields/src/lib.rs"
+ceiling = 240
+grow = []
+
+[[piece]]
+path = "sync"
+check = "cargo test -p exact-sync-conformance"
+seeded = "cargo test -p exact-sync-conformance seeded_"
+interface = "sync/reference/src/lib.rs"
+# The container holds no source. Each crate has its own ceiling.
+ceiling = 0
+grow = []
+
+[[piece]]
+path = "sync/reference"
+check = "cargo test -p exact-sync-reference"
+seeded = "cargo test -p exact-sync-conformance seeded_"
+interface = "sync/reference/src/lib.rs"
+# The reference server of LLP 1203.000 §5: a state and its doors.
+ceiling = 562
+grow = []
+
+[[piece]]
+path = "sync/conformance"
+check = "cargo test -p exact-sync-conformance"
+seeded = "cargo test -p exact-sync-conformance seeded_"
+interface = "sync/conformance/src/lib.rs"
+# The check of LLP 1203.000 §8: any server held to the reference through six doors.
+ceiling = 3264
+grow = []
+
+[[piece]]
+path = "engine/stdlib"
+# The roster's function bodies that need no plan value, moved from the runner and the kernel:
+# both engines and the kernel's case link call the one body.
+check = "cargo test -p exact-stdlib"
+seeded = "cargo test -p exact-core-engine --test comparison calls::a_function_exchanged_for_another_is_refused"
+interface = "engine/stdlib/src/lib.rs"
+ceiling = 260
+grow = []
+
+[[piece]]
+path = "text/coretext"
+check = "cargo test -p exact-text-coretext"
+seeded = "cargo test -p exact-text-coretext seeded_"
+interface = "text/typeset/src/lib.rs"
+ceiling = 1518
+grow = [[11, "The paragraph adapter names computed styles its measurement cannot express."]]
+
+# Seeded refusals are kept as tests. The engine is the boundary's interim.
+
+[[piece]]
+path = "text/typeset"
+check = "cargo test -p exact-text-typeset"
+seeded = "cargo test -p exact-text-typeset seeded_"
+interface = "text/typeset/src/lib.rs"
+ceiling = 238
+grow = [[19, "The paragraph returns preparation refusals and resolves the computed indent at each new width."]]
+
+# Seeded refusals are kept as tests.
+
+[[piece]]
+path = "sync/api"
+check = "cargo test -p exact-sync-api"
+seeded = "cargo test -p exact-sync-api seeded_"
+interface = "sync/api/src/lib.rs"
+# The owner's calls and the session of LLP 1203.000 §10: version 1's records, a port and a logic.
+ceiling = 1145
+grow = [[67, "A commit refused as busy is its own answer of the port, the owner and each session call, and recovery goes on with the owner that kept its authority"]]
+
+[[piece]]
+path = "sync/client"
+check = "cargo test -p exact-sync-client"
+seeded = "cargo test -p exact-sync-search seeded_"
+interface = "sync/api/src/owner.rs"
+# The client logic of LLP 1203.000 §3.3. Its seeds are the search's changed clients.
+ceiling = 548
+grow = []
+
+[[piece]]
+path = "sync/search"
+check = "cargo test -p exact-sync-search"
+seeded = "cargo test -p exact-sync-search seeded_"
+interface = "sync/search/src/lib.rs"
+# The search of LLP 1203.000 §3.7: every small history of a client, a server and a store, judged by P1 to P11.
+ceiling = 5947
+grow = [[133, "A key given by the caller with its repeated-key menu and promise (95), and a busy fate on a menu of its own with what the judge holds through it (38)"]]
+
+[[piece]]
+path = "sync/device"
+check = "cargo test -p exact-sync-device"
+seeded = "cargo test -p exact-sync-device seeded_"
+interface = "sync/device/src/lib.rs"
+# The owner's port over the collection engine.
+ceiling = 415
+grow = [[1, "An apply the engine refuses as busy is the port's busy answer"]]
+
+[[piece]]
+path = "sync/writer"
+check = "cargo test -p exact-sync-writer"
+# The changed versions are the sections of sync/writer/tests/writer_mutations.patch,
+# each named with the test that refuses it; no command applies them.
+seeded = "cargo test -p exact-sync-writer"
+interface = "sync/writer/src/lib.rs"
+# A synced partition's one writer (LLP 1203.000 §6.1).
+ceiling = 535
+grow = [[34, "A bound on the slices one step runs after a busy commit, the refusal of an idle slice shown to the host, retirement that is only ever set, and answer types that admit later fields"], [41, "One unit a step: a call refused as busy kept active across steps, its slices bounded, and a definite answer when a slice costs the writer its store"]]
+
+[[piece]]
+path = "sync/door"
+check = "cargo test -p exact-sync-door"
+# The changed versions are the sections of sync/door/tests/door_mutations.patch,
+# each named with the test that refuses it; no command applies them.
+seeded = "cargo test -p exact-sync-door"
+interface = "sync/door/src/lib.rs"
+# The synced partition's side of the collection door (LLP 1203.000 §6.1).
+ceiling = 602
+grow = []
+
+[[piece]]
+path = "js/builtins/structured-clone"
+check = "cargo test -p exact-js-conformance --test structured_clone --test clone_kinds --test clone_regexp_room --test clone_determinism"
+seeded = "cargo test -p exact-js-conformance --test structured_clone --test clone_kinds --test clone_regexp_room --test clone_determinism seeded_"
+interface = "js/vm/src/structured_clone.rs"
+ceiling = 300
+grow = []
+
+[[piece]]
+path = "game/fixtures/lantern-isle"
+check = "cargo test --manifest-path game/fixtures/lantern-isle/Cargo.toml"
+seeded = "cargo test --manifest-path game/fixtures/lantern-isle/Cargo.toml seeded_"
+interface = "game/fixtures/lantern-isle/src/lib.rs"
+ceiling = 441
 grow = []

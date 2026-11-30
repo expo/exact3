@@ -16,8 +16,10 @@ use exact_js_vm_api::*;
 /// 1,801; after it 954 and 1,281; from fuel schedule 8 a method call moves its
 /// receiver into the window its callee begins at (the copy the VM made
 /// before), so 968 and 1,312 are measured; with the forms of fuel schedule 10,
-/// 809 and 1,121.
-const JOBS: &[(&str, &str, u64)] = &[("j4", "length: 1e4", 815), ("j5", "i < 1e4", 1_130)];
+/// 809 and 1,121; with the register pass of fuel schedule 11, 577 and 784, with
+/// its suspension points 577 and 809, and with its allocation forms 580 and
+/// 756.
+const JOBS: &[(&str, &str, u64)] = &[("j4", "length: 1e4", 585), ("j5", "i < 1e4", 760)];
 
 fn body(job: &str) -> Option<String> {
     let dir = std::env::var("EXACT_JS_READING_DIR").unwrap_or("../../target/js-reading".into());

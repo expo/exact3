@@ -47,8 +47,11 @@ impl Intrinsic {
         sizes: MinMaxSizes,
         replaced: bool,
     ) {
-        let c = self.c;
+        let c = &self.c;
         let basis = item.base.map(|v| v + item.metrics.edges[0]);
+        if s.flex_item_keywords != FlexItemKeywords::default() && c.main == 0 {
+            item.resolve_inline_keywords(s, sizes.max_content, sizes);
+        }
         if c.main == 0 {
             item.supply_content(s, sizes.min_content, sizes.max_content, replaced);
         }
@@ -56,7 +59,12 @@ impl Intrinsic {
             .into_iter()
             .enumerate()
         {
-            let mut value = item.metrics.size[0].unwrap_or(contribution);
+            let mut value = match s.flex_item_keywords.preferred(0) {
+                Some(IntrinsicSizeKeyword::MinContent) => sizes.min_content,
+                Some(IntrinsicSizeKeyword::MaxContent) => sizes.max_content,
+                Some(IntrinsicSizeKeyword::FitContent) => contribution,
+                None => item.metrics.size[0].unwrap_or(contribution),
+            };
             if c.main == 0 {
                 if let Some(base) = basis {
                     if s.flex_grow == 0. && (i == 1 || parent.flex_wrap == FlexWrap::Nowrap) {
@@ -110,14 +118,14 @@ impl Intrinsic {
                 }
                 let s = ctx.tree.style(node);
                 if in_flow(s) {
-                    let item = match Item::new(node, parent, s, self.c, ctx.tree.calc_table()) {
+                    let item = match Item::new(node, parent, s, &self.c, ctx.tree.calc_table()) {
                         Ok(item) => item,
                         Err(error) => return error.into(),
                     };
                     let question = if self.c.main == 0 && item.minimum.is_none() {
-                        item.content_question(s, self.c, ctx, self.input.env, None)
+                        item.content_question(s, &self.c, ctx, self.input.env, None)
                     } else {
-                        let space = item.base_space(s, self.c, self.input.env);
+                        let space = item.base_space(s, &self.c, self.input.env);
                         Question {
                             node,
                             solver: solver(s),
@@ -164,8 +172,8 @@ impl Intrinsic {
             max = dimensions(ctx.arena.get(id).size, self.c.writing)[0];
         }
         FrameStep::Finish(FrameAnswer::Intrinsic(MinMaxSizes {
-            min_content: min,
-            max_content: max.max(min),
+            min_content: self.c.metrics.clamp(0, min),
+            max_content: self.c.metrics.clamp(0, max.max(min)),
         }))
     }
 }

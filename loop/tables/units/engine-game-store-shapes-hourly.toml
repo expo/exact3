@@ -1,0 +1,7 @@
+check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-store --test shapes -- --ignored wide"
+
+gate = false
+
+paths = ["game/store"]
+
+reason = "The generator of query shapes judges two hundred thousand programs, the blocking sample's four thousand and more, against every refusal through the store's fallback; it takes ten seconds of processor and runs hourly."

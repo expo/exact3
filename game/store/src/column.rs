@@ -3,6 +3,7 @@
 
 use crate::holds::{At, Holds, Shape, ROWS};
 use crate::page::{offset_of, Kind, Slot, Table};
+use crate::refusal::{self, Door};
 use crate::work::{Count, Fault, Work};
 use crate::{Revision, Store, Stored};
 use exact_game_data::{Hasher, Writer};
@@ -237,21 +238,27 @@ impl Column {
         &self.table.kind
     }
 
-    /// Holds every row for reading, to be `what`. A row held for writing refuses
-    /// it, naming the component and both source lines.
-    pub(crate) fn reading(&self, at: At, what: &str) -> Reading<'_> {
+    /// Holds every row for reading, to be `what`, for a read of `via` when this
+    /// column is its fallback. A row held for writing refuses it, naming the
+    /// component and both source lines.
+    pub(crate) fn reading(&self, at: At, what: &str, via: Option<&Column>) -> Reading<'_> {
         self.shared.whole();
         self.work().add(Count::HoldsTaken, 1);
         let check = !self.work().fault(Fault::NoHoldCheck);
-        match self.holds.acquire(ROWS, false, at, &Shape::ALL, check) {
+        match self.holds.acquire(ROWS, false, at, &Shape::ALL, check, via) {
             Ok(hold) => Reading(self, hold),
-            Err(conflict) => panic!(
-                "`{}` is written by the {} at {}, so it cannot be {what} at {at}: end the \
-                 write first",
-                self.table.kind.name,
-                if conflict.query { "query" } else { "borrow" },
-                conflict.at
-            ),
+            Err(conflict) => match via {
+                Some(read) => {
+                    refusal::through(self, read, true, Door::Whole, None, at, Some(&conflict))
+                }
+                None => panic!(
+                    "`{}` is written by the {} at {}, so it cannot be {what} at {at}: end \
+                     the write first",
+                    self.table.kind.name,
+                    if conflict.query { "query" } else { "borrow" },
+                    conflict.at
+                ),
+            },
         }
     }
 
@@ -1010,7 +1017,7 @@ impl Column {
     /// The column is held for reading meanwhile: a row held for writing refuses
     /// the hash, naming `at`.
     pub fn root(&self, scratch: &mut Writer, cached: bool, at: At) -> u64 {
-        let _reading = self.reading(at, "hashed");
+        let _reading = self.reading(at, "hashed", None);
         // A page hashed now has its hash cleared by the next write to it.
         if !self.work().fault(Fault::HashKeepsPrepared) {
             self.close();
@@ -1066,7 +1073,7 @@ impl Column {
     /// runs do not follow pages, so the bytes are the same at any page size. The
     /// column is held for reading meanwhile, as [`Column::root`] holds it.
     pub fn encode(&self, w: &mut Writer, at: At) {
-        let _reading = self.reading(at, "saved");
+        let _reading = self.reading(at, "saved", None);
         let by_page = self.work().fault(Fault::SaveRunsByPage);
         let mut runs: Vec<(u32, u32)> = Vec::new();
         for (_, page, row) in self.rows() {

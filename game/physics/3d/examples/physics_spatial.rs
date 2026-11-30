@@ -92,3 +92,41 @@ mod added_hull {
 #[cfg(physics_added_symbol)]
 #[path = "../../core/tests/shared/added_symbol.rs"]
 mod added_symbol;
+
+#[cfg(physics_heightfield_fixture)]
+use field_fixture::{scene, TriMesh3D};
+
+#[cfg(physics_heightfield_fixture)]
+mod field_fixture {
+    use super::common::*;
+    use exact_game_physics_heightfields::{self as terrain, Heightfield};
+
+    struct FieldGame;
+    impl Game for FieldGame {
+        type Args = ();
+        fn registration() -> Registration {
+            terrain::register(Registration::new())
+        }
+        fn setup(w: &mut World, _: &()) {
+            initialize(w, Some(limits()));
+        }
+        fn tick(w: &mut World, _: &Input, _: &()) {
+            step(w).unwrap();
+        }
+    }
+
+    pub fn scene() -> Sim {
+        Sim::new::<FieldGame>((), 0, Identity::default()).unwrap()
+    }
+    pub struct TriMesh3D;
+    impl TriMesh3D {
+        pub fn seal(_: Vec<Vec3>, _: Vec<[u32; 3]>) -> Result<super::common::TriMesh3D, StepError> {
+            super::common::TriMesh3D::heightfield(
+                [2, 1],
+                [-3.; 2],
+                [3., 6.],
+                &[0., 0., 0.5, 0., 0., 0.5],
+            )
+        }
+    }
+}

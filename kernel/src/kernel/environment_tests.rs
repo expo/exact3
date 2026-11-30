@@ -5,10 +5,20 @@ fn retained_fingerprint_distinguishes_commit_batch_failed_and_work() {
     let mut kernel = Kernel::with_monospace();
     kernel.begin_document_commit(0, 900, &[], None).unwrap();
     let empty = kernel.retained_fingerprint();
-    kernel.document_commit = Some(Box::new(txn::DocumentCommit::new(901, 0, kernel.epoch + 1)));
+    kernel.document_commit = Some(Box::new(document::StagedCommit::new(
+        901,
+        0,
+        kernel.epoch + 1,
+    )));
     let batch = kernel.retained_fingerprint();
     assert_ne!(empty, batch, "only the active commit's batch changed");
-    kernel.document_commit.as_mut().unwrap().failed = true;
+    kernel
+        .document_commit
+        .as_mut()
+        .unwrap()
+        .staged()
+        .commit
+        .failed = true;
     let failed = kernel.retained_fingerprint();
     assert_ne!(batch, failed, "only the active commit's failure changed");
     kernel.document_commit = None;
@@ -28,7 +38,11 @@ fn retained_fingerprint_distinguishes_commit_batch_failed_and_work() {
         .unwrap();
     let retained = kernel.retained_fingerprint();
     // The arena, identity allocator and all other fields remain identical.
-    kernel.document_commit = Some(Box::new(txn::DocumentCommit::new(900, 0, kernel.epoch + 1)));
+    kernel.document_commit = Some(Box::new(document::StagedCommit::new(
+        900,
+        0,
+        kernel.epoch + 1,
+    )));
     assert_ne!(
         retained,
         kernel.retained_fingerprint(),

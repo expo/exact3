@@ -43,6 +43,17 @@ fn idle_steps_preserve_the_saved_boundary() {
         let start = Instant::now();
         for _ in 0..600 {
             assert_eq!(sim.edit(step).unwrap().active_bodies, 0);
+            let tools = tool_report(&mut sim);
+            let work = tools.work;
+            assert_eq!(
+                (
+                    work.active_gathers,
+                    work.constraint_rows,
+                    tools.batch_setups
+                ),
+                (0, 0, 0),
+                "an idle tick gathers no body, solves no row and sets up no batch"
+            );
         }
         println!("idle {retained}: 600 steps in {:?}", start.elapsed());
         #[cfg(debug_assertions)]

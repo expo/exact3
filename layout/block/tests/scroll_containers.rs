@@ -57,7 +57,10 @@ fn posted_gutters_leave_the_border_box_and_resize_the_scrollport() {
             },
             ..style
         };
-        job.write(move |tree| tree.set_style(root, guttered));
+        assert_eq!(
+            job.write(move |tree| tree.set_style(root, guttered)),
+            WriteDisposition::Applied
+        );
         job.start(root, space(500), solver).unwrap();
         assert!(matches!(job.step(&mut Budget::new(1)), Poll::Yielded));
         job.cancel();
@@ -138,18 +141,21 @@ fn a_refused_update_leaves_the_accepted_scroll_geometry() {
     );
     let accepted = run(&mut job, root, 70, 1);
     let scroll = job.arena().get(accepted.root).scroll;
-    job.write(move |tree| {
-        let mut style = tree.style(root).clone();
-        style.scrollbar_gutter.right = px(13);
-        tree.set_style(root, style);
-        tree.set_style(
-            child,
-            BoxStyle {
-                display: Display::Flex,
-                ..sized(100., 120.)
-            },
-        );
-    });
+    assert_eq!(
+        job.write(move |tree| {
+            let mut style = tree.style(root).clone();
+            style.scrollbar_gutter.right = px(13);
+            tree.set_style(root, style);
+            tree.set_style(
+                child,
+                BoxStyle {
+                    display: Display::Flex,
+                    ..sized(100., 120.)
+                },
+            );
+        }),
+        WriteDisposition::Applied
+    );
     job.start(root, space(70), Solver::Block).unwrap();
     let mut budget = Budget::new(40);
     assert!(matches!(
@@ -1076,5 +1082,70 @@ fn a_scrolling_fragment_publishes_only_reachable_overflow() {
                 );
             }
         }
+    }
+}
+
+/// A right-to-left scroller's scrolling area ends at its right padding edge
+/// and extends left over a wider child: its origin, where scrolling starts,
+/// is that edge (CSSOM View, the rtl-overflowing-children controls compare
+/// the extent and the children at the initial position).
+#[test]
+fn a_right_to_left_scroller_starts_at_its_right_padding_edge() {
+    right_to_left_origin(false);
+    #[cfg(debug_assertions)]
+    right_to_left_origin(true);
+}
+
+/// Seeded: a frame that reads the scrollable overflow from the left padding
+/// edge, as a left-to-right one does.
+fn right_to_left_origin(seeded: bool) {
+    let writing = Writing {
+        direction: Direction::Rtl,
+        ..Default::default()
+    };
+    for (child, margin_left, padding) in [(260., 0., 0.), (201., 20., 7.), (300., -15., 13.)] {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(
+            None,
+            BoxStyle {
+                writing,
+                overflow: [Overflow::Hidden; 2],
+                padding: [0., padding, 0., 3.].map(LengthValue::Px),
+                ..sized(200., 60.)
+            },
+        );
+        tree.insert(
+            Some(root),
+            BoxStyle {
+                writing,
+                margin: [0., 0., 0., margin_left].map(LengthValue::Px),
+                ..sized(child, 30.)
+            },
+        );
+        let mut constraint = space(400);
+        constraint.writing = writing;
+        #[allow(unused_mut)]
+        let mut registry = registry();
+        #[cfg(debug_assertions)]
+        if seeded {
+            registry = registry.with_configured_factory(|q| {
+                (q.solver == Solver::Block).then(|| {
+                    let frame = exact_layout_block::BlockFrame::new(&q.kind)
+                        .omitting(exact_layout_block::BlockRule::RightToLeftOverflow);
+                    Ok(Box::new(frame) as Box<dyn SolverFrame>)
+                })
+            });
+        }
+        let mut job = LayoutJob::new(1, 1, tree, registry);
+        job.start(root, constraint, Solver::Block).unwrap();
+        let placed = finish(&mut job, 1);
+        let scroll = job.arena().get(placed.root).scroll.unwrap();
+        let port = scroll.port.width;
+        // The over-constrained child keeps its right edge at the content
+        // box's and overflows to the left; the area's extent, its margins
+        // included, is compared with the browser's by the
+        // rtl-overflowing-children controls.
+        let origin = scroll.overflow.x + scroll.overflow.width == port && scroll.overflow.x < px(0);
+        assert_eq!(origin, !seeded, "{child} {margin_left} {padding}");
     }
 }

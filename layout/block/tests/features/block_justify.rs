@@ -129,11 +129,14 @@ fn law(children: usize, repeat: bool) -> [[u32; 2]; 3] {
     let cold = count(&mut job);
     let cached = count(&mut job);
     let last = *keys.last().unwrap();
-    job.write(move |tree| {
-        let mut style = tree.style(last).clone();
-        style.padding[1] = LengthValue::Px(4.);
-        tree.set_style(last, style);
-    });
+    assert_eq!(
+        job.write(move |tree| {
+            let mut style = tree.style(last).clone();
+            style.padding[1] = LengthValue::Px(4.);
+            tree.set_style(last, style);
+        }),
+        WriteDisposition::Applied
+    );
     let edited = count(&mut job);
     [cold, cached, edited]
 }
@@ -271,7 +274,10 @@ fn edited_aligned_layouts_equal_fresh_layouts() {
         kinds[kind] += 1;
         if let Some(edit) = edit {
             let (keys, applied) = (shared.clone(), edit.clone());
-            job.write(move |tree| apply(tree, container, &mut keys.borrow_mut(), &applied));
+            assert_eq!(
+                job.write(move |tree| apply(tree, container, &mut keys.borrow_mut(), &applied)),
+                WriteDisposition::Applied
+            );
             log.push(edit);
         }
         let id = lay_out(&mut job, root, width);

@@ -62,8 +62,8 @@ fn run(source: &str, declared: bool, linked: bool) -> (Outcome, u32) {
     .unwrap();
     let artifact = compile_artifact(&module).unwrap();
     let units = artifact.required_units;
-    // A computed global read reaches every unit, and verification refuses one this build
-    // cannot install, by name, alike with and without Intl.
+    // A computed global read reaches every unit. The realm links each of them but Intl,
+    // so the build without it refuses that program by the unit's name.
     let program = match verify_with_units(&artifact.encode(), units) {
         Ok(program) => program,
         Err(refusal) => {
@@ -79,8 +79,9 @@ fn run(source: &str, declared: bool, linked: bool) -> (Outcome, u32) {
         &exact_js_bigint::BigIntTypedArrays,
     )
     .with_bigint_provider(&exact_js_bigint::BigInts)
-    .with_regexp(&exact_js_regexp::RegExp)
-    .with_normalizer(&exact_js_normalize::Unicode18);
+    .with_regexp(&exact_js_regexp::REGEXP_WITH_PROPERTIES)
+    .with_normalizer(&exact_js_normalize::Unicode18)
+    .with_structured_clone(&exact_js_structured_clone::StructuredClone);
     if linked {
         realm = realm.with_intl(&exact_js_intl::EN);
     }
@@ -115,11 +116,6 @@ fn a_program_answers_alike_with_and_without_the_unit_or_is_refused_by_name() {
             let selected = units & BuiltinUnit::Intl as u32 != 0;
             match (&with, &without) {
                 (Outcome::Answer(a), Outcome::Answer(b)) if a == b => counts[0] += 1,
-                (Outcome::Refused(a), Outcome::Refused(b))
-                    if a == b && a.starts_with("MissingBuiltin") =>
-                {
-                    counts[1] += 1
-                }
                 (Outcome::Answer(_), Outcome::Refused(why))
                     if selected && why == "builtin.unlinked Intl" =>
                 {

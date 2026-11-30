@@ -1,3 +1,4 @@
+import { demangle } from '../build-ledger.mjs';
 import { descriptionGuard, importsAt, missingRowGuard, recordGuard, subscriberGuard, textAssetGuard } from './build-guards.mjs';
 import assert from 'node:assert/strict';
 import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
@@ -19,6 +20,8 @@ import {
   refusalTable,
   assertKindCeilings,
   assertNoRefusalSentences,
+  deliveryRefusalMarkers,
+  storeRefusalMarkers,
   assertOneCallDriver,
   functionKind,
   verifyByteTable,
@@ -132,7 +135,8 @@ describe('delivery byte table', () => {
     assert.throws(() => assertNoPost([], Buffer.from('struct PostPayload')), /effect-free wasm links post code/);
   });
   test('refuses zero or two session call drivers', () => {
-    assert.doesNotThrow(() => assertOneCallDriver(['<exact_game_session::Session>::call_driver']));
+    const driver = '_RNvMs_CskIaAloGgHFN_18exact_game_sessionNtB4_7Session11call_driver';
+    assertOneCallDriver(demangle([driver]));
     assert.throws(() => assertOneCallDriver([]), /one Session call driver/);
     assert.throws(() => assertOneCallDriver(['<exact_game_session::Session>::call_driver', '<exact_game_session::Session>::call_driver']), /one Session call driver/);
   });
@@ -343,6 +347,23 @@ test('delivery wasm contains no refusal sentence markers and refuses a seeded se
   assert.throws(() => assertNoRefusalSentences(seededCap), /steer rotation refusal/);
 });
 
+test("each piece of each of the store's fallback refusals, in a buffer of its own, is refused", async () => {
+  const source = await readFile('game/store/src/refusal.rs', 'utf8');
+  const table = refusalTable(source, 6), markers = [...deliveryRefusalMarkers, ...storeRefusalMarkers(source)];
+  // A delivery raises every row from one place, with these arguments in this order.
+  for (const [code, row] of Object.entries(table)) assert.deepEqual(row.arguments, ['read_id', 'read', 'held_id', 'held', 'index', 'generation'], code);
+  const pieces = Object.entries(table).flatMap(([code, { template }]) => template.split(/\{\w+\}/).filter(p => p.split(/[^a-z]+/).filter(Boolean).length >= 3).map(p => [code, p]));
+  assert(pieces.length >= 3 * Object.keys(table).length, `${pieces.length} pieces`);
+  for (const [code, piece] of pieces) {
+    assert.throws(() => assertNoRefusalSentences(Buffer.from(piece), markers), new RegExp(`store fallback ${code} refusal`), `${code}: ${piece}`);
+    // Seeded: the markers of every other table, and the four this replaced, pass a piece the reading found kept.
+    assertNoRefusalSentences(Buffer.from(piece), deliveryRefusalMarkers);
+  }
+  const replaced = [['hold', 'the column it falls back to'], ['with', 'the filter keeps every row the query writes'], ['without', 'the filter leaves the query no row to write'], ['held borrow', 'copy what the read gives out of it']];
+  const missed = pieces.filter(([, piece]) => !replaced.some(([, text]) => piece.includes(text)));
+  assert(missed.length > 0, 'the replaced markers missed a piece');
+});
+
 describe('the delivery toolchain', () => {
   test('the flag wins over the environment, stable is the pin, anything else is refused with both forms', () => {
     assert.deepEqual(selectToolchain([], {}), { name: NIGHTLY, nightly: true, kind: 'nightly' });
@@ -436,20 +457,30 @@ describe('the recorded reading', () => {
 const STABLE = "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds";
 const LF = "every capability crate the tier admits, linked with Lantern Field's own rules and content, reads over the tier's budget for those crates";
 const JOINED = "the store's Transform fallback and decode budget and the renderer's restored reads, which every page links";
+const ARRIVAL = "the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links";
+const STORE_REFUSALS = "the store's coded fallback refusals";
+const ADMITTED = "the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses";
+const CROP = "the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links";
+const SWEEP = "the rigid tiers' continuous sweep and a held kinematic root's sleepers (LLP 1188 D4)";
 const ALLOWANCES = {
-  'stable': [21504, `${STABLE}, and ${JOINED}`],
-  'lantern-field': [11264, `${LF}, and ${JOINED}`],
-  'lantern-field-stable': [51200, `${STABLE}, over Lantern Field's own excess on nightly, and ${JOINED}`],
-  'sounding-stable': [26624, `${STABLE}, and ${JOINED}`],
-  'belfry-stable': [19456, `${STABLE}, and ${JOINED}`],
-  'drift-kept-stable': [23552, `${STABLE}, and ${JOINED}`],
-  'sounding-kept-stable': [28672, `${STABLE}, and ${JOINED}`],
-  'host-count-stable': [20480, `${STABLE}, and ${JOINED}`],
-  'plant-life-nightly': [2048, JOINED],
-  'plant-life-stable': [55296, `${STABLE}, and the bloom and the garden's glow this game registers, and ${JOINED}`],
-  'look-rows-stable': [2048, JOINED],
-  'look-rows-plain-stable': [1024, JOINED],
-  'cairn-stable': [26624, `${STABLE}, the spatial physics' free tumble and its sweep, and ${JOINED}`],
+  'lantern-isle-stable': [43008, "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern include stable sorting and panic code."],
+  'lantern-isle-nightly': [10240, "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern exceed the whole-game tier."],
+  'stable': [25600, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}`],
+  'lantern-field': [15360, `${LF}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${ADMITTED}, and ${CROP}`],
+  'lantern-field-stable': [56320, `${STABLE}, over Lantern Field's own excess on nightly, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${ADMITTED}, and ${CROP}`],
+  'sounding-stable': [31744, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${ADMITTED}, and ${CROP}`],
+  'belfry-stable': [24576, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${ADMITTED}, and ${CROP}`],
+  'drift-kept-stable': [27648, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}`],
+  'sounding-kept-stable': [32768, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}`],
+  'host-count-stable': [24576, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}`],
+  'plant-life-nightly': [6144, `${JOINED}, and ${ARRIVAL}, and ${ADMITTED}, and ${CROP}`],
+  'plant-life-stable': [60416, `${STABLE}, and the bloom and the garden's glow this game registers, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}`],
+  'look-rows-stable': [6144, `${JOINED}, and ${ARRIVAL}, and ${ADMITTED}, and ${CROP}`],
+  'look-rows-plain-stable': [5120, `${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}`],
+  'cairn-stable': [31744, `${STABLE}, the spatial physics' free tumble and its sweep, and ${JOINED}, and ${ARRIVAL}, and ${SWEEP}`],
+  'nightly': [2048, `${ARRIVAL}, and ${ADMITTED}`],
+  'drift-kept-nightly': [4096, `${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}`],
+  'host-count-nightly': [3072, `${ARRIVAL}, and ${ADMITTED}, and ${CROP}`],
 };
 const recordOf = row => row.total + row.grow.reduce((n, g) => n + g.bytes, 0);
 async function recordedPages() {
@@ -804,6 +835,7 @@ describe('delivery JavaScript bundling and minification', () => {
     const dirA = await mkdtemp(join(tmpdir(), 'exact-checkout-a-'));
     const dirB = await mkdtemp(join(tmpdir(), 'exact-checkout-longer-b-'));
     const filesToCopy = [
+      'game/scripts/artifact.mjs',
       'game/scripts/optimizer.mjs',
       'game/web/tests/devices.mjs',
       'package.json',

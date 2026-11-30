@@ -725,7 +725,9 @@ mod window {
             }
             println!("checked {name}");
         };
-        let bundle = super::bundle::drift();
+        let options = super::common::drift(Default::default());
+        let producers = super::common::drift_producers;
+        let bundle = super::bundle::bundle(&options, producers, 60, "drift");
         if selected("events") {
             check("events", events(main, &bundle, None));
         }

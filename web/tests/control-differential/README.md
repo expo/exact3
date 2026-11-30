@@ -133,3 +133,8 @@ measurements. The app census check compares every artifact in both publication
 modes with its recorded publication. The slots fixture records the keyed
 non-routed lowering in both modes. The fixture and app census checks use the
 same publisher as the CLI.
+
+The dialog pages in the release archive and the two app census pins include the
+action buffer that prevents a refused dialog turn from delivering focus actions.
+Routed pages that stage early control observations discard the batch in turn
+rollback. The app census records this code in both modes.

@@ -308,7 +308,7 @@ theme
         crate::lower_all(&checked, &analysis, None, mapped, crate::Profile::Web, None).unwrap()
     }
 
-    fn const_str<'a>(plan: &'a exact_plan::Plan, code: exact_plan::Code) -> Option<&'a str> {
+    fn const_str(plan: &exact_plan::Plan, code: exact_plan::Code) -> Option<&str> {
         let (bytes, _) = plan.read_code(plan.code(code));
         if bytes.len() == 6
             && bytes[0] == exact_plan::Opcode::Str as u8

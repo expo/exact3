@@ -13,8 +13,11 @@ mod added_hulls;
 use added_hulls::AddedHulls;
 
 mod common;
+#[path = "common/field.rs"]
+mod field;
 use common::*;
 use exact_game_math::Quat;
+use field::{field_scene, Heightfield};
 
 const SLOP: f64 = 0.005;
 /// How far behind a face a support point may sit: twice the depth a resting
@@ -41,6 +44,8 @@ const KINDS: [Kind; 6] = [
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Ground {
+    Field,
+    SampledBowl,
     /// 16 by 16 unit cells at height zero, interior vertices moved in plane.
     Floor,
     /// A bowl of strips 0.75 wide on a circle of radius 10.
@@ -188,7 +193,11 @@ fn ground(which: Ground, leg: f32) -> (Vec<Vec3>, Vec<[u32; 3]>) {
             });
             let _ = rng.unit();
         }
-        Ground::Bowl => grid(&mut v, 20, 8, &|x, z| {
+        Ground::Field => grid(&mut v, 16, 16, &|x, z| {
+            let x = x as f32 - 8.;
+            Vec3::new(x, x.abs() * 0.0625, z as f32 - 8.)
+        }),
+        Ground::Bowl | Ground::SampledBowl => grid(&mut v, 20, 8, &|x, z| {
             let px = (x as f32 - 10.) * 0.75;
             Vec3::new(px, 10. - (100. - px * px).sqrt(), z as f32 - 4.)
         }),
@@ -321,8 +330,8 @@ fn origin(g: Ground) -> Vec3 {
     match g {
         Ground::Far => Vec3::new(1.5, 0., 1.5),
         Ground::Corner => Vec3::new(1.0, 0., 0.3),
-        Ground::Bowl => Vec3::new(-2.0, 10. - (100f32 - 4.).sqrt(), 0.3),
-        Ground::Floor => Vec3::new(0.2, 0., -0.3),
+        Ground::Bowl | Ground::SampledBowl => Vec3::new(-2.0, 10. - (100f32 - 4.).sqrt(), 0.3),
+        Ground::Field | Ground::Floor => Vec3::new(0.2, 0., -0.3),
     }
 }
 
@@ -336,7 +345,25 @@ fn run(case: Case, seed: Seed) -> Run {
     let (v, t) = ground(case.ground, 6.);
     let faces = Faces::new(&v, &t);
     let mut rng = Lcg(u64::from(case.seed) * 2654435761 + 1);
-    let mut sim = scene();
+    let field = matches!(case.ground, Ground::Field | Ground::SampledBowl);
+    let mut sim = if field { field_scene() } else { scene() };
+    let mesh = match case.ground {
+        Ground::Field => {
+            let heights: Vec<_> = (0..=16)
+                .flat_map(|_| (-8i32..=8).map(|x| x.abs() as f32 * 0.0625))
+                .collect();
+            TriMesh3D::heightfield([16; 2], [-8.; 2], [1.; 2], &heights).unwrap()
+        }
+        Ground::SampledBowl => {
+            // The reference enumerates strips down Z. The recipe consumes rows along X.
+            let heights: Vec<_> = (0..=8)
+                .flat_map(|z| (0..=20).map(move |x| (x, z)))
+                .map(|(x, z)| v[9 * x + z].y)
+                .collect();
+            TriMesh3D::heightfield([20, 8], [-7.5, -4.], [0.75, 1.], &heights).unwrap()
+        }
+        _ => TriMesh3D::seal(v, t).unwrap(),
+    };
     let base = origin(case.ground);
     let swept = true;
     let (bodies, ticks) = sim.edit(|w| {
@@ -347,7 +374,7 @@ fn run(case: Case, seed: Seed) -> Run {
                     ConvexHull3D::prism(0.1, 0.12).unwrap(),
                     ConvexHull3D::from_points(point_hull_points()).unwrap(),
                 ],
-                vec![TriMesh3D::seal(v.clone(), t.clone()).unwrap()],
+                vec![mesh],
             )
             .unwrap(),
         );
@@ -563,7 +590,10 @@ fn no_generated_sweep_crosses_or_sinks_into_a_mesh() {
 #[test]
 fn the_judge_refuses_a_buried_and_a_crossed_body() {
     for kind in KINDS {
-        for ground in GROUNDS {
+        for ground in GROUNDS
+            .into_iter()
+            .chain([Ground::Field, Ground::SampledBowl])
+        {
             let case = Case {
                 kind,
                 ground,
@@ -729,4 +759,27 @@ fn an_interior_diagonal_gives_no_support_beyond_an_exposed_rim() {
         w.require::<Transform>(ball).0.translation,
         Vec3::new(1.10, 0.24, 0.5)
     );
+}
+
+#[test]
+#[ignore = "hourly: the heightfield sweep corpus"]
+fn no_generated_sweep_crosses_or_sinks_into_a_field() {
+    let (mut count, mut touched) = (0, 0);
+    for mut case in cases() {
+        case.ground = match case.ground {
+            Ground::Floor => Ground::Field,
+            Ground::Bowl => Ground::SampledBowl,
+            _ => continue,
+        };
+        let result = run(case, Seed::None);
+        assert!(
+            result.failures.is_empty(),
+            "{case:?}: {:?}",
+            result.failures
+        );
+        count += 1;
+        touched += usize::from(result.touched);
+    }
+    println!("{touched} of {count} runs touched the field");
+    assert!(count > 0 && touched * 10 >= count * 9);
 }

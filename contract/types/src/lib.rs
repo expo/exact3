@@ -221,6 +221,8 @@ fn err<T>(id: &'static str, message: impl Into<String>, span: Span) -> Result<T,
     })
 }
 
+type TaggedEnumVariant = (String, Vec<(String, Ty)>);
+
 /// The shapes a file declares.
 #[derive(Debug, Clone, Default)]
 pub struct Shapes {
@@ -229,7 +231,7 @@ pub struct Shapes {
     /// Shape name → fields in order.
     pub map: BTreeMap<String, Vec<(String, Ty)>>,
     /// Declared payload-bearing `enum`s: name → variants `(variant, [(field, ty)])`.
-    pub tagged_enums: BTreeMap<String, Vec<(String, Vec<(String, Ty)>)>>,
+    pub tagged_enums: BTreeMap<String, Vec<TaggedEnumVariant>>,
     /// The shapes the app declares, which `Shape(field=…)` builds
     /// (LLP 1035.005.000 D3); the compiler's own are left out.
     pub declared: std::collections::BTreeSet<String>,

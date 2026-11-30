@@ -1,0 +1,40 @@
+flex-static-insets	forwarded SpaceAround Ltr in Rtl width 6399	2 x 641 640
+flex-static-insets	forwarded SpaceAround Ltr in Rtl width 6465	2 x 608 607
+flex-static-insets	forwarded SpaceAround Ltr in Rtl width 7679	2 x 1 0
+flex-static-insets	forwarded SpaceAround Ltr in Rtl width 7681	2 x -1 0
+flex-static-insets	forwarded SpaceAround Rtl in Ltr width 6399	2 x 640 641
+flex-static-insets	forwarded SpaceAround Rtl in Ltr width 6465	2 x 607 608
+flex-static-insets	forwarded SpaceAround Rtl in Ltr width 7679	2 x 0 1
+flex-static-insets	forwarded SpaceAround Rtl in Ltr width 7681	2 x 0 -1
+flex-static-insets	forwarded SpaceEvenly Ltr in Rtl width 6399	2 x 641 640
+flex-static-insets	forwarded SpaceEvenly Ltr in Rtl width 6465	2 x 608 607
+flex-static-insets	forwarded SpaceEvenly Ltr in Rtl width 7679	2 x 1 0
+flex-static-insets	forwarded SpaceEvenly Ltr in Rtl width 7681	2 x -1 0
+flex-static-insets	forwarded SpaceEvenly Rtl in Ltr width 6399	2 x 640 641
+flex-static-insets	forwarded SpaceEvenly Rtl in Ltr width 6465	2 x 607 608
+flex-static-insets	forwarded SpaceEvenly Rtl in Ltr width 7679	2 x 0 1
+flex-static-insets	forwarded SpaceEvenly Rtl in Ltr width 7681	2 x 0 -1
+flex-static-insets	forwarded padded Ltr in Rtl width 6399	2 x 641 640
+flex-static-insets	forwarded padded Ltr in Rtl width 6465	2 x 608 607
+flex-static-insets	forwarded padded Ltr in Rtl width 7679	2 x 1 0
+flex-static-insets	forwarded padded Ltr in Rtl width 7681	2 x -1 0
+flex-static-insets	forwarded padded Rtl in Ltr width 6399	2 x 640 641
+flex-static-insets	forwarded padded Rtl in Ltr width 6465	2 x 607 608
+flex-static-insets	forwarded padded Rtl in Ltr width 7679	2 x 0 1
+flex-static-insets	forwarded padded Rtl in Ltr width 7681	2 x 0 -1
+flex-static-insets	forwarded to columns Ltr in Rtl width 6399	2 x 641 640
+flex-static-insets	forwarded to columns Ltr in Rtl width 6465	2 x 608 607
+flex-static-insets	forwarded to columns Ltr in Rtl width 7679	2 x 1 0
+flex-static-insets	forwarded to columns Ltr in Rtl width 7681	2 x -1 0
+flex-static-insets	forwarded to columns Rtl in Ltr width 6399	2 x 640 641
+flex-static-insets	forwarded to columns Rtl in Ltr width 6465	2 x 607 608
+flex-static-insets	forwarded to columns Rtl in Ltr width 7679	2 x 0 1
+flex-static-insets	forwarded to columns Rtl in Ltr width 7681	2 x 0 -1
+flex-static-insets	forwarded to grid Ltr in Rtl width 6399	2 x 641 640
+flex-static-insets	forwarded to grid Ltr in Rtl width 6465	2 x 608 607
+flex-static-insets	forwarded to grid Ltr in Rtl width 7679	2 x 1 0
+flex-static-insets	forwarded to grid Ltr in Rtl width 7681	2 x -1 0
+flex-static-insets	forwarded to grid Rtl in Ltr width 6399	2 x 640 641
+flex-static-insets	forwarded to grid Rtl in Ltr width 6465	2 x 607 608
+flex-static-insets	forwarded to grid Rtl in Ltr width 7679	2 x 0 1
+flex-static-insets	forwarded to grid Rtl in Ltr width 7681	2 x 0 -1

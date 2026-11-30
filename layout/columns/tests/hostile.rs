@@ -148,11 +148,14 @@ fn foreign_stale_and_truncated_records_change_nothing() {
         }
     }
     assert!(second.arena().set_column_record(root2, Some(truncated)));
-    second.write(move |t| {
-        let mut style = t.style(kids[7]).clone();
-        style.size[1] = LengthValue::Px(20.);
-        t.set_style(kids[7], style);
-    });
+    assert_eq!(
+        second.write(move |t| {
+            let mut style = t.style(kids[7]).clone();
+            style.size[1] = LengthValue::Px(20.);
+            t.set_style(kids[7], style);
+        }),
+        WriteDisposition::Applied
+    );
     let (again, cuts) = run(&mut second, root2);
     let again = canonicalize_fragment_tree(second.arena(), again.unwrap());
     assert_eq!(again.fragments.len(), fresh.fragments.len());
@@ -183,17 +186,23 @@ fn mount_and_remove(rounds: usize) {
     let mut retained = Vec::new();
     for round in 0..rounds {
         let (tx, rx) = std::sync::mpsc::channel();
-        job.write(move |t| {
-            let node = t.insert(Some(root), container(3, Some(20.), ColumnFill::Auto));
-            for _ in 0..6 {
-                t.insert(Some(node), block(Some(20.)));
-            }
-            tx.send(node).unwrap();
-        });
+        assert_eq!(
+            job.write(move |t| {
+                let node = t.insert(Some(root), container(3, Some(20.), ColumnFill::Auto));
+                for _ in 0..6 {
+                    t.insert(Some(node), block(Some(20.)));
+                }
+                tx.send(node).unwrap();
+            }),
+            WriteDisposition::Applied
+        );
         let node = rx.recv().unwrap();
         run(&mut job, root).0.unwrap();
         assert!(job.arena().column_record(node).is_some());
-        job.write(move |t| t.remove(node));
+        assert_eq!(
+            job.write(move |t| t.remove(node)),
+            WriteDisposition::Applied
+        );
         assert!(job.arena().column_record(node).is_none(), "round {round}");
         run(&mut job, root).0.unwrap();
         while job.drain_releases(1 << 20) > 0 {}
@@ -216,11 +225,14 @@ fn a_container_that_stops_establishing_columns_drops_its_record() {
     let mut job = LayoutJob::new(1, 1, tree, registry());
     run(&mut job, root).0.unwrap();
     assert!(job.arena().column_record(root).is_some());
-    job.write(move |t| {
-        let mut style = t.style(root).clone();
-        style.columns = None;
-        t.set_style(root, style);
-    });
+    assert_eq!(
+        job.write(move |t| {
+            let mut style = t.style(root).clone();
+            style.columns = None;
+            t.set_style(root, style);
+        }),
+        WriteDisposition::Applied
+    );
     assert!(job.arena().column_record(root).is_none());
 }
 
@@ -553,11 +565,14 @@ fn positioned_continuations_survive_restart_and_refusal() {
     let (mut live, root, child) = scene(AlignContent::Start);
     let first = run(&mut live, root).0.unwrap();
     let start = geometry(&live, first, child);
-    live.write(move |tree| {
-        let mut s = tree.style(root).clone();
-        s.align_content = AlignContent::End;
-        tree.set_style(root, s);
-    });
+    assert_eq!(
+        live.write(move |tree| {
+            let mut s = tree.style(root).clone();
+            s.align_content = AlignContent::End;
+            tree.set_style(root, s);
+        }),
+        WriteDisposition::Applied
+    );
     live.start(root, ConstraintSpace::default(), Solver::Block)
         .unwrap();
     assert!(matches!(live.step(&mut Budget::new(1)), Poll::Yielded));
@@ -570,11 +585,14 @@ fn positioned_continuations_survive_restart_and_refusal() {
     assert_eq!(end.len(), 3);
     assert_ne!(start, end);
     assert_eq!(end, geometry(&fresh, cold, c));
-    live.write(move |tree| {
-        let mut s = tree.style(child).clone();
-        s.padding[3] = LengthValue::Px(2.);
-        tree.set_style(child, s);
-    });
+    assert_eq!(
+        live.write(move |tree| {
+            let mut s = tree.style(child).clone();
+            s.padding[3] = LengthValue::Px(2.);
+            tree.set_style(child, s);
+        }),
+        WriteDisposition::Applied
+    );
     assert_eq!(
         run(&mut live, root).0,
         Err(LayoutRefusal::UnsupportedFragmentation(

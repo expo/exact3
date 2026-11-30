@@ -4,6 +4,7 @@ assertBunVersion();
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { cargoArtifact } from './artifact.mjs';
 import { optimizeWasm } from './optimizer.mjs';
 
 const root = resolve(import.meta.dir, '..');
@@ -15,13 +16,6 @@ const rows = [
   ['scene', 'exact-game-scene', 'tests/lantern.rs'],
 ];
 const hex = n => BigInt.asUintN(64, BigInt(n)).toString(16).padStart(16, '0');
-async function command(args) {
-  const child = Bun.spawn(args, { cwd: root, stdout: 'pipe', stderr: 'inherit', env: { ...process.env, CARGO_BUILD_JOBS: '4', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0' } });
-  const output = await new Response(child.stdout).text();
-  assert.equal(await child.exited, 0, args.join(' '));
-  return output;
-}
-const target = JSON.parse(await command(['cargo', 'metadata', '--format-version', '1', '--no-deps'])).target_directory;
 let comparisons = 0, seeds = 0;
 for (const [name, pkg, test] of rows) {
   const example = `${name}_digest_wasm`, source = await readFile(`${root}/${name}/${test}`, 'utf8');
@@ -32,8 +26,8 @@ for (const [name, pkg, test] of rows) {
     return [...declaration[1].matchAll(/0x[0-9a-f_]+/g)].map(([n]) => hex(n.replaceAll('_', '')));
   });
   if (name === 'scene') expected.push(1);
-  await command(['cargo', 'build', '--release', '-p', pkg, '--example', example, '--target', 'wasm32-unknown-unknown']);
-  const path = `${target}/wasm32-unknown-unknown/release/examples/${example}.wasm`;
+  const path = await cargoArtifact(['build', '--release', '-p', pkg, '--example', example, '--target', 'wasm32-unknown-unknown'],
+    { name: example, kind: 'example', extension: 'wasm' }, { cwd: root });
   for (const [leg, bytes] of [['compiler', await readFile(path)], ['optimized', await optimizeWasm(path, false)]]) {
     const { exports: e } = (await WebAssembly.instantiate(bytes)).instance;
     const actual = name === 'scene'

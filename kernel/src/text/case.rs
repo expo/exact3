@@ -74,39 +74,7 @@ pub fn linked_uppercase() -> Option<CaseMapping> {
     Some(uppercase_bounded)
 }
 
-/// JavaScript's `toLowerCase` (Unicode's default mapping with final
-/// sigma, no language tailoring), or `None` when the result would pass
-/// `max_bytes` of UTF-8 (LLP 1088 D2). A preflight counts the result first
-/// without allocating — each character's mapping, expansion included
-/// (`"İ"` grows from 2 bytes to 3); final sigma never changes a length, as
-/// `ς` and `σ` are both 2 bytes — and only a result that fits is mapped,
-/// whole, so `"ΟΣ"` is `"ος"`: no allocation passes the bound, and the
-/// result is always `str::to_lowercase`'s.
-pub fn lowercase_bounded(text: &str, max_bytes: usize) -> Option<String> {
-    let mut bytes = 0usize;
-    for c in text.chars() {
-        bytes += c.to_lowercase().map(char::len_utf8).sum::<usize>();
-        if bytes > max_bytes {
-            return None;
-        }
-    }
-    Some(text.to_lowercase())
-}
-
-/// JavaScript's `toUpperCase` (Unicode's default full mapping, no language
-/// tailoring: `"ß"` is `"SS"`), or `None` when the result would pass
-/// `max_bytes` of UTF-8, counted first as [`lowercase_bounded`] counts.
-/// Uppercasing has no context rule, so each character's count is exact.
-pub fn uppercase_bounded(text: &str, max_bytes: usize) -> Option<String> {
-    let mut bytes = 0usize;
-    for c in text.chars() {
-        bytes += c.to_uppercase().map(char::len_utf8).sum::<usize>();
-        if bytes > max_bytes {
-            return None;
-        }
-    }
-    Some(text.to_uppercase())
-}
+pub use exact_stdlib::text::{lowercase_bounded, uppercase_bounded};
 
 /// `text` as `transform` shows it in a run: [`TextTransform::apply_after`],
 /// on the web once [`link`]ed.

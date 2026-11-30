@@ -455,3 +455,149 @@ fn a_swept_ball_grazing_a_post_edge_leaves_at_the_closed_form() {
         "the unswept control meets the closed form: {error}"
     );
 }
+
+/// A frictionless ball at a coarse coordinate strikes the edge of a mesh face
+/// and is accepted, its spin moving by no more than the binary32 rounding of
+/// its arm: D2's arm `R * (a - c)` of a sphere passes through its centre. A
+/// scene reduced from the drawn generator (LLP 1188 D4).
+#[test]
+fn a_far_frictionless_ball_on_a_mesh_edge_keeps_its_spin() {
+    use exact_game_core::math::Quat;
+    let far = 524288.;
+    let mut sim = scene();
+    let ball = sim.edit(|w| {
+        no_gravity(w);
+        w.resource_mut::<PhysicsConfig>().substeps = 4;
+        let point = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
+        let vertices = vec![
+            point(0.088388346, -0.088388346, -2.),
+            point(0.79549515, 0.61871845, 2.),
+            point(0.79549515, 0.61871845, -2.),
+            point(0.088388346, -0.088388346, 2.),
+        ];
+        let mesh = TriMesh3D::seal(vertices, vec![[0, 1, 2], [0, 3, 1]]).unwrap();
+        w.insert_resource(Shapes3D::seal(vec![], vec![mesh]).unwrap());
+        let at = Pose {
+            translation: Vec3::new(far, far, 0.),
+            ..Pose::IDENTITY
+        };
+        let mut face = BodyDef::new(Motion::Static, at);
+        face.material.friction = 0.;
+        let terrain = BodyShape::new(ShapeSource::terrain(0));
+        spawn_body(w, face, &[terrain]).unwrap();
+        let turned = Quat::from_axis_angle(Vec3::Z, std::f32::consts::FRAC_PI_4);
+        let mut ball = BodyDef::new(
+            Motion::Dynamic,
+            Pose {
+                rotation: turned,
+                ..at
+            },
+        );
+        ball.swept = true;
+        ball.material.friction = 0.;
+        ball.linear_velocity = Vec3::new(1853638., -1853638., 0.);
+        ball.angular_velocity = Vec3::Z * 3.;
+        let round = BodyShape::new(Shape::Sphere { radius: 0.125 });
+        spawn_body(w, ball, &[round]).unwrap()
+    });
+    // The rounding of a binary32 arm, as a part of the impact's angular scale.
+    let allowed = 1e-6 * 2621440. / 0.125;
+    for tick in 1..=2 {
+        sim.edit(|w| step(w).map(|_| ()))
+            .unwrap_or_else(|e| panic!("tick {tick}: {e:?}"));
+        let spin = sim.world().require::<Velocity3D>(ball).angular[2];
+        assert!((spin - 3.).abs() <= allowed, "tick {tick}: {spin}");
+    }
+}
+
+/// A prescribed box that meets a resting compound at 2,621,440 units a
+/// second carries it: attachment keeps every part of the compound in its
+/// place on the carrier (D4), so the step is not refused as a squeeze. A
+/// scene reduced from the drawn generator (LLP 1188 D4).
+#[test]
+fn a_fast_carrier_takes_a_compound_without_a_squeeze() {
+    let mut sim = scene();
+    let start = Pose {
+        translation: Vec3::new(1., 0., 0.),
+        ..Pose::IDENTITY
+    };
+    let (carrier, load) = sim.edit(|w| {
+        no_gravity(w);
+        let mut c = w.resource_mut::<PhysicsConfig>();
+        c.substeps = 1;
+        c.contact_hertz = 12.;
+        drop(c);
+        let mut def = BodyDef::new(Motion::Kinematic, start);
+        def.swept = true;
+        def.material.friction = 0.;
+        let block = BodyShape::new(Shape::Box {
+            half: Vec3::splat(0.5),
+        });
+        let carrier = spawn_body(w, def, &[block]).unwrap();
+        let at = Pose {
+            translation: Vec3::new(1., 0.75, 0.),
+            ..Pose::IDENTITY
+        };
+        let mut def = BodyDef::new(Motion::Dynamic, at);
+        def.material.friction = 0.;
+        let half = Vec3::new(0.25, 0.125, 0.25);
+        let mut ball = BodyShape::new(Shape::Sphere { radius: 0.125 });
+        ball.pose.translation = Vec3::new(0.3125, 0.0625, 0.);
+        let parts = [BodyShape::new(Shape::Box { half }), ball];
+        (carrier, spawn_body(w, def, &parts).unwrap())
+    });
+    let target = Pose {
+        translation: Vec3::new(1., 2621440. / 60., 0.),
+        ..Pose::IDENTITY
+    };
+    sim.edit(|w| {
+        move_kinematic(w, carrier, KinematicMotion::Pose(target)).unwrap();
+        step(w).map(|_| ())
+    })
+    .unwrap();
+    let at = sim.world().require::<Transform>(load).0.translation;
+    assert!(at.y > target.translation.y + 0.5, "{at:?}");
+}
+
+/// A prescribed plate resting at its depth in a thin wall, the larger of
+/// their inscribed radii, leaves it at 60 units a second, and every tick is
+/// accepted at its target: a pair that moves apart along each coordinate
+/// of the plane goes no deeper, whatever its gap rounds to (D4). A scene
+/// reduced from the drawn generator.
+#[test]
+fn a_prescribed_plate_leaves_the_wall_it_rests_in() {
+    use exact_game_core::math::Quat;
+    let mut sim = scene();
+    let plate = sim.edit(|w| {
+        no_gravity(w);
+        let mut c = w.resource_mut::<PhysicsConfig>();
+        c.substeps = 1;
+        c.contact_hertz = 12.;
+        drop(c);
+        let at = Pose {
+            translation: Vec3::new(0.5, 0., 0.),
+            rotation: Quat::from_axis_angle(Vec3::Z, std::f32::consts::FRAC_PI_2),
+            ..Pose::IDENTITY
+        };
+        let half = Vec3::new(4., 0.001, 4.);
+        let wall = [BodyShape::new(Shape::Box { half })];
+        spawn_body(w, BodyDef::new(Motion::Static, at), &wall).unwrap();
+        let mut def = BodyDef::new(Motion::Kinematic, Pose::IDENTITY);
+        def.swept = true;
+        let half = Vec3::new(0.5, 0.001, 0.5);
+        spawn_body(w, def, &[BodyShape::new(Shape::Box { half })]).unwrap()
+    });
+    for tick in 1..=2 {
+        let target = Pose {
+            translation: Vec3::new(-(tick as f32), 0., 0.),
+            ..Pose::IDENTITY
+        };
+        sim.edit(|w| {
+            move_kinematic(w, plate, KinematicMotion::Pose(target)).unwrap();
+            step(w).map(|_| ())
+        })
+        .unwrap_or_else(|e| panic!("tick {tick}: {e:?}"));
+        let at = sim.world().require::<Transform>(plate).0.translation;
+        assert_eq!(at, target.translation, "tick {tick}");
+    }
+}

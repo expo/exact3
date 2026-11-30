@@ -1,0 +1,14 @@
+[package]
+name = "exact-collection-door"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+description = "The origin collection's selected receiver: typed work and completions (LLP 1172.026.006 §4)"
+
+[lib]
+path = "../src/collections.rs"
+
+[dependencies]
+exact-engine-api = { path = ".." }
+exact-collection-api = { path = "../../../store/collection-api" }

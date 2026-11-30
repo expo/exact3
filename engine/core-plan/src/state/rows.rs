@@ -98,6 +98,8 @@ pub(crate) struct Program<'a> {
     pub theme: Option<crate::ThemeLink>,
     /// Some body of the plan reads an occurrence's index.
     pub positions: bool,
+    /// The publisher of a row's field.
+    pub publish: crate::Repeated,
 }
 
 /// Whether any body of the plan reads an occurrence's index.
@@ -366,7 +368,8 @@ impl Program<'_> {
         for (index, keyed) in items.into_iter().enumerate() {
             let (r, nested) =
                 self.render(p, at, scope, previous, writes, live, &keyed, index, nest)?;
-            rows.bytes = charge(rows.bytes, r.bytes)?;
+            rows.bytes = charge(rows.bytes, r.bytes)
+                .map_err(|e| e.at(exact_core_eval::ReadSite::Region(rows.region)))?;
             let width = r.nodes.len();
             widths = match widths {
                 None => Some(Some(width)),
@@ -739,7 +742,9 @@ impl Rows {
             if self.eager {
                 eager = eager - old.map_or(0, |k| k.bytes) + r.bytes;
                 if eager > self.limit {
-                    return Err(Trap::ValueTooLarge { pc: 0 }.into());
+                    return Err(Trap::ValueTooLarge { pc: 0 }
+                        .at(exact_core_eval::ReadSite::Region(self.region))
+                        .into());
                 }
             }
             // A row whose key changed, as an `if` flipped to its `else`, is not the row it
@@ -804,7 +809,7 @@ impl Rows {
             previous,
             &mut live,
             Value::text,
-            crate::field::repeated,
+            program.publish,
         )?;
         patch.live = live;
         for ((identity, mut kept), id) in inserted.into_iter().zip(slots) {
@@ -839,7 +844,9 @@ impl Rows {
             .ok_or(CoreFault::IntegerOverflow)?;
         let total = kept.checked_add(fresh).ok_or(CoreFault::IntegerOverflow)?;
         if total > self.limit {
-            return Err(Trap::ValueTooLarge { pc: 0 }.into());
+            return Err(Trap::ValueTooLarge { pc: 0 }
+                .at(exact_core_eval::ReadSite::Region(self.region))
+                .into());
         }
         patch.bytes = total;
         Ok(())

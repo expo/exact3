@@ -118,12 +118,15 @@ fn nested_questions_propagate_estimates_and_replay_the_final_child_proof() {
     assert_eq!(j.arena().get(first).provisional, Some(EstimateRevision(7)));
     j.start(root, space.clone(), Solver::Block).unwrap();
     assert_ne!(first, finish(&mut j));
-    j.write(move |t| t.set_text(child, "ready".into()));
+    assert_eq!(
+        j.write(move |t| t.set_text(child, "ready".into())),
+        WriteDisposition::Applied
+    );
     j.start(root, space.clone(), Solver::Block).unwrap();
     let settled = finish(&mut j);
     assert_eq!(j.arena().get(settled).provisional, None);
     let child_id = j.arena().get(settled).children.get(0).unwrap().fragment;
-    j.write(move |t| t.touch(root));
+    assert_eq!(j.write(move |t| t.touch(root)), WriteDisposition::Applied);
     j.start(root, space, Solver::Block).unwrap();
     let next = finish(&mut j);
     let hit = j.arena().get(next);
@@ -133,7 +136,10 @@ fn nested_questions_propagate_estimates_and_replay_the_final_child_proof() {
 #[test]
 fn a_write_at_each_checkpoint_restarts_to_the_same_final_tree() {
     let (mut fresh, root, child) = setup();
-    fresh.write(move |t| t.set_text(child, "final".into()));
+    assert_eq!(
+        fresh.write(move |t| t.set_text(child, "final".into())),
+        WriteDisposition::Applied
+    );
     fresh
         .start(root, ConstraintSpace::default(), Solver::Block)
         .unwrap();
@@ -149,7 +155,10 @@ fn a_write_at_each_checkpoint_restarts_to_the_same_final_tree() {
             }
         }
         let before = j.accepted_root();
-        j.write(move |t| t.set_text(child, "final".into()));
+        assert_eq!(
+            j.write(move |t| t.set_text(child, "final".into())),
+            WriteDisposition::Applied
+        );
         assert_eq!(j.accepted_root(), before);
         j.start(root, ConstraintSpace::default(), Solver::Block)
             .unwrap();
@@ -206,5 +215,55 @@ fn cache_hits_require_the_solver_that_answered_each_question() {
             Poll::Refused(LayoutRefusal::UnlinkedSolver("grid"))
         ));
         assert!(job.accepted_root().is_none());
+    }
+}
+
+#[path = "support/pair.rs"]
+mod pair;
+use pair::Pair;
+
+#[test]
+fn two_tree_stores_answer_the_same_documents_and_charge_the_same_work() {
+    fn answer<T: LayoutTree>(tree: T, root: NodeKey) -> (Vec<u8>, u32) {
+        let mut registry = SolverRegistry::new(factory);
+        registry.flex = factory;
+        let mut job = LayoutJob::new(42, 0, tree, registry);
+        job.start(root, ConstraintSpace::default(), Solver::Block)
+            .unwrap();
+        let mut cost = 0;
+        loop {
+            let mut budget = Budget::new(5);
+            let result = job.step(&mut budget);
+            cost += budget.spent;
+            match result {
+                Poll::Done(a) => {
+                    return (
+                        canonicalize_fragment_tree(job.arena(), a.root).to_bytes(),
+                        cost,
+                    )
+                }
+                Poll::Yielded => (),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+    for source in ["", "short", "a longer paragraph"] {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, BoxStyle::default());
+        let child = tree.insert(Some(root), BoxStyle::default());
+        tree.set_text(child, source.into());
+        let pair = |text: &str| Pair::new([root, child], Default::default(), text, tree.turn());
+        let mut immutable = LayoutJob::new(42, 0, pair(source), SolverRegistry::new(factory));
+        assert_eq!(
+            immutable.write(|_| panic!("a read-only store was mutated")),
+            WriteDisposition::ReadOnly
+        );
+        let good = answer(pair(source), root);
+        let wrong = answer(pair(&format!("{source}!")), root);
+        assert_eq!(good, answer(tree, root));
+        assert_ne!(
+            good.0, wrong.0,
+            "a store reading a different child string must disagree"
+        );
     }
 }

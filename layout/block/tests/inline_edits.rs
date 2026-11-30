@@ -196,17 +196,13 @@ const WIDTH: i32 = 160;
 fn normal(
     arena: &FragmentArena,
     scene: &SceneModel,
-) -> Vec<(SceneKey, SceneRecord, Option<Vec<u8>>)> {
+) -> Vec<(SceneKey, SceneRecord, Option<std::rc::Rc<Vec<LineRecord>>>)> {
     let mut records: Vec<_> = scene
         .records
         .iter()
         .map(|(&key, &record)| {
             let mut record = record;
-            let lines = record
-                .geometry
-                .lines
-                .take()
-                .map(|id| arena.lines(id).as_slice().to_vec());
+            let lines = record.geometry.lines.take().map(|id| arena.lines(id));
             (key, record, lines)
         })
         .collect();
@@ -233,7 +229,10 @@ fn every_generated_inline_edit_equals_a_fresh_layout() {
         apply_receipt(&mut scene, &before.receipt).unwrap();
         {
             let (edit, keys) = (edit.clone(), keys.clone());
-            job.write(move |t| edit(t, &keys));
+            assert_eq!(
+                job.write(move |t| edit(t, &keys)),
+                WriteDisposition::Applied
+            );
         }
         let after = run(&mut job, root, width, 64);
         apply_receipt(&mut scene, &after.receipt).unwrap();

@@ -1,0 +1,26 @@
+flex-item-ratio-transfer	Column 2/1 flexed limit 2 ''	2 width 2112 6144
+flex-item-ratio-transfer	Column 2/1 flexed limit 2 'XXX'	2 width 2112 6144
+flex-item-ratio-transfer	Column 3/4 flexed limit 2 ''	2 width 2112 2304
+flex-item-ratio-transfer	Column 3/4 flexed limit 2 'XXX'	2 width 2112 2304
+flex-item-ratio-transfer	ColumnReverse 2/1 flexed limit 2 ''	2 width 2112 6144
+flex-item-ratio-transfer	ColumnReverse 2/1 flexed limit 2 'XXX'	2 width 2112 6144
+flex-item-ratio-transfer	ColumnReverse 3/4 flexed limit 2 ''	2 width 2112 2304
+flex-item-ratio-transfer	ColumnReverse 3/4 flexed limit 2 'XXX'	2 width 2112 2304
+flex-item-ratio-transfer	bounded flexed Column Nowrap basis 14 cross 20 16	3 width 1280 1792
+flex-item-ratio-transfer	bounded flexed Column Nowrap basis 36 cross 12 32	3 width 2048 3668
+flex-item-ratio-transfer	bounded flexed Column Nowrap basis 36 cross 20 16	3 width 1280 3668
+flex-item-ratio-transfer	bounded flexed Column Wrap basis 14 cross 20 16	3 width 1280 1792
+flex-item-ratio-transfer	bounded flexed Column Wrap basis 36 cross 12 32	3 width 2048 4352
+flex-item-ratio-transfer	bounded flexed Column Wrap basis 36 cross 20 16	3 width 1280 4352
+flex-item-ratio-transfer	bounded flexed Column WrapReverse basis 14 cross 20 16	2 x 0 -512
+flex-item-ratio-transfer	bounded flexed Column WrapReverse basis 36 cross 12 32	3 x -1024 -3328
+flex-item-ratio-transfer	bounded flexed Column WrapReverse basis 36 cross 20 16	3 x 0 -3072
+flex-item-ratio-transfer	bounded flexed Row Nowrap basis 14 cross 12 32	3 height 768 640
+flex-item-ratio-transfer	bounded flexed Row Nowrap basis 14 cross 20 16	0 height 1280 960
+flex-item-ratio-transfer	bounded flexed Row Nowrap basis 36 cross 20 16	0 height 1280 960
+flex-item-ratio-transfer	bounded flexed Row Wrap basis 14 cross 12 32	3 height 768 640
+flex-item-ratio-transfer	bounded flexed Row Wrap basis 14 cross 20 16	0 height 1280 960
+flex-item-ratio-transfer	bounded flexed Row Wrap basis 36 cross 20 16	0 height 2112 1920
+flex-item-ratio-transfer	bounded flexed Row WrapReverse basis 14 cross 12 32	3 height 768 640
+flex-item-ratio-transfer	bounded flexed Row WrapReverse basis 14 cross 20 16	0 height 1280 960
+flex-item-ratio-transfer	bounded flexed Row WrapReverse basis 36 cross 20 16	0 height 2112 1920

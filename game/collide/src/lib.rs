@@ -562,8 +562,8 @@ fn derive(
         true => owners[index] == Some(e),
         false => w.has::<Derived>(e),
     };
-    let pose = w.get::<WorldPose>(e).map(|p| p.0);
-    let (Some(collider), Some(pose)) = (collider, pose) else {
+    let row = w.get::<WorldPose>(e).map(|p| *p);
+    let (Some(collider), Some(row)) = (collider, row) else {
         owners[index] = collider.map(|_| e);
         if has(seeds, Seed::RemovalsIgnored) || !(ours || has(seeds, Seed::StraysRemoved)) {
             return;
@@ -581,8 +581,9 @@ fn derive(
     if w.has::<WorldMatrix>(e) {
         refusal::shear(e, &collider);
     }
+    let pose = w.admit_world_pose(e.index, &row);
     let placed = placed::place(&collider.shape, collider.offset, &pose, seeds)
-        .unwrap_or_else(|why| refusal::collider_unplaced(e, why));
+        .unwrap_or_else(|why| refusal::collider_unplaced(e, why, row.0));
     let extent = Extent {
         half: placed::extent(&placed, &pose, seeds),
     };
