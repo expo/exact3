@@ -657,3 +657,41 @@ export function step(n) {
     let seed = source.replace("y=x()", "y=void 0");
     assert_eq!(turn(&mut realm(&seed, Form::Current), 4), "3,5,4/false");
 }
+
+#[test]
+fn forwarding_an_argument_refuses_a_later_version_of_its_source() {
+    use super::{Body, Op};
+    let read = |seed| {
+        let mut caller = Body::new("step", 6);
+        caller.emit(Op::NewClosure, &[2, 1, 0, 0]);
+        caller.emit(Op::Move, &[3, 0]);
+        caller.emit(Op::LoadInt, &[0, 9]);
+        caller.emit(Op::LoadUndef, &[4]);
+        caller.emit(Op::CallMethod, &[5, 2, 4, 3, 1]);
+        caller.emit(Op::Return, &[5]);
+        let mut graph = Graph::decode(&caller);
+        graph.forward(true);
+        if seed {
+            let Site::Charged(call) = &mut graph.sites[4] else {
+                unreachable!()
+            };
+            call.args[3] = 0;
+        }
+        graph.encode(&mut caller, &mut Vec::new());
+        let mut callee = Body::new("", 2);
+        callee.emit(Op::Return, &[1]);
+        let a = bytecode::BytecodeArtifact::new(vec![caller, callee]);
+        let mut r = Realm::new(Default::default(), Default::default());
+        r.load(Realm::verify_bytecode(&a.encode()).unwrap())
+            .unwrap();
+        r.start_call(
+            "step",
+            &[Value::Number(3.)],
+            &[Shape::Number],
+            &Shape::Number,
+            &mut Quiet,
+        )
+    };
+    assert_eq!(read(false), CallOutcome::Settled(Ok(Value::Number(3.))));
+    assert_eq!(read(true), CallOutcome::Settled(Ok(Value::Number(9.))));
+}

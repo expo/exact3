@@ -170,7 +170,13 @@ impl<'a> Compiler<'a> {
             self.emit(Op::Move, &[base + i as u32, r]);
         }
         for (i, x) in args.iter().enumerate() {
-            let r = self.operand(x)?;
+            // A literal in an outgoing window costs one word in its final
+            // slot. Borrowing an invariant register here could force the
+            // callee to copy the receiver and its arguments on entry.
+            let r = match x.kind {
+                ExprKind::Number(n) if self.cached_number(n.to_bits()).is_some() => self.number(n),
+                _ => self.operand(x)?,
+            };
             self.into(r, base + (prefix.len() + i) as u32);
         }
         Ok((base, n))

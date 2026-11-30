@@ -9,6 +9,7 @@ struct Register {
     copy: Option<Name>,
     negated: Option<Name>,
     truth: Option<bool>,
+    literal: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -39,7 +40,12 @@ impl Block {
     }
 
     fn inputs(&self, i: &mut Inst, suspends: bool, read_arguments_in_place: bool) {
-        let window = i.lends_window() && !read_arguments_in_place;
+        let window = i.lends_window()
+            && (!read_arguments_in_place || {
+                let base = i.args[3];
+                let count = i.args[4];
+                count > 0 && (base..base + count).all(|r| self.reg(r).literal)
+            });
         for (k, operand) in i.op.operands().iter().enumerate() {
             if window && (k == 2 || k == 3) {
                 // Schedule 11 always reserves a contiguous receiver and arguments.
@@ -134,6 +140,7 @@ impl Graph {
                 let source = i.args[1];
                 let mut fact = Register {
                     version: pc + 1,
+                    literal: matches!(i.op, LoadInt | LoadBool | LoadNull | LoadUndef | LoadConst),
                     ..Default::default()
                 };
                 match i.op {
@@ -142,6 +149,7 @@ impl Graph {
                         fact.copy = Some(block.name(source));
                         fact.negated = from.negated;
                         fact.truth = from.truth;
+                        fact.literal = from.literal;
                     }
                     Not => {
                         fact.negated = Some(block.name(source));
