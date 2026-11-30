@@ -59,6 +59,12 @@ pub(crate) struct Heap {
     /// Handle-table and page-table lookups; development only.
     #[cfg(debug_assertions)]
     pub lookups: [Cell<u64>; 2],
+    /// Development only: seeded running-charge drift for the H1 differential.
+    #[cfg(debug_assertions)]
+    pub(crate) seed_charge_drift: bool,
+    /// Development only: seeded shared mutable snapshot alias log for the H1 differential.
+    #[cfg(debug_assertions)]
+    pub(crate) seed_alias_log: Option<Rc<std::cell::RefCell<Vec<(u32, K, usize, V)>>>>,
 }
 
 impl Clone for Heap {
@@ -144,6 +150,10 @@ impl Clone for Heap {
             allocations: self.allocations.clone(),
             #[cfg(debug_assertions)]
             lookups: self.lookups.clone(),
+            #[cfg(debug_assertions)]
+            seed_charge_drift: self.seed_charge_drift,
+            #[cfg(debug_assertions)]
+            seed_alias_log: self.seed_alias_log.clone(),
         }
     }
 }
@@ -234,6 +244,10 @@ impl Heap {
             allocations: vec![(0, 0); 64],
             #[cfg(debug_assertions)]
             lookups: Default::default(),
+            #[cfg(debug_assertions)]
+            seed_charge_drift: false,
+            #[cfg(debug_assertions)]
+            seed_alias_log: None,
         }
     }
 
@@ -412,9 +426,12 @@ impl Heap {
         if self.arena_mode {
             return self.compute_arena_charge();
         }
-        debug_assert_eq!(self.cached_charge, self.compute_charge());
-        debug_assert_eq!(self.room_mask, self.compute_room_mask());
-        debug_assert_eq!(self.handle_add, self.compute_handle_add());
+        #[cfg(debug_assertions)]
+        if !self.seed_charge_drift {
+            debug_assert_eq!(self.cached_charge, self.compute_charge());
+            debug_assert_eq!(self.room_mask, self.compute_room_mask());
+            debug_assert_eq!(self.handle_add, self.compute_handle_add());
+        }
         self.cached_charge
     }
 
@@ -790,6 +807,10 @@ impl Heap {
             let ids = &mut self.free_ids[class];
             let id = ids.pop().ok_or_else(type_error)?;
             self.cached_charge = self.cached_charge.saturating_add(self.handle_add);
+            #[cfg(debug_assertions)]
+            if self.seed_charge_drift {
+                self.cached_charge = self.cached_charge.saturating_sub(8);
+            }
             if ids.is_empty() {
                 self.free_handle_classes &= !(1 << class);
                 if self.free_handle_classes == 0 {
@@ -810,6 +831,10 @@ impl Heap {
             }
             let id = self.entries.len() as u32;
             self.cached_charge = self.cached_charge.saturating_add(SLOT);
+            #[cfg(debug_assertions)]
+            if self.seed_charge_drift {
+                self.cached_charge = self.cached_charge.saturating_sub(8);
+            }
             self.live[c] += 1;
             self.reserve_sweep(c);
             self.total_live += 1;
@@ -1309,6 +1334,8 @@ impl Heap {
         } else if matches!(kind, K::ArrayBuffer | K::TypedArray) {
             self.buffer_epoch = self.buffer_epoch.saturating_add(1);
         }
+        #[cfg(debug_assertions)]
+        self.record_seed_alias(id, kind, offset, value);
         Ok(())
     }
 

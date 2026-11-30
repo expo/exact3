@@ -52,6 +52,8 @@ pub(crate) fn fork(s: &Snapshot) -> Checked<Realm> {
     let holder = s.state.heap.reserve_holder(s.state.table_bytes())?;
     let mut state = s.state.clone();
     state.heap.unshare_mutable();
+    #[cfg(debug_assertions)]
+    state.heap.apply_seed_alias_log();
     let mut realm = Realm::open(state, s.generations.clone())?;
     realm._holder = Some(holder);
     Ok(realm)
@@ -144,6 +146,19 @@ fn has_extended_records(heap: &Heap) -> bool {
 }
 pub(crate) fn encode(s: &Snapshot) -> EncodedSnapshot {
     let calls = &s.call_records;
+    #[cfg(debug_assertions)]
+    let seeded_state = s.state.heap.seed_alias_log.as_ref().and_then(|log| {
+        if log.borrow().is_empty() {
+            None
+        } else {
+            let mut st = s.state.clone();
+            st.heap.apply_seed_alias_log();
+            Some(st)
+        }
+    });
+    #[cfg(debug_assertions)]
+    let s = seeded_state.as_ref().unwrap_or(&s.state);
+    #[cfg(not(debug_assertions))]
     let s = &s.state;
     let intl = s.intl.filter(|_| {
         s.program

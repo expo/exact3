@@ -472,8 +472,16 @@ pub enum Seed {
     UnscannedRegisterRoot,
     /// Unsound, for the allocation differential: undercharges allocation reservation by one word (8 bytes).
     ChargeOneWordShort,
+    /// Unsound, for the H1/G1 differential: skips reloading a live raw frame pointer after a moving GC.
+    StaleAddressAcrossMove,
+    /// Unsound, for the H1 differential: leaves a moved object's handle pointer aimed at pre-move from-space.
+    HandleStaleAfterMove,
+    /// Unsound, for the H1 differential: lets the running charge sum drift below canonical Schedule 10 charge.
+    RunningChargeDrift,
+    /// Unsound, for the H1 differential: leaks post-snapshot live mutations into a restored/forked snapshot.
+    SnapshotSharedMutableArena,
 }
-const _: () = assert!((Seed::ChargeOneWordShort as u32) < 128);
+const _: () = assert!((Seed::SnapshotSharedMutableArena as u32) < 128);
 
 impl super::Realm {
     /// Development only: sends `site` down its general path.
@@ -482,7 +490,24 @@ impl super::Realm {
         self.seeds |= 1u128 << site as u32;
         if site == Seed::SafeCore {
             self.set_core(crate::Core::Safe);
+        } else if site == Seed::RunningChargeDrift {
+            self.state.heap.seed_charge_drift = true;
+        } else if site == Seed::SnapshotSharedMutableArena {
+            self.state.heap.seed_alias_log =
+                Some(std::rc::Rc::new(std::cell::RefCell::new(Vec::new())));
         }
+    }
+
+    /// Development only: recomputes the canonical Schedule 10 charge from scratch
+    /// (pages, external blocks, handle slots, tables, stack, and auxiliary state).
+    #[cfg(debug_assertions)]
+    pub fn canonical_charge_bytes(&self) -> usize {
+        let stack = ((self.regs.len() + self.roots.len()) << 3) + 48 * self.frames.len();
+        self.state
+            .heap
+            .compute_charge()
+            .saturating_add(self.state.compute_tables_charge())
+            .saturating_add(stack.saturating_add(self.compute_aux_charge()))
     }
 
     #[inline(always)]

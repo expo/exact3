@@ -581,3 +581,223 @@ fn miri_alloc_fast_paths_and_schedule11() {
         }
     }
 }
+
+#[test]
+fn miri_moving_gc_handles_v22_and_snapshot_mutate_restore() {
+    let code = build_full_coverage_module();
+    let variants = [
+        exact_js_vm::VARIANT_NONE,
+        exact_js_vm::VARIANT_H1_ARENA,
+        exact_js_vm::VARIANT_H1_ARENA | exact_js_vm::VARIANT_H1_BATCH_CHARGE,
+    ];
+    for variant in variants {
+        let run = |core: Core| {
+            let mut r = Realm::new(Limits::default(), Default::default())
+                .with_core(core)
+                .with_alloc_variant(variant);
+            r.load(code.clone()).unwrap();
+            assert_eq!(
+                r.start_call("__init__", &[], &[], &Shape::Unit, &mut NoHost),
+                CallOutcome::Settled(Ok(Value::Unit))
+            );
+            #[cfg(debug_assertions)]
+            r.set_gc_stress(true);
+            let v0 = r.start_call(
+                "main",
+                &[Value::Number(1.0)],
+                &[Shape::Number],
+                &Shape::Number,
+                &mut NoHost,
+            );
+            let snap = r.snapshot().unwrap();
+            // Mutate and copying-collect the live heap before encoding/forking/restoring.
+            let v1 = r.start_call(
+                "main",
+                &[Value::Number(9.0)],
+                &[Shape::Number],
+                &Shape::Number,
+                &mut NoHost,
+            );
+            let encoded = Realm::encode_snapshot(&snap);
+            let mut forked = Realm::fork(&snap)
+                .unwrap()
+                .with_core(core)
+                .with_alloc_variant(variant);
+            let mut restored = Realm::from_checkpoint(&encoded, Limits::default())
+                .unwrap()
+                .with_core(core)
+                .with_alloc_variant(variant);
+            #[cfg(debug_assertions)]
+            {
+                forked.set_gc_stress(true);
+                restored.set_gc_stress(true);
+            }
+            let vf = forked.start_call(
+                "main",
+                &[Value::Number(2.0)],
+                &[Shape::Number],
+                &Shape::Number,
+                &mut NoHost,
+            );
+            let vr = restored.start_call(
+                "main",
+                &[Value::Number(2.0)],
+                &[Shape::Number],
+                &Shape::Number,
+                &mut NoHost,
+            );
+            assert_eq!(vf, vr, "fork vs restore mismatch variant={variant}");
+            assert_ne!(v1, vf);
+            (
+                format!("{v0:?}|{v1:?}|{vf:?}"),
+                r.fuel_spent(),
+                forked.fuel_spent(),
+                forked.charged_bytes(),
+                restored.charged_bytes(),
+            )
+        };
+        let expected = run(Core::Safe);
+        assert_eq!(
+            run(Core::All),
+            expected,
+            "miri moving GC + snapshot mismatch variant={variant}"
+        );
+    }
+}
+
+#[test]
+fn miri_g1_in_place_generator_across_moving_gc() {
+    // Hand-assembled verified generator module:
+    // Constants:
+    //   0: "\0generatorFunction"  1: "\0generatorStart"  2: "\0yield"
+    //   3: "next"  4: "value"  5: "x"
+    // Func 0: gen_body(this, seed) -> yields twice while allocating objects/arrays
+    //   and calling helper(n) across moving GC (`gc_stress`).
+    // Func 1: helper(x) -> x + 5
+    // Func 2: main(start) -> creates generator, drives 2 yields + return, sums results.
+    let mut gen = Function::new("gen_body", 12);
+    gen.sites = 2;
+    gen.emit(Op::CoreGlobal, &[2, 1]); // r2 = \0generatorStart
+    gen.emit(Op::Call, &[3, 2, 0, 0]); // suspend initial generator
+                                       // Inside resumed in-place frame: allocate object + set field + call helper
+    gen.emit(Op::NewObject, &[4, 0]);
+    gen.emit(Op::SetProp, &[4, 5, 1, 0]); // o.x = seed (r1)
+    gen.emit(Op::NewArray, &[5]);
+    gen.emit(Op::ArrayPush, &[5, 1]);
+    gen.emit(Op::NewClosure, &[6, 1, 0, 0]); // helper
+    gen.emit(Op::Move, &[7, 1]);
+    gen.emit(Op::Call, &[8, 6, 7, 1]); // r8 = helper(seed)
+                                       // First yield: yield r8 -> r9 receives resume arg
+    gen.emit(Op::CoreGlobal, &[2, 2]); // r2 = \0yield
+    gen.emit(Op::Move, &[10, 8]);
+    gen.emit(Op::Call, &[9, 2, 10, 1]);
+    // Allocate again after resume (moving K::Suspended while fp is live)
+    gen.emit(Op::NewObject, &[11, 0]);
+    gen.emit(Op::GetProp, &[10, 4, 5, 1]); // o.x
+    gen.emit(Op::Add, &[10, 10, 9]);
+    // Second yield: yield (o.x + arg1) -> r9 receives arg2
+    gen.emit(Op::Call, &[9, 2, 10, 1]);
+    gen.emit(Op::Add, &[10, 10, 9]);
+    gen.emit(Op::Return, &[10]);
+
+    let mut helper = Function::new("helper", 4);
+    helper.emit(Op::LoadInt, &[1, 5]);
+    helper.emit(Op::Add, &[2, 0, 1]);
+    helper.emit(Op::Return, &[2]);
+
+    let mut init = Function::new("__init__", 8);
+    init.emit(Op::NewObject, &[0, 0]);
+    init.emit(Op::StoreGlobal, &[2, 0]);
+    init.emit(Op::NewObject, &[0, 0]);
+    init.emit(Op::StoreGlobal, &[3, 0]);
+    init.emit(Op::NewObject, &[0, 0]);
+    init.emit(Op::StoreGlobal, &[4, 0]); // global[4] = well-known symbol registry
+    init.emit(Op::LoadConst, &[1, 6]); // r1 = "" (name)
+    init.emit(Op::LoadConst, &[2, 6]); // r2 = "" (source)
+    init.emit_wide(Op::NewFunction, &[3, 0, 1, 2, 2]); // r3 = gen_body closure
+    init.emit(Op::LoadBool, &[4, 0]); // r4 = false (sync generator)
+    init.emit(Op::CoreGlobal, &[5, 0]); // r5 = \0generatorFunction
+    init.emit(Op::Call, &[4, 5, 3, 2]); // r4 = generator function
+    init.emit(Op::StoreGlobal, &[5, 4]); // global[5] = generator function
+    init.emit(Op::LoadUndef, &[6]);
+    init.emit(Op::Return, &[6]);
+
+    let mut main = Function::new("main", 16);
+    main.sites = 6;
+    main.emit(Op::LoadGlobal, &[4, 5]); // r4 = generator function
+                                        // Call generator function with receiver=undef (r5), arg0=start (r6)
+    main.emit(Op::LoadUndef, &[5]);
+    main.emit(Op::Move, &[6, 0]);
+    main.emit(Op::CallMethod, &[7, 4, 5, 6, 1]); // r7 = g
+                                                 // Step 1: r8 = g.next()
+    main.emit(Op::GetProp, &[8, 7, 3, 0]); // g.next
+    main.emit(Op::Move, &[9, 7]);
+    main.emit(Op::CallMethod, &[10, 8, 9, 10, 0]); // r10 = res1
+    main.emit(Op::GetProp, &[11, 10, 4, 1]); // r11 = res1.value
+                                             // Step 2: g.next(10)
+    main.emit(Op::GetProp, &[8, 7, 3, 2]); // g.next (hits gen_next_cache!)
+    main.emit(Op::Move, &[9, 7]);
+    main.emit(Op::LoadInt, &[10, 10]);
+    main.emit(Op::CallMethod, &[12, 8, 9, 10, 1]); // r12 = res2
+    main.emit(Op::GetProp, &[13, 12, 4, 3]); // r13 = res2.value
+    main.emit(Op::Add, &[11, 11, 13]);
+    // Step 3: g.next(20) (completes generator)
+    main.emit(Op::GetProp, &[8, 7, 3, 4]);
+    main.emit(Op::Move, &[9, 7]);
+    main.emit(Op::LoadInt, &[10, 20]);
+    main.emit(Op::CallMethod, &[12, 8, 9, 10, 1]);
+    main.emit(Op::GetProp, &[13, 12, 4, 5]);
+    main.emit(Op::Add, &[11, 11, 13]);
+    main.emit(Op::Return, &[11]);
+
+    let mut artifact = BytecodeArtifact::new(vec![gen, helper, init, main]);
+    artifact.globals = 6;
+    artifact.constants = vec![
+        Constant::String(b"\0generatorFunction".to_vec()),
+        Constant::String(b"\0generatorStart".to_vec()),
+        Constant::String(b"\0yield".to_vec()),
+        Constant::String(b"next".to_vec()),
+        Constant::String(b"value".to_vec()),
+        Constant::String(b"x".to_vec()),
+        Constant::String(b"".to_vec()),
+    ];
+    artifact.shapes = vec![vec![]];
+    let code = Realm::verify_bytecode(&artifact.encode()).unwrap();
+
+    for variant in [
+        exact_js_vm::VARIANT_NONE,
+        exact_js_vm::VARIANT_G1_IN_PLACE,
+        exact_js_vm::VARIANT_ALL_OPT_IN,
+    ] {
+        let run = |core: Core| {
+            let mut r = Realm::new(Limits::default(), Default::default())
+                .with_core(core)
+                .with_alloc_variant(variant);
+            r.load(code.clone()).unwrap();
+            assert_eq!(
+                r.start_call("__init__", &[], &[], &Shape::Unit, &mut NoHost),
+                CallOutcome::Settled(Ok(Value::Unit))
+            );
+            #[cfg(debug_assertions)]
+            r.set_gc_stress(true);
+            let out = r.start_call(
+                "main",
+                &[Value::Number(7.0)],
+                &[Shape::Number],
+                &Shape::Number,
+                &mut NoHost,
+            );
+            (format!("{out:?}"), r.fuel_spent())
+        };
+        let expected = run(Core::Safe);
+        assert!(
+            expected.0.contains("66"),
+            "unexpected G1 miri result: {expected:?}"
+        );
+        assert_eq!(
+            run(Core::All),
+            expected,
+            "miri G1 in-place generator mismatch variant={variant}"
+        );
+    }
+}

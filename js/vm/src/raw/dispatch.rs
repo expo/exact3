@@ -1470,7 +1470,9 @@ fn run_ptrs<'a, const REGS: bool, const FETCH: bool, const VALUE: bool, const OB
                 rem = realm.remaining;
                 entry_rem = rem;
                 frame_mem_budget = usize::MAX;
-                fp = reload_fp!();
+                if !(cur_in_place && realm.seeded(counts::Seed::StaleAddressAcrossMove)) {
+                    fp = reload_fp!();
+                }
                 continue;
             }
             Ok(FastOpOutcome::JumpAllocated(target_pc)) => {

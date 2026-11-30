@@ -20,6 +20,10 @@ struct Marker<'a> {
     visits: u64,
     remaining: &'a mut u64,
     spent: &'a mut u64,
+    #[cfg(debug_assertions)]
+    seed_stale_addr: bool,
+    #[cfg(debug_assertions)]
+    seed_stale_handle: bool,
 }
 impl Marker<'_> {
     #[inline(always)]
@@ -62,7 +66,32 @@ impl Marker<'_> {
             let dst = self.heap.word_arena.alloc(alloc_bytes);
             // Relies on live word record `src` in from-space having `len` initialized bytes and `dst` having `alloc_bytes >= len` in to-space.
             unsafe { arena::copy_bytes(src, dst, len) };
-            self.heap.ptrs[idx] = dst;
+            #[cfg(debug_assertions)]
+            if self.seed_stale_addr && kind == K::Suspended && len >= 40 {
+                // Relies on `src` staying retained via `absorb(from_words)` when `StaleAddressAcrossMove` is seeded.
+                unsafe {
+                    for w in 4..(len / 8) {
+                        arena::write_word(src, w, V::int(-999));
+                    }
+                }
+                self.heap.ptrs[idx] = dst;
+            } else if self.seed_stale_handle && kind == K::Object && len >= 16 {
+                // Relies on `src` staying retained via `absorb(from_words)` when `HandleStaleAfterMove` is seeded.
+                let w1 = unsafe { arena::read_word(src, 1) };
+                if w1.as_number().is_some() {
+                    // Relies on `src` being an 8-byte-aligned from-space word record with `len >= 16` retained via `absorb`.
+                    unsafe { arena::write_word(src, 1, V::int(-777)) };
+                    // Deliberately leave `ptrs[idx]` aimed at pre-move `src`.
+                } else {
+                    self.heap.ptrs[idx] = dst;
+                }
+            } else {
+                self.heap.ptrs[idx] = dst;
+            }
+            #[cfg(not(debug_assertions))]
+            {
+                self.heap.ptrs[idx] = dst;
+            }
         } else if storage == heap::STORAGE_BYTE {
             let src = self.heap.ptrs[idx];
             let dst = self.heap.byte_arena.alloc(len);
@@ -256,7 +285,13 @@ impl Realm {
         let from_bytes =
             std::mem::replace(&mut self.state.heap.byte_arena, arena::ChunkArena::new());
         let res = self.collect_copying(extra, old, limit);
-        if res.is_err() {
+        #[cfg(debug_assertions)]
+        let keep_from = res.is_err()
+            || self.seeded(counts::Seed::StaleAddressAcrossMove)
+            || self.seeded(counts::Seed::HandleStaleAfterMove);
+        #[cfg(not(debug_assertions))]
+        let keep_from = res.is_err();
+        if keep_from {
             self.state.heap.word_arena.absorb(from_words);
             self.state.heap.byte_arena.absorb(from_bytes);
             self.state
@@ -291,6 +326,10 @@ impl Realm {
         } else {
             Vec::new()
         };
+        #[cfg(debug_assertions)]
+        let seed_stale_addr = self.seeded(counts::Seed::StaleAddressAcrossMove);
+        #[cfg(debug_assertions)]
+        let seed_stale_handle = self.seeded(counts::Seed::HandleStaleAfterMove);
         let mut m = Marker {
             heap: &mut self.state.heap,
             shapes: &self.state.shapes,
@@ -304,6 +343,10 @@ impl Realm {
             visits: 0,
             remaining: &mut self.remaining,
             spent: &mut self.state.fuel,
+            #[cfg(debug_assertions)]
+            seed_stale_addr,
+            #[cfg(debug_assertions)]
+            seed_stale_handle,
         };
         m.mark(self.state.object_proto);
         m.mark(self.state.function_proto);

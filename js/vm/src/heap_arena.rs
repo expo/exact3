@@ -447,7 +447,29 @@ impl Heap {
         debug_assert!((ptr as usize).is_multiple_of(8));
         // Relies on uniquely owned mutable word record at `ptr` being 8-byte-aligned with `off + 8 <= entry.len`.
         unsafe { arena::write_word(ptr, word, val) };
+        #[cfg(debug_assertions)]
+        self.record_seed_alias(id, kind, word, val);
         true
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn record_seed_alias(&self, id: u32, kind: K, offset: usize, value: V) {
+        if let Some(log) = &self.seed_alias_log {
+            log.borrow_mut().push((id, kind, offset, value));
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn apply_seed_alias_log(&mut self) {
+        let Some(log) = self.seed_alias_log.clone() else {
+            return;
+        };
+        let entries: Vec<_> = log.borrow().clone();
+        for (id, kind, offset, value) in entries {
+            if value.reference().is_none() {
+                let _ = self.set_word_id(id, kind, offset, value);
+            }
+        }
     }
 
     /// Direct raw pointer to the register tail (`words[4..]`) of an occupied
