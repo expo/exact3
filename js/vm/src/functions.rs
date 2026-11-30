@@ -324,11 +324,12 @@ impl Realm {
                     self.remember_check(target, symbol, handler, spent, reservations)?;
                     handler
                 };
-                let ordinary = V::builtin("function-keyed", b"[Symbol.hasInstance]");
+                let ordinary = || V::builtin("function-keyed", b"[Symbol.hasInstance]");
                 if self.fuel_version() >= 7
                     && !self.seeded(counts::Seed::InstanceOfCall)
-                    && handler.handle_id(K::BuiltinFn).is_some()
-                    && Some(self.word(handler, K::BuiltinFn, 0)?) == ordinary
+                    && (remembered.is_some()
+                        || handler.handle_id(K::BuiltinFn).is_some()
+                            && Some(self.word(handler, K::BuiltinFn, 0)?) == ordinary())
                 {
                     if self.callback_depth.saturating_add(depth) >= call::NATIVE_LIMIT {
                         return Err(Failure::Thrown("RangeError: builtin callback depth".into()));
@@ -344,7 +345,7 @@ impl Realm {
                     }
                     return self.ordinary_has_instance_from(target, value, remembered, host);
                 }
-                if !matches!(handler, V::UNDEFINED | V::NULL) && Some(handler) != ordinary {
+                if !matches!(handler, V::UNDEFINED | V::NULL) && Some(handler) != ordinary() {
                     if !self.is_callable(handler) {
                         return Err(type_error());
                     }

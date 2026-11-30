@@ -658,6 +658,12 @@ export function run(round){
   }
   Object.setPrototypeOf(child,rhs.prototype);
   if(child instanceof ctor||!(child instanceof rhs))throw 8;
+  Object.defineProperty(rhs,Symbol.hasInstance,{configurable:true,value(v){return v===7}});
+  if(child instanceof rhs||!(7 instanceof rhs))throw 9;
+  Object.defineProperty(rhs,Symbol.hasInstance,{configurable:true,get(){return v=>v===8}});
+  if(7 instanceof rhs||!(8 instanceof rhs))throw 10;
+  delete rhs[Symbol.hasInstance];
+  if(!(child instanceof rhs)||7 instanceof rhs)throw 11;
   const a=[1,2,3], t=new Uint8Array(3);
   for(const k of [-1,-0,0,1,2,3,4,0.5,NaN,4294967295]){
     store(t,k,257); sum+=element(t,k)===1?3:1;
