@@ -524,7 +524,8 @@ impl Word {
 
     /// `step` unpaid, as a function of its own: it runs the words of a block
     /// the fuel left cannot pay for, and every word of a realm seeded to pay
-    /// for no block.
+    /// for no block. The index and the fuel left go in and come back as
+    /// values, so the loop that calls this keeps both where it keeps them.
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn exact(
@@ -537,10 +538,10 @@ impl Word {
         argc: usize,
         constants: &[Literal],
         code: &[Cell],
-        pc: &mut u32,
-        left: &mut u64,
-    ) -> Step {
-        self.step::<false>(
+        mut pc: u32,
+        mut left: u64,
+    ) -> (Step, u32, u64) {
+        let step = self.step::<false>(
             self.opcode(),
             regs,
             upvals,
@@ -550,9 +551,10 @@ impl Word {
             argc,
             constants,
             code,
-            pc,
-            left,
-        )
+            &mut pc,
+            &mut left,
+        );
+        (step, pc, left)
     }
 
     /// One dispatch of this word, whose opcode is `opcode`: a caller that

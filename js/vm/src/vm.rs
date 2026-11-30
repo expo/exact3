@@ -184,10 +184,9 @@ macro_rules! run_loop {
                 let (first, before) = (pc as usize, left);
                 #[cfg(test)]
                 let (paid, at) = (left, pc);
-                let step = if refused {
-                    dispatch::Step::Leave
-                } else {
-                    word.exact(
+                let mut step = dispatch::Step::Leave;
+                if !refused {
+                    (step, pc, left) = word.exact(
                         regs,
                         upvals,
                         &mut state.globals,
@@ -196,10 +195,10 @@ macro_rules! run_loop {
                         argc,
                         &$p.constants,
                         &body.code,
-                        &mut pc,
-                        &mut left,
-                    )
-                };
+                        pc,
+                        left,
+                    );
+                }
                 if step == dispatch::Step::Done {
                     // The instructions a fused word completed after its
                     // first are counted as their own words would be.
