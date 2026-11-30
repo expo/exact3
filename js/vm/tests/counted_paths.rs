@@ -529,7 +529,7 @@ const LAWS: &[Law] = &[
         sizes: [64, 512],
         read: |n, seed| {
             let lookups = counted(FIELDS, n, seed, |c| c.handle_lookups.get());
-            (lookups, 99 * n as u64 / 2 + 64)
+            (lookups, 95 * n as u64 / 2 + 64)
         },
         seeds: &[Seed::FieldDefine, Seed::FieldLookup],
     },

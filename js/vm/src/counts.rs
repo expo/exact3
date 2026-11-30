@@ -261,14 +261,18 @@ impl Realm {
         let mut source = 0;
         let mut suspended = 0;
         for (id, entry) in heap.entries.iter().enumerate() {
-            let Some(entry) = entry else { continue };
-            let bytes = match &entry.loc {
-                super::heap::Location::Small { len, .. } => *len as usize,
-                super::heap::Location::Large(b) | super::heap::Location::Spare(b) => {
-                    large_bytes += b.len();
-                    b.len()
+            if !entry.occupied() {
+                continue;
+            }
+            let id32 = id as u32;
+            let bytes = if entry.is_small_arena() {
+                entry.len as usize
+            } else {
+                let phys = heap.external_physical_len(id32);
+                if heap.plan_text_str(id32).is_none() {
+                    large_bytes += phys;
                 }
-                super::heap::Location::PlanText(s) => s.len(),
+                phys
             };
             live[entry.kind as usize].0 += 1;
             live[entry.kind as usize].1 += bytes;
@@ -276,7 +280,7 @@ impl Realm {
                 suspended += bytes / 8 - 4;
             }
             if entry.kind == K::Closure {
-                let closure = super::JsValue::handle(K::Closure, id as u32);
+                let closure = super::JsValue::handle(K::Closure, id32);
                 if let Ok(Some(fields)) = self.function_fields(closure) {
                     source += self.state.heap.bytes(fields[3]).map_or(0, |b| b.len());
                 }
@@ -292,7 +296,7 @@ impl Realm {
                 .collect(),
             handles: (
                 heap.entries.len(),
-                heap.entries.iter().filter(|e| e.is_none()).count(),
+                heap.entries.iter().filter(|e| !e.occupied()).count(),
             ),
             pages: heap.pages.iter().flatten().count(),
             large_bytes,
@@ -610,5 +614,5 @@ fn counting_a_peak_excludes_only_the_observers_reads() {
         included.handle_lookups.get(),
         included.page_lookups.get()
     );
-    assert!(included.handle_lookups.get() > 0 && included.page_lookups.get() > 0);
+    assert!(included.handle_lookups.get() > 0 && included.page_lookups.get() == 0);
 }

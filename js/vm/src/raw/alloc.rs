@@ -168,7 +168,7 @@ pub(super) fn try_fast_op(
                     if entry.side_tables & heap::SIDE_ATTR == 0
                         && entry.elements != ElementKind::Dictionary
                     {
-                        let bytes = realm.state.heap.entry_bytes(entry)?;
+                        let bytes = realm.state.heap.slice_by_id(id);
                         (idx < bytes.len() / 8 && heap::word_at(bytes, idx)? != V::HOLE)
                             .then_some(entry.elements)
                     } else {
@@ -250,7 +250,7 @@ pub(super) fn try_fast_op(
             let step = if let Some(id) = src.handle_id(K::Array) {
                 if let Some(entry) = realm.state.heap.entry_for(id, K::Array) {
                     if entry.elements != ElementKind::Dictionary {
-                        let bytes = realm.state.heap.entry_bytes(entry)?;
+                        let bytes = realm.state.heap.slice_by_id(id);
                         let len = bytes.len() / 8;
                         if i < len {
                             let w = heap::word_at(bytes, i)?;
@@ -269,7 +269,7 @@ pub(super) fn try_fast_op(
                     .state
                     .heap
                     .entry_for(iter_id, K::Iterator)
-                    .and_then(|entry| realm.state.heap.entry_bytes(entry).ok())
+                    .map(|_| realm.state.heap.slice_by_id(iter_id))
                     .filter(|bytes| bytes.len() >= 24)
                     .and_then(|bytes| {
                         Some((
@@ -291,7 +291,7 @@ pub(super) fn try_fast_op(
                                     if entry.elements != ElementKind::Dictionary
                                         && entry.side_tables & heap::SIDE_ATTR == 0
                                     {
-                                        let bytes = realm.state.heap.entry_bytes(entry)?;
+                                        let bytes = realm.state.heap.slice_by_id(arr_id);
                                         let len = bytes.len() / 8;
                                         if cur >= len {
                                             Some(None)

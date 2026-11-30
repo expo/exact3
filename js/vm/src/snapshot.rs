@@ -126,23 +126,20 @@ fn legacy_slot(legacy: Option<u32>, slot: u32) -> usize {
     }
 }
 fn has_growing_records(heap: &Heap) -> bool {
-    heap.entries.iter().flatten().any(|entry| {
-        matches!(entry.loc, heap::Location::Spare(_))
-            || matches!(entry.kind, K::Map | K::Set)
-                && heap.entry_bytes(entry).is_ok_and(|bytes| {
-                    collections::Layout::read(bytes.as_chunks::<8>().0)
-                        .is_some_and(|layout| !layout.historical)
-                })
+    heap.entries.iter().enumerate().any(|(id, entry)| {
+        entry.occupied()
+            && (entry.is_spare()
+                || matches!(entry.kind, K::Map | K::Set)
+                    && collections::Layout::read(heap.slice_by_id(id as u32).as_chunks::<8>().0)
+                        .is_some_and(|layout| !layout.historical))
     })
 }
 fn has_extended_records(heap: &Heap) -> bool {
     let keyed = V::int(promises::KEYED_ELEMENT as i32).bits().to_le_bytes();
-    heap.entries.iter().flatten().any(|entry| {
-        entry.kind == K::ModuleNamespace
-            || entry.kind == K::NativeFn
-                && heap
-                    .entry_bytes(entry)
-                    .is_ok_and(|bytes| bytes.starts_with(&keyed))
+    heap.entries.iter().enumerate().any(|(id, entry)| {
+        entry.occupied()
+            && (entry.kind == K::ModuleNamespace
+                || entry.kind == K::NativeFn && heap.slice_by_id(id as u32).starts_with(&keyed))
     })
 }
 pub(crate) fn encode(s: &Snapshot) -> EncodedSnapshot {
@@ -295,7 +292,9 @@ pub(super) fn packed_bigint(bytes: &[u8]) -> bool {
 fn records(s: &mut State, version: u32) -> Checked<()> {
     let h = &s.heap;
     for (id, e) in h.entries.iter().enumerate() {
-        let Some(e) = e else { continue };
+        if !e.occupied() {
+            continue;
+        }
         let v = V::handle(e.kind, id as u32);
         let b = h.bytes(v).map_err(|_| invalid("record location"))?;
         if e.kind == K::String {
@@ -566,7 +565,7 @@ fn records(s: &mut State, version: u32) -> Checked<()> {
                             || h.bytes(buf).map_or(0, <[u8]>::len),
                             |max| max as usize,
                         );
-                        p.valid(view, maximum, e.detached)
+                        p.valid(view, maximum, e.detached())
                     })
             }
             K::Closure => {
@@ -913,7 +912,7 @@ pub(crate) fn restore(
             .heap
             .entries
             .get(id as usize)
-            .and_then(Option::as_ref)
+            .filter(|e| e.occupied())
             .ok_or_else(|| invalid("attribute owner"))?;
         let record = V::handle(e.kind, id);
         let bytes = s
@@ -970,15 +969,10 @@ pub(crate) fn restore(
     // Every record is decoded, so each map and set key's contents can be
     // read: a live row its key's probe sequence does not reach is refused.
     for (id, entry) in s.heap.entries.iter().enumerate() {
-        let Some(entry) = entry.as_ref().filter(|e| matches!(e.kind, K::Map | K::Set)) else {
+        if !entry.occupied() || !matches!(entry.kind, K::Map | K::Set) {
             continue;
-        };
-        let words = s
-            .heap
-            .entry_bytes(entry)
-            .map_err(|_| invalid("collection record"))?
-            .as_chunks::<8>()
-            .0;
+        }
+        let words = s.heap.slice_by_id(id as u32).as_chunks::<8>().0;
         let contents = |key: V| {
             [K::String, K::BigInt]
                 .iter()
@@ -1112,7 +1106,7 @@ pub(crate) fn restore(
                 .heap
                 .entries
                 .get(id as usize)
-                .and_then(Option::as_ref)
+                .filter(|e| e.occupied())
                 .ok_or_else(|| invalid("view owner"))?
                 .kind;
             let handle = V::handle(kind, id);
@@ -1209,7 +1203,7 @@ pub(crate) fn restore(
                 .heap
                 .entries
                 .get(id as usize)
-                .and_then(Option::as_ref)
+                .filter(|e| e.occupied())
                 .ok_or_else(|| invalid("private storage owner"))?;
             require(
                 V::handle(owner.kind, id).is_object(),
@@ -1262,16 +1256,16 @@ fn validate_prototypes(s: &State) -> Checked<()> {
         .filter(|(_, row)| row.prototype.is_some())
         .map(|(&owner, _)| owner);
     let classes = s.heap.entries.iter().enumerate().filter_map(|(id, entry)| {
-        entry
-            .as_ref()
-            .filter(|entry| entry.kind == K::Class)
-            .map(|_| id as u32)
+        (entry.occupied() && entry.kind == K::Class).then_some(id as u32)
     });
     let owners: Vec<u32> = overridden.chain(classes).collect();
     for owner in owners {
         let mut path = BTreeSet::new();
-        let entry = s.heap.entries[owner as usize]
-            .as_ref()
+        let entry = s
+            .heap
+            .entries
+            .get(owner as usize)
+            .filter(|e| e.occupied())
             .ok_or_else(|| invalid("prototype owner"))?;
         let mut obj = V::handle(entry.kind, owner);
         while let Some((kind, id)) = obj.reference() {

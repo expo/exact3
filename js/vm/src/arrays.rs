@@ -29,17 +29,15 @@ impl ElementKind {
     }
 }
 impl Heap {
+    #[inline(always)]
     pub(super) fn packed_array_element(&self, array: V, index: usize) -> Option<V> {
-        let entry = self.entry_for(array.handle_id(K::Array)?, K::Array)?;
+        let id = array.handle_id(K::Array)?;
+        let entry = self.entry_for(id, K::Array)?;
         if entry.elements == ElementKind::Dictionary {
             return None;
         }
-        let word = self
-            .entry_bytes(entry)
-            .ok()?
-            .as_chunks::<8>()
-            .0
-            .get(index)?;
+        let bytes = self.slice_by_id(id);
+        let word = bytes.as_chunks::<8>().0.get(index)?;
         let value = V::word(u64::from_le_bytes(*word));
         (value != V::HOLE).then_some(value)
     }
@@ -47,11 +45,13 @@ impl Heap {
 
 impl Realm {
     pub(super) fn element(&self, a: V, i: usize) -> Run<Option<V>> {
-        let entry = self.state.heap.get(a)?;
-        if entry.kind != K::Array {
-            return Err(type_error());
-        }
-        let bytes = self.state.heap.entry_bytes(entry)?;
+        let id = a.handle_id(K::Array).ok_or_else(type_error)?;
+        let entry = self
+            .state
+            .heap
+            .entry_for(id, K::Array)
+            .ok_or_else(type_error)?;
+        let bytes = self.state.heap.slice_by_id(id);
         let value = |word: &[u8; 8]| V::word(u64::from_le_bytes(*word));
         if entry.elements == ElementKind::Dictionary {
             let mut words = bytes.as_chunks::<8>().0.iter().map(value).skip(1);
@@ -153,20 +153,7 @@ impl Realm {
         if entry.side_tables & heap::SIDE_ATTR != 0 || entry.elements == ElementKind::Dictionary {
             return Ok(None);
         }
-        let (old_bytes, cap) = match &entry.loc {
-            heap::Location::Small { page, len, .. } => {
-                let p = self.state.heap.pages[*page as usize]
-                    .as_ref()
-                    .ok_or_else(type_error)?;
-                (*len as usize, heap::CLASSES[p.class as usize])
-            }
-            heap::Location::Spare(bytes) => {
-                let used = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
-                (used, bytes.len() - heap::SPARE_HEADER)
-            }
-            heap::Location::Large(bytes) => (bytes.len(), bytes.len()),
-            heap::Location::PlanText(_) => return Ok(None),
-        };
+        let (old_bytes, cap) = self.state.heap.len_and_capacity(a)?;
         if old_bytes / 8 >= u32::MAX as usize {
             return Ok(None);
         }
@@ -244,7 +231,7 @@ impl Realm {
                 if entry.side_tables & heap::SIDE_ATTR == 0
                     && entry.elements != ElementKind::Dictionary =>
             {
-                self.state.heap.entry_bytes(entry)?.len() / 8
+                entry.len as usize / 8
             }
             _ => return Ok(false),
         };

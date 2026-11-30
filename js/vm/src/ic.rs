@@ -181,14 +181,13 @@ struct InlineRecord<'a> {
 
 impl<'a> InlineRecord<'a> {
     fn read(heap: &'a Heap, receiver: V) -> Option<Self> {
-        let (own, prototype) = if let Some(id) = receiver.handle_id(K::Instance) {
-            let bytes = heap.entry_bytes(heap.entry_for(id, K::Instance)?).ok()?;
+        let (own, prototype) = if receiver.handle_id(K::Instance).is_some() {
+            let bytes = heap.record_bytes(receiver, K::Instance).ok()?;
             (word_at(bytes, 0)?, Some(word_at(bytes, 1)?))
         } else {
             (receiver, None)
         };
-        let entry = heap.entry_for(own.handle_id(K::Object)?, K::Object)?;
-        let bytes = heap.entry_bytes(entry).ok()?;
+        let bytes = heap.record_bytes(own, K::Object).ok()?;
         Some(Self {
             receiver,
             prototype,
@@ -345,8 +344,7 @@ impl<'a> InlineReads<'a> {
                 self.hit(site, position);
                 return Some((V::UNDEFINED, slot.fuel));
             }
-            heap.entry_bytes(heap.entry_for(owner.handle_id(K::Object)?, K::Object)?)
-                .ok()?
+            heap.record_bytes(owner, K::Object).ok()?
         } else {
             record.bytes
         };
@@ -363,8 +361,10 @@ impl<'a> InlineReads<'a> {
             word_at(bytes, index)?
         } else {
             let overflow = word_at(bytes, shape::INLINE + 1)?;
-            let entry = heap.entry_for(overflow.handle_id(K::Slots)?, K::Slots)?;
-            word_at(heap.entry_bytes(entry).ok()?, index - shape::INLINE - 1)?
+            word_at(
+                heap.record_bytes(overflow, K::Slots).ok()?,
+                index - shape::INLINE - 1,
+            )?
         };
         if value == V::UNDEFINED || value.handle_id(K::Getter).is_some() {
             return None;
@@ -386,8 +386,8 @@ impl<'a> InlineReads<'a> {
         }
         let heap = self.heap;
         let parts = |v: V| -> Option<(V, V, V)> {
-            let (storage, proto) = if let Some(id) = v.handle_id(K::Instance) {
-                let bytes = heap.entry_bytes(heap.entry_for(id, K::Instance)?).ok()?;
+            let (storage, proto) = if v.handle_id(K::Instance).is_some() {
+                let bytes = heap.record_bytes(v, K::Instance).ok()?;
                 (word_at(bytes, 0)?, word_at(bytes, 1)?)
             } else {
                 v.handle_id(K::Object)?;
@@ -396,8 +396,11 @@ impl<'a> InlineReads<'a> {
                     object::proto_for_in_heap(self.heap, self.attributes, self.object_proto, v),
                 )
             };
-            let entry = heap.entry_for(storage.handle_id(K::Object)?, K::Object)?;
-            Some((storage, word_at(heap.entry_bytes(entry).ok()?, 0)?, proto))
+            Some((
+                storage,
+                word_at(heap.record_bytes(storage, K::Object).ok()?, 0)?,
+                proto,
+            ))
         };
         let (storage, shape, proto) = parts(actual)?;
         let (recorded, recorded_shape, recorded_proto) = parts(recorded)?;
@@ -630,11 +633,11 @@ impl Realm {
         }
         let (obj, value) = (self.regs[base + a as usize], self.regs[base + c as usize]);
         let heap = &self.state.heap;
-        let own = if let Some(id) = obj.handle_id(K::Instance) {
-            let Some(entry) = heap.entry_for(id, K::Instance) else {
+        let own = if obj.handle_id(K::Instance).is_some() {
+            let Ok(bytes) = heap.record_bytes(obj, K::Instance) else {
                 return Ok(false);
             };
-            match word_at(heap.entry_bytes(entry)?, 0) {
+            match word_at(bytes, 0) {
                 Some(own) => own,
                 None => return Ok(false),
             }
@@ -651,10 +654,9 @@ impl Realm {
         {
             return Ok(false);
         }
-        let Some(entry) = heap.entry_for(id, K::Object) else {
+        let Ok(record) = heap.record_bytes(own, K::Object) else {
             return Ok(false);
         };
-        let record = heap.entry_bytes(entry)?;
         let Some(shape) = word_at(record, 0) else {
             return Ok(false);
         };
@@ -695,14 +697,11 @@ impl Realm {
             let Some(overflow) = word_at(record, shape::INLINE + 1) else {
                 return Ok(false);
             };
-            let Some(entry) = overflow
-                .handle_id(K::Slots)
-                .and_then(|id| heap.entry_for(id, K::Slots))
-            else {
+            let Ok(overflow_bytes) = heap.record_bytes(overflow, K::Slots) else {
                 return Ok(false);
             };
             let at = index - shape::INLINE - 1;
-            (overflow, at, word_at(heap.entry_bytes(entry)?, at))
+            (overflow, at, word_at(overflow_bytes, at))
         };
         if current.is_none_or(|v| v.handle_id(K::Getter).is_some()) {
             return Ok(false);
@@ -797,10 +796,9 @@ impl Realm {
             if heap.has_side(inst_id, heap::SIDE_ATTR) {
                 return Ok(AddOutcome::Miss);
             }
-            let Some(entry) = heap.entry_for(inst_id, K::Instance) else {
+            let Ok(bytes) = heap.record_bytes(obj, K::Instance) else {
                 return Ok(AddOutcome::Miss);
             };
-            let bytes = heap.entry_bytes(entry)?;
             let (Some(own), Some(proto)) = (word_at(bytes, 0), word_at(bytes, 1)) else {
                 return Ok(AddOutcome::Miss);
             };
@@ -821,10 +819,9 @@ impl Realm {
         {
             return Ok(AddOutcome::Miss);
         }
-        let Some(entry) = heap.entry_for(own_id, K::Object) else {
+        let Ok(record) = heap.record_bytes(own, K::Object) else {
             return Ok(AddOutcome::Miss);
         };
-        let record = heap.entry_bytes(entry)?;
         let Some(shape_word) = word_at(record, 0) else {
             return Ok(AddOutcome::Miss);
         };

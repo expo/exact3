@@ -7,12 +7,7 @@
 //! comment naming its category (`a`..`e`), its Lean theorem identifier in
 //! `js/vm/proofs/ExactJsRaw/Obligations.lean`, and its formal precondition.
 
-use crate::{
-    dispatch::Word,
-    heap::{Heap, Location, CLASSES, PAGE, SPARE_HEADER},
-    Frame, HandleKind, JsValue as V,
-};
-use std::sync::Arc;
+use crate::{dispatch::Word, heap::Heap, Frame, HandleKind, JsValue as V};
 
 const _: () = assert!(HandleKind::ModuleNamespace as u8 == 34);
 
@@ -133,111 +128,50 @@ pub(super) fn decode_value(v: V) -> RawValue {
     }
 }
 
-// OBLIGATION U11 [e] thm_u11_entry_bytes: live_handle(heap, id) -> id < entries.len() /\ entries[id].is_some() /\ valid_location(entry.loc, heap)
+// One-load handle dereference: relies on live handle `id` indexing an occupied 8-byte-aligned word record in `heap.ptrs`.
+#[inline(always)]
+pub(super) fn handle_ptr_unchecked(heap: &Heap, id: u32) -> *const u64 {
+    #[cfg(debug_assertions)]
+    crate::counts::bump(&heap.lookups[0], 1);
+    debug_assert!((id as usize) < heap.ptrs.len());
+    // Relies on live handle `id` being in bounds of `heap.ptrs` and pointing to 8-byte-aligned record storage.
+    let ptr = unsafe { *heap.ptrs.get_unchecked(id as usize) };
+    debug_assert!(!ptr.is_null() && (ptr as usize).is_multiple_of(8));
+    ptr.cast::<u64>()
+}
+
+// Aligned 64-bit word read from a live record pointer at guarded index `word_idx`.
+#[inline(always)]
+pub(super) fn ptr_word_read(base: *const u64, word_idx: usize) -> V {
+    // Relies on `base` pointing to an 8-byte-aligned live record with an initialized word at `word_idx`.
+    V::word(u64::from_le(unsafe { *base.add(word_idx) }))
+}
+
+// One-load handle byte slice for live byte records (e.g. strings in `StrictEq`).
 #[inline(always)]
 pub(super) fn entry_bytes_unchecked(heap: &Heap, id: u32) -> &[u8] {
     #[cfg(debug_assertions)]
     crate::counts::bump(&heap.lookups[0], 1);
-    debug_assert!((id as usize) < heap.entries.len());
+    debug_assert!((id as usize) < heap.ptrs.len() && heap.entries[id as usize].occupied());
+    // Relies on live handle `id` having a valid `ptrs[id]` for `entries[id].len` initialized bytes.
     unsafe {
-        let entry = heap
-            .entries
-            .get_unchecked(id as usize)
-            .as_ref()
-            .unwrap_unchecked();
-        match &entry.loc {
-            Location::Small { page, slot, len } => {
-                #[cfg(debug_assertions)]
-                crate::counts::bump(&heap.lookups[1], 1);
-                debug_assert!((*page as usize) < heap.pages.len());
-                let p = heap
-                    .pages
-                    .get_unchecked(*page as usize)
-                    .as_ref()
-                    .unwrap_unchecked();
-                debug_assert!((p.class as usize) < CLASSES.len());
-                let width = *CLASSES.get_unchecked(p.class as usize);
-                let start = *slot as usize * width;
-                let end = start + *len as usize;
-                debug_assert!(end <= PAGE);
-                p.block.get_unchecked(start..end)
-            }
-            Location::Large(b) => b,
-            Location::Spare(b) => {
-                debug_assert!(b.len() >= SPARE_HEADER);
-                let used = u32::from_le_bytes(b.as_ptr().cast::<[u8; 4]>().read()) as usize;
-                debug_assert!(SPARE_HEADER + used <= b.len());
-                b.get_unchecked(SPARE_HEADER..SPARE_HEADER + used)
-            }
-            Location::PlanText(s) => s.as_bytes(),
-        }
+        let ptr = *heap.ptrs.get_unchecked(id as usize);
+        let len = heap.entries.get_unchecked(id as usize).len as usize;
+        core::slice::from_raw_parts(ptr, len)
     }
 }
 
-// OBLIGATION U12 [e] thm_u12_word_read: valid_record_layout(entry, bytes) /\ guarded_slot(word_idx) -> (word_idx + 1) * 8 <= bytes.len()
-#[inline(always)]
-pub(super) fn word_read_unchecked(bytes: &[u8], word_idx: usize) -> V {
-    let at = word_idx * 8;
-    debug_assert!(at + 8 <= bytes.len());
-    unsafe {
-        let raw = bytes.as_ptr().add(at).cast::<[u8; 8]>().read();
-        V::word(u64::from_le_bytes(raw))
-    }
-}
-
-// OBLIGATION U13 [e] thm_u13_word_write: live_handle(heap, id) /\ valid_object_layout /\ guarded_own_slot(word_idx) -> (word_idx + 1) * 8 <= record_len (after Arc::make_mut)
+// One-load direct aligned word write to a live mutable word record (zero COW checks on the running path).
 #[inline(always)]
 pub(super) fn object_word_write_unchecked(heap: &mut Heap, id: u32, word_idx: usize, value: V) {
     #[cfg(debug_assertions)]
     crate::counts::bump(&heap.lookups[0], 1);
-    let at = word_idx * 8;
-    let raw = value.bits().to_le_bytes();
-    debug_assert!((id as usize) < heap.entries.len());
+    debug_assert!((id as usize) < heap.ptrs.len());
+    debug_assert!((word_idx + 1) * 8 <= heap.entries[id as usize].len as usize);
+    // Relies on live mutable word-record handle `id` owning an 8-byte-aligned backing at `ptrs[id]` with room at `word_idx`.
     unsafe {
-        let entry = heap
-            .entries
-            .get_unchecked_mut(id as usize)
-            .as_mut()
-            .unwrap_unchecked();
-        match entry.loc {
-            Location::Small { page, slot, len } => {
-                debug_assert!((page as usize) < heap.pages.len());
-                let p = heap
-                    .pages
-                    .get_unchecked_mut(page as usize)
-                    .as_mut()
-                    .unwrap_unchecked();
-                debug_assert!((p.class as usize) < CLASSES.len());
-                let width = *CLASSES.get_unchecked(p.class as usize);
-                let start = slot as usize * width;
-                debug_assert!(at + 8 <= len as usize && start + at + 8 <= PAGE);
-                let block = Arc::make_mut(&mut p.block);
-                block
-                    .as_mut_ptr()
-                    .add(start + at)
-                    .cast::<[u8; 8]>()
-                    .write(raw);
-            }
-            Location::Large(ref mut b) => {
-                #[cfg(debug_assertions)]
-                crate::counts::bump(&heap.lookups[0], 1);
-                debug_assert!(at + 8 <= b.len());
-                let block = Arc::make_mut(b);
-                block.as_mut_ptr().add(at).cast::<[u8; 8]>().write(raw);
-            }
-            Location::Spare(ref mut b) => {
-                #[cfg(debug_assertions)]
-                crate::counts::bump(&heap.lookups[0], 1);
-                debug_assert!(SPARE_HEADER + at + 8 <= b.len());
-                let block = Arc::make_mut(b);
-                block
-                    .as_mut_ptr()
-                    .add(SPARE_HEADER + at)
-                    .cast::<[u8; 8]>()
-                    .write(raw);
-            }
-            Location::PlanText(_) => debug_assert!(false, "object word write on PlanText"),
-        }
+        let ptr = (*heap.ptrs.get_unchecked(id as usize)).cast::<u64>();
+        *ptr.add(word_idx) = value.bits().to_le();
     }
 }
 

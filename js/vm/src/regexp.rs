@@ -53,7 +53,7 @@ impl Realm {
     }
 }
 
-use heap::{type_error, Location};
+use heap::type_error;
 use seam::Key;
 
 pub(super) const PATTERN_SYMBOLS: [&[u8]; 5] =
@@ -185,14 +185,18 @@ impl Realm {
             .and_then(|n| u8::try_from(n).ok())
             .ok_or_else(type_error)?;
         self.kind(code, K::ArrayBuffer)?;
+        let code_id = code.handle_id(K::ArrayBuffer).ok_or_else(type_error)?;
         let entry = self.state.heap.get(code)?;
-        let Location::Large(backing) = &entry.loc else {
-            return Err(type_error());
-        };
-        if entry.detached || entry.host_backing {
+        if entry.detached() || entry.host_backing() {
             return Err(type_error());
         }
-        Ok(Some((source, flags, backing.clone())))
+        let backing = self
+            .state
+            .heap
+            .shared_arc(code_id)
+            .ok_or_else(type_error)?
+            .clone();
+        Ok(Some((source, flags, backing)))
     }
 
     // Scratch is charged until the caller has dropped its transient storage.
@@ -304,16 +308,22 @@ impl Realm {
             && utf16.offsets.is_empty()
             && !self.seeded(crate::counts::Seed::MatcherText)
         {
-            match &self.state.heap.get(text)?.loc {
-                loc @ (Location::Large(_) | Location::PlanText(_)) => Some(loc.clone()),
-                _ => None,
-            }
+            text.handle_id(K::String).and_then(|id| {
+                if let Some(b) = self.state.heap.shared_arc(id) {
+                    Some((Some(b.clone()), None))
+                } else {
+                    self.state
+                        .heap
+                        .plan_text_str(id)
+                        .map(|s| (None, Some(s.clone())))
+                }
+            })
         } else {
             None
         };
         let ascii = match &backing {
-            Some(Location::Large(bytes)) => Some(bytes.as_ref()),
-            Some(Location::PlanText(text)) => Some(text.as_bytes()),
+            Some((Some(bytes), None)) => Some(bytes.as_ref()),
+            Some((None, Some(text))) => Some(text.as_bytes()),
             _ => None,
         };
         run(self, len, ascii)

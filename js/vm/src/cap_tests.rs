@@ -97,7 +97,7 @@ fn string_cache_storage_is_admitted_before_the_first_lookup() {
 #[test]
 fn name_index_storage_fits_the_occupied_slot_charge() {
     use std::mem::size_of;
-    let entry = size_of::<Option<heap::Entry>>();
+    let entry = heap::HANDLE_ROW_BYTES;
     let free_id = size_of::<u32>();
     let free_slot = size_of::<(u32, u16)>();
     let bookkeeping = entry + free_id + free_slot;
@@ -108,7 +108,7 @@ fn name_index_storage_fits_the_occupied_slot_charge() {
     let mut realm = realm();
     for i in 0..2048 {
         realm.name_string(format!("name{i}").as_bytes()).unwrap();
-        assert!(realm.names.capacity() <= realm.state.heap.live.iter().sum());
+        assert!(realm.names.capacity() <= realm.state.heap.live.iter().sum::<usize>());
     }
     realm.collect_with_reserve(&[], None, 32).unwrap();
     assert_eq!(realm.names.capacity(), 0);

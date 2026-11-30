@@ -1,5 +1,6 @@
 #![deny(unsafe_code)]
 //! Session-owned register VM (LLP 1189).
+mod arena;
 mod atoms;
 mod bytecode;
 mod call;
@@ -41,6 +42,7 @@ mod conversions;
 mod core_builtin;
 mod heap;
 mod heap_image;
+mod heap_types;
 mod liveness;
 mod normalize;
 mod object;
@@ -825,7 +827,7 @@ impl Realm {
             .state
             .heap
             .put(K::ArrayBuffer, Payload::Buffer(bytes), None)?;
-        self.state.heap.entry_mut(v)?.host_backing = host_backing;
+        self.state.heap.entry_mut(v)?.set_host_backing(host_backing);
         Ok(v)
     }
     fn plan_text(&mut self, v: &exact_plan::Value) -> Run<V> {
@@ -897,7 +899,7 @@ impl Realm {
                 .nth(i)
                 .ok_or_else(heap::type_error);
         }
-        heap::word_at(self.state.heap.record_bytes(v, k)?, i)
+        self.state.heap.word_at_kind(v, k, i)
     }
     fn kind_matches(&self, v: V, k: K) -> bool {
         v.handle_id(k)

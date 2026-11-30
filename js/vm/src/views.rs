@@ -394,19 +394,19 @@ impl Realm {
             Layout::Option(s) => Value::some(self.export_layout(v, s, path)?),
             Layout::String if actual == "string" => {
                 self.spend(self.state.heap.bytes(v)?.len() as u64)?;
-                match &self.state.heap.get(v)?.loc {
-                    heap::Location::PlanText(s) => Value::from(s.clone()),
-                    _ => Value::str(std::str::from_utf8(self.state.heap.bytes(v)?).map_err(
-                        |_| {
-                            Refusal::new(
-                                "LoneSurrogate",
-                                format!(
-                                    "{}: cannot encode a lone surrogate",
-                                    if path.is_empty() { "result" } else { path }
-                                ),
-                            )
-                        },
-                    )?),
+                let id = v.handle_id(K::String).unwrap();
+                if let Some(s) = self.state.heap.plan_text_str(id) {
+                    Value::from(s.clone())
+                } else {
+                    Value::str(std::str::from_utf8(self.state.heap.bytes(v)?).map_err(|_| {
+                        Refusal::new(
+                            "LoneSurrogate",
+                            format!(
+                                "{}: cannot encode a lone surrogate",
+                                if path.is_empty() { "result" } else { path }
+                            ),
+                        )
+                    })?)
                 }
             }
             Layout::List(s) if actual == "array" => {

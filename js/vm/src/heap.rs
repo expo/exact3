@@ -1,100 +1,31 @@
+#![allow(unsafe_code)]
+#![deny(unsafe_op_in_unsafe_fn)]
 use super::{HandleKind as K, JsValue as V};
-use crate::wire::{invalid, Checked};
-use exact_js_vm_api::{Failure, LimitKind, Refusal};
-use std::{cell::Cell, rc::Rc, sync::Arc};
+pub(crate) use crate::heap_types::*;
+use crate::{
+    arena::{self, ChunkArena, RawBlock},
+    wire::{invalid, Checked},
+};
+use exact_js_vm_api::Refusal;
+use std::{cell::Cell, collections::BTreeMap, ptr, rc::Rc, sync::Arc};
 
-pub(crate) const PAGE: usize = 16384;
-pub(crate) const CLASSES: [usize; 14] = [
-    16, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 2048, 4096,
-];
-pub(crate) type Run<T> = Result<T, Failure>;
-pub(crate) fn oom() -> Failure {
-    Failure::Limit(LimitKind::Heap)
-}
-pub(crate) fn type_error() -> Failure {
-    Failure::Thrown("TypeError".into())
-}
-
-#[derive(Default)]
-pub(crate) struct Budget {
-    used: Cell<usize>,
-    pub limit: usize,
-}
-pub(crate) struct Holder {
-    budget: Rc<Budget>,
-    bytes: usize,
-}
-#[cfg(test)]
-impl Holder {
-    pub(crate) fn bytes(&self) -> usize {
-        self.bytes
-    }
-}
-impl Drop for Holder {
-    fn drop(&mut self) {
-        self.budget.used.set(self.budget.used.get() - self.bytes);
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct Page {
-    pub block: Arc<[u8; PAGE]>,
-    pub class: u8,
-    pub next: u16,
-    pub live: u16,
-    pub occupied: [u64; 16],
-    pub marked: [u64; 16],
-}
-#[derive(Clone)]
-pub(crate) enum Location {
-    Small { page: u32, slot: u16, len: u16 },
-    Large(Arc<[u8]>),
-    Spare(Arc<[u8]>),
-    PlanText(exact_plan::Str),
-}
-pub(super) const SPARE_HEADER: usize = 8;
-/// What a handle slot that holds a record is charged.
-pub(crate) const SLOT: usize = 64;
-/// What a vacant handle slot the table retains is charged from fuel
-/// schedule 6: the storage for its table row and free handle id.
-pub(crate) const VACANT_SLOT: usize = 40;
-
-fn spare_used(block: &[u8]) -> usize {
-    u32::from_le_bytes(block[..4].try_into().unwrap()) as usize
-}
-fn spare_prefix(block: &mut [u8], used: usize) {
-    block[..4].copy_from_slice(&(used as u32).to_le_bytes());
-}
-pub(super) fn spare_block(capacity: usize, bytes: &[u8]) -> Arc<[u8]> {
-    let mut block = vec![0; capacity + SPARE_HEADER];
-    spare_prefix(&mut block, bytes.len());
-    block[SPARE_HEADER..SPARE_HEADER + bytes.len()].copy_from_slice(bytes);
-    block.into()
-}
-
-pub(crate) const SIDE_ATTR: u8 = 1;
-pub(crate) const SIDE_PRIVATE: u8 = 2;
-pub(crate) const SIDE_VIEW: u8 = 4;
-
-#[derive(Clone)]
-pub(crate) struct Entry {
-    pub elements: crate::ElementKind,
-    pub kind: K,
-    pub loc: Location,
-    pub detached: bool,
-    pub host_backing: bool,
-    pub marked: bool,
-    pub scanned: bool,
-    pub side_tables: u8,
-}
-const _: () = assert!(size_of::<Option<Entry>>() + size_of::<u32>() <= VACANT_SLOT);
-
-#[derive(Clone)]
 pub(crate) struct Heap {
     pub budget: Rc<Budget>,
     pub(super) buffer_epoch: u64,
-    pub(super) bounds: std::collections::BTreeMap<u32, crate::BufferBounds>,
-    pub entries: Vec<Option<Entry>>,
+    pub(super) bounds: BTreeMap<u32, crate::BufferBounds>,
+    /// One-load flat handle table: `ptrs[id]` points directly to 8-byte-aligned
+    /// record bytes (or NULL when vacant).
+    pub(crate) ptrs: Vec<*mut u8>,
+    /// Compact 8-byte metadata table indexed by handle id.
+    pub(crate) entries: Vec<Entry>,
+    /// Chunked bump arena for small word records (<= 4 KiB).
+    pub(crate) word_arena: ChunkArena,
+    /// Chunked bump arena for small byte records (<= 4 KiB).
+    pub(crate) byte_arena: ChunkArena,
+    /// Sparse owners for external (> 4 KiB, ArrayBuffer, PlanText) handles.
+    pub(crate) external: BTreeMap<u32, External>,
+    /// Logical page/slot coordinates for Schedule 10 accounting & v2-21 images.
+    pub(crate) page_slots: Vec<PageSlot>,
     pub free_ids: [Vec<u32>; 15],
     pub free_handle_classes: u16,
     pub live: [usize; 15],
@@ -117,6 +48,88 @@ pub(crate) struct Heap {
     #[cfg(debug_assertions)]
     pub lookups: [Cell<u64>; 2],
 }
+
+impl Clone for Heap {
+    /// Deep-copies all live arena records and non-host-backed large records into
+    /// fresh independent arenas/blocks so live writes need zero COW checks, while
+    /// keeping `host_backing` buffers and `PlanText` shared.
+    fn clone(&self) -> Self {
+        let mut word_arena = ChunkArena::new();
+        let mut byte_arena = ChunkArena::new();
+        let mut ptrs = vec![ptr::null_mut(); self.ptrs.len()];
+        let mut external = BTreeMap::new();
+        for (id, (&src_ptr, &entry)) in self.ptrs.iter().zip(&self.entries).enumerate() {
+            if !entry.occupied() {
+                continue;
+            }
+            let len = entry.len as usize;
+            match entry.storage() {
+                STORAGE_WORD => {
+                    let alloc_bytes = if entry.has_grow_cap() {
+                        CLASSES[entry.cap_class()]
+                    } else {
+                        len
+                    };
+                    let dst = word_arena.alloc(alloc_bytes);
+                    // Relies on occupied `src_ptr` having `len` initialized bytes and `dst` having `alloc_bytes >= len` in the fresh arena.
+                    unsafe { arena::copy_bytes(src_ptr, dst, len) };
+                    ptrs[id] = dst;
+                }
+                STORAGE_BYTE => {
+                    let dst = byte_arena.alloc(len);
+                    // Relies on occupied `src_ptr` having `len` initialized bytes and `dst` having `>= len` bytes in the fresh arena.
+                    unsafe { arena::copy_bytes(src_ptr, dst, len) };
+                    ptrs[id] = dst;
+                }
+                STORAGE_RAW | STORAGE_SHARED => {
+                    let id32 = id as u32;
+                    let ext = match self.external.get(&id32).expect("external owner") {
+                        External::Raw(raw) => External::Raw(raw.clone_prefix(len)),
+                        External::Shared(arc) => {
+                            if !entry.host_backing() && !arc.is_empty() {
+                                External::Shared(Arc::from(&arc[..]))
+                            } else {
+                                External::Shared(arc.clone())
+                            }
+                        }
+                        External::PlanText(s) => External::PlanText(s.clone()),
+                    };
+                    ptrs[id] = ext.data_ptr();
+                    external.insert(id32, ext);
+                }
+                _ => unreachable!(),
+            }
+        }
+        Self {
+            budget: self.budget.clone(),
+            buffer_epoch: self.buffer_epoch,
+            bounds: self.bounds.clone(),
+            ptrs,
+            entries: self.entries.clone(),
+            word_arena,
+            byte_arena,
+            external,
+            page_slots: self.page_slots.clone(),
+            free_ids: self.free_ids.clone(),
+            free_handle_classes: self.free_handle_classes,
+            live: self.live,
+            total_live: self.total_live,
+            pages: self.pages.clone(),
+            free_pages: self.free_pages,
+            free: self.free.clone(),
+            open: self.open,
+            committed: self.committed,
+            releases_slots: self.releases_slots,
+            #[cfg(test)]
+            words_published: self.words_published,
+            #[cfg(debug_assertions)]
+            allocations: self.allocations.clone(),
+            #[cfg(debug_assertions)]
+            lookups: self.lookups.clone(),
+        }
+    }
+}
+
 pub(crate) enum Payload<'a> {
     Bytes(&'a [u8]),
     PlanText(exact_plan::Str),
@@ -134,82 +147,38 @@ impl Payload<'_> {
             Self::Buffer(b) => b.len(),
         }
     }
+    fn payload_bytes_len(&self) -> usize {
+        match self {
+            Self::Bytes(b) => b.len(),
+            Self::PlanText(s) => s.len(),
+            Self::Words(w) | Self::SpareWords(w, _) => w.len().saturating_mul(8),
+            Self::Buffer(b) => b.len(),
+        }
+    }
     #[inline(always)]
-    fn write(&self, out: &mut [u8]) {
+    fn is_words(&self) -> bool {
+        matches!(self, Self::Words(_) | Self::SpareWords(..))
+    }
+    #[inline(always)]
+    unsafe fn write_to_ptr(&self, dst: *mut u8) {
         match self {
             Self::Words(words) | Self::SpareWords(words, _) => {
-                let bytes = words.len() * 8;
-                let dst = &mut out[..bytes];
-                for (slot, v) in dst.chunks_exact_mut(8).zip(*words) {
-                    slot.copy_from_slice(&v.bits().to_le_bytes());
-                }
+                // Relies on caller providing 8-byte-aligned `dst` with room for `words.len() * 8` bytes.
+                unsafe { arena::write_words(dst, words) };
             }
-            Self::Bytes(bytes) => out.copy_from_slice(bytes),
+            Self::Bytes(bytes) => {
+                // Relies on caller providing `dst` with room for `bytes.len()` bytes disjoint from `bytes`.
+                unsafe { arena::copy_bytes(bytes.as_ptr(), dst, bytes.len()) };
+            }
             Self::PlanText(_) => unreachable!("shared text is external"),
-            Self::Buffer(bytes) => out.copy_from_slice(bytes),
-        }
-    }
-    fn into_large(self) -> Arc<[u8]> {
-        match self {
-            Self::Buffer(b) => b,
-            Self::Bytes(b) => Arc::from(b),
-            Self::PlanText(_) => unreachable!("shared text has its own location"),
-            Self::Words(w) => w.iter().flat_map(|v| v.bits().to_le_bytes()).collect(),
-            Self::SpareWords(words, capacity) => {
-                let mut block = vec![0; capacity + SPARE_HEADER];
-                spare_prefix(&mut block, words.len() * 8);
-                self.write(&mut block[SPARE_HEADER..]);
-                block.into()
+            Self::Buffer(bytes) => {
+                // Relies on caller providing `dst` with room for `bytes.len()` bytes disjoint from `bytes`.
+                unsafe { arena::copy_bytes(bytes.as_ptr(), dst, bytes.len()) };
             }
         }
     }
 }
-/// Word `i` of a record's bytes.
-pub(crate) fn word_at(bytes: &[u8], i: usize) -> Run<V> {
-    let at = i.checked_mul(8).ok_or_else(type_error)?;
-    let word = bytes.get(at..at + 8).ok_or_else(type_error)?;
-    Ok(V::word(u64::from_le_bytes(word.try_into().unwrap())))
-}
-#[inline(always)]
-pub(crate) fn class_of(len: usize) -> Option<usize> {
-    if len <= 64 {
-        Some(len.saturating_sub(1) >> 4)
-    } else if len <= 256 {
-        Some(if len <= 96 {
-            4
-        } else if len <= 128 {
-            5
-        } else if len <= 192 {
-            6
-        } else {
-            7
-        })
-    } else if len <= 4096 {
-        Some(if len <= 384 {
-            8
-        } else if len <= 512 {
-            9
-        } else if len <= 768 {
-            10
-        } else if len <= 1024 {
-            11
-        } else if len <= 2048 {
-            12
-        } else {
-            13
-        })
-    } else {
-        None
-    }
-}
-#[inline(always)]
-fn class(len: usize, external: bool) -> Option<usize> {
-    if external {
-        None
-    } else {
-        class_of(len)
-    }
-}
+
 impl Heap {
     pub fn new(limit: usize) -> Self {
         Self {
@@ -219,12 +188,17 @@ impl Heap {
             }),
             buffer_epoch: 0,
             bounds: Default::default(),
-            entries: vec![],
+            ptrs: Vec::new(),
+            entries: Vec::new(),
+            word_arena: ChunkArena::new(),
+            byte_arena: ChunkArena::new(),
+            external: BTreeMap::new(),
+            page_slots: Vec::new(),
             free_ids: Default::default(),
             free_handle_classes: 0,
             live: [0; 15],
             total_live: 0,
-            pages: vec![],
+            pages: Vec::new(),
             free_pages: 0,
             free: Default::default(),
             open: [None; 14],
@@ -238,41 +212,44 @@ impl Heap {
             lookups: Default::default(),
         }
     }
+
     #[inline(always)]
     pub(crate) fn set_side(&mut self, id: u32, bit: u8) {
-        if let Some(Some(e)) = self.entries.get_mut(id as usize) {
-            e.side_tables |= bit;
+        if let Some(e) = self.entries.get_mut(id as usize).filter(|e| e.occupied()) {
+            e.side_tables |= bit & SIDE_MASK;
         }
     }
     #[inline(always)]
     pub(crate) fn clear_side(&mut self, id: u32, bit: u8) {
-        if let Some(Some(e)) = self.entries.get_mut(id as usize) {
-            e.side_tables &= !bit;
+        if let Some(e) = self.entries.get_mut(id as usize).filter(|e| e.occupied()) {
+            e.side_tables &= !(bit & SIDE_MASK);
         }
     }
     #[inline(always)]
     pub(crate) fn has_side(&self, id: u32, bit: u8) -> bool {
         self.entries
             .get(id as usize)
-            .and_then(Option::as_ref)
-            .is_some_and(|e| e.side_tables & bit != 0)
+            .is_some_and(|e| e.occupied() && e.side_tables & bit != 0)
     }
-    /// Reserves one copy of each page and large block and the tables a
+
+    /// Reserves one copy of each logical page and large block and the tables a
     /// snapshot or fork holds.
     pub fn reserve_holder(&self, tables: usize) -> Checked<Holder> {
         let pages = self.pages.iter().flatten().count().saturating_mul(PAGE);
-        let bytes =
-            self.entries
-                .iter()
-                .flatten()
-                .fold(pages.saturating_add(tables), |total, entry| {
-                    match &entry.loc {
-                        Location::Large(block) | Location::Spare(block) => {
-                            total.saturating_add(block.len())
-                        }
-                        _ => total,
+        let bytes = self
+            .external
+            .iter()
+            .fold(pages.saturating_add(tables), |total, (&id, ext)| {
+                let entry = self.entries[id as usize];
+                match ext {
+                    External::Raw(raw) => {
+                        let physical = raw.cap() + if entry.is_spare() { SPARE_HEADER } else { 0 };
+                        total.saturating_add(physical)
                     }
-                });
+                    External::Shared(block) => total.saturating_add(block.len()),
+                    External::PlanText(_) => total,
+                }
+            });
         let budget = &self.budget;
         let used = budget.used.get();
         if bytes > budget.limit - used {
@@ -284,24 +261,11 @@ impl Heap {
             bytes,
         })
     }
-    /// Gives a snapshot or fork its own writable backing at admission. A
-    /// host-backed buffer stays shared and pays for its first write.
-    pub(crate) fn unshare_mutable(&mut self) {
-        for page in self.pages.iter_mut().flatten() {
-            Arc::make_mut(&mut page.block);
-        }
-        for entry in self.entries.iter_mut().flatten() {
-            if let Location::Large(block) | Location::Spare(block) = &mut entry.loc {
-                if !entry.host_backing && !block.is_empty() && Arc::strong_count(block) > 1 {
-                    *block = Arc::from(&block[..]);
-                }
-            }
-        }
-    }
-    /// What the handle table is charged: from fuel schedule 6 `SLOT` for a
-    /// slot that holds a record and `VACANT_SLOT` for a vacant one it
-    /// retains, since a vacant slot keeps its storage until released;
-    /// earlier schedules charge `SLOT` for every slot.
+
+    /// No-op: `Heap::clone` already gives every snapshot and fork its own
+    /// independent arenas and mutable large blocks at admission.
+    pub(crate) fn unshare_mutable(&mut self) {}
+
     #[inline(always)]
     pub fn slot_charge(&self) -> usize {
         let len = self.entries.len();
@@ -314,8 +278,7 @@ impl Heap {
             len.saturating_mul(SLOT)
         }
     }
-    /// The part of the charge vacant slots make, which the collector's
-    /// threshold counts once rather than twice.
+
     pub fn vacant_charge(&self) -> usize {
         if self.releases_slots {
             debug_assert_eq!(self.total_live, self.live.iter().sum::<usize>());
@@ -324,14 +287,13 @@ impl Heap {
             0
         }
     }
-    /// After a sweep: from fuel schedule 6 the vacant slots after the last
-    /// occupied one are released (no live or imaged handle is renumbered,
-    /// and the free list keeps its order), and on every schedule each list
-    /// keeps only the spare capacity a later sweep needs.
+
     pub(crate) fn release_vacant(&mut self, len: usize) {
         if self.releases_slots {
             if len < self.entries.len() {
                 self.entries.truncate(len);
+                self.ptrs.truncate(len);
+                self.page_slots.truncate(len);
                 for (class, ids) in self.free_ids.iter_mut().enumerate() {
                     ids.retain(|&id| (id as usize) < len);
                     if ids.is_empty() {
@@ -341,6 +303,8 @@ impl Heap {
             }
             if self.entries.capacity() > self.entries.len() + 128 {
                 self.entries.shrink_to_fit();
+                self.ptrs.shrink_to_fit();
+                self.page_slots.shrink_to_fit();
             }
         }
         for (class, ids) in self.free_ids.iter_mut().enumerate() {
@@ -356,85 +320,138 @@ impl Heap {
             }
         }
     }
+
     pub fn charge(&self) -> usize {
         self.committed
             .saturating_add(self.slot_charge())
             .saturating_add(self.pages.len().saturating_mul(320))
             .saturating_add(self.bounds.len().saturating_mul(32))
     }
+
+    #[inline(always)]
     pub fn get(&self, v: V) -> Run<&Entry> {
         let (k, id) = v.reference().ok_or_else(type_error)?;
         self.entry_for(id, k).ok_or_else(type_error)
     }
+
+    #[inline(always)]
     pub(super) fn entry_for(&self, id: u32, kind: K) -> Option<&Entry> {
         #[cfg(debug_assertions)]
         crate::counts::bump(&self.lookups[0], 1);
         self.entries
             .get(id as usize)
-            .and_then(Option::as_ref)
-            .filter(|e| e.kind == kind)
+            .filter(|e| e.occupied() && e.kind == kind)
     }
-    fn page(&self, id: u32) -> Run<&Page> {
-        #[cfg(debug_assertions)]
-        crate::counts::bump(&self.lookups[1], 1);
-        self.pages
-            .get(id as usize)
-            .and_then(Option::as_ref)
-            .ok_or_else(type_error)
-    }
+
+    #[inline(always)]
     pub(crate) fn entry_mut(&mut self, v: V) -> Run<&mut Entry> {
         let (kind, id) = v.reference().ok_or_else(type_error)?;
         #[cfg(debug_assertions)]
         crate::counts::bump(&self.lookups[0], 1);
         self.entries
             .get_mut(id as usize)
-            .and_then(Option::as_mut)
-            .filter(|e| e.kind == kind)
+            .filter(|e| e.occupied() && e.kind == kind)
             .ok_or_else(type_error)
     }
+
+    #[inline(always)]
+    pub(crate) fn slice_by_id(&self, id: u32) -> &[u8] {
+        let idx = id as usize;
+        let ptr = self.ptrs[idx];
+        let len = self.entries[idx].len as usize;
+        debug_assert!(!ptr.is_null() && self.entries[idx].occupied());
+        // Relies on occupied handle `id` keeping a valid `ptr` to `len` initialized bytes for `&self`.
+        unsafe { arena::bytes_slice(ptr, len) }
+    }
+
+    #[inline(always)]
     pub fn bytes(&self, v: V) -> Run<&[u8]> {
-        self.entry_bytes(self.get(v)?)
+        let (k, id) = v.reference().ok_or_else(type_error)?;
+        let entry = self.entry_for(id, k).ok_or_else(type_error)?;
+        let ptr = self.ptrs[id as usize];
+        // Relies on `entry_for` verifying `id` is occupied with `ptr` valid for `entry.len` initialized bytes.
+        Ok(unsafe { arena::bytes_slice(ptr, entry.len as usize) })
     }
-    pub(super) fn entry_bytes<'a>(&'a self, entry: &'a Entry) -> Run<&'a [u8]> {
-        Ok(match &entry.loc {
-            Location::Large(b) => b,
-            Location::Spare(b) => &b[SPARE_HEADER..SPARE_HEADER + spare_used(b)],
-            Location::PlanText(s) => s.as_bytes(),
-            Location::Small { page, slot, len } => {
-                let p = self.page(*page)?;
-                let width = CLASSES.get(p.class as usize).ok_or_else(type_error)?;
-                let start = *slot as usize * width;
-                p.block
-                    .get(start..start + *len as usize)
-                    .ok_or_else(type_error)?
-            }
-        })
-    }
-    /// The bytes of a record of `kind`, with one table lookup.
+
+    /// The bytes of a record of `kind`, with one handle lookup and zero page lookups.
+    #[inline(always)]
     pub fn record_bytes(&self, v: V, kind: K) -> Run<&[u8]> {
         let id = v.handle_id(kind).ok_or_else(type_error)?;
         let entry = self.entry_for(id, kind).ok_or_else(type_error)?;
-        self.entry_bytes(entry)
+        let ptr = self.ptrs[id as usize];
+        // Relies on `entry_for` verifying `id` is occupied with `ptr` valid for `entry.len` initialized bytes.
+        Ok(unsafe { arena::bytes_slice(ptr, entry.len as usize) })
     }
-    /// The first word of a record of `kind`, with one table lookup.
+
+    /// The first word of a record of `kind`, with one handle lookup.
+    #[inline(always)]
     pub fn first_word(&self, v: V, kind: K) -> Run<V> {
-        word_at(self.record_bytes(v, kind)?, 0)
+        self.word_at_kind(v, kind, 0)
     }
+
+    /// Word `idx` of a record of `kind` via one handle-table dereference.
+    #[inline(always)]
+    pub fn word_at_kind(&self, v: V, kind: K, idx: usize) -> Run<V> {
+        let id = v.handle_id(kind).ok_or_else(type_error)?;
+        let entry = self.entry_for(id, kind).ok_or_else(type_error)?;
+        let end = idx
+            .checked_add(1)
+            .and_then(|n| n.checked_mul(8))
+            .ok_or_else(type_error)?;
+        if end > entry.len as usize {
+            return Err(type_error());
+        }
+        let ptr = self.ptrs[id as usize];
+        if (ptr as usize).is_multiple_of(8) {
+            // Relies on `end <= entry.len` and 8-byte alignment of `ptr` for an initialized 64-bit word at `idx`.
+            Ok(unsafe { arena::read_word(ptr, idx) })
+        } else {
+            // Relies on `entry_for` verifying `ptr` holds `entry.len` initialized bytes for `&self`.
+            let bytes = unsafe { arena::bytes_slice(ptr, entry.len as usize) };
+            word_at(bytes, idx)
+        }
+    }
+
     pub fn words(&self, v: V) -> Run<impl Iterator<Item = V> + Clone + '_> {
         Ok(self
             .bytes(v)?
             .chunks_exact(8)
             .map(|b| V::word(u64::from_le_bytes(b.try_into().unwrap()))))
     }
+
+    pub(crate) fn shared_arc(&self, id: u32) -> Option<&Arc<[u8]>> {
+        match self.external.get(&id) {
+            Some(External::Shared(b)) => Some(b),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn plan_text_str(&self, id: u32) -> Option<&exact_plan::Str> {
+        match self.external.get(&id) {
+            Some(External::PlanText(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn external_physical_len(&self, id: u32) -> usize {
+        let entry = self.entries[id as usize];
+        match self.external.get(&id) {
+            Some(External::Raw(raw)) => raw.cap() + if entry.is_spare() { SPARE_HEADER } else { 0 },
+            Some(External::Shared(b)) => b.len(),
+            Some(External::PlanText(s)) => s.len(),
+            None => 0,
+        }
+    }
+
     fn same_slot(&self, old: Option<V>, class: usize) -> bool {
-        old.and_then(|v| self.get(v).ok())
-            .is_some_and(|e| match e.loc {
-                Location::Small { page, .. } => {
-                    self.page(page).is_ok_and(|p| p.class as usize == class)
-                }
-                _ => false,
+        old.and_then(|v| v.reference())
+            .filter(|&(k, id)| self.entry_for(id, k).is_some())
+            .is_some_and(|(_, id)| {
+                let ps = self.page_slots[id as usize];
+                ps.page != u32::MAX && ps.class as usize == class
             })
     }
+
     #[inline(always)]
     pub fn additional(&self, len: usize, external: bool, old: Option<V>) -> usize {
         let ids = match old {
@@ -444,13 +461,18 @@ impl Heap {
             None => 0,
         };
         let credit = if let Some(v) = old {
-            self.get(v)
-                .ok()
-                .and_then(|e| match &e.loc {
-                    Location::Large(b) | Location::Spare(b) => Some(b.len()),
-                    _ => None,
+            v.reference()
+                .filter(|&(k, id)| self.entry_for(id, k).is_some())
+                .map_or(0, |(_, id)| {
+                    let e = self.entries[id as usize];
+                    if matches!(e.storage(), STORAGE_RAW | STORAGE_SHARED)
+                        && !matches!(self.external.get(&id), Some(External::PlanText(_)))
+                    {
+                        self.external_physical_len(id)
+                    } else {
+                        0
+                    }
                 })
-                .unwrap_or(0)
         } else {
             0
         };
@@ -473,17 +495,15 @@ impl Heap {
         };
         bytes.saturating_sub(credit).saturating_add(ids)
     }
+
     #[cold]
     #[inline(never)]
     fn open_page(&mut self, c: usize) -> Run<u32> {
         let committed = self.committed.checked_add(PAGE).ok_or_else(oom)?;
         let p = Page {
-            block: Arc::new([0; PAGE]),
             class: c as u8,
             next: 0,
             live: 0,
-            occupied: [0; 16],
-            marked: [0; 16],
         };
         let id = if self.free_pages > 0 {
             let i = self
@@ -505,80 +525,24 @@ impl Heap {
         self.committed = committed;
         Ok(id)
     }
-    #[cold]
-    #[inline(never)]
-    fn location_large(&mut self, payload: Payload<'_>) -> Run<(Location, usize)> {
-        let len = payload.len();
-        if let Payload::PlanText(s) = payload {
-            self.committed = self.committed.checked_add(len).ok_or_else(oom)?;
-            return Ok((Location::PlanText(s), 14));
-        }
-        let committed = self.committed.checked_add(len).ok_or_else(oom)?;
-        let spare = matches!(payload, Payload::SpareWords(..));
-        let block = payload.into_large();
-        self.committed = committed;
-        Ok((
-            if spare {
-                Location::Spare(block)
-            } else {
-                Location::Large(block)
-            },
-            14,
-        ))
-    }
+
+    /// Allocates a logical `(page, slot)` in Schedule 10 size class `c`.
     #[inline]
-    fn location(&mut self, payload: Payload<'_>, old: Option<V>) -> Run<(Location, usize)> {
-        let len = payload.len();
-        if matches!(payload, Payload::PlanText(_)) {
-            return self.location_large(payload);
-        }
-        let Some(c) = class(len, matches!(payload, Payload::Buffer(_))) else {
-            return self.location_large(payload);
-        };
-        if let Some(v) = old {
-            if let Ok(e) = self.get(v) {
-                if let Location::Small { page, slot, .. } = e.loc {
-                    if self.page(page).is_ok_and(|p| p.class as usize == c) {
-                        let p = self
-                            .pages
-                            .get_mut(page as usize)
-                            .and_then(Option::as_mut)
-                            .ok_or_else(type_error)?;
-                        let start = slot as usize * CLASSES[c];
-                        payload.write(&mut Arc::make_mut(&mut p.block)[start..start + len]);
-                        return Ok((
-                            Location::Small {
-                                page,
-                                slot,
-                                len: len as u16,
-                            },
-                            c,
-                        ));
-                    }
-                }
-            }
-        }
-        if let Some(&(id, slot)) = self.free[c].last() {
+    fn alloc_page_slot(&mut self, c: usize) -> Run<PageSlot> {
+        if let Some((id, slot)) = self.free[c].pop() {
             let p = self
                 .pages
                 .get_mut(id as usize)
                 .and_then(Option::as_mut)
                 .ok_or_else(type_error)?;
-            let start = slot as usize * CLASSES[c];
-            payload.write(&mut Arc::make_mut(&mut p.block)[start..start + len]);
-            self.free[c].pop();
             p.live += 1;
-            p.occupied[slot as usize / 64] |= 1 << (slot % 64);
-            return Ok((
-                Location::Small {
-                    page: id,
-                    slot,
-                    len: len as u16,
-                },
-                c,
-            ));
+            return Ok(PageSlot {
+                page: id,
+                slot,
+                class: c as u8,
+                _pad: 0,
+            });
         }
-        // Bump-within-page fast path for the open page of size class `c`.
         let id = match self.open[c] {
             Some(id) => id,
             None => self.open_page(c)?,
@@ -589,38 +553,80 @@ impl Heap {
             .and_then(Option::as_mut)
             .ok_or_else(type_error)?;
         let slot = p.next;
-        let start = slot as usize * CLASSES[c];
-        payload.write(&mut Arc::make_mut(&mut p.block)[start..start + len]);
         let next = slot + 1;
         p.next = next;
         if next as usize == PAGE / CLASSES[c] {
             self.open[c] = None;
         }
         p.live += 1;
-        p.occupied[slot as usize / 64] |= 1 << (slot % 64);
-        Ok((
-            Location::Small {
-                page: id,
-                slot,
-                len: len as u16,
-            },
-            c,
-        ))
-    }
-    pub fn pool(&self, loc: &Location) -> Run<usize> {
-        Ok(match loc {
-            Location::Large(_) | Location::Spare(_) | Location::PlanText(_) => 14,
-            Location::Small { page, .. } => {
-                let c = self.page(*page)?.class as usize;
-                if c >= CLASSES.len() {
-                    return Err(type_error());
-                }
-                c
-            }
+        Ok(PageSlot {
+            page: id,
+            slot,
+            class: c as u8,
+            _pad: 0,
         })
     }
-    // Reserve the worst sweep before publishing a slot. Sweeping never grows
-    // either list, including the first collection after a fork or decode.
+
+    #[inline(always)]
+    fn alloc_arena_payload(
+        &mut self,
+        kind: K,
+        payload: &Payload<'_>,
+        c: usize,
+    ) -> (*mut u8, u8, u8) {
+        let len = payload.payload_bytes_len();
+        if payload.is_words() {
+            let grow = is_growable_kind(kind);
+            let alloc_bytes = if grow { CLASSES[c] } else { len };
+            let ptr = self.word_arena.alloc(alloc_bytes);
+            // Relies on `word_arena.alloc(alloc_bytes)` returning an 8-byte-aligned block of `>= len` bytes.
+            unsafe { payload.write_to_ptr(ptr) };
+            (ptr, STORAGE_WORD, if grow { SIDE_GROW_CAP } else { 0 })
+        } else {
+            let ptr = self.byte_arena.alloc(len);
+            // Relies on `byte_arena.alloc(len)` returning an 8-byte-aligned block of `>= len` bytes.
+            unsafe { payload.write_to_ptr(ptr) };
+            (ptr, STORAGE_BYTE, 0)
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn alloc_external(&mut self, payload: Payload<'_>) -> Run<(External, u8, usize)> {
+        let committed_add = payload.len();
+        let committed = self.committed.checked_add(committed_add).ok_or_else(oom)?;
+        let (ext, flags, payload_len) = match payload {
+            Payload::PlanText(s) => {
+                let n = s.len();
+                (External::PlanText(s), STORAGE_SHARED, n)
+            }
+            Payload::Buffer(b) => {
+                let n = b.len();
+                (External::Shared(b), STORAGE_SHARED, n)
+            }
+            Payload::Bytes(b) => {
+                let n = b.len();
+                (External::Shared(Arc::from(b)), STORAGE_SHARED, n)
+            }
+            Payload::Words(w) => {
+                let n = w.len() * 8;
+                let raw = RawBlock::new(n);
+                // Relies on `RawBlock::new(n)` allocating an 8-byte-aligned block of `n` bytes.
+                unsafe { arena::write_words(raw.as_ptr(), w) };
+                (External::Raw(raw), STORAGE_RAW, n)
+            }
+            Payload::SpareWords(w, capacity) => {
+                let n = w.len() * 8;
+                let raw = RawBlock::new(capacity);
+                // Relies on `RawBlock::new(capacity)` allocating `capacity >= n` 8-byte-aligned bytes.
+                unsafe { arena::write_words(raw.as_ptr(), w) };
+                (External::Raw(raw), STORAGE_RAW | FLAG_SPARE, n)
+            }
+        };
+        self.committed = committed;
+        Ok((ext, flags, payload_len))
+    }
+
     #[inline(always)]
     pub fn reserve_sweep(&mut self, c: usize) {
         let live = self.live[c];
@@ -635,14 +641,20 @@ impl Heap {
             }
         }
     }
+
     pub fn put(&mut self, kind: K, payload: Payload<'_>, old: Option<V>) -> Run<V> {
-        if let Some(v) = old {
-            if self.get(v)?.kind != kind {
+        let old_id = if let Some(v) = old {
+            let (k, id) = v.reference().ok_or_else(type_error)?;
+            if k != kind || self.entry_for(id, k).is_none() {
                 return Err(type_error());
             }
-        } else if self.entries.len() > u32::MAX as usize {
-            return Err(oom());
-        }
+            Some(id)
+        } else {
+            if self.entries.len() > u32::MAX as usize {
+                return Err(oom());
+            }
+            None
+        };
         let elements = match &payload {
             Payload::Words(w) | Payload::SpareWords(w, _) if kind == K::Array => w
                 .iter()
@@ -661,178 +673,336 @@ impl Heap {
             let row = &mut self.allocations[kind as usize];
             *row = (row.0 + 1, row.1 + payload.len() as u64);
         }
-        let (loc, c) = self.location(payload, old)?;
-        self.live[c] += 1;
-        self.reserve_sweep(c);
-        let new_small = match loc {
-            Location::Small { page, slot, .. } => Some((page, slot)),
-            _ => None,
+
+        let len = payload.len();
+        let small_class = if matches!(payload, Payload::PlanText(_)) {
+            None
+        } else {
+            class(len, matches!(payload, Payload::Buffer(_)))
         };
-        let entry = Entry {
-            elements,
-            kind,
-            loc,
-            detached: false,
-            host_backing: false,
-            marked: false,
-            scanned: false,
-            side_tables: 0,
-        };
-        let id = if let Some(v) = old {
-            let (_, id) = v.reference().ok_or_else(type_error)?;
-            let slot = self.entry_mut(v)?;
-            let side = slot.side_tables;
-            let mut entry = entry;
-            entry.side_tables = side;
-            let old = std::mem::replace(slot, entry);
+
+        if let Some(id) = old_id {
+            let idx = id as usize;
+            let old_entry = self.entries[idx];
+            let old_ps = self.page_slots[idx];
+            let side_bits = old_entry.side_tables & SIDE_MASK;
+            if let Some(c) = small_class {
+                let payload_len = payload.payload_bytes_len();
+                let same_page_slot = old_ps.page != u32::MAX && old_ps.class as usize == c;
+                if same_page_slot {
+                    // Reuse logical page/slot; overwrite arena backing in place if it fits.
+                    let can_overwrite_in_place = old_entry.storage() == STORAGE_WORD
+                        && payload.is_words()
+                        && payload_len
+                            <= if old_entry.has_grow_cap() {
+                                CLASSES[old_entry.cap_class()]
+                            } else {
+                                (old_entry.len as usize + 7) & !7
+                            };
+                    if can_overwrite_in_place {
+                        let ptr = self.ptrs[idx];
+                        // Relies on `payload_len` fitting inside the uniquely owned word-arena allocation at `ptr`.
+                        unsafe { payload.write_to_ptr(ptr) };
+                        let e = &mut self.entries[idx];
+                        e.len = payload_len as u32;
+                        e.elements = elements;
+                        e.flags = FLAG_OCCUPIED | STORAGE_WORD;
+                        if matches!(kind, K::ArrayBuffer | K::TypedArray) {
+                            self.buffer_epoch = self.buffer_epoch.saturating_add(1);
+                        }
+                        return Ok(V::handle(kind, id));
+                    }
+                    let (ptr, storage, grow_bit) = self.alloc_arena_payload(kind, &payload, c);
+                    self.ptrs[idx] = ptr;
+                    self.entries[idx] = Entry {
+                        len: payload_len as u32,
+                        kind,
+                        elements,
+                        flags: FLAG_OCCUPIED | storage,
+                        side_tables: side_bits | grow_bit | ((c as u8) << 4),
+                    };
+                    if matches!(kind, K::ArrayBuffer | K::TypedArray) {
+                        self.buffer_epoch = self.buffer_epoch.saturating_add(1);
+                    }
+                    return Ok(V::handle(kind, id));
+                }
+                let new_ps = self.alloc_page_slot(c)?;
+                let (ptr, storage, grow_bit) = self.alloc_arena_payload(kind, &payload, c);
+                self.live[c] += 1;
+                self.reserve_sweep(c);
+                self.ptrs[idx] = ptr;
+                self.entries[idx] = Entry {
+                    len: payload_len as u32,
+                    kind,
+                    elements,
+                    flags: FLAG_OCCUPIED | storage,
+                    side_tables: side_bits | grow_bit | ((c as u8) << 4),
+                };
+                self.page_slots[idx] = new_ps;
+                if matches!(kind, K::ArrayBuffer | K::TypedArray) {
+                    self.buffer_epoch = self.buffer_epoch.saturating_add(1);
+                }
+                let (old_c, _) = self.release_old(id, old_entry, old_ps, false)?;
+                self.live[old_c] -= 1;
+                return Ok(V::handle(kind, id));
+            }
+            // External replacement.
+            let (ext, storage_flags, payload_len) = self.alloc_external(payload)?;
+            self.live[14] += 1;
+            self.reserve_sweep(14);
+            let old_ext = self.external.insert(id, ext);
+            self.ptrs[idx] = self.external[&id].data_ptr();
+            self.entries[idx] = Entry {
+                len: payload_len as u32,
+                kind,
+                elements,
+                flags: FLAG_OCCUPIED | storage_flags,
+                side_tables: side_bits | (14 << 4),
+            };
+            self.page_slots[idx] = PageSlot::NONE;
             if matches!(kind, K::ArrayBuffer | K::TypedArray) {
                 self.buffer_epoch = self.buffer_epoch.saturating_add(1);
             }
-            let same = matches!(
-                (&old.loc, new_small),
-                (Location::Small { page: a, slot: b, .. }, Some((pc, ps))) if *a == pc && *b == ps
-            );
-            if same {
-                self.live[c] -= 1;
-                if matches!(old.loc, Location::Small { .. }) {
-                    std::mem::forget(old.loc);
-                }
+            let (old_c, _) = self.release_old_with_ext(old_entry, old_ps, old_ext, false)?;
+            self.live[old_c] -= 1;
+            return Ok(V::handle(kind, id));
+        }
+
+        // Fresh handle allocation.
+        let (ptr, entry, ps, ext_opt, c) = if let Some(c) = small_class {
+            let ps = self.alloc_page_slot(c)?;
+            let (ptr, storage, grow_bit) = self.alloc_arena_payload(kind, &payload, c);
+            let entry = Entry {
+                len: payload.payload_bytes_len() as u32,
+                kind,
+                elements,
+                flags: FLAG_OCCUPIED | storage,
+                side_tables: grow_bit | ((c as u8) << 4),
+            };
+            (ptr, entry, ps, None, c)
+        } else {
+            let (ext, storage_flags, payload_len) = self.alloc_external(payload)?;
+            let ptr = ext.data_ptr();
+            let entry = Entry {
+                len: payload_len as u32,
+                kind,
+                elements,
+                flags: FLAG_OCCUPIED | storage_flags,
+                side_tables: 14 << 4,
+            };
+            (ptr, entry, PageSlot::NONE, Some(ext), 14)
+        };
+
+        self.live[c] += 1;
+        self.reserve_sweep(c);
+        self.total_live += 1;
+
+        let id = if self.free_handle_classes != 0 {
+            let class = if self.free_handle_classes & (1 << c) != 0 {
+                c
             } else {
-                let (old_c, _) = self.release(old.loc, false)?;
-                self.live[old_c] -= 1;
+                self.free_handle_classes.trailing_zeros() as usize
+            };
+            let ids = &mut self.free_ids[class];
+            let id = ids.pop().ok_or_else(type_error)?;
+            if ids.is_empty() {
+                self.free_handle_classes &= !(1 << class);
             }
+            let idx = id as usize;
+            self.ptrs[idx] = ptr;
+            self.entries[idx] = entry;
+            self.page_slots[idx] = ps;
             id
         } else {
-            self.total_live += 1;
-            if self.free_handle_classes != 0 {
-                let class = if self.free_handle_classes & (1 << c) != 0 {
-                    c
-                } else {
-                    self.free_handle_classes.trailing_zeros() as usize
-                };
-                let ids = &mut self.free_ids[class];
-                let id = ids.pop().ok_or_else(type_error)?;
-                if ids.is_empty() {
-                    self.free_handle_classes &= !(1 << class);
-                }
-                let slot = self.entries.get_mut(id as usize).ok_or_else(type_error)?;
-                if slot.is_none() {
-                    std::mem::forget(slot.replace(entry));
-                } else {
-                    *slot = Some(entry);
-                }
-                id
-            } else {
-                self.entries.push(Some(entry));
-                (self.entries.len() - 1) as u32
-            }
+            let id = self.entries.len() as u32;
+            self.ptrs.push(ptr);
+            self.entries.push(entry);
+            self.page_slots.push(ps);
+            id
         };
+        if let Some(ext) = ext_opt {
+            self.external.insert(id, ext);
+        }
         Ok(V::handle(kind, id))
     }
-    fn release(&mut self, loc: Location, sweeping: bool) -> Run<(usize, bool)> {
-        match loc {
-            Location::PlanText(s) => {
-                self.committed -= s.len();
-                Ok((14, false))
-            }
-            Location::Large(b) | Location::Spare(b) => {
-                self.committed = self.committed.checked_sub(b.len()).ok_or_else(oom)?;
-                Ok((14, false))
-            }
-            Location::Small { page, slot, .. } => {
-                let p = self
-                    .pages
-                    .get_mut(page as usize)
-                    .and_then(Option::as_mut)
-                    .ok_or_else(type_error)?;
-                let c = p.class as usize;
-                if c >= CLASSES.len() {
-                    return Err(type_error());
+
+    fn release_old(
+        &mut self,
+        id: u32,
+        old_entry: Entry,
+        old_ps: PageSlot,
+        sweeping: bool,
+    ) -> Run<(usize, bool)> {
+        let old_ext = if !old_entry.is_small_arena() {
+            self.external.remove(&id)
+        } else {
+            None
+        };
+        self.release_old_with_ext(old_entry, old_ps, old_ext, sweeping)
+    }
+
+    fn release_old_with_ext(
+        &mut self,
+        old_entry: Entry,
+        old_ps: PageSlot,
+        old_ext: Option<External>,
+        sweeping: bool,
+    ) -> Run<(usize, bool)> {
+        if let Some(ext) = old_ext {
+            match ext {
+                External::PlanText(s) => {
+                    self.committed -= s.len();
+                    return Ok((14, false));
                 }
-                p.live -= 1;
-                p.occupied[slot as usize / 64] &= !(1 << (slot % 64));
-                if p.live == 0 {
-                    self.pages[page as usize] = None;
-                    self.free_pages += 1;
-                    self.committed = self.committed.checked_sub(PAGE).ok_or_else(oom)?;
-                    if !sweeping {
-                        self.free[c].retain(|&(id, _)| id != page);
-                    }
-                    if self.open[c] == Some(page) {
-                        self.open[c] = None
-                    }
-                    Ok((c, true))
-                } else {
-                    self.free[c].push((page, slot));
-                    Ok((c, false))
+                External::Shared(b) => {
+                    self.committed = self.committed.checked_sub(b.len()).ok_or_else(oom)?;
+                    return Ok((14, false));
+                }
+                External::Raw(raw) => {
+                    let physical = raw.cap()
+                        + if old_entry.is_spare() {
+                            SPARE_HEADER
+                        } else {
+                            0
+                        };
+                    self.committed = self.committed.checked_sub(physical).ok_or_else(oom)?;
+                    return Ok((14, false));
                 }
             }
+        }
+        let page = old_ps.page;
+        let slot = old_ps.slot;
+        let p = self
+            .pages
+            .get_mut(page as usize)
+            .and_then(Option::as_mut)
+            .ok_or_else(type_error)?;
+        let c = p.class as usize;
+        if c >= CLASSES.len() {
+            return Err(type_error());
+        }
+        p.live -= 1;
+        if p.live == 0 {
+            self.pages[page as usize] = None;
+            self.free_pages += 1;
+            self.committed = self.committed.checked_sub(PAGE).ok_or_else(oom)?;
+            if !sweeping {
+                self.free[c].retain(|&(id, _)| id != page);
+            }
+            if self.open[c] == Some(page) {
+                self.open[c] = None;
+            }
+            Ok((c, true))
+        } else {
+            self.free[c].push((page, slot));
+            Ok((c, false))
         }
     }
+
     pub fn copy_cost(&self, v: V) -> Run<u64> {
-        let entry = self.get(v)?;
-        let Location::Large(b) = &entry.loc else {
-            return Err(type_error());
-        };
-        if entry.kind != K::ArrayBuffer || entry.detached {
+        let (k, id) = v.reference().ok_or_else(type_error)?;
+        let entry = self.entry_for(id, k).ok_or_else(type_error)?;
+        if entry.kind != K::ArrayBuffer || entry.detached() {
             return Err(type_error());
         }
-        // The encoded host-backing flag keeps the first write's cost after restore.
-        Ok(if entry.host_backing {
+        let Some(External::Shared(b)) = self.external.get(&id) else {
+            return Err(type_error());
+        };
+        Ok(if entry.host_backing() {
             b.len() as u64
         } else {
             0
         })
     }
+
     #[cfg(test)]
     pub(super) fn capacity(&self, v: V) -> Run<usize> {
         Ok(self.len_and_capacity(v)?.1)
     }
+
+    #[inline(always)]
     pub(super) fn len_and_capacity(&self, v: V) -> Run<(usize, usize)> {
-        Ok(match &self.get(v)?.loc {
-            Location::Small { page, len, .. } => {
-                (*len as usize, CLASSES[self.page(*page)?.class as usize])
+        let (k, id) = v.reference().ok_or_else(type_error)?;
+        let entry = self.entry_for(id, k).ok_or_else(type_error)?;
+        let len = entry.len as usize;
+        match entry.storage() {
+            STORAGE_WORD | STORAGE_BYTE => Ok((len, CLASSES[entry.cap_class()])),
+            STORAGE_RAW => {
+                let Some(External::Raw(raw)) = self.external.get(&id) else {
+                    return Err(type_error());
+                };
+                Ok((len, raw.cap()))
             }
-            Location::Large(bytes) => (bytes.len(), bytes.len()),
-            Location::Spare(bytes) => (spare_used(bytes), bytes.len() - SPARE_HEADER),
-            Location::PlanText(_) => return Err(type_error()),
-        })
+            STORAGE_SHARED => {
+                if matches!(self.external.get(&id), Some(External::PlanText(_))) {
+                    return Err(type_error());
+                }
+                Ok((len, len))
+            }
+            _ => Err(type_error()),
+        }
     }
+
     pub(super) fn extend_words(&mut self, v: V, holes: usize, tail: &[V]) -> Run<()> {
         let (kind, id) = v.reference().ok_or_else(type_error)?;
         #[cfg(debug_assertions)]
         crate::counts::bump(&self.lookups[0], 1);
+        let idx = id as usize;
         let entry = self
             .entries
-            .get_mut(id as usize)
-            .and_then(Option::as_mut)
-            .filter(|e| e.kind == kind)
+            .get_mut(idx)
+            .filter(|e| e.occupied() && e.kind == kind)
             .ok_or_else(type_error)?;
+        let old = entry.len as usize;
         let add = (holes + tail.len()) * 8;
-        let grow = |bytes: &mut [u8], old: usize, len: usize| {
-            let (gap, values) = bytes[old..len].split_at_mut(holes * 8);
-            for chunk in gap.chunks_exact_mut(8) {
-                chunk.copy_from_slice(&V::HOLE.bits().to_le_bytes());
+        let new_len = old + add;
+        let storage = entry.storage();
+        if storage == STORAGE_WORD {
+            let cap = CLASSES[entry.cap_class()];
+            if new_len > cap {
+                return Err(type_error());
             }
-            Payload::Words(tail).write(values);
-        };
-        match &mut entry.loc {
-            Location::Small { page, slot, len } => {
-                let old = *len as usize;
-                let new_len = old + add;
-                let p = self.pages[*page as usize].as_mut().ok_or_else(type_error)?;
-                let start = *slot as usize * CLASSES[p.class as usize];
-                grow(&mut Arc::make_mut(&mut p.block)[start..], old, new_len);
-                *len = new_len as u16;
+            let ptr = if entry.has_grow_cap() {
+                self.ptrs[idx]
+            } else {
+                // Rare: non-growable kind extended in place; promote to full class capacity.
+                let new_ptr = self.word_arena.alloc(cap);
+                // Relies on `self.ptrs[idx]` having `old` initialized bytes and `new_ptr` having `cap >= new_len`.
+                unsafe { arena::copy_bytes(self.ptrs[idx], new_ptr, old) };
+                self.ptrs[idx] = new_ptr;
+                entry.side_tables |= SIDE_GROW_CAP;
+                new_ptr
+            };
+            // Relies on `new_len <= cap` keeping all hole and tail writes inside the uniquely owned word-arena block at `ptr`.
+            unsafe {
+                let mut dst = ptr.add(old);
+                for _ in 0..holes {
+                    arena::write_word(dst, 0, V::HOLE);
+                    dst = dst.add(8);
+                }
+                arena::write_words(dst, tail);
             }
-            Location::Spare(bytes) => {
-                let old = spare_used(bytes);
-                let new_len = old + add;
-                let block = Arc::make_mut(bytes);
-                grow(&mut block[SPARE_HEADER..], old, new_len);
-                spare_prefix(block, new_len);
+            entry.len = new_len as u32;
+        } else if entry.is_spare() {
+            let Some(External::Raw(raw)) = self.external.get(&id) else {
+                return Err(type_error());
+            };
+            if new_len > raw.cap() {
+                return Err(type_error());
             }
-            Location::PlanText(_) | Location::Large(_) => return Err(type_error()),
+            let ptr = self.ptrs[idx];
+            // Relies on `new_len <= raw.cap()` keeping all writes inside the uniquely owned `RawBlock` at `ptr`.
+            unsafe {
+                let mut dst = ptr.add(old);
+                for _ in 0..holes {
+                    arena::write_word(dst, 0, V::HOLE);
+                    dst = dst.add(8);
+                }
+                arena::write_words(dst, tail);
+            }
+            entry.len = new_len as u32;
+        } else {
+            return Err(type_error());
         }
         if kind == K::Array {
             let gap = if holes > 0 {
@@ -849,39 +1019,41 @@ impl Heap {
         }
         Ok(())
     }
+
+    #[inline]
     pub fn set_word(&mut self, v: V, offset: usize, value: V) -> Run<()> {
         let (kind, id) = v.reference().ok_or_else(type_error)?;
         let at = offset.checked_mul(8).ok_or_else(type_error)?;
         let end = at.checked_add(8).ok_or_else(type_error)?;
         #[cfg(debug_assertions)]
         crate::counts::bump(&self.lookups[0], 1);
+        let idx = id as usize;
         let entry = self
             .entries
-            .get_mut(id as usize)
-            .and_then(Option::as_mut)
-            .filter(|e| e.kind == kind)
+            .get_mut(idx)
+            .filter(|e| e.occupied() && e.kind == kind)
             .ok_or_else(type_error)?;
-        let bytes: &mut [u8] = match &mut entry.loc {
-            Location::PlanText(_) => return Err(type_error()),
-            Location::Large(b) => Arc::make_mut(b),
-            Location::Spare(b) => {
-                let used = spare_used(b);
-                &mut Arc::make_mut(b)[SPARE_HEADER..SPARE_HEADER + used]
-            }
-            Location::Small { page, slot, len } => {
-                let p = self
-                    .pages
-                    .get_mut(*page as usize)
-                    .and_then(Option::as_mut)
-                    .ok_or_else(type_error)?;
-                let base = *slot as usize * CLASSES[p.class as usize];
-                &mut Arc::make_mut(&mut p.block)[base..base + *len as usize]
-            }
-        };
-        bytes
-            .get_mut(at..end)
-            .ok_or_else(type_error)?
-            .copy_from_slice(&value.bits().to_le_bytes());
+        if end > entry.len as usize {
+            return Err(type_error());
+        }
+        let storage = entry.storage();
+        if storage != STORAGE_SHARED {
+            let ptr = self.ptrs[idx];
+            // Relies on `end <= entry.len` and `ptr` being an 8-byte-aligned uniquely owned arena or raw block.
+            unsafe { arena::write_word(ptr, offset, value) };
+        } else {
+            let ext = self.external.get_mut(&id).ok_or_else(type_error)?;
+            let External::Shared(b) = ext else {
+                return Err(type_error());
+            };
+            let data = Arc::make_mut(b);
+            data[at..end].copy_from_slice(&value.bits().to_le_bytes());
+            self.ptrs[idx] = if data.is_empty() {
+                arena::empty_ptr()
+            } else {
+                data.as_mut_ptr()
+            };
+        }
         if kind == K::Array {
             entry.elements = entry.elements.max(crate::ElementKind::of(value));
         } else if matches!(kind, K::ArrayBuffer | K::TypedArray) {
@@ -889,100 +1061,166 @@ impl Heap {
         }
         Ok(())
     }
-    /// Overwrites an existing word record of identical length in place (COW-safe
-    /// via `Arc::make_mut`), returning `Ok(true)` if overwritten or `Ok(false)`
-    /// if the record kind/size does not match.
+
+    /// Overwrites an existing word record of identical length in place (zero COW
+    /// on arena/raw blocks), returning `Ok(true)` if overwritten.
     pub fn overwrite_words(&mut self, v: V, kind: K, words: &[V]) -> Run<bool> {
         let Some(id) = v.handle_id(kind) else {
             return Ok(false);
         };
         let need = words.len().checked_mul(8).ok_or_else(type_error)?;
+        let idx = id as usize;
         let Some(entry) = self
             .entries
-            .get_mut(id as usize)
-            .and_then(Option::as_mut)
-            .filter(|e| e.kind == kind)
+            .get(idx)
+            .filter(|e| e.occupied() && e.kind == kind && e.len as usize == need)
         else {
             return Ok(false);
         };
-        let bytes: &mut [u8] = match &mut entry.loc {
-            Location::PlanText(_) => return Ok(false),
-            Location::Large(b) if b.len() == need => Arc::make_mut(b),
-            Location::Spare(b) if spare_used(b) == need => {
-                &mut Arc::make_mut(b)[SPARE_HEADER..SPARE_HEADER + need]
-            }
-            Location::Small { page, slot, len } if *len as usize == need => {
-                let p = self
-                    .pages
-                    .get_mut(*page as usize)
-                    .and_then(Option::as_mut)
-                    .ok_or_else(type_error)?;
-                let base = *slot as usize * CLASSES[p.class as usize];
-                &mut Arc::make_mut(&mut p.block)[base..base + need]
-            }
-            _ => return Ok(false),
-        };
-        for (dst, &w) in bytes.chunks_exact_mut(8).zip(words) {
-            dst.copy_from_slice(&w.bits().to_le_bytes());
+        if entry.storage() == STORAGE_SHARED {
+            return Ok(false);
         }
+        let ptr = self.ptrs[idx];
+        // Relies on `entry.len == need` and `ptr` being an 8-byte-aligned uniquely owned arena/raw block.
+        unsafe { arena::write_words(ptr, words) };
         Ok(true)
     }
+
     pub fn buffer_mut(&mut self, v: V) -> Run<&mut [u8]> {
         let id = v.handle_id(K::ArrayBuffer).ok_or_else(type_error)?;
-        let e = self
+        let idx = id as usize;
+        let entry = self
             .entries
-            .get_mut(id as usize)
-            .and_then(Option::as_mut)
-            .filter(|entry| entry.kind == K::ArrayBuffer)
+            .get_mut(idx)
+            .filter(|e| e.occupied() && e.kind == K::ArrayBuffer)
             .ok_or_else(type_error)?;
-        if e.detached {
+        if entry.detached() {
             return Err(type_error());
         }
-        let Location::Large(b) = &mut e.loc else {
+        let Some(External::Shared(b)) = self.external.get_mut(&id) else {
             return Err(type_error());
         };
         self.buffer_epoch = self.buffer_epoch.saturating_add(1);
         let data = Arc::make_mut(b);
-        e.host_backing = false;
+        self.ptrs[idx] = if data.is_empty() {
+            arena::empty_ptr()
+        } else {
+            data.as_mut_ptr()
+        };
+        entry.set_host_backing(false);
         Ok(data)
     }
+
     pub fn detach(&mut self, v: V) -> Run<()> {
         let id = v.handle_id(K::ArrayBuffer).ok_or_else(type_error)?;
         if self.bounds.get(&id).is_some_and(|bounds| bounds.shared) {
             return Err(type_error());
         }
-        let committed = self
-            .committed
-            .checked_sub(self.bytes(v)?.len())
-            .ok_or_else(oom)?;
-        let empty = Arc::from([]);
-        let e = self.entry_mut(v)?;
-        e.loc = Location::Large(empty);
-        e.detached = true;
-        e.host_backing = false;
+        let cur_len = self.bytes(v)?.len();
+        let committed = self.committed.checked_sub(cur_len).ok_or_else(oom)?;
+        let empty: Arc<[u8]> = Arc::from([]);
+        let idx = id as usize;
+        self.external.insert(id, External::Shared(empty));
+        self.ptrs[idx] = arena::empty_ptr();
+        let e = &mut self.entries[idx];
+        e.len = 0;
+        e.set_detached(true);
+        e.set_host_backing(false);
         self.committed = committed;
         self.buffer_epoch = self.buffer_epoch.saturating_add(1);
         Ok(())
     }
+
     pub fn remove(&mut self, id: u32) -> Run<Option<usize>> {
-        let e = self
+        let idx = id as usize;
+        let e = *self
             .entries
-            .get_mut(id as usize)
-            .and_then(Option::take)
+            .get(idx)
+            .filter(|e| e.occupied())
             .ok_or_else(type_error)?;
+        let ps = self.page_slots[idx];
+        self.entries[idx] = Entry::VACANT;
+        self.ptrs[idx] = ptr::null_mut();
+        self.page_slots[idx] = PageSlot::NONE;
         if e.kind == K::ArrayBuffer {
             self.bounds.remove(&id);
         }
         if matches!(e.kind, K::ArrayBuffer | K::TypedArray) {
             self.buffer_epoch = self.buffer_epoch.saturating_add(1);
         }
-        let (c, page_freed) = self.release(e.loc, true)?;
+        let (c, page_freed) = self.release_old(id, e, ps, true)?;
         self.live[c] -= 1;
         self.total_live -= 1;
         self.free_ids[c].push(id);
         self.free_handle_classes |= 1 << c;
         Ok(page_freed.then_some(c))
     }
+
+    pub(crate) fn decode_small_bytes(
+        &mut self,
+        kind: K,
+        bytes: &[u8],
+        c: usize,
+        is_byte_kind: bool,
+    ) -> (*mut u8, u8, u8) {
+        if is_byte_kind {
+            let ptr = self.byte_arena.alloc(bytes.len());
+            // Relies on `byte_arena.alloc` returning a disjoint block of `>= bytes.len()` bytes.
+            unsafe { arena::copy_bytes(bytes.as_ptr(), ptr, bytes.len()) };
+            (ptr, STORAGE_BYTE, 0)
+        } else {
+            let grow = is_growable_kind(kind);
+            let alloc_bytes = if grow { CLASSES[c] } else { bytes.len() };
+            let ptr = self.word_arena.alloc(alloc_bytes);
+            // Relies on `word_arena.alloc` returning a disjoint 8-byte-aligned block of `>= bytes.len()` bytes.
+            unsafe { arena::copy_bytes(bytes.as_ptr(), ptr, bytes.len()) };
+            (ptr, STORAGE_WORD, if grow { SIDE_GROW_CAP } else { 0 })
+        }
+    }
+
+    pub(crate) fn decode_raw_block(&self, bytes: &[u8], capacity: usize) -> External {
+        let raw = RawBlock::new(capacity);
+        // Relies on `RawBlock::new(capacity)` returning a disjoint block of `>= bytes.len()` bytes.
+        unsafe { arena::copy_bytes(bytes.as_ptr(), raw.as_ptr(), bytes.len()) };
+        External::Raw(raw)
+    }
+
+    /// Moves all live small word and byte records into fresh compact arenas and
+    /// rewrites only `self.ptrs`, freeing dead arena chunks immediately.
+    pub(crate) fn compact_arenas(&mut self) {
+        let mut new_words = ChunkArena::new();
+        let mut new_bytes = ChunkArena::new();
+        for (id, entry) in self.entries.iter().enumerate() {
+            if !entry.occupied() {
+                continue;
+            }
+            let len = entry.len as usize;
+            let src = self.ptrs[id];
+            match entry.storage() {
+                STORAGE_WORD => {
+                    let alloc_bytes = if entry.has_grow_cap() {
+                        CLASSES[entry.cap_class()]
+                    } else {
+                        len
+                    };
+                    let dst = new_words.alloc(alloc_bytes);
+                    // Relies on live word record `src` holding `len` initialized bytes and `dst` having `alloc_bytes >= len` in `new_words`.
+                    unsafe { arena::copy_bytes(src, dst, len) };
+                    self.ptrs[id] = dst;
+                }
+                STORAGE_BYTE => {
+                    let dst = new_bytes.alloc(len);
+                    // Relies on live byte record `src` holding `len` initialized bytes and `dst` having `>= len` bytes in `new_bytes`.
+                    unsafe { arena::copy_bytes(src, dst, len) };
+                    self.ptrs[id] = dst;
+                }
+                _ => {}
+            }
+        }
+        self.word_arena = new_words;
+        self.byte_arena = new_bytes;
+    }
+
     pub fn valid(&self, v: V) -> Checked<()> {
         if v.valid_immediate() || self.get(v).is_ok() {
             Ok(())

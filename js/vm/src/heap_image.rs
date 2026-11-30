@@ -1,8 +1,13 @@
 //! Empty bytes in a free slot have no meaning. Encode the allocator tables
-//! and occupied slot prefixes, and rebuild page bitmaps without charging fuel.
+//! and occupied slot prefixes, and validate page bitmaps at decode without charging fuel.
 use super::*;
-use crate::heap::{Entry, Location, Page, CLASSES, PAGE};
+use crate::heap::{
+    Entry, External, Page, PageSlot, CLASSES, FLAG_DETACHED, FLAG_HOST_BACKING, FLAG_OCCUPIED,
+    FLAG_SPARE, PAGE, SPARE_HEADER, STORAGE_RAW, STORAGE_SHARED,
+};
+use std::{ptr, sync::Arc};
 use wire::*;
+
 impl Heap {
     pub(crate) fn encode(&self, w: &mut Vec<u8>) {
         w.word(self.pages.len() as u32);
@@ -16,14 +21,15 @@ impl Heap {
         }
         w.word(self.entries.len() as u32);
         for (id, e) in self.entries.iter().enumerate() {
-            let Some(e) = e else {
+            if !e.occupied() {
                 w.push(255);
                 continue;
-            };
+            }
+            let id32 = id as u32;
             w.push(e.kind as u8);
-            let bounds = self.bounds.get(&(id as u32)).copied().unwrap_or_default();
-            let flags = u8::from(e.detached)
-                | u8::from(e.host_backing) << 1
+            let bounds = self.bounds.get(&id32).copied().unwrap_or_default();
+            let flags = u8::from(e.detached())
+                | u8::from(e.host_backing()) << 1
                 | (e.elements as u8) << 2
                 | u8::from(bounds.max.is_some()) << 5
                 | u8::from(bounds.shared) << 6;
@@ -31,20 +37,22 @@ impl Heap {
             if let Some(max) = bounds.max {
                 w.word(max);
             }
-            match e.loc {
-                Location::Spare(ref block) => {
-                    w.push(3);
-                    w.word((block.len() - heap::SPARE_HEADER) as u32);
-                }
-                Location::Large(_) => w.push(1),
-                Location::PlanText(_) => w.push(2),
-                Location::Small { page, slot, .. } => {
-                    w.push(0);
-                    w.word(page);
-                    w.word(slot as u32)
+            if e.is_small_arena() {
+                let ps = self.page_slots[id];
+                w.push(0);
+                w.word(ps.page);
+                w.word(ps.slot as u32);
+            } else {
+                match self.external.get(&id32).expect("external owner") {
+                    External::Raw(raw) if e.is_spare() => {
+                        w.push(3);
+                        w.word(raw.cap() as u32);
+                    }
+                    External::Raw(_) | External::Shared(_) => w.push(1),
+                    External::PlanText(_) => w.push(2),
                 }
             }
-            w.blob(self.bytes(V::handle(e.kind, id as u32)).unwrap());
+            w.blob(self.slice_by_id(id32));
         }
         for ids in &self.free_ids {
             w.word(ids.len() as u32);
@@ -60,6 +68,7 @@ impl Heap {
             }
         }
     }
+
     /// Decodes a heap written under fuel schedule `schedule`, pricing each
     /// retained handle slot and page as the runtime charges them.
     pub(crate) fn decode(
@@ -76,6 +85,8 @@ impl Heap {
             count <= cap / 320 && count <= r.0.len(),
             "page table length",
         )?;
+        // Transient per-page slot bitmaps used only to validate decoded slot uniqueness.
+        let mut page_bits: Vec<([u64; 16], [u64; 16])> = Vec::with_capacity(count);
         for id in 0..count {
             let class = r.byte()?;
             let page = if class == 255 {
@@ -103,19 +114,15 @@ impl Heap {
                     class,
                     next: n as u16,
                     live: 0,
-                    block: Arc::new([0; PAGE]),
-                    occupied: [0; 16],
-                    marked: [0; 16],
                 })
             };
             if page.is_none() {
                 h.free_pages += 1;
             }
-            h.pages.push(page)
+            h.pages.push(page);
+            page_bits.push(([0; 16], [0; 16]));
         }
         let count = r.word()? as usize;
-        // Every slot is charged at least what a vacant one is; the table's
-        // exact charge is checked once its slots are known.
         let least = if h.releases_slots {
             heap::VACANT_SLOT
         } else {
@@ -126,10 +133,12 @@ impl Heap {
             "handle table length",
         )?;
         let table_charge = count * least + h.pages.len() * 320;
-        for _ in 0..count {
+        for id in 0..count {
             let k = r.byte()?;
             if k == 255 {
-                h.entries.push(None);
+                h.entries.push(Entry::VACANT);
+                h.ptrs.push(ptr::null_mut());
+                h.page_slots.push(PageSlot::NONE);
                 continue;
             }
             let kind = K::decode(k).ok_or_else(|| invalid("handle kind"))?;
@@ -162,7 +171,11 @@ impl Heap {
                 flag <= 2 && (flag == 0 || kind == K::ArrayBuffer),
                 "detached flag",
             )?;
-            let loc = match r.byte()? {
+            let mut entry_flags = FLAG_OCCUPIED
+                | if flag == 1 { FLAG_DETACHED } else { 0 }
+                | if flag == 2 { FLAG_HOST_BACKING } else { 0 };
+            let id32 = id as u32;
+            let (ptr, len, side_tables, ps, pool) = match r.byte()? {
                 0 => {
                     let page = r.word()?;
                     let slot = r.word()?;
@@ -181,18 +194,26 @@ impl Heap {
                         "slot layout",
                     )?;
                     let bit = 1 << (slot % 64);
-                    let map = &mut p.occupied[slot as usize / 64];
+                    let map = &mut page_bits[page as usize].0[slot as usize / 64];
                     require(*map & bit == 0, "duplicate slot")?;
                     *map |= bit;
                     p.live += 1;
-                    let at = slot as usize * CLASSES[c];
-                    Arc::get_mut(&mut p.block).unwrap()[at..at + bytes.len()]
-                        .copy_from_slice(bytes);
-                    Location::Small {
-                        page,
-                        slot: slot as u16,
-                        len: bytes.len() as u16,
-                    }
+                    let is_byte_kind = matches!(kind, K::String | K::BigInt | K::ArrayBuffer);
+                    let (ptr, storage, grow_bit) =
+                        h.decode_small_bytes(kind, bytes, c, is_byte_kind);
+                    entry_flags |= storage;
+                    (
+                        ptr,
+                        bytes.len() as u32,
+                        grow_bit | ((c as u8) << 4),
+                        PageSlot {
+                            page,
+                            slot: slot as u16,
+                            class: c as u8,
+                            _pad: 0,
+                        },
+                        c,
+                    )
                 }
                 1 => {
                     let bytes = r.blob()?;
@@ -216,7 +237,17 @@ impl Heap {
                         .committed
                         .checked_add(bytes.len())
                         .ok_or_else(|| invalid("committed bytes"))?;
-                    Location::Large(Arc::from(bytes))
+                    let is_byte_kind = matches!(kind, K::String | K::BigInt | K::ArrayBuffer);
+                    let ext = if is_byte_kind {
+                        entry_flags |= STORAGE_SHARED;
+                        External::Shared(Arc::from(bytes))
+                    } else {
+                        entry_flags |= STORAGE_RAW;
+                        h.decode_raw_block(bytes, bytes.len())
+                    };
+                    let ptr = ext.data_ptr();
+                    h.external.insert(id32, ext);
+                    (ptr, bytes.len() as u32, 14 << 4, PageSlot::NONE, 14)
                 }
                 2 => {
                     let bytes = r.blob()?;
@@ -226,15 +257,20 @@ impl Heap {
                         "shared text cap",
                     )?;
                     h.committed += bytes.len();
-                    Location::PlanText(exact_plan::Str::from(
+                    let s = exact_plan::Str::from(
                         std::str::from_utf8(bytes).map_err(|_| invalid("plan text UTF-8"))?,
-                    ))
+                    );
+                    let ext = External::PlanText(s);
+                    let ptr = ext.data_ptr();
+                    h.external.insert(id32, ext);
+                    entry_flags |= STORAGE_SHARED;
+                    (ptr, bytes.len() as u32, 14 << 4, PageSlot::NONE, 14)
                 }
                 3 => {
                     let capacity = r.word()? as usize;
                     let bytes = r.blob()?;
                     let physical = capacity
-                        .checked_add(heap::SPARE_HEADER)
+                        .checked_add(SPARE_HEADER)
                         .ok_or_else(|| invalid("reserved word capacity"))?;
                     require(
                         version >= 18
@@ -248,11 +284,15 @@ impl Heap {
                         "reserved word capacity",
                     )?;
                     h.committed += physical;
-                    Location::Spare(heap::spare_block(capacity, bytes))
+                    let ext = h.decode_raw_block(bytes, capacity);
+                    let ptr = ext.data_ptr();
+                    h.external.insert(id32, ext);
+                    entry_flags |= STORAGE_RAW | FLAG_SPARE;
+                    (ptr, bytes.len() as u32, 14 << 4, PageSlot::NONE, 14)
                 }
                 _ => return Err(invalid("location tag")),
             };
-            h.live[h.pool(&loc).map_err(|_| invalid("slot pool"))?] += 1;
+            h.live[pool] += 1;
             h.total_live += 1;
             if bounds != BufferBounds::default() {
                 require(
@@ -262,18 +302,17 @@ impl Heap {
                         <= cap,
                     "buffer bounds cap",
                 )?;
-                h.bounds.insert(h.entries.len() as u32, bounds);
+                h.bounds.insert(id32, bounds);
             }
-            h.entries.push(Some(Entry {
-                elements,
+            h.ptrs.push(ptr);
+            h.page_slots.push(ps);
+            h.entries.push(Entry {
+                len,
                 kind,
-                loc,
-                detached: flag == 1,
-                host_backing: flag == 2,
-                marked: false,
-                scanned: false,
-                side_tables: 0,
-            }))
+                elements,
+                flags: entry_flags,
+                side_tables,
+            });
         }
         let mut seen = vec![false; count];
         for (class, ids) in h.free_ids.iter_mut().enumerate() {
@@ -281,7 +320,7 @@ impl Heap {
                 let id = r.word()?;
                 let i = id as usize;
                 require(
-                    i < count && !seen[i] && h.entries[i].is_none(),
+                    i < count && !seen[i] && !h.entries[i].occupied(),
                     "free handle",
                 )?;
                 seen[i] = true;
@@ -295,7 +334,7 @@ impl Heap {
             h.entries
                 .iter()
                 .zip(seen)
-                .all(|(e, free)| e.is_none() == free),
+                .all(|(e, free)| !e.occupied() == free),
             "free handle count",
         )?;
         for c in 0..CLASSES.len() {
@@ -313,25 +352,22 @@ impl Heap {
                 )?;
                 let bit = 1 << (slot % 64);
                 let i = slot as usize / 64;
-                require(
-                    (p.marked[i] | p.occupied[i]) & bit == 0,
-                    "duplicate free slot",
-                )?;
-                p.marked[i] |= bit;
+                let (occ, marked) = &mut page_bits[page as usize];
+                require((marked[i] | occ[i]) & bit == 0, "duplicate free slot")?;
+                marked[i] |= bit;
                 h.free[c].push((page, slot as u16))
             }
         }
         require(h.charge() <= cap, "heap charge cap")?;
-        for p in h.pages.iter_mut().flatten() {
-            require(
-                p.live > 0
-                    && p.live as u32 + p.marked.iter().map(|v| v.count_ones()).sum::<u32>()
-                        == p.next as u32,
-                "missing slot or empty page",
-            )?;
-            p.marked.fill(0)
+        for (idx, p) in h.pages.iter().enumerate() {
+            if let Some(p) = p {
+                let free_count: u32 = page_bits[idx].1.iter().map(|v| v.count_ones()).sum();
+                require(
+                    p.live > 0 && p.live as u32 + free_count == p.next as u32,
+                    "missing slot or empty page",
+                )?;
+            }
         }
         Ok(h)
     }
 }
-use std::sync::Arc;

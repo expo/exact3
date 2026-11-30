@@ -20,8 +20,8 @@ use exact_js_vm_api::bytecode::Op;
 fn read_record_word<const OBJECT: bool>(heap: &Heap, v: V, kind: K, idx: usize) -> Option<V> {
     if OBJECT {
         let id = v.handle_id(kind)?;
-        let bytes = ops::entry_bytes_unchecked(heap, id);
-        Some(ops::word_read_unchecked(bytes, idx))
+        let ptr = ops::handle_ptr_unchecked(heap, id);
+        Some(ops::ptr_word_read(ptr, idx))
     } else {
         dispatch::record_word(heap, v, kind, idx)
     }

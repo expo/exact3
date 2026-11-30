@@ -24,6 +24,7 @@ use exact_js_vm_api::bytecode::Op;
 struct InlineRecordRaw<'a> {
     receiver: V,
     prototype: Option<V>,
+    ptr: *const u64,
     bytes: &'a [u8],
     shape: V,
 }
@@ -33,34 +34,33 @@ impl<'a> InlineRecordRaw<'a> {
     fn read<const OBJECT: bool>(heap: &'a Heap, receiver: V) -> Option<Self> {
         if OBJECT {
             let (own, prototype) = if let Some(id) = receiver.handle_id(K::Instance) {
-                let bytes = ops::entry_bytes_unchecked(heap, id);
-                (
-                    ops::word_read_unchecked(bytes, 0),
-                    Some(ops::word_read_unchecked(bytes, 1)),
-                )
+                let ptr = ops::handle_ptr_unchecked(heap, id);
+                (ops::ptr_word_read(ptr, 0), Some(ops::ptr_word_read(ptr, 1)))
             } else {
                 (receiver, None)
             };
             let id = own.handle_id(K::Object)?;
-            let bytes = ops::entry_bytes_unchecked(heap, id);
+            let ptr = ops::handle_ptr_unchecked(heap, id);
             Some(Self {
                 receiver,
                 prototype,
-                bytes,
-                shape: ops::word_read_unchecked(bytes, 0),
+                ptr,
+                bytes: &[],
+                shape: ops::ptr_word_read(ptr, 0),
             })
         } else {
             let (own, prototype) = if let Some(id) = receiver.handle_id(K::Instance) {
-                let bytes = heap.entry_bytes(heap.entry_for(id, K::Instance)?).ok()?;
+                let bytes = heap.record_bytes(receiver, K::Instance).ok()?;
+                let _ = id;
                 (ic::word_at(bytes, 0)?, Some(ic::word_at(bytes, 1)?))
             } else {
                 (receiver, None)
             };
-            let entry = heap.entry_for(own.handle_id(K::Object)?, K::Object)?;
-            let bytes = heap.entry_bytes(entry).ok()?;
+            let bytes = heap.record_bytes(own, K::Object).ok()?;
             Some(Self {
                 receiver,
                 prototype,
+                ptr: core::ptr::null(),
                 bytes,
                 shape: ic::word_at(bytes, 0)?,
             })
@@ -195,7 +195,7 @@ impl<'a> InlineReadsRaw<'a> {
         let unguarded = self.seeds.1 && slot.offset == ABSENT;
         #[cfg(not(debug_assertions))]
         let unguarded = false;
-        let bytes = if let Some((prototype, owner, epoch)) = slot.prototype {
+        let (ptr, bytes) = if let Some((prototype, owner, epoch)) = slot.prototype {
             if (epoch >> 32) as u32 != self.epoch && !unguarded {
                 return None;
             }
@@ -222,13 +222,12 @@ impl<'a> InlineReadsRaw<'a> {
             }
             if OBJECT {
                 let id = owner.handle_id(K::Object)?;
-                ops::entry_bytes_unchecked(heap, id)
+                (ops::handle_ptr_unchecked(heap, id), &[][..])
             } else {
-                heap.entry_bytes(heap.entry_for(owner.handle_id(K::Object)?, K::Object)?)
-                    .ok()?
+                (core::ptr::null(), heap.record_bytes(owner, K::Object).ok()?)
             }
         } else {
-            record.bytes
+            (record.ptr, record.bytes)
         };
         let index = slot.offset / 2;
         #[cfg(debug_assertions)]
@@ -236,16 +235,16 @@ impl<'a> InlineReadsRaw<'a> {
         #[cfg(not(debug_assertions))]
         let dict_seed = false;
         let value = if OBJECT && !dict_seed {
-            let dictionary = ops::word_read_unchecked(bytes, 0) == ic::dictionary_word();
+            let dictionary = ops::ptr_word_read(ptr, 0) == ic::dictionary_word();
             if dictionary {
-                ops::word_read_unchecked(bytes, slot.offset)
+                ops::ptr_word_read(ptr, slot.offset)
             } else if index <= shape::INLINE {
-                ops::word_read_unchecked(bytes, index)
+                ops::ptr_word_read(ptr, index)
             } else {
-                let overflow = ops::word_read_unchecked(bytes, shape::INLINE + 1);
+                let overflow = ops::ptr_word_read(ptr, shape::INLINE + 1);
                 let overflow_id = overflow.handle_id(K::Slots)?;
-                let overflow_bytes = ops::entry_bytes_unchecked(heap, overflow_id);
-                ops::word_read_unchecked(overflow_bytes, index - shape::INLINE - 1)
+                let overflow_ptr = ops::handle_ptr_unchecked(heap, overflow_id);
+                ops::ptr_word_read(overflow_ptr, index - shape::INLINE - 1)
             }
         } else {
             let dictionary = !dict_seed && ic::word_at(bytes, 0)? == ic::dictionary_word();
@@ -255,8 +254,10 @@ impl<'a> InlineReadsRaw<'a> {
                 ic::word_at(bytes, index)?
             } else {
                 let overflow = ic::word_at(bytes, shape::INLINE + 1)?;
-                let entry = heap.entry_for(overflow.handle_id(K::Slots)?, K::Slots)?;
-                ic::word_at(heap.entry_bytes(entry).ok()?, index - shape::INLINE - 1)?
+                ic::word_at(
+                    heap.record_bytes(overflow, K::Slots).ok()?,
+                    index - shape::INLINE - 1,
+                )?
             }
         };
         if value == V::UNDEFINED || value.handle_id(K::Getter).is_some() {
@@ -275,11 +276,8 @@ impl<'a> InlineReadsRaw<'a> {
         let parts = |v: V| -> Option<(V, V, V)> {
             if OBJECT {
                 let (storage, proto) = if let Some(id) = v.handle_id(K::Instance) {
-                    let bytes = ops::entry_bytes_unchecked(heap, id);
-                    (
-                        ops::word_read_unchecked(bytes, 0),
-                        ops::word_read_unchecked(bytes, 1),
-                    )
+                    let ptr = ops::handle_ptr_unchecked(heap, id);
+                    (ops::ptr_word_read(ptr, 0), ops::ptr_word_read(ptr, 1))
                 } else {
                     v.handle_id(K::Object)?;
                     (
@@ -288,11 +286,11 @@ impl<'a> InlineReadsRaw<'a> {
                     )
                 };
                 let storage_id = storage.handle_id(K::Object)?;
-                let bytes = ops::entry_bytes_unchecked(heap, storage_id);
-                Some((storage, ops::word_read_unchecked(bytes, 0), proto))
+                let ptr = ops::handle_ptr_unchecked(heap, storage_id);
+                Some((storage, ops::ptr_word_read(ptr, 0), proto))
             } else {
-                let (storage, proto) = if let Some(id) = v.handle_id(K::Instance) {
-                    let bytes = heap.entry_bytes(heap.entry_for(id, K::Instance)?).ok()?;
+                let (storage, proto) = if v.handle_id(K::Instance).is_some() {
+                    let bytes = heap.record_bytes(v, K::Instance).ok()?;
                     (ic::word_at(bytes, 0)?, ic::word_at(bytes, 1)?)
                 } else {
                     v.handle_id(K::Object)?;
@@ -301,10 +299,9 @@ impl<'a> InlineReadsRaw<'a> {
                         object::proto_for_in_heap(heap, self.attributes, self.object_proto, v),
                     )
                 };
-                let entry = heap.entry_for(storage.handle_id(K::Object)?, K::Object)?;
                 Some((
                     storage,
-                    ic::word_at(heap.entry_bytes(entry).ok()?, 0)?,
+                    ic::word_at(heap.record_bytes(storage, K::Object).ok()?, 0)?,
                     proto,
                 ))
             }
@@ -357,13 +354,13 @@ pub(super) fn store_hit_values<const FETCH: bool, const VALUE: bool, const OBJEC
     let heap = &state.heap;
     let own = if let Some(id) = obj.handle_id(K::Instance) {
         if OBJECT {
-            let bytes = ops::entry_bytes_unchecked(heap, id);
-            ops::word_read_unchecked(bytes, 0)
+            let ptr = ops::handle_ptr_unchecked(heap, id);
+            ops::ptr_word_read(ptr, 0)
         } else {
-            let Some(entry) = heap.entry_for(id, K::Instance) else {
+            let Ok(bytes) = heap.record_bytes(obj, K::Instance) else {
                 return Ok(false);
             };
-            match ic::word_at(heap.entry_bytes(entry)?, 0) {
+            match ic::word_at(bytes, 0) {
                 Some(own) => own,
                 None => return Ok(false),
             }
@@ -380,21 +377,17 @@ pub(super) fn store_hit_values<const FETCH: bool, const VALUE: bool, const OBJEC
     {
         return Ok(false);
     }
-    let record = if OBJECT {
-        ops::entry_bytes_unchecked(heap, id)
+    let (record_ptr, record_bytes, shape) = if OBJECT {
+        let ptr = ops::handle_ptr_unchecked(heap, id);
+        (ptr, &[][..], ops::ptr_word_read(ptr, 0))
     } else {
-        let Some(entry) = heap.entry_for(id, K::Object) else {
+        let Ok(bytes) = heap.record_bytes(own, K::Object) else {
             return Ok(false);
         };
-        heap.entry_bytes(entry)?
-    };
-    let shape = if OBJECT {
-        ops::word_read_unchecked(record, 0)
-    } else {
-        let Some(shape) = ic::word_at(record, 0) else {
+        let Some(shape) = ic::word_at(bytes, 0) else {
             return Ok(false);
         };
-        shape
+        (core::ptr::null(), bytes, shape)
     };
     let Some(sites) = feedback.functions.get(&row) else {
         return Ok(false);
@@ -431,38 +424,38 @@ pub(super) fn store_hit_values<const FETCH: bool, const VALUE: bool, const OBJEC
     let index = slot.offset / 2;
     let (holder, holder_id, at, current) = if OBJECT {
         if index <= shape::INLINE {
-            (own, id, index, ops::word_read_unchecked(record, index))
+            (own, id, index, ops::ptr_word_read(record_ptr, index))
         } else {
-            let overflow = ops::word_read_unchecked(record, shape::INLINE + 1);
+            let overflow = ops::ptr_word_read(record_ptr, shape::INLINE + 1);
             let Some(overflow_id) = overflow.handle_id(K::Slots) else {
                 return Ok(false);
             };
-            let overflow_bytes = ops::entry_bytes_unchecked(heap, overflow_id);
+            let overflow_ptr = ops::handle_ptr_unchecked(heap, overflow_id);
             let at = index - shape::INLINE - 1;
             (
                 overflow,
                 overflow_id,
                 at,
-                ops::word_read_unchecked(overflow_bytes, at),
+                ops::ptr_word_read(overflow_ptr, at),
             )
         }
     } else if index <= shape::INLINE {
-        let Some(current) = ic::word_at(record, index) else {
+        let Some(current) = ic::word_at(record_bytes, index) else {
             return Ok(false);
         };
         (own, id, index, current)
     } else {
-        let Some(overflow) = ic::word_at(record, shape::INLINE + 1) else {
+        let Some(overflow) = ic::word_at(record_bytes, shape::INLINE + 1) else {
             return Ok(false);
         };
         let Some(overflow_id) = overflow.handle_id(K::Slots) else {
             return Ok(false);
         };
-        let Some(entry) = heap.entry_for(overflow_id, K::Slots) else {
+        let Ok(overflow_bytes) = heap.record_bytes(overflow, K::Slots) else {
             return Ok(false);
         };
         let at = index - shape::INLINE - 1;
-        let Some(current) = ic::word_at(heap.entry_bytes(entry)?, at) else {
+        let Some(current) = ic::word_at(overflow_bytes, at) else {
             return Ok(false);
         };
         (overflow, overflow_id, at, current)

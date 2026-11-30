@@ -167,12 +167,10 @@ impl Realm {
                 let (value, shape) = self.plan_arg(v, 0)?;
                 HostArg::Plan(value, shape)
             }
-            K::ArrayBuffer if !e.detached => {
-                let heap::Location::Large(b) = &e.loc else {
-                    unreachable!()
-                };
-                let bytes = b.clone();
-                self.state.heap.entry_mut(v)?.host_backing = true;
+            K::ArrayBuffer if !e.detached() => {
+                let id = v.handle_id(K::ArrayBuffer).unwrap();
+                let bytes = self.state.heap.shared_arc(id).unwrap().clone();
+                self.state.heap.entry_mut(v)?.set_host_backing(true);
                 HostArg::Bytes(bytes)
             }
             _ => return Err(heap::type_error()),

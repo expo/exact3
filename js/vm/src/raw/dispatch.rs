@@ -195,11 +195,11 @@ pub(super) fn index_of<const VALUE: bool>(v: V) -> Option<usize> {
 #[inline(always)]
 fn closure_func<const VALUE: bool, const OBJECT: bool>(heap: &Heap, id: u32) -> Option<u32> {
     let word = if OBJECT {
-        let bytes = ops::entry_bytes_unchecked(heap, id);
-        ops::word_read_unchecked(bytes, 0)
+        let ptr = ops::handle_ptr_unchecked(heap, id);
+        ops::ptr_word_read(ptr, 0)
     } else {
-        let entry = heap.entry_for(id, K::Closure)?;
-        ic::word_at(heap.entry_bytes(entry).ok()?, 0)?
+        heap.word_at_kind(V::handle(K::Closure, id), K::Closure, 0)
+            .ok()?
     };
     let bits = word.bits();
     if (bits >> 48) == 0x7ffc {

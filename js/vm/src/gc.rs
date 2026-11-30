@@ -1,5 +1,4 @@
 use super::*;
-use heap::Location;
 pub(super) fn mark_reserve(heap_bytes: usize) -> usize {
     (heap_bytes / 64 / 4).min(16_384)
 }
@@ -36,19 +35,14 @@ impl Marker<'_> {
             .heap
             .entries
             .get_mut(id as usize)
-            .and_then(Option::as_mut)
-            .filter(|e| e.kind == kind)
+            .filter(|e| e.occupied() && e.kind == kind)
         else {
             return false;
         };
-        if entry.marked {
+        if entry.marked() {
             return false;
         }
-        entry.marked = true;
-        if let Location::Small { page, slot, .. } = entry.loc {
-            self.heap.pages[page as usize].as_mut().unwrap().marked[slot as usize / 64] |=
-                1 << (slot % 64)
-        }
+        entry.set_marked(true);
         if self.stack.len() < self.limit {
             self.stack.push(id)
         } else {
@@ -61,16 +55,15 @@ impl Marker<'_> {
             self.heap
                 .entries
                 .get(id as usize)
-                .and_then(Option::as_ref)
-                .is_some_and(|e| e.kind == kind && e.marked)
+                .is_some_and(|e| e.occupied() && e.kind == kind && e.marked())
         })
     }
     fn scan(&mut self, id: u32) -> Run<()> {
-        let e = self.heap.entries[id as usize].as_mut().unwrap();
-        if e.scanned {
+        let e = &mut self.heap.entries[id as usize];
+        if e.scanned() {
             return Ok(());
         }
-        e.scanned = true;
+        e.set_scanned(true);
         let kind = e.kind;
         let side = e.side_tables;
         if side & heap::SIDE_ATTR != 0 {
@@ -92,8 +85,7 @@ impl Marker<'_> {
         if matches!(kind, K::ArrayBuffer | K::String | K::BigInt) {
             return Ok(());
         }
-        let entry = self.heap.entries[id as usize].as_ref().unwrap();
-        let count = self.heap.entry_bytes(entry)?.len() / 8;
+        let count = self.heap.entries[id as usize].len as usize / 8;
         for i in (0..count).step_by(64) {
             if i != 0 && i % 4096 == 0 {
                 self.visit()?;
@@ -101,8 +93,7 @@ impl Marker<'_> {
             let mut batch = [V::UNDEFINED; 64];
             let len = (count - i).min(batch.len());
             {
-                let entry = self.heap.entries[id as usize].as_ref().unwrap();
-                let bytes = self.heap.entry_bytes(entry)?;
+                let bytes = self.heap.slice_by_id(id);
                 let slice = &bytes[i * 8..(i + len) * 8];
                 for (out, chunk) in batch[..len].iter_mut().zip(slice.chunks_exact(8)) {
                     *out = V::word(u64::from_le_bytes(chunk.try_into().unwrap()));
@@ -149,10 +140,8 @@ impl Marker<'_> {
             self.overflow = false;
             for id in 0..self.heap.entries.len() {
                 self.visit()?;
-                if self.heap.entries[id]
-                    .as_ref()
-                    .is_some_and(|e| e.marked && !e.scanned)
-                {
+                let e = self.heap.entries[id];
+                if e.occupied() && e.marked() && !e.scanned() {
                     self.scan(id as u32)?
                 }
             }
@@ -224,18 +213,16 @@ impl Realm {
         for entry in &mut self.state.heap.entries {
             #[cfg(debug_assertions)]
             counts::bump(&self.state.counts.collector_slots, 1);
-            if let Some(e) = entry {
-                e.marked = false;
-                e.scanned = false;
+            if entry.occupied() {
+                entry.set_marked(false);
+                entry.set_scanned(false);
             }
         }
-        for page in &mut self.state.heap.pages {
-            #[cfg(debug_assertions)]
-            counts::bump(&self.state.counts.collector_slots, 1);
-            if let Some(p) = page {
-                p.marked.fill(0);
-            }
-        }
+        #[cfg(debug_assertions)]
+        counts::bump(
+            &self.state.counts.collector_slots,
+            self.state.heap.pages.len() as u64,
+        );
         // Only a schedule that writes symbol transitions visits shapes.
         let scan_all = self.seeded(counts::Seed::ShapeTableScan);
         #[cfg(debug_assertions)]
@@ -426,10 +413,11 @@ impl Realm {
         for id in 0..self.state.heap.entries.len() {
             #[cfg(debug_assertions)]
             counts::bump(&self.state.counts.collector_slots, 1);
-            let Some(e) = self.state.heap.entries[id].as_ref() else {
+            let e = self.state.heap.entries[id];
+            if !e.occupied() {
                 continue;
-            };
-            if !e.marked {
+            }
+            if !e.marked() {
                 let kind = e.kind;
                 let side = e.side_tables;
                 let id32 = id as u32;
@@ -467,6 +455,7 @@ impl Realm {
             }
         }
         heap.release_vacant(retained);
+        heap.compact_arenas();
         #[cfg(debug_assertions)]
         {
             self.surviving = self.surviving.max(self.charged());

@@ -114,7 +114,7 @@ impl Realm {
     }
     pub fn buffer_bytes(&self, buf: V) -> Run<&[u8]> {
         self.kind(buf, K::ArrayBuffer)?;
-        if self.state.heap.get(buf)?.detached {
+        if self.state.heap.get(buf)?.detached() {
             return Err(heap::type_error());
         }
         self.state.heap.bytes(buf)
@@ -225,10 +225,9 @@ impl Realm {
             let bytes = if cached.unavailable {
                 None
             } else {
-                let entry = heap
-                    .entry_for(cached.backing, K::ArrayBuffer)
+                heap.entry_for(cached.backing, K::ArrayBuffer)
                     .ok_or_else(heap::type_error)?;
-                Some(heap.entry_bytes(entry)?)
+                Some(heap.slice_by_id(cached.backing))
             };
             return Ok((cached.view, bytes));
         }
@@ -259,7 +258,7 @@ impl Realm {
         let entry = heap
             .entry_for(backing, K::ArrayBuffer)
             .ok_or_else(heap::type_error)?;
-        let bytes = heap.entry_bytes(entry)?;
+        let bytes = heap.slice_by_id(backing);
         let provider = self.typed()?;
         if view.tracking {
             let width = provider.width(view.kind).ok_or_else(heap::type_error)?;
@@ -268,7 +267,7 @@ impl Realm {
                 .checked_sub(view.offset as usize)
                 .map_or(0, |left| (left / width) as u32);
         }
-        let unavailable = entry.detached || !provider.valid(view, bytes.len(), false);
+        let unavailable = entry.detached() || !provider.valid(view, bytes.len(), false);
         if unavailable {
             view.length = 0;
         }
