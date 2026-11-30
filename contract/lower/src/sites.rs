@@ -81,7 +81,7 @@ pub struct Sites {
     pub actions: Vec<Declared>,
     pub(crate) timers: Vec<Span>,
     pub(crate) sequences: Vec<Span>,
-    /// Assignment ranges keyed by action index (high 32 bits) and StoreSlot offset.
+    /// Authored writes keyed by action index (high 32 bits) and instruction offset.
     pub writes: Vec<(u64, Span)>,
 }
 

@@ -1,0 +1,160 @@
+use crate::{
+    bundled, check_collection_port, lower_with_sites, origin::Origin, termination, theme, warnings,
+    CaptureSites, LowerError, Profile, Sites, MAX_REFUSALS,
+};
+use contract_analyze::Analysis;
+use contract_types::Checked;
+use exact_plan::{collection::CollectionPlan, Plan};
+use std::path::Path;
+
+/// Lower a checked file to a plan.
+pub fn lower(
+    checked: &Checked<'_>,
+    _analysis: &Analysis,
+    asset_root: Option<&Path>,
+) -> Result<Plan, LowerError> {
+    lower_all(checked, _analysis, asset_root, false, Profile::Web, None)
+        .map(|(plan, _)| plan)
+        .map_err(|mut all| all.swap_remove(0))
+}
+
+/// Lower, reporting every independent refusal: each element and each of its
+/// attributes is lowered whatever its siblings' fate (at most
+/// [`MAX_REFUSALS`]). `capture` selects the source sites to return;
+/// `profile` is the surface the plan is for. `warned` collects diagnostics using
+/// the same control appearance decisions as the plan.
+pub fn lower_all(
+    checked: &Checked<'_>,
+    analysis: &Analysis,
+    asset_root: Option<&Path>,
+    capture: impl Into<CaptureSites>,
+    profile: Profile,
+    warned: Option<&mut Vec<LowerError>>,
+) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
+    check_collection_port(checked.file).map_err(|error| vec![error])?;
+    lower_for_port(
+        checked,
+        analysis,
+        asset_root,
+        capture.into(),
+        profile,
+        warned,
+        None,
+    )
+}
+
+fn lower_for_port(
+    checked: &Checked<'_>,
+    analysis: &Analysis,
+    asset_root: Option<&Path>,
+    capture: CaptureSites,
+    profile: Profile,
+    warned: Option<&mut Vec<LowerError>>,
+    origin: Option<&mut Origin>,
+) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
+    if capture.is_mapped() && checked.expanded.instances.is_empty() {
+        return Err(vec![LowerError {
+            id: "lower-source-sites",
+            message: "mapped lowering needs source provenance from `check_all(file, true)`".into(),
+            span: checked.expanded.root.span,
+        }]);
+    }
+    let (mut asset_errors, asset_warnings) = asset_root
+        .filter(|_| !theme::retained::stops_at_retention())
+        .map(|root| bundled::check(&checked.expanded.root.view, root))
+        .unwrap_or_default();
+    let mut text_styles = warnings::TextStyles::new();
+    let result = lower_with_sites(
+        checked,
+        analysis,
+        asset_root,
+        capture,
+        profile,
+        warned.as_ref().map(|_| &mut text_styles),
+        origin,
+        #[cfg(test)]
+        None,
+    );
+    if let Some(out) = warned {
+        out.extend(warnings::with_text_styles(
+            checked,
+            &text_styles,
+            asset_warnings,
+        ));
+        termination::append_warnings(&result, checked, out);
+    }
+    // A control with no name (LLP 1172.024 V11) follows lowering's own refusals.
+    let unnamed = warnings::refusals(checked);
+    let result = match result {
+        Ok(built) if asset_errors.is_empty() && unnamed.is_empty() => Ok(built),
+        Ok(_) => Err(Vec::new()),
+        Err(errors) => Err(errors),
+    }
+    .map_err(|errors| {
+        asset_errors.extend(errors.into_iter().chain(unnamed));
+        asset_errors.truncate(MAX_REFUSALS);
+        asset_errors
+    });
+    result.map_err(theme::shown_errors)
+}
+/// The output of compiling for a target with the origin collection port.
+#[derive(Debug)]
+pub enum LoweredPlan {
+    /// Ordinary v6 plan, for a source with no collection declaration.
+    Ordinary(Plan),
+    /// Validated collection plan and its encoded selected envelope.
+    Collection(CollectionPlan, Vec<u8>),
+}
+
+/// Lower a checked GUI source for a target with the origin collection port.
+pub fn lower_with_collection_port(
+    checked: &Checked<'_>,
+    analysis: &Analysis,
+    asset_root: Option<&Path>,
+) -> Result<LoweredPlan, Vec<LowerError>> {
+    lower_selected(checked, analysis, asset_root, CaptureSites::None).map(|(plan, _)| plan)
+}
+
+/// Lower for the collection port and retain development provenance beside the plan.
+/// Call with source sites enabled in the type pass.
+pub fn lower_with_collection_port_mapped(
+    checked: &Checked<'_>,
+    analysis: &Analysis,
+    asset_root: Option<&Path>,
+) -> Result<(LoweredPlan, Sites), Vec<LowerError>> {
+    let (plan, sites) = lower_selected(checked, analysis, asset_root, CaptureSites::Mapped)?;
+    Ok((plan, sites.expect("mapped lowering produces source sites")))
+}
+
+fn lower_selected(
+    checked: &Checked<'_>,
+    analysis: &Analysis,
+    asset_root: Option<&Path>,
+    capture: CaptureSites,
+) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
+    let Some(mut origin) = Origin::new(checked.file)? else {
+        return lower_all(checked, analysis, asset_root, capture, Profile::Web, None)
+            .map(|(plan, sites)| (LoweredPlan::Ordinary(plan), sites));
+    };
+    lower_origin(checked, analysis, asset_root, capture, &mut origin)
+}
+
+pub(super) fn lower_origin(
+    checked: &Checked<'_>,
+    analysis: &Analysis,
+    asset_root: Option<&Path>,
+    capture: CaptureSites,
+    origin: &mut Origin,
+) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
+    let (plan, sites) = lower_for_port(
+        checked,
+        analysis,
+        asset_root,
+        capture,
+        Profile::Web,
+        None,
+        Some(origin),
+    )?;
+    let (plan, bytes) = origin.encode(plan)?;
+    Ok((LoweredPlan::Collection(plan, bytes), sites))
+}

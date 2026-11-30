@@ -401,6 +401,9 @@ fn compile_call(
     if !l.fns.contains_key(name) && contract_types::strings::is_text_call(name, scope) {
         return l.text_call(asm, args, span, scope, locals);
     }
+    if let Some(ty) = l.origin_status(asm, name, args, scope) {
+        return Ok(ty);
+    }
     if name == "failed" || name == "failure" {
         let [Expr::Ident(target, _)] = args else {
             return err(

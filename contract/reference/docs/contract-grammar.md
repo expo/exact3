@@ -243,4 +243,7 @@ plan; a host carries none.
 | `write name.remove(key)` | In an action, give one string key. |
 | `write result = name.put(Shape(…))` | Bind a distinct name to this write. Read it with `pending(result)`, `failed(result)` or `failure(result)`. The same prefix names an `add` or `remove` result. |
 | `for row in name` | Read a collection once, directly under `list virtualized=true` with literal `height` and `estimated-item-height`. The repeat uses the declared key. |
-| Target admission | Lowering refuses at the collection's declaration until a target carries the collection port. |
+| Target admission | The target must provide the collection port. A target without it refuses at the declaration. |
+| Action path | An action can reach at most eight writes in one turn. A branch contributes the larger arm and an action call contributes its callee's bound. Split a turn that needs more. |
+| Write status | `pending(result)` lasts until settlement. `failed(result)` tests whether the latest attempt was refused, and `failure(result)` supplies its reason. Use `current` on the collection itself. |
+| Write continuation | Use a named result and its status reads to show the outcome of a collection write. |

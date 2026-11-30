@@ -10,6 +10,12 @@ show its reason.
 | Remove a row | `write collectionName.remove(key)` with the row's string key. |
 | Observe a write | Bind a distinct result name with `write result = …`. Read `pending(result)`, `failed(result)` or `failure(result)` in the component. |
 
+A collection write reads state from the start of its turn and captures the
+value when the action reaches it. Several writes in one action form one edit and settle together. Split an
+action into separate turns if a path would write more than eight points.
+Show a named write's failure and keep the draft available for the next
+attempt. `pending(result)` stays true until the edit settles.
+
 ```contract
 shape Tag
   name: string

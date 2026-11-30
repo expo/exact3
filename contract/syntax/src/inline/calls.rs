@@ -181,6 +181,11 @@ fn any_call(body: &[Stmt], want: &dyn Fn(&Stmt) -> bool) -> bool {
 /// its own scope, and what could not be. Running it again changes nothing.
 pub fn expand_file(file: &File) -> (Cow<'_, File>, Vec<SyntaxError>) {
     let records = super::record_constructors(file);
+    let writes = file
+        .names
+        .collection_writes()
+        .map(|(span, _)| *span)
+        .collect();
     let mut out = Cow::Borrowed(file);
     let mut errors = Vec::new();
     for (ci, c) in file.components.iter().enumerate() {
@@ -192,6 +197,7 @@ pub fn expand_file(file: &File) -> (Cow<'_, File>, Vec<SyntaxError>) {
             actions: &c.actions,
             component: Some(c),
             records: &records,
+            writes: &writes,
             tags: ('s', 'v'),
             path: Vec::new(),
             fresh: 0,
@@ -217,6 +223,7 @@ pub fn expand_file(file: &File) -> (Cow<'_, File>, Vec<SyntaxError>) {
 pub(super) fn resolve(
     actions: &mut [Action],
     records: &BTreeSet<String>,
+    file: &File,
     errors: &mut Vec<SyntaxError>,
 ) {
     let marked = |s: &Stmt| matches!(s, Stmt::Call { action, .. } if action.starts_with(MARK));
@@ -224,10 +231,16 @@ pub(super) fn resolve(
         return;
     }
     let originals: Vec<Action> = actions.to_vec();
+    let writes = file
+        .names
+        .collection_writes()
+        .map(|(span, _)| *span)
+        .collect();
     let mut cx = Cx {
         actions: &originals,
         component: None,
         records,
+        writes: &writes,
         tags: ('t', 'u'),
         path: Vec::new(),
         fresh: 0,
@@ -378,6 +391,7 @@ struct Cx<'a> {
     /// Step 2 expands only the calls lifting marked.
     component: Option<&'a Component>,
     records: &'a BTreeSet<String>,
+    writes: &'a BTreeSet<Span>,
     /// The letters a callee's parameters and binders are renamed with:
     /// each step its own, so a name one step draws never spells another's.
     tags: (char, char),
@@ -515,6 +529,51 @@ impl Cx<'_> {
         }
     }
 
+    fn recursive_write(&self, start: usize) -> Option<Span> {
+        if self.writes.is_empty() {
+            return None;
+        }
+        let mut pending: Vec<_> = self.path[start..].iter().map(String::as_str).collect();
+        let mut seen = BTreeSet::new();
+        while let Some(name) = pending.pop() {
+            if !seen.insert(name) {
+                continue;
+            }
+            let Some(action) = self.actions.iter().find(|a| a.name == name) else {
+                continue;
+            };
+            let mut blocks = vec![action.body.as_slice()];
+            while let Some(block) = blocks.pop() {
+                for stmt in block {
+                    match stmt {
+                        Stmt::Command { name, span, .. } => {
+                            if self.writes.contains(span) {
+                                return Some(*span);
+                            }
+                            if self.component.is_some_and(|c| calls_own(c, name)) {
+                                pending.push(name);
+                            }
+                        }
+                        Stmt::Call { action, body, .. } => {
+                            pending.push(action.strip_prefix(MARK).unwrap_or(action));
+                            blocks.push(body);
+                        }
+                        Stmt::If {
+                            then, otherwise, ..
+                        } => {
+                            blocks.extend([otherwise.as_slice(), then.as_slice()]);
+                        }
+                        Stmt::Match { some, none, .. } => {
+                            blocks.extend([none.as_slice(), some.1.as_slice()]);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        None
+    }
+
     fn body(
         &mut self,
         callee: Option<&Action>,
@@ -533,7 +592,16 @@ impl Cx<'_> {
         if self.over {
             return Vec::new();
         }
-        if self.path.iter().any(|p| p == target) {
+        if let Some(start) = self.path.iter().position(|p| p == target) {
+            if let Some(write) = self.recursive_write(start) {
+                self.refuse(
+                    "syntax-collection-write-cycle",
+                    "a recursive call reaches this write; move the write to a bounded action"
+                        .into(),
+                    write,
+                );
+                return Vec::new();
+            }
             let mut way: Vec<&str> = self.path.iter().map(|p| shown(p)).collect();
             way.push(shown(target));
             let message = format!(

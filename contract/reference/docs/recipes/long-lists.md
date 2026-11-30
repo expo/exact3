@@ -7,6 +7,11 @@ Virtualize rows, each holding N cards (two here). The list has one direct keyed
 | --- | --- |
 | Origin collection (LLP 1172.026.006) | Put `for row in collectionName` directly under one `list virtualized=true` with literal `height` and `estimated-item-height`. The collection declaration supplies the row key. |
 
+On a target with the collection port, use `pending(collectionName)` while
+the collection opens and `current(collectionName)` when its current
+window is usable. Use `failed(collectionName)` and `failure(collectionName)`
+to show an open or read failure. The repeat reads the presented window.
+
 ```contract
 shape Product
   id: string

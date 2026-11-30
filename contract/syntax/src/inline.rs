@@ -379,7 +379,7 @@ fn expand_with_sites(
         root.actions.push(a);
         action_instances.push(instance);
     }
-    calls::resolve(&mut root.actions, &records, &mut ctx.errors);
+    calls::resolve(&mut root.actions, &records, file, &mut ctx.errors);
     let mut errors = called_errors;
     errors.append(&mut ctx.errors);
     let expanded = Expanded {

@@ -13,6 +13,9 @@
     { "name": "order", "codec": "bytes8" },
     { "name": "region", "codec": "idx:regions" },
     { "name": "pitch", "codec": "f64" },
+    { "name": "pending", "codec": "idx:slots" },
+    { "name": "current", "codec": "idx:slots" },
+    { "name": "failure", "codec": "idx:slots" },
     { "name": "sites", "codec": "sites32" }
   ],
   "site": [
@@ -20,6 +23,7 @@
     { "name": "statement_offset", "codec": "u32" },
     { "name": "operation", "codec": "operation" },
     { "name": "argument", "codec": "code" },
-    { "name": "result", "codec": "opt:slots" }
+    { "name": "result", "codec": "opt:slots" },
+    { "name": "pending", "codec": "opt:slots" }
   ]
 }

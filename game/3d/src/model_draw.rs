@@ -341,7 +341,10 @@ pub(super) mod animated {
             s.layers[2] > 0,
         ];
         r.shader_part(2, &pools.map(u32::from));
-        r.shader_part(3, &[]);
+        if r.records_selection() {
+            let sockets = a.motion.animation().borrow().sockets();
+            r.shader_part(3, if sockets { &[1] } else { &[] });
+        }
         let placeholder = encode(&Material::new([1.0, 0.0, 1.0]));
         assert_eq!(r.payload_record(&placeholder).index(), 1);
         for model in &mut s.models {

@@ -38,6 +38,10 @@ pub mod dataset;
 mod decorations;
 mod disabled_look;
 mod edits;
+mod entry;
+pub use entry::{
+    lower, lower_all, lower_with_collection_port, lower_with_collection_port_mapped, LoweredPlan,
+};
 mod error;
 pub mod expr;
 mod fetches;
@@ -66,6 +70,7 @@ pub mod motion;
 mod native;
 mod native_typed;
 mod nodes;
+mod origin;
 mod overflow;
 pub mod params;
 mod popover_surface;
@@ -229,6 +234,7 @@ pub(crate) struct Lowerer<'a> {
     pub theme: Vec<theme::ThemeEntry>,
     inherited_dials: Vec<(String, exact_forma::Kind)>,
     sites: Option<Sites>,
+    origin: Option<&'a mut origin::Origin>,
     text_styles: Option<&'a mut warnings::TextStyles>,
     pub types: &'a Types,
     sharing: sharing::Sharing<'a>,
@@ -356,76 +362,6 @@ impl From<LowerError> for Vec<LowerError> {
     }
 }
 
-/// Lower a checked file to a plan.
-pub fn lower(
-    checked: &Checked<'_>,
-    _analysis: &Analysis,
-    asset_root: Option<&Path>,
-) -> Result<Plan, LowerError> {
-    lower_all(checked, _analysis, asset_root, false, Profile::Web, None)
-        .map(|(plan, _)| plan)
-        .map_err(|mut all| all.swap_remove(0))
-}
-
-/// Lower, reporting every independent refusal: each element and each of its
-/// attributes is lowered whatever its siblings' fate (at most
-/// [`MAX_REFUSALS`]). `capture` selects the source sites to return;
-/// `profile` is the surface the plan is for. `warned` collects diagnostics using
-/// the same control appearance decisions as the plan.
-pub fn lower_all(
-    checked: &Checked<'_>,
-    analysis: &Analysis,
-    asset_root: Option<&Path>,
-    capture: impl Into<CaptureSites>,
-    profile: Profile,
-    warned: Option<&mut Vec<LowerError>>,
-) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
-    check_collection_port(checked.file).map_err(|error| vec![error])?;
-    let capture = capture.into();
-    if capture.is_mapped() && checked.expanded.instances.is_empty() {
-        return Err(vec![LowerError {
-            id: "lower-source-sites",
-            message: "mapped lowering needs source provenance from `check_all(file, true)`".into(),
-            span: checked.expanded.root.span,
-        }]);
-    }
-    let (mut asset_errors, asset_warnings) = asset_root
-        .filter(|_| !theme::retained::stops_at_retention())
-        .map(|root| bundled::check(&checked.expanded.root.view, root))
-        .unwrap_or_default();
-    let mut text_styles = warnings::TextStyles::new();
-    let result = lower_with_sites(
-        checked,
-        analysis,
-        asset_root,
-        capture,
-        profile,
-        warned.as_ref().map(|_| &mut text_styles),
-        #[cfg(test)]
-        None,
-    );
-    if let Some(out) = warned {
-        out.extend(warnings::with_text_styles(
-            checked,
-            &text_styles,
-            asset_warnings,
-        ));
-        termination::append_warnings(&result, checked, out);
-    }
-    // A control with no name (LLP 1172.024 V11) follows lowering's own refusals.
-    let unnamed = warnings::refusals(checked);
-    let result = match result {
-        Ok(built) if asset_errors.is_empty() && unnamed.is_empty() => Ok(built),
-        Ok(_) => Err(Vec::new()),
-        Err(errors) => Err(errors),
-    }
-    .map_err(|errors| {
-        asset_errors.extend(errors.into_iter().chain(unnamed));
-        asset_errors.truncate(MAX_REFUSALS);
-        asset_errors
-    });
-    result.map_err(theme::shown_errors)
-}
 #[rustfmt::skip] // Keep cfg-only hooks from moving linked panic locations.
 fn lower_with_sites(
     checked: &Checked<'_>,
@@ -434,6 +370,7 @@ fn lower_with_sites(
     capture: CaptureSites,
     profile: Profile,
     text_styles: Option<&mut warnings::TextStyles>,
+    origin: Option<&mut origin::Origin>,
     #[cfg(test)] svg_meter: Option<&mut sharing::SvgFold>,
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
     // An earlier compile's targets and roles go first: lowering may stop
@@ -459,6 +396,7 @@ fn lower_with_sites(
         inherited_dials: Vec::new(),
         sites: capture.is_mapped().then(|| Sites::declared(file, ex, capture)),
         text_styles,
+        origin,
         types,
         sharing: sharing::Sharing::new(ex),
         root,
@@ -659,6 +597,7 @@ fn lower_body(
     let refused = l.declare_keyframes(file);
     l.errors.extend(refused);
     l.declare_shapes(file)?;
+    l.declare_origin()?;
     // Ids for every declaration before any body, so bodies may reference any
     // of them; each starts with the one placeholder body its own replaces.
     let placeholder = l.b.constant(&Value::Unit);
@@ -785,6 +724,9 @@ fn lower_body(
         let mut asm = Asm::new();
         let mut locals = 0u16;
         let first = l.sites.as_ref().map_or(0, |s| s.writes.len());
+        if let Some(origin) = &mut l.origin {
+            origin.set_action(l.actions[i]);
+        }
         l.block(&mut asm, &a.body, &inner, &mut locals)?;
         let code = l.b.code(asm);
         if let Some(sites) = &mut l.sites {
@@ -1102,13 +1044,16 @@ impl<'a> Lowerer<'a> {
                 body,
                 span,
             } => {
-                let (subject, list_ty) = self.typed_code(list, scope, locals)?;
+                let (subject, list_ty) = self.origin_subject(list, scope, locals)?;
                 let mut inner = scope.clone();
                 inner.push_each_of(var, index.as_deref(), list_ty);
                 let key = self.expr_code(key, &inner, locals)?;
-                let (_r, arms) =
+                let (region, arms) =
                     self.b
                         .region(RegionKind::Each, parent, arm, order, subject, key, 1);
+                if let Some(origin) = &mut self.origin {
+                    origin.set_region(list, region);
+                }
                 if let Some(sites) = &mut self.sites {
                     sites.region(*tag, *span);
                 }

@@ -124,6 +124,14 @@ impl Lowerer<'_> {
             // Hosts receive records positionally, so the field names are sent
             // as arguments: `observe(name, Shape(a=x), sev)` becomes
             // `name, sev, "a", x`, and `observeAttributes(Shape(a=x))` becomes `"a", x`.
+            Stmt::Command { args, span, .. }
+                if self
+                    .origin
+                    .as_ref()
+                    .is_some_and(|origin| origin.has_write(*span)) =>
+            {
+                self.origin_write(asm, args, *span, scope, *locals)?;
+            }
             Stmt::Command { name, args, .. }
                 if name == "observe" || name == "observeAttributes" =>
             {

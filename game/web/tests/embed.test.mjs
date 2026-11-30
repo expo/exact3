@@ -17,7 +17,7 @@ test('the host and shipped script source stay within their ceilings', async () =
     if (/(^|\/)(dist(?:-kept)?|target|tests)\/|(^|\/)page\.mjs$/.test(file) || ['build.mjs', 'build-ledger.mjs', 'development-scan.mjs', 'pages.mjs', 'head.mjs', 'check.mjs', 'bun-pin.mjs', 'bundler-pin.mjs'].includes(file)) continue;
     shipped += await count(file);
   }
-  const ceiling = { host: 488 + 2, shipped: 1314 + 6 }; // the lifecycle restorations' lines, as build.mjs states
+  const ceiling = { host: 488 + 2, shipped: 1314 + 6 + 2 }; // the lifecycle restorations' lines and a failed start's two, as build.mjs states
   const accept = (host, shipped) => assert(host <= ceiling.host && shipped <= ceiling.shipped, `host ${host}/${ceiling.host}; shipped ${shipped}/${ceiling.shipped}`);
   accept(host, shipped);
   assert.throws(() => accept(ceiling.host + 1, shipped), /host/);
@@ -103,3 +103,27 @@ async function omitAtStart(seed) {
 }
 test('worker startup excludes every structural non-plain form', () => omitAtStart(false));
 test('seeded missing worker exclusions are refused', () => assert.rejects(omitAtStart(true)));
+
+// A whole packet can schedule a record before the start rejects: that record is not delivered, and
+// each packet's credit is returned, so a worker that outlives the failure is not left holding one.
+async function failedStart(seed) {
+  let source = (await readFile('game/web/embed.mjs', 'utf8')).replace(/^import .*$/gm, '').replace('export function mount', 'function mount');
+  if (seed) source = source.replace('if (failed) return credit();', '');
+  const frames = [], records = [], errors = [];
+  let rejectOpen, onPacket, credits = 0;
+  const open = (canvas, options) => { onPacket = options.onPacket; return new Promise((_, reject) => { rejectOpen = reject; }); };
+  const mount = new Function('open', 'publications', 'publication', 'requestAnimationFrame', `${source}; return mount;`)(open, { count: 'U32' }, () => ({ convert: value => value }), frame => frames.push(frame));
+  const handle = mount({}, { onRecord: record => records.push(record), onError: reason => errors.push(reason) });
+  onPacket([['count', 7, false]], () => credits++, { history: 1, complete: true });
+  rejectOpen(Error('no adapter'));
+  assert.equal(await handle.ready.catch(() => 'rejected'), 'rejected');
+  for (const frame of frames.splice(0)) frame();
+  onPacket([['count', 8, false]], () => credits++, { history: 1, complete: true });
+  for (const frame of frames.splice(0)) frame();
+  assert.deepEqual(records, [], 'no record after a start that failed');
+  assert.equal(credits, 2, 'each packet credit is returned');
+  assert.deepEqual(errors, ['Error: no adapter']);
+  assert.equal(handle.post('late'), false);
+}
+test('a start that fails delivers no record and returns each packet credit', () => failedStart(false));
+test('seeded delivery after a failed start is refused', () => assert.rejects(failedStart(true), /no record after a start that failed/));

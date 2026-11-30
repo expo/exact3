@@ -1,0 +1,431 @@
+//! Lower an origin collection alongside the ordinary plan (LLP 1172.026.006).
+
+use crate::{err, expr, LowerError, Lowerer};
+use contract_syntax::{
+    Attr, CollectionDecl, CollectionOp, CollectionWrite, Expr, File, Node, Span, Stmt,
+};
+use contract_types::{Scope, StatusRef, Ty};
+use exact_plan::{
+    asm::Asm,
+    collection::{CollectionPlan, Declaration, Operation, WriteSite, KEY_ASCENDING, ORIGIN},
+    ActionsId, Code, FieldsId, Opcode, Plan, RegionsId, SlotsId, TypesId, Value,
+};
+use std::collections::{HashMap, HashSet};
+
+type Outcome = (SlotsId, SlotsId);
+
+pub(super) struct Origin {
+    decl: CollectionDecl,
+    writes: HashMap<Span, CollectionWrite>,
+    reads: HashSet<Span>,
+    outcomes: HashMap<Span, Outcome>,
+    statuses: Option<(SlotsId, SlotsId, SlotsId)>,
+    types: Option<(TypesId, FieldsId, Option<TypesId>)>,
+    region: Option<RegionsId>,
+    pitch: Option<f64>,
+    sites: Vec<WriteSite>,
+    action: ActionsId,
+    #[cfg(test)]
+    work: work::Work,
+}
+
+impl Origin {
+    pub(super) fn new(file: &File) -> Result<Option<Self>, LowerError> {
+        if let Some((error, _)) = contract_types::collection_count_error(file.collections().iter())
+        {
+            return Err(LowerError {
+                id: error.id,
+                message: error.message,
+                span: error.span,
+            });
+        }
+        let Some(decl) = file.collections().first() else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            decl: decl.clone(),
+            writes: file
+                .names
+                .collection_writes()
+                .map(|(at, write)| (*at, write.clone()))
+                .collect(),
+            reads: file.names.collection_reads().iter().copied().collect(),
+            outcomes: HashMap::new(),
+            statuses: None,
+            types: None,
+            region: None,
+            pitch: None,
+            sites: Vec::new(),
+            action: ActionsId(0),
+            #[cfg(test)]
+            work: work::Work::default(),
+        }))
+    }
+
+    pub(super) fn encode(&mut self, plan: Plan) -> Result<(CollectionPlan, Vec<u8>), LowerError> {
+        let (Some(region), Some(pitch)) = (self.region, self.pitch) else {
+            return err(
+                "lower-collection-window",
+                "place one direct collection repeat under a virtualized list with literal estimated-item-height",
+                self.decl.span,
+            );
+        };
+        let (shape, key, _) = self.types.expect("the collection shape is lowered first");
+        let (pending, current, failure) = self.statuses.expect("status slots are allocated first");
+        let declaration = Declaration {
+            name: self.decl.name.clone(),
+            shape,
+            key,
+            authority: ORIGIN,
+            order: vec![KEY_ASCENDING],
+            region,
+            pitch,
+            pending,
+            current,
+            failure,
+            sites: std::mem::take(&mut self.sites),
+        };
+        #[cfg(test)]
+        {
+            self.work.encodes += 1;
+        }
+        CollectionPlan::from_plan(plan, declaration).map_err(|error| LowerError {
+            id: "lower-collection-plan",
+            message: error.to_string(),
+            span: self.decl.span,
+        })
+    }
+
+    fn is_window(&self, list: &Expr) -> bool {
+        self.reads.contains(&list.span())
+    }
+
+    pub(super) fn set_action(&mut self, action: ActionsId) {
+        self.action = action;
+    }
+
+    pub(super) fn has_write(&self, at: Span) -> bool {
+        self.writes.contains_key(&at)
+    }
+
+    pub(super) fn list_pitch(&mut self, attrs: &[Attr], children: &[Node]) {
+        if let [Node::Each { list, .. }] = children {
+            if self.is_window(list) {
+                self.pitch = attrs
+                    .iter()
+                    .rev()
+                    .find(|a| a.name == "estimated-item-height")
+                    .and_then(|a| crate::values::numeric_literal(&a.value));
+            }
+        }
+    }
+
+    pub(super) fn set_region(&mut self, list: &Expr, region: RegionsId) {
+        if self.is_window(list) {
+            self.region = Some(region);
+            #[cfg(test)]
+            {
+                self.work.window += 1;
+            }
+        }
+    }
+}
+
+impl Lowerer<'_> {
+    pub(super) fn declare_origin(&mut self) -> Result<(), LowerError> {
+        let Some(origin) = self.origin.take() else {
+            return Ok(());
+        };
+        self.prepare_origin(origin)?;
+        self.origin = Some(origin);
+        Ok(())
+    }
+
+    fn prepare_origin(&mut self, origin: &mut Origin) -> Result<(), LowerError> {
+        #[cfg(test)]
+        {
+            origin.work.declaration += 1;
+        }
+        let shape = self.ty_id(&Ty::Record(origin.decl.shape.clone()))?;
+        let mut names = Vec::new();
+        let mut seen = HashSet::new();
+        let mut add = false;
+        for action in &self.root.actions {
+            write_bound(&action.body, &origin.writes, 0, None, &mut |at, write| {
+                #[cfg(test)]
+                {
+                    origin.work.bounded_sites += 1;
+                }
+                add |= write.op == CollectionOp::Add;
+                if let Some((name, _)) = &write.result {
+                    if seen.insert(at) {
+                        names.push((at, name.clone()));
+                    }
+                }
+            })?;
+        }
+
+        let plan = self.b.plan();
+        let mut key = None;
+        let mut fields = Vec::new();
+        for id in plan.type_(shape).fields.iter() {
+            #[cfg(test)]
+            {
+                origin.work.schema_fields += 1;
+            }
+            let field = plan.field(id);
+            let name = plan.str(field.name);
+            if name == origin.decl.key {
+                key = Some(id);
+            } else if add {
+                fields.push((name.to_owned(), field.ty));
+            }
+        }
+        let key = key.expect("the type pass resolves the collection key");
+        let draft = add.then(|| {
+            let borrowed: Vec<_> = fields
+                .iter()
+                .map(|(name, ty)| (name.as_str(), *ty))
+                .collect();
+            self.b.record("#collection-add", &borrowed)
+        });
+        origin.types = Some((shape, key, draft));
+
+        let bool_ty = self.ty_id(&Ty::Bool)?;
+        let failure_ty = self.ty_id(&failure_type())?;
+        let yes = self.b.constant(&Value::Bool(true));
+        let no = self.b.constant(&Value::Bool(false));
+        let none = self.b.constant(&Value::Option(None));
+        let mut status = |name: &str, subject: &str, ty, init| {
+            #[cfg(test)]
+            {
+                origin.work.status_slots += 1;
+            }
+            self.b
+                .slot(&format!("#collection:{name}:{subject}"), ty, init)
+        };
+        let pending = status("pending", &origin.decl.name, bool_ty, yes);
+        let current = status("current", &origin.decl.name, bool_ty, no);
+        let failure = status("failure", &origin.decl.name, failure_ty, none);
+        origin.statuses = Some((pending, current, failure));
+        for (at, name) in names {
+            let pending = status("pending", &name, bool_ty, no);
+            let failure = status("failure", &name, failure_ty, none);
+            origin.outcomes.insert(at, (pending, failure));
+        }
+        Ok(())
+    }
+
+    pub(super) fn origin_subject(
+        &mut self,
+        list: &Expr,
+        scope: &Scope,
+        locals: u16,
+    ) -> Result<(Code, Ty), LowerError> {
+        if let Some(origin) = self.origin.as_ref().filter(|origin| origin.is_window(list)) {
+            let ty = Ty::List(Box::new(Ty::Record(origin.decl.shape.clone())));
+            let mut empty = Asm::new();
+            empty.list(0);
+            return Ok((self.b.code(empty), ty));
+        }
+        self.typed_code(list, scope, locals)
+    }
+
+    pub(super) fn origin_status(
+        &mut self,
+        asm: &mut Asm,
+        name: &str,
+        args: &[Expr],
+        scope: &Scope,
+    ) -> Option<Ty> {
+        let origin = self.origin.as_mut()?;
+        if !matches!(name, "pending" | "current" | "failed" | "failure") {
+            return None;
+        }
+        let [Expr::Ident(target, at)] = args else {
+            return None;
+        };
+        let slot = match scope.status_ref(target, *at, &self.types.shapes)? {
+            StatusRef::Collection(_) => {
+                let (pending, current, failure) = origin.statuses?;
+                match name {
+                    "pending" => pending,
+                    "current" => current,
+                    _ => failure,
+                }
+            }
+            StatusRef::Write(at) => {
+                let &(pending, failure) = origin.outcomes.get(&at)?;
+                if name == "pending" {
+                    pending
+                } else {
+                    failure
+                }
+            }
+            _ => return None,
+        };
+        #[cfg(test)]
+        {
+            origin.work.status_reads += 1;
+        }
+        asm.load_slot(slot);
+        if name == "failed" {
+            asm.simple(Opcode::None).simple(Opcode::Ne);
+        }
+        Some(if name == "failure" {
+            failure_type()
+        } else {
+            Ty::Bool
+        })
+    }
+
+    pub(super) fn origin_write(
+        &mut self,
+        asm: &mut Asm,
+        args: &[Expr],
+        at: Span,
+        scope: &Scope,
+        locals: u16,
+    ) -> Result<(), LowerError> {
+        let origin = self
+            .origin
+            .as_ref()
+            .expect("the write selected its collection");
+        let write = &origin.writes[&at];
+        let binding = origin.outcomes.get(&at).copied();
+        let action = origin.action;
+        let operation = match write.op {
+            CollectionOp::Add => Operation::Add,
+            CollectionOp::Put => Operation::Put,
+            CollectionOp::Remove => Operation::Remove,
+        };
+        let argument = match operation {
+            Operation::Add | Operation::Put => {
+                let (shape, _, draft) =
+                    origin.types.expect("the collection shape is lowered first");
+                let declaration = origin.decl.clone();
+                let without_key = operation == Operation::Add;
+                let ty = if without_key {
+                    draft.expect("add has a keyless type")
+                } else {
+                    shape
+                };
+                self.origin_record(&args[0], &declaration, ty, without_key, scope, locals)?
+            }
+            Operation::Remove => self.expr_code(&args[0], scope, locals)?,
+        };
+        let statement_offset = asm.position();
+        asm.simple(if binding.is_some() {
+            Opcode::None
+        } else {
+            Opcode::Unit
+        })
+        .simple(Opcode::Pop);
+        let origin = self.origin.as_mut().expect("write has a collection");
+        #[cfg(test)]
+        {
+            origin.work.sites += 1;
+        }
+        origin.sites.push(WriteSite {
+            action,
+            statement_offset,
+            operation,
+            argument,
+            result: binding.map(|(_, failure)| failure),
+            pending: binding.map(|(pending, _)| pending),
+        });
+        if let Some(sites) = &mut self.sites {
+            sites.writes.push((u64::from(statement_offset), at));
+        }
+        Ok(())
+    }
+
+    fn origin_record(
+        &mut self,
+        expr: &Expr,
+        decl: &CollectionDecl,
+        ty: TypesId,
+        without_key: bool,
+        scope: &Scope,
+        mut locals: u16,
+    ) -> Result<Code, LowerError> {
+        let Expr::Call(_, args, _) = expr else {
+            return err(
+                "lower-collection-argument",
+                "give the collection write a row constructor",
+                expr.span(),
+            );
+        };
+        let authored: HashMap<_, _> = args
+            .iter()
+            .filter_map(|arg| match arg {
+                Expr::NamedArg(name, value, _) => Some((name.as_str(), value.as_ref())),
+                _ => None,
+            })
+            .collect();
+        let fields = self.types.shapes.map[&decl.shape].clone();
+        let mut asm = Asm::new();
+        for (name, field_ty) in fields
+            .iter()
+            .filter(|(name, _)| !without_key || name != &decl.key)
+        {
+            #[cfg(test)]
+            {
+                self.origin.as_mut().unwrap().work.argument_fields += 1;
+            }
+            let Some(arg) = authored.get(name.as_str()) else {
+                return err(
+                    "lower-collection-argument",
+                    format!("supply the {name} field"),
+                    expr.span(),
+                );
+            };
+            let have = expr::compile(self, &mut asm, arg, scope, &mut locals)?;
+            crate::tagged_enums::coerce_id(&mut asm, &have, field_ty);
+        }
+        asm.record(ty);
+        Ok(self.b.code(asm))
+    }
+}
+
+fn failure_type() -> Ty {
+    Ty::Option(Box::new(Ty::Record("Failure".into())))
+}
+
+fn write_bound<'a>(
+    body: &[Stmt],
+    writes: &'a HashMap<Span, CollectionWrite>,
+    mut count: u8,
+    call: Option<Span>,
+    named: &mut impl FnMut(Span, &'a CollectionWrite),
+) -> Result<u8, LowerError> {
+    for statement in body {
+        count = match statement {
+            Stmt::If {
+                then, otherwise, ..
+            } => write_bound(then, writes, count, call, named)?
+                .max(write_bound(otherwise, writes, count, call, named)?),
+            Stmt::Match { some, none, .. } => write_bound(&some.1, writes, count, call, named)?
+                .max(write_bound(none, writes, count, call, named)?),
+            Stmt::Call { body, span, .. } => {
+                write_bound(body, writes, count, call.or(Some(*span)), named)?
+            }
+            Stmt::Command { span, .. } if writes.contains_key(span) => {
+                if count == 8 {
+                    return err(
+                        "lower-collection-write-limit",
+                        "an action can write at most eight points in one turn; split the turn",
+                        call.unwrap_or(*span),
+                    );
+                }
+                named(*span, &writes[span]);
+                count + 1
+            }
+            _ => count,
+        };
+    }
+    Ok(count)
+}
+
+#[cfg(test)]
+mod work;

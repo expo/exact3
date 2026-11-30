@@ -4,7 +4,7 @@ use exact_game_2d::Atlas;
 use exact_game_3d::{ModelAssets, Shadows, Shape, Solids};
 use exact_game_asset::model_picture::CLASSES;
 use exact_game_asset::{Cells, Entry, Kind, Place, Sampling, Shelf, catalogue};
-use exact_game_post::{Grade, Outline, Post, ToneMap, Vignette};
+use exact_game_post::{Bloom, Grade, Outline, Post, ToneMap, Vignette};
 
 /// The model picture pools, in the engine's order: each class bordered, then each unbordered.
 fn pools() -> Vec<(u32, u32)> {
@@ -88,6 +88,22 @@ pub fn enumerate(census: &mut Census) {
         "Post::builtins() is not the census's four effects; widen the census's effects"
     );
     post(census, &mut Vec::new());
+    let bloom = || {
+        Post::new()
+            .effect::<Vignette>()
+            .effect::<Bloom>()
+            .effect::<Grade>()
+    };
+    census.producer("post-bloom-builder", bloom());
+    census.producer(
+        "post-bloom-declared",
+        exact_game_post::post!(Vignette, Bloom, Grade),
+    );
+    census.producer("post-bloom-builder-lit", bloom().lit());
+    census.producer(
+        "post-bloom-declared-lit",
+        exact_game_post::post!(lit; Vignette, Bloom, Grade),
+    );
 }
 
 fn add_effect(p: Post, effect: u8) -> Post {

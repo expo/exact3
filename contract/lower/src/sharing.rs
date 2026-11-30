@@ -366,6 +366,7 @@ mod svg_cost {
                             crate::sites::CaptureSites::None,
                             crate::Profile::Web,
                             None,
+                            None,
                             Some(&mut fold),
                         )
                         .unwrap();

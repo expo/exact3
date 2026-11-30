@@ -6,7 +6,7 @@ const textBytes = value => new TextEncoder().encode(value).length;
 
 /** Mounts one built world and returns its non-waiting page boundary. */
 export function mount(canvas, options = {}) {
-  let closed = false, started = false, delivered = false, scheduled = false, calling = false, sequence = 0;
+  let closed = false, started = false, failed = false, delivered = false, scheduled = false, calling = false, sequence = 0;
   let next = {}, game, acknowledge, generation = 0, assembling = true;
   const converters = Object.fromEntries(Object.entries(publications).map(([name, shape]) => [name, publication(shape, name).convert]));
   const controller = new AbortController();
@@ -15,16 +15,18 @@ export function mount(canvas, options = {}) {
   const report = reason => { if (!closed) (options.onError ?? console.error)(String(reason)); };
   const refuse = reason => { options.onRefused?.(String(reason)); return false; };
   const settle = () => { if (started && delivered && !closed) resolveReady(true); };
+  const credit = () => { const done = acknowledge; acknowledge = undefined; done?.(); };
   const deliver = () => {
     scheduled = false;
     if (closed || assembling) return;
+    if (failed) return credit(); // a start that failed delivers no record; the worker still gets its credit
     sequence++; calling = true;
     try { options.onRecord?.({ ...next }, sequence); }
     catch (error) { report(error); }
-    finally { calling = false; const done = acknowledge; acknowledge = undefined; done?.(); delivered = true; settle(); }
+    finally { calling = false; credit(); delivered = true; settle(); }
   };
   const packet = (rows, done, { history, complete }) => {
-    if (closed) return done();
+    if (closed || failed) return done();
     if (history < generation) return done();
     if (history > generation) {
       acknowledge?.(); acknowledge = undefined;
@@ -46,7 +48,7 @@ export function mount(canvas, options = {}) {
   };
   const { keyTarget, onRecord: _, onError: __, onRefused: ___, ...args } = options;
   const opening = open(canvas, { ...args, keyTarget, signal: controller.signal, onPacket: packet, onError: options.onError && report });
-  opening.then(opened => { game = opened; started = true; settle(); }, error => { if (!closed) { if (!error.reported) report(error); rejectReady(error); } });
+  opening.then(opened => { game = opened; started = true; settle(); }, error => { if (!closed) { failed = true; if (!error.reported) report(error); rejectReady(error); } });
   const post = text => {
     if (closed) return refuse('the world is closed; fix: mount a world before posting');
     if (!started || !delivered) return refuse('the world is not ready; fix: wait for ready before posting');

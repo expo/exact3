@@ -28,28 +28,51 @@ fn notes(maxima: bool) -> (Plan, Declaration) {
     let outcome = b.option(failure);
     let none = b.constant(&Value::Option(None));
     let result = b.slot("saved", outcome, none);
+    let mutation_result = b.slot("response", outcome, none);
+    b.mutation("response", mutation_result, failure);
+    let bool_ty = b.primitive(TypeKind::Bool);
     let disabled = b.constant(&Value::Bool(false));
     let enabled = b.constant(&Value::Bool(true));
+    let pending = b.slot("notes.pending", bool_ty, enabled);
+    let current = b.slot("notes.current", bool_ty, disabled);
+    let collection_failure = b.slot("notes.failure", outcome, none);
+    let saved_pending = b.slot("saved.pending", bool_ty, disabled);
     let mut number_bytes = [0; 8];
     number_bytes[7] = Opcode::Unit as u8;
     let number = b.constant(&Value::Number(f64::from_le_bytes(number_bytes)));
+    let pitch = b.constant(&Value::Number(48.0));
+    b.string_enum(&["id".into()]);
     let root = b.node(0, None, None, 0, &[], &[], None);
     let list = b.node(
         4,
         Some(root),
         None,
         1,
-        &[BindingsRow {
-            kind: BindingKind::Prop,
-            id: 37, // Virtualized
-            expr: enabled,
-            written: true,
-        }],
+        &[
+            BindingsRow {
+                kind: BindingKind::Prop,
+                id: 37, // Virtualized
+                expr: enabled,
+                written: true,
+            },
+            BindingsRow {
+                kind: BindingKind::Prop,
+                id: 79, // Estimated item height
+                expr: pitch,
+                written: true,
+            },
+        ],
         &[],
         None,
     );
     b.region(RegionKind::When, Some(root), None, 0, disabled, unit, 2);
-    let (region, _) = b.region(RegionKind::Each, Some(list), None, 0, unit, unit, 1);
+    let mut empty = Asm::new();
+    empty.list(0);
+    let empty = b.code(empty);
+    let mut item_key = Asm::new();
+    item_key.load_item(0).field(0);
+    let item_key = b.code(item_key);
+    let (region, _) = b.region(RegionKind::Each, Some(list), None, 0, empty, item_key, 1);
     b.region(RegionKind::Each, Some(root), None, 2, number, unit, 1);
 
     let draft_shape = b.record("NoteDraft", &[("title", string)]);
@@ -61,19 +84,40 @@ fn notes(maxima: bool) -> (Plan, Declaration) {
     let edited = b.code(edit_code);
     let id = b.constant(&Value::str("id"));
     let mut action = Asm::new();
-    action.str(StrId(0));
+    action
+        .str(StrId(0))
+        .simple(Opcode::Pop)
+        .simple(Opcode::Unit)
+        .simple(Opcode::Pop);
     let body = b.code(action);
+    let mut named_action = Asm::new();
+    named_action
+        .str(StrId(0))
+        .simple(Opcode::Pop)
+        .simple(Opcode::None)
+        .simple(Opcode::Pop);
+    let named_body = b.code(named_action);
     let sites = [
         ("add", Operation::Add, draft, None),
         ("save", Operation::Put, edited, Some(result)),
         ("remove", Operation::Remove, id, None),
     ]
     .map(|(name, operation, argument, result)| WriteSite {
-        action: b.action(name, &[], &[], body),
-        statement_offset: 0,
+        action: b.action(
+            name,
+            &[],
+            if name == "add" {
+                std::slice::from_ref(&mutation_result)
+            } else {
+                &[]
+            },
+            if result.is_some() { named_body } else { body },
+        ),
+        statement_offset: 6,
         operation,
         argument,
         result,
+        pending: result.map(|_| saved_pending),
     });
     (
         b.finish().unwrap(),
@@ -85,6 +129,9 @@ fn notes(maxima: bool) -> (Plan, Declaration) {
             order: vec![KEY_ASCENDING],
             region,
             pitch: 48.0,
+            pending,
+            current,
+            failure: collection_failure,
             sites: sites.into(),
         },
     )
@@ -102,6 +149,9 @@ fn declaration_block(declarations: &[Declaration]) -> Vec<u8> {
             order,
             region,
             pitch,
+            pending,
+            current,
+            failure,
             sites,
         } = decl;
         w.string(name);
@@ -112,6 +162,9 @@ fn declaration_block(declarations: &[Declaration]) -> Vec<u8> {
         w.bytes(order);
         w.u32(region.0);
         w.f64(*pitch);
+        for id in [pending, current, failure] {
+            w.u32(id.0);
+        }
         w.u32(sites.len().try_into().unwrap());
         for site in sites {
             let WriteSite {
@@ -120,6 +173,7 @@ fn declaration_block(declarations: &[Declaration]) -> Vec<u8> {
                 operation,
                 argument: Code { offset, len },
                 result,
+                pending,
             } = site;
             w.u32(action.0);
             w.u32(*statement_offset);
@@ -127,6 +181,7 @@ fn declaration_block(declarations: &[Declaration]) -> Vec<u8> {
             w.u32(*offset);
             w.u32(*len);
             w.u32(result.map_or(u32::MAX, |id| id.0));
+            w.u32(pending.map_or(u32::MAX, |id| id.0));
         }
     }
     w.into_vec()
@@ -215,9 +270,47 @@ fn statement_cannot_be_shared_by_two_sites() {
 }
 
 #[test]
-fn result_slot_cannot_be_shared_by_two_sites() {
+fn result_slots_cannot_be_shared_by_different_operations() {
     assert_refused(Refusal::ResultSlot, |_, decl| {
         decl.sites[0].result = decl.sites[1].result;
+        decl.sites[0].pending = decl.sites[1].pending;
+    });
+}
+
+#[test]
+fn stripped_result_binding_is_refused_by_name() {
+    assert_refused(Refusal::ResultSlot, |_, decl| {
+        decl.sites[1].result = None;
+        decl.sites[1].pending = None;
+    });
+}
+
+#[test]
+fn a_collection_status_slot_cannot_be_shared() {
+    assert_refused(Refusal::StatusSlot, |_, decl| {
+        decl.pending = decl.current;
+    });
+}
+
+#[test]
+fn an_opening_slot_starts_pending() {
+    assert_refused(Refusal::StatusSlot, |plan, decl| {
+        plan.slots[decl.pending.0 as usize].init = plan.slot(decl.current).init;
+    });
+}
+
+#[test]
+fn a_write_pending_slot_starts_clear() {
+    assert_refused(Refusal::ResultSlot, |plan, decl| {
+        let id = decl.sites[1].pending.unwrap();
+        plan.slots[id.0 as usize].init = plan.slot(decl.pending).init;
+    });
+}
+
+#[test]
+fn a_collection_repeat_uses_the_port_window() {
+    assert_refused(Refusal::Region, |plan, decl| {
+        plan.regions[decl.region.0 as usize].subject = plan.region(RegionsId(0)).subject;
     });
 }
 
@@ -236,8 +329,8 @@ fn result_slot_requires_an_optional_failure() {
 }
 
 #[test]
-fn result_slot_requires_the_failure_fields() {
-    assert_refused(Refusal::ResultSlot, |plan, decl| {
+fn status_slots_require_the_failure_fields() {
+    assert_refused(Refusal::StatusSlot, |plan, decl| {
         let slot = plan.slot(decl.sites[1].result.unwrap());
         let first = plan.type_(plan.type_(slot.ty).elem.unwrap()).fields.start;
         plan.fields[first as usize].ty = type_id(plan, TypeKind::Number);
@@ -263,6 +356,113 @@ fn key_field_requires_string_type() {
     assert_refused(Refusal::Key, |plan, decl| {
         plan.fields[decl.key.0 as usize].ty = type_id(plan, TypeKind::Number);
     });
+}
+
+#[test]
+fn collection_key_excludes_string_enums() {
+    assert_refused(Refusal::Key, |plan, decl| {
+        plan.fields[decl.key.0 as usize].ty = TypesId(
+            plan.types
+                .iter()
+                .position(|ty| ty.kind == TypeKind::String && ty.fields.len > 0)
+                .unwrap() as u32,
+        );
+    });
+}
+
+#[test]
+fn collection_region_inherits_its_list_arm() {
+    assert_refused(Refusal::Region, |plan, decl| {
+        plan.regions[decl.region.0 as usize].arm = Some(ArmsId(0));
+    });
+}
+
+#[test]
+fn collection_pitch_matches_its_list_height_estimate() {
+    assert_refused(Refusal::Pitch, |_, decl| decl.pitch = 96.0);
+}
+
+#[test]
+fn a_mutation_cannot_write_a_collection_result_slot() {
+    assert_refused(Refusal::ResultSlot, |plan, decl| {
+        plan.mutations[0].slot = decl.sites[1].result.unwrap();
+    });
+}
+
+#[test]
+fn an_action_cannot_write_a_collection_pending_slot() {
+    assert_refused(Refusal::ResultSlot, |plan, decl| {
+        plan.writes[0].slot = decl.sites[1].pending.unwrap();
+    });
+}
+
+fn append_code(plan: &mut Plan, asm: Asm) -> Code {
+    let bytes = asm.finish();
+    let code = Code {
+        offset: plan.code.len() as u32,
+        len: bytes.len() as u32,
+    };
+    plan.code.to_mut().extend_from_slice(&bytes);
+    code
+}
+
+#[test]
+fn branching_argument_must_span_both_returns() {
+    let (mut plan, mut decl) = notes(false);
+    let mut asm = Asm::new();
+    let otherwise = asm.label();
+    let a = plan.strings.len() as u32;
+    plan.strings.extend(["a".into(), "b".into()]);
+    asm.bool(true)
+        .jump_if_false(otherwise)
+        .str(StrId(a))
+        .simple(Opcode::Return);
+    asm.place(otherwise).str(StrId(a + 1));
+    let whole = append_code(&mut plan, asm);
+    assert_eq!(whole.len, 19);
+    let control = CollectionPlan::encode(&plan, std::slice::from_ref(&decl)).unwrap();
+    let (_, body) = split(&control);
+    let actual = [
+        whole,
+        Code {
+            offset: whole.offset,
+            len: 13,
+        },
+        Code {
+            offset: whole.offset + 13,
+            len: 6,
+        },
+    ]
+    .map(|code| {
+        decl.sites[2].argument = code;
+        (
+            CollectionPlan::encode(&plan, std::slice::from_ref(&decl)).err(),
+            CollectionPlan::decode(
+                &envelope(&declaration_block(std::slice::from_ref(&decl)), body),
+                Admission::Open,
+            )
+            .err(),
+        )
+    });
+    let bad = || Some(named(Refusal::Argument));
+    assert_eq!(actual, [(None, None), (bad(), bad()), (bad(), bad())]);
+}
+
+#[test]
+fn argument_parameter_bounds_match_the_ordinary_action_validator() {
+    let (mut plan, mut decl) = notes(false);
+    let mut asm = Asm::new();
+    asm.load_param(0);
+    let code = append_code(&mut plan, asm);
+    let action = decl.sites[2].action;
+    let mut ordinary = plan.clone();
+    assert_eq!(ordinary.action(action).params.len, 0);
+    ordinary.actions[action.0 as usize].body = code;
+    assert_eq!(Plan::decode(&ordinary.encode()), Ok(ordinary));
+
+    decl.sites[2].argument = code;
+    let bytes = CollectionPlan::encode(&plan, &[decl]).unwrap();
+    assert!(CollectionPlan::decode(&bytes, Admission::Open).is_ok());
 }
 
 #[test]
@@ -345,8 +545,8 @@ fn collection_envelope_roundtrips_the_notes_declaration() {
         );
         let (block, body) = split(&bytes);
         assert_eq!(block, declaration_block(&[decl]));
-        assert_eq!(block.len(), 100);
-        assert_eq!(bytes.len() - body.len(), 120);
+        assert_eq!(block.len(), 124);
+        assert_eq!(bytes.len() - body.len(), 144);
         let original = plan.encode();
         assert_eq!(body.len(), original.len());
         let differences: Vec<_> = original
@@ -564,16 +764,12 @@ fn malformed_envelopes_are_refused_before_the_body() {
 #[test]
 fn site_count_is_independent_of_the_turn_limit() {
     let (mut plan, mut decl) = notes(false);
-    let mut later_site = decl.sites[0].clone();
-    later_site.statement_offset = plan.action(later_site.action).body.len - 1;
-    for mut site in decl.sites.clone().into_iter().cycle().take(5) {
+    for mut site in decl.sites.clone().into_iter().cycle().take(6) {
         let action = plan.action(site.action).clone();
         site.action = ActionsId(plan.actions.len() as u32);
-        site.result = None;
         plan.actions.push(action);
         decl.sites.push(site);
     }
-    decl.sites.push(later_site);
     assert_eq!(decl.sites.len(), 9);
     let bytes = CollectionPlan::encode(&plan, std::slice::from_ref(&decl)).unwrap();
     assert_eq!(

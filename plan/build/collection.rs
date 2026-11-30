@@ -50,6 +50,15 @@ pub(super) fn generate(schema: &Schema) {
     write_operations(&mut out, &table.operations);
     write_codec(&mut out, "Declaration", &table.declaration, true);
     write_codec(&mut out, "WriteSite", &table.site, false);
+    let site_width: usize = table
+        .site
+        .iter()
+        .map(|field| match field.codec.as_str() {
+            "operation" => 1,
+            codec => codec_width(&parse_codec(codec)),
+        })
+        .sum();
+    writeln!(out, "const SITE_WIDTH: usize = {site_width};").unwrap();
     write_body_layout(&mut out, schema);
     let dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo output directory"));
     fs::write(dir.join("collection.rs"), out).expect("write the selected collection format");
@@ -121,6 +130,17 @@ fn write_body_layout(out: &mut String, schema: &Schema) {
         .map(|field| field.codec == "string")
         .collect();
     writeln!(out, "const HEADER_STRINGS: &[bool] = &{header:?};").unwrap();
+    let header_slots: Vec<_> = schema
+        .header
+        .iter()
+        .enumerate()
+        .filter_map(|(index, field)| (field.codec == "opt:slots").then_some(index))
+        .collect();
+    writeln!(
+        out,
+        "const HEADER_SLOT_FIELDS: &[usize] = &{header_slots:?};"
+    )
+    .unwrap();
     let nodes = schema
         .tables
         .iter()
@@ -146,6 +166,8 @@ fn write_body_layout(out: &mut String, schema: &Schema) {
         ),
         ("fields", &[("ty", "idx:types")][..]),
         ("slots", &[("owner", "opt:arms")][..]),
+        ("mutations", &[("slot", "idx:slots")][..]),
+        ("writes", &[("slot", "idx:slots")][..]),
         ("actions", &[("body", "code")][..]),
         (
             "regions",
@@ -189,13 +211,18 @@ fn write_body_layout(out: &mut String, schema: &Schema) {
         .expect("kernel List node");
     let list = u8::try_from(list["id"].as_u64().unwrap()).expect("List node ordinal");
     writeln!(out, "const LIST_NODE: u8 = {list};").unwrap();
-    let prop = kernel["props"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["name"] == "virtualized")
-        .expect("kernel virtualized property");
-    assert_eq!(prop["kind"], "bool");
-    let prop = u16::try_from(prop["id"].as_u64().unwrap()).expect("virtualized property ordinal");
-    writeln!(out, "const VIRTUALIZED_PROP: u16 = {prop};").unwrap();
+    for (name, kind, constant) in [
+        ("virtualized", "bool", "VIRTUALIZED_PROP"),
+        ("estimatedItemHeight", "float", "ESTIMATED_ITEM_HEIGHT_PROP"),
+    ] {
+        let prop = kernel["props"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == name)
+            .unwrap_or_else(|| panic!("missing kernel property {name}"));
+        assert_eq!(prop["kind"], kind);
+        let prop = u16::try_from(prop["id"].as_u64().unwrap()).expect("kernel property ordinal");
+        writeln!(out, "const {constant}: u16 = {prop};").unwrap();
+    }
 }
