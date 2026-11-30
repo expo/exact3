@@ -10,7 +10,7 @@
 use crate::{
     dispatch::Word,
     heap::{Heap, Location, CLASSES, PAGE, SPARE_HEADER},
-    HandleKind, JsValue as V,
+    Frame, HandleKind, JsValue as V,
 };
 use std::sync::Arc;
 
@@ -238,5 +238,50 @@ pub(super) fn object_word_write_unchecked(heap: &mut Heap, id: u32, word_idx: us
             }
             Location::PlanText(_) => debug_assert!(false, "object word write on PlanText"),
         }
+    }
+}
+
+// OBLIGATION U14 [c] thm_u14_frame_push: frames.len() < frames.capacity() -> ptr.add(frames.len()) is writable inside Vec allocation and len + 1 <= capacity
+#[inline(always)]
+pub(super) fn frame_push_unchecked(frames: &mut Vec<Frame>, frame: Frame) {
+    let len = frames.len();
+    debug_assert!(len < frames.capacity());
+    unsafe {
+        frames.as_mut_ptr().add(len).write(frame);
+        frames.set_len(len + 1);
+    }
+}
+
+// OBLIGATION U15 [c] thm_u15_frame_pop: depth > fast_return_floor >= boundary + 1 >= 1 -> frames.len() >= 2 /\ frames[len - 1] and frames[len - 2] are initialized
+#[inline(always)]
+pub(super) fn frame_pop_ordinary_unchecked(frames: &mut Vec<Frame>) -> Option<(Frame, &Frame)> {
+    let len = frames.len();
+    debug_assert!(len >= 2);
+    unsafe {
+        let new_len = len - 1;
+        let top_ptr = frames.as_ptr().add(new_len);
+        if (*top_ptr).iterator_result() {
+            return None;
+        }
+        let popped = top_ptr.read();
+        frames.set_len(new_len);
+        let caller = &*frames.as_ptr().add(new_len - 1);
+        Some((popped, caller))
+    }
+}
+
+// OBLIGATION U16 [a] thm_u16_regs_fill: start <= regs.len() /\ start <= end <= regs.capacity() -> [start, end) is writable inside Vec allocation and all [0, end) are initialized
+#[inline(always)]
+pub(super) fn regs_fill_undef_and_set_len(regs: &mut Vec<V>, start: usize, end: usize) {
+    debug_assert!(start <= regs.len() && start <= end && end <= regs.capacity());
+    unsafe {
+        let base = regs.as_mut_ptr();
+        let mut p = base.add(start);
+        let stop = base.add(end);
+        while p < stop {
+            p.write(V::UNDEFINED);
+            p = p.add(1);
+        }
+        regs.set_len(end);
     }
 }

@@ -28,10 +28,13 @@ def entries : List Entry := [
   { id := "U10", category := "d", rustFn := "decode_value", rustLine := 113, theoremName := "thm_u10_decode_value", statement := "valid_value(v) -> tags exhaustive /\\ (tag==0x7ffb => low_byte <= 1) /\\ (tag==0x7ffd => kind_byte < 35) /\\ decode(encode(x)) == x" },
   { id := "U11", category := "e", rustFn := "entry_bytes_unchecked", rustLine := 142, theoremName := "thm_u11_entry_bytes", statement := "live_handle(heap, id) -> id < entries.len() /\\ entries[id].is_some() /\\ valid_location(entry.loc, heap)" },
   { id := "U12", category := "e", rustFn := "word_read_unchecked", rustLine := 182, theoremName := "thm_u12_word_read", statement := "valid_record_layout(entry, bytes) /\\ guarded_slot(word_idx) -> (word_idx + 1) * 8 <= bytes.len()" },
-  { id := "U13", category := "e", rustFn := "object_word_write_unchecked", rustLine := 196, theoremName := "thm_u13_word_write", statement := "live_handle(heap, id) /\\ valid_object_layout /\\ guarded_own_slot(word_idx) -> (word_idx + 1) * 8 <= record_len (after Arc::make_mut)" }
+  { id := "U13", category := "e", rustFn := "object_word_write_unchecked", rustLine := 196, theoremName := "thm_u13_word_write", statement := "live_handle(heap, id) /\\ valid_object_layout /\\ guarded_own_slot(word_idx) -> (word_idx + 1) * 8 <= record_len (after Arc::make_mut)" },
+  { id := "U14", category := "c", rustFn := "frame_push_unchecked", rustLine := 249, theoremName := "thm_u14_frame_push", statement := "frames.len() < frames.capacity() -> ptr.add(frames.len()) is writable inside Vec allocation and len + 1 <= capacity" },
+  { id := "U15", category := "c", rustFn := "frame_pop_ordinary_unchecked", rustLine := 260, theoremName := "thm_u15_frame_pop", statement := "depth > fast_return_floor >= boundary + 1 >= 1 -> frames.len() >= 2 /\\ frames[len - 1] and frames[len - 2] are initialized" },
+  { id := "U16", category := "a", rustFn := "regs_fill_undef_and_set_len", rustLine := 277, theoremName := "thm_u16_regs_fill", statement := "start <= regs.len() /\\ start <= end <= regs.capacity() -> [start, end) is writable inside Vec allocation and all [0, end) are initialized" }
 ]
 
-theorem entry_count : entries.length = 13 := by rfl
+theorem entry_count : entries.length = 16 := by rfl
 
 -- Elaboration-time binding to every required theorem in ExactJsRaw.Obligations.
 theorem check_U01 : True := by
@@ -72,6 +75,15 @@ theorem check_U12 : True := by
   trivial
 theorem check_U13 : True := by
   have _ := @ExactJsRaw.Obligations.thm_u13_word_write
+  trivial
+theorem check_U14 : True := by
+  have _ := @ExactJsRaw.Obligations.thm_u14_frame_push
+  trivial
+theorem check_U15 : True := by
+  have _ := @ExactJsRaw.Obligations.thm_u15_frame_pop
+  trivial
+theorem check_U16 : True := by
+  have _ := @ExactJsRaw.Obligations.thm_u16_regs_fill
   trivial
 
 end ExactJsRaw.Manifest

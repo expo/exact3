@@ -427,4 +427,42 @@ theorem thm_u13_word_write (h : HeapState) (id : Nat) (k : Value.HandleKind)
       omega
   | planText _ => trivial
 
+-- ============================================================================
+-- (f) Frame stack and register-window operations (U14..U16)
+-- ============================================================================
+
+/-- U14 [c] (`ops.rs::frame_push_unchecked`): when `len < cap`, writing one
+    `Frame` at index `len` and advancing length to `len + 1` stays within
+    the vector's allocation (`len < cap` and `len + 1 ≤ cap`). -/
+theorem thm_u14_frame_push (len cap : Nat) (h : len < cap) :
+    len < cap ∧ len + 1 ≤ cap := by
+  exact ⟨h, h⟩
+
+/-- U15 [c] (`ops.rs::frame_pop_ordinary_unchecked`): when `depth > floor` and
+    `floor ≥ boundary + 1`, `depth ≥ 2`, so both the popped frame index
+    `depth - 1` and the restored caller frame index `depth - 2` are strictly
+    below `depth` (and `depth - 2 < depth - 1`). -/
+theorem thm_u15_frame_pop (depth floor boundary : Nat)
+    (hfloor : boundary + 1 ≤ floor) (hdepth : floor < depth) :
+    2 ≤ depth ∧ depth - 1 < depth ∧ depth - 2 < depth - 1 := by
+  omega
+
+/-- U16 [a] (`ops.rs::regs_fill_undef_and_set_len`): when `start ≤ curLen`,
+    `start ≤ end`, and `end ≤ cap`, every index written in `[start, end)` is
+    `< cap`, and every index `i < end` is either already initialized
+    (`i < start ≤ curLen`) or initialized by the fill (`start ≤ i < end`),
+    with resulting length `end ≤ cap`. -/
+theorem thm_u16_regs_fill (curLen start endIdx cap : Nat)
+    (hs : start ≤ curLen) (_hse : start ≤ endIdx) (hec : endIdx ≤ cap) :
+    endIdx ≤ cap ∧
+    (∀ i, start ≤ i → i < endIdx → i < cap) ∧
+    (∀ i, i < endIdx → i < curLen ∨ (start ≤ i ∧ i < endIdx)) := by
+  refine ⟨hec, ?_, ?_⟩
+  · intro i _ hi
+    omega
+  · intro i hi
+    by_cases hlt : i < start
+    · left; omega
+    · right; omega
+
 end ExactJsRaw.Obligations

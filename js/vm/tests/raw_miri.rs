@@ -359,3 +359,131 @@ fn miri_warm_fuel_cuts_match_safe() {
         assert_eq!(run_cut(Core::All), run_cut(Core::Safe), "fuel cut {fuel}");
     }
 }
+
+#[test]
+fn miri_calls_and_frame_stack_obligations() {
+    // Exercises U14 (frame_push_unchecked), U15 (frame_pop_ordinary_unchecked),
+    // U16 (regs_fill_undef_and_set_len) across windowed 0/1/3/8-arg calls,
+    // copying Op::Call, recursion growing frames/regs capacity, and fuel cuts.
+    let mut main = Function::new("main", 14);
+    main.emit(Op::NewClosure, &[0, 1, 0, 0]); // f0 (windowed, 0 args)
+    main.emit(Op::NewClosure, &[1, 2, 0, 0]); // f3 (windowed, 3 args)
+    main.emit(Op::NewClosure, &[2, 3, 0, 0]); // rec (windowed recursion)
+    main.emit(Op::NewClosure, &[3, 4, 0, 0]); // fcopy (Op::Call)
+
+    // Call f0() twice (warm MRU cache + capacity reuse)
+    main.emit(Op::LoadUndef, &[5]);
+    main.emit(Op::CallMethod, &[4, 0, 5, 6, 0]);
+    main.emit(Op::LoadUndef, &[5]);
+    main.emit(Op::CallMethod, &[5, 0, 5, 6, 0]);
+    main.emit(Op::Add, &[4, 4, 5]);
+
+    // Call f3(10, 20, 30) then f3(10) (missing args must be undefined)
+    main.emit(Op::LoadUndef, &[5]);
+    main.emit(Op::LoadInt, &[6, 10]);
+    main.emit(Op::LoadInt, &[7, 20]);
+    main.emit(Op::LoadInt, &[8, 30]);
+    main.emit(Op::CallMethod, &[5, 1, 5, 6, 3]);
+    main.emit(Op::Add, &[4, 4, 5]);
+
+    main.emit(Op::LoadUndef, &[5]);
+    main.emit(Op::LoadInt, &[6, 10]);
+    main.emit(Op::CallMethod, &[5, 1, 5, 6, 1]);
+    main.emit(Op::Add, &[4, 4, 5]);
+
+    // Call rec(12) to grow both frames and regs capacities past initial Vec sizes
+    main.emit(Op::LoadUndef, &[5]);
+    main.emit(Op::LoadInt, &[6, 12]);
+    main.emit(Op::CallMethod, &[5, 2, 5, 6, 1]);
+    main.emit(Op::Add, &[4, 4, 5]);
+
+    // Copying Op::Call fcopy(7, 9)
+    main.emit(Op::LoadInt, &[6, 7]);
+    main.emit(Op::LoadInt, &[7, 9]);
+    main.emit(Op::Call, &[5, 3, 6, 2]);
+    main.emit(Op::Add, &[4, 4, 5]);
+    main.emit(Op::Return, &[4]);
+
+    // f0(): return 1
+    let mut f0 = Function::new("", 2);
+    f0.emit(Op::LoadInt, &[1, 1]);
+    f0.emit(Op::Return, &[1]);
+
+    // f3(a, b, c): return a + (b === undefined ? 100 : b) + (c === undefined ? 200 : c)
+    let mut f3 = Function::new("", 8);
+    f3.emit(Op::LoadUndef, &[4]);
+    f3.emit(Op::StrictEq, &[5, 2, 4]);
+    let j1 = f3.emit_wide(Op::JumpIfFalse, &[5, 0]);
+    f3.emit(Op::LoadInt, &[2, 100]);
+    let t1 = f3.code.len() as u32;
+    patch_jif(&mut f3, j1, t1);
+    f3.emit(Op::StrictEq, &[5, 3, 4]);
+    let j2 = f3.emit_wide(Op::JumpIfFalse, &[5, 0]);
+    f3.emit(Op::LoadInt, &[3, 200]);
+    let t2 = f3.code.len() as u32;
+    patch_jif(&mut f3, j2, t2);
+    f3.emit(Op::Add, &[6, 1, 2]);
+    f3.emit(Op::Add, &[6, 6, 3]);
+    f3.emit(Op::Return, &[6]);
+
+    // rec(n): n === 0 ? 1 : 1 + rec(n - 1)
+    let mut rec = Function::new("", 6);
+    rec.emit(Op::LoadInt, &[2, 0]);
+    rec.emit(Op::StrictEq, &[3, 1, 2]);
+    let jbase = rec.emit_wide(Op::JumpIfFalse, &[3, 0]);
+    rec.emit(Op::LoadInt, &[4, 1]);
+    rec.emit(Op::Return, &[4]);
+    let recur = rec.code.len() as u32;
+    patch_jif(&mut rec, jbase, recur);
+    rec.emit(Op::LoadInt, &[2, 1]);
+    rec.emit(Op::Sub, &[4, 1, 2]);
+    rec.emit(Op::LoadClosure, &[2]);
+    rec.emit(Op::LoadUndef, &[3]);
+    rec.emit(Op::CallMethod, &[3, 2, 3, 4, 1]);
+    rec.emit(Op::LoadInt, &[2, 1]);
+    rec.emit(Op::Add, &[3, 3, 2]);
+    rec.emit(Op::Return, &[3]);
+
+    // fcopy(a, b): return a + b (note Op::Call has no receiver: r0=a, r1=b)
+    let mut fcopy = Function::new("", 4);
+    fcopy.emit(Op::Add, &[2, 0, 1]);
+    fcopy.emit(Op::Return, &[2]);
+
+    let artifact = BytecodeArtifact::new(vec![main, f0, f3, rec, fcopy]);
+    let code = Realm::verify_bytecode(&artifact.encode()).unwrap();
+
+    let run = |core: Core, fuel: u64| {
+        let mut r = Realm::new(
+            Limits {
+                call_fuel: fuel,
+                ..Default::default()
+            },
+            Default::default(),
+        )
+        .with_core(core);
+        r.load(code.clone()).unwrap();
+        let out = r.start_call("main", &[], &[], &Shape::Number, &mut NoHost);
+        (format!("{out:?}"), r.fuel_spent(), r.charged_bytes())
+    };
+    let expected = run(Core::Safe, 100_000);
+    assert!(
+        expected.0.contains("401"),
+        "unexpected answer: {expected:?}"
+    );
+    for core in [Core::All, Core::Ptrs, Core::Regs] {
+        assert_eq!(run(core, 100_000), expected, "core {core:?} differed");
+    }
+    // Fuel cuts inside nested windowed/copying calls
+    for fuel in [
+        0,
+        5,
+        15,
+        35,
+        65,
+        95,
+        expected.1.saturating_sub(1),
+        expected.1,
+    ] {
+        assert_eq!(run(Core::All, fuel), run(Core::Safe, fuel), "fuel {fuel}");
+    }
+}

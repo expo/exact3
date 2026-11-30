@@ -239,6 +239,24 @@ enum LoopExit {
     Thrown(Thrown, u32),
 }
 
+#[cold]
+#[inline(never)]
+fn push_frame_cold(frames: &mut Vec<Frame>, frame: Frame) {
+    frames.push(frame);
+}
+
+#[cold]
+#[inline(never)]
+fn grow_regs_undef(regs: &mut Vec<V>, clear_start: usize, end: usize) {
+    let top = regs.len();
+    if clear_start < top {
+        regs[clear_start..top].fill(V::UNDEFINED);
+    }
+    if end > top {
+        regs.resize(end, V::UNDEFINED);
+    }
+}
+
 #[inline(never)]
 fn push_copy_call(
     realm: &mut Realm,
@@ -709,31 +727,39 @@ pub(super) fn run<
                 let opcode = word.opcode();
                 if opcode == dispatch::RETURN && !call_seeded {
                     let depth = realm.frames.len();
-                    if depth > fast_return_floor && !realm.frames.last().unwrap().iterator_result()
-                    {
-                        let ret_val = fp.get(word.a());
-                        let popped = realm.frames.pop().unwrap();
-                        let (pbase, ptop) = (popped.base(), popped.top as usize);
-                        realm.regs.truncate(ptop);
-                        if pbase < ptop && !realm.seeded(counts::Seed::StaleCallArgument) {
-                            realm.regs[pbase..ptop].fill(V::UNDEFINED);
+                    if depth > fast_return_floor {
+                        if let Some((popped, caller)) =
+                            ops::frame_pop_ordinary_unchecked(&mut realm.frames)
+                        {
+                            let ret_val = fp.get(word.a());
+                            let (pbase, ptop) = (popped.base(), popped.top as usize);
+                            func = caller.func;
+                            base = caller.base();
+                            closure = caller.closure;
+                            let caller_pc = caller.pc as usize;
+                            if pbase < ptop && !realm.seeded(counts::Seed::StaleCallArgument) {
+                                if REGS {
+                                    ops::regs_fill_undef_and_set_len(&mut realm.regs, pbase, ptop);
+                                } else {
+                                    realm.regs.truncate(ptop);
+                                    realm.regs[pbase..ptop].fill(V::UNDEFINED);
+                                }
+                            } else {
+                                realm.regs.truncate(ptop);
+                            }
+                            body = if FETCH {
+                                ops::table_get(&p.functions, func as usize)
+                            } else {
+                                &p.functions[func as usize]
+                            };
+                            code_base = body.code.as_ptr();
+                            ip = ops::code_ptr_seek(code_base, caller_pc);
+                            fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
+                            if popped.dest != call::DISCARD {
+                                fp.set(popped.dest as usize, ret_val);
+                            }
+                            continue;
                         }
-                        let caller = realm.frames.last().unwrap();
-                        func = caller.func;
-                        base = caller.base();
-                        closure = caller.closure;
-                        body = if FETCH {
-                            ops::table_get(&p.functions, func as usize)
-                        } else {
-                            &p.functions[func as usize]
-                        };
-                        code_base = body.code.as_ptr();
-                        ip = ops::code_ptr_seek(code_base, caller.pc as usize);
-                        fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
-                        if popped.dest != call::DISCARD {
-                            fp.set(popped.dest as usize, ret_val);
-                        }
-                        continue;
                     }
                 } else if opcode == dispatch::CALL_WINDOWED && body.windows && !call_seeded {
                     let target = fp.get(word.b());
@@ -778,15 +804,20 @@ pub(super) fn run<
                                 .is_some_and(|need| need <= frame_mem_budget);
                         realm.count_call(counts::ORDINARY);
                         if fast_fit {
-                            if at + argc < top && !realm.seeded(counts::Seed::StaleCallArgument) {
-                                realm.regs[at + argc..top].fill(V::UNDEFINED);
-                            }
                             #[cfg(debug_assertions)]
                             counts::bump(&realm.state.counts.frames, 1);
                             #[cfg(debug_assertions)]
                             counts::bump(&realm.state.counts.fuel_checks, 1);
+                            let clear_start = if realm.seeded(counts::Seed::StaleCallArgument) {
+                                top
+                            } else {
+                                (at + argc).min(top)
+                            };
                             let ff = callee_body.frame_fuel;
                             if ff != 0 {
+                                if clear_start < top {
+                                    realm.regs[clear_start..top].fill(V::UNDEFINED);
+                                }
                                 #[cfg(test)]
                                 let ff = ff * realm.debit_scale;
                                 if ff > rem {
@@ -795,19 +826,32 @@ pub(super) fn run<
                                     return Err(Failure::Limit(LimitKind::Fuel));
                                 }
                                 rem -= ff;
+                                if end > top {
+                                    if REGS && end <= realm.regs.capacity() {
+                                        ops::regs_fill_undef_and_set_len(&mut realm.regs, top, end);
+                                    } else {
+                                        grow_regs_undef(&mut realm.regs, top, end);
+                                    }
+                                }
+                            } else if REGS && end <= realm.regs.capacity() {
+                                ops::regs_fill_undef_and_set_len(&mut realm.regs, clear_start, end);
+                            } else {
+                                grow_regs_undef(&mut realm.regs, clear_start, end);
                             }
                             realm.reservations = realm.reservations.wrapping_add(1);
-                            if end > top {
-                                realm.regs.resize(end, V::UNDEFINED);
-                            }
-                            realm.frames.push(Frame::new_fast(
+                            let frame = Frame::new_fast(
                                 callee_func,
                                 target,
                                 at as u32,
                                 top as u32,
                                 argc as u32,
                                 dest,
-                            ));
+                            );
+                            if realm.frames.len() < realm.frames.capacity() {
+                                ops::frame_push_unchecked(&mut realm.frames, frame);
+                            } else {
+                                push_frame_cold(&mut realm.frames, frame);
+                            }
                             func = callee_func;
                             base = at;
                             closure = target;
@@ -898,7 +942,11 @@ pub(super) fn run<
                                     rem -= ff;
                                 }
                                 realm.reservations = realm.reservations.wrapping_add(1);
-                                realm.regs.resize(end, V::UNDEFINED);
+                                if REGS && end <= realm.regs.capacity() {
+                                    ops::regs_fill_undef_and_set_len(&mut realm.regs, top, end);
+                                } else {
+                                    grow_regs_undef(&mut realm.regs, top, end);
+                                }
                                 let n = argc.min(count);
                                 if n > 0 {
                                     realm
@@ -907,14 +955,19 @@ pub(super) fn run<
                                     #[cfg(debug_assertions)]
                                     counts::bump(&realm.state.counts.copied_registers, n as u64);
                                 }
-                                realm.frames.push(Frame::new_fast(
+                                let frame = Frame::new_fast(
                                     callee_func,
                                     target,
                                     top as u32,
                                     top as u32,
                                     argc as u32,
                                     dest,
-                                ));
+                                );
+                                if realm.frames.len() < realm.frames.capacity() {
+                                    ops::frame_push_unchecked(&mut realm.frames, frame);
+                                } else {
+                                    push_frame_cold(&mut realm.frames, frame);
+                                }
                                 func = callee_func;
                                 base = top;
                                 closure = target;
