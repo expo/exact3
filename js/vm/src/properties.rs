@@ -11,6 +11,8 @@ use wire::{require, Checked, Reader, WriteWire};
 #[derive(Clone, Default)]
 pub(super) struct AttributeTable {
     rows: BTreeMap<u32, Attributes>,
+    // Removing a row can leave this upper bound high. Restoration rebuilds it on insert.
+    highest: u32,
     #[cfg(debug_assertions)]
     pub(super) probes: Cell<u64>,
 }
@@ -21,6 +23,9 @@ impl AttributeTable {
     }
     pub(super) fn get(&self, id: &u32) -> Option<&Attributes> {
         self.probe();
+        if *id > self.highest {
+            return None;
+        }
         self.rows.get(id)
     }
     pub(super) fn get_mut(&mut self, id: &u32) -> Option<&mut Attributes> {
@@ -29,17 +34,19 @@ impl AttributeTable {
     }
     pub(super) fn contains_key(&self, id: &u32) -> bool {
         self.probe();
-        self.rows.contains_key(id)
+        *id <= self.highest && self.rows.contains_key(id)
     }
     pub(super) fn entry(
         &mut self,
         id: u32,
     ) -> std::collections::btree_map::Entry<'_, u32, Attributes> {
         self.probe();
+        self.highest = self.highest.max(id);
         self.rows.entry(id)
     }
     pub(super) fn insert(&mut self, id: u32, row: Attributes) -> Option<Attributes> {
         self.probe();
+        self.highest = self.highest.max(id);
         self.rows.insert(id, row)
     }
     pub(super) fn sweep(&mut self, id: &u32) -> Option<Attributes> {
@@ -50,11 +57,6 @@ impl core::ops::Deref for AttributeTable {
     type Target = BTreeMap<u32, Attributes>;
     fn deref(&self) -> &Self::Target {
         &self.rows
-    }
-}
-impl core::ops::DerefMut for AttributeTable {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.rows
     }
 }
 #[derive(Clone, Default)]
