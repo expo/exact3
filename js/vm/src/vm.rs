@@ -201,6 +201,7 @@ impl Realm {
             .is_some_and(|entry| entry.depth == self.frames.len())
         {
             self.constructors.pop();
+            self.aux_charge -= 24;
         }
         if self
             .resumptions
@@ -208,6 +209,7 @@ impl Realm {
             .is_some_and(|(depth, _)| *depth == self.frames.len())
         {
             self.resumptions.pop();
+            self.aux_charge -= 16;
         }
         let frame = self.frames.pop().unwrap();
         let (base, top) = (frame.base(), frame.top as usize);
@@ -1061,8 +1063,11 @@ impl Realm {
                     self.reserve(72)?;
                     let id = RequestId(self.state.next_request);
                     self.state.next_request = id.0.checked_add(1).ok_or_else(heap::oom)?;
-                    self.state.pending.insert(id, promise);
+                    if self.state.pending.insert(id, promise).is_none() {
+                        self.state.tables_charge += 64;
+                    }
                     self.posted.push(id);
+                    self.aux_charge += 8;
                     host.post(id, b, args);
                     promise
                 }

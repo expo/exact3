@@ -140,6 +140,7 @@ fn fixture(entry: Entry, case: Case, size: usize) -> (Realm, Vec<V>, V) {
             let registry = r.empty_object().unwrap();
             r.state.globals.resize(6, V::UNDEFINED);
             r.state.globals[4] = registry;
+            r.state.sync_tables_charge();
             let mut args = Vec::new();
             for i in 0..size {
                 let name = r.text(format!("export{i}").as_bytes()).unwrap();
@@ -409,6 +410,7 @@ fn fixture(entry: Entry, case: Case, size: usize) -> (Realm, Vec<V>, V) {
     }
     r.constant_strings = program.0.empty_string_cache();
     r.state.program = Some(program);
+    r.state.sync_tables_charge();
     (r, args, want)
 }
 

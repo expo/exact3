@@ -616,6 +616,7 @@ mod tests {
         let program = Realm::verify_bytecode(&BytecodeArtifact::new(vec![run]).encode()).unwrap();
         r.constant_strings = program.0.empty_string_cache();
         r.state.program = Some(program);
+        r.state.sync_tables_charge();
         let array = r.record(K::Array, &[V::int(5), V::int(6)], None).unwrap();
         r.root(array).unwrap();
         let iterator = r

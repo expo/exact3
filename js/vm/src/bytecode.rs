@@ -326,7 +326,8 @@ impl Realm {
         if v != V::UNDEFINED {
             self.root(v)?;
             self.reserve(8)?;
-            self.kept.push(v)
+            self.kept.push(v);
+            self.aux_charge += 8;
         }
         Ok(())
     }
@@ -775,6 +776,7 @@ impl Realm {
                     target: V::UNDEFINED,
                     reject: false,
                 });
+                self.aux_charge += 32;
                 return Ok(Control::Next);
             }
             NewWeakMap | NewWeakSet => self.record(
@@ -812,7 +814,8 @@ impl Realm {
                         owner,
                         key,
                         value,
-                    })
+                    });
+                    self.state.tables_charge += 40;
                 }
                 return Ok(Control::Next);
             }
@@ -839,6 +842,7 @@ impl Realm {
                     key,
                     value: V::UNDEFINED,
                 });
+                self.state.tables_charge += 40;
                 owner
             }
             WeakRefDeref => {
@@ -875,6 +879,7 @@ impl Realm {
                     key,
                     value,
                 });
+                self.state.tables_charge += 40;
                 return Ok(Control::Next);
             }
             CheckBinding => {

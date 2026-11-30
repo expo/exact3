@@ -681,7 +681,9 @@ impl Realm {
         }
         let key = ShapeKey::Name(name);
         self.reserve(key.charge().ok_or_else(oom)?)?;
-        self.state.shapes.insert(parent, key, count)
+        let out = self.state.shapes.insert(parent, key, count);
+        self.state.sync_tables_charge();
+        out
     }
 
     pub(crate) fn transition_key(&mut self, parent: ShapeId, key: ShapeKey) -> Run<ShapeId> {
@@ -696,7 +698,9 @@ impl Realm {
             return Ok(DICTIONARY);
         }
         self.reserve(charge)?;
-        self.state.shapes.insert(parent, key, count)
+        let out = self.state.shapes.insert(parent, key, count);
+        self.state.sync_tables_charge();
+        out
     }
     pub(crate) fn object_shape(&self, obj: V) -> Run<ShapeId> {
         let id = self
@@ -892,25 +896,41 @@ impl Realm {
     /// temporary pair vector.
     pub(super) fn pack_object_undefined(&mut self, shape: ShapeId, count: usize) -> Run<V> {
         debug_assert_ne!(shape, DICTIONARY);
-        let inline = count.min(INLINE);
+        if count <= INLINE {
+            let nwords = 1 + count;
+            let c = heap::small_word_class(nwords);
+            #[cfg(debug_assertions)]
+            if self.seeded(counts::Seed::FieldBeforeCharge) {
+                let out = self
+                    .state
+                    .heap
+                    .put_fresh_object_undefined(shape.0, nwords, c)?;
+                let keep = self.roots.len();
+                self.roots.push(out);
+                let res = self.ensure_fresh_class(&[], c);
+                self.roots.truncate(keep);
+                res?;
+                return Ok(out);
+            }
+            self.ensure_fresh_class(&[], c)?;
+            return self
+                .state
+                .heap
+                .put_fresh_object_undefined(shape.0, nwords, c);
+        }
         let mut words = [V::UNDEFINED; INLINE + 2];
         words[0] = V::number(shape.0 as f64);
-        let nwords = if count > INLINE {
-            let extra_len = count - INLINE;
-            let overflow = if extra_len <= 64 {
-                let extra = [V::UNDEFINED; 64];
-                self.record(K::Slots, &extra[..extra_len], None)?
-            } else {
-                let extra = vec![V::UNDEFINED; extra_len];
-                self.record(K::Slots, &extra, None)?
-            };
-            self.root(overflow)?;
-            words[1 + INLINE] = overflow;
-            INLINE + 2
+        let extra_len = count - INLINE;
+        let overflow = if extra_len <= 64 {
+            let extra = [V::UNDEFINED; 64];
+            self.record(K::Slots, &extra[..extra_len], None)?
         } else {
-            1 + inline
+            let extra = vec![V::UNDEFINED; extra_len];
+            self.record(K::Slots, &extra, None)?
         };
-        self.record(K::Object, &words[..nwords], None)
+        self.root(overflow)?;
+        words[1 + INLINE] = overflow;
+        self.record(K::Object, &words[..INLINE + 2], None)
     }
     /// Re-packs shaped object `obj` under `next` with `value` appended as its
     /// new last field, reading existing words directly without temporary

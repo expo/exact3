@@ -35,6 +35,7 @@ pub(super) fn try_fast_ctor_return(
         return None;
     }
     let c = realm.constructors.pop().unwrap();
+    realm.aux_charge -= 24;
     let ret = if ret_val.is_object() {
         ret_val
     } else {

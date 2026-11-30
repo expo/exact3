@@ -182,6 +182,8 @@ struct State {
     next_call: u64,
     threshold: u64,
     fuel: u64,
+    /// Running exact sum of all non-heap `State::charge()` terms.
+    tables_charge: usize,
 }
 /// A call's record, 32 bytes. Its registers are the window `base..base +
 /// registers` of the realm's one register file; its return truncates the
@@ -374,6 +376,8 @@ pub struct Realm {
     ctor_cache: [classes::CtorEntry; 8],
     typeof_cache: [(V, u64); 8],
     cut_trace: Option<Vec<CutFrame>>,
+    /// Running exact sum of `Realm`'s auxiliary (non-stack, non-heap) charge terms.
+    aux_charge: usize,
     /// Opt-in allocation schedule variant bitmask beside Schedule 10 (`0` = Schedule 10).
     alloc_variant: u8,
 }
@@ -382,10 +386,10 @@ impl State {
     fn table_bytes(&self) -> usize {
         self.charge().saturating_sub(self.heap.committed)
     }
-    fn charge(&self) -> usize {
-        self.heap
-            .charge()
-            .saturating_add(self.program.as_ref().map_or(0, |p| p.0.feedback_charge()))
+    fn compute_tables_charge(&self) -> usize {
+        self.program
+            .as_ref()
+            .map_or(0, |p| p.0.feedback_charge())
             .saturating_add(usize::from(self.function_proto != V::NULL) * 16)
             .saturating_add(self.intrinsics.len() * 24)
             .saturating_add(self.attr_bytes)
@@ -409,6 +413,15 @@ impl State {
                     .len()
                     .saturating_add(self.inputs.time_zone.len()),
             )
+    }
+    #[inline]
+    pub(crate) fn sync_tables_charge(&mut self) {
+        self.tables_charge = self.compute_tables_charge();
+    }
+    #[inline(always)]
+    fn charge(&self) -> usize {
+        debug_assert_eq!(self.tables_charge, self.compute_tables_charge());
+        self.heap.charge().saturating_add(self.tables_charge)
     }
 }
 impl Realm {
@@ -507,6 +520,7 @@ impl Realm {
             ctor_cache: [classes::CtorEntry::EMPTY; 8],
             typeof_cache: [(V::HOLE, 0); 8],
             cut_trace: None,
+            aux_charge: 0,
             alloc_variant: VARIANT_NONE,
         })
     }
@@ -552,43 +566,44 @@ impl Realm {
         self.set_core(core);
         self
     }
+    fn compute_aux_charge(&self) -> usize {
+        8 * (self.kept.len() + self.posted.len())
+            + 24 * self.constructors.len()
+            + 16 * self.resumptions.len()
+            + suspension::Delivery::BYTES * self.deliveries.len()
+            + classes::DerivedFields::BYTES * self.derived_fields.len()
+            + self.scratch
+            + 48 * self.thrown_values.len()
+            + 32 * self.jobs.len()
+    }
+    #[inline]
+    pub(crate) fn sync_aux_charge(&mut self) {
+        self.aux_charge = self.compute_aux_charge();
+    }
     /// Maximum bytes available for `8 * regs.len() + 48 * frames.len()` before
     /// reaching `min(limits.heap_bytes, threshold)` (0 under GC stress or when
     /// already at/above the cap, sending callers to `ensure_roots`).
-    #[cold]
-    #[inline(never)]
+    #[inline(always)]
     pub(crate) fn frame_mem_budget(&self) -> usize {
         #[cfg(debug_assertions)]
         if self.gc_stress {
             return 0;
         }
-        let charged = self.charged();
-        if charged == usize::MAX {
-            return 0;
-        }
-        let stack = 8usize
-            .saturating_mul(self.regs.len())
-            .saturating_add(48usize.saturating_mul(self.frames.len()));
-        let base = charged.saturating_sub(stack);
-        let cap = self
+        debug_assert_eq!(self.aux_charge, self.compute_aux_charge());
+        let base = self
             .state
-            .limits
-            .heap_bytes
-            .min(usize::try_from(self.state.threshold).unwrap_or(usize::MAX));
+            .charge()
+            .saturating_add((self.roots.len() << 3).saturating_add(self.aux_charge));
+        let cap = self.charge_cap();
         cap.saturating_sub(base).min(usize::MAX - 1)
     }
+    #[inline(always)]
     fn charged(&self) -> usize {
-        self.state.charge().saturating_add(
-            8 * (self.regs.len() + self.roots.len() + self.kept.len() + self.posted.len())
-                + 48 * self.frames.len()
-                + 24 * self.constructors.len()
-                + 16 * self.resumptions.len()
-                + suspension::Delivery::BYTES * self.deliveries.len()
-                + classes::DerivedFields::BYTES * self.derived_fields.len()
-                + self.scratch
-                + 48 * self.thrown_values.len()
-                + 32 * self.jobs.len(),
-        )
+        debug_assert_eq!(self.aux_charge, self.compute_aux_charge());
+        let stack = ((self.regs.len() + self.roots.len()) << 3) + 48 * self.frames.len();
+        self.state
+            .charge()
+            .saturating_add(stack.saturating_add(self.aux_charge))
     }
     fn spend(&mut self, amount: u64) -> Run<()> {
         #[cfg(debug_assertions)]
@@ -680,6 +695,30 @@ impl Realm {
         }
         Ok(())
     }
+    #[inline(always)]
+    fn ensure_fresh_class(&mut self, extra: &[V], c: usize) -> Run<()> {
+        self.reservations = self.reservations.wrapping_add(1);
+        #[cfg(debug_assertions)]
+        if self.gc_stress {
+            self.stress_collect(extra, None)?;
+        }
+        let add = self.state.heap.additional_fresh_class(c);
+        #[cfg(debug_assertions)]
+        let add = if self.seeded(counts::Seed::ChargeOneWordShort) {
+            add.saturating_sub(8)
+        } else {
+            add
+        };
+        if self
+            .charged()
+            .checked_add(add)
+            .is_none_or(|v| v > self.charge_cap())
+        {
+            return self
+                .ensure_collect_dyn(extra, None, &|r| r.state.heap.additional_fresh_class(c));
+        }
+        Ok(())
+    }
     fn ensure_roots(
         &mut self,
         extra: &[V],
@@ -716,7 +755,9 @@ impl Realm {
         self.reserve(bytes)?;
         let base = self.scratch;
         self.scratch = base.checked_add(bytes).ok_or_else(oom)?;
+        self.aux_charge = self.aux_charge.saturating_add(bytes);
         let result = f(self);
+        self.aux_charge = self.aux_charge.saturating_sub(self.scratch - base);
         self.scratch = base;
         result
     }
@@ -726,11 +767,34 @@ impl Realm {
         if let Some(growth) = bytes.checked_sub(*held).filter(|&n| n != 0) {
             self.reserve(growth)?;
             self.scratch = self.scratch.checked_add(growth).ok_or_else(oom)?;
+            self.aux_charge = self.aux_charge.saturating_add(growth);
             *held = bytes;
         }
         Ok(())
     }
+    #[inline]
     fn record(&mut self, kind: K, words: &[V], old: Option<V>) -> Run<V> {
+        if old.is_none() && words.len() <= 512 {
+            let c = heap::small_word_class(words.len());
+            #[cfg(debug_assertions)]
+            if matches!(kind, K::Object | K::Slots) && self.seeded(counts::Seed::FieldBeforeCharge)
+            {
+                let out = self.state.heap.put_fresh_words(kind, words, c)?;
+                let keep = self.roots.len();
+                self.roots.push(out);
+                let res = self.ensure_fresh_class(words, c);
+                self.roots.truncate(keep);
+                res?;
+                return Ok(out);
+            }
+            self.ensure_fresh_class(words, c)?;
+            return self.state.heap.put_fresh_words(kind, words, c);
+        }
+        self.record_slow(kind, words, old)
+    }
+    #[cold]
+    #[inline(never)]
+    fn record_slow(&mut self, kind: K, words: &[V], old: Option<V>) -> Run<V> {
         if words.len() >= 4096 {
             self.spend((words.len() / 4096) as u64)?;
         }
@@ -860,6 +924,7 @@ impl Realm {
             .put(K::String, Payload::Bytes(bytes), None)?;
         self.state.strings.insert(v.reference().unwrap().1, idx);
         self.state.index_bytes += charge;
+        self.state.tables_charge += charge;
         Ok(v)
     }
     fn make_text(&mut self, bytes: &[u8], plan: Option<&exact_plan::Value>) -> Run<V> {
@@ -886,6 +951,7 @@ impl Realm {
         )?;
         self.state.strings.insert(v.reference().unwrap().1, idx);
         self.state.index_bytes += charge;
+        self.state.tables_charge += charge;
         Ok(v)
     }
     fn word(&self, v: V, k: K, i: usize) -> Run<V> {
@@ -971,6 +1037,7 @@ impl Realm {
             self.state.pending.clear();
             self.state.calls.clear();
             self.state.call_shapes = 0;
+            self.state.sync_tables_charge();
         }
         if self.retired {
             self.thrown_values.clear();
@@ -985,6 +1052,7 @@ impl Realm {
         self.roots = Vec::new();
         self.kept = Vec::new();
         self.jobs = VecDeque::new();
+        self.sync_aux_charge();
         self.active = false;
         self.thrown = None;
         result

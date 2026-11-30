@@ -54,6 +54,7 @@ impl Realm {
         self.deliveries
             .push((self.frames.len(), Delivery::Async(promise)));
         self.resumptions.push((self.frames.len(), Resume::Next));
+        self.aux_charge += Delivery::BYTES + 16;
         Ok(())
     }
 

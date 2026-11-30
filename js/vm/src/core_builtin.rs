@@ -304,6 +304,7 @@ impl Realm {
                             target: V::UNDEFINED,
                             reject: false,
                         });
+                        self.aux_charge += 32;
                         Ok(V::UNDEFINED)
                     }
                     Op::NewPromise => self.promise_construct(x, host),

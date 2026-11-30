@@ -31,6 +31,7 @@ fn bitwise_at(
     let program = verify::verify_checkpoint_bytecode(&bytes, verify::LINKED).unwrap();
     let mut r = Realm::new(Limits::default(), SessionInputs::default());
     r.state.program = Some(program);
+    r.state.sync_tables_charge();
     if general {
         r.seed(counts::Seed::GeneralDispatch);
     }

@@ -81,6 +81,7 @@ fn seeded_legacy_checkpoint_keeps_error_constructor_identity() {
             .intrinsics
             .remove(&u32::from(identity.core_id().unwrap()));
     }
+    r.state.sync_tables_charge();
     r.roots.clear();
     let mut bytes = image(&r).bytes;
     bytes[4..8].copy_from_slice(&7u32.to_le_bytes());
@@ -153,10 +154,12 @@ fn seeded_deep_shape_encode() {
     let promise = r.promise().unwrap();
     r.state.calls.insert(CallId(1), (promise, s.clone()));
     r.state.next_call = 2;
+    r.state.sync_tables_charge();
     assert!(Realm::from_checkpoint(&image(&r), Default::default()).is_ok());
     r.state
         .calls
         .insert(CallId(1), (promise, Shape::List(Box::new(s))));
+    r.state.sync_tables_charge();
     assert!(matches!(r.snapshot(),Err(e) if e.code=="InvalidEncoding"));
 }
 #[test]
@@ -175,6 +178,7 @@ fn seeded_closure_and_cleanup_indices() {
         key: V::UNDEFINED,
         value: V::int(1),
     });
+    r.state.sync_tables_charge();
     assert!(Realm::from_checkpoint(&image(&r), Default::default()).is_err());
 }
 #[test]
@@ -189,6 +193,7 @@ fn seeded_cleanup_releases_callback_and_holdings() {
         key: V::UNDEFINED,
         value: hold,
     });
+    r.state.sync_tables_charge();
     r.collect().unwrap();
     assert!(r.state.heap.get(hold).is_ok());
     assert_eq!(r.step_task(&mut Door).failed, None);

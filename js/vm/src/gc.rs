@@ -456,6 +456,7 @@ impl Realm {
         }
         heap.release_vacant(retained);
         heap.compact_arenas();
+        self.state.sync_tables_charge();
         #[cfg(debug_assertions)]
         {
             self.surviving = self.surviving.max(self.charged());

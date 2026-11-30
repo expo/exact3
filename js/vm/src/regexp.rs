@@ -206,6 +206,7 @@ impl Realm {
         let roots = self.roots.len();
         let result = f(self, base);
         self.scratch = base;
+        self.sync_aux_charge();
         self.roots.truncate(roots);
         result
     }
@@ -215,6 +216,7 @@ impl Realm {
             self.reserve(growth)?;
         }
         self.scratch = bytes;
+        self.sync_aux_charge();
         Ok(())
     }
 

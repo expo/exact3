@@ -63,6 +63,7 @@ fn seeded_a_changed_collection_index_is_refused_or_consistent() {
             .collection_new(kind, V::UNDEFINED, &mut NoHost)
             .unwrap();
         base.kept.push(obj);
+        base.sync_aux_charge();
         for i in 0..5 {
             let key = if i == 2 {
                 base.text(b"two").unwrap()
@@ -116,6 +117,7 @@ fn seeded_a_lifetime_of_insertions_does_not_exhaust_a_small_map() {
         .collection_new(Op::NewMap, V::UNDEFINED, &mut NoHost)
         .unwrap();
     r.kept.push(obj);
+    r.sync_aux_charge();
     // The insertion counter of an empty table that has seen 2**32 - 2
     // insertions, as `clear` leaves it.
     r.state
@@ -154,6 +156,7 @@ fn seeded_a_changed_dictionary_or_array_is_refused_or_consistent() {
         )
         .unwrap();
     base.kept.push(dict);
+    base.sync_aux_charge();
     for name in [&b"a"[..], b"b", b"c"] {
         let key = base.text(name).unwrap();
         base.root(key).unwrap();
@@ -162,6 +165,7 @@ fn seeded_a_changed_dictionary_or_array_is_refused_or_consistent() {
     }
     let array = base.record(K::Array, &[], None).unwrap();
     base.kept.push(array);
+    base.sync_aux_charge();
     for i in 0..4 {
         base.array_set(
             array,
@@ -176,6 +180,7 @@ fn seeded_a_changed_dictionary_or_array_is_refused_or_consistent() {
     }
     let other = base.text(b"a").unwrap();
     base.kept.push(other);
+    base.sync_aux_charge();
     let replacements = [
         V::UNDEFINED,
         V::HOLE,

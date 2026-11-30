@@ -128,6 +128,7 @@ impl Heap {
         } else {
             heap::SLOT
         };
+        h.sync_cached();
         require(
             count <= cap.saturating_sub(h.charge()) / least && count <= r.0.len(),
             "handle table length",
@@ -358,6 +359,7 @@ impl Heap {
                 h.free[c].push((page, slot as u16))
             }
         }
+        h.sync_cached();
         require(h.charge() <= cap, "heap charge cap")?;
         for (idx, p) in h.pages.iter().enumerate() {
             if let Some(p) = p {

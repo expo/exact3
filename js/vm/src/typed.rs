@@ -153,8 +153,7 @@ impl Realm {
         let buffer = self.allocate_buffer(length)?;
         self.state
             .heap
-            .bounds
-            .insert(buffer.handle_id(K::ArrayBuffer).unwrap(), bounds);
+            .insert_bounds(buffer.handle_id(K::ArrayBuffer).unwrap(), bounds);
         Ok(buffer)
     }
 

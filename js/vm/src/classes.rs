@@ -404,6 +404,7 @@ impl Realm {
         self.state.private.insert(id, bag);
         self.state.heap.set_side(id, heap::SIDE_PRIVATE);
         self.state.attr_bytes += 24;
+        self.state.tables_charge += 24;
         Ok(bag)
     }
 
@@ -1301,6 +1302,7 @@ impl Realm {
             .last()
             .is_some_and(|entry| entry.depth == self.frames.len())
         {
+            self.aux_charge -= DerivedFields::BYTES;
             self.derived_fields.pop()
         } else {
             None
@@ -1320,6 +1322,7 @@ impl Realm {
             let Some(receiver) = result else {
                 self.ensure_roots(&[fields.classes], None, |_| DerivedFields::BYTES)?;
                 self.derived_fields.push(fields);
+                self.aux_charge += DerivedFields::BYTES;
                 return Ok(None);
             };
             fields.remaining -= 1;
@@ -1344,10 +1347,12 @@ impl Realm {
             target: new_target,
             receiver,
         });
+        self.aux_charge += 24;
         self.count_call(counts::ORDINARY);
         let result = self.frame(func, ctor, argv, dest);
         if result.is_err() {
             self.constructors.pop();
+            self.aux_charge -= 24;
         }
         result
     }

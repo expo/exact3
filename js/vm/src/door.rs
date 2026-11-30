@@ -29,6 +29,7 @@ impl Realm {
                 target,
                 reject: status == 2,
             });
+            self.aux_charge += 32;
         }
         Ok(())
     }
@@ -67,7 +68,8 @@ impl Realm {
                 target: pair[1],
                 arg: value,
                 reject,
-            })
+            });
+            self.aux_charge += 32;
         }
         Ok(())
     }
@@ -80,6 +82,7 @@ impl Realm {
                 self.root(v)?
             }
             self.jobs.pop_front();
+            self.aux_charge -= 32;
             let mut reject = job.reject;
             let internal = self.kind_matches(job.callback, K::NativeFn)
                 && self
@@ -160,7 +163,13 @@ impl Realm {
                 // only after the turn returns. Identity distinguishes stale copies.
                 let serial = self.thrown_values.len() as u64;
                 let handle = ThrownHandle::new(serial);
-                self.thrown_values.insert(serial, (handle.clone(), value));
+                if self
+                    .thrown_values
+                    .insert(serial, (handle.clone(), value))
+                    .is_none()
+                {
+                    self.aux_charge += 48;
+                }
                 thrown.handle = Some(handle);
                 Ok(Failure::Thrown(thrown))
             }
@@ -206,6 +215,7 @@ impl Realm {
         };
         self.constant_strings_stale = true;
         self.posted.clear();
+        self.sync_aux_charge();
         if let Some(sites) = &mut self.throw_sites {
             sites.clear();
         }
@@ -214,6 +224,7 @@ impl Realm {
     fn begin_turn(&mut self, task: bool) -> Run<()> {
         self.begin(task)?;
         self.thrown_values.clear();
+        self.sync_aux_charge();
         Ok(())
     }
     fn turn(
@@ -257,6 +268,7 @@ impl Realm {
                 };
                 self.state.calls.remove(&id);
                 self.state.call_shapes -= shape_bytes(&s, 0)?;
+                self.state.sync_tables_charge();
                 out.settled.push((id, result));
             }
             let value = if body.is_err() { body_throw } else { job_throw };
@@ -267,6 +279,7 @@ impl Realm {
         })();
         out.failed = self.finish(result).err();
         out.posted = std::mem::take(&mut self.posted);
+        self.sync_aux_charge();
         out
     }
 }
@@ -313,13 +326,16 @@ impl JsRealm for Realm {
                 next_call: 1,
                 threshold: 256 << 10,
                 fuel: 0,
+                tables_charge: 0,
             },
             Rc::default(),
         )
         .unwrap();
+        realm.state.sync_tables_charge();
         if realm.charged() > limits.heap_bytes {
             realm.state.inputs.locale = String::new();
             realm.state.inputs.time_zone = String::new();
+            realm.state.sync_tables_charge();
             let _ = realm.finish::<()>(Err(heap::oom()));
         }
         realm
@@ -350,7 +366,7 @@ impl JsRealm for Realm {
                 .admit(&self.state.inputs)
                 .map_err(|why| Refusal::new("intl.session", why))?;
         }
-        self.state.heap.releases_slots = code.0.fuel_version >= 6;
+        self.state.heap.set_releases_slots(code.0.fuel_version >= 6);
         let n = code.0.globals as usize;
         let result = (|| {
             for fields in &code.0.shapes {
@@ -363,6 +379,7 @@ impl JsRealm for Realm {
                 }
                 self.reserve(4)?;
                 self.state.layouts.push(shape);
+                self.state.tables_charge += 4;
             }
             self.reserve(
                 (n * 8)
@@ -374,6 +391,7 @@ impl JsRealm for Realm {
         self.state.globals.resize(n, V::UNDEFINED);
         self.constant_strings = code.0.empty_string_cache();
         self.state.program = Some(code);
+        self.state.sync_tables_charge();
         Ok(())
     }
     fn start_call(
@@ -428,7 +446,9 @@ impl JsRealm for Realm {
             };
             r.root(v)?;
             r.settle(p, v, reject)?;
-            r.state.pending.remove(&request);
+            if r.state.pending.remove(&request).is_some() {
+                r.state.tables_charge -= 64;
+            }
             Ok(())
         })
     }
@@ -460,6 +480,7 @@ impl JsRealm for Realm {
                 }
                 true
             });
+            r.state.sync_tables_charge();
             let end = r.roots.len();
             for at in (0..end).step_by(2) {
                 let cb = r.roots[at];
@@ -511,7 +532,9 @@ impl JsRealm for Realm {
     }
     fn release_thrown(&mut self, handle: &ThrownHandle) -> Result<(), Refusal> {
         self.retained_throw(handle)?;
-        self.thrown_values.remove(&handle.serial());
+        if self.thrown_values.remove(&handle.serial()).is_some() {
+            self.aux_charge -= 48;
+        }
         Ok(())
     }
     fn share_buffer(&mut self, bytes: HostBuffer) -> Run<BufferHandle> {
@@ -527,6 +550,7 @@ impl JsRealm for Realm {
                     .map_err(|_| heap::oom())?,
             );
             self.state.shared.push(v);
+            self.state.tables_charge += 8;
             Ok(h)
         })();
         self.finish(res)
@@ -635,9 +659,11 @@ impl Realm {
             self.state.next_call = id.0.checked_add(1).ok_or_else(heap::oom)?;
             self.state.calls.insert(id, (v, answer.clone()));
             self.state.call_shapes += charge;
+            self.state.sync_tables_charge();
             Ok(CallOutcome::Pending(id))
         })();
         self.posted.clear();
+        self.sync_aux_charge();
         self.finish(res)
             .unwrap_or_else(|e| CallOutcome::Settled(Err(e)))
     }

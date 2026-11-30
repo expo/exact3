@@ -35,6 +35,14 @@ pub(crate) struct Heap {
     pub free: [Vec<(u32, u16)>; 14],
     pub open: [Option<u32>; 14],
     pub committed: usize,
+    /// Running exact `Heap::charge()` kept in sync across allocations and sweeps.
+    pub(crate) cached_charge: usize,
+    /// Bitmask of size classes `0..14` with an available free slot or open page.
+    pub(crate) room_mask: u16,
+    /// Precomputed handle-slot delta for a fresh allocation (`SLOT`, `SLOT-VACANT_SLOT`, or `0`).
+    pub(crate) handle_add: usize,
+    /// Highest `live[c]` already covered by `free_ids[c]` and `free[c]` capacities.
+    sweep_reserved: [usize; 15],
     /// From fuel schedule 6 a sweep releases the vacant slots after the
     /// last occupied one, and the collector pays for the range it scans.
     /// Every schedule charges each slot the table retains.
@@ -119,6 +127,10 @@ impl Clone for Heap {
             free: self.free.clone(),
             open: self.open,
             committed: self.committed,
+            cached_charge: self.cached_charge,
+            room_mask: self.room_mask,
+            handle_add: self.handle_add,
+            sweep_reserved: [0; 15],
             releases_slots: self.releases_slots,
             #[cfg(test)]
             words_published: self.words_published,
@@ -203,6 +215,10 @@ impl Heap {
             free: Default::default(),
             open: [None; 14],
             committed: 0,
+            cached_charge: 0,
+            room_mask: 0,
+            handle_add: SLOT,
+            sweep_reserved: [0; 15],
             releases_slots: true,
             #[cfg(test)]
             words_published: 0,
@@ -319,13 +335,63 @@ impl Heap {
                 slots.shrink_to(needed);
             }
         }
+        self.sweep_reserved = [0; 15];
+        self.sync_cached();
     }
 
-    pub fn charge(&self) -> usize {
+    #[inline(always)]
+    pub(crate) fn compute_handle_add(&self) -> usize {
+        if self.free_handle_classes == 0 {
+            SLOT
+        } else if self.releases_slots {
+            SLOT - VACANT_SLOT
+        } else {
+            0
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn compute_room_mask(&self) -> u16 {
+        let mut mask = 0u16;
+        for c in 0..CLASSES.len() {
+            if !self.free[c].is_empty() || self.open[c].is_some() {
+                mask |= 1 << c;
+            }
+        }
+        mask
+    }
+
+    #[inline(always)]
+    pub(crate) fn compute_charge(&self) -> usize {
         self.committed
             .saturating_add(self.slot_charge())
             .saturating_add(self.pages.len().saturating_mul(320))
             .saturating_add(self.bounds.len().saturating_mul(32))
+    }
+
+    pub(crate) fn sync_cached(&mut self) {
+        self.cached_charge = self.compute_charge();
+        self.room_mask = self.compute_room_mask();
+        self.handle_add = self.compute_handle_add();
+    }
+
+    pub(crate) fn set_releases_slots(&mut self, on: bool) {
+        self.releases_slots = on;
+        self.sync_cached();
+    }
+
+    pub(crate) fn insert_bounds(&mut self, id: u32, bounds: crate::BufferBounds) {
+        if self.bounds.insert(id, bounds).is_none() {
+            self.cached_charge = self.cached_charge.saturating_add(32);
+        }
+    }
+
+    #[inline(always)]
+    pub fn charge(&self) -> usize {
+        debug_assert_eq!(self.cached_charge, self.compute_charge());
+        debug_assert_eq!(self.room_mask, self.compute_room_mask());
+        debug_assert_eq!(self.handle_add, self.compute_handle_add());
+        self.cached_charge
     }
 
     #[inline(always)]
@@ -453,13 +519,32 @@ impl Heap {
     }
 
     #[inline(always)]
+    pub(crate) fn additional_fresh_class(&self, c: usize) -> usize {
+        if self.room_mask & (1 << c) != 0 {
+            self.handle_add
+        } else {
+            self.handle_add
+                .saturating_add(PAGE)
+                .saturating_add(if self.free_pages == 0 { 320 } else { 0 })
+        }
+    }
+
+    #[inline(always)]
     pub fn additional(&self, len: usize, external: bool, old: Option<V>) -> usize {
-        let ids = match old {
-            Some(_) => 0,
-            None if self.free_handle_classes == 0 => SLOT,
-            None if self.releases_slots => SLOT - VACANT_SLOT,
-            None => 0,
-        };
+        if old.is_none() {
+            let bytes = match class(len, external) {
+                Some(c) if self.room_mask & (1 << c) != 0 => 0,
+                Some(_) => {
+                    debug_assert_eq!(
+                        self.free_pages,
+                        self.pages.iter().filter(|p| p.is_none()).count()
+                    );
+                    PAGE + if self.free_pages == 0 { 320 } else { 0 }
+                }
+                None => len,
+            };
+            return bytes.saturating_add(self.handle_add);
+        }
         let credit = if let Some(v) = old {
             v.reference()
                 .filter(|&(k, id)| self.entry_for(id, k).is_some())
@@ -477,13 +562,7 @@ impl Heap {
             0
         };
         let bytes = match class(len, external) {
-            Some(c)
-                if !self.free[c].is_empty()
-                    || self.open[c].is_some()
-                    || (old.is_some() && self.same_slot(old, c)) =>
-            {
-                0
-            }
+            Some(c) if self.room_mask & (1 << c) != 0 || self.same_slot(old, c) => 0,
             Some(_) => {
                 debug_assert_eq!(
                     self.free_pages,
@@ -493,7 +572,7 @@ impl Heap {
             }
             None => len,
         };
-        bytes.saturating_sub(credit).saturating_add(ids)
+        bytes.saturating_sub(credit)
     }
 
     #[cold]
@@ -513,23 +592,29 @@ impl Heap {
                 .ok_or_else(type_error)?;
             self.pages[i] = Some(p);
             self.free_pages -= 1;
+            self.cached_charge = self.cached_charge.saturating_add(PAGE);
             i
         } else {
             if self.pages.len() >= u32::MAX as usize {
                 return Err(oom());
             }
             self.pages.push(Some(p));
+            self.cached_charge = self.cached_charge.saturating_add(PAGE + 320);
             self.pages.len() - 1
         } as u32;
         self.open[c] = Some(id);
+        self.room_mask |= 1 << c;
         self.committed = committed;
         Ok(id)
     }
 
     /// Allocates a logical `(page, slot)` in Schedule 10 size class `c`.
-    #[inline]
+    #[inline(always)]
     fn alloc_page_slot(&mut self, c: usize) -> Run<PageSlot> {
         if let Some((id, slot)) = self.free[c].pop() {
+            if self.free[c].is_empty() && self.open[c].is_none() {
+                self.room_mask &= !(1 << c);
+            }
             let p = self
                 .pages
                 .get_mut(id as usize)
@@ -557,6 +642,9 @@ impl Heap {
         p.next = next;
         if next as usize == PAGE / CLASSES[c] {
             self.open[c] = None;
+            if self.free[c].is_empty() {
+                self.room_mask &= !(1 << c);
+            }
         }
         p.live += 1;
         Ok(PageSlot {
@@ -624,22 +712,162 @@ impl Heap {
             }
         };
         self.committed = committed;
+        self.cached_charge = self.cached_charge.saturating_add(committed_add);
         Ok((ext, flags, payload_len))
     }
 
     #[inline(always)]
     pub fn reserve_sweep(&mut self, c: usize) {
+        if self.live[c] > self.sweep_reserved[c] {
+            self.reserve_sweep_slow(c);
+        }
+        debug_assert!(self.free_ids[c].capacity() - self.free_ids[c].len() >= self.live[c]);
+        debug_assert!(
+            c >= CLASSES.len() || self.free[c].capacity() - self.free[c].len() >= self.live[c]
+        );
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn reserve_sweep_slow(&mut self, c: usize) {
         let live = self.live[c];
         let ids = &mut self.free_ids[c];
         if ids.capacity() - ids.len() < live {
             ids.reserve(live);
         }
+        let mut room = ids.capacity() - ids.len();
         if c < CLASSES.len() {
             let slots = &mut self.free[c];
             if slots.capacity() - slots.len() < live {
                 slots.reserve(live);
             }
+            room = room.min(slots.capacity() - slots.len());
         }
+        self.sweep_reserved[c] = room;
+    }
+
+    #[inline(always)]
+    fn alloc_handle_slot(
+        &mut self,
+        ptr: *mut u8,
+        entry: Entry,
+        ps: PageSlot,
+        c: usize,
+    ) -> Run<u32> {
+        if self.free_handle_classes != 0 {
+            let class = if self.free_handle_classes & (1 << c) != 0 {
+                c
+            } else {
+                self.free_handle_classes.trailing_zeros() as usize
+            };
+            let ids = &mut self.free_ids[class];
+            let id = ids.pop().ok_or_else(type_error)?;
+            self.cached_charge = self.cached_charge.saturating_add(self.handle_add);
+            if ids.is_empty() {
+                self.free_handle_classes &= !(1 << class);
+                if self.free_handle_classes == 0 {
+                    self.handle_add = SLOT;
+                }
+            }
+            self.live[c] += 1;
+            self.reserve_sweep(c);
+            self.total_live += 1;
+            let idx = id as usize;
+            self.ptrs[idx] = ptr;
+            self.entries[idx] = entry;
+            self.page_slots[idx] = ps;
+            Ok(id)
+        } else {
+            if self.entries.len() > u32::MAX as usize {
+                return Err(oom());
+            }
+            let id = self.entries.len() as u32;
+            self.cached_charge = self.cached_charge.saturating_add(SLOT);
+            self.live[c] += 1;
+            self.reserve_sweep(c);
+            self.total_live += 1;
+            self.ptrs.push(ptr);
+            self.entries.push(entry);
+            self.page_slots.push(ps);
+            Ok(id)
+        }
+    }
+
+    /// Fast fresh allocation for a small word record (`words.len() <= 512`).
+    #[inline]
+    pub fn put_fresh_words(&mut self, kind: K, words: &[V], c: usize) -> Run<V> {
+        let len = words.len() * 8;
+        debug_assert_eq!(class_of(len), Some(c));
+        let elements = if kind == K::Array {
+            words
+                .iter()
+                .copied()
+                .map(crate::ElementKind::of)
+                .max()
+                .unwrap_or_default()
+        } else {
+            Default::default()
+        };
+        #[cfg(test)]
+        {
+            self.words_published += words.len();
+        }
+        #[cfg(debug_assertions)]
+        {
+            let row = &mut self.allocations[kind as usize];
+            *row = (row.0 + 1, row.1 + len as u64);
+        }
+        let ps = self.alloc_page_slot(c)?;
+        let grow = is_growable_kind(kind);
+        let alloc_bytes = if grow { CLASSES[c] } else { len };
+        let ptr = self.word_arena.alloc(alloc_bytes);
+        // Relies on `word_arena.alloc(alloc_bytes)` returning an 8-byte-aligned block of `>= len` bytes.
+        unsafe { arena::write_words(ptr, words) };
+        let entry = Entry {
+            len: len as u32,
+            kind,
+            elements,
+            flags: FLAG_OCCUPIED | STORAGE_WORD,
+            side_tables: (if grow { SIDE_GROW_CAP } else { 0 }) | ((c as u8) << 4),
+        };
+        let id = self.alloc_handle_slot(ptr, entry, ps, c)?;
+        Ok(V::handle(kind, id))
+    }
+
+    /// Fast fresh allocation for a shaped object initialized with `shape` in word 0
+    /// and `undefined` in words `1..nwords` (`1 <= nwords <= 512`), writing directly
+    /// into the bumped word-arena block without an intermediate stack copy.
+    #[inline]
+    pub fn put_fresh_object_undefined(&mut self, shape: u32, nwords: usize, c: usize) -> Run<V> {
+        let len = nwords * 8;
+        debug_assert!(nwords >= 1 && class_of(len) == Some(c));
+        #[cfg(test)]
+        {
+            self.words_published += nwords;
+        }
+        #[cfg(debug_assertions)]
+        {
+            let row = &mut self.allocations[K::Object as usize];
+            *row = (row.0 + 1, row.1 + len as u64);
+        }
+        let ps = self.alloc_page_slot(c)?;
+        let ptr = self.word_arena.alloc(CLASSES[c]);
+        // Relies on `word_arena.alloc(CLASSES[c])` returning an 8-byte-aligned block of `>= nwords * 8` bytes.
+        unsafe {
+            arena::write_word(ptr, 0, V::number(shape as f64));
+            for i in 1..nwords {
+                arena::write_word(ptr, i, V::UNDEFINED);
+            }
+        }
+        let entry = Entry {
+            len: len as u32,
+            kind: K::Object,
+            elements: Default::default(),
+            flags: FLAG_OCCUPIED | STORAGE_WORD,
+            side_tables: SIDE_GROW_CAP | ((c as u8) << 4),
+        };
+        let id = self.alloc_handle_slot(ptr, entry, ps, c)?;
+        Ok(V::handle(K::Object, id))
     }
 
     pub fn put(&mut self, kind: K, payload: Payload<'_>, old: Option<V>) -> Run<V> {
@@ -793,33 +1021,7 @@ impl Heap {
             (ptr, entry, PageSlot::NONE, Some(ext), 14)
         };
 
-        self.live[c] += 1;
-        self.reserve_sweep(c);
-        self.total_live += 1;
-
-        let id = if self.free_handle_classes != 0 {
-            let class = if self.free_handle_classes & (1 << c) != 0 {
-                c
-            } else {
-                self.free_handle_classes.trailing_zeros() as usize
-            };
-            let ids = &mut self.free_ids[class];
-            let id = ids.pop().ok_or_else(type_error)?;
-            if ids.is_empty() {
-                self.free_handle_classes &= !(1 << class);
-            }
-            let idx = id as usize;
-            self.ptrs[idx] = ptr;
-            self.entries[idx] = entry;
-            self.page_slots[idx] = ps;
-            id
-        } else {
-            let id = self.entries.len() as u32;
-            self.ptrs.push(ptr);
-            self.entries.push(entry);
-            self.page_slots.push(ps);
-            id
-        };
+        let id = self.alloc_handle_slot(ptr, entry, ps, c)?;
         if let Some(ext) = ext_opt {
             self.external.insert(id, ext);
         }
@@ -851,11 +1053,15 @@ impl Heap {
         if let Some(ext) = old_ext {
             match ext {
                 External::PlanText(s) => {
-                    self.committed -= s.len();
+                    let n = s.len();
+                    self.committed -= n;
+                    self.cached_charge = self.cached_charge.saturating_sub(n);
                     return Ok((14, false));
                 }
                 External::Shared(b) => {
-                    self.committed = self.committed.checked_sub(b.len()).ok_or_else(oom)?;
+                    let n = b.len();
+                    self.committed = self.committed.checked_sub(n).ok_or_else(oom)?;
+                    self.cached_charge = self.cached_charge.saturating_sub(n);
                     return Ok((14, false));
                 }
                 External::Raw(raw) => {
@@ -866,6 +1072,7 @@ impl Heap {
                             0
                         };
                     self.committed = self.committed.checked_sub(physical).ok_or_else(oom)?;
+                    self.cached_charge = self.cached_charge.saturating_sub(physical);
                     return Ok((14, false));
                 }
             }
@@ -886,15 +1093,21 @@ impl Heap {
             self.pages[page as usize] = None;
             self.free_pages += 1;
             self.committed = self.committed.checked_sub(PAGE).ok_or_else(oom)?;
+            self.cached_charge = self.cached_charge.saturating_sub(PAGE);
             if !sweeping {
                 self.free[c].retain(|&(id, _)| id != page);
             }
             if self.open[c] == Some(page) {
                 self.open[c] = None;
             }
+            if self.free[c].is_empty() && self.open[c].is_none() {
+                self.room_mask &= !(1 << c);
+            }
             Ok((c, true))
         } else {
             self.free[c].push((page, slot));
+            self.room_mask |= 1 << c;
+            self.sweep_reserved[c] = 0;
             Ok((c, false))
         }
     }
@@ -1127,6 +1340,7 @@ impl Heap {
         e.set_detached(true);
         e.set_host_backing(false);
         self.committed = committed;
+        self.cached_charge = self.cached_charge.saturating_sub(cur_len);
         self.buffer_epoch = self.buffer_epoch.saturating_add(1);
         Ok(())
     }
@@ -1142,8 +1356,8 @@ impl Heap {
         self.entries[idx] = Entry::VACANT;
         self.ptrs[idx] = ptr::null_mut();
         self.page_slots[idx] = PageSlot::NONE;
-        if e.kind == K::ArrayBuffer {
-            self.bounds.remove(&id);
+        if e.kind == K::ArrayBuffer && self.bounds.remove(&id).is_some() {
+            self.cached_charge = self.cached_charge.saturating_sub(32);
         }
         if matches!(e.kind, K::ArrayBuffer | K::TypedArray) {
             self.buffer_epoch = self.buffer_epoch.saturating_add(1);
@@ -1151,7 +1365,18 @@ impl Heap {
         let (c, page_freed) = self.release_old(id, e, ps, true)?;
         self.live[c] -= 1;
         self.total_live -= 1;
+        if self.releases_slots {
+            self.cached_charge = self.cached_charge.saturating_sub(SLOT - VACANT_SLOT);
+        }
         self.free_ids[c].push(id);
+        self.sweep_reserved[c] = 0;
+        if self.free_handle_classes == 0 {
+            self.handle_add = if self.releases_slots {
+                SLOT - VACANT_SLOT
+            } else {
+                0
+            };
+        }
         self.free_handle_classes |= 1 << c;
         Ok(page_freed.then_some(c))
     }

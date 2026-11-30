@@ -29,6 +29,7 @@ fn seeded_a_held_snapshot_shares_no_block_a_live_write_would_copy() {
     let mut r = realm();
     let buffer = r.allocate_buffer(1 << 16).unwrap();
     r.kept.push(buffer);
+    r.sync_aux_charge();
     let live = r.state.heap.bytes(buffer).unwrap().as_ptr();
     let snapshot = r.snapshot().unwrap();
     assert_ne!(

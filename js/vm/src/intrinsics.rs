@@ -42,7 +42,9 @@ impl Realm {
     pub(super) fn remember_intrinsic(&mut self, key: u32, value: V) -> Run<()> {
         self.root(value)?;
         self.reserve(24)?;
-        self.state.intrinsics.insert(key, value);
+        if self.state.intrinsics.insert(key, value).is_none() {
+            self.state.tables_charge += 24;
+        }
         Ok(())
     }
 

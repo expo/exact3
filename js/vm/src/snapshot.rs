@@ -306,10 +306,12 @@ fn records(s: &mut State, version: u32) -> Checked<()> {
                 "string index cap",
             )?;
             let idx = string::Index::build(b, count)?;
+            let add = 64usize.saturating_add(count.saturating_mul(4));
             s.index_bytes = s
                 .index_bytes
-                .checked_add(64usize.saturating_add(count.saturating_mul(4)))
+                .checked_add(add)
                 .ok_or_else(|| invalid("string index cap"))?;
+            s.tables_charge = s.tables_charge.saturating_add(add);
             s.strings.insert(id as u32, idx);
             continue;
         }
@@ -905,7 +907,9 @@ pub(crate) fn restore(
         pending: BTreeMap::new(),
         calls: BTreeMap::new(),
         call_shapes: 0,
+        tables_charge: 0,
     };
+    s.sync_tables_charge();
     for _ in 0..r.word()? {
         let id = r.word()?;
         let e = s
@@ -959,6 +963,7 @@ pub(crate) fn restore(
             .attr_bytes
             .checked_add(row.charge())
             .ok_or_else(|| invalid("descriptor charge"))?;
+        s.tables_charge = s.tables_charge.saturating_add(row.charge());
         require(
             s.attributes.insert(id, row).is_none(),
             "duplicate attribute row",
@@ -984,7 +989,8 @@ pub(crate) fn restore(
         )
         .map_err(|e| Refusal::new(&e.code, &format!("{} (record {id})", e.message)))?;
     }
-    let room = |s: &State| {
+    let room = |s: &mut State| {
+        s.sync_tables_charge();
         limits
             .heap_bytes
             .checked_sub(s.charge())
@@ -993,17 +999,18 @@ pub(crate) fn restore(
     let n = r.word()? as usize;
     let program = s.program.as_ref().map(|p| &p.0);
     let globals = program.map_or(0, |p| p.globals as usize);
+    let wire_globals = program.map_or(0, |p| p.wire_globals as usize);
+    let legacy = program.and_then(|p| p.legacy_slots());
     require(
-        n == program.map_or(0, |p| p.wire_globals as usize) && globals <= room(&s)? / 8,
+        n == wire_globals && globals <= room(&mut s)? / 8,
         "global table length",
     )?;
-    let legacy = program.and_then(|p| p.legacy_slots());
     s.globals.resize(globals, V::UNDEFINED);
     for slot in 0..n {
         s.globals[legacy_slot(legacy, slot as u32)] = value(&mut r, &s.heap, None)?;
     }
     let n = r.word()? as usize;
-    require(n <= room(&s)? / 8, "buffer table length")?;
+    require(n <= room(&mut s)? / 8, "buffer table length")?;
     let mut identities = BTreeSet::new();
     for _ in 0..n {
         let buf = value(&mut r, &s.heap, Some(K::ArrayBuffer))?;
@@ -1012,7 +1019,7 @@ pub(crate) fn restore(
     }
     let mut prev = 0;
     for _ in 0..r.word()? {
-        require(room(&s)? >= 64, "request table cap")?;
+        require(room(&mut s)? >= 64, "request table cap")?;
         let id = r.long()?;
         require(id > prev && id < next_request, "request id")?;
         prev = id;
@@ -1022,7 +1029,7 @@ pub(crate) fn restore(
     }
     prev = 0;
     for _ in 0..r.word()? {
-        let available = room(&s)?
+        let available = room(&mut s)?
             .checked_sub(96)
             .ok_or_else(|| invalid("call table cap"))?;
         let id = r.long()?;
@@ -1035,7 +1042,7 @@ pub(crate) fn restore(
         s.calls.insert(CallId(id), (v, sh));
     }
     let n = r.word()? as usize;
-    require(n <= room(&s)? / 40, "weak table length")?;
+    require(n <= room(&mut s)? / 40, "weak table length")?;
     let mut batches = BTreeSet::new();
     let mut weak_keys = BTreeSet::new();
     for _ in 0..n {
@@ -1090,7 +1097,7 @@ pub(crate) fn restore(
     if version >= 3 {
         for _ in 0..r.word()? {
             let id = r.word()?;
-            let room = room(&s)?;
+            let room = room(&mut s)?;
             let mut left = room.checked_sub(64).ok_or_else(|| invalid("view cap"))?;
             let shape = shape(&mut r, 0, &mut left)?;
             let layout =
@@ -1172,7 +1179,7 @@ pub(crate) fn restore(
     if version >= 5 {
         let count = r.word()? as usize;
         // The table holds what the realm registered; the image's own size bounds its length.
-        require(count <= room(&s)? / 24, "intrinsic table length")?;
+        require(count <= room(&mut s)? / 24, "intrinsic table length")?;
         let mut previous = None;
         for _ in 0..count {
             let id = r.word()?;
@@ -1191,7 +1198,7 @@ pub(crate) fn restore(
     }
     if version >= 8 {
         let count = r.word()? as usize;
-        require(count <= room(&s)? / 24, "private storage length")?;
+        require(count <= room(&mut s)? / 24, "private storage length")?;
         let mut previous = None;
         for _ in 0..count {
             let id = r.word()?;
@@ -1216,6 +1223,7 @@ pub(crate) fn restore(
             previous = Some(id);
         }
     }
+    s.sync_tables_charge();
     records(&mut s, version)?;
     // Older module initializers retained the error classes in global slots.
     if version <= 7 {
@@ -1237,7 +1245,7 @@ pub(crate) fn restore(
             .admit(&s.inputs)
             .map_err(|why| Refusal::new("intl.session", why))?;
     }
-    room(&s)?;
+    room(&mut s)?;
     // Opening the decoded shape table starts a new generation with empty feedback.
     let mut realm = Realm::open(s, generations)?;
     realm.validate_intl_states()?;

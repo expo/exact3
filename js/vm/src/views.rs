@@ -184,6 +184,7 @@ impl Realm {
         );
         self.state.heap.set_side(id, heap::SIDE_VIEW);
         self.state.view_bytes += charge;
+        self.state.tables_charge += charge;
         Ok(())
     }
     pub(super) fn cursor(&mut self, rows: Items, s: &Shape) -> Run<V> {
@@ -277,7 +278,9 @@ impl Realm {
             self.slot_value(obj, 2 * i + 2)?;
         }
         self.seam_stats.materialized_records += 1;
-        self.state.view_bytes -= self.state.views.remove(&id).unwrap().charge;
+        let removed = self.state.views.remove(&id).unwrap().charge;
+        self.state.view_bytes -= removed;
+        self.state.tables_charge -= removed;
         self.state.heap.clear_side(id, heap::SIDE_VIEW);
         Ok(())
     }

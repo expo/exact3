@@ -373,6 +373,7 @@ impl Realm {
             Op::Delete => {
                 if let Some(i) = found {
                     self.state.weak.remove(i);
+                    self.state.tables_charge -= 40;
                 }
                 Ok(V::bool(found.is_some()))
             }
@@ -388,7 +389,8 @@ impl Realm {
                         value: val,
                         batch: 0,
                         kind: if set { WeakKind::Set } else { WeakKind::Map },
-                    })
+                    });
+                    self.state.tables_charge += 40;
                 }
                 Ok(obj)
             }

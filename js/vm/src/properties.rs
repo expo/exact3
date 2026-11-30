@@ -160,6 +160,7 @@ impl Realm {
         if !self.attrs(obj)?.flags.contains_key(&slot) {
             self.reserve(24)?;
             self.state.attr_bytes += 24;
+            self.state.tables_charge += 24;
         }
         self.attrs(obj)?.flags.insert(slot, flags);
         Ok(())
@@ -169,6 +170,7 @@ impl Realm {
         if !self.state.heap.has_side(id, heap::SIDE_ATTR) {
             self.reserve(48)?;
             self.state.attr_bytes += 48;
+            self.state.tables_charge += 48;
             self.state.heap.set_side(id, heap::SIDE_ATTR);
         }
         Ok(self.state.attributes.entry(id).or_default())
@@ -367,6 +369,7 @@ impl Realm {
         if let Some(row) = self.state.attributes.get_mut(&id) {
             if row.flags.contains_key(&slot) {
                 self.state.attr_bytes -= 24;
+                self.state.tables_charge -= 24;
             }
             row.flags = std::mem::take(&mut row.flags)
                 .into_iter()

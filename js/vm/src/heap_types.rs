@@ -273,6 +273,36 @@ pub(crate) fn class_of(len: usize) -> Option<usize> {
 }
 
 #[inline(always)]
+pub(crate) fn small_word_class(words: usize) -> usize {
+    debug_assert!(words <= 512);
+    if words <= 8 {
+        words.saturating_sub(1) >> 1
+    } else if words <= 32 {
+        if words <= 12 {
+            4
+        } else if words <= 16 {
+            5
+        } else if words <= 24 {
+            6
+        } else {
+            7
+        }
+    } else if words <= 48 {
+        8
+    } else if words <= 64 {
+        9
+    } else if words <= 96 {
+        10
+    } else if words <= 128 {
+        11
+    } else if words <= 256 {
+        12
+    } else {
+        13
+    }
+}
+
+#[inline(always)]
 pub(crate) fn class(len: usize, external: bool) -> Option<usize> {
     if external {
         None

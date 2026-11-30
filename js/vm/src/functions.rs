@@ -149,6 +149,7 @@ impl Realm {
             self.reserve(16)?;
             self.state.function_proto = proto;
             self.state.function_ctor = constructor;
+            self.state.sync_tables_charge();
         }
         Ok(self.state.function_proto)
     }

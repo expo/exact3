@@ -229,6 +229,7 @@ impl Realm {
         frame.pc = pc as u32;
         self.frames.push(frame);
         self.resumptions.push((boundary + 1, mode));
+        self.aux_charge += 16;
         Ok(())
     }
 
@@ -242,9 +243,11 @@ impl Realm {
         let live = [a, b, c, d, keep[0], keep[1]];
         self.ensure_roots(&live, None, |_| Delivery::BYTES)?;
         self.deliveries.push((self.frames.len() + 1, delivery));
+        self.aux_charge += Delivery::BYTES;
         let result = push(self);
         if result.is_err() {
             self.deliveries.pop();
+            self.aux_charge -= Delivery::BYTES;
         }
         result
     }
@@ -255,6 +258,7 @@ impl Realm {
             .last()
             .is_some_and(|(depth, _)| *depth == self.frames.len())
         {
+            self.aux_charge -= Delivery::BYTES;
             self.deliveries.pop().map(|(_, delivery)| delivery)
         } else {
             None
