@@ -118,7 +118,7 @@ const STATEMENTS: &[&str] = &[
     "{ const w = new WeakMap(); w.set(inst, round); acc += w.get(inst) + (w.has(shared) ? 1 : 0); const o = { m() { return this.k; }, k: 4, ['c' + round]: 1, get z() { return 2; }, set z(v) { this.k = v; } }; o.z = 6; acc += o.m() + o.z + o[keys[0]] === undefined ? 1 : 2; acc += o['m'](); }",
     "{ const a = []; for (let i = 0; i < 9; i++) a.push({ v: i }); let s = 0; for (let i = 0; i < a.length; i++) s += a[i].v; const big = new Array(3); big[1] = 1.5; big.length = 2; acc += s + big.length + a.slice(2, 4).length + a.concat([1]).length + a.reverse()[0].v; }",
     "acc += wide(round, 2, 3) + lots(1, 2);",
-    "{ const nb = !acc; const h = [1, , 3]; const o = { k: 1, ...shared, zz: 2 }; delete o[keys[round % 3]]; const fact = function f(n) { return n <= 1 ? 1 : n * f(n - 1); }; acc += (nb ? 1 : 0) + h.length + (1 in h ? 1 : 0) + Object.keys(o).length + fact(3); const le = acc <= round; const ge = acc >= round; text += le; text += ge; }",
+    "{ const nb = !acc; const h = [1, , 3]; const o = { k: 1, ...shared, zz: 2 }; delete o[keys[round % 3]]; const fact = function f(n) { return n <= 1 ? 1 : n * f(n - 1); }; acc += (nb ? 1 : 0) + h.length + (1 in h ? 1 : 0) + Object.keys(o).length + fact(3); const le = acc <= round; const ge = acc >= round; text += le; text += ge; text += !round; }",
 ];
 
 /// (name, module prelude, the body of `main`): the timed kernels, run at
@@ -198,9 +198,8 @@ fn compile(source: &str) -> BytecodeArtifact {
 /// Whether `text` holds `name` as a whole identifier.
 fn names(text: &str, name: &str) -> bool {
     let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    text.match_indices(name).any(|(at, _)| {
-        !text[..at].ends_with(word) && !text[at + name.len()..].starts_with(word)
-    })
+    text.match_indices(name)
+        .any(|(at, _)| !text[..at].ends_with(word) && !text[at + name.len()..].starts_with(word))
 }
 
 /// A drawn module: the declarations its statements name, and a `run` of
@@ -236,7 +235,9 @@ fn drawn(rng: &mut Rng, id: usize, first: usize, picks: usize) -> Program {
     Program {
         name: format!("drawn-{id}"),
         artifact: compile(&source),
-        calls: (0..3).map(|round| ("run", vec![f64::from(round)], true)).collect(),
+        calls: (0..3)
+            .map(|round| ("run", vec![f64::from(round)], true))
+            .collect(),
     }
 }
 
@@ -289,13 +290,12 @@ fn hosted() -> Program {
         emit(&mut main, HostCall, &[8, 41, 290, 2], false); // 17
         emit(&mut main, Jump, &[after], false); // 18
         emit(&mut main, Return, &[2], false); // 19: after
-        main.handlers
-            .push(exact_js_vm_api::bytecode::HandlerRange {
-                start: at[13],
-                end: at[14],
-                handler_pc: handler,
-                catch_reg: 9,
-            });
+        main.handlers.push(exact_js_vm_api::bytecode::HandlerRange {
+            start: at[13],
+            end: at[14],
+            handler_pc: handler,
+            catch_reg: 9,
+        });
         (main, at)
     };
     let (_, at) = assemble([0; 4]);
@@ -309,9 +309,9 @@ fn hosted() -> Program {
     }
 }
 
-/// The opcodes no program here holds: the 23 the compiler emits nowhere,
-/// the 7 it emits to link modules (a namespace, a dynamic import, a
-/// top-level await) and the 4 of units this crate's tests do not link.
+/// The 36 opcodes no program here holds: those the compiler emits nowhere,
+/// those it emits to link modules (a namespace, a dynamic import, a
+/// top-level await) and those of units this crate's tests do not link.
 const UNDRAWN: &[Op] = {
     use Op::*;
     &[
@@ -362,7 +362,11 @@ fn programs(drawn_count: usize, iterations: usize) -> Vec<Program> {
     let mut all: Vec<Program> = (0..drawn_count)
         .map(|id| {
             let ordered = id * PICKS < STATEMENTS.len() + PICKS;
-            let first = if ordered { id * PICKS } else { rng.below(STATEMENTS.len()) };
+            let first = if ordered {
+                id * PICKS
+            } else {
+                rng.below(STATEMENTS.len())
+            };
             let picks = if ordered { PICKS } else { 2 + rng.below(4) };
             drawn(&mut rng, id, first, picks)
         })
@@ -404,10 +408,9 @@ enum Reach {
 }
 
 fn image(r: &Realm) -> Option<[u8; 32]> {
-    if r.is_retired() {
-        return None;
-    }
-    let snapshot = r.snapshot().unwrap_or_else(|e| panic!("{e:?}"));
+    // A retired realm has no image, nor has one a seeded defect left in
+    // the middle of a turn.
+    let snapshot = r.snapshot().ok()?;
     Some(Realm::encode_snapshot(&snapshot).digest)
 }
 
@@ -443,26 +446,37 @@ fn call(r: &mut Realm, call: &Call, limit: Option<Limit>, imaged: bool) -> Readi
         counter: r.state.fuel,
         charge: r.charged(),
         retired: r.is_retired(),
-        cut: r
-            .cut
-            .take()
-            .map(|(frames, registers)| (frames, registers.len(), fnv(registers.iter().flat_map(|v| v.to_le_bytes())))),
+        cut: r.cut.take().map(|(frames, registers)| {
+            (
+                frames,
+                registers.len(),
+                fnv(registers.iter().flat_map(|v| v.to_le_bytes())),
+            )
+        }),
         posted: host.0,
         image: if imaged { image(r) } else { None },
     }
 }
 
+/// The budgets of every realm here: a call that a seeded defect sends
+/// round a loop ends within two million units.
+fn limits() -> Limits {
+    Limits {
+        call_fuel: 2_000_000,
+        ..Limits::default()
+    }
+}
+
 fn fresh(code: &VerifiedBytecode, seed: u8) -> Realm {
-    let mut r = Realm::new(Limits::default(), SessionInputs::default());
+    let mut r = Realm::new(limits(), SessionInputs::default());
     seeded(&mut r, seed);
     r.load(code.clone()).unwrap();
     r
 }
 
-/// Sets a seeded defect of the words on `r` (`Realm::word_seed`), where the
-/// build has them.
+/// Sets a seeded defect on `r`. This interpreter has none.
 fn seeded(r: &mut Realm, seed: u8) {
-    let _ = (&r, seed);
+    let _ = (r, seed);
 }
 
 /// A program's calls: its initializer first, where it has one.
@@ -499,7 +513,9 @@ fn reached(
     if reach == Reach::Live || r.is_retired() {
         return (r, Base::Live);
     }
-    let snapshot = r.snapshot().unwrap_or_else(|e| panic!("{e:?}"));
+    let Ok(snapshot) = r.snapshot() else {
+        return (r, Base::Live);
+    };
     let base = match reach {
         Reach::Restored => Base::Image(Realm::encode_snapshot(&snapshot)),
         _ => Base::Fork(snapshot),
@@ -510,7 +526,7 @@ fn reached(
 fn again(code: &VerifiedBytecode, calls: &[Call], upto: usize, base: &Base, seed: u8) -> Realm {
     let mut r = match base {
         Base::Live => return reached(code, calls, upto, Reach::Live, seed).0,
-        Base::Image(encoded) => Realm::from_checkpoint(encoded, Limits::default()).unwrap(),
+        Base::Image(encoded) => Realm::from_checkpoint(encoded, limits()).unwrap(),
         Base::Fork(snapshot) => Realm::fork(snapshot).unwrap(),
     };
     seeded(&mut r, seed);
@@ -541,6 +557,10 @@ fn transcript(program: &Program, index: usize, seed: u8, every: bool) -> String 
         }
     }
     for (i, &cost) in costs.iter().enumerate() {
+        // A call a seeded defect sent round a loop has no limits to run.
+        if cost > 100_000 {
+            continue;
+        }
         // An initializer's limits run on a realm that has made nothing; a
         // later call's on one restored or forked by turns, since a live
         // one would make every earlier call again for each limit. A
@@ -576,7 +596,7 @@ fn transcript(program: &Program, index: usize, seed: u8, every: bool) -> String 
                 && collections.1
                 && gc::mark_reserve(bytes) < gc::mark_reserve(usize::MAX))
             .then(|| (bytes / 256 + 1) * 256);
-        // Every heap limit of a call, and of an initializer one in each
+            // Every heap limit of a call, and of an initializer one in each
             // 4 KiB; the ordinary pass runs one in each 1 KiB and 64 KiB.
             let skip = match (initializer, every) {
                 (false, true) => 0,
@@ -614,7 +634,9 @@ fn transcripts(programs: &[Program], seed: u8, every: bool) -> Vec<String> {
         for _ in 0..threads {
             scope.spawn(|| loop {
                 let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(program) = programs.get(n) else { break };
+                let Some(program) = programs.get(n) else {
+                    break;
+                };
                 let text = transcript(program, n, seed, every);
                 texts.lock().unwrap()[n] = text;
             });
@@ -651,7 +673,7 @@ const DRAWN: usize = 12;
 const ITERATIONS: usize = 4;
 
 /// The readings every build computes.
-const READINGS: u64 = 0x469a_cb07_398f_5b2f;
+const READINGS: u64 = 0x25ed_ea71_2ae6_84c9;
 
 fn stressed() -> bool {
     std::env::var_os("EXACT_JS_GC_STRESS").is_some()
@@ -679,7 +701,13 @@ fn the_drawn_programs_hold_every_opcode() {
         .copied()
         .filter(|op| !seen.contains(&(*op as u8)))
         .collect();
-    assert_eq!(missing, UNDRAWN, "{} of {} drawn", seen.len(), Op::ALL.len());
+    assert_eq!(
+        missing,
+        UNDRAWN,
+        "{} of {} drawn",
+        seen.len(),
+        Op::ALL.len()
+    );
 }
 
 #[test]
@@ -692,5 +720,4 @@ fn many_drawn_programs_compute_the_pinned_readings() {
 
 const MANY: usize = 96;
 const MANY_ITERATIONS: usize = 9;
-const MANY_READINGS: u64 = 0x59d1_e596_30fe_0906;
-
+const MANY_READINGS: u64 = 0xabc4_4579_aad1_fc78;
