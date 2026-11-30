@@ -6,8 +6,9 @@ use exact_js_compile::compile_and_verify;
 use exact_js_conformance::LocalHost;
 use exact_js_syntax::Mode;
 use exact_js_vm::{
-    Core, Realm, VerifiedBytecode, VARIANT_FINAL_NEW, VARIANT_H1_ARENA, VARIANT_H1_BATCH_CHARGE,
-    VARIANT_NONE, VARIANT_REUSE_SUSPENDED, VARIANT_SCHEDULE_11, VARIANT_TEMPLATE_ARRAY,
+    Core, Realm, VerifiedBytecode, VARIANT_ALL_OPT_IN, VARIANT_FINAL_NEW, VARIANT_G1_IN_PLACE,
+    VARIANT_H1_ARENA, VARIANT_H1_BATCH_CHARGE, VARIANT_NONE, VARIANT_REUSE_SUSPENDED,
+    VARIANT_SCHEDULE_11, VARIANT_TEMPLATE_ARRAY,
 };
 use exact_js_vm_api::{CallOutcome, JsRealm, Limits, SessionInputs, Shape, Value};
 
@@ -83,8 +84,28 @@ fn run_lifecycle(code: &VerifiedBytecode, core: Core, variant: u8) -> LifecycleO
         restored.fuel_spent(),
         "restore fuel diverged core={core:?} variant={variant}"
     );
-    assert_eq!(r.charged_bytes(), forked.charged_bytes());
-    assert_eq!(r.charged_bytes(), restored.charged_bytes());
+    if variant & VARIANT_H1_ARENA == 0 {
+        assert_eq!(
+            r.charged_bytes(),
+            forked.charged_bytes(),
+            "fork charge diverged core={core:?} variant={variant}"
+        );
+        assert_eq!(
+            r.charged_bytes(),
+            restored.charged_bytes(),
+            "restore charge diverged core={core:?} variant={variant}"
+        );
+    } else {
+        // In H1 arena mode, `snapshot()` and v22 compact out unreclaimed dead
+        // arena bytes from prior turns, so `forked` and `restored` agree
+        // byte-for-byte while `r` retains its unreclaimed dead bytes until GC.
+        assert_eq!(
+            forked.charged_bytes(),
+            restored.charged_bytes(),
+            "arena fork/restore charge diverged core={core:?} variant={variant}"
+        );
+        assert!(r.charged_bytes() >= forked.charged_bytes());
+    }
     let final_img = Realm::encode_snapshot(&r.snapshot().unwrap()).bytes;
     assert_eq!(
         final_img,
@@ -462,4 +483,187 @@ export function blowup(_round) {
         );
         assert!(capped.is_retired());
     }
+}
+
+#[test]
+fn g1_in_place_generators_match_safe_across_yield_star_gc_and_snapshot() {
+    let src = r#"
+class Pair {
+    constructor(a, b) {
+        this.a = a;
+        this.b = b;
+    }
+}
+function* inner(x) {
+    const p = new Pair(x, x + 1);
+    const k = yield p.a + p.b;
+    return k * 2 + p.a;
+}
+function makeClosure(bias) {
+    return (n) => n + bias;
+}
+function* pipeline(rounds) {
+    let acc = 0;
+    const add3 = makeClosure(3);
+    for (let i = 0; i < rounds; i++) {
+        // Trigger allocations inside nested calls while this generator frame stays in place.
+        const junk = [];
+        for (let j = 0; j < 20; j++) junk.push(new Pair(i, j));
+        const got = yield* inner(add3(acc + i));
+        acc = (got + junk[19].b) | 0;
+    }
+    return acc;
+}
+function* withFinally() {
+    const log = [];
+    try {
+        log.push(yield 10);
+        log.push(yield 20);
+    } catch (e) {
+        log.push("catch:" + e);
+        yield 99;
+    } finally {
+        log.push("fin");
+    }
+    return log.join(",");
+}
+function* counter(start) {
+    let n = start;
+    while (true) {
+        const d = yield n;
+        n += d;
+    }
+}
+const persistent = counter(5);
+persistent.next();
+export function run(round) {
+    const g = pipeline(12);
+    let step = g.next();
+    let sum = 0;
+    while (!step.done) {
+        sum += step.value;
+        step = g.next(round + 1);
+    }
+    sum += step.value;
+    // Test .return() and .throw() + try/finally
+    const f1 = withFinally();
+    const r1 = f1.next().value;
+    const r2 = f1.return(777);
+    const f2 = withFinally();
+    f2.next();
+    const t1 = f2.throw("boom").value;
+    const t2 = f2.next().value;
+    // Test persistent generator across snapshot/fork/restore
+    let p = 0;
+    for (let i = 0; i < 8; i++) p += persistent.next(round + i).value;
+    // Test re-entrant .next() error
+    let reentrant = false;
+    function* bad() {
+        yield 1;
+    }
+    const bg = bad();
+    function* calling() {
+        try { cg.next(); } catch (e) { reentrant = e instanceof TypeError; }
+        yield 42;
+    }
+    const cg = calling();
+    const c1 = cg.next().value + bg.next().value;
+    return [sum, r1, r2.value, r2.done, t1, t2, p, reentrant, c1].join("|");
+}
+"#;
+    let code = compile_module(src);
+    let base_s10 = run_lifecycle(&code, Core::Safe, VARIANT_NONE);
+    assert_eq!(
+        run_lifecycle(&code, Core::All, VARIANT_NONE),
+        base_s10,
+        "Schedule 10 All vs Safe"
+    );
+    for variant in [
+        VARIANT_G1_IN_PLACE,
+        VARIANT_G1_IN_PLACE | VARIANT_H1_ARENA,
+        VARIANT_ALL_OPT_IN,
+    ] {
+        let safe = run_lifecycle(&code, Core::Safe, variant);
+        let all = run_lifecycle(&code, Core::All, variant);
+        if std::env::var_os("EXACT_JS_GC_STRESS").is_some() {
+            assert_eq!(
+                all.live1, safe.live1,
+                "G1 variant {variant} All vs Safe live1"
+            );
+            assert_eq!(
+                all.live2, safe.live2,
+                "G1 variant {variant} All vs Safe live2"
+            );
+            assert_eq!(
+                all.fork2, safe.fork2,
+                "G1 variant {variant} All vs Safe fork2"
+            );
+            assert_eq!(
+                all.rest2, safe.rest2,
+                "G1 variant {variant} All vs Safe rest2"
+            );
+            assert_eq!(all.fuel, safe.fuel, "G1 variant {variant} All vs Safe fuel");
+            assert_eq!(
+                all.charge, safe.charge,
+                "G1 variant {variant} All vs Safe charge"
+            );
+        } else {
+            assert_eq!(all, safe, "G1 variant {variant} All vs Safe");
+        }
+        assert_eq!(all.live1, base_s10.live1, "G1 variant {variant} answer1");
+        assert_eq!(all.live2, base_s10.live2, "G1 variant {variant} answer2");
+        assert!(
+            all.fuel < base_s10.fuel,
+            "G1 variant {variant} should spend less fuel than Schedule 10 copy ({} vs {})",
+            all.fuel,
+            base_s10.fuel
+        );
+    }
+}
+
+#[test]
+fn gen_next_cache_invalidations_match_safe() {
+    let src = r#"
+function* gen() {
+    let i = 0;
+    while (true) yield i++;
+}
+export function run(round) {
+    const g = gen();
+    let s = 0;
+    for (let i = 0; i < 5; i++) s += g.next().value;
+    // 1. Own property override on the generator instance
+    let ownHit = 0;
+    g.next = function() { ownHit++; return { value: 100 + round, done: false }; };
+    s += g.next().value;
+    delete g.next;
+    s += g.next().value;
+    // 2. Prototype getter override on gen.prototype
+    const proto = Object.getPrototypeOf(g);
+    let protoGet = 0;
+    Object.defineProperty(proto, "next", {
+        get() { protoGet++; return () => ({ value: 200, done: false }); },
+        configurable: true,
+    });
+    s += g.next().value;
+    delete proto.next;
+    s += g.next().value;
+    // 3. Replace Generator.prototype.next
+    const genProto = Object.getPrototypeOf(proto);
+    const origNext = genProto.next;
+    genProto.next = function() { return { value: 300, done: false }; };
+    s += g.next().value;
+    genProto.next = origNext;
+    s += g.next().value;
+    return [s, ownHit, protoGet].join(":");
+}
+"#;
+    let code = compile_module(src);
+    let base = run_lifecycle(&code, Core::Safe, VARIANT_NONE);
+    assert_eq!(run_lifecycle(&code, Core::All, VARIANT_NONE), base);
+    let g1_safe = run_lifecycle(&code, Core::Safe, VARIANT_G1_IN_PLACE);
+    let g1_all = run_lifecycle(&code, Core::All, VARIANT_G1_IN_PLACE);
+    assert_eq!(g1_all, g1_safe);
+    assert_eq!(g1_all.live1, base.live1);
+    assert_eq!(g1_all.live2, base.live2);
 }

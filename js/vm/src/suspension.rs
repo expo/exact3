@@ -70,7 +70,16 @@ pub(super) enum Pause {
 
 impl Realm {
     pub(super) fn suspend(&mut self, resume_dest: V) -> Run<V> {
-        let frame = self.frames.last().ok_or_else(type_error)?;
+        let frame = *self.frames.last().ok_or_else(type_error)?;
+        if frame.in_place() {
+            let capsule = V::handle(K::Suspended, frame.capsule_id());
+            // G1 in-place suspension: register window already lives inside `capsule[4..]`.
+            self.state
+                .heap
+                .set_word(capsule, 1, V::number(frame.pc.into()))?;
+            self.state.heap.set_word(capsule, 3, resume_dest)?;
+            return Ok(capsule);
+        }
         let (base, pc, argc, func) = (frame.base(), frame.pc, frame.argc(), frame.func);
         let closure = if frame.closure == V::UNDEFINED {
             // A host export enters by function index. Its first suspension
@@ -208,18 +217,57 @@ impl Realm {
             (closure, pc, argc, dest, n - 4)
         };
         let func = self.function(closure)?;
+        if self.alloc_variant & VARIANT_G1_IN_PLACE != 0 {
+            if let Some(cap_id) = capsule.handle_id(K::Suspended) {
+                let body = &self.program_ref()?.functions[func as usize];
+                let need = body.registers as usize + if body.preserve_args { argc } else { 0 };
+                let ok_in_place = terms >= need
+                    && dest.is_none_or(|d| d < terms)
+                    && (cap_id as usize) < Frame::MAX_INDEX
+                    && self.regs.len() < Frame::MAX_INDEX
+                    && argc < Frame::MAX_INDEX
+                    && self.state.heap.entries[cap_id as usize].storage() != heap::STORAGE_SHARED;
+                if ok_in_place {
+                    self.ensure_fixed(&[capsule, value], 64)?;
+                    if let Some(dest) = dest {
+                        self.state.heap.suspended_regs_mut(cap_id)[dest] = value;
+                    }
+                    let boundary = self.frames.len();
+                    let mut frame = Frame::new_in_place(
+                        func,
+                        closure,
+                        cap_id,
+                        self.regs.len() as u32,
+                        argc as u32,
+                        caller_dest,
+                    );
+                    frame.pc = pc as u32;
+                    self.frames.push(frame);
+                    self.resumptions.push((boundary + 1, mode));
+                    self.aux_charge += 16;
+                    return Ok(());
+                }
+            }
+        }
         #[cfg(debug_assertions)]
         counts::bump(&self.state.counts.suspended_words[1], terms as u64);
         self.spend(terms as u64)?;
         self.ensure_fixed(&[capsule, value], terms * 8 + 64)?;
         let base = self.regs.len();
         self.regs.reserve(terms);
-        {
-            let bytes = self.state.heap.record_bytes(capsule, K::Suspended)?;
-            for chunk in bytes[32..].chunks_exact(8) {
+        if let Some(cap_id) = capsule.handle_id(K::Suspended) {
+            if self.state.heap.entries[cap_id as usize].storage() != heap::STORAGE_SHARED {
                 self.regs
-                    .push(V::word(u64::from_le_bytes(chunk.try_into().unwrap())));
+                    .extend_from_slice(self.state.heap.suspended_regs(cap_id));
+            } else {
+                let bytes = self.state.heap.record_bytes(capsule, K::Suspended)?;
+                for chunk in bytes[32..].chunks_exact(8) {
+                    self.regs
+                        .push(V::word(u64::from_le_bytes(chunk.try_into().unwrap())));
+                }
             }
+        } else {
+            return Err(type_error());
         }
         if let Some(dest) = dest {
             self.regs[base + dest] = value;
@@ -271,6 +319,26 @@ impl Realm {
             .filter(|&&(depth, _)| depth == self.frames.len())
             .map(|&(_, kind)| kind)
             .ok_or_else(type_error)
+    }
+
+    /// Fast `{value, done}` allocation for in-loop generator yield when
+    /// `iterator_result_shape` is already cached (avoids root-stack churn).
+    #[inline]
+    pub(crate) fn iterator_result_fast(&mut self, value: V, done: bool) -> Run<V> {
+        if let Some(shape) = self.iterator_result_shape {
+            if self.fuel_version() >= 6 && !self.seeded(counts::Seed::IteratorResult) {
+                self.spend(2)?;
+                return self.record(
+                    K::Object,
+                    &[V::number(shape.0 as f64), value, V::bool(done)],
+                    None,
+                );
+            }
+        }
+        let keep = self.roots.len();
+        let out = self.iterator_result(value, done);
+        self.roots.truncate(keep);
+        out
     }
 
     pub(super) fn iterator_result(&mut self, value: V, done: bool) -> Run<V> {

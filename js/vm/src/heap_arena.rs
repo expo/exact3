@@ -404,4 +404,103 @@ impl Heap {
         unsafe { arena::copy_bytes(bytes.as_ptr(), ptr, bytes.len()) };
         ptr
     }
+
+    /// Direct aligned word read from an occupied `STORAGE_WORD` or `STORAGE_RAW`
+    /// record by handle id (one handle-table load, zero `from_le_bytes`).
+    #[inline(always)]
+    pub(crate) fn word_at_id(&self, id: u32, kind: K, word: usize) -> Option<V> {
+        let idx = id as usize;
+        let entry = *self.entries.get(idx)?;
+        let off = word.checked_mul(8)?;
+        if !entry.occupied()
+            || entry.kind != kind
+            || entry.storage() == STORAGE_SHARED
+            || off + 8 > entry.len as usize
+        {
+            return None;
+        }
+        let ptr = self.ptrs[idx];
+        debug_assert!((ptr as usize).is_multiple_of(8));
+        // Relies on occupied non-shared word record at `ptr` being 8-byte-aligned with `off + 8 <= entry.len`.
+        Some(unsafe { arena::read_word(ptr, word) })
+    }
+
+    /// Direct aligned word write to an occupied mutable `STORAGE_WORD` or
+    /// `STORAGE_RAW` record by handle id.
+    #[inline(always)]
+    pub(crate) fn set_word_id(&mut self, id: u32, kind: K, word: usize, val: V) -> bool {
+        let idx = id as usize;
+        let Some(&entry) = self.entries.get(idx) else {
+            return false;
+        };
+        let Some(off) = word.checked_mul(8) else {
+            return false;
+        };
+        if !entry.occupied()
+            || entry.kind != kind
+            || entry.storage() == STORAGE_SHARED
+            || off + 8 > entry.len as usize
+        {
+            return false;
+        }
+        let ptr = self.ptrs[idx];
+        debug_assert!((ptr as usize).is_multiple_of(8));
+        // Relies on uniquely owned mutable word record at `ptr` being 8-byte-aligned with `off + 8 <= entry.len`.
+        unsafe { arena::write_word(ptr, word, val) };
+        true
+    }
+
+    /// Direct raw pointer to the register tail (`words[4..]`) of an occupied
+    /// mutable `K::Suspended` record in `word_arena` or `RawBlock`.
+    #[inline(always)]
+    pub(crate) fn suspended_regs_ptr(&self, capsule_id: u32) -> *mut V {
+        let idx = capsule_id as usize;
+        let entry = self.entries[idx];
+        debug_assert!(
+            entry.occupied()
+                && entry.kind == K::Suspended
+                && entry.storage() != STORAGE_SHARED
+                && entry.len >= 32
+        );
+        let ptr = self.ptrs[idx];
+        debug_assert!((ptr as usize).is_multiple_of(8));
+        // Relies on `K::Suspended` holding at least 4 8-byte words at `ptr`.
+        unsafe { (ptr as *mut V).add(4) }
+    }
+
+    /// Direct aligned slice over the register tail (`words[4..]`) of an
+    /// occupied mutable `K::Suspended` record.
+    #[inline(always)]
+    pub(crate) fn suspended_regs(&self, capsule_id: u32) -> &[V] {
+        let idx = capsule_id as usize;
+        let entry = self.entries[idx];
+        debug_assert!(
+            entry.occupied()
+                && entry.kind == K::Suspended
+                && entry.storage() != STORAGE_SHARED
+                && entry.len >= 32
+        );
+        let count = (entry.len as usize / 8) - 4;
+        let ptr = self.suspended_regs_ptr(capsule_id);
+        // Relies on occupied mutable `K::Suspended` holding `4 + count` 8-byte-aligned initialized `V` words.
+        unsafe { std::slice::from_raw_parts(ptr as *const V, count) }
+    }
+
+    /// Direct mutable aligned slice over the register tail (`words[4..]`) of an
+    /// occupied uniquely owned `K::Suspended` record.
+    #[inline(always)]
+    pub(crate) fn suspended_regs_mut(&mut self, capsule_id: u32) -> &mut [V] {
+        let idx = capsule_id as usize;
+        let entry = self.entries[idx];
+        debug_assert!(
+            entry.occupied()
+                && entry.kind == K::Suspended
+                && entry.storage() != STORAGE_SHARED
+                && entry.len >= 32
+        );
+        let count = (entry.len as usize / 8) - 4;
+        let ptr = self.suspended_regs_ptr(capsule_id);
+        // Relies on occupied uniquely owned `K::Suspended` holding `4 + count` 8-byte-aligned initialized `V` words.
+        unsafe { std::slice::from_raw_parts_mut(ptr, count) }
+    }
 }

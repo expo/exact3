@@ -272,7 +272,7 @@ impl Realm {
         let scan_all = self.seeded(counts::Seed::ShapeTableScan);
         #[cfg(debug_assertions)]
         let skip_reg = if self.seeded(counts::Seed::UnscannedRegisterRoot) {
-            self.frames.last().and_then(|f| {
+            self.frames.last().filter(|f| !f.in_place()).and_then(|f| {
                 let base = f.base();
                 (base..self.regs.len()).find(|&i| {
                     let v = self.regs[i];
@@ -347,6 +347,9 @@ impl Realm {
         }
         for f in &self.frames {
             m.mark(f.closure);
+            if f.in_place() {
+                m.mark(V::handle(K::Suspended, f.capsule_id()));
+            }
         }
         for construction in &self.constructors {
             m.mark(construction.target);

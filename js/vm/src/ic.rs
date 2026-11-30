@@ -437,6 +437,7 @@ impl Realm {
             self.keyed.clear();
             self.ctor_cache = [classes::CtorEntry::EMPTY; 8];
         }
+        self.gen_next_cache = None;
         self.feedback.epoch = self.feedback.epoch.wrapping_add(1);
     }
     // The immediate prototype distinguishes objects with identical own layouts.
@@ -631,7 +632,12 @@ impl Realm {
         if self.seeded(counts::Seed::GeneralStores) {
             return Ok(false);
         }
-        let (obj, value) = (self.regs[base + a as usize], self.regs[base + c as usize]);
+        let (obj, value) = if self.frames.last().is_some_and(Frame::in_place) {
+            let regs = self.active_regs();
+            (regs[a as usize], regs[c as usize])
+        } else {
+            (self.regs[base + a as usize], self.regs[base + c as usize])
+        };
         let heap = &self.state.heap;
         let own = if obj.handle_id(K::Instance).is_some() {
             let Ok(bytes) = heap.record_bytes(obj, K::Instance) else {
@@ -751,7 +757,12 @@ impl Realm {
         let Some([a, key, c, site]) = word.packed_operands(Op::SetProp) else {
             return Ok(AddOutcome::Miss);
         };
-        let (obj, value) = (self.regs[base + a as usize], self.regs[base + c as usize]);
+        let (obj, value) = if self.frames.last().is_some_and(Frame::in_place) {
+            let regs = self.active_regs();
+            (regs[a as usize], regs[c as usize])
+        } else {
+            (self.regs[base + a as usize], self.regs[base + c as usize])
+        };
         self.store_add_hit(obj, value, key, site, row)
     }
 

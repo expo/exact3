@@ -45,19 +45,31 @@ impl Realm {
         }
         self.pay_work(count)?;
         self.reserve((count + 2) * 8)?;
-        for pair in self.regs[start..start + count].chunks_exact(2) {
-            self.kind(pair[0], K::String)?;
-            if !Self::index(pair[1])
-                .is_some_and(|slot| (5..self.state.globals.len()).contains(&slot))
-            {
-                return Err(type_error());
+        let in_place = self.frames.last().is_some_and(Frame::in_place);
+        {
+            let slice = if in_place {
+                &self.active_regs()[start..start + count]
+            } else {
+                &self.regs[start..start + count]
+            };
+            for pair in slice.chunks_exact(2) {
+                self.kind(pair[0], K::String)?;
+                if !Self::index(pair[1])
+                    .is_some_and(|slot| (5..self.state.globals.len()).contains(&slot))
+                {
+                    return Err(type_error());
+                }
             }
         }
         let symbol = self.well_known_symbol(b"toStringTag")?;
         let tag = self.text(b"Module")?;
         let mut words = Vec::with_capacity(count + 2);
         words.extend([symbol, tag]);
-        words.extend_from_slice(&self.regs[start..start + count]);
+        if in_place {
+            words.extend_from_slice(&self.active_regs()[start..start + count]);
+        } else {
+            words.extend_from_slice(&self.regs[start..start + count]);
+        }
         self.record(K::ModuleNamespace, &words, None)
     }
 

@@ -368,7 +368,12 @@ impl Realm {
         if matches!(op, WeakMapSet | WeakSetAdd | WeakMapGet | WeakRefDeref) {
             self.spend(self.state.weak.len() as u64)?;
         }
-        let reg = |i: u32| self.regs[base + i as usize];
+        let in_place = self.frames.last().unwrap().in_place();
+        macro_rules! reg {
+            ($i:expr) => {
+                self.top_reg($i as usize)
+            };
+        }
         let program = self.program()?;
         let key = |i: u32| {
             let verify::Literal::String(s) = &program.constants[i as usize] else {
@@ -395,12 +400,12 @@ impl Realm {
                 self.object_from_fields(start)?
             }
             GetProp | GetElem | GetSuper => {
-                let obj = reg(b);
-                let receiver = if op == GetSuper { reg(d) } else { obj };
+                let obj = reg!(b);
+                let receiver = if op == GetSuper { reg!(d) } else { obj };
                 let k = if op == GetProp {
                     Key::Name(key(c))
                 } else {
-                    let raw = reg(c);
+                    let raw = reg!(c);
                     if op == GetElem
                         && raw.as_number().is_some()
                         && matches!(obj.reference(), Some((K::Array | K::TypedArray, _)))
@@ -470,8 +475,8 @@ impl Realm {
                     }
                     Lookup::Exotic(proxy) => {
                         let key = self.key_value(k)?;
-                        self.regs[base + a as usize] =
-                            self.proxy_get(proxy, key, receiver, host)?;
+                        let res = self.proxy_get(proxy, key, receiver, host)?;
+                        self.set_top_reg(a as usize, res);
                         return Ok(Control::Next);
                     }
                 };
@@ -489,7 +494,7 @@ impl Realm {
                 }
             }
             SetProp => {
-                let (obj, value) = (reg(a), reg(c));
+                let (obj, value) = (reg!(a), reg!(c));
                 if self.kind_matches(obj, K::Array) && key(b) == b"length" {
                     let len = self.to_number(value, host)?;
                     self.resize_array(
@@ -579,11 +584,12 @@ impl Realm {
                 return Ok(Control::Next);
             }
             DeleteProp | DeleteElem => {
-                let receiver = reg(b);
+                let receiver = reg!(b);
                 let k = if op == DeleteProp {
                     Key::Name(key(c))
                 } else {
-                    Key::Word(self.to_property_key(reg(c), host)?)
+                    let kc = reg!(c);
+                    Key::Word(self.to_property_key(kc, host)?)
                 };
                 let key = self.key_value(k)?;
                 if !self.internal_delete(receiver, key, host)? {
@@ -592,7 +598,7 @@ impl Realm {
                 V::bool(true)
             }
             SetElem => {
-                let (obj, key, value) = (reg(a), reg(b), reg(c));
+                let (obj, key, value) = (reg!(a), reg!(b), reg!(c));
                 let typed = self.kind_matches(obj, K::TypedArray);
                 if typed {
                     if let Some(index) = self.element_index(key)? {
@@ -627,7 +633,7 @@ impl Realm {
                     {
                         let arr = self.alloc_template_array(tpl, base)?;
                         if let Some((tmp, val)) = tpl.last_tmp {
-                            self.regs[base + tmp as usize] = val;
+                            self.set_top_reg(tmp as usize, val);
                         }
                         self.frames.last_mut().unwrap().pc = tpl.end_pc;
                         arr
@@ -639,13 +645,13 @@ impl Realm {
                 }
             }
             ArrayHole => {
-                let arr = reg(a);
+                let arr = reg!(a);
                 self.push(arr, V::HOLE)?;
                 return Ok(Control::Next);
             }
             ArrayPush => {
-                let arr = reg(a);
-                let v = reg(b);
+                let arr = reg!(a);
+                let v = reg!(b);
                 if self.alloc_variant & VARIANT_TEMPLATE_ARRAY != 0 {
                     let frame = self.frames.last().ok_or_else(type_error)?;
                     let inst_pc = frame.pc.saturating_sub(1);
@@ -655,7 +661,7 @@ impl Realm {
                     {
                         if self.push_array_tail(arr, v, tail)? {
                             if let Some((tmp, val)) = tail.last_tmp {
-                                self.regs[base + tmp as usize] = val;
+                                self.set_top_reg(tmp as usize, val);
                             }
                             self.frames.last_mut().unwrap().pc = tail.end_pc;
                             return Ok(Control::Next);
@@ -666,15 +672,21 @@ impl Realm {
                 return Ok(Control::Next);
             }
             ArrayLen => {
-                let arr = reg(b);
+                let arr = reg!(b);
                 self.kind(arr, K::Array)?;
                 V::number(self.array_length(arr)? as f64)
             }
-            StrLen => V::number(self.str_parts(reg(b))?.1.len as f64),
-            StrCharCodeAt => self.char_code_at(reg(b), reg(c))?,
+            StrLen => {
+                let s = reg!(b);
+                V::number(self.str_parts(s)?.1.len as f64)
+            }
+            StrCharCodeAt => {
+                let (s, idx) = (reg!(b), reg!(c));
+                self.char_code_at(s, idx)?
+            }
             StrSlice => {
-                let v = reg(b);
-                let (x, y) = (reg(c), reg(d));
+                let v = reg!(b);
+                let (x, y) = (reg!(c), reg!(d));
                 let len = self.str_parts(v)?.1.len as i64;
                 let offset = |v: V| {
                     let i = v.as_number().unwrap_or(0.) as i64;
@@ -693,7 +705,7 @@ impl Realm {
                 self.text(&out)?
             }
             StrConcat => {
-                let (left, right) = (reg(b), reg(c));
+                let (left, right) = (reg!(b), reg!(c));
                 let left = self.to_string(left, host)?;
                 self.root(left)?;
                 let right = self.to_string(right, host)?;
@@ -712,39 +724,56 @@ impl Realm {
             RegExpGlobal => self.regexp_global()?.0,
             RegExpLiteral => self.regexp_literal(key(b), key(c))?,
             ToNumeric | Increment | Decrement | BitNot => {
-                self.numeric_update(op, reg(b), reg(c), host)?
+                let (lhs, rhs) = (reg!(b), reg!(c));
+                self.numeric_update(op, lhs, rhs, host)?
             }
             BigIntLiteral => self.bigint_literal(key(b))?,
-            NewModuleNamespace => self.make_module_namespace(base + b as usize, c as usize)?,
+            NewModuleNamespace => {
+                let start = if in_place {
+                    b as usize
+                } else {
+                    base + b as usize
+                };
+                self.make_module_namespace(start, c as usize)?
+            }
             CheckImportOptions => {
-                self.check_import_options(reg(a), host)?;
+                let v = reg!(a);
+                self.check_import_options(v, host)?;
                 return Ok(Control::Next);
             }
-            NewArrayBuffer => self.typed_constructor(b"ArrayBuffer", &[reg(b)], host)?,
-            NewUint8Array => self.typed_constructor(b"Uint8Array", &[reg(b)], host)?,
+            NewArrayBuffer => {
+                let v = reg!(b);
+                self.typed_constructor(b"ArrayBuffer", &[v], host)?
+            }
+            NewUint8Array => {
+                let v = reg!(b);
+                self.typed_constructor(b"Uint8Array", &[v], host)?
+            }
             BufferByteLen => {
-                let buf = reg(b);
+                let buf = reg!(b);
                 self.kind(buf, K::ArrayBuffer)?;
                 V::number(self.state.heap.bytes(buf)?.len() as f64)
             }
             TypedArrayGet => {
-                if let Some(i) = Self::index(reg(c)) {
-                    self.typed()?
-                        .read_value(self, reg(b), i)?
-                        .unwrap_or(V::UNDEFINED)
+                if let Some(i) = Self::index(reg!(c)) {
+                    {
+                        let arr = reg!(b);
+                        self.typed()?.read_value(self, arr, i)?
+                    }
+                    .unwrap_or(V::UNDEFINED)
                 } else {
                     V::UNDEFINED
                 }
             }
             TypedArraySet => {
-                let (array, key, value) = (reg(a), reg(b), reg(c));
+                let (array, key, value) = (reg!(a), reg!(b), reg!(c));
                 if let Some(index) = self.element_index(key)? {
                     self.typed()?.write(self, array, index, value, host)?;
                 }
                 return Ok(Control::Next);
             }
             DataViewGetF64 => {
-                let (buf, index) = (reg(b), reg(c));
+                let (buf, index) = (reg!(b), reg!(c));
                 let provider = self.typed()?;
                 let view = self.typed_constructor(b"DataView", &[buf], host)?;
                 self.root(view)?;
@@ -752,14 +781,14 @@ impl Realm {
             }
             NewPromise => self.promise()?,
             ResolvePromise | RejectPromise => {
-                let p = reg(a);
-                let v = reg(b);
+                let p = reg!(a);
+                let v = reg!(b);
                 self.settle(p, v, op == RejectPromise)?;
                 return Ok(Control::Next);
             }
             PromiseThen => {
-                let p = reg(b);
-                let cb = reg(c);
+                let p = reg!(b);
+                let cb = reg!(c);
                 self.kind(cb, K::Closure)?;
                 let child = self.promise()?;
                 self.root(child)?;
@@ -767,7 +796,7 @@ impl Realm {
                 child
             }
             QueueMicrotask => {
-                let cb = reg(a);
+                let cb = reg!(a);
                 self.kind(cb, K::Closure)?;
                 self.reserve(32)?;
                 self.jobs.push_back(Job {
@@ -789,11 +818,11 @@ impl Realm {
                 None,
             )?,
             WeakMapSet | WeakSetAdd => {
-                let owner = reg(a);
-                let key = reg(b);
+                let owner = reg!(a);
+                let key = reg!(b);
                 let (kind, value) = if op == WeakMapSet {
                     self.kind(owner, K::WeakMap)?;
-                    (WeakKind::Map, reg(c))
+                    (WeakKind::Map, reg!(c))
                 } else {
                     self.kind(owner, K::WeakSet)?;
                     (WeakKind::Set, V::UNDEFINED)
@@ -820,16 +849,16 @@ impl Realm {
                 return Ok(Control::Next);
             }
             WeakMapGet => {
-                let owner = reg(b);
+                let (owner, key) = (reg!(b), reg!(c));
                 self.kind(owner, K::WeakMap)?;
                 self.state
                     .weak
                     .iter()
-                    .find(|r| r.owner == owner && r.key == reg(c))
+                    .find(|r| r.owner == owner && r.key == key)
                     .map_or(V::UNDEFINED, |r| r.value)
             }
             NewWeakRef => {
-                let key = reg(b);
+                let key = reg!(b);
                 self.weak_key(key)?;
                 let owner = self.record(K::WeakRef, &[], None)?;
                 self.root(owner)?;
@@ -846,7 +875,7 @@ impl Realm {
                 owner
             }
             WeakRefDeref => {
-                let owner = reg(b);
+                let owner = reg!(b);
                 self.kind(owner, K::WeakRef)?;
                 let val = self
                     .state
@@ -858,14 +887,14 @@ impl Realm {
                 val
             }
             NewFinalizationRegistry => {
-                let cb = reg(b);
+                let cb = reg!(b);
                 self.kind(cb, K::Closure)?;
                 self.record(K::FinalizationRegistry, &[cb], None)?
             }
             FinalizationRegister => {
-                let owner = reg(a);
-                let key = reg(b);
-                let value = reg(c);
+                let owner = reg!(a);
+                let key = reg!(b);
+                let value = reg!(c);
                 self.kind(owner, K::FinalizationRegistry)?;
                 self.weak_key(key)?;
                 if key == value {
@@ -883,7 +912,7 @@ impl Realm {
                 return Ok(Control::Next);
             }
             CheckBinding => {
-                if reg(a) == self.state.globals[b as usize] {
+                if reg!(a) == self.state.globals[b as usize] {
                     let cls = self.state.globals[c as usize];
                     let proto = self.word(cls, K::Class, 2)?;
                     let error = self.instance(proto)?;
@@ -892,7 +921,7 @@ impl Realm {
                 return Ok(Control::Next);
             }
             HasProperty => {
-                let (key, object) = (reg(b), reg(c));
+                let (key, object) = (reg!(b), reg!(c));
                 if !object.is_object() {
                     return Err(type_error());
                 }
@@ -934,12 +963,12 @@ impl Realm {
                 }
             }
             Getter => {
-                let cb = reg(b);
+                let cb = reg!(b);
                 self.kind(cb, K::Closure)?;
                 self.record(K::Getter, &[cb], None)?
             }
             NewClass => {
-                let (ctor, parent) = (reg(b), reg(c));
+                let (ctor, parent) = (reg!(b), reg!(c));
                 if matches!(ctor.native(), Some(("errors", _))) {
                     self.error_class(ctor)?
                 } else {
@@ -955,7 +984,8 @@ impl Realm {
                 }
             }
             NewInstance => {
-                let cls = self.unbind_constructor(reg(b))?;
+                let raw_cls = reg!(b);
+                let cls = self.unbind_constructor(raw_cls)?;
                 if self.builtin_identity(cls)?.is_some() {
                     V::UNDEFINED
                 } else if self.kind_matches(cls, K::Closure) {
@@ -980,42 +1010,61 @@ impl Realm {
                     self.instance(proto)?
                 }
             }
-            Constructor => self.constructor(reg(b))?,
-            IsObject => V::bool(reg(b).is_object()),
+            Constructor => {
+                let v = reg!(b);
+                self.constructor(v)?
+            }
+            IsObject => V::bool(reg!(b).is_object()),
             ConstructorResult => {
-                let val = reg(b);
+                let val = reg!(b);
                 if val.is_object() {
                     val
                 } else {
-                    reg(c)
+                    reg!(c)
                 }
             }
-            InstanceOf => V::bool(self.instance_of(reg(b), reg(c), host)?),
+            InstanceOf => {
+                let (lhs, rhs) = (reg!(b), reg!(c));
+                V::bool(self.instance_of(lhs, rhs, host)?)
+            }
             DefineFields => {
-                self.define_fields(reg(a), b as usize, base + c as usize, host)?;
+                let obj = reg!(a);
+                let first = if in_place {
+                    c as usize
+                } else {
+                    base + c as usize
+                };
+                self.define_fields(obj, b as usize, first, host)?;
                 return Ok(Control::Next);
             }
             SpreadObject => {
-                self.spread_object(reg(a), reg(b), host)?;
+                let (dst, src) = (reg!(a), reg!(b));
+                self.spread_object(dst, src, host)?;
                 return Ok(Control::Next);
             }
-            ArrayIterator => self.array_iteration(reg(b), reg(c))?,
-            NativeIterator => V::bool(self.steps_natively(reg(b), reg(c))?),
+            ArrayIterator => {
+                let (arr, mode) = (reg!(b), reg!(c));
+                self.array_iteration(arr, mode)?
+            }
+            NativeIterator => {
+                let (src, mode) = (reg!(b), reg!(c));
+                V::bool(self.steps_natively(src, mode)?)
+            }
             IteratorStep => {
-                let src = reg(b);
-                let i = Self::index(reg(c)).ok_or_else(type_error)?;
+                let src = reg!(b);
+                let i = Self::index(reg!(c)).ok_or_else(type_error)?;
                 let (v, next) = self.iterator_step(src, i, host)?;
                 // An engine iterator keeps its own position and this register
                 // only counts its turns. The count stops at the largest
                 // index, on every target alike, where the next step would
                 // refuse a larger: a loop takes any number of turns.
                 let next = next.min(u32::MAX as usize);
-                self.regs[base + c as usize] = V::number(next as f64);
-                self.regs[base + d as usize] = V::bool(v.is_none());
+                self.set_top_reg(c as usize, V::number(next as f64));
+                self.set_top_reg(d as usize, V::bool(v.is_none()));
                 v.unwrap_or(V::UNDEFINED)
             }
             RegistrySymbol => {
-                let (registry, name) = (reg(b), reg(c));
+                let (registry, name) = (reg!(b), reg!(c));
                 self.kind(name, K::String)?;
                 if let Some((_, v)) = self.property(registry, Key::Word(name))? {
                     v
@@ -1028,7 +1077,7 @@ impl Realm {
             }
             _ => unreachable!("control or arithmetic opcode in data dispatch"),
         };
-        self.regs[base + a as usize] = value;
+        self.set_top_reg(a as usize, value);
         Ok(Control::Next)
     }
 }

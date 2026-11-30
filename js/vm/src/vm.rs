@@ -216,7 +216,8 @@ impl Realm {
         self.regs.truncate(top);
         // A window begun inside the caller's leaves its values there; the
         // caller reads none of those registers again.
-        if base < top
+        if !frame.in_place()
+            && base < top
             && !self.seeded(counts::Seed::WindowKeepsValues)
             && !self.seeded(counts::Seed::StaleCallArgument)
         {
@@ -291,75 +292,85 @@ impl Realm {
                 let mut used = span;
                 let mut extra = 0;
                 let mut end = span;
-                // A string constant made earlier in the turn, while no
-                // collection has run since, is the answer the general path gives.
-                #[cfg(debug_assertions)]
-                let span_seeds = (
-                    self.seeded(counts::Seed::SpanReads),
-                    self.seeded(counts::Seed::SpanAbsenceUnguarded),
-                    self.seeded(counts::Seed::PrototypeIdentity),
-                    self.seeded(counts::Seed::SiblingParent),
-                    self.seeded(counts::Seed::DictionarySlotShaped),
-                    self.seeded(counts::Seed::SiteMiss),
-                );
-                let turn_strings = state_strings_current(self)
-                    .then_some((&self.constant_strings[..], self.string_generation));
-                let state = &mut self.state;
-                let mut inline = ic::InlineReads::new(
-                    &state.heap,
-                    &state.attributes,
-                    state.object_proto,
-                    &mut self.feedback,
-                    body.site_row,
-                    turn_strings,
-                    #[cfg(debug_assertions)]
-                    span_seeds,
-                );
-                let globals = &mut state.globals;
-                let regs = &mut self.regs[base..];
-                for (offset, &word) in body.code[start..start + span].iter().enumerate() {
-                    if offset == end {
-                        used = end;
-                        break;
-                    }
+                if self.frames.last().unwrap().in_place() {
+                    cold = Some(first);
+                    used = 1;
                     pc += 1;
                     #[cfg(debug_assertions)]
-                    counts::bump(&state.counts.ops[word.count_opcode() as usize], 1);
+                    counts::bump(&self.state.counts.ops[first.count_opcode() as usize], 1);
+                } else {
+                    // A string constant made earlier in the turn, while no
+                    // collection has run since, is the answer the general path gives.
                     #[cfg(debug_assertions)]
-                    if (seeded && word.seeded_general()) || (record_words && word.reads_record()) {
+                    let span_seeds = (
+                        self.seeded(counts::Seed::SpanReads),
+                        self.seeded(counts::Seed::SpanAbsenceUnguarded),
+                        self.seeded(counts::Seed::PrototypeIdentity),
+                        self.seeded(counts::Seed::SiblingParent),
+                        self.seeded(counts::Seed::DictionarySlotShaped),
+                        self.seeded(counts::Seed::SiteMiss),
+                    );
+                    let turn_strings = state_strings_current(self)
+                        .then_some((&self.constant_strings[..], self.string_generation));
+                    let state = &mut self.state;
+                    let mut inline = ic::InlineReads::new(
+                        &state.heap,
+                        &state.attributes,
+                        state.object_proto,
+                        &mut self.feedback,
+                        body.site_row,
+                        turn_strings,
+                        #[cfg(debug_assertions)]
+                        span_seeds,
+                    );
+                    let globals = &mut state.globals;
+                    let regs = &mut self.regs[base..];
+                    for (offset, &word) in body.code[start..start + span].iter().enumerate() {
+                        if offset == end {
+                            used = end;
+                            break;
+                        }
+                        pc += 1;
+                        #[cfg(debug_assertions)]
+                        counts::bump(&state.counts.ops[word.count_opcode() as usize], 1);
+                        #[cfg(debug_assertions)]
+                        if (seeded && word.seeded_general())
+                            || (record_words && word.reads_record())
+                        {
+                            cold = Some(word);
+                            used = offset + 1;
+                            break;
+                        }
+                        if word.step(regs, globals, &state.heap, closure, &p.constants, &mut pc)
+                            || (word.rare() && word.step_rare(regs, helpers, bitwise, &mut pc))
+                        {
+                            continue;
+                        }
+                        let read = if word.loads_constant() {
+                            inline.constant(word, &p.constants)
+                        } else {
+                            let read = inline.execute(word, regs);
+                            #[cfg(debug_assertions)]
+                            if read.is_some() {
+                                counts::bump(&state.counts.inline_reads, 1);
+                            }
+                            read
+                        };
+                        if let Some((dest, value, fuel)) = read {
+                            if fuel > self.remaining - (offset as u64 + 1) - extra {
+                                self.frames.last_mut().unwrap().pc = pc;
+                                self.spend(self.remaining)?;
+                                return Err(Failure::Limit(LimitKind::Fuel));
+                            }
+                            extra += fuel;
+                            end = (span as u64).min(self.remaining - extra) as usize;
+                            regs[dest] = value;
+                            continue;
+                        }
                         cold = Some(word);
                         used = offset + 1;
                         break;
                     }
-                    if word.step(regs, globals, &state.heap, closure, &p.constants, &mut pc)
-                        || (word.rare() && word.step_rare(regs, helpers, bitwise, &mut pc))
-                    {
-                        continue;
-                    }
-                    let read = if word.loads_constant() {
-                        inline.constant(word, &p.constants)
-                    } else {
-                        let read = inline.execute(word, regs);
-                        #[cfg(debug_assertions)]
-                        if read.is_some() {
-                            counts::bump(&state.counts.inline_reads, 1);
-                        }
-                        read
-                    };
-                    if let Some((dest, value, fuel)) = read {
-                        if fuel > self.remaining - (offset as u64 + 1) - extra {
-                            self.frames.last_mut().unwrap().pc = pc;
-                            self.spend(self.remaining)?;
-                            return Err(Failure::Limit(LimitKind::Fuel));
-                        }
-                        extra += fuel;
-                        end = (span as u64).min(self.remaining - extra) as usize;
-                        regs[dest] = value;
-                        continue;
-                    }
-                    cold = Some(word);
-                    used = offset + 1;
-                    break;
                 }
                 // The span reserves its instruction fuel before dispatch. The
                 // metered reads also reserve their surcharge before storing the answer.
@@ -561,7 +572,7 @@ impl Realm {
             {
                 let frame = self.frames.last_mut().unwrap();
                 frame.pc = handler.handler_pc;
-                self.regs[frame.base() + handler.catch_reg as usize] = thrown;
+                self.set_top_reg(handler.catch_reg as usize, thrown);
                 return Ok(None);
             }
             match self.take_delivery() {
@@ -744,36 +755,44 @@ impl Realm {
     ) -> Run<Control> {
         use Op::*;
         let [a, b, c, d, e] = inst.args;
-        let f = self.frames.last().unwrap();
+        let f = *self.frames.last().unwrap();
         let base = f.base();
         let closure = f.closure;
+        let in_place = f.in_place();
         // Read only operands the verifier classified as registers.
-        let reg = |i: u32| self.regs[base + i as usize];
+        macro_rules! reg {
+            ($i:expr) => {
+                self.top_reg($i as usize)
+            };
+        }
         let op = inst.op;
         let value = match op {
             LoadInt => V::int(b as i32),
             LoadNull => V::NULL,
             LoadUndef => V::UNDEFINED,
             LoadBool => V::bool(b != 0),
-            Move => reg(b),
+            Move => reg!(b),
             LoadConst => match &self.program()?.constants[b as usize] {
                 Literal::Word(word) => *word,
                 Literal::String(s) => self.constant_string(b as usize, s)?,
             },
-            Return => return Ok(Control::Return(reg(a))),
-            Throw => return Ok(Control::Throw(reg(a))),
+            Return => return Ok(Control::Return(reg!(a))),
+            Throw => return Ok(Control::Throw(reg!(a))),
             Jump | JumpIfFalse | JumpIfTrue => {
                 if op == Jump {
                     self.frames.last_mut().unwrap().pc = a
-                } else if self.builtin_truthy(reg(a)) == (op == JumpIfTrue) {
-                    self.frames.last_mut().unwrap().pc = b
+                } else {
+                    let cond = reg!(a);
+                    if self.builtin_truthy(cond) == (op == JumpIfTrue) {
+                        self.frames.last_mut().unwrap().pc = b
+                    }
                 }
                 return Ok(Control::Next);
             }
             CheckFuel | PushTry | PopTry => return Ok(Control::Next),
             LoadGlobal => self.state.globals[b as usize],
             StoreGlobal => {
-                let global = reg(b);
+                let global = reg!(b);
                 if (2..=4).contains(&a) {
                     self.publish_reserved(a, global, f.func)?;
                 } else {
@@ -781,11 +800,17 @@ impl Realm {
                 }
                 return Ok(Control::Next);
             }
-            NewCell => self.record(K::Cell, &[reg(b)], None)?,
-            LoadCell => self.word(reg(b), K::Cell, 0)?,
+            NewCell => {
+                let v = reg!(b);
+                self.record(K::Cell, &[v], None)?
+            }
+            LoadCell => {
+                let v = reg!(b);
+                self.word(v, K::Cell, 0)?
+            }
             StoreCell => {
-                let cell = reg(a);
-                let val = reg(b);
+                let cell = reg!(a);
+                let val = reg!(b);
                 self.kind(cell, K::Cell)?;
                 // From fuel schedule 6 a cell's word is written in place.
                 if self.fuel_version() >= 6 && !self.seeded(counts::Seed::CellRewrite) {
@@ -797,24 +822,27 @@ impl Realm {
             }
             NewClosure => {
                 let n = d as usize;
-                let first = base + c as usize;
+                let first = c as usize;
                 if n < 16 {
                     let mut words = [V::UNDEFINED; 16];
                     words[0] = V::int(b as i32);
-                    words[1..=n].copy_from_slice(&self.regs[first..first + n]);
+                    words[1..=n].copy_from_slice(&self.active_regs()[first..first + n]);
                     self.record(K::Closure, &words[..=n], None)?
                 } else {
                     let mut words = Vec::with_capacity(n + 1);
                     words.push(V::int(b as i32));
-                    words.extend_from_slice(&self.regs[first..first + n]);
+                    words.extend_from_slice(&self.active_regs()[first..first + n]);
                     self.record(K::Closure, &words, None)?
                 }
             }
             NewFunction => {
                 // The verifier proved the window holds the name and the
                 // source after the function's captures.
-                let (first, captures) = (base + c as usize, d as usize - 2);
-                let (name, source) = (self.regs[first + captures], self.regs[first + captures + 1]);
+                let (first, captures) = (c as usize, d as usize - 2);
+                let (name, source) = (
+                    self.active_regs()[first + captures],
+                    self.active_regs()[first + captures + 1],
+                );
                 if !self.kind_matches(name, K::String) || !self.kind_matches(source, K::String) {
                     return Err(type_error());
                 }
@@ -835,7 +863,8 @@ impl Realm {
                     self.pay_sized(captures)?;
                     self.doing(captures);
                     words[0] = V::int(b as i32);
-                    words[1..=captures].copy_from_slice(&self.regs[first..first + captures]);
+                    words[1..=captures]
+                        .copy_from_slice(&self.active_regs()[first..first + captures]);
                     words[captures + 1..].copy_from_slice(&fields);
                     self.record(K::Closure, words, None)?
                 } else {
@@ -847,7 +876,7 @@ impl Realm {
                         if at == 0 {
                             many.push(V::int(b as i32));
                         }
-                        many.extend_from_slice(&self.regs[first + at..first + at + batch]);
+                        many.extend_from_slice(&self.active_regs()[first + at..first + at + batch]);
                         self.holding(many.capacity());
                     }
                     many.reserve_exact(fields.len());
@@ -857,12 +886,11 @@ impl Realm {
             }
             LoadUpvalue => self.word(closure, K::Closure, 1 + b as usize)?,
             Call | CallMethod | CallConstructor => {
-                let mut target = reg(b);
+                let mut target = reg!(b);
                 let (start, len) = if op == Call { (c, d) } else { (d, e) };
                 if self.kind_matches(target, K::BoundFn) || target.handle_id(K::Proxy).is_some() {
-                    let receiver = (op != Call).then(|| reg(c)).unwrap_or(V::UNDEFINED);
-                    let args =
-                        self.regs[base + start as usize..base + (start + len) as usize].to_vec();
+                    let receiver = (op != Call).then(|| reg!(c)).unwrap_or(V::UNDEFINED);
+                    let args = self.active_regs()[start as usize..(start + len) as usize].to_vec();
                     let outcome =
                         self.dispatch_call(target, receiver, args, op == CallConstructor, a, host)?;
                     return self.store_call(a, outcome);
@@ -881,10 +909,10 @@ impl Realm {
                 if self.kind_matches(target, K::NativeFn) {
                     let mut args = [V::UNDEFINED; 2];
                     let count = (len as usize).min(args.len());
-                    let start = base + start as usize;
-                    args[..count].copy_from_slice(&self.regs[start..start + count]);
-                    self.regs[base + a as usize] =
-                        self.call_resolver(target, &args[..count], host)?;
+                    let s = start as usize;
+                    args[..count].copy_from_slice(&self.active_regs()[s..s + count]);
+                    let res = self.call_resolver(target, &args[..count], host)?;
+                    self.set_top_reg(a as usize, res);
                     return Ok(Control::Next);
                 }
                 let identity = self.builtin_identity(target)?.unwrap_or(target);
@@ -892,37 +920,43 @@ impl Realm {
                     if (op == CallConstructor) != self.typed()?.is_constructor(id) {
                         return Err(type_error());
                     }
-                    let receiver = allocated.unwrap_or_else(|| {
-                        if op != Call {
-                            self.regs[base + c as usize]
-                        } else {
-                            V::UNDEFINED
-                        }
-                    });
-                    let from = base + start as usize;
+                    let receiver =
+                        allocated.unwrap_or_else(
+                            || {
+                                if op != Call {
+                                    reg!(c)
+                                } else {
+                                    V::UNDEFINED
+                                }
+                            },
+                        );
+                    let from = start as usize;
                     let argc = len as usize;
                     let mut stack = [V::UNDEFINED; 8];
                     let mut heap = Vec::new();
                     let args: &[V] = if argc <= stack.len() {
-                        stack[..argc].copy_from_slice(&self.regs[from..from + argc]);
+                        stack[..argc].copy_from_slice(&self.active_regs()[from..from + argc]);
                         &stack[..argc]
                     } else {
-                        heap.extend_from_slice(&self.regs[from..from + argc]);
+                        heap.extend_from_slice(&self.active_regs()[from..from + argc]);
                         &heap
                     };
-                    self.regs[base + a as usize] =
-                        self.typed()?.call(self, id, receiver, args, host)?;
+                    let res = self.typed()?.call(self, id, receiver, args, host)?;
+                    self.set_top_reg(a as usize, res);
                     return Ok(Control::Next);
                 }
                 if let Some(method) = identity.core_operation() {
-                    let receiver = allocated.unwrap_or_else(|| {
-                        if op != Call {
-                            self.regs[base + c as usize]
-                        } else {
-                            V::UNDEFINED
-                        }
-                    });
-                    let from = base + start as usize;
+                    let receiver =
+                        allocated.unwrap_or_else(
+                            || {
+                                if op != Call {
+                                    reg!(c)
+                                } else {
+                                    V::UNDEFINED
+                                }
+                            },
+                        );
+                    let from = start as usize;
                     let argc = len as usize;
                     if method.0 == Group::Global {
                         match method.1 {
@@ -938,12 +972,12 @@ impl Realm {
                             }
                             Builtin::Yield | Builtin::Await => {
                                 let arg0 = if argc > 0 {
-                                    self.regs[from]
+                                    self.active_regs()[from]
                                 } else {
                                     V::UNDEFINED
                                 };
                                 let arg1 = if argc > 1 {
-                                    self.regs[from + 1]
+                                    self.active_regs()[from + 1]
                                 } else {
                                     V::UNDEFINED
                                 };
@@ -969,16 +1003,16 @@ impl Realm {
                         (Group::Function, Builtin::Call | Builtin::Apply)
                             | (Group::Global, Builtin::CallArray)
                     ) {
-                        let args = self.regs[from..from + argc].to_vec();
+                        let args = self.active_regs()[from..from + argc].to_vec();
                         self.dispatch_call(identity, receiver, args, construct, a, host)?
                     } else {
                         let mut stack = [V::UNDEFINED; 8];
                         let mut heap = Vec::new();
                         let args: &[V] = if argc <= stack.len() {
-                            stack[..argc].copy_from_slice(&self.regs[from..from + argc]);
+                            stack[..argc].copy_from_slice(&self.active_regs()[from..from + argc]);
                             &stack[..argc]
                         } else {
-                            heap.extend_from_slice(&self.regs[from..from + argc]);
+                            heap.extend_from_slice(&self.active_regs()[from..from + argc]);
                             &heap
                         };
                         self.dispatch_builtin(method, receiver, args, construct, a, host)?
@@ -986,24 +1020,20 @@ impl Realm {
                     return self.store_call(a, outcome);
                 }
                 if let Some(id) = identity.intl_id() {
-                    let receiver = if op == Call {
-                        V::UNDEFINED
-                    } else {
-                        self.regs[base + c as usize]
-                    };
-                    let from = base + start as usize;
+                    let receiver = if op == Call { V::UNDEFINED } else { reg!(c) };
+                    let from = start as usize;
                     let argc = len as usize;
                     let mut stack = [V::UNDEFINED; 8];
                     let mut heap = Vec::new();
                     let args: &[V] = if argc <= stack.len() {
-                        stack[..argc].copy_from_slice(&self.regs[from..from + argc]);
+                        stack[..argc].copy_from_slice(&self.active_regs()[from..from + argc]);
                         &stack[..argc]
                     } else {
-                        heap.extend_from_slice(&self.regs[from..from + argc]);
+                        heap.extend_from_slice(&self.active_regs()[from..from + argc]);
                         &heap
                     };
-                    self.regs[base + a as usize] =
-                        self.call_intl(id, receiver, args, op == CallConstructor, host)?;
+                    let res = self.call_intl(id, receiver, args, op == CallConstructor, host)?;
+                    self.set_top_reg(a as usize, res);
                     return Ok(Control::Next);
                 }
                 let func = self.function(target)?;
@@ -1014,7 +1044,7 @@ impl Realm {
                 // the receiver, nothing copied, in a function the verifier
                 // proved safe for it (`liveness`).
                 let window = op == CallMethod && c + 1 == start && self.windows()?;
-                if window && !self.seeded(counts::Seed::FrameCopy) {
+                if window && !in_place && !self.seeded(counts::Seed::FrameCopy) {
                     self.count_call(counts::ORDINARY);
                     self.frame_in_place(func, target, base + c as usize, argc, a)?;
                     return Ok(Control::Next);
@@ -1030,14 +1060,14 @@ impl Realm {
                     &mut heap[..]
                 };
                 if op != Call {
-                    args[0] = self.regs[base + c as usize];
+                    args[0] = reg!(c);
                 }
-                let from = base + start as usize;
-                args[receiver..].copy_from_slice(&self.regs[from..from + len as usize]);
+                let from = start as usize;
+                args[receiver..].copy_from_slice(&self.active_regs()[from..from + len as usize]);
                 if window {
                     // As a window would, the copying route leaves the dead
                     // registers from the receiver up cleared.
-                    self.regs[base + c as usize..].fill(V::UNDEFINED);
+                    self.active_regs_mut()[c as usize..].fill(V::UNDEFINED);
                 }
                 self.count_call(counts::ORDINARY);
                 self.frame(func, target, args, a)?;
@@ -1047,7 +1077,7 @@ impl Realm {
                 self.allow_session_access()?;
                 let mut args = Vec::new();
                 for i in c..c + d {
-                    let v = self.regs[base + i as usize];
+                    let v = reg!(i);
                     let len = self.state.heap.bytes(v).map_or(1, <[u8]>::len);
                     self.spend(len as u64)?;
                     args.push(self.host_arg(v)?)
@@ -1072,32 +1102,39 @@ impl Realm {
                     promise
                 }
             }
-            Not => V::bool(!self.builtin_truthy(reg(b))),
-            ToNumber => V::number(self.to_number(reg(b), host)?),
+            Not => {
+                let v = reg!(b);
+                V::bool(!self.builtin_truthy(v))
+            }
+            ToNumber => {
+                let v = reg!(b);
+                V::number(self.to_number(v, host)?)
+            }
             LoadClosure => closure,
             RestArgs => {
-                let saved = base + self.program()?.functions[f.func as usize].registers as usize;
+                let saved = self.program()?.functions[f.func as usize].registers as usize;
                 let end = saved + f.argc();
                 let start = saved + (b as usize).min(f.argc());
                 self.spend((end - start) as u64)?;
                 self.reserve((end - start) * 8)?;
-                let words = self.regs[start..end].to_vec();
+                let words = self.active_regs()[start..end].to_vec();
                 self.record(K::Array, &words, None)?
             }
             CallExport => {
-                let target = reg(b);
+                let target = reg!(b);
                 let func = self.function(target)?;
-                let saved = base + self.program()?.functions[f.func as usize].registers as usize;
+                let saved = self.program()?.functions[f.func as usize].registers as usize;
                 let n = f.argc();
                 self.reserve((n + 1) * 8)?;
                 let mut args = vec![V::UNDEFINED];
-                args.extend_from_slice(&self.regs[saved..saved + n]);
+                args.extend_from_slice(&self.active_regs()[saved..saved + n]);
                 self.count_call(counts::ORDINARY);
                 self.frame(func, target, &args, a)?;
                 return Ok(Control::Next);
             }
             Neg => {
-                let value = self.to_primitive(reg(b), conversions::Hint::Number, host)?;
+                let raw = reg!(b);
+                let value = self.to_primitive(raw, conversions::Hint::Number, host)?;
                 if value.handle_id(K::BigInt).is_some() {
                     self.bigint_negate(value)?
                 } else {
@@ -1105,7 +1142,7 @@ impl Realm {
                 }
             }
             TypeOf => {
-                let v = reg(b);
+                let v = reg!(b);
                 let (idx, name) = if v.native().is_some() || v.typed_id().is_some() {
                     (6usize, "function")
                 } else if v.as_bool().is_some() {
@@ -1138,16 +1175,29 @@ impl Realm {
                 }
                 res
             }
-            StrictEq => V::bool(self.equal(reg(b), reg(c))?),
-            Eq => V::bool(self.abstract_equal(reg(b), reg(c), host)?),
-            Add => self.add_values(reg(b), reg(c), host)?,
-            Lt | Le | Gt | Ge => self.compare_values(op, reg(b), reg(c), host)?,
+            StrictEq => {
+                let (lhs, rhs) = (reg!(b), reg!(c));
+                V::bool(self.equal(lhs, rhs)?)
+            }
+            Eq => {
+                let (lhs, rhs) = (reg!(b), reg!(c));
+                V::bool(self.abstract_equal(lhs, rhs, host)?)
+            }
+            Add => {
+                let (lhs, rhs) = (reg!(b), reg!(c));
+                self.add_values(lhs, rhs, host)?
+            }
+            Lt | Le | Gt | Ge => {
+                let (lhs, rhs) = (reg!(b), reg!(c));
+                self.compare_values(op, lhs, rhs, host)?
+            }
             Sub | Mul | Div | Mod | BitAnd | BitOr | BitXor | Shl | Shr | UShr => {
-                self.numeric_binary(op, reg(b), reg(c), host)?
+                let (lhs, rhs) = (reg!(b), reg!(c));
+                self.numeric_binary(op, lhs, rhs, host)?
             }
             _ => return self.data_instruction(inst, base, host),
         };
-        self.regs[base + a as usize] = value;
+        self.set_top_reg(a as usize, value);
         Ok(Control::Next)
     }
 }

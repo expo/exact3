@@ -186,10 +186,16 @@ impl Realm {
         } else if n <= 32 {
             let mut buf = [V::UNDEFINED; 32];
             let mut kind = ElementKind::PackedInt;
+            let in_place = self.frames.last().is_some_and(Frame::in_place);
+            let src = if in_place {
+                self.active_regs()
+            } else {
+                &self.regs[base..]
+            };
             for (dst, &item) in buf[..n].iter_mut().zip(&tpl.items) {
                 let v = match item {
                     verify::ArrayItem::Const(v) => v,
-                    verify::ArrayItem::Reg(r) => self.regs[base + r as usize],
+                    verify::ArrayItem::Reg(r) => src[r as usize],
                 };
                 kind = kind.max(ElementKind::of(v));
                 *dst = v;
@@ -198,10 +204,16 @@ impl Realm {
         } else {
             let mut buf = Vec::with_capacity(n);
             let mut kind = ElementKind::PackedInt;
+            let in_place = self.frames.last().is_some_and(Frame::in_place);
+            let src = if in_place {
+                self.active_regs()
+            } else {
+                &self.regs[base..]
+            };
             for &item in &tpl.items {
                 let v = match item {
                     verify::ArrayItem::Const(v) => v,
-                    verify::ArrayItem::Reg(r) => self.regs[base + r as usize],
+                    verify::ArrayItem::Reg(r) => src[r as usize],
                 };
                 kind = kind.max(ElementKind::of(v));
                 buf.push(v);

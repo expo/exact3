@@ -201,7 +201,12 @@ impl Pattern<'_> {
 
 impl Realm {
     pub(super) fn reduce_bytes(&mut self, loop_: &Reduction, base: usize) -> Option<()> {
-        let regs = &self.regs[base..];
+        let in_place = self.frames.last().is_some_and(crate::Frame::in_place);
+        let regs = if in_place {
+            self.active_regs()
+        } else {
+            &self.regs[base..]
+        };
         let index = regs[loop_.index as usize];
         let end = regs[loop_.end as usize];
         let sum = regs[loop_.sum as usize];
@@ -257,7 +262,11 @@ impl Realm {
             final_index,
             prior_index,
         ];
-        let regs = &mut self.regs[base..];
+        let regs = if in_place {
+            self.active_regs_mut()
+        } else {
+            &mut self.regs[base..]
+        };
         if loop_.direct {
             let values = [V::bool(true), V::number(f64::from(last)), V::int(1)];
             for (&reg, value) in loop_.temps.iter().zip(values) {

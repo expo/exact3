@@ -3,7 +3,9 @@
 //! primitives in `ops`. No `unsafe` appears in this module.
 
 use super::{
-    alloc::{self, FastOpOutcome},
+    alloc::{
+        self, grow_regs_undef, push_copy_call, push_frame_cold, resolve_closure_call, FastOpOutcome,
+    },
     inline::{inline_constant, store_hit_values, InlineReadsRaw},
     ops::{self, RawValue},
     step::{
@@ -14,7 +16,6 @@ use super::{
 use crate::{
     call, counts, debit,
     dispatch::{self, Word},
-    heap::Heap,
     ic,
     suspension::Segment,
     verify::{Body, Instruction, Literal, Program},
@@ -192,91 +193,9 @@ pub(super) fn index_of<const VALUE: bool>(v: V) -> Option<usize> {
     (n == f64::from(index)).then_some(index as usize)
 }
 
-#[inline(always)]
-fn closure_func<const VALUE: bool, const OBJECT: bool>(heap: &Heap, id: u32) -> Option<u32> {
-    let word = if OBJECT {
-        let ptr = ops::handle_ptr_unchecked(heap, id);
-        ops::ptr_word_read(ptr, 0)
-    } else {
-        heap.word_at_kind(V::handle(K::Closure, id), K::Closure, 0)
-            .ok()?
-    };
-    let bits = word.bits();
-    if (bits >> 48) == 0x7ffc {
-        Some(bits as u32)
-    } else {
-        as_number::<VALUE>(word).map(|n| n as u32)
-    }
-}
-
-#[inline(never)]
-fn resolve_closure_call<'a, const FETCH: bool, const VALUE: bool, const OBJECT: bool>(
-    realm: &mut Realm,
-    p: &'a Program,
-    target: V,
-) -> Option<(u32, &'a Body)> {
-    let cid = target.handle_id(K::Closure)?;
-    let generation = realm.string_generation;
-    let idx = (cid as usize) & 63;
-    if let Some(cache) = realm.call_cache.as_deref() {
-        let entry = cache[idx];
-        if entry.0 == target && entry.1 == generation {
-            let func = entry.2;
-            let body = if FETCH {
-                ops::table_get(&p.functions, func as usize)
-            } else {
-                &p.functions[func as usize]
-            };
-            return Some((func, body));
-        }
-    }
-    let func = closure_func::<VALUE, OBJECT>(&realm.state.heap, cid)?;
-    let body = p.functions.get(func as usize)?;
-    let cache = realm
-        .call_cache
-        .get_or_insert_with(|| Box::new([(V::HOLE, 0, 0); 64]));
-    cache[idx] = (target, generation, func);
-    Some((func, body))
-}
-
 enum LoopExit {
     Execute(Instruction, u32, u32),
     Thrown(Thrown, u32, u32),
-}
-
-#[cold]
-#[inline(never)]
-fn push_frame_cold(frames: &mut Vec<Frame>, frame: Frame) {
-    frames.push(frame);
-}
-
-#[cold]
-#[inline(never)]
-fn grow_regs_undef(regs: &mut Vec<V>, clear_start: usize, end: usize) {
-    let top = regs.len();
-    if clear_start < top {
-        regs[clear_start..top].fill(V::UNDEFINED);
-    }
-    if end > top {
-        regs.resize(end, V::UNDEFINED);
-    }
-}
-
-#[inline(never)]
-fn push_copy_call(
-    realm: &mut Realm,
-    callee_func: u32,
-    target: V,
-    caller_base: usize,
-    first_arg: usize,
-    argc: usize,
-    dest: u32,
-) -> Run<()> {
-    let mut stack = [V::UNDEFINED; 9];
-    let from = caller_base + first_arg;
-    stack[..argc].copy_from_slice(&realm.regs[from..from + argc]);
-    realm.count_call(counts::ORDINARY);
-    realm.frame(callee_func, target, &stack[..argc], dest)
 }
 
 #[inline(always)]
@@ -485,59 +404,52 @@ fn run_indexed<const REGS: bool, const FETCH: bool, const VALUE: bool, const OBJ
             && realm.constant_strings.len() == p.constants.len();
         let const_strings = &realm.constant_strings[..];
         let string_gen = realm.string_generation;
-        let state = &mut realm.state;
-        let mut inline = InlineReadsRaw::new(
-            &state.heap,
-            &state.attributes,
-            state.object_proto,
-            &mut realm.feedback,
-            body.site_row,
+        if realm.frames.last().unwrap().in_place() {
+            cold = Some(first);
+            used = 1;
+            pc += 1;
             #[cfg(debug_assertions)]
-            span_seeds,
-        );
-        let globals = &mut state.globals;
-        let remaining = realm.remaining;
-        let regs_slice = &mut realm.regs[base..];
-        macro_rules! run_span {
-            ($regs:expr) => {{
-                let mut regs = $regs;
-                for (offset, &word) in slice.iter().enumerate() {
-                    if offset == end {
-                        used = end;
-                        break;
-                    }
-                    pc += 1;
-                    #[cfg(debug_assertions)]
-                    counts::bump(&state.counts.ops[word.count_opcode() as usize], 1);
-                    #[cfg(debug_assertions)]
-                    if (seeded && word.seeded_general()) || (record_words && word.reads_record()) {
-                        cold = Some(word);
-                        used = offset + 1;
-                        break;
-                    }
-                    match step::<FETCH, VALUE, OBJECT, _>(
-                        word,
-                        &mut regs,
-                        globals,
-                        &state.heap,
-                        closure,
-                        &p.constants,
-                    ) {
-                        Step::Next => continue,
-                        Step::Jump(target) => {
-                            pc = target;
+            counts::bump(&realm.state.counts.ops[first.count_opcode() as usize], 1);
+        } else {
+            let state = &mut realm.state;
+            let mut inline = InlineReadsRaw::new(
+                &state.heap,
+                &state.attributes,
+                state.object_proto,
+                &mut realm.feedback,
+                body.site_row,
+                #[cfg(debug_assertions)]
+                span_seeds,
+            );
+            let globals = &mut state.globals;
+            let remaining = realm.remaining;
+            let regs_slice = &mut realm.regs[base..];
+            macro_rules! run_span {
+                ($regs:expr) => {{
+                    let mut regs = $regs;
+                    for (offset, &word) in slice.iter().enumerate() {
+                        if offset == end {
+                            used = end;
+                            break;
+                        }
+                        pc += 1;
+                        #[cfg(debug_assertions)]
+                        counts::bump(&state.counts.ops[word.count_opcode() as usize], 1);
+                        #[cfg(debug_assertions)]
+                        if (seeded && word.seeded_general())
+                            || (record_words && word.reads_record())
+                        {
+                            cold = Some(word);
                             used = offset + 1;
                             break;
                         }
-                        Step::Cold => {}
-                    }
-                    if word.rare() {
-                        match step_rare::<FETCH, VALUE, _>(
+                        match step::<FETCH, VALUE, OBJECT, _>(
                             word,
                             &mut regs,
+                            globals,
+                            &state.heap,
                             closure,
-                            helpers,
-                            bitwise_enabled,
+                            &p.constants,
                         ) {
                             Step::Next => continue,
                             Step::Jump(target) => {
@@ -547,42 +459,64 @@ fn run_indexed<const REGS: bool, const FETCH: bool, const VALUE: bool, const OBJ
                             }
                             Step::Cold => {}
                         }
-                    }
-                    let read = if word.loads_constant() {
-                        if const_strings_ok {
-                            inline_constant::<FETCH>(word, &p.constants, const_strings, string_gen)
+                        if word.rare() {
+                            match step_rare::<FETCH, VALUE, _>(
+                                word,
+                                &mut regs,
+                                closure,
+                                helpers,
+                                bitwise_enabled,
+                            ) {
+                                Step::Next => continue,
+                                Step::Jump(target) => {
+                                    pc = target;
+                                    used = offset + 1;
+                                    break;
+                                }
+                                Step::Cold => {}
+                            }
+                        }
+                        let read = if word.loads_constant() {
+                            if const_strings_ok {
+                                inline_constant::<FETCH>(
+                                    word,
+                                    &p.constants,
+                                    const_strings,
+                                    string_gen,
+                                )
+                            } else {
+                                None
+                            }
                         } else {
-                            None
+                            let read = inline.execute::<FETCH, VALUE, OBJECT, _>(word, &regs);
+                            #[cfg(debug_assertions)]
+                            if read.is_some() {
+                                counts::bump(&state.counts.inline_reads, 1);
+                            }
+                            read
+                        };
+                        if let Some((dest, value, fuel)) = read {
+                            if fuel > remaining - (offset as u64 + 1) - extra {
+                                realm.frames.last_mut().unwrap().pc = pc;
+                                spend_raw(realm, remaining)?;
+                                return Err(Failure::Limit(LimitKind::Fuel));
+                            }
+                            extra += fuel;
+                            end = (span as u64).min(remaining - extra) as usize;
+                            regs.set(dest, value);
+                            continue;
                         }
-                    } else {
-                        let read = inline.execute::<FETCH, VALUE, OBJECT, _>(word, &regs);
-                        #[cfg(debug_assertions)]
-                        if read.is_some() {
-                            counts::bump(&state.counts.inline_reads, 1);
-                        }
-                        read
-                    };
-                    if let Some((dest, value, fuel)) = read {
-                        if fuel > remaining - (offset as u64 + 1) - extra {
-                            realm.frames.last_mut().unwrap().pc = pc;
-                            spend_raw(realm, remaining)?;
-                            return Err(Failure::Limit(LimitKind::Fuel));
-                        }
-                        extra += fuel;
-                        end = (span as u64).min(remaining - extra) as usize;
-                        regs.set(dest, value);
-                        continue;
+                        cold = Some(word);
+                        used = offset + 1;
+                        break;
                     }
-                    cold = Some(word);
-                    used = offset + 1;
-                    break;
-                }
-            }};
-        }
-        if REGS {
-            run_span!(RawSliceRegs(regs_slice));
-        } else {
-            run_span!(SafeRegs(regs_slice));
+                }};
+            }
+            if REGS {
+                run_span!(RawSliceRegs(regs_slice));
+            } else {
+                run_span!(SafeRegs(regs_slice));
+            }
         }
         #[cfg(test)]
         {
@@ -592,7 +526,9 @@ fn run_indexed<const REGS: bool, const FETCH: bool, const VALUE: bool, const OBJ
         let Some(word) = cold else { continue };
         realm.frames.last_mut().unwrap().pc = pc;
         if let Some([a, key, c, site_idx]) = word.packed_operands(Op::SetProp) {
-            let (obj, val) = if REGS {
+            let (obj, val) = if realm.frames.last().unwrap().in_place() {
+                (realm.top_reg(a as usize), realm.top_reg(c as usize))
+            } else if REGS {
                 let regs = &realm.regs[base..];
                 (
                     ops::reg_get(regs, a as usize),
@@ -654,7 +590,17 @@ fn run_ptrs<'a, const REGS: bool, const FETCH: bool, const VALUE: bool, const OB
 ) -> Run<LoopExit> {
     let mut code_base = body.code.as_ptr();
     let mut ip = ops::code_ptr_seek(code_base, entry_pc as usize);
-    let mut fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
+    let mut cur_in_place = realm.frames.last().unwrap().in_place();
+    macro_rules! reload_fp {
+        () => {{
+            if cur_in_place {
+                RawPtrRegs(realm.state.heap.suspended_regs_ptr(base as u32))
+            } else {
+                RawPtrRegs(realm.regs[base..].as_mut_ptr())
+            }
+        }};
+    }
+    let mut fp = reload_fp!();
     let mut fast_return_floor = (boundary + 1).max(realm.special_depth());
     let mut frame_mem_budget = usize::MAX;
     let mut rem = realm.remaining;
@@ -715,7 +661,7 @@ fn run_ptrs<'a, const REGS: bool, const FETCH: bool, const VALUE: bool, const OB
                 last_closure = V::HOLE;
                 regs_init_ptr = realm.regs.as_ptr() as usize;
                 regs_init_len = realm.regs.len();
-                fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
+                fp = reload_fp!();
                 continue;
             }
         }
@@ -816,10 +762,35 @@ fn run_ptrs<'a, const REGS: bool, const FETCH: bool, const VALUE: bool, const OB
                         span_seeds,
                     )
                 });
-                let read = ir.execute::<FETCH, VALUE, OBJECT, _>(word, &fp);
+                let mut read = ir.execute::<FETCH, VALUE, OBJECT, _>(word, &fp);
                 #[cfg(debug_assertions)]
                 if read.is_some() {
                     counts::bump(&state.counts.inline_reads, 1);
+                }
+                if read.is_none() && op == dispatch::GET_PROP {
+                    #[cfg(debug_assertions)]
+                    let allow = !span_seeds.0 && !span_seeds.2 && !span_seeds.5;
+                    #[cfg(not(debug_assertions))]
+                    let allow = true;
+                    if allow {
+                        if let Some((c_proto, c_proto_id, c_val, c_fuel)) = realm.gen_next_cache {
+                            let obj = fp.get(word.b());
+                            if let Some(gen_id) = obj.handle_id(K::Generator) {
+                                if !state.heap.has_side(gen_id, crate::heap::SIDE_ATTR)
+                                    && matches!(
+                                        fetch_const::<FETCH>(&p.constants, word.c()),
+                                        Literal::String(s) if s.as_slice() == b"next"
+                                    )
+                                    && state.heap.word_at_id(gen_id, K::Generator, 2)
+                                        == Some(c_proto)
+                                    && state.heap.word_at_id(c_proto_id, K::Object, 0)
+                                        == Some(V::number(0.0))
+                                {
+                                    read = Some((word.a(), c_val, c_fuel));
+                                }
+                            }
+                        }
+                    }
                 }
                 read
             } else if op == dispatch::LOAD_CONST
@@ -906,10 +877,12 @@ fn run_ptrs<'a, const REGS: bool, const FETCH: bool, const VALUE: bool, const OB
             if depth > fast_return_floor {
                 if let Some((popped, caller)) = ops::frame_pop_ordinary_unchecked(&mut realm.frames)
                 {
+                    debug_assert!(!popped.in_place());
                     let ret_val = fp.get(word.a());
                     let (pbase, ptop) = (popped.base(), popped.top as usize);
                     func = caller.func;
                     base = caller.base();
+                    cur_in_place = caller.in_place();
                     closure = caller.closure;
                     let caller_pc = caller.pc as usize;
                     if pbase < ptop && !realm.seeded(counts::Seed::StaleCallArgument) {
@@ -929,17 +902,18 @@ fn run_ptrs<'a, const REGS: bool, const FETCH: bool, const VALUE: bool, const OB
                     };
                     code_base = body.code.as_ptr();
                     ip = ops::code_ptr_seek(code_base, caller_pc);
-                    fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
+                    fp = reload_fp!();
                     if popped.dest != call::DISCARD {
                         fp.set(popped.dest as usize, ret_val);
                     }
                     continue;
                 }
-            } else if let Some((cf, cbase, cclosure, cpc, floor)) =
+            } else if let Some((cf, cbase, cinp, cclosure, cpc, floor)) =
                 alloc::try_fast_ctor_return(realm, boundary, fp.get(word.a()))
             {
                 func = cf;
                 base = cbase;
+                cur_in_place = cinp;
                 closure = cclosure;
                 fast_return_floor = floor;
                 frame_mem_budget = usize::MAX;
@@ -950,20 +924,25 @@ fn run_ptrs<'a, const REGS: bool, const FETCH: bool, const VALUE: bool, const OB
                 };
                 code_base = body.code.as_ptr();
                 ip = ops::code_ptr_seek(code_base, cpc);
-                fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
+                fp = reload_fp!();
                 continue;
             }
-        } else if opcode == dispatch::CALL_WINDOWED && body.windows && !call_seeded {
+        } else if opcode == dispatch::CALL_WINDOWED && body.windows && !cur_in_place && !call_seeded
+        {
             let target = fp.get(word.b());
             let resolved = if target == last_closure {
                 Some((last_func, last_body))
-            } else if let Some((cf, cb)) =
-                resolve_closure_call::<FETCH, VALUE, OBJECT>(realm, &p, target)
-            {
-                last_closure = target;
-                last_func = cf;
-                last_body = cb;
-                Some((cf, cb))
+            } else if target.handle_id(K::Closure).is_some() {
+                if let Some((cf, cb)) =
+                    resolve_closure_call::<FETCH, VALUE, OBJECT>(realm, &p, target)
+                {
+                    last_closure = target;
+                    last_func = cf;
+                    last_body = cb;
+                    Some((cf, cb))
+                } else {
+                    None
+                }
             } else {
                 None
             };
@@ -1106,7 +1085,8 @@ fn run_ptrs<'a, const REGS: bool, const FETCH: bool, const VALUE: bool, const OB
                     Err(e) => return Err(e),
                 }
             }
-        } else if (opcode == dispatch::CALL || (opcode == dispatch::CALL_WINDOWED && !body.windows))
+        } else if (opcode == dispatch::CALL
+            || (opcode == dispatch::CALL_WINDOWED && (!body.windows || cur_in_place)))
             && !call_seeded
         {
             let argc =
@@ -1154,6 +1134,8 @@ fn run_ptrs<'a, const REGS: bool, const FETCH: bool, const VALUE: bool, const OB
                             .checked_mul(8)
                             .and_then(|b| b.checked_add((depth + 1) * 48))
                             .is_some_and(|need| need <= frame_mem_budget);
+                    let clear_tail =
+                        cur_in_place && opcode == dispatch::CALL_WINDOWED && body.windows;
                     if fast_fit {
                         realm.count_call(counts::ORDINARY);
                         #[cfg(debug_assertions)]
@@ -1180,11 +1162,21 @@ fn run_ptrs<'a, const REGS: bool, const FETCH: bool, const VALUE: bool, const OB
                         record_regs_init!(end);
                         let n = argc.min(count);
                         if n > 0 {
-                            realm
-                                .regs
-                                .copy_within(base + first_arg..base + first_arg + n, top);
+                            if cur_in_place {
+                                let src = realm.state.heap.suspended_regs(base as u32);
+                                realm.regs[top..top + n]
+                                    .copy_from_slice(&src[first_arg..first_arg + n]);
+                            } else {
+                                realm
+                                    .regs
+                                    .copy_within(base + first_arg..base + first_arg + n, top);
+                            }
                             #[cfg(debug_assertions)]
                             counts::bump(&realm.state.counts.copied_registers, n as u64);
+                        }
+                        if clear_tail {
+                            realm.state.heap.suspended_regs_mut(base as u32)[first_arg..]
+                                .fill(V::UNDEFINED);
                         }
                         let frame = Frame::new_fast(
                             callee_func,
@@ -1201,6 +1193,7 @@ fn run_ptrs<'a, const REGS: bool, const FETCH: bool, const VALUE: bool, const OB
                         }
                         func = callee_func;
                         base = top;
+                        cur_in_place = false;
                         closure = target;
                         body = callee_body;
                         code_base = body.code.as_ptr();
@@ -1209,7 +1202,17 @@ fn run_ptrs<'a, const REGS: bool, const FETCH: bool, const VALUE: bool, const OB
                         continue;
                     }
                     sync_fuel!();
-                    match push_copy_call(realm, callee_func, target, base, first_arg, argc, dest) {
+                    match push_copy_call(
+                        realm,
+                        callee_func,
+                        target,
+                        base,
+                        cur_in_place,
+                        clear_tail,
+                        first_arg,
+                        argc,
+                        dest,
+                    ) {
                         Ok(()) => {
                             rem = realm.remaining;
                             entry_rem = rem;
@@ -1219,6 +1222,7 @@ fn run_ptrs<'a, const REGS: bool, const FETCH: bool, const VALUE: bool, const OB
                             regs_init_len = realm.regs.len();
                             func = callee_func;
                             base = realm.frames.last().unwrap().base();
+                            cur_in_place = false;
                             closure = target;
                             body = callee_body;
                             code_base = body.code.as_ptr();
@@ -1233,7 +1237,7 @@ fn run_ptrs<'a, const REGS: bool, const FETCH: bool, const VALUE: bool, const OB
                     }
                 }
             }
-            if opcode == dispatch::CALL && argc >= 2 && target.core_id().is_some() {
+            if opcode == dispatch::CALL && target.core_id().is_some() {
                 let pc = ptr_diff(ip, code_base) as u32;
                 let saved_pc = if realm.seeded(counts::Seed::FramePcOffByOne) {
                     pc.saturating_sub(1)
@@ -1242,51 +1246,92 @@ fn run_ptrs<'a, const REGS: bool, const FETCH: bool, const VALUE: bool, const OB
                 };
                 realm.frames.last_mut().unwrap().pc = saved_pc;
                 sync_fuel!();
-                match alloc::try_fast_construct_call(
-                    realm,
-                    target,
-                    base,
-                    word.c(),
-                    argc,
-                    word.a() as u32,
-                ) {
-                    Ok(Some(Some((callee_func, callee_ctor)))) => {
-                        rem = realm.remaining;
-                        entry_rem = rem;
-                        frame_mem_budget = usize::MAX;
-                        fast_return_floor = fast_return_floor.max(realm.frames.len());
-                        last_closure = V::HOLE;
-                        regs_init_ptr = realm.regs.as_ptr() as usize;
-                        regs_init_len = realm.regs.len();
-                        func = callee_func;
-                        base = realm.frames.last().unwrap().base();
-                        closure = callee_ctor;
-                        body = if FETCH {
-                            ops::table_get(&p.functions, func as usize)
-                        } else {
-                            &p.functions[func as usize]
-                        };
-                        code_base = body.code.as_ptr();
-                        ip = code_base;
-                        fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
-                        continue;
+                if cur_in_place && realm.alloc_variant & crate::VARIANT_G1_IN_PLACE != 0 {
+                    match alloc::try_fast_gen_yield(
+                        realm,
+                        boundary,
+                        target,
+                        base as u32,
+                        word.c(),
+                        argc,
+                        word.a() as u32,
+                        saved_pc,
+                    ) {
+                        Ok(Some((cf, cbase, cinp, cclosure, cpc, floor))) => {
+                            rem = realm.remaining;
+                            entry_rem = rem;
+                            frame_mem_budget = usize::MAX;
+                            fast_return_floor = floor;
+                            last_closure = V::HOLE;
+                            func = cf;
+                            base = cbase;
+                            cur_in_place = cinp;
+                            closure = cclosure;
+                            body = if FETCH {
+                                ops::table_get(&p.functions, func as usize)
+                            } else {
+                                &p.functions[func as usize]
+                            };
+                            code_base = body.code.as_ptr();
+                            ip = ops::code_ptr_seek(code_base, cpc);
+                            fp = reload_fp!();
+                            continue;
+                        }
+                        Ok(None) => {}
+                        Err(Failure::Thrown(msg)) => {
+                            return Ok(LoopExit::Thrown(msg, pc, func));
+                        }
+                        Err(e) => return Err(e),
                     }
-                    Ok(Some(None)) => {
-                        rem = realm.remaining;
-                        entry_rem = rem;
-                        frame_mem_budget = usize::MAX;
-                        last_closure = V::HOLE;
-                        fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
-                        continue;
+                }
+                if argc >= 2 {
+                    match alloc::try_fast_construct_call(
+                        realm,
+                        target,
+                        base,
+                        word.c(),
+                        argc,
+                        word.a() as u32,
+                    ) {
+                        Ok(Some(Some((callee_func, callee_ctor)))) => {
+                            rem = realm.remaining;
+                            entry_rem = rem;
+                            frame_mem_budget = usize::MAX;
+                            fast_return_floor = fast_return_floor.max(realm.frames.len());
+                            last_closure = V::HOLE;
+                            regs_init_ptr = realm.regs.as_ptr() as usize;
+                            regs_init_len = realm.regs.len();
+                            func = callee_func;
+                            base = realm.frames.last().unwrap().base();
+                            cur_in_place = false;
+                            closure = callee_ctor;
+                            body = if FETCH {
+                                ops::table_get(&p.functions, func as usize)
+                            } else {
+                                &p.functions[func as usize]
+                            };
+                            code_base = body.code.as_ptr();
+                            ip = code_base;
+                            fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
+                            continue;
+                        }
+                        Ok(Some(None)) => {
+                            rem = realm.remaining;
+                            entry_rem = rem;
+                            frame_mem_budget = usize::MAX;
+                            last_closure = V::HOLE;
+                            fp = reload_fp!();
+                            continue;
+                        }
+                        Ok(None) => {
+                            rem = realm.remaining;
+                            entry_rem = rem;
+                        }
+                        Err(Failure::Thrown(msg)) => {
+                            return Ok(LoopExit::Thrown(msg, pc, func));
+                        }
+                        Err(e) => return Err(e),
                     }
-                    Ok(None) => {
-                        rem = realm.remaining;
-                        entry_rem = rem;
-                    }
-                    Err(Failure::Thrown(msg)) => {
-                        return Ok(LoopExit::Thrown(msg, pc, func));
-                    }
-                    Err(e) => return Err(e),
                 }
             }
         } else if let Some([a, key, c, site_idx]) = word.packed_operands(Op::SetProp) {
@@ -1322,14 +1367,14 @@ fn run_ptrs<'a, const REGS: bool, const FETCH: bool, const VALUE: bool, const OB
                     Ok(ic::AddOutcome::HitInPlace) => {
                         rem = realm.remaining;
                         entry_rem = rem;
-                        fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
+                        fp = reload_fp!();
                         continue;
                     }
                     Ok(ic::AddOutcome::HitAllocated) => {
                         rem = realm.remaining;
                         entry_rem = rem;
                         frame_mem_budget = usize::MAX;
-                        fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
+                        fp = reload_fp!();
                         continue;
                     }
                     Ok(ic::AddOutcome::Miss) => {
@@ -1374,18 +1419,58 @@ fn run_ptrs<'a, const REGS: bool, const FETCH: bool, const VALUE: bool, const OB
             pc
         };
         realm.frames.last_mut().unwrap().pc = saved_pc;
+        if opcode == dispatch::CALL_WINDOWED
+            && !call_seeded
+            && realm.alloc_variant & crate::VARIANT_G1_IN_PLACE != 0
+        {
+            let target = realm.top_reg(word.b());
+            let argc = ((word.0 >> 44) as u8 as usize) + 1;
+            match alloc::try_fast_gen_next(
+                realm,
+                &p,
+                target,
+                word.c(),
+                argc,
+                word.a() as u32,
+                saved_pc,
+            ) {
+                Ok(Some((cf, cbase, cclosure, cpc, floor))) => {
+                    rem = realm.remaining;
+                    entry_rem = rem;
+                    frame_mem_budget = usize::MAX;
+                    fast_return_floor = fast_return_floor.max(floor);
+                    last_closure = V::HOLE;
+                    func = cf;
+                    base = cbase;
+                    cur_in_place = true;
+                    closure = cclosure;
+                    body = if FETCH {
+                        ops::table_get(&p.functions, func as usize)
+                    } else {
+                        &p.functions[func as usize]
+                    };
+                    code_base = body.code.as_ptr();
+                    ip = ops::code_ptr_seek(code_base, cpc);
+                    fp = reload_fp!();
+                    continue;
+                }
+                Ok(None) => {}
+                Err(Failure::Thrown(msg)) => return Ok(LoopExit::Thrown(msg, pc, func)),
+                Err(e) => return Err(e),
+            }
+        }
         match alloc::try_fast_op(realm, &p, body, base, word, pc.saturating_sub(1)) {
             Ok(FastOpOutcome::Done) => {
                 rem = realm.remaining;
                 entry_rem = rem;
-                fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
+                fp = reload_fp!();
                 continue;
             }
             Ok(FastOpOutcome::DoneAllocated) => {
                 rem = realm.remaining;
                 entry_rem = rem;
                 frame_mem_budget = usize::MAX;
-                fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
+                fp = reload_fp!();
                 continue;
             }
             Ok(FastOpOutcome::JumpAllocated(target_pc)) => {
@@ -1393,7 +1478,7 @@ fn run_ptrs<'a, const REGS: bool, const FETCH: bool, const VALUE: bool, const OB
                 entry_rem = rem;
                 frame_mem_budget = usize::MAX;
                 ip = ops::code_ptr_seek(code_base, target_pc as usize);
-                fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
+                fp = reload_fp!();
                 continue;
             }
             Ok(FastOpOutcome::Miss) => {}

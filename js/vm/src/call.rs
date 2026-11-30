@@ -12,8 +12,7 @@ impl Realm {
     pub(super) fn store_call(&mut self, dest: u32, result: Option<V>) -> Run<Control> {
         if let Some(value) = result {
             if dest != DISCARD {
-                let base = self.frames.last().unwrap().base();
-                self.regs[base + dest as usize] = value;
+                self.set_top_reg(dest as usize, value);
             }
         }
         Ok(Control::Next)

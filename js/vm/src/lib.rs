@@ -199,23 +199,27 @@ struct State {
     /// Running exact sum of all non-heap `State::charge()` terms.
     tables_charge: usize,
 }
-/// A call's record, 32 bytes. Its registers are the window `base..base +
-/// registers` of the realm's one register file; its return truncates the
-/// file to `top`, the file's length before the call.
+/// A call's record, 32 bytes. Its registers are either the window `base..base +
+/// registers` of the realm's register file, or (when `IN_PLACE_FRAME` is set)
+/// the register tail (`words[4..]`) of `K::Suspended` handle `base` in place.
+#[derive(Clone, Copy)]
 struct Frame {
     closure: V,
     func: u32,
     pc: u32,
     base: u32,
     top: u32,
-    /// The arguments passed, the receiver included, and in the top bit
-    /// whether the return delivers an iterator result.
+    /// The arguments passed, the receiver included, and in the top two bits
+    /// whether the return delivers an iterator result (`ITERATOR_RESULT`) and
+    /// whether the frame executes in place inside `K::Suspended` (`IN_PLACE_FRAME`).
     argc_flags: u32,
     dest: u32,
 }
 const ITERATOR_RESULT: u32 = 1 << 31;
+const IN_PLACE_FRAME: u32 = 1 << 30;
+const FRAME_FLAGS_MASK: u32 = ITERATOR_RESULT | IN_PLACE_FRAME;
 impl Frame {
-    pub(crate) const MAX_INDEX: usize = ITERATOR_RESULT as usize;
+    pub(crate) const MAX_INDEX: usize = IN_PLACE_FRAME as usize;
     #[inline(always)]
     pub(crate) fn new_fast(
         func: u32,
@@ -225,7 +229,7 @@ impl Frame {
         argc: u32,
         dest: u32,
     ) -> Self {
-        debug_assert!(base < ITERATOR_RESULT && top < ITERATOR_RESULT && argc < ITERATOR_RESULT);
+        debug_assert!(base < IN_PLACE_FRAME && top < IN_PLACE_FRAME && argc < IN_PLACE_FRAME);
         Self {
             closure,
             func,
@@ -236,8 +240,28 @@ impl Frame {
             dest,
         }
     }
+    #[inline(always)]
+    pub(crate) fn new_in_place(
+        func: u32,
+        closure: V,
+        capsule_id: u32,
+        top: u32,
+        argc: u32,
+        dest: u32,
+    ) -> Self {
+        debug_assert!(capsule_id < IN_PLACE_FRAME && top < IN_PLACE_FRAME && argc < IN_PLACE_FRAME);
+        Self {
+            closure,
+            func,
+            pc: 0,
+            base: capsule_id,
+            top,
+            argc_flags: argc | IN_PLACE_FRAME,
+            dest,
+        }
+    }
     fn new(func: u32, closure: V, base: usize, top: usize, argc: usize, dest: u32) -> Run<Self> {
-        let narrow = |n: usize| u32::try_from(n).ok().filter(|&n| n < ITERATOR_RESULT);
+        let narrow = |n: usize| u32::try_from(n).ok().filter(|&n| n < IN_PLACE_FRAME);
         let (Some(base), Some(top), Some(argc)) = (narrow(base), narrow(top), narrow(argc)) else {
             return Err(heap::oom());
         };
@@ -251,15 +275,28 @@ impl Frame {
             dest,
         })
     }
+    #[inline(always)]
     fn base(&self) -> usize {
         self.base as usize
     }
-    fn argc(&self) -> usize {
-        (self.argc_flags & !ITERATOR_RESULT) as usize
+    #[inline(always)]
+    fn in_place(&self) -> bool {
+        self.argc_flags & IN_PLACE_FRAME != 0
     }
+    #[inline(always)]
+    fn capsule_id(&self) -> u32 {
+        debug_assert!(self.in_place());
+        self.base
+    }
+    #[inline(always)]
+    fn argc(&self) -> usize {
+        (self.argc_flags & !FRAME_FLAGS_MASK) as usize
+    }
+    #[inline(always)]
     fn iterator_result(&self) -> bool {
         self.argc_flags & ITERATOR_RESULT != 0
     }
+    #[inline(always)]
     fn set_iterator_result(&mut self, on: bool) {
         self.argc_flags =
             (self.argc_flags & !ITERATOR_RESULT) | if on { ITERATOR_RESULT } else { 0 };
@@ -389,6 +426,9 @@ pub struct Realm {
     call_cache: Option<Box<[(V, u64, u32); 64]>>,
     ctor_cache: [classes::CtorEntry; 8],
     typeof_cache: [(V, u64); 8],
+    /// Single-entry cache for `K::Generator` `"next"` prototype lookup:
+    /// `(gen_proto, gen_proto_id, next_fn, walk_fuel)`. Cleared by `invalidate_prototypes()`.
+    gen_next_cache: Option<(V, u32, V, u64)>,
     cut_trace: Option<Vec<CutFrame>>,
     /// Running exact sum of `Realm`'s auxiliary (non-stack, non-heap) charge terms.
     aux_charge: usize,
@@ -543,10 +583,49 @@ impl Realm {
             call_cache: None,
             ctor_cache: [classes::CtorEntry::EMPTY; 8],
             typeof_cache: [(V::HOLE, 0); 8],
+            gen_next_cache: None,
             cut_trace: None,
             aux_charge: 0,
             alloc_variant: open_variant,
         })
+    }
+    #[inline(always)]
+    pub(crate) fn frame_regs(&self, f: &Frame) -> &[V] {
+        if f.in_place() {
+            self.state.heap.suspended_regs(f.capsule_id())
+        } else {
+            &self.regs[f.base()..]
+        }
+    }
+    #[inline(always)]
+    pub(crate) fn frame_regs_mut(&mut self, f: &Frame) -> &mut [V] {
+        if f.in_place() {
+            self.state.heap.suspended_regs_mut(f.capsule_id())
+        } else {
+            &mut self.regs[f.base()..]
+        }
+    }
+    #[inline(always)]
+    pub(crate) fn active_regs(&self) -> &[V] {
+        let f = *self.frames.last().unwrap();
+        self.frame_regs(&f)
+    }
+    #[inline(always)]
+    pub(crate) fn active_regs_mut(&mut self) -> &mut [V] {
+        let f = *self.frames.last().unwrap();
+        self.frame_regs_mut(&f)
+    }
+    #[inline(always)]
+    pub(crate) fn top_reg(&self, idx: usize) -> V {
+        self.active_regs()[idx]
+    }
+    #[inline(always)]
+    pub(crate) fn set_top_reg(&mut self, idx: usize, value: V) {
+        self.active_regs_mut()[idx] = value;
+    }
+    #[inline(always)]
+    pub(crate) fn frame_reg_set(&mut self, f: &Frame, idx: usize, value: V) {
+        self.frame_regs_mut(f)[idx] = value;
     }
     pub fn alloc_variant(&self) -> u8 {
         self.alloc_variant
@@ -1179,14 +1258,18 @@ impl Realm {
             return;
         }
         let program = self.state.program.as_ref().map(|p| &p.0);
-        for f in &self.frames {
-            let base = f.base();
-            let end = program.map_or(self.regs.len(), |p| {
+        for &f in &self.frames {
+            let slice = if f.in_place() {
+                self.state.heap.suspended_regs(f.capsule_id())
+            } else {
+                &self.regs[f.base()..]
+            };
+            let count = program.map_or(slice.len(), |p| {
                 let body = &p.functions[f.func as usize];
                 let saved = if body.preserve_args { f.argc() } else { 0 };
-                (base + body.registers as usize + saved).min(self.regs.len())
+                (body.registers as usize + saved).min(slice.len())
             });
-            let regs = self.regs[base..end].iter().map(|v| v.bits()).collect();
+            let regs = slice[..count].iter().map(|v| v.bits()).collect();
             trace.push(CutFrame {
                 func: f.func,
                 pc: f.pc,

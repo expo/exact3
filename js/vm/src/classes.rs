@@ -100,7 +100,12 @@ impl Realm {
         };
         self.pay_sized(n)?;
         let mut vals = [V::UNDEFINED; 64];
-        vals[..n].copy_from_slice(&self.regs[first..first + n]);
+        let src = if self.frames.last().is_some_and(Frame::in_place) {
+            self.active_regs()
+        } else {
+            &self.regs[..]
+        };
+        vals[..n].copy_from_slice(&src[first..first + n]);
         #[cfg(debug_assertions)]
         counts::bump(&self.state.counts.ordinary_fields, n as u64);
         self.doing(n);
@@ -134,7 +139,11 @@ impl Realm {
             self.doing(1);
             let name = self.constant_string(id as usize, bytes)?;
             self.root(name)?;
-            let value = self.regs[first + i];
+            let value = if self.frames.last().is_some_and(Frame::in_place) {
+                self.active_regs()[first + i]
+            } else {
+                self.regs[first + i]
+            };
             if assign {
                 self.assign_property(object, name, value, host)?;
             } else {
@@ -1016,11 +1025,16 @@ impl Realm {
             self.spend(entry.proto_fuel)?;
         }
         self.check_frame_limit()?;
+        let in_place = self.frames.last().is_some_and(Frame::in_place);
         if entry.final_shape != shape::DICTIONARY {
             let mut arg_buf = [V::UNDEFINED; 16];
             let n = ctor_argc.min(arg_buf.len());
-            let from = base + arg_start;
-            arg_buf[..n].copy_from_slice(&self.regs[from..from + n]);
+            if in_place {
+                arg_buf[..n].copy_from_slice(&self.active_regs()[arg_start..arg_start + n]);
+            } else {
+                let from = base + arg_start;
+                arg_buf[..n].copy_from_slice(&self.regs[from..from + n]);
+            }
             let receiver = self.alloc_final_plan_instance(
                 entry.proto,
                 entry.func,
@@ -1028,7 +1042,7 @@ impl Realm {
                 &arg_buf[..n],
             )?;
             if dest != call::DISCARD {
-                self.regs[base + dest as usize] = receiver;
+                self.set_top_reg(dest as usize, receiver);
             }
             return Ok(None);
         }
@@ -1040,7 +1054,7 @@ impl Realm {
         };
         if entry.ctor == V::UNDEFINED {
             if dest != call::DISCARD {
-                self.regs[base + dest as usize] = receiver;
+                self.set_top_reg(dest as usize, receiver);
             }
             return Ok(None);
         }
@@ -1048,14 +1062,23 @@ impl Realm {
         let mut heap = Vec::new();
         let argv: &[V] = if ctor_argc < stack.len() {
             stack[0] = receiver;
-            let from = base + arg_start;
-            stack[1..1 + ctor_argc].copy_from_slice(&self.regs[from..from + ctor_argc]);
+            if in_place {
+                stack[1..1 + ctor_argc]
+                    .copy_from_slice(&self.active_regs()[arg_start..arg_start + ctor_argc]);
+            } else {
+                let from = base + arg_start;
+                stack[1..1 + ctor_argc].copy_from_slice(&self.regs[from..from + ctor_argc]);
+            }
             &stack[..1 + ctor_argc]
         } else {
-            let from = base + arg_start;
             heap.reserve_exact(ctor_argc + 1);
             heap.push(receiver);
-            heap.extend_from_slice(&self.regs[from..from + ctor_argc]);
+            if in_place {
+                heap.extend_from_slice(&self.active_regs()[arg_start..arg_start + ctor_argc]);
+            } else {
+                let from = base + arg_start;
+                heap.extend_from_slice(&self.regs[from..from + ctor_argc]);
+            }
             &heap
         };
         self.constructor_frame_known(
