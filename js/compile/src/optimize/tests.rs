@@ -519,3 +519,44 @@ export function step() {
     }
     assert_eq!(run(&artifact), "3/9/false");
 }
+
+#[test]
+fn undefined_at_a_join_requires_every_incoming_path() {
+    use super::{Body, Op};
+    let read = |write: bool, seed: bool| {
+        let mut f = Body::new("step", 3);
+        f.emit(Op::LoadUndef, &[1]);
+        let branch = f.emit_wide(Op::JumpIfTrue, &[0, 0]) as usize;
+        if write {
+            f.emit(Op::LoadInt, &[1, 23]);
+        }
+        let join = f.emit(Op::LoadUndef, &[1]);
+        f.code[branch + 6..branch + 10].copy_from_slice(&join.to_le_bytes());
+        f.emit(Op::LoadUndef, &[2]);
+        f.emit(Op::StrictEq, &[0, 1, 2]);
+        f.emit(Op::Return, &[0]);
+        let mut g = Graph::decode(&f);
+        if seed {
+            g.sites[3] = Site::Bypass;
+        }
+        g.undefined(3);
+        let redundant = matches!(g.sites[if write { 3 } else { 2 }], Site::Bypass);
+        g.encode(&mut f, &mut Vec::new());
+        let a = bytecode::BytecodeArtifact::new(vec![f]);
+        let mut r = Realm::new(Default::default(), Default::default());
+        r.load(Realm::verify_bytecode(&a.encode()).unwrap())
+            .unwrap();
+        let value = r.start_call(
+            "step",
+            &[Value::Bool(false), Value::Number(12.), Value::Number(34.)],
+            &[Shape::Bool, Shape::Number, Shape::Number],
+            &Shape::Bool,
+            &mut Quiet,
+        );
+        (redundant, value)
+    };
+    let answer = |b| CallOutcome::Settled(Ok(Value::Bool(b)));
+    assert_eq!(read(false, false), (true, answer(true)));
+    assert_eq!(read(true, false), (false, answer(true)));
+    assert_eq!(read(true, true), (true, answer(false)));
+}

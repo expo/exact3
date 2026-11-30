@@ -229,6 +229,7 @@ mod destinations;
 mod flow;
 mod forward;
 mod pack;
+mod undefined;
 
 pub(super) fn simplify(
     body: &mut Body,
@@ -238,6 +239,9 @@ pub(super) fn simplify(
 ) {
     let mut graph = Graph::decode(body);
     let regs = body.reg_count as usize;
+    if schedule >= 12 {
+        graph.undefined(regs);
+    }
     graph.forward(schedule >= 12);
     graph.remove_dead(regs, schedule >= 12);
     graph.thread();
