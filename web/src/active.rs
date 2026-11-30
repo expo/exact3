@@ -480,7 +480,7 @@ impl Active {
             (!self.controls.is_empty()).then(|| crate::control::Hooks::for_plan(plan, false));
         if let Some(hooks) = &control_hooks {
             js.push_str("const hidden=false;");
-            js.push_str(&hooks.activation()?);
+            js.push_str(&hooks.activation(plan)?);
             js.push_str(&hooks.bootstrap(false)?);
         }
         if bindings

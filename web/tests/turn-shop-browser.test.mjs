@@ -69,6 +69,11 @@ describe('routed source turn costs',()=>{
    expect(row.errors).toEqual([]);expect(row.verdict).toBe('Accepted');expect(row.prices).toEqual(Array.from({length:hide?0:n},(_,i)=>i===0&&invalid?'-':`${i}.50`));if(n&&!hide)expect(row.quantity).toBe(action==='edit'?'2':'1');
    expect(row.route).toBe(hide?'collection':({tab:'search',other:'other',reply:'home',open:'product',edit:'home',append:'home'})[action]);
    if(action==='open'&&!hide)expect(await evaluate("document.querySelector('[data-testid=product-id]')?.textContent")).toBe('0');
+   if(action==='append'){
+    await evaluate("const editor=document.querySelector('[data-testid=quantity]');editor.focus();editor.select();");
+    await send('Input.insertText',{text:'3'});
+    expect(await evaluate("[document.activeElement.value,document.querySelector('[data-testid=accepted]').textContent]")).toEqual(['3','3']);
+   }
    delete row.errors;delete row.prices;delete row.quantity;delete row.route;delete row.verdict;return row;
   }finally{await browser.cdp.send('Target.closeTarget',{targetId})}
  }
@@ -83,7 +88,18 @@ describe('routed source turn costs',()=>{
   const failures=shopFailures(rows),awaited=JSON.parse(process.env.EXACT_SHOP_EXPECTED_LAWS??readFileSync(new URL('./turn-shop-awaited.json',import.meta.url),'utf8'));
   console.info('SHOP_FAILURES='+JSON.stringify(failures));
   expect([...new Set(failures.map(f=>f.law))].sort()).toEqual(awaited.slice().sort());
+  expect(rows.filter(row=>row.action==='append').map(({n,writes,domCalls})=>[n,writes,domCalls]))
+   .toEqual([[0,96,126],[64,78,105],[256,78,105],[1024,78,105]]);
  },120000);
+ test('mounting activation-only handlers on a fresh appended input exceeds the write bound',async()=>{
+  const row=await run(0,'append',{seed:s=>once(
+   once(s,"if(controlEarly){n.addEventListener('keyup',","{n.addEventListener('keyup',"),
+   'controlRepair(n,n._control!==undefined);','controlRepair(n,true);'
+  )});
+  expect(row.domCalls).toBe(129);
+  const failures=shopFailures([row],[0],['append']);
+  expect(failures).toEqual([{law:'writes',n:0,action:'append',actual:98,bound:96}]);
+ });
  test('whole navigation invalidation is refused by the same count law',async()=>{
   const row=await run(64,'other',{seed:s=>once(s,'[resources[0].value,routeTop()?.[4]?.[0]]','[resources[0].value,nav]')});
   expect(shopFailures([row],[64],['other']).some(f=>f.law==='fields')).toBe(true);

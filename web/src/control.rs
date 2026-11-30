@@ -6,7 +6,10 @@ use crate::projection::{
     props,
 };
 use exact_kernel::{NodeType, PropId};
-use exact_plan::EventKind::{Change, Input, Press};
+use exact_plan::{
+    EventKind::{Change, Input, Press},
+    Opcode, RegionKind,
+};
 use std::{collections::BTreeSet, path::Path};
 
 /// A page the session opens cold runs no first turn, so nothing is delivered:
@@ -174,7 +177,7 @@ pub(crate) struct Hooks {
 
 pub(crate) fn activate(plan: &Plan, page: &mut crate::projection::Page) -> Result<(), String> {
     if let Some(hooks) = &page.control_hooks {
-        let activation = hooks.activation()?;
+        let activation = hooks.activation(plan)?;
         page.shift_activation_view(activation.len());
         page.activation
             .insert_str(crate::expr::SCRIPT_START.len(), &activation);
@@ -182,6 +185,30 @@ pub(crate) fn activate(plan: &Plan, page: &mut crate::projection::Page) -> Resul
         return Err("Controlled inputs need a row writer; restore the control hooks".into());
     }
     Ok(())
+}
+
+fn source_editor_rows(plan: &Plan) -> bool {
+    plan.router.is_some()
+        && !plan.resources.is_empty()
+        && plan.view_nodes().any(|(site, node)| {
+            if row_kind(plan, site, &node) != 2
+                || !reads_control(plan, &node)
+                || !crate::regions::included(plan, node.parent, node.arm)
+            {
+                return false;
+            }
+            let mut arm = node.arm;
+            while let Some(owner) = arm {
+                let region = plan.region(plan.arm(owner).region);
+                if region.kind == RegionKind::Each
+                    && !crate::active::access(plan, region.subject, Opcode::LoadResource).is_empty()
+                {
+                    return true;
+                }
+                arm = region.arm;
+            }
+            false
+        })
 }
 
 impl Hooks {
@@ -258,7 +285,7 @@ impl Hooks {
             && !self.editable
     }
 
-    pub(crate) fn activation(&self) -> Result<String, String> {
+    pub(crate) fn activation(&self, plan: &Plan) -> Result<String, String> {
         if !self.selected {
             return Ok(String::new());
         }
@@ -271,6 +298,7 @@ impl Hooks {
         let restore = self.input || self.change;
         let text_offer = self.text && self.change;
         let hold = self.activates_early();
+        let source_editor = hold && source_editor_rows(plan);
         #[rustfmt::skip]
         let postpone = if hold {
             "if(n.composing||n._hold){if(write)n._owed=true;return}"
@@ -306,9 +334,15 @@ impl Hooks {
         };
         #[rustfmt::skip]
         let supersede = pick(self.text && self.change, "if(n._control===2&&n._offer&&n._reading===undefined&&!n.composing&&!n._hold)controlRetire(n);");
+        // A new text input gets its initial native value from the row's attributes.
+        let force = if source_editor && text_only && !self.textarea {
+            "n._control!==undefined"
+        } else {
+            "true"
+        };
         let writer = format!(
             "function controlRepair(n,write=false){{{postpone}{click}{select}{checked}{paint}}}\
-             function controlPublish(n,value,shape){{{work}n.model=value;{supersede}if(n._reading===value&&!shape){{{clear_owed}{record}return}}{invalidate}controlRepair(n,true);}}"
+             function controlPublish(n,value,shape){{{work}n.model=value;{supersede}if(n._reading===value&&!shape){{{clear_owed}{record}return}}{invalidate}controlRepair(n,{force});}}"
         );
         let offer = pick(self.change, "function controlOffer(n,p){n._offer=p;if(p)controlOffers.add(n);else controlOffers.delete(n);}function controlRetire(n){if(n._offer){n._ended=n._edit;controlOffer(n,null);}}");
         let retire = pick(self.change, "controlRetire(n);");
@@ -401,9 +435,14 @@ impl Hooks {
         let end_mark = pick(self.text, "n._ending=n.value;");
         let hold_clear = pick(hold, "n._hold=false;");
         let hold_events = if hold {
-            "n.addEventListener('keyup',e=>{if(!e.isComposing)controlRelease(n);});n.addEventListener('blur',()=>controlRelease(n));"
+            let listeners = "n.addEventListener('keyup',e=>{if(!e.isComposing)controlRelease(n);});n.addEventListener('blur',()=>controlRelease(n));";
+            if source_editor {
+                format!("if(controlEarly){{{listeners}}}")
+            } else {
+                listeners.into()
+            }
         } else {
-            ""
+            String::new()
         };
         let release_retire = pick(
             text_offer,
@@ -427,7 +466,7 @@ impl Hooks {
             ("debt", &debt),
             ("settle", &settle),
             ("end-mark", end_mark),
-            ("hold-events", hold_events),
+            ("hold-events", &hold_events),
             ("blur", pick(text_offer, "n.addEventListener('focus',controlNextEdit);n.addEventListener('blur',()=>{if(n._retired||!r.contains(n))return;if(n._offer){controlRetire(n);controlRepair(n);}});")),
         ])).transpose()?.unwrap_or_default();
         let early_activate = if hold {
