@@ -929,6 +929,19 @@ pub(super) fn run<
                             }
                         }
                     }
+                } else if opcode == Op::SetElem as u8 {
+                    let arr = fp.get(word.a());
+                    if let Some(id) = arr.handle_id(K::Array) {
+                        if let Some(index) = index_of::<VALUE>(fp.get(word.b())) {
+                            if !realm.state.attributes.contains_key(&id)
+                                && realm.state.heap.packed_array_element(arr, index).is_some()
+                            {
+                                let value = fp.get(word.c());
+                                realm.state.heap.set_word(arr, index, value)?;
+                                continue;
+                            }
+                        }
+                    }
                 } else if let Some([a, key, c, site_idx]) = word.packed_operands(Op::SetProp) {
                     sync_fuel!();
                     let obj = fp.get(a as usize);
