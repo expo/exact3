@@ -54,12 +54,19 @@ fn origin_turn<D: StoreDirectory>(origin: &mut Origin<'_, D>, op: CollectionOp) 
     origin
         .post(origin::Posted::Origin(CollectionWork { capability, op }))
         .unwrap();
-    let Some(origin::Answer::Origin {
+    let answer = loop {
+        match origin.step() {
+            origin::Step::Answered(answer) => break answer,
+            origin::Step::Ran | origin::Step::Owed => {}
+            origin::Step::Idle => panic!("the partition writer answers the posted operation"),
+        }
+    };
+    let origin::Answer::Origin {
         capability: actual,
         reply,
-    }) = origin.step()
+    } = answer
     else {
-        panic!("the partition writer answers the posted operation");
+        panic!("the partition writer answers an origin operation");
     };
     assert_eq!(actual, capability);
     reply

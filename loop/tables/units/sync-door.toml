@@ -1,10 +1,10 @@
 check = "cargo test -p exact-sync-door"
-measured_ms = 3552
-budget_ms = 7200
-readings_ms = [3552, 3498, 2850, 2858, 2922]
+measured_ms = 5482
+budget_ms = 11000
+readings_ms = [5325, 5080, 5482, 5064, 5396]
 gate = true
 # No package: the door's tests build the native file store, SQLite and the device-only
 # partition's writer, and those paths' blocking selections have no room for this unit.
 # The hourly row names the package.
 paths = ["sync/door", "sync/writer/src", "sync/device/src", "sync/api/src", "sync/client/src"]
-reason = "The synced partition's side of the collection door (LLP 1203.000 §6.1) on the native file store and on SQLite: one answer for each capability in the order posted, one read passing an edit the store refused as busy, a save of unknown outcome settled by recovery or answered reconcile at retirement, a door the host gives up, and replies equal to the device-only partition's writer over one table of rows, cuts and refused rows."
+reason = "The synced partition's side of the collection door (LLP 1203.000 §6.1) on the native file store and on SQLite: one answer for each capability in the order posted, one read passing an edit the store refused as busy, a save of unknown outcome settled by recovery or answered reconcile at retirement, a door the host gives up, a kept refusal dismissed in the queue's order, one road of two devices against the reference server, and replies equal to the device-only partition's writer over one table of rows, cuts and refused rows."

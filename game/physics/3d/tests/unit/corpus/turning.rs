@@ -4,7 +4,7 @@
 //! a substep, lever arms from none to long, in both senses. The time the sweep
 //! certifies is sampled densely against the authored geometry: no sample may
 //! overlap. A pair whose motion first separates it must be certified some turn.
-use super::witness::{Part, solid_separation};
+use super::witness::{solid_separation, Part};
 use super::*;
 
 const SAMPLES: usize = 8_192;

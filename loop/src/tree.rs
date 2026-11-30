@@ -16,6 +16,20 @@ pub(crate) struct Input {
     pub(crate) link: Option<(PathBuf, String)>,
 }
 impl Input {
+    #[cfg(test)]
+    pub(crate) fn fixture(name: &str, bytes: Result<Vec<u8>, String>) -> Self {
+        Self {
+            bytes: bytes.into(),
+            root: PathBuf::new(),
+            oid: String::new(),
+            deadline: None,
+            work: std::rc::Rc::default(),
+            executable: false,
+            fingerprint: digest([name.as_bytes()]),
+            link: None,
+        }
+    }
+
     pub(crate) fn oid(&self) -> &str {
         &self.oid
     }

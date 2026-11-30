@@ -1230,3 +1230,35 @@ diff --git a/sync/writer/src/lib.rs b/sync/writer/src/lib.rs
              return Err(Refused::Binding);
          }
 # END M72_admit_unsupported_notes_order
+
+# BEGIN WriterReadIgnoresStart support::recovery::writer_read_follows_the_window_through_hold_and_relaunch
+# First failing assertion: after install, the exclusive read after remote must give an available empty slice.
+diff --git a/sync/writer/src/lib.rs b/sync/writer/src/lib.rs
+--- a/sync/writer/src/lib.rs
++++ b/sync/writer/src/lib.rs
+@@ -429,7 +429,7 @@
+
+     /// A slice of the loaded or certified view, available when no call is held.
+     pub fn read(&self, start: Start<'_>, limit: usize) -> Option<Vec<ViewRow>> {
+-        self.session.read(start, limit)
++        self.session.read(Start::Low, limit)
+     }
+
+     /// The certified session's pending writes and kept refusals in number order.
+# END WriterReadIgnoresStart
+
+# BEGIN WriterReadAnswersWhileHeld support::recovery::writer_read_follows_the_window_through_hold_and_relaunch
+# First failing assertion: the held zero-limit read must be unavailable.
+diff --git a/sync/writer/src/lib.rs b/sync/writer/src/lib.rs
+--- a/sync/writer/src/lib.rs
++++ b/sync/writer/src/lib.rs
+@@ -429,7 +429,7 @@
+
+     /// A slice of the loaded or certified view, available when no call is held.
+     pub fn read(&self, start: Start<'_>, limit: usize) -> Option<Vec<ViewRow>> {
+-        self.session.read(start, limit)
++        self.session.read(start, limit).or_else(|| Some(vec![]))
+     }
+
+     /// The certified session's pending writes and kept refusals in number order.
+# END WriterReadAnswersWhileHeld

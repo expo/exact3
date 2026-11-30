@@ -497,6 +497,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-arena-shooter"
+version = "0.1.0"
+dependencies = [
+ "exact-game-core",
+ "exact-game-input",
+ "exact-game-physics-3d",
+ "exact-game-replay",
+ "exact-game-scenario",
+]
+
+[[package]]
 name = "exact-game-asset"
 version = "0.1.0"
 dependencies = [

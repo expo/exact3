@@ -54,6 +54,17 @@ pub struct ViewRow {
     pub pending: bool,
 }
 
+/// Where a read of the view starts, in key order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start<'a> {
+    /// The first row.
+    Low,
+    /// The first row whose key is these bytes or sorts after them.
+    At(&'a [u8]),
+    /// The first row whose key sorts after these bytes.
+    After(&'a [u8]),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Poll {
     NotThisStores,

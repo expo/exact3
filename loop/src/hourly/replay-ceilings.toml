@@ -223,6 +223,7 @@ grow = [
   [2, "The drawn generator's blocking sample and its hourly wide run each build their test in the shared build directory."],
   [1, "The two-taker runs of open_next build the store's conformance and native file host tests in the shared build directory."],
   [2, "The island's native tests and browser page each use the shared build directory."],
+  [2, "The arena shooter tests and its wasm32 pin example each build in the shared game directory."],
 ]
 
 [measured_seconds]

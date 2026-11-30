@@ -187,14 +187,15 @@ diff --git a/sync/door/src/lib.rs b/sync/door/src/lib.rs
 diff --git a/sync/door/src/lib.rs b/sync/door/src/lib.rs
 --- a/sync/door/src/lib.rs
 +++ b/sync/door/src/lib.rs
-@@ -421,7 +421,6 @@
-         window.rows = view
+@@ -559,7 +559,7 @@
+         };
+         window.rows = self
+             .writer
+-            .read(start, limit)
++            .read(start, usize::MAX)
+             .ok_or(OriginRefusal::Damaged)?
              .into_iter()
-             .skip(start)
--            .take(limit)
              .map(|row| self.present(row))
-             .collect::<Result<_, _>>()?;
-         Ok(window)
 # END M09_ignore_read_limit
 
 # BEGIN M10_run_install_out_of_order install_runs_between_the_reads_posted_around_it
@@ -218,10 +219,10 @@ diff --git a/sync/door/src/lib.rs b/sync/door/src/lib.rs
 diff --git a/sync/door/src/lib.rs b/sync/door/src/lib.rs
 --- a/sync/door/src/lib.rs
 +++ b/sync/door/src/lib.rs
-@@ -141,10 +141,7 @@
-         match self.queue.pop_front() {
-             Some(Queued::Collection(work)) => self.run_collection(work),
-             Some(Queued::Install(reply)) => self.start(InFlight::Install, Work::Install(reply)),
+@@ -184,10 +184,7 @@
+                 };
+                 Some(Stepped::Dismissed(Dismissed::Unavailable(state)))
+             }
 -            None => {
 -                self.writer.step();
 -                None
@@ -291,27 +292,6 @@ diff --git a/sync/door/src/lib.rs b/sync/door/src/lib.rs
                  shape: self.app.shape,
                  version: self.app.version,
 # END M14_clear_read_position_key
-
-# BEGIN M15_allow_unordered_binding notes_binding_requires_the_single_text_key_in_ascending_order
-# First failing assertion: the binding without a key order must give Err(Refused::Binding).
-diff --git a/sync/door/src/lib.rs b/sync/door/src/lib.rs
---- a/sync/door/src/lib.rs
-+++ b/sync/door/src/lib.rs
-@@ -86,13 +86,6 @@
-             .catalog
-             .collection(table.collection)
-             .map_err(|_| Refused::Binding)?;
--        if !matches!(notes.order, [order]
--            if !order.descending && notes.primary == [order.field]
--                && notes.fields.first().is_some_and(|key|
--                    key.number == order.field && key.scalar == Scalar::Text))
--        {
--            return Err(Refused::Binding);
--        }
-         Ok(Self {
-             writer: Writer::launch(directory, path, partition)?,
-             notes,
-# END M15_allow_unordered_binding
 
 # BEGIN M16_use_disk_full_for_session_quota session_quota_and_peer_mismatch_keep_their_existing_remedies
 # First failing assertion: the write over the session limit gives Store(RetryWhenAvailable).
@@ -526,7 +506,7 @@ diff --git a/sync/door/src/lib.rs b/sync/door/src/lib.rs
 diff --git a/sync/door/src/lib.rs b/sync/door/src/lib.rs
 --- a/sync/door/src/lib.rs
 +++ b/sync/door/src/lib.rs
-@@ -400,7 +400,11 @@
+@@ -428,7 +428,11 @@
                  self.answer_edit(capability, reply)
              }
              (InFlight::Install, Token::Install, Reply::Installed(installed)) => {
@@ -537,8 +517,8 @@ diff --git a/sync/door/src/lib.rs b/sync/door/src/lib.rs
 +                    installed
 +                })
              }
-             _ => unreachable!("the writer answered a different call"),
-         })
+             (InFlight::Dismiss, Token::Dismiss, Reply::Dismissed(dismissed)) => {
+                 Stepped::Dismissed(dismissed)
 # END R3_report_replayed_install_as_installed
 
 # BEGIN R4_ignore_cut_order_below_key parity::replies_match_the_partition_writer_for_the_same_notes_script
@@ -546,15 +526,15 @@ diff --git a/sync/door/src/lib.rs b/sync/door/src/lib.rs
 diff --git a/sync/door/src/lib.rs b/sync/door/src/lib.rs
 --- a/sync/door/src/lib.rs
 +++ b/sync/door/src/lib.rs
-@@ -524,7 +524,7 @@
+@@ -548,7 +548,7 @@
                  else {
                      unreachable!("the validated cut has one text in each component");
                  };
 -                let after = order < key || (order == key && matches!(from, Cut::After(_)));
-+                let after = order == key && matches!(from, Cut::After(_));
-                 // The view is sorted by key bytes. The text encoding preserves that order.
-                 view.partition_point(|row| {
-                     row.key.as_slice() < order.as_bytes() || (after && row.key == order.as_bytes())
++                let after = (order == key && matches!(from, Cut::After(_)));
+                 if after {
+                     Start::After(order.as_bytes())
+                 } else {
 # END R4_ignore_cut_order_below_key
 
 # BEGIN R5_fold_cut_order_to_lowercase parity::replies_match_the_partition_writer_for_the_same_notes_script
@@ -562,15 +542,23 @@ diff --git a/sync/door/src/lib.rs b/sync/door/src/lib.rs
 diff --git a/sync/door/src/lib.rs b/sync/door/src/lib.rs
 --- a/sync/door/src/lib.rs
 +++ b/sync/door/src/lib.rs
-@@ -524,6 +524,8 @@
+@@ -540,6 +540,7 @@
+         if limit == 0 || matches!(from, Cut::High) {
+             return Ok(window);
+         }
++        let folded;
+         let start = match from {
+             Cut::Low => Start::Low,
+             Cut::Before(position) | Cut::After(position) => {
+@@ -548,6 +549,8 @@
                  else {
                      unreachable!("the validated cut has one text in each component");
                  };
-+                let folded = order.to_lowercase();
++                folded = order.to_lowercase();
 +                let order = &folded;
                  let after = order < key || (order == key && matches!(from, Cut::After(_)));
-                 // The view is sorted by key bytes. The text encoding preserves that order.
-                 view.partition_point(|row| {
+                 if after {
+                     Start::After(order.as_bytes())
 # END R5_fold_cut_order_to_lowercase
 
 # BEGIN R6_trim_the_title committed_is_strict_and_survives_relaunch
@@ -643,3 +631,145 @@ diff --git a/sync/door/src/refusals.rs b/sync/door/src/refusals.rs
          Written::InvalidBatch(reason) => batch(*reason),
          Written::StoreFailed(cause) => failure(cause),
 # END R9_use_disk_full_for_busy_store
+
+# BEGIN D1_acknowledge_without_dismissing dismiss::cases::dismiss_frees_a_place_and_survives_relaunch
+# First failing assertion: dismissal removes the kept write.
+diff --git a/sync/door/src/lib.rs b/sync/door/src/lib.rs
+--- a/sync/door/src/lib.rs
++++ b/sync/door/src/lib.rs
+@@ -169,13 +169,9 @@
+         match self.queue.pop_front() {
+             Some(Queued::Collection(work)) => self.run_collection(work),
+             Some(Queued::Install(reply)) => self.start(InFlight::Install, Work::Install(reply)),
+-            Some(Queued::Dismiss(handle)) if self.opened => self.start(
+-                InFlight::Dismiss,
+-                Work::Dismiss {
+-                    handle,
+-                    edits: vec![],
+-                },
+-            ),
++            Some(Queued::Dismiss(_)) if self.opened => {
++                Some(Stepped::Dismissed(Dismissed::Dismissed))
++            }
+             Some(Queued::Dismiss(_)) => {
+                 let state = match self.availability() {
+                     // Recovery may certify the writer before the runner opens the door.
+# END D1_acknowledge_without_dismissing
+
+# BEGIN D3_let_a_read_pass_an_active_dismissal dismiss::cases::dismissal_queues_in_order_and_blocks_reads_while_active
+# First failing assertion: the read waits through dismissal maintenance.
+diff --git a/sync/door/src/lib.rs b/sync/door/src/lib.rs
+--- a/sync/door/src/lib.rs
++++ b/sync/door/src/lib.rs
+@@ -331,6 +331,7 @@
+                 *read_passed = true;
+                 true
+             }
++            Some(InFlight::Dismiss) => true,
+             _ => false,
+         }
+     }
+# END D3_let_a_read_pass_an_active_dismissal
+
+# BEGIN D4_acknowledge_a_busy_retry dismiss::cases::dismissal_returns_busy_after_the_retry_and_can_be_posted_again
+# First failing assertion: the second busy attempt answers Dismissed::Busy.
+diff --git a/sync/door/src/lib.rs b/sync/door/src/lib.rs
+--- a/sync/door/src/lib.rs
++++ b/sync/door/src/lib.rs
+@@ -431,7 +431,11 @@
+                 Stepped::Installed(installed)
+             }
+             (InFlight::Dismiss, Token::Dismiss, Reply::Dismissed(dismissed)) => {
+-                Stepped::Dismissed(dismissed)
++                Stepped::Dismissed(if dismissed == Dismissed::Busy {
++                    Dismissed::Dismissed
++                } else {
++                    dismissed
++                })
+             }
+             _ => unreachable!("the writer answered a different call"),
+         })
+# END D4_acknowledge_a_busy_retry
+
+# BEGIN D5_drop_a_held_dismissal_at_retirement dismiss::cases::held_dismissal_gets_one_unsettled_answer_at_retirement
+# First failing assertion: the superseded reopen answers Dismissed::Unsettled once.
+diff --git a/sync/door/src/lib.rs b/sync/door/src/lib.rs
+--- a/sync/door/src/lib.rs
++++ b/sync/door/src/lib.rs
+@@ -468,7 +468,7 @@
+             InFlight::Open(capability) => {
+                 collection_answer(capability, CollectionReply::Opened(Err(why)))
+             }
+-            InFlight::Dismiss if held => Stepped::Dismissed(Dismissed::Unsettled),
++            InFlight::Dismiss if held => return None,
+             InFlight::Dismiss => Stepped::Dismissed(Dismissed::Unavailable(self.availability())),
+         })
+     }
+# END D5_drop_a_held_dismissal_at_retirement
+
+# BEGIN D5_answer_a_held_dismissal_before_recovery dismiss::cases::held_dismissal_waits_for_both_possible_recovery_answers
+# First failing assertion: the lost dismissal has no answer yet.
+diff --git a/sync/door/src/lib.rs b/sync/door/src/lib.rs
+--- a/sync/door/src/lib.rs
++++ b/sync/door/src/lib.rs
+@@ -392,6 +392,9 @@
+
+     fn finish(&mut self, answer: Option<Answer<Token>>) -> Option<Stepped<C>> {
+         let Some(answer) = answer else {
++            if !self.retired() && self.held() == Some(Held::Dismiss) {
++                return Some(Stepped::Dismissed(Dismissed::Unsettled));
++            }
+             return if self.retired() {
+                 self.retire_in_flight()
+             } else {
+# END D5_answer_a_held_dismissal_before_recovery
+
+# BEGIN D6_replace_the_active_writers_definite_answer dismiss::cases::active_dismissal_distinguishes_writer_and_host_retirement
+# First failing assertion: the retiring slice answers Dismissed::StoreFailed with the commit cause.
+diff --git a/sync/door/src/lib.rs b/sync/door/src/lib.rs
+--- a/sync/door/src/lib.rs
++++ b/sync/door/src/lib.rs
+@@ -391,6 +391,9 @@
+     }
+
+     fn finish(&mut self, answer: Option<Answer<Token>>) -> Option<Stepped<C>> {
++        if self.retired() && matches!(self.in_flight, Some(InFlight::Dismiss)) {
++            return self.retire_in_flight();
++        }
+         let Some(answer) = answer else {
+             return if self.retired() {
+                 self.retire_in_flight()
+# END D6_replace_the_active_writers_definite_answer
+
+# BEGIN D8_dismiss_while_the_door_is_still_closed dismiss::cases::dismissal_requires_an_open_and_live_door
+# First failing assertion: dismissal after writer recovery but before a successful door open answers Unavailable(Opened).
+diff --git a/sync/door/src/lib.rs b/sync/door/src/lib.rs
+--- a/sync/door/src/lib.rs
++++ b/sync/door/src/lib.rs
+@@ -169,7 +169,8 @@
+         match self.queue.pop_front() {
+             Some(Queued::Collection(work)) => self.run_collection(work),
+             Some(Queued::Install(reply)) => self.start(InFlight::Install, Work::Install(reply)),
+-            Some(Queued::Dismiss(handle)) if self.opened => self.start(
++            Some(Queued::Dismiss(handle))
++                if self.opened || self.availability() == Availability::Ready => self.start(
+                 InFlight::Dismiss,
+                 Work::Dismiss {
+                     handle,
+# END D8_dismiss_while_the_door_is_still_closed
+
+# BEGIN R10_read_after_as_at forward_reads_apply_pending_edits_and_respect_cuts_and_limits
+# First failing assertion: After(position("b")) at limit 3 must return only c.
+diff --git a/sync/door/src/lib.rs b/sync/door/src/lib.rs
+--- a/sync/door/src/lib.rs
++++ b/sync/door/src/lib.rs
+@@ -550,7 +550,7 @@
+                 };
+                 let after = order < key || (order == key && matches!(from, Cut::After(_)));
+                 if after {
+-                    Start::After(order.as_bytes())
++                    Start::At(order.as_bytes())
+                 } else {
+                     Start::At(order.as_bytes())
+                 }
+# END R10_read_after_as_at

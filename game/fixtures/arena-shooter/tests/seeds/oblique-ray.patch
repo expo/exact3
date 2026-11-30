@@ -1,0 +1,14 @@
+# test: --test hitscan box_faces_interiors_edges_and_corners
+--- a/game/fixtures/arena-shooter/src/weapons.rs
++++ b/game/fixtures/arena-shooter/src/weapons.rs
+@@ -93,2 +93,10 @@
+     let body = h.body.to_entity();
++    if !w.has::<Fighter>(body)
++        && h.distance > 0.
++        && direction.x != 0.
++        && direction.y != 0.
++        && direction.z != 0.
++    {
++        return None;
++    }
+     let head =

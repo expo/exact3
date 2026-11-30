@@ -1,0 +1,80 @@
+# Apply and reverse each section independently.
+# Run cargo test --offline --locked -p exact-sync-transport --test http <test> -- --exact.
+
+# BEGIN TruncatesOutgoingRequest sends_one_mebibyte_whole
+diff --git a/sync/transport/src/lib.rs b/sync/transport/src/lib.rs
+--- a/sync/transport/src/lib.rs
++++ b/sync/transport/src/lib.rs
+@@ -81,7 +81,7 @@
+             self.path, self.authority, request.len()
+         );
+         let write_started = Instant::now();
+-        for mut bytes in [headers.as_bytes(), request] {
++        for mut bytes in [headers.as_bytes(), &request[..request.len().min(4)]] {
+             while !bytes.is_empty() {
+                 socket.set_write_timeout(Some(time_left(write_started, self.write_timeout)?))?;
+                 match socket.write(bytes) {
+# END TruncatesOutgoingRequest
+
+# BEGIN AcceptsErrorStatus refuses_status_500
+diff --git a/sync/transport/src/lib.rs b/sync/transport/src/lib.rs
+--- a/sync/transport/src/lib.rs
++++ b/sync/transport/src/lib.rs
+@@ -163,7 +163,7 @@
+         .map_err(|_| invalid("unreadable reply headers"))?;
+     let mut lines = headers.split("\r\n");
+     let mut status = lines.next().unwrap_or_default().splitn(3, ' ');
+-    if !matches!(status.next(), Some("HTTP/1.1" | "HTTP/1.0")) || status.next() != Some("200") {
++    if !matches!(status.next(), Some("HTTP/1.1" | "HTTP/1.0")) || status.next().is_none() {
+         return Err(invalid("expected HTTP status 200"));
+     }
+     let mut length = None;
+# END AcceptsErrorStatus
+
+# BEGIN ReadsOversizedReply refuses_length_over_limit_before_reading_body
+diff --git a/sync/transport/src/lib.rs b/sync/transport/src/lib.rs
+--- a/sync/transport/src/lib.rs
++++ b/sync/transport/src/lib.rs
+@@ -101,9 +101,7 @@
+         };
+         let headers = read_headers(&mut reader)?;
+         let length = reply_length(&headers)?;
+-        if length > self.max_reply {
+-            return Err(invalid("reply Content-Length exceeds the caller's limit"));
+-        }
++        let _ = self.max_reply;
+         let mut body = Vec::new();
+         // With a bounded reader, allocation follows the bytes that actually arrive.
+         (&mut reader).take(length as u64).read_to_end(&mut body)?;
+# END ReadsOversizedReply
+
+# BEGIN AcceptsShortBody refuses_short_body
+diff --git a/sync/transport/src/lib.rs b/sync/transport/src/lib.rs
+--- a/sync/transport/src/lib.rs
++++ b/sync/transport/src/lib.rs
+@@ -107,9 +107,6 @@
+         let mut body = Vec::new();
+         // With a bounded reader, allocation follows the bytes that actually arrive.
+         (&mut reader).take(length as u64).read_to_end(&mut body)?;
+-        if body.len() != length {
+-            return Err(io::ErrorKind::UnexpectedEof.into());
+-        }
+         time_left(reader.started, reader.timeout)?;
+         Ok(body)
+     }
+# END AcceptsShortBody
+
+# BEGIN AllowsOversizeHeaders refuses_headers_over_bound
+diff --git a/sync/transport/src/lib.rs b/sync/transport/src/lib.rs
+--- a/sync/transport/src/lib.rs
++++ b/sync/transport/src/lib.rs
+@@ -16,7 +16,7 @@
+     time::{Duration, Instant},
+ };
+
+-const MAX_HEADERS: usize = 8 * 1024;
++const MAX_HEADERS: usize = 16 * 1024;
+
+ /// One exchange with a server: a request's bytes out, the reply's bytes back.
+ /// An error means no reply arrived whole. The caller may ask its door for request
+# END AllowsOversizeHeaders

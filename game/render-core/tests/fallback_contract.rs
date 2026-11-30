@@ -47,6 +47,7 @@ type Moves = Rc<RefCell<Vec<(Owner, Pose)>>>;
 /// each pose the renderer tells it moved, and reads both generations of each
 /// record's slot in the look report.
 struct Slots {
+    rescan: bool,
     pairs: Pairs,
     moves: Moves,
     initial: Moves,
@@ -69,6 +70,11 @@ impl Producer for Slots {
                 out.set(owner, 0, Draw::new(0));
             } else {
                 out.remove(owner, 0);
+            }
+        }
+        if self.rescan && changes.changed_poses().next().is_some() {
+            for (owner, _) in self.initial.borrow().iter() {
+                std::hint::black_box(changes.pose(owner));
             }
         }
         for (owner, pose) in changes.changed_poses() {
@@ -100,10 +106,15 @@ struct Rig {
 
 impl Rig {
     fn new() -> Rig {
+        Self::with_rescan(false)
+    }
+
+    fn with_rescan(rescan: bool) -> Rig {
         let (pairs, moves) = (Pairs::default(), Moves::default());
         let (initial, reported) = (Moves::default(), Moves::default());
         let mut renderer = Renderer::new(exact_gpu_device::Capabilities::default(), 1, 1);
         renderer.add(Slots {
+            rescan,
             pairs: pairs.clone(),
             moves: moves.clone(),
             initial: initial.clone(),
@@ -134,8 +145,15 @@ impl Rig {
         self.moves.borrow().clone()
     }
 
-    /// Both generations of an entity's slot, if it has a record.
+    /// Both uploaded endpoints, before the picture admits them.
     fn pair(&self, e: Entity) -> Option<([u32; 10], [u32; 10])> {
+        let (rows, _) = self.renderer.pending_buffers(0, None);
+        rows.into_iter()
+            .find(|(owner, _, _)| *owner == Owner::Entity(e))
+            .map(|(_, _, (before, now))| (bits(before), bits(now)))
+    }
+
+    fn drawn_pair(&self, e: Entity) -> Option<([u32; 10], [u32; 10])> {
         self.pairs.borrow_mut().clear();
         let _ = self.renderer.report(&self.sim, &self.view, 1.0);
         let pairs = self.pairs.borrow();
@@ -376,59 +394,63 @@ fn grey(pixels: &[[u8; 4]]) -> usize {
     pixels.iter().filter(|p| **p == GREY).count()
 }
 
-/// Draws the scripted stage's actor 0 with a rotation, alone, on this machine's
-/// GPU at phase one: how many pixels its sprite covers, and how many the look
-/// report gives it.
-fn drawn_with(test: &str, rotation: Quat, raw_upload: bool) -> Option<(usize, usize)> {
-    let mut device = open(test)?;
+/// A settled actor against its projection, pixel for pixel, at each given pose.
+fn check_coverage(
+    test: &str,
+    mut sim: Sim,
+    poses: impl IntoIterator<Item = Pose>,
+    coverage: usize,
+) {
+    let Some(mut device) = open(test) else { return };
     let size = [1024, 1024];
     attach(&mut device, 0, size).unwrap();
-    let (mut sim, mut v) = (stage(1), view(size[0], size[1]));
+    let mut v = view(size[0], size[1]);
     let e = actor(&sim, 0);
-    sim.edit(|w| {
-        if raw_upload {
-            let parent = w.spawn(Transform(Pose::IDENTITY));
-            w.set_parent(e, Some(parent)).unwrap();
-        }
-        w.require_mut::<Transform>(e).0.rotation = rotation;
-    });
+    let origin = sim.world().require::<Transform>(e).0.translation;
     let mut renderer = renderer(None);
-    renderer.advance(&mut sim, &mut [&mut v], 2, &Settings::default());
-    let report = renderer.report(&sim, &v, 1.0);
-    let painted = common::device::paint(&report);
-    let mut frame = renderer.frame(&sim, &v, 1.0, target(0, 1));
-    if raw_upload {
-        assert!(substitute_raw_slot(&mut frame, e, sim.world().require::<Transform>(e).0) > 0);
+    for mut pose in poses {
+        pose.translation += origin;
+        sim.edit(|w| w.require_mut::<Transform>(e).0 = pose);
+        renderer.advance(&mut sim, &mut [&mut v], 2, &Settings::default());
+        let painted = common::device::paint(&renderer.report(&sim, &v, 1.0));
+        let frame = renderer.frame(&sim, &v, 1.0, target(0, 1));
+        let read = draw(&mut device, frame, 0).unwrap();
+        assert_eq!(grey(&read), coverage, "{pose:?}");
+        assert!(read == painted, "draw and report differ for {pose:?}");
     }
-    let read = draw(&mut device, frame, 0).unwrap();
-    Some((grey(&read), grey(&painted)))
 }
 
-/// Evidence: a root with a unit rotation and one with a rotation of length two
-/// are drawn where the report says.
 #[test]
 fn a_root_turned_at_any_length_is_drawn_where_the_report_says() {
-    let test = "a_root_turned_at_any_length_is_drawn_where_the_report_says";
-    for rotation in [Quat::IDENTITY, quat(0.0, 0.0, 0.0, 2.0)] {
-        let Some((read, painted)) = drawn_with(test, rotation, false) else {
-            return;
-        };
-        println!("{rotation:?}: {read} pixels drawn, {painted} reported");
-        assert!(
-            read > 0 && read == painted,
-            "{rotation:?}: {read} and {painted}"
-        );
-    }
+    check_coverage(
+        "rotation length",
+        stage(1),
+        [
+            Quat::IDENTITY,
+            quat(0.0, 0.0, 0.0, 2.0),
+            quat(f32::NAN, 0.0, 0.0, 1.0),
+            quat(f32::INFINITY, 0.0, 0.0, 1.0),
+            quat(f32::MAX, 0.0, 0.0, 1.0),
+        ]
+        .map(|rotation| Pose {
+            rotation,
+            ..Pose::IDENTITY
+        }),
+        64,
+    );
 }
 
 #[test]
-#[ignore = "A raw zero rotation draws nothing and shader admission is owed."]
 fn finding_a_root_with_a_zero_rotation_is_drawn_where_the_report_says() {
-    let test = "finding_a_root_with_a_zero_rotation_is_drawn_where_the_report_says";
-    let Some((read, painted)) = drawn_with(test, quat(0.0, 0.0, 0.0, 0.0), false) else {
-        return;
-    };
-    assert_eq!((read, painted), (64, 64));
+    check_coverage(
+        "zero rotation",
+        stage(1),
+        [Pose {
+            rotation: Quat::default(),
+            ..Pose::IDENTITY
+        }],
+        64,
+    );
 }
 
 /// Evidence: a restore over a tick that gave a root a parent puts its slot back
@@ -458,43 +480,68 @@ fn a_restore_over_a_reparent_puts_a_root_slot_back() {
     assert!(told.iter().any(|(owner, _)| *owner == Owner::Entity(c)));
 }
 
-// Replace only a matching endpoint at the actor's slot in an encoded buffer write.
-fn substitute_raw_slot(frame: &mut exact_gpu_device::Frame, e: Entity, raw: Pose) -> usize {
-    let bytes = |p| bits(p).map(u32::to_le_bytes);
-    let (want, raw) = (bytes(composed(raw)), bytes(raw));
+#[test]
+fn nonfinite_translation_or_scale_leaves_the_target_clear() {
+    let poses = [f32::NAN, f32::INFINITY].into_iter().flat_map(|v| {
+        [
+            Pose {
+                translation: Vec3::new(v, 0.0, 0.0),
+                ..Pose::IDENTITY
+            },
+            Pose {
+                scale: Vec3::new(1.0, v, 1.0),
+                ..Pose::IDENTITY
+            },
+        ]
+    });
+    check_coverage("nonfinite placement", stage(1), poses.clone(), 0);
+    let sorted = Sim::new::<common::motion::Motion>(1, 1, Identity::default()).unwrap();
+    check_coverage("nonfinite placement with Y order", sorted, poses, 0);
+}
+
+#[test]
+fn the_shader_keeps_the_squared_length_band_of_the_math() {
+    for shader in renderer(None).shaders() {
+        let (_, after) = shader
+            .text
+            .split_once("abs(squared - 1.0) <= bitcast<f32>(")
+            .unwrap();
+        let (digits, _) = after.split_once("u)").unwrap();
+        assert_eq!(digits.parse::<u32>().unwrap(), Quat::UNIT_BAND.to_bits());
+        let (_, after) = shader.text.split_once("const exact_min_square = ").unwrap();
+        let (digits, _) = after.split_once("u;").unwrap();
+        assert_eq!(
+            digits.parse::<u32>().unwrap(),
+            Quat::MIN_UNIT_SQUARED.to_bits()
+        );
+    }
+}
+
+// Drop one endpoint's admission in the actual module submitted to the device.
+#[cfg(debug_assertions)]
+fn skip_admission(frame: &mut exact_gpu_device::Frame, endpoint: &str) {
+    let marker = format!("{endpoint} = exact_unit(");
     let mut changed = 0;
-    for cmd in &frame.commands {
-        let exact_gpu_device::Command::WriteBuffer { offset, bytes, .. } = cmd else {
+    for command in &frame.commands {
+        let exact_gpu_device::Command::CreateShaderModule(_, range, _) = command else {
             continue;
         };
-        let Some(at) = (u64::from(e.index) * 40).checked_sub(*offset) else {
-            continue;
-        };
-        if at + 40 > u64::from(bytes.length) {
-            continue;
-        }
-        let begin = bytes.offset as usize + at as usize;
-        let row = &mut frame.bytes[begin..begin + 40];
-        if row == want.as_flattened() {
-            row.copy_from_slice(raw.as_flattened());
+        let start = range.offset as usize;
+        let shader = &mut frame.bytes[start..start + range.length as usize];
+        let text = std::str::from_utf8(shader).unwrap();
+        if let Some(at) = text.find(&marker) {
+            let at = at + marker.find("exact_unit").unwrap();
+            shader[at..at + "exact_unit".len()].fill(b' ');
             changed += 1;
         }
     }
-    changed
-}
-
-#[cfg(debug_assertions)]
-#[test]
-fn seeded_zero_rotation_upload_loses_the_reported_pixels() {
-    if let Some(result) = drawn_with("seeded_zero_rotation_upload", Quat::default(), true) {
-        assert_eq!(result, (0, 64));
-    }
+    assert!(changed > 0);
 }
 
 /// Each endpoint turns an asymmetric sprite. A scalar multiple of a quaternion
 /// must have the same weight in the middle picture as its parented counterpart.
 type Pictures = Vec<Vec<[u8; 4]>>;
-fn phase_pictures(parented: bool, raw_upload: bool) -> Option<(Pictures, u64)> {
+fn phase_pictures(parented: bool, _skip_now: bool) -> Option<(Pictures, u64)> {
     let mut device = open("phase_pictures")?;
     let size = [256, 256];
     attach(&mut device, 0, size).unwrap();
@@ -511,32 +558,32 @@ fn phase_pictures(parented: bool, raw_upload: bool) -> Option<(Pictures, u64)> {
     });
     let mut renderer = renderer(None);
     renderer.advance(&mut sim, &mut [&mut v], 2, &Settings::default());
-    sim.edit(|w| {
-        let r = Quat::from_axis_angle(Vec3::Z, 1.4);
-        w.require_mut::<Transform>(actor).0.rotation =
-            quat(r.x * 2.0, r.y * 2.0, r.z * 2.0, r.w * 2.0);
-    });
-    renderer.advance(&mut sim, &mut [&mut v], 1, &Settings::default());
+    let r = Quat::from_axis_angle(Vec3::Z, 1.4);
     let mut pictures = Vec::new();
-    for phase in [0.0, 0.5, 1.0] {
-        let mut frame = renderer.frame(&sim, &v, phase, target(0, 1));
-        if raw_upload {
-            let local = sim.world().require::<Transform>(actor).0;
-            let changed = substitute_raw_slot(&mut frame, actor, local);
-            if phase == 0.0 {
-                assert!(changed > 0);
+    for rotation in [
+        quat(r.x * 2.0, r.y * 2.0, r.z * 2.0, r.w * 2.0),
+        Quat::IDENTITY,
+    ] {
+        sim.edit(|w| w.require_mut::<Transform>(actor).0.rotation = rotation);
+        renderer.advance(&mut sim, &mut [&mut v], 1, &Settings::default());
+        for phase in [0.0, 0.5, 1.0] {
+            let frame = renderer.frame(&sim, &v, phase, target(0, 1));
+            #[cfg(debug_assertions)]
+            let mut frame = frame;
+            #[cfg(debug_assertions)]
+            if _skip_now && pictures.is_empty() {
+                skip_admission(&mut frame, "r1");
             }
+            let picture = draw(&mut device, frame, 0).unwrap();
+            assert!(grey(&picture) > 0);
+            pictures.push(picture);
         }
-        let picture = draw(&mut device, frame, 0).unwrap();
-        assert!(grey(&picture) > 0);
-        pictures.push(picture);
     }
     sim.edit(|w| w.set_parent(actor, None).unwrap());
     Some((pictures, sim.hash()))
 }
 
 #[test]
-#[ignore = "The shader weights a raw rotation by its length between generations and per-generation shader admission is owed."]
 fn both_generations_draw_the_identity_parent_picture() {
     let Some((want, hash)) = phase_pictures(true, false) else {
         return;
@@ -548,7 +595,7 @@ fn both_generations_draw_the_identity_parent_picture() {
             a.iter().zip(b).filter(|(a, b)| a != b).count(),
             0,
             "phase {}",
-            i as f32 / 2.0
+            (i % 3) as f32 / 2.0
         );
     }
 }
@@ -559,12 +606,13 @@ fn seeded_mixing_raw_rotations_changes_the_midpoint_picture() {
     let Some((want, _)) = phase_pictures(true, false) else {
         return;
     };
-    let (raw, _) = phase_pictures(true, true).unwrap();
-    assert_ne!(raw[1], want[1]);
+    let (raw, _) = phase_pictures(false, true).unwrap();
+    let changed = raw[1].iter().zip(&want[1]).filter(|(a, b)| a != b).count();
+    eprintln!("Raw current rotation changed {changed} midpoint pixels");
+    assert!(changed > 0);
 }
 
 #[test]
-#[ignore = "Producers and reports read the raw endpoints used for drawing and shader admission is owed."]
 fn producers_read_each_endpoints_own_composition() {
     let mut rig = Rig::new();
     let raw = with(quat(0.0, 0.0, 0.0, 2.0));
@@ -600,8 +648,8 @@ fn producers_read_each_endpoints_own_composition() {
             .find(|(o, _)| *o == Owner::Entity(entity))
             .unwrap();
         assert_eq!(bits(*moved), bits(expected));
-        let (previous, now) = rig.pair(entity).unwrap();
-        assert_eq!(now, bits(expected));
+        let (previous, now) = rig.drawn_pair(entity).unwrap();
+        assert_eq!(now, bits(expected.admitted()));
         if entity == root {
             assert_eq!(previous, bits(composed(raw)));
             assert_ne!(rig.world_pose(entity).unwrap(), bits(expected));
@@ -610,7 +658,6 @@ fn producers_read_each_endpoints_own_composition() {
 }
 
 #[test]
-#[ignore = "A draw keeps the previous raw endpoint across an overwrite and shader admission is owed."]
 fn overwriting_an_exception_settles_both_raw_and_drawn_endpoints() {
     let mut rig = Rig::new();
     let raw = with(quat(0.0, 0.0, 0.0, 2.0));
@@ -632,7 +679,7 @@ fn overwriting_an_exception_settles_both_raw_and_drawn_endpoints() {
 
 #[cfg(debug_assertions)]
 #[test]
-fn seeded_raw_mirrors_reach_producer_queries_notifications_and_reports() {
+fn seeded_raw_reads_disagree_with_initial_and_moved_producer_poses() {
     let mut rig = Rig::new();
     rig.sim.inject_hier(HierFault::CopyAsGiven);
     let pose = with(Quat::default());
@@ -645,7 +692,117 @@ fn seeded_raw_mirrors_reach_producer_queries_notifications_and_reports() {
     rig.sim.edit(|w| w.require_mut::<Transform>(e).0 = next);
     let moves = rig.advance();
     assert_ne!(bits(moves.last().unwrap().1), bits(composed(next)));
-    let (before, now) = rig.pair(e).unwrap();
-    assert_ne!(before, bits(composed(pose)));
-    assert_ne!(now, bits(composed(next)));
+}
+
+#[cfg(debug_assertions)]
+fn admissions(n: u32, rescan: bool) -> (u64, u64) {
+    let mut rig = Rig::with_rescan(rescan);
+    let first = rig.sim.edit(|w| {
+        let mut spawn = |i| w.spawn((Node(i), Transform(with(Quat::default()))));
+        let first = spawn(0);
+        for i in 1..n {
+            spawn(i);
+        }
+        first
+    });
+    rig.advance();
+    rig.advance();
+    let before = rig.sim.edit(|w| {
+        w.require_mut::<Transform>(first).0.translation.x += 1.0;
+        w.pose_admissions()
+    });
+    rig.advance();
+    let moved = rig.sim.edit(|w| w.pose_admissions());
+    rig.advance();
+    let still = rig.sim.edit(|w| w.pose_admissions());
+    (moved - before, still - moved)
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn only_the_changed_owner_pays_for_a_producer_admission() {
+    for n in [8, 64] {
+        let bound = (1, 0);
+        assert_eq!(admissions(n, false), bound);
+        let scanned = admissions(n, true);
+        assert_eq!(scanned, (1 + u64::from(n), 0));
+        assert_ne!(scanned, bound);
+    }
+}
+
+fn tiny_pictures(_flush: bool) -> usize {
+    let mut device = open("tiny rotations").expect("a device for rotation admission");
+    let size = [128, 128];
+    attach(&mut device, 0, size).unwrap();
+    let (mut sim, mut v, mut r) = (stage(1), view(size[0], size[1]), renderer(None));
+    let actor = actor(&sim, 0);
+    let mut picture = |rotation| {
+        sim.edit(|w| {
+            let mut t = w.require_mut::<Transform>(actor);
+            t.0.rotation = Quat::IDENTITY;
+            t.0.scale = Vec3::new(5.0, 3.0, 1.0);
+        });
+        r.advance(&mut sim, &mut [&mut v], 2, &Settings::default());
+        sim.edit(|w| w.require_mut::<Transform>(actor).0.rotation = rotation);
+        r.advance(&mut sim, &mut [&mut v], 1, &Settings::default());
+        let frame = r.frame(&sim, &v, 0.5, target(0, 1));
+        #[cfg(debug_assertions)]
+        let mut frame = frame;
+        #[cfg(debug_assertions)]
+        if _flush {
+            for c in &frame.commands {
+                if let exact_gpu_device::Command::CreateShaderModule(_, range, _) = c {
+                    let start = range.offset as usize;
+                    let code = &mut frame.bytes[start..start + range.length as usize];
+                    let keep = "return whole + u32(";
+                    let at = std::str::from_utf8(code).unwrap().find(keep).unwrap();
+                    let end = at + code[at..].iter().position(|b| *b == b';').unwrap();
+                    code[at..end].fill(b' ');
+                    code[at..at + 9].copy_from_slice(b"return 0u");
+                }
+            }
+        }
+        draw(&mut device, frame, 0).unwrap()
+    };
+    let identity = picture(Quat::IDENTITY);
+    let turn = picture(quat(1.0, 0.0, 0.0, 0.0));
+    assert_ne!(grey(&identity), grey(&turn));
+    let edge = f32::MIN_POSITIVE.sqrt().to_bits();
+    for (bits, expected) in [
+        (57 << 23, &identity),
+        (edge - 1, &identity),
+        (edge, &turn),
+        (edge + 1, &turn),
+    ] {
+        let actual = picture(quat(f32::from_bits(bits), 0.0, 0.0, 0.0));
+        let different = actual.iter().zip(expected).filter(|(a, b)| a != b).count();
+        assert_eq!(different, 0, "rotation component {bits:#010x}");
+    }
+    let component = f32::from_bits(edge - (1 << 23));
+    let below = f32::from_bits(component.to_bits() - 3);
+    assert!(picture(quat(below, below, below, below)) == identity);
+    let actual = picture(quat(component, component, component, component));
+    let expected = picture(quat(0.5, 0.5, 0.5, 0.5));
+    assert!(
+        expected != identity,
+        "the four-component turn changes the picture"
+    );
+    actual
+        .iter()
+        .zip(expected)
+        .filter(|(a, b)| **a != *b)
+        .count()
+}
+
+#[test]
+fn tiny_rotations_draw_the_admitted_midpoint_on_the_gpu() {
+    assert_eq!(tiny_pictures(false), 0);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_flushing_partial_squares_changes_the_midpoint() {
+    let different = tiny_pictures(true);
+    eprintln!("flushing partial squares changed {different} pixels");
+    assert!(different > 0);
 }

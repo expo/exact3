@@ -1,16 +1,19 @@
+use std::{borrow::Cow, convert::Infallible};
+
 use exact_sync_api::{
-    Batch, Core, Edit, Handle, Installation, Intent, Limits, NotInstalled, NotSaved, Poll, Saved,
-    Stored, ViewRow, Write, WrongPeer,
+    Batch, Core, Edit, Handle, Installation, Intent, Limits, NotInstalled, NotSaved, Poll, Rows,
+    Saved, Start, Stored, ViewRow, Write, WrongPeer,
 };
-use exact_sync_client::ReferenceClient;
+use exact_sync_client::{read, Confirmed, ConfirmedRow, ReferenceClient};
 use exact_sync_search::{
-    search::{replay, search},
+    search::{replay, search, Outcome},
     store::Fate,
+    wire,
     world::{Event, Menu, World},
 };
 
 macro_rules! changed_core {
-    ($name:ident, $act:expr, $window:expr) => {
+    ($name:ident, $act:expr, $window:expr $(, $read:expr)?) => {
         struct $name;
 
         impl Core for $name {
@@ -61,6 +64,12 @@ macro_rules! changed_core {
             fn window(stored: &Stored, limits: Limits) -> Vec<ViewRow> {
                 ($window)(stored, limits)
             }
+
+            $(
+                fn read(stored: &Stored, start: Start<'_>, limit: usize, limits: Limits) -> Vec<ViewRow> {
+                    ($read)(stored, start, limit, limits)
+                }
+            )?
 
             fn request(stored: &Stored, limits: Limits) -> Vec<u8> {
                 ReferenceClient::request(stored, limits)
@@ -143,5 +152,88 @@ fn invented_row_is_refused_in_search_and_on_the_five_event_durable_reopen() {
         log.unwrap(),
         error.promise,
         error.detail
+    );
+}
+
+changed_core!(
+    AfterAsAt,
+    std::convert::identity,
+    ReferenceClient::window,
+    |stored, start, limit, limits| {
+        let start = match start {
+            Start::After(key) => Start::At(key),
+            start => start,
+        };
+        ReferenceClient::read(stored, start, limit, limits)
+    }
+);
+
+struct CutConfirmed<'a> {
+    rows: &'a Rows,
+    limit: usize,
+}
+
+impl Confirmed for CutConfirmed<'_> {
+    type Error = Infallible;
+
+    fn get(&self, key: &[u8]) -> Result<Option<Cow<'_, [u8]>>, Self::Error> {
+        Confirmed::get(self.rows, key)
+    }
+
+    fn rows(&self, start: Start<'_>, limit: usize) -> Result<Vec<ConfirmedRow<'_>>, Self::Error> {
+        self.rows.rows(start, limit.min(self.limit))
+    }
+
+    fn count(&self) -> Result<usize, Self::Error> {
+        self.rows.count()
+    }
+}
+
+changed_core!(
+    ShortConfirmedRead,
+    std::convert::identity,
+    ReferenceClient::window,
+    |stored: &Stored, start, limit, limits| {
+        let confirmed = CutConfirmed {
+            rows: &stored.confirmed,
+            limit,
+        };
+        let Ok(rows) = read(&confirmed, &stored.pending, start, limit, limits);
+        rows
+    }
+);
+
+fn read_refusal(outcome: Outcome, demand: &str, expected: (usize, usize, usize)) {
+    println!("{outcome}");
+    let found = outcome
+        .found
+        .expect("the search must refuse the wrong read");
+    assert_eq!(found.refusal.promise, "P6");
+    assert!(found.refusal.detail.contains(demand), "{:?}", found.refusal);
+    assert_eq!((found.depth, outcome.states, outcome.steps), expected);
+}
+
+#[test]
+fn read_after_must_exclude_the_current_row() {
+    read_refusal(
+        search::<AfterAsAt>(&Menu::small(), 3, None),
+        "read(After",
+        (3, 17, 63),
+    );
+}
+
+#[test]
+fn read_must_fetch_beyond_a_pending_remove() {
+    let mut menu = Menu::lean();
+    menu.intents = vec![(Intent::Remove { key: b"k".to_vec() }, vec![])];
+    menu.others = [b"k", b"z"]
+        .map(|key| wire::encode_op(0, key, Some(b"confirmed")).unwrap())
+        .into();
+    menu.held = 1;
+    menu.progress = false;
+    read_refusal(
+        search::<ShortConfirmedRead>(&menu, 8, None),
+        "read(Low, 1)",
+        (8, 2_629, 19_089),
     );
 }

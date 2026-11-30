@@ -1,5 +1,5 @@
 //! Synthetic records exercise view buffers, stage budgets, pose pairs and motion.
-use exact_game_core::math::{Pose, Vec3};
+use exact_game_core::math::{Pose, Quat, Vec3};
 use exact_game_core::*;
 use exact_game_render_core::*;
 use exact_gpu_device::{Capabilities, Command, Handle, PresentTarget, Stages};
@@ -28,6 +28,17 @@ impl Game for Scene {
         p.global(|out| {
             out.instance("light").look(Lamp).look(Place(Pose {
                 translation: Vec3::new(w.resource::<Step>().0 as f32, 0.0, -2.0),
+                rotation: if w.resource::<Step>().0 == 1 {
+                    Quat {
+                        x: 2.0,
+                        ..Quat::default()
+                    }
+                } else {
+                    Quat {
+                        w: 3.0,
+                        ..Quat::default()
+                    }
+                },
                 ..Pose::IDENTITY
             }));
         });
@@ -118,6 +129,21 @@ fn check(fault: Option<RenderFault>) -> Result<(), &'static str> {
     if (before.translation.x, after.translation.x) != (1.0, 2.0) {
         return Err("pose pair");
     }
+    if (before.rotation, after.rotation)
+        != (
+            Quat {
+                x: 1.0,
+                ..Quat::default()
+            },
+            Quat::IDENTITY,
+        )
+    {
+        eprintln!(
+            "frame rotations {:?} -> {:?}",
+            before.rotation, after.rotation
+        );
+        return Err("frame endpoint rotations");
+    }
     let second = draw(&mut r, &b, 0.5);
     let own = |f: &exact_gpu_device::Frame| {
         f.commands
@@ -169,6 +195,7 @@ fn synthetic_frame_contract() {
 #[test]
 fn seeded_frame_contract_is_refused() {
     for (seed, why) in [
+        (RenderFault::FramePoseRaw, "frame endpoint rotations"),
         (RenderFault::FrameBufferShared, "view buffers"),
         (RenderFault::FramePoseNowOnly, "pose pair"),
         (RenderFault::FrameMotionIgnored, "motion"),

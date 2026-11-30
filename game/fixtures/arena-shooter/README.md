@@ -1,0 +1,26 @@
+# Arena shooter
+
+A 120 Hz hostless simulation. The scenario supplies the seed, mode, actions and two axes. Positive move Y is forward. Positive look X turns right and positive look Y looks up.
+
+| The predecessor | Simulation here | Difference |
+| --- | --- | --- |
+| Arena builds a floor, four perimeter walls, deck, tilted ramp, slabs, crates, ten spawns and cover points beside blocks at least a metre high. | Static spatial rigid bodies, spawn coordinates and cover destinations. | Lighting, materials and fog belong to the view. |
+| Fighter spawns an upright 1.8 m capsule, body, head and visor. Acceleration, sprint, slide boost and recovery, jump, eye height, recoil and knockback feed a capsule controller. Death clears the layer until placement. | One kinematic rigid root per slot. The movement sweep reads the same placed shapes as the weapon queries. | The kept character walker has no rigid-world query input. |
+| Weapons cast the nearest rifle ray from the eye, count hits at least 0.5 m above the fighter's centre as headshots, spend ammo, reload and widen the cone during fire and movement. Rockets cast the full muzzle and flight segments, overlap the blast and test cover. The knife follows a missed ray with a sphere sweep against other fighters, even past cover. | Spatial ray, shape sweep and overlap, saved loadouts, projectile flight and damage. | The tick omits tracer, impact, explosion and viewmodel entities. |
+| Round saves damage, five feed entries, six marks, timers, deaths, kills and rounds won. Two seconds after death the farthest spawn wins by its nearest living opponent. At five kills play holds for four seconds. | Typed round, fighter and HUD records. | Slots identify participants in place of display strings. Each respawn counts fighters already placed earlier in the same tick. |
+| Bots save their target, reaction deadline, tracking error, range, strafe, cover and stall state. Staggered sight rays choose among living fighters. A bot tracking a target holds fire while its gun is empty. | A saved brain reads a snapshot, then produces the same intent as input. Random choices use the world's keyed rolls. | A stalled hunter keeps the flipped strafe for 72 ticks to clear the ramp overhang. |
+| Game registers physics, fighters, brains, rockets, effects and round. It decides intents, moves everyone, fires, flies rockets, scores, respawns and publishes the HUD. Setup places three stationary dummies, a duel opponent or seven opponents for the free for all. | A game registration, scenario starts, action bindings and one rigid world. | Presentation, device delivery, alternate display rates and camera timing belong to the host. |
+
+## What the predecessor checks
+
+- Movement checks the 2.6 m deck after a ramp ascent, a jump landing on the 1 m crate, the same crate stopping a walk, at least 4.5 m/s of wall slide, a slide above sprint speed with a lowered eye and recovery, and a rocket-jump apex between 3.5 and 6 m with health between 50 and 100.
+- The range checks the tick-zero pin, a level shot for 36 and a lowered shot for 20, sensitivity on the first mouse delta, aim down sights and its 52-degree view, and a rocket damaging at least two fighters and moving or killing the direct target. Look and aim enter here as logical input.
+- The duel checks a passive player's death within 20 seconds and the bot winning with five kills before a clean restart with one round won. Replay checks the hash, ordered kills and all fighters' shots, kills, deaths, rounds and health in two 30-second four-way fights, with over 100 shots and at least two deaths. A save after 12 seconds continues for three seconds to identical bytes.
+- Limits checks 240 rays at a strafing capsule, half classified as headshots, a fast rocket stopped at a wall and four dynamic spheres stopped by a 5 cm wall. The latter is a rigid-engine test. The display test bounds whole-turn latency with and without late camera look. Ignored measurements cover fighter count, live and seekable clocks, rockets in flight, and batched versus interleaved query writes.
+- The checked-in predecessor pins are `91f4a0b6b05493ae` at range tick 0 and `7f3d4d796c3be783` at duel tick 1080. Its continuation save hashes to `ce1249dbb1f210d1580f9784c4443805771deab664309d556a32905ffc9ce410`. The host proof includes restore in a fresh process, pause, restart and pointer delivery.
+
+The duel holds fire for two 540-tick intervals. The midpoint save includes the release queued between them. The native and WebAssembly pin examples run the uninterrupted, reloaded and fresh histories, compare the full continuation bytes, and report the range start, duel start, midpoint, endpoint and save digest. The 3,600-tick four-way fight uses seed 105, which reaches both an empty rifle on target and a knife sweep past cover. Its endpoint world hash is the sixth pin. The replay compares every kill in sequence, including kills before a round reset.
+
+Each patch in `tests/seeds/` names the tests that should fail when that mutation is applied alone.
+
+The optimized timing test is `cargo test --offline --release --manifest-path game/Cargo.toml -p exact-game-arena-shooter --test cost -- --ignored --nocapture`. Each distribution has 120 warmup ticks and 1,000 measured ticks. The second tops up straight-flying rockets before the timer starts.

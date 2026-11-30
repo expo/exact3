@@ -4,7 +4,7 @@ use crate::producer::Solids;
 use exact_game_core::math::{cos, Lerp};
 use exact_game_core::{components, Owner, ViewId};
 use exact_game_render_core::{
-    Changes, Draw, FrameAt, FrameData, Placed, Posed, Records, Registrar, ViewMath,
+    Changes, Draw, FrameAt, FrameData, FramePosePair, Placed, Posed, Records, Registrar, ViewMath,
 };
 use exact_gpu_device::Stages;
 
@@ -45,7 +45,7 @@ impl Spot {
 }
 components! { looks: [Lamp, Spot] }
 pub(crate) const CLASS: u64 = 127;
-type Row = (Option<ViewId>, Owner, u32, Lamp, [f32; 2]);
+type Row = (Option<ViewId>, Owner, u32, Lamp, [f32; 2], FramePosePair);
 #[derive(Default)]
 #[doc(hidden)]
 pub struct Lamps {
@@ -73,6 +73,7 @@ pub struct ClusterWork {
 #[doc(hidden)]
 pub enum ClusterFault {
     EveryFrame,
+    AdmitEveryFrame,
     Instances,
     TickPose,
     NoFalloff,
@@ -227,11 +228,20 @@ macro_rules! lamp_frame {
         ) {
             let splits = shadows.map_or([0.0; 4], |s| crate::cascade::splits(&at.camera, &s));
             let mut lights = Vec::with_capacity(self.rows.len());
-            for (scope, owner, part, lamp, cone) in &self.rows {
+            for (scope, owner, part, lamp, cone, cache) in &mut self.rows {
                 if lamp.range == 0.0 || scope.is_some_and(|v| v != at.view) {
                     continue;
                 }
-                if let Some((before, now)) = out.pair(*scope, owner, *part) {
+                #[cfg(debug_assertions)]
+                let again = self.seed == Some(ClusterFault::AdmitEveryFrame);
+                #[cfg(not(debug_assertions))]
+                let again = false;
+                let pair = if again {
+                    out.pair(*scope, owner, *part)
+                } else {
+                    out.retained_pair(*scope, owner, *part, cache)
+                };
+                if let Some((before, now)) = pair {
                     if before != now && at.phase < 1.0 {
                         out.moving();
                     }
@@ -340,11 +350,18 @@ impl Lamps {
                     }
                 }
                 Some((lamp, cone)) => {
-                    let row = (key.0, owner.clone(), part, lamp, cone);
                     if let Some(n) = at {
-                        self.rows[n] = row;
+                        let row = &mut self.rows[n];
+                        (row.3, row.4) = (lamp, cone);
                     } else {
-                        self.rows.push(row);
+                        self.rows.push((
+                            key.0,
+                            owner.clone(),
+                            part,
+                            lamp,
+                            cone,
+                            FramePosePair::default(),
+                        ));
                     }
                     let colour = lamp.colour.map(|v| (v.min(1.0) * 255.0) as u8);
                     out.set(

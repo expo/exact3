@@ -12,7 +12,7 @@ use exact_collection_door::{
 use exact_store_api::{Batch, Durability, Operation, Refusal, Store};
 use std::time::Instant;
 
-fn row(i: usize, title: &str) -> Row {
+pub fn row(i: usize, title: &str) -> Row {
     Row {
         shape: SHAPE.with(|s| s.get()),
         version: 1,
@@ -116,9 +116,9 @@ fn port_costs_without_a_writer() {
         );
         mark(&format!("{size} a end"));
         let started = Instant::now();
-        dir.meter.borrow_mut().relax = true;
+        dir.meter.lock().unwrap().relax = true;
         head = fill(&mut port, head, size);
-        dir.meter.borrow_mut().relax = false;
+        dir.meter.lock().unwrap().relax = false;
         println!("{size} fill: {:?}", started.elapsed());
         drop(port);
         // (b) An open at a new epoch on a store with rows.
@@ -171,7 +171,7 @@ fn port_costs_without_a_writer() {
 fn settle<B: Backing>(dir: &Dir<B>, writer: &mut Raw<'_, B>) {
     loop {
         let before = dir.counts().maintains;
-        assert!(writer.step().is_none());
+        assert!(answer(writer).is_none());
         if dir.counts().maintains == before {
             return;
         }
@@ -188,7 +188,7 @@ type Raw<'a, B> = Writer<'a, Dir<B>, ()>;
 fn run<B: Backing>(writer: &mut Raw<'_, B>, op: CollectionOp) -> CollectionReply {
     let work = CollectionWork { capability: (), op };
     writer.post(Posted::Origin(work)).unwrap();
-    let Some(Answer::Origin { reply, .. }) = writer.step() else {
+    let Some(Answer::Origin { reply, .. }) = answer(writer) else {
         panic!("posted work is answered");
     };
     reply
@@ -205,7 +205,8 @@ fn committed(reply: CollectionReply) -> OriginHead {
 /// Fill `size` rows through the same engine over the sorted-map store, then copy every
 /// entry into the directory in batches of 256: the directory holds what the engine
 /// writes, without a thousand edits and their maintenance before the measurement.
-fn filled<B: Backing>(dir: &Dir<B>, path: &Path, partition: Partition<'static>, size: usize) {
+pub fn filled<B: Backing>(dir: &Dir<B>, path: &Path, partition: Partition<'static>, size: usize) {
+    SHAPE.with(|s| s.set(partition.schema.collections[0].shape));
     let memory = exact_store_memory::Directories::default();
     let mut port = Engine::new_origin(partition.schema, memory.open(path, 1).unwrap(), APP, NAME);
     let port = port.as_mut().unwrap();
@@ -220,9 +221,14 @@ fn filled<B: Backing>(dir: &Dir<B>, path: &Path, partition: Partition<'static>, 
     let mut handle = dir.open(path, 1).unwrap();
     for chunk in puts.chunks(256) {
         let batch = Batch::new(chunk.to_vec()).unwrap();
-        // A store whose log is full refuses the commit busy until maintenance drains it.
-        while let Err(Refusal::Busy) = handle.commit(&batch, Durability::Strict) {
-            while handle.maintain().unwrap() {}
+        // A store whose log is full refuses the commit busy until maintenance drains it;
+        // every other answer but success stops the fixture.
+        loop {
+            match handle.commit(&batch, Durability::Strict) {
+                Ok(()) => break,
+                Err(Refusal::Busy) => while handle.maintain().unwrap() {},
+                Err(other) => panic!("a copy batch was refused: {other}"),
+            }
         }
     }
     while handle.maintain().unwrap() {}
@@ -297,13 +303,13 @@ fn law_at<B: Backing>(size: usize, mutation: Mutation) -> Law {
     mark(&format!("{size} idle begin"));
     let before = dir.counts();
     let started = Instant::now();
-    assert!(writer.step().is_none());
+    assert!(answer(&mut writer).is_none());
     let idle = (delta(&dir, before), started.elapsed());
     mark(&format!("{size} idle end"));
     settle(&dir, &mut writer);
     let before = dir.counts();
     let started = Instant::now();
-    assert!(writer.step().is_none());
+    assert!(answer(&mut writer).is_none());
     let clear = (delta(&dir, before), started.elapsed());
     mark(&format!("{size} read begin"));
     let before = dir.counts();
@@ -364,10 +370,15 @@ fn law_at<B: Backing>(size: usize, mutation: Mutation) -> Law {
     }
 }
 
+/// The default sizes, eightfold apart: a fill of at most sixteen strict commits and
+/// 300 KB. The hourly sizes, 1,000 and 8,000 rows, fill with over sixty and 1.4 MB.
+pub const SIZES: [usize; 2] = [200, 1_600];
+pub const HOURLY: [usize; 2] = [1_000, 8_000];
+
 /// The bound, stated before it was read (LLP 1172.026.006 §9, "Open and points", "Window"
-/// and "Native dispatch"), and the same counts at both sizes.
-fn law<B: Backing>(mutation: Mutation) -> Result<(), String> {
-    let small = law_at::<B>(1_000, mutation);
+/// and "Native dispatch"), and the same counts at both `sizes`.
+fn law<B: Backing>(sizes: [usize; 2], mutation: Mutation) -> Result<(), String> {
+    let small = law_at::<B>(sizes[0], mutation);
     let within = |law: &Law| -> Result<(), String> {
         let Law {
             first,
@@ -379,10 +390,12 @@ fn law<B: Backing>(mutation: Mutation) -> Result<(), String> {
             reopen,
         } = law;
         let none = Counts::default();
-        // A first launch: one take creates the store at epoch 1, and the origin's creation
-        // is one metadata gather, one range read and one strict commit.
+        // A first launch: one take creates the store at epoch 1, the engine asks once
+        // whether the open is durable, and the origin's creation is one metadata gather,
+        // one range read and one strict commit.
         let created = Counts {
             nexts: 1,
+            durables: 1,
             gathers: 1,
             gathered: 3,
             ranges: 1,
@@ -390,10 +403,12 @@ fn law<B: Backing>(mutation: Mutation) -> Result<(), String> {
             ..none
         };
         let created = *first == created;
-        // A launch: one take of the next epoch, then one metadata gather; nothing written.
+        // A launch: one take of the next epoch, one durability question, then one metadata
+        // gather; nothing written.
         let launched = *launch
             == Counts {
                 nexts: 1,
+                durables: 1,
                 gathers: 1,
                 gathered: 3,
                 ..none
@@ -418,21 +433,21 @@ fn law<B: Backing>(mutation: Mutation) -> Result<(), String> {
                 ..none
             }
             && *clear == none;
-        // A window of e = 136 entering rows: one head get, up to 8 + 3e seeks and
-        // 10 + 4e returned entries.
-        let window = read.gets <= 1 && read.ranges <= 8 + 3 * 136 && read.entries <= 10 + 4 * 136;
-        let window = window
-            && Counts {
-                gets: 0,
-                ranges: 0,
-                entries: 0,
-                ..*read
-            } == none;
-        // A reopen inside a launch: one open at the same epoch and the origin's open, one
-        // metadata gather; nothing written.
+        // A window of e = 136 entering rows, exactly: one head get, two seeks and 2e
+        // returned entries, inside the LLP's 8 + 3e seeks and 10 + 4e entries.
+        let window = *read
+            == Counts {
+                gets: 1,
+                ranges: 2,
+                entries: 2 * 136,
+                ..none
+            };
+        // A reopen inside a launch: one open at the same epoch, one durability question and
+        // the origin's open, one metadata gather; nothing written.
         let reopened = *reopen
             == Counts {
                 opens: 1,
+                durables: 1,
                 gathers: 1,
                 gathered: 3,
                 ..none
@@ -452,7 +467,7 @@ fn law<B: Backing>(mutation: Mutation) -> Result<(), String> {
         Ok(())
     };
     within(&small)?;
-    let large = law_at::<B>(8_000, mutation);
+    let large = law_at::<B>(sizes[1], mutation);
     within(&large)?;
     (small == large)
         .then_some(())
@@ -460,21 +475,30 @@ fn law<B: Backing>(mutation: Mutation) -> Result<(), String> {
 }
 
 #[test]
+fn the_writers_work_is_bounded_and_equal_at_200_and_1600_rows() {
+    law::<Lite>(SIZES, Mutation::None).unwrap();
+    law::<Native>(SIZES, Mutation::None).unwrap();
+}
+
+/// Over fifty strict commits and 1 MB on a real store: hourly (`partition-writer-hourly`).
+#[test]
+#[ignore = "an 8,000-row fill on a real store: hourly"]
 fn the_writers_work_is_bounded_and_equal_at_1000_and_8000_rows() {
-    law::<Lite>(Mutation::None).unwrap();
+    law::<Lite>(HOURLY, Mutation::None).unwrap();
 }
 
 #[test]
+#[ignore = "an 8,000-row fill on a real store: hourly"]
 fn the_writers_work_on_the_native_store_is_bounded_and_equal() {
-    law::<Native>(Mutation::None).unwrap();
+    law::<Native>(HOURLY, Mutation::None).unwrap();
 }
 
 /// The mutation: a store whose commit reads the whole collection back.
 #[test]
 fn seeded_a_writer_that_reads_back_every_row() {
     for refused in [
-        law::<Lite>(Mutation::ReadsAll).unwrap_err(),
-        law::<Native>(Mutation::ReadsAll).unwrap_err(),
+        law::<Lite>(SIZES, Mutation::ReadsAll).unwrap_err(),
+        law::<Native>(SIZES, Mutation::ReadsAll).unwrap_err(),
     ] {
         assert!(refused.starts_with("the first launch exceeds"), "{refused}");
     }
@@ -484,11 +508,25 @@ fn seeded_a_writer_that_reads_back_every_row() {
 #[test]
 fn seeded_an_idle_step_that_reads() {
     for refused in [
-        law::<Lite>(Mutation::MaintainReads).unwrap_err(),
-        law::<Native>(Mutation::MaintainReads).unwrap_err(),
+        law::<Lite>(SIZES, Mutation::MaintainReads).unwrap_err(),
+        law::<Native>(SIZES, Mutation::MaintainReads).unwrap_err(),
     ] {
         assert!(
             refused.starts_with("the maintenance exceeds its bound"),
+            "{refused}"
+        );
+    }
+}
+
+/// The mutation: a window read that makes one seek more than it does today.
+#[test]
+fn seeded_a_window_read_with_an_extra_seek() {
+    for refused in [
+        law::<Lite>(SIZES, Mutation::ExtraSeek).unwrap_err(),
+        law::<Native>(SIZES, Mutation::ExtraSeek).unwrap_err(),
+    ] {
+        assert!(
+            refused.starts_with("the read exceeds its bound"),
             "{refused}"
         );
     }

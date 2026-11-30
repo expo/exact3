@@ -1,0 +1,36 @@
+# test: --lib fighter::tests::capsule_bottom_hemisphere_meets_the_crate_edge
+# test: --lib fighter::tests::capsule_upper_hemisphere_misses_a_thin_box
+--- a/game/physics/3d/src/geometry/query_shapes.rs
++++ b/game/physics/3d/src/geometry/query_shapes.rs
+@@ -16,2 +16,31 @@
+     let geometry = authored::shape_geometry(w, shape, Motion::Dynamic)?;
++    if let ShapeSource::Primitive(Shape::Capsule {
++        radius,
++        half_height,
++    }) = source
++    {
++        let n = 32;
++        let mut vertices = Vec::new();
++        let mut faces = vec![(0..n).collect::<Vec<_>>(), (n..2 * n).rev().collect()];
++        let mut edges = Vec::new();
++        for sign in [-1., 1.] {
++            for i in 0..n {
++                let a = std::f64::consts::TAU * i as f64 / n as f64;
++                vertices.push(
++                    Point::from(pose.translation)
++                        + Point([
++                            f64::from(radius) * a.cos(),
++                            sign * f64::from(half_height + radius),
++                            f64::from(radius) * a.sin(),
++                        ]),
++                );
++            }
++        }
++        for i in 0..n {
++            let j = (i + 1) % n;
++            faces.push(vec![i, i + n, j + n, j]);
++            edges.extend([[i, j], [i + n, j + n], [i, i + n]]);
++        }
++        return Ok(Convex::spatial(vertices, faces, edges, true));
++    }
+     let shape = geometry.query_core(pose);

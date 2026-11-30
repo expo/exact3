@@ -14,12 +14,16 @@ macro_rules! directory_cases {
 
 #[path = "support/active.rs"]
 mod active;
+#[path = "support/dismiss.rs"]
+mod dismiss;
 #[path = "support/store.rs"]
 mod observed;
 #[path = "support/parity.rs"]
 mod parity;
 #[path = "support/recovery.rs"]
 mod recovery;
+#[path = "support/road.rs"]
+mod road;
 
 use exact_collection_api::origin::StoreWhy;
 use exact_collection_api::{

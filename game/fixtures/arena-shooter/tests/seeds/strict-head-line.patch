@@ -1,0 +1,8 @@
+# test: --test hitscan grazing_capsule_miss_and_head_line
+--- a/game/fixtures/arena-shooter/src/weapons.rs
++++ b/game/fixtures/arena-shooter/src/weapons.rs
+@@ -94,3 +94,3 @@
+     let head =
+-        w.has::<Fighter>(body) && h.point.y - w.require::<Transform>(body).0.translation.y >= 0.5;
++        w.has::<Fighter>(body) && h.point.y - w.require::<Transform>(body).0.translation.y > 0.5;
+     Some(Shot {

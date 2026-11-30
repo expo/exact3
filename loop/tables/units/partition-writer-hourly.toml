@@ -1,0 +1,6 @@
+check = "cargo test -p exact-partition-writer -- --ignored the_writers_work_is_bounded_and_equal_at_1000_and_8000_rows the_writers_work_on_the_native_store_is_bounded_and_equal the_workers_work_is_bounded_and_equal_at_1000_and_8000_rows untended_store a_bulk_edit_refused_busy seeded_a_bulk_edit_answered_busy"
+
+gate = false
+hourly_seconds = 60
+package = "exact-partition-writer"
+reason = "The partition writer's checks that write over fifty strict commits or 1 MB to a real store: its counted work at 1,000 and 8,000 rows on both stores, 200 edits on an untended SQLite store with the retry's seed, and a bulk edit refused busy on a parked native store with its seed."

@@ -2,6 +2,9 @@
 
 mod core;
 pub mod notes;
+mod read;
 pub mod wire;
+
+pub use read::{Confirmed, ConfirmedRow, read};
 
 pub struct ReferenceClient;

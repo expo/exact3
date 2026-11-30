@@ -226,6 +226,7 @@ members = [
     "sync/door",
     "sync/reference",
     "sync/search",
+    "sync/transport",
     "sync/writer",
     "studio",
     "studio/api",

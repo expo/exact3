@@ -6,7 +6,8 @@ use std::cell::Cell;
 use std::hint::black_box;
 use std::time::Instant;
 
-use exact_sync_api::{Batch, Handle, Head, Kept, Limits, RowChanges, Stored};
+use exact_sync_api::{Batch, Core, Handle, Head, Kept, Limits, RowChanges, Rows, Start, Stored};
+use exact_sync_client::{ReferenceClient, notes};
 use support::{
     ClientOwner, INCARNATION, INSTALLATION, Memory, Response, add, chain, edit, operation, row,
 };
@@ -230,6 +231,89 @@ fn admission_cost_law_refuses_a_copy_of_the_held_records() {
     assert!(!admission_within_law(readings));
     assert!(readings[2].0.bytes > readings[0].0.bytes);
     assert!(readings[1].0.bytes > readings[0].0.bytes);
+}
+
+fn wide_key(n: usize) -> Vec<u8> {
+    let mut key = format!("{n:03}").into_bytes();
+    key.resize(128, b'k');
+    key
+}
+
+fn wide_rows(rows: usize) -> Rows {
+    (0..rows)
+        .map(|n| (wide_key(n), row(&[b't'; 64], &[b'b'; 256])))
+        .collect()
+}
+
+#[test]
+fn a_slice_does_not_allocate_for_the_confirmed_collection() {
+    let pending = (1..=64)
+        .map(|n| (n, operation(3, &wide_key((n % 8) as usize * 4), Some(b"x"))))
+        .collect();
+    let mut stored = Stored {
+        pending,
+        ..Stored::default()
+    };
+    let mut slice = |rows| {
+        stored.confirmed = wide_rows(rows);
+        reading(|| {
+            let view = ReferenceClient::read(black_box(&stored), Start::Low, 8, LIMITS);
+            assert_eq!(black_box(view).len(), 8);
+        })
+        .0
+    };
+    let small = slice(32);
+    let large = slice(256);
+    let whole = reading(|| {
+        let view = ReferenceClient::window(black_box(&stored), LIMITS);
+        assert_eq!(black_box(view).len(), 256);
+    })
+    .0;
+    println!("allocation bytes for read at 32 and 256 rows: {small}, {large}; whole: {whole}");
+    assert!(large < 8192, "the 256-row slice allocated {large} bytes");
+    assert!(large.abs_diff(small) <= 8 * (128 + 64 + 256 + 4));
+    assert!(whole >= 10 * large, "whole {whole}, slice {large}");
+}
+
+#[test]
+fn a_slice_with_64_changed_rows_does_not_allocate_for_the_confirmed_collection() {
+    let title = [b'n'; 64];
+    let body = [b'b'; 256];
+    let pending = (0..64)
+        .map(|n| (n as u64 + 1, operation(1, &wide_key(n), Some(&title))))
+        .collect();
+    let mut stored = Stored {
+        pending,
+        ..Stored::default()
+    };
+    let [small, large] = [96, 256].map(|rows| {
+        stored.confirmed = wide_rows(rows);
+        reading(|| {
+            let view = black_box(ReferenceClient::read(
+                black_box(&stored),
+                Start::Low,
+                8,
+                LIMITS,
+            ));
+            assert_eq!(view.len(), 8);
+            for entry in view {
+                assert!(entry.pending);
+                assert_eq!(
+                    notes::row_parts(&entry.row),
+                    Some((title.as_slice(), body.as_slice()))
+                );
+            }
+        })
+        .0
+    });
+    println!(
+        "allocation bytes with 64 changed rows at 96 and 256 confirmed rows: {small}, {large}"
+    );
+    assert!(
+        small.max(large) <= 56 * 1024,
+        "allocated {small}, {large} bytes"
+    );
+    assert!(large.abs_diff(small) <= 8 * (128 + 64 + 256 + 4));
 }
 
 fn median(operation: impl Fn() -> f64) -> f64 {

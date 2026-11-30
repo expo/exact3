@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::{
     Batch, Edit, Handle, Inadmissible, Installation, Intent, Limits, NotInstalled, NotSaved, Poll,
-    Stored, ViewRow, Write,
+    Start, Stored, ViewRow, Write,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,7 +42,23 @@ pub trait Core {
     fn install(stored: &Stored, reply: &[u8], limits: Limits) -> Result<Batch, NotInstalled>;
     fn poll(stored: &Stored, handle: Handle) -> Poll;
     fn writes(stored: &Stored) -> Vec<Write>;
+    /// The whole folded view of a holding that keeps every row in memory.
     fn window(stored: &Stored, limits: Limits) -> Vec<ViewRow>;
+
+    /// At most `limit` rows of the folded view in key order from `start`.
+    fn read(stored: &Stored, start: Start<'_>, limit: usize, limits: Limits) -> Vec<ViewRow> {
+        if limit == 0 {
+            return Vec::new();
+        }
+        let rows = Self::window(stored, limits);
+        let first = match start {
+            Start::Low => 0,
+            Start::At(key) => rows.partition_point(|row| row.key.as_slice() < key),
+            Start::After(key) => rows.partition_point(|row| row.key.as_slice() <= key),
+        };
+        rows.into_iter().skip(first).take(limit).collect()
+    }
+
     fn request(stored: &Stored, limits: Limits) -> Vec<u8>;
 }
 
@@ -223,6 +239,7 @@ impl<C: Core, P: Port, O: CoreCalls> Owner<C, P, O> {
         })
     }
 
+    /// The whole folded view of the loaded in-memory holding, before or after certification.
     pub fn first_view(&self) -> Result<Vec<ViewRow>, CallError<P::Error>> {
         self.check(false)?;
         Ok(self.calls.run(|| C::window(&self.stored, self.limits)))
@@ -323,9 +340,22 @@ impl<C: Core, P: Port, O: CoreCalls> Owner<C, P, O> {
         Ok(self.calls.run(|| C::writes(&self.stored)))
     }
 
+    /// The whole folded view of the certified in-memory holding.
     pub fn window(&self) -> Result<Vec<ViewRow>, CallError<P::Error>> {
         self.check(true)?;
         Ok(self.calls.run(|| C::window(&self.stored, self.limits)))
+    }
+
+    /// A slice of the loaded or certified view while this owner has authority.
+    pub fn read(
+        &self,
+        start: Start<'_>,
+        limit: usize,
+    ) -> Result<Vec<ViewRow>, CallError<P::Error>> {
+        self.check(false)?;
+        Ok(self
+            .calls
+            .run(|| C::read(&self.stored, start, limit, self.limits)))
     }
 
     pub fn request(&self) -> Result<Vec<u8>, CallError<P::Error>> {

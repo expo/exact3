@@ -1,8 +1,8 @@
 //! The Notes codecs and the part of the §5.3 rule observable in the fold.
 
-use std::collections::BTreeMap;
+use std::convert::Infallible;
 
-use exact_sync_api::Intent;
+use exact_sync_api::{Intent, Rows};
 
 use crate::wire::{BODY_BYTES, KEY_BYTES, Reader, TITLE_BYTES, put_bytes};
 
@@ -76,39 +76,81 @@ pub fn row(title: &[u8], body: &[u8]) -> Vec<u8> {
     bytes
 }
 
-pub(crate) fn lay(rows: &mut BTreeMap<Vec<u8>, Vec<u8>>, bytes: &[u8], limit: u16) {
+pub(crate) trait FoldRows<'operation> {
+    type Error;
+
+    fn get(&mut self, key: &'operation [u8]) -> Result<Option<&[u8]>, Self::Error>;
+    fn put(&mut self, key: &'operation [u8], row: Vec<u8>);
+    fn remove(&mut self, key: &'operation [u8]);
+    fn count(&mut self) -> Result<usize, Self::Error>;
+}
+
+impl FoldRows<'_> for Rows {
+    type Error = Infallible;
+
+    fn get(&mut self, key: &[u8]) -> Result<Option<&[u8]>, Self::Error> {
+        Ok(Rows::get(self, key).map(Vec::as_slice))
+    }
+
+    fn put(&mut self, key: &[u8], row: Vec<u8>) {
+        if let Some(previous) = self.get_mut(key) {
+            *previous = row;
+        } else {
+            self.insert(key.to_vec(), row);
+        }
+    }
+
+    fn remove(&mut self, key: &[u8]) {
+        Rows::remove(self, key);
+    }
+
+    fn count(&mut self) -> Result<usize, Self::Error> {
+        Ok(self.len())
+    }
+}
+
+pub(crate) fn lay<'a, R: FoldRows<'a>>(
+    rows: &mut R,
+    bytes: &'a [u8],
+    limit: u16,
+) -> Result<(), R::Error> {
     // Refused and unchanged operations both leave these rows alone. Only the
     // server's verdict, obtained by install, can move a write into kept refusals.
     match decode(bytes) {
         Some(Operation::Add(key, title)) => {
             if title.len() <= TITLE_BYTES
-                && !rows.contains_key(key)
-                && rows.len() < usize::from(limit)
+                && rows.get(key)?.is_none()
+                && rows.count()? < usize::from(limit)
             {
-                rows.insert(key.to_vec(), row(title, b""));
+                rows.put(key, row(title, b""));
             }
         }
         Some(Operation::Replace(key, title)) => {
-            if let Some(encoded) = rows.get_mut(key)
+            if title.len() <= TITLE_BYTES
+                && let Some(encoded) = rows.get(key)?
                 && let Some((previous, body)) = row_parts(encoded)
-                && title.len() <= TITLE_BYTES
                 && title != previous
             {
-                *encoded = row(title, body);
+                let changed = row(title, body);
+                rows.put(key, changed);
             }
         }
         Some(Operation::Remove(key)) => {
-            rows.remove(key);
+            if rows.get(key)?.is_some() {
+                rows.remove(key);
+            }
         }
         Some(Operation::Append(key, text)) => {
-            if let Some(encoded) = rows.get_mut(key)
+            if !text.is_empty()
+                && let Some(encoded) = rows.get(key)?
                 && let Some((title, body)) = row_parts(encoded)
-                && !text.is_empty()
                 && body.len() + text.len() <= BODY_BYTES
             {
-                *encoded = row(title, &[body, text].concat());
+                let changed = row(title, &[body, text].concat());
+                rows.put(key, changed);
             }
         }
         None => {}
     }
+    Ok(())
 }

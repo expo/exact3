@@ -51,8 +51,8 @@ function kind(cost, maximum, label) {
 }
 // Brotli allows measured checkout-path variation because remapped builds can reorder equal-length code and source-location data.
 const ceilings = {
-  general: { raw: 47_709, brotli: 16_302, allowance: 288 },
-  regions: { raw: 50_648, brotli: 17_472, allowance: 239 },
+  general: { raw: 47_719, brotli: 16_302, allowance: 288 },
+  regions: { raw: 50_658, brotli: 17_472, allowance: 239 },
 };
 const regionExtraCeiling = 1_200, regionExtraAllowance = 49;
 for (const [label, maximum] of Object.entries(ceilings)) {

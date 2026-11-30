@@ -156,7 +156,39 @@ diff --git a/sync/client/src/core.rs b/sync/client/src/core.rs
 +            {
 +                continue;
 +            }
-             notes::lay(&mut rows, operation, limits.rows);
+             let Ok(()) = notes::lay(&mut rows, operation, limits.rows);
          }
          rows.into_iter()
 # END FoldAddChecksConfirmedRows
+
+# BEGIN JudgeNoAfterRead read_after_must_exclude_the_current_row
+# First failing assertion: the search must refuse the wrong read.
+diff --git a/sync/search/src/world.rs b/sync/search/src/world.rs
+--- a/sync/search/src/world.rs
++++ b/sync/search/src/world.rs
+@@ -667,9 +667,6 @@
+             Ok(())
+         };
+         check(Start::Low, 1, &shown[..shown.len().min(1)])?;
+-        if let Some(first) = shown.first() {
+-            check(Start::After(&first.key), 2, &shown[1..shown.len().min(3)])?;
+-        }
+         if let Some(at) = shown.iter().position(|row| row.pending) {
+             check(Start::At(&shown[at].key), usize::MAX, &shown[at..])?;
+         }
+# END JudgeNoAfterRead
+
+# BEGIN JudgeNoLowRead read_must_fetch_beyond_a_pending_remove
+# First failing assertion: the search must refuse the wrong read.
+diff --git a/sync/search/src/world.rs b/sync/search/src/world.rs
+--- a/sync/search/src/world.rs
++++ b/sync/search/src/world.rs
+@@ -666,7 +666,6 @@
+             );
+             Ok(())
+         };
+-        check(Start::Low, 1, &shown[..shown.len().min(1)])?;
+         if let Some(first) = shown.first() {
+             check(Start::After(&first.key), 2, &shown[1..shown.len().min(3)])?;
+         }
+# END JudgeNoLowRead

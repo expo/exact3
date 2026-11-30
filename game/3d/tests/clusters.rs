@@ -188,3 +188,49 @@ fn seeded_extra_candidates_and_allocated_ranks_are_refused() {
         assert!(!rank_law(allocated, lamps));
     }
 }
+
+fn frame_admissions(seed: Option<ClusterFault>) -> Vec<[u64; 2]> {
+    [8, 64]
+        .map(|lamps| {
+            [0, lamps].map(|moving| {
+                let mut producer = solids();
+                if let Some(seed) = seed {
+                    producer.cluster_seed(seed);
+                }
+                let (mut sim, mut view, mut r) = prepare(
+                    Args {
+                        lamps,
+                        moving,
+                        ..Args::default()
+                    },
+                    producer,
+                );
+                draw(&sim, &view, &mut r, 1.0, true);
+                r.advance(&mut sim, &mut [&mut view], 1, &Settings::default());
+                let before = r.counters().drawn_pose_admissions;
+                draw(&sim, &view, &mut r, 0.5, false);
+                let count = r.counters().drawn_pose_admissions - before;
+                let before = r.counters().drawn_pose_admissions;
+                draw(&sim, &view, &mut r, 0.75, false);
+                let repeated = r.counters().drawn_pose_admissions - before;
+                eprintln!(
+                    "lights={lamps} mover={} admissions={count} next phase={repeated}",
+                    moving != 0
+                );
+                count + repeated
+            })
+        })
+        .to_vec()
+}
+
+#[test]
+fn lights_admit_only_a_changed_endpoint() {
+    assert_eq!(frame_admissions(None), [[0, 1]; 2]);
+}
+
+#[test]
+fn seeded_readmitting_every_light_exceeds_the_bound() {
+    for [still, moving] in frame_admissions(Some(ClusterFault::AdmitEveryFrame)) {
+        assert!(still > 0 && moving > 1);
+    }
+}

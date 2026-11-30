@@ -32,7 +32,7 @@ use exact_collection_api::{Collection, Descriptor, DescriptorError, Holding, Sca
 use exact_store_api::{Epoch, Refusal, StoreDirectory};
 use exact_sync_api::{
     Availability, CallError, Dismissed, Edit, Edited, Failure, Handle, Installation, Installed,
-    Intent, Limits, Poll, Session, Settlement, Stopped, ViewRow, Write, Written,
+    Intent, Limits, Poll, Session, Settlement, Start, Stopped, ViewRow, Write, Written,
 };
 use exact_sync_client::{notes, ReferenceClient};
 use exact_sync_device::{Binding, Error, Table};
@@ -422,9 +422,14 @@ impl<'a, D: StoreDirectory, C> Writer<'a, D, C> {
         self.grant.tending()
     }
 
-    /// The loaded or certified session's folded view.
+    /// The whole folded view of the loaded or certified in-memory holding.
     pub fn window(&self) -> Option<Vec<ViewRow>> {
         self.session.window()
+    }
+
+    /// A slice of the loaded or certified view, available when no call is held.
+    pub fn read(&self, start: Start<'_>, limit: usize) -> Option<Vec<ViewRow>> {
+        self.session.read(start, limit)
     }
 
     /// The certified session's pending writes and kept refusals in number order.

@@ -3,10 +3,10 @@ mod common;
 use common::*;
 use exact_game_render_core::{PassTarget, ScheduledPass};
 
-fn frames(offscreen: bool) -> Vec<u8> {
+fn frames(offscreen: bool) -> Vec<exact_gpu_device::Frame> {
     let (mut sim, mut view, mut renderer) = (stage(8), view(32, 32), renderer(None));
     advance(&mut renderer, &mut sim, &mut [&mut view], 2);
-    let mut bytes = Vec::new();
+    let mut frames = Vec::new();
     for _ in 0..2 {
         let frame = if offscreen {
             renderer.frame_scheduled(
@@ -22,9 +22,9 @@ fn frames(offscreen: bool) -> Vec<u8> {
         } else {
             renderer.frame(&sim, &view, 1.0, target(0, 1))
         };
-        bytes.extend(exact_gpu_device::encode(&frame));
+        frames.push(frame);
     }
-    bytes
+    frames
 }
 
 /// The kept frames, stored as hexadecimal text so the tree holds no binary file.
@@ -37,7 +37,10 @@ fn kept() -> Vec<u8> {
 
 fn unchanged(offscreen: bool) -> Check {
     ensure!(
-        frames(offscreen) == kept(),
+        frames(offscreen)
+            .iter()
+            .flat_map(exact_gpu_device::encode)
+            .eq(kept()),
         "encoded frames changed for a view without effects"
     );
     Ok(())
@@ -46,6 +49,20 @@ fn unchanged(offscreen: bool) -> Check {
 #[test]
 fn no_effect_retains_encoded_frames() {
     unchanged(false).unwrap();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn the_pinned_no_effect_frames_both_clear_the_target() {
+    let Some(mut gpu) = device::open("no-effect baseline") else {
+        return;
+    };
+    device::attach(&mut gpu, 0, [32, 32]).unwrap();
+    for frame in frames(false) {
+        let pixels = device::draw(&mut gpu, frame, 0).unwrap();
+        assert_eq!(pixels.len(), 32 * 32);
+        assert!(pixels.iter().all(|p| *p == device::BLACK));
+    }
 }
 
 #[cfg(debug_assertions)]

@@ -1,0 +1,8 @@
+# test: --test weapons generated_speeds_stop_at_generated_front_faces
+--- a/game/fixtures/arena-shooter/src/weapons.rs
++++ b/game/fixtures/arena-shooter/src/weapons.rs
+@@ -278,3 +278,3 @@
+     }
+-    hitscan(w, origin, delta, delta.length(), owner)
++    hitscan(w, origin, delta, delta.length().min(2.), owner)
+ }

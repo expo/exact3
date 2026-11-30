@@ -234,7 +234,7 @@ impl Held {
         }
         self.look = look;
         if look.order_y {
-            self.y = c.pose(&self.owner).translation.y;
+            self.y = c.translation(&self.owner).y;
         }
     }
 }
@@ -405,7 +405,7 @@ impl<const HISTORY: bool, const REGIONS: bool, const REPORT: bool, const FILES: 
                                 first: c.tick(),
                                 blocked: false,
                                 y: if look.order_y {
-                                    c.pose(owner).translation.y
+                                    c.translation(owner).y
                                 } else {
                                     0.0
                                 },

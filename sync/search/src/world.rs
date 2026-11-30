@@ -5,7 +5,7 @@ use crate::judge::{self, require, Facts, Fields, Judged, Refusal, Stand};
 use crate::print::Shared;
 use crate::store::{Attempt, Contents, Driver, ModelPort, StoreFailure};
 use crate::wire::{self, Reply, Request, Rows};
-use exact_sync_api::{CallError, Core, Handle, Owner, OwnerIdentity};
+use exact_sync_api::{CallError, Core, Handle, Owner, OwnerIdentity, Start, ViewRow};
 use exact_sync_reference::Server;
 
 mod alter;
@@ -620,8 +620,10 @@ impl<C: Core> World<C> {
             judge::judge_image(&self.facts, self.ledger.current(), &image)?;
             match stage {
                 Stage::Uncertified => {
-                    let shown = self.owner().unwrap().first_view().unwrap();
+                    let owner = self.owner().unwrap();
+                    let shown = owner.first_view().unwrap();
                     judge::judge_first_view(&menu.setup, &self.facts, &image, &shown)?;
+                    Self::judge_reads(owner, &shown)?;
                 }
                 Stage::Certified => {
                     let owner = self.owner().unwrap();
@@ -632,6 +634,7 @@ impl<C: Core> World<C> {
                         "a certified owner answered {:?} to writes()",
                         writes.unwrap_err()
                     );
+                    let shown = owner.window().unwrap();
                     judge::judge_certified_owner(
                         &menu.setup,
                         &self.facts,
@@ -639,15 +642,36 @@ impl<C: Core> World<C> {
                         self.ledger.current(),
                         &writes.unwrap(),
                         &mut |h| owner.poll(h).unwrap(),
-                        &owner.window().unwrap(),
+                        &shown,
                         &owner.first_view().unwrap(),
                     )?;
+                    Self::judge_reads(owner, &shown)?;
                 }
                 _ => {}
             }
         }
         if check_progress {
             self.judge_progress(menu, self.owner().unwrap(), &image)?;
+        }
+        Ok(())
+    }
+
+    fn judge_reads(owner: &ClientOwner<C>, shown: &[ViewRow]) -> Judged {
+        let check = |start, limit, expected: &[ViewRow]| {
+            let actual = owner.read(start, limit);
+            require!(
+                actual.as_deref().ok() == Some(expected),
+                judge::P6,
+                "read({start:?}, {limit}) gave {actual:?}; expected {expected:?}"
+            );
+            Ok(())
+        };
+        check(Start::Low, 1, &shown[..shown.len().min(1)])?;
+        if let Some(first) = shown.first() {
+            check(Start::After(&first.key), 2, &shown[1..shown.len().min(3)])?;
+        }
+        if let Some(at) = shown.iter().position(|row| row.pending) {
+            check(Start::At(&shown[at].key), usize::MAX, &shown[at..])?;
         }
         Ok(())
     }

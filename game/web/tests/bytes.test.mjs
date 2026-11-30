@@ -462,25 +462,26 @@ const STORE_REFUSALS = "the store's coded fallback refusals";
 const ADMITTED = "the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses";
 const CROP = "the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links";
 const SWEEP = "the rigid tiers' continuous sweep and a held kinematic root's sleepers (LLP 1188 D4)";
+const POSE = "the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2)";
 const ALLOWANCES = {
-  'lantern-isle-stable': [43008, "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern include stable sorting and panic code."],
-  'lantern-isle-nightly': [10240, "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern exceed the whole-game tier."],
-  'stable': [25600, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}`],
-  'lantern-field': [15360, `${LF}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${ADMITTED}, and ${CROP}`],
-  'lantern-field-stable': [56320, `${STABLE}, over Lantern Field's own excess on nightly, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${ADMITTED}, and ${CROP}`],
-  'sounding-stable': [31744, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${ADMITTED}, and ${CROP}`],
-  'belfry-stable': [24576, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${ADMITTED}, and ${CROP}`],
-  'drift-kept-stable': [27648, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}`],
-  'sounding-kept-stable': [32768, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}`],
-  'host-count-stable': [24576, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}`],
+  'lantern-isle-stable': [44032, `${"Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern include stable sorting and panic code."}, and ${POSE}`],
+  'lantern-isle-nightly': [11264, `${"Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern exceed the whole-game tier."}, and ${POSE}`],
+  'stable': [26624, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}, and ${POSE}`],
+  'lantern-field': [16384, `${LF}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${ADMITTED}, and ${CROP}, and ${POSE}`],
+  'lantern-field-stable': [57344, `${STABLE}, over Lantern Field's own excess on nightly, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${ADMITTED}, and ${CROP}, and ${POSE}`],
+  'sounding-stable': [32768, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${ADMITTED}, and ${CROP}, and ${POSE}`],
+  'belfry-stable': [25600, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${ADMITTED}, and ${CROP}, and ${POSE}`],
+  'drift-kept-stable': [28672, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}, and ${POSE}`],
+  'sounding-kept-stable': [33792, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}, and ${POSE}`],
+  'host-count-stable': [25600, `${STABLE}, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}, and ${POSE}`],
   'plant-life-nightly': [6144, `${JOINED}, and ${ARRIVAL}, and ${ADMITTED}, and ${CROP}`],
   'plant-life-stable': [60416, `${STABLE}, and the bloom and the garden's glow this game registers, and ${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}`],
-  'look-rows-stable': [6144, `${JOINED}, and ${ARRIVAL}, and ${ADMITTED}, and ${CROP}`],
-  'look-rows-plain-stable': [5120, `${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}`],
-  'cairn-stable': [31744, `${STABLE}, the spatial physics' free tumble and its sweep, and ${JOINED}, and ${ARRIVAL}, and ${SWEEP}`],
-  'nightly': [2048, `${ARRIVAL}, and ${ADMITTED}`],
-  'drift-kept-nightly': [4096, `${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}`],
-  'host-count-nightly': [3072, `${ARRIVAL}, and ${ADMITTED}, and ${CROP}`],
+  'look-rows-stable': [7168, `${JOINED}, and ${ARRIVAL}, and ${ADMITTED}, and ${CROP}, and ${POSE}`],
+  'look-rows-plain-stable': [6144, `${JOINED}, and ${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}, and ${POSE}`],
+  'cairn-stable': [32768, `${STABLE}, the spatial physics' free tumble and its sweep, and ${JOINED}, and ${ARRIVAL}, and ${SWEEP}, and ${POSE}`],
+  'nightly': [3072, `${ARRIVAL}, and ${ADMITTED}, and ${POSE}`],
+  'drift-kept-nightly': [5120, `${ARRIVAL}, and ${STORE_REFUSALS}, and ${CROP}, and ${POSE}`],
+  'host-count-nightly': [4096, `${ARRIVAL}, and ${ADMITTED}, and ${CROP}, and ${POSE}`],
 };
 const recordOf = row => row.total + row.grow.reduce((n, g) => n + g.bytes, 0);
 async function recordedPages() {

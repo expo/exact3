@@ -505,3 +505,67 @@ fn the_host_pose_is_interpolated_and_removing_the_look_releases_the_row() {
         .unwrap();
     assert!(sword.placed.rect[0] > 1000.0);
 }
+
+#[test]
+fn turning_parented_socket_uses_admitted_endpoints() {
+    use exact_game_asset::skeleton::Matrix;
+    use exact_game_core::math::{Lerp, Pose, Quat};
+    use exact_gpu_device::{BindingResource, Command};
+    let (mut sim, mut view, mut r, state) = setup();
+    let first = animation_scene::frame(&sim, &view, &mut r, 1.0, true);
+    let binding = first
+        .commands
+        .iter()
+        .find_map(|c| match c {
+            Command::CreateBindGroup(_, _, rows) => rows.iter().find_map(|b| match b.resource {
+                BindingResource::Buffer(h, _, _) if b.binding == 14 => Some(h),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .unwrap();
+    let initial = Pose {
+        rotation: Quat {
+            w: 1.000004,
+            ..Quat::IDENTITY
+        },
+        ..Pose::IDENTITY
+    };
+    sim.edit(|w| {
+        let parent = w.spawn(Transform(initial));
+        w.set_parent(entity(0), Some(parent)).unwrap();
+        w.require_mut::<Transform>(entity(0)).0 = initial;
+    });
+    r.advance(&mut sim, &mut [&mut view], 1, &Settings::default());
+    let before = sim.world().require::<WorldPose>(entity(0)).0;
+    assert_ne!(before.rotation, before.rotation.unit());
+    sim.edit(|w| {
+        w.require_mut::<Transform>(entity(0)).0.rotation = Quat::from_axis_angle(Vec3::Z, 1.8)
+    });
+    r.advance(&mut sim, &mut [&mut view], 1, &Settings::default());
+    let now = sim.world().require::<WorldPose>(entity(0)).0;
+    let frame = animation_scene::frame(&sim, &view, &mut r, 0.5, false);
+    let offset = frame
+        .commands
+        .iter()
+        .find_map(|c| match c {
+            Command::WriteBuffer { buffer, bytes, .. }
+                if *buffer == binding
+                    && frame.bytes[bytes.offset as usize + 48..bytes.offset as usize + 52]
+                        == 1.0f32.to_le_bytes() =>
+            {
+                Some(bytes.offset as usize)
+            }
+            _ => None,
+        })
+        .expect("attachment matrix");
+    let wrist = state
+        .node(None, &Owner::Entity(entity(0)), (sim.tick(), 0.5), 1)
+        .unwrap();
+    let expected = Matrix::of(before.admitted().lerp(now.admitted(), 0.5)).times(wrist);
+    let actual: Vec<_> = frame.bytes[offset..offset + 48]
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+        .collect();
+    assert_eq!(actual, expected.0.as_flattened());
+}

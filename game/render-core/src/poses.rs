@@ -704,6 +704,8 @@ impl Instances {
 /// Entity generations can be read while a producer writes instance poses.
 #[derive(Default)]
 pub(crate) struct Poses {
+    #[cfg(debug_assertions)]
+    pub admissions: std::cell::Cell<u64>,
     pub entities: Generations,
     pub instances: Instances,
 }
@@ -766,6 +768,18 @@ impl Poses {
     pub fn holds(&self, index: u32) -> bool {
         self.entities.holds(index)
     }
+    pub fn admit(&self, pose: Pose) -> Pose {
+        #[cfg(debug_assertions)]
+        self.admissions.set(self.admissions.get() + 1);
+        pose.admitted()
+    }
+
+    /// The two endpoints as the shader uses them, for a reader of this slot.
+    pub fn drawn_pair(&self, slot: u32) -> (Pose, Pose) {
+        let (before, now) = self.pair(slot);
+        (self.admit(before), self.admit(now))
+    }
+
     pub fn pair(&self, slot: u32) -> (Pose, Pose) {
         if slot & INSTANCE == 0 {
             self.entities.pair(slot)

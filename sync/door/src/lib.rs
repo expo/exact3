@@ -4,6 +4,8 @@
 //! After a recovery answer, keep stepping until a step returns none. Work behind
 //! the held call had no wake of its own. The host keeps any edit returned by
 //! `post` and posts it again after the slot opens.
+//! After a committed edit or when the exchange timer fires, send `request`
+//! if available and queue the reply with `install`. Keep one request in flight.
 //!
 //! A busy reopen cannot distinguish a live successor from a short wait. The
 //! host bounds that wait and calls `retire` when it expires or at shutdown. It
@@ -13,17 +15,15 @@
 
 mod refusals;
 
-use exact_collection_api::{
-    Collection, Cut, Identity, Invalid, Located, Presented, Row, Scalar, Value,
-};
+use exact_collection_api::{Collection, Cut, Identity, Invalid, Located, Presented, Row, Value};
 use exact_collection_door::{
     collection_id, CollectionOp, CollectionReply, CollectionWork, Edit, EditDelivery, EditReply,
     OperationId, OriginHead, OriginRefusal, OriginWindow, Write as TurnWrite,
 };
 use exact_store_api::{Epoch, Refusal, StoreDirectory};
 use exact_sync_api::{
-    Availability, CallError, Failure, Handle, Installed, Intent, Poll, Stopped, ViewRow, Write,
-    Written,
+    Availability, CallError, Dismissed, Failure, Handle, Installed, Intent, Poll, Start, Stopped,
+    ViewRow, Write, Written,
 };
 use exact_sync_device::{Error, Table};
 use exact_sync_writer::{Answer, Held, Partition, Posted, Refused, Reply, Work, Writer};
@@ -57,6 +57,7 @@ pub struct Door<'a, D: StoreDirectory, C> {
 enum Queued<C> {
     Collection(CollectionWork<C>),
     Install(Vec<u8>),
+    Dismiss(Handle),
 }
 
 enum InFlight<C> {
@@ -67,12 +68,14 @@ enum InFlight<C> {
         read_passed: bool,
     },
     Install,
+    Dismiss,
 }
 
 enum Token {
     Open,
     Edit,
     Install,
+    Dismiss,
 }
 
 /// One answer for the runner or the host.
@@ -86,11 +89,13 @@ pub enum Stepped<C> {
     },
     /// The answer to the host's install.
     Installed(Installed<Error>),
+    /// The answer to the host's dismissal.
+    Dismissed(Dismissed<Error>),
 }
 
 impl<'a, D: StoreDirectory, C> Door<'a, D, C> {
-    /// Take the directory as the partition's one writer. The Notes order must
-    /// be its single text key ascending.
+    /// Take the directory as the partition's one writer. The writer's launch
+    /// refuses a notes table not ordered ascending by its one text key.
     pub fn launch(
         directory: D,
         path: &Path,
@@ -105,13 +110,6 @@ impl<'a, D: StoreDirectory, C> Door<'a, D, C> {
             .catalog
             .collection(table.collection)
             .map_err(|_| Refused::Binding)?;
-        if !matches!(notes.order, [order]
-            if !order.descending && notes.primary == [order.field]
-                && notes.fields.first().is_some_and(|key|
-                    key.number == order.field && key.scalar == Scalar::Text))
-        {
-            return Err(Refused::Binding);
-        }
         Ok(Self {
             writer: Writer::launch(directory, path, partition)?,
             notes,
@@ -139,6 +137,11 @@ impl<'a, D: StoreDirectory, C> Door<'a, D, C> {
         Ok(())
     }
 
+    /// Queue the host's dismissal of a kept refusal. Its answer is `Stepped::Dismissed`.
+    pub fn dismiss(&mut self, handle: Handle) {
+        self.queue.push_back(Queued::Dismiss(handle));
+    }
+
     /// Queue the host's own install of a server's reply.
     pub fn install(&mut self, reply: Vec<u8>) {
         self.queue.push_back(Queued::Install(reply));
@@ -157,6 +160,21 @@ impl<'a, D: StoreDirectory, C> Door<'a, D, C> {
         match self.queue.pop_front() {
             Some(Queued::Collection(work)) => self.run_collection(work),
             Some(Queued::Install(reply)) => self.start(InFlight::Install, Work::Install(reply)),
+            Some(Queued::Dismiss(handle)) if self.opened => self.start(
+                InFlight::Dismiss,
+                Work::Dismiss {
+                    handle,
+                    edits: vec![],
+                },
+            ),
+            Some(Queued::Dismiss(_)) => {
+                let state = match self.availability() {
+                    // Recovery may certify the writer before the runner opens the door.
+                    Availability::Ready => Availability::Opened,
+                    state => state,
+                };
+                Some(Stepped::Dismissed(Dismissed::Unavailable(state)))
+            }
             None => {
                 self.writer.step();
                 None
@@ -355,6 +373,7 @@ impl<'a, D: StoreDirectory, C> Door<'a, D, C> {
             InFlight::Open(_) => Token::Open,
             InFlight::Edit { .. } => Token::Edit,
             InFlight::Install => Token::Install,
+            InFlight::Dismiss => Token::Dismiss,
         };
         self.in_flight = Some(call);
         self.writer.post(Posted { capability, work });
@@ -402,6 +421,9 @@ impl<'a, D: StoreDirectory, C> Door<'a, D, C> {
             (InFlight::Install, Token::Install, Reply::Installed(installed)) => {
                 Stepped::Installed(installed)
             }
+            (InFlight::Dismiss, Token::Dismiss, Reply::Dismissed(dismissed)) => {
+                Stepped::Dismissed(dismissed)
+            }
             _ => unreachable!("the writer answered a different call"),
         })
     }
@@ -416,7 +438,7 @@ impl<'a, D: StoreDirectory, C> Door<'a, D, C> {
 
     // Writer retirement answers an active call in the same step. Host retirement
     // can also leave an active call in hand, whose save was definitely refused.
-    // Only edits and installs can be held with an unknown outcome.
+    // Edits, installs and dismissals can be held with an unknown outcome.
     fn retire_in_flight(&mut self) -> Option<Stepped<C>> {
         let call = self.in_flight.take()?;
         let held = self.held().is_some();
@@ -437,6 +459,8 @@ impl<'a, D: StoreDirectory, C> Door<'a, D, C> {
             InFlight::Open(capability) => {
                 collection_answer(capability, CollectionReply::Opened(Err(why)))
             }
+            InFlight::Dismiss if held => Stepped::Dismissed(Dismissed::Unsettled),
+            InFlight::Dismiss => Stepped::Dismissed(Dismissed::Unavailable(self.availability())),
         })
     }
 
@@ -455,6 +479,7 @@ impl<'a, D: StoreDirectory, C> Door<'a, D, C> {
                 }
             },
             Queued::Install(_) => Stepped::Installed(Installed::Unavailable(self.availability())),
+            Queued::Dismiss(_) => Stepped::Dismissed(Dismissed::Unavailable(self.availability())),
         })
     }
 
@@ -515,9 +540,8 @@ impl<'a, D: StoreDirectory, C> Door<'a, D, C> {
         if limit == 0 || matches!(from, Cut::High) {
             return Ok(window);
         }
-        let view = self.writer.window().ok_or(OriginRefusal::Damaged)?;
         let start = match from {
-            Cut::Low => 0,
+            Cut::Low => Start::Low,
             Cut::Before(position) | Cut::After(position) => {
                 let ([Value::Text(order)], [Value::Text(key)]) =
                     (position.order.as_slice(), position.key.as_slice())
@@ -525,17 +549,19 @@ impl<'a, D: StoreDirectory, C> Door<'a, D, C> {
                     unreachable!("the validated cut has one text in each component");
                 };
                 let after = order < key || (order == key && matches!(from, Cut::After(_)));
-                // The view is sorted by key bytes. The text encoding preserves that order.
-                view.partition_point(|row| {
-                    row.key.as_slice() < order.as_bytes() || (after && row.key == order.as_bytes())
-                })
+                if after {
+                    Start::After(order.as_bytes())
+                } else {
+                    Start::At(order.as_bytes())
+                }
             }
             Cut::High => unreachable!("high has no forward rows"),
         };
-        window.rows = view
+        window.rows = self
+            .writer
+            .read(start, limit)
+            .ok_or(OriginRefusal::Damaged)?
             .into_iter()
-            .skip(start)
-            .take(limit)
             .map(|row| self.present(row))
             .collect::<Result<_, _>>()?;
         Ok(window)

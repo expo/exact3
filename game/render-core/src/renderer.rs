@@ -29,6 +29,9 @@ struct LookSource<'a> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RenderCounters {
+    /// Pose endpoints admitted by readers of drawn slots.
+    #[cfg(debug_assertions)]
+    pub drawn_pose_admissions: u64,
     /// Arrival list checks, shelf tests and producer visits, in development builds.
     #[cfg(debug_assertions)]
     pub arrival_work: [u64; 3],
@@ -1218,6 +1221,7 @@ impl Renderer {
         let mut counters = self.counters;
         #[cfg(debug_assertions)]
         {
+            counters.drawn_pose_admissions = self.poses.admissions.get();
             counters.arrival_work = self.arrival_work;
             counters.layer_bytes += self.gpu.layer_bytes;
         }

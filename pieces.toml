@@ -1106,9 +1106,14 @@ seeded = "cargo test -p exact-partition-writer seeded_"
 interface = "engine/partition-writer/src/lib.rs"
 # The one writer of a partition's directory (LLP 1172.026.006 §9 patch 4): the epoch a
 # launch takes, one posted edit at a time, idle maintenance and a reopen at the same epoch.
-# Under the 420 lines §9 plans for the native carrier.
+# §9 planned 420 lines for the whole native carrier; the writer and its thread are over
+# that plan, and each grow pair says what it holds.
 ceiling = 209
-grow = []
+grow = [
+  [351, "The writer on its own named thread (worker.rs, 231 lines): launched there, posted to without blocking through a queue of four, each answer reported once with one coalesced wake, owed slices run before it blocks, a drop that joins. In the writer (+120): a read or open runs before a posted edit that has not started, a busy edit runs the owed slices and once more, the path made absolute at launch, a read above 256 rows refused at post, and the seed arms of each new rule. 209 to 560 counted lines."],
+  [27, "One unit a step and a smaller worker: the writer's Step and its active edit, tended one slice a step with at most one read passing it, replace the owed and stalled flags and the in-step retry loop (lib.rs 329 to 347); one bounded inbox with closed admission until launch, its directory built on the thread from a factory, replaces the channel, its local queue and the probe entry point (worker.rs 231 to 240). 560 to 587 counted lines; about 90 of them are seed arms and test counters that stay beside the decisions they mutate."],
+  [27, "Three slots by kind replace the queues: in the writer (lib.rs 347 to 316) the posted deque, the ordering code, the seeded launch, five seed arms and the path adapter go; in the worker (worker.rs 240 to 298) the slots, a read replaced and answered under the lock that orders every report, the rest after sixteen owed idle slices, a guard that closes admission on every exit, waits that recover a poisoned lock and a drop that releases values after the lock come in. 587 to 614 counted lines."],
+]
 
 [[piece]]
 path = "loop"
@@ -4004,7 +4009,7 @@ seeded = "cargo test -p exact-sync-api seeded_"
 interface = "sync/api/src/lib.rs"
 # The owner's calls and the session of LLP 1203.000 §10: version 1's records, a port and a logic.
 ceiling = 1145
-grow = [[67, "A commit refused as busy is its own answer of the port, the owner and each session call, and recovery goes on with the owner that kept its authority"]]
+grow = [[67, "A commit refused as busy is its own answer of the port, the owner and each session call, and recovery goes on with the owner that kept its authority"], [32, "A read of the view from a place in key order, through the logic, the owner and the session"]]
 
 [[piece]]
 path = "sync/client"
@@ -4013,7 +4018,7 @@ seeded = "cargo test -p exact-sync-search seeded_"
 interface = "sync/api/src/owner.rs"
 # The client logic of LLP 1203.000 §3.3. Its seeds are the search's changed clients.
 ceiling = 548
-grow = []
+grow = [[188, "A read's slice of the view over an interface to the confirmed rows, with the rule written once for both folds"]]
 
 [[piece]]
 path = "sync/search"
@@ -4053,7 +4058,18 @@ seeded = "cargo test -p exact-sync-door"
 interface = "sync/door/src/lib.rs"
 # The synced partition's side of the collection door (LLP 1203.000 §6.1).
 ceiling = 602
-grow = []
+grow = [[21, "A kept refusal dismissed through the door, with its answers at retirement (28), less the order check the writer now makes (7)"]]
+
+[[piece]]
+path = "sync/transport"
+check = "cargo test -p exact-sync-transport"
+# The changed versions are the sections of sync/transport/tests/transport_mutations.patch,
+# each named with the test that refuses it; no command applies them.
+seeded = "cargo test -p exact-sync-transport"
+interface = "sync/transport/src/lib.rs"
+# One exchange of a request's bytes for a reply's, and the development carriage
+# (LLP 1203.000 §5.10).
+ceiling = 159
 
 [[piece]]
 path = "js/builtins/structured-clone"
@@ -4069,4 +4085,12 @@ check = "cargo test --manifest-path game/fixtures/lantern-isle/Cargo.toml"
 seeded = "cargo test --manifest-path game/fixtures/lantern-isle/Cargo.toml seeded_"
 interface = "game/fixtures/lantern-isle/src/lib.rs"
 ceiling = 441
+grow = []
+
+[[piece]]
+path = "game/fixtures/arena-shooter"
+check = "cargo test --manifest-path game/fixtures/arena-shooter/Cargo.toml"
+seeded = "cargo test --manifest-path game/fixtures/arena-shooter/Cargo.toml seeded_"
+interface = "game/fixtures/arena-shooter/src/lib.rs"
+ceiling = 1423
 grow = []

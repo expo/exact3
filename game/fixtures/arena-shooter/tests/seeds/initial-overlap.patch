@@ -1,0 +1,7 @@
+# test: --lib fighter::tests::sweep_from_inside_the_east_wall_hits_at_zero
+--- a/game/fixtures/arena-shooter/src/fighter.rs
++++ b/game/fixtures/arena-shooter/src/fighter.rs
+@@ -96,2 +96,3 @@
+     .pop()
++    .filter(|h| h.distance != 0.)
+ }

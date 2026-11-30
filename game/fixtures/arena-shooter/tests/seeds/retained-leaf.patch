@@ -1,0 +1,19 @@
+# test: --test hitscan ray_tracks_all_240_strafe_positions
+# test: --test hitscan box_faces_interiors_edges_and_corners
+# test: --test hitscan grazing_capsule_miss_and_head_line
+# test: --test weapons splash_reaches_exposed_capsules_including_the_rim
+# test: --test weapons generated_speeds_stop_at_generated_front_faces
+--- a/game/physics/3d/src/geometry/query_shapes.rs
++++ b/game/physics/3d/src/geometry/query_shapes.rs
+@@ -27,4 +27,9 @@
+
+-pub(crate) fn query_leaves(index: &Derived, _: &World, bounds: Aabb, visit: impl FnMut(u32)) {
+-    index.tree.query(bounds, visit);
++pub(crate) fn query_leaves(index: &Derived, _: &World, bounds: Aabb, mut visit: impl FnMut(u32)) {
++    let mut first = true;
++    index.tree.query(bounds, |id| {
++        if !std::mem::take(&mut first) {
++            visit(id);
++        }
++    });
+ }

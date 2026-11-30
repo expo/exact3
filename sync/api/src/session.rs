@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::{
     CallError, Core, Edit, Handle, Inadmissible, Installation, Intent, Limits, NotInstalled,
-    NotKept, NotSaved, Owner, Poll, Port, ViewRow, Write, WrongPeer,
+    NotKept, NotSaved, Owner, Poll, Port, Start, ViewRow, Write, WrongPeer,
 };
 
 const WRONG_PEER_REASON: u8 = 2; // LLP 1203.000 §5.2 refusal packet.
@@ -363,18 +363,25 @@ impl<C: Core, P: Port> Session<C, P> {
         }
     }
 
-    /// The confirmed rows folded with pending actions, from the loaded or certified image.
+    /// The whole folded view of the loaded or certified in-memory holding.
     pub fn window(&self) -> Option<Vec<ViewRow>> {
+        self.view_owner()
+            .map(|owner| ready_answer(owner.first_view()))
+    }
+
+    /// A slice of the loaded or certified view, available when no call is held.
+    pub fn read(&self, start: Start<'_>, limit: usize) -> Option<Vec<ViewRow>> {
+        self.view_owner()
+            .map(|owner| ready_answer(owner.read(start, limit)))
+    }
+
+    fn view_owner(&self) -> Option<&Owner<C, P>> {
         if self.pending.is_some() {
             return None;
         }
         match &self.store {
-            Some(Store::Opened(owner)) => Some(
-                owner
-                    .first_view()
-                    .unwrap_or_else(|_| unreachable!("an opened owner has authority")),
-            ),
-            _ => self.ready().map(|owner| ready_answer(owner.window())),
+            Some(Store::Opened(owner) | Store::Ready(owner)) => Some(owner),
+            _ => None,
         }
     }
 
@@ -655,5 +662,5 @@ impl<C: Core, P: Port> Session<C, P> {
 }
 
 fn ready_answer<T, E>(answer: Result<T, CallError<E>>) -> T {
-    answer.unwrap_or_else(|_| unreachable!("session holds only a certified owner with authority"))
+    answer.unwrap_or_else(|_| unreachable!("session holds only an owner with authority"))
 }

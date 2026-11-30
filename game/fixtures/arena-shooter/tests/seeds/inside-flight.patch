@@ -1,0 +1,8 @@
+# test: --test weapons flight_start_inside_a_wall_explodes_at_the_origin
+--- a/game/fixtures/arena-shooter/src/weapons.rs
++++ b/game/fixtures/arena-shooter/src/weapons.rs
+@@ -278,3 +278,3 @@
+     }
+-    hitscan(w, origin, delta, delta.length(), owner)
++    hitscan(w, origin, delta, delta.length(), owner).filter(|h| h.distance != 0.)
+ }

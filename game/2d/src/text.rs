@@ -691,7 +691,7 @@ impl Kind2d for TextState {
                 value.order,
                 value.layer,
                 pixel,
-                changes.pose(owner).translation.y,
+                changes.translation(owner).y,
             );
             let cache = &mut self.cache;
             let mut parts = Vec::new();

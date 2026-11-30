@@ -1,0 +1,10 @@
+# test: --lib fighter::tests::capsule_upper_hemisphere_misses_a_thin_box
+--- a/game/fixtures/arena-shooter/src/fighter.rs
++++ b/game/fixtures/arena-shooter/src/fighter.rs
+@@ -90,5 +90,5 @@
+             delta,
+         },
+-        filter(layers),
++        filter(layers & !(1 << 30)),
+         1,
+     )

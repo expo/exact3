@@ -16,9 +16,10 @@ use exact_runner::runner::Draws;
 use exact_store_api::{Batch, Bound, Durability, Range, Store, Value};
 use exact_store_file_host::NativeDirectory;
 use exact_store_sqlite::{Sqlite, SqliteDirectory};
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 pub const APP: &str = "dev.exact.notes";
 pub const NAME: &str = "notes";
@@ -52,13 +53,13 @@ component Notes
             button "Remove" press=remove(n.id) aria-label=`Remove ${n.title}` testId=`remove-${n.title}`
 "#;
 
-const VIEWPORT: Viewport = Viewport {
+pub const VIEWPORT: Viewport = Viewport {
     width: 390.,
     height: 384.,
     font: 16.,
 };
 
-struct Fixed;
+pub struct Fixed;
 impl Platform for Fixed {
     fn measure(&self, _: &str, size: f32, _: f32) -> Metrics {
         Metrics {
@@ -82,6 +83,15 @@ pub fn envelope(source: &str) -> Vec<u8> {
 
 /// The partition's catalog as the lowered source declares it, not as the engine reads it.
 pub fn partition(bytes: &[u8]) -> Partition<'static> {
+    Partition {
+        schema: Box::leak(Box::new(descriptor(bytes))),
+        app_id: APP,
+        name: NAME,
+    }
+}
+
+/// The catalog alone, by value, for a launch that owns it.
+pub fn descriptor(bytes: &[u8]) -> Descriptor<'static> {
     let opened = CollectionPlan::decode(bytes, Admission::Open).unwrap();
     let (plan, declaration) = (opened.plan(), opened.declaration());
     let fields: Vec<_> = (plan.type_(declaration.shape).fields.iter())
@@ -110,14 +120,9 @@ pub fn partition(bytes: &[u8]) -> Partition<'static> {
         }],
         prefix_len: 0,
     }]));
-    let schema = Box::leak(Box::new(Descriptor {
+    Descriptor {
         sources: &[],
         collections,
-    }));
-    Partition {
-        schema,
-        app_id: APP,
-        name: NAME,
     }
 }
 
@@ -136,6 +141,8 @@ pub struct Counts {
     pub relaxed: usize,
     pub maintains: usize,
     pub spaces: usize,
+    /// Calls of `opened_durable`, which an engine makes once at its construction.
+    pub durables: usize,
 }
 
 impl std::ops::Sub for Counts {
@@ -154,6 +161,7 @@ impl std::ops::Sub for Counts {
             relaxed: self.relaxed - before.relaxed,
             maintains: self.maintains - before.maintains,
             spaces: self.spaces - before.spaces,
+            durables: self.durables - before.durables,
         }
     }
 }
@@ -178,10 +186,10 @@ pub enum Fault {
     MaintainBusy,
     /// The next maintenance slice is refused as superseded, doing nothing.
     MaintainSuperseded,
+    /// The next maintenance slice reports a host failure, doing nothing.
+    MaintainLost,
     /// The next commit reports a host failure and writes nothing.
     LostCommit,
-    /// The next open, or take of the next epoch, reports a host failure.
-    OpenFails,
 }
 
 /// A mutation of the directory or its handles, for a seed. It holds until cleared.
@@ -197,6 +205,13 @@ pub enum Mutation {
     ReadsAll,
     /// Each maintenance slice also reads one key and the store's space.
     MaintainReads,
+    /// A range that returned an entry is followed by one more seek.
+    ExtraSeek,
+    /// A handle is kept open when it is dropped, holding the lease: a fence that keeps it.
+    KeepsHandle,
+    /// The directory is opened by its path relative to the working directory at the take
+    /// of the next epoch: a writer that kept a relative path.
+    Relative,
 }
 
 #[derive(Default)]
@@ -209,6 +224,71 @@ pub struct Meter {
     pub relax: bool,
     /// Every epoch an open was accepted at.
     opened: Vec<Epoch>,
+    /// Under [`Mutation::Relative`], the path the take of the next epoch was given,
+    /// relative to the working directory then.
+    relative: Option<PathBuf>,
+    /// One letter per store call, in order: get `g`, gather `G`, range `r`, commit `c`,
+    /// maintenance `m`, the take of the next epoch `n`; `b` after a commit refused busy, and
+    /// `x` when a handle is released.
+    pub log: String,
+    /// The next call of this letter waits at the gate.
+    pub hold: Option<(char, Arc<Gate>)>,
+    /// The next this many commits are refused busy, writing nothing.
+    pub busy: usize,
+    /// The next this many maintenance slices report more owed.
+    pub owe: usize,
+    /// The name of the thread each open and take of the next epoch ran on.
+    pub threads: Vec<String>,
+}
+
+/// A store call held until the test opens the gate; the caller is inside it meanwhile.
+#[derive(Default)]
+pub struct Gate {
+    /// Whether a call reached the gate, and whether it is open.
+    state: Mutex<(bool, bool)>,
+    changed: std::sync::Condvar,
+}
+
+impl Gate {
+    fn pass(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.0 = true;
+        self.changed.notify_all();
+        while !state.1 {
+            state = self.changed.wait(state).unwrap();
+        }
+    }
+
+    /// Wait until a call reaches the gate; false after a bound that only ends a test that
+    /// would otherwise hang.
+    pub fn entered(&self) -> bool {
+        let state = self.state.lock().unwrap();
+        let bound = crate::session_tests::BOUND;
+        let wait = self.changed.wait_timeout_while(state, bound, |s| !s.0);
+        wait.unwrap().0 .0
+    }
+
+    pub fn open(&self) {
+        self.state.lock().unwrap().1 = true;
+        self.changed.notify_all();
+    }
+}
+
+/// A held gate, opened when the guard is dropped on any exit path, so a thread parked at
+/// it is never left behind a test that returned early.
+pub struct Held(pub Arc<Gate>);
+
+impl std::ops::Deref for Held {
+    type Target = Gate;
+    fn deref(&self) -> &Gate {
+        &self.0
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.open();
+    }
 }
 
 impl Meter {
@@ -273,12 +353,12 @@ impl Backing for Native {
 }
 
 /// Work run once, after the directory next gives out the next epoch or closes a handle.
-pub type Hook = Rc<RefCell<Option<Box<dyn FnOnce()>>>>;
+pub type Hook = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 
 /// A store directory with its calls counted.
 pub struct Dir<B = Lite> {
-    pub meter: Rc<RefCell<Meter>>,
-    pub backing: Rc<B>,
+    pub meter: Arc<Mutex<Meter>>,
+    pub backing: Arc<B>,
     pub between: Hook,
 }
 
@@ -302,21 +382,50 @@ impl<B> Clone for Dir<B> {
     }
 }
 
+impl<B: Backing> Dir<B> {
+    /// A directory over a backing of its own, built where it is called, which shares this
+    /// one's counts, log, gates and hook: the worker builds it on its thread.
+    pub fn fresh(&self) -> impl FnOnce() -> Dir<B> + Send + 'static {
+        let (meter, between) = (self.meter.clone(), self.between.clone());
+        move || Dir {
+            meter,
+            backing: Default::default(),
+            between,
+        }
+    }
+}
+
 impl<B> Dir<B> {
     pub fn counts(&self) -> Counts {
-        self.meter.borrow().counts
+        self.meter.lock().unwrap().counts
     }
 
     pub fn arm(&self, fault: Fault) {
-        self.meter.borrow_mut().fault = fault;
+        self.meter.lock().unwrap().fault = fault;
     }
 
     pub fn mutate(&self, mutation: Mutation) {
-        self.meter.borrow_mut().mutation = mutation;
+        self.meter.lock().unwrap().mutation = mutation;
+    }
+
+    /// Hold the next call of `kind` (a letter of the log) until the gate opens.
+    pub fn hold(&self, kind: char) -> Held {
+        let gate = Arc::new(Gate::default());
+        self.meter.lock().unwrap().hold = Some((kind, gate.clone()));
+        Held(gate)
+    }
+
+    /// Append `mark` to the log: an event of the test's, ordered among the store's calls.
+    pub fn mark(&self, mark: char) {
+        self.meter.lock().unwrap().log.push(mark);
+    }
+
+    pub fn log(&self) -> String {
+        self.meter.lock().unwrap().log.clone()
     }
 
     fn between(&self) {
-        let hook = self.between.borrow_mut().take();
+        let hook = self.between.lock().unwrap().take();
         if let Some(hook) = hook {
             hook();
         }
@@ -324,25 +433,78 @@ impl<B> Dir<B> {
 }
 
 pub struct Handle<H> {
-    inner: H,
-    meter: Rc<RefCell<Meter>>,
+    /// None only once closed.
+    inner: Option<H>,
+    meter: Arc<Mutex<Meter>>,
+    _release: Release,
+}
+
+impl<H> Handle<H> {
+    fn call(&self, kind: char) {
+        call(&self.meter, kind);
+    }
+
+    fn inner(&self) -> &H {
+        self.inner.as_ref().expect("an open handle")
+    }
+}
+
+impl<H> Drop for Handle<H> {
+    fn drop(&mut self) {
+        if self.meter.lock().unwrap().mutation == Mutation::KeepsHandle {
+            std::mem::forget(self.inner.take());
+        }
+    }
+}
+
+/// Logs `x` when its handle is released, after the handle's store is dropped or closed.
+pub struct Release(Arc<Mutex<Meter>>);
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().log.push('x');
+    }
+}
+
+/// Log a call of `kind`, and wait at the gate if it is held.
+fn call(meter: &Mutex<Meter>, kind: char) {
+    let mut meter = meter.lock().unwrap();
+    meter.log.push(kind);
+    let gate = match &meter.hold {
+        Some((held, _)) if *held == kind => meter.hold.take().map(|(_, gate)| gate),
+        _ => None,
+    };
+    drop(meter);
+    if let Some(gate) = gate {
+        gate.pass();
+    }
+}
+
+fn thread_name() -> String {
+    std::thread::current()
+        .name()
+        .unwrap_or("unnamed")
+        .to_owned()
 }
 
 impl<B: Backing> StoreDirectory for Dir<B> {
     type Handle = Handle<B::Inner>;
 
     fn open(&self, dir: &Path, epoch: Epoch) -> Result<Self::Handle, Refusal> {
-        let mut meter = self.meter.borrow_mut();
+        let mut meter = self.meter.lock().unwrap();
         meter.counts.opens += 1;
+        meter.threads.push(thread_name());
         // A fence belongs to the handle that failed; a reopened one starts clean.
         meter.fenced = false;
         let mutation = meter.mutation;
         let seen = meter.opened.contains(&epoch);
-        if meter.take(&[Fault::OpenFails]) == Fault::OpenFails {
-            return Err(Refusal::HostFailure("injected at an open".into()));
-        }
         drop(meter);
         let epoch = epoch + u64::from(mutation == Mutation::OpenAdvances && seen);
+        let relative = self.meter.lock().unwrap().relative.clone();
+        let dir = match (mutation, &relative) {
+            (Mutation::Relative, Some(relative)) => relative.as_path(),
+            _ => dir,
+        };
         let directory = self.backing.directory();
         let inner = match directory.open(dir, epoch) {
             Err(Refusal::Superseded { recorded, .. }) if mutation == Mutation::Steals => {
@@ -350,30 +512,44 @@ impl<B: Backing> StoreDirectory for Dir<B> {
             }
             inner => inner,
         }?;
-        self.meter.borrow_mut().opened.push(epoch);
+        self.meter.lock().unwrap().opened.push(epoch);
         Ok(Handle {
-            inner,
+            inner: Some(inner),
             meter: self.meter.clone(),
+            _release: Release(self.meter.clone()),
         })
     }
 
     fn open_next(&self, dir: &Path) -> Result<(Self::Handle, Epoch), Refusal> {
-        let mut meter = self.meter.borrow_mut();
+        call(&self.meter, 'n');
+        let mut meter = self.meter.lock().unwrap();
         meter.counts.nexts += 1;
+        meter.threads.push(thread_name());
         meter.fenced = false;
-        if meter.take(&[Fault::OpenFails]) == Fault::OpenFails {
-            return Err(Refusal::HostFailure("injected at an open".into()));
+        if meter.mutation == Mutation::Relative {
+            let here = std::env::current_dir().unwrap();
+            meter.relative = dir.strip_prefix(here).ok().map(Path::to_owned);
         }
         drop(meter);
         let (inner, epoch) = self.backing.directory().open_next(dir)?;
-        self.meter.borrow_mut().opened.push(epoch);
+        self.meter.lock().unwrap().opened.push(epoch);
         let meter = self.meter.clone();
         self.between();
-        Ok((Handle { inner, meter }, epoch))
+        let _release = Release(meter.clone());
+        Ok((
+            Handle {
+                inner: Some(inner),
+                meter,
+                _release,
+            },
+            epoch,
+        ))
     }
 
-    fn close(&self, store: Self::Handle) -> Result<(), Refusal> {
-        let closed = self.backing.directory().close(store.inner);
+    fn close(&self, mut store: Self::Handle) -> Result<(), Refusal> {
+        let inner = store.inner.take().expect("an open handle");
+        let closed = self.backing.directory().close(inner);
+        drop(store);
         self.between();
         closed
     }
@@ -384,25 +560,32 @@ impl<B: Backing> StoreDirectory for Dir<B> {
 }
 
 impl<H: Store> Store for Handle<H> {
+    fn opened_durable(&self) -> bool {
+        self.meter.lock().unwrap().counts.durables += 1;
+        self.inner().opened_durable()
+    }
+
     fn get(&self, key: &[u8]) -> Result<Option<Value>, Refusal> {
-        let mut meter = self.meter.borrow_mut();
+        self.call('g');
+        let mut meter = self.meter.lock().unwrap();
         meter.counts.gets += 1;
         if meter.take(&[Fault::GetFails]) == Fault::GetFails {
             return Err(Refusal::HostFailure("injected at a get".into()));
         }
         drop(meter);
-        self.inner.get(key)
+        self.inner().get(key)
     }
 
     fn get_many(&self, keys: &[&[u8]]) -> Result<Vec<Option<Value>>, Refusal> {
-        let mut meter = self.meter.borrow_mut();
+        self.call('G');
+        let mut meter = self.meter.lock().unwrap();
         meter.counts.gathers += 1;
         meter.counts.gathered += keys.len();
         if meter.take(&[Fault::GatherFails]) == Fault::GatherFails {
             return Err(Refusal::HostFailure("injected at a gather".into()));
         }
         drop(meter);
-        self.inner.get_many(keys)
+        self.inner().get_many(keys)
     }
 
     fn range(
@@ -410,21 +593,35 @@ impl<H: Store> Store for Handle<H> {
         range: Range<'_>,
         visit: &mut dyn FnMut(&[u8], &[u8]) -> bool,
     ) -> Result<(), Refusal> {
-        self.meter.borrow_mut().counts.ranges += 1;
+        self.call('r');
+        self.meter.lock().unwrap().counts.ranges += 1;
         let entries = Cell::new(0);
-        let result = self.inner.range(range, &mut |key, value| {
+        let result = self.inner().range(range, &mut |key, value| {
             entries.set(entries.get() + 1);
             visit(key, value)
         });
-        self.meter.borrow_mut().counts.entries += entries.get();
+        let mut meter = self.meter.lock().unwrap();
+        meter.counts.entries += entries.get();
+        if meter.mutation == Mutation::ExtraSeek && entries.get() > 0 {
+            meter.counts.ranges += 1;
+            drop(meter);
+            self.inner()
+                .range(Range { limit: 1, ..ALL }, &mut |_, _| false)?;
+        }
         result
     }
 
     fn commit(&mut self, batch: &Batch, durability: Durability) -> Result<(), Refusal> {
-        let mut meter = self.meter.borrow_mut();
+        self.call('c');
+        let mut meter = self.meter.lock().unwrap();
         match durability {
             Durability::Strict => meter.counts.strict += 1,
             Durability::Relaxed => meter.counts.relaxed += 1,
+        }
+        if meter.busy > 0 {
+            meter.busy -= 1;
+            meter.log.push('b');
+            return Err(Refusal::Busy);
         }
         let failure = || Refusal::HostFailure("injected after the commit".into());
         if meter.fenced {
@@ -447,12 +644,22 @@ impl<H: Store> Store for Handle<H> {
             Fault::LostCommit => return Err(Refusal::HostFailure("injected, unwritten".into())),
             Fault::Unwritten => return Ok(()),
             Fault::FailAfterCommit => {
-                self.inner.commit(batch, durability)?;
+                self.inner
+                    .as_mut()
+                    .expect("an open handle")
+                    .commit(batch, durability)?;
                 meter.fenced = true;
                 return Err(failure());
             }
-            _ => self.inner.commit(batch, durability),
+            _ => self
+                .inner
+                .as_mut()
+                .expect("an open handle")
+                .commit(batch, durability),
         };
+        if result == Err(Refusal::Busy) {
+            meter.log.push('b');
+        }
         drop(meter);
         if reads_all && result.is_ok() {
             self.range(ALL, &mut |_, _| true)?;
@@ -461,11 +668,20 @@ impl<H: Store> Store for Handle<H> {
     }
 
     fn maintain(&mut self) -> Result<bool, Refusal> {
-        let mut meter = self.meter.borrow_mut();
+        self.call('m');
+        let mut meter = self.meter.lock().unwrap();
         meter.counts.maintains += 1;
+        let more = meter.owe > 0;
+        meter.owe = meter.owe.saturating_sub(1);
         let reads = meter.mutation == Mutation::MaintainReads;
-        match meter.take(&[Fault::MaintainBusy, Fault::MaintainSuperseded]) {
+        let slices = [
+            Fault::MaintainBusy,
+            Fault::MaintainSuperseded,
+            Fault::MaintainLost,
+        ];
+        match meter.take(&slices) {
             Fault::MaintainBusy => return Err(Refusal::Busy),
+            Fault::MaintainLost => return Err(Refusal::HostFailure("injected at a slice".into())),
             Fault::MaintainSuperseded => {
                 let superseded = Refusal::Superseded {
                     requested: 1,
@@ -480,25 +696,84 @@ impl<H: Store> Store for Handle<H> {
             self.get(b"probe")?;
             self.space()?;
         }
-        self.inner.maintain()
+        Ok(self.inner.as_mut().expect("an open handle").maintain()? || more)
     }
 
     fn space(&self) -> Result<exact_store_api::Space, Refusal> {
-        self.meter.borrow_mut().counts.spaces += 1;
-        self.inner.space()
+        self.meter.lock().unwrap().counts.spaces += 1;
+        self.inner().space()
     }
 }
 
-/// A mutation of the writer, for a seed: the two that no directory or handle double can
-/// express, because each is a decision the writer makes before or after the store's call.
+/// A mutation of the writer, for a seed: the decisions no double of the store, the
+/// directory factory or the reply closure can reach (which work runs next, whether a busy
+/// edit is retried, the read limit at post, the join, blocking with slices owed), and a
+/// delivery double's altered reply.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Seed {
     #[default]
     None,
-    /// A refused edit is answered committed when a maintenance slice then succeeds.
+    /// The test's delivery answers a refused edit committed when a maintenance slice
+    /// then succeeds.
     MaintenanceAnswers,
-    /// The partition is not admitted before the directory is opened.
-    Unchecked,
+    /// A read waits behind the posted edit.
+    OldestFirst,
+    /// An edit its store refused busy is answered without the slices and the retry.
+    NoRetry,
+    /// A read of any length is posted.
+    NoReadLimit,
+    /// The worker blocks for the next post with maintenance owed.
+    BlockOwed,
+    /// Any number of reads pass a posted edit.
+    ReadsPass,
+    /// Dropping the worker does not wait for its thread.
+    Detach,
+    /// The worker's thread ends without closing admission.
+    Unguarded,
+    /// A slice that reports nothing more owed, a refused one included, spends the busy
+    /// edit's whole allowance.
+    SpendAll,
+    /// The worker never rests between idle slices that report more owed.
+    Restless,
+}
+
+impl Seed {
+    /// Whether an open or a read has passed the posted edit, under this seed.
+    pub fn passed(self, passed: bool, edit: bool) -> bool {
+        match self {
+            Self::ReadsPass => false,
+            Self::OldestFirst => edit,
+            _ => passed,
+        }
+    }
+
+    /// The slices still allowed after one that reported `more`, under this seed.
+    pub fn spent(self, left: usize, more: bool) -> usize {
+        match (self, more) {
+            (Self::SpendAll, false) => 0,
+            _ => left,
+        }
+    }
+
+    /// Whether a post of `work` is refused, under this seed.
+    pub fn admissible(self, admitted: Result<(), Refused>) -> Result<(), Refused> {
+        match self {
+            Self::NoReadLimit => Ok(()),
+            _ => admitted,
+        }
+    }
+}
+
+/// A writer launched over `dir`, with `seed` armed.
+pub fn seeded<'a, D: StoreDirectory, C>(
+    dir: D,
+    path: &Path,
+    partition: Partition<'a>,
+    seed: Seed,
+) -> Result<Writer<'a, D, C>, Refused> {
+    let mut writer = Writer::launch(dir, path, partition)?;
+    writer.seed = seed;
+    Ok(writer)
 }
 
 /// The reply a seeded writer gives instead of `reply`.
@@ -523,6 +798,17 @@ pub fn seeded_reply<S: Store>(
             },
         })),
         _ => reply,
+    }
+}
+
+/// Step until the writer answers, or waits for a post.
+pub fn answer<D: StoreDirectory, C>(writer: &mut Writer<'_, D, C>) -> Option<Answer<C>> {
+    loop {
+        match writer.step() {
+            Step::Answered(answer) => return Some(answer),
+            Step::Ran | Step::Owed => continue,
+            Step::Idle => return None,
+        }
     }
 }
 
@@ -564,6 +850,9 @@ pub struct Launch<B: Backing = Lite> {
     pub writer: Writer<'static, Dir<B>, CollectionCapability>,
     /// Every reply the writer gave, in order.
     pub replies: Vec<CollectionReply>,
+    /// The delivery's seed: [`Seed::MaintenanceAnswers`] alters a reply before it is
+    /// delivered.
+    seed: Seed,
 }
 
 impl<B: Backing> Launch<B> {
@@ -573,7 +862,7 @@ impl<B: Backing> Launch<B> {
     }
 
     pub fn seeded(dir: &Dir<B>, path: &Path, bytes: &[u8], draws: Draws, seed: Seed) -> Self {
-        let writer = Writer::seeded(dir.clone(), path, partition(bytes), seed).unwrap();
+        let writer = seeded(dir.clone(), path, partition(bytes), Seed::None).unwrap();
         let origin = Origin {
             app_id: APP.into(),
             epoch: writer.epoch(),
@@ -585,6 +874,7 @@ impl<B: Backing> Launch<B> {
             engine,
             writer,
             replies: Vec::new(),
+            seed,
         };
         launch.engine.open("/").unwrap();
         launch.present();
@@ -592,11 +882,7 @@ impl<B: Backing> Launch<B> {
     }
 
     pub fn present(&mut self) {
-        while let Some(revision) = self.engine.take_revision().unwrap() {
-            let h = revision.header;
-            let shown = Acknowledgement::new(h.session, h.revision, h.generation);
-            assert_eq!(self.engine.acknowledge(shown), Verdict::Accepted);
-        }
+        present(&mut self.engine);
     }
 
     /// Post every released item, step the writer and deliver each answer, until no work
@@ -608,10 +894,15 @@ impl<B: Backing> Launch<B> {
             if work.is_empty() {
                 return verdicts;
             }
+            let mut replaced = Vec::new();
             for item in work {
-                self.writer.post(Posted::Origin(item)).unwrap();
+                replaced.extend(self.writer.post(Posted::Origin(item)).unwrap());
             }
-            while let Some(Answer::Origin { capability, reply }) = self.writer.step() {
+            let mut replaced = replaced.into_iter();
+            while let Some(Answer::Origin { capability, reply }) =
+                (replaced.next()).or_else(|| answer(&mut self.writer))
+            {
+                let reply = seeded_reply(self.seed, self.writer.engine.as_mut(), reply);
                 self.replies.push(reply.clone());
                 verdicts.push(self.engine.deliver_collection(&capability, reply));
                 self.present();
@@ -619,54 +910,75 @@ impl<B: Backing> Launch<B> {
         }
     }
 
-    pub fn node(&mut self, id: &str) -> Option<Node> {
-        match self.engine.sync(Question::Find { test_id: id.into() }) {
-            Ok(Answered::Node(node)) => node,
-            other => panic!("find {id}: {other:?}"),
-        }
-    }
-
     pub fn press(&mut self, id: &str) -> Verdict {
-        let node = self.node(id).unwrap_or_else(|| panic!("no node {id}"));
-        assert_eq!(self.engine.post(Event::Press { node }), Verdict::Queued);
-        let verdict = self.engine.run();
-        self.present();
-        verdict
+        press(&mut self.engine, id)
     }
 
     pub fn type_draft(&mut self, text: &str) {
-        let node = self.node("draft").expect("draft field");
-        let event = Event::Text {
-            node,
-            text: text.into(),
-        };
-        assert_eq!(self.engine.post(event), Verdict::Queued);
-        assert_eq!(self.engine.run(), Verdict::Accepted);
-        self.present();
+        type_draft(&mut self.engine, text);
     }
 
-    /// The presented window, as (key, title) pairs in order.
     pub fn window(&self) -> Vec<(String, String)> {
-        let runner = self.engine.runner().expect("open");
-        let Some(PlanValue::List(rows)) = runner.slot(NAME) else {
-            panic!("the window is a list");
-        };
-        rows.iter()
-            .map(|row| {
-                let PlanValue::Record(fields) = row else {
-                    panic!("a row")
-                };
-                (
-                    fields[0].as_str().unwrap().to_owned(),
-                    fields[1].as_str().unwrap().to_owned(),
-                )
-            })
-            .collect()
+        window(&self.engine)
     }
 
     pub fn seq(&self) -> Option<u64> {
         self.engine.head().map(|head| head.seq)
     }
+}
+
+/// Take and acknowledge every revision the engine has.
+pub fn present(engine: &mut Collecting) {
+    while let Some(revision) = engine.take_revision().unwrap() {
+        let h = revision.header;
+        let shown = Acknowledgement::new(h.session, h.revision, h.generation);
+        assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+    }
+}
+
+pub fn node(engine: &mut Collecting, id: &str) -> Option<Node> {
+    match engine.sync(Question::Find { test_id: id.into() }) {
+        Ok(Answered::Node(node)) => node,
+        other => panic!("find {id}: {other:?}"),
+    }
+}
+
+pub fn press(engine: &mut Collecting, id: &str) -> Verdict {
+    let node = node(engine, id).unwrap_or_else(|| panic!("no node {id}"));
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    let verdict = engine.run();
+    present(engine);
+    verdict
+}
+
+pub fn type_draft(engine: &mut Collecting, text: &str) {
+    let node = node(engine, "draft").expect("draft field");
+    let event = Event::Text {
+        node,
+        text: text.into(),
+    };
+    assert_eq!(engine.post(event), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    present(engine);
+}
+
+/// The presented window, as (key, title) pairs in order.
+pub fn window(engine: &Collecting) -> Vec<(String, String)> {
+    let runner = engine.runner().expect("open");
+    let Some(PlanValue::List(rows)) = runner.slot(NAME) else {
+        panic!("the window is a list");
+    };
+    rows.iter()
+        .map(|row| {
+            let PlanValue::Record(fields) = row else {
+                panic!("a row")
+            };
+            (
+                fields[0].as_str().unwrap().to_owned(),
+                fields[1].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
 }
 
 /// The independent model: titles by key, ascending, from the draws and the typed text.

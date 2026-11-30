@@ -1373,7 +1373,7 @@ fn sync_parts(
             sprite,
             extra,
             extras.as_deref(),
-            changes.pose(owner).translation.y,
+            changes.translation(owner).y,
         );
     }
     if let Some(extras) = extras {
@@ -1387,8 +1387,9 @@ fn sync_parts(
         return;
     }
     #[cfg(debug_assertions)]
-    for (owner, pose) in changes.changed_poses() {
-        state.rekey_owner_y(extras.as_deref(), out, owner, pose.translation.y, false);
+    for (owner, _) in changes.changed_poses() {
+        let y = changes.translation(owner).y;
+        state.rekey_owner_y(extras.as_deref(), out, owner, y, false);
     }
 }
 

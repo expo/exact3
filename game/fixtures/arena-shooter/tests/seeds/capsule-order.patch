@@ -1,0 +1,32 @@
+# test: --test hitscan nearer_capsule_answers_from_either_end_of_the_line
+--- a/game/fixtures/arena-shooter/src/weapons.rs
++++ b/game/fixtures/arena-shooter/src/weapons.rs
+@@ -90,4 +90,26 @@
+ pub fn hitscan(w: &World, origin: Vec3, direction: Vec3, range: f32, owner: u8) -> Option<Shot> {
+-    let h = physics::ray_first(w, origin, direction, range, filter(!(1u32 << owner)))
+-        .expect("arena ray")?;
++    let list = physics::query(
++        w,
++        physics::Query::Ray {
++            origin,
++            direction,
++            max_distance: range,
++        },
++        filter(!(1u32 << owner)),
++        2,
++    )
++    .unwrap();
++    let mut h = *list.first()?;
++    if w.has::<Fighter>(h.body.to_entity()) {
++        if let Some(second) = list.get(1).filter(|other| {
++            w.has::<Fighter>(other.body.to_entity())
++                && w.require::<Transform>(other.body.to_entity())
++                    .0
++                    .translation
++                    .z
++                    > w.require::<Transform>(h.body.to_entity()).0.translation.z
++        }) {
++            h = *second;
++        }
++    }
+     let body = h.body.to_entity();

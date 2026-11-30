@@ -121,7 +121,7 @@ impl Kind2d for ShapesState {
         out: &mut Records<'_>,
     ) {
         for (owner, shape) in changes.of::<Shape>() {
-            state.sync_shape(out, owner, shape, pixel, changes.pose(owner).translation.y);
+            state.sync_shape(out, owner, shape, pixel, changes.translation(owner).y);
         }
     }
 }
