@@ -49,7 +49,9 @@ pub(super) enum Step {
     Cold,
 }
 
-#[inline(always)]
+// The unoptimized step has large temporaries. Keep them off the dispatcher's
+// stack when a runtime call can reenter it.
+#[cfg_attr(not(debug_assertions), inline(always))]
 pub(super) fn step<const FETCH: bool, const VALUE: bool, const OBJECT: bool, R: RegAccess>(
     word: Word,
     regs: &mut R,
