@@ -1,0 +1,251 @@
+//! Every program answers as `js/vm` answers it, under every configuration;
+//! a block's fuel stops a run at the instruction a unit an instruction
+//! stops it at; a collection at any point it may start changes no answer;
+//! and a fork is the realm it was copied from.
+use exact_js_floor::heap::{Status, Vm};
+use exact_js_floor::value::*;
+use exact_js_floor::Config;
+use exact_js_syntax::Mode;
+use exact_js_vm::Realm;
+use exact_js_vm_api::bytecode::BytecodeArtifact;
+use exact_js_vm_api::*;
+
+struct Local;
+impl Host for Local {
+    fn post(&mut self, _: RequestId, _: u32, _: Vec<HostArg>) {
+        panic!("unexpected effect")
+    }
+    fn call_sync(&mut self, op: u32, _: Vec<HostArg>) -> Result<HostValue, String> {
+        panic!("unexpected synchronous host operation {op}")
+    }
+}
+
+const PRELUDE: &str = "const opaqueCells=[];
+function opaque(x){opaqueCells.push(x);return opaqueCells[opaqueCells.length-1]}
+";
+/// (name, module prelude, the body of `main`); `N` is the iteration count.
+const KERNELS: &[(&str, &str, &str)] = &[
+    ("loop", "", "let s=0;for(let i=0;i<N;i++){s+=i&1}return s"),
+    ("add", "", "let s=0;for(let i=0;i<N;i++){s+=i}return s"),
+    ("arith", "", "let s=0;for(let i=1;i<N;i++){s+=(i*3-i/2)%7+(i<<2)-(i>>1)+(i^5)+(i|3)}return s"),
+    ("call0", "const f=opaque(function(){return 1});", "let s=0;for(let i=0;i<N;i++){s+=f()}return s"),
+    ("call1", "const f=opaque(function(a){return a});", "let s=0;for(let i=0;i<N;i++){s+=f(i&1)}return s"),
+    ("call3", "const f=opaque(function(a,b,c){return c});", "let s=0;for(let i=0;i<N;i++){s+=f(0,0,i&1)}return s"),
+    (
+        "call8",
+        "const f=opaque(function(a,b,c,d,e,g,h,j){return j});",
+        "let s=0;for(let i=0;i<N;i++){s+=f(0,0,0,0,0,0,0,i&1)}return s",
+    ),
+    ("fewer", "const f=opaque(function(a,b,c){return c===undefined?1:2});", "let s=0;for(let i=0;i<N;i++){s+=f(i)}return s"),
+    ("method", "class C{m(){return 1}} const o=opaque(new C());", "let s=0;for(let i=0;i<N;i++){s+=o.m()}return s"),
+    ("new", "class C{constructor(v){this.v=v}} const K=opaque(C);", "let s=0;for(let i=0;i<N;i++){s+=new K(i&1).v}return s"),
+    ("typeof", "const o=opaque({});", "let s=0;const q=o;for(let i=0;i<N;i++){if(typeof q==='object')s+=1}return s"),
+    ("read", "const o=opaque({a:1});", "let s=0;const q=o;for(let i=0;i<N;i++){s+=q.a}return s"),
+    (
+        "read3",
+        "const os=opaque([{a:1,b:0},{a:1,b:0},{a:1,b:0}]);",
+        "let s=0;for(let i=0;i<N;i++){s+=os[i%3].a}return s",
+    ),
+    (
+        "write",
+        "const os=opaque([{a:0,b:0},{a:0,b:0},{a:0,b:0}]);",
+        "let s=0;for(let i=0;i<N;i++){const o=os[i%3];o.a=i&1;s+=o.a}return s",
+    ),
+    ("element", "const ring=opaque([0,0,0,0,0,0,0,0]);", "let s=0;for(let i=0;i<N;i++){ring[i&7]=i&1;s+=ring[i&7]}return s"),
+    ("closure", "function mk(k){return function(){return k}} const f=opaque(mk(1));", "let s=0;for(let i=0;i<N;i++){s+=f()}return s"),
+    ("object", "let last=null;", "let s=0;for(let i=0;i<N;i++){const o={a:i&1,b:1,c:2,d:3};if(o!==last)s+=o.a+o.d-3;last=o}return s"),
+    ("array", "let last=null;", "let s=0;for(let i=0;i<N;i++){const a=[i&1,2,3,4];if(a!==last)s+=a[0]+a.length-4;last=a}return s"),
+    ("cell", "", "let s=0;for(let i=0;i<N;i++){let k=i&1;const g=function(){return k};s+=g()}return s"),
+    ("grow", "", "const a=[];for(let i=0;i<N;i++){a.push({v:i})}let s=0;for(let i=0;i<N;i++){s+=a[i].v}return s"),
+    ("text", "", "let s='';for(let i=0;i<50;i++){s=s+'ab'}return s.length+(s==='abab'?1:0)"),
+    ("catch", "function t(i){if(i&1)throw i;return 1}", "let s=0;for(let i=0;i<N;i++){try{s+=t(i)}catch(e){s+=e}}return s"),
+];
+
+fn source(k: &(&str, &str, &str), n: usize) -> String {
+    format!(
+        "{PRELUDE}{}\nfunction main(){{{}}}\nexport {{ main }};\n",
+        k.1,
+        k.2.replace('N', &n.to_string())
+    )
+}
+fn artifact(src: &str) -> BytecodeArtifact {
+    let m = exact_js_syntax::parse(src, Mode::Module, &Default::default()).unwrap();
+    exact_js_compile::compile_artifact(&m).unwrap()
+}
+/// The answer `js/vm` gives, the call made twice as a warm reading makes it.
+fn reference(src: &str) -> f64 {
+    let (_, p) =
+        exact_js_compile::compile_and_verify::<Realm>(src, Mode::Module, &Default::default())
+            .unwrap();
+    let limits = Limits {
+        heap_bytes: 64 << 20,
+        call_fuel: 2_000_000_000,
+        ..Default::default()
+    };
+    let mut r = Realm::new(limits, Default::default());
+    r.load(p).unwrap();
+    let mut answer = f64::NAN;
+    for _ in 0..2 {
+        match r.start_call("main", &[], &[], &Shape::Number, &mut Local) {
+            CallOutcome::Settled(Ok(Value::Number(n))) => answer = n,
+            e => panic!("{e:?}"),
+        }
+    }
+    answer
+}
+unsafe fn realm(a: &BytecodeArtifact, config: Config) -> Box<Vm> {
+    let mut vm = Vm::new(64 << 17);
+    config.install(&mut vm);
+    vm.load(a, config.options());
+    vm.fuel = 2_000_000_000;
+    vm
+}
+unsafe fn twice(vm: &mut Vm) -> f64 {
+    let mut answer = f64::NAN;
+    for _ in 0..2 {
+        answer = to_f64(
+            vm.run_export("main", &[])
+                .unwrap_or_else(|e| panic!("{e:?}")),
+        );
+    }
+    answer
+}
+fn configs() -> Vec<Config> {
+    let mut out = vec![];
+    for threaded in [false, true] {
+        for fuel in 0..4 {
+            for (mem, roots) in [(false, 0), (true, 0), (false, 1), (true, 1), (true, 2)] {
+                out.push(Config {
+                    fuel,
+                    mem,
+                    roots,
+                    count: false,
+                    threaded,
+                });
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn every_kernel_answers_as_the_vm_does() {
+    for k in KERNELS {
+        let src = source(k, 3000);
+        let expected = reference(&src);
+        let a = artifact(&src);
+        for config in configs() {
+            // SAFETY: each realm is used on this thread alone.
+            let got = unsafe { twice(&mut realm(&a, config)) };
+            assert_eq!(got, expected, "{} under {config:?}", k.0);
+        }
+    }
+}
+
+#[test]
+fn a_collection_at_any_start_changes_no_answer() {
+    for k in KERNELS {
+        let src = source(k, 3000);
+        let expected = reference(&src);
+        let a = artifact(&src);
+        for roots in [1, 2] {
+            for threaded in [false, true] {
+                let config = Config {
+                    fuel: 0,
+                    mem: true,
+                    roots,
+                    count: false,
+                    threaded,
+                };
+                // SAFETY: each realm is used on this thread alone.
+                unsafe {
+                    let mut vm = realm(&a, config);
+                    vm.stress_words = 24;
+                    exact_js_floor::gc::set_limit(&mut vm);
+                    assert_eq!(twice(&mut vm), expected, "{} under {config:?}", k.0);
+                    if matches!(k.0, "object" | "array" | "new" | "cell" | "grow") {
+                        assert!(vm.collections > 100, "{}: {}", k.0, vm.collections);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn block_fuel_stops_where_a_unit_an_instruction_stops() {
+    for k in KERNELS {
+        let src = source(k, 12);
+        let a = artifact(&src);
+        let each = Config {
+            fuel: 1,
+            ..Default::default()
+        };
+        let block = Config {
+            fuel: 2,
+            ..Default::default()
+        };
+        // SAFETY: each realm is used on this thread alone.
+        unsafe {
+            // The whole call's fuel, the same under both rules.
+            let mut spent = [0i64; 2];
+            for (i, config) in [each, block].into_iter().enumerate() {
+                let mut vm = realm(&a, config);
+                vm.run_export("main", &[]).unwrap();
+                vm.fuel = 1 << 40;
+                vm.run_export("main", &[]).unwrap();
+                spent[i] = (1 << 40) - vm.fuel;
+            }
+            assert_eq!(spent[0], spent[1], "{}", k.0);
+            // One realm under each rule takes every limit in turn, so each
+            // run begins from what the cuts before it left.
+            let mut realms = [realm(&a, each), realm(&a, block)];
+            for vm in &mut realms {
+                vm.run_export("main", &[]).unwrap();
+            }
+            for limit in (0..spent[0]).step_by(1 + spent[0] as usize / 300) {
+                let mut sites = vec![];
+                for vm in &mut realms {
+                    vm.fuel = limit;
+                    let out = vm.run_export("main", &[]);
+                    assert_eq!(out.unwrap_err().0, Status::Fuel, "{} at {limit}", k.0);
+                    sites.push(vm.stop_site());
+                }
+                assert_eq!(sites[0], sites[1], "{} at {limit}", k.0);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_fork_is_the_realm_it_was_copied_from() {
+    for k in KERNELS {
+        let src = source(k, 500);
+        let a = artifact(&src);
+        let config = Config {
+            fuel: 2,
+            mem: true,
+            roots: 2,
+            count: false,
+            threaded: true,
+        };
+        // SAFETY: each realm is used on this thread alone.
+        unsafe {
+            let mut vm = realm(&a, config);
+            let first = to_f64(vm.run_export("main", &[]).unwrap());
+            let mut fork = vm.fork(&a, config.options());
+            config.install(&mut fork);
+            assert_eq!(fork.image(), vm.image(), "{}", k.0);
+            for realm in [&mut vm, &mut fork] {
+                realm.fuel = 1 << 40;
+            }
+            let (x, y) = (
+                to_f64(vm.run_export("main", &[]).unwrap()),
+                to_f64(fork.run_export("main", &[]).unwrap()),
+            );
+            assert_eq!((x, y), (first, first), "{}", k.0);
+            assert_eq!(vm.fuel, fork.fuel, "{}", k.0);
+            assert_eq!(fork.image(), vm.image(), "{}", k.0);
+        }
+    }
+}

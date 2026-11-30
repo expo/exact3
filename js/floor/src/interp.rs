@@ -132,8 +132,10 @@ pub unsafe fn step<const C: u32>(
             return STOP;
         }
     } else if C & FUEL == FUEL_EACH {
+        // The stubs a frame returns into are no instruction of the
+        // program: they give their unit back, and never stop a run.
         *fuel -= 1;
-        if *fuel < 0 {
+        if *fuel < 0 && !matches!(op, X_HALT | X_CTOR_FIX | X_GEN_FIX | X_FUEL) {
             (*vm).pc = *pc;
             (*vm).status = Status::Fuel;
             return STOP;
@@ -360,8 +362,8 @@ pub unsafe fn step<const C: u32>(
             slow!()
         }
         O_JUMP => {
-            charge!((w >> 16) & 0xffff);
             jump!();
+            charge!((w >> 16) & 0xffff);
             GO
         }
         O_JUMP_IF_FALSE | O_JUMP_IF_TRUE => {
@@ -389,6 +391,9 @@ pub unsafe fn step<const C: u32>(
         }
         O_PUSH_TRY | O_POP_TRY | X_NOP => next!(1),
         X_FUEL => {
+            if C & FUEL == FUEL_EACH && C & STEP == 0 {
+                *fuel += 1;
+            }
             *pc = (*pc).add(1);
             charge!(w >> 32);
             GO
@@ -626,6 +631,9 @@ pub unsafe fn step<const C: u32>(
         X_CTOR_FIX => {
             // A constructor has returned into its caller's record: an
             // object answer stands, any other gives the new instance.
+            if C & FUEL == FUEL_EACH && C & STEP == 0 {
+                *fuel += 1;
+            }
             let f = **fp;
             let v = f.argc;
             *f.dst = if is_obj(v) { v } else { f.closure };
@@ -636,6 +644,9 @@ pub unsafe fn step<const C: u32>(
             GO
         }
         X_HALT => {
+            if C & FUEL == FUEL_EACH && C & STEP == 0 {
+                *fuel += 1;
+            }
             (*vm).regs = *regs;
             (*vm).fp = *fp;
             (*vm).fuel = *fuel;

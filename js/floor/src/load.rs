@@ -224,6 +224,7 @@ impl Vm {
                 live: plan.flow.live_in.clone(),
                 after: plan.flow.after.clone(),
                 live_words: plan.flow.words,
+                elided: decoded[i].iter().map(|x| elided(x.op)).collect(),
             }));
             if !f.name.is_empty() {
                 self.exports.push((f.name.clone(), i as u32));

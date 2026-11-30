@@ -34,7 +34,6 @@ unsafe fn array_push(vm: &mut Vm, this: V, args: *mut V, argc: usize) -> Run<V> 
     if !is_kind(this, K_ARR) {
         return Err(vm.type_error("push on a value that is not an array"));
     }
-    vm.make_room(8 + argc + 2 * vm.array_len(this))?;
     for i in 0..argc {
         vm.array_push(this, *args.add(i));
     }
@@ -47,7 +46,6 @@ unsafe fn class_definition(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<
     if is_obj(parent) {
         return Err(vm.type_error("a class with a parent is left out"));
     }
-    vm.make_room(64)?;
     let class = if ctor == UNDEF {
         vm.new_function(vm.empty_body, 0, 1)
     } else {
@@ -74,7 +72,6 @@ unsafe fn class_method(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     if arg(args, argc, 3) != int(0) || arg(args, argc, 4) != int(0) {
         return Err(vm.type_error("accessors and private members of a class are left out"));
     }
-    vm.make_room(64)?;
     let atom = vm.atom_of(key);
     vm.define(owner, atom, A_HIDDEN, f);
     Ok(f)
@@ -82,7 +79,6 @@ unsafe fn class_method(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
 /// `(object, key, value, flags)`.
 unsafe fn define_global(vm: &mut Vm, _: V, args: *mut V, argc: usize) -> Run<V> {
     let (o, key, v) = (arg(args, argc, 0), arg(args, argc, 1), arg(args, argc, 2));
-    vm.make_room(64)?;
     let atom = vm.atom_of(key);
     vm.define(o, atom, A_HIDDEN, v);
     Ok(UNDEF)
@@ -138,7 +134,6 @@ unsafe fn construct(
     if !is_kind(target, K_FUN) || *ptr(target) & (F_CTOR << 40) == 0 {
         if is_kind(target, K_NATIVE) {
             // An error class: an object under its prototype with a message.
-            vm.make_room(64)?;
             let proto = vm.get(target, vm.prototype_atom)?;
             let shape = vm.root_shape(proto, K_OBJ, 4);
             let o = vm.new_object(shape);
@@ -163,9 +158,11 @@ unsafe fn construct(
             vm.object_proto
         };
         instances = int(vm.root_shape(proto, K_OBJ, 4) as i32);
-        *ptr(target).add(FUN_INSTANCES) = instances;
+        // The read may have run a getter, and so a collection.
+        *ptr(arg(args, argc, 0)).add(FUN_INSTANCES) = instances;
     }
     let this = vm.new_object(as_int(instances) as u32);
+    let target = arg(args, argc, 0);
     let body = *ptr(target).add(FUN_BODY) as *const Body;
     let base = vm.frame_top();
     let n = argc.saturating_sub(2);
@@ -383,7 +380,7 @@ impl Vm {
             frames,
             mem_checked: false,
             refused: false,
-            budget_words: arena_words / 2,
+            budget_words: arena_words / 2 - crate::gc::SLACK,
             gc_mode: 0,
             collections: 0,
             copied: 0,
@@ -400,6 +397,9 @@ impl Vm {
             resume_kind: 0,
             threshold_words: 0,
             live_words: 0,
+            nested: vec![],
+            stress_words: 0,
+            perm_base: perm,
         });
         // Each stub follows a zero word, the charge a return into it reads.
         for x in [
@@ -495,6 +495,7 @@ impl Vm {
                 live: vec![0, 0],
                 after: vec![0, 0],
                 live_words: 1,
+                elided: vec![false, false],
             }));
         }
         vm.empty_body = &*vm.bodies[0];
@@ -575,6 +576,12 @@ impl Vm {
         let f = self
             .export(name)
             .ok_or((Status::Thrown, format!("no export {name}")))?;
+        // A turn begins with no frame; a call a limit stopped left its own.
+        self.fp = self.frames;
+        self.regs = self.stack;
+        self.nested.clear();
+        self.refused = false;
+        self.step_from = false;
         self.status = Status::Running;
         self.runner = self.fast;
         self.block_fuel = self.block_fuel_configured;
@@ -596,6 +603,19 @@ impl Vm {
             Status::Thrown => Err((Status::Thrown, self.describe(self.thrown))),
             s => Err((s, String::new())),
         }
+    }
+    /// Where a stopped run stands: its function, and the instruction of
+    /// the artifact it would run next, passing those no word was emitted
+    /// for.
+    pub unsafe fn stop_site(&self) -> (u32, u32, usize) {
+        let body = &*(*ptr((*self.fp).closure).add(FUN_BODY) as *const Body);
+        let at = self.pc.offset_from(body.code) as usize;
+        let mut i = body.inst_of[at] as usize;
+        while body.elided[i] {
+            i += 1;
+        }
+        let depth = self.fp.offset_from(self.frames) as usize;
+        (body.index, i as u32, depth)
     }
     /// Runs from `pc` until the run stops, continuing by steps where a
     /// block's charge passed the fuel left.

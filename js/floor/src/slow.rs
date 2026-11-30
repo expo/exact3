@@ -425,11 +425,18 @@ impl Vm {
             }
             K_NATIVE => {
                 let id = as_int(*p.add(2)) as usize;
+                // A built-in that answers without a frame continues into
+                // the block after the call, whose charge the call holds.
+                let after = (*ret.sub(1) >> 32) as u32;
                 if let Some(next) = native::frames(self, id, dst, args, argc, ret)? {
+                    if next == ret {
+                        self.block_charge(after);
+                    }
                     return Ok(next);
                 }
                 let v = (self.natives[id].0)(self, this, args, argc)?;
                 *dst = v;
+                self.block_charge(after);
                 Ok(ret)
             }
             K_BOUND => {
@@ -509,7 +516,9 @@ impl Vm {
         self.scratch.truncate(at);
         let next = out?;
         if next != self.halt {
+            self.nested.push(saved.0);
             self.drive(next);
+            self.nested.pop();
             match self.status {
                 Status::Done => self.status = Status::Running,
                 Status::Thrown => {
@@ -688,7 +697,6 @@ impl Vm {
         if *ptr(recv) & (F_NOEXT << 40) != 0 {
             return Err(self.type_error("adding a property to a record that takes none"));
         }
-        self.make_room(64)?;
         let before = *ptr(recv);
         self.add(recv, atom, 0, v);
         let index = self.shapes[before as u32 as usize].count;
@@ -760,7 +768,6 @@ impl Vm {
                 if i < len {
                     *ptr(*ptr(o).add(2)).add(2 + i) = v;
                 } else {
-                    self.make_room(16 + 2 * i)?;
                     self.scratch.push(o);
                     self.scratch.push(v);
                     for _ in len..i {

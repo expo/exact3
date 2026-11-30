@@ -116,6 +116,8 @@ pub struct Body {
     pub live: Vec<u64>,
     pub after: Vec<u64>,
     pub live_words: usize,
+    /// For each instruction of the artifact, whether no word was emitted.
+    pub elided: Vec<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -212,6 +214,26 @@ pub struct Vm {
     pub resume_kind: i32,
     pub threshold_words: usize,
     pub live_words: usize,
+    /// The instruction each built-in that began a nested run was called at.
+    pub nested: Vec<*mut u64>,
+    pub perm_base: *mut u64,
+    /// When not zero, the words allocated between collections: a test's
+    /// way to collect often.
+    pub stress_words: usize,
+}
+
+impl Drop for Vm {
+    fn drop(&mut self) {
+        let free = |p: *mut u64, words: usize| {
+            let layout = std::alloc::Layout::from_size_align(words * 8, 4096).unwrap();
+            // SAFETY: each area was allocated by `alloc_words` at this size.
+            unsafe { std::alloc::dealloc(p as *mut u8, layout) }
+        };
+        free(self.arena, self.arena_words);
+        free(self.perm_base, 4 << 20);
+        free(self.stack, self.stack_words);
+        free(self.frames as *mut u64, 5 << 16);
+    }
 }
 
 pub fn alloc_words(words: usize) -> *mut u64 {

@@ -1739,6 +1739,7 @@ version = "0.1.0"
 dependencies = [
  "exact-js-compile",
  "exact-js-syntax",
+ "exact-js-value",
  "exact-js-vm",
  "exact-js-vm-api",
 ]
