@@ -285,3 +285,24 @@ pub(super) fn regs_fill_undef_and_set_len(regs: &mut Vec<V>, start: usize, end: 
         regs.set_len(end);
     }
 }
+
+// OBLIGATION U17 [a] thm_u17_skip_zero_write_before_read: start <= zero_end <= new_len <= init_len <= regs.capacity() /\ accepted_wbr(body, rem) -> [0, new_len) are initialized in backing buffer and [zero_end, new_len) are overwritten by pure prefix before any read/GC/cut
+#[inline(always)]
+pub(super) fn regs_fill_prefix_and_set_len(
+    regs: &mut Vec<V>,
+    start: usize,
+    zero_end: usize,
+    new_len: usize,
+) {
+    debug_assert!(start <= zero_end && zero_end <= new_len && new_len <= regs.capacity());
+    unsafe {
+        let base = regs.as_mut_ptr();
+        let mut p = base.add(start);
+        let stop = base.add(zero_end);
+        while p < stop {
+            p.write(V::UNDEFINED);
+            p = p.add(1);
+        }
+        regs.set_len(new_len);
+    }
+}

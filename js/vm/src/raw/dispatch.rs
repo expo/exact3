@@ -538,6 +538,19 @@ pub(super) fn run<
             let mut last_closure = V::HOLE;
             let mut last_func = 0u32;
             let mut last_body: &Body = body;
+            let mut regs_init_ptr = realm.regs.as_ptr() as usize;
+            let mut regs_init_len = realm.regs.len();
+            macro_rules! record_regs_init {
+                ($len:expr) => {{
+                    let ptr = realm.regs.as_ptr() as usize;
+                    if ptr == regs_init_ptr {
+                        regs_init_len = regs_init_len.max($len);
+                    } else {
+                        regs_init_ptr = ptr;
+                        regs_init_len = $len;
+                    }
+                }};
+            }
             macro_rules! sync_fuel {
                 () => {{
                     let spent = entry_rem - rem;
@@ -576,6 +589,8 @@ pub(super) fn run<
                         entry_rem = rem;
                         frame_mem_budget = usize::MAX;
                         last_closure = V::HOLE;
+                        regs_init_ptr = realm.regs.as_ptr() as usize;
+                        regs_init_len = realm.regs.len();
                         fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
                         continue;
                     }
@@ -832,11 +847,44 @@ pub(super) fn run<
                                     } else {
                                         grow_regs_undef(&mut realm.regs, top, end);
                                     }
+                                    record_regs_init!(end);
                                 }
                             } else if REGS && end <= realm.regs.capacity() {
-                                ops::regs_fill_undef_and_set_len(&mut realm.regs, clear_start, end);
+                                #[cfg(debug_assertions)]
+                                let skip_blocked = seeded || record_words;
+                                #[cfg(not(debug_assertions))]
+                                let skip_blocked = false;
+                                let def_fuel = callee_body.def_prefix_len as u64;
+                                #[cfg(test)]
+                                let fuel_ok = realm.debit_scale == 1 && rem >= def_fuel;
+                                #[cfg(not(test))]
+                                let fuel_ok = rem >= def_fuel;
+                                if !skip_blocked
+                                    && def_fuel != 0
+                                    && top <= at + count
+                                    && fuel_ok
+                                    && realm.regs.as_ptr() as usize == regs_init_ptr
+                                    && end <= regs_init_len
+                                {
+                                    let zero_end =
+                                        (at + callee_body.skip_zero_from as usize).max(clear_start);
+                                    ops::regs_fill_prefix_and_set_len(
+                                        &mut realm.regs,
+                                        clear_start,
+                                        zero_end,
+                                        end,
+                                    );
+                                } else {
+                                    ops::regs_fill_undef_and_set_len(
+                                        &mut realm.regs,
+                                        clear_start,
+                                        end,
+                                    );
+                                    record_regs_init!(end);
+                                }
                             } else {
                                 grow_regs_undef(&mut realm.regs, clear_start, end);
+                                record_regs_init!(end);
                             }
                             realm.reservations = realm.reservations.wrapping_add(1);
                             let frame = Frame::new_fast(
@@ -868,6 +916,8 @@ pub(super) fn run<
                                 entry_rem = rem;
                                 frame_mem_budget = realm.frame_mem_budget();
                                 last_closure = V::HOLE;
+                                regs_init_ptr = realm.regs.as_ptr() as usize;
+                                regs_init_len = realm.regs.len();
                                 func = callee_func;
                                 base = at;
                                 closure = target;
@@ -947,6 +997,7 @@ pub(super) fn run<
                                 } else {
                                     grow_regs_undef(&mut realm.regs, top, end);
                                 }
+                                record_regs_init!(end);
                                 let n = argc.min(count);
                                 if n > 0 {
                                     realm
@@ -992,6 +1043,8 @@ pub(super) fn run<
                                     entry_rem = rem;
                                     frame_mem_budget = realm.frame_mem_budget();
                                     last_closure = V::HOLE;
+                                    regs_init_ptr = realm.regs.as_ptr() as usize;
+                                    regs_init_len = realm.regs.len();
                                     func = callee_func;
                                     base = realm.frames.last().unwrap().base();
                                     closure = target;

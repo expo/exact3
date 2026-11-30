@@ -371,11 +371,11 @@ fn miri_calls_and_frame_stack_obligations() {
     main.emit(Op::NewClosure, &[2, 3, 0, 0]); // rec (windowed recursion)
     main.emit(Op::NewClosure, &[3, 4, 0, 0]); // fcopy (Op::Call)
 
-    // Call f0() twice (warm MRU cache + capacity reuse)
-    main.emit(Op::LoadUndef, &[5]);
-    main.emit(Op::CallMethod, &[4, 0, 5, 6, 0]);
-    main.emit(Op::LoadUndef, &[5]);
-    main.emit(Op::CallMethod, &[5, 0, 5, 6, 0]);
+    // Call f0() twice at recv=12 (end=16 > top=14 -> exercises U17 skip-zero past top!)
+    main.emit(Op::LoadUndef, &[12]);
+    main.emit(Op::CallMethod, &[4, 0, 12, 13, 0]);
+    main.emit(Op::LoadUndef, &[12]);
+    main.emit(Op::CallMethod, &[5, 0, 12, 13, 0]);
     main.emit(Op::Add, &[4, 4, 5]);
 
     // Call f3(10, 20, 30) then f3(10) (missing args must be undefined)
@@ -404,9 +404,13 @@ fn miri_calls_and_frame_stack_obligations() {
     main.emit(Op::Add, &[4, 4, 5]);
     main.emit(Op::Return, &[4]);
 
-    // f0(): return 1
-    let mut f0 = Function::new("", 2);
+    // f0(): defines r1, r2, r3 before read -> skip_zero_from=1, def_prefix_len=3 (U17)
+    let mut f0 = Function::new("", 4);
     f0.emit(Op::LoadInt, &[1, 1]);
+    f0.emit(Op::LoadInt, &[2, 0]);
+    f0.emit(Op::LoadInt, &[3, 0]);
+    f0.emit(Op::Add, &[1, 1, 2]);
+    f0.emit(Op::Add, &[1, 1, 3]);
     f0.emit(Op::Return, &[1]);
 
     // f3(a, b, c): return a + (b === undefined ? 100 : b) + (c === undefined ? 200 : c)

@@ -34,6 +34,12 @@ pub(crate) struct Body {
     pub site_row: u32,
     pub registers: u32,
     pub frame_fuel: u64,
+    /// Smallest register index `<= registers` such that every register in
+    /// `skip_zero_from..registers` is unconditionally written by pure linear
+    /// instructions in `code[0..def_prefix_len]` before any read, branch,
+    /// allocation, collection, throw, or span exit.
+    pub skip_zero_from: u32,
+    pub def_prefix_len: u32,
     pub preserve_args: bool,
     /// Whether its windowed calls may begin their callee's window at the
     /// receiver: it keeps no original arguments past its window, and each
@@ -456,6 +462,8 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
             .collect();
         let reductions = Reduction::lower(&code, &mut words);
         Word::set_spans(&mut words);
+        let (skip_zero_from, def_prefix_len) =
+            write_before_read_prefix(&code, &words, &constants, registers);
         functions.push(Body {
             sites,
             site_row,
@@ -463,6 +471,8 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
             windows,
             registers,
             frame_fuel: (registers / 4096) as u64,
+            skip_zero_from,
+            def_prefix_len,
             captures,
             code: words,
             wide,
@@ -516,4 +526,82 @@ fn verify(bytes: &[u8], linked: u32, checkpoint: bool) -> Checked<VerifiedByteco
         wire_globals,
         fuel_version,
     })))
+}
+
+/// Forward write-before-read prefix analysis for a verified function body.
+/// Returns `(skip_zero_from, def_prefix_len)` where every register in
+/// `skip_zero_from..registers` is unconditionally defined within
+/// `code[0..def_prefix_len]` by pure linear instructions that cannot allocate,
+/// collect, throw, branch, or leave the first span.
+fn write_before_read_prefix(
+    code: &[Instruction],
+    words: &[Word],
+    constants: &[Literal],
+    registers: u32,
+) -> (u32, u32) {
+    let regs = registers as usize;
+    if regs == 0 || regs > 1024 || words.is_empty() || words[0].reduction_index().is_some() {
+        return (registers, 0);
+    }
+    let limit = (words[0].span() as usize).min(code.len()).min(32);
+    let mut defined = vec![false; regs];
+    let mut read_first = vec![false; regs];
+    let mut def_at = vec![0usize; regs];
+    for pc in 0..limit {
+        let w = words[pc];
+        if w.opcode() == crate::dispatch::WIDE || w.reduction_index().is_some() {
+            break;
+        }
+        let inst = code[pc];
+        let [a, b, ..] = inst.args;
+        match inst.op {
+            Op::LoadInt
+            | Op::LoadUndef
+            | Op::LoadNull
+            | Op::LoadBool
+            | Op::LoadGlobal
+            | Op::LoadUpvalue => {
+                let dst = a as usize;
+                if !defined[dst] {
+                    defined[dst] = true;
+                    def_at[dst] = pc + 1;
+                }
+            }
+            Op::LoadConst => {
+                if !matches!(constants[b as usize], Literal::Word(_)) {
+                    break;
+                }
+                let dst = a as usize;
+                if !defined[dst] {
+                    defined[dst] = true;
+                    def_at[dst] = pc + 1;
+                }
+            }
+            Op::Move | Op::IsObject => {
+                let src = b as usize;
+                if !defined[src] {
+                    read_first[src] = true;
+                }
+                let dst = a as usize;
+                if !defined[dst] {
+                    defined[dst] = true;
+                    def_at[dst] = pc + 1;
+                }
+            }
+            Op::CheckFuel => {}
+            _ => break,
+        }
+    }
+    let mut skip_from = regs;
+    let mut last_def_pc = 0usize;
+    while skip_from > 0 && defined[skip_from - 1] && !read_first[skip_from - 1] {
+        skip_from -= 1;
+        last_def_pc = last_def_pc.max(def_at[skip_from]);
+    }
+    if skip_from == regs {
+        (registers, 0)
+    } else {
+        debug_assert!((last_def_pc as u64) <= words[0].span());
+        (skip_from as u32, last_def_pc as u32)
+    }
 }

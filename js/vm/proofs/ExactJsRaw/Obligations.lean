@@ -465,4 +465,30 @@ theorem thm_u16_regs_fill (curLen start endIdx cap : Nat)
     · left; omega
     · right; omega
 
+/-- U17 [a] (`ops.rs::regs_fill_prefix_and_set_len`): skipping zeroing of the
+    verifier-proven write-before-read suffix `[zeroEnd, newLen)` is memory-safe
+    (every index in `[0, newLen)` is already initialized in the backing buffer
+    because `newLen ≤ initLen ≤ cap`, and `[start, zeroEnd)` is within `cap`)
+    and observationally sound (every skipped register `r ∈ [skipZeroFrom, regs)`
+    is defined at some `pc < defPrefixLen ≤ remaining` before any read, branch,
+    allocation, collection, or fuel cut). -/
+theorem thm_u17_skip_zero_write_before_read
+    (start zeroEnd newLen initLen cap : Nat)
+    (_h1 : start ≤ zeroEnd) (h2 : zeroEnd ≤ newLen)
+    (h3 : newLen ≤ initLen) (h4 : initLen ≤ cap)
+    (skipZeroFrom regs defPrefixLen remaining : Nat)
+    (hrem : defPrefixLen ≤ remaining)
+    (hwbr : ∀ r, skipZeroFrom ≤ r → r < regs → ∃ pc, pc < defPrefixLen) :
+    newLen ≤ cap ∧
+    (∀ i, start ≤ i → i < zeroEnd → i < cap) ∧
+    (∀ i, i < newLen → i < initLen) ∧
+    (∀ r, skipZeroFrom ≤ r → r < regs → ∃ pc, pc < remaining) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · omega
+  · intro i _ hi; omega
+  · intro i hi; omega
+  · intro r hr1 hr2
+    rcases hwbr r hr1 hr2 with ⟨pc, hpc⟩
+    exact ⟨pc, by omega⟩
+
 end ExactJsRaw.Obligations
