@@ -97,6 +97,22 @@ fn covered_members_defer_baked_stack_views() {
 }
 
 #[test]
+fn covered_members_first_handoff_publishes() {
+    let source = include_str!("fixtures/covered-request-first.contract");
+    for (mode, development) in [("release", false), ("dev", true)] {
+        publish_with(
+            &format!("member-request-first-{mode}"),
+            source,
+            development,
+            |out| {
+                let document = std::fs::read_to_string(out.join("index.html")).unwrap();
+                assert_eq!(document.contains("regionState={"), !development);
+            },
+        );
+    }
+}
+
+#[test]
 fn native_controls_admit_publication() {
     for node in [
         "select value=draft input=edit aria-label=\"Choice\"\n      option \"A\" value=\"a\"\n      option \"B\" value=\"b\"",

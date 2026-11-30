@@ -61,3 +61,49 @@ export async function coveredRequestDraft(mode, evaluate, send, holdChunk, { dur
     settled: expected,
   });
 }
+
+export async function firstCoveredRequestEdits(mode, evaluate, send, holdChunk, { late = false, refuse = false } = {}) {
+  const arrived = () => fixtureReady({ evaluate }, 'first covered arrival',
+    `errors.length > 0 || (location.pathname === '/home' && !navigation.transition &&
+      get('route')?.textContent === '${refuse ? 'start' : 'home'}')`);
+  const read = () => evaluate(`[get('bound').value,get('accepted-bound').textContent,
+    get('delayed').value,get('accepted-delayed').textContent,get('unbound').value,get('heard').textContent]`);
+  await evaluate(`globalThis.sourceInputs=[];
+    document.addEventListener('input', e=>sourceInputs.push([
+      e.target.dataset.testid, e.isTrusted, location.pathname, !!navigation.transition,
+    ]), true);
+    click('revise');`);
+  expect(await read()).toEqual(['a', 'a', 'b', 'b', '', '0']);
+  if (refuse) await evaluate("click('reject')");
+  let held;
+  if (mode === 'release') {
+    held = holdChunk();
+    await evaluate("click('home')");
+    await held.requested.promise;
+    if (late) {
+      held.reply.resolve();
+      await arrived();
+    }
+  }
+  const draft = refuse ? 'x' : 'a';
+  for (const [id, text] of [['unbound', 'k'], ['bound', 'k'], ['delayed', draft]]) {
+    await evaluate(`get('${id}').focus();get('${id}').select()`);
+    await send('Input.insertText', { text });
+  }
+  const inputs = await evaluate('sourceInputs');
+  if (mode === 'release' && inputs.some(([, , path, pending]) => path !== '/' || !pending)) {
+    throw Error('Source controls must be typed while the first continuation is pending');
+  }
+  expect(inputs).toEqual(['unbound', 'bound', 'delayed'].map(id => [id, true, '/', mode === 'release']));
+  expect(await evaluate("[get('route').textContent,document.activeElement===get('delayed'),get('delayed').defaultValue]"))
+    .toEqual(['start', true, 'a']);
+  expect(await read()).toEqual(['k', 'k', draft, 'b', 'k', '1']);
+  if (held) held.reply.resolve();
+  else await evaluate("click('home')");
+  await arrived();
+  expect(await evaluate('errors')).toEqual([]);
+  const arrival = await read();
+  const hold = await evaluate("get('delayed')._hold === true");
+  await evaluate("get('delayed').blur()");
+  return { arrived: arrival, hold, settled: await read() };
+}

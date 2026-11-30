@@ -1,0 +1,45 @@
+routes nav
+  tab start "/" render=request
+  tab home "/home" render=request
+  tab away "/away" render=request
+  notfound render=request
+
+component App
+  state limit = 1
+  state bound = "a"
+  state delayed = "a"
+  state heard = 0
+  action revise
+    delayed = "b"
+  action reject
+    limit = -1
+  action editBound(value: string)
+    bound = value
+  action editDelayed(value: string)
+    delayed = value
+  action hear(value: string)
+    heard = heard + 1
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=`${top(nav).id}` navigate=follow
+      text top(nav).name testId="route"
+      link href="/home" testId="home"
+        text "Home"
+      button press=revise testId="revise"
+        text "Revise"
+      button press=reject testId="reject"
+        text "Reject"
+      text delayed testId="accepted-delayed"
+      text bound testId="accepted-bound"
+      text `${heard}` testId="heard"
+      input value=bound input=editBound aria-label="Bound" testId="bound"
+      input value=delayed change=editDelayed aria-label="Change" testId="delayed"
+      input input=hear aria-label="Unbound" testId="unbound"
+      if top(nav).name == "home" or top(nav).name == "away"
+        for tab in nav.tabs key=tab.name
+          for visit in tab.stack key=visit.id
+            column navigationKey=`${visit.id}`
+              if visit.name == "home"
+                for index in range(limit) key=index
+                  text "Allowed" testId="allowed"

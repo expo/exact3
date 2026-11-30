@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { cdpBrowser } from '../../tools/browser/launch.mjs';
 import { documentFor } from './routes-publication.mjs';
 import { fixtureReady } from './support/browser.mjs';
-import { coveredRequestDraft } from './support/covered-request.mjs';
+import { coveredRequestDraft, firstCoveredRequestEdits } from './support/covered-request.mjs';
 
 function once(source, from, to) {
   if (source.split(from).length !== 2) throw Error('Expected one covered-member probe anchor: ' + from);
@@ -76,12 +76,13 @@ describe('covered collection membership', () => {
         const { root, seed, probe, mutateContinuation, held, measureDraft, mode } = requestSite;
         if (path.startsWith('/regions/')) {
           const js = await Bun.file(join(root, path)).text();
-          if (held && !held.path) {
+          const continuation = js.startsWith('(function(r,regionState,');
+          if (held && !held.path && (!held.continuation || continuation)) {
             held.path = path;
             held.requested.resolve();
             await held.reply.promise;
           }
-          return new Response(js.startsWith('(function(r,regionState,')
+          return new Response(continuation
             ? probe(mutateContinuation(js)) : seed ? seed(js) : measureDraft ? countDraftWrites(js) : js);
         }
         const table = await Bun.file(join(root, 'routes.json')).json();
@@ -157,7 +158,7 @@ describe('covered collection membership', () => {
       if (fixture.endsWith('window') || fixture.endsWith('deep-stack')) await resize(send, 700);
       await send('Page.navigate', { url: server.url.href });
       const loaded = hasResource ? `get('loaded')?.textContent==='${size}'` : 'true';
-      const ready = replacing ? "get('open')?.onclick" : withChunks ? "get('detail')" : selector ? "get('increment')?.onclick" : owned ? "get('first')?.onclick"
+      const ready = replacing ? "get('open')?.onclick" : withChunks ? "get('home')" : selector ? "get('increment')?.onclick" : owned ? "get('first')?.onclick"
         : shared ? "get('collection')?.onclick" : `get('row-${first}')?.onclick`;
       await fixtureReady({ evaluate }, name, `${loaded} && !!(${ready})`);
       if (shared) {
@@ -393,6 +394,44 @@ describe('covered collection membership', () => {
         .rejects.toThrow('draft after the covered gate flip: expected k, received ["","k",null]');
     }, 30000);
   }
+
+  const firstHandoff = (mode, options = {}) => page(mode, 0, (evaluate, send) =>
+    firstCoveredRequestEdits(mode, evaluate, send, () => requestSite.held = {
+      continuation: true, requested: Promise.withResolvers(), reply: Promise.withResolvers(),
+    }, options), { fixture: 'member-request-first' });
+
+  test('development settles all three source edits across the first route change', async () => {
+    const { arrived, settled } = await firstHandoff('dev');
+    expect(arrived).toEqual(['k', 'k', 'a', 'b', 'k', '1']);
+    expect(settled).toEqual(['k', 'k', 'a', 'a', 'k', '1']);
+  }, 30000);
+
+  test('release types into all three source controls during the first continuation', async () => {
+    const { arrived, settled } = await firstHandoff('release');
+    expect(arrived.slice(0, 2)).toEqual(['k', 'k']);
+    // Awaited: handing off must keep the pending change and deliver the input only once.
+    expect(arrived.slice(2)).toEqual(['b', 'b', 'k', '2']);
+    expect(settled.slice(2)).toEqual(['b', 'b', 'k', '2']);
+  }, 30000);
+
+  test('the first continuation check refuses typing after its response', async () => {
+    await expect(firstHandoff('release', { late: true })).rejects.toThrow('Source controls must be typed while the first continuation is pending');
+  }, 30000);
+
+  test('development delivers the pending change after a refused destination turn', async () => {
+    const { arrived, hold, settled } = await firstHandoff('dev', { refuse: true });
+    expect(arrived).toEqual(['k', 'k', 'x', 'b', 'k', '1']);
+    expect(hold).toBe(false);
+    expect(settled).toEqual(['k', 'k', 'x', 'x', 'k', '1']);
+  }, 30000);
+
+  test('release records the leftover activation after a refused first destination', async () => {
+    const { arrived, hold, settled } = await firstHandoff('release', { refuse: true });
+    // Awaited: a refused destination must leave the source editor's hold and delivery count alone.
+    expect(arrived).toEqual(['k', 'k', 'x', 'b', 'k', '2']);
+    expect(hold).toBe(true);
+    expect(settled).toEqual(['k', 'k', 'x', 'x', 'k', '2']);
+  }, 30000);
 
   test('release request chunks refuse a missing local name table seed', async () => {
     const declaration = 'const routeMemberTable0={__proto__:null,["detail"]:0,["home"]:0};';
