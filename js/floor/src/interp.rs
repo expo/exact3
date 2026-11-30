@@ -445,9 +445,9 @@ pub unsafe fn step<const C: u32>(
         }
         O_NEW_OBJECT => {
             // The second word is the record's header; its capacity gives
-            // the record's size.
+            // the record's size, and is zero until the shape is made.
             let h = *(*pc).add(1);
-            if h == 0 {
+            if h >> 48 == 0 {
                 slow!()
             }
             let n = 2 + (h >> 48) as usize;
@@ -671,7 +671,7 @@ pub unsafe fn run_loop<const C: u32>(vm: *mut Vm, start: *mut u64) {
                 (*vm).regs = regs;
                 (*vm).fp = fp;
                 (*vm).fuel = fuel;
-                pc = crate::slow::slow(vm, pc);
+                pc = again::<C>(vm, pc, crate::slow::slow(vm, pc));
                 regs = (*vm).regs;
                 fp = (*vm).fp;
                 fuel = (*vm).fuel;
@@ -687,6 +687,21 @@ pub unsafe fn run_loop<const C: u32>(vm: *mut Vm, start: *mut u64) {
         (*vm).fp = fp;
         (*vm).fuel = fuel;
     }
+}
+
+/// An instruction the slow path asks to be run again, having made room or
+/// a shape for it, is charged once: the unit it paid is given back.
+#[inline(always)]
+unsafe fn again<const C: u32>(vm: *mut Vm, was: *mut u64, now: *mut u64) -> *mut u64 {
+    if now == was {
+        if C & STEP != 0 {
+            let at = was.offset_from((*vm).code.as_ptr()) as usize;
+            (*vm).fuel += *(*vm).cost.as_ptr().add(at) as i64;
+        } else if C & FUEL == FUEL_EACH {
+            (*vm).fuel += 1;
+        }
+    }
+    now
 }
 
 pub type Handler = unsafe fn(*mut u64, *mut V, *mut Frame, *mut Vm, i64);
@@ -724,7 +739,7 @@ unsafe fn leave<const C: u32>(pc: *mut u64, regs: *mut V, fp: *mut Frame, vm: *m
     (*vm).regs = regs;
     (*vm).fp = fp;
     (*vm).fuel = fuel;
-    let pc = crate::slow::slow(vm, pc);
+    let pc = again::<C>(vm, pc, crate::slow::slow(vm, pc));
     if pc.is_null() {
         return;
     }

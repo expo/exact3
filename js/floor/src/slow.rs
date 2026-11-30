@@ -148,7 +148,7 @@ unsafe fn exec(vm: &mut Vm, pc: *mut u64) -> Run<*mut u64> {
         }
         NewObject => {
             let index = *pc.add(1) as usize;
-            if *pc.add(1) >> 48 == 0 && *pc.add(1) >> 32 == 0 {
+            if *pc.add(1) >> 48 == 0 {
                 let keys = vm.lit_shapes[index].clone();
                 let cap = if keys.is_empty() { 4 } else { keys.len() };
                 let mut shape = vm.root_shape(vm.object_proto, K_OBJ, cap);

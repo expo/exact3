@@ -190,7 +190,15 @@ impl Vm {
                 Constant::String(s) => self.intern(s),
             })
             .collect();
-        self.lit_shapes = a.shapes.clone();
+        let mut lit_shapes = vec![];
+        for keys in &a.shapes {
+            let mut atoms = vec![];
+            for k in keys {
+                atoms.push(self.atom_of(constants[*k as usize]));
+            }
+            lit_shapes.push(atoms);
+        }
+        self.lit_shapes = lit_shapes;
         self.global_list = vec![UNDEF; a.globals as usize + 8];
         self.globals = self.global_list.as_mut_ptr();
         // Two passes: sizes, so a function's code address is known to the

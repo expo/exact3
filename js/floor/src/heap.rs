@@ -225,7 +225,7 @@ pub struct Vm {
 impl Drop for Vm {
     fn drop(&mut self) {
         let free = |p: *mut u64, words: usize| {
-            let layout = std::alloc::Layout::from_size_align(words * 8, 4096).unwrap();
+            let layout = std::alloc::Layout::from_size_align(words * 8, 16).unwrap();
             // SAFETY: each area was allocated by `alloc_words` at this size.
             unsafe { std::alloc::dealloc(p as *mut u8, layout) }
         };
@@ -237,7 +237,7 @@ impl Drop for Vm {
 }
 
 pub fn alloc_words(words: usize) -> *mut u64 {
-    let layout = std::alloc::Layout::from_size_align(words * 8, 4096).unwrap();
+    let layout = std::alloc::Layout::from_size_align(words * 8, 16).unwrap();
     // SAFETY: the layout has nonzero size.
     let p = unsafe { std::alloc::alloc_zeroed(layout) } as *mut u64;
     assert!(!p.is_null());
