@@ -76,6 +76,8 @@ const KERNELS: &[(&str, &str, &str)] = &[
     ),
     ("text", "", "let s='';for(let i=0;i<50;i++){s=s+'ab'}return s.length+(s==='abab'?1:0)"),
     ("catch", "function t(i){if(i&1)throw i;return 1}", "let s=0;for(let i=0;i<N;i++){try{s+=t(i)}catch(e){s+=e}}return s"),
+    // An instruction that raises in the middle of a block.
+    ("raise", "const none=opaque(null);", "let s=0;for(let i=0;i<N;i++){try{s+=1;s+=none.x;s+=100}catch(e){s+=2}}return s"),
 ];
 
 fn source(k: &(&str, &str, &str), n: usize) -> String {

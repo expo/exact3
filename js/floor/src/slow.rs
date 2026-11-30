@@ -642,6 +642,14 @@ impl Vm {
         if matches!(self.status, Status::Fuel | Status::Heap | Status::LeftOut) {
             return std::ptr::null_mut();
         }
+        // The instruction that raised leaves the rest of its block unrun:
+        // the units the block's charge took for it come back.
+        if self.block_fuel {
+            let at = pc.offset_from(self.code.as_ptr());
+            if at >= 0 && (at as usize) < self.suffix.len() {
+                self.fuel += self.suffix[at as usize] as i64;
+            }
+        }
         let mut pc = pc;
         loop {
             let f = *self.fp;
