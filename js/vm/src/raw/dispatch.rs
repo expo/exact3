@@ -98,9 +98,15 @@ pub(super) fn store_global<const FETCH: bool>(globals: &mut [V], idx: usize, val
 #[inline(always)]
 pub(super) fn as_number<const VALUE: bool>(v: V) -> Option<f64> {
     if VALUE {
-        match ops::decode_value(v) {
-            RawValue::Number(n) => Some(n),
-            _ => None,
+        // Canonical NaN is the largest positive number word. Negative
+        // doubles precede every tag in signed order.
+        let bits = v.bits();
+        if (bits as i64) <= V::number(f64::NAN).bits() as i64 {
+            Some(f64::from_bits(bits))
+        } else if (bits >> 48) == (V::int(0).bits() >> 48) {
+            Some(bits as i32 as f64)
+        } else {
+            None
         }
     } else {
         v.as_number()

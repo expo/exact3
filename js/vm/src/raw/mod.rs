@@ -103,6 +103,40 @@ mod tests {
     use crate::{HandleKind, JsValue as V};
 
     #[test]
+    fn numeric_operands_preserve_binary64_bits_and_exclude_handles() {
+        let check = |v: V| {
+            let expected = v.as_number().map(f64::to_bits);
+            assert_eq!(
+                super::dispatch::as_number::<true>(v).map(f64::to_bits),
+                expected
+            );
+        };
+        for exponent in 0..=0x7ffu64 {
+            for sign in [0, 1 << 63] {
+                for mantissa in [0, 1, (1 << 52) - 1] {
+                    check(V::number(f64::from_bits(sign | exponent << 52 | mantissa)));
+                }
+            }
+        }
+        for i in [i32::MIN, -1, 0, 1, i32::MAX] {
+            check(V::int(i));
+        }
+        for other in [
+            V::UNDEFINED,
+            V::NULL,
+            V::HOLE,
+            V::bool(false),
+            V::bool(true),
+            V::core_method(1),
+        ] {
+            check(other);
+        }
+        for kind in (0..=u8::MAX).filter_map(HandleKind::decode) {
+            check(V::handle(kind, u32::MAX));
+        }
+    }
+
+    #[test]
     fn raw_value_decode_matches_safe_for_every_tag_and_handle_kind() {
         let cases = [
             V::UNDEFINED,
