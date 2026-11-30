@@ -605,6 +605,15 @@ export function run(round){
     const x=read(o); if(x!==[3,3,7,9,7,11,13,13][i]) throw i;
     sum+=x;
   }
+  class Base{f(v){return v+1}}
+  const left=new Base(),right=new Base();
+  for(let i=0;i<12;i++){
+    if(i===3)Base.prototype.f=function(v){return v+2};
+    if(i===5)left.f=function(v){return v+4};
+    if(i===7)delete left.f;
+    if(i===9)Object.setPrototypeOf(right,{f(v){return v+8}});
+    sum+=method(i&1?left:right,3);
+  }
   const a=[1,2,3], t=new Uint8Array(3);
   for(const k of [-1,-0,0,1,2,3,4,0.5,NaN,4294967295]){
     store(t,k,257); sum+=element(t,k)===1?3:1;
