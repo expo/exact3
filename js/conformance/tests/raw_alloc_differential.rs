@@ -1060,3 +1060,173 @@ export function run(round) {
         "instrument failed to go red on Seed::ChargeOneWordShort"
     );
 }
+
+#[test]
+fn setprop_add_cache_invalidations_match_safe() {
+    let cases: &[(&str, &str)] = &[
+        // 1) Setter defined on class prototype after add-cache warms.
+        (
+            "proto_setter",
+            r#"
+let hits = 0;
+class C { constructor(x) { this.a = x; this.b = x + 1; } }
+export function run(round) {
+    let s = 0;
+    for (let i = 0; i < 6; i++) s += new C(i).b;
+    Object.defineProperty(C.prototype, "b", {
+        set(v) { hits += v; },
+        get() { return -1; },
+        configurable: true,
+    });
+    const o = new C(10 + round);
+    delete C.prototype.b;
+    const o2 = new C(20 + round);
+    return s + ":" + hits + ":" + o.b + ":" + o2.b;
+}
+"#,
+        ),
+        // 2) Read-only property defined on class prototype after add-cache warms.
+        (
+            "proto_readonly",
+            r#"
+class R { constructor(x) { this.a = x; this.b = x + 1; } }
+export function run(round) {
+    for (let i = 0; i < 6; i++) new R(i);
+    Object.defineProperty(R.prototype, "b", { value: 99, writable: false, configurable: true });
+    let threw = 0;
+    try { new R(round); } catch (e) { threw = 1; }
+    delete R.prototype.b;
+    const ok = new R(round + 5);
+    return threw + ":" + ok.b;
+}
+"#,
+        ),
+        // 3) Grandparent (Object.prototype) setter added after add-cache warms.
+        (
+            "object_proto_setter",
+            r#"
+let log = 0;
+function fill(o, v) { o.k1 = v; o.k2 = v + 1; return o; }
+export function run(round) {
+    for (let i = 0; i < 6; i++) fill({}, i);
+    Object.defineProperty(Object.prototype, "k2", {
+        set(v) { log += v; },
+        get() { return 0; },
+        configurable: true,
+    });
+    const o = fill({}, 10 + round);
+    delete Object.prototype.k2;
+    const o2 = fill({}, 20 + round);
+    return log + ":" + ("k2" in o) + ":" + o2.k2;
+}
+"#,
+        ),
+        // 4) Object.setPrototypeOf on prototype and on receiver after add-cache warms.
+        (
+            "set_prototype_of",
+            r#"
+let trapped = 0;
+class S { constructor(x) { this.a = x; this.b = x + 2; } }
+function addB(o, v) { o.b = v; return o; }
+export function run(round) {
+    for (let i = 0; i < 6; i++) { new S(i); addB({ a: i }, i + 1); }
+    const trap = {};
+    Object.defineProperty(trap, "b", { set(v) { trapped += v; }, get() { return 7; } });
+    const orig = Object.getPrototypeOf(S.prototype);
+    Object.setPrototypeOf(S.prototype, trap);
+    const s1 = new S(5 + round);
+    Object.setPrototypeOf(S.prototype, orig);
+    const plain = { a: 1 };
+    Object.setPrototypeOf(plain, trap);
+    addB(plain, 12 + round);
+    return trapped + ":" + s1.b + ":" + plain.b;
+}
+"#,
+        ),
+        // 5) freeze / seal / preventExtensions on receiver after add-cache warms.
+        (
+            "receiver_integrity",
+            r#"
+function addF(o, v) { o.f = v; return o.f; }
+export function run(round) {
+    let s = 0;
+    for (let i = 0; i < 6; i++) s += addF({}, i);
+    let errs = 0;
+    for (const fn of [Object.freeze, Object.seal, Object.preventExtensions]) {
+        const o = fn({});
+        try { addF(o, round); } catch (e) { errs += 1; }
+    }
+    return s + ":" + errs;
+}
+"#,
+        ),
+        // 6) GC + symbol shape retirement invalidating epoch, string_generation, shapes_generation.
+        (
+            "gc_and_symbol_retire",
+            r#"
+class W { constructor(a) { this.a=a; this.b=1; this.c=2; this.d=3; this.e=4; this.f=5; this.g=6; this.h=7; } }
+export function run(round) {
+    let sum = 0;
+    for (let i = 0; i < 10; i++) sum += new W(i).h;
+    {
+        const ephem = Symbol("ephem");
+        const o = {};
+        o[ephem] = 1;
+        sum += o[ephem];
+    }
+    for (let i = 0; i < 5000; i++) { const t = { x: i }; sum += t.x & 1; }
+    for (let i = 0; i < 10; i++) sum += new W(i + round).h;
+    return String(sum);
+}
+"#,
+        ),
+        // 7) Function prototype chain (must never cache stale inherited slot after delete).
+        (
+            "function_proto_chain",
+            r#"
+let called = 0;
+function F() {}
+function putX(o, v) { o.x = v; return o.x; }
+export function run(round) {
+    const a = Object.create(F);
+    const b = Object.create(F);
+    const c = Object.create(F);
+    putX(a, 1);
+    putX(b, 2);
+    Object.defineProperty(F, "x", { set(v) { called += v; }, get() { return -3; }, configurable: true });
+    putX(c, 10 + round);
+    delete F.x;
+    const d = Object.create(F);
+    putX(d, 40 + round);
+    return called + ":" + c.x + ":" + d.x;
+}
+"#,
+        ),
+    ];
+    for &(name, src) in cases {
+        let (_, code) = compile_module(src);
+        let safe = run_lifecycle(
+            &code,
+            Core::Safe,
+            #[cfg(debug_assertions)]
+            false,
+            #[cfg(debug_assertions)]
+            None,
+        );
+        let all = run_lifecycle(
+            &code,
+            Core::All,
+            #[cfg(debug_assertions)]
+            false,
+            #[cfg(debug_assertions)]
+            None,
+        );
+        assert_eq!(all, safe, "add-cache invalidation case '{name}' differed");
+        // Verify semantic result matches expected (no throw).
+        let text = String::from_utf8_lossy(&safe[..safe.len().min(80)]);
+        assert!(
+            text.starts_with("OK:Str("),
+            "add-cache invalidation case '{name}' failed: {text}"
+        );
+    }
+}

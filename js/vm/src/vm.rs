@@ -364,7 +364,9 @@ impl Realm {
                 self.spend(used as u64 + extra)?;
                 let Some(word) = cold else { continue };
                 self.frames.last_mut().unwrap().pc = pc;
-                if self.store_hit(word, base, body.site_row)? {
+                if self.store_hit(word, base, body.site_row)?
+                    || self.store_add_hit_word(word, base, body.site_row)? != ic::AddOutcome::Miss
+                {
                     continue;
                 }
                 let inst = body.unpack(word);

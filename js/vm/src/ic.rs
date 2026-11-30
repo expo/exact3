@@ -16,6 +16,37 @@ pub struct IcStats {
     pub inline_reads: u64,
 }
 #[derive(Clone, Copy)]
+pub(crate) struct AddSlot {
+    pub(crate) old_shape_word: V,
+    pub(crate) new_shape: ShapeId,
+    pub(crate) new_shape_word: V,
+    pub(crate) proto: V,
+    pub(crate) shapes_generation: u64,
+    pub(crate) fuel: u64,
+    pub(crate) key: u32,
+    pub(crate) epoch: u32,
+    pub(crate) field_count: u16,
+}
+impl AddSlot {
+    pub(crate) const EMPTY: Self = Self {
+        old_shape_word: V::HOLE,
+        new_shape: ShapeId(0),
+        new_shape_word: V::HOLE,
+        proto: V::HOLE,
+        shapes_generation: 0,
+        fuel: 0,
+        key: 0,
+        epoch: 0,
+        field_count: 0,
+    };
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AddOutcome {
+    Miss,
+    HitInPlace,
+    HitAllocated,
+}
+#[derive(Clone, Copy)]
 pub(crate) struct Slot {
     pub(crate) shape: ShapeId,
     pub(crate) shape_word: V,
@@ -25,10 +56,19 @@ pub(crate) struct Slot {
     pub(crate) prototype: Option<(V, V, u64)>,
     pub(crate) fuel: u64,
 }
-#[derive(Default)]
 pub(crate) struct Site {
     pub(crate) entries: Vec<Slot>,
+    pub(crate) add: [AddSlot; 2],
     pub(crate) mega: bool,
+}
+impl Default for Site {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            add: [AddSlot::EMPTY; 2],
+            mega: false,
+        }
+    }
 }
 /// Each function's feedback sites, by its site row (its index among the
 /// functions that have sites), so the table never holds a row for a
@@ -103,6 +143,7 @@ impl Feedback {
     pub(super) fn clear_prototype_slots(&mut self) {
         for site in self.functions.values_mut().flatten() {
             site.entries.retain(|slot| slot.prototype.is_none());
+            site.add = [AddSlot::EMPTY; 2];
         }
         self.mega.retain(|_, slot| slot.prototype.is_none());
     }
@@ -683,6 +724,253 @@ impl Realm {
         Ok(true)
     }
 
+    /// Fast per-site shape-transition hit for `SetProp` adding a new named
+    /// property on a plain `Object` or `Instance` receiver.
+    ///
+    /// Invalidation invariants:
+    /// 1. Prototype chain mutations (`SetProp`, `defineProperty`, `delete`,
+    ///    `setPrototypeOf` on any prototype) and GC bump `feedback.epoch`
+    ///    (and clear `site.add` on `u32::MAX` wrap).
+    /// 2. Receiver prototype changes either alter `K::Instance` word 1
+    ///    (`proto != slot.proto`) or attach `SIDE_ATTR` on `K::Object`.
+    /// 3. Receiver integrity/descriptor/view changes (`freeze`, `seal`,
+    ///    `preventExtensions`, `defineProperty`, view attachment) attach
+    ///    `SIDE_ATTR` or `SIDE_VIEW`, which misses immediately.
+    /// 4. Shape retirement bumps `feedback.shapes_generation`.
+    /// 5. Constant-string invalidation bumps `string_generation` or sets
+    ///    `constant_strings_stale`.
+    /// 6. Only chains whose prototypes are all `K::Object | K::Instance`
+    ///    backed by a prototype cell (never functions or proxies) are cached.
+    pub(crate) fn store_add_hit_word(
+        &mut self,
+        word: dispatch::Word,
+        base: usize,
+        row: u32,
+    ) -> Run<AddOutcome> {
+        use exact_js_vm_api::bytecode::Op;
+        let Some([a, key, c, site]) = word.packed_operands(Op::SetProp) else {
+            return Ok(AddOutcome::Miss);
+        };
+        let (obj, value) = (self.regs[base + a as usize], self.regs[base + c as usize]);
+        self.store_add_hit(obj, value, key, site, row)
+    }
+
+    pub(crate) fn store_add_hit(
+        &mut self,
+        obj: V,
+        value: V,
+        key: u32,
+        site_idx: u32,
+        row: u32,
+    ) -> Run<AddOutcome> {
+        if self.fuel_version() < 6 || self.constant_strings_stale {
+            return Ok(AddOutcome::Miss);
+        }
+        if !self
+            .constant_strings
+            .get(key as usize)
+            .is_some_and(|&(_, g)| g == self.string_generation)
+        {
+            return Ok(AddOutcome::Miss);
+        }
+        #[cfg(debug_assertions)]
+        if self.seeded(counts::Seed::GeneralStores)
+            || self.seeded(counts::Seed::StoreUnchecked)
+            || self.seeded(counts::Seed::ShapedKeys)
+            || self.seeded(counts::Seed::ShapedAddRewrite)
+            || self.seeded(counts::Seed::ReserveBeforeFit)
+            || self.seeded(counts::Seed::FieldBeforeCharge)
+            || self.seeded(counts::Seed::ShapeReusedAcrossClasses)
+            || self.seeded(counts::Seed::ConstantStrings)
+            || self.seeded(counts::Seed::FeedbackRows)
+            || self.seeded(counts::Seed::OrdinaryStorage)
+            || self.seeded(counts::Seed::InstanceRead)
+            || self.seeded(counts::Seed::FieldLookup)
+            || self.seeded(counts::Seed::FieldDefine)
+        {
+            return Ok(AddOutcome::Miss);
+        }
+        let heap = &self.state.heap;
+        let (own, proto) = if let Some(inst_id) = obj.handle_id(K::Instance) {
+            if heap.has_side(inst_id, heap::SIDE_ATTR) {
+                return Ok(AddOutcome::Miss);
+            }
+            let Some(entry) = heap.entry_for(inst_id, K::Instance) else {
+                return Ok(AddOutcome::Miss);
+            };
+            let bytes = heap.entry_bytes(entry)?;
+            let (Some(own), Some(proto)) = (word_at(bytes, 0), word_at(bytes, 1)) else {
+                return Ok(AddOutcome::Miss);
+            };
+            (own, proto)
+        } else if obj.handle_id(K::Object).is_some() {
+            if obj == self.state.object_proto {
+                return Ok(AddOutcome::Miss);
+            }
+            (obj, self.state.object_proto)
+        } else {
+            return Ok(AddOutcome::Miss);
+        };
+        let Some(own_id) = own.handle_id(K::Object) else {
+            return Ok(AddOutcome::Miss);
+        };
+        if own == self.state.object_proto
+            || heap.has_side(own_id, heap::SIDE_ATTR | heap::SIDE_VIEW)
+        {
+            return Ok(AddOutcome::Miss);
+        }
+        let Some(entry) = heap.entry_for(own_id, K::Object) else {
+            return Ok(AddOutcome::Miss);
+        };
+        let record = heap.entry_bytes(entry)?;
+        let Some(shape_word) = word_at(record, 0) else {
+            return Ok(AddOutcome::Miss);
+        };
+        let Some(site) = self
+            .feedback
+            .functions
+            .get(&row)
+            .and_then(|sites| sites.get(site_idx as usize))
+        else {
+            return Ok(AddOutcome::Miss);
+        };
+        let epoch = self.feedback.epoch;
+        let shapes_gen = self.feedback.shapes_generation;
+        let slot = if site.add[0].old_shape_word == shape_word
+            && site.add[0].key == key
+            && site.add[0].proto == proto
+            && site.add[0].epoch == epoch
+            && site.add[0].shapes_generation == shapes_gen
+        {
+            site.add[0]
+        } else if site.add[1].old_shape_word == shape_word
+            && site.add[1].key == key
+            && site.add[1].proto == proto
+            && site.add[1].epoch == epoch
+            && site.add[1].shapes_generation == shapes_gen
+        {
+            site.add[1]
+        } else {
+            return Ok(AddOutcome::Miss);
+        };
+        let count = slot.field_count as usize;
+        let obj_bytes_len = record.len();
+        let owner = if count < shape::INLINE {
+            Some(own)
+        } else if count > shape::INLINE {
+            word_at(record, shape::INLINE + 1)
+        } else {
+            None
+        };
+        let in_place_owner = match owner {
+            Some(owner) => {
+                let (cur_len, cap) = self.state.heap.len_and_capacity(owner)?;
+                (cur_len + 8 <= cap).then_some(owner)
+            }
+            None => None,
+        };
+        self.spend(slot.fuel)?;
+        if let Some(owner) = in_place_owner {
+            self.state.heap.extend_words(owner, 0, &[value])?;
+            self.state.heap.set_word(own, 0, slot.new_shape_word)?;
+            return Ok(AddOutcome::HitInPlace);
+        }
+        let need_len = obj_bytes_len + 16;
+        self.ensure_record(&[obj, value], Some(own), need_len)?;
+        let scratch = self.roots.len();
+        let res = self.pack_object_append(slot.new_shape, own, value);
+        self.roots.truncate(scratch);
+        res?;
+        Ok(AddOutcome::HitAllocated)
+    }
+
+    pub(crate) fn remember_add_transition(
+        &mut self,
+        proto: V,
+        old_shape: ShapeId,
+        new_shape: ShapeId,
+        key: u32,
+        site_idx: u32,
+        fuel: u64,
+    ) -> Run<()> {
+        if old_shape == DICTIONARY
+            || new_shape == DICTIONARY
+            || self.state.shapes.parent(new_shape) != old_shape
+        {
+            return Ok(());
+        }
+        let Some(field_count) = self.state.shapes.count(old_shape) else {
+            return Ok(());
+        };
+        if field_count >= 64 {
+            return Ok(());
+        }
+        // Guard the entire prototype chain: every ancestor must be an ordinary
+        // Object or Instance backed by a prototype cell (never a function,
+        // proxy, or module namespace) so any future mutation on the chain
+        // bumps `feedback.epoch` and invalidates this entry.
+        let mut current = proto;
+        let mut hops = 0usize;
+        while current != V::NULL {
+            hops += 1;
+            if hops > 32 {
+                return Ok(());
+            }
+            if !matches!(current.reference(), Some((K::Object | K::Instance, _))) {
+                return Ok(());
+            }
+            let owner = self.own_object(current)?;
+            if owner.handle_id(K::Object).is_none()
+                || (owner != self.state.object_proto && !self.has_cell(owner))
+            {
+                return Ok(());
+            }
+            current = if current.handle_id(K::Object).is_some() {
+                self.proto_of(current)?
+            } else {
+                self.word(current, K::Instance, 1)?
+            };
+        }
+        let func = self.frames.last().ok_or_else(heap::type_error)?.func;
+        let body = &self.program()?.functions[func as usize];
+        let row = if self.seeded(counts::Seed::FeedbackRows) {
+            func
+        } else {
+            body.site_row
+        };
+        let Some(site) = self
+            .feedback
+            .functions
+            .get_mut(&row)
+            .and_then(|sites| sites.get_mut(site_idx as usize))
+        else {
+            return Ok(());
+        };
+        let entry = AddSlot {
+            old_shape_word: V::number(f64::from(old_shape.0)),
+            new_shape,
+            new_shape_word: V::number(f64::from(new_shape.0)),
+            proto,
+            shapes_generation: self.feedback.shapes_generation,
+            fuel,
+            key,
+            epoch: self.feedback.epoch,
+            field_count: field_count as u16,
+        };
+        if site.add[0].old_shape_word == V::HOLE
+            || (site.add[0].old_shape_word == entry.old_shape_word
+                && site.add[0].key == key
+                && site.add[0].proto == proto)
+            || site.add[0].epoch != entry.epoch
+            || site.add[0].shapes_generation != entry.shapes_generation
+        {
+            site.add[0] = entry;
+        } else {
+            site.add[1] = entry;
+        }
+        Ok(())
+    }
+
     /// After a read at `site` found no property `key` on `obj` or its
     /// prototypes, by a lookup that found every object it visited guarded
     /// (`lookup_walk`), the site remembers the absence with the fuel the read
@@ -888,6 +1176,7 @@ mod tests {
                 0,
                 vec![Site {
                     entries: if mega { vec![] } else { vec![stale] },
+                    add: [AddSlot::EMPTY; 2],
                     mega,
                 }],
             );
@@ -899,5 +1188,35 @@ mod tests {
             );
             assert_eq!(restored.ic_stats().misses, 1);
         }
+    }
+
+    #[test]
+    fn prototype_epoch_wrap_clears_add_transition_cache() {
+        let mut r = Realm::new(Default::default(), Default::default());
+        r.feedback.functions.insert(
+            0,
+            vec![Site {
+                entries: vec![],
+                add: [
+                    AddSlot {
+                        old_shape_word: V::number(0.0),
+                        new_shape: ShapeId(1),
+                        new_shape_word: V::number(1.0),
+                        proto: V::NULL,
+                        shapes_generation: r.feedback.shapes_generation,
+                        fuel: 3,
+                        key: 0,
+                        epoch: u32::MAX,
+                        field_count: 0,
+                    },
+                    AddSlot::EMPTY,
+                ],
+                mega: false,
+            }],
+        );
+        r.feedback.epoch = u32::MAX;
+        r.invalidate_prototypes();
+        assert_eq!(r.feedback.epoch, 0);
+        assert_eq!(r.feedback.functions[&0][0].add[0].old_shape_word, V::HOLE);
     }
 }

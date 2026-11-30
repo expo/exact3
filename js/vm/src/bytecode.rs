@@ -512,7 +512,81 @@ impl Realm {
                 } else {
                     let k = self.constant_string(b as usize, key(b))?;
                     self.root(k)?;
+                    let pre = if self.fuel_version() >= 6 && !self.constant_strings_stale {
+                        let heap = &self.state.heap;
+                        let pair = if let Some(inst_id) = obj.handle_id(K::Instance) {
+                            if !heap.has_side(inst_id, heap::SIDE_ATTR) {
+                                heap.record_bytes(obj, K::Instance).ok().and_then(|bytes| {
+                                    Some((
+                                        heap::word_at(bytes, 0).ok()?,
+                                        heap::word_at(bytes, 1).ok()?,
+                                    ))
+                                })
+                            } else {
+                                None
+                            }
+                        } else if obj.handle_id(K::Object).is_some()
+                            && obj != self.state.object_proto
+                        {
+                            Some((obj, self.state.object_proto))
+                        } else {
+                            None
+                        };
+                        pair.and_then(|(own, proto)| {
+                            let own_id = own.handle_id(K::Object)?;
+                            if own == self.state.object_proto
+                                || heap.has_side(own_id, heap::SIDE_ATTR | heap::SIDE_VIEW)
+                            {
+                                return None;
+                            }
+                            let old_shape = self.object_shape(own).ok()?;
+                            if old_shape == shape::DICTIONARY {
+                                return None;
+                            }
+                            Some((
+                                own,
+                                own_id,
+                                proto,
+                                old_shape,
+                                self.state.fuel,
+                                self.state.shapes.len(),
+                                self.feedback.epoch,
+                                self.feedback.shapes_generation,
+                            ))
+                        })
+                    } else {
+                        None
+                    };
                     self.dispatch_assignment(obj, k, value, host)?;
+                    if let Some((
+                        own,
+                        own_id,
+                        proto,
+                        old_shape,
+                        before_fuel,
+                        shapes_len,
+                        before_epoch,
+                        before_gen,
+                    )) = pre
+                    {
+                        if self.feedback.epoch == before_epoch
+                            && self.feedback.shapes_generation == before_gen
+                            && self.state.shapes.len() == shapes_len
+                            && !self
+                                .state
+                                .heap
+                                .has_side(own_id, heap::SIDE_ATTR | heap::SIDE_VIEW)
+                        {
+                            if let Ok(new_shape) = self.object_shape(own) {
+                                if new_shape != old_shape && new_shape != shape::DICTIONARY {
+                                    let fuel = self.state.fuel - before_fuel;
+                                    self.remember_add_transition(
+                                        proto, old_shape, new_shape, b, d, fuel,
+                                    )?;
+                                }
+                            }
+                        }
+                    }
                 }
                 return Ok(Control::Next);
             }

@@ -938,8 +938,28 @@ pub(super) fn run<
                             continue;
                         }
                         Ok(false) => {
-                            rem = realm.remaining;
-                            entry_rem = rem;
+                            match realm.store_add_hit(obj, val, key, site_idx, body.site_row) {
+                                Ok(ic::AddOutcome::HitInPlace) => {
+                                    rem = realm.remaining;
+                                    entry_rem = rem;
+                                    continue;
+                                }
+                                Ok(ic::AddOutcome::HitAllocated) => {
+                                    rem = realm.remaining;
+                                    entry_rem = rem;
+                                    frame_mem_budget = usize::MAX;
+                                    continue;
+                                }
+                                Ok(ic::AddOutcome::Miss) => {
+                                    rem = realm.remaining;
+                                    entry_rem = rem;
+                                }
+                                Err(e) => {
+                                    let pc = ptr_diff(ip, code_base) as u32;
+                                    realm.frames.last_mut().unwrap().pc = pc;
+                                    return Err(e);
+                                }
+                            }
                         }
                         Err(e) => {
                             let pc = ptr_diff(ip, code_base) as u32;
@@ -1168,7 +1188,9 @@ pub(super) fn run<
                         key,
                         site_idx,
                         body.site_row,
-                    )? {
+                    )? || realm.store_add_hit(obj, val, key, site_idx, body.site_row)?
+                        != ic::AddOutcome::Miss
+                    {
                         continue;
                     }
                 }
