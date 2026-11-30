@@ -444,6 +444,7 @@ pub(super) fn run<
                 let state = &mut realm.state;
                 let mut feedback = Some(&mut realm.feedback);
                 let mut inline: Option<InlineReadsRaw<'_>> = None;
+                let mut dense = None;
                 let globals = &mut state.globals;
                 let remaining = rem;
                 while cur < span_limit {
@@ -492,7 +493,21 @@ pub(super) fn run<
                         }
                     }
                     let op = word.opcode();
-                    let read = if op == dispatch::GET_PROP || op == dispatch::GET_ELEM {
+                    let read = if op == dispatch::GET_ELEM {
+                        let value = super::inline::dense_element::<VALUE>(
+                            &state.heap,
+                            fp.get(word.b()),
+                            fp.get(word.c()),
+                            &mut dense,
+                        );
+                        if let Some(value) = value {
+                            #[cfg(debug_assertions)]
+                            counts::bump(&state.counts.inline_reads, 1);
+                            fp.set(word.a(), value);
+                            continue;
+                        }
+                        None
+                    } else if op == dispatch::GET_PROP {
                         let ir = inline.get_or_insert_with(|| {
                             InlineReadsRaw::new(
                                 &state.heap,
@@ -1109,7 +1124,11 @@ pub(super) fn run<
                                     None
                                 }
                             } else {
-                                let read = inline.execute::<FETCH, VALUE, OBJECT, _>(word, &regs, &p.constants);
+                                let read = inline.execute::<FETCH, VALUE, OBJECT, _>(
+                                    word,
+                                    &regs,
+                                    &p.constants,
+                                );
                                 #[cfg(debug_assertions)]
                                 if read.is_some() {
                                     counts::bump(&state.counts.inline_reads, 1);

@@ -21,6 +21,32 @@ use crate::{
 };
 use exact_js_vm_api::bytecode::Op;
 
+/// Backing bytes stay borrowed only inside one immutable instruction span.
+#[inline(always)]
+pub(super) fn dense_element<'a, const VALUE: bool>(
+    heap: &'a Heap,
+    array: V,
+    key: V,
+    cached: &mut Option<(V, &'a [[u8; 8]])>,
+) -> Option<V> {
+    let id = array.handle_id(K::Array)?;
+    let index = index_of::<VALUE>(key)?;
+    let words = match *cached {
+        Some((receiver, words)) if receiver == array => words,
+        _ => {
+            let entry = heap.entry_for(id, K::Array)?;
+            if entry.elements == crate::ElementKind::Dictionary {
+                return None;
+            }
+            let words = heap.entry_bytes(entry).ok()?.as_chunks::<8>().0;
+            *cached = Some((array, words));
+            words
+        }
+    };
+    let v = V::word(u64::from_le_bytes(*words.get(index)?));
+    (v != V::HOLE).then_some(v)
+}
+
 struct InlineRecordRaw<'a> {
     receiver: V,
     prototype: Option<V>,
