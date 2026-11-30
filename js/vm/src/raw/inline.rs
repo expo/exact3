@@ -38,7 +38,7 @@ pub(super) fn dense_element<'a, const VALUE: bool>(
             if entry.elements == crate::ElementKind::Dictionary {
                 return None;
             }
-            let words = heap.entry_bytes(entry).ok()?.as_chunks::<8>().0;
+            let words = heap.try_entry_bytes(entry)?.as_chunks::<8>().0;
             *cached = Some((array, words));
             words
         }
@@ -92,13 +92,13 @@ impl<'a> InlineRecordRaw<'a> {
             })
         } else {
             let (own, prototype) = if let Some(id) = receiver.handle_id(K::Instance) {
-                let bytes = heap.entry_bytes(heap.entry_for(id, K::Instance)?).ok()?;
+                let bytes = heap.try_entry_bytes(heap.entry_for(id, K::Instance)?)?;
                 (ic::word_at(bytes, 0)?, Some(ic::word_at(bytes, 1)?))
             } else {
                 (receiver, None)
             };
             let entry = heap.entry_for(own.handle_id(K::Object)?, K::Object)?;
-            let bytes = heap.entry_bytes(entry).ok()?;
+            let bytes = heap.try_entry_bytes(entry)?;
             Some(Self {
                 receiver,
                 prototype,
@@ -184,7 +184,7 @@ impl<'a> InlineReadsRaw<'a> {
                     if name == b"length" && !self.attributes.contains_key(&id) {
                         let entry = self.heap.entry_for(id, K::Array)?;
                         if entry.elements != crate::ElementKind::Dictionary {
-                            let len = self.heap.entry_bytes(entry).ok()?.len() / 8;
+                            let len = self.heap.try_entry_bytes(entry)?.len() / 8;
                             return Some((a as usize, V::number(len as f64), 0));
                         }
                     }
@@ -308,7 +308,7 @@ impl<'a> InlineReadsRaw<'a> {
             } else {
                 let overflow = ic::word_at(bytes, shape::INLINE + 1)?;
                 let entry = heap.entry_for(overflow.handle_id(K::Slots)?, K::Slots)?;
-                ic::word_at(heap.entry_bytes(entry).ok()?, index - shape::INLINE - 1)?
+                ic::word_at(heap.try_entry_bytes(entry)?, index - shape::INLINE - 1)?
             }
         };
         if value == V::UNDEFINED || value.handle_id(K::Getter).is_some() {
@@ -341,7 +341,7 @@ impl<'a> InlineReadsRaw<'a> {
                 Some((storage, ops::word_read_unchecked(bytes, 0), proto))
             } else {
                 let (storage, proto) = if let Some(id) = v.handle_id(K::Instance) {
-                    let bytes = heap.entry_bytes(heap.entry_for(id, K::Instance)?).ok()?;
+                    let bytes = heap.try_entry_bytes(heap.entry_for(id, K::Instance)?)?;
                     (ic::word_at(bytes, 0)?, ic::word_at(bytes, 1)?)
                 } else {
                     v.handle_id(K::Object)?;
@@ -350,7 +350,7 @@ impl<'a> InlineReadsRaw<'a> {
                 let entry = heap.entry_for(storage.handle_id(K::Object)?, K::Object)?;
                 Some((
                     storage,
-                    ic::word_at(heap.entry_bytes(entry).ok()?, 0)?,
+                    ic::word_at(heap.try_entry_bytes(entry)?, 0)?,
                     proto,
                 ))
             }

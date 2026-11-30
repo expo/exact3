@@ -308,13 +308,14 @@ impl Heap {
             .and_then(Option::as_ref)
             .filter(|e| e.kind == kind)
     }
-    fn page(&self, id: u32) -> Run<&Page> {
+    #[inline]
+    fn page_at(&self, id: u32) -> Option<&Page> {
         #[cfg(debug_assertions)]
         crate::counts::bump(&self.lookups[1], 1);
-        self.pages
-            .get(id as usize)
-            .and_then(Option::as_ref)
-            .ok_or_else(type_error)
+        self.pages.get(id as usize).and_then(Option::as_ref)
+    }
+    fn page(&self, id: u32) -> Run<&Page> {
+        self.page_at(id).ok_or_else(type_error)
     }
     pub(crate) fn entry_mut(&mut self, v: V) -> Run<&mut Entry> {
         let (kind, id) = v.reference().ok_or_else(type_error)?;
@@ -329,18 +330,21 @@ impl Heap {
     pub fn bytes(&self, v: V) -> Run<&[u8]> {
         self.entry_bytes(self.get(v)?)
     }
+    #[inline]
     pub(super) fn entry_bytes<'a>(&'a self, entry: &'a Entry) -> Run<&'a [u8]> {
-        Ok(match &entry.loc {
+        self.try_entry_bytes(entry).ok_or_else(type_error)
+    }
+    #[inline]
+    pub(super) fn try_entry_bytes<'a>(&'a self, entry: &'a Entry) -> Option<&'a [u8]> {
+        Some(match &entry.loc {
             Location::Large(b) => b,
             Location::Spare(b) => &b[SPARE_HEADER..SPARE_HEADER + spare_used(b)],
             Location::PlanText(s) => s.as_bytes(),
             Location::Small { page, slot, len } => {
-                let p = self.page(*page)?;
-                let width = CLASSES.get(p.class as usize).ok_or_else(type_error)?;
+                let p = self.page_at(*page)?;
+                let width = CLASSES.get(p.class as usize)?;
                 let start = *slot as usize * width;
-                p.block
-                    .get(start..start + *len as usize)
-                    .ok_or_else(type_error)?
+                p.block.get(start..start + *len as usize)?
             }
         })
     }
@@ -348,7 +352,7 @@ impl Heap {
     #[inline]
     pub(super) fn try_record_bytes(&self, value: V, kind: K) -> Option<&[u8]> {
         let entry = self.entry_for(value.handle_id(kind)?, kind)?;
-        self.entry_bytes(entry).ok()
+        self.try_entry_bytes(entry)
     }
     /// The bytes of a record of `kind`, with one table lookup.
     pub fn record_bytes(&self, v: V, kind: K) -> Run<&[u8]> {

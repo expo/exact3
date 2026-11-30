@@ -141,13 +141,13 @@ struct InlineRecord<'a> {
 impl<'a> InlineRecord<'a> {
     fn read(heap: &'a Heap, receiver: V) -> Option<Self> {
         let (own, prototype) = if let Some(id) = receiver.handle_id(K::Instance) {
-            let bytes = heap.entry_bytes(heap.entry_for(id, K::Instance)?).ok()?;
+            let bytes = heap.try_entry_bytes(heap.entry_for(id, K::Instance)?)?;
             (word_at(bytes, 0)?, Some(word_at(bytes, 1)?))
         } else {
             (receiver, None)
         };
         let entry = heap.entry_for(own.handle_id(K::Object)?, K::Object)?;
-        let bytes = heap.entry_bytes(entry).ok()?;
+        let bytes = heap.try_entry_bytes(entry)?;
         Some(Self {
             receiver,
             prototype,
@@ -318,7 +318,7 @@ impl<'a> InlineReads<'a> {
         } else {
             let overflow = word_at(bytes, shape::INLINE + 1)?;
             let entry = heap.entry_for(overflow.handle_id(K::Slots)?, K::Slots)?;
-            word_at(heap.entry_bytes(entry).ok()?, index - shape::INLINE - 1)?
+            word_at(heap.try_entry_bytes(entry)?, index - shape::INLINE - 1)?
         };
         if value == V::UNDEFINED || value.handle_id(K::Getter).is_some() {
             return None;
@@ -341,14 +341,14 @@ impl<'a> InlineReads<'a> {
         let heap = self.heap;
         let parts = |v: V| -> Option<(V, V, V)> {
             let (storage, proto) = if let Some(id) = v.handle_id(K::Instance) {
-                let bytes = heap.entry_bytes(heap.entry_for(id, K::Instance)?).ok()?;
+                let bytes = heap.try_entry_bytes(heap.entry_for(id, K::Instance)?)?;
                 (word_at(bytes, 0)?, word_at(bytes, 1)?)
             } else {
                 v.handle_id(K::Object)?;
                 (v, object::proto_for(self.attributes, self.object_proto, v))
             };
             let entry = heap.entry_for(storage.handle_id(K::Object)?, K::Object)?;
-            Some((storage, word_at(heap.entry_bytes(entry).ok()?, 0)?, proto))
+            Some((storage, word_at(heap.try_entry_bytes(entry)?, 0)?, proto))
         };
         let (storage, shape, proto) = parts(actual)?;
         let (recorded, recorded_shape, recorded_proto) = parts(recorded)?;

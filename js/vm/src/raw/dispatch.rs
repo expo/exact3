@@ -203,7 +203,7 @@ fn closure_func<const VALUE: bool, const OBJECT: bool>(heap: &Heap, id: u32) -> 
         ops::word_read_unchecked(bytes, 0)
     } else {
         let entry = heap.entry_for(id, K::Closure)?;
-        ic::word_at(heap.entry_bytes(entry).ok()?, 0)?
+        ic::word_at(heap.try_entry_bytes(entry)?, 0)?
     };
     let bits = word.bits();
     if (bits >> 48) == 0x7ffc {
