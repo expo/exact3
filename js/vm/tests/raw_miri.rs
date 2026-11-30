@@ -348,16 +348,15 @@ fn miri_warm_fuel_cuts_match_safe() {
 
     for fuel in cuts {
         let run_cut = |core: Core| {
-            let mut r = Realm::from_checkpoint(
-                &snap,
-                Limits {
-                    call_fuel: min_call + fuel,
-                    task_fuel: warm_total + fuel,
-                    ..Default::default()
-                },
-            )
-            .unwrap()
-            .with_core(core);
+            let limits = Limits {
+                call_fuel: fuel,
+                task_fuel: warm_total + fuel,
+                ..Default::default()
+            };
+            let mut r = base
+                .restore_in_session(&snap, limits, Some(Default::default()))
+                .unwrap()
+                .with_core(core);
             let out = r.start_call(
                 "main",
                 &[Value::Number(1.0)],
@@ -372,7 +371,9 @@ fn miri_warm_fuel_cuts_match_safe() {
                 r.is_retired(),
             )
         };
-        assert_eq!(run_cut(Core::All), run_cut(Core::Safe), "fuel cut {fuel}");
+        let expected = run_cut(Core::Safe);
+        assert_eq!(expected.3, fuel < c2, "refusal boundary at {fuel}/{c2}");
+        assert_eq!(run_cut(Core::All), expected, "fuel cut {fuel}");
     }
 }
 

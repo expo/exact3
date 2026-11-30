@@ -477,9 +477,11 @@ export function run(round){
 
         for fuel in 0..=cost + 2 {
             let expected = run_cut(Core::Safe, fuel);
-            if fuel == 0 {
-                assert!(expected.3, "zero fuel must retire the realm");
-            }
+            assert_eq!(
+                expected.3,
+                fuel < cost,
+                "case {idx} refusal at {fuel}/{cost}"
+            );
             assert_eq!(
                 run_cut(Core::All, fuel),
                 expected,
@@ -637,7 +639,10 @@ export function run(round){
   for(let i=0;i<10;i++){
     if(i===4){delete keyed.x;Object.setPrototypeOf(keyed,inherited)}
     if(i===6)Object.defineProperty(keyed,sym,{get(){return 8}});
-    for(const k of ['x',sym,other,aKey])sum+=element(keyed,k);
+    for(const k of ['x',sym,other,aKey]){
+      sum+=element(keyed,k);
+      sum+=k in keyed?4:1;
+    }
   }
   const a=[1,2,3], t=new Uint8Array(3);
   for(const k of [-1,-0,0,1,2,3,4,0.5,NaN,4294967295]){
