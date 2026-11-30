@@ -173,14 +173,16 @@ impl Realm {
         .and_then(|n| n.checked_add(layout.bytes()))
         .ok_or_else(oom)?;
         self.ensure_roots(&[obj], None, |_| charge)?;
+        let id = obj.reference().unwrap().1;
         self.state.views.insert(
-            obj.reference().unwrap().1,
+            id,
             View {
                 value: v.clone(),
                 layout: layout.clone(),
                 charge,
             },
         );
+        self.state.heap.set_side(id, heap::SIDE_VIEW);
         self.state.view_bytes += charge;
         Ok(())
     }
@@ -268,7 +270,7 @@ impl Realm {
         let Some((K::Object, id)) = obj.reference() else {
             return Ok(());
         };
-        if !self.state.views.contains_key(&id) {
+        if !self.state.heap.has_side(id, heap::SIDE_VIEW) {
             return Ok(());
         }
         for i in 0..self.field_count(obj)? {
@@ -276,6 +278,7 @@ impl Realm {
         }
         self.seam_stats.materialized_records += 1;
         self.state.view_bytes -= self.state.views.remove(&id).unwrap().charge;
+        self.state.heap.clear_side(id, heap::SIDE_VIEW);
         Ok(())
     }
     fn unexpected_field(

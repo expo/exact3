@@ -201,7 +201,9 @@ impl<'a> InlineReadsRaw<'a> {
             }
             let actual = match record.prototype {
                 Some(proto) => proto,
-                None => object::proto_for(self.attributes, self.object_proto, receiver),
+                None => {
+                    object::proto_for_in_heap(heap, self.attributes, self.object_proto, receiver)
+                }
             };
             let mut owner = owner;
             if actual != prototype {
@@ -280,7 +282,10 @@ impl<'a> InlineReadsRaw<'a> {
                     )
                 } else {
                     v.handle_id(K::Object)?;
-                    (v, object::proto_for(self.attributes, self.object_proto, v))
+                    (
+                        v,
+                        object::proto_for_in_heap(heap, self.attributes, self.object_proto, v),
+                    )
                 };
                 let storage_id = storage.handle_id(K::Object)?;
                 let bytes = ops::entry_bytes_unchecked(heap, storage_id);
@@ -291,7 +296,10 @@ impl<'a> InlineReadsRaw<'a> {
                     (ic::word_at(bytes, 0)?, ic::word_at(bytes, 1)?)
                 } else {
                     v.handle_id(K::Object)?;
-                    (v, object::proto_for(self.attributes, self.object_proto, v))
+                    (
+                        v,
+                        object::proto_for_in_heap(heap, self.attributes, self.object_proto, v),
+                    )
                 };
                 let entry = heap.entry_for(storage.handle_id(K::Object)?, K::Object)?;
                 Some((
@@ -367,8 +375,8 @@ pub(super) fn store_hit_values<const FETCH: bool, const VALUE: bool, const OBJEC
         return Ok(false);
     };
     if own == state.object_proto
-        || (state.attributes.contains_key(&id) && !store_unchecked)
-        || (!state.views.is_empty() && state.views.contains_key(&id))
+        || (heap.has_side(id, crate::heap::SIDE_ATTR) && !store_unchecked)
+        || heap.has_side(id, crate::heap::SIDE_VIEW)
     {
         return Ok(false);
     }

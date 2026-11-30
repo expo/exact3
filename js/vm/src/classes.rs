@@ -81,7 +81,7 @@ impl Realm {
     pub(super) fn plain_storage(&self, object: V) -> Run<Option<V>> {
         let own = match object.reference() {
             Some((K::Object, _)) => object,
-            Some((K::Instance, id)) if !self.state.attributes.contains_key(&id) => {
+            Some((K::Instance, id)) if !self.state.heap.has_side(id, heap::SIDE_ATTR) => {
                 self.word(object, K::Instance, 0)?
             }
             _ => return Ok(None),
@@ -89,10 +89,11 @@ impl Realm {
         let Some((K::Object, id)) = own.reference() else {
             return Ok(None);
         };
-        Ok(
-            (!self.state.attributes.contains_key(&id) && !self.state.views.contains_key(&id))
-                .then_some(own),
-        )
+        Ok((!self
+            .state
+            .heap
+            .has_side(id, heap::SIDE_ATTR | heap::SIDE_VIEW))
+        .then_some(own))
     }
 
     /// Such storage with no property, so every key is new to it.
@@ -319,14 +320,17 @@ impl Realm {
             .reference()
             .filter(|_| object.is_object())
             .ok_or_else(type_error)?;
-        if let Some(&bag) = self.state.private.get(&id) {
-            return Ok(bag);
+        if self.state.heap.has_side(id, heap::SIDE_PRIVATE) {
+            if let Some(&bag) = self.state.private.get(&id) {
+                return Ok(bag);
+            }
         }
         self.materialize_record(object)?;
         let bag = self.empty_object()?;
         self.root(bag)?;
         self.reserve(24)?;
         self.state.private.insert(id, bag);
+        self.state.heap.set_side(id, heap::SIDE_PRIVATE);
         self.state.attr_bytes += 24;
         Ok(bag)
     }

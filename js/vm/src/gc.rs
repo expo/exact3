@@ -72,31 +72,41 @@ impl Marker<'_> {
         }
         e.scanned = true;
         let kind = e.kind;
-        if let Some(attr) = self.attributes.get(&id) {
-            if let Some(proto) = attr.prototype {
-                self.mark(proto);
-            }
-            if let Some(own) = attr.own {
-                self.mark(own);
+        let side = e.side_tables;
+        if side & heap::SIDE_ATTR != 0 {
+            if let Some(attr) = self.attributes.get(&id) {
+                if let Some(proto) = attr.prototype {
+                    self.mark(proto);
+                }
+                if let Some(own) = attr.own {
+                    self.mark(own);
+                }
             }
         }
-        if let Some(&bag) = self.private.get(&id) {
-            self.mark(bag);
+        if side & heap::SIDE_PRIVATE != 0 {
+            if let Some(&bag) = self.private.get(&id) {
+                self.mark(bag);
+            }
         }
         self.visit()?;
         if matches!(kind, K::ArrayBuffer | K::String | K::BigInt) {
             return Ok(());
         }
-        let v = V::handle(kind, id);
-        let count = self.heap.bytes(v)?.len() / 8;
+        let entry = self.heap.entries[id as usize].as_ref().unwrap();
+        let count = self.heap.entry_bytes(entry)?.len() / 8;
         for i in (0..count).step_by(64) {
             if i != 0 && i % 4096 == 0 {
                 self.visit()?;
             }
             let mut batch = [V::UNDEFINED; 64];
             let len = (count - i).min(batch.len());
-            for (out, child) in batch[..len].iter_mut().zip(self.heap.words(v)?.skip(i)) {
-                *out = child;
+            {
+                let entry = self.heap.entries[id as usize].as_ref().unwrap();
+                let bytes = self.heap.entry_bytes(entry)?;
+                let slice = &bytes[i * 8..(i + len) * 8];
+                for (out, chunk) in batch[..len].iter_mut().zip(slice.chunks_exact(8)) {
+                    *out = V::word(u64::from_le_bytes(chunk.try_into().unwrap()));
+                }
             }
             // An ordinary object's first word is its shape.
             if i == 0 && kind == K::Object && !self.seen.is_empty() {
@@ -412,33 +422,49 @@ impl Realm {
         }
 
         let mut retained = 0;
+        let mut freed_classes: u16 = 0;
         for id in 0..self.state.heap.entries.len() {
             #[cfg(debug_assertions)]
             counts::bump(&self.state.counts.collector_slots, 1);
-            if self.state.heap.entries[id]
-                .as_ref()
-                .is_some_and(|e| !e.marked)
-            {
-                if let Some(v) = self.state.views.remove(&(id as u32)) {
-                    self.state.view_bytes -= v.charge;
+            let Some(e) = self.state.heap.entries[id].as_ref() else {
+                continue;
+            };
+            if !e.marked {
+                let kind = e.kind;
+                let side = e.side_tables;
+                let id32 = id as u32;
+                if side & heap::SIDE_VIEW != 0 {
+                    if let Some(v) = self.state.views.remove(&id32) {
+                        self.state.view_bytes -= v.charge;
+                    }
                 }
-                if let Some(idx) = self.state.strings.remove(&(id as u32)) {
-                    self.state.index_bytes -= 64 + 4 * idx.offsets.len()
+                if kind == K::String {
+                    if let Some(idx) = self.state.strings.remove(&id32) {
+                        self.state.index_bytes -= 64 + 4 * idx.offsets.len()
+                    }
                 }
-                if let Some(row) = self.state.attributes.sweep(&(id as u32)) {
-                    self.state.attr_bytes -= row.charge()
+                if side & heap::SIDE_ATTR != 0 {
+                    if let Some(row) = self.state.attributes.sweep(&id32) {
+                        self.state.attr_bytes -= row.charge()
+                    }
                 }
-                if self.state.private.remove(&(id as u32)).is_some() {
+                if side & heap::SIDE_PRIVATE != 0 && self.state.private.remove(&id32).is_some() {
                     self.state.attr_bytes -= 24;
                 }
-                self.state.heap.remove(id as u32)?
-            } else if self.state.heap.entries[id].is_some() {
+                if let Some(c) = self.state.heap.remove(id32)? {
+                    freed_classes |= 1 << c;
+                }
+            } else {
                 retained = id + 1;
             }
         }
         let heap = &mut self.state.heap;
-        for list in &mut heap.free {
-            list.retain(|&(id, _)| heap.pages[id as usize].is_some())
+        if freed_classes != 0 {
+            for (c, list) in heap.free.iter_mut().enumerate() {
+                if freed_classes & (1 << c) != 0 {
+                    list.retain(|&(id, _)| heap.pages[id as usize].is_some());
+                }
+            }
         }
         heap.release_vacant(retained);
         #[cfg(debug_assertions)]

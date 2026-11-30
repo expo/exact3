@@ -560,6 +560,86 @@ impl Realm {
     fn ensure(&mut self, additional: impl Fn(&Self) -> usize) -> Run<()> {
         self.ensure_roots(&[], None, additional)
     }
+    #[inline(always)]
+    fn charge_cap(&self) -> usize {
+        self.state
+            .limits
+            .heap_bytes
+            .min(usize::try_from(self.state.threshold).unwrap_or(usize::MAX))
+    }
+    #[cold]
+    #[inline(never)]
+    fn ensure_collect_dyn(
+        &mut self,
+        extra: &[V],
+        old: Option<V>,
+        additional: &dyn Fn(&Self) -> usize,
+    ) -> Run<()> {
+        self.collect_roots(extra, old)?;
+        let add = additional(self);
+        #[cfg(debug_assertions)]
+        let add = if self.seeded(counts::Seed::ChargeOneWordShort) {
+            add.saturating_sub(8)
+        } else {
+            add
+        };
+        if self
+            .charged()
+            .checked_add(add)
+            .is_none_or(|v| v > self.state.limits.heap_bytes)
+        {
+            return Err(oom());
+        }
+        Ok(())
+    }
+    #[inline(always)]
+    fn ensure_fixed(&mut self, extra: &[V], bytes: usize) -> Run<()> {
+        self.reservations = self.reservations.wrapping_add(1);
+        #[cfg(debug_assertions)]
+        if self.gc_stress {
+            self.stress_collect(extra, None)?;
+        }
+        #[cfg(debug_assertions)]
+        let add = if self.seeded(counts::Seed::ChargeOneWordShort) {
+            bytes.saturating_sub(8)
+        } else {
+            bytes
+        };
+        #[cfg(not(debug_assertions))]
+        let add = bytes;
+        if self
+            .charged()
+            .checked_add(add)
+            .is_none_or(|v| v > self.charge_cap())
+        {
+            return self.ensure_collect_dyn(extra, None, &|_| bytes);
+        }
+        Ok(())
+    }
+    #[inline(always)]
+    fn ensure_record(&mut self, extra: &[V], old: Option<V>, bytes: usize) -> Run<()> {
+        self.reservations = self.reservations.wrapping_add(1);
+        #[cfg(debug_assertions)]
+        if self.gc_stress {
+            self.stress_collect(extra, old)?;
+        }
+        let add = self.state.heap.additional(bytes, false, old);
+        #[cfg(debug_assertions)]
+        let add = if self.seeded(counts::Seed::ChargeOneWordShort) {
+            add.saturating_sub(8)
+        } else {
+            add
+        };
+        if self
+            .charged()
+            .checked_add(add)
+            .is_none_or(|v| v > self.charge_cap())
+        {
+            return self
+                .ensure_collect_dyn(extra, old, &|r| r.state.heap.additional(bytes, false, old));
+        }
+        Ok(())
+    }
     fn ensure_roots(
         &mut self,
         extra: &[V],
@@ -571,28 +651,24 @@ impl Realm {
         if self.gc_stress {
             self.stress_collect(extra, old)?;
         }
-        let wanted = |r: &Self| {
-            let add = additional(r);
-            #[cfg(debug_assertions)]
-            let add = if r.seeded(counts::Seed::ChargeOneWordShort) {
-                add.saturating_sub(8)
-            } else {
-                add
-            };
-            r.charged().checked_add(add)
+        let add = additional(self);
+        #[cfg(debug_assertions)]
+        let add = if self.seeded(counts::Seed::ChargeOneWordShort) {
+            add.saturating_sub(8)
+        } else {
+            add
         };
-        if wanted(self)
-            .is_none_or(|v| v > self.state.limits.heap_bytes || v as u64 > self.state.threshold)
+        if self
+            .charged()
+            .checked_add(add)
+            .is_none_or(|v| v > self.charge_cap())
         {
-            self.collect_roots(extra, old)?;
-            if wanted(self).is_none_or(|v| v > self.state.limits.heap_bytes) {
-                return Err(oom());
-            }
+            return self.ensure_collect_dyn(extra, old, &additional);
         }
         Ok(())
     }
     fn reserve(&mut self, n: usize) -> Run<()> {
-        self.ensure(|_| n)
+        self.ensure_fixed(&[], n)
     }
     /// Charges `bytes` of native storage that stays live across script until
     /// `f` answers; nested scopes add to the outer charge.
@@ -615,20 +691,22 @@ impl Realm {
         Ok(())
     }
     fn record(&mut self, kind: K, words: &[V], old: Option<V>) -> Run<V> {
-        self.spend((words.len() / 4096) as u64)?;
+        if words.len() >= 4096 {
+            self.spend((words.len() / 4096) as u64)?;
+        }
         let bytes = words.len().checked_mul(8).ok_or_else(oom)?;
         #[cfg(debug_assertions)]
         if kind == K::Object && old.is_some() && self.seeded(counts::Seed::FieldBeforeCharge) {
             let out = self.state.heap.put(kind, Payload::Words(words), old)?;
-            self.ensure_roots(words, old, |r| r.state.heap.additional(bytes, false, old))?;
+            self.ensure_record(words, old, bytes)?;
             return Ok(out);
         }
-        self.ensure_roots(words, old, |r| r.state.heap.additional(bytes, false, old))?;
+        self.ensure_record(words, old, bytes)?;
         self.state.heap.put(kind, Payload::Words(words), old)
     }
     fn record_roots(&mut self, kind: K, start: usize, old: Option<V>) -> Run<V> {
         let len = (self.roots.len() - start) * 8;
-        self.ensure(|r| r.state.heap.additional(len, false, old))?;
+        self.ensure_record(&[], old, len)?;
         self.state
             .heap
             .put(kind, Payload::Words(&self.roots[start..]), old)
@@ -750,13 +828,13 @@ impl Realm {
         }
     }
     fn root(&mut self, v: V) -> Run<()> {
-        self.ensure_roots(&[v], None, |_| 8)?;
+        self.ensure_fixed(&[v], 8)?;
         self.roots.push(v);
         Ok(())
     }
     fn root_all(&mut self, values: &[V]) -> Run<()> {
         let bytes = values.len().checked_mul(8).ok_or_else(oom)?;
-        self.ensure_roots(values, None, |_| bytes)?;
+        self.ensure_fixed(values, bytes)?;
         self.roots.extend_from_slice(values);
         Ok(())
     }

@@ -964,6 +964,7 @@ pub(crate) fn restore(
             s.attributes.insert(id, row).is_none(),
             "duplicate attribute row",
         )?;
+        s.heap.set_side(id, heap::SIDE_ATTR);
     }
 
     // Every record is decoded, so each map and set key's contents can be
@@ -1160,6 +1161,8 @@ pub(crate) fn restore(
                 "view cap or duplicate",
             )?;
             s.view_bytes += charge;
+            drop(words);
+            s.heap.set_side(id, heap::SIDE_VIEW);
         }
     }
     if version >= 4 {
@@ -1214,6 +1217,7 @@ pub(crate) fn restore(
             )?;
             let bag = value(&mut r, &s.heap, Some(K::Object))?;
             s.private.insert(id, bag);
+            s.heap.set_side(id, heap::SIDE_PRIVATE);
             s.attr_bytes += 24;
             previous = Some(id);
         }

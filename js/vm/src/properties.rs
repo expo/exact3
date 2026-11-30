@@ -27,10 +27,6 @@ impl AttributeTable {
         self.probe();
         self.rows.get_mut(id)
     }
-    pub(super) fn contains_key(&self, id: &u32) -> bool {
-        self.probe();
-        self.rows.contains_key(id)
-    }
     pub(super) fn entry(
         &mut self,
         id: u32,
@@ -170,9 +166,10 @@ impl Realm {
     }
     pub(super) fn attrs(&mut self, obj: V) -> Run<&mut Attributes> {
         let id = obj.reference().ok_or_else(type_error)?.1;
-        if !self.state.attributes.contains_key(&id) {
+        if !self.state.heap.has_side(id, heap::SIDE_ATTR) {
             self.reserve(48)?;
             self.state.attr_bytes += 48;
+            self.state.heap.set_side(id, heap::SIDE_ATTR);
         }
         Ok(self.state.attributes.entry(id).or_default())
     }
@@ -206,11 +203,15 @@ impl Realm {
     /// Whether an object's own storage carries a prototype cell.
     pub(super) fn has_cell(&self, own: V) -> bool {
         own.reference()
+            .filter(|&(_, id)| self.state.heap.has_side(id, heap::SIDE_ATTR))
             .and_then(|(_, id)| self.state.attributes.get(&id))
             .is_some_and(|row| row.cell.is_some())
     }
     pub(super) fn prototype_epoch(&self, proto: V) -> Option<u64> {
         let id = self.own_object(proto).ok()?.reference()?.1;
+        if !self.state.heap.has_side(id, heap::SIDE_ATTR) {
+            return None;
+        }
         let cell = self.state.attributes.get(&id)?.cell?;
         let epoch = self.state.attributes.get(&cell)?.epoch;
         Some((u64::from(self.feedback.epoch) << 32) | u64::from(epoch))
@@ -219,9 +220,16 @@ impl Realm {
         let Ok(own) = self.own_object(obj) else {
             return;
         };
-        let cell = own
-            .reference()
-            .and_then(|(_, id)| self.state.attributes.get(&id)?.cell);
+        let Some((_, id)) = own.reference() else {
+            return;
+        };
+        if !self.state.heap.has_side(id, heap::SIDE_ATTR) {
+            if own == self.state.object_proto {
+                self.invalidate_prototypes();
+            }
+            return;
+        }
+        let cell = self.state.attributes.get(&id).and_then(|row| row.cell);
         if own == self.state.object_proto || cell.is_some() {
             self.invalidate_prototypes()
         }
@@ -234,10 +242,13 @@ impl Realm {
         }
     }
     pub(super) fn flags(&self, object: V, slot: Option<usize>, default: u8) -> u8 {
-        let Some(row) = object
-            .reference()
-            .and_then(|(_, id)| self.state.attributes.get(&id))
-        else {
+        let Some((_, id)) = object.reference() else {
+            return default;
+        };
+        if !self.state.heap.has_side(id, heap::SIDE_ATTR) {
+            return default;
+        }
+        let Some(row) = self.state.attributes.get(&id) else {
             return default;
         };
         let mut flags = slot
@@ -260,6 +271,7 @@ impl Realm {
         Ok(object.is_object()
             && !own
                 .reference()
+                .filter(|&(_, id)| self.state.heap.has_side(id, heap::SIDE_ATTR))
                 .and_then(|(_, id)| self.state.attributes.get(&id))
                 .is_some_and(|row| row.frozen || row.sealed || row.sealed_extensions))
     }

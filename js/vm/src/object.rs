@@ -4,11 +4,10 @@ use seam::Key;
 impl State {
     fn object_attributes(&self, obj: V) -> Option<&properties::Attributes> {
         let (_, id) = obj.reference()?;
+        if !self.heap.has_side(id, heap::SIDE_ATTR) {
+            return None;
+        }
         self.attributes.get(&id)
-    }
-
-    pub(super) fn object_proto_for(&self, obj: V) -> V {
-        proto_for(&self.attributes, self.object_proto, obj)
     }
 
     fn default_object_proto(&self, obj: V) -> V {
@@ -21,6 +20,7 @@ impl State {
 }
 
 /// An object's prototype: its attribute row's, or the realm's default.
+#[inline(always)]
 pub(super) fn proto_for(attributes: &properties::AttributeTable, object_proto: V, obj: V) -> V {
     obj.reference()
         .and_then(|(_, id)| attributes.get(&id))
@@ -30,6 +30,32 @@ pub(super) fn proto_for(attributes: &properties::AttributeTable, object_proto: V
         } else {
             object_proto
         })
+}
+
+#[inline(always)]
+pub(super) fn proto_for_in_heap(
+    heap: &Heap,
+    attributes: &properties::AttributeTable,
+    object_proto: V,
+    obj: V,
+) -> V {
+    if let Some((_, id)) = obj.reference() {
+        if !heap.has_side(id, heap::SIDE_ATTR) {
+            return if obj == object_proto {
+                V::NULL
+            } else {
+                object_proto
+            };
+        }
+        if let Some(p) = attributes.get(&id).and_then(|row| row.prototype) {
+            return p;
+        }
+    }
+    if obj == object_proto {
+        V::NULL
+    } else {
+        object_proto
+    }
 }
 
 impl Realm {
@@ -60,7 +86,11 @@ impl Realm {
         } else if self.is_callable(obj) {
             Ok(self.state.function_proto)
         } else if self.seeded(counts::Seed::OrdinaryStorage) {
-            Ok(self.state.object_proto_for(obj))
+            Ok(proto_for(
+                &self.state.attributes,
+                self.state.object_proto,
+                obj,
+            ))
         } else {
             Ok(self.state.default_object_proto(obj))
         }
@@ -89,6 +119,12 @@ impl Realm {
             self.word(obj, kind, 1)
         } else if self.kind_matches(obj, K::BoundFn) {
             self.word(obj, K::BoundFn, 2)
+        } else if self.seeded(counts::Seed::OrdinaryStorage) {
+            Ok(obj
+                .reference()
+                .and_then(|(_, id)| self.state.attributes.get(&id))
+                .and_then(|row| row.own)
+                .unwrap_or(obj))
         } else {
             Ok(self
                 .state

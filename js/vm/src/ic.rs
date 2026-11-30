@@ -281,7 +281,12 @@ impl<'a> InlineReads<'a> {
             }
             let actual = match record.prototype {
                 Some(proto) => proto,
-                None => object::proto_for(self.attributes, self.object_proto, receiver),
+                None => object::proto_for_in_heap(
+                    self.heap,
+                    self.attributes,
+                    self.object_proto,
+                    receiver,
+                ),
             };
             let mut owner = owner;
             if actual != prototype {
@@ -345,7 +350,10 @@ impl<'a> InlineReads<'a> {
                 (word_at(bytes, 0)?, word_at(bytes, 1)?)
             } else {
                 v.handle_id(K::Object)?;
-                (v, object::proto_for(self.attributes, self.object_proto, v))
+                (
+                    v,
+                    object::proto_for_in_heap(self.heap, self.attributes, self.object_proto, v),
+                )
             };
             let entry = heap.entry_for(storage.handle_id(K::Object)?, K::Object)?;
             Some((storage, word_at(heap.entry_bytes(entry).ok()?, 0)?, proto))
@@ -596,8 +604,8 @@ impl Realm {
         };
         let unchecked = self.seeded(counts::Seed::StoreUnchecked);
         if own == self.state.object_proto
-            || (self.state.attributes.contains_key(&id) && !unchecked)
-            || (!self.state.views.is_empty() && self.state.views.contains_key(&id))
+            || (heap.has_side(id, heap::SIDE_ATTR) && !unchecked)
+            || heap.has_side(id, heap::SIDE_VIEW)
         {
             return Ok(false);
         }

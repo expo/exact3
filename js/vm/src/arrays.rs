@@ -83,6 +83,7 @@ impl Realm {
     }
     pub(super) fn array_length_writable(&self, a: V) -> bool {
         a.reference()
+            .filter(|&(_, id)| self.state.heap.has_side(id, heap::SIDE_ATTR))
             .and_then(|(_, id)| self.state.attributes.get(&id))
             .is_none_or(|row| !row.length_read_only)
     }
@@ -141,6 +142,7 @@ impl Realm {
         let old = self.array_length(a)?;
         let row = a
             .reference()
+            .filter(|&(_, id)| self.state.heap.has_side(id, heap::SIDE_ATTR))
             .and_then(|(_, id)| self.state.attributes.get(&id));
         if let Some(row) = row {
             if i >= old && row.length_read_only {

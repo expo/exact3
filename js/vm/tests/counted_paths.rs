@@ -448,7 +448,7 @@ const LAWS: &[Law] = &[
         sizes: [64, 512],
         read: |n, seed| {
             let probes = counted(OBJECTS, n, seed, |c| c.attribute_probes.get());
-            (probes, 2 * n as u64 + 8)
+            (probes, n as u64 + 8)
         },
         seeds: &[Seed::OrdinaryStorage],
     },
@@ -529,7 +529,7 @@ const LAWS: &[Law] = &[
         sizes: [64, 512],
         read: |n, seed| {
             let lookups = counted(FIELDS, n, seed, |c| c.handle_lookups.get());
-            (lookups, 115 * n as u64 / 2 + 64)
+            (lookups, 109 * n as u64 / 2 + 64)
         },
         seeds: &[Seed::FieldDefine, Seed::FieldLookup],
     },

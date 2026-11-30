@@ -108,6 +108,9 @@ impl Heap {
                     marked: [0; 16],
                 })
             };
+            if page.is_none() {
+                h.free_pages += 1;
+            }
             h.pages.push(page)
         }
         let count = r.word()? as usize;
@@ -250,6 +253,7 @@ impl Heap {
                 _ => return Err(invalid("location tag")),
             };
             h.live[h.pool(&loc).map_err(|_| invalid("slot pool"))?] += 1;
+            h.total_live += 1;
             if bounds != BufferBounds::default() {
                 require(
                     h.committed
@@ -268,6 +272,7 @@ impl Heap {
                 host_backing: flag == 2,
                 marked: false,
                 scanned: false,
+                side_tables: 0,
             }))
         }
         let mut seen = vec![false; count];
