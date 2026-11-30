@@ -464,7 +464,7 @@ impl Word {
 /// Word `i` of a record of `kind`, or `None` for the general path to refuse.
 #[inline(always)]
 pub(crate) fn record_word(heap: &Heap, v: V, kind: K, i: usize) -> Option<V> {
-    heap::word_at(heap.record_bytes(v, kind).ok()?, i).ok()
+    heap::word_at(heap.try_record_bytes(v, kind)?, i).ok()
 }
 
 /// A value's truth when no record need be read: a string's length and a

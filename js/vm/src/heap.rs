@@ -344,6 +344,12 @@ impl Heap {
             }
         })
     }
+    /// A kind probe can miss during an ordinary read without creating an exception.
+    #[inline]
+    pub(super) fn try_record_bytes(&self, value: V, kind: K) -> Option<&[u8]> {
+        let entry = self.entry_for(value.handle_id(kind)?, kind)?;
+        self.entry_bytes(entry).ok()
+    }
     /// The bytes of a record of `kind`, with one table lookup.
     pub fn record_bytes(&self, v: V, kind: K) -> Run<&[u8]> {
         let id = v.handle_id(kind).ok_or_else(type_error)?;

@@ -106,7 +106,7 @@ impl Realm {
         if self.seeded(counts::Seed::KeyBytes) {
             self.kind(key, K::String).ok()?;
         }
-        let bytes = self.state.heap.record_bytes(key, K::String).ok()?;
+        let bytes = self.state.heap.try_record_bytes(key, K::String)?;
         self.state.shapes.atom(bytes).map(u64::from)
     }
 

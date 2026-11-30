@@ -54,7 +54,7 @@ pub(crate) struct Checks(Vec<Check>);
 impl Realm {
     /// The layout of `storage`, an ordinary object's own storage.
     fn storage_layout(&self, storage: V) -> Option<Layout> {
-        let bytes = self.state.heap.record_bytes(storage, K::Object).ok()?;
+        let bytes = self.state.heap.try_record_bytes(storage, K::Object)?;
         Some(Layout {
             storage,
             shape: heap::word_at(bytes, 0).ok()?,
