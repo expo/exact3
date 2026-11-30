@@ -106,7 +106,10 @@ fn run_lifecycle(
         other => turns.push(format!("init:{other:?}")),
     }
     let image = if !r.is_retired() {
-        Some(Realm::encode_snapshot(&r.snapshot().unwrap()).bytes)
+        let snapshot = r
+            .snapshot()
+            .unwrap_or_else(|error| panic!("snapshot after {turns:?} failed with {error:?}"));
+        Some(Realm::encode_snapshot(&snapshot).bytes)
     } else {
         None
     };
@@ -660,6 +663,18 @@ export function run(round){
     store(t,k,257); sum+=element(t,k)===1?3:1;
     sum+=element(a,k)===undefined?1:2;
   }
+  const buf=new ArrayBuffer(4,{maxByteLength:8});
+  const fixed=new Uint8Array(buf,1,2), tracking=new Uint8Array(buf);
+  for(let i=0;i<4;i++){store(fixed,i&1,65+i);sum+=element(tracking,1+(i&1))}
+  if(element(fixed,0)!==67)throw 2;
+  buf.resize(1);
+  if(element(fixed,0)!==undefined||element(tracking,1)!==undefined)throw 3;
+  store(fixed,0,9);buf.resize(4);
+  if(element(fixed,0)!==0||element(tracking,1)!==0)throw 4;
+  store(tracking,1,7);if(element(fixed,0)!==7)throw 5;
+  const moved=buf.transfer();
+  if(element(fixed,0)!==undefined||element(tracking,1)!==undefined)throw 6;
+  if(element(new Uint8Array(moved),1)!==7)throw 7;
   for(let i=0;i<vals.length;i++){
     const v=vals[i]; store(a,1,v); write(os[0],v);
     if(!Object.is(element(a,1),v)||!Object.is(read(os[0]),v)) throw i;
@@ -717,6 +732,24 @@ fn operands_keep_their_kind_through_computation_and_calls() {
         "x ^ 3",
         "x << 2",
         "x >>> 1",
+        "x >> 1",
+        "x <= y",
+        "x > y",
+        "++x",
+        "--x",
+        "x instanceof C",
+        "'x' in x",
+        "delete box[key]",
+        "[x,...[y]][0]",
+        "({...x}).x",
+        "cell(x)",
+        "rethrow(x)",
+        "rest(0,x)",
+        "field(x).v",
+        "wmap(x)",
+        "(bytes[0]=x,bytes[0])",
+        "String(x).charCodeAt(0)",
+        "new C(x).x",
         "x ? y : x",
         "x.x",
         "x[0]",
@@ -735,12 +768,22 @@ fn operands_keep_their_kind_through_computation_and_calls() {
     let source = r#"
 const key=Symbol('field'), box={}, array=[0];
 function pass(x){return x}
+function rest(...args){return args[1]}
+function cell(value){let x;const read=()=>x;x=value;return read()}
+function rethrow(value){try{throw value}catch(e){return e}}
+function field(value){return {get v(){return value}}}
+const map=new WeakMap(),bytes=new Uint8Array(1);
+function wmap(value){map.set(value,1);return map.get(value)}
+async function* asyncSequence(){yield 1}
 function* sequence(){yield 1}
-class C{constructor(){this.x=1}}
+class C{constructor(x){this.x=x}}
 const vals=[undefined,null,false,true,-0,0,2147483647,-2147483648,
   1.5,2**32,NaN,Infinity,-Infinity,'xy',key,1n,pass,{},[1],new C(),
   new Map(),new Set(),new WeakMap(),new Uint8Array([7]),new ArrayBuffer(3),
-  new Date(0),new Error('e'),sequence(),Object.create(null),new Proxy({x:2},{})];
+  new Date(0),new Error('e'),sequence(),Object.create(null),new Proxy({x:2},{}),
+  C,pass.bind(null),Object(3),new WeakSet(),Promise.resolve(2),[1].values(),
+  asyncSequence(),new DataView(new ArrayBuffer(8)),Array.isArray,
+  new Uint16Array([257]),Symbol.iterator];
 const ops=[OPS];
 export function run(round){
   let sum=0;
