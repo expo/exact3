@@ -644,6 +644,17 @@ export function run(round){
       sum+=k in keyed?4:1;
     }
   }
+  for(const key of ['+1','01','1x','-0','００','4294967296']){
+    if('abc'[key]!==undefined)throw key;
+  }
+  if('abc'['0']!=='a'||'abc'['1']!=='b'||'abc'['2']!=='c')throw 9;
+  const ctor=function(){}, rhs=function(){}, child=new ctor();
+  for(let i=0;i<4;i++){
+    const yes=child instanceof ctor, no=child instanceof rhs;
+    if(!yes||no)throw i;
+  }
+  Object.setPrototypeOf(child,rhs.prototype);
+  if(child instanceof ctor||!(child instanceof rhs))throw 8;
   const a=[1,2,3], t=new Uint8Array(3);
   for(const k of [-1,-0,0,1,2,3,4,0.5,NaN,4294967295]){
     store(t,k,257); sum+=element(t,k)===1?3:1;

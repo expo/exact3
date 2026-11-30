@@ -1294,3 +1294,105 @@ pub(super) fn run<
         }
     }
 }
+
+#[cfg(test)]
+#[test]
+fn every_scalar_instruction_agrees_on_each_pair_of_value_kinds() {
+    use crate::heap::Payload;
+    let mut heap = Heap::new(1 << 20);
+    let sentinel = V::int(19);
+    let cell = heap
+        .put(K::Cell, Payload::Words(&[sentinel]), None)
+        .unwrap();
+    let closure = heap
+        .put(
+            K::Closure,
+            Payload::Words(&[V::number(0.0), sentinel, V::NULL]),
+            None,
+        )
+        .unwrap();
+    let mut values = vec![
+        V::UNDEFINED,
+        V::NULL,
+        V::HOLE,
+        V::bool(false),
+        V::bool(true),
+        V::int(-1),
+        V::int(0),
+        V::int(1),
+        V::int(i32::MIN),
+        V::int(i32::MAX),
+        V::number(-0.0),
+        V::number(0.0),
+        V::number(1.0),
+        V::number(1.5),
+        V::number(f64::INFINITY),
+        V::number(f64::NEG_INFINITY),
+        V::number(f64::NAN),
+        V::core_method(1),
+        V::typed_method(1),
+        V::intl_method(1),
+    ];
+    // The scalar step reads only cells and the active closure. The other
+    // references are opaque operands until an instruction enters the runtime.
+    for kind in (0..=u8::MAX).filter_map(K::decode) {
+        values.push(match kind {
+            K::Cell => cell,
+            K::Closure => closure,
+            _ => V::handle(kind, 0),
+        });
+    }
+    let mut wide = Vec::new();
+    for &op in Op::ALL {
+        let word = Word::pack(
+            Instruction {
+                op,
+                args: [0, 1, 2, 0, 0],
+            },
+            &mut wide,
+        );
+        for &x in &values {
+            for &y in &values {
+                let mut safe_regs = [x, x, y];
+                let mut raw_regs = safe_regs;
+                let mut safe_globals = [y, x, sentinel];
+                let mut raw_globals = safe_globals;
+                let constants = [Literal::Word(sentinel), Literal::Word(y)];
+                let helpers = [None, Some(V::core_method(1))];
+                let mut pc = 17;
+                let advanced = word.step(
+                    &mut safe_regs,
+                    &mut safe_globals,
+                    &heap,
+                    closure,
+                    &constants,
+                    &mut pc,
+                ) || (word.rare()
+                    && word.step_rare(&mut safe_regs, &helpers, true, &mut pc));
+                let mut frame = RawPtrRegs(raw_regs.as_mut_ptr());
+                let mut result = step::<true, true, true, _>(
+                    word,
+                    &mut frame,
+                    &mut raw_globals,
+                    &heap,
+                    closure,
+                    &constants,
+                );
+                if matches!(result, Step::Cold) && word.rare() {
+                    result =
+                        step_rare::<true, true, _>(word, &mut frame, closure, Some(&helpers), true);
+                }
+                let (ran, next) = match result {
+                    Step::Next => (true, 17),
+                    Step::Jump(target) => (true, target),
+                    Step::Cold => (false, 17),
+                };
+                assert_eq!(
+                    (ran, next, raw_regs, raw_globals),
+                    (advanced, pc, safe_regs, safe_globals),
+                    "{op:?} {x:?} {y:?}"
+                );
+            }
+        }
+    }
+}
