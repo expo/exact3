@@ -156,19 +156,18 @@ pub(super) fn truthy<const VALUE: bool>(v: V) -> Option<bool> {
 #[inline(always)]
 pub(super) fn strictly_equal<const VALUE: bool>(x: V, y: V) -> Option<bool> {
     if VALUE {
-        if let (RawValue::Number(a), RawValue::Number(b)) =
-            (ops::decode_value(x), ops::decode_value(y))
-        {
-            return Some(a == b);
-        }
         if x == y {
-            return Some(true);
+            return Some(x != V::number(f64::NAN));
         }
-        match (ops::decode_value(x), ops::decode_value(y)) {
-            (RawValue::Handle(K::String, _), RawValue::Handle(K::String, _))
-            | (RawValue::Handle(K::BigInt, _), RawValue::Handle(K::BigInt, _)) => None,
-            _ => Some(false),
+        if let Some(a) = as_number::<true>(x) {
+            return Some(as_number::<true>(y).is_some_and(|b| a == b));
         }
+        if (x.handle_id(K::String).is_some() && y.handle_id(K::String).is_some())
+            || (x.handle_id(K::BigInt).is_some() && y.handle_id(K::BigInt).is_some())
+        {
+            return None;
+        }
+        Some(false)
     } else {
         dispatch::strictly_equal(x, y)
     }

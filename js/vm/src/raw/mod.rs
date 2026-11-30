@@ -157,6 +157,40 @@ mod tests {
     }
 
     #[test]
+    fn equality_of_each_pair_of_kinds_matches_the_reference() {
+        let mut values = vec![
+            V::UNDEFINED,
+            V::NULL,
+            V::HOLE,
+            V::bool(false),
+            V::bool(true),
+            V::int(0),
+            V::int(1),
+            V::int(i32::MIN),
+            V::number(0.0),
+            V::number(-0.0),
+            V::number(1.0),
+            V::number(0.5),
+            V::number(f64::NAN),
+            V::number(f64::INFINITY),
+            V::core_method(0),
+            V::typed_method(1),
+            V::intl_method(3),
+        ];
+        for kind in (0..=u8::MAX).filter_map(HandleKind::decode) {
+            values.extend([V::handle(kind, 0), V::handle(kind, 1)]);
+        }
+        for &left in &values {
+            for &right in &values {
+                assert_eq!(
+                    super::dispatch::strictly_equal::<true>(left, right),
+                    crate::dispatch::strictly_equal(left, right)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn raw_value_decode_matches_safe_for_every_tag_and_handle_kind() {
         let cases = [
             V::UNDEFINED,
