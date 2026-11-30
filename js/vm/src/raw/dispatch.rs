@@ -2,23 +2,23 @@
 //! Const-specialized interpreter loop backed by the confined unchecked
 //! primitives in `ops`. No `unsafe` appears in this module.
 
-use super::ops::{self, RawValue};
+use super::{
+    inline::{store_hit_values, InlineReadsRaw},
+    ops::{self, RawValue},
+};
 use crate::{
-    counts, debit,
+    call, counts, debit,
     dispatch::{self, Word},
     heap::Heap,
-    ic::{self, Feedback, Site, Slot, ABSENT},
-    object,
-    properties::AttributeTable,
-    shape::{self, ShapeId},
+    ic,
     suspension::Segment,
     verify::{Body, Instruction, Literal},
-    vm::{self, Control},
+    vm::Control,
     HandleKind as K, JsValue as V, Realm, Run,
 };
-use exact_js_vm_api::{bytecode::Op, Failure, Host, LimitKind};
+use exact_js_vm_api::{bytecode::Op, Failure, Host, LimitKind, Thrown};
 
-trait RegAccess {
+pub(super) trait RegAccess {
     fn get(&self, idx: usize) -> V;
     fn set(&mut self, idx: usize, val: V);
 }
@@ -65,7 +65,7 @@ fn ptr_diff(end: *const Word, start: *const Word) -> usize {
 }
 
 #[inline(always)]
-fn fetch_const<const FETCH: bool>(constants: &[Literal], idx: usize) -> &Literal {
+pub(super) fn fetch_const<const FETCH: bool>(constants: &[Literal], idx: usize) -> &Literal {
     if FETCH {
         ops::table_get(constants, idx)
     } else {
@@ -92,7 +92,7 @@ fn store_global<const FETCH: bool>(globals: &mut [V], idx: usize, val: V) {
 }
 
 #[inline(always)]
-fn as_number<const VALUE: bool>(v: V) -> Option<f64> {
+pub(super) fn as_number<const VALUE: bool>(v: V) -> Option<f64> {
     if VALUE {
         match ops::decode_value(v) {
             RawValue::Number(n) => Some(n),
@@ -181,10 +181,49 @@ fn loosely_equal<const VALUE: bool>(x: V, y: V) -> Option<bool> {
 }
 
 #[inline(always)]
-fn index_of<const VALUE: bool>(v: V) -> Option<usize> {
+pub(super) fn index_of<const VALUE: bool>(v: V) -> Option<usize> {
     let n = as_number::<VALUE>(v)?;
     let index = n as u32;
     (n == f64::from(index)).then_some(index as usize)
+}
+
+#[inline(always)]
+fn closure_func<const VALUE: bool, const OBJECT: bool>(heap: &Heap, id: u32) -> Option<u32> {
+    let word = if OBJECT {
+        let bytes = ops::entry_bytes_unchecked(heap, id);
+        ops::word_read_unchecked(bytes, 0)
+    } else {
+        let entry = heap.entry_for(id, K::Closure)?;
+        ic::word_at(heap.entry_bytes(entry).ok()?, 0)?
+    };
+    let bits = word.bits();
+    if (bits >> 48) == 0x7ffc {
+        Some(bits as u32)
+    } else {
+        as_number::<VALUE>(word).map(|n| n as u32)
+    }
+}
+
+enum LoopExit {
+    Execute(Instruction, u32),
+    Thrown(Thrown, u32),
+}
+
+#[inline(never)]
+fn push_copy_call(
+    realm: &mut Realm,
+    callee_func: u32,
+    target: V,
+    caller_base: usize,
+    first_arg: usize,
+    argc: usize,
+    dest: u32,
+) -> Run<()> {
+    let mut stack = [V::UNDEFINED; 9];
+    let from = caller_base + first_arg;
+    stack[..argc].copy_from_slice(&realm.regs[from..from + argc]);
+    realm.count_call(counts::ORDINARY);
+    realm.frame(callee_func, target, &stack[..argc], dest)
 }
 
 #[inline(always)]
@@ -390,473 +429,6 @@ fn step_rare<const FETCH: bool, const VALUE: bool, R: RegAccess>(
     Step::Next
 }
 
-struct InlineRecordRaw<'a> {
-    receiver: V,
-    prototype: Option<V>,
-    bytes: &'a [u8],
-    shape: V,
-}
-
-impl<'a> InlineRecordRaw<'a> {
-    #[inline(always)]
-    fn read<const OBJECT: bool>(heap: &'a Heap, receiver: V) -> Option<Self> {
-        if OBJECT {
-            let (own, prototype) = if let Some(id) = receiver.handle_id(K::Instance) {
-                let bytes = ops::entry_bytes_unchecked(heap, id);
-                (
-                    ops::word_read_unchecked(bytes, 0),
-                    Some(ops::word_read_unchecked(bytes, 1)),
-                )
-            } else {
-                (receiver, None)
-            };
-            let id = own.handle_id(K::Object)?;
-            let bytes = ops::entry_bytes_unchecked(heap, id);
-            Some(Self {
-                receiver,
-                prototype,
-                bytes,
-                shape: ops::word_read_unchecked(bytes, 0),
-            })
-        } else {
-            let (own, prototype) = if let Some(id) = receiver.handle_id(K::Instance) {
-                let bytes = heap.entry_bytes(heap.entry_for(id, K::Instance)?).ok()?;
-                (ic::word_at(bytes, 0)?, Some(ic::word_at(bytes, 1)?))
-            } else {
-                (receiver, None)
-            };
-            let entry = heap.entry_for(own.handle_id(K::Object)?, K::Object)?;
-            let bytes = heap.entry_bytes(entry).ok()?;
-            Some(Self {
-                receiver,
-                prototype,
-                bytes,
-                shape: ic::word_at(bytes, 0)?,
-            })
-        }
-    }
-}
-
-struct InlineReadsRaw<'a> {
-    heap: &'a Heap,
-    attributes: &'a AttributeTable,
-    object_proto: V,
-    sites: Option<&'a [Site]>,
-    stats: &'a mut ic::IcStats,
-    generation: u64,
-    epoch: u32,
-    record: Option<InlineRecordRaw<'a>>,
-    turn_strings: Option<(&'a [(V, u64)], u64)>,
-    #[cfg(debug_assertions)]
-    seeds: (bool, bool, bool, bool, bool, bool, bool),
-}
-
-impl<'a> InlineReadsRaw<'a> {
-    #[inline(always)]
-    fn new(
-        heap: &'a Heap,
-        attributes: &'a AttributeTable,
-        object_proto: V,
-        feedback: &'a mut Feedback,
-        row: u32,
-        turn_strings: Option<(&'a [(V, u64)], u64)>,
-        #[cfg(debug_assertions)] seeds: (bool, bool, bool, bool, bool, bool, bool),
-    ) -> Self {
-        Self {
-            #[cfg(debug_assertions)]
-            seeds,
-            heap,
-            attributes,
-            object_proto,
-            sites: feedback.functions.get(&row).map(Vec::as_slice),
-            stats: &mut feedback.stats,
-            generation: feedback.shapes_generation,
-            epoch: feedback.epoch,
-            record: None,
-            turn_strings,
-        }
-    }
-
-    #[inline(always)]
-    fn constant<const FETCH: bool>(
-        &self,
-        word: Word,
-        constants: &[Literal],
-    ) -> Option<(usize, V, u64)> {
-        let (dest, index) = word.immediate_operands(Op::LoadConst)?;
-        let Literal::String(bytes) = fetch_const::<FETCH>(constants, index as usize) else {
-            return None;
-        };
-        let (strings, generation) = self.turn_strings?;
-        let &(value, made) = if FETCH {
-            ops::table_get(strings, index as usize)
-        } else {
-            strings.get(index as usize)?
-        };
-        (made == generation).then_some((dest as usize, value, bytes.len() as u64))
-    }
-
-    #[inline]
-    fn execute<const FETCH: bool, const VALUE: bool, const OBJECT: bool, R: RegAccess>(
-        &mut self,
-        word: Word,
-        regs: &R,
-    ) -> Option<(usize, V, u64)> {
-        if let Some([a, b, key, site]) = word.packed_operands(Op::GetProp) {
-            let (value, fuel) = self.property::<FETCH, OBJECT>(regs.get(b as usize), key, site)?;
-            return Some((a as usize, value, fuel));
-        }
-        let [a, b, c, _] = word.packed_operands(Op::GetElem)?;
-        let index = index_of::<VALUE>(regs.get(c as usize))?;
-        let value = self
-            .heap
-            .packed_array_element(regs.get(b as usize), index)?;
-        Some((a as usize, value, 0))
-    }
-
-    fn property<const FETCH: bool, const OBJECT: bool>(
-        &mut self,
-        receiver: V,
-        key: u32,
-        site: u32,
-    ) -> Option<(V, u64)> {
-        #[cfg(debug_assertions)]
-        if self.seeds.5 {
-            return None;
-        }
-        #[cfg(debug_assertions)]
-        let feedback_rows_seeded = self.seeds.6;
-        #[cfg(not(debug_assertions))]
-        let feedback_rows_seeded = false;
-        let sites = self.sites?;
-        let site = if FETCH && !feedback_rows_seeded {
-            ops::table_get(sites, site as usize)
-        } else {
-            sites.get(site as usize)?
-        };
-        if site.mega || site.entries.is_empty() {
-            return None;
-        }
-        let heap = self.heap;
-        if self
-            .record
-            .as_ref()
-            .is_none_or(|record| record.receiver != receiver)
-        {
-            self.record = InlineRecordRaw::read::<OBJECT>(heap, receiver);
-        }
-        let record = self.record.as_ref()?;
-        let matches = |slot: &Slot| slot.key == key && record.shape == slot.shape_word;
-        let (position, slot) = match site.entries.as_slice() {
-            [slot] => (0, matches(slot).then_some(slot)?),
-            entries => entries.iter().enumerate().find(|(_, slot)| matches(slot))?,
-        };
-        if slot.shapes_generation != self.generation {
-            return None;
-        }
-        #[cfg(debug_assertions)]
-        if self.seeds.0 && (slot.offset / 2 > shape::INLINE) {
-            return None;
-        }
-        #[cfg(debug_assertions)]
-        let unguarded = self.seeds.1 && slot.offset == ABSENT;
-        #[cfg(not(debug_assertions))]
-        let unguarded = false;
-        let bytes = if let Some((prototype, owner, epoch)) = slot.prototype {
-            if (epoch >> 32) as u32 != self.epoch && !unguarded {
-                return None;
-            }
-            let actual = match record.prototype {
-                Some(proto) => proto,
-                None => object::proto_for(self.attributes, self.object_proto, receiver),
-            };
-            let mut owner = owner;
-            if actual != prototype {
-                let (storage, recorded) = if unguarded {
-                    self.sibling::<false>(prototype, actual)?
-                } else {
-                    self.sibling::<OBJECT>(prototype, actual)?
-                };
-                if owner == recorded {
-                    owner = storage;
-                }
-            }
-            if slot.offset == ABSENT {
-                self.hit(site, position);
-                return Some((V::UNDEFINED, slot.fuel));
-            }
-            if OBJECT {
-                let id = owner.handle_id(K::Object)?;
-                ops::entry_bytes_unchecked(heap, id)
-            } else {
-                heap.entry_bytes(heap.entry_for(owner.handle_id(K::Object)?, K::Object)?)
-                    .ok()?
-            }
-        } else {
-            record.bytes
-        };
-        let index = slot.offset / 2;
-        #[cfg(debug_assertions)]
-        let dict_seed = self.seeds.4;
-        #[cfg(not(debug_assertions))]
-        let dict_seed = false;
-        let value = if OBJECT && !dict_seed {
-            let dictionary = ops::word_read_unchecked(bytes, 0) == ic::dictionary_word();
-            if dictionary {
-                ops::word_read_unchecked(bytes, slot.offset)
-            } else if index <= shape::INLINE {
-                ops::word_read_unchecked(bytes, index)
-            } else {
-                let overflow = ops::word_read_unchecked(bytes, shape::INLINE + 1);
-                let overflow_id = overflow.handle_id(K::Slots)?;
-                let overflow_bytes = ops::entry_bytes_unchecked(heap, overflow_id);
-                ops::word_read_unchecked(overflow_bytes, index - shape::INLINE - 1)
-            }
-        } else {
-            let dictionary = !dict_seed && ic::word_at(bytes, 0)? == ic::dictionary_word();
-            if dictionary {
-                ic::word_at(bytes, slot.offset)?
-            } else if index <= shape::INLINE {
-                ic::word_at(bytes, index)?
-            } else {
-                let overflow = ic::word_at(bytes, shape::INLINE + 1)?;
-                let entry = heap.entry_for(overflow.handle_id(K::Slots)?, K::Slots)?;
-                ic::word_at(heap.entry_bytes(entry).ok()?, index - shape::INLINE - 1)?
-            }
-        };
-        if value == V::UNDEFINED || value.handle_id(K::Getter).is_some() {
-            return None;
-        }
-        self.hit(site, position);
-        Some((value, slot.fuel))
-    }
-
-    fn sibling<const OBJECT: bool>(&self, recorded: V, actual: V) -> Option<(V, V)> {
-        #[cfg(debug_assertions)]
-        if self.seeds.2 {
-            return None;
-        }
-        let heap = self.heap;
-        let parts = |v: V| -> Option<(V, V, V)> {
-            if OBJECT {
-                let (storage, proto) = if let Some(id) = v.handle_id(K::Instance) {
-                    let bytes = ops::entry_bytes_unchecked(heap, id);
-                    (
-                        ops::word_read_unchecked(bytes, 0),
-                        ops::word_read_unchecked(bytes, 1),
-                    )
-                } else {
-                    v.handle_id(K::Object)?;
-                    (v, object::proto_for(self.attributes, self.object_proto, v))
-                };
-                let storage_id = storage.handle_id(K::Object)?;
-                let bytes = ops::entry_bytes_unchecked(heap, storage_id);
-                Some((storage, ops::word_read_unchecked(bytes, 0), proto))
-            } else {
-                let (storage, proto) = if let Some(id) = v.handle_id(K::Instance) {
-                    let bytes = heap.entry_bytes(heap.entry_for(id, K::Instance)?).ok()?;
-                    (ic::word_at(bytes, 0)?, ic::word_at(bytes, 1)?)
-                } else {
-                    v.handle_id(K::Object)?;
-                    (v, object::proto_for(self.attributes, self.object_proto, v))
-                };
-                let entry = heap.entry_for(storage.handle_id(K::Object)?, K::Object)?;
-                Some((
-                    storage,
-                    ic::word_at(heap.entry_bytes(entry).ok()?, 0)?,
-                    proto,
-                ))
-            }
-        };
-        let (storage, shape, proto) = parts(actual)?;
-        let (recorded, recorded_shape, recorded_proto) = parts(recorded)?;
-        #[cfg(debug_assertions)]
-        let parent = self.seeds.3 || proto == recorded_proto;
-        #[cfg(not(debug_assertions))]
-        let parent = proto == recorded_proto;
-        (shape == recorded_shape && shape != ic::dictionary_word() && parent)
-            .then_some((storage, recorded))
-    }
-
-    #[inline(always)]
-    fn hit(&mut self, site: &Site, position: usize) {
-        self.stats.shape_comparisons += position as u64 + 1;
-        #[cfg(test)]
-        {
-            self.stats.inline_reads += 1;
-        }
-        if site.entries.len() == 1 {
-            self.stats.monomorphic_hits += 1;
-        } else {
-            self.stats.polymorphic_hits += 1;
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn store_hit_values<const FETCH: bool, const VALUE: bool, const OBJECT: bool>(
-    state: &mut crate::State,
-    feedback: &mut Feedback,
-    remaining: &mut u64,
-    #[cfg(test)] debit_scale: u64,
-    #[cfg(debug_assertions)] store_seeds: (bool, bool, bool),
-    obj: V,
-    value: V,
-    key: u32,
-    site_idx: u32,
-    row: u32,
-) -> Run<bool> {
-    #[cfg(debug_assertions)]
-    let (general_stores, store_unchecked, feedback_rows_seeded) = store_seeds;
-    #[cfg(not(debug_assertions))]
-    let (general_stores, store_unchecked, feedback_rows_seeded) = (false, false, false);
-    if general_stores {
-        return Ok(false);
-    }
-    let heap = &state.heap;
-    let own = if let Some(id) = obj.handle_id(K::Instance) {
-        if OBJECT {
-            let bytes = ops::entry_bytes_unchecked(heap, id);
-            ops::word_read_unchecked(bytes, 0)
-        } else {
-            let Some(entry) = heap.entry_for(id, K::Instance) else {
-                return Ok(false);
-            };
-            match ic::word_at(heap.entry_bytes(entry)?, 0) {
-                Some(own) => own,
-                None => return Ok(false),
-            }
-        }
-    } else {
-        obj
-    };
-    let Some(id) = own.handle_id(K::Object) else {
-        return Ok(false);
-    };
-    if own == state.object_proto
-        || (state.attributes.contains_key(&id) && !store_unchecked)
-        || (!state.views.is_empty() && state.views.contains_key(&id))
-    {
-        return Ok(false);
-    }
-    let record = if OBJECT {
-        ops::entry_bytes_unchecked(heap, id)
-    } else {
-        let Some(entry) = heap.entry_for(id, K::Object) else {
-            return Ok(false);
-        };
-        heap.entry_bytes(entry)?
-    };
-    let shape = if OBJECT {
-        ops::word_read_unchecked(record, 0)
-    } else {
-        let Some(shape) = ic::word_at(record, 0) else {
-            return Ok(false);
-        };
-        shape
-    };
-    let Some(sites) = feedback.functions.get(&row) else {
-        return Ok(false);
-    };
-    let site = if FETCH && !feedback_rows_seeded {
-        ops::table_get(sites, site_idx as usize)
-    } else {
-        let Some(site) = sites.get(site_idx as usize) else {
-            return Ok(false);
-        };
-        site
-    };
-    let matches = |s: &Slot| s.key == key && s.shape_word == shape;
-    let (position, slot) = if site.mega {
-        let Some(shape_id) = as_number::<VALUE>(shape).map(|n| ShapeId(n as u32)) else {
-            return Ok(false);
-        };
-        match feedback.mega.get(&(shape_id, key)).filter(|s| matches(s)) {
-            Some(slot) => (None, *slot),
-            None => return Ok(false),
-        }
-    } else {
-        match site.entries.iter().position(matches) {
-            Some(at) => (Some((at, site.entries.len())), site.entries[at]),
-            None => return Ok(false),
-        }
-    };
-    if slot.prototype.is_some()
-        || slot.offset == ABSENT
-        || slot.shapes_generation != feedback.shapes_generation
-    {
-        return Ok(false);
-    }
-    let index = slot.offset / 2;
-    let (holder, holder_id, at, current) = if OBJECT {
-        if index <= shape::INLINE {
-            (own, id, index, ops::word_read_unchecked(record, index))
-        } else {
-            let overflow = ops::word_read_unchecked(record, shape::INLINE + 1);
-            let Some(overflow_id) = overflow.handle_id(K::Slots) else {
-                return Ok(false);
-            };
-            let overflow_bytes = ops::entry_bytes_unchecked(heap, overflow_id);
-            let at = index - shape::INLINE - 1;
-            (
-                overflow,
-                overflow_id,
-                at,
-                ops::word_read_unchecked(overflow_bytes, at),
-            )
-        }
-    } else if index <= shape::INLINE {
-        let Some(current) = ic::word_at(record, index) else {
-            return Ok(false);
-        };
-        (own, id, index, current)
-    } else {
-        let Some(overflow) = ic::word_at(record, shape::INLINE + 1) else {
-            return Ok(false);
-        };
-        let Some(overflow_id) = overflow.handle_id(K::Slots) else {
-            return Ok(false);
-        };
-        let Some(entry) = heap.entry_for(overflow_id, K::Slots) else {
-            return Ok(false);
-        };
-        let at = index - shape::INLINE - 1;
-        let Some(current) = ic::word_at(heap.entry_bytes(entry)?, at) else {
-            return Ok(false);
-        };
-        (overflow, overflow_id, at, current)
-    };
-    if current.handle_id(K::Getter).is_some() {
-        return Ok(false);
-    }
-    match position {
-        None => feedback.stats.megamorphic_hits += 1,
-        Some((at, 1)) => {
-            feedback.stats.shape_comparisons += at as u64 + 1;
-            feedback.stats.monomorphic_hits += 1;
-        }
-        Some((at, _)) => {
-            feedback.stats.shape_comparisons += at as u64 + 1;
-            feedback.stats.polymorphic_hits += 1;
-        }
-    }
-    #[cfg(debug_assertions)]
-    counts::bump(&state.counts.store_hits, 1);
-    #[cfg(debug_assertions)]
-    counts::bump(&state.counts.fuel_checks, 1);
-    #[cfg(test)]
-    let amount = slot.fuel * debit_scale;
-    #[cfg(not(test))]
-    let amount = slot.fuel;
-    debit(remaining, &mut state.fuel, amount)?;
-    if OBJECT {
-        ops::object_word_write_unchecked(&mut state.heap, holder_id, at, value);
-    } else {
-        state.heap.set_word(holder, at, value)?;
-    }
-    Ok(true)
-}
-
 #[inline(always)]
 fn spend_raw(realm: &mut Realm, amount: u64) -> Run<()> {
     #[cfg(debug_assertions)]
@@ -878,10 +450,12 @@ pub(super) fn run<
     host: &mut dyn Host,
 ) -> Run<V> {
     let p = realm.program()?;
+    let bitwise_enabled = p.fuel_version >= 7;
+    let strings_v6 = p.fuel_version >= 6;
     loop {
         let f = realm.frames.last().unwrap();
-        let (func, base, closure) = (f.func, f.base(), f.closure);
-        let body = if FETCH {
+        let (mut func, mut base, mut closure) = (f.func, f.base(), f.closure);
+        let mut body = if FETCH {
             ops::table_get(&p.functions, func as usize)
         } else {
             &p.functions[func as usize]
@@ -890,16 +464,26 @@ pub(super) fn run<
         let seeded = realm.general_dispatch();
         #[cfg(debug_assertions)]
         let record_words = realm.seeded(counts::Seed::RecordWord);
-        let bitwise_enabled = p.fuel_version >= 7;
+        #[cfg(debug_assertions)]
+        let call_seeded = seeded
+            || realm.seeded(counts::Seed::FrameCopy)
+            || realm.seeded(counts::Seed::ClosureRead)
+            || realm.seeded(counts::Seed::ArgumentVector)
+            || realm.seeded(counts::Seed::WindowDropsArguments)
+            || realm.seeded(counts::Seed::WindowKeepsValues)
+            || realm.seeded(counts::Seed::FrameProgram);
+        #[cfg(not(debug_assertions))]
+        let call_seeded = false;
         let helpers: Option<&[Option<V>]> = if realm.seeded(counts::Seed::HelperSearch) {
             None
         } else {
             Some(&p.helpers)
         };
-        let (inst, pc) = if PTRS {
-            let code_base = body.code.as_ptr();
+        let exit = if PTRS {
+            let mut code_base = body.code.as_ptr();
             let mut ip = ops::code_ptr_seek(code_base, f.pc as usize);
             let mut fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
+            let fast_return_floor = (boundary + 1).max(realm.special_depth());
             loop {
                 if realm.remaining == 0 {
                     let pc = ptr_diff(ip, code_base) as u32;
@@ -942,7 +526,9 @@ pub(super) fn run<
                     realm.seeded(counts::Seed::SiteMiss),
                     realm.seeded(counts::Seed::FeedbackRows),
                 );
-                let turn_strings = (vm::state_strings_current(realm)
+                let turn_strings = (strings_v6
+                    && !realm.constant_strings_stale
+                    && !realm.seeded(counts::Seed::ConstantStrings)
                     && realm.constant_strings.len() == p.constants.len())
                 .then_some((&realm.constant_strings[..], realm.string_generation));
                 let state = &mut realm.state;
@@ -962,7 +548,7 @@ pub(super) fn run<
                     let word = ops::code_ptr_read(cur);
                     cur = ops::code_ptr_seek(cur, 1);
                     #[cfg(debug_assertions)]
-                    counts::bump(&state.counts.ops[word.opcode() as usize], 1);
+                    counts::bump(&state.counts.ops[word.count_opcode() as usize], 1);
                     #[cfg(debug_assertions)]
                     if (seeded && word.seeded_general()) || (record_words && word.reads_record()) {
                         cold = Some(word);
@@ -1042,7 +628,125 @@ pub(super) fn run<
                 let amount = used as u64 + extra;
                 debit(&mut realm.remaining, &mut realm.state.fuel, amount)?;
                 let Some(word) = cold else { continue };
-                if let Some([a, key, c, site_idx]) = word.packed_operands(Op::SetProp) {
+                let opcode = word.opcode();
+                if opcode == dispatch::RETURN && !call_seeded {
+                    let depth = realm.frames.len();
+                    if depth > fast_return_floor && !realm.frames.last().unwrap().iterator_result()
+                    {
+                        let ret_val = fp.get(word.a());
+                        let popped = realm.frames.pop().unwrap();
+                        let (pbase, ptop) = (popped.base(), popped.top as usize);
+                        realm.regs.truncate(ptop);
+                        if pbase < ptop && !realm.seeded(counts::Seed::StaleCallArgument) {
+                            realm.regs[pbase..ptop].fill(V::UNDEFINED);
+                        }
+                        let caller = realm.frames.last().unwrap();
+                        func = caller.func;
+                        base = caller.base();
+                        closure = caller.closure;
+                        body = if FETCH {
+                            ops::table_get(&p.functions, func as usize)
+                        } else {
+                            &p.functions[func as usize]
+                        };
+                        code_base = body.code.as_ptr();
+                        ip = ops::code_ptr_seek(code_base, caller.pc as usize);
+                        fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
+                        if popped.dest != call::DISCARD {
+                            fp.set(popped.dest as usize, ret_val);
+                        }
+                        continue;
+                    }
+                } else if opcode == dispatch::CALL_WINDOWED && body.windows && !call_seeded {
+                    let target = fp.get(word.b());
+                    if let Some(cid) = target.handle_id(K::Closure) {
+                        if let Some(callee_func) =
+                            closure_func::<VALUE, OBJECT>(&realm.state.heap, cid)
+                        {
+                            if let Some(callee_body) = p.functions.get(callee_func as usize) {
+                                let pc = ptr_diff(ip, code_base) as u32;
+                                let saved_pc = if realm.seeded(counts::Seed::FramePcOffByOne) {
+                                    pc.saturating_sub(1)
+                                } else {
+                                    pc
+                                };
+                                realm.frames.last_mut().unwrap().pc = saved_pc;
+                                let recv = word.c();
+                                let argc = ((word.0 >> 44) as u8 as usize) + 1;
+                                let dest = word.a() as u32;
+                                realm.count_call(counts::ORDINARY);
+                                match realm.frame_in_place(
+                                    callee_func,
+                                    target,
+                                    base + recv,
+                                    argc,
+                                    dest,
+                                ) {
+                                    Ok(()) => {
+                                        func = callee_func;
+                                        base += recv;
+                                        closure = target;
+                                        body = callee_body;
+                                        code_base = body.code.as_ptr();
+                                        ip = code_base;
+                                        fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
+                                        continue;
+                                    }
+                                    Err(Failure::Thrown(msg)) => {
+                                        break LoopExit::Thrown(msg, pc);
+                                    }
+                                    Err(e) => return Err(e),
+                                }
+                            }
+                        }
+                    }
+                } else if opcode == dispatch::CALL && !call_seeded {
+                    let argc = (word.0 >> 44) as u8 as usize;
+                    if argc <= 9 {
+                        let target = fp.get(word.b());
+                        if let Some(cid) = target.handle_id(K::Closure) {
+                            if let Some(callee_func) =
+                                closure_func::<VALUE, OBJECT>(&realm.state.heap, cid)
+                            {
+                                if let Some(callee_body) = p.functions.get(callee_func as usize) {
+                                    let pc = ptr_diff(ip, code_base) as u32;
+                                    let saved_pc = if realm.seeded(counts::Seed::FramePcOffByOne) {
+                                        pc.saturating_sub(1)
+                                    } else {
+                                        pc
+                                    };
+                                    realm.frames.last_mut().unwrap().pc = saved_pc;
+                                    let first_arg = word.c();
+                                    let dest = word.a() as u32;
+                                    match push_copy_call(
+                                        realm,
+                                        callee_func,
+                                        target,
+                                        base,
+                                        first_arg,
+                                        argc,
+                                        dest,
+                                    ) {
+                                        Ok(()) => {
+                                            func = callee_func;
+                                            base = realm.frames.last().unwrap().base();
+                                            closure = target;
+                                            body = callee_body;
+                                            code_base = body.code.as_ptr();
+                                            ip = code_base;
+                                            fp = RawPtrRegs(realm.regs[base..].as_mut_ptr());
+                                            continue;
+                                        }
+                                        Err(Failure::Thrown(msg)) => {
+                                            break LoopExit::Thrown(msg, pc);
+                                        }
+                                        Err(e) => return Err(e),
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if let Some([a, key, c, site_idx]) = word.packed_operands(Op::SetProp) {
                     let obj = fp.get(a as usize);
                     let val = fp.get(c as usize);
                     #[cfg(debug_assertions)]
@@ -1084,7 +788,7 @@ pub(super) fn run<
                 let inst = unpack_word::<FETCH>(body, word);
                 #[cfg(debug_assertions)]
                 counts::bump(&realm.state.counts.general[inst.op as usize], 1);
-                break (inst, pc);
+                break LoopExit::Execute(inst, pc);
             }
         } else {
             let mut pc = f.pc;
@@ -1128,7 +832,9 @@ pub(super) fn run<
                     realm.seeded(counts::Seed::SiteMiss),
                     realm.seeded(counts::Seed::FeedbackRows),
                 );
-                let turn_strings = (vm::state_strings_current(realm)
+                let turn_strings = (strings_v6
+                    && !realm.constant_strings_stale
+                    && !realm.seeded(counts::Seed::ConstantStrings)
                     && realm.constant_strings.len() == p.constants.len())
                 .then_some((&realm.constant_strings[..], realm.string_generation));
                 let state = &mut realm.state;
@@ -1155,7 +861,7 @@ pub(super) fn run<
                             }
                             pc += 1;
                             #[cfg(debug_assertions)]
-                            counts::bump(&state.counts.ops[word.opcode() as usize], 1);
+                            counts::bump(&state.counts.ops[word.count_opcode() as usize], 1);
                             #[cfg(debug_assertions)]
                             if (seeded && word.seeded_general())
                                 || (record_words && word.reads_record())
@@ -1273,7 +979,18 @@ pub(super) fn run<
                 counts::bump(&realm.state.counts.general[inst.op as usize], 1);
                 break inst;
             };
-            (inst, pc)
+            LoopExit::Execute(inst, pc)
+        };
+        let (inst, pc) = match exit {
+            LoopExit::Execute(inst, pc) => (inst, pc),
+            LoopExit::Thrown(message, pc) => {
+                let thrown = realm.thrown_value(&message)?;
+                realm.record_throw_site(thrown, func, pc.saturating_sub(1));
+                if let Some(value) = realm.unwind_throw(&p, boundary, thrown, host)? {
+                    return Ok(value);
+                }
+                continue;
+            }
         };
         let scratch = realm.roots.len();
         let step = realm.execute(inst, host);

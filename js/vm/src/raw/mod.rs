@@ -6,6 +6,7 @@
 //! probes that never select another core drop the unused variants at link time.
 
 mod dispatch;
+mod inline;
 mod ops;
 
 use crate::{JsValue as V, Realm, Run};

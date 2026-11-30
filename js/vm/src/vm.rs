@@ -85,7 +85,7 @@ impl Realm {
         }
         Ok(())
     }
-    pub(super) fn frame(&mut self, func: u32, closure: V, args: &[V], dest: u32) -> Run<()> {
+    pub(crate) fn frame(&mut self, func: u32, closure: V, args: &[V], dest: u32) -> Run<()> {
         self.check_frame_limit()?;
         #[cfg(debug_assertions)]
         counts::bump(&self.state.counts.frames, 1);
@@ -135,7 +135,7 @@ impl Realm {
     /// window, where `frame` puts them. The file grows only past its present
     /// end, and the return truncates it to its length before the call and
     /// clears what the window left below that length.
-    pub(super) fn frame_in_place(
+    pub(crate) fn frame_in_place(
         &mut self,
         func: u32,
         closure: V,
@@ -318,7 +318,7 @@ impl Realm {
                     }
                     pc += 1;
                     #[cfg(debug_assertions)]
-                    counts::bump(&state.counts.ops[word.opcode() as usize], 1);
+                    counts::bump(&state.counts.ops[word.count_opcode() as usize], 1);
                     #[cfg(debug_assertions)]
                     if (seeded && word.seeded_general()) || (record_words && word.reads_record()) {
                         cold = Some(word);
@@ -417,6 +417,27 @@ impl Realm {
             }
         }
     }
+    #[inline]
+    pub(crate) fn special_depth(&self) -> usize {
+        if self.pause.is_some() {
+            return usize::MAX;
+        }
+        let mut floor = 0usize;
+        if let Some((at, _)) = self.deliveries.last() {
+            floor = floor.max(*at);
+        }
+        if let Some(entry) = self.derived_fields.last() {
+            floor = floor.max(entry.depth);
+        }
+        if let Some(entry) = self.constructors.last() {
+            floor = floor.max(entry.depth);
+        }
+        if let Some((depth, _)) = self.resumptions.last() {
+            floor = floor.max(*depth);
+        }
+        floor
+    }
+
     #[inline]
     pub(crate) fn special_return(&self) -> bool {
         let depth = self.frames.len();

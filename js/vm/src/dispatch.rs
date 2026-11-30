@@ -90,6 +90,9 @@ const SPAN_CASES: [bool; 256] = {
 };
 pub(crate) const WIDE: u8 = u8::MAX;
 const REDUCTION: u8 = WIDE - 1;
+pub(crate) const CALL_WINDOWED: u8 = WIDE - 2;
+pub(crate) const CALL: u8 = Op::Call as u8;
+pub(crate) const RETURN: u8 = Op::Return as u8;
 const OPERAND_MASK: u64 = 0xfff;
 const SPAN_SHIFT: u32 = 52;
 const MAX_SPAN: u64 = 1024;
@@ -100,6 +103,16 @@ impl Word {
     #[inline(always)]
     pub(crate) fn opcode(self) -> u8 {
         self.0 as u8
+    }
+    #[cfg(debug_assertions)]
+    #[inline(always)]
+    pub(crate) fn count_opcode(self) -> u8 {
+        let op = self.0 as u8;
+        if op == CALL_WINDOWED {
+            Op::CallMethod as u8
+        } else {
+            op
+        }
     }
     pub(super) fn reduction(index: usize) -> Self {
         Self((index as u64) << 8 | u64::from(REDUCTION))
@@ -121,6 +134,18 @@ impl Word {
             if reg <= OPERAND_MASK as u32 {
                 return Self(u64::from(inst.op as u8) | u64::from(reg) << 8 | u64::from(imm) << 20);
             }
+        } else if inst.op == Op::CallMethod
+            && c + 1 == d
+            && (a | b | c) <= OPERAND_MASK as u32
+            && e <= u8::MAX.into()
+        {
+            return Self(
+                u64::from(CALL_WINDOWED)
+                    | u64::from(a) << 8
+                    | u64::from(b) << 20
+                    | u64::from(c) << 32
+                    | u64::from(e) << 44,
+            );
         } else if (a | b | c) <= OPERAND_MASK as u32 && d <= u8::MAX.into() && e == 0 {
             return Self(
                 u64::from(inst.op as u8)
@@ -172,6 +197,19 @@ impl Word {
     pub(super) fn unpack(self, wide: &[Instruction]) -> Instruction {
         if self.0 as u8 == WIDE {
             return wide[(self.0 >> 8) as usize];
+        }
+        if self.0 as u8 == CALL_WINDOWED {
+            let c = self.c() as u32;
+            return Instruction {
+                op: Op::CallMethod,
+                args: [
+                    self.a() as u32,
+                    self.b() as u32,
+                    c,
+                    c + 1,
+                    (self.0 >> 44) as u8 as u32,
+                ],
+            };
         }
         let op = Op::decode(self.0 as u8).unwrap();
         if IMMEDIATE[op as usize] {
